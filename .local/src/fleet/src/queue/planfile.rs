@@ -2,7 +2,7 @@
 //! what plan-phases.sh's wrappers call (add --plan reads phase titles and taken rows from plans.rs in
 //! process).
 //! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open,
-//! plan-phase-list and plan-headings (NUL-separated paths in, `<path>\t<heading>` out).
+//! and plan-phase-list.
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (a plan-epic-propose that filed nothing: its sentence on stdout
 //! either way; a plan-row-follow that could not write a plan; plan-superseded's no); 64 a bad call.
@@ -15,8 +15,7 @@ use agent_core::files::{flock_within, Mode};
 use fleet_base::call::{emit, Call};
 use fleet_base::json::{self, Value};
 
-pub(crate) const OPS: [(&str, &[&str]); 13] = [
-    ("plan-epic", &[]),
+pub(crate) const OPS: [(&str, &[&str]); 11] = [
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
     ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
@@ -28,7 +27,6 @@ pub(crate) const OPS: [(&str, &[&str]); 13] = [
     ("plan-pointer", &[]),
     ("plan-open", &[]),
     ("plan-phase-list", &[]),
-    ("plan-headings", &[]),
 ];
 
 /// A file's text as `cat` gives it: nothing for one that cannot be read. Not plans::read, which takes
@@ -95,7 +93,7 @@ pub(crate) fn verdicts(
     out
 }
 
-/// plan_epic: the `<code>-<N>` of the plan's `epic:` line, else the epic its `epic: new` proposal
+/// The `<code>-<N>` of the plan's `epic:` line, else the epic its `epic: new` proposal
 /// was filed as or joined to; nothing while it waits, once dropped, or for no plan.
 pub(crate) fn epic(n: &dyn Notes, file: &str) -> Option<String> {
     if let Some(id) = plans::read(file).and_then(|t| plans::epic_id(&t)) {
@@ -200,20 +198,6 @@ fn lines(out: impl IntoIterator<Item = String>) -> i32 {
     0
 }
 
-/// plan-headings' answer: `<path>\t<heading>` for each NUL-separated path on stdin whose plan has a
-/// heading, in order; a path that is not a file is left out.
-fn headings(stdin: &[u8]) -> Vec<String> {
-    stdin
-        .split(|b| *b == 0)
-        .filter(|p| !p.is_empty())
-        .filter_map(|p| {
-            let path = String::from_utf8_lossy(p);
-            let h = plans::heading(&plans::read(&path)?)?;
-            Some(format!("{path}\t{h}"))
-        })
-        .collect()
-}
-
 /// The checklist reads plan-phases.sh wraps (module header), each the answer its bash function gave.
 fn checklist(c: &Call) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
@@ -226,7 +210,6 @@ fn checklist(c: &Call) -> Result<i32, String> {
         ),
         "plan-open" => i32::from(!plans::open(w(0, "a plan file")?, &home())),
         "plan-phase-list" => lines([Value::Arr(plans::phase_list(w(0, "a plan file")?)).to_json()]),
-        "plan-headings" => lines(headings(&c.stdin_bytes()?)),
         _ => unreachable!("run routes only the checklist ops here"),
     })
 }
@@ -234,7 +217,6 @@ fn checklist(c: &Call) -> Result<i32, String> {
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
     Ok(match c.op.as_str() {
-        "plan-epic" => lines(epic(n, w(0, "a plan file")?)),
         "plan-epic-new" => lines(match c.words.first() {
             Some(f) => plans::read(f).and_then(|t| plans::epic_new(&t)),
             None => plans::epic_new(&stdin_text(&c.op)?),
@@ -254,8 +236,9 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows" => {
             lines(plans::read(w(0, "a plan file")?).map_or(Vec::new(), |t| plans::rows(&t)))
         }
-        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list"
-        | "plan-headings" => checklist(c)?,
+        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list" => {
+            checklist(c)?
+        }
         "epic-plans" => lines(
             super::epicplans::read(n, c.need("--dirs")?)
                 .iter()
@@ -323,7 +306,7 @@ mod tests {
         for t in ["a", "b", "c", "d"] {
             assert!(n.saw(&format!("|log --trace #plan/{t} --json")), "{t}");
         }
-        // plan_epic: the epic: line first, a filed proposal's epic next, nothing while it waits
+        // epic: the epic: line first, a filed proposal's epic next, nothing while it waits
         assert_eq!(epic(&n, &ps[4]).as_deref(), Some("gm-1"));
         assert_eq!(epic(&n, &ps[0]).as_deref(), Some("gm-5"));
         assert_eq!(epic(&n, &ps[1]), None);
@@ -508,8 +491,6 @@ mod tests {
         write(&canon, "# C\n## Phases\n- [ ] x\n");
         let stub = s.0.join("stub.md");
         write(&stub, &format!("Phase 02 of {}.\n", canon.display()));
-        let input = format!("{f}\0{}\0/no/such.md\0", stub.display());
-        assert_eq!(headings(input.as_bytes()), [format!("{f}\tPlan one")]);
         assert_eq!(plans::counts(&f).join("\t"), "1\t2\tb");
         assert_eq!(
             plans::pointer(&stub.to_string_lossy(), "/h").map(|(_, n)| n),

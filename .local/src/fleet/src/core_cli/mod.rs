@@ -7,6 +7,7 @@ mod audit;
 mod budget;
 mod calls;
 mod capabilities;
+mod checkout;
 mod conf;
 mod factory;
 mod hosts;
@@ -30,7 +31,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, conf, factory, hosts, judge, machine-mode, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, checkout, conf, factory, hosts, judge, machine-mode, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -57,6 +58,7 @@ pub fn run(args: &[String]) -> i32 {
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
+        "checkout" => checkout::run(rest),
         "conf" => conf::run(rest),
         "factory" => factory::run(rest),
         "hosts" => hosts::run(rest),

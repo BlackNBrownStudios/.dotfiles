@@ -5,7 +5,7 @@
 //! inotifywait ends, so systemd restarts the runner.
 
 use super::{conf_number, field, now, Pass};
-use fleet::dispatch::fill::mtime;
+use fleet::mtime;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};

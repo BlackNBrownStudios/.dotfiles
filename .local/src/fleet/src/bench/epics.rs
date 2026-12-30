@@ -186,7 +186,7 @@ fn keyed(n: &Item) -> bool {
     last_seg(&n.plan).is_some() || task_of(n).contains(".md")
 }
 
-/// PLAN_ITEMS_JQ `plan_names`' task: none for a canary, which replays a landed phase's task and owns no phase.
+/// The task an item names plans by: none for a canary, which replays a landed phase's task and owns no phase.
 fn task_of(n: &Item) -> &str {
     if n.replay() {
         ""

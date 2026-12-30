@@ -13,8 +13,12 @@ pub mod bench_store;
 pub mod board_keys;
 pub mod budget;
 pub mod calls;
+pub mod checkout_work;
 pub mod claude_end;
+pub mod claude_status;
+pub mod close_diff;
 pub mod columns;
+pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
@@ -37,6 +41,8 @@ pub mod machine;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
+pub mod pane_guard;
+pub mod panel;
 pub mod planlinks;
 pub mod plans;
 pub mod pmap;
@@ -44,6 +50,7 @@ pub mod pr_ci;
 pub mod procs;
 pub mod prompt;
 pub mod proof;
+pub mod questions;
 pub mod queue;
 pub mod release_state;
 pub mod row_tags;
@@ -51,18 +58,22 @@ pub mod runtypes;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
+pub mod session_registry;
 pub mod sessions;
 pub mod shepherd;
+pub mod sms;
 pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
+pub mod termux_lease;
 pub mod text;
 pub mod timeline;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
+pub mod voice;
 
 /// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
 pub(crate) fn die(tool: &str, msg: &str) -> i32 {
@@ -78,6 +89,11 @@ pub(crate) fn registry() -> Option<project_map::Registry> {
 /// The project map's path, its variables read through [`fleet_base::var`], so a test's scripted variables reach it.
 pub(crate) fn map_path() -> std::path::PathBuf {
     project_map::map_path_by(fleet_base::var)
+}
+
+/// When `p` last changed, None when it cannot be read.
+pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
@@ -123,6 +139,13 @@ pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// The stdout a verb prints, written whole: a closed pipe is no error.
+pub(crate) fn out(text: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(text.as_bytes());
+    let _ = o.flush();
+}
 /// What a front needs: its own path, its bash folder and the verb type for every build; the
 /// embedded hashes, the skew check and the `main`s only with the `front` feature (Cargo.toml).
 pub mod front {

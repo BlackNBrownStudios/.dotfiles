@@ -408,14 +408,12 @@ fn stamp_cancelled(why: &str, as_: &str, who: &str) -> Stamp {
 }
 
 /// A failed close: its note (fail_note) and how its run ended. Every failed close says how its run
-/// ended, but a canary's failure is its oracle's verdict. One that names no end was closed by its own
+/// ended. One that names no end was closed by its own
 /// session, job or script, so it records `failed`, its reason in the note; `stopped` is reap's alone, a run
 /// that ended without closing its item (ar-11268).
 fn stamp_failed(f: &Path, end: &str, why: &str, who: &str) -> Stamp {
     let note = fail_note(f, end, why, who).unwrap_or_default();
-    let unsaid = end.is_empty()
-        && store::field(f, "end_reason").is_empty()
-        && store::field(f, "from") != "canary";
+    let unsaid = end.is_empty() && store::field(f, "end_reason").is_empty();
     let end = if unsaid { "failed" } else { end };
     (
         pairs(&[("note", &note), ("end_reason", end)]),
@@ -1002,15 +1000,6 @@ mod tests {
         let f = w.item("running", "g", "", "t");
         assert_eq!(w.exit("s1", &["close-stamp", &f, "--status", "failed"]), 0);
         assert_eq!(head(&f, "note"), format!("{NO_REASON} (s1)"));
-        let f = w.item("running", "h", "from: canary\n", "t");
-        assert_eq!(
-            w.exit("", &["close-stamp", &f, "--status", "failed", "--end", ""]),
-            0
-        );
-        assert_eq!(
-            (head(&f, "note"), head(&f, "end_reason")),
-            (NO_REASON.into(), "".into())
-        );
         let f = w.item("running", "i", "", "t");
         assert_eq!(
             w.exit(

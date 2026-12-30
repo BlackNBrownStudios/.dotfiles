@@ -288,12 +288,10 @@ fn from_known(from: &str) -> bool {
         .strip_prefix("board:")
         .and_then(|r| r.split_once(':'))
         .is_some_and(|(p, k)| !p.is_empty() && !k.is_empty());
-    matches!(
-        from,
-        "human" | "session" | "shepherd" | "canary" | "trainee"
-    ) || ["research:", "auto:", "item:", "ask:"]
-        .iter()
-        .any(|p| after(p))
+    matches!(from, "human" | "session" | "shepherd" | "trainee")
+        || ["research:", "auto:", "item:", "ask:"]
+            .iter()
+            .any(|p| after(p))
         || board
 }
 
@@ -650,7 +648,7 @@ fn check(
         a.from = caller.running_from();
     }
     if !from_known(&a.from) {
-        return no(format!("--from is human, session, shepherd, canary, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
+        return no(format!("--from is human, session, shepherd, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
     }
     if a.agent.is_empty()
         || a.agent

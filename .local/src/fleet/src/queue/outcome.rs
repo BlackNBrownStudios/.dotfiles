@@ -3,7 +3,8 @@
 //! agent-land's partial path. Each close stamps it from the item's own header ([`outcome`]):
 //!
 //! - `cancelled` for a cancelled item;
-//! - `unrated` for a canary's run (scored by its oracle, not by landing) and an end in UNRATED_ENDS
+//! - `unrated` for a canary's run (a done item of the run type ar-12044 deleted: a backfill or a set re-stamps
+//!   one from its header, so this keeps the queue's history unrated) and an end in UNRATED_ENDS
 //!   (lib/end-reasons.sh, passed as `--unrated`: a cause outside the model, landed_by_other's PR included);
 //! - `landed` for a close ok with a `pr:` (agent-land's merge); `failed` for a failed close;
 //! - for any other close ok, `unrated` for a `verify` item (a proof whatever its kind, as fleet-dispatch

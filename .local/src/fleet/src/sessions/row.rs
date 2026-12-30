@@ -1,9 +1,8 @@
 //! A row's first reads, which collect/row.rs calls in turn: the plan approval and open job it
 //! waits on (row_waits), its queue item and the asks it holds (row_asks), and that item's board
-//! row, carriers, canary and landed PRs (row_item). row_asks reads the pass inputs collect writes
+//! row, carriers and landed PRs (row_item). row_asks reads the pass inputs collect writes
 //! once into its cache (AskPass).
 
-use super::bucket::{self, Rule};
 use super::facts::{self, values};
 use super::pass::Pass;
 use super::{handoffs, items, own_prs};
@@ -259,7 +258,6 @@ pub struct ItemFacts {
     pub by: String,
     pub carried: String,
     pub landers: String,
-    pub canary: String,
     /// The `#N` list of the session's merged PRs.
     pub landed: String,
     /// Where a moved item went, item_of's `moved on (<at>)`: `queued`, `done`, `running in <s>`.
@@ -343,13 +341,10 @@ fn starter(it: &Value, rel: &str) -> String {
 }
 
 /// The row's item facts over `q`, its slice of the queue (q_row), and `prs`, session_prs' JSON.
-/// The board row is the item's `row:`, else its `from: board:<row>`. The canary is an item still
-/// running for this session, for the state doc's item.canary (the shepherd's takeover closes such
-/// a row with no branch check); a sandboxed lane's item carries its `canary:` id, and dispatch
-/// scores and closes that run around it, so its row is no canary of the session's to close. The
+/// The board row is the item's `row:`, else its `from: board:<row>`. The
 /// landed PRs are the transcript's merged ones (merged_named), else, for a moved item with none
 /// open and every state known, the item's own (item_landed).
-pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i64) -> ItemFacts {
+pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, now: i64) -> ItemFacts {
     let prs = json::parse(prs);
     let mut f = ItemFacts {
         rel: "-".into(),
@@ -358,7 +353,6 @@ pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i6
         by: "-".into(),
         carried: "-".into(),
         landers: "-".into(),
-        canary: "-".into(),
         landed: prs.as_ref().map_or("-".into(), merged_named),
         at: "-".into(),
     };
@@ -386,18 +380,6 @@ pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i6
     f.carried = own_prs::session_carried(p, q, [r.sid, r.item, r.me, r.slugs], now);
     if rel == "own" {
         f.landers = handoffs::item_landers(q, r.slugs);
-    }
-    let rule = Rule {
-        idle_min: 0,
-        stale_min: 0,
-        hung: String::new(),
-        ended: String::new(),
-        canary: canary.to_string(),
-    };
-    if let Some(s) = bucket::canary_open(r.item, &rule) {
-        if !first(&s).is_some_and(|it| it.get("canary").is_some()) {
-            f.canary = s;
-        }
     }
     let known = prs.as_ref().is_some_and(|v| {
         v.items()
@@ -583,42 +565,35 @@ mod tests {
     }
 
     #[test]
-    fn an_items_row_starter_canary_and_landers_come_from_its_queue_slice() {
+    fn an_items_row_starter_and_landers_come_from_its_queue_slice() {
         let s = Scratch::new("row-item");
         let c = s.0.to_string_lossy().into_owned();
         let ss = sync(&s.0, "echo '[]'");
         let p = pass(&c, &ss);
         let q = concat!(
-            r#"{"slug":"canary-1","state":"running","from":"board:ar-9","by":"dispatch","pr_owner":"land","sessions":"sid-me"}"#,
+            r#"{"slug":"a-1","state":"running","from":"board:ar-9","by":"dispatch","pr_owner":"land","sessions":"sid-me"}"#,
             "\n",
-            r#"{"slug":"b","state":"running","row":"ar-2","canary":"c1"}"#,
+            r#"{"slug":"b","state":"running","row":"ar-2"}"#,
             "\n"
         );
         let r = ItemRow {
-            item: "own:canary-1,b",
-            slugs: "canary-1,b",
+            item: "own:a-1,b",
+            slugs: "a-1,b",
             sid: "sid-me",
             me: "hub:dotfiles",
         };
-        let f = row_item(&p, q, "[]", &r, "^canary-", 0);
-        assert_eq!((f.rel.as_str(), f.slug.as_str()), ("own", "canary-1"));
+        let f = row_item(&p, q, "[]", &r, 0);
+        assert_eq!((f.rel.as_str(), f.slug.as_str()), ("own", "a-1"));
         assert_eq!((f.row.as_str(), f.by.as_str()), ("ar-9", "dispatch"));
-        assert_eq!(
-            (f.landers.as_str(), f.canary.as_str()),
-            ("canary-1", "canary-1")
-        );
+        assert_eq!(f.landers, "a-1");
         assert_eq!(f.landed, "-");
         let lane = ItemRow {
             item: "own:b",
             slugs: "b",
             ..r
         };
-        let f = row_item(&p, q, "[]", &lane, "^b$", 0);
-        assert_eq!(
-            (f.row.as_str(), f.by.as_str(), f.canary.as_str()),
-            ("ar-2", "-", "-"),
-            "a lane's canary is no canary of the session's"
-        );
+        let f = row_item(&p, q, "[]", &lane, 0);
+        assert_eq!((f.row.as_str(), f.by.as_str()), ("ar-2", "-"));
         let f = row_item(
             &p,
             q,
@@ -628,13 +603,9 @@ mod tests {
                 slugs: "-",
                 ..r
             },
-            "^canary-",
             0,
         );
-        assert_eq!(
-            (f.rel.as_str(), f.carried.as_str(), f.canary.as_str()),
-            ("-", "-", "-")
-        );
+        assert_eq!((f.rel.as_str(), f.carried.as_str()), ("-", "-"));
     }
 
     #[test]
@@ -667,37 +638,37 @@ mod tests {
             me: "hub:dotfiles",
         };
         let closed = r#"[{"number":2166,"state":"CLOSED"}]"#;
-        assert_eq!(row_item(&p, q, closed, &r, "", 0).landed, "#2166,#2178,#7");
+        assert_eq!(row_item(&p, q, closed, &r, 0).landed, "#2166,#2178,#7");
         let open = r#"[{"number":2166,"state":"OPEN"}]"#;
-        assert_eq!(row_item(&p, q, open, &r, "", 0).landed, "-");
+        assert_eq!(row_item(&p, q, open, &r, 0).landed, "-");
         let unknown = r#"[{"number":2166,"state":null}]"#;
-        assert_eq!(row_item(&p, q, unknown, &r, "", 0).landed, "-");
+        assert_eq!(row_item(&p, q, unknown, &r, 0).landed, "-");
         let merged = r#"[{"number":5,"state":"MERGED"},{"number":6,"state":"CLOSED"}]"#;
         assert_eq!(
-            row_item(&p, q, merged, &r, "", 0).landed,
+            row_item(&p, q, merged, &r, 0).landed,
             "#5",
             "the transcript's merged PRs come first"
         );
         let own = ItemRow { item: "own:m", ..r };
         assert_eq!(
-            row_item(&p, q, closed, &own, "", 0).landed,
+            row_item(&p, q, closed, &own, 0).landed,
             "-",
             "only a moved item's record"
         );
-        assert_eq!(row_item(&p, q, closed, &r, "", 0).at, "done");
-        assert_eq!(row_item(&p, q, closed, &own, "", 0).at, "-");
+        assert_eq!(row_item(&p, q, closed, &r, 0).at, "done");
+        assert_eq!(row_item(&p, q, closed, &own, 0).at, "-");
         // ar-10637: a moved item back in the queue says so, for the requeued close step
         let requeued = ItemRow {
             item: "moved:m moved on (queued)",
             ..r
         };
-        assert_eq!(row_item(&p, q, closed, &requeued, "", 0).at, "queued");
+        assert_eq!(row_item(&p, q, closed, &requeued, 0).at, "queued");
         let elsewhere = ItemRow {
             item: "moved:m moved on (running in hub:x)",
             ..r
         };
         assert_eq!(
-            row_item(&p, q, closed, &elsewhere, "", 0).at,
+            row_item(&p, q, closed, &elsewhere, 0).at,
             "running in hub:x"
         );
     }

@@ -1,7 +1,7 @@
 //! The model a start's item runs on (plan P233): model-lane's pick, and the lane record of the run.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! lane-pick --floor F [--harness H] SLUG   model-lane's verdict for a queued Claude item with no pinned model, or nothing (start.sh start_lock_item, queue.sh)
+//! lane-pick --floor F [--harness H] [--ahead N] SLUG [< items]   model-lane's verdict for a queued Claude item with no pinned model, or nothing (start.sh start_lock_item, queue.sh); in a round of picks, the first N items' verdicts too, asked beside it and kept (`kept`)
 //! log-lane --harness H --model M [--pair P] [--verdict V] SLUG < item   the started item's record in model-lane's log, its run id on the item (start.sh start_fresh)
 //! item-size < item   the size its lane is picked for and its start records, or nothing (core.sh item_size)
 
@@ -20,13 +20,45 @@ const NO_KEY: i32 = 3; // mechanism: model-lane classify's exit for a missing ga
 
 pub(crate) const OPS: &Ops = &[
     ("item-size", &[], 0, |c| Ok(text_out(size_of(&item(c)?)))),
-    ("lane-pick", &["--floor", "--harness"], 1, |c| {
+    ("lane-pick", &["--floor", "--harness", "--ahead"], 1, |c| {
         let slug = c.word(0, "the item's slug")?;
         let harness = c.flag("--harness").unwrap_or("");
-        Ok(match pick(slug, harness, need(c, "--floor")?) {
-            Some(v) => line(Some(v.to_json())),
-            None => 0,
-        })
+        let floor = need(c, "--floor")?;
+        let ahead = c.flag("--ahead").unwrap_or("0").parse().unwrap_or(0);
+        let dir = round_dir();
+        let others = match (&dir, ahead) {
+            (Some(_), 1..) => slugs(&c.stdin_text()?, ahead),
+            _ => Vec::new(),
+        };
+        let dir = dir.as_deref();
+        // Each item is read here, one after another: agent-queue runs in this process and holds its
+        // stdio while it does (kept.rs), so only the model-lane calls, child processes, run side by side.
+        let asks: Vec<(&str, Option<Vec<String>>)> = std::iter::once(slug)
+            .chain(others.iter().map(String::as_str))
+            .filter(|s| kept(dir, s, harness, floor).is_none())
+            .map(|s| (s, words(s, harness, floor)))
+            .collect();
+        let got: Vec<(&str, Option<Value>)> = std::thread::scope(|sc| {
+            let runs: Vec<_> = (asks.iter())
+                .map(|(s, w)| {
+                    (
+                        *s,
+                        sc.spawn(move || w.as_deref().and_then(|w| classify(s, w))),
+                    )
+                })
+                .collect();
+            runs.into_iter()
+                .map(|(s, h)| (s, h.join().ok().flatten()))
+                .collect()
+        });
+        for (s, v) in &got {
+            keep(dir, s, harness, floor, v);
+        }
+        let v = match got.into_iter().find(|(s, _)| *s == slug) {
+            Some((_, v)) => v,
+            None => kept(dir, slug, harness, floor).flatten(),
+        };
+        Ok(line(v.map(|v| v.to_json())))
     }),
     (
         "log-lane",
@@ -50,7 +82,7 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 /// model-lane's verdict for a queued Claude item started with no --model, at the floor; None when it is
-/// not queued, runs another harness, names a pinned model (the human's or a canary's pick, as --model
+/// not queued, runs another harness, names a pinned model (the human's pick, as --model
 /// is), or model-lane fails. It classifies the item's headline, its size (`size_of`) and its kind,
 /// which make the task class a candidate is promoted for (model-lane score), never the whole task: the
 /// body carries the same dispatch boilerplate on every item, and its words would pick the lane. Not the
@@ -58,7 +90,7 @@ pub(crate) const OPS: &Ops = &[
 /// size. The headline's area goes along as the role, as `log` records it: a pair score holds off that
 /// role takes none of it. Every start of an item comes through cmd_start (a pass, a hand start, a plan
 /// phase, an after: chain), so this is the one place an item's model is picked.
-fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
+fn words(slug: &str, harness: &str, floor: &str) -> Option<Vec<String>> {
     let it = sys::show_sized(slug)?;
     let agent = key_text(&it, "agent");
     let on = [harness, &agent, "claude"]
@@ -71,18 +103,66 @@ fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
     let size = size_of(&it).to_string();
     let kind = kind_or(&it, |text| row_head(text).kind);
     let area = row_head(&head).area;
-    let mut words = vec!["model-lane", "classify", &head, "--floor", floor];
-    for (flag, v) in [("--size", &size), ("--kind", &kind), ("--role", &area)] {
+    let mut words = vec![
+        "model-lane".into(),
+        "classify".into(),
+        head,
+        "--floor".into(),
+        floor.into(),
+    ];
+    for (flag, v) in [("--size", size), ("--kind", kind), ("--role", area)] {
         if !v.is_empty() {
-            words.extend([flag, v]);
+            words.extend([flag.into(), v]);
         }
     }
+    Some(words)
+}
+
+/// The verdict `words`' model-lane call answers, None when it fails or names no lane.
+fn classify(slug: &str, words: &[String]) -> Option<Value> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let r = sys::read(&words, None);
     // This host's missing gateway key writes no fallback row: said, or the item starts unpicked unseen.
     if r.code == NO_KEY {
         logline(&format!("queue item {slug} starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"));
     }
     json::parse(&r.out).filter(|v| v.at("lane").truthy() && v.at("dispatch_model").truthy())
+}
+
+/// The round of picks' dir (PICK_SHARE, start_round_pick), None with no round open.
+fn round_dir() -> Option<String> {
+    crate::env_set("PICK_SHARE")
+}
+
+/// The slugs of the first `n` items, one JSON object a line.
+fn slugs(items: &str, n: usize) -> Vec<String> {
+    let all = items
+        .lines()
+        .filter_map(json::parse)
+        .map(|it| key_text(&it, "slug"));
+    all.filter(|s| !s.is_empty()).take(n).collect()
+}
+
+/// A round pick's kept lane verdict: Some once an earlier pick of the round asked it (Some(None) for
+/// none), None with no round open or not asked yet. A pick's lane-pick asks model-lane for its item
+/// and the items ahead of it at once and keeps each answer (`keep`, an empty file for none) in the
+/// round's dir, and a later pick's lane-pick replays its own. Why: each classify is a gateway call, 2.6 and 3.0 s a lane-pick on razer (2026-12-29),
+/// which a round paid once a pick in turn, so its pick phase grew 4 to 5 s a start (ar-10365).
+fn kept(dir: Option<&str>, slug: &str, harness: &str, floor: &str) -> Option<Option<Value>> {
+    let text = std::fs::read_to_string(kept_file(dir?, slug, harness, floor)).ok()?;
+    Some(json::parse(&text))
+}
+
+/// Keep `v` for the round's later picks (`kept`); nothing with no round open.
+fn keep(dir: Option<&str>, slug: &str, harness: &str, floor: &str, v: &Option<Value>) {
+    if let Some(dir) = dir {
+        let text = v.as_ref().map(Value::to_json).unwrap_or_default();
+        let _ = std::fs::write(kept_file(dir, slug, harness, floor), text);
+    }
+}
+
+fn kept_file(dir: &str, slug: &str, harness: &str, floor: &str) -> std::path::PathBuf {
+    std::path::Path::new(dir).join(format!("lane {harness} {floor} {slug}"))
 }
 
 /// s, m or l: the item's size, which its lane is picked for and its start records. The board row it
@@ -260,6 +340,24 @@ mod tests {
     fn a_trainee_run_keeps_its_id_past_the_next_start() {
         assert_eq!(stamps("sonnet", "r1"), ["lane_run=r1"]);
         assert_eq!(stamps("trainee", "t1"), ["lane_run=t1", "trainee_run=t1"]);
+    }
+
+    #[test]
+    fn a_round_keeps_each_verdict_none_too_by_harness_and_floor() {
+        let dir = std::env::temp_dir().join(format!("lanepick-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str();
+        let v = json::parse(V);
+        assert_eq!(kept(d, "a", "claude", "sonnet"), None); // not asked yet
+        keep(d, "a", "claude", "sonnet", &v);
+        keep(d, "b", "claude", "sonnet", &None);
+        assert_eq!(kept(d, "a", "claude", "sonnet"), Some(v.clone()));
+        assert_eq!(kept(d, "b", "claude", "sonnet"), Some(None)); // asked, no verdict: not asked again
+        assert_eq!(kept(d, "a", "codex", "sonnet"), None); // another harness is its own ask
+        assert_eq!(kept(d, "a", "claude", "haiku"), None); // and another floor
+        keep(None, "c", "claude", "sonnet", &v); // no round: nothing kept
+        assert_eq!(kept(None, "a", "claude", "sonnet"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

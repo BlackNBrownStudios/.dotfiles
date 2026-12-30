@@ -42,7 +42,7 @@ load 'common'
 
 
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
-@test "starved: a queued item with a row held over the window trips the held branch; one with no row does not (ar-10197)" {
+@test "starved: a queued item with a row held over the window trips the held branch, and so does one with no row, since no step moves it (ar-10197, ar-12146)" {
   project game beta "$SANDBOX/repos/game"
   q() {
     agent-queue add --project game --slug "$1" "work $1" >/dev/null
@@ -59,11 +59,12 @@ load 'common'
   # One stacked after an item with an open PR is held like any other: its row's #after/ gate waits on that row (ar-12145).
   run dispatch_store held-queued --cut "$cut"
   assert_success
-  assert_output 'stacked (after base, queued 2026-11-01T10:00:00Z)'
+  assert_line 'stacked (after base, queued 2026-11-01T10:00:00Z)'
+  assert_line 'norow (at:2099-01-01T09:00, queued 2026-11-01T10:00:00Z)'
   q later gm-2 "at:2099-01-01T09:00"
   run dispatch_store held-queued --cut "$cut"
   assert_line 'later (at:2099-01-01T09:00, queued 2026-11-01T10:00:00Z)'
-  # An item with a PR whose row can carry its ask is what reap_ask_held returns (ar-11992), so it trips once over the window.
+  # An item with a PR whose row can carry its ask is what the reap-ask-held store op returns (ar-11992), so it trips once over the window.
   ask=$(agent-ask post --project game --task asked --options 'a=go|b=stop' "which way for asked?")
   q asked gm-6 "ask:$ask=a+b"
   agent-queue set asked open_pr=o/game#6 >/dev/null
@@ -74,6 +75,7 @@ load 'common'
   assert_line --index 0 --partial 'queue items held over'
   assert_output --partial '  later (at:2099-01-01T09:00'
   assert_equal "$(jq .starve_held "$STARVED_REC")" 1
+  assert_output --partial '  norow (at:2099-01-01T09:00'
 }
 
 

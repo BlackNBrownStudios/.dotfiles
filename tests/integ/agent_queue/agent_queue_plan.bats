@@ -752,7 +752,10 @@ EOF
 
 @test "add --plan: a canary replaying a phase's task holds no phase of the plan, and an item by hand still does" {
   plan_fixture
-  "$AQ" add --project game --slug canary-replay --from canary "Plan my-plan P2 ($SANDBOX/my-plan.md): Phase 2 of $SANDBOX/my-plan.md" >/dev/null
+  # add refuses --from canary now (ar-12170), so the history item is written as the deleted canary command wrote it
+  mkdir -p "$AGENT_QUEUE_DIR/queued"
+  printf '%s\n' 'slug: canary-replay' 'project: game' 'mode: oneshot' 'priority: low' 'from: canary' 'queued: 2026-11-10T00:00:00Z' --- \
+    "Plan my-plan P2 ($SANDBOX/my-plan.md): Phase 2 of $SANDBOX/my-plan.md" > "$AGENT_QUEUE_DIR/queued/20261110-000000-canary-replay.md"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_success
   assert_line --partial "would queue my-plan-p2	phases 2	after -"

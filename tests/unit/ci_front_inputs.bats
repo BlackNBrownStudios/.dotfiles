@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# What the fleet fronts build from (ar-8489, ar-9054): .github/actions/fleet-bin/fleet-bin.sh inputs is
-# the one list. queue-bin-save keys the registry copy on it, and image reads it to decide whether a fix's
+# What the fleet fronts build from (ar-8489, ar-9054): .github/actions/fleet-bin/fleet-bin.sh inputs derives
+# it from the crates and tests/rust-inputs.txt (unit/fleet_bin.bats). queue-bin-save keys the registry copy on it, and image reads it to decide whether a fix's
 # fail-before job gets the merge base's own fronts (queue-bin-base) or this run's.
 
 bats_require_minimum_version 1.5.0
@@ -48,40 +48,6 @@ PY
   awk '/name: Save the front binaries/ { s = 1 } s && /key: \$\{\{ steps.key.outputs.key \}\}/ { sub(/steps.key.outputs.key/, "github.sha"); s = 0 } 1' "$WF" >"$BATS_TEST_TMPDIR/save.yml"
   run wiring "$BATS_TEST_TMPDIR/save.yml"
   assert_output --partial "queue-bin-save's save is not keyed by the key step"
-}
-
-# outside_inputs <fleet-bin.sh> <rust-inputs>: each path tests/rust-inputs.txt lists for the fronts'
-# crates that fleet-bin.sh inputs does not cover, one a line. An input covers itself and, as a folder,
-# everything under it. That file is the one list of a crate's outside inputs (integ/tree_scans.bats
-# holds it to the sources). A tests/ fixture reaches a test alone, never the build.
-outside_inputs() {
-  python3 -I - "$2" <<<"$("$1" inputs)" 3<&0 <<'PY'
-import os, sys
-inputs = os.fdopen(3).read().split()
-crates = (".local/src/agent-core", ".local/src/project-map", ".local/src/fleet-base", ".local/src/fleet")
-out = set()
-for line in open(sys.argv[1]):
-    f = line.split()
-    if len(f) < 2 or f[0] not in crates:
-        continue
-    p = f[1].rstrip("/")
-    if p.startswith("tests/") or p == ".config/shared-hooks/project-name.sh" or any(p == i or p.startswith(i + "/") for i in inputs):
-        continue
-    out.add(p)
-print("\n".join(sorted(out)))
-PY
-}
-
-@test "every outside path the fronts' crates build from is in fleet-bin.sh inputs (ar-8489)" {
-  run outside_inputs "$FB" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
-  assert_success
-  assert_output ''
-  # Negative control: the confs' folder dropped from the list names each conf it covered.
-  sed '\#^\.config/agent-panel$#d' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
-  chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
-  run outside_inputs "$BATS_TEST_TMPDIR/fleet-bin.sh" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
-  assert_line '.config/agent-panel/edit-tools.conf'
-  assert_line '.config/agent-panel/time-use.conf'
 }
 
 # fronts_named <wf> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by

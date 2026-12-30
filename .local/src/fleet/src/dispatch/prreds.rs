@@ -7,8 +7,7 @@
 use super::key_text;
 use super::marks::set;
 use super::mergeask::short;
-use super::sys::{self, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
-use super::trainee_gate::repo_path;
+use super::sys::{self, checkout, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::DISPATCH_REGATE_HOURS;
 use crate::queue::itemevent::chain_event;
@@ -33,11 +32,6 @@ fn words2(it: &Value, key: &str) -> (String, String) {
     let mut w = v.split_whitespace();
     let a = w.next().unwrap_or("").to_string();
     (a, w.next().unwrap_or("").to_string())
-}
-
-/// The project's checkout (project_repo_path), None when the map names none.
-fn checkout(project: &str) -> Option<String> {
-    Some(repo_path(&sys::project_map(), project)).filter(|d| !d.is_empty())
 }
 
 /// A program run in `dir` (none: this process's cwd), stdout read, stderr dropped.

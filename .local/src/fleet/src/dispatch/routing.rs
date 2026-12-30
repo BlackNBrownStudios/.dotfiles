@@ -91,11 +91,6 @@ pub(super) fn tagged(it: &Value, tag: &str) -> bool {
     tags(it).split_whitespace().any(|t| t == tag)
 }
 
-/// A canary replays a merged PR and opens none: an eval, not work.
-pub(super) fn is_canary(it: &Value) -> bool {
-    it.at("from").as_str() == Some("canary")
-}
-
 /// The harness an item ran on, claude when it names none.
 pub(super) fn agent(it: &Value) -> String {
     let a = key_text(it, "agent");
@@ -114,18 +109,14 @@ fn pinned(it: &Value) -> bool {
 
 /// The last run's thread and rollout, when a start of the item on `h` takes it up instead of
 /// starting cold: the harness resumes, the last run was on it, its rollout is under `threads`, and
-/// the item has no PR (the fix-ci brief owns a PR's red) and is no canary, which is scored fresh.
+/// the item has no PR (the fix-ci brief owns a PR's red).
 pub(super) fn last_thread(
     map: &Value,
     it: &Value,
     h: &str,
     threads: &Path,
 ) -> Option<(String, PathBuf)> {
-    if !ladder::harness_flag(map, h, "resume")
-        || agent(it) != h
-        || !key_text(it, "pr").is_empty()
-        || is_canary(it)
-    {
+    if !ladder::harness_flag(map, h, "resume") || agent(it) != h || !key_text(it, "pr").is_empty() {
         return None;
     }
     ladder::item_rollout(it, ladder::launcher_of(map, h), threads)
@@ -192,7 +183,7 @@ impl Router {
 
     /// Why the item's tier is over the harness's `max_tier` in the map, its trust ceiling until its
     /// runs score beside claude's (raising it is the human's promotion step). None when it names no
-    /// max_tier, the item is a canary, or a sandboxed harness takes it as a trainee row, whose diff a
+    /// max_tier, or a sandboxed harness takes it as a trainee row, whose diff a
     /// review lands or rejects. Why: the human held unscored harnesses off anything critical
     /// (2026-11-12).
     fn tier_why(&self, h: &str, it: &Value) -> Option<String> {
@@ -206,10 +197,7 @@ impl Router {
         };
         let tier = self.tier(it);
         let sandboxed = || !self.sources.text(h, "sandbox").is_empty();
-        if is_canary(it)
-            || tier <= max
-            || (sandboxed() && self.sources.trainee_why(&self.gate, it, h).is_none())
-        {
+        if tier <= max || (sandboxed() && self.sources.trainee_why(&self.gate, it, h).is_none()) {
             return None;
         }
         Some(format!(
@@ -247,7 +235,7 @@ impl Router {
         if !pinned && self.tier(it) == 3 && tagged(it, "red") {
             needs.push("code_review");
         }
-        if !is_canary(it) && self.opens_pr(it) {
+        if self.opens_pr(it) {
             if *map == Value::Null {
                 return Some(format!(
                     "{f} is unreadable, so its capabilities are unknown"
@@ -282,18 +270,15 @@ impl Router {
     }
 
     /// Why a sandboxed harness cannot run the item. Its run sees its worktree alone (no skills,
-    /// queue, gh or push), so it takes a canary item that names its task, a row of a class model-lane
-    /// promoted the pair for (with a model `m`), or a trainee row: fleet-dispatch runs the canary
-    /// steps, the direct landing or the review hand-off around the run.
+    /// queue, gh or push), so it takes a row of a class model-lane promoted the pair for (with a
+    /// model `m`), or a trainee row: fleet-dispatch runs the direct landing or the review hand-off
+    /// around the run.
     pub(super) fn sandbox_why(&self, it: &Value, h: &str, m: &str, v: &Value) -> Option<String> {
-        if is_canary(it) && !key_text(it, "canary").is_empty() {
-            return None;
-        }
         if !m.is_empty() && self.sources.direct_why(&self.gate, it, h, m, v).is_none() {
             return None;
         }
         let why = self.sources.trainee_why(&self.gate, it, h)?;
-        Some(format!("runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and {why}"))
+        Some(format!("runs in a sandbox that sees its worktree alone, so it takes only a class promoted for it or a trainee row, and {why}"))
     }
 
     /// Whether the harness can run a plan item: a pane that waits on the human at its plan, or a
@@ -756,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    fn a_max_tier_holds_every_row_past_it_but_a_canary() {
+    fn a_max_tier_holds_every_row_past_it() {
         let r = router();
         let t2 = v(r##"{"slug":"x","type":"fix","title":"t","tags":"tier2"}"##);
         assert!(r
@@ -765,10 +750,6 @@ mod tests {
             .starts_with("it takes tier 1 work at most (max_tier in M"));
         assert_eq!(r.tier_why("low", &v(ITEM)), None);
         assert_eq!(r.tier_why("codex", &t2), None);
-        assert_eq!(
-            r.tier_why("low", &v(r#"{"from":"canary","tags":"tier2"}"#)),
-            None
-        );
         assert_eq!(
             r.tier_why("bad", &v(ITEM)).unwrap(),
             "its max_tier in M is not 1, 2 or 3"
@@ -789,12 +770,8 @@ mod tests {
             "it lacks the unity_gate capability (capabilities in M): the CI gate line"
         );
         assert_eq!(r.needs_why("gated", &arena, false), None);
-        // NEGATIVE CONTROL: another project, a verify row that only reports, and a canary open no such PR
-        for it in [
-            ITEM,
-            r#"{"project":"arena","type":"verify","title":"t"}"#,
-            r#"{"project":"arena","type":"fix","title":"t","from":"canary"}"#,
-        ] {
+        // NEGATIVE CONTROL: another project and a verify row that only reports open no such PR
+        for it in [ITEM, r#"{"project":"arena","type":"verify","title":"t"}"#] {
             assert_eq!(r.needs_why("codex", &v(it), false), None, "{it}");
         }
         r.matrix = None;
@@ -852,14 +829,12 @@ mod tests {
     }
 
     #[test]
-    fn a_sandboxed_harness_takes_a_canary_that_names_its_task() {
+    fn a_sandboxed_harness_refuses_a_row_no_class_or_trainee_gate_gives_it() {
         let r = router();
-        let why = |it: &str| r.sandbox_why(&v(it), "boxed", "m", &Value::Null);
-        assert_eq!(why(r#"{"from":"canary","canary":"c1"}"#), None);
-        assert!(why(r#"{"from":"canary"}"#)
+        assert!(r
+            .sandbox_why(&v(ITEM), "boxed", "m", &Value::Null)
             .unwrap()
             .starts_with("runs in a sandbox that sees its worktree alone"));
-        assert!(why(ITEM).is_some());
     }
 
     #[test]

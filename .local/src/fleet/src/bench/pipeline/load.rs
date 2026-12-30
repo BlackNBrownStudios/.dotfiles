@@ -120,6 +120,14 @@ fn passes_at(p: Option<&Path>, t: i64) -> Option<Vec<(i64, Value)>> {
     )
 }
 
+/// The board feed's open agent rows with no session or PR on them (`BoardCount`: `open` less
+/// `working`); null while its groups are not known.
+fn not_worked(board: &Value) -> Value {
+    let n = |v: &Value| v.as_f64();
+    let rest = n(board.at("open")).zip(n(board.at("sorted").at("working")));
+    json::num_or_null(rest.map(|(open, working)| open - working))
+}
+
 /// The snapshot over `src`, or why the pipeline cannot be read.
 pub fn json(src: &Sources) -> Result<Value, String> {
     let bad = |why: &str| {
@@ -152,9 +160,7 @@ pub fn json(src: &Sources) -> Result<Value, String> {
             _ => None,
         },
         inbox,
-        backlog: Some(feed.at("totals").at("board").at("not_started"))
-            .filter(|v| v.as_f64().is_some())
-            .map_or(Value::Null, Value::clone),
+        backlog: not_worked(feed.at("totals").at("board")),
         record: first_where(src.record, |v| matches!(v.at("steps"), Value::Arr(_))),
         verdicts: all(src.verdicts),
         headroom: first_where(src.headroom, |v| matches!(v, Value::Obj(_))),

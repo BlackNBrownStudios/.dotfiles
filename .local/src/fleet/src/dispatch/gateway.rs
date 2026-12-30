@@ -449,7 +449,7 @@ impl Start<'_> {
             "AGENT_QUEUE_ITEM={} env -u LITELLM_MASTER_KEY -u OPENAI_API_KEY -u CODEX_API_KEY {} agent-codex {verb} -m {} --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust --skip-git-repo-check",
             q(&self.slug), self.run_head(), q(&self.id)
         );
-        // An item's effort (a canary lane's) overrides config.toml's.
+        // An item's effort overrides config.toml's.
         let effort = key_text(self.it, "effort");
         if !effort.is_empty() {
             cmd += &format!(" -c model_reasoning_effort={}", q(&effort));

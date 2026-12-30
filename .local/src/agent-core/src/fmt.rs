@@ -118,6 +118,23 @@ pub fn age(secs: i64) -> String {
     }
 }
 
+/// An age that names under a minute and counts weeks past a week: `now`, `9m`, `3h`, `2d`, `5w`,
+/// as the sessions tables print it.
+pub fn age_weeks(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 60 => "now".into(),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s if s < 604_800 => format!("{}d", s / 86_400),
+        s => format!("{}w", s / 604_800),
+    }
+}
+
+/// A ratio as a whole percent, or - when it is unread.
+pub fn pct(v: Option<f64>) -> String {
+    v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))
+}
+
 /// The noun for `n`: `fix` for one, else its own plural (`fixes`), for text that puts words
 /// between the number and the noun (`3 beta checks`).
 pub fn noun<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {

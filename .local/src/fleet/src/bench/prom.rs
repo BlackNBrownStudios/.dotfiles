@@ -242,7 +242,7 @@ fn chain_gauges(out: &mut String, pl: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_chain_age_ratio",
-        "Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.",
+        "Each step's age p90 over its bound (step_age_bound: inbox, running and review); past 1 is a bottleneck.",
         by(&steps, "step", "ratio"),
     );
     gauge(out, "agent_chain_score", "Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.", both("score"));

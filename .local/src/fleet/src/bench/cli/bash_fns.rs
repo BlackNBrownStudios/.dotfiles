@@ -6,13 +6,12 @@
 //! prints.
 
 use super::{
-    flags_only, need, print, print_lines, stdin_value, stdin_values, text_of, values_of, whole,
-    Call, Fail,
+    flags_only, need, print, stdin_value, stdin_values, text_of, values_of, whole, Call, Fail,
 };
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs;
 use crate::bench::waits;
-use crate::bench::{kpi, prio, prom, scorecard};
+use crate::bench::{kpi, prio, prom};
 use fleet_base::json::Value;
 
 /// The ops; false for an op that is not one.
@@ -89,16 +88,6 @@ fn band1(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "prio-defaults" => prio_defaults(c)?,
         "local-figures" => local_figures(c)?,
-        "claimed" => {
-            flags_only(c, &[])?;
-            let rows = stdin_values()?;
-            print_lines(
-                &rows
-                    .into_iter()
-                    .filter(scorecard::claimed)
-                    .collect::<Vec<_>>(),
-            )?;
-        }
         _ => return Ok(false),
     }
     Ok(true)

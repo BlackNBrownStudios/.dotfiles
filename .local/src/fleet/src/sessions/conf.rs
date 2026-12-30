@@ -27,13 +27,6 @@ mod vocab {
     pub const BUCKET_IN_PROGRESS: [&str; 3] = ["WORKING", "NEEDS", "STALLED"];
 }
 
-/// A weekly canary eval item's slug, as the deleted canary command named it (ar-12044): canary-<id>-<ISO week>, then the
-/// lane for any lane but the baseline: -<harness>[-<model>], or -<model> alone for a claude lane with
-/// a model, each with an effort's first two letters. canary_open (bucket.rs) tests it, for the
-/// bucket's wording and the item's `canary` in the state document (row.rs row_item), which the
-/// shepherd's takeover reads.
-pub(crate) const CANARY_SLUG_RE: &str = r"^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$";
-
 /// The Playwright browsers the tick closes (browsers.rs): idle this long, then the least recently used
 /// beyond AGENT_BROWSER_CAP. Idle is the newest write to the profile's history, cookies or
 /// session store. The human's ask, 2026-11-30: 1h idle; revisit if a window closes mid-task.
@@ -111,7 +104,7 @@ pub struct Conf {
     sync: String,
     assess: String,
     main_cache: String,
-    lib_dir: String,
+    worktrees: String,
     panel_secs: String,
     map: String,
     gated_re: String,
@@ -175,7 +168,7 @@ impl Conf {
             sync: env_set("SCHEDULES_SYNC").unwrap_or_else(|| bin("schedules-sync")),
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
             main_cache: ENV.value("MAIN_CACHE"),
-            lib_dir: text(local.join("lib")),
+            worktrees: crate::checkout_work::worktrees(),
             panel_secs: ENV.value("_FH_PANEL_SECS"),
             map: ENV.value("SO_PROJECT_MAP"),
             gated_re: ENV.value("BOARD_GATED_RE"),
@@ -230,7 +223,7 @@ impl Conf {
             slot_label: &self.slot_label,
             queue_label: &self.queue_label,
             map: &self.map,
-            lib_dir: &self.lib_dir,
+            worktrees: &self.worktrees,
             gated_re: &self.gated_re,
         })
     }
@@ -253,7 +246,6 @@ impl Conf {
             stale_min: whole("FLEET_SHELL_STALE_MIN", &self.shell_stale)?,
             hung: self.hung.clone(),
             ended: self.ended.clone(),
-            canary: CANARY_SLUG_RE.to_string(),
         })
     }
 
@@ -339,11 +331,6 @@ impl Conf {
                 grace_min: BROWSER_GRACE_MIN,
             },
         })
-    }
-
-    /// Where the shared bash libs are, for the checkout reads held.rs makes outside a pass.
-    pub fn lib_dir(&self) -> &str {
-        &self.lib_dir
     }
 
     pub fn edit_re(&self) -> &str {

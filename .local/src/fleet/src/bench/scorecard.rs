@@ -55,7 +55,12 @@ fn lines(v: impl IntoIterator<Item = String>) -> String {
 
 /// cmd_headline's line: the window's sessions, ticks, waits and stalls, the ETAs scored in it and
 /// the CI reds of the PRs merged in it.
-fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<String, String> {
+pub(crate) fn headline(
+    win: &str,
+    w: &[Value],
+    scores: &[Value],
+    ci: &[Value],
+) -> Result<String, String> {
     let w: Vec<&Value> = w.iter().collect();
     let mut out = format!(
         "bench {win}h: {} sessions, {} phases ticked, {}h waiting on you, {}h stalled, ",
@@ -102,7 +107,7 @@ fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<St
 
 /// session_rows: one compact object per window session, most working time first, joined to its
 /// newest outcome, its spend in the window and its CI reds.
-fn session_rows(w: &[Value], outcomes: &Value, spend: &Value, ci: &[Value]) -> String {
+pub(crate) fn session_rows(w: &[Value], outcomes: &Value, spend: &Value, ci: &[Value]) -> String {
     let red: HashMap<String, Value> =
         json::group_by(ci.iter().collect(), |r| r.at("session_id").clone())
             .into_iter()
@@ -765,9 +770,8 @@ impl Time<'_> {
 }
 
 /// The ops this module answers; cli dispatches each here.
-pub(super) const OPS: [&str; 7] = [
-    "headline",
-    "session-rows",
+pub(super) const OPS: [&str; 6] = [
+    "spend",
     "depth-table",
     "session-time",
     "windows",
@@ -793,15 +797,9 @@ fn arg_json(c: &Call, flag: &str) -> Result<Value, Fail> {
 
 fn show_op(c: &Call) -> Result<String, Fail> {
     Ok(match c.op.as_str() {
-        "headline" => {
-            flags_only(c, &["--win", "--stats", "--scores", "--ci"])?;
-            let (w, sc, ci) = (rows(c, "--stats")?, rows(c, "--scores")?, rows(c, "--ci")?);
-            headline(need(c, "--win")?, &w, &sc, &ci).map_err(Fail::Read)?
-        }
-        "session-rows" => {
-            flags_only(c, &["--stats", "--outcomes", "--spend", "--ci"])?;
-            let (o, spend) = (first_at(c, "--outcomes")?, first_at(c, "--spend")?);
-            session_rows(&rows(c, "--stats")?, &o, &spend, &rows(c, "--ci")?)
+        "spend" => {
+            flags_only(c, &["--now"])?;
+            super::native::spend_by_session(whole(c, "--now")?).to_json() + "\n"
         }
         "depth-table" => {
             flags_only(c, &["--rows"])?;

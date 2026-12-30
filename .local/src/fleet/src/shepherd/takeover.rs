@@ -14,10 +14,6 @@
 //! reaches it, so it needs no nudge mark: quiet `--takeover-min` is enough, and it is closed with
 //! no idle prompt, having none and no draft to lose. Its work is checked like any other's, so a
 //! dirty tree pages the human (ar-9347).
-//! A canary eval's row (its item's `canary` in the state doc) is closed with no branch, tree or
-//! push check: it runs on a detached HEAD by design, and its diff is a throwaway the score puts
-//! aside, not work to save. reap then settles its item by its asks, else failed. 6 of the 7 "no
-//! branch of its own" pages from 11-20 to 12-07 were canaries, 7h of one trip (ar-5878).
 
 use super::ledger::note;
 use super::rows::{self, clean, gateway_run, Doc};
@@ -45,9 +41,6 @@ fn blocker(ctx: &Ctx, row: &Row, ledger: &str) -> Result<Option<String>, Unreach
     let why = |s: &str| Ok(Some(s.to_string()));
     if row.item == "-" {
         return why("no queue item owns it, so no agent would take it over");
-    }
-    if row.canary != "-" {
-        return Ok(None);
     }
     if matches!(row.branch.as_str(), "-" | "main" | "master" | "HEAD") {
         return why("it holds no branch of its own");
@@ -177,7 +170,6 @@ struct Row {
     cwd: String,
     dirty: String,
     item: String,
-    canary: String,
     headless: bool,
     host: String,
 }
@@ -210,7 +202,6 @@ fn takeover_rows(doc: &Doc) -> Vec<Row> {
                 cwd: field(r.at("cwd"), "-"),
                 dirty: field(r.at("dirty"), "x"),
                 item: field(r.at("item").at("slug"), "-"),
-                canary: field(r.at("item").at("canary"), "-"),
                 headless: gateway_run(r),
                 host: sys::pane_host(&target).to_string(),
                 target,
@@ -311,20 +302,12 @@ fn hand_over(
         return Err(format!("closing its window failed (exit {rc})"));
     }
     let (target, idle) = (&row.target, row.idle);
-    if row.canary != "-" {
-        let _ = sys::append(
-            file,
-            &format!("close\t{}\t{start}\t{}\n", row.canary, row.sid),
-        );
-        note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; canary {} has no work to save, reap settles it", row.canary));
-    } else {
-        let n = closes_of(ledger, &row.branch);
-        let _ = sys::append(
-            file,
-            &format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
-        );
-        note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; item {} takes branch {} over (try {} of {})", row.item, row.branch, n + 1, ctx.takeover_tries));
-    }
+    let n = closes_of(ledger, &row.branch);
+    let _ = sys::append(
+        file,
+        &format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
+    );
+    note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; item {} takes branch {} over (try {} of {})", row.item, row.branch, n + 1, ctx.takeover_tries));
     Ok(true)
 }
 
@@ -408,14 +391,8 @@ mod tests {
         assert_eq!(r.len(), 1, "the un-nudged row is not one");
         let r = &r[0];
         assert_eq!(
-            (
-                r.idle,
-                r.host.as_str(),
-                r.dirty.as_str(),
-                r.cwd.as_str(),
-                r.canary.as_str()
-            ),
-            (70, "razer", "0", "-", "-")
+            (r.idle, r.host.as_str(), r.dirty.as_str(), r.cwd.as_str()),
+            (70, "razer", "0", "-")
         );
         assert_eq!(
             (r.fact.as_str(), r.item.as_str(), r.headless),
