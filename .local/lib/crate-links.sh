@@ -170,10 +170,10 @@ deploy_key() {
 
 # deploy_runs <owner/repo> <key> -> "<run id> <commit>" of each run holding deploy-bin-<key>, newest first. Only a run of
 # the repo's main or its merge queue: any pull request's, a fork's too, can upload an artifact by this name. A queue run
-# can still be of a commit that never reached main, so a caller checks the commit.
+# can still be of a commit that never reached main, so a caller checks the commit. Fails as gh does.
 deploy_runs() {
   timeout 60 gh api "repos/$1/actions/artifacts?name=deploy-bin-$2&per_page=30" --jq '.artifacts[]
     | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)
-    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' 2>/dev/null
+    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"'
 }
 # Rust or bash: Bash: bootstrap, the installer sources it before the stow, and autopull and dotfiles-deploy use it to build and link the crate fronts that do not exist yet | carried by: stays | system: dispatch

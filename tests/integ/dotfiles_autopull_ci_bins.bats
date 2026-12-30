@@ -180,6 +180,46 @@ no_load() {
   assert_equal "$(cat "$PUB/f")" v1
 }
 
+@test "a merge that changes how the build is named is found by its new name, so a machine that waits for CI moves onto it" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  add_upstream pub .local/lib/crate-links.sh 'deploy_key() { echo renamed; }'
+  merge pub v2
+  mkdir -p "$SANDBOX/artifact/deploy-bin-renamed"
+  printf '#!/bin/sh\necho CI\n' >"$SANDBOX/artifact/deploy-bin-renamed/agent-queue"
+  run "$PULL" --now "$PUB"
+  assert_line "~: installed agent-queue (CI's build)"
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
+@test "a gh that fails is named, not taken for a build CI has not made" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  merge pub v2
+  printf '#!/bin/sh\nexit 4\n' >"$SANDBOX/bin/gh"
+  run "$PULL" --now "$PUB"
+  assert_line --partial "(gh could not list CI's builds, exit 4)"
+  assert_equal "$(cat "$PUB/f")" v1
+}
+
+@test "DOTFILES_COMPILE=no on a machine CI builds nothing for is passed over, so it still moves" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  compile_no
+  printf '#!/bin/sh\n[ "$*" = -sm ] && echo "Linux aarch64" || exec /usr/bin/uname "$@"\n' >"$SANDBOX/bin/uname"
+  chmod +x "$SANDBOX/bin/uname"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
 # a bare ci_build of origin's main, with the script's globals and libs
 ci_build_alone() {
   # shellcheck source=/dev/null

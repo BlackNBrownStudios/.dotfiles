@@ -17,7 +17,10 @@ CI_BINS_MISS='' # the key this pass found no build of, so its other crates do no
 # used, so a fetch beside this one prunes another.
 ci_build() {
   local key
-  key=$(deploy_key "${REPOS[0]}" "$1") || { CI_BINS_WHY="${1:0:8} lists no Rust inputs"; return 1; }
+  # By <rev>'s own rules, as CI named it: by this checkout's, a merge that changes them would never be found here, so a
+  # machine that waits for CI's build would never move onto the new ones. They are main's, which the pass is about to run.
+  # shellcheck disable=SC1090
+  key=$(. <(git -C "${REPOS[0]}" show "$1:.local/lib/crate-links.sh" 2>/dev/null) && deploy_key "${REPOS[0]}" "$1") || { CI_BINS_WHY="${1:0:8} lists no Rust inputs"; return 1; }
   CI_BINS_DIR="$BUILD_DIR/ci/$key"
   [ "$key" != "$CI_BINS_MISS" ] || return 1
   [ -d "$CI_BINS_DIR" ] || ci_fetch "$key" "$1" || { CI_BINS_MISS=$key; return 1; }
@@ -41,11 +44,12 @@ ci_has() {
 # ci_fetch <key> <rev> -> 0 with CI's build of <key> in CI_BINS_DIR. The run's commit must be <rev> or behind it: a queue
 # run of a pull request that was thrown out ran that request's own workflow.
 ci_fetch() {
-  local slug id sha run=''
+  local slug id sha runs run=''
   slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || { CI_BINS_WHY='the checkout has no GitHub origin'; return 1; }
+  runs=$(deploy_runs "$slug" "$1" 2>/dev/null) || { CI_BINS_WHY="gh could not list CI's builds, exit $?"; return 1; }
   while read -r id sha; do
     [ -z "$run" ] && git -C "${REPOS[0]}" merge-base --is-ancestor "$sha" "$2" 2>/dev/null && run=$id
-  done < <(deploy_runs "$slug" "$1")
+  done <<<"$runs"
   [ -n "$run" ] || { CI_BINS_WHY='CI has no build of it yet'; return 1; }
   mkdir -p "$BUILD_DIR/ci"
   # The pass and the after round hold locks of their own, so both can be here. No flock (macOS): CI builds nothing for it.
@@ -121,8 +125,9 @@ ci_waits() {
 }
 
 # compiles_here -> false on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries
-# or keeps the ones on disk, and never runs cargo. --build, the installer's own request, still compiles.
+# or keeps the ones on disk, and never runs cargo. --build, the installer's own request, still compiles, and so does any
+# machine but an x86_64 Linux one, whatever its machine.env says: CI builds for no other, so it would wait for good.
 compiles_here() {
-  [ -n "$BUILD_NAMES" ] || [ ! -r "$MACHINE_ENV" ] || [ "$(. "$MACHINE_ENV" >/dev/null 2>&1; printf '%s' "${DOTFILES_COMPILE:-}")" != no ]
+  [ -n "$BUILD_NAMES" ] || [ "$(uname -sm)" != 'Linux x86_64' ] || [ ! -r "$MACHINE_ENV" ] || [ "$(. "$MACHINE_ENV" >/dev/null 2>&1; printf '%s' "${DOTFILES_COMPILE:-}")" != no ]
 }
 # Rust or bash: Bash: bootstrap, it installs the Rust tools themselves, on a host with none yet or with a broken one, so it cannot need one | carried by: stays | system: dispatch
