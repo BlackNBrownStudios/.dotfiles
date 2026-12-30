@@ -87,16 +87,6 @@ fn row(r: &Pipeline, now: i64) -> Row {
     }
 }
 
-fn head(name: &str) -> Head {
-    Head {
-        name: Shown::title(name),
-        count: None,
-        tone: Tone::Plain,
-        says: None,
-        fold: None,
-    }
-}
-
 /// The list under its view, with errors and an empty state that distinguishes a filtered list.
 pub fn list(p: &Pipelines, view: &View) -> Section {
     let (rows, mut summary) = view.summary(&p.rows);
@@ -111,14 +101,13 @@ pub fn list(p: &Pipelines, view: &View) -> Section {
         id: LIST_ID,
         hint: "search, or repo:unity-core-playground trigger:cron nightly:on",
         head: Some(Head {
-            count: Some(if summary.shown == summary.total {
-                summary.total.to_string()
-            } else {
-                format!("{} of {}", summary.shown, summary.total)
-            }),
-            tone: if p.red > 0 { Tone::Bad } else { Tone::Plain },
+            count: Some(summary.count()),
             says: Some(p.summary.clone()),
-            ..head("Pipelines")
+            ..Head::new(
+                "Pipelines",
+                if p.red > 0 { Tone::Bad } else { Tone::Plain },
+                None,
+            )
         }),
         rows: rows.iter().map(|r| row(r, p.at)).collect(),
         cols: cols(),
@@ -192,7 +181,11 @@ pub fn detail(d: &Detail, view: &View, page: usize, now: i64) -> Section {
     parts.push(Part::table(runs_table(d, view, page, now)));
     Section {
         id: "pipeline-detail",
-        head: Some(head(&format!("{} / {}", r.project, r.pipeline.full()))),
+        head: Some(Head::new(
+            &format!("{} / {}", r.project, r.pipeline.full()),
+            Tone::Plain,
+            None,
+        )),
         parts,
     }
 }
@@ -209,7 +202,7 @@ fn runs_table(d: &Detail, view: &View, page: usize, now: i64) -> Table {
         pre: RUNS_PRE,
         id: "prun",
         hint: "search a run's title, or result:failure branch:main",
-        head: Some(head("Last runs")),
+        head: Some(Head::new("Last runs", Tone::Plain, None)),
         cols: vec![
             Col::new("started", "STARTED", false, 1),
             Col::new("result", "RESULT", false, 0),
