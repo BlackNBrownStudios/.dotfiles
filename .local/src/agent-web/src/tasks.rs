@@ -319,17 +319,7 @@ fn staged(
         "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
     });
     if stage == "inbox" {
-        let lines = inbox_rows(r, &kept);
-        v["page"] = json!([Section {
-            id: "inbox",
-            head: None,
-            parts: vec![Part::table(hub_core::flow::inbox::table(
-                &lines,
-                Some(table),
-                &Default::default(),
-                now.timestamp()
-            ))]
-        }]);
+        v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
     } else if !put_table(&mut v, stage, &kept, table, only, cands, now) {
         return Some(v);
     }
@@ -363,6 +353,20 @@ fn put_table(
             }]);
             true
         }
+    }
+}
+
+fn inbox_section(r: &Read, kept: &[&Row], view: table::Summary, now: i64) -> Section {
+    let lines = inbox_rows(r, kept);
+    Section {
+        id: "inbox",
+        head: None,
+        parts: vec![Part::table(hub_core::flow::inbox::table(
+            &lines,
+            Some(view),
+            &Default::default(),
+            now,
+        ))],
     }
 }
 
