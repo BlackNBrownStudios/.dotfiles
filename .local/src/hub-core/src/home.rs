@@ -412,6 +412,7 @@ impl crate::table::Row for Need {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["kind", "project", "waited"];
+    const STATUS: &'static str = "kind";
 
     fn val(&self, col: &str) -> crate::table::Val {
         use crate::table::Val;

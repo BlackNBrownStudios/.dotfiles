@@ -498,6 +498,7 @@ impl Row for SprintRow {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["outcome", "pts"];
+    const STATUS: &'static str = "outcome";
 
     fn val(&self, col: &str) -> Val {
         let text = Val::word;

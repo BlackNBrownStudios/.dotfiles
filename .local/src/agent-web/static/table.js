@@ -443,7 +443,7 @@ function tblReads(tables, o = {}) {
   });
 }
 
-// A phone row: lead, glance (unless it is empty), the rest on a tap. tblHead wrote each column's role on its header; each
+// A phone row card (web-kit .kb-rowcard): title, state, facts (a blank one left out), buttons, the rest on a tap. tblHead wrote each column's role on its header; each
 // draw is plain innerHTML, so every table the page gains is stamped from its own headers. A row with
 // another cell count (a detail, a colspan) is left as it is, and a table with no lead keeps its columns.
 const TBL_OPENS = "tr.jr, tr.wr, tr.qr, tr.prop, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
@@ -457,17 +457,25 @@ function tblStamp(table) {
   for (const tr of rows) {
     if (tr.cells.length !== heads.length || tr.dataset.phone === "filters") continue;
     tr.dataset.phone = "row";
+    tr.classList.add("kb-rowcard");
+    let facts = 0, last = null;
     [...tr.cells].forEach((td, i) => {
-      // A control is never hidden: a row's detail need not repeat its buttons.
+      // A control is never hidden: a row's detail need not repeat its buttons. It goes to the card's foot,
+      // unless its column is the title or the state.
       const control = td.querySelector("button, select, input");
-      td.dataset.role = heads[i].dataset.role || (control ? "glance" : "rest");
+      const role = heads[i].dataset.role;
+      td.dataset.role = role === "lead" || role === "status" ? role : control ? "act" : role || "rest";
       td.dataset.label = heads[i].dataset.label ?? heads[i].textContent.trim();
       if ("named" in heads[i].dataset) td.dataset.named = "";
-      // A glance with nothing in it ("-") is not drawn: a row of "phase - PRs -" reads the same as every other.
+      // A cell with nothing in it ("-") is not drawn: a row of "phase - PRs -" reads the same as every other.
       // A cell drawn as a picture (a dot, an icon) has no text and is not empty.
-      if (td.dataset.role === "glance" && !control && /^-?$/.test(td.textContent.trim()) && !td.querySelector("img, svg, textarea, :empty")) td.dataset.empty = "";
+      if (role !== "lead" && !control && /^-?$/.test(td.textContent.trim()) && !td.querySelector("img, svg, textarea, :empty")) td.dataset.empty = "";
       else delete td.dataset.empty;
+      delete td.dataset.last;
+      if (td.dataset.role === "glance" && !("empty" in td.dataset)) { facts++; last = td; }
     });
+    if (last) last.dataset.last = "";
+    tr.style.setProperty("--facts", Math.max(facts, 1));
     if (tblExpanded.has(tr.textContent)) tr.classList.add("tx");
   }
 }

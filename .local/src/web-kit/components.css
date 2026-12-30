@@ -46,4 +46,30 @@ button.kb-tile:hover, a.kb-tile:hover { border-color: var(--c, var(--accent)); }
 /* Phone width: the one breakpoint ui.css's dialog uses. Tiles already wrap to the screen. */
 @media (max-width: 760px) {
   .kb-card { padding: var(--sp-3); }
+
+  /* A row card: one record of a list on a phone (ui.md rule 9). A table row or a button carries the class and
+     each child its data-role, so every list puts the same thing in the same place: `lead` the title, top left, two
+     lines at most; `status` the state pill, top right; `glance` the facts, one muted line, --facts of them; `act`
+     the buttons, a foot row; `rest` waits for .tx, the card opened in place, which shows every column in full as
+     a label (data-label) and its value. data-named words a fact with its label, data-empty hides a blank one. */
+  .kb-rowcard { display: grid; grid-template-columns: repeat(var(--facts, 1), fit-content(45%)) minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-3); align-items: center; box-sizing: border-box; width: 100%; min-height: 44px; margin: 0 0 var(--sp-2); padding: var(--sp-3); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); color: var(--ink); font: var(--fs-md)/1.4 var(--sans); text-align: left; }
+  .kb-rowcard:is(.on, .sel) { border-color: var(--accent); background: var(--accent-bg); }
+  .kb-rowcard > :is(td, span)[data-role] { display: block; min-width: 0; max-width: none; padding: 0; border: 0; background: none; text-align: left; }
+  .kb-rowcard > :is(td, span)[data-role=lead] { grid-area: 1 / 1 / 2 / -2; align-self: start; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font: 600 var(--fs-md)/1.4 var(--sans); color: var(--ink); }
+  .kb-rowcard > :is(td, span)[data-role=status] { grid-area: 1 / -2 / 2 / -1; align-self: start; display: flex; flex-direction: row-reverse; align-items: center; gap: var(--sp-1); white-space: nowrap; font: var(--fs-xs)/1.5 var(--sans); color: var(--muted); }
+  /* A state sent as a bare word gets the pill here; one that carries its own chip keeps it. */
+  .kb-rowcard > :is(td, span)[data-role=status]:not(:has(*)) { padding: var(--sp-half) var(--sp-2); border-radius: var(--radius-pill); background: color-mix(in srgb, currentColor 12%, transparent); font: 500 var(--fs-xs)/1.5 var(--sans); }
+  /* A title that is a button keeps its 44px tap and its row's one-line height. */
+  .kb-rowcard > :is(td, span)[data-role=lead]:has(button) { display: block; overflow: visible; }
+  .kb-rowcard > [data-role=lead] button { margin-block: calc(-1 * var(--sp-3)); }
+  .kb-rowcard > [data-role=lead] :has(> button) { overflow: visible; }
+  .kb-rowcard > :is(td, span)[data-role=glance] { grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-sm)/1.5 var(--sans); color: var(--muted); }
+  .kb-rowcard > :is(td, span)[data-role=glance][data-last] { grid-column: var(--facts, 1) / -1; }
+  .kb-rowcard > :is(td, span)[data-role=act] { grid-column: 1 / -1; white-space: normal; }
+  .kb-rowcard > :is(td, span)[data-named]:not([data-role=act])::before { content: attr(data-label) " "; color: var(--muted); }
+  .kb-rowcard:not(.tx) > :is(td, span)[data-role=rest], .kb-rowcard > :is(td, span)[data-role][data-empty] { display: none; }
+  .kb-rowcard.tx > :is(td, span)[data-role=lead] { display: block; overflow: visible; }
+  .kb-rowcard.tx > [data-role] :is(.c1, .c2, .c12) { display: block; max-width: none; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .kb-rowcard.tx > :is(td, span):is([data-role=glance], [data-role=rest]) { position: relative; grid-area: auto / 1 / auto / -1; padding-left: 8em; overflow: visible; white-space: normal; overflow-wrap: anywhere; font: var(--fs-sm)/1.5 var(--sans); color: var(--ink); }
+  .kb-rowcard.tx > :is(td, span):is([data-role=glance], [data-role=rest])::before { content: attr(data-label); position: absolute; left: 0; width: 7em; color: var(--muted); }
 }
