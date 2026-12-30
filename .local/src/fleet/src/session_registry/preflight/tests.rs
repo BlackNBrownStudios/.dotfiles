@@ -51,6 +51,7 @@ impl Fx {
             c.anchors = root.join("anchors");
             c.compact = root.join("compact");
             c.holds = root.join("holds");
+            c.orders = root.join("orders.md");
             c.daylog = root.join("daylog");
             c.hooks = root.join("hooks");
             c.build_scope = root.join("build-scope");
@@ -307,6 +308,48 @@ fn a_large_anchor_stays_under_the_budget_and_the_lessons_digest_is_named_not_log
         "{ctx}"
     );
     assert_eq!(fx.script.count("lessons log"), 0);
+}
+
+// -- fleet orders ---------------------------------------------------------------------------
+
+#[test]
+fn an_order_shows_until_its_end_and_a_policy_line_never() {
+    let fx = Fx::new("pf-orders");
+    let at = |s: i64| utc_iso(fx.c.now + s);
+    write(
+        &fx.p("orders.md"),
+        &format!(
+            "- 2026-11-02 human: a policy line\n- until {} | human: over\n- until {} | human: use the budget\n- until whenever | human: odd end\n",
+            at(-60),
+            at(3600)
+        ),
+    );
+    let ctx = fx.start();
+    assert!(ctx.contains("Fleet orders in force now"), "{ctx}");
+    assert!(
+        ctx.contains(&format!("  until {}: human: use the budget", at(3600))),
+        "{ctx}"
+    );
+    assert!(
+        ctx.contains("  (unreadable end time) human: odd end"),
+        "{ctx}"
+    );
+    assert!(
+        !ctx.contains("human: over") && !ctx.contains("a policy line"),
+        "{ctx}"
+    );
+}
+
+#[test]
+fn no_order_in_force_prints_no_block() {
+    let fx = Fx::new("pf-noorders");
+    assert!(!fx.start().contains("Fleet orders"));
+    let ended = utc_iso(fx.c.now - 1);
+    write(
+        &fx.p("orders.md"),
+        &format!("- until {ended} | human: over\n"),
+    );
+    assert!(!fx.start().contains("Fleet orders"));
 }
 
 // -- holds ----------------------------------------------------------------------------------

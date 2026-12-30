@@ -8,6 +8,7 @@
 mod anchor;
 mod first;
 mod holds;
+mod orders;
 mod sections;
 
 use std::io::IsTerminal;
@@ -37,6 +38,7 @@ pub(super) struct Ctx {
     pub anchors: PathBuf,
     pub compact: PathBuf,
     pub holds: PathBuf,
+    pub orders: PathBuf,
     pub daylog: PathBuf,
     pub reg: Option<project_map::Registry>,
     /// The fleet state document and its stale age, when both were found.
@@ -128,6 +130,7 @@ impl Ctx {
             anchors: store::path("anchors"),
             compact: store::path("compact"),
             holds: store::env_dir("AGENT_HOLD_DIR", "holds"),
+            orders: store::path("shepherd").join("orders.md"),
             daylog: store::path("daylog"),
             reg,
             state: None,
@@ -331,10 +334,11 @@ fn build_jobs(c: &Ctx) {
         .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
 }
 
-/// The title line, the holds that bind this session, a signed-out gh and the compaction banner.
+/// The title line, the holds that bind this session, the fleet orders in force, a signed-out gh and the compaction banner.
 fn header(c: &Ctx) -> String {
     let mut h = format!("=== Session Preflight: {} ===\n", c.project);
     h.push_str(&holds::block(c));
+    h.push_str(&orders::block(c));
     h.push_str(&sections::gh_signed_out(c));
     if c.source == "compact" {
         h.push_str(&sections::compacted(c));

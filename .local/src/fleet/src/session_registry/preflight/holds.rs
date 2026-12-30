@@ -153,7 +153,7 @@ impl Hold {
 
 /// A reason over 200 chars, cut at the last sentence end in its first 300 (one at least 40 chars
 /// in), else at a word.
-fn cut_reason(r: &str) -> String {
+pub(super) fn cut_reason(r: &str) -> String {
     let chars: Vec<char> = r.chars().collect();
     if chars.len() <= 200 {
         return r.into();
