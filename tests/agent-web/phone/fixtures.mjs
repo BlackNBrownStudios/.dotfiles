@@ -555,7 +555,7 @@ const alerts = {
       { kind: "ctl", ...vctl("flush", "", "2") },
       { kind: "table", pre: "p", id: "al-p", hint: "search, or priority:high", view: table(2, ["at", "priority", "title"], ["all", "page", "clear"], { priority: ["high", "default"] }),
         cols: vcols(["at", "priority", "title"], ["at"]), rows: rows(2, (i) => vrow([iso(ago(5 + i)), { v: pick(["high", "default"], i), tone: "dim" }, `Sentinel: ${TEXT[i]}`])), empty: shown("note", "No page matches.") },
-      { kind: "table", pre: "h", id: "al-h", hint: "search, or verb:tripped", view: table(3, ["when", "verb", "text"], ["all", "loud", "failed"], { verb: ["tripped"] }),
+      { kind: "table", pre: "h", id: "al-h", hint: "search, or verb:tripped", view: table(3, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["sentinel"], verb: ["tripped"] }),
         cols: vcols(["when", "verb", "text"], ["when"]), rows: rows(3, (i) => vrow([`${10 - i}:30`, { v: "tripped", tone: "dim" }, `Sentinel: ${TEXT[i]}`])), empty: shown("note", "No alert paged this week.") },
     ] },
   ],
