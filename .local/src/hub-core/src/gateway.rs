@@ -465,10 +465,7 @@ fn runner_row(c: &Ctx, f: &Conf, key: Option<&Key>) -> Consumer {
         consumer: f.runner.clone(),
         kind: "runner",
         priority: prio.clone(),
-        runs_on: match &f.resolve_error {
-            Some(_) => format!("{} (run not resolved)", f.harness),
-            None => format!("{} {model} via {route}", f.harness),
-        },
+        runs_on: format!("{} {model} via {route}", f.harness),
         ..Consumer::default()
     };
     let mut status = None;
@@ -510,11 +507,17 @@ fn runner_row(c: &Ctx, f: &Conf, key: Option<&Key>) -> Consumer {
     }
     let stopped = f.enabled && status.is_some();
     row.status = status.unwrap_or_else(|| "ok".into());
-    let why = match &f.resolve_error {
-        Some(e) => Some(format!("could not resolve: {e}")),
-        None => c.mismatch(&prio, key, team, src),
+    unresolved(finish(row, c.mismatch(&prio, key, team, src), stopped), f)
+}
+
+/// A runner whose `agentctl-run resolve` failed shows that, as its mismatch, in place of a default run.
+fn unresolved(row: Consumer, f: &Conf) -> Consumer {
+    let Some(e) = &f.resolve_error else {
+        return row;
     };
-    finish(row, why, stopped)
+    let mut row = finish(row, Some(format!("could not resolve: {e}")), false);
+    row.runs_on = format!("{} (run not resolved)", f.harness);
+    row
 }
 
 fn key_row(c: &Ctx, k: &Key, taken: &BTreeSet<&str>) -> Consumer {
