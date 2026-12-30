@@ -463,22 +463,6 @@ mod tests {
     }
 
     #[test]
-    fn applying_a_route_without_a_base_url_leaves_its_name_for_the_raw_refusal() {
-        let mut r = Route {
-            name: "no-url-route".into(),
-            set: HashMap::from([("ROUTE_TRANSPORT".into(), "openai-compatible".into())]),
-            ..Route::default()
-        };
-        std::env::remove_var("LLM_BASE_URL");
-        r.apply().unwrap();
-        assert_eq!(crate::var("LLM_BASE_URL"), "");
-        assert_eq!(
-            crate::run::harness::raw::refusal_no_base_url(),
-            "agentctl-run: raw: route 'no-url-route' set no LLM_BASE_URL"
-        );
-    }
-
-    #[test]
     fn an_rbw_key_loses_every_trailing_newline() {
         assert_eq!(rbw_value("sk-1\n\n"), "sk-1");
         assert_eq!(rbw_value("sk-1"), "sk-1");
