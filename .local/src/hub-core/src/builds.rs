@@ -148,6 +148,10 @@ pub struct Run {
     /// `running`, `queued`, `green`, `red` or `other` (cancelled, skipped).
     pub state: String,
     pub level: Level,
+    /// The project the repo is ([`Run::project`]), set by `settle`: the REPO cell, which a phone
+    /// card's one facts line cannot fit as `owner/repo`.
+    #[serde(rename = "project")]
+    pub project_name: String,
     /// When it started (queued: when it was created), unix seconds.
     pub started: i64,
     /// How long it ran; a queued run's wait; a running one's time so far.
@@ -243,18 +247,20 @@ pub struct RunKey {
 }
 
 impl Row for Run {
-    // `forge`, `event`, `title`, `id`, `pr` and `cost` filter without a column on the page: the first two
-    // are dropdowns, the third is the open row's heading, `id:=` is one run's record
-    // (`links::Kind::CiRun`) and `pr:=owner/repo#N` a PR's runs (`Kind::PrRuns`). `release` is the
-    // tag the run deployed or ran on (`release_graph`), `-` for the rest.
+    // `forge`, `event`, `id`, `pr` and `cost` filter without a column on the page: the first two
+    // are dropdowns, `id:=` is one run's record (`links::Kind::CiRun`) and `pr:=owner/repo#N` a
+    // PR's runs (`Kind::PrRuns`). `release` is the tag the run deployed or ran on (`release_graph`),
+    // `-` for the rest; `title` the change it ran on, a PR's or a commit's.
     const COLUMNS: &'static [&'static str] = &[
         "started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner",
-        "release", "forge", "event", "title", "id", "pr", "cost",
+        "release", "title", "forge", "event", "id", "pr", "cost",
     ];
     const STATES: &'static [&'static str] = &["all", "running", "queued", "red", "green"];
     const FACETS: &'static [&'static str] = &["repo", "forge", "event", "state"];
     const LEAD: &'static str = "workflow";
-    const GLANCE: &'static [&'static str] = &["state", "repo", "took"];
+    // A workflow runs on many changes, so its name alone repeats: the change it ran on is the fact
+    // that tells two `shell tests` cards apart; how long it took waits for a tap.
+    const GLANCE: &'static [&'static str] = &["state", "repo", "title"];
     const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
@@ -519,6 +525,7 @@ impl Run {
     /// (`created`, epoch seconds, when the ledger has no start) and how long it has taken.
     pub(crate) fn settle(&mut self, created: i64, now: i64) {
         self.state = state_of(&self.status, self.result.as_deref()).to_string();
+        self.project_name = self.project();
         self.level = match self.state.as_str() {
             "red" => Level::Bad,
             "queued" => Level::Warn,
