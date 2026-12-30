@@ -263,8 +263,10 @@ mod tests {
     #[test]
     fn the_head_counts_and_source_errors_are_said_not_hidden() {
         let j = fixture();
-        let mut v = JobsView::default();
-        v.history = Some("dream".into());
+        let v = JobsView {
+            history: Some("dream".into()),
+            ..JobsView::default()
+        };
         let top: Vec<String> = v
             .drawn(&j, Palette::default(), 120, false)
             .top
