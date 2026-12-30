@@ -8,10 +8,29 @@
 //! part calls is not here: its Rust twin is the op's own function (the call map in the plan lists them).
 
 use super::switch::{stub, Pass};
+use super::sys;
 
-stub! {
-/// lib/asks.sh:6 `ask_read`; called by P239, P290 (ask_show, epic_gaps_live, open_asks).
-"P231" ask_read(_pass: &mut Pass, _rest: &[&str]) -> Result<String, String> }
+/// lib/asks.sh `ask_read`: agent-ask's answer to these words, its stdout trimmed, its stderr dropped; fails on a
+/// nonzero exit. `$AGENT_ASK` when set (a test's stub, as ask/forqueue.rs posts), else agent-ask in this process.
+pub fn ask_read(_pass: &mut Pass, rest: &[&str]) -> Result<String, String> {
+    let (rc, out) = match crate::var("AGENT_ASK") {
+        a if !a.is_empty() => {
+            let r = sys::read(&[[a.as_str()].as_slice(), rest].concat(), Some(""));
+            (r.code, r.out)
+        }
+        _ => {
+            let r = crate::ask::TOOL.call(rest).run();
+            (r.rc, r.out.trim_end_matches('\n').to_string())
+        }
+    };
+    match rc {
+        0 => Ok(out),
+        _ => Err(format!(
+            "agent-ask {} exited {rc}",
+            rest.first().unwrap_or(&"")
+        )),
+    }
+}
 
 stub! {
 /// lib/settle.sh:671 `cmd_reap`; called by P238, P239 (cmd_run, main, run_paused).
@@ -38,10 +57,6 @@ stub! {
 "P231" reap_reset(_pass: &mut Pass) -> Result<String, String> }
 
 stub! {
-/// lib/reconcile.sh:219 `settle_answered_gates`; called by P239 (sheet_dead).
-"P231" settle_answered_gates(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
 /// lib/core.sh:271 `harness_launcher`; taken over from P239's core.sh, which only P231 calls (reap_once).
 "P231" harness_launcher(_pass: &mut Pass, _arg1: &str) -> Result<String, String> }
 
@@ -60,11 +75,3 @@ stub! {
 stub! {
 /// epics.sh:20 `reconcile_epics`; taken over from P239's epics.sh, which only P231 calls (reap_reconcile).
 "P231" reconcile_epics(_pass: &mut Pass) -> Result<i32, String> }
-
-stub! {
-/// lib/sheet.sh:28 `sheet_dead`; taken over from P239's sheet.sh, which only P231 calls (settle_answered_gates, settle_cancelled_gate, settle_other_answer, settle_routed_gate).
-"P231" sheet_dead(_pass: &mut Pass, _prof: &str, _p: &str, _id: &str, _g: &str, _why: &str, _board: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/sheet.sh:12 `sheet_join`; taken over from P239's sheet.sh, which only P231 calls (ask_failed_rows, sheet_rejoin).
-"P231" sheet_join(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str, _arg5: &str, _arg6: &str, _arg7: &str) -> Result<i32, String> }

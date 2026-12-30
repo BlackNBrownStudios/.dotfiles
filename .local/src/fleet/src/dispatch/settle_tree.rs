@@ -44,7 +44,6 @@ pub fn open_asks(pass: &mut Pass) -> Result<String, String> {
 }
 
 /// lib/settle.sh `ask_show`: the ask as agent-ask shows it, any answerer's; fails when there is none.
-#[allow(dead_code, reason = "P231 reap_once calls it")]
 pub(super) fn ask_show(pass: &mut Pass, id: &str) -> Result<String, String> {
     ask_read(pass, &["show", id])
 }

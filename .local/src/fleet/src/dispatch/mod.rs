@@ -142,6 +142,7 @@ pub mod kickpace;
 pub mod kickround;
 pub mod pass;
 pub mod reap;
+mod reconcile;
 pub mod restorepull;
 pub mod settle;
 mod settle_state;

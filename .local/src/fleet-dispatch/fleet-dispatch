@@ -105,8 +105,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/adopt.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/sheet.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/reconcile.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pass.sh"
@@ -437,43 +435,6 @@ HOST_BOOKED=''
 declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=() HOST_MEM=()   # -g: global when a test sources this inside a function
 
 # --- verbs ---------------------------------------------------------------------------
-
-# settle_answered_gates -- each open agent-board row gated #ask/<id>/<options> on an ask the human
-# answered with another option: that gate reads dead (load_gates), so nothing promotes the row, and
-# since the queue stopped holding (ar-3121) nothing else settled it either (2026-11-18: consoles-p3
-# kept held, dept-tabs-p6-posthog skipped, both rows sat behind dead gates). An answer that says to skip
-# the work (SETTLE_SKIP_RE), or picks an option whose option_notes meaning opens with a skip (a pick is
-# stored as its slug: gbLMPs' "b" was "skip the live check for now"), drops the row when the human gave it,
-# the answer and that meaning as its why. Only the human drops a row (P15, ar-7844), so a skip from the
-# judge, a hold or an agent joins the decision sheet as any other answer does. Any other answer only says
-# not this way or not yet, so the row joins its board's decision sheet, recommended sheet, the answer as its
-# why (plan naur P4: the human decides it with the rest, never an unfile). An answered decision sheet is settled line by
-# line (settle_sheet_line). A missing ask
-# stays for starved (stuck_rows) and a person. A gate on an open ask that names an option the ask does not offer
-# (#ask/<id>/done on run|skip) never clears, so its row joins the sheet as the answered ones do (ar-11937). A cancelled ask (nobody decided: agent-ask drop has no
-# actor, ar-3863, 2026-11-19) cancelled because it joined an older ask, or as a duplicate of an answered
-# one, moves its rows' gate to that ask. Any other cancel
-# sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a
-# done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
-# the ask is posed again (repose_ask) and the row gated on the new one, unless the cancel says it is moot or its
-# premise gone: then the gate comes off and the row goes on (cancelled_moot, ar-10072); a cancelled decision sheet's
-# rows join the board's next sheet instead (sheet_rejoin). A cancel no settle path clears, the human's words that do not
-# close the row, a re-post cancelled again or a routed ask cancelled after routing, puts the row on the decision sheet,
-# recommended sheet (sheet_dead), so no row sits hidden on a gate that never clears (ar-8874). An ask routed to the human's sheet as an action
-# (`routed_row:`) is never posed again: its row keeps its #ask gate until the sheet row closes (settle_routed_gate, ar-8410, ar-8574).
-SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
-
-# repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled
-# ask posed again from its own fields, and the row's gate moved to the new ask with its option, so the
-# human decides (lesson 2026-09-16: a cancel is nobody deciding). Once per cancelled ask: REPOSED/<ask id>
-# names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
-# to that same ask and the human gets one question. Returns 1, posing nothing, for an ask this posed, cancelled
-# again, or one with no question, and the caller puts the row on the decision sheet (sheet_dead, ar-8874). A post
-# that fails leaves the gate for the next pass. A re-post that post
-# routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
-# instead, and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.
-REPOSED_MARK='Re-posed by fleet-dispatch:'
-REPOSED="$DIR/reposed"
 
 # reconcile_plans -- queue an approved plan its session left behind: the first open phase an item, every
 # later one its own row gated #after/ the one before (agent-queue add --plan, from any caller, past the cap),

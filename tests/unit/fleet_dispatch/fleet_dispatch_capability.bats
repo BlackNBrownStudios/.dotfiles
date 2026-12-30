@@ -55,7 +55,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   # the human takes the recommendation: the row itself becomes the human's (ptask owner), id kept, saying which step is the
   # person's (ar-7495): no copy, no drop
   sheet_answer sheet1 recs
-  run settle_answered_gates
+  run dispatch_store answered-gates </dev/null
   assert_success
   grep -qxF 'notes --profile bnb ptask game owner gc-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" ||
     fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"

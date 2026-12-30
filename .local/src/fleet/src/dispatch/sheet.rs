@@ -3,77 +3,20 @@
 //! and never drop, since only the human drops a row (notes ptask drop). SHEET_Q opens its question, which
 //! is how a reader tells a sheet from any other ask (ask/due.rs owns it). A row on it is gated
 //! #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is settled line by
-//! line (reconcile.sh settle_sheet_line). The rows' gates are the record of which sheets are open; there
+//! line (reconcile.rs sheet_line). The rows' gates are the record of which sheets are open; there
 //! is no store of its own. A row of a project dispatch does not list, or has off, is held by that, as one of a kind that is
 //! off or that no worker takes is, and is on no sheet (rowstate_contract.rs held_by).
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), for reconcile.sh's settle:
-//! sheet-join --profile P --project P --id ID --rec R --text T [--gate OLD] [--sheet ASK]
-//!     the board on stdin; the row as a line of the board's open sheet (ASK first, the one this run joined), its sheet id printed; exit 1 when none took it
-//! sheet-row --profile P --project P --id ID [-- DETAIL...]
-//!     the agent row handed to the human in place, each detail line on its brief; exit 1 when notes would not retag it
 
 use super::closers::{self, BoardRow};
 use super::key_text;
-use super::op::{line, Ops};
+
 use crate::ask::due::SHEET_Q;
 use crate::ask::sys::{run, Opt};
-use crate::call::need;
+
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::queue::asks::is_id;
 use std::collections::HashMap;
-
-pub(super) const OPS: &Ops = &[
-    (
-        "sheet-join",
-        &[
-            "--profile",
-            "--project",
-            "--id",
-            "--rec",
-            "--text",
-            "--gate",
-            "--sheet",
-        ],
-        0,
-        |c| {
-            let (prof, p, id) = (
-                c.flag("--profile").unwrap_or(""),
-                need(c, "--project")?,
-                need(c, "--id")?,
-            );
-            let board = json::parse(&c.stdin_text()?).ok_or("sheet-join: the board is no JSON")?;
-            let mut sheets = Sheets::default();
-            if let Some(a) = c.flag("--sheet").filter(|a| !a.is_empty()) {
-                sheets.of.insert(format!("{prof}/{p}"), a.to_string());
-            }
-            let (rec, text) = (need(c, "--rec")?, c.flag("--text").unwrap_or(""));
-            let gate = c.flag("--gate").unwrap_or("");
-            let at = Page {
-                profile: prof,
-                project: p,
-            };
-            if !sheets.join(at, id, rec, text, &board, gate) {
-                return Ok(1);
-            }
-            Ok(line(sheets.of.remove(&format!("{prof}/{p}"))))
-        },
-    ),
-    (
-        "sheet-row",
-        &["--profile", "--project", "--id"],
-        usize::MAX,
-        |c| {
-            let (prof, p, id) = (
-                c.flag("--profile").unwrap_or(""),
-                need(c, "--project")?,
-                need(c, "--id")?,
-            );
-            Ok(i32::from(!to_human(prof, p, id, &c.words)))
-        },
-    ),
-];
 
 /// The sheet's options: recs takes each line's own recommendation.
 const SHEET_OPTS: &str = "recs=take each line's recommendation, in brackets after its row id|start-all=an agent starts every row as it reads, your answer the approval|sheet-all=every row moves to your human sheet";
@@ -96,6 +39,14 @@ pub(super) struct Sheets {
 }
 
 impl Sheets {
+    /// The sheet this run joined on the board, empty when none.
+    pub(super) fn of(&self, at: Page) -> String {
+        self.of
+            .get(&format!("{}/{}", at.profile, at.project))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Put the row on its board's one open sheet as a line of its own (agent-ask line), else on a new
     /// sheet with it as the first line, gate #ask/<sheet>/line, `old` gate off in the same write. The
     /// gate goes on before the line, so a row the board will not gate leaves no line on any sheet.
@@ -247,7 +198,8 @@ pub(super) fn tags(r: &Value) -> Vec<String> {
     t.items().iter().map(Value::text).collect()
 }
 
-fn agent_row(prof: &str, p: &str) -> BoardRow {
+/// The project's agent lane, as notes ptask names it.
+pub(super) fn agent_row(prof: &str, p: &str) -> BoardRow {
     BoardRow {
         profile: prof.to_string(),
         project: p.to_string(),
@@ -292,6 +244,7 @@ pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
 
     #[test]
     fn every_dead_gate_comes_off_with_the_sheet_gate_and_the_sheet_gate_is_kept() {

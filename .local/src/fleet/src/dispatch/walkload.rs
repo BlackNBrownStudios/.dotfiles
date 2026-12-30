@@ -30,6 +30,16 @@ pub struct Gates {
     pub lines: Vec<String>,
 }
 
+/// The hold tool load_gates reads scopes from: `$DISPATCH_AGENT_HOLD`, else this checkout's agent-hold.
+pub fn hold() -> Result<String, String> {
+    crate::env_set("DISPATCH_AGENT_HOLD")
+        .or_else(|| {
+            let bin = crate::front::local().ok()?.join("bin/agent-hold");
+            Some(bin.to_string_lossy().into_owned())
+        })
+        .ok_or_else(|| "agent-hold is not found".into())
+}
+
 /// load_gates' reads: `<hold> scopes`, then `agent-queue gate --json --all` (the one evaluator; exit 3
 /// is a gate that is not clear, an answer). Err says which read failed, and then no board row starts.
 pub fn gates(hold: &str) -> Result<Gates, String> {

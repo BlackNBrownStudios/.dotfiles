@@ -6,7 +6,6 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); a stuck row prints as
 //! closers::tell prints it (stuck.rs reap_stuck):
 //! unstart-orphans --grace S --orphan-hours H --row-hours H --gated-re RE   what it settled, a line each (reconcile.sh unstart_orphans)
-//! land-row PROJECT ID            an open agent row whose work merged while it stayed open, the done items that name a row and a PR on stdin; exit 0 closed or its PR open, 1 no PR holds it, 2 its forge did not answer (reconcile.sh land_row)
 
 use super::closers::{self, lane_of, started, tell, BoardRow};
 use super::op::{int, Ops};
@@ -21,27 +20,20 @@ use crate::links_rules::{gated_rows, row_key, row_owned};
 use agent_core::{files, paths};
 use std::collections::HashMap;
 
-pub(crate) const OPS: &Ops = &[
-    (
-        "unstart-orphans",
-        &["--grace", "--orphan-hours", "--row-hours", "--gated-re"],
-        0,
-        |c| {
-            let limits = Limits {
-                grace: int(c, "--grace")?,
-                orphan_hours: int(c, "--orphan-hours")?,
-                row_hours: int(c, "--row-hours")?,
-            };
-            unstart_orphans(&limits, need(c, "--gated-re")?);
-            Ok(0)
-        },
-    ),
-    ("land-row", &[], 2, |c| {
-        let (project, id) = (c.word(0, "the project")?, c.word(1, "the row's id")?);
-        let done = json::values(&c.stdin_text()?);
-        Ok(land_row(done, &format!("{project}:{id}")))
-    }),
-];
+pub(crate) const OPS: &Ops = &[(
+    "unstart-orphans",
+    &["--grace", "--orphan-hours", "--row-hours", "--gated-re"],
+    0,
+    |c| {
+        let limits = Limits {
+            grace: int(c, "--grace")?,
+            orphan_hours: int(c, "--orphan-hours")?,
+            row_hours: int(c, "--row-hours")?,
+        };
+        unstart_orphans(&limits, need(c, "--gated-re")?);
+        Ok(0)
+    },
+)];
 
 /// How long a row is seen orphaned before each settling: `grace` seconds before what its item or
 /// promote says of it (a session files its item a moment after it starts the row), `row_hours`
@@ -107,7 +99,7 @@ fn land_orphan(slug: &str, it: &Value, open: bool) -> Land {
 /// land_row: each done item naming the row with a PR, newest first, goes to land_orphan with its own
 /// record, so a later run under the same slug (the queue shows the newest) does not hide the one that
 /// landed (ar-225 and ar-3634, 2026-11-22). A partial landing is not the row's work (ar-1270).
-fn land_row(done: Vec<Value>, row: &str) -> i32 {
+pub(super) fn land_row(done: Vec<Value>, row: &str) -> i32 {
     for it in row_items(done, row) {
         match land_orphan(&key_text(&it, "slug"), &it, true) {
             Land::Held => return 0,

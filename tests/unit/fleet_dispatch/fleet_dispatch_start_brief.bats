@@ -207,10 +207,11 @@ load 'common'
   f gm-3 'x'; f gm-3 'y'
   sheet_asks
   # Verdicts that cannot be read are said and fail, never read as no held row (ar-10975); the next call asks.
-  run store_fails judged-keys ask_failed_rows
+  sed 's/^DISPATCH_FIX_TRIES=/DISPATCH_FIX_TRIE=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$SANDBOX/bad.conf"
+  DISPATCH_CONF="$SANDBOX/bad.conf" run dispatch_store failed-rows </dev/null
   assert_failure 1
   grep -q 'ask_failed_rows: the verdicts could not be read' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
-  run ask_failed_rows
+  run dispatch_store failed-rows </dev/null
   assert_success
   assert_output 'asked about game: gm-1 (failed 2 times, decision sheet sheet1)'
   # one line on one sheet, an approval only the human answers, recommended to start, with both reasons; no drop option
@@ -225,7 +226,7 @@ load 'common'
   # the gate holds it now, not the failures, and a second pass asks nothing
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-3'
   : > "$NOTES_FIXTURE/calls.log"
-  run ask_failed_rows
+  run dispatch_store failed-rows </dev/null
   assert_output ''
   run grep -cE '^agent-ask post' "$NOTES_FIXTURE/calls.log"
   assert_output 0
@@ -239,7 +240,7 @@ load 'common'
   local i
   for i in 1 2; do jq -cn '{project: "game", owner: "agent", key: "gm-1", verdict: "failed", reason: "r", at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; done
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
-  run ask_failed_rows
+  run dispatch_store failed-rows </dev/null
   assert_success
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
   grep -q 'ask_failed_rows: game agent row gm-1 did not join its board.s decision sheet' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
@@ -247,7 +248,7 @@ load 'common'
   sheet_asks
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
   stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
-  run ask_failed_rows
+  run dispatch_store failed-rows </dev/null
   assert_success
   grep -q '^status: cancelled' "$HOME/.agent/asks/game/sheet1.md" || fail "sheet not cancelled: $(cat "$HOME/.agent/asks/game/sheet1.md")"
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
@@ -257,7 +258,7 @@ load 'common'
   row game agent gm-7 "- [ ] fix(game): on the sheet $T #ask/sheet9/line <!-- id:gm-7 -->"
   printf 'id: sheet9\nstatus: pending\nquestion: Decision sheet: x\ncontext: c - gm-7 (sheet): y\n' > "$HOME/.agent/asks/game/sheet9.md"
   : > "$NOTES_FIXTURE/calls.log"
-  run ask_failed_rows
+  run dispatch_store failed-rows </dev/null
   assert_success
   run grep -E '^agent-ask post' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -280,7 +281,7 @@ load 'common'
   for k in 'fix crash' 'fix crash' gm-3 gm-3; do jq -cn --arg k "$k" '{project: "game", owner: "agent", key: $k, verdict: "failed", reason: "r", at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; done
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; case " $* " in *" 13 "*) echo "OPEN - h1 PASS MERGEABLE" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo ask1; exit 0'
-  run ask_failed_rows
+  run dispatch_store failed-rows </dev/null
   assert_success
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
   run grep '^agent-ask post' "$NOTES_FIXTURE/calls.log"

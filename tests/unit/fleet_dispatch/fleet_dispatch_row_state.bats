@@ -534,7 +534,7 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   grep -q ' - gr-2 (sheet, capability: physical): ' "$s" || fail "$(cat "$s")"
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$s"
   : > "$NOTES_FIXTURE/calls.log"
-  run settle_answered_gates
+  run dispatch_store answered-gates </dev/null
   assert_success
   grep -qxF 'notes --profile bnb ptask game owner gr-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   run grep -E 'ptask .* (gd-1|gd-2|gd-3)( |$)' "$NOTES_FIXTURE/calls.log"
@@ -1049,7 +1049,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   run grep -E 'hm-[123]' "$s"
   assert_failure
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: start-all' -e '$a answered_by: human' "$s"
-  run settle_answered_gates
+  run dispatch_store answered-gates </dev/null
   assert_success
   run cmd_route
   assert_success

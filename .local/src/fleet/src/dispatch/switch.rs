@@ -43,6 +43,8 @@ pub struct Pass {
     pub gate_why: HashMap<String, String>,
     /// GATES_FAILED: why the gates could not be read, so no board row starts this pass.
     pub gates_failed: String,
+    /// GATES_LOADED: load_gates ran this pass, so the next call reads nothing.
+    pub gates_loaded: bool,
     /// HARNESSES: the harness map, a harness's launcher read from it (harness_launcher).
     pub harnesses: String,
     /// DISPATCH_RUN_TYPES, read when it passed its check (run_types_ok); None reads no run's witness.
@@ -120,9 +122,44 @@ pub struct Pass {
     pub reap_watch_busy: Option<i64>,
 }
 
-stub! {
-/// lib/row-facts.sh:22 `load_gates`; implemented by P231; called by P231, P235, P237, P238.
-"P231" load_gates(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/row-facts.sh:22 `load_gates`: the gate states once a pass (walkload::gates), each gate tag's state and why in
+/// GATE_ST and GATE_WHY and the whole answer in GATES_OUT. A read that failed is GATES_FAILED, said once, and then no
+/// board row starts this pass. Called by P231, P235, P237, P238.
+pub fn load_gates(pass: &mut Pass) -> Result<i32, String> {
+    if pass.gates_loaded {
+        return Ok(0);
+    }
+    pass.gates_loaded = true;
+    pass.gate_st.clear();
+    pass.gate_why.clear();
+    match super::walkload::hold().and_then(|h| super::walkload::gates(&h)) {
+        Err(fail) => {
+            crate::call::say(
+                super::sys::TOOL,
+                &format!("{fail}, so no board row starts this pass"),
+            );
+            pass.gates_failed = fail;
+            pass.gates_out.clear();
+        }
+        Ok(g) => {
+            for l in &g.lines {
+                let mut f = l.split('\x1f');
+                let (t, s, w) = (
+                    f.next().unwrap_or(""),
+                    f.next().unwrap_or(""),
+                    f.next().unwrap_or(""),
+                );
+                if !t.is_empty() {
+                    pass.gate_st.insert(t.to_string(), s.to_string());
+                    pass.gate_why.insert(t.to_string(), w.to_string());
+                }
+            }
+            pass.gates_failed.clear();
+            pass.gates_out = format!("{}\x1e{}", g.scopes, g.lines.join("\n"));
+        }
+    }
+    Ok(0)
+}
 
 /// lib/core.sh:110 `dispatch_event`: this runner's start, reap, requeue or rerun on the chain log. `rest` is
 /// the action, the project, the text and then `--flag value` pairs; the event names itself as its writer.

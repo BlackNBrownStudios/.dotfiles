@@ -374,11 +374,7 @@ fn read_gates(tags: &[String], pass: &str) -> Result<Gates, String> {
             return Ok(gates);
         }
     }
-    let hold = crate::env_set("DISPATCH_AGENT_HOLD").or_else(|| {
-        let bin = crate::front::local().ok()?.join("bin/agent-hold");
-        Some(bin.to_string_lossy().into_owned())
-    });
-    let g = walkload::gates(&hold.ok_or("agent-hold is not found")?)?;
+    let g = walkload::gates(&walkload::hold()?)?;
     Ok(Gates::parse(&format!(
         "{}\x1e{}",
         g.scopes,
