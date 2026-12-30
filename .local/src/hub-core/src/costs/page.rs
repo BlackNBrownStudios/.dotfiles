@@ -283,7 +283,7 @@ fn group_table(d: &crate::spend_history::DayView, total: Option<Row>) -> Part {
         cols: grp_cols(),
         rows,
         empty: Some(Shown::note_kept("no group")),
-        more: None,
+        ..Default::default()
     })
 }
 
@@ -406,8 +406,8 @@ fn session_table(d: &crate::spend_history::DayView, st: &Summary) -> Part {
             col("days", "days", true, 7),
         ],
         rows,
-        empty: None,
         more: (d.more > 0).then(|| Shown::note_kept(&format!("+{} more sessions", d.more))),
+        ..Default::default()
     })
 }
 
@@ -551,6 +551,7 @@ fn periods(h: &crate::spend_history::History) -> Part {
         pre: "h",
         id: "costs-per",
         hint: "search, or a month: 2026-11",
+        head: None,
         view: h.table.clone(),
         cols: vec![
             col("period", "period", false, 0),
@@ -677,7 +678,7 @@ fn table(b: &Board) -> Vec<Part> {
         cols,
         rows,
         empty: Some(Shown::note_kept(empty)),
-        more: None,
+        ..Default::default()
     }));
     if let Some(u) = b.unpriced {
         out.push(Part::line(u, Tone::Warn));
@@ -904,7 +905,7 @@ fn consumers(b: &Board) -> Option<Built> {
         cols,
         rows,
         empty: Some(Shown::note_kept(empty)),
-        more: None,
+        ..Default::default()
     }));
     out.extend(Part::lines(c.pools.iter().map(String::as_str), Tone::Dim));
     out.extend(Part::lines([c.routes.full()], Tone::Dim));
@@ -1060,7 +1061,7 @@ fn tool_table(s: &crate::tokens::Split, open: &[String]) -> Part {
         ],
         rows,
         empty: Some(Shown::note_kept("no tool output in the window")),
-        more: None,
+        ..Default::default()
     })
 }
 
@@ -1200,7 +1201,7 @@ fn langfuse(b: &Board) -> Option<Built> {
             ],
             rows,
             empty: Some(Shown::note_kept("no tool timed")),
-            more: None,
+            ..Default::default()
         }),
         Part::Fold {
             fold: Fold::web("langfuse-counts"),
@@ -1310,7 +1311,7 @@ fn budget(b: &Board) -> Built {
         ],
         rows,
         empty: Some(Shown::note_kept("no bill read")),
-        more: None,
+        ..Default::default()
     }));
     let shares: Vec<String> = u
         .by_project

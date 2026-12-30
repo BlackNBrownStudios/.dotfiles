@@ -58,10 +58,10 @@ load 'common'
 }
 
 
-@test "a real pass hands its headroom to each peer by fleet-hosts.sh put; a dry pass hands none (ar-8965)" {
+@test "a real pass hands its headroom to each peer by the one put path; a dry pass hands none (ar-8965)" {
   game_ready
   worker '0.5 16 1 50'
-  # The worker's ssh, keeping the document a put sends: headroom-write runs the real fleet-hosts.sh put (headroom.rs write_op).
+  # The worker's ssh, keeping the document a put sends: headroom-write runs the real put (host_ssh.rs put, from headroom.rs write_op).
   mv "$SANDBOX/bin/ssh" "$SANDBOX/bin/ssh.worker"
   stub ssh "case \" \$* \" in *fleet-put*) cat > '$NOTES_FIXTURE/put.body'; exec '$SANDBOX/bin/ssh.worker' \"\$@\" </dev/null ;; esac; exec '$SANDBOX/bin/ssh.worker' \"\$@\""
   local push="'fleet-put' 'agentctl/dispatch/headroom.json'"

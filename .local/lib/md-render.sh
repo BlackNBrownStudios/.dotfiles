@@ -3,7 +3,7 @@
 # than a shebang (SC2148).
 #
 # md-render.sh - md_ascii, the one Unicode-to-ASCII fold for text shown in a terminal or
-# pasted into a prompt (agentctl-inbox-plan, agentctl-inbox-triage).
+# pasted into a prompt (agentctl-inbox-plan; notes inbox-triage folds the same in triage/model.rs clean).
 #
 # Usage:
 #   . "$HOME/.local/lib/md-render.sh"
