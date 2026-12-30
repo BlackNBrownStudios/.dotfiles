@@ -421,7 +421,7 @@ repose_ask() {
 # and with no daily cap, the loose rows (reconcile_loose) and then each orphan of every approved plan, of any age,
 # that no session holds (plans_unheld), the newest first. plan-approved.sh files a chain at approval, so the orphans
 # that reach this are a plan whose epic: new proposal held that add, and a plan approved in a session the hook could
-# not file from. A filing that fails or is held records its reason (plan_unfiled_note), which fleet-bench's
+# not file from. A filing that fails or is held records its reason (the plan-unfiled-note store op), which fleet-bench's
 # plans_unqueued names beside the plan. Why no cutover: one left 35 approved plans for the human alone to file, and
 # none was (ar-12392); the backlog that cutover rationed (53 phases at once, ar-7060) was settled plan by plan first
 # (ar-12391).
@@ -455,12 +455,12 @@ reconcile_plans() {
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
-      plan_unfiled_note "$plan" "held: ${out##*$'\n'}"
+      _pp_store plan-unfiled-note -- "$plan" "held: ${out##*$'\n'}" 2>/dev/null || :
     elif plan_fix_row "$plan" "$project" "$out"; then
       plan_filed_mark "$plan" "$open"
     else
       say "could not file the phases of $plan: $out"
-      plan_unfiled_note "$plan" "agent-queue add --plan exited $rc: ${out##*$'\n'}"
+      _pp_store plan-unfiled-note -- "$plan" "agent-queue add --plan exited $rc: ${out##*$'\n'}" 2>/dev/null || :
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
 }
@@ -489,11 +489,8 @@ reconcile_loose() {
 # plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
 # phases open then (plan_carried). A record from before P9 carries two more fields, the count filed and its day, which
 # nothing reads now.
-plan_filed_mark() { mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && plan_unfiled_note "$1"; }
+plan_filed_mark() { mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && { _pp_store plan-unfiled-note -- "$1" 2>/dev/null || :; }; }
 
-# plan_unfiled_note <plan> [<why>] -- the plan's one line in the dispatch dir's plans-unfiled, the reason its last filing
-# failed (fleet-bench's plans_unqueued names it), or with no why cleared (crate::planlinks::noted).
-plan_unfiled_note() { _pp_store plan-unfiled-note -- "$@" >/dev/null 2>&1 || true; }
 
 # plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
 # `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan_loose_phase_text) to the plan's checklist for each loose row, then file them:

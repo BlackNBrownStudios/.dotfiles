@@ -128,7 +128,7 @@ fn filed() -> String {
     dispatch_record("PLANS_FILED", "plans-filed")
 }
 
-/// reconcile_plans' record of why a plan's last filing failed (plan_unfiled_note).
+/// reconcile_plans' record of why a plan's last filing failed (the plan-unfiled-note store op).
 fn unfiled_record() -> String {
     dispatch_record("PLANS_UNFILED", "plans-unfiled")
 }

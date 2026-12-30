@@ -496,7 +496,7 @@ REPOSED="$DIR/reposed"
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
 # waits), so that plan is tried again next pass. The daily cap never holds a plan's phases: the plan came in through
 # a row it already counted (notes `Writer::capped`). One still open after a pass shows in plans_unqueued, with the
-# reason its filing failed from the dispatch dir's plans-unfiled (plan_unfiled_note).
+# reason its filing failed from the dispatch dir's plans-unfiled (the plan-unfiled-note store op).
 # `- [-]` is how a human drops a phase. Before the orphans, each plan no session holds that has loose rows (plans_loose: an
 # open #of/<its epic> row while it has an open phase, or a row one of its items filed, that no phase takes), its chain in
 # flight or not, gets one `takes <row>` phase line a row, appended to its checklist, and an agent-queue add --plan files

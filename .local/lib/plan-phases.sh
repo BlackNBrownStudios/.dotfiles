@@ -353,7 +353,7 @@ plan_board_rows() { _pp_store plan-board-rows <<<"$1"; }
 # title), or a reconcile_plans filing record (PLANS_FILED) covers every phase open now. A record with no
 # phase set (written before ar-4900) covers whatever is open. reconcile_plans files a plan this passes over;
 # fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523), each
-# with the reason reconcile_plans recorded (plan_unfiled_note).
+# with the reason reconcile_plans recorded (the plan-unfiled-note store op).
 plan_carried() {
   plan_store_ready || return 2
   _pp_checked plan-carried --filed "${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}" -- "$1" <<<"$2"
