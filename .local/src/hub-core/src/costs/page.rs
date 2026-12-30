@@ -249,6 +249,7 @@ fn sessions(b: &Board) -> Built {
             legend: vec![],
             unit: Unit::Usd,
             phone: 0,
+            numbers: None,
         }));
     }
     let f = &b.fleet_cost;
@@ -488,6 +489,7 @@ fn spend_charts(b: &Board) -> Vec<Part> {
         legend,
         unit: Unit::Usd,
         phone: 0,
+        numbers: None,
     }));
     out.push(Part::Keys {
         keys: ", and . pick a day   v opens a session",
@@ -505,6 +507,7 @@ fn spend_charts(b: &Board) -> Vec<Part> {
             legend: vec![],
             unit: Unit::Usd,
             phone: 0,
+            numbers: None,
         }));
     }
     out

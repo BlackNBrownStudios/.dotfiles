@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use agent_core::fmt::age;
 use chrono::{Local, TimeZone};
 
-use super::{blank, App, AppBuild, Level, Release, Releases, Side, STALE_SECS};
+use super::{blank, build, App, AppBuild, Level, Release, Releases, Side, STALE_SECS};
 use crate::app_status::{AppStatus, Check, Day, Incident};
 use crate::count_line::CountLine;
 use crate::display::Shown;
@@ -110,6 +110,7 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
         "No app matches."
     };
     let mut parts = lead(s, o.now, stale);
+    parts.push(build::form(build_tags(s)));
     parts.push(Part::table(Table {
         pre: "",
         id: "rel",
@@ -127,6 +128,22 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
         head: Some(head),
         parts,
     }]
+}
+
+/// The newest build tags of each app (`build::TAGS_PER_APP`), newest app first, each once: the
+/// tags the Queue build form offers to resend.
+fn build_tags(s: &Releases) -> Vec<String> {
+    let mut tags: Vec<String> = vec![];
+    for h in s
+        .apps
+        .iter()
+        .flat_map(|a| a.history.iter().take(build::TAGS_PER_APP))
+    {
+        if !tags.contains(&h.tag) {
+            tags.push(h.tag.clone());
+        }
+    }
+    tags
 }
 
 /// The lines over the table: the summary and its age, the stale line, what could not be read.
@@ -623,6 +640,7 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
             legend: vec![],
             unit: Unit::None,
             phone: PHONE_DAYS,
+            numbers: None,
         }),
     ];
     out.push(if c.latency.is_empty() {
@@ -673,6 +691,7 @@ fn latency(name: &str, points: &[(i64, f64)], at: i64) -> Part {
         legend: vec![],
         unit: Unit::Ms,
         phone: 0,
+        numbers: None,
     })
 }
 
