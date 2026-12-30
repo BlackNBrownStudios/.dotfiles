@@ -62,6 +62,49 @@ fn cpu_busy(samples: &str, jiffies: &str, now: i64, cores: f64) -> Option<(Strin
     })
 }
 
+/// Whether the busy cores, not the 1-min load, are the load judged: they are the lower reading and the
+/// 15-min load, when read, is within `limit15`. One rule for this machine's hold and for the room a
+/// probe reads of every machine (place.rs), so a start is refused on neither's blocked threads alone.
+pub(super) fn busy_is_judged(load1: f64, busy: f64, load15: Option<f64>, limit15: f64) -> bool {
+    load15.is_some_and(|l| l <= limit15) && busy < load1
+}
+
+/// A probed machine's judged load, as `Reading::load` reads this one's: `busy` when it is judged
+/// (busy_is_judged), else `load1`. Unread busy or 15-min load judge the 1-min load.
+pub(super) fn judged_load(load1: &str, busy: &str, load15: &str, limit15: f64) -> String {
+    let read = |s: &str| s.parse::<f64>().ok();
+    match read(busy) {
+        Some(b) if busy_is_judged(num(load1), b, read(load15), limit15) => busy.to_string(),
+        _ => load1.to_string(),
+    }
+}
+
+/// `cpu-read`: `<cores busy> <15-min load>` of this machine, `-` for one unread, for a probe's ask
+/// (probe.rs), which reads them over ssh where no pass's samples are at hand. The cores are the CPUs
+/// this process may run on, the set the samples (record.rs) are taken over.
+fn cpu_read() -> String {
+    let path = |name: &str, rel: &str| {
+        agent_core::paths::env_path(name).unwrap_or_else(|| agent_core::session::home().join(rel))
+    };
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    let set = cpu_set("");
+    let cores = crate::hosts::cpuset_count(&set).map_or(1.0, |n| n as f64);
+    let stat = crate::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
+    let samples = read(path(
+        "DISPATCH_CPU_SAMPLES",
+        ".cache/fleet-dispatch/cpu-samples",
+    ));
+    let busy = cpu_jiffies(&read(stat.into()), &set)
+        .and_then(|j| cpu_busy(&samples, &j, clock::now(), cores))
+        .map_or("-".to_string(), |(b, _)| b);
+    let load15 = read("/proc/loadavg".into())
+        .split_whitespace()
+        .nth(2)
+        .unwrap_or("-")
+        .to_string();
+    format!("{busy} {load15}")
+}
+
 /// The readings the pace judges: the 1-min and 15-min load averages, and the cores busy now with the
 /// age of the sample they were read against.
 pub(super) struct Reading {
@@ -84,12 +127,14 @@ impl Reading {
     /// threads therefore holds this machine, where NodeLoadHigh reports it too, and the workers take the
     /// items. fleet-assess's HOLD still judges load average alone.
     fn busy_judged(&self) -> Option<&(String, i64)> {
-        let load1 = self.load1.as_deref().map_or(0.0, num);
-        let spike = self
-            .load15
-            .as_deref()
-            .is_some_and(|l| num(l) <= self.limit15);
-        self.busy.as_ref().filter(|(b, _)| spike && num(b) < load1)
+        let busy = self.busy.as_ref()?;
+        busy_is_judged(
+            self.load1.as_deref().map_or(0.0, num),
+            num(&busy.0),
+            self.load15.as_deref().map(num),
+            self.limit15,
+        )
+        .then_some(busy)
     }
 
     pub(super) fn load(&self) -> &str {
@@ -365,6 +410,7 @@ pub(super) const FLAGS: &[&str] = &[
 ];
 
 pub(crate) const OPS: &Ops = &[
+    ("cpu-read", &[], 0, |_| Ok(text_out(&cpu_read()))),
     ("load-why", FLAGS, 0, |c| {
         Ok(text_out(
             &load_why(c, record(c)?.as_deref())?.unwrap_or_default(),
@@ -378,6 +424,17 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probed_load_is_the_cores_busy_when_they_are_the_lower_reading_in_a_spike() {
+        // 2026-12-30: load 23.35 on 20 cores with 32% busy; the pace allows 1.2 * 20 = 24 of load 15.
+        assert_eq!(judged_load("23.35", "6.4", "5.0", 24.0), "6.4");
+        // NEGATIVE CONTROL: busy over the load, a 15-min load over the pace, or no reading.
+        assert_eq!(judged_load("3.0", "6.4", "5.0", 24.0), "3.0");
+        assert_eq!(judged_load("23.35", "6.4", "30.0", 24.0), "23.35");
+        assert_eq!(judged_load("23.35", "-", "5.0", 24.0), "23.35");
+        assert_eq!(judged_load("23.35", "6.4", "-", 24.0), "23.35");
+    }
 
     #[test]
     fn the_cpu_busy_reads_the_newest_sample_of_its_own_set_inside_the_span() {
