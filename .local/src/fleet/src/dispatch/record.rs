@@ -632,6 +632,10 @@ fn checkout(key: &str) -> String {
 /// Take the record's rewind mark into `<dir>/pull.rewound`, keeping the lowest byte of both. Taken
 /// by a rename before the size is read (an import that rewrites after it marks again for the next
 /// read); pull.rewound goes once the offset is written, so a read killed in between leaves it.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "takes the rewind mark by moving it to a name of its own"
+)]
 fn take_rewind(ingest: &str, rewound: &Path) {
     let mark = format!(
         "{}.rewound",

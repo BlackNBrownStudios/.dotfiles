@@ -41,8 +41,6 @@ const WORKFLOWS: [&str; 3] = [
     ".forgejo/workflows",
     ".gitea/workflows",
 ];
-/// The statuses a repo's own runner posts on a queued PR: a run waiting only on these is not in flight.
-const QUEUE_STATUSES: &str = ".agent-land/queue-statuses";
 /// Lines of a refused push's output shown.
 const PUSH_SHOW: usize = 40; // mechanism: a hook's last screen, whatever it printed before
 
@@ -417,8 +415,6 @@ mod tests {
     pub const PR_MERGE: &str = "agent-land-store pr-merge";
     /// The queue's hand-off verb.
     pub const HANDOFF: &str = "agent-queue handoff";
-    /// The read of the checkout's top, where a hand-off note looks for the repo's own landing wrapper.
-    pub const TOP: &str = "git rev-parse --show-toplevel";
     /// agent-queue's answer to a hand-off of item ship awaiting o/r#42.
     pub const HANDED: &str = "ship: handed off (1 of 2) to wait on o/r#42 in review\n";
     /// agent-queue's refusal of a third hand-off of item ship.

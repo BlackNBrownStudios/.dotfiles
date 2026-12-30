@@ -524,10 +524,7 @@ impl Probe {
         }
         self.put(&cache, &r.why);
         if r.held > 0 {
-            let tmp = with_suffix(&until_file, &format!(".{}", std::process::id()));
-            if fs::write(&tmp, format!("{}\n", now + r.held)).is_ok() {
-                let _ = fs::rename(&tmp, &until_file);
-            }
+            let _ = agent_core::files::replace(&until_file, format!("{}\n", now + r.held));
         } else {
             let _ = fs::remove_file(&until_file);
         }

@@ -9,7 +9,7 @@
 #
 # How it is read: fleet-sessions' live_wait (src/sessions/waits.rs MARKED_RUN) names this script, so a live
 # process of it under the session's claude or in its worktree is the open job `marked`, and the row reads
-# WORKING shell past FLEET_SHELL_STALE_MIN. It is not a landing-queue gate: the shepherd's landing line and
+# WORKING shell past FLEET_SHELL_STALE_MIN. It is not a queue gate (FLEET_QUEUE_GATES): the shepherd's landing line and
 # the pace count read it as the work it is. The command runs as a child, never by exec, so this script's argv stays in /proc
 # for the whole run. Do not add it to agent-panel's time-use.conf: a `test` line there makes the shell a test
 # job, which goes stale at FLEET_SHELL_STALE_MIN like any other.

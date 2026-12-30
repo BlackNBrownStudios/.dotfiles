@@ -121,7 +121,7 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
         |item: Option<String>| Writer::of(item, s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
     // The human's session and a queue item's file a phase the same way: the outbox while triage
     // reads it, and at once while it is off, past the gate and the pause by the `plan` origin
-    // (`notes-gate-hand-tool`, `notes-pause-plan`), so `agent-queue add --plan` never gets exit 6.
+    // (`notes-gate-hand-tool`, `notes-continue`), so `agent-queue add --plan` never gets exit 6.
     for item in [None, s("q1")] {
         let w = plan(item.clone());
         assert!(w.inboxes() && !w.held_by_pause(), "{item:?}");

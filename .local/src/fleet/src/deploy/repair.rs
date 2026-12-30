@@ -70,6 +70,10 @@ impl State {
     }
 
     /// A stow-unfolded submodule dir becomes one directory link; the per-file links go.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn collapse_unfold(&mut self, d: &str, src: &str, path: &str) -> bool {
         if !stow_unfold(d, src) {
             eprintln!(
@@ -158,6 +162,10 @@ impl State {
 
     /// FOLDED: the directory link at ~/<lp> becomes a directory of per-file links; runtime
     /// entries move out of the checkout, a build cache stays, twins of the other repo go.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn unfold(&mut self, lp: &str, repo: &str) -> bool {
         let h = home();
         let new = format!("{h}/{lp}.unfold-{}", self.stamp);
@@ -263,6 +271,10 @@ impl State {
     }
 
     /// RUNTIME: a directory link to an untracked checkout dir; the dir moves to where the link stood.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn move_runtime(&mut self, lp: &str, repo: &str) -> bool {
         let rd = format!("{repo}/{lp}");
         let spec = format!(":(literal){lp}");
@@ -343,6 +355,10 @@ impl State {
 
 /// `mv from to` onto nothing; a relative link that would break on the move is pointed at its
 /// target absolutely.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves a deployed path aside and swaps the built one in"
+)]
 fn move_entry(from: &str, to: &str) -> bool {
     if present(to) || !mkdir_parent(to) {
         return false;
@@ -543,6 +559,10 @@ fn build_unfolded(
 }
 
 /// The built directory replaces the directory link at `at`; the link is restored on failure.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves a deployed path aside and swaps the built one in"
+)]
 fn swap_in(at: &str, old: &str, new: &str) -> bool {
     if fs::rename(at, old).is_err() {
         return false;

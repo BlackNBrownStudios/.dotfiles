@@ -395,6 +395,10 @@ fn retired(
 
 /// Append `arch` to the project's superseded archive and swap `keep` into `f`. Ok(true) when both
 /// landed, Ok(false) when the file changed while reading, Err(1) when a write failed.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits the staged archive once the lesson file has swapped"
+)]
 fn stage_superseded(
     dir: &Path,
     proj: &str,

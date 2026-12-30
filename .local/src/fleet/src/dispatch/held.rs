@@ -155,12 +155,10 @@ fn lane_cache_op(c: &Call) -> Result<i32, String> {
         verdict,
         (&clock::local_day(now), now, claude_only),
     );
-    let tmp = format!("{path}.tmp");
-    std::path::Path::new(&path)
-        .parent()
+    let at = std::path::Path::new(&path);
+    at.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&tmp, put))
-        .and_then(|()| std::fs::rename(&tmp, &path))
+        .and_then(|()| agent_core::files::replace(at, put))
         .map_err(|e| format!("lane-cache: {path}: {e}"))?;
     Ok(0)
 }

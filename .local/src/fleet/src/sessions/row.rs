@@ -305,10 +305,9 @@ fn merged_named(prs: &Value) -> String {
     }
 }
 
-/// A landed item's (outcome landed) merged PRs. A landing train merges a member's commits through
-/// its own train/* PR and closes the member, so the transcript names only the closed member while
-/// agent-land records the train PR on the item (ar-1324: ucp-342 #2166 closed, train #2178 merged,
-/// 2026-11-10, read STALLED). The item is this session's by item_of's join. pr: and merged: are
+/// A landed item's (outcome landed) merged PRs. A PR that another PR replaced is closed, so the
+/// transcript names only the closed one while agent-land records the PR that merged on the item
+/// (ar-1324: ucp-342 #2166 closed, #2178 merged, 2026-11-10, read STALLED). The item is this session's by item_of's join. pr: and merged: are
 /// lists in step; a merged: shorter than pr: cannot say which PR lacks its merge (agent-land
 /// settle_prior), so it names none.
 fn item_landed(queue: &[Value], slug: &str, sid: &str, me: &str) -> String {
@@ -622,7 +621,7 @@ mod tests {
         let c = s.0.to_string_lossy().into_owned();
         let ss = sync(&s.0, "echo '[]'");
         let p = pass(&c, &ss);
-        // ar-1324: the transcript names only the closed member; the item records the train PR
+        // ar-1324: the transcript names only the closed PR; the item records the one that merged
         let q = concat!(
             r#"{"slug":"m","outcome":"landed","sessions":"sid-me","pr":"o/r#2166 o/r#2178","merged":"x y"}"#,
             "\n",

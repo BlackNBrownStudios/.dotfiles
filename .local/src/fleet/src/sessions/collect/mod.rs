@@ -66,8 +66,6 @@ pub struct Cfg<'a> {
     pub plans: &'a str,
     /// EDIT_TOOLS_RE.
     pub edit_re: &'a str,
-    /// FLEET_TRAIN_DRIVERS.
-    pub drivers: &'a str,
     /// FLEET_GATE_LOGS.
     pub logs: &'a str,
     /// fleet-assess.
@@ -700,7 +698,7 @@ mod tests {
             islugs: "a",
             health: "GREEN",
         };
-        let [_, wait] = landing::pr_wait(&q.row("a"), &pr, "", "", &base);
+        let wait = landing::pr_wait(&q.row("a"), &pr, "", &base);
         assert_eq!(wait, "failed validate-a-1");
     }
 

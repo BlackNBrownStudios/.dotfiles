@@ -28,7 +28,7 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::{approved_at, human_merges_pr, merge_ask, pr_open_at_filing, short};
 use super::op::{item, line, Ops};
-use super::prreds::{infra_rerun, pr_event, regate_wait, stack_held, unstarted_cut};
+use super::prreds::{infra_rerun, pr_event, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
 use crate::call::{need, Call};
@@ -177,7 +177,7 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     if (green && !r.validating.is_empty()) || head.is_empty() || unrecorded {
         return None;
     }
-    if o.cause == "fix-ci" && (stack_held(slug, it) || regate_wait(slug, it, head, p.jobs)) {
+    if o.cause == "fix-ci" && stack_held(slug, it) {
         return None;
     }
     let fix = fix_tries("own-parked-pr")?;

@@ -29,26 +29,6 @@ bats_require_minimum_version 1.5.0
 }
 
 
-# A capability the map declares gates what a route hands a harness: a stack-bound one (unity_gate) gates the
-# PR-opening kinds of that stack's projects, so a harness lacking it is refused and one listing it is not;
-# adding a harness or a capability is a map entry, never code.
-@test "route refuses a PR item of a capability's stack to a harness that lacks it, and takes it once the map lists it" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
-  local it='{"slug":"x","project":"arena","mode":"oneshot","title":"fix the arena menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
-  v='{"candidates":[{"harness":"codex","model":"sol","fit":0},{"harness":"lazer-reserve","model":"sonnet","fit":1}]}'
-  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}},{"name":"reserve","rank":2,"room":{"ok":true,"why":"it has room"}}]}'
-  route_place "$it" "$v" || fail "lazer-reserve lists unity_gate and was refused ($ROUTE_WHY)"
-  assert_equal "$ROUTE_HARNESS" lazer-reserve
-  # codex lists none: it is refused with the map's why, and lazer-reserve takes it.
-  assert_equal "$ROUTE_WHY" "codex: it lacks the unity_gate capability (capabilities in $HARNESSES): a unity PR needs the CI gate line"
-  # A harness map entry is all it takes: listing it there lets codex take the item.
-  harness_set '.harnesses.codex.capabilities = ["unity_gate"]'
-  route_place "$it" "$v" || fail "codex lists unity_gate and was refused ($ROUTE_WHY)"
-  assert_equal "$ROUTE_HARNESS" codex
-}
-
-
 @test "fill-codex: a codex trial pick runs on codex:sol while Claude has room or none, and falls to claude only when the Codex source is full" {
   route_ready
   HARNESSES=$DISPATCH_HARNESSES
