@@ -7,9 +7,11 @@
 //! line is gone is dropped from the replay and asked again.
 
 use super::cache::key;
-use super::line::{is_session, DOOR_RC, GATE_RC};
+use super::line::{is_session, or, DOOR_RC, GATE_RC};
+use super::model::clean;
 use super::route::want_channel;
 use super::{field, Line, Pass, NAME};
+use crate::project_tasks::Cause;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -303,16 +305,27 @@ impl Pass {
         };
         args.extend(["--why".into(), "typed".into()]);
         match self.file_line(&l.from, &l.raw, &l.text, &args) {
-            GATE_RC => self.say(&format!(
-                "{}: left in place, the board's intake refused it: {}",
-                l.from, l.raw
-            )),
+            GATE_RC => self.typed_refused(l),
             DOOR_RC => {
                 let how = format!("the door: {}; typed", self.door_why);
                 self.leave_for_plan(l, &l.from, "agent", &how, false);
             }
             _ => {}
         }
+    }
+
+    /// A typed line the board's intake refused: a red with no evidence waits in its inbox with the
+    /// gate's words, since its watch or alert is its record and never an improvement; any other, a red
+    /// on a paused board too, goes where a routed line does ([`Pass::gate_refused`]).
+    fn typed_refused(&mut self, l: &Line) {
+        if !(self.no_evidence() && Cause::of(&l.raw).is_some_and(|c| c.is_red())) {
+            self.gate_refused(&l.from, &l.raw, &l.text, &l.from);
+            return;
+        }
+        let last = or(&self.gate_why, "exit 6").lines().last().unwrap_or("");
+        let why = format!("the intake gate refused it: {}", clean(last, 160));
+        self.say(&format!("{}: left in its inbox, {why}: {}", l.from, l.raw));
+        self.left(&l.from, &l.text, &why);
     }
 
     /// The kept answers whose line is among `lines`, each `apply --only` hash's alone when given.
@@ -564,6 +577,38 @@ mod tests {
 
     fn kept(from: &str, raw: &str, answer: Value) -> Value {
         json!({"from": from, "raw": raw, "text": raw, "hash": intake_hash(from, raw), "answer": answer})
+    }
+
+    /// A pass whose last filing the board refused with `words`; dry, so it writes nothing.
+    fn refused_with(words: &str) -> Pass {
+        Pass {
+            dry: true,
+            gate_why: words.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_typed_red_the_gate_refuses_is_left_and_counted() {
+        let words = format!("error: agent-runtime {}", crate::gate::GATE_MARK);
+        let mut p = refused_with(&words);
+        p.typed_refused(&line(
+            "agent-runtime",
+            "- [ ] check(watch): x tripped <!-- cause:watch:x origin:fleet-bench -->",
+        ));
+        assert_eq!((p.kept, p.left_why.as_str()), (1, ""));
+    }
+
+    #[test]
+    fn a_typed_red_its_paused_board_refuses_waits_on_the_pause() {
+        // Its why must read `paused:`, or the line is still held once the board reopens.
+        let mut p = refused_with("error: agent-runtime is paused for intake");
+        p.typed_refused(&line(
+            "agent-runtime",
+            "- [ ] check(watch): x tripped <!-- cause:watch:x origin:fleet-bench -->",
+        ));
+        assert_eq!(p.kept, 1);
+        assert!(p.left_why.starts_with("paused: agent-runtime: "));
     }
 
     #[test]

@@ -641,16 +641,16 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
         a.tv.table.view.state.is_empty(),
         "the link opens the default chip"
     );
-    // A child list's link searches every chip; a flow target's `tasks agents` is a chip.
+    // A child list's link searches every open row; a flow target's `tasks open` is a chip.
     a.follow(&Link::to(Kind::Children, "ar-2"));
     assert_eq!(
         (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
-        ("all", "tag:=of/ar-2")
+        ("tree", "tag:=of/ar-2")
     );
-    a.handle(Msg::Tab(Tab::Tasks, Some("agents".into())));
+    a.handle(Msg::Tab(Tab::Tasks, Some("open".into())));
     assert_eq!(
         (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
-        ("agents", "")
+        ("open", "")
     );
     // Projects is the list again: every project's rows are Tasks'.
     a.go(Tab::Projects);

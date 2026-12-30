@@ -339,6 +339,23 @@ mod tests {
         assert!(why.starts_with("no brief"), "{why}");
     }
 
+    /// fleet's answer row (`ask::deliver::answer_row_words`) for an answer whose session ended:
+    /// its `(ask <id>)` tag is no `ask:` marker, so it needs the goal: and check: lines it is filed
+    /// with, and with them it is ready (ar-12244).
+    #[test]
+    fn an_answered_ask_row_with_its_brief_is_ready() {
+        let row = "- [ ] chore(ask): Keep it? -> answered: keep (ask A1) #size/s #owner/agent <!-- id:dm-9 -->";
+        let block = d(&[
+            row,
+            "  goal: the answer to ask A1 is carried out, since the session that asked it is gone",
+            "  check: the work the answer decides is merged or filed as its own row, and that PR or row closes this one (agent-ask show A1 has the question and its context)",
+        ]);
+        assert!(unready_block(Lane::Agent, &block).is_none(), "{block:?}");
+        // NEGATIVE CONTROL: the row as it was filed before, with no brief, waits in the Inbox.
+        let (_, why) = unready_block(Lane::Agent, &block[..1]).expect("no brief");
+        assert!(why.starts_with("no brief"), "{why}");
+    }
+
     #[test]
     fn a_started_row_is_owned_and_a_queue_that_cannot_be_asked_owns_nothing() {
         assert!(owned(
