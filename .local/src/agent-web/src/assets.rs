@@ -508,16 +508,6 @@ mod tests {
     }
 
     #[test]
-    fn the_backlog_headers_are_task_list_columns() {
-        // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
-        // so each key its map names is a `tasks::Row` column.
-        use hub_core::table::Row;
-        for key in col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {") {
-            assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{key}");
-        }
-    }
-
-    #[test]
     fn the_releases_headers_are_hub_cores_columns() {
         // Rule 8, less `channel` and `id`: they only filter, an opened app lists its channels.
         use hub_core::table::Row;

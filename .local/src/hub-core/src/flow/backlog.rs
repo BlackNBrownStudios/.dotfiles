@@ -173,3 +173,17 @@ fn cells(r: &Row) -> Vec<Cell> {
         },
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::Row as _;
+
+    /// The table's columns are the task rows' own, so the web's search and sort keys name them.
+    #[test]
+    fn each_column_is_a_task_rows_column() {
+        for c in table(&[], None, Err("unread")).cols {
+            assert!(Row::COLUMNS.contains(&c.key), "{}", c.key);
+        }
+    }
+}
