@@ -612,6 +612,7 @@ tags: validate" --project game --from shepherd "validate a"
   CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop ya --why "set aside" >/dev/null
   legacy yb "after: ya" --project game --from shepherd "b"
   "$AQ" set yb row=game:gm-15
+  : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" settle-after --all
   assert_success
   assert_output ""
