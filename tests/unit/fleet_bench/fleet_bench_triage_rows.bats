@@ -534,6 +534,28 @@ EOF
   assert_output 1
 }
 
+# ar-12242 (2026-12-29): reds the gate turns away were sent to the outbox anyway, 996 lines a day and none filed.
+@test "triage: every add is --board-only, so a red the intake gate refuses writes nothing and one it takes is added" {
+  triage_setup
+  watch drift TRIP -25200 normal
+  watch spend TRIP -25200 high
+  export GATE_REFUSES='--why fault'
+  run "$SUBJECT_TRIAGE" triage
+  unset GATE_REFUSES
+  assert_success
+  assert_output --partial "check(watch): drift tripped since: the board refused this row (its intake gate or a pause), so nothing was sent"
+  assert_output --partial "1 refused by the board's intake gate or pause"
+  run grep -c -- '--owner agent add check(watch): drift tripped since .* --why fault .* --board-only$' "$NLOG"
+  assert_output 1
+  run grep -c 'check(watch): drift' "$BOARD"
+  assert_output 0
+  # NEGATIVE CONTROL: the high red the gate takes is added, by the same --board-only add
+  run grep -c -- '--owner agent add check(watch): spend tripped since .* --why runtime-fault .* --board-only$' "$NLOG"
+  assert_output 1
+  run grep -c 'check(watch): spend' "$BOARD"
+  assert_output 1
+}
+
 @test "triage: a closed row filed as written with its leading #from/fleet-bench is still its key's row, so a red again reopens it (ar-8618)" {
   triage_setup
   watch spend TRIP -25200 urgent

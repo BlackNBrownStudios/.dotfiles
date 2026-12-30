@@ -72,12 +72,13 @@ fn bash_vals(lib: &Path, vals: &[(&str, &str)]) {
     }
 }
 
-/// board-keys.sh's watch and row-key EREs (board_keys.rs).
-const BOARD_KEYS: [(&str, &str); 4] = [
+/// board-keys.sh's watch, row-key and shape EREs (board_keys.rs).
+const BOARD_KEYS: [(&str, &str); 5] = [
     ("WATCH_KEY_ERE", "WATCH_KEY_ERE"),
     ("WATCH_ROW_RESERVED_ERE", "WATCH_ROW_RESERVED_ERE"),
     ("BOARD_KEY_ERE", "BOARD_KEY_ERE"),
     ("BOARD_TAGS_ERE", "BOARD_TAGS_ERE"),
+    ("SHAPE_TAG_ERE", "SHAPE_TAG_ERE"),
 ];
 /// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs): fleet-sessions and agent-land have no bash to export them.
 const PR_CI: [(&str, &str); 3] = [

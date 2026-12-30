@@ -24,9 +24,10 @@ const METER_CELLS: usize = 10;
 
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
 /// typed into the tab's own table (pre ""), the rows a table draws before its `+N older` line
-/// (`fold`), and the row a cursor sits on (a table id and the index among its rows that click).
-/// The cursor's table draws every row, since the cursor reaches each, and `at` says which output
-/// line the cursor's row is on once drawn.
+/// (`fold`), the row a cursor sits on (a table id and the index among its rows that click, or
+/// among all its rows when the keyed table has none that clicks), and the table that holds the
+/// table keys on a page of several. The cursor's table draws every row, since the cursor reaches
+/// each, and `at` says which output line the cursor's row is on once drawn.
 pub struct Draw<'a> {
     pub p: Palette,
     pub w: usize,
@@ -34,7 +35,32 @@ pub struct Draw<'a> {
     pub typing: Option<&'a str>,
     pub fold: usize,
     pub cursor: Option<(&'a str, usize)>,
+    pub keyed: Option<Keyed<'a>>,
     pub at: std::cell::Cell<Option<usize>>,
+}
+
+/// The table with the table keys (by its id): the query typed into it and what its keys are.
+#[derive(Clone, Copy)]
+pub struct Keyed<'a> {
+    pub id: &'a str,
+    pub typing: Option<&'a str>,
+    pub keys: &'a str,
+}
+
+impl Draw<'static> {
+    /// A page drawn whole: every fold open, no query, cursor or keyed table, `FOLD_ROWS` a table.
+    pub fn plain(p: Palette, w: usize) -> Self {
+        Draw {
+            p,
+            w,
+            open: &|_| true,
+            typing: None,
+            fold: hub_core::layout::FOLD_ROWS,
+            cursor: None,
+            keyed: None,
+            at: Default::default(),
+        }
+    }
 }
 
 impl Draw<'_> {
@@ -215,16 +241,24 @@ impl Draw<'_> {
         if !t.pre.is_empty() {
             return None;
         }
-        let v = t.view.as_ref();
+        let v = t.view.as_ref()?;
+        let s = self.chips(v, self.typing);
+        (!s.is_empty()).then(|| self.line(s))
+    }
+
+    /// A view's state chips (when it has more than one) then its typed or standing query.
+    fn chips(&self, v: &hub_core::table::Summary, typing: Option<&str>) -> Vec<Span<'static>> {
         let mut s: Vec<Span<'static>> = vec![];
-        let states = v.map_or(&[][..], |v| v.states.as_slice());
-        if states.len() > 1 {
-            let on = v.map_or("", |v| v.state.as_str());
-            for (i, c) in states.iter().enumerate() {
+        if v.states.len() > 1 {
+            for (i, c) in v.states.iter().enumerate() {
                 let hue = c
                     .tone
                     .map_or_else(Style::new, |l| self.style(Tone::level(l)));
-                let lit = if i == 0 { on.is_empty() } else { on == c.state };
+                let lit = if i == 0 {
+                    v.state.is_empty()
+                } else {
+                    v.state == c.state
+                };
                 s.push(Span::styled(
                     format!("{}{} {}", if i == 0 { "" } else { "  " }, c.state, c.n),
                     if lit { hue.patch(self.p.head()) } else { hue },
@@ -232,21 +266,62 @@ impl Draw<'_> {
             }
         }
         let bar = if s.is_empty() { "" } else { " | " };
-        let q = v.map_or("", |v| v.q.as_str());
-        match self.typing {
+        match typing {
             Some(typed) => s.push(Span::styled(format!("{bar}/{typed}_"), self.p.head())),
-            None if !q.is_empty() => s.push(Span::raw(format!("{bar}/{q}"))),
+            None if !v.q.is_empty() => s.push(Span::raw(format!("{bar}/{}", v.q))),
             None => {}
         }
-        (!s.is_empty()).then(|| self.line(s))
+        s
+    }
+
+    /// A headed table's head, then one line of its chips, query, sort and (on the keyed table)
+    /// keys, then its legend.
+    fn table_head(&self, t: &Table, h: &Head, out: &mut Vec<Line<'static>>) {
+        out.extend(self.head(h));
+        let Some(v) = &t.view else {
+            return;
+        };
+        let keyed = self.keyed.filter(|k| k.id == t.id);
+        let mut s = self.chips(v, keyed.and_then(|k| k.typing));
+        if !v.sort.is_empty() {
+            let mark = crate::datatable::dir_mark(v.dir);
+            s.push(Span::raw(format!(" | sort {}{mark}", v.sort)));
+        }
+        if let Some(k) = keyed {
+            s.push(Span::styled(format!("   {}", k.keys), self.p.dim()));
+        }
+        if !s.is_empty() {
+            out.push(self.line(s));
+        }
+        if let Some(l) = &v.legend {
+            let words: Vec<&str> = l.full().split(' ').collect();
+            out.extend(
+                fit::wrap(&words, " ", self.w)
+                    .into_iter()
+                    .map(|l| Line::styled(l, self.p.dim())),
+            );
+        }
+    }
+
+    /// What a table with no row says: that none matches when a view narrowed a headed one, else
+    /// its own empty words, if any.
+    fn empty(&self, t: &Table) -> Option<Line<'static>> {
+        let narrowed = t.view.as_ref().is_some_and(|v| v.total > 0);
+        let says = match &t.empty {
+            _ if narrowed && t.head.is_some() => "no row matches (/ query, f state, x clears)",
+            Some(e) => e.full(),
+            None => return None,
+        };
+        Some(self.line(vec![Span::styled(says.to_string(), self.p.dim())]))
     }
 
     fn table(&self, t: &Table, out: &mut Vec<Line<'static>>) {
-        out.extend(self.query(t));
+        match &t.head {
+            Some(h) => self.table_head(t, h, out),
+            None => out.extend(self.query(t)),
+        }
         if t.rows.is_empty() {
-            if let Some(e) = &t.empty {
-                out.push(self.line(vec![Span::styled(e.full().to_string(), self.p.dim())]));
-            }
+            out.extend(self.empty(t));
             return;
         }
         let cursor = self.cursor.filter(|(id, _)| *id == t.id);
@@ -312,21 +387,15 @@ impl Draw<'_> {
         let flex = t.cols.iter().position(|c| c.flex > 0);
         let mut keep: Vec<usize> = (0..t.cols.len()).filter(|&i| Some(i) != flex).collect();
         keep.sort_by_key(|&i| t.cols[i].drop);
-        let spare = self.w.saturating_sub(BASE_W) / 2;
-        let caps: Vec<(usize, usize)> = (0..t.cols.len())
-            .map(|i| match t.cols[i] {
-                c if c.grow > 0 => (i, (c.cap + spare).min(c.grow)),
-                c => (i, c.cap),
-            })
-            .filter(|&(_, n)| n > 0)
-            .collect();
+        let caps = self.caps(t);
         let cursor = self.cursor.filter(|(id, _)| *id == t.id).map(|(_, i)| i);
+        let pickable = self.pickable(t);
         let (mut clicks, mut hit) = (0, None);
         let rows = t.rows[..shown]
             .iter()
             .enumerate()
             .map(|(at, r)| {
-                let on = r.go.is_some() && {
+                let on = pickable(r) && {
                     clicks += 1;
                     cursor == Some(clicks - 1)
                 };
@@ -347,7 +416,7 @@ impl Draw<'_> {
             let at = t.cols.iter().position(|c| c.key == v.sort)?;
             Some((at, crate::datatable::dir_mark(v.dir)))
         });
-        let lines = fit::Table {
+        let mut lines = fit::Table {
             header: t.cols.iter().map(|c| c.name).collect(),
             rows,
             keep,
@@ -359,7 +428,33 @@ impl Draw<'_> {
             mark,
         }
         .fit(self.w, self.p.head());
+        // The keyed table's picked row wears the pick on its whole line, which Infra finds to
+        // scroll it into view (`datatable::ROW`).
+        let keyed = self.keyed.is_some_and(|k| k.id == t.id);
+        if let Some(l) = hit.filter(|_| keyed).and_then(|i| lines.get_mut(i + 1)) {
+            *l = std::mem::take(l).style(self.p.sel());
+        }
         (lines, hit)
+    }
+
+    /// Each column's width cap: a growing cap takes half of what the width adds past 80.
+    fn caps(&self, t: &Table) -> Vec<(usize, usize)> {
+        let spare = self.w.saturating_sub(BASE_W) / 2;
+        (0..t.cols.len())
+            .map(|i| match t.cols[i] {
+                c if c.grow > 0 => (i, (c.cap + spare).min(c.grow)),
+                c => (i, c.cap),
+            })
+            .filter(|&(_, n)| n > 0)
+            .collect()
+    }
+
+    /// Which rows a cursor steps through: those that click, or every row of the keyed table when
+    /// none of its rows clicks (Enter opens the row's record there).
+    fn pickable(&self, t: &Table) -> impl Fn(&hub_core::view::Row) -> bool {
+        let every =
+            self.keyed.is_some_and(|k| k.id == t.id) && t.rows.iter().all(|r| r.go.is_none());
+        move |r| every || r.go.is_some()
     }
 
     /// One table row's cells: a meter cell's bar before its text, the first cell indented by depth

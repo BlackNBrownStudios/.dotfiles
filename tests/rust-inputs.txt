@@ -1,6 +1,7 @@
 # Files outside a crate's directory that its build or its tests read: <crate dir> <path or dir/>.
 # The pre-push hook (tests/rust-changed.sh) checks the crate when a push changes one. integ/tree_scans.bats fails when a
 # crate source names an outside path (include_str!, include_bytes!, CARGO_MANIFEST_DIR) not listed.
+# The rows of the fleet crate and the crates it takes by path are also what the fleet fronts are keyed on (.github/actions/fleet-bin/fleet-bin.sh inputs).
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
 .local/src/agent-core  .config/agent-panel/harness-prefixes.conf

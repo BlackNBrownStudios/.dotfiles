@@ -596,12 +596,12 @@ test("a draw that leaves no open filter sheet ends it, so a tab change and back 
 });
 
 test("a first state that filters is a tile, lit when no state is set, so the view in force is never unseen", () => {
-  const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
+  const states = [{ name: "mine", n: 2 }, { name: "open", n: 5 }, { name: "done", n: 9 }];
   ctx.t = { ...summary, state: "", states };
   // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
-  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">mine<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
-  ctx.t = { ...summary, state: "agents", states };
-  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">mine<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">agents/, "a tap on mine goes back to it");
+  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">mine<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="open">/);
+  ctx.t = { ...summary, state: "open", states };
+  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">mine<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">open/, "a tap on mine goes back to it");
 });
 
 test("an empty view names the chip and search that hide its rows, and its button clears both", () => {

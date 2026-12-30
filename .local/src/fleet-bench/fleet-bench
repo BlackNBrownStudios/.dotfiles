@@ -359,15 +359,12 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
 : "${BENCH_FLEET_COST_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json}"
-BENCH_FLEET_COST_EVERY_MIN=30
 : "${BENCH_HUB_FIGURE_CMD:=hub-figure}"   # the hub Costs card's figures (costs_headline, costs_api_cash, costs_sub_burn): the fleet's 24h dollars
 : "${BENCH_SKILL_CMD:=agentctl skill --dangling}"   # each runner whose SKILL= names no skill, as "<runner> SKILL=<name>"
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs
 DIR="${FLEET_BENCH_DIR:-$(store_dir bench --write)}" || exit 2
-SCORES="$DIR/scores.jsonl"
-CI="$DIR/pr-ci.jsonl"
 FINDINGS="$DIR/findings.jsonl"
 EFFECT="$DIR/effect.jsonl"   # improve: claims (each with its baseline) and verdicts; append-only, fleet-bench the one writer
 RESPONSES="$DIR/responses.jsonl"   # what answered each finding: fleet-bench respond, and the shepherd's own (bench_store in the fleet crate)

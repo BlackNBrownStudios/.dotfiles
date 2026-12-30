@@ -7,3 +7,7 @@ ExecStart=%h/.dotfiles/.local/src/system/storage.sh scan
 Nice=19
 IOSchedulingClass=idle
 TimeoutStartSec=1800
+# du's dentry and inode cache is charged here; unbounded it reached 4.1G and pushed app.slice
+# siblings into reclaim until systemd-oomd killed this unit (2026-12-29). Above MemoryHigh the
+# kernel reclaims this unit's own cache first; du itself holds a few MB.
+MemoryHigh=1G

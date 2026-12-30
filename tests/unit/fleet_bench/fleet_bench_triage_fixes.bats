@@ -1112,11 +1112,11 @@ EOS
   printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && exit 6\nexec notes "$@"\n' > "$SANDBOX/bin/notes-capped"
   chmod +x "$SANDBOX/bin/notes-capped"
   BENCH_NOTES_CMD=notes-capped run "$SUBJECT_TRIAGE" triage
-  assert_output --partial "check(watch): links tripped since: the board refused this row (a pause or the intake gate); the next pass tries it again"
+  assert_output --partial "check(watch): links tripped since: the board refused this row (its intake gate or a pause), so nothing was sent; the next pass asks again"
   assert_output --partial '1 queued as red fixes'
   # the exit 1 test above is the control: any other exit is still a failed add
   refute_output --partial 'add failed for check(watch): links'
-  assert_output --partial "1 held by the board's daily cap"
+  assert_output --partial "1 refused by the board's intake gate or pause"
   run outcome
   refute_output --partial FAILED
 }
@@ -1221,13 +1221,13 @@ NT
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row and named none, so it has no row"
   assert_output --partial 'board write failed for check(watch): links tripped since'
-  refute_output --partial "held by the board's daily cap"
+  refute_output --partial "refused by the board's intake gate or pause"
   run outcome
   assert_output --partial FAILED
   # negative control: the same red with no twin files its row and fails nothing
   BENCH_NOTES_CMD=notes run "$SUBJECT_TRIAGE" triage
   refute_output --partial 'board write failed'
-  run grep -c -- '--key check(watch): links tripped since$' "$NLOG"
+  run grep -c -- '--key check(watch): links tripped since --board-only$' "$NLOG"
   assert_output 1
   run outcome
   refute_output --partial FAILED

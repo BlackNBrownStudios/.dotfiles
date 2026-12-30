@@ -19,6 +19,8 @@ pub(crate) struct Reason {
     pub slug: String,
     /// The bare priority word the reason belongs to (`high`).
     pub priority: String,
+    /// Only a verify pass or fleet-triage gives it (its meaning says "; only "): never a completion.
+    pub only: bool,
 }
 
 /// Where the list lives. A unit test reads the repo's own copy, as it reads no machine config
@@ -76,6 +78,7 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Reason>> {
         out.push(Reason {
             slug: slug.to_string(),
             priority: priority.to_string(),
+            only: meaning.contains("; only "),
         });
     }
     Ok(out)
