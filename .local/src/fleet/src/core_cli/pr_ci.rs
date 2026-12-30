@@ -38,10 +38,11 @@ pub fn run(args: &[String]) -> i32 {
                 None => 2,
             }
         }
-        _ => return usage(&format!(
-            "pr-ci: one verb of {}, or steps <owner/repo>, or regate <owner/repo> <red job ids>",
-            VERBS.join(", ")
-        )),
+        _ => {
+            let verbs = VERBS.join(", ");
+            let more = "or steps <owner/repo>, or regate <owner/repo> <red job ids>";
+            return usage(&format!("pr-ci: one verb of {verbs}, {more}"));
+        }
     };
     match read(verb, &crate::stdin()) {
         Ok((out, code)) => {
