@@ -132,12 +132,12 @@ fn answer_row_words(ask: &Ask, board: &str, text: &str, want: &str) -> Vec<Strin
     }
     w.extend([board, "--owner", "agent", "add"].map(String::from));
     w.push(row);
-    for d in answer_brief(ask) {
-        w.extend(["--detail".to_string(), d]);
-    }
     w.extend(["--origin", "agent-ask"].map(String::from));
     if !want.is_empty() {
         w.extend(["--want".to_string(), want.to_string()]);
+    }
+    for d in answer_brief(ask) {
+        w.extend(["--detail".to_string(), d]);
     }
     w
 }
