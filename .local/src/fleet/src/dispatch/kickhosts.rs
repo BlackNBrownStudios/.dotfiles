@@ -42,10 +42,10 @@ pub fn hosts_write(pass: &mut Pass, arg: &str) -> Result<i32, String> {
         Value::Obj(_) => fails.to_json(),
         _ => "{}".to_owned(),
     };
-    match snapshot(pass, &fails) {
-        Some(rows) if agent_core::files::replace(snap, &Value::Arr(rows).to_json()).is_ok() => {
-            Ok(0)
-        }
+    let wrote = snapshot(pass, &fails)
+        .map(|rows| agent_core::files::replace(snap, Value::Arr(rows).to_json()));
+    match wrote {
+        Some(Ok(())) => Ok(0),
         _ => {
             say(
                 sys::TOOL,
