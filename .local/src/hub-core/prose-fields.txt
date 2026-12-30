@@ -288,6 +288,7 @@ key queue
 key queue_item
 key r#ref
 key r#type
+key raw # a board row's whole line, the address a board write sends back (view.rs BoardAt)
 key raw_line
 key read
 key reader
