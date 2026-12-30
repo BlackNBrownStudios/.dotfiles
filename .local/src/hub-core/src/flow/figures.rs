@@ -20,30 +20,6 @@ pub fn problems<'a>(e: &Pick<'a>) -> &'a [Trouble] {
     }
 }
 
-/// The entry's tone: red for a stopped state or a link a hold stops, amber for one past its bound
-/// or a gate paused.
-fn tone(e: &Pick) -> Tone {
-    match e {
-        Pick::Node(n) if n.stopped => Tone::Bad,
-        Pick::Node(n) if n.hot => Tone::Warn,
-        Pick::Link(l) if l.state == LinkState::Held && !l.calm => Tone::Bad,
-        Pick::Link(l) if l.hot || l.state == LinkState::Paused => Tone::Warn,
-        _ => Tone::Plain,
-    }
-}
-
-/// The state word on the title: a link's own, a state's stopped, past bound, held on purpose or ok.
-fn word(e: &Pick) -> &'static str {
-    match e {
-        Pick::Link(l) if l.state == LinkState::On && l.hot => "past bound",
-        Pick::Link(l) => l.state.as_str(),
-        Pick::Node(n) if n.stopped => "stopped",
-        Pick::Node(n) if n.hot => "past bound",
-        Pick::Node(n) if n.calm => "held",
-        Pick::Node(_) => "ok",
-    }
-}
-
 /// How old the snapshot's figures are, in red when stale; nothing for a rail that has none.
 fn snapshot(r: &Rail) -> Option<Part> {
     if r.reading || r.absent || r.error.is_some() {
@@ -77,7 +53,7 @@ fn stop(e: &Pick) -> Vec<Part> {
             .iter()
             .map(|s| {
                 let lead = if n.calm { "Held" } else { "Stopped" };
-                Part::line(&format!("{lead}: {}", s.full()), tone(e))
+                Part::line(&format!("{lead}: {}", s.full()), e.tone())
             })
             .collect(),
     }
@@ -90,7 +66,7 @@ fn link_stop(l: &Link) -> Vec<Part> {
     } else {
         format!("Paused: {}", s.full())
     };
-    let mut out = vec![Part::line(&said, tone(&Pick::Link(l)))];
+    let mut out = vec![Part::line(&said, Pick::Link(l).tone())];
     if l.switch == Toggle::Locked {
         out.push(Part::line(
             "A session's claim: its holder releases it.",
@@ -265,13 +241,13 @@ pub fn head(r: &Rail, e: Pick) -> Vec<Part> {
         Pick::Node(n) => (n.label.full().to_string(), n.count.clone()),
         Pick::Link(l) => (l.label.full().to_string(), l.count.map(|c| c.to_string())),
     };
-    let t = tone(&e);
+    let t = e.tone();
     let mut out: Vec<Part> = snapshot(r).into_iter().collect();
     out.push(Part::Line {
         runs: vec![
             Run::new(&label, Tone::Head),
             Run::new(count.as_deref().unwrap_or("-"), t),
-            Run::new(word(&e), if t == Tone::Plain { Tone::Dim } else { t }),
+            Run::new(e.word(), if t == Tone::Plain { Tone::Dim } else { t }),
         ],
     });
     if let Pick::Node(n) = e {

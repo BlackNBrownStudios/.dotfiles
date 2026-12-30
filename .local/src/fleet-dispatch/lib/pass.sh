@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and one of its steps, the provider-hold scan.
+# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and two of its steps, the provider-hold scan and the route step (exits_pass, route_settle).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -10,12 +10,13 @@ settle() {
     x:NOOP | x:BLOCKED) set -- FAILED "triage failed ($TRIAGE_FAILED); $2" ;;
     x:*) set -- "$1" "triage failed ($TRIAGE_FAILED); $2" ;;
   esac
+  # The judge's budget stop is agent-run's EX_TEMPFAIL (its EX_BUDGET).
   case "${JUDGE_RC:-}:$1:$2" in
     :* | 0:* | *:"could not judge"*) ;;
-    "$EX_BUDGET":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
+    "$EX_TEMPFAIL":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
     # A gate held the pass, so the gate is its reason and the judge's stop a note before it: as a
     # "budget:" lead it named the judge's daily cap as the stop on every surface (ar-1675).
-    "$EX_BUDGET":BLOCKED:*) set -- BLOCKED "$(judge_failed); $2" ;;
+    "$EX_TEMPFAIL":BLOCKED:*) set -- BLOCKED "$(judge_failed); $2" ;;
     *:NOOP:* | *:BLOCKED:*) set -- FAILED "$(judge_failed); $2" ;;
     *) set -- "$1" "$(judge_failed); $2" ;;
   esac
@@ -631,5 +632,47 @@ cmd_run() {
 # provider_hold_scan -- once a pass: the runs of the last hold window that ended on a sourced opencode or agy harness, classified
 # into PROVIDER_ENDS so a provider refusal holds its source (fleet src/dispatch/provscan.rs, its doc says the rule).
 provider_hold_scan() { end_store provider-hold-scan "$PROVIDER_ENDS" || :; }   # a failed scan stops no pass
+
+# judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
+# With none, a read around it failed, which the log names.
+judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }
+
+# exits_pass -- the run pass's moves: the pass records each row's owner (row_state_write), which starved reads, and
+# route's moves (routerows.rs, the route-rows op) take each row's from that record unless promote is held, then each size L
+# or #plan Inbox line gets its shaping item (inboxplan.rs; route-rows' rc is the pass's). main runs it after the starts, under the pass's lock: no start reads what it moves, and run before them, 38 asks held every start of the 13:31 pass for 17
+# minutes (2026-12-06). stage_held is rc 0 while held: `|| return` read it inverted, so route ran only under a promote
+# hold and board_unowned_rows climbed from 0 to 171 in a day (2026-12-07, ar-8441).
+# The pass's KPI record is read after route-rows (routed_record), so a row the pass moved counts as moved (ar-8999).
+exits_pass() {
+  pass_mark exits
+  if stage_held promote >/dev/null; then row_state_write; return 0; fi
+  row_state_write --no-record || return 0
+  local rc=0
+  (walk_env; dispatch_store route-rows --file "$ROW_STATE") || rc=$?
+  dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null || :
+  routed_record
+  return "$rc"
+}
+
+# route_settle " <project>:<id> ..." -- route's settle move (routerows.rs runs it as the entry's `route-settle <project>:<id>...`): the started rows no live item names (rowstate_contract.rs) go by
+# reap's own rules once now, not at the next pass's reap: reap_done_rows un-starts or drops the row of an item that
+# ended failed or cancelled, and unstart_orphans closes one whose item landed (land_orphan) or, past
+# DISPATCH_REAP_GRACE, closed ok with no PR (orphan_settle), leaving the rest to the orphan timer. Such an item ended
+# between the pass's reap and its row-state read, 8 to 25 minutes apart: hc-2033, cancelled 12:35Z, read unowned with
+# no move at the 12:45Z pass (2026-12-11, ar-8999). Under the .reap lock, never waiting on it: a reap that holds it
+# settles them itself. In a subshell after reap_reset, so nothing the pass's reap cached is read, or kept after; it says
+# and logs only the rows a sweep settled.
+route_settle() {
+  local fd out
+  { mkdir -p "$DIR" && exec {fd}>"$DIR/.reap"; } || { say "route: cannot open $DIR/.reap, so the next reap settles the started rows$1"; return 0; }
+  if ! flock -n "$fd"; then
+    exec {fd}>&-; say "route: a reap holds $DIR/.reap and settles the started rows$1"; return 0
+  fi
+  out=$(reap_reset; reap_done_rows; unstart_orphans)
+  exec {fd}>&-
+  [ -n "$out" ] || return 0
+  logline "route: settle of the started agent rows no live item names: $(paste -sd ';' <<<"$out")"
+  say "route: settled $(grep -c . <<<"$out") started row(s) no live item names"
+}
 
 # Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch

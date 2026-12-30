@@ -180,7 +180,8 @@ pub fn move_to_project(
 /// answered ask, a Board Start), to the human when only the human can do it (dispatch's sheet
 /// exit). The row stays where it is and keeps its id, tags and children. It is not intake or a
 /// sprint change: the row is already filed and stays in its release, so the per-project pause, a
-/// frozen sprint and the twin check do not apply; the agent's ready door does. An active queue
+/// frozen sprint and the twin check do not apply; the agent's ready door does, and to the human
+/// an automated writer's move needs a capability key ([`human_door`]). An active queue
 /// item on the row is re-pointed to its new owner (`agent-queue rehome --owner`).
 pub fn set_owner(
     p: &Profile,
@@ -189,6 +190,7 @@ pub fn set_owner(
     id: &str,
     to: Lane,
     details: &[String],
+    writer: &Writer,
 ) -> Result<i32> {
     if !md::is_row_id(id) {
         bail!("owner takes a row id such as ar-142, not '{id}'");
@@ -210,6 +212,9 @@ pub fn set_owner(
     }
     let brief = [brief_of(&content, &row), details.to_vec()].concat();
     door(p, name, to, &row, &brief, "given to the agent")?;
+    if to == Lane::Human {
+        human_door(writer, &row, &brief)?;
+    }
     let Some((new, line)) = relane_in(&content, &pick, to, details) else {
         eprintln!("no open task {id} on {name}'s sheet");
         return Ok(1);

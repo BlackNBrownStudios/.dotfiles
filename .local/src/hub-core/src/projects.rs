@@ -593,6 +593,7 @@ impl crate::table::Row for Card {
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
+    const STATUS: &'static str = "state";
     const TONES: &'static [(&'static str, Level)] = STATE_TONES;
 
     fn val(&self, col: &str) -> Val {

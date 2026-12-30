@@ -653,6 +653,18 @@ fn a_stopped_state_under_a_deliberate_hold_is_calm() {
         let n = node_at(&r, "queued");
         assert_eq!((n.calm, n.stopped), (calm, !calm), "{by}");
         assert!(n.stop.is_some(), "why is said either way");
+        // The rail is sent with each entry's tone and word, so the web never works them out.
+        let json = serde_json::to_value(&r).unwrap();
+        let sent = (json["nodes"].as_array().unwrap().iter())
+            .find(|n| n["key"] == "queued")
+            .unwrap();
+        let want = if calm {
+            ("plain", "held")
+        } else {
+            ("bad", "stopped")
+        };
+        let got = (sent["tone"].as_str(), sent["word"].as_str());
+        assert_eq!(got, (Some(want.0), Some(want.1)), "{by}");
     }
 }
 
@@ -701,6 +713,13 @@ fn each_link_switch_says_what_a_click_does() {
         (json["switch"].as_str(), json["hold"].as_str()),
         (Some("release"), Some("promote"))
     );
+    // A paused link is sent amber with its own word.
+    let json = serde_json::to_value(&r).unwrap();
+    let sent = (json["links"].as_array().unwrap().iter())
+        .find(|l| l["key"] == "dispatch")
+        .unwrap();
+    let got = (sent["tone"].as_str(), sent["word"].as_str());
+    assert_eq!(got, (Some("warn"), Some("paused")));
 }
 
 #[test]
