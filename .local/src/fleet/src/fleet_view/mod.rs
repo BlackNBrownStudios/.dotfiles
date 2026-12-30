@@ -241,7 +241,7 @@ impl View {
                 "ERROR" => (ATTN, c.inp),
                 _ => (IDLE, c.dim),
             };
-            let flag = freshness(manifest.as_deref(), &lastrun, self.now)
+            let flag = freshness(manifest.is_some().then_some(&y), &lastrun, self.now)
                 .map_or(String::new(), |f| format!(" {}{f}{}", c.inp, c.off));
             if !flag.is_empty() && state == "OK" {
                 (glyph, col) = (ATTN, c.inp);
@@ -612,10 +612,12 @@ fn pick(v: &View) -> i32 {
 
 /// A watch's freshness flag: STALE past three intervals, UNKNOWN when its manifest cannot be read
 /// (neither fresh nor stale, so an unreadable OK is not shown healthy, ar-8863), else none.
-fn freshness(manifest: Option<&str>, lastrun: &str, now: i64) -> Option<&'static str> {
+fn freshness(manifest: Option<&Path>, lastrun: &str, now: i64) -> Option<&'static str> {
     match manifest {
         None => Some("freshness UNKNOWN"),
-        Some(m) => crate::bench::watch::is_stale(m, lastrun, now).then_some("STALE"),
+        Some(m) => {
+            crate::bench::watch::is_stale(&m.to_string_lossy(), lastrun, now).then_some("STALE")
+        }
     }
 }
 
@@ -656,12 +658,16 @@ mod tests {
 
     #[test]
     fn an_unreadable_manifest_is_unknown_not_fresh_and_an_old_poll_is_stale() {
-        assert_eq!(freshness(None, "100", 200), Some("freshness UNKNOWN"));
-        assert_eq!(freshness(Some("interval: 60s\n"), "100", 200), None);
-        assert_eq!(
-            freshness(Some("interval: 60s\n"), "100", 100 + 181),
-            Some("STALE")
-        );
+        let y = std::env::temp_dir().join(format!("fleet-view-watch-{}.yaml", std::process::id()));
+        std::fs::write(&y, "interval: 60s\n").unwrap();
+        let got = [
+            freshness(None, "100", 200),
+            freshness(Some(&y), "100", 200),
+            freshness(Some(&y), "100", 100 + 181),
+        ];
+        std::fs::remove_file(&y).unwrap();
+        // 181s is stale only by this manifest's 60s interval, not by the default one.
+        assert_eq!(got, [Some("freshness UNKNOWN"), None, Some("STALE")]);
     }
 
     fn view(now: i64) -> View {
