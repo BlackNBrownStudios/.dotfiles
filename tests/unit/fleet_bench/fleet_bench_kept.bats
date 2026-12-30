@@ -7,7 +7,6 @@
 # Off the lease holder, kpi plain or --json is the holder's answer over ssh (kept_hop, ar-10106): holder_remote and
 # fleet_host_run are stubs here, the holder named by $SANDBOX/holder and ssh refused while $SANDBOX/refused exists;
 # fleet-lease held (kept_step) agrees, and says no holder is known while $SANDBOX/lease-unknown exists.
-# shard-seconds: 12 (an estimate: fourteen stub cases, about 1 s a test)
 
 bats_require_minimum_version 1.5.0
 

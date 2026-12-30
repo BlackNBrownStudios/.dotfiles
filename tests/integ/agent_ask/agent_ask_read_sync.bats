@@ -4,7 +4,6 @@
 # the store the hub watches, which started its next read (razer, 2026-12-07). store-sync is a stub that logs each call;
 # agent-ask is the real one on the sandbox store ($HOME/.agent), where the hook is armed. agent-queue's twin:
 # agent_queue_read_sync.bats. That each READ_VERBS entry is a verb main serves is cli.rs's unit test.
-# shard-seconds: 3 (an estimate, never measured)
 
 load 'common'
 

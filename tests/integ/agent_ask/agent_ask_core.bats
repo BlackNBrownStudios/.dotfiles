@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-ask's `store` ops that its bash readers (judge-eval) and the verbs share: option naming, field drops, parking and the queue mark, run through the binary.
 # The logic's own cases are Rust unit tests (src/ask: cli.rs, drop.rs, floor.rs, session.rs, sys.rs); these prove each op is wired and keeps its exit contract. HOME is sandboxed; the setup and helpers are in common.bash beside it.
-# shard-seconds: 3 (an estimate, never measured)
 
 load 'common'
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue: one board row never has two items at work, however an item comes back to it (ar-11242).
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 6 (a few agent-queue calls per test, like agent_queue_restore.bats)
 
 load 'common'
 
