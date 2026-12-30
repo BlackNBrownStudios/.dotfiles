@@ -91,7 +91,7 @@ fn page_sections(
         w,
         open: &open,
         typing: None,
-        fold: hub_core::layout::FOLD_ROWS,
+        fold: LIVE_ROWS,
         cursor: keyed
             .filter(|_| InfraTables::picks(inner))
             .map(|(id, i, _)| (id, tables.views[i].sel)),
@@ -108,6 +108,10 @@ fn page_sections(
         .map(|s| (s.id, draw.block(std::slice::from_ref(s))))
         .collect()
 }
+
+/// The infra tables list what runs and waits now, not a log, so none is cut to `FOLD_ROWS` with
+/// a `+N older` line: a late job past row 50 must still show.
+const LIVE_ROWS: usize = usize::MAX;
 
 /// The fold rule both infra draws share: every fold is open but the runner rows, which open on
 /// `pods`.
@@ -223,6 +227,7 @@ pub fn ci_runners(infra: &Infra, p: Palette, w: usize, pods: bool) -> Vec<Line<'
     let open = pods_open(pods);
     let draw = crate::pagedraw::Draw {
         open: &open,
+        fold: LIVE_ROWS,
         ..crate::pagedraw::Draw::plain(p, w)
     };
     draw.block(&page::page_of(
@@ -673,6 +678,30 @@ pub(crate) mod tests {
             &tab(&i, "waiting", 160),
             "job pool ref n wait needs can run on starts",
         );
+    }
+
+    #[test]
+    fn every_runner_row_draws_past_the_log_fold() {
+        let mut i = fixture();
+        let n = hub_core::layout::FOLD_ROWS + 10;
+        i.ci.rows = (0..n)
+            .map(|k| hub_core::ci::Slot {
+                host: format!("pod-{k}"),
+                slot: "1".into(),
+                state: "busy".into(),
+                ..Default::default()
+            })
+            .collect();
+        let out: Vec<String> = ci_runners(&i, Palette { no_color: true }, 200, true)
+            .iter()
+            .map(plain)
+            .collect();
+        assert!(
+            out.iter()
+                .any(|l| l.starts_with(&format!("pod-{} ", n - 1))),
+            "{out:?}"
+        );
+        assert!(!out.iter().any(|l| l.contains("older")), "{out:?}");
     }
 
     #[test]

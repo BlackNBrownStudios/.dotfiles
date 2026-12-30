@@ -133,7 +133,7 @@ Costs:
 - Tokens: a + row opens Bash by command, a tool by file type and Other to every tool. `claude-recall tool-output` counts them nightly; a call's time is the wall clock from call to result, a permission wait included.
 - Langfuse: `agent-usage langfuse` reads it nightly, and the Sentinel watch `gateway-errors` trips after two bad nights. The gateway's calls are not Claude sessions; those are Spend's table.
 
-Infra: the CI runners tiles count from midnight and CI is read every 10 minutes. The CI line is `Glance::line`, with the whole head (`Glance::head`) on hover, and when the queue drains is the line under it (`Glance::drain_line`). A test suite's runs leave out a cancelled or skipped one. In Jobs, a runner or timer that ran more than once shows its latest run and every failure, and its RUNS count opens them all.
+Infra: the CI runners tiles count from midnight and CI is read every 10 minutes. The CI runners section is `hub_core::infra::page::ci`, drawn by page.js; its says line is `Glance::head`, which carries when the queue drains. A test suite's runs leave out a cancelled or skipped one. In Jobs, a runner or timer that ran more than once shows its latest run and every failure, and its RUNS count opens them all.
 
 Flow: a switch is a tag on the project's page (`#dispatch/off`, `#prio/focus`, `#intake/paused`, `#inbox/off`), and `notes projects --switches` lists them. The intake hours count each line once per column, in the hour it first did that.
 
