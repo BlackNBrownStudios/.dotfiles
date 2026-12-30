@@ -18,8 +18,8 @@
 //! Exit: 0 it wrote (the wrapper arms the store hook); 1 nothing to write; EX_DATAERR one item in two
 //! active files; EX_IOERR a write that failed; EX_TEMPFAIL the lock stayed busy (--all).
 
-use super::gatetag::Gate;
 use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
+use super::gatetag::Gate;
 use super::plan::{self, Phase};
 use super::store;
 use crate::call::Call;
@@ -583,18 +583,18 @@ mod tests {
         let f = f.to_str().unwrap();
         w.lines(&["P2: delete the picker, merge nothing before 2026-12-29 14:00"]);
         assert_eq!(w.exit(&[f, "--held"]), 0);
-        assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-29T14:00");
+        assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-29/1400");
         // A later time replaces it; an earlier one, or none, never releases it.
         w.lines(&["P2: delete the picker (at 2026-12-30 09:00)"]);
         assert_eq!(w.exit(&[f, "--held", "--quiet"]), 0);
-        assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-30T09:00");
+        assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-30/0900");
         for line in [
             "P2: delete the picker #at/2026-12-29/0900",
             "P2: delete the picker",
         ] {
             w.lines(&[line]);
             w.exit(&[f, "--held", "--quiet"]);
-            assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-30T09:00");
+            assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-30/0900");
         }
     }
 

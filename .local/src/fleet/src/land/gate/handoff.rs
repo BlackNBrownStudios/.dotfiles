@@ -35,7 +35,9 @@ fn reland(c: &Ctx, why: &str) {
         eprintln!("validate: could not read {item}'s state after merge failed, so no re-land item was queued");
         return;
     };
-    if text(&cur, "state") != "queued" || !crate::queue::gatetag::leads_with(&text(&cur, "hold"), "ask") {
+    if text(&cur, "state") != "queued"
+        || !crate::queue::gatetag::leads_with(&text(&cur, "hold"), "ask")
+    {
         return;
     }
     let project = text(&cur, "project");

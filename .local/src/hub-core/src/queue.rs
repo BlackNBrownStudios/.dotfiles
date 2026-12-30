@@ -384,7 +384,8 @@ impl Item {
     /// The ids of the asks it is held on: its ask gates in either spelling (`ask/<id>[/<option>]`,
     /// the older `ask:<id>[=<options>]`), agent-queue's hold.
     pub fn ask_holds(&self) -> impl Iterator<Item = String> + '_ {
-        self.tag_list().filter_map(fleet_tools::queue::gatetag::ask_id)
+        self.tag_list()
+            .filter_map(fleet_tools::queue::gatetag::ask_id)
     }
 
     /// Whether it is held on ask `id`.

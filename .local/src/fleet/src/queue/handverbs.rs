@@ -27,7 +27,10 @@ const HANDOFF_MAX: u64 = 2; // mechanism: the bash body's default, AGENT_HANDOFF
 /// every desk: class replaced by that one (one class per item).
 fn requeue_tags(tags: &str, res: &str, cls: &str) -> String {
     let mut words: Vec<String> = tags.split_whitespace().map(String::from).collect();
-    if !words.iter().any(|w| super::gatetag::hold_res(w).as_deref() == Some(res)) {
+    if !words
+        .iter()
+        .any(|w| super::gatetag::hold_res(w).as_deref() == Some(res))
+    {
         words.push(super::gatetag::Gate::Hold(res.to_string()).board());
     }
     if !cls.is_empty() {
@@ -592,7 +595,7 @@ mod tests {
         assert_eq!(requeue_tags("a hold/gpu", "gpu", ""), "a hold/gpu");
         assert_eq!(
             requeue_tags("desk:cpu a", "gpu", "gpu"),
-            "a hold:gpu desk:gpu"
+            "a hold/gpu desk:gpu"
         );
     }
 

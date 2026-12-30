@@ -111,7 +111,7 @@ load 'common'
   "$AQ" set own row=game:gm-3 pr=Org/game#5 >/dev/null
   run "$AQ" set own tags="pr:org/game#5"
   assert_failure
-  assert_output --partial "pr:org/game#5 is the PR own opened itself"
+  assert_output --partial "pr/org/game/5 is the PR own opened itself"
   # NEGATIVE CONTROL: another PR is no own PR.
   run "$AQ" set own tags="pr:Org/game#6"
   assert_success

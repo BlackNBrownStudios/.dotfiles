@@ -413,10 +413,6 @@ mod tests {
         }
     }
 
-    fn none(_: &str) -> Vec<String> {
-        Vec::new()
-    }
-
     fn q(t: &str) -> Option<String> {
         queue_tag(t, &opts_of)
     }
@@ -607,7 +603,7 @@ mod tests {
         ] {
             assert_eq!(
                 refuse(t),
-                format!("a time tag is at:HH:MM or at:YYYY-MM-DDTHH:MM, not {t}"),
+                format!("a time tag is at/HHMM or at/YYYY-MM-DD/HHMM, not {t}"),
                 "{t}"
             );
         }
@@ -615,7 +611,7 @@ mod tests {
 
     #[test]
     fn pr_nightly_hold_needs_and_rbw_tags_refuse_the_wrong_shape() {
-        assert!(refuse("pr:o/r").starts_with("a PR tag is pr:<owner>/<repo>#<N>"));
+        assert!(refuse("pr:o/r").starts_with("a PR tag is pr/<owner>/<repo>/<N>"));
         assert!(refuse("pr:o/r#x").starts_with("a PR tag"));
         assert!(refuse("pr:o#1").starts_with("a PR tag"));
         assert!(refuse("nightly:").starts_with("a nightly tag"));
@@ -662,8 +658,8 @@ mod tests {
 
     #[test]
     fn an_ask_tag_refuses_an_ask_that_can_never_release_it() {
-        assert!(refuse("ask:a!b").starts_with("an ask tag is ask:<id>"));
-        assert!(refuse("ask:Zz=").starts_with("an ask tag is ask:<id>"));
+        assert!(refuse("ask:a!b").starts_with("an ask tag is ask/<id>"));
+        assert!(refuse("ask:Zz=").starts_with("an ask tag is ask/<id>"));
         assert_eq!(
             refuse("ask:Gone"),
             "ask:Gone: no agent-ask has that id; post the ask first"
@@ -729,7 +725,15 @@ mod tests {
             options: &opts_of,
         };
         let ctx = Ctx::default();
-        for ok in ["at/0900", "at/2026-12-05/0930", "pr/o/r/7", "rbw/infra/key", "hold/gpu", "nightly/ci", "ask/A1/go"] {
+        for ok in [
+            "at/0900",
+            "at/2026-12-05/0930",
+            "pr/o/r/7",
+            "rbw/infra/key",
+            "hold/gpu",
+            "nightly/ci",
+            "ask/A1/go",
+        ] {
             check(ok, &ctx, &a).unwrap_or_else(|e| panic!("{ok}: {e}"));
         }
         // A board-spelled gate is refused as its colon twin is, in its own words.

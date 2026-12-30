@@ -963,7 +963,10 @@ impl<'a> Eval<'a> {
     /// An rbw gate's hold: held until rbw lists the entry, dead for a spec with no folder slash.
     fn rbw_hold(&mut self, tag: &str, spec: &str) -> Option<(String, bool)> {
         if !rbw_spec(spec) {
-            return Some((format!("{tag} (an rbw gate is rbw/<folder>/<name>, never releases)"), true));
+            return Some((
+                format!("{tag} (an rbw gate is rbw/<folder>/<name>, never releases)"),
+                true,
+            ));
         }
         // One rbw list a call, however many rbw tags it reads.
         let listing = self.memo("rbw", |e| e.rbw_listing());
@@ -994,7 +997,6 @@ impl<'a> Eval<'a> {
         let why = self.desk_wait(tag, res, tags, file);
         (!why.is_empty()).then_some((why, false))
     }
-
 }
 
 /// The clock a hold reads its tags at (Eval::tag_clock).

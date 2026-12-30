@@ -524,10 +524,10 @@ EOF
   run bash -c "'$AQ' show bg-a --json | jq -r .tags"
   assert_output "at/2099-11-30/0900 rbw/infra/key pr/o/r/7 size/s"
   # The colon spelling is still taken, and stored in the board one.
-  run "$AQ" add --project game --slug bg-b --tags "at:2099-11-30T09:00 ask:a1=yes+no" "x"
+  run "$AQ" add --project game --slug bg-b --tags "at:2099-11-30T09:00 pr:o/r#7 hold:gpu" "x"
   assert_success
   run bash -c "'$AQ' show bg-b --json | jq -r .tags"
-  assert_output "at/2099-11-30/0900 ask/a1/yes/no"
+  assert_output "at/2099-11-30/0900 pr/o/r/7 hold/gpu"
   run "$AQ" add --project game --slug bg-f --tags "nightly/repo/2026-11-30" "x"
   assert_failure; assert_output --partial "which an item carries as at/2026-11-30/0000,nightly/repo"
   run "$AQ" add --project game --slug bg-g --tags "ask/" "x"
@@ -1159,7 +1159,7 @@ nrun() {
   # Dispatch's add on the same missing item queues it held, its story row ungated and naming it.
   run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug key "chore(deploy): the key"
   assert_success
-  assert_equal "$("$AQ" show key --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
+  assert_equal "$("$AQ" show key --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw/infra/missing (not in rbw yet)"
   assert_called '--detail=item: key'
   "$AQ" add --project level --slug base "feat(menu): base" >/dev/null
   run "$AQ" add --project level --after base --slug next "feat(menu): next"
@@ -1183,14 +1183,14 @@ nrun() {
   assert_success
   run "$AQ" set base after=key
   assert_success
-  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | IN("other", "bare", "base")) | "\(.slug)=\(.hold)") | sort | join(" ")')" "bare=rbw:infra/missing (not in rbw yet) base=after key other=rbw:infra/missing (not in rbw yet)"
+  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | IN("other", "bare", "base")) | "\(.slug)=\(.hold)") | sort | join(" ")')" "bare=rbw/infra/missing (not in rbw yet) base=after key other=rbw/infra/missing (not in rbw yet)"
   # A move back to queued (reap's requeue of a gone session) of an item that now waits keeps it queued, held.
   "$AQ" add --project level --slug mv "feat(menu): moved" >/dev/null
   "$AQ" move mv running >/dev/null
   "$AQ" set mv "tags=rbw:infra/missing" >/dev/null
   run "$AQ" move mv queued --if running
   assert_success
-  assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
+  assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw/infra/missing (not in rbw yet)"
   # No writer but the session's add and --plan put a gate on a board row.
   assert_not_called '--add rbw/'
   assert_not_called '#rbw/'

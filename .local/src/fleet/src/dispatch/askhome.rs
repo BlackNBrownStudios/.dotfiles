@@ -177,7 +177,8 @@ fn reap(hours: i64) {
 /// either gate spelling.
 fn pending(queued: &[Value]) -> Vec<(String, String)> {
     let hold = Ere::new(PENDING_ASK);
-    let tag = |it: &Value| gatetag::ask_spec(&hold.group(&key_text(it, "hold"), 1)).unwrap_or_default();
+    let tag =
+        |it: &Value| gatetag::ask_spec(&hold.group(&key_text(it, "hold"), 1)).unwrap_or_default();
     let held = queued.iter().map(|it| (key_text(it, "slug"), tag(it)));
     held.filter(|(_, tag)| !tag.is_empty()).collect()
 }

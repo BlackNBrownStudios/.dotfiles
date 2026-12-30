@@ -13,10 +13,10 @@
 //! (close-check), 8 an owned row, 75 a busy lock.
 
 use super::add::{self, Setting};
-use super::gatetag;
 use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
+use super::gatetag;
 use super::itemevent::{self, Event};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{env, exclusive, find, transition, who};

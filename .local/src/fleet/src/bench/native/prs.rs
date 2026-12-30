@@ -416,7 +416,10 @@ fn held(items: &mut [Value]) {
     let bin = crate::dispatch::verbs::hold_bin();
     for i in items.iter_mut() {
         let tags = i.str_at("tags").to_string();
-        if i.at("state").as_str() != Some("review") || !tags.split_whitespace().any(|t| crate::queue::gatetag::hold_res(t).is_some())
+        if i.at("state").as_str() != Some("review")
+            || !tags
+                .split_whitespace()
+                .any(|t| crate::queue::gatetag::hold_res(t).is_some())
         {
             continue;
         }
