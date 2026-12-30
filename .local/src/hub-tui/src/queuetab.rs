@@ -745,6 +745,23 @@ pub fn page(
     (out, menu_at.or(sel_at))
 }
 
+/// Stats' tables, drawn under the page's folds (`App::flow_stats`): the stages, then the lanes in
+/// their fold (open here, since it has no key), as hub-core describes them; nothing until the
+/// snapshot answers.
+pub fn stats(sections: &[hub_core::view::Section], p: Palette, w: usize) -> Vec<Line<'static>> {
+    if sections.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![
+        Line::raw(""),
+        clip_line(heading("STATS", String::new(), p), w),
+    ];
+    for s in sections {
+        out.extend(Draw::plain(p, w).parts_lines(&s.parts));
+    }
+    out
+}
+
 /// An open menu stands where the status line does; its first line's index, which the page keeps
 /// in view.
 fn menu_or_status(

@@ -328,7 +328,7 @@ impl Start<'_> {
     /// (other harnesses' sessions) and auth.json stay masked. No srt refuses the start.
     fn opencode(&self) -> Result<Launch, i32> {
         const PUBLIC: &str = "OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1";
-        let (h, sid) = (self.h, format!("ses_eval{}", nanos()));
+        let (h, sid) = (self.h, format!("ses_eval{}", crate::clock::nanos()));
         let (slug, sbx) = (q(&self.slug), self.text("sandbox"));
         let cdir = expand_home(&self.text("config_dir"));
         let run_of = |cmd: &str| {
@@ -393,7 +393,7 @@ impl Start<'_> {
             let f = &self.router.sources.file;
             return Err(refuse(2, &format!("{h} runs agy, which runs only in a lane sandbox (sandbox: in {f}); nothing started")));
         }
-        let sid = format!("agy_{}", nanos());
+        let sid = format!("agy_{}", crate::clock::nanos());
         let run = self.prep(&sid)?;
         let jail = Jail::new(&run, &sid);
         let log = q(&format!("{run}/{sid}.jsonl"));
@@ -522,13 +522,6 @@ impl Start<'_> {
         l.ready = claude_start::ready_text(self.h, "");
         Ok(l)
     }
-}
-
-/// The epoch in nanoseconds, which a run's id carries.
-fn nanos() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
 }
 
 /// The id the map gives the pair's model, or why it names none.

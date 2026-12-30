@@ -1413,7 +1413,7 @@ EOF
   assert_output --partial 'landed #42'
 }
 
-# The overlay gate can wait long for the host's build slot, so the last hold read comes after it. Its one suite here
+# The overlay gate can wait long for its turn to build, so the last hold read comes after it. Its one suite here
 # sets the hold, as the human would during that wait.
 @test "a land hold set while the overlay gate runs stops the merge (ar-11171)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds" HOLD="$REPO_ROOT/.local/bin/agent-hold"
