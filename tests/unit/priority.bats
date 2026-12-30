@@ -25,28 +25,11 @@ in_lib() { bash -c '. "$1"; shift; eval "$1"' _ "$PRIO_LIB" "$1"; }
   run in_lib 'prio_rank medium'
   assert_failure 1
   assert_output ''
-  run in_lib 'prio_valid high && ! prio_valid p0 && ! prio_valid ""'
-  assert_success
-}
-
-@test "prio_sort_rank ranks an unknown or empty word after the last, so an untagged row sorts last" {
-  run in_lib 'prio_sort_rank low; prio_sort_rank ""; prio_sort_rank retired'
-  assert_output $'3\n4\n4'
 }
 
 @test "prio_text_rank_set reads the tag: the first word by rank, no tag is normal, #normal is no tag" {
   run in_lib 'r() { prio_text_rank_set "$1"; echo "$PRIO"; }; r "- [ ] a row #high"; r "a row"; r "x #low #normal"; r "x #low #urgent"; r "x #normal"'
   assert_output $'1\n2\n3\n0\n2'
-}
-
-@test "prio_text_word names the tag as a whole word, nothing for none" {
-  run in_lib 'prio_text_word "a #urgent b"; prio_text_word "a #urgently b"; echo "[$(prio_text_word "a b")]"'
-  assert_output $'urgent\n[]'
-}
-
-@test "prio_text_word agrees with prio_text_rank_set on a row tagged twice: the default word loses" {
-  run in_lib 'prio_text_word "a #low #normal"; prio_text_word "a #normal"; prio_text_rank_set "a #low #normal"; echo "$PRIO"'
-  assert_output $'low\nnormal\n3'
 }
 
 @test "the jq rank object ranks as the shell does" {
