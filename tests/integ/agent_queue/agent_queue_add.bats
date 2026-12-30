@@ -413,20 +413,3 @@ load 'common'
   assert_success
   [ -n "$(item queued lp-p1)" ]
 }
-
-@test "add --plan from a plan-phase session leaves its own plan file untouched (ar-12133)" {
-  story_notes
-  unset AGENT_CALLER_FAKE
-  local own="$HOME/.claude/plans/ph-1.md"
-  mkdir -p "${own%/*}" "$AGENT_QUEUE_DIR/running"
-  printf '# mine\n\n## Phases\n- [ ] first\n- [ ] later phase\n' > "$own"
-  printf 'slug: ph-1\nproject: level\nplan: %s\nphases: 1\nstarted: 2001-01-01T00:00:00Z\n---\nPhase 1 of the plan, queue another plan\n' "$SANDBOX/mine.md" > "$AGENT_QUEUE_DIR/running/20260101-000000-ph-1.md"
-  printf '# O\n\n## Phases\n\n- [ ] alpha\n- [ ] beta\n' > "$SANDBOX/other-plan.md"
-  cp "$own" "$SANDBOX/own-before"
-  AGENT_QUEUE_START=0 AGENT_QUEUE_ITEM=ph-1 run "$AQ" add --plan "$SANDBOX/other-plan.md" --project level --from auto:plans
-  assert_success
-  refute_output --partial 'now points at'
-  cmp -s "$own" "$SANDBOX/own-before"
-  grep -qxF -- '- [ ] later phase' "$own"
-  [ ! -e "$own.queued" ]
-}

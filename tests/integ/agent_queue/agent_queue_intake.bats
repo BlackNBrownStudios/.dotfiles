@@ -232,6 +232,16 @@ STUB
   AGENT_QUEUE_ITEM=sess-5 run "$AQ" add --plan "$SANDBOX/new-plan.md" --project level --from auto:plans
   assert_output --partial 'now points at phase 1'
   [ -e "$HOME/.claude/plans/sess-5.md.queued" ]
+  # NEGATIVE CONTROL: a session that is itself a plan phase (plan= field) keeps its own plan file and its open phases (ar-12133).
+  printf 'slug: sess-6\nproject: level\nplan: %s\nphases: 1\nstarted: 2001-01-01T00:00:00Z\n---\nPhase 1 of the plan, then queue a plan\n' "$SANDBOX/mine.md" > "$AGENT_QUEUE_DIR/running/20260101-000000-sess-6.md"
+  printf '# mine\n\n## Phases\n- [ ] first\n- [ ] later phase\n' > "$HOME/.claude/plans/sess-6.md"
+  cp "$HOME/.claude/plans/sess-6.md" "$SANDBOX/sess-6-before"
+  printf '# M\n\n## Phases\n\n- [ ] gamma\n- [ ] delta\n' > "$SANDBOX/phase-plan.md"
+  AGENT_QUEUE_ITEM=sess-6 run "$AQ" add --plan "$SANDBOX/phase-plan.md" --project level --from auto:plans
+  refute_output --partial 'now points at'
+  cmp -s "$HOME/.claude/plans/sess-6.md" "$SANDBOX/sess-6-before"
+  grep -qxF -- '- [ ] later phase' "$HOME/.claude/plans/sess-6.md"
+  [ ! -e "$HOME/.claude/plans/sess-6.md.queued" ]
 }
 
 # fleet-dispatch promote turns that row into the chain (ar-3262). NEGATIVE CONTROL: before it, --from
