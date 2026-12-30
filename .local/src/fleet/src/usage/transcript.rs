@@ -10,9 +10,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use super::registry;
 use super::requests::First;
 use crate::json::{self, Value};
+use crate::session_registry::file;
 
 /// Token counts by kind, in the order a session's JSON lists them.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -52,15 +52,13 @@ pub struct Transcript {
 /// The transcript of session `id`: the one its registry row names, else the one found on disk.
 pub fn path_of(root: &Path, id: &str) -> Option<PathBuf> {
     let needle = format!("\"session_id\":\"{id}\"");
-    let named = registry::files(root, "").into_iter().find_map(|f| {
-        let text = std::fs::read(f).ok()?;
-        String::from_utf8_lossy(&text)
-            .lines()
-            .filter(|l| l.contains(&needle))
-            .filter_map(json::parse)
-            .filter_map(|r| Some(PathBuf::from(r.at("transcript").as_str()?)))
-            .find(|t| t.is_file())
-    });
+    let named = file::newest(
+        root,
+        |l| l.contains(&needle),
+        |r| Some(PathBuf::from(r.at("transcript").as_str()?)).filter(|t| t.is_file()),
+    )
+    .rows
+    .remove(id);
     named.or_else(|| agent_core::session::transcript(id))
 }
 
