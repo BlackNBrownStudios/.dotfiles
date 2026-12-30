@@ -106,6 +106,8 @@ TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
 . "$TRIAGE_LIB/ask.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/rowref.sh
 . "$TRIAGE_LIB/rowref.sh" || exit 2
+# shellcheck source=../src/inbox-triage/lib/shared.sh
+. "$TRIAGE_LIB/shared.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/route.sh
 . "$TRIAGE_LIB/route.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/intake.sh
@@ -242,53 +244,6 @@ jq_feed() {
   printf '%s' "$f"
 }
 
-# pt <project> <lane> <ptask args...>: one ptask write on a lane, or its echo under --dry-run.
-pt() {
-  local p="$1" lane="$2"; shift 2
-  local -a on=()
-  [ "$lane" = agent ] && on=(--owner agent)
-  if [ "$DRY" = 1 ]; then printf 'would run: notes ptask'; printf ' %q' "$p" "${on[@]}" "$@"; echo; return 0; fi
-  notes ptask "$p" "${on[@]}" "$@" >/dev/null || { say "$p ($lane): refused: $*"; proof_why "$p ($lane): ptask refused an edit"; FAILED=$((FAILED + 1)); return 1; }
-}
-
-# jq_into <array> <lines|nul> <jq args...>: the jq's output (stdin through it) into the caller's array
-# <array>, a line an element (or a NUL-ended record with nul); fails when jq does. A mapfile over
-# `< <(jq ...)` drops jq's exit, so a jq that did not start read as no rows and the pass as done
-# (ar-8507, as ar-8323 for the loops).
-jq_into() {
-  local -n _into="$1"
-  local mode="$2" f
-  shift 2
-  f="$(jq_feed "$@")" || return 1
-  if [ "$mode" = nul ]; then mapfile -d '' -t _into <"$f"; else mapfile -t _into <"$f"; fi
-  rm -f -- "$f"
-}
-
-# triage_cache <kind> <project>: the one path of a dry run's kept answers, `<kind>-<project>.jsonl` in
-# the state dir: link_cache and intake_cache (lib/intake.sh) are its kinds.
-triage_cache() { printf '%s/inbox-triage/%s-%s.jsonl' "$INBOX_STATE" "$1" "$2"; }
-
-# answers_kept <cache> <project>: the cached --dry-run answers (one JSON object a line) whose row,
-# by owner and raw, is still among the rows on stdin (a JSON array; those of <project> count), one
-# a line. A line cut short (a run killed mid-write) is dropped alone, never the whole cache. A dry
-# run rewrites the cache to those, and appends its new answers after. The rows go in on stdin and
-# the answers as a file: either can pass the 128 KB an argument holds.
-answers_kept() {
-  local cache="$1" p="$2" kept=''
-  mkdir -p "$(dirname "$cache")"
-  # shellcheck disable=SC2016 # jq source, not shell
-  if [ -s "$cache" ]; then
-    kept="$(jq -c --arg p "$p" --rawfile c "$cache" '(map(select(.project == $p) | "\(.owner)\u0000\(.raw)") | INDEX(.)) as $live
-      | $c | split("\n")[] | fromjson? | select($live["\(.owner)\u0000\(.raw)"])')" || return 1
-  fi
-  [ "$DRY" = 1 ] && printf '%s' "${kept:+$kept$'\n'}" >"$cache"
-  printf '%s' "$kept"
-}
-
-# The rows board automation may touch: none of a profile with `automation = false`.
-managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects |= map(select(.automation != false))
-  | (.later, .waiting) |= ((. // []) | map(select(.automation != false)))'; }
-
 # feed_failed <what>: a jq_feed that failed fails the pass, saying what did not read, and counts as a refusal (FAILED),
 # so a --link apply never deletes the answer cache of a pass that did not read.
 feed_failed() { say "$1 did not read"; proof_why "$1 did not read"; FAILED=$((FAILED + 1)); }
@@ -337,7 +292,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left or refused, and the neighbours of a left outbox line (seen.sh).
-  PAUSED="$(intake_paused)"; HELD="$(dispatch_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$LIB/inbox-epics.sh" "$TRIAGE_LIB"/{ask,route,rowref,intake}.sh)"
+  PAUSED="$(intake_paused)"; HELD="$(dispatch_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$LIB/inbox-epics.sh" "$TRIAGE_LIB"/{ask,route,rowref,shared,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -633,18 +588,15 @@ pass_done() {
 # triage_rust <--priority|--link>: a --backlog pass (`notes inbox-triage`, notes-cli's triage module) and its
 # verdict: the pass writes its count, summary and refusal reasons to a file, and pass_done reports them.
 triage_rust() {
-  local res rc=0 count summary why
-  local -a args=("$@")
+  local res rc=0 why out args=("$@")
   res="$(scratch_mktemp)" || { say "no scratch dir under ${TMPDIR:-/tmp}"; return 2; }
-  [ "$DRY" = 0 ] || args+=(--dry-run)
-  [ "$REASONS" = 0 ] || args+=(--reasons)
+  [ "$DRY" = 0 ] || args+=(--dry-run); [ "$REASONS" = 0 ] || args+=(--reasons)
   args+=(${RETAG:+--retag "$RETAG"} ${ONLY:+--project "$ONLY"})
   notes inbox-triage "${args[@]}" --prompts "$PROMPTS/inbox-triage" --result "$res" || rc=$?
-  if [ ! -s "$res" ]; then rm -f -- "$res"; proof_why "notes inbox-triage exited $rc before its result"; pass_done 1 0 "the pass died (exit $rc)"; return 1; fi
-  count="$(jq -r '.count' "$res")" && summary="$(jq -r '.summary' "$res")" || { rm -f -- "$res"; say "the pass's result did not read"; return 1; }
-  while IFS= read -r why; do proof_why "$why"; done < <(jq -r '.whys[]' "$res")
-  rm -f -- "$res"
-  pass_done "$rc" "$count" "$summary"
+  mapfile -t out < <(jq -r '.count, .summary, .whys[]' "$res" 2>/dev/null); rm -f -- "$res"
+  if [ "${#out[@]}" -lt 2 ]; then proof_why "notes inbox-triage exited $rc before its result"; pass_done 1 0 "the pass died (exit $rc)"; return 1; fi
+  for why in "${out[@]:2}"; do proof_why "$why"; done
+  pass_done "$rc" "${out[0]}" "${out[1]}"
 }
 
 main() {
@@ -685,8 +637,7 @@ main() {
     || { say "--report, --change and apply go alone, with --project at most"; return 2; }
   if [ "$REPORT" = 1 ]; then intake_report; return; fi
   if [ -n "$CHANGE_H" ]; then intake_change "$CHANGE_H" "$CHANGE_J"; return; fi
-  if [ "$LINK" = 1 ]; then triage_rust --link; return; fi
-  if [ "$PRIORITY" = 1 ]; then triage_rust --priority; return; fi
+  if [ "$PRIORITY$LINK" != 00 ]; then triage_rust "--$([ "$LINK" = 1 ] && echo link || echo priority)"; return; fi
   cfg="$(notes config 2>/dev/null)"
   # `key   value`, the value to the end of the line: a path may hold a space.
   dir="$(sed -n '/^state  */{s///p;q;}' <<<"$cfg")"
