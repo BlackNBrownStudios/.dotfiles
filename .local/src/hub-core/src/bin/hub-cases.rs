@@ -59,7 +59,7 @@ use hub_core::session_actions::{Runner, System};
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]\n       hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE] [--if-stale]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]\n       hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -115,6 +115,8 @@ struct ScoreArgs {
     repo: Option<String>,
     json: bool,
     out: Option<PathBuf>,
+    /// `--if-stale`: leave a whole `flake.json` that still stands (`flake::score_current`) alone.
+    if_stale: bool,
     opts: flake::Opts,
 }
 
@@ -151,6 +153,7 @@ fn parse_score(args: &[String]) -> Result<ScoreArgs, String> {
             "--until" => o.opts.until = Some(day(&val("a day")?)?),
             "--out" => o.out = Some(PathBuf::from(val("a file")?)),
             "--json" => o.json = true,
+            "--if-stale" => o.if_stale = true,
             _ => return Err(format!("unknown argument {a}")),
         }
     }
@@ -214,17 +217,44 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let whole = !a.filtered() && a.out.is_none() && !causes_only;
     let mut scores = vec![];
     let mut failed = false;
+    let mut tables = vec![];
     for repo in &repos {
-        let scored = causes_of(&System, registry.as_ref(), repo).and_then(|c| {
-            let opts = flake::Opts {
-                since: a.opts.since,
-                until: a.opts.until,
-                case: a.opts.case.clone(),
-                class: a.opts.class.clone(),
-            };
-            flake::score_repo(&root, repo, opts, c.as_ref(), now)
-        });
-        match scored {
+        match causes_of(&System, registry.as_ref(), repo) {
+            Ok(c) => tables.push((repo.clone(), c)),
+            Err(e) => {
+                eprintln!("hub-cases: {repo}: {e}");
+                failed = true;
+            }
+        }
+    }
+    let key = (a.if_stale && whole && !failed).then(|| {
+        let scored: Vec<(String, Option<&flake::Causes>)> = tables
+            .iter()
+            .map(|(r, c)| (r.clone(), c.as_ref()))
+            .collect();
+        flake::inputs_key(&root, &scored)
+    });
+    if let Some(key) = &key {
+        let path = flake::flake_json();
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map(|d| d.as_secs() as i64);
+        let same = std::fs::read_to_string(flake::key_path(&path)).is_ok_and(|k| k.trim() == key);
+        if age.is_some_and(|age| flake::score_current(age, same)) {
+            println!("hub-cases: flake.json still stands, not rescored");
+            return ExitCode::SUCCESS;
+        }
+    }
+    for (repo, c) in &tables {
+        let opts = flake::Opts {
+            since: a.opts.since,
+            until: a.opts.until,
+            case: a.opts.case.clone(),
+            class: a.opts.class.clone(),
+        };
+        match flake::score_repo(&root, repo, opts, c.as_ref(), now) {
             Ok(s) => scores.push(s),
             Err(e) => {
                 eprintln!("hub-cases: {repo}: {e}");
@@ -269,6 +299,13 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
         if let Err(e) = flake::write_json(&path, &doc) {
             eprintln!("hub-cases: {e}");
             return ExitCode::from(1);
+        }
+        if let Some(key) = &key {
+            // the key lands after the score it describes: a crash between them rescores
+            if let Err(e) = agent_core::files::replace(&flake::key_path(&path), format!("{key}\n"))
+            {
+                eprintln!("hub-cases: {}: {e}", flake::key_path(&path).display());
+            }
         }
     }
     if a.json {
