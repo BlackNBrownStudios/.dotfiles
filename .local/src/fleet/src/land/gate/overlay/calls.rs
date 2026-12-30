@@ -1,7 +1,9 @@
-//! A public PR that deletes a `.local/bin` command the private repo still calls waits for the private half (ar-12262).
+//! A public PR that deletes a command the private repo still calls waits for the private half (ar-12262).
 //! Why: #7484 deleted agentctl-inbox-triage while the private inbox-triage.conf COMMAND and agentctl-project-index
-//! still ran it, and the inbox sweep exited 127 from its merge until the private half landed (2026-12-29). A crate's
-//! bin is a tracked `.local/bin` link into its target, so a name either `.local/bin` still has is never missing. A name
+//! still ran it, and the inbox sweep exited 127 from its merge until the private half landed (2026-12-29). #7562 did
+//! the same from `.config/shared-hooks`: it deleted archive-stale-plans.sh while plan-archive.conf ran it, and the
+//! 04:15 run exited 127 (2026-12-30, ar-12479), so every public dir a private file runs a command from is read. A
+//! crate's bin is a tracked `.local/bin` link into its target, so a path either repo still has is never missing. A path
 //! the PR adds is read too: a private PR that calls it is red at the public base, so the pair reads as checked both ways
 //! and the public PR lands first, its private half next, never the private half first onto a command not yet live.
 
@@ -14,10 +16,13 @@ use super::{cut, fail, git, Gate};
 const CONFS: &str = ".config/agentctl/";
 const SCRIPTS: &str = ".local/";
 
-/// The `.local/bin` names that one of BASE and HEAD has and the other does not, in the repo at DIR.
+/// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks` by `$HOME` path.
+const COMMANDS: [&str; 2] = [".local/bin/", ".config/shared-hooks/"];
+
+/// The command paths under COMMANDS that one of BASE and HEAD has and the other does not, in the repo at DIR.
 // gate: none
 pub(super) fn changed(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
-    let out = git(&[
+    let mut args = vec![
         "-C",
         dir,
         "diff",
@@ -27,37 +32,37 @@ pub(super) fn changed(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
         base,
         head,
         "--",
-        ".local/bin/",
-    ])
-    // gate: none
-    .or_else(|e| {
-        fail(
-            "overlay",
-            format!(
-                "reading the .local/bin names {} adds or deletes: {e}",
-                cut(head)
-            ),
-        )
-    })?;
+    ];
+    args.extend(COMMANDS);
+    let out = git(&args)
+        // gate: none
+        .or_else(|e| {
+            fail(
+                "overlay",
+                format!("reading the commands {} adds or deletes: {e}", cut(head)),
+            )
+        })?;
     Ok(out
         .lines()
-        .filter_map(|p| p.strip_prefix(".local/bin/"))
-        .filter(|n| !n.is_empty() && !n.contains('/'))
+        .filter(|p| command(p))
         .map(str::to_string)
         .collect())
 }
 
-/// One red for each file of the private checkout PRIVATE that calls a CHANGED name which neither it nor the public
-/// checkout PUBLIC has in `.local/bin`. A red names the file and the command, so the refusal says which caller to fix.
+/// Whether the repo path REL is a command a private file can run: a file right in one of COMMANDS, not a doc.
+fn command(rel: &str) -> bool {
+    COMMANDS.iter().any(|d| {
+        rel.strip_prefix(d)
+            .is_some_and(|n| !n.is_empty() && !n.contains('/') && !is_doc(n))
+    })
+}
+
+/// One red for each file of the private checkout PRIVATE that calls a CHANGED command path which neither it nor the
+/// public checkout PUBLIC has. A red names the file and the command, so the refusal says which caller to fix.
 /// A private tree that cannot be read refuses: a scan that saw no file would pass the deletion unchecked.
 // gate: none
 pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate<Vec<String>> {
-    let has = |tree: &Path, name: &str| {
-        tree.join(".local/bin")
-            .join(name)
-            .symlink_metadata()
-            .is_ok()
-    };
+    let has = |tree: &Path, rel: &str| tree.join(rel).symlink_metadata().is_ok();
     let lost: Vec<&str> = changed
         .iter()
         .map(String::as_str)
@@ -86,9 +91,12 @@ pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate
         if !conf && !shell(rel, &text) {
             continue;
         }
-        for name in &lost {
+        for path in &lost {
+            let name = path.rsplit('/').next().unwrap_or(path);
             if text.lines().any(|l| calls(l, name, conf)) {
-                out.push(format!("calls: private {rel} runs .local/bin/{name}, which neither repo's .local/bin has with this pair"));
+                out.push(format!(
+                    "calls: private {rel} runs {path}, which neither repo has with this pair"
+                ));
             }
         }
     }
@@ -183,5 +191,16 @@ mod tests {
         assert!(shell(".local/lib/x.sh", "f() { :; }\n"));
         assert!(!shell(".local/src/x/main.py", "#!/usr/bin/env python3\n"));
         assert!(!shell(".local/src/x/src/main.rs", "fn main() {}\n"));
+    }
+
+    #[test]
+    fn a_command_is_a_file_right_in_bin_or_shared_hooks() {
+        // ar-12479: #7562 deleted .config/shared-hooks/archive-stale-plans.sh, which the gate did not read.
+        assert!(command(".local/bin/agentctl-inbox-triage"));
+        assert!(command(".config/shared-hooks/archive-stale-plans.sh"));
+        assert!(!command(".config/shared-hooks/README.md"));
+        assert!(!command(".config/shared-hooks/lib/x.sh"));
+        assert!(!command(".local/bin/"));
+        assert!(!command(".config/agentctl/agents/x.conf"));
     }
 }

@@ -220,7 +220,12 @@ impl Fx {
     /// Public main and the PR head take `.local/bin/NAME`, then the head deletes it, as #7484 deleted
     /// agentctl-inbox-triage.
     fn head_deletes_bin(&self, name: &str) {
-        let (p, bin) = (&self.public, format!(".local/bin/{name}"));
+        self.head_deletes(&format!(".local/bin/{name}"));
+    }
+
+    /// Public main gains the command at BIN, which the PR head then deletes.
+    fn head_deletes(&self, bin: &str) {
+        let p = &self.public;
         g(p, &["checkout", "-q", "main"]);
         exe(&format!("{p}/{bin}"), "#!/bin/sh\n");
         g(p, &["add", "-A"]);
@@ -228,7 +233,7 @@ impl Fx {
         g(p, &["push", "-q", "origin", "HEAD:main"]);
         g(p, &["checkout", "-q", "pr-42"]);
         g(p, &["merge", "-q", "--no-edit", "main"]);
-        g(p, &["rm", "-q", &bin]);
+        g(p, &["rm", "-q", bin]);
         g(p, &["commit", "-qm", "deletes the tool"]);
     }
 
@@ -445,6 +450,25 @@ fn a_head_that_deletes_a_command_a_private_conf_and_script_still_run_is_refused_
     }
     assert!(
         why.contains("no open Forgejo .dotfiles-private PR names hc-x"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refused() {
+    // ar-12479: #7562 deleted archive-stale-plans.sh while plan-archive.conf ran it, and the 04:15 run exited 127.
+    let mut f = Fx::new("ov-calls-hooks");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        CONF,
+        "COMMAND=\"$HOME/.config/shared-hooks/tool.sh --yes\"\n",
+    );
+    f.head_deletes(".config/shared-hooks/tool.sh");
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "calls: private {CONF} runs .config/shared-hooks/tool.sh"
+        )),
         "{why}"
     );
 }
