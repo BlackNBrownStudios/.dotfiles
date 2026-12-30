@@ -35,12 +35,13 @@ const BRANCHES: usize = 5;
 /// which unit, and the detail that names the worst of it.
 #[derive(Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Choke {
-    pub what: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub what: Shown,
     pub h: Option<f64>,
     #[serde(default)]
     pub unit: String,
-    #[serde(default)]
-    pub detail: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub detail: Option<Shown>,
 }
 
 /// A branch by its editor-hours on local runs not passed.
@@ -62,7 +63,7 @@ pub struct Bottlenecks {
 #[derive(Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Project {
     #[serde(skip)]
-    pub name: String,
+    pub project: String,
     pub done: u64,
     pub ok: u64,
     pub failed: u64,
@@ -76,7 +77,7 @@ pub struct Project {
 /// projects by items done.
 #[derive(Debug, Default, PartialEq)]
 pub struct Queue {
-    pub line: String,
+    pub line: Shown,
     pub active: Vec<(String, u64)>,
     pub projects: Vec<Project>,
 }
@@ -86,7 +87,7 @@ pub struct Queue {
 pub struct Scorecard {
     pub at: i64,
     /// The gauges' window for the bottlenecks, in hours (`BENCH_WINDOW_H`).
-    pub window_h: String,
+    pub window: String,
     pub vitals: Result<Vitals, String>,
     pub past: Result<Vec<Shown>, String>,
     pub bottlenecks: Result<Bottlenecks, String>,
@@ -137,7 +138,7 @@ pub fn of(runner: &dyn Runner, bench: Result<Infra, String>, lanes: Lanes, now: 
     use fleet_tools::bench::native::conf;
     Scorecard {
         at: now,
-        window_h: conf::get("BENCH_WINDOW_H"),
+        window: conf::get("BENCH_WINDOW_H"),
         vitals,
         past,
         bottlenecks: runner
@@ -185,15 +186,15 @@ pub fn queue(raw: &str, days: i64) -> Result<Queue, String> {
         .map(|(name, p)| {
             serde_json::from_value(p)
                 .map(|p: Project| Project {
-                    name: name.clone(),
+                    project: name.clone(),
                     ..p
                 })
                 .map_err(|e| format!("{name}: {e}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    projects.sort_by(|a, b| b.done.cmp(&a.done).then_with(|| a.name.cmp(&b.name)));
+    projects.sort_by(|a, b| b.done.cmp(&a.done).then_with(|| a.project.cmp(&b.project)));
     Ok(Queue {
-        line,
+        line: Shown::note(&line),
         active,
         projects,
     })

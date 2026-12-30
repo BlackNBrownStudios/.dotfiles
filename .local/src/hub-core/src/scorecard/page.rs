@@ -119,17 +119,19 @@ fn bottlenecks(s: &Scorecard) -> (Head, Vec<Part>) {
     };
     let says = format!(
         "Hours lost over the last {}h, from counts. The units differ, so the order says where to look first and the rows do not add up.",
-        s.window_h
+        s.window
     );
     let rows = b
         .rows
         .iter()
         .map(|c| {
             Row::plain([
-                c.what.clone(),
+                c.what.full().to_string(),
                 c.h.map_or_else(|| "?".into(), one),
                 c.unit.clone(),
-                c.detail.clone().unwrap_or_default(),
+                c.detail
+                    .as_ref()
+                    .map_or_else(String::new, |d| d.full().to_string()),
             ])
         })
         .collect();
@@ -188,7 +190,7 @@ fn queue(s: &Scorecard) -> (Head, Vec<Part>) {
         .iter()
         .map(|p| {
             Row::plain([
-                p.name.clone(),
+                p.project.clone(),
                 p.done.to_string(),
                 p.ok.to_string(),
                 p.failed.to_string(),
@@ -218,7 +220,7 @@ fn queue(s: &Scorecard) -> (Head, Vec<Part>) {
             ..Table::default()
         }),
     ];
-    (head(NAME, None, Tone::Plain, &q.line), parts)
+    (head(NAME, None, Tone::Plain, q.line.full()), parts)
 }
 
 /// Every agent lane, a free model's too, with its real work as Sessions > Lanes counts it.
