@@ -610,11 +610,8 @@ fn queue_round(pass: &mut Pass, items: &str, room: i64) -> Result<Option<i32>, S
     pass.kick.wake_loop = false;
     pass.round.held_falls_through = false;
     let rc = rc?;
-    let label = format!(
-        "queue ({} started{})",
-        pass.run.started,
-        room_reads_said(pass)?
-    );
+    let reads = room_reads_said(pass)?;
+    let label = format!("queue ({} started{reads})", pass.run.started);
     mark(pass, &label);
     pass.run.room_reads.clear();
     Ok((!queue_held(pass) && (rc != 0 || pass.run.run_gated)).then_some(rc))

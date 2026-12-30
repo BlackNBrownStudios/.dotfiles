@@ -366,13 +366,13 @@ pub fn routed_record(pass: &mut Pass) -> Result<i32, String> {
 }
 
 /// lib/row-facts.sh:7 `row_state_read` <op> [words]: a row-state op over the pass's gates and the idle pools it
-/// read already (walk_frame), the gates loaded once a pass.
+/// (walk_frame, read once a pass), the gates loaded once a pass.
 fn row_state_read(pass: &mut Pass, args: &[&str]) -> Result<i32, String> {
     super::switch::load_gates(pass)?;
     let today = super::restorepull::walk_env(pass)?;
     let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
-    let pools = pass.pool_idle.clone().unwrap_or_default();
-    let input = format!("{}\x1d\x1d{pools}", pass.gates_out);
+    // walk_frame '': the idle pools read now when no step before read them (a dry or BLOCKED pass).
+    let input = super::restorepull::frame(pass, "", true);
     let r = super::restorepull::store(
         args,
         &input,
