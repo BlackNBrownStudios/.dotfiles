@@ -232,6 +232,64 @@ EOS
   done
 }
 
+@test "ledger: a push that changes the launch scan builds and runs this worktree's fleet-bench, and leaves it to merge when the build cannot run (ar-12283)" {
+  mkrepo; stubs
+  deployed 'echo "deployed $*" >>"$CALLS"; echo "launch with no PIPELINES.md row: launcher"; exit 1'
+  # cargo builds a fleet-bench that answers as this worktree's scan; STUB_CARGO_RC fails the build
+  cat >"$BATS_TEST_TMPDIR/bin/cargo" <<'EOS'
+#!/usr/bin/env bash
+echo "cargo $*" >>"$CALLS"
+[ "${STUB_CARGO_RC:-0}" -eq 0 ] || { echo "error[E0425]: the build"; exit "$STUB_CARGO_RC"; }
+mkdir -p .local/src/target/release
+printf '#!/usr/bin/env bash\necho "worktree $*" >>"$CALLS"\n' >.local/src/target/release/fleet-bench
+chmod +x .local/src/target/release/fleet-bench
+EOS
+  chmod +x "$BATS_TEST_TMPDIR/bin/cargo"
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+  local scan=.local/src/fleet/src/bench/native/launches.rs
+  PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) ok"* ]] || fail "$stderr"
+  run cat "$CALLS"
+  assert_line --regexp "^cargo build --release .*-p fleet --bin fleet-bench$"
+  assert_line "worktree ledger --unlisted"
+  refute_line --partial deployed
+
+  # NEGATIVE CONTROL: any other change still runs the deployed scan
+  : >"$CALLS"
+  PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+  assert_failure 1
+  run cat "$CALLS"
+  assert_line "deployed ledger --unlisted"
+  refute_line --partial cargo
+
+  # a build that fails refuses the push with its output
+  : >"$CALLS"
+  STUB_CARGO_RC=101 PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"ledger build of this worktree's fleet-bench FAILED"* && "$stderr" == *"error[E0425]: the build"* ]] || fail "$stderr"
+
+  # builds that hold every job leave the step to merge, running neither scan
+  : >"$CALLS"
+  hold_build "$DOTFILES_AUTOPULL_BUILD_DIR"
+  PREPUSH_CHANGED=$scan run --separate-stderr hook
+  exec {HELD}>&-
+  assert_success
+  [[ "$stderr" == *"ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run (other builds held the host's build jobs"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+
+  # a host with no cargo leaves it to merge too, and does not refuse the push
+  local sys="$BATS_TEST_TMPDIR/sys"
+  mkdir -p "$sys"
+  cp -sn /usr/bin/* /bin/* "$sys/" 2>/dev/null || true # -n reports the names /bin repeats
+  rm -f "$BATS_TEST_TMPDIR/bin/cargo" "$sys/cargo"
+  PATH="$BATS_TEST_TMPDIR/bin:$sys" PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"this host has no cargo to build it"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+}
+
 @test "ledger: a work machine skips it" {
   mkrepo; stubs
   deployed 'echo "fleet-bench $*" >>"$CALLS"; exit 1'

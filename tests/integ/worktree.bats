@@ -814,7 +814,7 @@ EOS
   assert_failure
   assert_output --partial 'dirty'
   [ -d "$WT_ROOT/repo-agent-1" ] || fail "refused and deleted it anyway"
-  assert_not_called 'close.sh session'
+  assert_not_called 'tmux-close session'
   assert_not_called 'run-shell'
 }
 
@@ -828,7 +828,7 @@ EOS
   run "$WT" done "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'unpushed'
-  assert_not_called 'close.sh session'
+  assert_not_called 'tmux-close session'
 }
 
 @test "done schedules the kill and THEN the reap, backgrounded on the server" {
@@ -843,11 +843,11 @@ EOS
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_success
   assert_output --partial 'run-shell -b'
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
   assert_output --partial 'reap'
 
   local chain="$output"
-  case "${chain%%close.sh session*}" in
+  case "${chain%%tmux-close session*}" in
   *reap*) fail "the reap is scheduled BEFORE the kill -- it would refuse every time" ;;
   esac
 }
@@ -863,7 +863,7 @@ EOS
   run "$WT" done "$WT_ROOT/repo-agent-1/tests"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
   refute_output --partial "session 'tests'"
 }
 
@@ -874,7 +874,7 @@ EOS
   run "$WT" done repo-agent-1
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
 }
 
 @test "done outside tmux with no session reaps directly instead of deferring" {

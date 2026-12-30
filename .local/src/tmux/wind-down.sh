@@ -10,7 +10,7 @@
 #       The Stop hook (95-wind-down.sh)
 #       reads it after the normal Stop pipeline runs and fires the teardown.
 #       --session widens the kill from the window to the whole tmux session, unless a world
-#       manifest declares it (tmux-close, close.sh): then only the window closes.
+#       manifest declares it (tmux-close): then only the window closes.
 #       A Claude background session (run by `claude daemon`; own_bg_job) has
 #       no tmux window of its own: arm records its daemon job instead (scope=bg), and fire
 #       ends the session with `claude stop <job>`. The daemon's TMUX_PANE is the pane of the
@@ -347,7 +347,7 @@ cmd_fire() {
   # (hub dotfiles, where the human's chats live, or shepherd, where the passes run) closes this
   # window only.
   local kill_cmd close sock=''
-  close="$(printf '%q' "$SCRIPT_DIR/close.sh")"
+  close="$(printf '%q' "$SCRIPT_DIR/../../bin/tmux-close")"
   [ "${#TM[@]}" -eq 1 ] || sock="-S $(printf '%q' "$socket") "
   if [ "$scope" = "session" ]; then
     kill_cmd="$close ${sock}session '$session' --window '$target'"

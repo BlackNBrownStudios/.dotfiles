@@ -180,8 +180,8 @@ EOF
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_success
-  assert_output --partial "close.sh window '@7'"
-  refute_output --partial 'close.sh session'
+  assert_output --partial "tmux-close window '@7'"
+  refute_output --partial 'tmux-close session'
 }
 
 @test "fire saves the pane's whole history on the kill's server before the close, and no empty file when there is none" {
@@ -219,8 +219,8 @@ EOF
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   # tmux-close gets the window too: it closes only that when cockpit is a world session.
-  assert_output --partial "close.sh session 'cockpit' --window '@7'"
-  refute_output --partial 'close.sh window'
+  assert_output --partial "tmux-close session 'cockpit' --window '@7'"
+  refute_output --partial 'tmux-close window'
 }
 
 @test "the scheduled kill is backgrounded on the tmux server, not a child of the hook" {
@@ -271,7 +271,7 @@ EOF
   chmod +x "$HOME/.local/bin/tmux-tags"
   run bash "$WIND_DOWN" fire "$SENTINEL"
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh session 'cockpit'"
+  assert_output --partial "tmux-close session 'cockpit'"
 }
 
 # ── note ─────────────────────────────────────────────────────────────────────
@@ -365,8 +365,8 @@ EOF
   assert_output --partial "wt reap --after-kill '$HOME/.worktrees/repo-agent-1'"
   # The close must appear BEFORE the reap in the chain, not after it.
   local chain="$output"
-  [ "${chain%%close.sh session*}" != "$chain" ] || fail "no kill in the chain at all"
-  local before_kill="${chain%%close.sh session*}"
+  [ "${chain%%tmux-close session*}" != "$chain" ] || fail "no kill in the chain at all"
+  local before_kill="${chain%%tmux-close session*}"
   case "$before_kill" in
     *"wt reap"*) fail "the reap is scheduled BEFORE the kill -- it would always refuse" ;;
   esac
@@ -458,7 +458,7 @@ EOF
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_output --partial "rm -rf -- '$HOME/scratch'/*/'$SID_A'"
-  local before_kill="${output%%close.sh session*}"
+  local before_kill="${output%%tmux-close session*}"
   case "$before_kill" in
     *"rm -rf"*) fail "the scratchpad goes BEFORE the kill -- Claude would lose it mid-turn" ;;
   esac
@@ -629,7 +629,7 @@ disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID bash "$
   grep -qx 'pane=%31' "$SPIN_DIR/$sid.fired"
   grep -qx "sid=$sid" "$SPIN_DIR/$sid.fired"
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh window '@7'"
+  assert_output --partial "tmux-close window '@7'"
 }
 
 @test "close takes a headless opencode run's ses_ id, which the shepherd's takeover closes (ar-9347)" {
@@ -639,7 +639,7 @@ disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID bash "$
   assert_success
   grep -qx 'sid=ses_eval4f2a' "$SPIN_DIR/ses_eval4f2a.fired"
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh window '@7'"
+  assert_output --partial "tmux-close window '@7'"
 }
 
 @test "close refuses a missing pane or a malformed session id and touches nothing" {
