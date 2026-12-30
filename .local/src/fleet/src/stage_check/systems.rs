@@ -170,7 +170,12 @@ fn judged(c: &Ctx, known: &[String], ids: &[String]) -> R<Vec<Res>> {
     let mut marks = Marks { loaded: None };
     let mut res: Vec<Res> = Vec::new();
     for row in rows(&c.systems_doc, "Criteria") {
-        let (sys, app, crit, check) = (crate::nth(&row, 0), crate::nth(&row, 1), crate::nth(&row, 2), crate::nth(&row, 3));
+        let (sys, app, crit, check) = (
+            crate::nth(&row, 0),
+            crate::nth(&row, 1),
+            crate::nth(&row, 2),
+            crate::nth(&row, 3),
+        );
         if !known.iter().any(|k| k == sys) {
             return Err(die(&format!(
                 "a Criteria row names unknown system \"{sys}\""
@@ -375,7 +380,11 @@ fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
     }
     let applies: Vec<&str> = doc
         .iter()
-        .filter(|r| split_comma(crate::nth(r, 1)).iter().any(|a| c.tags.contains(a)))
+        .filter(|r| {
+            split_comma(crate::nth(r, 1))
+                .iter()
+                .any(|a| c.tags.contains(a))
+        })
         .map(|r| crate::nth(r, 0))
         .collect();
     let off: Vec<&str> = keys
