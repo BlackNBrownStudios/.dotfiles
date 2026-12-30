@@ -46,7 +46,7 @@ setup() {
   assert_line '.local/bin/agentctl'
   assert_line '.local/bin/dotfiles-deploy'
   assert_line '.local/bin/dotfiles-drift'
-  assert_line '.local/bin/sessions'
+  assert_line '.local/bin/session-snapshot'
   assert_line '.local/bin/tmx'
   assert_line '.local/bin/skill-deploy'
   assert_line '.local/bin/ask-resume'

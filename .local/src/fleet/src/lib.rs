@@ -16,7 +16,9 @@ pub mod call;
 pub mod calls;
 pub mod claude_end;
 pub mod clock;
+pub mod close_diff;
 pub mod columns;
+pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
@@ -58,6 +60,7 @@ pub mod runtypes;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
+pub mod session_registry;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
@@ -147,6 +150,11 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
         ),
         Err(_) => (127, String::new()),
     }
+}
+
+/// When `p` last changed, None when it cannot be read.
+pub(crate) fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
