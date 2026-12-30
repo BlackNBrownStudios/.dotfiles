@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and two of its steps, the provider-hold scan and the canary top-up.
+# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and one of its steps, the provider-hold scan.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns

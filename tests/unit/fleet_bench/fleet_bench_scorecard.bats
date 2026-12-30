@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, the scorecard (lib/scorecard.sh): bottleneck checks, stats, sessions, the scorecard file and its sections (KPIs, breakdown, headline, trainee).
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 31 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -464,7 +463,7 @@ esac"
   refute_output --partial 'fleet-bench-nightly'
 }
 
-@test "scorecard carries the KPI table right after the headline, before the breakdown, the queue, the release windows, the models, the trainee line, the sources, the canary lanes, the task matrix, the sizes, the sections, the agent depth and the session time" {
+@test "scorecard carries the KPI table right after the headline, before the breakdown, the queue, the release windows, the models, the trainee line, the sources, the sizes, the sections, the agent depth and the session time" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
@@ -479,12 +478,10 @@ esac"
   assert_line --index 6 '## Models'
   assert_line --index 7 '## Trainee'
   assert_line --index 8 '## Sources'
-  assert_line --index 9 '## Canary lanes'
-  assert_line --index 10 '## Task matrix'
-  assert_line --index 11 '## Sizes and kinds'
-  assert_line --index 12 '## Sections'
-  assert_line --index 13 '## Agent depth'
-  assert_line --index 14 '## Session time'
+  assert_line --index 9 '## Sizes and kinds'
+  assert_line --index 10 '## Sections'
+  assert_line --index 11 '## Agent depth'
+  assert_line --index 12 '## Session time'
   refute_line '## Sessions'
   refute_line '## Epic ETAs'
 }

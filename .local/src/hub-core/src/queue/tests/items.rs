@@ -238,6 +238,7 @@ fn a_queue_rows_project_cell_links_and_its_pr_cell_is_drawn_from_the_item() {
         stuck: None,
         today: false,
         pr: None,
+        now: 0,
     };
     use crate::table::Row;
     assert_eq!(
@@ -277,6 +278,7 @@ fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores(
             stuck: None,
             today: false,
             pr,
+            now: 0,
         };
         match row.val("ci") {
             Val::Text(t) => t,
@@ -915,4 +917,32 @@ fn a_candidates_why_keeps_its_hash_words() {
     let c = parse_candidates(line);
     assert_eq!(c.rows[0].why.full(), "due today, #high, beta");
     assert_eq!(c.rows[0].blocked[0].full(), "needs #urgent cover");
+}
+
+#[test]
+fn an_open_items_lands_cell_words_its_field_and_a_done_one_has_none() {
+    use crate::table::{Row, Val};
+    let open = Item {
+        lands: Some("2000-01-01T00:00:00Z".into()),
+        ..Item::default()
+    };
+    let done = Item {
+        state: State::Done,
+        ..open.clone()
+    };
+    let cell = |i: &Item| {
+        QueueRow {
+            item: i,
+            timing: Timing::default(),
+            start: None,
+            session: Seen::NotRead,
+            stuck: None,
+            today: false,
+            pr: None,
+            now: 1_800_000_000,
+        }
+        .val("lands")
+    };
+    assert_eq!(cell(&open), Val::Text("late".into()));
+    assert_eq!(cell(&done), Val::None);
 }

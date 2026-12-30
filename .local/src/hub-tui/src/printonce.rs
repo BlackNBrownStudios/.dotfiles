@@ -225,11 +225,8 @@ fn once_jobs(a: &App, w: usize, out: &mut impl Write) -> i32 {
 fn once_schedules(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let paths = hub_core::fleet::Paths::from_env();
     let s = hub_core::schedules::read(&paths, &hub_core::session_actions::System);
-    for l in
-        a.sv.status(&s, a.p)
-            .iter()
-            .chain(&a.sv.table(&s, a.p, w, false))
-    {
+    let d = a.sv.drawn(&s, a.p, w, false);
+    for l in d.top.iter().chain(&d.list) {
         let _ = writeln!(out, "{}", plain(l));
     }
     i32::from(!s.errors.is_empty())

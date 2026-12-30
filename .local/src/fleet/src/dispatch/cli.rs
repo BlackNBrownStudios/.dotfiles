@@ -41,6 +41,7 @@ const TABLES: &[&Ops] = &[
     super::claude_start::OPS,
     super::trainee_pool::OPS,
     bash_fns::OPS,
+    super::headroom::OPS,
     super::held::OPS,
     super::heldrows::OPS,
     super::hosts::OPS,
@@ -63,6 +64,7 @@ const TABLES: &[&Ops] = &[
     super::movedgates::OPS,
     super::inboxplan::OPS,
     super::askhome::OPS,
+    super::stuck::OPS,
     super::verdicts::OPS,
     super::rowfacts::OPS,
     super::walk::OPS,
@@ -92,7 +94,6 @@ const TABLES: &[&Ops] = &[
     super::stalled::OPS,
     super::rowstate::OPS,
     super::pass_lines::OPS,
-    super::status::OPS,
     super::reads::OPS,
     super::record::OPS,
     crate::dispatch::validate::OPS,
@@ -147,10 +148,6 @@ mod tests {
         assert_eq!(
             call(&["item-cause"]),
             Err("item-cause needs --fallback".into())
-        );
-        assert_eq!(
-            call(&["could-start", "--slots", "two", "--runnable", "3"]),
-            Err("could-start: --slots two is not a whole number".into())
         );
         assert_eq!(
             call(&["host-fails", "--days", "7d"]),

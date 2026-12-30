@@ -778,10 +778,7 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
 /// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
 fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
-    let in_queue = super::queued::held(scratch, queued);
-    let r = match read(queued, active, |it| {
-        in_queue.get(&it.at("slug").text()).cloned()
-    }) {
+    let r = match split_here(queued, active, scratch) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -796,18 +793,37 @@ fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result
     lines(rows.iter().map(Value::to_json).collect())
 }
 
+/// `read` with the pass's merge-queue gate, kept in `scratch`.
+fn split_here(queued: &[Value], active: &[Value], scratch: &str) -> Result<Runnable, String> {
+    let in_queue = super::queued::held(scratch, queued);
+    read(queued, active, |it| {
+        in_queue.get(&it.at("slug").text()).cloned()
+    })
+}
+
+/// The queued and held items (`agent-queue list`, `--points` joining each row's points), None when
+/// the list fails.
+fn queued_list(points: bool) -> Option<Vec<Value>> {
+    let mut list = vec!["list", "--json"];
+    list.extend(points.then_some("--points"));
+    list.extend(["--state", "queued,held"]);
+    let r = sys::queue_read(&list);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// The runnable queue items over `active` (pass-queue --want kept, no points), or why it does not read.
+pub(super) fn runnable_kept(active: &[Value], scratch: &str) -> Result<Vec<Value>, String> {
+    let queued = queued_list(false).ok_or("runnable: agent-queue list failed")?;
+    Ok(split_here(&queued, active, scratch)?.kept)
+}
+
 /// `pass-queue`: `runnable` with its own reads, the queued list (`--points` joins each row's points) and the
 /// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
 fn pass_queue_op(c: &Call) -> Result<i32, String> {
     let want = need(c, "--want")?;
-    let mut list = vec!["list", "--json"];
-    list.extend(c.flag("--points").map(|_| "--points"));
-    list.extend(["--state", "queued,held"]);
-    let r = sys::queue_read(&list);
-    let queued = match json::slurp(&r.out, "agent-queue list")
-        .ok()
-        .filter(|_| r.ok())
-    {
+    let queued = match queued_list(c.flag("--points").is_some()) {
         Some(q) => q,
         None => {
             say(sys::TOOL, "runnable: agent-queue list failed");

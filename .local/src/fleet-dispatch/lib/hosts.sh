@@ -121,10 +121,6 @@ oom_here() {
   [ -n "${FLEET_HOST:-}" ] && [[ "$1" == *'"oom":"'?* ]] && [[ " $(jq -r '.oom // empty' <<<"$1") " == *" $FLEET_HOST "* ]]
 }
 
-# host_sizes -> {"<worker>": <size>} for each worker the last probe read, the sessions it held then plus the ones its room
-# took (hostrows.rs sizes), which headroom keeps so a worker's fleet-assess publishes its own from the store's copy.
-host_sizes() { place_store host-sizes; }
-
 # host_rows [active queue JSON] [fails] -- one `hosts --json` line per machine in the table (hostrows.rs), from the probe
 # this process holds; the lease holder's row takes holder_row's figures, or is the probe's alone when they do not build,
 # which is said. With no queue, stuck is null. [fails] is host_fails' object when the caller read it already.
@@ -152,7 +148,7 @@ host_fails() {
 holder_row() {
   local hr at='' mw='' open=''
   fleet-lease held >/dev/null 2>&1 || return 0
-  hr=$(headroom_last)
+  hr=$(kept_read "$HEADROOM" "$PASS_STALE_MIN") || hr=null
   [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
   jq -e '.held // "" | . != ""' <<<"$hr" >/dev/null || { mw=$(machine_why); ! remote_open || open=1; }
   route_store holder-row --name "$FLEET_HOST" --machine "$mw" --open "$open" --read "$at" --boot "$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)" \
@@ -236,7 +232,7 @@ peer_ahead() {
     [ "${BASH_REMATCH[1]}" = 0 ] || ask_drop "$(jq -r '.ask // ""' <<<"$4")" "the wait on $2's store is over"   # 1: the item's ask: is this wait's
     reap_unstuck "$1"; return 1
   fi
-  reap_stuck "$1" "$4" "$DISPATCH_ORPHAN_HOURS" "reap: queue item $1 left for a later pass: $why" \
+  reap_stuck "$1" "$4" "reap: queue item $1 left for a later pass: $why" \
     "$PEER_AHEAD_TITLE, $2, has been ahead of origin or silent for ${DISPATCH_ORPHAN_HOURS}h; fix its sync (store-sync-age there) or close the item" stay
 }
 # Rust or bash: Rust, `fleet` crate, new `src/dispatch/` | carried by: ar-8098 (P24) | system: dispatch
