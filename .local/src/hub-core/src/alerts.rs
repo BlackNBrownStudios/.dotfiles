@@ -988,31 +988,10 @@ fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts 
     }
 }
 
-/// The tab from what each source returned; `read` gathers them.
-pub fn join(
-    infra: &Infra,
-    watches: Result<Vec<Watch>, String>,
-    fixes: Result<Reds, String>,
-    notify: Result<String, String>,
-    holds: Result<Vec<Hold>, String>,
-    now: i64,
-) -> Alerts {
-    let mut errors = vec![];
-    let infra_ok = infra.ok;
-    if !infra_ok {
-        errors.push(format!(
-            "prometheus: {}",
-            infra.error.as_ref().map_or("no answer", |e| e.full())
-        ));
-    }
-    let watches = watches
-        .map_err(|e| errors.push(format!("watches: {e}")))
-        .ok();
-    let fixes = fixes.map_err(|e| errors.push(e)).ok();
-    let open = fixes.as_ref().map(|r| r.open.as_slice());
-
+/// A firing row for each watch whose state is TRIP or ERROR.
+fn sentinel_rows(watches: Option<&[Watch]>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
     let mut firing: Vec<Alert> = vec![];
-    for w in watches.iter().flatten().filter(|w| !w.paused) {
+    for w in watches.into_iter().flatten().filter(|w| !w.paused) {
         let error = match w.state.as_str() {
             "TRIP" => false,
             "ERROR" => true,
@@ -1041,31 +1020,96 @@ pub fn join(
         );
         firing.push(a);
     }
-    if infra_ok {
-        let items = red_now(infra);
-        for item in &items {
-            // A watch red in Prometheus is the same red as its own state file's row above.
-            let watch = item
-                .strip_prefix("watch ")
-                .map(|n| n.replace('_', "-"))
-                .filter(|n| {
-                    firing
-                        .iter()
-                        .any(|a| a.source == "sentinel" && a.what.full().replace('_', "-") == *n)
-                });
-            if watch.is_some() {
-                continue;
-            }
-            let mut a = Alert {
-                sev: "urgent".into(),
-                what: Shown::note(item),
-                source: "red_now".into(),
-                ..Default::default()
-            };
-            owner(&mut a, red_key(item, &items).as_deref(), open, now);
-            firing.push(a);
+    firing
+}
+
+/// The red-now rows and the machinery rows, appended to `firing`.
+fn red_rows(infra: &Infra, firing: &mut Vec<Alert>, open: Option<&[Red]>, now: i64) {
+    let items = red_now(infra);
+    for item in &items {
+        // A watch red in Prometheus is the same red as its own state file's row above.
+        let watch = item
+            .strip_prefix("watch ")
+            .map(|n| n.replace('_', "-"))
+            .filter(|n| {
+                firing
+                    .iter()
+                    .any(|a| a.source == "sentinel" && a.what.full().replace('_', "-") == *n)
+            });
+        if watch.is_some() {
+            continue;
         }
-        firing.extend(machinery_rows(infra, open, now));
+        let mut a = Alert {
+            sev: "urgent".into(),
+            what: Shown::note(item),
+            source: "red_now".into(),
+            ..Default::default()
+        };
+        owner(&mut a, red_key(item, &items).as_deref(), open, now);
+        firing.push(a);
+    }
+    firing.extend(machinery_rows(infra, open, now));
+}
+
+/// The agent-notify ledger's alert sends of the last `DAYS` days; a failed read is an error.
+fn ledger_rows(notify: Result<String, String>, now: i64, errors: &mut Vec<String>) -> Vec<Action> {
+    match notify {
+        Ok(text) => actions::parse_notify(&text)
+            .0
+            .into_iter()
+            .filter(|a| ALERT_SENDERS.contains(&a.actor.as_str()) && a.at >= now - DAYS * 86400)
+            .collect(),
+        Err(e) => {
+            errors.push(format!("agent-notify ledger: {e}"));
+            vec![]
+        }
+    }
+}
+
+/// The tab's level: red or warn from a firing row, else no data when a source failed.
+fn level_of(firing: &[Alert], infra_ok: bool, errors: &[String]) -> Level {
+    let hue = |l: Level| firing.iter().any(|a| a.hue() == l);
+    if hue(Level::Red) {
+        Level::Red
+    } else if hue(Level::Warn) {
+        Level::Warn
+    } else if !infra_ok
+        || errors
+            .iter()
+            .any(|e| e.starts_with("watches:") || e.starts_with("alertmanager:"))
+    {
+        Level::Nodata
+    } else {
+        Level::Ok
+    }
+}
+
+/// The tab from what each source returned; `read` gathers them.
+pub fn join(
+    infra: &Infra,
+    watches: Result<Vec<Watch>, String>,
+    fixes: Result<Reds, String>,
+    notify: Result<String, String>,
+    holds: Result<Vec<Hold>, String>,
+    now: i64,
+) -> Alerts {
+    let mut errors = vec![];
+    let infra_ok = infra.ok;
+    if !infra_ok {
+        errors.push(format!(
+            "prometheus: {}",
+            infra.error.as_ref().map_or("no answer", |e| e.full())
+        ));
+    }
+    let watches = watches
+        .map_err(|e| errors.push(format!("watches: {e}")))
+        .ok();
+    let fixes = fixes.map_err(|e| errors.push(e)).ok();
+    let open = fixes.as_ref().map(|r| r.open.as_slice());
+
+    let mut firing = sentinel_rows(watches.as_deref(), open, now);
+    if infra_ok {
+        red_rows(infra, &mut firing, open, now);
     }
     match &infra.alertmanager {
         Some(Ok(list)) => firing.extend(am_rows(list)),
@@ -1078,17 +1122,7 @@ pub fn join(
     firing.sort_by_cached_key(order);
     firing.iter_mut().for_each(Alert::settle);
 
-    let mut history: Vec<Action> = match notify {
-        Ok(text) => actions::parse_notify(&text)
-            .0
-            .into_iter()
-            .filter(|a| ALERT_SENDERS.contains(&a.actor.as_str()) && a.at >= now - DAYS * 86400)
-            .collect(),
-        Err(e) => {
-            errors.push(format!("agent-notify ledger: {e}"));
-            vec![]
-        }
-    };
+    let mut history = ledger_rows(notify, now, &mut errors);
     history.sort_by_key(|a| std::cmp::Reverse(a.at));
     let history_older = history.len().saturating_sub(FOLD_ROWS);
     history.truncate(FOLD_ROWS);
@@ -1101,20 +1135,7 @@ pub fn join(
         ..counted(&firing, fixes.as_ref(), &watches)
     };
     let strip = strip(&counts);
-    let hue = |l: Level| firing.iter().any(|a| a.hue() == l);
-    let level = if hue(Level::Red) {
-        Level::Red
-    } else if hue(Level::Warn) {
-        Level::Warn
-    } else if !infra_ok
-        || errors
-            .iter()
-            .any(|e| e.starts_with("watches:") || e.starts_with("alertmanager:"))
-    {
-        Level::Nodata
-    } else {
-        Level::Ok
-    };
+    let level = level_of(&firing, infra_ok, &errors);
     Alerts {
         at: now,
         level,
