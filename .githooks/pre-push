@@ -4,8 +4,8 @@
 # speed lever 3. CI stays the authority; an agent session cannot skip it (skip-guard).
 # Each tests.yml job is run here or named CI only; tests/unit/prepush_hook.bats checks the ids.
 #   runs:    lint  rust
-# lint here also runs shape-grow over what the branch adds, with the pushed commit messages as the
-# body, so a "Dup:" or "Bash:" line in a commit message covers a copy or grown fleet bash here as the PR body does in CI.
+# lint here also runs shape-grow over what the branch adds, with CI's escape body: the open pull request's
+# body, so a "Dup:" or "Bash:" line covers a copy or grown fleet bash here exactly when it does in CI.
 #   CI only: fast image queue-bin queue-bin-save queue-bin-base ui gate notes-bin notes skills fail-before queue-guard
 # lint here needs shellcheck installed (LINT_REQUIRE_SHELLCHECK=1): a missing one refuses the push, not skips.
 # One step is no tests.yml job: the launch table check of the private repo's ledger.yml.
@@ -31,7 +31,7 @@ started=$SECONDS
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 changed=
-shape_base= shape_head=
+shape_base='' shape_head='' shape_branch=''
 if [ -n "${PREPUSH_CHANGED+x}" ]; then
   changed=$PREPUSH_CHANGED
   echo "pre-push: PREPUSH_CHANGED is set; checking that path list, not the pushed range" >&2
@@ -60,7 +60,7 @@ else
       continue
     fi
     changed+=$(git diff --name-only "$base" "$lsha")$'\n'
-    shape_base=$base shape_head=$lsha
+    shape_base=$base shape_head=$lsha shape_branch=${rref#refs/heads/}
   done
 fi
 changed=$(grep . <<<"$changed" | sort -u || true)
@@ -80,7 +80,8 @@ if [ -n "$shape_head" ]; then
 fi
 
 out=$(mktemp "${TMPDIR:-/tmp}/pre-push.XXXXXX") || exit 0
-trap 'rm -f -- "$out"' EXIT
+body=$(mktemp "${TMPDIR:-/tmp}/pre-push-body.XXXXXX") || exit 0
+trap 'rm -f -- "$out" "$body"' EXIT
 rc=0
 
 # step <name> <command...>: its output is shown only when it fails.
@@ -110,10 +111,24 @@ if [ "${#shell[@]}" -gt 0 ] || grep -qE '\.bats$|^tests/lint' <<<"$changed"; the
   step lint env LINT_REQUIRE_SHELLCHECK=1 LINT_BASE="${shape_base:-}" tests/lint.sh --only "${shell[@]}"
 fi
 
-# shape: the lint job's shape-grow step (no long function or file grows, no copy is added), offline: the
-# commit messages stand in for the PR body. Under the PREPUSH_CHANGED seam there is no range.
+# shape: the lint job's shape-grow step (no long function or file grows, no copy is added), with the escape
+# body CI reads: the open pull request's. Commit messages were the body here once, so a stale Bash: line in
+# pushed history, which no push can drop, refused every push of a branch whose PR body CI passed (#6644, ar-12207).
+# Before the PR is opened its commits are the draft body (still unpushed, so still amendable). A lookup
+# that fails leaves the step to CI. Under the PREPUSH_CHANGED seam there is no range.
 if [ -n "$shape_base" ] && [ -x .local/bin/shape-grow ]; then
-  step "copy+shape (shape-grow)" bash -c 'git log --format=%B "$1..$2" | .local/bin/shape-grow --body - "$1" "$2"' _ "$shape_base" "$shape_head"
+  # The first line "pr" marks an open PR (its body may be empty); no output means none is open.
+  if ! pr=$(gh pr list --head "$shape_branch" --state open --limit 1 --json body --jq '.[] | "pr", (.body // "")' 2>"$out"); then
+    printf 'pre-push: copy+shape (shape-grow) left to CI: the pull request of %s could not be read: %s\n' "$shape_branch" "$(head -c 300 "$out")" >&2
+  else
+    if [ -n "$pr" ]; then
+      pr=${pr#pr}
+      printf '%s\n' "${pr#$'\n'}" >"$body"
+    else
+      git log --format=%B "$shape_base..$shape_head" >"$body"
+    fi
+    step "copy+shape (shape-grow)" .local/bin/shape-grow --body "$body" "$shape_base" "$shape_head"
+  fi
 fi
 
 # A load hold (agent-hold list --kind load: the fleet shedding load on this machine) leaves clippy to CI:
