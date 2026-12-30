@@ -47,6 +47,22 @@ pub struct Keyed<'a> {
     pub keys: &'a str,
 }
 
+impl Draw<'static> {
+    /// A page drawn whole: every fold open, no query, cursor or keyed table, `FOLD_ROWS` a table.
+    pub fn plain(p: Palette, w: usize) -> Self {
+        Draw {
+            p,
+            w,
+            open: &|_| true,
+            typing: None,
+            fold: hub_core::layout::FOLD_ROWS,
+            cursor: None,
+            keyed: None,
+            at: Default::default(),
+        }
+    }
+}
+
 impl Draw<'_> {
     fn style(&self, t: Tone) -> Style {
         match t {

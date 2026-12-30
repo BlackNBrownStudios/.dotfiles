@@ -323,17 +323,7 @@ pub fn page_tables(
     now: i64,
     w: usize,
 ) -> Vec<Line<'static>> {
-    let open = |_: &str| true;
-    let draw = crate::pagedraw::Draw {
-        p,
-        w,
-        open: &open,
-        typing: None,
-        fold: hub_core::layout::FOLD_ROWS,
-        cursor: None,
-        keyed: None,
-        at: Default::default(),
-    };
+    let draw = crate::pagedraw::Draw::plain(p, w);
     let table =
         hub_core::infra::page::machines_table(rows, &View::default(), now, Some("Machines"));
     let mut out = draw.parts_lines(&[hub_core::view::Part::table(table)]);

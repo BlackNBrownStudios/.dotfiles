@@ -224,7 +224,6 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
     let mut parts = vec![Part::table(Table {
         pre: "",
         id: "al",
-        head: None,
         hint: "search, or project:dotfiles system:fleet source:sentinel state:no owner",
         view: Some(summary),
         cols: vec![
@@ -239,7 +238,7 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         ],
         rows,
         empty: Some(Shown::note_kept(empty)),
-        more: None,
+        ..Table::default()
     })];
     if let Some(r) = open.and_then(|k| a.firing.iter().find(|r| key(r) == k)) {
         parts.extend(opened(r, o.now));
