@@ -991,7 +991,7 @@ EOS
   route 'watch.: (nightly) tripped' agent fix-red 'fix the failed run'
   local u='https://github.com/o/r/actions/runs' stale failed old older
   # cause_of <RED line>: the cause triage keys that evidence on, a hex id H and each number N (Sed::red_key)
-  cause_of() { printf '%s' "check(watch):nightly red:$(sed -E 's/\b[0-9a-f]{7,}\b/H/g; s/[0-9]+/N/g' <<<"$1")" | sha256sum | cut -c1-8; }
+  cause_of() { printf '%s' "check(watch):nightly red:$(sed -E 's/\b[0-9a-f]{7,}\b/H/g; s/[0-9]+(\.[0-9]+)?/N/g' <<<"$1")" | sha256sum | cut -c1-8; }
   stale=$(cause_of "RED Tests (all) on main: green 31 h ago $u/46231564823")
   failed=$(cause_of "RED Tests (all) on main: failure (last green 2026-12-10, 1 red since) $u/48724962381")
   [ "$stale" != "$failed" ]
