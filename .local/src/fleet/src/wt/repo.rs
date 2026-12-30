@@ -563,7 +563,9 @@ mod tests {
         fs::write(t.0.join(".claude/other"), "").unwrap();
         assert!(!srt_placeholder(d, ".claude", &masks), "an empty file at no mask name is work");
         fs::remove_file(t.0.join(".claude/other")).unwrap();
+        super::super::fixture::run(&t.0, &["init", "-q"]);
         srt_unmask(d, &masks);
-        assert!(!t.0.join(".claude").exists(), "unmask deletes the placeholder dirs in a tree with no git: nothing is listed");
+        assert!(!t.0.join(".claude").exists(), "unmask deletes the placeholders git lists as untracked");
+        assert!(t.0.join(".profile").exists(), "a file with text stays");
     }
 }
