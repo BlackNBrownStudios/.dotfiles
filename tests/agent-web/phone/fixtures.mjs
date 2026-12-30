@@ -32,7 +32,7 @@ function facet(key, values) {
 // A hub_core::table Summary as it serializes; the first state chip keeps every row. A few words
 // carry the tone hub_core::vocab::tone gives them, so a screenshot shows the tiles' hues. A chip is
 // its name, or [name, count] where the count's width matters.
-const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", blocked: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
+const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", blocked: "warn", "on you": "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
 function table(n, columns, states = ["all"], facets = {}) {
   return {
     q: "", state: [states[0]].flat()[0], sort: "", dir: "desc", total: n, shown: n,
@@ -143,7 +143,7 @@ const flowStats = {
 const projects = {
   table: table(6, ["project", "state", "profile", "stage", "version", "prio", "intake", "open", "net7d", "doing", "hot", "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait", "queued", "shipped", "oldest"], ["all", "in flight", "waiting"], { profile: ["personal", "bnb"], stage: ["alpha", "beta"], state: ["on track", "at risk", "late"] }),
   cards: rows(6, (i) => ({ name: `${pick(PROJECTS, i)}${i === 5 ? "-web" : ""}`, state: pick(["on track", "at risk", "late"], i), state_level: pick(["ok", "warn", "bad"], i), profile: pick(["personal", "bnb", "gigantic"], i), stage: pick(["alpha", "beta", "live"], i), version: `0.${i}.${i + 2}`, prio: i + 1, progress: { open: 40 - i * 4, done: 60 + i * 3, closed_7d: 11 - i, done_weight: 90 + i * 4, closed_weight_7d: 15 - i }, doing: 2 + i % 2, hot: i % 3, net7d_cell: i % 2 ? "-40" : "+12", growing: i % 2 === 0, window: { version: `0.${i}.${i + 2}`, committed: 80 - i * 5, delivered: 20 + i * 3, due: "2026-11-30", days_left: 12 - i }, window_says: `${20 + i * 3}/${80 - i * 5} due 11-30`, window_cell: `${20 + i * 3}/${80 - i * 5}`, due_cell: `${12 - i}d`, pace: 1.4 + i / 10, running: [], waiting: i % 2, queued: 4 - i % 3, today: { shipped: 3 - i % 3, checks: i % 2 }, oldest: iso(ago(4000 + i * 1000)), summary: [`v0.1.${i} window ${i}/84 rows, due 11-22 (4 days left)`, "closed 103 in 7d, 239 in 28d", "no target"], goal: shown("note", pick(TEXT, i + 1)), counts: { open: 40 - i * 4 }, note_says: "", status: { headline: { role: "note", text: TEXT[i] }, rows: [["Done", pick(TEXT, i + 1)], ["Doing", pick(TEXT, i + 2)], ["Next", pick(TEXT, i + 3)], ["Needs you", "nothing."]].map(([l, v]) => ({ label: { role: "chip", text: l }, value: { role: "note", text: v } })) }, status_date: "2026-11-21" })),
-  unlinked: [], errors: [],
+  unlinked: [shown("title", "side-quest"), shown("title", "old-lab")], errors: [],
 };
 
 // Deliverables: hub_core::deliverables, one row per open feature epic.
@@ -228,7 +228,7 @@ const projectLists = {
 
 // Board: hub_core::tasks.
 const board = {
-  table: table(8, TASK_COLS, ["mine", "agents", "ready", "blocked", "scheduled", "epics", "tree", "all", "in progress", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
+  table: table(8, TASK_COLS, ["mine", "open", "working", "next", "on you", "on other work", "on a date", "stuck", "epics", "tree", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
   rows: rows(8, (i) => ({ sheet: `~/.notes/lab/projects/current/${pick(PROJECTS, i)}/tasks.md`, raw: `- [ ] ${TEXT[i]}`, label: pick(["Now", "Next", "Later"], i), when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), state: pick(["todo", "doing"], i), version: "0.2", game: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: ["requested"], worker: i % 3 ? "" : `agent-${i}`, ask: "" })),
   projects: PROJECTS.slice(0, 5).map((project) => ({ profile: "personal", project, inbox: 2 })),
   focus: [{ profile: "personal", open: 12 }],
@@ -240,7 +240,7 @@ const STAGE_ACTIONS = { backlog: ["start", "promote", "demote", "prio", "drop"],
 const tasks = {
   today: "2026-11-21", errors: [],
   // The live counts of 2026-12-21, so the tiles are as wide as real ones (render.mjs's strip check).
-  table: table(8, TASK_COLS, [["every task", 652], ["agents", 245], ["ready", 12], ["blocked", 79], ["scheduled", 18], ["epics", 267], ["tree", 575], ["in progress", 180], ["filed today", 52], ["requested", 29], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
+  table: table(8, TASK_COLS, [["every task", 652], ["open", 287], ["working", 82], ["next", 15], ["on you", 48], ["on other work", 90], ["on a date", 29], ["stuck", 23], ["epics", 267], ["tree", 575], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
   rows: rows(8, (i) => ({ key: `ar-${1100 + i}`, sheet: "", raw: `- [ ] ${TEXT[i]}`, label: "Now", when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), depth: 0, state: "todo", version: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: [], type: pick(["fix", "feat"], i), area: "ui", stage: pick(FLOW_STATES, i), source: pick(["board", "queue", "inbox"], i), worker: i % 3 ? "" : `agent-${i}`, item: i % 2 ? "" : `task-${i}`, pr: "", account: "", started: "", why: "", verdict: "", blocked: [], actions: STAGE_ACTIONS[pick(FLOW_STATES, i)] })),
 };
 
@@ -348,18 +348,6 @@ const logBench = {
 };
 for (const c of logBench.table.columns) c.role = c.key === "name" ? "lead" : ["phase", "prs", "working"].includes(c.key) ? "glance" : "";
 const logHistory = rows(5, (i) => ({ date: `2026-11-0${5 - i}`, merged: 40 - i * 3, repos: 4, areas: { "agent-web": 9, hub: 7 } }));
-// Log's Work table: /api/tasks/work, the done list of hub_core::tasks::all, a live-sized table of
-// which the server sends the first page of WORK_SHOWN rows (hub_core::layout::page_rows("work"))
-// and its pager. A row is a tasks::Row with `at`, the minute it finished.
-const WORK_SHOWN = pageRows("work");
-const WORK_COLS = ["type", "title", "project", "pr", "status", "plan", "cost", "finished"]; // hub_core::tasks::WORK
-const WORK_TOTAL = 3235;
-const logWork = {
-  table: table(WORK_TOTAL, WORK_COLS, [], { project: PROJECTS.slice(0, 5), type: ["fix", "feat", "chore"] }),
-  rows: rows(WORK_SHOWN, (i) => { const at = iso(ago(30 + i * 90)).slice(0, 16); return { stage: "done", state: "done", status: pick(["failed", "cancelled", "ok", "ok", "ok"], i), at, finished: at, project: pick(PROJECTS, i), title: shown("title", TEXT[i % TEXT.length]), type: pick(["fix", "feat", "chore"], i), pr: `.dotfiles#${1580 + i}`, pr_label: `.dotfiles#${1580 + i}`, pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1", cost: 1.25 * i, id: SLUGS[i % SLUGS.length], unproven: false, plan: i % 3 ? null : `${SLUGS[i % SLUGS.length]}: ${TEXT[(i + 2) % TEXT.length].slice(0, 30)} P${1 + (i % 9)}` }; }),
-  errors: [], today: iso(NOW).slice(0, 10),
-};
-logWork.table.pager = { page: 1, pages: Math.ceil(WORK_TOTAL / WORK_SHOWN), per: WORK_SHOWN };
 
 // Flow's intake trace: hub_core::intake_trace, one row a line with its steps as chips under the
 // words: the longest trail a line takes (inbox to merge) down to a refusal's two steps.
@@ -579,6 +567,21 @@ const schedules = {
         rows: Array.from({ length: 7 }, (_, i) => vrow([pick(["runner", "timer"], i), `fleet-${SLUGS[i]}`, { v: pick(["ok", "failing", "stale", "off"], i), tone: pick(["plain", "bad", "warn", "dim"], i) }, pick(["every 5m", "daily 04:00", "hourly"], i), "-", "12-29", `${30 + i * 200}s`, "12-29", i % 2 ? "12-28" : "-", i % 3 ? `red ${1 + i}` : `green ${1 + i}`, { v: i % 3 === 1 ? TEXT[i] : "", tone: "dim" }], { go: { key: "open", pick: `${pick(["runner", "timer"], i)}|fleet-${SLUGS[i]}`, how: "flip" } })) },
     ] },
   ],
+};
+// Log's Work table: the section hub_core::worklog::page describes, as agent-web's worklog.rs
+// answers it: the first page of WORK_SHOWN rows (hub_core::layout::page_rows("work")) of a
+// live-sized table, and its pager; work.test.mjs pins how page.js and work.js draw it.
+const WORK_SHOWN = pageRows("work");
+const WORK_TOTAL = 3235;
+const WORK_COLS = ["type", "title", "project", "pr", "status", "plan", "cost", "finished"]; // hub_core::tasks::WORK
+const WORK_TABLE = { ...table(WORK_TOTAL, WORK_COLS, [], { project: PROJECTS.slice(0, 5), type: ["fix", "feat", "chore"] }), pager: { page: 1, pages: Math.ceil(WORK_TOTAL / WORK_SHOWN), per: WORK_SHOWN } };
+const WORK_STATE = { failed: "bad", cancelled: "dim", done: "ok" };
+const WORK_NAMES = { type: "kind", title: "what", status: "state", finished: "when" };
+const logWork = {
+  table: WORK_TABLE,
+  page: [{ id: "work", parts: [{ kind: "table", pre: "", id: "work", hint: "search, or project:notes status:failed type:fix", view: WORK_TABLE, empty: shown("note", "No work matches."),
+    cols: vcols(WORK_COLS, ["cost", "finished"]).map((c) => ({ ...c, name: WORK_NAMES[c.key] || c.name, ...(c.key === "title" ? { flex: 20 } : {}) })),
+    rows: Array.from({ length: WORK_SHOWN }, (_, i) => { const st = pick(["failed", "cancelled", "done", "done", "done"], i); return vrow([{ v: pick(["fix", "feat", "chore"], i), tone: "dim" }, TEXT[i % TEXT.length], pick(PROJECTS, i), { v: `.dotfiles#${1580 + i}`, href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1" }, { v: st, tone: WORK_STATE[st] }, { v: i % 3 ? "" : `${SLUGS[i % SLUGS.length]} P${1 + (i % 9)}`, tone: "dim" }, `$${(1.25 * i).toFixed(2)}`, { v: iso(ago(30 + i * 90)).slice(5, 16).replace("T", " "), tone: "dim" }]); }) }] }],
 };
 // Log's Actions: the section hub_core::actions::page describes, as agent-web's feed.rs answers it;
 // actions.test.mjs pins how page.js and actions.js draw it.

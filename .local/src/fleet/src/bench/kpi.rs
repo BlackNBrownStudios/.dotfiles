@@ -24,10 +24,14 @@ use super::vals::{cnt, kv_text};
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, put_key as put, Value};
-use crate::sessions::conf::CANARY_SLUG_RE;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::Path;
+
+/// A canary eval item's slug, as the deleted canary command named it (ar-12044): canary-<id>-<ISO
+/// week>, then a lane suffix. The outcome rows of the sessions that ran one stay in the KPI window
+/// as history, so they are left out of the human KPIs.
+const CANARY_SLUG_RE: &str = r"^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$";
 
 /// Each rework KPI: its lag in days and the flag session-outcomes sets on each PR rework.
 const REWORK: [(&str, i64, &str); 2] = [

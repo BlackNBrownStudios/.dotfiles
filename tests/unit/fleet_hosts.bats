@@ -67,10 +67,10 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
 }
 
 @test "a worker's fleet_first is the item classes it takes ahead of the dispatcher; a single class is a one-item list" {
-  sed -i 's/^          fleet_place: true$/&\n          fleet_first: [canary]/' "$FLEET_INVENTORY"
-  sed -i 's/^          fleet_max_live: 2 .*$/&\n          fleet_first: canary/' "$FLEET_INVENTORY"
-  assert_equal "$(fleet_host hp-victus | jq -c .first)" '["canary"]'
-  assert_equal "$(fleet_host razer-laptop | jq -c .first)" '["canary"]'
+  sed -i 's/^          fleet_place: true$/&\n          fleet_first: [trainee]/' "$FLEET_INVENTORY"
+  sed -i 's/^          fleet_max_live: 2 .*$/&\n          fleet_first: trainee/' "$FLEET_INVENTORY"
+  assert_equal "$(fleet_host hp-victus | jq -c .first)" '["trainee"]'
+  assert_equal "$(fleet_host razer-laptop | jq -c .first)" '["trainee"]'
 }
 
 @test "a worker's fleet_harnesses is the headless harnesses it runs besides claude; a single one is a one-item list" {

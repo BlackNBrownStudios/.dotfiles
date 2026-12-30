@@ -90,7 +90,6 @@ fn rule() -> Rule {
         stale_min: 30,
         hung: "hung".into(),
         ended: "ended".into(),
-        canary: String::new(),
     }
 }
 
@@ -638,15 +637,15 @@ fn the_record_has_every_field_in_its_place() {
     let line = row_tail(&Cells::parse(&w).unwrap(), "", &tail(&r), &f);
     let cols: Vec<&str> = line.split('\t').collect();
     // 76 cells and the literal - of field 14; the critical path fills two.
-    assert_eq!(cols.len(), 78, "{line}");
+    assert_eq!(cols.len(), 77, "{line}");
     assert_eq!(cols[0], "DONE");
     assert_eq!((cols[1], cols[2], cols[13]), ("main/dot:1", "sid-1", "-"));
     assert_eq!(cols[18], "1", "fin");
     assert_eq!(cols[50], "dotfiles", "project");
     assert_eq!((cols[62], cols[63]), ("ar-1", "2"), "critical");
     // pit, wait_project, cpri: the critical row's bump is the session's own item's, its priority read from the queue
-    assert_eq!((cols[73], cols[74], cols[75]), ("-", "-", "urgent"));
-    assert_eq!((cols[76], cols[77]), ("-", "t"));
+    assert_eq!((cols[72], cols[73], cols[74]), ("-", "-", "urgent"));
+    assert_eq!((cols[75], cols[76]), ("-", "t"));
     // negative control: no critical path, no priority read
     let f = Fake {
         queue: "{\"slug\":\"own-1\",\"priority\":\"urgent\"}".into(),

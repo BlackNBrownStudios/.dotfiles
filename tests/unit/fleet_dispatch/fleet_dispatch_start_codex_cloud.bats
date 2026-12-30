@@ -123,7 +123,7 @@ load 'common'
 # A plan-billed harness: claude-acct room --source codex says whether the ChatGPT plan has use left.
 @test "--harness codex runs agent-codex on the plan login, gated by room and not the gateway, with a headless brief" {
   harness_ready
-  # An item's effort (a canary lane's) reaches codex as a config override; agent-queue takes only a word.
+  # An item's effort (a lane's) reaches codex as a config override; agent-queue takes only a word.
   run agent-queue set fix-menu 'effort=high;x'
   assert_failure
   assert_output --partial 'effort is a word'
@@ -260,7 +260,7 @@ load 'common'
   [ -z "$(qfield "$f" end_reason)" ] || fail "a new run kept the last run's end_reason"
 }
 
-@test "an answered ask resumes the codex thread with the decision; a PR, a canary or a lost rollout starts cold" {
+@test "an answered ask resumes the codex thread with the decision; a PR or a lost rollout starts cold" {
   harness_ready
   codex_ran fix-menu th-2
   sed -i '1a tags: ask:abc' "$(qitem queued fix-menu)"   # requeued behind ask abc, now answered
@@ -272,14 +272,13 @@ load 'common'
   assert_called 'The human already decided this in ask abc, so follow it: Ship it? Answer: a (ship it)'
   assert_called 'stopped before the item closed, and this run takes it up'
   assert_called 'Your last run left no work the trunk lacks: start from the current directory'
-  # Negative controls: an item with a PR goes to fix-ci, a canary is scored fresh, a lost rollout has nothing to resume.
-  for k in pr canary lost; do
+  # Negative controls: an item with a PR goes to fix-ci, a lost rollout has nothing to resume.
+  for k in pr lost; do
     : > "$NOTES_FIXTURE/calls.log"
     agent-queue add --project game --slug "c-$k" --priority high "Fix the $k" >/dev/null
     codex_ran "c-$k" "th-$k"
     case $k in
       pr) agent-queue set c-pr pr=acme/game#7 >/dev/null ;;
-      canary) agent-queue set c-canary from=canary tags=canary >/dev/null ;;
       lost) rm "$HOME"/.codex/sessions/2026/11/09/*-th-lost.jsonl ;;
     esac
     run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item "c-$k" --harness codex --model sol
