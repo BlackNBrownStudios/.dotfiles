@@ -36,12 +36,12 @@
 # yet (a merge that moves where a tool builds) is installed before the fast-forward, and the checkout
 # stays on its old head while a tool that runs now would have none there (lost_tools), so no link
 # dangles. A build there the budget cuts short also holds the checkout, for the next pass to finish (hold). Every other crate (hub-core,
-# agent-web) builds once the pass lets the lock go, under a lock of its own (after_build), and gives the build slot
+# agent-web) builds once the pass lets the lock go, under a lock of its own (after_build), and gives way
 # to a staged build that has something to compile (after_give_way). The pass
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
 # keeps a home link into one that dangles until its crate is built, so a failed build loses no
 # command). A build restarts a running unit named after one whose binary is newer than the unit
-# (agent-web), then runs the crate's deploy-check when it ships one (agent-web times
+# (agent-web), then runs its .local/bin/<unit>-deploy-check when there is one (agent-web times
 # every tab), and respawns a tmux pane whose own process runs a binary a build replaced (hub:board,
 # `agent-core autopull restart`); notes, a published copy, goes over that copy (notes_live). A persistent agentctl runner is one long-lived process that
 # keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
@@ -115,7 +115,8 @@ BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
 # The pid of the after build compiling now (its timeout); the mark a staged build leaves when it stops that build
 # (after_give_way), so the after round reads the stop as giving way, not as a failed build; and the pid of the staged
-# build waiting for the slot, so an after build that starts after that wait began gives way at once (staged_waits).
+# build waiting for its turn, so an after build that starts after that wait began gives way at once (staged_waits).
+# The after build's pid file also names its build ticket (build_slot), which a staged build waits on (after_give_way).
 AFTER_PID="$BUILD_DIR/after-build.pid"
 AFTER_YIELD="$BUILD_DIR/after-yield"
 STAGED_WAIT="$BUILD_DIR/staged-wait.pid"
@@ -168,9 +169,9 @@ building() {
   capped "$secs" "${BUILD_ARGV[@]}"
 }
 
-# warming <secs> <cmd...>: an optional cache step run as a build, its output on stdout, only when the build slot is free
-# and the slice has room for it now; skipped (rc 0, a log line) otherwise, since the next read or pass does its work. In a
-# subshell, so the slot goes with it. Why: kept-step ran beside a cargo build on hp-victus (2026-12-21 07:44, ar-11029).
+# warming <secs> <cmd...>: an optional cache step run as a build, its output on stdout, only when it gets a build job and
+# the slice has room for it now (build_slot); skipped (rc 0, a log line) otherwise, since the next read or pass does its
+# work. In a subshell, so its ticket goes with it. Why: kept-step ran beside a cargo build on hp-victus (2026-12-21 07:44, ar-11029).
 warming() (
   local rc=0
   build_slot 0 "$BUILD_LIGHT_MB" 2>/dev/null || rc=$?
@@ -378,7 +379,7 @@ sync_tree() {
 
 # build_at <rev> <class> -> one line per build of <class> (rust_crates) it could not build, setting BUILT
 # to the binaries (rust_targets paths, one a line) that built at <rev>, and CUT (pull's pre-merge build reads
-# it) when a staged one was cut short: its budget spent, spent waiting on the build slot or for memory, or out
+# it) when a staged one was cut short: its budget spent, spent waiting for a build job or for memory, or out
 # mid-build (exit 124), or the build killed for memory (build_oom). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
 # $BUILD_TREE/src and each build root's target dir under $BUILD_TREE/target/<root path>, so a build for a head the checkout has not reached yet
 # (pull) never writes a binary the old head's bash refuses ("built against bash X", ar-9873);
@@ -464,9 +465,9 @@ build_key() {
 
 # build_crate <dir> <target dir> staged|after <deadline> <key> <bins> [pkgs] -> cargo build --release of each named binary
 # (`--bin`, space-separated) in <dir>, a member or a crate of its own, with `-p` for each of [pkgs] (build_at's why), so a staged build compiles no after tool; its output on
-# stdout, once it holds the host's one build slot and the slice has room (build_slot). A build whose last success was
+# stdout, once it has its turn and the slice has room (build_slot). A build whose last success was
 # of the same <bins> at <key> (build_key; its built-key file, one per <dir>, since members share a target dir) has
-# nothing to compile: with its binaries in the target it returns at once, taking no slot and running no cargo, else it asks
+# nothing to compile: with its binaries in the target it returns at once, taking no turn and running no cargo, else it asks
 # only for BUILD_LIGHT_MB. Why: a docs merge waited out the 900s budget on the slot an after build held (ctl-hel1,
 # 2026-12-23, ar-11118). A staged build that has something to compile makes a running after build give way (after_give_way),
 # its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
@@ -483,11 +484,12 @@ build_crate() {
     [ "$3" != staged ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
   fi
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  build_slot "$left" "$need"
+  # An after build goes next once the deploy has built (build_admit).
+  build_slot "$left" "$need" "$([ "$3" != after ] || echo next)"
   rc=$?
   [ "$3" != staged ] || rm -f "$STAGED_WAIT"
   [ "$rc" -eq 0 ] || return "$rc"
-  [ "$3" != staged ] || [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for the host's build slot"
+  [ "$3" != staged ] || [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for its turn to build"
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
   rm -f "$built"
@@ -497,7 +499,7 @@ build_crate() {
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
     build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
     timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
-    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0))"
+    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) $BUILD_TICKET"
     # A staged build that began its wait before that pid was written stopped nothing, so this build stops its own child.
     ! staged_waits || stop_after "$!"
     wait "$!"
@@ -513,7 +515,7 @@ build_crate() {
 }
 
 # round_end_why <rc> <bins> -> why an after round ends at this crate: it gave way to a staged build (77; the pass that
-# stopped it runs the next round once it lets the pass lock go, after_pass), or it waited past AFTER_SECS for the slot or
+# stopped it runs the next round once it lets the pass lock go, after_pass), or it waited past AFTER_SECS for a build job or
 # room (75, 76), which each crate left would wait again.
 round_end_why() {
   if [ "$1" -eq 77 ]; then
@@ -523,20 +525,21 @@ round_end_why() {
   fi
 }
 
-# staged_waits: a staged build that has something to compile is waiting for the build slot now (its pid is alive).
+# staged_waits: a staged build that has something to compile is waiting for its turn now (its pid is alive).
 staged_waits() {
   local pid
   pid=$(cat "$STAGED_WAIT" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
 # after_give_way -> stops the after build that is compiling now (only a timeout that builds into the after tree), so a staged
-# build takes the slot at once; after_pass finishes it from the units it kept. Why: 26 of 53 staged cuts on ctl-hel1 spent
+# build takes its jobs and room at once; after_pass finishes it from the units it kept. Why: 26 of 53 staged cuts on ctl-hel1 spent
 # their 900s waiting on the slot (2026-12-23, ar-11118). One stopped AFTER_STOPS times in a row first gets half that budget
-# to end: razer-laptop's hub ran old code for 2h (2026-12-29, ar-12119).
+# to end, waited on its build ticket, which its build holds until it exits: razer-laptop's hub ran old code for 2h
+# (2026-12-29, ar-12119).
 after_give_way() {
-  local pid stops
-  read -r pid stops 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
-  [ "${stops:-0}" -lt "$AFTER_STOPS" ] || ! flock -w "$((BUILD_SECS / 2))" "$BUILD_SLOT" true || return 0
+  local pid stops ticket
+  read -r pid stops ticket 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  [ "${stops:-0}" -lt "$AFTER_STOPS" ] || [ -z "$ticket" ] || ! flock -w "$((BUILD_SECS / 2))" "$ticket" true || return 0
   grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" <<<"$(ps -o args= -p "$pid" 2>/dev/null)" || return 0
   stop_after "$pid"
 }
@@ -600,7 +603,7 @@ attach_rust() {
 }
 
 # restart_built -> one line per unit it restarted and per tmux pane it respawned, for the binary paths on
-# stdin (`agent-core autopull restart`: a unit older than its binary is restarted and its crate's deploy-check
+# stdin (`agent-core autopull restart`: a unit older than its binary is restarted and its .local/bin/<unit>-deploy-check
 # run, then each pane running a replaced binary is respawned). notes runs its published copy, so its line
 # names that copy too (notes_live).
 restart_built() {
@@ -711,11 +714,11 @@ run_locked() {
 
 # pass_start: the pass holds the lock, so it fixes the one deadline of its staged builds, notes when it
 # started (PASS_T0), and forgets the build failures of the pass before, which it tries again. It takes the deploy's
-# claim on the build slot (build_first), so its staged builds, pull's and attach_rust's, go ahead of every other build
-# waiting for the slot (agent-land's overlay builds) and keep it between crates; the pass runs each step under it with
+# claim on its turn (build_first), so its staged builds, pull's and attach_rust's, go ahead of every other build
+# that would start (agent-land's overlay builds), between crates too; the pass runs each step under it with
 # 6>&- and lets it go once attach_all ends, before the after round (ar-11632).
 pass_start() {
-  build_first || log "the deploy's claim on the build slot was not taken, its builds wait their turn"
+  build_first || log "the deploy's claim on its turn was not taken, its builds wait their turn"
   PASS_T0=$(date +%s)
   BUILD_DEADLINE=$((PASS_T0 + BUILD_SECS))
   rm -f "$BUILD_DIR/failed"

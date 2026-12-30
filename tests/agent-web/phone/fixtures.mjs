@@ -32,7 +32,7 @@ function facet(key, values) {
 // A hub_core::table Summary as it serializes; the first state chip keeps every row. A few words
 // carry the tone hub_core::vocab::tone gives them, so a screenshot shows the tiles' hues. A chip is
 // its name, or [name, count] where the count's width matters.
-const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", blocked: "warn", "on you": "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
+const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", blocked: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
 function table(n, columns, states = ["all"], facets = {}) {
   return {
     q: "", state: [states[0]].flat()[0], sort: "", dir: "desc", total: n, shown: n,
@@ -101,7 +101,12 @@ const qItem = (i, state, o = {}) => ({ slug: `${pick(SLUGS, i)}-${i}`, title: sh
 const qRow = (it, stage, o = {}) => ({ key: it.slug, stage, title: it.title, project: it.project, priority: it.priority, source: it.source, account: it.account, pr: it.pr, in: it.timing.in_state, run: it.timing.run, detail: it, ...o });
 const queue = (() => {
   const p = paged({ rows: rows(QUEUE_BAR.total, (i) => qRow(qItem(i, "queued", { start: i + 1 }), "queued", { order: i + 1 })), table: QUEUE_BAR }, "flow/state");
-  return { at: NOW, stage: "queued", preset: "stage:queued", today: "2026-11-21", errors: [], table: p.table, rows: p.rows, all: QUEUE_BAR.total, stuck: 0, only: "", needs_you: 6, sel: null };
+  // Up next's `qt` table as hub_core::flow::items describes it: its start order first, each row
+  // keyed by its item and draggable (its own order, page 1, no search).
+  const cols = [{ key: "order", name: "#", num: true }, { key: "title", name: "title", flex: 20 }, { key: "project", name: "project" }, { key: "priority", name: "priority" }, { key: "in", name: "waited", num: true }, { key: "lands", name: "lands" }];
+  const cells = (r) => [{ v: String(r.order) }, { v: r.title.text }, { v: r.project, href: `#projects/${r.project}` }, { v: r.priority, ...(r.priority === "urgent" ? { tone: "warn" } : {}) }, { v: `${r.in}m` }, { v: "no estimate", tone: "dim" }];
+  const qt = { kind: "table", pre: "", id: "qt", hint: "search, or project:dotfiles kind:fix -acct:k1", view: p.table, cols, rows: p.rows.map((r) => ({ key: r.key, drag: true, cells: cells(r) })) };
+  return { at: NOW, stage: "queued", preset: "stage:queued", today: "2026-11-21", errors: [], page: [{ id: "state", parts: [qt] }], rows: p.rows, all: QUEUE_BAR.total, stuck: 0, only: "", needs_you: 6, sel: null };
 })();
 // The agent board's panel: /api/tasks/backlog (preset `stage:backlog owner:agent -state:doing`), the agent
 // board's open rows with fleet-dispatch's ranking joined on, the first page of rows on the shared table.
@@ -137,24 +142,42 @@ const flow = {
     nodes: RAIL.map(([key, label, table], i) => ({ key, label: shown("name", label), count: String(12 - i), subs: key === "queued" ? [{ text: shown("note", "past bound, +41 in 24h"), to: null, hot: true }, { text: shown("note", "23 ready"), to: null, hot: false }] : key === "running" ? [{ text: shown("note", "7 waiting"), to: { tab: "home", state: "", section: "" }, hot: false }] : [], hot: key === "queued", stopped: false, tone: key === "queued" ? "warn" : "plain", word: key === "queued" ? "past bound" : "ok", to: table, table, stop: null, facts: [{ label: shown("chip", "Age"), value: shown("note", `p90 ${20 + i}m, oldest ${40 + i}m, limit 7h`) }], problems_n: key === "running" ? 2 : 0, problems: key === "running" ? [{ time: "01:16", subject: shown("name", SLUGS[0]), kind: "failed", n: 1, why: shown("note", TEXT[0]), text: shown("note", `01:16 ${SLUGS[0]} failed ${TEXT[0]}`), item: SLUGS[0] }, { time: "00:42", subject: shown("name", "inbox line"), kind: "left held", n: 1, why: shown("note", TEXT[1]), text: shown("note", `00:42 inbox line ${TEXT[1]}`), item: null }] : [], moves: key === "running" ? [{ id: "requeue", kind: "loop", label: shown("name", "requeue"), count: 64, path: "running -> up next", to: "queued" }] : [], said: [] })),
     links: LINKS.map(([key, from, to], i) => ({ key, label: shown("name", key), from, to, path: `${from} -> ${to}`, owner: "fleet-dispatch", count: 100 + i * 50, state: key === "dispatch" ? "held" : "on", tone: key === "dispatch" ? "bad" : "plain", word: key === "dispatch" ? "held" : "on", switch: key === "dispatch" ? "release" : "hold", stop: key === "dispatch" ? shown("note", "human: verify the gate change") : null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [] })),
   },
+  // hub_core::flow::stats `verdict`: Stats' verdict lines, each with its Run now.
+  said: [
+    { kind: "line", runs: [{ text: shown("name", "dispatch:"), tone: "head" }, { text: shown("note", "Dispatch held: verify the gate change."), tone: "bad" }] },
+    { kind: "ctl", ctl: "runner", target: "fleet-dispatch" },
+  ],
 };
 
-// /api/flow/lanes: hub_core::flow::lanes, one row per live item with its minutes in each in-flight
-// step over 24h, longest in its current step first; a page of the shared table under the `l` keys.
-const FLOW_LANE_STEPS = ["queued", "running", "review"];
+// /api/flow/lanes: hub_core::flow::lanes `section`, one row per live item with its minutes in each
+// in-flight step over 24h, longest in its current step first, under a note on when the record was
+// read, all in a fold counting the items; a page of the shared table under the `l` keys.
 const LANE_TABLE = table(40, ["title", "project", "step", "here", "queued", "running", "review"], ["all"], { project: PROJECTS.slice(0, 3), step: ["on a PR", "running"] });
-const flowLanes = {
-  cols: ["up next", "running", "on a PR"].map((t) => shown("chip", t)), as_of: NOW - 600, unrecorded: 3, newer: 2, error: null,
-  ...paged({ rows: rows(LANE_TABLE.total, (i) => ({ slug: `item-${i}`, title: shown("title", TEXT[i % TEXT.length]), project: pick(PROJECTS, i), step: pick(FLOW_LANE_STEPS, i), label: shown("chip", pick(["up next", "running", "on a PR"], i)), here_min: 2000 - i * 40, min: [i * 7, 300 - i, i % 3 ? 900 : 0] })), table: LANE_TABLE }, "lanes"),
-};
+const fmin = (m) => (m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${Math.floor(m / 1440)}d${Math.floor((m % 1440) / 60)}h`);
+const FLOW_LANE_COLS = [["title", "item", false, 24], ["project", "project"], ["step", "now"], ["here", "here", true], ["queued", "up next", true], ["running", "running", true], ["review", "on a PR", true]]
+  .map(([key, name, num, flex]) => ({ key, name, ...(num && { num }), ...(flex && { flex }) }));
+const flowLanes = (() => {
+  const p = paged({ rows: rows(LANE_TABLE.total, (i) => [
+    { v: TEXT[i % TEXT.length], href: `#flow/item-${i}` }, { v: pick(PROJECTS, i) }, { v: pick(["up next", "running", "on a PR"], i) }, { v: fmin(2000 - i * 40) },
+    ...[i * 7, 300 - i, i % 3 ? 900 : 0].map((m) => ({ v: m ? fmin(m) : "" }))]), table: LANE_TABLE }, "lanes");
+  const note = { kind: "line", runs: [{ text: shown("note", "As of 13:10: here is the whole stay, each stage the last 24h. 2 live items queued since then, 3 live items missing from the record."), tone: "dim" }] };
+  const t = { kind: "table", pre: "l", id: "flow-ln", hint: "search, or project:dotfiles step:running", view: p.table, cols: FLOW_LANE_COLS, rows: p.rows.map((cells) => ({ cells })), empty: shown("note", "No live item in the record.") };
+  const fold = { kind: "fold", fold: { key: "lanes" }, name: shown("name", `Items by time in stage, ${LANE_TABLE.total}`), parts: [note, t] };
+  return { page: [{ id: "lanes", parts: [fold] }] };
+})();
 
-// /api/flow/stats: hub_core::flow::stats, one row per main stage in rail order; a page of the
-// shared table under the `f` keys. A figure the snapshot lacks is null, drawn blank.
+// /api/flow/stats: hub_core::flow::stats `stages`, one row per main stage in rail order; a page of
+// the shared table under the `f` keys. A figure the snapshot lacks is blank.
 const STATS_TABLE = table(4, ["stage", "in", "out", "p50", "p90", "work", "share", "reason"]);
-const flowStats = {
-  error: null,
-  ...paged({ rows: rows(STATS_TABLE.total, (i) => ({ key: pick(["backlog", "queued", "running", "review"], i), label: shown("name", pick(["backlog", "up next", "running", "on a PR"], i)), in_24h: 40 - i * 3, out_24h: i ? 31 - i * 2 : null, wait_p50_min: 360 + i * 45, wait_p90_min: 1140 + i * 90, work_min: i ? 1500 * i : null, work_pct: i ? 30 + i * 5 : null, reason: i % 2 ? shown("note", pick(TEXT, i)) : null, reason_n: i % 2 ? 31 - i : null })), table: STATS_TABLE }, "stats"),
-};
+const STATS_COLS = [["stage", "stage"], ["in", "in 24h", true], ["out", "out 24h", true], ["p50", "wait p50", true], ["p90", "wait p90", true], ["work", "work held", true], ["share", "share", true], ["reason", "top reason", false, 20]]
+  .map(([key, name, num, flex]) => ({ key, name, ...(num && { num }), ...(flex && { flex }) }));
+const flowStats = (() => {
+  const p = paged({ rows: rows(STATS_TABLE.total, (i) => [
+    { v: pick(["backlog", "up next", "running", "on a PR"], i) }, { v: String(40 - i * 3) }, { v: i ? String(31 - i * 2) : "" }, { v: fmin(360 + i * 45) }, { v: fmin(1140 + i * 90) },
+    { v: i ? fmin(1500 * i) : "" }, { v: i ? `${30 + i * 5}%` : "" }, { v: i % 2 ? `${pick(TEXT, i)} ${31 - i}` : "", tone: "dim" }]), table: STATS_TABLE }, "stats");
+  const t = { kind: "table", pre: "f", id: "flow-st", hint: "search a stage or a reason", view: p.table, cols: STATS_COLS, rows: p.rows.map((cells) => ({ cells })), empty: shown("note", "No stage in the snapshot.") };
+  return { page: [{ id: "stages", parts: [t] }] };
+})();
 
 // Projects: hub_core::projects.
 const projects = {
@@ -245,7 +268,7 @@ const projectLists = {
 
 // Board: hub_core::tasks.
 const board = {
-  table: table(8, TASK_COLS, ["mine", "open", "working", "next", "on you", "on other work", "on a date", "stuck", "epics", "tree", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
+  table: table(8, TASK_COLS, ["mine", "open", "ready", "blocked", "scheduled", "started", "epics", "tree", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
   rows: rows(8, (i) => ({ sheet: `~/.notes/lab/projects/current/${pick(PROJECTS, i)}/tasks.md`, raw: `- [ ] ${TEXT[i]}`, label: pick(["Now", "Next", "Later"], i), when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), state: pick(["todo", "doing"], i), version: "0.2", game: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: ["requested"], worker: i % 3 ? "" : `agent-${i}`, ask: "" })),
   projects: PROJECTS.slice(0, 5).map((project) => ({ profile: "personal", project, inbox: 2 })),
   focus: [{ profile: "personal", open: 12 }],
@@ -257,7 +280,7 @@ const STAGE_ACTIONS = { backlog: ["start", "promote", "demote", "prio", "drop"],
 const tasks = {
   today: "2026-11-21", errors: [],
   // The live counts of 2026-12-21, so the tiles are as wide as real ones (render.mjs's strip check).
-  table: table(8, TASK_COLS, [["every task", 652], ["open", 287], ["working", 82], ["next", 15], ["on you", 48], ["on other work", 90], ["on a date", 29], ["stuck", 23], ["epics", 267], ["tree", 575], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
+  table: table(8, TASK_COLS, [["every task", 652], ["open", 287], ["ready", 15], ["blocked", 161], ["scheduled", 29], ["started", 82], ["epics", 267], ["tree", 575], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
   rows: rows(8, (i) => ({ key: `ar-${1100 + i}`, sheet: "", raw: `- [ ] ${TEXT[i]}`, label: "Now", when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), depth: 0, state: "todo", version: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: [], type: pick(["fix", "feat"], i), area: "ui", stage: pick(FLOW_STATES, i), source: pick(["board", "queue", "inbox"], i), worker: i % 3 ? "" : `agent-${i}`, item: i % 2 ? "" : `task-${i}`, pr: "", account: "", started: "", why: "", verdict: "", blocked: [], actions: STAGE_ACTIONS[pick(FLOW_STATES, i)] })),
 };
 
@@ -339,7 +362,6 @@ infra.tables = {
   machines: { rows: [], table: table(0, ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"]) },
   pools: { rows: [], table: table(0, ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"]) },
   runners: { rows: [], table: table(0, ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"]) },
-  queued: { rows: [], table: table(0, ["job", "pool", "ref", "n", "wait", "needs", "can"]) },
 };
 // Providers: hub_core::providers::Providers::doc as agent-web's providers_doc serves it, one minor incident.
 infra.providers = {
@@ -499,6 +521,7 @@ const vswitch = (label, key, picks, on) => ({ kind: "switch", label, key, hotkey
 // Infra's Machines inner tab: the page hub_core::infra::page describes, as agent-web's infra.rs serves it
 // under page (infra.test.mjs pins how page.js draws it).
 const MACH_PAGE_COLS = ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"];
+const QUEUED_PAGE_COLS = ["job", "pool", "ref", "n", "wait", "needs", "can", "starts"];
 const POOL_PAGE_COLS = ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"];
 const ptile = (label, value, hue) => ({ label: shown("name", label), value: shown("figure", value), hue, sub: [] });
 infra.page = [
@@ -512,6 +535,10 @@ infra.page = [
     { kind: "table", pre: "p", id: "infra-p", hint: "search job kinds", head: { name: shown("title", "Job kinds"), count: "2", tone: "plain" },
       view: table(2, POOL_PAGE_COLS), cols: vcols(POOL_PAGE_COLS, ["running", "waiting", "done_1h", "done_5h", "done"]),
       rows: [["unity", "3", "3", "2h28m", "2", "9", "72", "21m", "24%", "workstation 2"], ["default", "1", "0", "-", "4", "11", "40", "2m", "80%", "asus-laptop 1"]].map((r) => vrow([{ v: r[0], href: `#infra/pools/${r[0]}` }, ...r.slice(1)])) },
+  ] },
+  { id: "waiting", parts: [
+    { kind: "table", pre: "w", id: "infra-w", hint: "search, or pool:unity can:razer-laptop", head: { name: shown("title", "Waiting for a runner"), count: "0", tone: "plain" },
+      view: table(0, QUEUED_PAGE_COLS, ["all", "stuck", "free"]), cols: vcols(QUEUED_PAGE_COLS, ["n", "wait"]), rows: [], empty: shown("note", "Nothing waiting.") },
   ] },
 ];
 

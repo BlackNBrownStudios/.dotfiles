@@ -96,7 +96,7 @@ fn the_projects_board_count_is_the_chains_board_node_from_one_feed() {
         node.count,
         "the chip's agent count and the chain's Board node are one figure"
     );
-    assert_eq!(j["board"]["sorted"]["on_work"], 81);
+    assert_eq!(j["board"]["sorted"]["blocked"], 151);
     // NEGATIVE CONTROL: a failed feed is no count, never 0.
     p.set_board(None);
     assert_eq!(p.board, None);

@@ -21,7 +21,7 @@ setup() {
   export AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds" # no hold in force unless a test stubs one
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
   export RUSTUP_HOME="${RUSTUP_HOME:-${ACCOUNT_HOME:-$HOME}/.rustup}" CARGO_HOME="${CARGO_HOME:-${ACCOUNT_HOME:-$HOME}/.cargo}"
-  # The rust step's build slot and slice are fixtures (helpers/slice.bash): a slice with no limit, no user bus, no CPU pin.
+  # The rust step's build dir and slice are fixtures (helpers/slice.bash): a slice with no limit, no user bus, no CPU pin.
   load '../helpers/slice'
   export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" FLEET_CAP_DROPIN_DIR="$BATS_TEST_TMPDIR/dropins"
   slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
@@ -102,7 +102,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
 }
 
-@test "the rust step builds in the host's build slot with a job cap, and is left to CI while another build holds it, the slice has no room or its cap killed it (ar-11404)" {
+@test "the rust step builds in its turn with a job cap, and is left to CI while other builds hold every job, the slice has no room or its cap killed it (ar-11404)" {
   mkrepo; stubs
   stub tests/rust.sh 'echo "rust jobs=$CARGO_BUILD_JOBS $*" >>"$CALLS"'
   PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
@@ -111,13 +111,11 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_output --regexp '^rust jobs=[1-9][0-9]* \.local/src/c1$'
 
   : >"$CALLS"
-  mkdir -p "$DOTFILES_AUTOPULL_BUILD_DIR"
-  exec 8>"$DOTFILES_AUTOPULL_BUILD_DIR/build.lock"
-  flock 8
+  hold_build "$DOTFILES_AUTOPULL_BUILD_DIR"
   PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
-  exec 8>&-
+  exec {HELD}>&-
   assert_success
-  [[ "$stderr" == *"rust left to CI (another build held the build slot"* ]] || fail "$stderr"
+  [[ "$stderr" == *"rust left to CI (other builds held the host's build jobs"* ]] || fail "$stderr"
   [ ! -s "$CALLS" ]
 
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
@@ -137,11 +135,11 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_failure 1
   [[ "$stderr" == *"rust fmt+clippy FAILED"* && "$stderr" == *"clippy: c1 FAILED"* ]] || fail "$stderr"
 
-  # a slot that cannot be taken says why and refuses
+  # a turn that cannot be taken says why and refuses
   rm -rf "$DOTFILES_AUTOPULL_BUILD_DIR" && : >"$DOTFILES_AUTOPULL_BUILD_DIR"
   PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
   assert_failure 1
-  [[ "$stderr" == *"rust: the build slot could not be taken (exit 1)"* ]] || fail "$stderr"
+  [[ "$stderr" == *"rust: the build's turn could not be taken (exit 1)"* ]] || fail "$stderr"
 }
 
 @test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {
@@ -232,6 +230,64 @@ EOS
     assert_failure 1
     [[ "$stderr" == *"launch with no PIPELINES.md row"*"launch.sh"* ]]
   done
+}
+
+@test "ledger: a push that changes the launch scan builds and runs this worktree's fleet-bench, and leaves it to merge when the build cannot run (ar-12283)" {
+  mkrepo; stubs
+  deployed 'echo "deployed $*" >>"$CALLS"; echo "launch with no PIPELINES.md row: launcher"; exit 1'
+  # cargo builds a fleet-bench that answers as this worktree's scan; STUB_CARGO_RC fails the build
+  cat >"$BATS_TEST_TMPDIR/bin/cargo" <<'EOS'
+#!/usr/bin/env bash
+echo "cargo $*" >>"$CALLS"
+[ "${STUB_CARGO_RC:-0}" -eq 0 ] || { echo "error[E0425]: the build"; exit "$STUB_CARGO_RC"; }
+mkdir -p .local/src/target/release
+printf '#!/usr/bin/env bash\necho "worktree $*" >>"$CALLS"\n' >.local/src/target/release/fleet-bench
+chmod +x .local/src/target/release/fleet-bench
+EOS
+  chmod +x "$BATS_TEST_TMPDIR/bin/cargo"
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+  local scan=.local/src/fleet/src/bench/native/launches.rs
+  PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) ok"* ]] || fail "$stderr"
+  run cat "$CALLS"
+  assert_line --regexp "^cargo build --release .*-p fleet --bin fleet-bench$"
+  assert_line "worktree ledger --unlisted"
+  refute_line --partial deployed
+
+  # NEGATIVE CONTROL: any other change still runs the deployed scan
+  : >"$CALLS"
+  PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+  assert_failure 1
+  run cat "$CALLS"
+  assert_line "deployed ledger --unlisted"
+  refute_line --partial cargo
+
+  # a build that fails refuses the push with its output
+  : >"$CALLS"
+  STUB_CARGO_RC=101 PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"ledger build of this worktree's fleet-bench FAILED"* && "$stderr" == *"error[E0425]: the build"* ]] || fail "$stderr"
+
+  # builds that hold every job leave the step to merge, running neither scan
+  : >"$CALLS"
+  hold_build "$DOTFILES_AUTOPULL_BUILD_DIR"
+  PREPUSH_CHANGED=$scan run --separate-stderr hook
+  exec {HELD}>&-
+  assert_success
+  [[ "$stderr" == *"ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run (other builds held the host's build jobs"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+
+  # a host with no cargo leaves it to merge too, and does not refuse the push
+  local sys="$BATS_TEST_TMPDIR/sys"
+  mkdir -p "$sys"
+  cp -sn /usr/bin/* /bin/* "$sys/" 2>/dev/null || true # -n reports the names /bin repeats
+  rm -f "$BATS_TEST_TMPDIR/bin/cargo" "$sys/cargo"
+  PATH="$BATS_TEST_TMPDIR/bin:$sys" PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"this host has no cargo to build it"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
 }
 
 @test "ledger: a work machine skips it" {

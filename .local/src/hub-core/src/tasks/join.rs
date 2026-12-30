@@ -19,7 +19,7 @@ use super::{Feed, Row};
 use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
-use agent_core::board_count::{row_key, WORKING};
+use agent_core::board_count::{row_key, STARTED};
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -328,7 +328,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
         // The agent rows with no queue item, one that cannot start yet included; never one its
         // sheet marks as worked with no live item behind it.
-        "backlog" => format!("stage:backlog owner:agent -state:{WORKING}"),
+        "backlog" => format!("stage:backlog owner:agent -state:{STARTED}"),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
@@ -357,20 +357,36 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
 /// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
 /// The words are `QueueRow`'s cells, so the two never say it differently.
 pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
-    use crate::table::Row as _;
     let by: HashMap<&str, &crate::queue::QueueRow> =
         queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
     for r in rows {
-        let Some(q) = r.queue_item.as_deref().and_then(|s| by.get(s)) else {
-            continue;
-        };
-        r.order = q.start.map(|n| n as u64);
-        r.r#in = q.timing.in_state;
-        r.run = q.timing.run;
-        r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
-        r.ci = q.val("ci").shown();
-        r.stuck = q.stuck().then(|| q.state_word().to_string());
+        if let Some(q) = r.queue_item.as_deref().and_then(|s| by.get(s)) {
+            put_queue(r, q);
+        }
     }
+}
+
+/// A queue row as its task row, for a reader that has the queue and no board feed (the hub TUI's
+/// items table, `flow::items`).
+pub fn queue_row(q: &crate::queue::QueueRow) -> Row {
+    let mut r = item_row(q.item, &HashMap::new());
+    put_queue(&mut r, q);
+    r
+}
+
+fn put_queue(r: &mut Row, q: &crate::queue::QueueRow) {
+    use crate::table::Row as _;
+    r.order = q.start.map(|n| n as u64);
+    r.r#in = q.timing.in_state;
+    r.run = q.timing.run;
+    r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
+    r.ci = q.val("ci").shown();
+    r.stuck = q.stuck().then(|| q.state_word().to_string());
+    r.stuck_why = q
+        .stuck()
+        .then(|| q.state_why())
+        .flatten()
+        .map(|w| Shown::note(&w));
 }
 
 #[cfg(test)]

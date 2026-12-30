@@ -11,6 +11,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   SNIP="$BATS_TEST_DIRNAME/../../.config/shared-hooks/claude-telemetry.sh"
+  CORE="$BATS_TEST_DIRNAME/../../.local/bin/agent-core"
   FAKEBIN="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$FAKEBIN"
   # claude-acct stops without the settings registry, which is private: the public fixture copy
@@ -225,14 +226,23 @@ connectors_env() {
   assert_output 'connectors=false artifact=1'
 }
 
-# The launch-line prefix for a claude started as a tmux pane command, from a pristine env.
+# core_launch_env <home> [VAR=value...]: `agent-core telemetry launch-env`, the launch-line prefix for a
+# claude started as a tmux pane command, from a pristine env whose home has the file deployed.
+core_launch_env() {
+  local home=$1
+  mkdir -p "$home/.config/shared-hooks"
+  ln -sf "$SNIP" "$home/.config/shared-hooks/claude-telemetry.sh"
+  env -i HOME="$home" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" "${@:2}" "$CORE" telemetry launch-env "$BATS_TEST_TMPDIR" 2>/dev/null
+}
+
+# The launch-line prefix, with the fake getent exiting $1.
 launch_env() {
   printf '#!/bin/sh\nexit %s\n' "$1" > "$FAKEBIN/getent"
   chmod +x "$FAKEBIN/getent"
-  env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+  core_launch_env "$HOME"
 }
 
-@test "claude_launch_env carries every variable the file exports, on the LAN" {
+@test "the launch prefix carries every variable the file exports, on the LAN" {
   # Its list is a second copy of the exports; this keeps the two from drifting.
   run launch_env 0
   assert_success
@@ -245,7 +255,7 @@ launch_env() {
   assert_output --partial 'OTEL_RESOURCE_ATTRIBUTES='
 }
 
-@test "claude_launch_env off the LAN carries no telemetry, and drops a parent Claude session's identity either way" {
+@test "the launch prefix off the LAN carries no telemetry, and drops a parent Claude session's identity either way" {
   run launch_env 1
   assert_success
   refute_output --partial 'OTEL_'
@@ -262,7 +272,7 @@ launch_env_asking() {
   [ -z "$2" ] || echo "CC_OTLP_ADDR=$2" > "$home/.config/command-center/env"
   printf '#!/bin/sh\necho asked >> "%s/asked"\nn=$(wc -l < "%s/asked")\n%s\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$1" > "$FAKEBIN/getent"
   chmod +x "$FAKEBIN/getent"
-  env -i HOME="$home" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+  core_launch_env "$home"
 }
 asked() { wc -l < "$BATS_TEST_TMPDIR/asked" | tr -d ' '; }
 CUT_THEN='[ "$n" -gt 1 ] || exec sleep 60; '
@@ -301,53 +311,41 @@ CUT_THEN='[ "$n" -gt 1 ] || exec sleep 60; '
   assert_equal "$(asked)" 1
 }
 
-@test "claude_launch_env starts with claude-acct scope, so the session gets its own systemd scope" {
+@test "the launch prefix starts with claude-acct scope, so the session gets its own systemd scope" {
   run launch_env 1
   assert_success
   assert_output --regexp '^claude-acct scope env -u CLAUDECODE '
 }
 
-@test "claude_launch_env's prefix runs a command with the parent's identity gone and the export set" {
+@test "the launch prefix runs a command with the parent's identity gone and the export set" {
   printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"
   # claude-acct scope (claude_acct_launch.bats) is stubbed to run its command unscoped.
   printf '#!/bin/sh\nshift; exec "$@"\n' > "$FAKEBIN/claude-acct"
   chmod +x "$FAKEBIN/getent" "$FAKEBIN/claude-acct"
-  run env PATH="$FAKEBIN:$PATH" CLAUDE_CODE_SESSION_ID=parent CLAUDE_CODE_CHILD_SESSION=1 bash -c "eval \"\$(env -i HOME='$HOME' PATH='$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin' bash -c \". '$SNIP' >/dev/null 2>&1; claude_launch_env\") printenv\""
+  core_launch_env "$HOME" >/dev/null
+  run env PATH="$FAKEBIN:$PATH" CLAUDE_CODE_SESSION_ID=parent CLAUDE_CODE_CHILD_SESSION=1 bash -c "eval \"\$(env -i HOME='$HOME' PATH='$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin' "$CORE" telemetry launch-env /tmp 2>/dev/null) printenv\""
   assert_success
   refute_output --partial 'CLAUDE_CODE_SESSION_ID='
   refute_output --partial 'CLAUDE_CODE_CHILD_SESSION='
   assert_output --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
 }
 
-# program <getent rc> <words...>: the file run as a program from a pristine env, in directory $DIR.
-program() {
-  printf '#!/bin/sh\nexit %s\n' "$1" > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
-  (cd "$DIR" && env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" AGENT_QUEUE_ITEM=fix-menu bash "$SNIP" "${@:2}")
-}
-
-@test "run as a program, exec gives a command the file's env and launch adds the queue item label" {
-  DIR="$BATS_TEST_TMPDIR"
-  run program 0 exec sh -c 'echo "$CLAUDE_CODE_ARTIFACT $OTEL_RESOURCE_ATTRIBUTES"; exit 7'
-  assert_failure 7
-  assert_output "0 service.name=claude-code,host.name=$(uname -n)"
-  run program 0 launch printenv OTEL_RESOURCE_ATTRIBUTES
-  assert_success
-  assert_output --partial 'queue.item=fix-menu'
-  # Off the LAN the guard holds for a program too: nothing is exported, and the command still runs.
-  run program 1 launch sh -c 'echo "artifact=$CLAUDE_CODE_ARTIFACT otel=${OTEL_EXPORTER_OTLP_ENDPOINT-unset}"'
-  assert_success
-  assert_output 'artifact=0 otel=unset'
-}
-
-@test "run as a program, launch-env prints claude_launch_env's prefix, and a call with no command is a usage error" {
-  DIR="$BATS_TEST_TMPDIR"
-  run program 0 launch-env "$BATS_TEST_TMPDIR/gone/.my-app"
+@test "agent-core telemetry launch-env labels a named directory and the queue item, and fails where the file cannot be sourced" {
+  printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
+  local home="$BATS_TEST_TMPDIR/home" f="$BATS_TEST_TMPDIR/home/.config/shared-hooks/claude-telemetry.sh"
+  core_launch_env "$home" >/dev/null
+  prefix() { env -i HOME="$home" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" AGENT_QUEUE_ITEM=fix-menu "$CORE" telemetry launch-env "$BATS_TEST_TMPDIR/gone/.my-app"; }
+  run prefix
   assert_success
   assert_output --regexp '^claude-acct scope env '
   assert_output --partial 'project=my-app'
-  for bad in '' exec launch nosuch; do
-    run program 0 $bad
-    assert_failure 2
-    assert_output --partial 'usage: claude-telemetry.sh'
-  done
+  assert_output --partial 'queue.item=fix-menu'
+  rm "$f"; echo 'if then' > "$f"
+  run prefix
+  assert_failure 1
+  assert_output --partial 'failed to source'
+  rm "$f"
+  run prefix
+  assert_failure 1
+  assert_output --partial 'is missing'
 }

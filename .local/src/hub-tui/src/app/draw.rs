@@ -155,6 +155,19 @@ impl App {
 
     /// The Projects tab's hint line: the focused inner tab's keys, else the open project's; on
     /// Tasks the row keys.
+    /// Alerts' keys: a query being typed, Firing's table, or the other inner tabs' pages.
+    fn alerts_hint(&self, tabs: &str) -> String {
+        if self.av.table.typing.is_some() {
+            return QUERY_HINT.into();
+        }
+        if self.av.on() == "firing" {
+            return format!(
+                "<-/-> view  j/k move  Enter open  o fix PR  i its item  w watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
+            );
+        }
+        format!("<-/-> view  j/k PgUp/PgDn scroll  w watches  r refresh  {tabs} tabs  q quit")
+    }
+
     pub(super) fn projects_hint(&self) -> String {
         let tabs = "0-9";
         match () {
@@ -262,13 +275,7 @@ impl App {
         let tabs = "0-9";
         let runs = self.infra_open == Some(Opened::Runs);
         match self.tab {
-            Tab::Alerts if self.av.table.typing.is_some() => QUERY_HINT.into(),
-            Tab::Alerts if self.av.on() == "firing" => format!(
-                "<-/-> view  j/k move  Enter open  o fix PR  i its item  w watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
-            ),
-            Tab::Alerts => format!(
-                "<-/-> view  j/k PgUp/PgDn scroll  w watches  r refresh  {tabs} tabs  q quit"
-            ),
+            Tab::Alerts => self.alerts_hint(tabs),
             Tab::Infra if self.infra_page.is_some() && self.infra_open != Some(Opened::Jobs) => format!(
                 "Esc {}  o Grafana  <-/-> view  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
                 self.infra_page.as_ref().map_or(String::new(), InfraPage::back)
@@ -343,6 +350,9 @@ impl App {
             Tab::Costs if self.cv.typing.is_some() => QUERY_HINT.into(),
             Tab::Costs => format!(
                 "<-/-> view  b/B cut  w window  / query  s sort  S asc/desc  K keys  y spend  g cut  V open group  v row  , / . day  u tokens  U day/7d  l langfuse  e sections  t/T sort them  x clear  o Grafana  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
+            ),
+            Tab::Scorecard => format!(
+                "n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  {tabs} tabs  q quit"
             ),
             Tab::Reports => format!("<-/-> Today/Archive/Rundowns  j/k scroll  r refresh  {tabs} tabs  q quit"),
             Tab::Daily if self.daily_outbox => {
@@ -667,7 +677,7 @@ impl App {
             None => self.reading("agent-queue"),
             Some(q) => {
                 let rail = self.rail(q, now);
-                let (l, at) = queuetab::page(
+                let (mut l, at) = queuetab::page(
                     q,
                     &self.qv,
                     self.candidates.as_ref(),
@@ -681,6 +691,7 @@ impl App {
                     w,
                     win,
                 );
+                l.extend(queuetab::stats(&self.flow_stats(q, now), self.p, w));
                 (l, at.map(|a| ("", a)).into_iter().collect())
             }
         }
@@ -690,18 +701,8 @@ impl App {
     /// named before them.
     fn reads_body(&self, now: i64, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         match (self.tab, &self.boards, &self.infra) {
-            // Every operator-tunable value and where it came from (settingstab.rs, the same read
-            // agent-web draws).
-            (Tab::Settings, ..) => (
-                crate::settingstab::lines(
-                    self.polls.settings.data.as_ref(),
-                    self.on.settings,
-                    &self.on.tables,
-                    self.p,
-                    w,
-                ),
-                vec![],
-            ),
+            (Tab::Settings, ..) => (self.settings_page(w), vec![]),
+            (Tab::Scorecard, ..) => self.scorecard_page(w),
             // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
@@ -740,6 +741,21 @@ impl App {
             // between them.
             (_, _, None) => self.infra_reading(w),
             (_, _, Some(i)) => self.infra_body(i, now, w),
+        }
+    }
+
+    /// Every operator-tunable value and where it came from (settingstab.rs, the same read
+    /// agent-web draws).
+    fn settings_page(&self, w: usize) -> Vec<Line<'static>> {
+        let s = self.polls.settings.data.as_ref();
+        crate::settingstab::lines(s, self.on.settings, &self.on.tables, self.p, w)
+    }
+
+    /// The scorecard, hub_core::scorecard's page as both hubs and the briefing draw it.
+    fn scorecard_page(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        match &self.polls.scorecard.data {
+            None => self.reading("the scorecard"),
+            Some(c) => crate::pagedraw::Draw::plain(self.p, w).page(&hub_core::scorecard::page(c)),
         }
     }
 
