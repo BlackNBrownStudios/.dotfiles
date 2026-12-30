@@ -382,7 +382,7 @@ fn field(v: &Value, k: &str) -> Value {
 
 /// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
 /// createdAt, mergedAt, closedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
-/// isCrossRepository, mergeable and labels: the Forgejo side of fleet's `agent-core forge view` (fleet-forge pr) and
+/// isCrossRepository, mergeable and labels: the Forgejo side of fleet's `agent-core forge view` and
 /// agent-land's pr-view (fleet land/pr.rs), the one copy of that shape. headRefName is `#N`, the
 /// branch the run ledger files a Forgejo PR's runs under (schedules-sync forgejo_rows): the API's
 /// head.ref reads refs/pull/N/head once the branch is deleted. `with_branch` gives the branch itself.

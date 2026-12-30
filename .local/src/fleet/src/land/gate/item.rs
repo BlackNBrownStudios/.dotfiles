@@ -151,12 +151,14 @@ mod tests {
         // NEGATIVE CONTROL: record_open wrote open_pr: whole, so a re-run on the first of two PRs dropped the
         // second (ar-11107, 2026-12-22); now only a PR the forge reads done, or --supersedes closes, goes (ar-11430).
         // view prints the state its ref's number names: 1 merged, 2 closed, 3 open, 4 gone (exit 3), 5 and 6 unread (exit 1).
+        // dir answers a line, and view is asked in that checkout, its newline dropped: a dir read with it named no
+        // directory, so every Forgejo PR read unread.
         let x = Script::new();
-        x.ok("agent-core forge dir ", "");
-        x.ok("agent-core forge view o/p#1 ", "MERGED\n");
-        x.ok("agent-core forge view o/p#2 ", "CLOSED\n");
-        x.ok("agent-core forge view o/p#3 ", "OPEN\n");
-        x.on("agent-core forge view o/p#4 ", 3, "", "");
+        x.ok("agent-core forge dir ", "/co\n");
+        x.ok("agent-core forge view o/p#1 /co ", "MERGED\n");
+        x.ok("agent-core forge view o/p#2 /co ", "CLOSED\n");
+        x.ok("agent-core forge view o/p#3 /co ", "OPEN\n");
+        x.on("agent-core forge view o/p#4 /co ", 3, "", "");
         x.on("agent-core forge view ", 1, "", "");
         let c = Ctx {
             pr: "42".into(),

@@ -70,9 +70,8 @@
 .local/lib/machine-mode.sh 48
 .local/lib/md-splice.sh 60
 .local/lib/mem0.sh 127
-.local/lib/origin-repo.sh 136
+.local/lib/origin-repo.sh 115
 .local/lib/plan-phases.sh 194
-.local/lib/pr-ci.sh 59
 .local/lib/prompt-render.sh 59
 .local/lib/prom-textfile.sh 45
 .local/lib/run-types.sh 85

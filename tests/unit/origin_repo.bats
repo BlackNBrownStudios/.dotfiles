@@ -317,12 +317,10 @@ checkout_fixture() {
   assert_success; assert_output '[]'
   grep -q held-tok-1 "$stub.in" || fail "the token did not reach curl's stdin"
   ! grep -q held-tok-1 "$stub.env" || fail "the token leaked into curl's environment"
-  # NEGATIVE CONTROL: a host not listed is refused before any token is read: auth rc 2, pr rc 1
+  # NEGATIVE CONTROL: a host not listed is refused before any token is read
   SO_FORGEJO_HOSTS=other.test
   run fleet_forge auth git.example.test/o/r
   assert_equal "$status" 2; assert_output --partial 'git.example.test is not in SO_FORGEJO_HOSTS'
-  run fleet_forge pr git.example.test/o/r 1
-  assert_equal "$status" 1
 }
 
 @test "fleet_forge: an unbuilt fleet-forge fails the forge readers and the token env, never a quiet GitHub" {
@@ -355,7 +353,7 @@ checkout_fixture() {
 # refs/remotes/origin/agent-96-...: is at X but expected Y", #5917's landing, 2026-12-15). Every fetch
 # of agent-land and wt is repo_fetch, and fetches of one repo take turns. The git stub makes the race
 # certain: A's fetch holds until B has reached its turn, and a B fetch that runs while A's does fails as
-# git's would. The flock shim says B reached its turn, so nothing here waits on a timer.
+# git's would. B's git-dir read, the step just before its turn, says B got there, so nothing here waits on a timer.
 @test "repo_fetch: two fetches at once from two worktrees of one repo, as agent-land runs them, take turns and both succeed (ar-9875)" {
   command -v flock >/dev/null || skip 'no flock (macOS): only the retry covers a race there'
   local t=$BATS_TEST_TMPDIR line a b rca=0 rcb=0
@@ -370,6 +368,9 @@ checkout_fixture() {
   exec 7<>"$ev.fifo" # read-write, so no writer blocks on its open
   cat >"$bin/git" <<'STUB'
 #!/bin/sh
+case $3:$(pwd) in
+rev-parse:*/repo-b) [ ! -e "$EV.busy" ] || echo b-waits >"$EV.fifo" ;;
+esac
 [ "$3" = fetch ] || exec "$REAL_GIT" "$@"
 case $(pwd) in
 */repo-a)
@@ -388,10 +389,9 @@ if [ -e "$EV.busy" ]; then
 fi
 exec "$REAL_GIT" "$@"
 STUB
-  printf '%s\n' '#!/bin/sh' '[ ! -e "$EV.busy" ] || echo b-waits >"$EV.fifo"' 'exec "$REAL_FLOCK" "$@"' >"$bin/flock"
-  chmod +x "$bin/git" "$bin/flock"
-  REAL_GIT=$(command -v git) REAL_FLOCK=$(command -v flock)
-  export EV=$ev REAL_GIT REAL_FLOCK PATH="$bin:$PATH" WT_LOCK_DIR="$t/locks"
+  chmod +x "$bin/git"
+  REAL_GIT=$(command -v git)
+  export EV=$ev REAL_GIT PATH="$bin:$PATH" WT_LOCK_DIR="$t/locks"
   (cd "$t/repo-a" && repo_fetch . 0 origin) >"$ev.a" 2>&1 &
   a=$!
   read -r -t 30 -u 7 line || true
@@ -437,7 +437,7 @@ STUB
   timeout 30 sh -c 'echo go >"$1"' _ "$t/go"
   wait "$holder"
   assert_success
-  assert_output "repo_fetch: no turn on fetch-repo.lock in 1s, so $t/repo fetches without one"
+  assert_output "repo_fetch: no turn on the fetch lock of $t/repo/.git in 1s, so $t/repo fetches without one"
   assert_equal "$(git -C "$t/repo" rev-parse origin/main)" "$(git -C "$t/origin.git" rev-parse main)"
 }
 
@@ -446,11 +446,10 @@ STUB
 # process), and a git argument list there that opens with "fetch" is the raw one.
 @test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
   local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+|"\$\{[a-z_]+\[@\]\}"[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
-  # Left out: repo_fetch's own git run, and fleet_roster_fetch, a roster read whose failure keeps the last roster
+  # repo_fetch is agent-core forge fetch, so no lib runs git fetch itself. Left out: fleet_roster_fetch, a roster read whose failure keeps the last roster
   # and never fails a landing (fleet-hosts.sh, which workers source alone).
   run grep -rnE "$raw" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
-  assert_output --regexp '^[^[:space:]]*/\.local/lib/origin-repo\.sh:[0-9]+: +err=\$\("\$\{bound\[@\]\}" git -C "\$dir" fetch '
-  assert_equal "${#lines[@]}" 1
+  assert_output ''
   # Rust: outage.rs fetches a head into private refs of its own, which no other run's fetch races on.
   local rust='(\bgit|args)\(\s*&?\[\s*("-C",[^,]+,\s*)?"fetch"'
   run grep -rlPz "$rust" "$REPO_ROOT/.local/src/fleet/src/land/"

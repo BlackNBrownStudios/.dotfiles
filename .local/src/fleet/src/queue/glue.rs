@@ -114,7 +114,8 @@ fn ran(cmd: &mut Command) -> Ran {
 }
 
 /// `agent-core forge <args>` in process: a forge read or a credentialed git call over the queue's map,
-/// its stderr the caller's unless `quiet`.
+/// its stderr the caller's unless `quiet`, its stdout less the trailing newline, as [`ran`] gives a
+/// program's: a checkout path read with its newline named no directory, so every Forgejo PR read ''.
 fn forge(s: &Setting, args: &[&str], quiet: bool) -> Ran {
     let r = crate::forge_pr::call(args, &crate::forge_pr::Sys::over(s.map.clone()));
     if !quiet {
@@ -122,7 +123,7 @@ fn forge(s: &Setting, args: &[&str], quiet: bool) -> Ran {
     }
     Ran {
         code: r.code,
-        out: r.out,
+        out: r.out.trim_end_matches('\n').to_string(),
     }
 }
 

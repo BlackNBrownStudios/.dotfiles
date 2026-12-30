@@ -276,10 +276,11 @@ impl Ctx {
         crate::forge_pr::call(args, &self.forge_sys())
     }
 
-    /// [`Ctx::forge`]'s stdout, or why not, which the verbs print on stdout or stderr.
+    /// [`Ctx::forge`]'s stdout less its trailing newline (a `dir` answer is a path), or why not, which
+    /// the verbs print on stdout or stderr.
     pub fn forge_pr(&self, args: &[&str]) -> Result<String, String> {
         match self.forge(args) {
-            r if r.code == 0 => Ok(r.out),
+            r if r.code == 0 => Ok(r.out.trim_end_matches('\n').to_string()),
             r => Err(lastline(if r.out.is_empty() { &r.err } else { &r.out }).to_string()),
         }
     }

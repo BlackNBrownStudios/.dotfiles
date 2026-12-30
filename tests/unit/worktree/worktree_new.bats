@@ -630,8 +630,8 @@ STUB
   run cat "$SANDBOX/err"
   assert_output --partial "fetch failed (fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid); cutting off the local trunk"
   assert_equal "$(wc -l <"$SANDBOX/fetches")" 1
-  # a killed fetch prints nothing of its own, so the cause names the bound
-  timeout() { return 124; }
+  # a killed fetch prints nothing of its own, so the cause names the bound (agent-core runs timeout from PATH)
+  printf '#!/bin/sh\nexit 124\n' >"$SANDBOX/bin/timeout" && chmod +x "$SANDBOX/bin/timeout"
   run repo_fetch "$MAIN" 7 origin
   assert_failure
   assert_output 'timed out after 7s'
