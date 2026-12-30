@@ -280,7 +280,7 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
 }
 
 /// The project an item's asks go to: its board's (project_board), else its own, else agent-runtime.
-fn board_of(project: &str) -> String {
+pub(super) fn board_of(project: &str) -> String {
     let board = project_map::Registry::from_path(&sys::map_path())
         .map(|reg| project_board(&reg, project).0)
         .unwrap_or_default();
@@ -293,7 +293,7 @@ fn board_of(project: &str) -> String {
 }
 
 /// A post's root and map, every other field empty: each caller fills in its own.
-fn posting() -> Post<'static> {
+pub(super) fn posting() -> Post<'static> {
     use std::sync::OnceLock;
     static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
     let (root, map) = PATHS.get_or_init(|| (root(), sys::map_path()));
