@@ -240,8 +240,8 @@ fn run_new(args: &[&str]) -> Result<(), String> {
         return Err(format!("could not create session {}", slot.name));
     }
     println!("{}", slot.name);
-    if !o.detach {
-        let _ = crate::status(state::tmux(None).args(["attach", "-t", slot.name.as_str()]));
+    if !o.detach && super::pane::focus(&slot.name) != 0 {
+        return Err(String::new());
     }
     Ok(())
 }

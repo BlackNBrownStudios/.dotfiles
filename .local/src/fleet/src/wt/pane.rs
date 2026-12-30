@@ -6,6 +6,7 @@ use super::state;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 /// A pane that never ran (its session killed before it started) leaves its command file behind.
@@ -42,7 +43,12 @@ pub fn focus(session: &str) -> i32 {
         return crate::tmx::land::goto(&server.unwrap_or_default(), session);
     }
     let verb = if in_tmux { "switch-client" } else { "attach" };
-    crate::status(state::tmux(None).args([verb, "-t", session])).map_or(1, crate::rc_of)
+    // An attach needs the terminal: state::tmux's null stdin made tmux refuse it ("not a terminal").
+    let mut c = state::tmux(None);
+    c.args([verb, "-t", session])
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    crate::status(&mut c).map_or(1, crate::rc_of)
 }
 
 /// Stage `cmd` in a file only this user can read and return `(run, file)`: the short command a new pane
