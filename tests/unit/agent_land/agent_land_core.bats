@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # agent-land's usage: --help and an unknown flag. Which failed steps are recorded, the busy-queue and network retries, and the worktree lock are the crate's own tests (fleet src/land/).
-# shard-seconds: 2 (an estimate, never measured)
 
 load 'common'
 
