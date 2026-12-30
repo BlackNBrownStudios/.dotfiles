@@ -17,7 +17,7 @@ permissions:
 
 concurrency:
   group: dispatch-compare-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false   # several sessions push here, and a run cut off by the next push says nothing
 
 # A silent git transfer aborts instead of holding the checkout (tests.yml's note).
 env:

@@ -1,3 +1,6 @@
 # The differences between the bash and the Rust fleet-dispatch that are meant: <case regex> TAB <file regex> TAB <why>.
 # Read by tests/dispatch-compare.py, which fails on a line here that matches nothing. Deleted with it by P239.
 ^fleet_dispatch_restore\.bats: restore keeps a record that grew during its walk	^(fixture/calls\.log|last command)$	the Rust walks the panes the record held when it began; a pane added mid-walk keeps the record and is reopened by the next walk, which is what the case asserts (the bash happened to reach it in the same one)
+.	^scratch/active\.	the bash cached the active queue items in its scratch directory for one command; the Rust reads them in process
+^fleet_dispatch_reap\.bats: a task that merely names an \.md file outside plans/	^bs\.md$	the case's own file: the branch tests the added phase line in Rust (planphase.rs) and no longer writes it here
+^fleet_dispatch_start_brief\.bats: ask_failed_rows: a row at DISPATCH_FIX_TRIES failures	^bad\.conf$	the case's own file: the branch's version of the case adds a conf with a missing key
