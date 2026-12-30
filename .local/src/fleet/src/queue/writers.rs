@@ -83,7 +83,7 @@ fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, Stri
         if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
             // One closed unmerged goes too: the board settles that gate (fleet-dispatch status.sh).
             let open = e.unmerged_review(s, &own);
-            if let Some(g) = open.and_then(|(r, _)| tags::row_gate(&Gate::Pr(r).board(), None)) {
+            if let Some(g) = open.and_then(|(r, _)| tags::row_gate(&Gate::Pr(r).board())) {
                 out.push(g);
                 continue;
             }
@@ -158,15 +158,12 @@ fn tag_gate(w: &World, e: &mut Eval, p: &Pending, t: &str, attag: &str) -> Resul
 
 /// The board gate of each hold tag holding the item now, and the desk rank beside a held `hold/`.
 fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
-    let (attag, day) = p
+    let attag = p
         .tags
         .split_whitespace()
         .rev()
-        .find_map(|t| match Gate::parse(t) {
-            Some(Gate::Moment(m)) => Some((t, m[..10].to_string())),
-            _ => None,
-        })
-        .map_or(("", None), |(t, d)| (t, Some(d)));
+        .find(|t| matches!(Gate::parse(t), Some(Gate::Moment(_))))
+        .unwrap_or("");
     let (mut out, mut desk) = (Vec::new(), String::new());
     for t in p.tags.split_whitespace() {
         if t.starts_with("desk:") && t.len() > 5 {
@@ -177,7 +174,7 @@ fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String
         if !tag_gate(w, e, p, t, attag)? {
             continue;
         }
-        let Some(gb) = tags::row_gate(t, day.as_deref()) else {
+        let Some(gb) = tags::row_gate(t) else {
             let fix = if p.chain.is_empty() {
                 "pass --tags without it".to_string()
             } else {
@@ -616,7 +613,6 @@ pub(crate) mod fixture {
             asks: d.join("asks"),
             hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
             presence: script(&d.join("bin/presence"), "echo here"),
-            schedules: script(&d.join("bin/schedules"), "exit 0"),
             cases: script(&d.join("bin/hub-cases"), "exit 1"),
             pr_cache: d.join("pr"),
             pr_ttl: 120,

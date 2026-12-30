@@ -19,7 +19,7 @@
 //! `ready` is when the item could first start: queued, or the finish of its last `after:` item or
 //! the time of its `at/` tag when that came later, so a deliberate hold is not read as waiting, or
 //! its return to the queue (`requeued`) when later still; none while any hold is pending (after:,
-//! at:, ask:, pr:, nightly:, hold:, rbw:). A restarted item with a `first_started` also carries
+//! at:, ask:, pr:, hold:, rbw:). A restarted item with a `first_started` also carries
 //! `first_ready`, the same time without its return, which stats reads its chain handoff from. A hold
 //! that released by an event (ask answered, PR merged) leaves ready at queued: its time is not
 //! recorded. The one rule for an item's wait: `stats` medians it, the hub shows it, fleet-bench ages

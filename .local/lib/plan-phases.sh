@@ -48,10 +48,10 @@ plan_phases() {
 # pointer stub is judged as the plan it names (crate::plans pointer).
 plan_open() { _pp_test plan-open "$1"; }
 
-# BOARD_GATED_RE is the ERE of the tag of a board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/ or outbox/);
+# BOARD_GATED_RE is the ERE of the tag of a board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/ or outbox/);
 # fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
-BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|nightly|outbox)/'
+BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|outbox)/'
 
 # _md_path <text> <ERE> -> the shortest start of <text> that ends in ".md" with <ERE> matching right after it; rc 1
 # with none. Shortest, so a directory with a space in it still reads and a later ".md" in the line is never taken.

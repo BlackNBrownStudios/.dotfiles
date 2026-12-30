@@ -28,17 +28,12 @@ fn after<'a>(t: &'a str, prefix: &str) -> &'a str {
 }
 
 /// The item tags a board row's gate tag means, space-separated; None when it is no gate an item
-/// reads. `after/` and `outbox/` have none: the gate verb reads the board for them. A dated
-/// `nightly/<repo>/<day>` is that night's time gate and the nightly. An `ask/<id>` naming no option,
+/// reads. `after/` and `outbox/` have none: the gate verb reads the board for them. An `ask/<id>` naming no option,
 /// on an ask that offers some, names them all but its wait options: any other answer releases it.
 /// An `ask/<id>/<option>/...` names only the options that release the row: a wait option (`hold`,
 /// `asks::releasing`) is left out.
 pub fn item_gates(row_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Option<String> {
     let t = row_tag.strip_prefix('#').unwrap_or(row_tag);
-    if glob("nightly/?*/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]", t) {
-        let (repo, day) = after(t, "nightly/").split_once('/')?;
-        return Some(format!("at/{day}/0000 nightly/{repo}"));
-    }
     let g = match Gate::parse(t)? {
         Gate::Rbw(v) if v.ends_with('/') => return None,
         Gate::Ask(spec) => {
@@ -64,12 +59,11 @@ pub fn item_gates(row_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Optio
     Some(g.board())
 }
 
-/// The board row gate (no `#`) an item's gate tag goes back to its row as, a `nightly/` one dated
-/// `day` (the date of the item's `at/` gate) when given; None when it has none: no gate, or a value
+/// The board row gate (no `#`) an item's gate tag goes back to its row as; None when it has none: no gate, or a value
 /// a hashtag cannot carry (letters, digits and `_ . / -`, not ending in `/`, `-` or `.`). An ask gate
 /// goes to the row as its releasing options only (`asks::releasing`), so a wait option is never
 /// written.
-pub fn row_gate(t: &str, day: Option<&str>) -> Option<String> {
+pub fn row_gate(t: &str) -> Option<String> {
     let gb = match Gate::parse(t)? {
         Gate::Ask(spec) => match spec.split_once('=') {
             Some((id, opts)) => {
@@ -77,10 +71,6 @@ pub fn row_gate(t: &str, day: Option<&str>) -> Option<String> {
                 format!("ask/{id}/{}", asks::releasing(&words).join("/"))
             }
             None => format!("ask/{spec}"),
-        },
-        Gate::Nightly(r) => match day.filter(|d| !d.is_empty()) {
-            Some(d) => format!("nightly/{r}/{d}"),
-            None => format!("nightly/{r}"),
         },
         g => g.board(),
     };
@@ -209,10 +199,9 @@ pub fn check(tags: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
 
 /// The gate kinds whose colon spelling (`ask:<id>=<opt>`) is retired (ar-12177), each with the
 /// form to write instead, so a caller still writing it is told the one spelling.
-const RETIRED_COLON: [(&str, &str); 6] = [
+const RETIRED_COLON: [(&str, &str); 5] = [
     ("at:", "at/HHMM or at/YYYY-MM-DD/HHMM"),
     ("pr:", "pr/<owner>/<repo>/<N>"),
-    ("nightly:", "nightly/<repo>"),
     ("ask:", "ask/<id>[/<option>[/<option>]]"),
     ("hold:", "hold/<resource>"),
     ("rbw:", "rbw/<folder>/<name>"),
@@ -244,10 +233,6 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
             "a time tag is at/HHMM or at/YYYY-MM-DD/HHMM, not {tag}",
         ),
         Some(Gate::Pr(r)) => check_pr(tag, &r, ctx),
-        Some(Gate::Nightly(r)) => refuse(
-            name(&r, b"_.-"),
-            "a nightly tag is nightly/<repo>, the repo's name, not {tag}",
-        ),
         Some(Gate::Ask(spec)) => check_ask(tag, &spec, ctx, asks),
         Some(Gate::Hold(r)) => refuse(
             resource(&r),
@@ -262,7 +247,7 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
             tag == "needs:cluster" || tag == "needs:workflow-scope" || tag == "needs:fleet-ssh",
             "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope) or needs:fleet-ssh (an item that ssh-es to a host that trusts only fleet clients, such as the mac-mini, or to the fleet lease holder, starts only on the tools lease holder), not {tag}",
         ),
-        // A row gate no item tag spells (a dated nightly/, after/, a misshapen one).
+        // A row gate no item tag spells (after/, a misshapen one).
         None if BOARD_FORMS.iter().any(|p| tag.starts_with(p)) => {
             Err(match item_gates(tag, asks.options) {
                 Some(q) => format!(
@@ -297,7 +282,7 @@ pub fn unread_at(t: &str) -> Option<String> {
 }
 
 /// The prefixes of a board row's gate tags, which an item's tags never carry.
-const BOARD_FORMS: [&str; 7] = ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/"];
+const BOARD_FORMS: [&str; 6] = ["at/", "rbw/", "ask/", "pr/", "hold/", "after/"];
 
 /// A PR gate's shape, and that it is not the item's own PR (a gate on it never releases).
 fn check_pr(tag: &str, r: &str, ctx: &Ctx) -> Result<(), String> {
@@ -433,8 +418,6 @@ mod tests {
             ("ask/BLANK", "ask/BLANK"),
             ("pr/o/r/12", "pr/o/r/12"),
             ("hold/mac", "hold/mac"),
-            ("nightly/ci/2026-12-05", "at/2026-12-05/0000 nightly/ci"),
-            ("nightly/ci", "nightly/ci"),
         ] {
             assert_eq!(q(board).as_deref(), Some(item), "{board}");
         }
@@ -452,6 +435,7 @@ mod tests {
             "ask/",
             "size/s",
             "ask:A1=go",
+            "nightly/ci",
             "",
         ] {
             assert_eq!(q(t), None, "{t}");
@@ -468,16 +452,11 @@ mod tests {
             "ask/A1/go/stop",
             "pr/o/r/12",
             "hold/mac",
-            "nightly/ci",
         ] {
-            assert_eq!(row_gate(t, None).as_deref(), Some(t), "{t}");
+            assert_eq!(row_gate(t).as_deref(), Some(t), "{t}");
         }
-        assert_eq!(
-            row_gate("nightly/ci", Some("2026-12-05")).as_deref(),
-            Some("nightly/ci/2026-12-05")
-        );
         for t in ["rbw/dev/key.", "hold:mac", "after/x", "at/900", "desk:auth"] {
-            assert_eq!(row_gate(t, None), None, "{t}");
+            assert_eq!(row_gate(t), None, "{t}");
         }
     }
 
@@ -496,15 +475,15 @@ mod tests {
         );
         // write: an item's every-option gate goes to its row as the releasing options
         assert_eq!(
-            row_gate("ask/A1/hold/now", None).as_deref(),
+            row_gate("ask/A1/hold/now").as_deref(),
             Some("ask/A1/now")
         );
         assert_eq!(
-            row_gate("ask/A1/go/stop", None).as_deref(),
+            row_gate("ask/A1/go/stop").as_deref(),
             Some("ask/A1/go/stop")
         );
         assert_eq!(
-            row_gate("ask/A1/hold/wait", None).as_deref(),
+            row_gate("ask/A1/hold/wait").as_deref(),
             Some("ask/A1/hold/wait")
         );
     }
@@ -521,7 +500,7 @@ mod tests {
             "ask/A1/go/stop",
         ] {
             let item = q(board).unwrap();
-            assert_eq!(row_gate(&item, None).as_deref(), Some(board), "{board}");
+            assert_eq!(row_gate(&item).as_deref(), Some(board), "{board}");
         }
     }
 
@@ -576,7 +555,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at/0900 at/2026-12-05/2359 pr/o/r/7 nightly/ci hold/mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh rbw//key rbw/dev/a/b ask/Zz ask/A1/go/stop size/s validate",
+            "at/0900 at/2026-12-05/2359 pr/o/r/7 hold/mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh rbw//key rbw/dev/a/b ask/Zz ask/A1/go/stop size/s validate",
             &ctx,
         )
         .unwrap();
@@ -588,7 +567,6 @@ mod tests {
         for (t, form) in [
             ("at:09:00", "at/HHMM or at/YYYY-MM-DD/HHMM"),
             ("pr:o/r#7", "pr/<owner>/<repo>/<N>"),
-            ("nightly:ci", "nightly/<repo>"),
             ("ask:A1=go", "ask/<id>[/<option>[/<option>]]"),
             ("hold:gpu", "hold/<resource>"),
             ("rbw:dev/key", "rbw/<folder>/<name>"),
@@ -632,11 +610,9 @@ mod tests {
     }
 
     #[test]
-    fn pr_nightly_hold_needs_and_rbw_tags_refuse_the_wrong_shape() {
+    fn pr_hold_needs_and_rbw_tags_refuse_the_wrong_shape() {
         assert!(refuse("pr/o/r").starts_with("pr/o/r is a board row's gate form"));
         assert!(refuse("pr/o/r/x").starts_with("pr/o/r/x is a board row's gate form"));
-        assert!(refuse("nightly/").starts_with("nightly/ is a board row's gate form"));
-        assert!(refuse("nightly/a.b!").starts_with("a nightly tag"));
         assert!(refuse("hold/..").starts_with("a hold tag"));
         assert!(refuse("hold/a/b").starts_with("hold/a/b is a board row's gate form"));
         assert!(refuse("needs:gpu").starts_with("a needs tag"));
@@ -737,11 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_only_gate_form_names_the_item_tags() {
-        assert_eq!(
-            refuse("nightly/ci/2026-12-05"),
-            "nightly/ci/2026-12-05 is a board row's gate, which an item carries as at/2026-12-05/0000,nightly/ci"
-        );
+    fn a_row_only_gate_form_is_refused() {
         assert_eq!(
             refuse("after/ar-1"),
             "after/ar-1 is a board row's gate form, which an item does not read"

@@ -35,8 +35,6 @@ pub struct World {
     pub hold_bin: String,
     /// fleet-presence: its first word is `away` while the human is.
     pub presence: String,
-    /// schedules-sync: `pending <repo> [--day <day>]`.
-    pub schedules: String,
     /// hub-cases: `main-green`, whether main passes a test again (redgreen.rs).
     pub cases: String,
     pub pr_cache: PathBuf,
@@ -373,10 +371,9 @@ pub fn rbw_pending(spec: &str, listing: &str) -> String {
     }
 }
 
-/// A gate prefix whose tag [`Gate::parse`] did not read (`after/`, a dated `nightly/`, a misshapen
-/// `at/`): it never releases, so it holds as dead.
+/// A gate prefix whose tag [`Gate::parse`] did not read (`after/`, a misshapen `at/`): it never releases, so it holds as dead.
 fn board_form(tag: &str) -> bool {
-    ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/"]
+    ["at/", "rbw/", "ask/", "pr/", "hold/", "after/"]
         .iter()
         .any(|p| tag.starts_with(p))
 }
@@ -722,22 +719,6 @@ impl<'a> Eval<'a> {
         }
     }
 
-    /// nightly_pending: what that repo's night set still waits for on `day` (else its newest
-    /// night), at the local `stamp`; nothing once it finished. A failing read holds.
-    fn nightly_pending(&self, repo: &str, stamp: &str, day: &str) -> String {
-        let now = clock::local_epoch(stamp).map_or(String::new(), |t| t.to_string());
-        let mut args = vec!["pending", repo];
-        if !day.is_empty() {
-            args.extend(["--day", day]);
-        }
-        let (rc, out) = run(&self.w.schedules, &args, &[("SCHEDULES_NOW", now)]);
-        match rc {
-            0 => String::new(),
-            _ if out.is_empty() => "schedules state unreadable".into(),
-            _ => out,
-        }
-    }
-
     pub(crate) fn ask_pending(&self, spec: &str) -> String {
         asks::pending(
             Some(&self.w.asks),
@@ -784,7 +765,7 @@ impl<'a> Eval<'a> {
         if tags.is_empty() {
             return None;
         }
-        let at = self.tag_clock(tags);
+        let at = self.tag_clock();
         tags.split_whitespace()
             .find_map(|tag| self.tag_hold(tag, tags, file, dep, &at, desk_scan))
     }
@@ -879,24 +860,15 @@ impl<'a> Eval<'a> {
         h
     }
 
-    /// The moment the tags are judged at: AGENT_QUEUE_NOW or now, local, and the night a
-    /// nightly gate judges (the item's dated at gate, else the newest night).
-    fn tag_clock(&self, tags: &str) -> TagClock {
+    /// The moment the tags are judged at: AGENT_QUEUE_NOW or now, local.
+    fn tag_clock(&self) -> TagClock {
         let stamp = match self.w.now.as_deref().filter(|n| !n.is_empty()) {
             Some(n) if n.contains('T') => n.to_string(),
             Some(n) => format!("{}T{n}", clock::local_day(self.now)),
             None => clock::local_minute(self.now),
         };
         let hm = stamp.split_once('T').map_or("", |(_, t)| t).to_string();
-        let nday = tags
-            .split_whitespace()
-            .filter_map(|t| match Gate::parse(t) {
-                Some(Gate::Moment(m)) => Some(m[..10].to_string()),
-                _ => None,
-            })
-            .next_back()
-            .unwrap_or_default();
-        TagClock { stamp, hm, nday }
+        TagClock { stamp, hm }
     }
 
     /// One tag's hold, `(why, dead)`, or None when it does not hold.
@@ -916,7 +888,7 @@ impl<'a> Eval<'a> {
             return Some((why, true));
         }
         let Some(gate) = Gate::parse(tag) else {
-            return board_form(tag).then(|| (format!("{tag} (in no gate form an item's hold reads, never releases: at/HHMM, at/YYYY-MM-DD/HHMM, ask/<id>[/<option>], pr/<owner>/<repo>/<N>, rbw/<folder>/<name>, hold/<resource>, nightly/<repo>; see agent-queue gate)"), true));
+            return board_form(tag).then(|| (format!("{tag} (in no gate form an item's hold reads, never releases: at/HHMM, at/YYYY-MM-DD/HHMM, ask/<id>[/<option>], pr/<owner>/<repo>/<N>, rbw/<folder>/<name>, hold/<resource>; see agent-queue gate)"), true));
         };
         match gate {
             Gate::Clock(hm) => {
@@ -934,11 +906,6 @@ impl<'a> Eval<'a> {
                     "CLOSED" => Some((format!("{tag} closed unmerged, never releases: drop the item or set its tags without it"), true)),
                     _ => held(format!("{tag} not merged")),
                 }
-            }
-            Gate::Nightly(repo) => {
-                let key = format!("nightly:{repo}@{}", at.nday);
-                let v = self.memo(&key, |e| e.nightly_pending(&repo, &at.stamp, &at.nday));
-                (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
             }
             Gate::Ask(spec) => self.ask_hold(tag, &spec),
             Gate::Hold(res) => {
@@ -1006,7 +973,6 @@ impl<'a> Eval<'a> {
 struct TagClock {
     stamp: String,
     hm: String,
-    nday: String,
 }
 
 /// no_author_hold: a dead hold for a validate item whose after: names no author but itself: start
@@ -1056,7 +1022,6 @@ pub(super) mod tests {
             asks: d.join("asks"),
             hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
             presence: script(&d.join("bin/presence"), "echo here"),
-            schedules: script(&d.join("bin/schedules"), "exit 0"),
             cases: script(&d.join("bin/hub-cases"), "exit 1"),
             pr_cache: d.join("pr"),
             pr_ttl: 120,
@@ -1285,7 +1250,7 @@ pub(super) mod tests {
             e.hold("", "rbw/f/x", "", "", false).why,
             "rbw/f/x (not in rbw yet)"
         );
-        for tag in ["nightly/repo/mon", "after/ar-1"] {
+        for tag in ["at/2026-12-31", "after/ar-1"] {
             let row = e.hold("", tag, "", "", false);
             assert!(
                 row.dead && row.why.contains("in no gate form"),

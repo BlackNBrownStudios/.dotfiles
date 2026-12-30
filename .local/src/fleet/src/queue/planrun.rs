@@ -1015,7 +1015,7 @@ mod tests {
             Ok(false)
         }
         let (prio, tags) = plantakes::phase_hold("normal", &r.size, &r.at);
-        let gate = super::super::tags::row_gate(&r.at, None).unwrap_or_default();
+        let gate = super::super::tags::row_gate(&r.at).unwrap_or_default();
         let n = Fake::new(&[("propose", 0, title), ("--owner agent add", 0, "row ar-9")]);
         let task = r.task();
         let f = Filing {

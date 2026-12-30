@@ -3,7 +3,7 @@
 //! spelling (`ask:<id>=<opt>`) is retired: `tags::check` refuses it (ar-12177).
 //!
 //! One tag to one gate: a row gate that means more than its tag (an `ask/<id>` that names no
-//! option, a dated `nightly/`) becomes item tags by `tags::item_gates` first.
+//! option) becomes item tags by `tags::item_gates` first.
 
 use super::glob::matches as glob;
 
@@ -22,8 +22,6 @@ pub enum Gate {
     Ask(String),
     /// `<resource>`.
     Hold(String),
-    /// `<repo>`.
-    Nightly(String),
 }
 
 impl Gate {
@@ -48,7 +46,6 @@ impl Gate {
                 None => format!("ask/{spec}"),
             },
             Gate::Hold(r) => format!("hold/{r}"),
-            Gate::Nightly(r) => format!("nightly/{r}"),
         }
     }
 }
@@ -80,7 +77,7 @@ pub fn is_time(tag: &str) -> bool {
 }
 
 /// Whether `text` (a hold's reason, which quotes its tag as written) leads with a gate of `kind`
-/// (`ask`, `pr`, `hold`, `at`, `rbw`, `nightly`).
+/// (`ask`, `pr`, `hold`, `at`, `rbw`).
 pub fn leads_with(text: &str, kind: &str) -> bool {
     text.strip_prefix(kind).is_some_and(|r| r.starts_with('/'))
 }
@@ -119,7 +116,6 @@ fn board(tag: &str) -> Option<Gate> {
             }
         }
         "hold" if !v.contains('/') => Gate::Hold(v.to_string()),
-        "nightly" if !v.contains('/') => Gate::Nightly(v.to_string()),
         _ => return None,
     })
 }
@@ -129,7 +125,7 @@ mod tests {
     use super::*;
 
     /// Each gate form, read as one gate and written back as itself.
-    const FORMS: [(&str, Gate); 9] = [
+    const FORMS: [(&str, Gate); 8] = [
         ("at/0930", Gate::Clock(String::new())),
         ("at/2027-01-21/0930", Gate::Moment(String::new())),
         ("pr/o/r/42", Gate::Pr(String::new())),
@@ -138,7 +134,6 @@ mod tests {
         ("ask/A1", Gate::Ask(String::new())),
         ("ask/A1/go/later", Gate::Ask(String::new())),
         ("hold/gpu", Gate::Hold(String::new())),
-        ("nightly/dotfiles", Gate::Nightly(String::new())),
     ];
 
     #[test]
@@ -163,7 +158,6 @@ mod tests {
             "rbw:infra/gh-token",
             "ask:A1=go",
             "hold:gpu",
-            "nightly:dotfiles",
         ] {
             assert_eq!(Gate::parse(t), None, "{t}");
         }
@@ -178,7 +172,7 @@ mod tests {
             "pr/o/r/x",
             "ask/",
             "ask/A1/",
-            "nightly/dotfiles/2027-01-21",
+            "nightly/dotfiles",
             "after/ar-1",
             "hold/a/b",
             "rbw/flat",

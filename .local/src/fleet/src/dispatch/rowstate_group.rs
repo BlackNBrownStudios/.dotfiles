@@ -35,13 +35,12 @@ pub(super) struct Group {
 
 /// The gate kinds, the one that says most about a row first: a person's answer, then what clears by
 /// itself. A date is no kind here, since it says least: any other thing in the way comes before it.
-const KINDS: [(&str, &str); 7] = [
+const KINDS: [(&str, &str); 6] = [
     ("ask/", "ask"),
     ("rbw/", "secret"),
     ("hold/", "hold"),
     ("after/", "row"),
     ("pr/", "pr"),
-    ("nightly/", "nightly"),
     ("outbox/", "outbox"),
 ];
 

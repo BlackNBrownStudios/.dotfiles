@@ -1,4 +1,4 @@
-"""schedules-sync, runs and run tags, the night set, the quarantine report and the pending-nightly hold.
+"""schedules-sync, runs and run tags, the night set and the quarantine report.
 
 A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a part imports the ones below it, never above.
 """
@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from .base import GhDeferred, GhError, GhShared, iso, parse_iso, read_sync, wait_s, when, write_json
 from .config import (
@@ -31,7 +31,6 @@ from .config import (
     NIGHT_LOGS,
     NIGHT_LOOKS,
     NIGHT_SUMMARY,
-    NIGHT_TIMEOUT,
     NIGHT_TITLE,
     NOW_PASSES,
     QUARANTINE,
@@ -44,7 +43,6 @@ from .config import (
     RUN_TAGS,
     STALE,
     STATE,
-    WIDE_START,
 )
 from .forge import blob_bytes, gh_bytes, gh_page
 from .ledger import budget_reset, job_key, ledger_down, newest_attempts, read_ledger, run_id_pick, stale_why
@@ -622,80 +620,6 @@ def quarantine_pass(repos, runs_last, t, spent=lambda: False):
         write_json(QUARANTINE, {"generated_at": iso(t), "repos": out, "absent": gone})
     except OSError as e:
         print(f"schedules-sync: {QUARANTINE}: {e}", file=sys.stderr)
-
-
-def title_pick(repo, titles):
-    """-> a read_ledger pick for the lines of <repo> (lowercase owner/name) naming one of <titles>: each
-    as the ledger writer escapes it, and raw for a row another writer left unescaped. pending parses only
-    these, a superset of the rows it judges: parsing every run of the repo cost each agent-queue list
-    holding a nightly: item 0.27 CPU-s, 0.35 on razer-laptop (ar-9436)."""
-    needles = {json.dumps(t, ensure_ascii=a)[1:-1] for t in titles if isinstance(t, str) and t for a in (True, False)}
-    repo_tag = f'"repo":"{repo}"'
-    return lambda line: any(n in line for n in needles) and repo_tag in line.lower()
-
-
-def pending(name, t, day=None):
-    """-> what a nightly/<name> hold still waits for, empty when it releases. It waits only on the
-    repo's night set (NIGHT_FILE), never on a cron like drop-closed-gates.yml: its `night` (core)
-    workflows, then its `wide` ones, which night.sh starts once every core run has finished. Each is
-    judged by its full runs on the base in the run ledger, matched by the set's full-run title, as a
-    PR's run of the same file is not the night. A core member's run is its newest one, or with `day`
-    (a local date) its newest created that day; one with none that day waits until the day is over,
-    then releases, as a night night.sh skipped (already passed) or never started is the nightly
-    watch's to report. A wide member's run is its newest since that pass's first core run; one with
-    none waits WIDE_START past the core step's end. An unfinished run holds until NIGHT_TIMEOUT
-    past its start. No night set holds and names it."""
-    try:
-        with open(STATE) as f:
-            repos = json.load(f).get("repos", [])
-    except (OSError, ValueError, AttributeError):
-        return ["no schedules state"]
-    entry = next((r for r in repos if name in (r.get("repo"), r.get("repo", "").split("/")[-1])), None)
-    if not entry:
-        return [f"{name} not in the schedules state"]
-    if not entry.get("synced_at") or t - parse_iso(entry["synced_at"]) > STALE:
-        return [f"schedules state for {name} stale since {entry.get('synced_at')}"]
-    night = entry.get("night") or {}
-    core, wide = night.get("night") or {}, night.get("wide") or {}
-    if night.get("error"):
-        return [f"no night set for {name}: {NIGHT_FILE} unreadable ({night['error'].removeprefix(NIGHT_FILE + ': ')})"]
-    if not core:
-        return [f"no night set for {name} ({NIGHT_FILE} names no night workflow)" if night else f"no night set for {name} (no {NIGHT_FILE})"]
-    repo = entry["repo"].lower()
-    last, _, _ = read_ledger(pick=title_pick(repo, {**core, **wide}.values()))
-    if last is None:
-        return [f"no run ledger at {LEDGER}"]
-    full = sorted((r for r in newest_attempts(last.values()).values() if r.get("forge") == "github"
-                   and r.get("repo", "").lower() == repo and r.get("branch") == entry.get("base")
-                   and r.get("created_at") and parse_iso(r["created_at"]) <= t),
-                  key=lambda r: (r["created_at"], r["id"]))
-    runs_of = lambda wf, title: [r for r in full if os.path.basename(r.get("path") or "") == wf and r.get("workflow") == title]
-    going = lambda r: r.get("status") != "completed" and t < parse_iso(r["created_at"]) + NIGHT_TIMEOUT
-    if day:  # local time; naive datetimes are local
-        start = datetime(day.year, day.month, day.day).astimezone(timezone.utc)
-        end = (datetime(day.year, day.month, day.day) + timedelta(days=1)).astimezone(timezone.utc)
-    out, picked = [], []
-    for wf, title in sorted(core.items()):
-        mine = [r for r in runs_of(wf, title) if not day or start <= parse_iso(r["created_at"]) < end]
-        if mine:
-            picked.append(mine[-1])
-            if going(mine[-1]):
-                out.append(f"{wf} running")
-        elif not day:
-            out.append(f"{wf} has no full run ({title}) in the ledger")
-        elif t < end:
-            out.append(f"{wf} not started")
-    if out or not picked or not wide:
-        return out  # the wide step starts only once the core one has finished
-    since = min(parse_iso(r["created_at"]) for r in picked)
-    core_end = max(parse_iso(r.get("ended_at") or r["created_at"]) for r in picked)
-    for wf, title in sorted(wide.items()):
-        mine = [r for r in runs_of(wf, title) if parse_iso(r["created_at"]) >= since]
-        if mine and going(mine[-1]):
-            out.append(f"{wf} running")
-        elif not mine and t < core_end + WIDE_START:
-            out.append(f"{wf} not started")
-    return out
 
 
 def oldest_open(last):

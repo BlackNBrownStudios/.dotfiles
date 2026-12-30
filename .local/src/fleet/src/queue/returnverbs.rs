@@ -44,7 +44,7 @@ const RETURN_USAGE: &str =
     "usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]";
 
 /// The gate kinds a return names, as the refusal of one that is none lists them.
-const GATE_KINDS: &str = "after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>, outbox/<slug>";
+const GATE_KINDS: &str = "after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, outbox/<slug>";
 
 /// return's words: the slug, --why, --ask, each --gate, and --drop.
 #[derive(Default)]
@@ -154,7 +154,7 @@ fn named_gates(s: &Setting, w: &World, a: &ReturnArgs) -> Result<String, i32> {
         if let Some(why) = tags::retired_colon(t) {
             return Err(die(format!("{behind}: {why}")));
         }
-        let t = tags::row_gate(t, None).unwrap_or_else(|| t.to_string());
+        let t = tags::row_gate(t).unwrap_or_else(|| t.to_string());
         if !own_id.is_empty() && t == format!("after/{own_id}") {
             return Err(die(format!(
                 "{behind}: that is its own row, which would wait on itself for good"

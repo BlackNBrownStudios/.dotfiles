@@ -443,7 +443,6 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
             "--presence",
             crate::env_set("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
-        ("--schedules", path(s.bin.join("schedules-sync"))),
         // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
         ("--cases", "hub-cases".into()),
         ("--pr-cache", path(pr_cache())),

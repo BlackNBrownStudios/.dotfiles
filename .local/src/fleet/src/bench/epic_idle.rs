@@ -94,8 +94,8 @@ pub struct Inputs {
     pub moves: Option<Moves>,
 }
 
-const GATES: [&str; 8] = [
-    "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "nightly/", "outbox/",
+const GATES: [&str; 7] = [
+    "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "outbox/",
 ];
 
 /// The ask ids of a row's `ask/<id>/...` gate tags.
@@ -202,7 +202,7 @@ impl<'a> Ctx<'a> {
         c
     }
 
-    /// The row's gate tags: hold/, ask/, after/, at/, pr/, rbw/, nightly/, outbox/.
+    /// The row's gate tags: hold/, ask/, after/, at/, pr/, rbw/, outbox/.
     fn gates(&self, k: &str) -> Vec<&'a str> {
         let tags = self
             .rows

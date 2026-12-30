@@ -11,7 +11,7 @@ it starts once those finished, `extended` the ones it holds back), as `night: {n
 its ETag and decoded only when its sha moves; a file that is not a JSON object keeps its sha
 with `error` set. A repo without the file has `night_absent` (when it was found missing)
 instead and is asked again a day later. It writes them to one file, SCHEDULES_STATE
-(~/.local/state/schedules/state.json), which the agent-queue `nightly/` hold, fleet-sessions
+(~/.local/state/schedules/state.json), which fleet-sessions
 and the hub Schedules and Pipelines views read instead of asking gh themselves.
 
 Each pass also appends every run of every event, on GitHub and on the list's Forgejo repos, to
@@ -94,14 +94,6 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           or with complete false, has no full job detail yet. ci-cost.py and the
                           hub's run detail read jobs here, never from actions/jobs
                           --run on a GitHub repo that moved also reads the record archived under its old slug, once the run ledger lists the run under the new one
-  schedules-sync pending <repo> [--day YYYY-MM-DD]
-                          what an agent-queue `nightly/<repo>` hold still waits for, one line;
-                          exit 0 and no output when nothing is (repo: owner/name or name). It
-                          waits on the night set's members only (config/ci/nightly.json `core`
-                          and `wide`, by their full runs on the base in the run ledger), never
-                          on a cron; a repo with no night set holds and names it. Without --day,
-                          each member's newest full run; --day judges the full runs created on
-                          that local date, waiting until the day is over for one not yet started
   schedules-sync runs <repo> [--branch B] [--since T] [--until T]
                           the ledger's runs of one repo (owner/name, or forgejo:owner/name),
                           as a JSON array in created_at order, one object per run: its newest
@@ -227,22 +219,14 @@ starts no repo past SCHEDULES_PASS_BUDGET_S (480) seconds, under the unit's 600 
 repos left keep their last sync and state and are judged by the same 30 minutes. A repo with
 no scheduled workflow is an empty list, not an error.
 
-`pending` reads the state file's night set and the run ledger, never a cron: a frequent
-cron (drop-closed-gates.yml) once held a nightly: item all day (ar-1585). How it judges the
-night set's full runs is on pending(). agent-queue passes the date of the item's `at/` tag, so
-a night that finished stays released past midnight (nightly-validate-20261108). A missing
-file, a repo not in it, one not synced in 30 minutes, no night set, or no ledger holds (fails
-closed, like the `pr/` hold when gh cannot answer).
-
 The code is the package `schedules_sync` beside this entry, one part a concern, each importing only
 the ones before it here: config (constants, env knobs), base (errors, time, state-file helpers),
 forge (gh and Forgejo clients), workflows (the repo list, workflow parsing, run rows), forgejo (run
 pages and job reads), ledger (run ledger, job archive, `jobs`, `job-log`), prs (the PR store, `prs`,
-`sync-prs`), nightly (`runs`, run tags, night set, quarantine, `pending`). This entry keeps this
+`sync-prs`), nightly (`runs`, run tags, night set, quarantine). This entry keeps this
 text and `main`.
 """
 
-from datetime import datetime
 import json
 import os
 import sys
@@ -278,7 +262,7 @@ from schedules_sync.ledger import (
     stale_open,
     write_ledger,
 )
-from schedules_sync.nightly import after_ledger, oldest_open, pending, repo_failed, run_tags, runs, sync_repo, work
+from schedules_sync.nightly import after_ledger, oldest_open, repo_failed, run_tags, runs, sync_repo, work
 from schedules_sync.prs import pr_stale, prs, prune_prs, prune_sync, sync_prs, sync_prs_cmd
 from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, read_repos, repo_list, run_classes
 
@@ -382,7 +366,7 @@ def sync_opts(argv):
     plus what pr_writes returns, else None after printing the usage error. Both may go together, so a
     machine that does not hold the fleet lease can refill its own ledger (ar-10373)."""
     if argv and argv[0] != "sync":
-        print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
+        print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return None
     rest, local, fill = list(argv[1:]), False, None
     try:
@@ -404,20 +388,6 @@ def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0
-    if argv and argv[0] == "pending":
-        day = None
-        if len(argv) == 4 and argv[2] == "--day":
-            try:
-                day = datetime.strptime(argv[3], "%Y-%m-%d").date()
-            except ValueError:
-                day = False
-        if len(argv) not in (2, 4) or day is False or (len(argv) == 4 and day is None):
-            print("schedules-sync: pending <repo> [--day YYYY-MM-DD]", file=sys.stderr)
-            return 2
-        left = pending(argv[1], now(), day)
-        if left:
-            print(", ".join(left))
-        return 1 if left else 0
     if argv and argv[0] in ("runs", "work"):
         rc, out = (runs if argv[0] == "runs" else work)(argv[1:], now())
         print(out, file=sys.stdout if rc == 0 else sys.stderr)

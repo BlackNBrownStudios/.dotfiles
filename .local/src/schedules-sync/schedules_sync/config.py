@@ -110,13 +110,6 @@ GH_CALL_TIMEOUT_S = 60  # a guard: one hung call must not eat the whole pass
 PASS_BUDGET_S = int(os.environ.get("SCHEDULES_PASS_BUDGET_S", "480"))
 STALE = timedelta(minutes=30)  # three missed 10-minute passes
 RUN_OPTS = {"--branch", "--since", "--until"}
-# How long a night member's full run may stay unfinished before a nightly: hold stops waiting on
-# it: night.sh gives up on a pass within 12 h, and a hung run is the nightly watch's red, not a hold.
-NIGHT_TIMEOUT = timedelta(hours=12)
-# How long past the core step's end a nightly: hold waits for a wide run to appear: night.sh starts
-# the wide step within a minute (its poll) and a sync records it within 10; one that never comes
-# was skipped (it already passed that commit), and no event says so.
-WIDE_START = timedelta(minutes=30)
 PRS_ONLY = "prs-only"  # a tracker with prsOnly: the PR store reads the repo, nothing else does
 LIB_DIR = os.path.join(BIN_DIR, "..", "lib")  # .local/lib: the shared shell and Python helpers
 WAKE_LIB = os.path.join(LIB_DIR, "dispatch-wake.sh")
