@@ -31,6 +31,7 @@ mod room;
 mod rules_changed;
 mod rules_gates;
 mod rules_run;
+mod sample_run;
 mod throughput_run;
 mod verbs;
 

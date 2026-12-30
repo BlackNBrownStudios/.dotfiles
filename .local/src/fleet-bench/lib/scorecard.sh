@@ -15,8 +15,8 @@ ci_window() { in_window "$CI" merged_epoch "$@" | bench_store claimed; }
 
 cmd_headline() {
   local t; t=$(now)
-  has_progress || { echo "bench: no samples yet"; return 0; }
-  bench_store headline --win "$BENCH_WINDOW_H" --stats <(window_stats "$t") --scores <(in_window "$SCORES" done_epoch "$t") \
+  bench_store has-progress || { echo "bench: no samples yet"; return 0; }
+  bench_store headline --win "$BENCH_WINDOW_H" --stats <(bench_store window-stats --now "$t") --scores <(in_window "$SCORES" done_epoch "$t") \
     --ci <(ci_window "$t")
 }
 
@@ -46,13 +46,13 @@ fleet_cost_figure() {
 session_rows() {
   local t="$1" spend
   spend=$(spend_by_session "$t") || spend=null
-  bench_store session-rows --stats <(window_stats "$t") --outcomes <(outcomes_by_session '{prs_merged, reverted_7d, cost_usd, edits, activity, tool_errors: .hard_errors.tool_errors}') --spend <(printf '%s\n' "$spend") \
+  bench_store session-rows --stats <(bench_store window-stats --now "$t") --outcomes <(outcomes_by_session '{prs_merged, reverted_7d, cost_usd, edits, activity, tool_errors: .hard_errors.tool_errors}') --spend <(printf '%s\n' "$spend") \
     --ci <(ci_window "$t")
 }
 
 cmd_sessions() {
   [ "${1:-}" = --json ] || { echo "usage: fleet-bench sessions --json" >&2; return 2; }
-  has_progress || return 0
+  bench_store has-progress || return 0
   session_rows "$(now)"
 }
 
@@ -71,14 +71,14 @@ bench_stats() {
     shift
   done
   { [ "$json" = 1 ] && [[ "$since" =~ ^[0-9]+$ ]]; } || { echo "usage: fleet-bench stats --json [--since <epoch>]" >&2; return 2; }
-  bench_store bench-stats --stats <(has_progress && window_stats "$(now)" "$since") --ci <(ci_window 0 "$since")
+  bench_store bench-stats --stats <(bench_store window-stats --now "$(now)" --since "$since") --ci <(ci_window 0 "$since")
 }
 
 cmd_scorecard() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_scorecard "$@"; return; }
   local t day out kpis
   t=$(now); day=$(date -d "@$t" +%F)
-  has_progress || { say "no samples yet"; return 1; }
+  bench_store has-progress || { say "no samples yet"; return 1; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/$day.md"
   bench_store source-read --now "$t" --read-cache "$BENCH_READ_CACHE" >/dev/null   # counts, models and sources read it back from the read cache: one status probe, one VictoriaMetrics read
@@ -129,7 +129,7 @@ cmd_scorecard() {
     echo
     echo "Error is actual finish minus predicted (positive ran long). Ratio is actual over predicted duration."
     echo
-    cmd_report | sed -n '/^ETA accuracy/,/^$/p' | sed '1d;/^$/d;s/^  /- /'
+    "$SPLIT_BIN/fleet-bench" report | sed -n '/^ETA accuracy/,/^$/p' | sed '1d;/^$/d;s/^  /- /'
     echo
     echo "## Consolidation ledger"
     echo
@@ -172,7 +172,7 @@ time_section() {
   echo "## Where the time went"
   echo
   bench_store time-table --since "$since" --now "$t" --spend <(printf '%s\n' "$spend") --fig <(printf '%s\n' "$fig") \
-    --merges <(bench_store merge-rows --until "$t" --since "$since") --stats <(window_stats "$t") --runs <(bench_store runs-between --from "$since" --to "$t")
+    --merges <(bench_store merge-rows --until "$t" --since "$since") --stats <(bench_store window-stats --now "$t") --runs <(bench_store runs-between --from "$since" --to "$t")
 }
 
 # depth_section <now>: how each session spent itself, top spenders of tokens first. Whole sessions as

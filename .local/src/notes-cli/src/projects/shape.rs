@@ -537,19 +537,25 @@ pub(crate) fn refuse_retired(old: &str, new: &str) -> anyhow::Result<()> {
 /// `#o` is the stub a mid-tag length cut left of `#of/<id>` (inbox-triage `clean`, ar-12175).
 pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "o"];
 
-/// Retired tag families, refused on a write as well as flagged by doctor: `#pts/<n>`, since a
-/// row's size is its `#size/` tag alone (ar-12174).
-pub(super) const RETIRED_FAMILIES: &[&str] = &["pts"];
+/// Retired tag families, refused on a write as well as flagged by doctor, each with what a row
+/// says instead: `#pts/<n>` (ar-12174) and `#worker/<name>` (ar-12173).
+pub(super) const RETIRED_FAMILIES: &[(&str, &str)] = &[
+    ("pts", "a row's size is its #size/ tag"),
+    ("worker", "dispatch takes a row by its tier and lane"),
+];
 
-/// Is `t` (a bare, lower-cased tag) a value of a [`RETIRED_FAMILIES`] family (`pts/3`)?
-pub(crate) fn is_retired_family(t: &str) -> bool {
-    t.split_once('/')
-        .is_some_and(|(f, _)| RETIRED_FAMILIES.contains(&f))
+/// What a row says instead of `t` (a bare, lower-cased tag) when `t` is a value of a
+/// [`RETIRED_FAMILIES`] family (`pts/3`).
+fn retired_family(t: &str) -> Option<&'static str> {
+    let (family, _) = t.split_once('/')?;
+    RETIRED_FAMILIES
+        .iter()
+        .find_map(|(f, instead)| (*f == family).then_some(*instead))
 }
 
 /// Is `t` retired: a [`RETIRED_TAGS`] word or a [`RETIRED_FAMILIES`] value?
 pub(crate) fn is_retired_tag(t: &str) -> bool {
-    RETIRED_TAGS.contains(&t) || is_retired_family(t)
+    RETIRED_TAGS.contains(&t) || retired_family(t).is_some()
 }
 
 /// Why an edit from `old` to `new`, or a filing (`old` empty), is refused: `new` carries a
@@ -560,13 +566,14 @@ pub(crate) fn refuse_retired_tag(old: &str, new: &str) -> anyhow::Result<()> {
         let head = line.find("<!--").map_or(line, |i| &line[..i]);
         md::find_hashtags(head)
             .into_iter()
-            .filter(|t| is_retired_family(t))
+            .filter(|t| retired_family(t).is_some())
             .collect()
     };
     let had = retired(old);
     match retired(new).into_iter().find(|t| !had.contains(t)) {
         Some(t) => anyhow::bail!(
-            "#{t} is retired (nothing reads it; a row's size is its #size/ tag), so nothing was written"
+            "#{t} is retired (nothing reads it; {}), so nothing was written",
+            retired_family(&t).unwrap_or_default()
         ),
         None => Ok(()),
     }

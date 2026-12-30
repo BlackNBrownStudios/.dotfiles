@@ -476,8 +476,6 @@ struct FeedRow {
     priority: &'static str,
     /// `#tier/N`: how hard the row is, which `fleet-dispatch` matches against a worker's max.
     tier: Option<u8>,
-    /// `#worker/<name>`: the dispatch worker the row is assigned to.
-    worker: Option<String>,
     /// `#requested`: the human asked for this row (their quote rides in it); never dispatched at night.
     requested: bool,
     /// The row's own `#vX.Y.Z` tag: the release it is aimed at (`None` when it has none, and
@@ -916,7 +914,7 @@ fn row_state(line: &str) -> &'static str {
     }
 }
 
-/// A tag another feed field already carries (release, created, done, backlog, tier, worker,
+/// A tag another feed field already carries (release, created, done, backlog, tier,
 /// size, priority reason, owner, requested), so `tags` leaves it out.
 fn is_field_tag(t: &str) -> bool {
     md::is_version_tag(t)
@@ -924,14 +922,9 @@ fn is_field_tag(t: &str) -> bool {
         || md::is_done_tag(t)
         || md::is_backlog_tag(t)
         || md::looks_like_tier(t)
-        || [
-            "worker/",
-            "size/",
-            crate::reasons::TAG,
-            crate::agent_sheet::OWNER,
-        ]
-        .iter()
-        .any(|p| t.starts_with(p))
+        || ["size/", crate::reasons::TAG, crate::agent_sheet::OWNER]
+            .iter()
+            .any(|p| t.starts_with(p))
         || t == "requested"
 }
 
@@ -959,7 +952,7 @@ fn ymd(d: chrono::NaiveDate) -> String {
 
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
-/// carries: not the priority, tier, worker, requested, size, release tag or created tag
+/// carries: not the priority, tier, requested, size, release tag or created tag
 /// (`since`).
 fn feed_row(
     o: &Origin,
@@ -973,9 +966,6 @@ fn feed_row(
     let cased = md::find_hashtags_cased(head);
     let all: Vec<String> = cased.iter().map(|t| t.to_lowercase()).collect();
     let tier = all.iter().find_map(|t| md::tier_tag(t));
-    let worker = all
-        .iter()
-        .find_map(|t| t.strip_prefix("worker/").map(str::to_string));
     let requested = all.iter().any(|t| t == "requested");
     let target = all.iter().find(|t| md::is_version_tag(t)).cloned();
     let mode = all.iter().any(|t| t == "plan").then_some("plan");
@@ -996,7 +986,6 @@ fn feed_row(
         state: row_state(line),
         priority,
         tier,
-        worker,
         requested,
         target,
         mode,
