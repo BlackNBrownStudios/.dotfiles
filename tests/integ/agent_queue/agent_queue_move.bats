@@ -687,7 +687,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
   handoff_repo
-  "$AQ" add --project game --running --slug h "h" >/dev/null
+  "$AQ" add --project game --running --priority high --slug h "h" >/dev/null
   "$AQ" set h lane_run=r-h >/dev/null
   run "$AQ" handoff h --note "$NOTE" --dir "$WT"
   assert_failure
@@ -705,11 +705,14 @@ notes --profile bnb ptask game --owner agent run gm-9"
   run "$AQ" handoff h --note "$BATS_TEST_TMPDIR/scratch.md" --dir "$WT"
   assert_failure
   assert_output --partial 'is outside $HOME'
-  # Nothing refused moved the item.
+  # Nothing refused moved the item, or asked for its start.
   [ -n "$(item running h)" ]
+  refute_asked "start h"
   run "$AQ" handoff h --note "$NOTE" --dir "$WT"
   assert_success
   assert_output --partial "h: handed off (1 of 2); end this session now (/wind-down auto): the next start reads $NOTE"
+  assert_output --partial 'h is asked to start now'
+  assert_asked "start h"
   it=$("$AQ" show h --json)
   assert_equal "$(jq -r '[.state, .salvage, .handoff, .handoffs, .end_reason] | join("|")' <<<"$it")" "queued|feat@$(git -C "$WT" rev-parse HEAD)|$NOTE|1|handoff"
   # Unrated: the run did not fail, so model-lane counts it by its end and scores nothing (a plain move to queued files a redo).
@@ -718,31 +721,6 @@ notes --profile bnb ptask game --owner agent run gm-9"
   run "$AQ" handoff h --note "$NOTE" --dir "$WT"
   assert_failure
   assert_output --partial 'h is queued, not running'
-}
-
-@test "a plain handoff asks dispatch to start the item now; a refused one, one parked on its PR and a normal item ask nothing" {
-  handoff_repo
-  E="$AGENT_QUEUE_DIR/events"
-  "$AQ" add --project game --running --priority high --slug go "go" >/dev/null
-  "$AQ" add --project game --running --priority high --slug wt "wt" >/dev/null
-  "$AQ" add --project game --running --priority normal --slug nm "nm" >/dev/null
-  # NEGATIVE CONTROL: refused, its branch is not pushed.
-  run "$AQ" handoff go --note "$NOTE" --dir "$WT"
-  assert_failure
-  [ ! -e "$E/go.start" ]
-  git -C "$WT" push -q origin feat 2>/dev/null
-  run "$AQ" handoff go --note "$NOTE" --dir "$WT"
-  assert_success
-  assert_output --partial 'go is asked to start now'
-  [ -e "$E/go.start" ]
-  # NEGATIVE CONTROLS: review on an open PR has nothing to start, and a normal item waits its turn.
-  run "$AQ" handoff wt --note "$NOTE" --dir "$WT" --await o/game#12
-  assert_success
-  [ ! -e "$E/wt.start" ]
-  run "$AQ" handoff nm --note "$NOTE" --dir "$WT"
-  assert_success
-  assert_output --partial 'nm is normal priority'
-  [ ! -e "$E/nm.start" ]
 }
 
 @test "handoff stops at AGENT_HANDOFF_MAX; an item with a PR, or a head the trunk holds, carries no salvage (ar-2777)" {

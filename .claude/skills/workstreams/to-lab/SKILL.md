@@ -23,7 +23,7 @@ Not for work to start later while this session goes on: that is `fleet-queue`. N
 
 ## Steps
 
-1. **Item.** `agent-queue mine` prints the item this session records. With several, take the one this conversation is about. With none, add it: `agent-queue add --running --want human --priority high --project <p> [--row <id>] "<the task, naming the plan file>"`, with `--row` when an open board row is this work. An item at normal or low priority waits its turn; leave it so unless the human asked for it now.
+1. **Item.** `agent-queue mine` prints the item this session records. With several, take the one this conversation is about. With none, add it: `kblab item add --running --want human --priority high --project <p> [--row <id>] "<the task, naming the plan file>"`, with `--row` when an open board row is this work. An item at normal or low priority waits its turn; leave it so unless the human asked for it now.
 2. **Work.** Commit this session's changes on a branch (never the trunk) and push it. A clean checkout whose head the trunk holds needs nothing. Dirty files this session did not write are not yours to commit: name them to the human and stop.
 3. **Note.** Add a `## Handoff` section to this session's plan file, or write a plan file in `~/.agent/plans/_live/` when it has none:
    - Next: the first thing to do, from the human's argument when they gave one.
@@ -37,4 +37,4 @@ Not for work to start later while this session goes on: that is `fleet-queue`. N
 
 - Do not wind down before step 4 has printed `handed off`. Why: the window would close on work nobody holds.
 - Do not keep working on the item after it. Why: the lab session is on it, and two sessions would write one branch.
-- Do not run `fleet-dispatch start --resume` to carry the chat over. Why: it brings the whole planning context and this directory, often the shared main checkout.
+- Do not resume this conversation in lab instead. Why: it brings the whole planning context and this directory, often the shared main checkout.
