@@ -61,12 +61,14 @@ mod tests {
 
     #[test]
     fn the_shared_table_keeps_the_cursor_and_approval_on_the_waiting_line() {
-        let mut v = QueueView::default();
-        v.inbox_open = true;
-        v.inbox = Some(serde_json::from_value::<Review>(serde_json::json!({
+        let mut v = QueueView {
+            inbox_open: true,
+            inbox: Some(serde_json::from_value::<Review>(serde_json::json!({
             "lines": [{ "profile": "home", "from": "lab", "owner": "human", "raw": "- the waiting line", "text": {"role": "note", "text": "the waiting line"}, "source": "human", "hash": "h", "says": {"role": "note", "text": "file it"}, "off": false }],
             "projects": [], "inboxes": [], "errors": []
-        })).unwrap());
+        })).unwrap()),
+            ..QueueView::default()
+        };
         v.approved.insert("h".into());
         v.table.sel = 3;
         let (lines, at) = fold(3, &v, Palette::default(), 160);
