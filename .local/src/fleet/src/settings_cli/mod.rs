@@ -234,7 +234,8 @@ impl Cx {
         let until = if dur.is_empty() {
             Self::epoch(until)?
         } else {
-            from + seconds_of(dur)?
+            from.checked_add(seconds_of(dur)?)
+                .ok_or_else(|| Stop::Die(format!("--for {dur} runs past the end of time")))?
         };
         window_fits((from, until), now, s.window_max_days(), &self.reg()).map_err(Stop::Die)?;
         self.write(|t| {
@@ -534,17 +535,19 @@ fn window_fits((from, until): (i64, i64), now: i64, days: &str, reg: &str) -> Re
 
 fn seconds_of(d: &str) -> Result<i64, Stop> {
     let bad = || Stop::Die(format!("--for takes <n>m, <n>h or <n>d, not '{d}'"));
-    let (n, unit) = d.split_at(d.len().saturating_sub(1));
+    let unit = d.chars().last().ok_or_else(bad)?;
+    let n = &d[..d.len() - unit.len_utf8()];
     if !agent_core::digits(n) {
         return Err(bad());
     }
     let n: i64 = n.parse().map_err(|_| bad())?;
-    match unit {
-        "m" => Ok(n * 60),
-        "h" => Ok(n * 3600),
-        "d" => Ok(n * 86400),
-        _ => Err(bad()),
-    }
+    let per = match unit {
+        'm' => 60,
+        'h' => 3600,
+        'd' => 86400,
+        _ => return Err(bad()),
+    };
+    n.checked_mul(per).ok_or_else(bad)
 }
 
 /// A value as one shell word: bare when it needs no quotes, else in single quotes.
@@ -567,7 +570,17 @@ mod tests {
         assert_eq!(seconds_of("90m").ok(), Some(5400));
         assert_eq!(seconds_of("2h").ok(), Some(7200));
         assert_eq!(seconds_of("1d").ok(), Some(86400));
-        for bad in ["", "h", "2", "2w", "-1h", "1.5h"] {
+        for bad in [
+            "",
+            "h",
+            "2",
+            "2w",
+            "-1h",
+            "1.5h",
+            "5\u{e9}",
+            "\u{e9}",
+            "999999999999999999d",
+        ] {
             assert!(matches!(seconds_of(bad), Err(Stop::Die(_))), "{bad}");
         }
     }
