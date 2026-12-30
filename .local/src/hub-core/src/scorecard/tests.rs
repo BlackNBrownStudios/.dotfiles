@@ -133,7 +133,7 @@ fn the_page_is_five_sections_in_the_layouts_order() {
 fn the_markdown_says_each_section_as_the_hubs_draw_it() {
     let md = markdown(&page(&whole()));
     for want in [
-        "## Front page\n\n1 of 1 off target\n\nYou: 61.3 buzzes a day, limit 15",
+        "## Front page\n\n1 of 1 off target\n\n- You: 61.3 buzzes a day, limit 15",
         // The vital's own KPI stays on the front page; the other one past its limit is listed.
         "## Past their limit (1)\n\nci minutes 30, limit 20",
         "## Bottlenecks (3)\n\nHours lost over the last 24h",
@@ -141,7 +141,7 @@ fn the_markdown_says_each_section_as_the_hubs_draw_it() {
         "| Sessions waiting on you | 303.2 | session-hours | hub:3 23.8h |\n| Pool queue: light | 6.9 | job-hours | 1070 jobs in 24h waited a mean 0.4m |\n| Local runs not passed | ? | editor-hours |  |",
         "| b | 9 | 4.3 |\n| a | 2 | 1 |",
         "## Queue\n\nqueue 7d: 5 done (3 ok, 1 failed, 1 cancelled), 2 with a PR",
-        "Active now: queued 4, review 1, running 1",
+        "- queued: 4\n- review: 1\n- running: 1",
         "| game | 3 | 2 | 1 | 0 | 2 | 10m | 95m |\n| app | 2 | 1 | 0 | 1 | 0 | 30m | - |",
         "## Models (2)",
         "| claude | opus | 10 | 75% | 2 | $5.00 |\n| opencode | glm | - | - | - | - |",
