@@ -1,12 +1,13 @@
 //! Two checks of `fleet-bench pipeline --check` over the active queue items (native/chain_verbs.rs
 //! `probe`), each the one line the check prints, or None when it passes: `ask-hold`, a
 //! queued item a pending ask names as its task with no ask gate holding it, and `held`, a queued
-//! item with a hold (dispatch/heldrows.rs), whatever its kind (ar-12146).
+//! item with a hold (queue/heldrows.rs), whatever its kind (ar-12146).
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
-use crate::dispatch::{heldrows, key_text, locks::hold_files};
+use crate::dispatch::{key_text, locks::hold_files};
 use crate::json::Value;
+use crate::queue::heldrows;
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
 fn line(hits: Vec<String>, what: &str) -> Option<String> {

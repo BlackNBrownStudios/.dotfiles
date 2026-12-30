@@ -489,7 +489,7 @@ cmd_grant() {
   if [ -n "$id" ]; then
     human_answer grant "$resource" "$id" "$f" "${clean[@]}" >/dev/null || exit 1
   elif [ "$(field "$f" by)" = human ]; then
-    echo "agent-hold grant: the human set $resource, so only the human grants on it (--ask <id>: an ask they answered grant, naming $resource and ${clean[*]}). A session it stops posts no grant ask: it puts its item behind the hold (agent-queue requeue <item> --hold $resource) and ends, and the release starts it again" >&2
+    echo "agent-hold grant: the human set $resource, so only the human grants on it (--ask <id>: an ask they answered grant, naming $resource and ${clean[*]}). A session it stops posts no grant ask: it puts its item behind the hold (agent-queue requeue <item> --hold $resource) and ends; it waits on its board row when that row can carry the hold, and the release starts it again" >&2
     exit 1
   fi
   granted="$(field "$f" granted)" asks="$(field "$f" granted_ask)"

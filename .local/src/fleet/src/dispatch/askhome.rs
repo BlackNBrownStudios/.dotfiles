@@ -9,7 +9,7 @@
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
-use super::heldrows::{active, boards, row_home, Queue, PENDING_ASK};
+use super::heldrows::active;
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
@@ -18,6 +18,7 @@ use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue::close::note_over;
 use crate::queue::gatetag::{self, Gate};
+use crate::queue::heldrows::{boards, row_home, Queue, PENDING_ASK};
 
 pub(crate) const OPS: &Ops = &[
     ("ask-home", &["--tag", "--state", "--why"], 1, |c| {
@@ -185,9 +186,9 @@ fn pending(queued: &[Value]) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::heldrows::follows;
     use super::*;
     use crate::json;
+    use crate::queue::heldrows::follows;
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()

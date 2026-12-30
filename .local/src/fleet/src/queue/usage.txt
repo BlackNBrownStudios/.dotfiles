@@ -170,7 +170,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]...   the live item that owns the cause,
       PR or a row, "<what>\t<slug>\t<state>\t<session>", exit 3; none, exit 0: the board door (`notes ptask add`) refuses a filing on 3 (ar-9810)
   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
-  requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold resource (hold/<res>): dispatch starts it once that frees
+  requeue <slug> --hold <resource> [--class c]   a started item back to its row when it can carry the hold, else queued, held on that agent-hold resource (hold/<res>): dispatch starts it once that frees
   handoff <slug> --note <file> [--dir <checkout>]   a running item to a fresh session with its work pushed: salvage: (or its pr:),
       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see fleet src/queue/handverbs.rs
   handoff-prune   remove the handoffs store's notes older than queue.HANDOFF_KEEP_D that no open item names; the gc runner's nightly step

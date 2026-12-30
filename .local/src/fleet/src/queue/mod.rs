@@ -35,6 +35,7 @@ pub mod glue;
 pub mod handoffprune;
 pub mod handplan;
 pub mod handverbs;
+pub mod heldrows;
 pub mod hold;
 #[cfg(test)]
 mod hold_desk_tests;

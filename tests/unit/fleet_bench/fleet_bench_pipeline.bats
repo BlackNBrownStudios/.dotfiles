@@ -509,6 +509,46 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   assert_failure 2
 }
 
+@test "pipeline --check held: requeue --hold returns an item to its row with its open PR before reap (ar-12092)" {
+  sandbox_worlds
+  export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
+  export AGENT_HOLD_DIR="$SANDBOX/holds" AGENT_CALLER_FAKE='{"kind":"dispatch"}'
+  local aq="$REPO_ROOT/.local/bin/agent-queue" hold="$REPO_ROOT/.local/bin/agent-hold"
+  printf '{"trackers":{"game":{"repo":"game"}},"paths":{"/x/game":"game"}}' > "$AGENT_QUEUE_PROJECT_MAP"
+  echo '{"today":"","rows":[],"done":[]}' > "$NOTES_FIXTURE/board.json"
+  printf 'gm-4\t- [/] fix(menu): repair forms <!-- id:gm-4 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
+  "$aq" add --project game --running --slug forms "fix(menu): repair forms" >/dev/null
+  "$aq" set forms row=game:gm-4 from=board:game:gm-4 open_pr=o/game#42 >/dev/null
+  env -u AGENT_CALLER_FAKE "$hold" set tools --by human --until released "tools paused" >/dev/null
+  # The watch reads the real sandbox queue through its configured source.
+  printf '#!/usr/bin/env bash\nexec %q list --json --state active\n' "$aq" > "$SANDBOX/bin/live-items"
+  chmod +x "$SANDBOX/bin/live-items"
+  export BENCH_ITEMS_CMD=live-items
+  run "$aq" requeue forms --hold tools
+  assert_success
+  assert_output --partial 'it waits on its board row'
+  run "$aq" show forms --json
+  assert_success
+  local returned=$output
+  assert_equal "$(jq -r '[.state,.end_reason,.open_pr] | join(" ")' <<<"$returned")" 'done returned o/game#42'
+  assert_called 'tag --add hold/tools gm-4'
+  run "$SUBJECT" pipeline --check held
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: a desk claim waits for its next turn in the queue.
+  "$aq" add --project game --running --slug desk "fix(menu): finish forms" >/dev/null
+  "$aq" set desk row=game:gm-5 >/dev/null
+  "$hold" claim desktop --by other "using desktop" >/dev/null
+  run "$aq" requeue desk --hold desktop
+  assert_success
+  assert_output --partial 'it waits in the queue'
+  run "$aq" show desk --json
+  assert_success
+  assert_equal "$(jq -r .state <<<"$output")" queued
+  run "$SUBJECT" pipeline --check held
+  assert_success
+}
+
 @test "pipeline --check owner: an active item no session owns trips it; owned and queued items pass; an unreadable list exits 2" {
   items_stub "$(item a queued high human)" "$(item b running high human '{"session":"lab/x:1"}')" \
     "$(item c review high human '{"sessions":"lab/y:1"}')"

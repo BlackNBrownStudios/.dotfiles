@@ -227,7 +227,8 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
 }
 
 /// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,
-/// held on an agent-hold resource: the item gains `hold/<resource>` and waits in queued/ (hold_for), and
+/// held on an agent-hold resource: the item gains `hold/<resource>` and returns to its row when the
+/// shared held-row selection allows it, otherwise waits in queued/ (hold_for), and
 /// dispatch starts it once the resource frees. For a session that finds a resource it needs held by another
 /// (`agent-hold claim` said busy). A wait on the human is no requeue (ar-7309): a run posts its ask
 /// (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts the item on its board row behind
@@ -270,7 +271,12 @@ pub fn requeue(args: &[String]) -> i32 {
                 if let Some((m, mv)) = moved {
                     report(s, &m, &mv, &ends);
                 }
-                println!("{slug}: requeued behind hold/{res}: it waits in the queue, and dispatch starts it once that clears");
+                let place = match super::heldrows::return_held(s, slug) {
+                    Ok(true) => "on its board row",
+                    Ok(false) => "in the queue",
+                    Err(rc) => return rc,
+                };
+                println!("{slug}: requeued behind hold/{res}: it waits {place}, and dispatch starts it once that clears");
                 0
             }
             Err(rc) => rc,

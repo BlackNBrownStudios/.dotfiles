@@ -202,13 +202,9 @@ fn check(c: &Ctx, res: &str, names: &[String]) -> Option<String> {
 }
 
 /// The item goes back to the queue behind hold RES, with this PR in `open_pr:` for the next run's brief: exit 6. The
-/// requeue is first, so one that fails leaves the item as it was; it is said, and the caller refuses as before.
+/// PR is recorded first, so a return to the board row keeps it for the next promote.
 fn requeue(c: &Ctx, res: &str, line: &str, why: &str) -> Gate {
     let item = &c.item;
-    if let Err(e) = c.aq_do(&["requeue", item, "--hold", res]) {
-        eprintln!("agent-land: requeueing {item} behind hold {res} failed: {e}");
-        return Ok(());
-    }
     let r = c.aq(&["set", item, &format!("open_pr=+{}", c.pr_ref)]);
     if r.rc != 0 {
         eprintln!(
@@ -216,6 +212,11 @@ fn requeue(c: &Ctx, res: &str, line: &str, why: &str) -> Gate {
             c.pr_ref,
             last(&r)
         );
+        return Ok(());
+    }
+    if let Err(e) = c.aq_do(&["requeue", item, "--hold", res]) {
+        eprintln!("agent-land: requeueing {item} behind hold {res} failed: {e}");
+        return Ok(());
     }
     eprintln!("agent-land: {why} while {}, so no re-run can pass: {item} is requeued behind hold {res} with {} in open_pr:, and dispatch restarts it on release; end this session now (/wind-down, not auto)", since(line), c.pr_ref);
     Err(Stop::Exit(6)) // mechanism: agent-land's handed-off exit
