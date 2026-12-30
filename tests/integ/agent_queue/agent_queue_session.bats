@@ -66,6 +66,21 @@ load 'common'
   assert_failure; assert_output --partial "--from is human, session,"
 }
 
+@test "add --running through fleet-host-run is from the agent that ran it: the worker finds no claude above sshd, only the forwarded ids (ar-11257)" {
+  story_notes
+  export FLEET_HOST=workstation FLEET_HOSTS_JSON='{"name":"hp-victus","dest":"u@hp","port":22}'
+  # the worker: sshd drops the caller's env, and agent-panel there finds no claude above the call, so its kind is the human's
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export AGENT_CALLER_FAKE='{"kind":"human"}'
+  CLAUDE_CODE_SESSION_ID=s1 AGENT_QUEUE_ITEM=its-item fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-item "chore(x): run on a worker" >/dev/null
+  [ "$(field "$(item running remote-item)" from)" = item:its-item ]
+  CLAUDE_CODE_SESSION_ID=s1 fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-session "chore(x): a session on a worker" >/dev/null
+  [ "$(field "$(item running remote-session)" from)" = session ]
+  # negative control: with no id to forward it is the human's, as a terminal on the worker is
+  fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-typed "chore(x): typed on a worker" >/dev/null
+  [ "$(field "$(item running remote-typed)" from)" = human ]
+}
+
 @test "--running records <server>:<session> on any world; only a worktree session (<repo>-agent-N) records; a checkout session, declared or not, or no tmux, records none" {
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" run "$AQ" add --project game --running --slug here "this session"

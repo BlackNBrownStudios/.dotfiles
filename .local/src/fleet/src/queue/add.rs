@@ -64,11 +64,19 @@ impl Caller {
         from == "human" && self.human() && self.item.is_empty()
     }
 
-    /// The `from` of a --running record that names no --from or --want (ar-4154).
-    fn running_from(&self) -> String {
-        if !self.item.is_empty() {
-            format!("item:{}", self.item)
-        } else if !self.session.is_empty() {
+    /// The `from` of a --running record that names no --from or --want (ar-4154): the claude found
+    /// above the caller, else the ids `fleet-host-run` forwards (`env_session`, `env_item`), since a
+    /// worker's process tree shows no claude above sshd (ar-11257). As in [`Caller::who`], they only
+    /// ever name a session, never clear one.
+    fn running_from(&self, env_session: &str, env_item: &str) -> String {
+        let (item, session) = if self.claude {
+            (self.item.clone(), self.session.clone())
+        } else {
+            (self.works(env_item), self.who(env_session, ""))
+        };
+        if !item.is_empty() {
+            format!("item:{item}")
+        } else if !session.is_empty() {
             "session".into()
         } else {
             "human".into()
@@ -648,7 +656,8 @@ fn check(
         return no(format!("--weight is heavy or light, not {}", a.weight));
     }
     if a.running && !a.from_given && a.want.is_empty() {
-        a.from = caller.running_from();
+        let env = |k| crate::env_set(k).unwrap_or_default();
+        a.from = caller.running_from(&env("CLAUDE_CODE_SESSION_ID"), &env("AGENT_QUEUE_ITEM"));
     }
     if !from_known(&a.from) {
         return no(format!("--from is human, session, shepherd, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
@@ -1120,10 +1129,35 @@ mod tests {
         assert!(c(r#"{"kind":"dispatch"}"#).pull());
         assert!(!c(r#"{"kind":"human","item":"ar-1"}"#).at_hand("human"));
         assert_eq!(
-            c(r#"{"kind":"dispatch","item":"ar-1"}"#).running_from(),
+            c(r#"{"kind":"dispatch","item":"ar-1"}"#).running_from("", ""),
             "item:ar-1"
         );
         assert!(human.hand("human", true) && !human.hand("session", true));
+    }
+
+    #[test]
+    fn a_running_from_with_no_claude_found_is_the_forwarded_ids_and_a_claude_found_keeps_its_own() {
+        let from = |j: &str, s: &str, i: &str| Caller::parse(j).running_from(s, i);
+        // over ssh (fleet-host-run, ar-11257): the worker's tree shows no claude, only the forwarded ids
+        let ssh = r#"{"kind":"human"}"#;
+        assert_eq!(from(ssh, "s1", "ar-9"), "item:ar-9");
+        assert_eq!(from(ssh, "s1", ""), "session");
+        assert_eq!(from(ssh, "", ""), "human");
+        // a claude found decides: the environment neither names another item nor makes it a session
+        let own = r#"{"kind":"human","claude":true,"session":"s1"}"#;
+        assert_eq!(from(own, "s2", "ar-9"), "session");
+        assert_eq!(
+            from(r#"{"kind":"human","claude":true}"#, "s2", "ar-9"),
+            "human"
+        );
+        assert_eq!(
+            from(
+                r#"{"kind":"session","claude":true,"item":"ar-1"}"#,
+                "",
+                "ar-9"
+            ),
+            "item:ar-1"
+        );
     }
 
     #[test]
