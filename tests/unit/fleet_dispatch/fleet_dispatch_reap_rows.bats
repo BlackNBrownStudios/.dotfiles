@@ -561,9 +561,9 @@ STUB
   # sheet: the row becomes the human's (ptask owner) with the capability its line names, its gate off
   grep -qxF 'notes --profile bnb ptask game owner gm-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^- \[ \] fix(game): row 2 #tier/1 <!-- id:gm-2 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
-  # sheet that notes refuses (no capability key): the row goes on the next sheet with why, never left on an answered one
+  # sheet that notes refuses (no capability key): the row goes on the next sheet with why, as a start: the sheet move again would be refused again
   grep -q '#ask/sheet1/line <!-- id:gm-10 -->' <<<"$rows" || fail "$rows"
-  grep -q ' - gm-10 (sheet): .*notes would not move it to your sheet' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
+  grep -q ' - gm-10 (start): .*notes would not move it to your sheet' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
   # leave is no answer (ar-12140): a line that recommended it (gm-3) and a row named with it (gm-4, never swept up by
   # "rest recs") go on the next sheet, so no row keeps a gate nothing clears
   grep -q '^- \[ \] fix(game): row 3 .*#ask/sheet1/line <!-- id:gm-3 -->' <<<"$rows" || fail "$rows"

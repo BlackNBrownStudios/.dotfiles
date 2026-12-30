@@ -150,7 +150,7 @@ settle_sheet_line() {
         { say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$aid"; return 0; } ;;
     sheet)
       re="(^| )- $id \\(sheet, capability: ([^)]+)\\)"; [[ $ctx =~ $re ]] && cap="capability: ${BASH_REMATCH[2]}"
-      sheet_row "$prof" "$p" "$id" ${cap:+"$cap"} || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet (a capability key, capabilities.md)" "$8"; return 0; }
+      sheet_row "$prof" "$p" "$id" ${cap:+"$cap"} || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet (a capability key, capabilities.md)" "$8" start; return 0; }
       np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         say "settle_answered_gates: $p row $id moved to the human lane, but #$g stayed on it" ;;
     drop)
@@ -161,14 +161,15 @@ settle_sheet_line() {
   logline "decision sheet $aid: $p row $id -> $pick ($why)"
 }
 
-# sheet_rejoin <profile> <project> <row id> <gate> <sheet id> <ask file> <why> <board json> -- the row's line of a
-# sheet that did not settle it goes on the board's next sheet, its recommendation kept (sheet when its line is gone).
+# sheet_rejoin <profile> <project> <row id> <gate> <sheet id> <ask file> <why> <board json> [<rec>] -- the row's line of a
+# sheet that did not settle it goes on the board's next sheet, its recommendation kept (sheet when its line is gone),
+# or <rec>: start for a row notes refuses on the human sheet, since the same recommendation could never settle it.
 sheet_rejoin() {
   local re rec=sheet ctx
   ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$6")
   re="(^| )- $3 \\((start|sheet)([^)]*)\\)"
   [[ $ctx =~ $re ]] && rec="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
-  if sheet_join "$1" "$2" "$3" "$rec" "$7" "$8" "$4"; then
+  if sheet_join "$1" "$2" "$3" "${9:-$rec}" "$7" "$8" "$4"; then
     logline "decision sheet $5: $2 row $3 -> the next sheet ($7)"
   else
     say "settle_answered_gates: $2 row $3 did not join its board's next decision sheet ($7)"
