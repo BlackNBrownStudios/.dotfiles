@@ -167,7 +167,7 @@ impl State {
         let links: Vec<(String, String)> = self
             .manifest
             .iter()
-            .filter(|e| e.path.starts_with(&under))
+            .filter(|e| e.path.starts_with(&under) && !self.links.contains_key(&e.path))
             .map(|e| (e.path.clone(), e.dir.clone()))
             .collect();
         let other: HashMap<String, String> =
@@ -312,7 +312,7 @@ impl State {
     pub fn apply_all(&mut self) {
         for f in self.findings.clone() {
             let dir = self.dir_of(&f.owner);
-            let src = format!("{dir}/{}", f.path);
+            let src = self.src_of(&dir, &f.path);
             match f.status {
                 "FOLDED" => {
                     let repo = self.fold_repo.get(&f.path).cloned().unwrap_or_default();
@@ -324,7 +324,7 @@ impl State {
                 "MISSING" => {
                     self.attach(&f.phys, &src, &f.path);
                 }
-                "ABSLINK" => {
+                "ABSLINK" | "MISLINKED" => {
                     self.relink(&f.phys, &src, &f.path);
                 }
                 "STALE" => {
@@ -392,9 +392,9 @@ fn stop_gone_unit(path: &str) {
     stop.args(["--user", "stop", &unit])
         .stderr(std::process::Stdio::null());
     if fleet_base::status(&mut stop).is_ok_and(|s| s.success()) {
-        let dir = format!("{}/gone-units", runtime_dir());
+        let dir = crate::runtime_dir().join("gone-units");
         if fs::create_dir_all(&dir).is_ok() {
-            let _ = fs::write(format!("{dir}/{unit}"), "");
+            let _ = fs::write(dir.join(&unit), "");
         }
         println!("  stopped {unit}, its unit file is gone");
     } else {
@@ -402,15 +402,6 @@ fn stop_gone_unit(path: &str) {
             "{unit} lost its unit file and could not be stopped: systemctl --user stop {unit}"
         );
     }
-}
-
-/// `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}`.
-fn runtime_dir() -> String {
-    crate::env_set("XDG_RUNTIME_DIR").unwrap_or_else(|| {
-        use std::os::unix::fs::MetadataExt;
-        let uid = fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
-        format!("/run/user/{uid}")
-    })
 }
 
 /// Where each untracked entry under ~/<lp> goes when the fold is undone.

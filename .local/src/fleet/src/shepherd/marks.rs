@@ -623,7 +623,7 @@ fn sweep(dir: &Path, seen: &HashSet<String>, touch: bool, cut: i64, judged: fn(&
 }
 
 /// A session id as Claude and Codex write one: 8-4-4-4-12 hex digits.
-fn session_id(n: &str) -> bool {
+pub(crate) fn session_id(n: &str) -> bool {
     let b = n.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| {

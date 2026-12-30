@@ -61,6 +61,15 @@ pub fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// The value of the first `<key>: ` line of `text`, "" when it has none: a marker or an ask file's
+/// header, `agent-ask show`'s output.
+pub fn line_value<'a>(text: &'a str, key: &str) -> &'a str {
+    let pre = format!("{key}: ");
+    text.lines()
+        .find_map(|l| l.strip_prefix(&pre))
+        .unwrap_or("")
+}
+
 /// A whole number written as digits alone, as `^[0-9]+$` reads one.
 pub fn whole(s: &str) -> Option<u64> {
     digits(s).then(|| s.parse().ok()).flatten()
@@ -125,6 +134,14 @@ pub fn percentile<T>(sorted: &[T], pct: usize) -> Option<&T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_value_is_its_first_line_and_empty_when_missing() {
+        let t = "since: 2026-12-30T09:00:00-08:00\nreason: kernel upgrade\nset: \n";
+        assert_eq!(line_value(t, "reason"), "kernel upgrade");
+        assert_eq!(line_value(t, "set"), "");
+        assert_eq!(line_value(t, "gone"), "");
+    }
 
     #[test]
     fn median_follows_jq() {

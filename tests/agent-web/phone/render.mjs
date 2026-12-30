@@ -102,9 +102,9 @@ const TABS = [
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
-  { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
+  { tab: "infra", inner: "jobs", row: `#jobs tr[data-key]` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
-  { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr.pipr` },
+  { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr[data-key]` },
   { tab: "infra", inner: "tests", name: "infra-tests", row: `#ci-tests [data-tbl="t"] tr[data-key]` },
   { tab: "infra", inner: "tests", name: "infra-flake", row: `#ci-tests [data-tbl="f"] ${DATA_ROW}` },
   { tab: "log", row: `#log-work ${DATA_ROW}` },
@@ -334,7 +334,7 @@ async function renderTab(browser, spec, page0) {
 // Runs in the page: taps the first card that opens in place (not a row that opens
 // a page or reads a detail as well: Infra's runs, pipelines and suites) and says what is wrong with it opened; null when the tab has none.
 function openedCard() {
-  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, #ci-runs tr[data-key], tr.pipr`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
+  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, #ci-runs tr[data-key]`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
   if (!tr) return null;
   tr.querySelector(":scope > [data-role=lead]").click();
   if (!tr.classList.contains("tx")) return { faults: ["a tap does not open the card"] };

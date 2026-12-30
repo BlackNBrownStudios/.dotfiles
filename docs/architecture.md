@@ -23,7 +23,7 @@ This is a stow repo: its tree mirrors `$HOME`, so the table documents the home t
 | `docs/` | These docs |
 | `tests/` | The bats suites, their fixtures and helpers, one tier per folder |
 | `.bashrc`, `.zshrc`, `.zshenv`, `.zprofile`, `.commonrc`, `.tmux.conf`, `.gitconfig`, `.shellcheckrc`, `.ai-rc` | Shell and tool rc files deployed to `$HOME` |
-| `.gitattributes`, `.gitignore`, `.gitmodules`, `.stow-local-ignore` | Git and stow control files |
+| `.gitattributes`, `.gitignore`, `.gitmodules`, `.stow-local-ignore`, `.stow-local-links` | Git and stow control files (`.stow-local-links`: dotfiles-deploy link rows) |
 | `README.md`, `CHANGELOG.md`, `AGENTS.md`, `CLAUDE.md` | Front-door docs; `AGENTS.md` (the repo rules every CLI reads) and `CLAUDE.md` (imports it) are excluded from stow |
 
 # notes-cockpit

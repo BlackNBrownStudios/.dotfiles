@@ -8,7 +8,7 @@
 use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
-use super::vague::{ask_field, first_word};
+use super::vague::first_word;
 use super::{field, run_cmd, stop_word, Args, Line, Pass, CALLS_RC_CAPPED, EX_NO_PROJECT, NAME};
 use anyhow::Result;
 use fleet::board_keys::BOARD_KEY_ERE;
@@ -625,7 +625,7 @@ impl Pass {
             return self.vague_answer(id);
         }
         let show = run_cmd(Command::new("agent-ask").args(["show", id]), None);
-        let ans = first_word(&ask_field(&show.out, "answer"));
+        let ans = first_word(agent_core::line_value(&show.out, "answer"));
         if ans.is_empty() {
             self.say(&format!("ask {id}: no answer yet"));
             return 1;

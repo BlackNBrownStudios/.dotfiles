@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use crate::datatable::DataTable;
 use crate::fmt::Palette;
 use crate::jobs::LogPane;
-use crate::pagedraw::Draw;
+use crate::pagedraw::{Draw, Drawn};
 
 #[derive(Default)]
 pub struct BuildsView {
@@ -24,14 +24,6 @@ pub struct BuildsView {
     pub log: Option<LogPane>,
     /// The opened run's detail, read in a worker beside the log, above it in the pane.
     pub detail: Option<DetailPane>,
-}
-
-/// The runs page drawn for the terminal: the lines over the list (the head, what it could not read,
-/// the class totals, the view's chips and what the cap left out) and the list (its header, then a
-/// line per row).
-pub struct Drawn {
-    pub top: Vec<Line<'static>>,
-    pub list: Vec<Line<'static>>,
 }
 
 impl BuildsView {

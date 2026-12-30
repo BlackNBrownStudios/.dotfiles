@@ -382,7 +382,6 @@ fn router(state: Shared) -> Router {
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
         .route("/api/watch", get(watch_board))
         .route("/api/log", get(log_day))
-        .route("/api/log/history", get(log_history))
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))
@@ -879,13 +878,43 @@ struct LogQuery {
     date: Option<String>,
 }
 
+/// Log's Day: `hub_core::day`'s sections for the URL's day (or the latest) and the history
+/// charts, as `page`, with the days either side of it and the latest, so the stepper asks for
+/// nothing else.
 async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>> {
     if q.date.as_deref().is_some_and(|d| !boards::is_day(d)) {
         return Err(bad(StatusCode::BAD_REQUEST, "date is YYYY-MM-DD"));
     }
     tokio::task::spawn_blocking(move || {
-        boards::record(&boards::daylog_dir(), q.date.as_deref())
-            .map(|r| boards::log_view(r, &chrono::Local))
+        let dir = boards::daylog_dir();
+        let rec = boards::record(&dir, q.date.as_deref());
+        if q.date.is_some() && rec.is_none() {
+            return None;
+        }
+        let days = boards::days(&dir);
+        let date = rec
+            .as_ref()
+            .and_then(|r| r["date"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let at = days.iter().position(|d| *d == date);
+        let near = |i: Option<usize>| i.and_then(|i| days.get(i)).cloned();
+        let grid = boards::merges_by_hour(
+            rec.as_ref().unwrap_or(&serde_json::Value::Null),
+            &chrono::Local,
+        );
+        let mut page = hub_core::day::day(rec.as_ref(), &grid, chrono::Local::now().timestamp());
+        page.push(hub_core::day::history(
+            &boards::history(&dir, hub_core::day::CHART_DAYS),
+            &date,
+        ));
+        Some(serde_json::json!({
+            "date": date,
+            "prev": near(at.and_then(|i| i.checked_sub(1))),
+            "next": near(at.map(|i| i + 1)),
+            "latest": days.last(),
+            "page": page,
+        }))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -914,19 +943,6 @@ async fn log_changes(Query(q): Query<ChangesQuery>) -> ApiResult<Json<serde_json
     .await
     .map(Json)
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
-}
-
-#[derive(Deserialize)]
-struct HistoryQuery {
-    days: Option<usize>,
-}
-
-async fn log_history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<boards::DayRow>>> {
-    let n = q.days.unwrap_or(30);
-    tokio::task::spawn_blocking(move || boards::history(&boards::daylog_dir(), n))
-        .await
-        .map(Json)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// `/api/home`'s view keys, the ones the page keeps in its URL. Two tables share Home, so Needs
@@ -1146,9 +1162,14 @@ async fn briefing_night(State(s): State<Shared>) -> Response {
 }
 
 async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
+    // The CI runs that failed in 24h, the CI section's warn line: the same count Runs shows.
+    let failed = async {
+        let b = builds::current(s.queue.items().await).await.ok()?;
+        Some(b.counts.recent_red)
+    };
     (
         [(header::CONTENT_TYPE, "application/json")],
-        s.infra.get(q).await,
+        s.infra.get(q, failed).await,
     )
         .into_response()
 }
