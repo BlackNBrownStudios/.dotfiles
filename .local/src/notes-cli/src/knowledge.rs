@@ -632,6 +632,42 @@ fn excerpt(s: &str) -> String {
         .join("\n")
 }
 
+/// The batch file parsed, with its date and the log it writes, or refused whole.
+fn read_batch(
+    p: &Profile,
+    batch_file: &Path,
+    gate: Option<&Gate>,
+) -> Result<(Batch, NaiveDate, PathBuf)> {
+    let raw = fs::read_to_string(batch_file)
+        .with_context(|| format!("reading {}", batch_file.display()))?;
+    let batch: Batch = serde_json::from_str(&raw).context("parsing the ops batch")?;
+    let date = NaiveDate::parse_from_str(&batch.date, "%Y-%m-%d")
+        .with_context(|| format!("batch date `{}` is not YYYY-MM-DD", batch.date))?;
+    let log_file = log_path(p, date);
+    refuse_batch(&batch, gate, &log_file)?;
+    Ok((batch, date, log_file))
+}
+
+impl<'a> Rules<'a> {
+    /// The rules a page op is checked against: the registry's tag vocabulary and core topics, the
+    /// batch's sources, and the retired list.
+    fn new(
+        p: &Profile,
+        reg: Option<Registry>,
+        batch: &Batch,
+        gate: Option<&Gate>,
+        retired: &'a List,
+    ) -> Self {
+        Rules {
+            vocab: tag_vocab(reg.as_ref()),
+            core: reg.as_ref().map(|r| core_topics(p, r)).unwrap_or_default(),
+            sources: source_paths(batch, gate),
+            registry: reg,
+            retired,
+        }
+    }
+}
+
 /// Every page op with its verdict: each on its own first, then the facts across the batch, so a
 /// fact moved to another page counts as kept only when that page is written.
 fn verdicts<'a>(
@@ -666,50 +702,78 @@ pub fn apply(
     gate: Option<&Gate>,
     retired: &List,
 ) -> Result<Outcome> {
-    let raw = fs::read_to_string(batch_file)
-        .with_context(|| format!("reading {}", batch_file.display()))?;
-    let batch: Batch = serde_json::from_str(&raw).context("parsing the ops batch")?;
-    let date = NaiveDate::parse_from_str(&batch.date, "%Y-%m-%d")
-        .with_context(|| format!("batch date `{}` is not YYYY-MM-DD", batch.date))?;
-    let log_file = log_path(p, date);
-    refuse_batch(&batch, gate, &log_file)?;
+    let (batch, date, log_file) = read_batch(p, batch_file, gate)?;
 
-    let mut changes = Vec::new();
     let mut out = Outcome {
         log: log_file.clone(),
         ..Default::default()
     };
-    let mut compiled = Compiled {
-        pages: BTreeMap::new(),
-        refused: HashSet::new(),
-        why: reasons(&batch),
-    };
+    let mut compiled = Compiled::new(&batch);
     // Domains first, so a page in the same batch can land in a domain it registers.
     let mut reg = registry::load(p)?;
-    let domain_ops = batch.ops.iter().filter(|o| o.op == "domain");
-    for line in apply_domains(
+    let mut changes = apply_domains(
         p,
         log,
-        domain_ops,
+        batch.ops.iter().filter(|o| o.op == "domain"),
         &mut reg,
         date,
         dry_run,
         &mut out,
         &mut compiled,
-    )? {
-        changes.push(line);
-    }
+    )?;
 
-    let rules = Rules {
-        vocab: tag_vocab(reg.as_ref()),
-        core: reg.as_ref().map(|r| core_topics(p, r)).unwrap_or_default(),
-        sources: source_paths(&batch, gate),
-        registry: reg,
-        retired,
-    };
+    let rules = Rules::new(p, reg, &batch, gate, retired);
     let mut warnings = Vec::new();
 
     let checked = verdicts(p, &batch.ops, started, &rules, &mut warnings);
+    changes.extend(apply_pages(
+        p,
+        checked,
+        &rules,
+        dry_run,
+        &mut out,
+        &mut compiled,
+        &mut warnings,
+    )?);
+
+    let items = items_of(&batch, gate);
+    let dispositions = settle(p, log, &items, &compiled, dry_run, &mut out)?;
+    let backfill = is_backfill(p, date);
+    let s = render_log(&batch, &changes, &warnings, &dispositions, &items, backfill);
+
+    if dry_run {
+        print!("{s}");
+    } else {
+        fs::create_dir_all(log_file.parent().unwrap())?;
+        md::write_atomic(&log_file, &s)?;
+        after_log(p, log, retired, &items, &compiled);
+        log.info("knowledge", &format!("{}: {}", batch.date, counts(&out)));
+    }
+    println!("{} -> {}", counts(&out), log_file.display());
+    Ok(out)
+}
+
+/// The batch's counts, as the log line and the closing line print them.
+fn counts(out: &Outcome) -> String {
+    format!(
+        "created {} updated {} rejected {} domains {} routed {}",
+        out.created, out.updated, out.rejected, out.domains, out.routed
+    )
+}
+
+/// Each checked page op: a rejection is counted and logged with its sources marked refused; an
+/// accepted one is recorded against its sources and, unless `dry_run`, written. Returns the
+/// log's change lines.
+fn apply_pages(
+    p: &Profile,
+    checked: Vec<(&Op, Result<PathBuf, String>)>,
+    rules: &Rules<'_>,
+    dry_run: bool,
+    out: &mut Outcome,
+    compiled: &mut Compiled<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<String>> {
+    let mut changes = Vec::new();
     for (op, verdict) in checked {
         let file = match verdict {
             Ok(f) => f,
@@ -752,47 +816,22 @@ pub fn apply(
         } else {
             out.updated += 1;
         }
-        if dry_run {
-            continue;
+        if !dry_run {
+            write_page(p, op, &file)?;
         }
-        if op.op == "update" {
-            snapshot_original(p, &file)?;
-        }
-        if let Some(dir) = file.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        md::write_atomic(&file, &op.content)?;
     }
+    Ok(changes)
+}
 
-    let items = items_of(&batch, gate);
-    let dispositions = settle(p, log, &items, &compiled, dry_run, &mut out)?;
-    let backfill = is_backfill(p, date);
-    let s = render_log(&batch, &changes, &warnings, &dispositions, &items, backfill);
-
-    if dry_run {
-        print!("{s}");
-    } else {
-        fs::create_dir_all(log_file.parent().unwrap())?;
-        md::write_atomic(&log_file, &s)?;
-        after_log(p, log, retired, &items, &compiled);
-        log.info(
-            "knowledge",
-            &format!(
-                "{}: created {} updated {} rejected {} domains {} routed {}",
-                batch.date, out.created, out.updated, out.rejected, out.domains, out.routed
-            ),
-        );
+/// Write one accepted page, keeping the original of an updated one first.
+fn write_page(p: &Profile, op: &Op, file: &Path) -> Result<()> {
+    if op.op == "update" {
+        snapshot_original(p, file)?;
     }
-    println!(
-        "created {} updated {} rejected {} domains {} routed {} -> {}",
-        out.created,
-        out.updated,
-        out.rejected,
-        out.domains,
-        out.routed,
-        log_file.display()
-    );
-    Ok(out)
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    md::write_atomic(file, &op.content)
 }
 
 /// What follows a written log, each step a warning on failure: the log is the date's checkpoint, so
@@ -949,6 +988,17 @@ struct Compiled<'a> {
     refused: HashSet<String>,
     /// the model's reason for a source no op cites
     why: BTreeMap<&'a str, &'a str>,
+}
+
+impl<'a> Compiled<'a> {
+    /// Nothing compiled yet, with the model's reasons from `batch`.
+    fn new(batch: &'a Batch) -> Self {
+        Compiled {
+            pages: BTreeMap::new(),
+            refused: HashSet::new(),
+            why: reasons(batch),
+        }
+    }
 }
 
 /// One Dispositions line per item: where it went. A todo list's open items are routed to the

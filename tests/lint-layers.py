@@ -89,7 +89,8 @@ def imports(code):
 IN_CRATE = {'sleep': 'std::thread::sleep', 'date': 'crate::clock', 'uname': 'crate::hosts::host_name',
             'hostname': 'crate::hosts::host_name', 'jq': 'crate::json'}
 # a file under SRC that runs jq -> the data its filter is, so jq is the filter's own interpreter
-JQ_DATA = {'runtypes.rs': "a run type's item_match, from the profile",
+JQ_DATA = {'runtypes/mod.rs': "a run type's item_match, from the profile",
+           'runtypes/check.rs': "a run type's item_match, which the check compiles",
            'session_outcomes/reads/metrics.rs': "a lesson's sig regexes, which jq's test() reads",
            'session_outcomes/lessons/effect.rs': "a lesson's sig regex, which jq's test() reads",
            'dispatch/runend.rs': 'the .local/lib/*.jq files bash runs too',
@@ -288,7 +289,7 @@ def planted_controls():
              'ask/b.rs': 'use crate::{clock, acct::x};\nuse crate::queue::y;\n',
              'ask/mod.rs': '#[cfg(test)]\nmod tests;\n', 'ask/tests.rs': 'fn t() { Command::new("agent-queue"); }\n',
              'store/mod.rs': 'use crate::queue::item;\n',
-             'runtypes.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
+             'runtypes/mod.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("date"); }\n}\n',
              'acct/c.rs': 'use crate::queue::item;\nfn q() { Command::new("agent-queue"); }\n',
              'report/mod.rs': 'use crate::bench::f;\n',

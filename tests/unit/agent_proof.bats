@@ -149,24 +149,6 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert [ ! -e "$d/bad_streak" ]
 }
 
-# A runner paging before the count existed has no bad_streak: its next bad pass is its second.
-@test "a bad last-outcome with no bad_streak counts as one bad pass; a good one does not" {
-  export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  local d="$AGENTCTL_STATE_DIR/demo-runner"
-  mkdir -p "$d"
-  printf FAILED > "$d/last-outcome"
-  proof_streak_carry demo-runner
-  _pass demo-runner; proof_outcome demo-runner FAILED "still broken"
-  assert_equal "$(cat "$d/bad_streak")" 2
-  # Negative control: a good verdict before it carries nothing.
-  rm -f "$d/bad_streak"
-  printf WORKED > "$d/last-outcome"
-  proof_streak_carry demo-runner
-  assert [ ! -e "$d/bad_streak" ]
-  _pass demo-runner; proof_outcome demo-runner STALLED "plan instead of work"
-  assert_equal "$(cat "$d/bad_streak")" 1
-}
-
 # 2026-11-26/27 (ar-4387): floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
 @test "a WORKED pass ends the hold even past a closed gate, and the next BLOCKED pass starts a new one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"

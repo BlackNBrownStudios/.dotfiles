@@ -96,10 +96,14 @@ pub(crate) fn holds() -> [String; 2] {
     ]
 }
 
-/// The agent-hold that reads them: RUNNERS_HOLD_BIN (agentctl sets it to its own checkout's), else the
-/// one on PATH.
+/// The agent-hold that reads them: RUNNERS_HOLD_BIN, else the one beside this binary's checkout (as the
+/// settings tool is), else the one on PATH when the binary cannot find its own path.
 pub(crate) fn hold_bin() -> String {
-    crate::env_set("RUNNERS_HOLD_BIN").unwrap_or_else(|| "agent-hold".into())
+    crate::env_set("RUNNERS_HOLD_BIN").unwrap_or_else(|| {
+        crate::front::local()
+            .map(|l| l.join("bin/agent-hold").to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "agent-hold".into())
+    })
 }
 
 /// The runners holds' state.
