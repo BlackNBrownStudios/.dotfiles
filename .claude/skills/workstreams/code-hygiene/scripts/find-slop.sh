@@ -43,7 +43,7 @@ elif [ "$ALL" = 1 ]; then
 else
   if [ -z "$BASE" ]; then
     # `agent-core merge-proof ref`: the repo's default branch, one reader for the fleet.
-    BASE=$("$(dirname "$(readlink -f "$0")")/../../../../../.local/bin/agent-core" merge-proof ref .) || exit 1
+    BASE=$("$(dirname "$(readlink -f "$0")")/../../../../../.local/bin/agent-core" merge-proof ref .)
   fi
   [ -z "$BASE" ] && { echo "could not resolve a base branch; pass --base or explicit paths" >&2; exit 1; }
   MB=$(git merge-base HEAD "$BASE") || exit 1

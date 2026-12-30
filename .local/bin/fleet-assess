@@ -442,7 +442,7 @@ branch_merged() {
   [ -d "$dir" ] || return 0
   r="$(so_forge_remote "$dir")" || rc=$?
   case $rc in 0) MERGE_PROOF_REMOTE=${r%% *} ;; 1 | 2) ;; *) return 0 ;; esac   # unread forge: no claim, its message on stderr
-  base="$("$_fa_lib/../bin/agent-core" merge-proof ref "$dir")" || return 0   # the base branch_merged reads
+  base="$(MERGE_PROOF_REMOTE=$MERGE_PROOF_REMOTE "$_fa_lib/../bin/agent-core" merge-proof ref "$dir")" || return 0   # the base branch_merged reads
   git -C "$dir" rev-parse -q --verify "$2^{commit}" >/dev/null 2>&1 || return 0
   git -C "$dir" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || return 0
   tree="$(git -C "$dir" merge-tree --write-tree "$base" "$2" 2>/dev/null | awk 'NR==1')" || return 1

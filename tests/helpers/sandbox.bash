@@ -45,9 +45,6 @@ AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
 LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
 # The shared markdown renderer every preview pane goes through, same reason again.
 MD_RENDER_LIB="$REPO_ROOT/.local/lib/md-render.sh"
-# The merge-proof gate. Its OTHER consumer is the private overlay's `ticket` CLI, so
-# this suite is where the git-graph contract is pinned -- the private side has no bats
-# tier of its own, and an unpinned gate is one nobody notices going soft.
 # The shared release-git lib (what shipped / what is waiting / what is open). Its other
 # consumers are the private overlay's regen scripts, so -- like lab-feed.sh and the merge
 # proof above -- this suite is the only place its contract is pinned.
