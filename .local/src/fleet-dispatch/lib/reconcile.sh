@@ -143,7 +143,7 @@ sheet_pick() {
 # answered sheet says to one of its rows (sheet_pick), never SETTLE_SKIP_RE over the whole answer, so a "gm-4 drop"
 # there drops gm-4 alone: start retags it #ask/<sheet>, a gate the answer clears, so the row is gated work picks start
 # with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names); leave retags it
-# #ask/<sheet>/left, which no sheet asks about again and no state reads as stuck; drop drops it on the human's words;
+# #ask/<sheet>/left (a start on a line marked "leave, no start", which no worker takes, settles as a leave, ar-12198), which no sheet asks about again and no state reads as stuck; drop drops it on the human's words;
 # inbox, on a project line (#ask/<sheet>/project) alone, unfiles it to its project's Inbox, "reopen <id>" in its
 # drop; an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare
 # #ask/<sheet> (a start) reads dead only on an answer that names several options; that row goes on the next sheet too.

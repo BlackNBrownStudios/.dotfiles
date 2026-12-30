@@ -621,7 +621,7 @@ lab_states() {
 
 # ar-12198: start on a row no worker takes gated it #ask/<sheet> for good, the human's and live. Its line says no start,
 # so an answer of start settles as a leave.
-@test "route: an answer of start on a human-merge row's no-start line leaves it, and start on a startable line still starts (ar-12198)" {
+@test "route: an answer of start on a human-merge row's no-start line leaves it, and start on a plain line still starts (ar-12198)" {
   route_board
   row game agent gd-2 "- [ ] fix(game): the playtest auth code #tier/3 #needs/human-merge <!-- id:gd-2 -->"
   run cmd_route
@@ -632,9 +632,14 @@ lab_states() {
   run settle_answered_gates
   assert_success
   grep -q '#ask/sheet1/left <!-- id:gd-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
-  # NEGATIVE CONTROL: a line with no such mark keeps start
-  run grep -c '#ask/sheet1 <!-- id:gd-2' "$NOTES_FIXTURE/rows.game.agent"
-  assert_output 0
+  # NEGATIVE CONTROL: a startable line (no mark) answered start keeps its bare #ask/<sheet> gate
+  printf '%s\n' '- [ ] fix(game): ordinary #ask/sheet2/line <!-- id:gd-9 -->' >> "$NOTES_FIXTURE/rows.game.agent"
+  printf '%s\n' 'id: sheet2' 'status: answered' 'kind: approval' 'answered_by: human' 'answer: gd-9 start' \
+    'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' 'options: recs|start-all|sheet-all|leave-all' \
+    'context: Decision sheet terms: - gd-9 (leave): held' > "$HOME/.agent/asks/game/sheet2.md"
+  run settle_answered_gates
+  assert_success
+  grep -q '#ask/sheet2 <!-- id:gd-9' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
 }
 
 @test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {
