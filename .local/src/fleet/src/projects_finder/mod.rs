@@ -133,7 +133,7 @@ fn rows(stats: &str, ladder: &str, drafts: bool, p: &panel::Palette) -> String {
     let rows = sorted(stats, ladder, drafts);
     let w = rows
         .iter()
-        .map(|r| f(r, 1).chars().count())
+        .map(|r| crate::field(r, 1).chars().count())
         .max()
         .unwrap_or(0);
     let (head, acc) = if p.off.is_empty() {
@@ -148,39 +148,40 @@ fn rows(stats: &str, ladder: &str, drafts: bool, p: &panel::Palette) -> String {
         } else {
             " ".into()
         };
-        let mut c = if num(f(r, 4)) > 0 {
-            format!("{} open", num(f(r, 4)))
+        let mut c = if count(crate::field(r, 4)) > 0 {
+            format!("{} open", count(crate::field(r, 4)))
         } else {
             format!("{}clear{}", p.dim, p.off)
         };
-        if num(f(r, 5)) > 0 {
-            c += &format!("  {}!{}{}", p.err, num(f(r, 5)), p.off);
+        if count(crate::field(r, 5)) > 0 {
+            c += &format!("  {}!{}{}", p.err, count(crate::field(r, 5)), p.off);
         }
-        let col = if f(r, 2) == "draft" { p.dim } else { head };
+        let col = if crate::field(r, 2) == "draft" {
+            p.dim
+        } else {
+            head
+        };
         out += &format!(
             "{}\t{}\t{}\t{n} {col}{:<w$}{}\t {acc}{:<5}{}  {c}\n",
-            f(r, 0),
-            f(r, 1),
-            f(r, 10),
-            f(r, 1),
+            crate::field(r, 0),
+            crate::field(r, 1),
+            crate::field(r, 10),
+            crate::field(r, 1),
             p.off,
-            f(r, 2),
+            crate::field(r, 2),
             p.off
         );
     }
     out
 }
 
-fn f<'a>(r: &[&'a str], i: usize) -> &'a str {
-    r.get(i).copied().unwrap_or("")
-}
-
-fn num(s: &str) -> i64 {
+/// A count field: what does not parse is 0.
+fn count(s: &str) -> i64 {
     s.trim().parse::<i64>().unwrap_or(0)
 }
 
 /// The stats rows, drafts dropped unless asked, in the panel's order.
-fn sorted<'a>(stats: &'a str, ladder: &str, drafts: bool) -> Vec<Vec<&'a str>> {
+fn sorted<'a>(stats: &'a str, ladder: &str, drafts: bool) -> Vec<&'a str> {
     let l: Vec<&str> = ladder.split_whitespace().collect();
     let n = l.len();
     let rank = |s: &str| match l.iter().position(|x| *x == s) {
@@ -188,17 +189,15 @@ fn sorted<'a>(stats: &'a str, ladder: &str, drafts: bool) -> Vec<Vec<&'a str>> {
         Some(i) => n - 1 - i,
         None => n.saturating_sub(1),
     };
-    let mut rows: Vec<Vec<&str>> = stats
+    let mut rows: Vec<&str> = stats
         .lines()
-        .filter(|r| !r.is_empty())
-        .map(|r| r.split('\t').collect::<Vec<_>>())
-        .filter(|f| drafts || f.get(2) != Some(&"draft"))
+        .filter(|r| !r.is_empty() && (drafts || crate::field(r, 2) != "draft"))
         .collect();
     rows.sort_by(|a, b| {
-        (rank(f(a, 2)), -num(f(a, 4)), a.join("\t")).cmp(&(
-            rank(f(b, 2)),
-            -num(f(b, 4)),
-            b.join("\t"),
+        (rank(crate::field(a, 2)), -count(crate::field(a, 4)), *a).cmp(&(
+            rank(crate::field(b, 2)),
+            -count(crate::field(b, 4)),
+            *b,
         ))
     });
     rows
