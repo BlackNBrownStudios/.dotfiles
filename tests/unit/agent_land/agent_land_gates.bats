@@ -447,7 +447,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   protected_change 46 5
   run "$LAND" 42 --item cap
   assert_failure 1
-  asks | xargs -d '\n' grep -l '^status: pending' | xargs grep -q '^context: .*+slots: 5.* (change [0-9a-f]\{12\} of [^ ]*#42)$' || fail "$output"
+  asks | xargs -d '\n' grep -l '^status: pending' | xargs -d '\n' grep -q '^context: .*+slots: 5.* (change [0-9a-f]\{12\} of [^ ]*#42)$' || fail "$output"
   assert_equal "$(ask_count)" 2
   assert_equal "$(asks | xargs -d '\n' grep -h -e '^status:' -e '^closed_reason:' | sort | paste -sd'|')" 'closed_reason: superseded: the PR changed|status: cancelled|status: pending'
   # The protected edit gone, the ask left for it would approve nothing.
