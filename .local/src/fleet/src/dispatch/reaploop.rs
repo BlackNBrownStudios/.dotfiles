@@ -691,14 +691,15 @@ mod tests {
         let _mine = std::fs::File::create(&path).unwrap();
         assert_eq!(file_holders(&path), "", "this process is never named");
         // The child says it holds the file before the read, and holds it until its stdin closes.
-        let mut child = std::process::Command::new("sh")
-            .arg("-c")
-            .arg("exec 9<\"$0\"; echo held; read -r _")
-            .arg(&path)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = crate::spawn(
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg("exec 9<\"$0\"; echo held; read -r _")
+                .arg(&path)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped()),
+        )
+        .unwrap();
         let mut said = String::new();
         std::io::BufRead::read_line(
             &mut std::io::BufReader::new(child.stdout.take().unwrap()),
