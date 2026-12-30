@@ -855,7 +855,7 @@ pub fn project_hours(grid: &HourGrid, project: &str) -> ProjectHours {
 }
 
 /// How many lines a day record's `waiting` holds (nightly reds, needs, asks): the one count the
-/// web's WAITING tile and the TUI's day line both show, as a link to Home.
+/// Day page's waiting tile shows in both hubs; Home is where they are answered.
 pub fn waiting_total(rec: &Value) -> usize {
     ["main", "needs", "asks"]
         .iter()
