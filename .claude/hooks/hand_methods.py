@@ -76,7 +76,7 @@ CANCEL = re.compile(r"(?:^|[;&|(){}\s/])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:run
 REPO_ARG = re.compile(r"(?:(?:^|\s)(?:-R|--repo)(?:\s+|=)?|(?:^|[\s\"'])GH_REPO=|(?:^|[\s\"'])/?repos/)"
                       r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?=[\s/;&|)\"']|$)")
 # Each of the two calls; with the interpreter start and a cold row cache they stay under the
-# hook's 10 s timeout in .claude/settings.json.
+# hook's 10 s timeout in .claude/fleet/settings.json.
 LIVE_TIMEOUT = 3
 
 

@@ -25,7 +25,7 @@ make_placeholder_tree() {
   WT_SRT_MASKS=$MASKS
   run agent-core wt dirty-count "$WT"
   assert_output 0
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_success
 }
 

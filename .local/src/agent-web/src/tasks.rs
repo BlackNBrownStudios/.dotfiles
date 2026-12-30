@@ -71,13 +71,8 @@ fn row_json(r: &Read, t: &Row) -> Value {
 fn shown(r: &Read, q: &TasksQuery) -> Value {
     let rows = rows_of(r);
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
-    let (mut kept, mut table) = view.summary(&rows);
-    table::page(
-        &mut kept,
-        &mut table,
-        q.pg.parse().unwrap_or(1),
-        layout::page_rows("tasks"),
-    );
+    let (kept, mut table) =
+        view.shown_page(&rows, q.pg.parse().unwrap_or(1), layout::page_rows("tasks"));
     if let Some(first) = table.states.first_mut() {
         first.state = FIRST_CHIP.into();
         first.means = Some(hub_core::display::Shown::note(FIRST_MEANS));

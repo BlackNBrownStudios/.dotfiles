@@ -36,21 +36,21 @@ wt_scan_open() {
   [ "$#" -eq 0 ] || agent-core wt scan-warm "$WT_SCAN_FILE" "$@"
 }
 
-# wt_work_reason_fetched <path> -- wt_work_reason, asked again after a pruned fetch of its repo when
+# wt_work_reason_fetched <path> -- `agent-core wt work-reason`, asked again after a pruned fetch of its repo when
 # the first answer kept the work (rc 1) and that repo was not tried this run, so only a tree the
 # remote-branch rule could still clear waits on the network. `reap` and `done` judge through this;
 # gc fetches every repo up front, and the picker never fetches.
 wt_work_reason_fetched() {
   local reason rc main
-  reason=$(wt_work_reason "$1")
+  reason=$(agent-core wt work-reason "$1")
   rc=$?
   if [ "$rc" -eq 1 ] && main=$(main_checkout "$1" 2>/dev/null) &&
     ! grep -qxF "$main" <<<"${WT_FETCHED_REPOS-}"; then
     wt_fetch_pruned "$main"
-    reason=$(wt_work_reason "$1")
+    reason=$(agent-core wt work-reason "$1")
     rc=$?
   fi
   [ -z "$reason" ] || printf '%s\n' "$reason"
   return "$rc"
 }
-# Rust or bash: Bash: sourced to export the fetch record into the calling shell (under 40 code lines); its logic moves to Rust with worktree-state.sh (P7b) | carried by: P7b | system: dispatch
+# Rust or bash: Bash: sourced to export the fetch record into the calling shell (under 40 code lines), over host_creds' credential glue; the reasons it asks are `agent-core wt` (P7b) | carried by: stays | system: dispatch

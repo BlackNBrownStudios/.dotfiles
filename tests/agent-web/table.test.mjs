@@ -643,7 +643,7 @@ const LISTS_PENDING = 0;
 const OFF_TABLE_ALLOW = {
   "fleet.js": { n: 4, kind: "breakdown+detail", why: "a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner" },
   "outbox.js": { n: 1, kind: "legend", why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
-  "setrow.js": { n: 1, kind: "detail", why: "setPanel: Flow's intake and dispatch keys and Switches' mode and lease are controls with a form in each, a fixed set with no view to change; Settings' Fleet and Bars are shared tables" },
+  "setrow.js": { n: 1, kind: "detail", why: "setTable: Flow's intake and dispatch keys are controls with a form in each, a fixed set with no view to change; Settings' Fleet and Holds are shared tables" },
   "watch.js": { n: 2, kind: "detail", why: "one session's PRs and blockers, detail of its card on Sessions" },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;

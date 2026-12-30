@@ -8,9 +8,9 @@ use crate::cache::EventCache;
 use axum::extract::{Query, State};
 use axum::Json;
 use hub_core::flow::gates;
-use hub_core::intake_trace::{self, Gathered, Line, DAYS_DEFAULT, DAYS_MAX};
+use hub_core::intake_trace::{self, Gathered, DAYS_DEFAULT, DAYS_MAX};
 use hub_core::session_actions::System;
-use hub_core::table::{self, Keys};
+use hub_core::table::Keys;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -60,14 +60,8 @@ impl Cache {
 
 /// The page of rows the view keeps, Intake's `layout::page_rows` a page.
 fn shown(g: &Gathered, q: &HashMap<String, String>) -> Value {
-    let k = Keys::of(q, "it");
-    let (mut rows, mut table) = k.view::<Line>().summary(&g.lines);
-    table::page(
-        &mut rows,
-        &mut table,
-        k.page(),
-        hub_core::layout::page_rows("intake"),
-    );
+    let (rows, table) =
+        Keys::of(q, "it").shown_page(&g.lines, hub_core::layout::page_rows("intake"));
     json!({
         "rows": rows,
         "errors": g.errors,

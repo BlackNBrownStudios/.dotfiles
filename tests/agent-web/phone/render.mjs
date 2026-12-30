@@ -45,7 +45,7 @@
 // tab with one reports it.
 // The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
 // one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
-// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
+// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night) is cards; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
@@ -91,7 +91,7 @@ const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !impo
 // table on a tab is its own entry (`name`), scrolled to so its screenshot shows it.
 const DATA_ROW = "tr:has(> td):not(.tfilters)";
 const TABS = [
-  { tab: "home", row: `#home tr.jr` },
+  { tab: "home", row: `#home tr.jr`, cards: ["#home-night"] },
   { tab: "reports", row: `#reports tr.wr` },
   { tab: "flow", row: `#flow tr[data-key]` },
   { tab: "tasks", row: `#tasks tr.jr` },
@@ -102,7 +102,7 @@ const TABS = [
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
-  { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
+  { tab: "infra", inner: "jobs", row: `#jobs tr[data-key]` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr[data-key]` },
   { tab: "infra", inner: "tests", name: "infra-tests", row: `#ci-tests [data-tbl="t"] tr[data-key]` },
@@ -311,7 +311,7 @@ async function renderTab(browser, spec, page0) {
     if (spec.name) await page.locator(spec.row).first().scrollIntoViewIfNeeded();
     const { badText, uncued, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row, tapPx: TAP_PX });
     Object.assign(result, numbers);
-    if (!wide) result.cards = await page.evaluate(rowCards, { row: spec.row, strip: control });
+    if (!wide) result.cards = await page.evaluate(rowCards, { row: spec.row, cards: spec.cards || [], strip: control });
     if (badText) seen.errors.push(`a fixture field is missing: the page shows "${badText}"`);
     for (const u of uncued) seen.errors.push(`${u} scrolls sideways with no cue (web-kit .kb-scroll)`);
   } catch (e) {
@@ -355,7 +355,7 @@ function openedCard() {
 
 // Runs in the page: what is wrong with the record cards of the shown tables (the header comment's row card check), one
 // line per fault and table. `strip` is the --control breakage: the class taken off before the look is read.
-function rowCards({ row: selector, strip }) {
+function rowCards({ row: selector, cards, strip }) {
   const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest("details:not([open])"); };
   if (strip) for (const e of document.querySelectorAll(".kb-rowcard")) e.classList.remove("kb-rowcard");
   const near = (a, b) => Math.abs(a - b) <= 1;
@@ -401,6 +401,11 @@ function rowCards({ row: selector, strip }) {
         if (look.backgroundColor === "rgba(0, 0, 0, 0)" || !parseFloat(look.borderTopLeftRadius)) faults.add(`the state "${status.textContent.trim()}" is not a pill`);
         at.push([box.right - b.right, b.top - box.top]);
       }
+      // A state word (a PR's PASS, FAIL, PENDING) marked data-whole is never cut: not ellipsized, not past its fact's edge.
+      for (const w of tr.querySelectorAll("[data-whole]")) {
+        const fact = w.closest("[data-role=glance]") || w, wb = w.getBoundingClientRect(), fb = fact.getBoundingClientRect();
+        if (wb.width && (w.scrollWidth > w.clientWidth + 1 || wb.right > fb.right + 0.5)) faults.add(`a state word is cut: "${w.textContent.trim().slice(0, 40)}" (${Math.round(w.scrollWidth)}/${Math.round(w.clientWidth)} wide, right ${Math.round(wb.right)} of ${Math.round(fb.right)})`);
+      }
       if (!tr.classList.contains("tx") && facts.length) {
         const mids = facts.map((e) => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
         if (mids.some((m) => !near(m, mids[0])) || facts.some((e) => e.getBoundingClientRect().height > 30)) faults.add("the facts take more than one line");
@@ -412,6 +417,9 @@ function rowCards({ row: selector, strip }) {
   }
   const first = [...document.querySelectorAll(selector)].find(shown);
   if (first && !first.matches(".kb-rowcard")) out.push("the first record is not a row card");
+  // A list the tab must draw as cards (`cards`: Home's Since last night) is a stamped table, so a return
+  // to hairline rows is caught and not just left out of the lists above.
+  for (const sel of cards) if (!document.querySelector(`${sel}.tphone tr[data-phone=row]`)) out.push(`${sel} is not drawn as row cards`);
   return out;
 }
 

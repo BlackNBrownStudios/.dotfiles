@@ -76,6 +76,10 @@ impl Fold {
     }
 }
 
+/// The chart hues, by slot; a row past them, or an Other row, takes `OTHER`.
+pub const SLOTS: [&str; 4] = ["c1", "c2", "c3", "c4"];
+pub const OTHER: &str = "c-other";
+
 /// A colour by what it means: plain, muted, a label, or a verdict.
 #[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -215,6 +219,9 @@ pub struct Ctl {
     /// A pick's choices, worded, the one in force `on` (a project's focus).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub opts: Vec<Opt>,
+    /// The web draws it in place of the cell's value: a setting's editor, which shows the value.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sole: bool,
 }
 
 /// A triage control; the hubs supply its form and action-table execution.
@@ -269,6 +276,7 @@ impl Ctl {
             intake: vec![],
             flip: None,
             opts: vec![],
+            sole: false,
         }
     }
 }
@@ -412,6 +420,9 @@ pub struct Col {
     /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pill: bool,
+    /// A table with no view's title column: the web stamps its rows as phone cards under it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
 }
 
 impl Col {
@@ -445,6 +456,11 @@ impl Col {
     /// A state word, drawn as a pill on the web.
     pub fn pill(self) -> Col {
         Col { pill: true, ..self }
+    }
+
+    /// The title of a table with no view (a view's summary names its own).
+    pub fn lead(self) -> Col {
+        Col { lead: true, ..self }
     }
 
     /// Takes the room the other columns leave, never under `least`.
@@ -603,6 +619,8 @@ pub enum Unit {
     #[default]
     Usd,
     Ms,
+    Count,
+    Hours,
     None,
 }
 

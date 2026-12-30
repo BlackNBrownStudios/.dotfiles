@@ -14,13 +14,15 @@ use hub_core::intake_trace::{self, Hour};
 use hub_core::pass_health::Pass;
 use hub_core::queue::Queue;
 use hub_core::settings_page::{Page, ProjectRow};
+use hub_core::settings_rows::{setting_rows, SettingRow};
+use hub_core::settings_view;
 use hub_core::view::{Part, Section};
 use ratatui::text::Line;
 use serde_json::Value;
 
+use crate::fit::{clip_line, wrap};
 use crate::fmt::Palette;
 use crate::pagedraw::Draw;
-use crate::settingstab::{failed, groups, hint};
 
 /// Each Flow section a panel holds as (section, the rail link it draws under), as
 /// `hub_core::layout`'s flow sections and agent-web's `queue.js` name them: the intake link's
@@ -186,17 +188,37 @@ fn spliced<const N: usize>(
     out
 }
 
-/// The registry groups drawn on the `inner` panel, or why there are none.
+/// The keys of the registry groups the `inner` panel draws, on Settings' key table, or why there
+/// are none.
 fn registry(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let rows = setting_rows(&page.groups, inner);
     let why = match &page.error {
         Some(why) => why.full().to_string(),
-        None => match groups(page, inner, p, w) {
-            g if !g.is_empty() => return g,
-            _ if inner == "intake" => "No intake or queue group in the settings registry.".into(),
-            _ => format!("No {inner} group in the settings registry."),
-        },
+        None if rows.is_empty() && inner == "intake" => {
+            "No intake or queue group in the settings registry.".into()
+        }
+        None if rows.is_empty() => format!("No {inner} group in the settings registry."),
+        None => {
+            let kept: Vec<&SettingRow> = rows.iter().collect();
+            let mut out = Draw::plain(p, w).parts_lines(&settings_view::keys(&kept, None));
+            out.push(Line::raw(""));
+            return out;
+        }
     };
     vec![failed(&why, p, w), Line::raw("")]
+}
+
+/// Where a part is changed or drawn instead: dim, wrapped to `w` so a narrow terminal keeps it all.
+fn hint(text: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    wrap(&words, " ", w.max(20))
+        .into_iter()
+        .map(|l| clip_line(Line::styled(l, p.dim()), w))
+        .collect()
+}
+
+fn failed(why: &str, p: Palette, w: usize) -> Line<'static> {
+    clip_line(Line::styled(why.to_string(), p.bad()), w)
 }
 
 #[cfg(test)]
@@ -321,11 +343,15 @@ mod tests {
             !s.contains("admitted,"),
             "today's counts are the link's: {s}"
         );
+        let row = s
+            .lines()
+            .find(|l| l.contains("queue.HANDOFF_KEEP_D"))
+            .unwrap();
+        assert!(row.contains("Queue") && row.contains("14"), "{s}");
         assert!(
-            s.contains("QUEUE  1 settings") && s.contains("queue.HANDOFF_KEEP_D"),
-            "{s}"
+            !s.contains("pace.RESERVE_PCT"),
+            "Fleet's group is Settings': {s}"
         );
-        assert!(!s.contains("PACE"), "Fleet's group is Settings': {s}");
         assert!(
             !s.contains("dispatch.FILL_MAX"),
             "dispatch's group is its own panel's: {s}"
@@ -428,10 +454,8 @@ mod tests {
                 .any(|l| l.contains("home/finance") && l.contains("off")),
             "finance is off: {s}"
         );
-        assert!(
-            s.contains("DISPATCH  1 settings") && s.contains("dispatch.FILL_MAX"),
-            "{s}"
-        );
+        let row = s.lines().find(|l| l.contains("dispatch.FILL_MAX")).unwrap();
+        assert!(row.contains("Dispatch") && row.contains('4'), "{s}");
         assert!(s.contains("CONTROLS (4 projects)"), "{s}");
         assert!(
             s.contains("home/finance") && s.contains("until 12-01 14:30"),
@@ -442,7 +466,10 @@ mod tests {
             !s.contains("LAST ") && !s.contains("queue.HANDOFF_KEEP_D"),
             "{s}"
         );
-        assert!(!s.contains("PACE") && !s.contains("bnb/shape-city"), "{s}");
+        assert!(
+            !s.contains("pace.RESERVE_PCT") && !s.contains("bnb/shape-city"),
+            "{s}"
+        );
     }
 
     #[test]

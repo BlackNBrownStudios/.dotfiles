@@ -18,6 +18,7 @@ use hub_core::session_actions::System;
 use hub_core::settings_live::{self, Live};
 use hub_core::settings_page::{self, Event, Page, ProjectsGroup};
 use hub_core::settings_rows::{setting_rows, DispatchSwitches, IntakeSwitches};
+use hub_core::settings_view;
 use hub_core::table::{Keys, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -81,10 +82,8 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
 /// and here: Settings' Fleet (settings.js), Flow's intake link (intake.js) and dispatch
 /// link (dispatch.js), Settings' Holds (settings-live.js) and Recent changes
 /// (settings.js).
-const FLEET_PRE: &str = "f";
 const INTAKE_PRE: &str = "gb";
 const DISPATCH_PRE: &str = "dp";
-const HOLDS_PRE: &str = "h";
 const RECENT_PRE: &str = "ch";
 
 /// One switch table cut to the view `pre`'s keys ask for and paged at `section`'s size: the rows
@@ -98,29 +97,10 @@ fn cut<R: Row + Serialize>(
     Keys::of(q, pre).page_json(rows, layout::page_rows(section))
 }
 
-/// A switch table cut to the view `pre`'s keys ask for and paged at `section`'s size, for a panel
-/// hub-core describes: the rows it keeps and the view that drew them.
-fn view_cut<'a, R: Row>(
-    rows: &'a [R],
-    q: &HashMap<String, String>,
-    pre: &str,
-    section: &str,
-) -> (Vec<&'a R>, hub_core::table::Summary) {
-    let keys = Keys::of(q, pre);
-    let (mut kept, mut table) = keys.view::<R>().summary(rows);
-    hub_core::table::page(
-        &mut kept,
-        &mut table,
-        keys.page(),
-        layout::page_rows(section),
-    );
-    (kept, table)
-}
-
 /// Flow's gates, described once (`hub_core::flow::gates`): the boards cut to the view the `gb`
 /// keys ask for, in `page` (the table's view rides on it).
 fn gates_shown(g: &ProjectsGroup, rows: &[IntakeSwitches], q: &HashMap<String, String>) -> Value {
-    let (kept, table) = view_cut(rows, q, INTAKE_PRE, "flow/gates");
+    let (kept, table) = Keys::of(q, INTAKE_PRE).shown_page(rows, layout::page_rows("flow/gates"));
     let kept: Vec<_> = kept.iter().map(|r| &r.0).collect();
     let section = gates::gates(&kept, rows.len(), g.error.as_ref(), Some(table));
     json!({ "page": [section] })
@@ -133,7 +113,8 @@ fn controls_shown(
     rows: &[DispatchSwitches],
     q: &HashMap<String, String>,
 ) -> Value {
-    let (kept, table) = view_cut(rows, q, DISPATCH_PRE, "flow/controls");
+    let (kept, table) =
+        Keys::of(q, DISPATCH_PRE).shown_page(rows, layout::page_rows("flow/controls"));
     let kept: Vec<_> = kept.iter().map(|r| &r.0).collect();
     let section = controls::controls(
         &kept,
@@ -157,20 +138,25 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     })
 }
 
-/// The registry page as Settings and Flow draw it: Fleet's keys one table cut to its view (`f`
-/// keys), and `groups` only the sections Flow's link panels draw, so no key rides
-/// twice. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
+/// The registry page as Settings and Flow draw it: Fleet described once (`settings_view::fleet`,
+/// its keys cut to the view the `f` keys ask for) in `page`, the keys it keeps in `items` for their
+/// editors, and `groups` only the sections Flow's link panels draw, so no key rides twice. Its
+/// `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
 fn page_shown(p: &Page, q: &HashMap<String, String>) -> Value {
     let flow: Vec<_> = p
         .groups
         .iter()
         .filter(|g| matches!(&*g.inner, "intake" | "dispatch"))
         .collect();
+    let rows = setting_rows(&p.groups, "fleet");
+    let (kept, view) = Keys::of(q, settings_view::FLEET_PRE)
+        .shown_page(&rows, layout::page_rows("settings/fleet"));
     json!({
         "error": p.error,
         "tally": p.tally,
         "groups": flow,
-        "fleet": cut(&setting_rows(&p.groups, "fleet"), q, FLEET_PRE, "settings/fleet"),
+        "items": kept.iter().map(|r| &r.item).collect::<Vec<_>>(),
+        "page": [settings_view::fleet(p, &kept, Some(view))],
     })
 }
 
@@ -211,9 +197,9 @@ pub async fn live_read() -> Result<Arc<Live>, String> {
     LIVE.get((), off(|| settings_live::read(&System))).await
 }
 
-/// The switches and the holds cut to the view the query asks for. `held` names
-/// every hold in force whatever the view shows, so a hold's toast says what it replaced and a
-/// standing hold warns the Switches head even when a search hides it.
+/// The switches, and Switches described once (`settings_view::switches`, the holds cut to the view
+/// the `h` keys ask for) in `page`. `held` names every hold in force whatever the view shows, so a
+/// hold's toast says what it replaced; the page reads them all for the Switches head.
 fn live_shown(l: &Live, q: &HashMap<String, String>) -> Result<Value, String> {
     let mut v = serde_json::to_value(l).map_err(|e| e.to_string())?;
     let held: Vec<Value> = l
@@ -222,10 +208,14 @@ fn live_shown(l: &Live, q: &HashMap<String, String>) -> Result<Value, String> {
         .iter()
         .map(|r| json!({ "resource": r.resource, "by": r.by, "until": r.until, "level": r.level }))
         .collect();
-    let holds = cut(&l.holds.rows, q, HOLDS_PRE, "settings/holds");
-    v["holds"]["rows"] = holds["rows"].clone();
-    v["holds"]["table"] = holds["table"].clone();
-    v["holds"]["held"] = held.into();
+    let (kept, view) = Keys::of(q, settings_view::HOLDS_PRE)
+        .shown_page(&l.holds.rows, layout::page_rows("settings/holds"));
+    v["page"] = serde_json::to_value(settings_view::switches(l, &kept, Some(view)))
+        .map_err(|e| e.to_string())?;
+    if let Some(h) = v["holds"].as_object_mut() {
+        h.remove("rows");
+        h.insert("held".into(), held.into());
+    }
     Ok(v)
 }
 
@@ -356,8 +346,14 @@ mod tests {
     #[test]
     fn the_holds_take_their_own_view_and_held_keeps_every_hold() {
         let v = live_shown(&live(), &q(&[("hq", "by:agent-3")])).unwrap();
-        assert_eq!(names(&v["holds"], "resource"), ["gpu"]);
-        assert_eq!(v["holds"]["table"]["total"], 2);
+        let holds = &v["page"][2]["parts"][1];
+        assert_eq!(holds["rows"].as_array().map(Vec::len), Some(1));
+        assert_eq!(holds["rows"][0]["cells"][0]["v"], "gpu");
+        assert_eq!(holds["view"]["total"], 2);
+        assert!(
+            v["holds"].get("rows").is_none(),
+            "the description owns the rows"
+        );
         assert_eq!(
             v["holds"]["held"].as_array().unwrap().len(),
             2,
@@ -430,9 +426,14 @@ mod tests {
             ..Page::default()
         };
         let v = page_shown(&p, &q(&[("fq", "section:hooks")]));
-        assert_eq!(names(&v["fleet"], "key"), ["hook.B", "hook.C"]);
-        assert_eq!(v["fleet"]["table"]["total"], 3);
-        assert_eq!(v["fleet"]["rows"][0]["section"]["text"], "Hooks");
+        assert_eq!(
+            names(&json!({ "rows": v["items"] }), "key"),
+            ["hook.B", "hook.C"]
+        );
+        let fleet = &v["page"][0]["parts"][1];
+        assert_eq!(fleet["view"]["total"], 3);
+        assert_eq!(fleet["rows"][0]["key"], "hook.B");
+        assert_eq!(fleet["rows"][0]["cells"][1]["v"], "Hooks");
         assert!(v.get("bars").is_none());
         let ids: Vec<_> = v["groups"]
             .as_array()
