@@ -25,7 +25,7 @@ impl FeedRow {
 
     /// An agent-board row nobody has started, what the tiers line's Open and the hub's OPEN tile count.
     pub(super) fn unstarted(&self) -> bool {
-        self.on_agent_board() && unstarted(&self.state, self.group.as_ref())
+        self.on_agent_board() && unstarted(self.state, self.group.as_ref())
     }
 
     /// Counted in the feed's `totals.open`: a human-lane row that is open or doing, never an
