@@ -40,7 +40,7 @@ load 'common'
 
 # 2026-11-20: about 800 of a week's 1715 from: human items were sessions' own --running records, so
 # `human` did not mean the human asked (ar-4154).
-@test "add --running is from session in a Claude session, item:<slug> in a queue item's, human only at a terminal or with --want; an ask: item files no story row" {
+@test "add --running is from session in a Claude session, item:<slug> in a queue item's, over fleet-host-run too, human only at a terminal or with --want; an ask: item files no story row" {
   story_notes
   CLAUDE_CODE_SESSION_ID=s1 "$AQ" add --project level --running --slug hand-own "chore(x): its own work" >/dev/null
   [ "$(field "$(item running hand-own)" from)" = session ]
@@ -64,10 +64,7 @@ load 'common'
   [ -n "$(field "$(item running hand-own)" row)" ]
   run "$AQ" add --project level --from ask: --slug bad "x"
   assert_failure; assert_output --partial "--from is human, session,"
-}
-
-@test "add --running through fleet-host-run is from the agent that ran it: the worker finds no claude above sshd, only the forwarded ids (ar-11257)" {
-  story_notes
+  # Through fleet-host-run (ar-11257): the worker finds no claude above sshd, only the forwarded ids.
   export FLEET_HOST=workstation FLEET_HOSTS_JSON='{"name":"hp-victus","dest":"u@hp","port":22}'
   # the worker: sshd drops the caller's env, and agent-panel there finds no claude above the call, so its kind is the human's
   stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
