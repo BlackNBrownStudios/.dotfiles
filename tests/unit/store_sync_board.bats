@@ -367,7 +367,7 @@ STUB
   [ "$(wc -l < "$SANDBOX/aq.log")" = 2 ]
 }
 
-# ar-10171: plan_epic_propose filed ar-10161 for the kblab plan, razer took ar-10161 the same second, and the
+# ar-10171: plan-epic-propose filed ar-10161 for the kblab plan, razer took ar-10161 the same second, and the
 # merge moved ours to ar-10162, leaving the plan's epic: line on razer's telemetry row. The epic row's
 # #plan/<slug> tag names its plan, so that plan follows; another plan naming the old id stays.
 @test "a renumbered epic's plan names the new id on its epic: line, and another plan on the old id stays" {

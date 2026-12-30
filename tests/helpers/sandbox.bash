@@ -56,8 +56,6 @@ GIT_RELEASE_LIB="$REPO_ROOT/.local/lib/git-release.sh"
 MD_SPLICE_LIB="$REPO_ROOT/.local/lib/md-splice.sh"
 # The chain event writer agent-queue, fleet-dispatch and agent-land share, same reason again.
 CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
-# The plan checklist and `epic:` reader agent-queue and fleet-sessions share, same reason again.
-PLAN_PHASES_LIB="$REPO_ROOT/.local/lib/plan-phases.sh"
 # The fleet worker roster wt and fleet-dispatch share. No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
 FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
@@ -66,7 +64,7 @@ FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
 AGENT_STORE_LIB="$REPO_ROOT/.local/lib/agent-store.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_SH EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB AGENT_STORE_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_SH EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB AGENT_STORE_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite

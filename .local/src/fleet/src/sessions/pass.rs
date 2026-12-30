@@ -34,7 +34,7 @@ pub struct Pass<'a> {
     /// Where the shared bash libs are. One rule is still read from them: a branch's dirty and ahead
     /// paths (fleet-worker-panel.sh).
     pub lib_dir: &'a str,
-    /// The tag ERE of a board row that waits on a gate (plan-phases.sh BOARD_GATED_RE).
+    /// The tag ERE of a board row that waits on a gate (planlinks::BOARD_GATED_RE).
     pub gated_re: &'a str,
 }
 

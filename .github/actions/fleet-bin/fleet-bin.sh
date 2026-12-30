@@ -56,7 +56,6 @@ inputs() {
 .local/lib/human-ask.sh
 .local/lib/judge.sh
 .local/lib/main-state.sh
-.local/lib/plan-phases.sh
 .local/lib/pr-ci.sh
 .local/lib/scratch.sh
 .local/lib/triage-routes.sh

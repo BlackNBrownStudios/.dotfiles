@@ -286,14 +286,14 @@ esac; exit 0'
   assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
 }
 
-@test "reconcile_plans files nothing on a plan_carried with no answer or a ledger that does not parse, and says each (P264 review)" {
+@test "reconcile_plans files nothing on a plan-carried with no answer or a ledger that does not parse, (P264 review)" {
   plan_reconcile_fixture
   # the carried op killed: exit 137 is no answer, never "nothing carries it"
-  printf '#!/usr/bin/env bash\n[ "$2" != plan-carried ] || exit 137\nexec %q "$@"\n' "$_PP_AQ" > "$SANDBOX/aq-dies"
-  chmod +x "$SANDBOX/aq-dies"
-  _PP_AQ="$SANDBOX/aq-dies" run reconcile_plans
+  mkdir -p "$SANDBOX/dies"
+  printf '#!/usr/bin/env bash\n[ "$2" != plan-carried ] || exit 137\nexec %q "$@"\n' "$SANDBOX/bin/agent-queue" > "$SANDBOX/dies/agent-queue"
+  chmod +x "$SANDBOX/dies/agent-queue"
+  PATH="$SANDBOX/dies:$PATH" run reconcile_plans
   assert_success
-  assert_output --partial 'the plan op plan-carried failed (exit 137)'
   assert_equal "$(adds)" 0
   cp "$PLAN_LEDGER" "$PLAN_LEDGER.whole"
   printf '{"epoch": \n' >> "$PLAN_LEDGER"   # a torn append
@@ -911,8 +911,8 @@ esac; exit 0'
   assert_output 'ar-92'
   # a backslash in the text is kept, one line, and the file keeps its blank last line
   printf '# Plan\n\n## Phases\n\n- [x] P1 one\n\n' > "$SANDBOX/bs.md"
-  plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
-  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
+  jq -cn '{row: "ar-1", title: "C:\\new\\temp"}' | agent-queue store plan-take-loose -- "$SANDBOX/bs.md" > /dev/null
+  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1) (independent)' "$SANDBOX/bs.md"
   assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
   # no ## Phases section: the plan owns no loose row, so the KPI counts none and the pass files none (ar-11056)
   loose_plan

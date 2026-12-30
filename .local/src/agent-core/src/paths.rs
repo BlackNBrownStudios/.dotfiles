@@ -136,6 +136,21 @@ pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Every regular file under `dir` whose name `keep` takes. Symlinks are not followed.
+pub fn walk(dir: &Path, keep: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let unread = |e: std::io::Error| format!("{}: unreadable ({e})", dir.display());
+    for entry in std::fs::read_dir(dir).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
+        let kind = entry.file_type().map_err(unread)?;
+        if kind.is_dir() {
+            walk(&entry.path(), keep, out)?;
+        } else if kind.is_file() && entry.file_name().to_str().is_some_and(keep) {
+            out.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
 /// The files directly under `dir` whose name `keep` passes, sorted by path; none when it cannot be
 /// read.
 pub fn files_named(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {

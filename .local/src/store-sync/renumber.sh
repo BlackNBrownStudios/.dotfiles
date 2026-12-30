@@ -98,13 +98,14 @@ waits_on_renumbered() {
 }
 
 # follow_plans <project> <old> <new> <merge> <epics> <this side's row> <the other host's row>: the plans that name the
-# renumbered row, by the `epic:` line of its <epics> or a phase line's row mark, name its new id (plan_row_follow), so none
+# renumbered row, by the `epic:` line of its <epics> or a phase line's row mark, name its new id (agent-queue store plan-row-follow), so none
 # points at the other host's row on the old id (ar-10171). A line that could be either row's is said, never guessed. rc 1
 # when a rewrite failed, so the merge is read again; a host with no plan store says so for a row a plan is known to name.
 follow_plans() {
   local p="$1" x="$2" y="$3" m="$4" said out rc=0 f any=
-  # a subshell: the plan reader's load stays out of this shell
-  out=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/plan-phases.sh" && plan_row_follow "$x" "$y" "$5" "$6" "$7" 2>&1) || rc=$?
+  # agent-queue finds the plans itself; 2 for no plan store, 127 for no build
+  out=$(agent-queue store plan-row-follow --epics "$5" --ours "$6" --theirs "$7" -- "$x" "$y" 2>&1) || rc=$?
+  [ "$rc" -ne 127 ] || rc=2
   while IFS=$'\t' read -r said f; do
     any=1
     case "$said" in

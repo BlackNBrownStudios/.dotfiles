@@ -44,6 +44,7 @@ pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;
+pub mod planrules;
 pub mod plans;
 pub mod pmap;
 pub mod pr_ci;

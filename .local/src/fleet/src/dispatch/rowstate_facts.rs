@@ -30,7 +30,7 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
     }
     let list = |name| var(name).split_whitespace().map(String::from).collect();
     let mut facts = Facts {
-        gated: gated_rows(&r.board, &var("BOARD_GATED_RE")),
+        gated: gated_rows(&r.board, crate::planlinks::BOARD_GATED_RE),
         story: story(&r.items),
         linked: r.linked,
         items: r.items,

@@ -1,0 +1,239 @@
+//! `agent-queue plan-approved`: the Claude hook on an approved ExitPlanMode (PostToolUse; a rejected
+//! plan is a failed call, so it never fires). One line in the approved-plan ledger, so a plan's open
+//! phases reach the queue after its session is gone (fleet-dispatch reap, reconcile_plans), and a plan
+//! with more than one open phase has its chain filed at once (`chain`). filePath is the plan's real
+//! path, which differs per account (~/.claude-bnb/plans, ~/.claude/plans). A headless run has no
+//! human to approve, so it earns no line (ar-6692). Fails open: nothing here may get in the way of
+//! the session that just got its plan approved; each notice goes out as one JSON document at the end.
+
+use super::planfile;
+use super::planstandard::{hook_out, plan_project};
+use super::story::{Notes, Real};
+use crate::json::{self, Value};
+use crate::plans;
+use crate::signals;
+use crate::store::caller::Caller;
+use project_map::Registry;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+const CHAIN_LOCK_TRIES: &str = "2"; // mechanism: two tries of two 10 s lock waits, 40 s, under CHAIN_ADD_TIMEOUT
+const CHAIN_ADD_TIMEOUT: &str = "60"; // mechanism: the add's hard bound, half the hook's 120 s timeout in settings.json
+
+/// One approval: the plan, where it is logged and who approved it.
+pub struct Approval<'a> {
+    pub plan: String,
+    pub project: String,
+    /// The notes board of `project` an `epic: new` is proposed on, empty when it has none.
+    pub board: String,
+    pub session: String,
+    pub ledger: PathBuf,
+    pub caller: &'a Caller,
+    pub notes: &'a dyn Notes,
+    /// Runs `agent-queue add` with these words: its exit, its output (stderr with it), its seconds and
+    /// whether a signal reached the hook meanwhile.
+    pub add: &'a dyn Fn(&[&str]) -> Added,
+}
+
+/// What a chain add gave back: its exit, its output, its seconds, and whether a signal reached the hook.
+pub type Added = (i32, String, u64, bool);
+
+/// `agent-queue plan-approved`: the hook JSON on stdin, its notices on stdout.
+pub fn main(_args: &[String]) -> i32 {
+    let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+    let v = json::parse(&input).unwrap_or(Value::Null);
+    let Some(plan) = plan_path(&v) else { return 0 };
+    let plan = plan.as_str();
+    let caller = Caller::load();
+    if caller.headless {
+        return 0;
+    }
+    let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
+    let cwd = s("cwd");
+    let text = plans::read(plan).unwrap_or_default();
+    let reg = Registry::load();
+    let project = reg.as_ref().and_then(|r| plan_project(&text, r)).unwrap_or_else(|| {
+        let at = Some(cwd.clone()).filter(|c| !c.is_empty()).or_else(|| crate::env_set("PWD"));
+        project_map::project_for_path(&at.unwrap_or_default())
+    });
+    let board = reg.as_ref().and_then(|r| r.board(&project)).unwrap_or_default();
+    let ledger = crate::env_set("PLAN_LEDGER")
+        .map_or_else(|| agent_core::store::path("plans").join("approved.jsonl"), PathBuf::from);
+    let a = Approval { plan: plan.into(), project, board, session: s("session_id"), ledger, caller: &caller, notes: &Real, add: &run_add };
+    a.line("plan", &[("cwd", Value::Str(cwd))]);
+    let said = approve(&a);
+    if !said.is_empty() {
+        println!("{}", hook_out("PostToolUse", &[("additionalContext", &format!("plan-approved: {}", said.join(" ")))]));
+    }
+    0
+}
+
+/// The approved plan's file: the real path the hook's response names, none for a subagent's plan or a
+/// file that is not there.
+fn plan_path(v: &Value) -> Option<String> {
+    let r = v.at("tool_response");
+    let p = match r.at("isAgent") {
+        Value::Bool(true) => "",
+        _ => r.at("filePath").as_str().unwrap_or(""),
+    };
+    Path::new(p).is_file().then(|| p.to_string())
+}
+
+/// `agent-queue add` bounded well under the hook's 120 s timeout (ar-9990), a signal recorded so the
+/// add's own outcome is still logged when the human interrupts the approval (ar-10005).
+fn run_add(words: &[&str]) -> Added {
+    use std::os::unix::process::ExitStatusExt;
+    signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
+    let exe = crate::front::own_exe().map_or("agent-queue".into(), |p| p.display().to_string());
+    let t0 = Instant::now();
+    let out = crate::output(
+        Command::new("timeout")
+            .args(["-k", "5", CHAIN_ADD_TIMEOUT, &exe, "add"])
+            .args(words)
+            .env("AGENT_QUEUE_START", "0")
+            .env("AGENT_QUEUE_PLAN_LOCK_TRIES", CHAIN_LOCK_TRIES)
+            .stdin(std::process::Stdio::null()),
+    );
+    let secs = t0.elapsed().as_secs();
+    let (rc, text) = match out {
+        Ok(o) => {
+            let rc = o.status.code().unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0));
+            (rc, format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+        }
+        Err(e) => (127, e.to_string()),
+    };
+    (rc, text.trim_end().to_string(), secs, signals::caught().is_some())
+}
+
+impl Approval<'_> {
+    /// One line in the ledger (`file` "plan") or the chain log beside it, fail-open.
+    fn line(&self, file: &str, extra: &[(&str, Value)]) {
+        let path = match file {
+            "plan" => self.ledger.clone(),
+            _ => self.ledger.with_file_name("approved-chains.jsonl"),
+        };
+        let mut o = vec![
+            ("epoch", Value::Num(agent_core::now_secs() as f64)),
+            ("plan", Value::Str(self.plan.clone())),
+            ("project", Value::Str(self.project.clone())),
+            ("session", Value::Str(self.session.clone())),
+        ];
+        o.extend(extra.iter().map(|(k, v)| (*k, v.clone())));
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = agent_core::files::append(&path, &format!("{}\n", Value::obj(o).to_json()));
+    }
+
+    /// The chain log's line: outcome, open phases at approval, and the add's exit and seconds when it ran.
+    fn note(&self, outcome: &str, open: usize, ran: Option<(i32, u64)>) {
+        let mut e = vec![("open", Value::Num(open as f64)), ("outcome", Value::Str(outcome.into()))];
+        if let Some((rc, secs)) = ran {
+            e.extend([("rc", Value::Num(f64::from(rc))), ("secs", Value::Num(secs as f64))]);
+        }
+        self.line("chain", &e);
+    }
+
+    fn base(&self) -> &str {
+        self.plan.rsplit('/').next().unwrap_or(&self.plan)
+    }
+
+    /// The numbered open phases: their count and the first one's number.
+    fn open(&self) -> (usize, String) {
+        let ns: Vec<String> = plans::phase_list(&self.plan)
+            .iter()
+            .filter(|p| p.at("state").as_str() == Some("open") && matches!(p.at("n"), Value::Num(_)))
+            .map(|p| p.at("n").to_json())
+            .collect();
+        (ns.len(), ns.first().cloned().unwrap_or_default())
+    }
+
+    /// A plan with more than one open phase is a chain (planning.md, Chain:): its phases go to the queue
+    /// now, at the event that makes them work, so no later scan has to find the plan (ar-8289). A human's
+    /// own session with no queue item keeps the first open phase, filed running under that session.
+    /// Every outcome is one line in the chain log, the started line first, so a hook killed past its
+    /// timeout still leaves one.
+    fn chain(&self, said: &mut Vec<String>) {
+        let (count, first) = self.open();
+        if count <= 1 {
+            return self.note("not a chain", count, None);
+        }
+        let keep = (self.caller.human_session() && self.caller.item.is_empty()).then_some(first);
+        self.note("started", count, None);
+        let mut words = vec!["--plan", &self.plan, "--project", &self.project, "--from", "auto:plans"];
+        if let Some(k) = &keep {
+            words.extend(["--keep", k]);
+        }
+        let (rc, out, secs, sig) = (self.add)(&words);
+        // said whatever the exit: only the human can raise that row
+        said.extend(out.lines().filter(|l| l.contains("is not raised to #urgent")).map(String::from));
+        let (plan, project, base) = (&self.plan, &self.project, self.base());
+        let again = format!("Run agent-queue add --plan {plan} --project {project} --from auto:plans now; it keeps what is queued.");
+        let ran = Some((rc, secs));
+        if sig && rc != 0 {
+            self.note("interrupted", count, ran);
+            return said.push(format!("the chain of {base} was not queued: the hook was stopped during the add (exit {rc}). {again} Otherwise fleet-dispatch reap files it (reconcile_plans)."));
+        }
+        match rc {
+            0 => {
+                self.note("filed", count, ran);
+                let k = keep.map_or(String::new(), |k| format!(", phase {k} running under this session"));
+                said.push(format!("the chain of {base} is in the queue{k}."));
+            }
+            // its epic proposal waits for a verdict, the next add files it
+            5 => self.note("held", count, ran),
+            // approved again: nothing new
+            _ if out.contains("already queued or filed") => self.note("already queued", count, ran),
+            75 | 124 | 137 => {
+                self.note("timed out", count, ran);
+                let why = if rc == 75 { "the queue stayed locked" } else { "past 60s" };
+                said.push(format!("the chain of {base} was not queued: agent-queue gave up after {secs}s (exit {rc}, {why}). {again} Otherwise fleet-dispatch reap files it (reconcile_plans) once this session has ended and sat quiet an hour."));
+            }
+            _ => {
+                self.note("refused", count, ran);
+                let tail: Vec<&str> = out.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+                let tail = crate::planrules::cut(&format!("{} ", tail.join(" ")), 400);
+                said.push(format!("the chain of {base} was not queued (agent-queue exit {rc}): {tail}. File it with agent-queue add --plan {plan} --from auto:plans."));
+            }
+        }
+    }
+}
+
+/// The approval's notices. An `epic: new` line is proposed once through notes' one intake path
+/// (ar-7422), its tag how the verdict finds it later, and the chain waits behind that proposal (add
+/// --plan holds it); a plan with no `epic: new` line files its chain at once.
+pub fn approve(a: &Approval) -> Vec<String> {
+    let mut said = Vec::new();
+    let Some(title) = plans::read(&a.plan).and_then(|t| plans::epic_new(&t)) else {
+        a.chain(&mut said);
+        return said;
+    };
+    let line = planfile::verdicts(a.notes, None, None, std::slice::from_ref(&a.plan));
+    let verdict = line.first().and_then(|l| l.split_once('\t')).map_or("", |(_, v)| v);
+    match verdict {
+        "none" => {
+            if crate::env_set("CLAUDE_CODE_SESSION_ID").is_none() {
+                std::env::set_var("CLAUDE_CODE_SESSION_ID", &a.session);
+            }
+            // a failed proposal is told too
+            said.push(planfile::propose(a.notes, &a.plan, &a.board, &title).1);
+        }
+        "unknown" => {
+            let (count, _) = a.open();
+            a.note("epic unknown", count, None);
+            let (plan, base, project) = (&a.plan, a.base(), &a.project);
+            let (so, then) = match count > 1 {
+                true => (format!(", so the chain of {base} was not queued"), format!(", then run agent-queue add --plan {plan} --project {project} --from auto:plans")),
+                false => (String::new(), String::new()),
+            };
+            said.push(format!("epic: new {title} was not proposed: notes log --trace could not read whether it already was{so}. Check notes, file the epic with notes ptask <board> add and write its id on the plan's epic: line{then}."));
+        }
+        _ => {}
+    }
+    said
+}
+
+#[cfg(test)]
+#[path = "planapproved_tests.rs"]
+mod tests;

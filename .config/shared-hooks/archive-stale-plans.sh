@@ -4,7 +4,7 @@
 # nightly plan-archive runner (private agentctl/agents/plan-archive.conf) runs.
 #
 # A subdir is "stale" if its newest *.md (recursive) is older than $STALE_DAYS. A _live plan is
-# finished when every phase of its checklist is done (plan_left, .local/lib/plan-phases.sh: deferred
+# finished when every phase of its checklist is done (agent-queue store plan-left: deferred
 # phases and a superseded plan count as done) and it has not changed in more than $LIVE_DAYS days.
 # A plan with a phase still open and no change in $LIVE_DAYS days is only listed, with the count.
 
@@ -12,13 +12,13 @@ set -uo pipefail
 
 STALE_DAYS="${STALE_DAYS:-60}"
 LIVE_DAYS="${LIVE_DAYS:-14}"
-# shellcheck source=../../.local/lib/plan-phases.sh
-. "${PLAN_PHASES_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/lib/plan-phases.sh}" \
-  || { echo "archive-stale-plans: cannot load plan-phases.sh" >&2; exit 1; }
+# shellcheck source=../../.local/lib/agent-store.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/lib/agent-store.sh" \
+  || { echo "archive-stale-plans: cannot load agent-store.sh" >&2; exit 1; }
 # shellcheck source=../../.local/lib/agent-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/lib/agent-proof.sh" \
   || { echo "archive-stale-plans: cannot load agent-proof.sh" >&2; exit 1; }
-PLANS_DIR="$(store_dir plans --write)" || exit 1   # store_dir: plan-phases.sh sources agent-store.sh
+PLANS_DIR="$(store_dir plans --write)" || exit 1
 ARCHIVE_DIR="$PLANS_DIR/_archive"
 LIVE_DIR="$PLANS_DIR/_live"
 case "$LIVE_DAYS" in ''|*[!0-9]*) echo "archive-stale-plans: LIVE_DAYS must be a whole number" >&2; exit 1 ;; esac
@@ -90,7 +90,7 @@ if [ -d "$LIVE_DIR" ]; then
   done
   # fd 3 carries the list, so confirm still reads the terminal on stdin.
   while IFS= read -r -d '' f <&3; do
-    [ "$(plan_left "$f")" = 0 ] || continue
+    [ "$(agent-queue store plan-left -- "$f")" = 0 ] || continue
     name=$(basename "$f") dest="$ARCHIVE_DIR/_live/$(basename "$f")"
     { [ -e "$dest" ] || [ -L "$dest" ]; } && { echo "  _archive/_live/$name exists, left as is"; continue; }
     confirm "  move _live/$name -> _archive/_live/ ?" || continue
@@ -150,7 +150,7 @@ fi
 echo "=== open plans untouched more than ${LIVE_DAYS}d (tick, mark [-] with a row, or supersede) ==="
 idle=0
 while IFS= read -r -d '' f; do
-  left=$(plan_left "$f")
+  left=$(agent-queue store plan-left -- "$f")
   case "$left" in -|0) continue ;; esac
   m=$(stat -c %Y "$f" 2>/dev/null) || continue   # gone since the find
   idle=$((idle + 1))

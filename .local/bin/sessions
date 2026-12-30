@@ -483,9 +483,7 @@ PLANS_DAYS=30
 PLANS_N=10
 
 plan_lib() {
-  # shellcheck source=../lib/plan-phases.sh
-  declare -F plan_headings >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh"
-  plan_store_ready
+  [ -n "${PLAN_STORE:-}" ] || PLAN_STORE="$(store_dir plans)"
 }
 
 plans_build() {
@@ -512,7 +510,7 @@ plans_build_into() {
     | awk -F'\t' '{ b = $2; sub(/.*\//, "", b); n++; mt[n] = int($1); p[n] = $2; base[n] = b
         if ($2 ~ /\/_live\/[^\/]*$/ && !live[b]) live[b] = 1; else proj[n] = 1 }
         END { for (i = 1; i <= n; i++) if (!(proj[i] && live[base[i]])) printf "%s\t%s\n", mt[i], p[i] }' > "$tmp.m"
-  cut -f2 "$tmp.m" | tr '\n' '\0' | plan_headings > "$tmp.h"
+  cut -f2 "$tmp.m" | tr '\n' '\0' | agent-queue store plan-headings > "$tmp.h"
   awk -F'\t' 'NR == FNR { h[$1] = $2; next } ($2 in h) && h[$2] != "" { print $1 "\t" $2 "\t" h[$2] }' \
     "$tmp.h" "$tmp.m" | sort -t"$TAB" -k1,1n > "$tmp"
   mv "$tmp" "$PLANS_CACHE" && touch -r "$tmp.stamp" "$PLANS_CACHE"
@@ -571,12 +569,12 @@ cmd_plans() {
   for nr in $picks; do
     IFS="$TAB" read -r mt path title < <(sed -n "${nr}p" "$PLANS_CACHE")
     [ -f "$path" ] || continue
-    IFS="$TAB" read -r d t _ < <(plan_phases "$path")
+    IFS="$TAB" read -r d t _ < <(agent-queue store plan-phases -- "$path" 2>/dev/null || printf -- '-\t-\t-\n')
     ph="-"; [ "$t" = - ] || ph="$d/$t"
     res="-"; grep -q '^## Results' "$path" 2>/dev/null && res="yes"
-    # The hook (--brief) reads the epic line only: plan_epic asks notes about an `epic: new` plan.
-    if [ "$brief" = 1 ]; then epic="$(_epic_line epic "$path")"
-    else epic="$(plan_epic "$path" 2>/dev/null | awk 'NR == 1')"; fi
+    # The hook (--brief) reads the epic line only: plan-epic asks notes about an `epic: new` plan.
+    if [ "$brief" = 1 ]; then epic="$(agent-queue store plan-epic-line -- "$path" 2>/dev/null)"
+    else epic="$(agent-queue store plan-epic -- "$path" 2>/dev/null | awk 'NR == 1')"; fi
     if [ "$brief" = 1 ]; then
       printf -- '- %s (%s old, phases %s, results %s%s): %s\n' "$title" "$(_age "$mt")" "$ph" "$res" \
         "${epic:+, epic $epic}" "${path/#$HOME/\~}"

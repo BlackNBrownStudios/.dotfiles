@@ -13,7 +13,7 @@ use super::addops::die;
 use super::moveverbs::{fatal, kinds, Ends};
 use super::{
     add as addverb, cancelverbs, cli, glue, handoffprune, handverbs, humanwork, lists, moveverbs,
-    plantick, reads, reopen, restore, returnverbs, rowverbs, setlink, settleafter, setverbs, stats,
+    planapproved, planstandard, plantick, reads, reopen, restore, returnverbs, rowverbs, setlink, settleafter, setverbs, stats,
     tagverb, tallies,
 };
 use crate::front::Verb;
@@ -24,6 +24,8 @@ const QUEUE_USAGE: &str = include_str!("usage.txt");
 const VERBS: &[(&str, Verb)] = &[
     ("add", addverb::verb),
     ("plan-tick", plantick::plan_tick),
+    ("plan-standard", planstandard::main),
+    ("plan-approved", planapproved::main),
     ("mine", reads::mine),
     ("list", lists::list),
     ("next", lists::next),

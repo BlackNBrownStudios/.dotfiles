@@ -178,7 +178,7 @@ impl Conf {
             lib_dir: text(local.join("lib")),
             panel_secs: ENV.value("_FH_PANEL_SECS"),
             map: ENV.value("SO_PROJECT_MAP"),
-            gated_re: ENV.value("BOARD_GATED_RE"),
+            gated_re: crate::planlinks::BOARD_GATED_RE.into(),
             edit_re: agent_core::transcript::edit_tools_re(),
             time_use: ENV.value("FLEET_TIME_USE_CONF"),
             queue_gates: ENV.value("FLEET_QUEUE_GATES"),
@@ -401,7 +401,6 @@ mod tests {
     fn a_default_a_shared_lib_sets_too_is_that_libs() {
         const MAIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/main-state.sh");
         const HOSTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/fleet-hosts.sh");
-        const PHASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/plan-phases.sh");
         const PANEL: &str = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../lib/fleet-worker-panel.sh"
@@ -411,7 +410,6 @@ mod tests {
             (MAIN, "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
             (MAIN, "MAIN_STALE_HOURS", ": \"${MAIN_STALE_HOURS:={}}\""),
             (HOSTS, "_FH_PANEL_SECS", "_FH_PANEL_SECS={}"),
-            (PHASES, "BOARD_GATED_RE", "BOARD_GATED_RE='{}'"),
             (PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\""),
         ] {
             let text = std::fs::read_to_string(lib).unwrap();
