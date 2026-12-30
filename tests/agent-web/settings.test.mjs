@@ -123,7 +123,7 @@ const run_ = (text, tone = "plain", href) => ({ text: shown(text), tone, ...(hre
 const holdView = (h) => ({ cells: [{ v: h.resource, tone: "head" }, { v: h.kind, tone: "dim" }, { v: h.by, tone: "dim" }, { v: h.since }, { v: h.until },
   h.can_release ? { v: h.reason.text, ctl: { ctl: "hold-release", target: h.resource } } : { v: h.reason.text, more: [run_("its holder releases it", "dim")] }] });
 const modeParts = (m) => (m.error ? [{ kind: "line", runs: [run_(`Machine mode: ${m.error.text}`, "bad")] }] : [
-  { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch" }, { key: "now", name: "in force", flex: 20 }],
+  { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", lead: true }, { key: "now", name: "in force", flex: 20 }],
     rows: [{ cells: [{ v: "Machine mode", tone: "head" }, { v: m.mode, ...(m.off_clock ? { tone: "warn" } : {}), more: [run_(`${m.level} load, ${m.by === "hand" ? "set by hand" : "by the clock"}`, "dim")], ctl: { ctl: "live-mode", target: "", lead: true } }] }] },
   ...(m.off_clock ? [{ kind: "line", runs: [run_(`Set by hand: the clock wants ${m.clock_mode} in the ${m.part} (${m.window}). Auto gives it back.`, "warn")] }] : []),
 ]);

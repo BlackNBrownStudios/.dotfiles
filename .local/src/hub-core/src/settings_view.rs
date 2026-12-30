@@ -214,7 +214,7 @@ fn mode(l: &Live) -> Vec<Part> {
     let mut parts = vec![Part::table(Table {
         id: "set-switches",
         cols: vec![
-            Col::new("switch", "switch", false, 0),
+            Col::new("switch", "switch", false, 0).lead(),
             Col::new("now", "in force", false, 0).flex(20),
         ],
         rows: vec![Row::of(vec![Cell::tone("Machine mode", Tone::Head), now])],

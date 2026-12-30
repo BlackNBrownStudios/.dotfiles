@@ -819,7 +819,7 @@ const settingsLive = {
   // hub_core::settings_view::switches: the mode and the lease, the line to Flow, the holds.
   page: [
     { id: "settings-switches", head: { name: shown("title", "Switches"), tone: "warn" }, parts: [
-      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch" }, { key: "now", name: "in force", flex: 20 }],
+      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", lead: true }, { key: "now", name: "in force", flex: 20 }],
         rows: [vrow([{ v: "Machine mode", tone: "head" }, { v: "quiet", tone: "warn", more: [run("low load, set by hand", "dim")], ctl: { ctl: "live-mode", target: "", lead: true } }])] },
       { kind: "line", runs: [run("Set by hand: the clock wants full in the day (08:00-22:00). Auto gives it back.", "warn")] },
       { kind: "ctl", ctl: "live-lease", target: "" },

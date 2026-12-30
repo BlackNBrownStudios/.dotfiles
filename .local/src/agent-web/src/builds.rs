@@ -13,7 +13,7 @@ use hub_core::jobs::{self, now};
 use hub_core::layout;
 use hub_core::queue::Item;
 use hub_core::session_actions::System;
-use hub_core::table::{self, Summary, View};
+use hub_core::table::{Summary, View};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -357,7 +357,7 @@ mod tests {
         let axum::extract::Query(q) =
             axum::extract::Query::<std::collections::HashMap<String, String>>::try_from_uri(&uri)
                 .unwrap();
-        let k = table::Keys::of(&q, JOBS_PRE);
+        let k = hub_core::table::Keys::of(&q, JOBS_PRE);
         let secs = sections(
             &run(7, "green"),
             &d,
