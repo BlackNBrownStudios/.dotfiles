@@ -9,7 +9,7 @@ use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
 use super::vague::first_word;
-use super::{field, run_cmd, stop_word, Args, Line, Pass, CALLS_RC_CAPPED, EX_NO_PROJECT, NAME};
+use super::{field, run_cmd, stop_word, Args, Line, Pass, capped, EX_NO_PROJECT, NAME};
 use anyhow::Result;
 use fleet::board_keys::BOARD_KEY_ERE;
 use fleet::ere::Ere;
@@ -424,11 +424,11 @@ impl Pass {
         // is refused, so it waits for the person. `capped` holds until a call fits, so a sweep
         // whose passes all capped ends FAILED.
         self.capped = false;
-        if r == CALLS_RC_CAPPED && size > 1 {
+        if r == capped() && size > 1 {
             self.capped = true;
             self.kept += take.len() as u32;
             self.over = true;
-        } else if r == CALLS_RC_CAPPED {
+        } else if r == capped() {
             self.failed += 1;
             let why = "too big for one call at the per-call cap";
             self.note("refused", &take[0].from, why, &take[0].text, "");
