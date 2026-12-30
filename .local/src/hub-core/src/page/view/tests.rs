@@ -2,6 +2,7 @@ use super::*;
 use crate::display::Fact;
 use crate::page::{Gate, Requirement};
 use crate::timeline::{Line, Timeline};
+use crate::vocab::Level;
 
 fn page() -> Page {
     let req = |result: &str, what: &str| Requirement {

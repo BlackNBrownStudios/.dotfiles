@@ -6,7 +6,6 @@
 use crate::display::Shown;
 use crate::projects::{self, Card};
 use crate::view::{Head, Part, Run, Section, Tone};
-use crate::vocab::Level;
 
 use super::Page;
 
@@ -63,16 +62,6 @@ fn head(name: &str, count: Option<String>, tone: Tone, says: &str) -> Option<Hea
     })
 }
 
-/// A level as a line's tone: green and grey draw plain and muted.
-fn tone_of(l: Level) -> Tone {
-    match l {
-        Level::Bad => Tone::Bad,
-        Level::Warn => Tone::Warn,
-        Level::Ok => Tone::Plain,
-        Level::Neutral => Tone::Dim,
-    }
-}
-
 /// Next stage: its checks met of all, then each one not met, failing first (the page's order).
 fn stage(pg: &Page) -> Section {
     let g = pg.gate.as_ref();
@@ -122,7 +111,7 @@ fn timeline(t: &crate::timeline::Timeline) -> Section {
         let web = l.url.starts_with("http://") || l.url.starts_with("https://");
         let run = Run {
             text: l.line.clone(),
-            tone: tone_of(l.level),
+            tone: Tone::level(l.level),
             href: web.then(|| l.url.clone()),
         };
         Part::Line { runs: vec![run] }

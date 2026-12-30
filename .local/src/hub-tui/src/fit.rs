@@ -75,6 +75,33 @@ pub(crate) fn clip(s: &str, w: usize) -> String {
     }
 }
 
+/// Spans broken between spans so each shows in a pane `w` wide, every further line indented
+/// `hang` columns; a span's own leading gap is dropped where a line starts. The one span wrap:
+/// fleettab's chip line, and pagedraw's body lines one word to a span.
+pub fn wrap_spans(spans: Vec<Span<'static>>, w: usize, hang: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<Vec<Span<'static>>> = vec![vec![]];
+    let (mut used, mut fresh) = (0, true);
+    for sp in spans {
+        let n = len(&sp.content);
+        if !fresh && used + n > w {
+            lines.push(vec![Span::raw(" ".repeat(hang))]);
+            (used, fresh) = (hang, true);
+        }
+        let sp = if fresh {
+            Span::styled(sp.content.trim_start().to_string(), sp.style)
+        } else {
+            sp
+        };
+        used += len(&sp.content);
+        fresh = false;
+        lines.last_mut().unwrap().push(sp);
+    }
+    lines
+        .into_iter()
+        .map(|l| clip_line(Line::from(l), w))
+        .collect()
+}
+
 /// Clip a styled line to `w` visible columns, the last one a `~` when anything was cut.
 pub fn clip_line(line: Line<'static>, w: usize) -> Line<'static> {
     let total: usize = line.spans.iter().map(|s| len(&s.content)).sum();

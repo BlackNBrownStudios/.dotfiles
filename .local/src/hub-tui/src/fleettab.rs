@@ -12,7 +12,7 @@ use hub_core::fleet::{AskVerdict, Dispatch, Eval, Fleet, Judge, Registry};
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, clip_line, len, wrap, Cell, Table};
+use crate::fit::{cell, clip_line, wrap, wrap_spans, Cell, Table};
 use crate::fmt::{clock, heading, older, pct, Palette};
 use agent_core::fmt::{dur_secs, tokens, usd_opt};
 use hub_core::display::Shown;
@@ -64,36 +64,11 @@ pub fn page(
     for l in wrap(&unled, " ", w) {
         out.push(clip_line(Line::styled(l, p.warn()), w));
     }
-    out.extend(wrap_spans(t.status(&f.who, p), w));
+    out.extend(wrap_spans(t.status(&f.who, p), w, 0));
     // The table's head is its first line; the selected row is under it.
     let sel = (!rows.is_empty()).then(|| out.len() + 1 + t.sel.min(rows.len() - 1));
     out.extend(who_table(&rows, t, p, now, w, f.who.is_empty()));
     (out, sel)
-}
-
-/// The chip line broken between chips so every chip shows in a narrow pane; a chip's own
-/// leading gap is dropped where a line starts.
-fn wrap_spans(spans: Vec<Span<'static>>, w: usize) -> Vec<Line<'static>> {
-    let mut lines: Vec<Vec<Span<'static>>> = vec![vec![]];
-    let mut used = 0;
-    for sp in spans {
-        let n = len(&sp.content);
-        if used > 0 && used + n > w {
-            lines.push(vec![]);
-            used = 0;
-        }
-        let sp = if used == 0 {
-            Span::styled(sp.content.trim_start().to_string(), sp.style)
-        } else {
-            sp
-        };
-        used += len(&sp.content);
-        lines.last_mut().unwrap().push(sp);
-    }
-    lines
-        .into_iter()
-        .map(|l| clip_line(Line::from(l), w))
-        .collect()
 }
 
 /// `Who::COLUMNS` in capitals, in its order: the sort mark is placed by that index.

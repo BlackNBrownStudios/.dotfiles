@@ -78,26 +78,14 @@ impl Draw<'_> {
             0
         }
         .min(self.w / 2);
-        let (mut lines, mut used, mut fresh) = (vec![vec![]], 0, true);
-        for r in runs {
-            for word in r.text.full().split_whitespace() {
-                let n = fit::len(word);
-                if !fresh && used + 1 + n > self.w {
-                    lines.push(vec![Span::raw(" ".repeat(hang))]);
-                    (used, fresh) = (hang, true);
-                }
-                if !fresh {
-                    lines.last_mut().unwrap().push(Span::raw(" "));
-                    used += 1;
-                }
-                lines
-                    .last_mut()
-                    .unwrap()
-                    .push(Span::styled(word.to_string(), self.style(r.tone)));
-                (used, fresh) = (used + n, false);
-            }
-        }
-        lines.into_iter().map(|l| self.line(l)).collect()
+        let words = runs.iter().flat_map(|r| {
+            let style = self.style(r.tone);
+            r.text
+                .full()
+                .split_whitespace()
+                .map(move |w| Span::styled(format!(" {w}"), style))
+        });
+        fit::wrap_spans(words.collect(), self.w, hang)
     }
 
     /// A keyed fold opens by its reader's key; one with no key draws open.
