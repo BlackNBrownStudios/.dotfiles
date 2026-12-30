@@ -920,7 +920,9 @@ EOF
   export SO_FORGEJO_HOSTS=git.example.test FORGE
   printf '%s\n' '#!/bin/sh' 'for a; do last=$a; done' 'exec "${last%% *}" "$FORGE"' >"$SANDBOX/fake-ssh"
   chmod +x "$SANDBOX/fake-ssh"
-  export GIT_SSH_COMMAND="$SANDBOX/fake-ssh"
+  # git runs it through sh, and the sandbox path has a space
+  GIT_SSH_COMMAND=$(printf '%q' "$SANDBOX/fake-ssh")
+  export GIT_SSH_COMMAND
   git -C "$MAIN" remote add forgejo git@git.example.test:me/repo.git
   mkdir -p "$MAIN/.forgejo/workflows"
   : >"$MAIN/.forgejo/workflows/mirror-to-github.yaml"
