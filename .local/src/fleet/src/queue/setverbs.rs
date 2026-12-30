@@ -107,8 +107,9 @@ pub(super) fn caller() -> &'static Caller {
 
 /// who: the calling session's id, else the item it works; nothing at a terminal or in a timer
 /// (`Caller::who`). Derived, since a hub's row runner clears both ids from what it runs (ar-11243).
+/// With no claude above, every agent CLI's variable counts (`agent_core::caller::who`, ar-11224).
 pub(crate) fn who() -> String {
-    caller().who(&env("CLAUDE_CODE_SESSION_ID"), &env("AGENT_QUEUE_ITEM"))
+    caller().who(&agent_core::caller::who())
 }
 
 /// Whether a cancel guard holds this caller: a session or script, or a caller nothing could derive,
@@ -418,6 +419,26 @@ fn active_unlocked(s: &Setting, slug: &str) -> Result<Option<PathBuf>, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_reads_a_hand_started_codex_gemini_or_opencode_as_an_agent() {
+        // No claude above the caller: the process walk found none, or there is no tree to walk.
+        for kind in ["human", "unknown"] {
+            let c = Caller::parse(&format!(r#"{{"kind":"{kind}"}}"#));
+            assert_eq!(
+                c.who(&agent_core::caller::who_in(|_| None)),
+                "",
+                "a terminal is the human"
+            );
+            for var in ["CODEX_THREAD_ID", "GEMINI_CLI", "OPENCODE"] {
+                let env = agent_core::caller::who_in(|k| (k == var).then(|| "1".into()));
+                assert!(
+                    !c.who(&env).is_empty(),
+                    "{var} under a {kind} caller reads as the human"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_comment_goes_under_the_block_or_opens_one() {

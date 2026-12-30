@@ -149,7 +149,8 @@ pub fn who() -> String {
     who_in(|k| std::env::var(k).ok())
 }
 
-fn who_in(var: impl Fn(&str) -> Option<String>) -> String {
+/// [`who`] over the environment `var` reads, so a caller can test it with no process environment.
+pub fn who_in(var: impl Fn(&str) -> Option<String>) -> String {
     AGENT_ENV
         .iter()
         .find_map(|k| {
