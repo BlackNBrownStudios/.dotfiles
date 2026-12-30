@@ -114,6 +114,19 @@ fn open_window(id: &str, dir: &str) -> bool {
     crate::status(&mut cmd).is_ok_and(|s| s.success())
 }
 
+/// Whether session `id` may be running, said on stderr, read straight off the registry: live()
+/// shows a failed read as no sessions, so only a read that worked and lacks `id` may resume.
+fn maybe_running(id: &str) -> bool {
+    let why = match agent_core::live::rows() {
+        Ok(rows) if !agent_core::live::alive(&rows, &[id]) => return false,
+        Ok(_) => "it is in the live registry".to_string(),
+        Err(e) => e.to_string(),
+    };
+    eprintln!("sessions: {id} may already be running ({why}), so not resumed.");
+    eprintln!("          If it is not: claude-acct run -r {id}");
+    true
+}
+
 /// `resume [--window] <id|prefix|--pick>`.
 pub(crate) fn resume(env: &Env, args: &[String]) -> i32 {
     let (mut id, mut new_window) = (String::new(), false);
@@ -150,17 +163,8 @@ pub(crate) fn resume(env: &Env, args: &[String]) -> i32 {
         eprintln!("          'cl -r {id} --fork-session' branches a new session from it.");
         return 1;
     }
-    // live() shows a failed read as no sessions: only a read that worked and lacks `id` may resume.
-    match agent_core::live::rows() {
-        Ok(rows) if !agent_core::live::alive(&rows, &[id.as_str()]) => {}
-        r => {
-            let why = r
-                .err()
-                .map_or("it is in the live registry".into(), |e| e.to_string());
-            eprintln!("sessions: {id} may already be running ({why}), so not resumed.");
-            eprintln!("          If it is not: claude-acct run -r {id}");
-            return 1;
-        }
+    if maybe_running(&id) {
+        return 1;
     }
     let dir = reg::session_cwd(env, &id);
     // From the tmux popup, running it here would trap a full Claude session inside a transient

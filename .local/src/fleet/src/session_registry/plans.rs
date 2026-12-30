@@ -97,20 +97,9 @@ fn cache(store: &Path) -> PathBuf {
     file
 }
 
-fn build(store: &Path, file: &Path) {
-    // A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
-    let now = SystemTime::now();
-    for e in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
-        let old = mtime(&e.path())
-            .and_then(|m| now.duration_since(m).ok())
-            .is_some_and(|d| d > SWEEP_AFTER);
-        if e.file_name().to_string_lossy().starts_with(".plans") && old {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
-    // The stamp is taken before the walk, so a plan written during it is newer than the cache.
-    let stamp = SystemTime::now();
-    let (files, _) = walk(store);
+/// The plan files that are rows: a _live plan; an archived one unless _live has it too; any other
+/// copy of either is not.
+fn rows_of<'a>(store: &Path, files: &'a [PathBuf]) -> Vec<&'a PathBuf> {
     let base = |p: &Path| {
         p.file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -125,15 +114,30 @@ fn build(store: &Path, file: &Path) {
             .collect()
     };
     let (live, old) = (names_in(&current), names_in(&gone));
-    // A _live plan is a row; an archived one unless _live has it too; any other copy of either is not.
     let keep = |p: &Path| match p.parent() {
         Some(d) if d == current => true,
         Some(d) if d == gone => !live.contains(&base(p)),
         _ => !live.contains(&base(p)) && !old.contains(&base(p)),
     };
-    let mut rows: Vec<(i64, String, String)> = files
-        .iter()
-        .filter(|p| keep(p))
+    files.iter().filter(|p| keep(p)).collect()
+}
+
+fn build(store: &Path, file: &Path) {
+    // A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
+    let now = SystemTime::now();
+    for e in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
+        let old = mtime(&e.path())
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|d| d > SWEEP_AFTER);
+        if e.file_name().to_string_lossy().starts_with(".plans") && old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    // The stamp is taken before the walk, so a plan written during it is newer than the cache.
+    let stamp = SystemTime::now();
+    let (files, _) = walk(store);
+    let mut rows: Vec<(i64, String, String)> = rows_of(store, &files)
+        .into_iter()
         .filter_map(|p| {
             let path = p.display().to_string();
             let title = plans::heading(&plans::read(&path)?)?;
