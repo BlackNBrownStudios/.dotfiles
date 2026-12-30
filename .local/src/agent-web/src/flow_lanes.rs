@@ -29,7 +29,7 @@ async fn get_stats(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<V
     tokio::task::spawn_blocking(move || {
         let stages = hub_core::stage_switch::Stages::read();
         let rows = hub_core::pipeline::read().map(|p| hub_core::flow::stats(p.as_ref(), &stages));
-        json!({ "page": [stats::stages(rows, &Keys::of(&q, stats::PRE))] })
+        json!({ "page": [stats::stages(rows, &Keys::of(&q, stats::PRE), true)] })
     })
     .await
     .map(Json)
@@ -48,7 +48,7 @@ async fn get_lanes(
             p.as_ref().map(Option::as_ref).map_err(String::as_str),
         );
         let now = chrono::Utc::now().timestamp();
-        json!({ "page": [lanes::section(read, &Keys::of(&q, lanes::PRE), now)] })
+        json!({ "page": [lanes::section(read, &Keys::of(&q, lanes::PRE), now, true)] })
     })
     .await
     .map(Json)
@@ -97,7 +97,12 @@ mod tests {
             ..Lanes::default()
         };
         let q = HashMap::from([("lq".to_string(), "project:binks".to_string())]);
-        let v = page(lanes::section(Ok(Some(l)), &Keys::of(&q, lanes::PRE), 0));
+        let v = page(lanes::section(
+            Ok(Some(l)),
+            &Keys::of(&q, lanes::PRE),
+            0,
+            true,
+        ));
         assert_eq!(firsts(&v), ["b"]);
         // NEGATIVE CONTROL: an unread queue is an error, though the record was read.
         let q = hub_core::queue::Queue {
@@ -121,7 +126,11 @@ mod tests {
             ("fsort".to_string(), "in".to_string()),
             ("fdir".to_string(), "desc".to_string()),
         ]);
-        let v = page(stats::stages(Ok(Some(rows)), &Keys::of(&q, stats::PRE)));
+        let v = page(stats::stages(
+            Ok(Some(rows)),
+            &Keys::of(&q, stats::PRE),
+            true,
+        ));
         assert_eq!(firsts(&v), ["running", "review", "queued"]);
     }
 }

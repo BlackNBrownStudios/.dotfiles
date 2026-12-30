@@ -58,13 +58,23 @@ fn said(who: Option<&str>, s: &Said) -> Vec<Part> {
     out
 }
 
+/// The rows a page of the `table` list holds: its page with a pager, else every row.
+pub(super) fn per(paged: bool, table: &str, rows: usize) -> usize {
+    if paged {
+        crate::layout::page_rows(table)
+    } else {
+        rows.max(1)
+    }
+}
+
 /// The stages table in its own section, so the web finds it by its prefix: the rows `k` keeps
 /// (its search, sort and pager) of the snapshot's read. With no snapshot, or one that cannot be
 /// read, the section says why and holds no table, since a table of blanks reads as a quiet flow.
-pub fn stages(read: Result<Option<Vec<StageRow>>, String>, k: &Keys) -> Section {
+/// `paged`: the web's pager cuts the rows to a page; a hub with no pager key draws every row.
+pub fn stages(read: Result<Option<Vec<StageRow>>, String>, k: &Keys, paged: bool) -> Section {
     let parts = match read {
         Ok(Some(rows)) => {
-            let (rows, view) = k.cut(&rows, crate::layout::page_rows("stats"));
+            let (rows, view) = k.cut(&rows, per(paged, "stats", rows.len()));
             vec![Part::table(stages_table(&rows, Some(view)))]
         }
         Ok(None) => vec![not_read("Stages", "no snapshot yet")],
@@ -214,7 +224,7 @@ mod tests {
     fn the_stages_section_holds_each_old_column_and_an_unread_snapshot_says_why_with_no_table() {
         let q = std::collections::HashMap::new();
         let k = Keys::of(&q, PRE);
-        let s = stages(Ok(Some(vec![StageRow::default()])), &k);
+        let s = stages(Ok(Some(vec![StageRow::default()])), &k, true);
         assert_eq!(
             kinds(&s),
             [(
@@ -223,7 +233,7 @@ mod tests {
             )]
         );
         // An empty snapshot is still a table: it says it holds no stage.
-        let Part::Table(t) = &stages(Ok(Some(vec![])), &k).parts[0] else {
+        let Part::Table(t) = &stages(Ok(Some(vec![])), &k, true).parts[0] else {
             panic!()
         };
         assert_eq!(
@@ -232,11 +242,11 @@ mod tests {
         );
         // NEGATIVE CONTROL: no snapshot, or one unread, draws no table, only why.
         assert_eq!(
-            kinds(&stages(Ok(None), &k)),
+            kinds(&stages(Ok(None), &k, true)),
             [("line", "Stages not read: no snapshot yet".to_string())]
         );
         assert_eq!(
-            kinds(&stages(Err("bad json".into()), &k)),
+            kinds(&stages(Err("bad json".into()), &k, true)),
             [("line", "Stages not read: bad json".to_string())]
         );
     }

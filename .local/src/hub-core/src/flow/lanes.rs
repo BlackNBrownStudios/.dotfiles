@@ -148,12 +148,13 @@ pub const FOLD: &str = "lanes";
 /// The lanes in their own section, in a fold named by how many items it holds: when the record was
 /// read and the live items it lacks, then the table of the rows `k` keeps (its search, sort and
 /// pager). With the queue or the record unread, the fold says why and holds no table, never an
-/// empty one that reads as nothing live. `now` is the clock the read time is said against.
-pub fn section(read: Result<Option<Lanes>, String>, k: &Keys, now: i64) -> Section {
+/// empty one that reads as nothing live. `now` is the clock the read time is said against;
+/// `paged` as for `stats::stages`.
+pub fn section(read: Result<Option<Lanes>, String>, k: &Keys, now: i64, paged: bool) -> Section {
     let name = "Items by time in stage";
     let (name, parts) = match read {
         Ok(Some(l)) => {
-            let (rows, view) = k.cut(&l.rows, crate::layout::page_rows("lanes"));
+            let (rows, view) = k.cut(&l.rows, super::stats::per(paged, "lanes", l.rows.len()));
             let name = format!("{name}, {}", view.total);
             let mut parts: Vec<Part> = note(&l, now).into_iter().collect();
             parts.push(Part::table(table(&l, &rows, Some(view))));
@@ -182,7 +183,7 @@ pub fn section(read: Result<Option<Lanes>, String>, k: &Keys, now: i64) -> Secti
 /// Over the table: when the record was read (each row's step and minutes are as of then, `here`
 /// its whole stay so far, the stage columns the last 24h), then the live items it does not hold.
 fn note(l: &Lanes, now: i64) -> Option<Part> {
-    let live = |n: usize, w: &str| format!("{n} live item{} {w}", if n == 1 { "" } else { "s" });
+    let live = |n: usize, w: &str| format!("{} {w}", agent_core::fmt::counted(n, "live item"));
     let at = l.as_of.map(|t| {
         format!(
             "As of {}: here is the whole stay, each stage the last 24h.",
@@ -393,7 +394,7 @@ mod tests {
             Some(Part::Fold { fold, name, parts }) => (fold.key, name.full().to_string(), parts),
             p => panic!("{p:?}"),
         };
-        let (key, name, parts) = fold(section(Ok(Some(l)), &k, 0));
+        let (key, name, parts) = fold(section(Ok(Some(l)), &k, 0, true));
         assert_eq!((key, name.as_str()), (FOLD, "Items by time in stage, 1"));
         assert!(matches!(&parts[..], [Part::Table(t)] if t.id == ID && t.rows.len() == 1));
         // NEGATIVE CONTROL: an unread record, or none, draws no table, only why.
@@ -401,11 +402,41 @@ mod tests {
             (Err("bad json".to_string()), "Lanes not read: bad json"),
             (Ok(None), "Lanes not read: the snapshot has no lanes yet"),
         ] {
-            let (_, name, parts) = fold(section(read, &k, 0));
+            let (_, name, parts) = fold(section(read, &k, 0, true));
             assert_eq!(name, "Items by time in stage");
             assert!(
                 matches!(&parts[..], [Part::Line { runs }] if runs[0].text.full() == why && runs[0].tone == Tone::Bad)
             );
         }
+    }
+
+    #[test]
+    fn a_hub_with_no_pager_gets_every_row_and_the_web_gets_a_page() {
+        let q = HashMap::new();
+        let k = Keys::of(&q, PRE);
+        let n = crate::layout::page_rows("lanes") + 3;
+        let l = Lanes {
+            rows: (0..n)
+                .map(|i| LaneRow {
+                    slug: format!("s{i}"),
+                    ..LaneRow::default()
+                })
+                .collect(),
+            ..Lanes::default()
+        };
+        let rows = |paged| match section(Ok(Some(l.clone())), &k, 0, paged).parts.remove(0) {
+            Part::Fold { parts, .. } => match parts.into_iter().last() {
+                Some(Part::Table(t)) => t.rows.len(),
+                p => panic!("{p:?}"),
+            },
+            p => panic!("{p:?}"),
+        };
+        assert_eq!(
+            rows(false),
+            n,
+            "the terminal heads the fold with n and draws n"
+        );
+        // NEGATIVE CONTROL: the web's pager holds one page.
+        assert_eq!(rows(true), n - 3);
     }
 }

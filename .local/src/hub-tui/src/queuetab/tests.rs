@@ -1096,11 +1096,13 @@ fn stats_tables_draw_as_hub_core_describes_them_and_nothing_before_the_snapshot(
         stats::stages(
             Ok(Some(vec![row])),
             &hub_core::table::Keys::of(&none, stats::PRE),
+            false,
         ),
         lanes::section(
             Err("bad json".into()),
             &hub_core::table::Keys::of(&none, lanes::PRE),
             now(),
+            false,
         ),
     ];
     let t = draw(&read);

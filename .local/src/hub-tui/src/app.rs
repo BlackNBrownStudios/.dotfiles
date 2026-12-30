@@ -911,7 +911,7 @@ impl App {
     }
 
     /// Flow's Stats tables under the queue `q` at `now`: the stages and the lanes, as hub-core
-    /// describes them (flow/stats.rs, flow/lanes.rs), every row in its default order; none until
+    /// describes them (flow/stats.rs, flow/lanes.rs), every row in its default order (no pager key here); none until
     /// the snapshot answers.
     pub fn flow_stats(&self, q: &hub_core::queue::Queue, now: i64) -> Vec<hub_core::view::Section> {
         use hub_core::flow::{lanes, stats};
@@ -924,11 +924,12 @@ impl App {
             .map(|p| hub_core::flow::stats(p, &self.line.stages))
             .map_err(str::to_string);
         vec![
-            stats::stages(rows, &hub_core::table::Keys::of(&none, stats::PRE)),
+            stats::stages(rows, &hub_core::table::Keys::of(&none, stats::PRE), false),
             lanes::section(
                 lanes::read(q, p),
                 &hub_core::table::Keys::of(&none, lanes::PRE),
                 now,
+                false,
             ),
         ]
     }
