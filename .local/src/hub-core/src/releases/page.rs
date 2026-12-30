@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use agent_core::fmt::age;
 
-use super::{blank, App, AppBuild, Level, Release, Releases, Side, STALE_SECS};
+use super::{blank, build, App, AppBuild, Level, Release, Releases, Side, STALE_SECS};
 use crate::count_line::CountLine;
 use crate::display::Shown;
 use crate::layout::page_rows;
@@ -114,6 +114,7 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
         "No app matches."
     };
     let mut parts = lead(s, o.now, stale);
+    parts.push(build::form(build_tags(s)));
     parts.push(Part::table(Table {
         pre: "",
         id: "rel",
@@ -131,6 +132,22 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
         head: Some(head),
         parts,
     }]
+}
+
+/// The newest build tags of each app (`build::TAGS_PER_APP`), newest app first, each once: the
+/// tags the Queue build form offers to resend.
+fn build_tags(s: &Releases) -> Vec<String> {
+    let mut tags: Vec<String> = vec![];
+    for h in s
+        .apps
+        .iter()
+        .flat_map(|a| a.history.iter().take(build::TAGS_PER_APP))
+    {
+        if !tags.contains(&h.tag) {
+            tags.push(h.tag.clone());
+        }
+    }
+    tags
 }
 
 /// The lines over the table: the summary and its age, the stale line, what could not be read.

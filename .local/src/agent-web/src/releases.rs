@@ -100,12 +100,10 @@ impl From<ViewQuery> for Query {
 }
 
 /// The Apps page under the view (`hub_core::releases::page`), with what the rest of the tab reads
-/// beside it: the build tags the Queue build dialog offers, the reads' errors, the opened app.
+/// beside it: the reads' errors, the opened app.
 #[derive(Serialize)]
 struct Shown<'a> {
     page: Vec<hub_core::view::Section>,
-    /// The newest build tags of each app (`TAGS_PER_APP`), newest app first, each once.
-    tags: Vec<&'a str>,
     errors: &'a [hub_core::display::Shown],
     /// `Releases::needs_look`: the count on the Apps inner tab.
     look: bool,
@@ -121,9 +119,6 @@ struct Shown<'a> {
     app_links: Option<BTreeMap<std::borrow::Cow<'static, str>, String>>,
 }
 
-/// How many of an app's newest releases the Queue build dialog offers as tags.
-const TAGS_PER_APP: usize = 6; // mechanism: the dialog's list length, carried over from releases.js, not an operator choice
-
 fn render(s: &Releases, q: &Query) -> String {
     let now = hub_core::jobs::now();
     let o = page::Opts {
@@ -131,22 +126,11 @@ fn render(s: &Releases, q: &Query) -> String {
         runs: s.release_runs.as_ref(),
         now,
     };
-    let mut tags: Vec<&str> = vec![];
-    for h in s
-        .apps
-        .iter()
-        .flat_map(|a| a.history.iter().take(TAGS_PER_APP))
-    {
-        if !tags.contains(&h.tag.as_str()) {
-            tags.push(&h.tag);
-        }
-    }
     let app = (!q.app.is_empty())
         .then(|| s.apps.iter().find(|a| a.project == q.app))
         .flatten();
     let out = Shown {
         page: page::page(s, &o),
-        tags,
         errors: &s.errors,
         look: s.needs_look(),
         asked: &q.app,

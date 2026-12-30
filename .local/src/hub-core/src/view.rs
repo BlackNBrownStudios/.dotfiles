@@ -144,6 +144,94 @@ pub enum Part {
         marks: &'static [Mark],
     },
     Lanes(Box<Lanes>),
+    /// A dialog the page's head opens: fields posting one action-table row. The web draws it;
+    /// the terminal has keys and draws none.
+    Form(Box<Form>),
+}
+
+/// A dialog and the action-table row (`action`) its fields are the params of, so the row checks
+/// what the form takes. Its fields sit in `rows`, a row of them a line, each drawn only while the
+/// field it `shows` on holds that value; `notes` are the words under them.
+#[derive(Serialize, Debug)]
+pub struct Form {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub submit: &'static str,
+    /// What the line under the head starts with once it queued: `Queued`.
+    pub done: &'static str,
+    pub action: &'static str,
+    pub rows: Vec<Vec<Input>>,
+    pub notes: Vec<Note>,
+}
+
+/// One field: its param's key, its label and what it takes. `focus` marks the one the dialog
+/// opens on when it shows.
+#[derive(Serialize, Debug)]
+pub struct Input {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub entry: Entry,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Shows>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub focus: bool,
+}
+
+/// What a field takes: one of a list (the first is the start), a line (with the values it offers),
+/// a time of day, or any of a list, sent as its picks a space apart.
+#[derive(Serialize, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Entry {
+    Pick { opts: Vec<Choice> },
+    Text { ph: &'static str, list: Vec<String> },
+    Time,
+    Checks { opts: Vec<&'static str> },
+}
+
+#[derive(Serialize, Debug)]
+pub struct Choice {
+    pub value: &'static str,
+    pub name: &'static str,
+}
+
+impl Choice {
+    pub fn new(value: &'static str, name: &'static str) -> Choice {
+        Choice { value, name }
+    }
+}
+
+/// A field (or note) drawn only while the form's field `key` holds `is`.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shows {
+    pub key: &'static str,
+    pub is: &'static str,
+}
+
+impl Shows {
+    pub fn new(key: &'static str, is: &'static str) -> Shows {
+        Shows { key, is }
+    }
+}
+
+/// A line of words under a form's fields.
+#[derive(Serialize, Debug)]
+pub struct Note {
+    pub text: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Shows>,
+}
+
+impl Note {
+    pub fn always(text: &'static str) -> Note {
+        Note { text, shows: None }
+    }
+
+    pub fn when(shows: Shows, text: &'static str) -> Note {
+        Note {
+            text,
+            shows: Some(shows),
+        }
+    }
 }
 
 /// A key a swimlane segment carries, as each hub draws it: its words in a legend, its web hue,

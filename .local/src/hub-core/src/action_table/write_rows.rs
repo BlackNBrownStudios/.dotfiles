@@ -1,5 +1,5 @@
 //! The queue and settings writes agent-web's pages make: a task queued
-//! (Queue's Add, Home's "Queue a fix", a release job), a queued item's priority, a registry key set
+//! (Queue's Add, Home's "Queue a fix", Releases' Queue build), a queued item's priority, a registry key set
 //! or ended, a project's switch, the machine mode and an app flag's flip. Each row builds its argv
 //! through the hub-core writer that checks it (`queue::add_argv`, `settings::set_argv`,
 //! `projects::switch_argv`, `settings_live::mode_argv`, `app_flags::set_argv`), so the checks stay
@@ -10,9 +10,10 @@ use crate::queue::{self, Add};
 use crate::settings::{End, Set};
 use crate::settings_live::ModeReq;
 
-pub(super) fn rows() -> [Def; 7] {
+pub(super) fn rows() -> [Def; 8] {
     [
         item_add(),
+        build_queue(),
         item_bump(),
         setting_set(),
         setting_end(),
@@ -30,6 +31,17 @@ const ADD: &[Param] = &[
     opt("run", Kind::Line),
     opt("task", Kind::Body),
     opt("after", Kind::Target),
+];
+/// `players` is the picks a space apart, `at` the time of day; `Req` reads each and says why one
+/// is wrong, in the words the Releases form shows.
+const BUILD: &[Param] = &[
+    req("action", Kind::Word),
+    opt("version", Kind::Word),
+    opt("sha", Kind::Word),
+    opt("tag", Kind::Word),
+    opt("players", Kind::Line),
+    opt("when", Kind::Word),
+    opt("at", Kind::Target),
 ];
 const BUMP: &[Param] = &[NAME, req("priority", Kind::Word)];
 /// `from` and `until` are times as `settings::set_argv` reads them (`@<epoch>` or a local minute).
@@ -79,6 +91,32 @@ fn item_add() -> Def {
                 item_text: arg(a, "task"),
                 deps: arg(a, "after"),
             };
+            Ok(vec![Step {
+                argv: queue::add_argv(&add).map_err(String::from)?,
+                check: true,
+                ok: &[queue::HELD],
+            }])
+        }),
+    }
+}
+
+/// Releases' Queue build: a game build as a job item, through the same `queue::add_argv` check as
+/// `item-add` (`releases::build::Req` words the job). Adding is the human's own move and a cancel
+/// takes it back, so no confirm.
+fn build_queue() -> Def {
+    Def {
+        name: "build-queue",
+        label: "Queue build",
+        describe: "queue a game build (cut a version or resend a tag) as a job that waits on the game's hold",
+        danger: false,
+        confirm: Confirm::No,
+        on: Record::Item,
+        noun: "build",
+        verb: "queue",
+        params: BUILD,
+        cli: &["agent-queue add"],
+        build: Build::Do(|_, a, _| {
+            let add = crate::releases::build::Req::of(a).add()?;
             Ok(vec![Step {
                 argv: queue::add_argv(&add).map_err(String::from)?,
                 check: true,

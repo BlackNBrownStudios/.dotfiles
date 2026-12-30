@@ -54,7 +54,7 @@ const ctx = vm.createContext({
   fetch: async (url, o) => {
     asked.push(url);
     if (o?.method === "POST") posted.push({ url, body: JSON.parse(o.body) });
-    if (url === "/api/action/flag-set" && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
+    if ((url === "/api/action/flag-set" || url === "/api/action/build-queue") && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
     const text = url.startsWith("/api/builds/log");
     const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : url === "/api/settings/apps" ? appsNow : url.startsWith("/api/settings/apps?app=") ? appFlagsNow : body;
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => "FAIL: step 3 exited 1" };
@@ -113,12 +113,29 @@ const binksRow = { go: { key: "app", pick: "binks", how: "set" }, cells: [
 ] };
 const LEAD = [vline(vrun("2 apps: 1 drift, 1 ok", "head"), vrun("refreshed 10:58 (2m ago)", "dim")), vline(vrun("1 channel not read: steam GetAppBetas failed (1)", "warn"))];
 const RUNS_READING = vline(vrun("Release runs: reading...", "dim"));
+// The Queue build form as hub_core::releases::build describes it (its fields are tested there
+// to be the build-queue row's params).
+const txt = (key, label, ph, shows, o = {}) => ({ key, label, entry: { kind: "text", ph, list: o.list || [] }, shows, ...(o.focus ? { focus: true } : {}) });
+const pick = (key, label, opts) => ({ key, label, entry: { kind: "pick", opts: opts.map(([value, name]) => ({ value, name })) } });
+const CUT = { key: "action", is: "cut" }, RESEND = { key: "action", is: "resend" };
+const buildFormPart = (tags = ["binks-v2", "binks-v1"]) => ({
+  kind: "form", id: "rel-new", name: "Queue build", submit: "Queue", done: "Queued", action: "build-queue",
+  rows: [
+    [pick("action", "Build", [["cut", "Cut a version"], ["resend", "Resend a tag"]]), pick("when", "When", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]]),
+      { key: "at", label: "Time", entry: { kind: "time" }, shows: { key: "when", is: "at" } }],
+    [txt("version", "Version", "0.5.6", CUT, { focus: true }), txt("sha", "Commit", "newest green main", CUT)],
+    [txt("tag", "Tag", "v0.5.5", RESEND, { focus: true, list: tags })],
+    [{ key: "players", label: "Players", entry: { kind: "checks", opts: ["linux", "windows", "server", "mac"] }, shows: RESEND }],
+  ],
+  notes: [{ text: "A cut tags the newest green Tests (all) commit of main.", shows: CUT }, { text: "Resend builds an existing tag again.", shows: RESEND },
+    { text: "Held while urgent game work holds the pool. Queued builds are the Queue tab's job items (search mode:job)." }],
+});
 const appsPage = ({ tone = "warn", count = "1", lead = LEAD, rows = [binksRow], empty = "No app matches.", view = table, coverage = "prev 2/2, deployed 1/2", runs = RUNS_READING } = {}) => [{
   id: "table", head: { name: { role: "title", text: "Apps" }, count, tone, says: note("What is deployed where, and which builds made it?") },
-  parts: [...lead, { kind: "table", pre: "", id: "rel", hint: "search, or stage:alpha channel:prod status:drift", view, cols: VCOLS, rows, empty: note(empty) },
+  parts: [...lead, buildFormPart(), { kind: "table", pre: "", id: "rel", hint: "search, or stage:alpha channel:prod status:drift", view, cols: VCOLS, rows, empty: note(empty) },
     ...(coverage ? [{ kind: "fold", fold: { key: "rel-coverage" }, name: { role: "title", text: "Coverage" }, parts: [vline(vrun(coverage))] }] : []), runs],
 }];
-const data = (o = {}) => ({ errors: [], page: appsPage(o.apps), tags: ["binks-v2", "binks-v1"], ...o });
+const data = (o = {}) => ({ errors: [], page: appsPage(o.apps), ...o });
 
 const target = (attrs, tr = null) => ({
   dataset: attrs,
@@ -650,61 +667,62 @@ test("a legacy release's neutral level reads muted, apart from ok and from atten
   assert.deepEqual(["neutral", "ok", "warn", "bad"].map(cls), ["muted", "", "warn", "bad"]);
 });
 
-// Queue build: the head's action opens the kit dialog, whose form posts one `mode: job` item
-// running the game-build runner. The stub DOM has no dialog, so the tests call the dialog's own
-// input and submit handlers.
-const buildForm = (o = {}) => {
-  run("Object.assign(relBuild, { action: 'cut', version: '', sha: '', tag: '', players: [], when: 'now', at: '', msg: '', done: '' })");
-  Object.assign(run("relBuild"), o);
+// Queue build: the head's action opens the kit dialog, whose form posts the build-queue row (it
+// words the job item and says why a form is wrong, tested in Rust). The stub DOM has no dialog, so
+// the tests call the dialog's own input and submit handlers.
+const BUILD = "viewFormOf('rel-new')";
+const buildForm = (vals = {}) => {
+  Object.assign(run(BUILD), { vals, done: "" });
   show();
 };
-const typed = (bf, value) => ctx.relBuildInput({ target: { dataset: { bf }, tagName: "INPUT", value } });
-const queueBuild = async () => { run("relBuildQueue()"); await settled(); };
+const typed = (bf, value) => ctx.viewFormInput(run(BUILD), { target: { dataset: { bf }, tagName: "INPUT", type: "text", value } });
+const queueBuild = async () => { run(`viewFormQueue(${BUILD})`); await settled(); };
+const fields = () => run(`viewFormBody(${BUILD}.f, ${BUILD})`);
 
 test("Queue build is the head's action, its form the dialog's: the fields, and the way to the queued jobs", () => {
   buildForm();
   const h = box.innerHTML;
   assert.match(h, /data-dlgopen="rel-new">Queue build<\/button>/);
   assert.doesNotMatch(h, /rel-build-fold|data-bf=|qadd/, "no form drawn on the page");
-  const f = run("relBuildFields()");
+  const f = fields();
   assert.match(f, /<label>Version<input data-bf="version" placeholder="0\.5\.6"/);
-  assert.match(f, /Queued builds are the Queue tab's job items \(search mode:job\)/);
+  assert.match(f, /Queued builds are the Queue tab&#39;s job items \(search mode:job\)/);
+  assert.doesNotMatch(f, /type="time"/, "the time shows only for a build at a time");
   // NEGATIVE CONTROL: a resend asks for a tag and players, not a version.
-  run("relBuild.action = 'resend'");
-  assert.match(run("relBuildFields()"), /<fieldset class="kb-dlg-checks"><legend>Players<\/legend>/);
-  assert.doesNotMatch(run("relBuildFields()"), /data-bf="version"/);
+  buildForm({ action: "resend", when: "at" });
+  const g = fields();
+  assert.match(g, /<fieldset class="kb-dlg-checks"><legend>Players<\/legend>/);
+  assert.match(g, /<datalist id="rel-new-tag"><option value="binks-v2"><option value="binks-v1"><\/datalist>/, "the tags the page offers");
+  assert.match(g, /type="time"/);
+  assert.doesNotMatch(g, /data-bf="version"/);
 });
 
-test("a cut queues a job item that runs game-build with the holds the queue knows", async () => {
+test("a cut posts the build-queue row the fields that show, and starts the typed lines over", async () => {
   buildForm({ when: "at" });
   typed("version", "0.5.6"); typed("sha", "abc1234"); typed("at", "21:00");
   posted.length = 0;
   await queueBuild();
-  assert.deepEqual(posted, [{ url: "/api/action/item-add", body: { project: "unity-core-playground", mode: "job", priority: "normal", tags: "at:21:00 hold:unity", run: "game-build cut 0.5.6 abc1234" } }]);
-  // Queued: the fields start over, so a second click cannot queue the same build twice.
-  assert.match(run("relBuild.done"), /^Queued: /);
-  assert.deepEqual(JSON.parse(run("JSON.stringify([relBuild.version, relBuild.sha, relBuild.msg])")), ["", "", ""]);
+  assert.deepEqual(posted, [{ url: "/api/action/build-queue", body: { action: "cut", when: "at", at: "21:00", version: "0.5.6", sha: "abc1234" } }]);
+  assert.match(run(`${BUILD}.done`), /^Queued: /);
+  assert.deepEqual(JSON.parse(run(`JSON.stringify([${BUILD}.vals.version, ${BUILD}.vals.sha])`)), [null, null]);
   assert.match(box.innerHTML, /<div class="cline muted">Queued: [^<]*<\/div>/, "said under the head");
-  await queueBuild();
-  assert.equal(posted.length, 1, "the fields started over, so the same build is not queued twice");
 });
 
-test("a resend names the tag and the players ticked, and the night window is a tag", async () => {
-  buildForm({ action: "resend", when: "night", tag: "v0.5.5-shapecity1", players: ["linux", "mac"] });
+test("a resend posts its tag and the players ticked, never the cut's leftover fields", async () => {
+  buildForm({ action: "resend", when: "night", tag: "v0.5.5-shapecity1", players: ["linux", "mac"], version: "0.5.6" });
   posted.length = 0;
   await queueBuild();
-  assert.equal(posted[0].body.run, "game-build resend v0.5.5-shapecity1 linux mac");
-  assert.equal(posted[0].body.tags, "night hold:unity");
+  assert.deepEqual(posted[0].body, { action: "resend", when: "night", tag: "v0.5.5-shapecity1", players: "linux mac" });
 });
 
-test("a form the runner would refuse posts nothing and says why", async () => {
-  for (const [o, why] of [[{ version: "0.5" }, /version is X\.Y\.Z/], [{ version: "0.5.6", sha: "main" }, /sha is a commit/], [{ action: "resend", tag: "0.5.5" }, /tag is vX/], [{ version: "0.5.6", when: "at" }, /Pick the time/]]) {
-    buildForm(o);
-    posted.length = 0;
-    await queueBuild();
-    assert.deepEqual(posted, [], JSON.stringify(o));
-    assert.match(run("relBuild.msg"), why);
-  }
+test("a build the row refuses keeps what was typed and says nothing is queued", async () => {
+  buildForm({ version: "0.5" });
+  refuseSet = "A version is X.Y.Z, or 0.0.0-test.";
+  posted.length = 0;
+  await queueBuild();
+  assert.equal(posted.length, 1);
+  assert.equal(run(`${BUILD}.done`), "");
+  assert.equal(run(`${BUILD}.vals.version`), "0.5", "the line is kept to be fixed");
 });
 
 // Flags: home-config's app flags, moved here from Settings > Apps. They are read only while the Flags inner tab shows.

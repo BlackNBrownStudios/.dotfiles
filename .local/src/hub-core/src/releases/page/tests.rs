@@ -75,6 +75,14 @@ fn the_head_counts_the_apps_and_the_lead_says_the_summary_and_its_age() {
 }
 
 #[test]
+fn the_lead_carries_the_queue_build_form_over_the_table() {
+    let s = only(page(&sample(), &opts(FRESH)));
+    let at = |f: fn(&Part) -> bool| s.parts.iter().position(f).unwrap();
+    let form = at(|p| matches!(p, Part::Form(f) if f.action == "build-queue"));
+    assert!(form < at(|p| matches!(p, Part::Table(_))));
+}
+
+#[test]
 fn a_stale_snapshot_turns_the_head_amber_and_says_how_old_it_is() {
     let s = only(page(&sample(), &opts(OLD)));
     assert_eq!(s.head.as_ref().unwrap().tone, Tone::Warn);
