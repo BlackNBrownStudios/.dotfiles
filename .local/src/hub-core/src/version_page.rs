@@ -50,6 +50,7 @@ pub struct FeedProject {
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct FeedRow {
     pub id: Option<String>,
+    #[serde(rename = "text")]
     pub row_text: String,
     /// `open`, `doing`, `done` or `dropped`.
     pub state: String,

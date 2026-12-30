@@ -290,6 +290,7 @@ impl Row for AppRelease {
 
     fn val(&self, col: &str) -> Val {
         match col {
+            "app" => Val::word(&self.app),
             "tag" => Val::word(&self.tag),
             "state" => Val::word(&self.state),
             "reached" => Val::word(self.reached_text.full()),

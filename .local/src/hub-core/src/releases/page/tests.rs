@@ -423,6 +423,15 @@ fn a_version_page_says_its_rows_and_apps() {
 }
 
 #[test]
+fn a_version_pages_apps_are_found_by_name() {
+    let q = HashMap::from([("raq".to_string(), "tool".to_string())]);
+    let p = version(&version_sample(), &q);
+    let apps = table(&p[2]);
+    assert_eq!(apps.rows.len(), 1, "the search reads each app's name");
+    assert_eq!(cells(apps, 0)[0], "tool");
+}
+
+#[test]
 fn every_releases_table_has_its_own_prefix() {
     let mut pre: Vec<&str> = TABLES.iter().map(|(_, p)| *p).collect();
     pre.push("");
