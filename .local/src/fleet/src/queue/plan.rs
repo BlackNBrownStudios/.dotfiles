@@ -270,7 +270,7 @@ pub fn phase_label(s: &str) -> Option<&str> {
 }
 
 /// The row a close-out phase line takes: `P<n> close out <row>: <title> (takes <row>)`, the line
-/// plan-phases.sh plan_loose_phase_text writes for a loose row (fleet-dispatch plan_file_loose). Such a phase
+/// plans::loose_phase_text writes for a loose row (dispatch reapplans.rs plan_file_loose). Such a phase
 /// is the row's own work, so the row's gates are its real ones and a wait on the plan's other phases is plan
 /// order (ar-10491). None for any other line.
 pub fn close_out_row(line: &str) -> Option<&str> {

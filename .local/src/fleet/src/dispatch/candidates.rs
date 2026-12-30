@@ -411,12 +411,17 @@ fn pushed_as(dir: &str) -> String {
 
 /// The `notes` call of a profile; the CLI's own default when it is empty.
 pub(super) fn notes(profile: &str, words: &[&str]) -> String {
+    notes_ran(profile, words).out
+}
+
+/// [`notes`] with its exit kept, for a reader that must tell a failed read from an empty one.
+pub(super) fn notes_ran(profile: &str, words: &[&str]) -> crate::ask::sys::Ran {
     let mut w = vec!["notes"];
     if !profile.is_empty() {
         w.extend(["--profile", profile]);
     }
     w.extend_from_slice(words);
-    sys::read(&w, None).out
+    sys::read(&w, None)
 }
 
 /// What every row of a pass is read against.

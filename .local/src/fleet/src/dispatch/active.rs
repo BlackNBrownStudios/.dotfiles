@@ -6,10 +6,8 @@
 //! session-reused --me HOST --session S --host H --started T --sessions IDS --closing SLUG
 //!                                        exit 0 when another run holds that session (settle.sh session_reused);
 //!                                        with a SLUG, when an item but it may be live there (session_held)
-//! slot-holder --me HOST --slug X --session S --host H
-//!                                        the other item past queued on that session (reconcile.sh reap_archive)
 
-use super::op::{lines, text_out, verdict, Ops};
+use super::op::{lines, verdict, Ops};
 use crate::call::{need, Call};
 use crate::json::{self, field, Value};
 
@@ -27,12 +25,6 @@ pub(crate) const OPS: &Ops = &[
         ],
         0,
         session_reused_op,
-    ),
-    (
-        "slot-holder",
-        &["--me", "--slug", "--session", "--host"],
-        0,
-        slot_holder_op,
     ),
 ];
 
@@ -153,7 +145,7 @@ pub fn session_held(
     })
 }
 
-/// slot_holder: the first item but `slug`, past queued, that records the session.
+/// slot_holder (reap.rs reap_archive): the first item but `slug`, past queued, that records the session.
 pub fn slot_holder<'a>(
     items: &'a [Value],
     me: &str,
@@ -222,19 +214,6 @@ fn session_reused_op(c: &Call) -> Result<i32, String> {
         slug => session_held(&items, me, slug, session, host, started),
     };
     Ok(verdict(yes))
-}
-
-/// slot-holder, the active items on stdin.
-fn slot_holder_op(c: &Call) -> Result<i32, String> {
-    let items = json::values(&c.stdin_text()?);
-    let holder = slot_holder(
-        &items,
-        need(c, "--me")?,
-        need(c, "--slug")?,
-        need(c, "--session")?,
-        need(c, "--host")?,
-    );
-    Ok(text_out(holder.unwrap_or("")))
 }
 
 #[cfg(test)]

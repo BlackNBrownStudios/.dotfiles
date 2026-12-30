@@ -222,24 +222,7 @@ fn retire(p: &Pass) -> bool {
         .filter(|f| !f[0].is_empty())
         .map(|f| f[1].clone())
         .collect();
-    let mut words = vec![
-        "notes",
-        "ptask",
-        &p.board,
-        "--owner",
-        "agent",
-        "retire",
-        "--origin",
-        "fleet-dispatch",
-        "--within",
-        "rollup:",
-        "--keep",
-    ];
-    words.extend(keep.iter().map(String::as_str));
-    if p.dry {
-        words.push("--dry-run");
-    }
-    if sys::shown(&words) != 0 {
+    if sys::shown(&sys::retire_words(&p.board, "rollup:", &keep, p.dry)) != 0 {
         say(
             TOOL,
             &format!(

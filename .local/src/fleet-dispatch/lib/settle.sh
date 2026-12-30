@@ -644,6 +644,39 @@ session_reused() {
     --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" --closing "${7:-}" <<<"$REAP_SNAP"
 }
 
+# reap_archive <slug> <server> <session> <host> <item json> -- archives the worktree of a reaped agent slot unless a
+# live item holds it now (fleet src/dispatch/reap.rs reap_archive, its mark under $DIR/archived for a review run).
+reap_archive() {
+  with_roster dispatch_store reap-archive --slug "$1" --server "$2" --session "$3" --host "$4" --scratch "${SCRATCH:-}" \
+    --me "${FLEET_HOST:-}" <<<"$5"
+}
+
+# unstart_orphans -- settles each started row no queue item owns (fleet src/dispatch/orphans.rs), what it did a line each.
+unstart_orphans() {
+  dispatch_store unstart-orphans --grace "$DISPATCH_REAP_GRACE" --orphan-hours "$DISPATCH_ORPHAN_HOURS" \
+    --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" --gated-re "$BOARD_GATED_RE" </dev/null
+}
+
+# reconcile_plans -- files the open phases of each approved plan nothing carries and a phase for each loose row
+# (fleet src/dispatch/reapplans.rs). reconcile_epics -- queues a verify item per landed epic (reapepics.rs).
+# The ops read the registry from the environment: this run's map (the front's PROJECT_MAP_FILE) goes with them.
+reconcile_plans() { local -x PROJECT_MAP_FILE=${PROJECT_MAP_FILE:-}; dispatch_store reconcile-plans </dev/null; }
+reconcile_epics() { local -x PROJECT_MAP_FILE=${PROJECT_MAP_FILE:-}; dispatch_store reconcile-epics </dev/null; }
+
+# reap_reconcile -- the reap's closing steps over what the session loop left: replays, orphaned starts,
+# held rows, answered and moved gates, plans and epics, each timed by its own pass_mark.
+reap_reconcile() {
+  reap_replays; pass_mark "reap replays"
+  unstart_orphans; pass_mark "reap orphans"
+  dispatch_store shaped-away </dev/null; pass_mark "reap shaped rows"
+  (walk_env; dispatch_store failed-rows </dev/null); pass_mark "reap held rows"
+  dispatch_store answered-gates </dev/null; pass_mark "reap answered gates"
+  dispatch_store moved-gates </dev/null; pass_mark "reap moved gates"
+  reconcile_plans; pass_mark "reap plans"
+  reconcile_epics; pass_mark "reap epics"
+  return 0
+}
+
 # reap_once [--] -- under a runners hold (fleet_paused's first half) only the per-session settling runs: reap_steps and
 # reap_reconcile queue new items and post asks, which a pause stops (ar-11644).
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items

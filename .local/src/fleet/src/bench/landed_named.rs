@@ -1,6 +1,6 @@
 //! The line under `fleet-bench chain`'s table that names each landed_unverified epic with its last
 //! verify check and its open epic-spent ask (ar-11962), so an epic that has neither is seen at once
-//! and is the one reconcile_epics queues a check for (fleet-dispatch epics.sh).
+//! and is the one reconcile_epics queues a check for (dispatch reapepics.rs).
 
 use super::notes::few;
 use crate::ask::list::COLUMNS;
@@ -22,7 +22,7 @@ fn last_check<'a>(items: &'a [Value], id: &str, done: &str) -> Option<&'a Value>
         .map(|(_, i)| i)
 }
 
-/// The id of a pending ask whose question opens "Epic <id> (" , the one epic-spent-ask posts.
+/// The id of a pending ask whose question opens "Epic <id> (" , the one dispatch epicask.rs spent posts.
 fn open_ask(asks: &str, id: &str) -> Option<String> {
     let col = |n| COLUMNS.iter().position(|c| *c == n);
     let (ci, cs, cq) = (col("id")?, col("status")?, col("question")?);

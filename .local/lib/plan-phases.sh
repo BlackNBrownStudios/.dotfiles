@@ -6,7 +6,7 @@
 # shellcheck source=agent-store.sh
 declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # plan_store_ready -> PLAN_STORE and _PP_DISPATCH set, or 2, naming why. Tried quietly at load (once a load,
-# not per plan: plan_carried runs once each plan in a reconcile pass) and loudly by each
+# not per plan: a reader may run once a plan) and loudly by each
 # reader: fleet-dispatch's worker verbs load this on an ssh PATH with no jq (the fleet-agent image smoke).
 plan_store_ready() {
   local d
@@ -209,41 +209,6 @@ epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 # lands (fleet plans::rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() { _pp_store plan-rows -- "$1"; }
 
-# plan_phase_append <plan file> <phase text> -- add `- [ ] <phase text>` after the last line of the plan's
-# `## Phases` section, so no existing phase moves (a chain in the queue carries `phases: <position>`). Written
-# in place, so a link stays a link. Fails with no such section.
-plan_phase_append() {
-  [ -f "$1" ] || return 1
-  local tmp
-  tmp="$(mktemp "${1}.XXXXXX")" || return 1
-  # The read and the write hold a lock on the plan file itself, as `agent-queue plan-tick` does: a box ticked between
-  # them would be written back open (ar-9122). The text goes by environment: awk -v reads a backslash in it as an escape.
-  if ( flock -w 10 9 || exit 1
-    ADD="- [ ] $2" awk '
-    { line[NR] = $0 }
-    END {
-      for (i = 1; i <= NR; i++) if (line[i] ~ /^## Phases([[:space:]]|$)/) { s = i; break }
-      if (!s) exit 1
-      e = NR + 1
-      for (i = s + 1; i <= NR; i++) if (line[i] ~ /^## /) { e = i; break }
-      at = s
-      for (i = s + 1; i < e; i++) if (line[i] !~ /^[[:space:]]*$/) at = i
-      for (i = 1; i <= NR; i++) { print line[i]; if (i == at) print ENVIRON["ADD"] }
-    }' "$1" > "$tmp" &&
-    # cat, not mv: the plan may be a link, and a link stays a link; the lock is on the inode cat keeps
-    cat "$tmp" > "$1" ) 9<"$1"; then
-    rm -f "$tmp"
-  else
-    rm -f "$tmp"; return 1
-  fi
-}
-
-# plan_next_label <plan file> -> the number after the highest phase number the plan's checklist has, for a new
-# `P<n>` line (plan_phase_list numbers a sub-phase like 3a by its digits).
-plan_next_label() {
-  plan_phase_list "$1" | jq -r '[.[] | .n | tostring | capture("^(?<d>[0-9]+)") | .d | tonumber] | (max // 0) + 1'
-}
-
 # plans_loose [<plan file>] -> one JSON line {plan, row, project, title} for each open agent-lane board row an
 # approved plan owns no phase for (crate::planlinks `loose`, the rule; the store op plans-loose): found work a
 # plan has not taken, which dispatch files it a phase (reconcile_plans) and fleet-bench counts (plan_rows_loose).
@@ -265,14 +230,6 @@ plan_open_loose_rows() {
   local out
   out="$(plans_loose "$1")" || return 1
   [ -z "$out" ] || jq -r .row <<<"$out"
-}
-
-# plan_loose_phase_text <row json> <label> -> the checklist text of the phase that takes a loose row
-# (plan_phase_append): `P<label> close out <row>: <its title> (takes <row>) (independent)`. agent-queue add
-# --plan ranks and closes the row by the takes marker; (independent) waits on --after alone, since a row whose
-# own #after names a later close-out phase closed a cycle with a serial chain (ar-10183).
-plan_loose_phase_text() {
-  jq -r --arg n "$2" '"P\($n) close out \(.row): \(.title) (takes \(.row)) (independent)"' <<<"$1"
 }
 
 # plan_row_task <plan file> -> the brief of the one board row `agent-queue add --plan` filed, before
@@ -324,8 +281,8 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # plans_unheld -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links one file,
 # and a live session of any of its approvals holds it), its newest approval within PLAN_LEDGER_DAYS, whose session
 # is neither running nor recently written to (a transcript written inside PLAN_QUIET_MIN). The one session test of
-# the plans reconcile_plans may write to: the orphans (plans_orphaned) and the plans whose loose rows it takes
-# (reconcile_loose). A plan its session holds is that session's, and an add --plan on it would queue its phases a
+# the plans the reap's plans step (fleet dispatch/reapplans.rs) may write to: the orphans (plans_orphaned) and the
+# plans whose loose rows it takes. A plan its session holds is that session's, and an add --plan on it would queue its phases a
 # second time. Fails when the sessions cannot be read: a blind pass acts on nothing. The plan-link reads from here
 # down are crate::planlinks, which fleet-bench counts with too.
 plans_unheld() {
@@ -336,7 +293,7 @@ plans_unheld() {
 # plans_orphaned [<plans_unheld lines file>] -> each plans_unheld line (read from the file when given, so a pass reads
 # the sessions once) whose plan still has an open phase (a superseded plan has none, plan_phases) while no active queue
 # item carries it (names it, or is running under the session that approved it, crate::planlinks::orphaned): an approved plan its session left with work nothing carries. Its loose rows are not its business:
-# reconcile_loose takes those for an open plan and a finished one alike. Fails when the sessions or the queue cannot
+# the reap takes those for an open plan and a finished one alike. Fails when the sessions or the queue cannot
 # be read: a blind pass acts on nothing.
 plans_orphaned() {
   plan_store_ready || return 2
@@ -345,22 +302,4 @@ plans_orphaned() {
   _pp_store plan-orphaned <<<"$unheld"
 }
 
-# plan_tick_taken < <plans_orphaned lines> -> a line for each open phase ticked because every row it takes, or its own row, closed done, or deferred because its own row was dropped
-# (crate::queue::plantick tick_taken: the proof, the one board read, why). Fails when the board cannot be read.
-plan_tick_taken() { plan_store_ready || return 2; _pp_store plan-tick-taken; }
-
-# plan_board_rows <board json> -> one line per open row that is not an epic, its raw line and detail lines
-# joined, for plan_carried; fails when the feed is empty or has no rows array, since a board that cannot be
-# read would show every plan as carried by nothing.
-plan_board_rows() { _pp_store plan-board-rows <<<"$1"; }
-
-# plan_carried <plan> <plan_board_rows output> -> 1 when nothing does (any other failure is no answer), 0 when the board carries an orphaned plan's open phases:
-# an open row names its file (`/<slug>.md`, as agent-queue's phase briefs do, or the older `<slug> P<n>`
-# title), or a reconcile_plans filing record (PLANS_FILED) covers every phase open now. A record with no
-# phase set (written before ar-4900) covers whatever is open. reconcile_plans files a plan this passes over;
-# fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
-plan_carried() {
-  plan_store_ready || return 2
-  _pp_checked plan-carried --filed "${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}" -- "$1" <<<"$2"
-}
 # Rust or bash: Rust: plan phase reads and the plan hooks' decisions over the plan store | carried by: outbox: the plan hooks and plan-phases.sh in Rust | system: dispatch

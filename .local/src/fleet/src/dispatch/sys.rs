@@ -212,6 +212,34 @@ pub fn quiet(words: &[&str]) -> i32 {
     .code
 }
 
+/// `notes ptask <board> --owner agent retire --origin fleet-dispatch --within <within> --keep <keep...>`, with
+/// `--dry-run` when `dry`: closes each open row of ours whose cause is under `within` and not kept.
+pub fn retire_words<'a>(
+    board: &'a str,
+    within: &'a str,
+    keep: &'a [String],
+    dry: bool,
+) -> Vec<&'a str> {
+    let mut w = vec![
+        "notes",
+        "ptask",
+        board,
+        "--owner",
+        "agent",
+        "retire",
+        "--origin",
+        "fleet-dispatch",
+        "--within",
+        within,
+        "--keep",
+    ];
+    w.extend(keep.iter().map(String::as_str));
+    if dry {
+        w.push("--dry-run");
+    }
+    w
+}
+
 /// `words`: the child's exit, what it prints shown.
 pub fn shown(words: &[&str]) -> i32 {
     let r = run(words, &Opt::default());

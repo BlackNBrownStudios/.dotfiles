@@ -233,7 +233,7 @@ rule_source_guards() {
 # -quit`. A producer fed by another process must read to EOF (jq `[inputs | ...] | .[:$max][]`), and
 # one that cannot cap pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a
 # closed pipe. A script with no pipefail is not flagged; a library is, as it runs under its caller's:
-# a file under a lib/ directory, or a .sh or .bash with no #! first line (fleet-dispatch/epics.sh,
+# a file under a lib/ directory, or a .sh or .bash with no #! first line (lib/plan-phases.sh,
 # tests/helpers/*.bash), which nothing runs and a caller sources. Every .bats file is flagged too:
 # a test that sources a pipefail script runs under its pipefail, and which one does is not in its text.
 # fleet_dispatch_capability.bats read "no (external)" from an intact policy.md once the section it

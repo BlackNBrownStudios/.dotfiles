@@ -288,15 +288,8 @@ esac; exit 0'
   assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
 }
 
-@test "reconcile_plans files nothing on a plan_carried with no answer or a ledger that does not parse, and says each (P264 review)" {
+@test "reconcile_plans files nothing on a ledger that does not parse, and says so (P264 review)" {
   plan_reconcile_fixture
-  # the carried op killed: exit 137 is no answer, never "nothing carries it"
-  printf '#!/usr/bin/env bash\n[ "$2" != plan-carried ] || exit 137\nexec %q "$@"\n' "$_PP_AQ" > "$SANDBOX/aq-dies"
-  chmod +x "$SANDBOX/aq-dies"
-  _PP_AQ="$SANDBOX/aq-dies" run reconcile_plans
-  assert_success
-  assert_output --partial 'the plan op plan-carried failed (exit 137)'
-  assert_equal "$(adds)" 0
   cp "$PLAN_LEDGER" "$PLAN_LEDGER.whole"
   printf '{"epoch": \n' >> "$PLAN_LEDGER"   # a torn append
   run reconcile_plans
@@ -750,7 +743,7 @@ died() {
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug | sort | paste -sd,)" 'verify-gm-6-2-t2,verify-gm-7-4-t2,verify-gm-8-1-t2'
 }
 
-# spent_asks -- the asks epic-spent-ask posted (dispatch/epicask.rs), one `<id> <status> <kind> <epic> <question>` line each.
+# spent_asks -- the asks reconcile_epics posted (dispatch/epicask.rs spent), one `<id> <status> <kind> <epic> <question>` line each.
 spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && $6 ~ /has no check left/ { split($6, w, " "); print $1, $4, $5, w[2], $6 }'; }
 
 @test "reap asks the human once about a landed epic whose checks are spent and whose gaps are gone (ar-11579)" {
@@ -802,17 +795,6 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug | sort | paste -sd,)" 'verify-gm-7-4-t2,verify-gm-8-2'
   assert_equal "$(spent_asks | wc -l)" 2
-}
-
-@test "epic_gaps_live finds a gap early in a large outbox with SIGPIPE ignored and logs nothing (ar-9637)" {
-  # With SIGPIPE ignored (the agentctl unit did so until ar-10085) a writer piped into grep -q got EPIPE once grep left on its
-  # match, logged "Broken pipe", and pipefail read the live gap as none.
-  local -A seen=([inboxes]='' [inbox]='' [asks]='')
-  seen["outbox "]=$'7\tfix(ui): lobby join button #p:game #of/gm-6\n'"$(seq -f 'filler line %06g' 1 20000)"
-  ( trap '' PIPE; set -o pipefail; epic_gaps_live '' gm-6 ) 2>"$BATS_TEST_TMPDIR/err" || fail "a live gap read as none: $(cat "$BATS_TEST_TMPDIR/err")"
-  [ ! -s "$BATS_TEST_TMPDIR/err" ] || fail "it logged: $(cat "$BATS_TEST_TMPDIR/err")"
-  # NEGATIVE CONTROL: an epic no line names has no live gap
-  ! ( trap '' PIPE; set -o pipefail; epic_gaps_live '' gm-60 ) || fail "gm-60 read as live"
 }
 
 @test "reap: a game with a playtest.md files no playtest row, the lane is retired (ar-7223)" {
@@ -911,11 +893,6 @@ esac; exit 0'
 esac; exit 0'
   run plan_open_loose_rows "$SANDBOX/orphan.md"
   assert_output 'ar-92'
-  # a backslash in the text is kept, one line, and the file keeps its blank last line
-  printf '# Plan\n\n## Phases\n\n- [x] P1 one\n\n' > "$SANDBOX/bs.md"
-  plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
-  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
-  assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
   # no ## Phases section: the plan owns no loose row, so the KPI counts none and the pass files none (ar-11056)
   loose_plan
   sed -i '/^## Phases/,$d;/^epic:/d' "$SANDBOX/orphan.md"

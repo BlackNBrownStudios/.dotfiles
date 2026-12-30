@@ -110,8 +110,8 @@ pub(crate) fn settle(file: &str, id: &str) -> bool {
     plans::is_epic_id(id) && rewrite(file, false, |t| Some(plans::settle_text(t, id))).is_ok()
 }
 
-/// The wait for a plan file's lock, the one plan_phase_append takes.
-const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
+/// The wait for a plan file's lock, the one every writer of a plan takes.
+const LOCK_S: u64 = 10; // mechanism: the flock -w the bash plan writers held, kept so none waits longer
 
 /// `plan` rewritten under its lock to what `edit` makes of its text, none for no change; whether it
 /// changed. A file that is not UTF-8 is an error: a lossy read would write U+FFFD over its bytes.
@@ -126,6 +126,15 @@ pub(super) fn rewrite(
         let new = edit(std::str::from_utf8(b).map_err(bad)?);
         Ok((new.is_some(), new.map(String::into_bytes)))
     })
+}
+
+/// The phase reapplans.rs plan_file_loose adds: `- [ ] <phase>` added to the plan's `## Phases` section under its lock
+/// ([`crate::plans::phase_appended`]), written in place so a link stays a link; an error with no such section.
+pub(crate) fn append_phase(plan: &str, phase: &str) -> std::io::Result<()> {
+    match rewrite(plan, false, |t| crate::plans::phase_appended(t, phase))? {
+        true => Ok(()),
+        false => Err(std::io::Error::other("it has no ## Phases section")),
+    }
 }
 
 /// `rewrite` over the file's bytes, answering what `edit` says beside the new text. The one write of

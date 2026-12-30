@@ -466,10 +466,10 @@ EOF2
   # took carried its own #after on p14's row: p14 waited on p11, which waited on p14.
   story_notes; echo 5 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [range(1; 5) | {project: "level", id: "lv-\(.)", state: "open", priority: "normal"}]}' > "$NOTES_FIXTURE/board.json"
-  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
+  # The phase text plans::loose_phase_text writes (reapplans.rs plan_file_loose).
   { printf '## Phases\n\n- [x] P9 Landed\n- [ ] P10 Open work\n'
     for i in 1 2 3 4; do
-      printf -- '- [ ] %s\n' "$(plan_loose_phase_text "$(jq -cn --arg r "lv-$i" '{row: $r, title: "fix(x): found \($r)"}')" "$((10 + i))")"
+      printf -- '- [ ] P%s close out lv-%s: fix(x): found lv-%s (takes lv-%s) (independent)\n' "$((10 + i))" "$i" "$i" "$i"
     done; } > "$SANDBOX/loose.md"
   grep -qxF -- '- [ ] P11 close out lv-1: fix(x): found lv-1 (takes lv-1) (independent)' "$SANDBOX/loose.md"
   run "$AQ" add --plan "$SANDBOX/loose.md" --project level --dry-run

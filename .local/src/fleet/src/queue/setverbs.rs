@@ -68,7 +68,7 @@ pub(super) fn set_header(f: &Path, kv: &[(&str, &str)]) -> Result<(), i32> {
 }
 
 /// A verb's run, then the store synced when it wrote (the entry's store_hook).
-pub(super) fn synced(run: impl FnOnce(&Setting) -> i32) -> i32 {
+pub(crate) fn synced(run: impl FnOnce(&Setting) -> i32) -> i32 {
     let s = match setting() {
         Ok(s) => s,
         Err(rc) => return rc,

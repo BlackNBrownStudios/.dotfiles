@@ -1,5 +1,5 @@
 //! The P239 part of the fleet-dispatch switch-over (P295, branch `port/dispatch-switch`): the front, lib/core.sh,
-//! lib/row-facts.sh, epics.sh and what is left of lib/adopt.sh and lib/hosts.sh.
+//! lib/row-facts.sh and what is left of lib/adopt.sh and lib/hosts.sh.
 //!
 //! P239 puts the parts together: it owns the verbs the bash entry still runs, listed here, and the helpers
 //! of `switch.rs` that no earlier part took. Signatures only; same conventions as the other part modules.

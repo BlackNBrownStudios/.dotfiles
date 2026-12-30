@@ -5,7 +5,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); a stuck row prints as
 //! closers::tell prints it (stuck.rs reap_stuck):
-//! unstart-orphans --grace S --orphan-hours H --row-hours H --gated-re RE   what it settled, a line each (reconcile.sh unstart_orphans)
+//! unstart-orphans --grace S --orphan-hours H --row-hours H --gated-re RE   what it settled, a line each (lib/settle.sh unstart_orphans)
 
 use super::closers::{self, lane_of, started, tell, BoardRow};
 use super::op::{int, Ops};

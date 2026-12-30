@@ -146,6 +146,8 @@ pub mod kickunpark;
 pub mod kickwake;
 pub mod pass;
 pub mod reap;
+mod reapepics;
+mod reapplans;
 mod reconcile;
 pub mod restorepull;
 pub mod settle;

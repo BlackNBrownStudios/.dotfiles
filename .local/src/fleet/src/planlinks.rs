@@ -115,7 +115,7 @@ pub fn window() -> Option<(Ledger, i64)> {
 }
 
 /// reconcile_plans' filing record.
-fn filed() -> String {
+pub(crate) fn filed() -> String {
     crate::env_set("PLANS_FILED").unwrap_or_else(|| {
         agent_core::store::dispatch_dir()
             .join("plans-filed")
@@ -170,7 +170,8 @@ pub(crate) fn slurp(text: &str, what: &str) -> Option<Vec<Value>> {
         .ok()
 }
 
-fn epoch(v: &Value) -> f64 {
+/// An approval's epoch, 0 with none.
+pub(crate) fn epoch(v: &Value) -> f64 {
     v.at("epoch").as_f64().unwrap_or(0.0)
 }
 

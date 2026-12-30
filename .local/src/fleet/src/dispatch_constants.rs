@@ -7,7 +7,7 @@
 pub const DISPATCH_ORPHAN_HOURS: i64 = 72;
 
 // What one read of an item's PR asks for (`pr_ci line` prints its PR_STATE line of it).
-/// settle_item's note after `session <name>` for a run that ended with no PR and did not close its item (epics.sh matches it).
+/// settle_item's note after `session <name>` for a run that ended with no PR and did not close its item (reapepics.rs verify_slug matches it).
 pub const REAP_DIED_NOTE: &str = " ended before it closed the item";
 pub const PR_STATE_JSON: &str = "state,mergeCommit,headRefOid,statusCheckRollup,mergeable";
 // mechanism: fixed grace before unstarting a row with no owning item.

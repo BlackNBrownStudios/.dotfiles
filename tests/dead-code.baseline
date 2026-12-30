@@ -3,6 +3,7 @@
 # cannot read (the private repo, a dynamic name) or it is a tool someone runs by hand.
 sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.bats) compares it with the Rust port
 sh-fn plan_open_loose_rows  # ar-8003 P30: fleet_dispatch_reap.bats probes the reconcile with it
+sh-fn plans_orphaned  # ar-8003 P231: fleet_dispatch_reap.bats and _headroom.bats probe the reap's orphan read (planlinks::orphaned) with it
 sh-fn plan_row_task  # a bats fixture helper the plan-phases tests build rows with
 sh-fn dispatch_rewake  # private: .config/systemd/user/agentctl@fleet-dispatch-kick.service.d/rewake.conf
 sh-fn dispatch_events_mark  # private: .config/systemd/user/agentctl@fleet-dispatch-events.service.d/rewake.conf, its ExecStartPre

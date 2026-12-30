@@ -821,7 +821,7 @@ pub(super) fn reap_settle(
     if !why.is_empty() && pass.reap_host.get(&here).is_some_and(|a| a == "1") {
         return Ok(0);
     }
-    reap_archive(pass, slug, server, sess, at, &it.to_json())
+    reap_archive(pass, slug, server, sess, at, &it)
 }
 
 #[cfg(test)]
