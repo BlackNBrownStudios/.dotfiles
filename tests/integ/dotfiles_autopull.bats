@@ -699,7 +699,7 @@ git_spy() {
   refute_output --partial 'rebuilt'
 }
 
-@test "an autopull build runs half the CPUs nproc gives as cargo jobs, at least 1, at nice 19, and DOTFILES_AUTOPULL_BUILD_JOBS overrides it (hc-2223)" {
+@test "an autopull build runs half the CPUs nproc gives as cargo jobs, at least 1, at nice 19, and DOTFILES_AUTOPULL_BUILD_JOBS lowers it, never past its turn's jobs (hc-2223, ar-12259)" {
   rust_tool fleet agent-queue 500
   printf '#!/bin/sh\nprintf "jobs=%%s nice=%%s\\n" "$CARGO_BUILD_JOBS" "$(nice)" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\ncat "%s/nproc.out"\n' "$SANDBOX" >"$SANDBOX/bin/nproc"
@@ -709,6 +709,8 @@ git_spy() {
     run "$PULL" --now "$PUB"
     assert_success
   done
+  # 3 jobs asked for on 8 CPUs: its turn gives it 4, of which it takes the 3 (build_argv's cap on more: install_rust_tools.bats).
+  echo 8 >"$SANDBOX/nproc.out"
   DOTFILES_AUTOPULL_BUILD_JOBS=3 run "$PULL" --now "$PUB"
   assert_success
   run cat "$SANDBOX/cargo.env"

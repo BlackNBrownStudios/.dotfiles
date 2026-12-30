@@ -174,10 +174,10 @@ build_unit_mb() {
 # is <free> (build_free_mb, read before the lock) less what running builds were promised and their scopes do not hold
 # yet; with no limit on the slice it is MemAvailable once a build runs, so a workstation never stacks builds of half its
 # RAM each, and the first build never waits. Jobs: the build CPUs
-# (build_ncpus) are the most all builds run; the deploy's build gets half of them, a step under BUILD_NEED_MB one, any
-# other build half of what is left, at most half. Left for others: the deploy's need and a job while it holds its claim
+# (build_ncpus) are the most all builds run; the deploy's build gets half of them, any other build
+# half of what is left, at most half, light or not: an after build asks for BUILD_LIGHT_MB and may still compile. Left for others: the deploy's need and a job while it holds its claim
 # and runs no build, and the oldest build waiting past BUILD_TURN_SECS's; the deploy itself leaves none. A build of
-# BUILD_NEED_MB or more may be promised its need for each job, any other BUILD_NEED_MB for its one. rc 76 when the room
+# BUILD_NEED_MB or more may be promised its need for each job, any other BUILD_NEED_MB for each. rc 76 when the room
 # is short, 75 when the jobs are, either with why in BUILD_ROOM_SHORT. No limit on the slice: room is never short.
 build_admit() {
   local need=$1 since=$2 free=$3 n half f st nd t0 pr jb un first cur owed=0 used=0 runs=0 kept=0 kjobs=0 deploy='' old='' why='' room jobs left per now
@@ -208,8 +208,6 @@ build_admit() {
   left=$((n - used - kjobs))
   if [ -n "$BUILD_FIRST_HELD" ]; then
     jobs=$half
-  elif [ "$need" -lt "$BUILD_NEED_MB" ]; then
-    jobs=1
   else
     jobs=$((left / 2 > half ? half : left / 2))
     [ "$jobs" -ge 1 ] || jobs=1

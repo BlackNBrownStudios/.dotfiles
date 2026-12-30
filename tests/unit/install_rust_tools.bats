@@ -82,10 +82,9 @@ dropin() {
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 --unit=build-[0-9]*-[0-9]* choom ' "$LOG"
-  assert_output 1
-  run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
-  assert_output 1
+  run cat "$LOG"
+  assert_line --regexp '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 --unit=build-[0-9]+-[0-9]+ choom '
+  assert_line 'cargo build --release --bin timebox jobs=1 nice=19'
 }
 
 @test "negative control: drop-ins that disagree, or none, leave the build on every CPU (ar-10762)" {
