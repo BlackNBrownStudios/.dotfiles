@@ -194,7 +194,7 @@ mod tests {
             .iter()
             .map(|s| agent_core::lines::one_line(s))
             .collect();
-        assert!(rows[0].starts_with("STATE SOURCE NAME"), "{rows:?}");
+        assert!(rows[0].starts_with("state source name"), "{rows:?}");
         assert!(
             rows.iter()
                 .any(|r| r.starts_with("running unity playground / gate") && r.contains(" 5m ")),
@@ -224,7 +224,7 @@ mod tests {
         v.table.view.sort = "name".into();
         v.table.view.dir = Dir::Asc;
         let out = lines(&v, &j);
-        assert!(out[0].contains("NAME ^"), "the sorted header carries its mark: {}", out[0]);
+        assert!(out[0].contains("name ^"), "the sorted header carries its mark: {}", out[0]);
         assert!(out[1].contains("dream"), "{out:?}");
     }
 

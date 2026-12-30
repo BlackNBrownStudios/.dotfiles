@@ -1003,7 +1003,8 @@ fn enter_opens_the_jobs_table_and_esc_comes_back() {
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     assert_eq!(a.infra_open, Some(Opened::Jobs));
     let s = screen(&mut a, 120, 20);
-    assert!(top(&s).starts_with("all 1  running 0"), "{s}");
+    // The Jobs section's head and lines lead; its state chips follow them.
+    assert!(s.lines().any(|l| l.trim_start().starts_with("all 1  running 0")), "{s}");
     assert!(s.lines().last().unwrap().contains("Esc back"), "{s}");
     // A filter clears first; the next Esc goes back to the summary.
     a.handle(key('f'));
