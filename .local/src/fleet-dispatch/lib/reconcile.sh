@@ -154,15 +154,11 @@ settle_sheet_line() {
   ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask"); ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$ask")
   pick=$(sheet_pick "$id" "$ans" "$ctx" "$pl")
   why="the human answered \"$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)\" on decision sheet $aid"
-  # A line marked "no start" (no worker takes that row) is never started: a start there would gate the row on a
-  # sheet no one answers again and leave it the human's, live, for good (ar-12198). It stays on the agent board as a leave.
-  re="(^| )- $id \\(leave, no start\\)"
-  if [ "$pick" = start ] && [[ $ctx =~ $re ]]; then
-    pick=leave; why="$why, but no worker takes this row, so start does nothing: it stays as it is"
-  fi
   case "$pick" in
     start|leave)
-      g2="ask/$aid"; [ "$pick" = start ] || g2="ask/$aid/left"
+      # A line marked "no start" (no worker takes that row) settles a start as a leave: a start would gate the row on a
+      # sheet no one answers again, the human's and live for good (ar-12198).
+      [[ $pick == start && $ctx != *"- $id (leave, no start)"* ]] && g2="ask/$aid" || { g2="ask/$aid/left"; pick=leave; }
       np "$prof" ptask "$p" --owner agent tag --add "$g2" --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         { say "settle_answered_gates: could not retag $p row $id from #$g to #$g2"; return 0; } ;;
     sheet)
