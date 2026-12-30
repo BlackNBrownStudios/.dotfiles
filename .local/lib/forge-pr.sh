@@ -18,9 +18,10 @@ declare -F fan_out >/dev/null || . "$_FORGE_PR_LIB/fan-out.sh" || return 1   # f
 # so_forgejo_pages and so_branch_prs, which page in bash over so_forgejo_get (in parallel on fan_out, and
 # bounded by since) until P16 moves paging. SO_FORGEJO_ERR says why so_forgejo_auth failed:
 # rc 1 = no token or the read failed (worth a retry), rc 2 = the host is not listed (never called).
-# Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES.
-# The page size of those bash pages, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50).
-SO_FORGEJO_PAGE=50
+# Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES SO_FORGEJO_PAGE.
+# The page size of those bash pages, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50); a test's
+# smaller one reaches forge-pr through the environment.
+: "${SO_FORGEJO_PAGE:=50}"   # mechanism: Forgejo's MAX_RESPONSE_ITEMS, the page it serves
 # so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
 # state,headRefName,headRefOid,body,createdAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeCommit` shape (headRefName
 # is `#N`). Why it failed goes to stderr. Fails 3 when the forge says the PR does not exist (a JSON 404
@@ -139,7 +140,7 @@ _so_forgejo_page() { so_forgejo_get "$1" "$2" && echo; }
 # whose head is <sha> was opened or pushed after that commit existed, so it is on a page read, and one opened
 # seconds ago is on page 1. The run's start is no bound: a restarted run that pushes nothing new leaves its PR older.
 # Read to the end, home-config's ten pages were read on every reap that looked for a review item's PR (ar-9665).
-# fleet-dispatch branch_pr reads its item's PR through it.
+# fleet-dispatch store branch-pr (dispatch/takeover.rs) reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
 SO_BRANCH_PR_SKEW=3600   # covers clock skew between the committing host and the forge
 so_branch_prs() {
