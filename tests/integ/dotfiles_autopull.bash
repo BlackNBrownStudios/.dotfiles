@@ -20,6 +20,9 @@ setup() {
   # The attach, relink and restart steps (`agent-core autopull`): the sandbox's built front, never the checkout's link,
   # which a sandbox checkout has no build for.
   export DOTFILES_AGENT_CORE="$SANDBOX/bin/agent-core"
+  # The /proc a pass reads for the processes that run a checkout build (running_bins, restart's panes): a fixture dir, never
+  # the runner's own (runs).
+  export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
   pair pub "$PUB"
   pair priv "$PRIV"
 }
@@ -105,6 +108,15 @@ q_crate() {
 unit() {
   printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveState"
   printf '@%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveEnterTimestamp"
+}
+
+# runs <bin> -> a live process runs the checkout's build of <bin>: a pid in the /proc fixture whose exe is that binary
+runs() {
+  local pid
+  mkdir -p "$DOTFILES_AUTOPULL_PROC"
+  pid=$((4000 + $(find "$DOTFILES_AUTOPULL_PROC" -mindepth 1 -maxdepth 1 | wc -l)))
+  mkdir -p "$DOTFILES_AUTOPULL_PROC/$pid"
+  ln -s "$(cd "$PUB" && pwd -P)/.local/src/target/release/$1" "$DOTFILES_AUTOPULL_PROC/$pid/exe"
 }
 
 # hold_lock [file]: another process's lock, the pass lock with no file, on fd $held until the test closes it

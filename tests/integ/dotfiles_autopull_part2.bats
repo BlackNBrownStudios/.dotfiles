@@ -1011,12 +1011,12 @@ STUB
   assert_output --partial 'built from f=v2 '
 }
 
-@test "a round builds the crate a running unit serves first, and again at a merge it pulled meanwhile before the next crate (ar-12448)" {
+@test "a round builds the crate a live process runs first, and again at a merge it pulled meanwhile before the next crate (ar-12448, ar-12390)" {
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
-  # hub sorts after agent-web, so the unit, not the order of the tools, puts it first.
+  # hub sorts after agent-web, so the process that runs it (a tmux pane's, not a unit's), not the order of the tools, puts it first.
   rust_tool agent-web agent-web 500
   rust_tool hub hub 500
-  unit hub active 1000
+  runs hub
   touch "$SANDBOX/cargo.builds"
   mkfifo "$SANDBOX/after.started" "$SANDBOX/after.go"
   sed -i "2i case \" \$* \" in *' --bin hub '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; read -r _ <\"$SANDBOX/after.go\"; } ;; esac" "$SANDBOX/bin/cargo"
@@ -1037,6 +1037,55 @@ STUB
   assert_line --index 0 --partial '--bin hub '
   assert_line --index 1 --partial '--bin hub '
   assert_line --index 2 --partial '--bin agent-web '
+}
+
+# preempted_round [served] -> a round under after.lock has built hub at v1 and compiles kblab when a pass pulls v2; with
+# served, a live process runs hub. Leaves the round's exit in $round_rc and its output in $SANDBOX/after.out; the kblab build
+# runs until stopped, or until the test lets it go.
+preempted_round() {
+  rust_tool hub hub 500
+  rust_tool kblab kblab 500
+  [ -z "${1:-}" ] || runs hub
+  touch "$SANDBOX/cargo.builds"
+  mkfifo "$SANDBOX/after.started" "$SANDBOX/after.go"
+  sed -i "2i case \" \$* \" in *' --bin kblab '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; read -r _ <\"$SANDBOX/after.go\"; } ;; esac" "$SANDBOX/bin/cargo"
+  mkdir -p "$XDG_CACHE_HOME/dotfiles-autopull"
+  flock "$XDG_CACHE_HOME/dotfiles-autopull/after.lock" "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 &
+  round=$!
+  read -r _ <"$SANDBOX/after.started"
+  rm "$SANDBOX/after.started"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+}
+
+@test "a pass that moves the head stops a round's build of a crate nothing runs, so the served crate builds next (ar-12390)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  preempted_round served
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  local rc=0
+  wait "$round" || rc=$?
+  assert_equal "$rc" 77
+  run cat "$SANDBOX/after.out"
+  assert_line '~: rebuilt hub (cargo build --release)'
+  assert_line '~: the build of kblab gave way to the served crates at a newer head, and the next round finishes it'
+  run grep -cF '~: the after build gave way to the served crates at a newer head' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output 1
+}
+
+@test "a pass that moves the head lets a round's build go on when no process runs an after crate (ar-12390)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  preempted_round
+  assert_success
+  echo >"$SANDBOX/after.go"
+  local rc=0
+  wait "$round" || rc=$?
+  assert_equal "$rc" 0
+  run cat "$SANDBOX/after.out"
+  assert_line '~: rebuilt kblab (cargo build --release)'
+  refute_output --partial 'gave way'
 }
 
 @test "an after build moves a home link off a member's old target before it restarts the unit, so the unit runs the new build (ar-12217)" {

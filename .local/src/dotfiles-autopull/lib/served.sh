@@ -1,20 +1,34 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# served.sh - dotfiles-autopull's order for an after round: the crates a running unit serves (agent-web) build first,
+# served.sh - dotfiles-autopull's order for an after round: the crates a live process runs (agent-web, hub) build first,
 # and again before the next crate when a pass moves the head during the round (ar-12448). Why: razer-laptop's agent-web,
 # built at 08:52 at the head of 08:46, ran it for 2h while #7623 to #7651 landed, as the round's five other crates waited
 # about 20 min each for room and agent-web's next build waited for the round's end (2026-12-30). It reads build_at's
 # locals (todo, i, key, again, once, moved) and after_head, so only dotfiles-autopull sources it.
 
-# served_crates -> the crate lines on stdin (rust_crates') with a binary a running user unit of its name runs
-# (`<bin>.service` active), each once, in their order. No systemctl (macOS): none.
+# running_bins -> the name of each binary in a target/release of the public checkout's .local/src that a live process runs,
+# that build or one a build since replaced (" (deleted)"), one a line. A user unit (agent-web.service) and a tmux pane
+# (hub:board) both count: the hub a pane ran stayed old for 16 min after #7623 while only units counted (2026-12-30,
+# ar-12390). DOTFILES_AUTOPULL_PROC stands in for /proc, as for `agent-core autopull restart`. No /proc (macOS): none.
+running_bins() {
+  local co e
+  co=$(phys "${REPOS[0]}") || return 0
+  for e in "${DOTFILES_AUTOPULL_PROC:-/proc}"/[0-9]*/exe; do
+    e=$(readlink "$e" 2>/dev/null) || continue
+    e=${e% (deleted)}
+    case $e in "$co"/.local/src/*target/release/*) printf '%s\n' "${e##*/}" ;; esac
+  done | sort -u
+}
+
+# served_crates -> the crate lines on stdin (rust_crates') with a binary a live process runs (running_bins), each once,
+# in their order.
 served_crates() {
-  local line b
-  command -v systemctl >/dev/null 2>&1 || return 0
+  local line b run
+  run=$(running_bins)
   while IFS= read -r line; do
     for b in $(cut -f2 <<<"$line"); do
-      [ "$(systemctl --user show "$b.service" -p ActiveState --value 2>/dev/null </dev/null)" != active ] || { printf '%s\n' "$line" && break; }
+      ! grep -qxF -- "$b" <<<"$run" || { printf '%s\n' "$line" && break; }
     done
   done | awk '!seen[$0]++'
 }
@@ -51,4 +65,25 @@ served_again() {
   todo=("${todo[@]:0:at}" "${rq[@]}" "${todo[@]:at}")
   i=$at again=${#rq[@]}
 }
-# Rust or bash: Bash: glue, runs systemctl as a program to order autopull's after builds, with no store logic | carried by: stays | system: dispatch
+# served_preempt -> after_build, finding a round running, stops that round's build when it compiles no served crate and
+# a served crate's last build is of another head's inputs (built_key_file), so the round ends there (77) and the loop that
+# runs it starts the next one at HEAD, served crates first, instead of at the end of this one. Why: razer-laptop's hub
+# stayed the 08:59 build until 09:30 although #7623 was checked out at 09:14, while the round compiled kblab (2026-12-30,
+# ar-12390). A build stopped AFTER_STOPS times in a row is left to end, so none starves, and after_turn puts the served
+# crates ahead of the next crate instead.
+served_preempt() {
+  local pid stops args key crate bins member rel b stale=''
+  read -r pid stops _ 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  [ "${stops:-0}" -lt "$AFTER_STOPS" ] || return 0
+  args=" $(ps -o args= -p "$pid" 2>/dev/null) "
+  [[ "$args" == *" CARGO_TARGET_DIR=$BUILD_DIR/after/"* ]] || return 0
+  command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH" # build_key reads rustc's version, as build_at's does
+  key=$(build_key HEAD)
+  while IFS=$'\t' read -r crate bins member; do
+    for b in $bins; do [[ "$args" != *" --bin $b "* ]] || return 0; done
+    rel=${crate#"${REPOS[0]}"/}
+    [ "$(cat "$(built_key_file "$BUILD_DIR/after/target/$rel" "${member:-$rel}")" 2>/dev/null)" = "$key $bins" ] || stale=1
+  done < <(rust_crates HEAD after | served_crates)
+  [ -z "$stale" ] || stop_after "$pid" 'the served crates at a newer head'
+}
+# Rust or bash: Bash: glue, reads /proc and runs ps to order and stop autopull's after builds, with no store logic | carried by: stays | system: dispatch
