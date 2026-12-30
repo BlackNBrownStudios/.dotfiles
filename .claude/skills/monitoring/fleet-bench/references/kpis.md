@@ -66,6 +66,7 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `chain_drift` | queue items the chain record and the queue folders place apart; read from the lease holder's record |
 | `churn_merges_per_day`, `churn_filed_per_closed`, `churn_reopens_per_day`, `churn_followups_per_pr` | agent-runtime churn over complete days (`churn`). Merges a day has no bar; `revert_rate` bounds their quality |
 | `bash_left` | code lines of agent-system bash on origin/main (`tests/lint-port-ratchet.py --bash-left`), beside its start in `.config/port-ratchet/ratio.conf`. Measured, never a bar |
+| `code_total` (now) | read beside `bash_left`: code lines of every tracked bash, Python and Rust file on origin/main, by the same lint's `code_line` (comments and blanks out), Rust test files and test modules, tests and links left out. `bash_left` falls when one bash line becomes four of Rust; this one shows it as growth. Printed beside its start (`total` in `.config/port-ratchet/ratio.conf`, 293,083 on 2026-12-17). Measured, never a bar; `?` when the command fails |
 | `queue_net_24h` | the queued step's in minus out over 24h: above 0 the queue grows |
 
 The bounds `stalled_session_hours_max`, `waiting_session_hours_max` and `pool_wait_mean_minutes_max` live in the same file but are read only by `bottleneck --check` ([verbs](verbs.md)).
