@@ -63,7 +63,8 @@ pub fn walk_env(_pass: &mut Pass) -> Result<String, String> {
 fn pool_idle(pass: &mut Pass) -> String {
     pass.pool_idle
         .get_or_insert_with(|| {
-            let classes = crate::env_set("DISPATCH_CLASSES").unwrap_or_default();
+            let classes =
+                super::sys::or_home("DISPATCH_CLASSES", ".config/fleet-dispatch/classes.json");
             let r = store(&["idle-repos", &classes], "", &[("PROM_TIMEOUT", "5")]);
             if r.ok() {
                 r.out
@@ -199,6 +200,8 @@ fn fill_args(
     words: &[&str],
 ) -> Vec<String> {
     let env = |k: &str| crate::env_set(k).unwrap_or_default();
+    let pull = crate::env_set("WORKER_PULL_SECS")
+        .unwrap_or_else(|| crate::dispatch_constants::WORKER_PULL_SECS.to_string());
     let wake = crate::env_set("DISPATCH_PROMOTE_WAKE").unwrap_or_else(|| {
         let base = crate::env_set("XDG_STATE_HOME")
             .unwrap_or_else(|| format!("{}/.local/state", agent_core::session::home().display()));
@@ -216,7 +219,7 @@ fn fill_args(
         "--judge-rc",
         &pass.judge_rc,
         "--pull-secs",
-        &env("WORKER_PULL_SECS"),
+        &pull,
         "--wake-file",
         &wake,
         "--rounds",
@@ -300,6 +303,16 @@ pub fn start_session(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
     start_with(pass, rest, &[], false)
 }
 
+/// The `store start` words: `--dry` is one of the start's own arguments, so it comes after the `--`.
+fn start_words<'a>(dry: bool, rest: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec!["start", "--"];
+    if dry {
+        args.push("--dry");
+    }
+    args.extend(rest);
+    args
+}
+
 /// `start_session`, its stdout dropped when `mute` (restore's `>/dev/null`), `env` added to the start's.
 fn start_with(
     pass: &mut Pass,
@@ -307,12 +320,7 @@ fn start_with(
     env: &[(&str, &str)],
     mute: bool,
 ) -> Result<i32, String> {
-    let mut args = vec!["start"];
-    if pass.dry {
-        args.push("--dry");
-    }
-    args.push("--");
-    args.extend(rest);
+    let args = start_words(pass.dry, rest);
     let mut all: Vec<(&str, &str)> = vec![("START_PULL", "")];
     all.extend(env);
     let r = store(&args, "", &all);
@@ -1109,8 +1117,9 @@ pub fn cmd_restore(pass: &mut Pass, words: &[&str]) -> Result<i32, String> {
     let mut rc = 0;
     record::record_here();
     if w.defer {
-        let c = Call::parse(&["restore-defer".to_string()], &[])?;
-        if restore_defer_op(&c)? != 0 {
+        let deferred =
+            Call::parse(&["restore-defer".to_string()], &[]).and_then(|c| restore_defer_op(&c));
+        if deferred != Ok(0) {
             rc = 1;
         }
     } else {
@@ -1125,8 +1134,10 @@ pub fn cmd_restore(pass: &mut Pass, words: &[&str]) -> Result<i32, String> {
             rc = 1;
         }
     }
-    let holds = run(&["fleet-lease", "held"], &Opt::silent()).ok();
-    if !w.here && holds && record::on_each_worker("restore", &w.worker_args()) != 0 {
+    if !w.here
+        && run(&["fleet-lease", "held"], &Opt::silent()).ok()
+        && record::on_each_worker("restore", &w.worker_args()) != 0
+    {
         rc = 1;
     }
     Ok(rc)
@@ -1193,6 +1204,18 @@ fn restore_words(words: &[&str]) -> Result<RestoreWords, i32> {
 mod tests {
     use super::*;
     use crate::test_util::Scratch;
+
+    #[test]
+    fn a_dry_start_puts_dry_after_the_dashes() {
+        assert_eq!(
+            start_words(true, &["--item", "x"]),
+            ["start", "--", "--dry", "--item", "x"]
+        );
+        assert_eq!(
+            start_words(false, &["--item", "x"]),
+            ["start", "--", "--item", "x"]
+        );
+    }
 
     #[test]
     fn a_window_asked_to_close_is_wound_down_by_either_name() {
