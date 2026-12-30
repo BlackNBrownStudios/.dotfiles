@@ -162,8 +162,8 @@ STUB
 
 # notes_lock_probe: after story_notes, the stub appends "locked <args>: <holders>" to underlock.log for each
 # call it gets while the queue lock is held, so a test can prove a writer let the lock go before notes ran
-# (ar-5606, ar-3025). The item's own event record is written under the lock by every writer (item_event), so
-# it is not counted. lock-holders names who held the lock, so a failure says which writer and which process.
+# (ar-5606, ar-3025). The item's own event record is not counted: a move or an add writes it after the lock
+# is let go, and a writer that still holds it there is the item_event path, not a board call. lock-holders names who held the lock, so a failure says which writer and which process.
 # Only a conflict (flock -E 75) counts: before the first lock the queue dir, and so .lock, may not exist yet,
 # and flock exits 66 on a file it cannot open.
 notes_lock_probe() {
