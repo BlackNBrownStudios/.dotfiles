@@ -1,0 +1,2 @@
+# The differences between the bash and the Rust fleet-dispatch that are meant: <case regex> TAB <file regex> TAB <why>.
+# Read by tests/dispatch-compare.py, which fails on a line here that matches nothing. Deleted with it by P239.

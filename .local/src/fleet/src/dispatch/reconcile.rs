@@ -576,6 +576,7 @@ impl Gates<'_> {
             self.rejoin(
                 l,
                 &format!("sheet {} was cancelled ({})", l.aid, given(rsn)),
+                false,
             );
         } else if cancelled_by_human(rsn) {
             if cancel_closes_row(&self.pass.gate_st, rsn, l.tags, l.g) {

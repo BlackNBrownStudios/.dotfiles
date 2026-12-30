@@ -1,0 +1,120 @@
+# The bash fleet-dispatch against the Rust one, on every state the fleet_dispatch bats cases set up
+# (tests/dispatch-compare.py). Temporary, and only for the switch-over's shared branch: P239 of the port plan deletes
+# this file, tests/dispatch-compare.py and tests/dispatch-compare.known with the bash they compare.
+#
+# The base is main's tip, the pull request merge commit's first parent, so a fix main's bash takes meanwhile shows
+# here as a difference. Hosted runners only: it is not on the merge gate and takes no slot from the home pool.
+name: dispatch compare
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dispatch-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+# A silent git transfer aborts instead of holding the checkout (tests.yml's note).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
+
+jobs:
+  build:
+    name: fronts (${{ matrix.side }})
+    if: github.head_ref == 'port/dispatch-switch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TEST_IMAGE_KIND: rust
+    outputs:
+      week: ${{ steps.week.outputs.week }}
+    strategy:
+      matrix:
+        side: [base, head]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 2
+        with:
+          fetch-depth: 2
+      - if: matrix.side == 'base'
+        run: git checkout -q --detach HEAD^1
+      - id: week
+        run: date -u +week=%G-W%V >>"$GITHUB_OUTPUT"
+      - uses: ./.github/actions/test-image
+        with:
+          week: ${{ steps.week.outputs.week }}
+      - name: Build the fronts
+        env:
+          DOCKER_NETWORK: bridge
+        run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
+      - id: fronts
+        run: |
+          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 2
+        with:
+          name: compare-${{ matrix.side }}
+          path: ${{ steps.fronts.outputs.paths }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  compare:
+    name: bash against Rust (${{ matrix.part }}/6)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TEST_IMAGE_KIND: editors
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 2
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/bats-vendor
+      - uses: ./.github/actions/test-image
+        with:
+          week: ${{ needs.build.outputs.week }}
+      - uses: ./.github/actions/artifact-download
+        with:
+          name: compare-base
+          path: .compare/bin-base
+      - uses: ./.github/actions/artifact-download
+        with:
+          name: compare-head
+          path: .compare/bin-head
+      # In the container, so the base worktree's git paths are the ones its tests see. The head is a worktree too:
+      # the capture appends its hook to common.bash, and this checkout stays as it is.
+      - name: Compare
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          cat >.compare/run.sh <<'RUN'
+          set -euo pipefail
+          part=$1
+          for side in base head; do
+            ref=HEAD; [ "$side" = head ] || ref=HEAD^1
+            git worktree add -q --detach ".compare/$side" "$ref"
+            ln -s /work/tests/vendor ".compare/$side/tests/vendor"
+            mkdir -p ".compare/$side/.local/src/target/release"
+            cp .compare/bin-$side/* ".compare/$side/.local/src/target/release/"
+            chmod +x ".compare/$side/.local/src/target/release/"*
+          done
+          # The files both sides have, this part's sixth of them.
+          mapfile -t files < <(comm -12 <(cd .compare/base/tests/unit/fleet_dispatch && ls ./*.bats) \
+            <(cd .compare/head/tests/unit/fleet_dispatch && ls ./*.bats) | sed 's#^\./##' | awk -v p="$part" 'NR % 6 == p % 6')
+          for run in base again head; do
+            tree=$run; [ "$run" != again ] || tree=base
+            echo "== $run"
+            python3 tests/dispatch-compare.py capture ".compare/$tree" ".compare/out-$run" "${files[@]}"
+          done
+          python3 tests/dispatch-compare.py diff .compare/out-base .compare/out-again .compare/out-head tests/dispatch-compare.known
+          RUN
+          tests/docker.sh --run bash .compare/run.sh "$PART"
