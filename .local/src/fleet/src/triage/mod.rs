@@ -26,10 +26,6 @@ const WRITER: &str = "fleet-bench"; // mechanism: the runner name notes vouches 
 
 const USAGE: &str = "usage: fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]";
 
-fn say(msg: &str) {
-    crate::call::say(WRITER, msg);
-}
-
 /// What `argv` printed and its status (127 when it could not start); its stdin closed, its stderr
 /// this process's unless `quiet`. `name` is the AGENTCTL_NAME it runs under, when one is given.
 fn run(argv: &[String], name: Option<&str>, quiet: bool) -> (i32, String) {
@@ -38,7 +34,11 @@ fn run(argv: &[String], name: Option<&str>, quiet: bool) -> (i32, String) {
     };
     let mut cmd = Command::new(prog);
     cmd.args(args).stdin(Stdio::null());
-    cmd.stderr(if quiet { Stdio::null() } else { Stdio::inherit() });
+    cmd.stderr(if quiet {
+        Stdio::null()
+    } else {
+        Stdio::inherit()
+    });
     if let Some(n) = name {
         cmd.env("AGENTCTL_NAME", n);
     }
@@ -116,7 +116,10 @@ fn add(text: &str, detail: &str, reason: &str, cause: &str) -> Result<String, i3
     };
     match run(&notes(&args), Some(name), false) {
         (0, out) => improve::added_id(&out).ok_or_else(|| {
-            say("improve: the row was added but notes printed no id, so nothing claims it");
+            crate::call::say(
+                WRITER,
+                "improve: the row was added but notes printed no id, so nothing claims it",
+            );
             1
         }),
         (rc, _) => Err(rc),
@@ -131,7 +134,7 @@ fn claim_write(subject: &str, t: &Value) -> Result<(), String> {
 /// saying so when it cannot be read.
 fn kpis() -> Result<Value, i32> {
     let Some(k) = native::kpi_now(native::now()) else {
-        say("improve: kpi unreadable");
+        crate::call::say(WRITER, "improve: kpi unreadable");
         return Err(2);
     };
     adopt(&k)?;
@@ -157,14 +160,14 @@ fn adopt(k: &Value) -> Result<(), i32> {
 
 fn effect() -> Result<Vec<Value>, i32> {
     ledger::read().map_err(|e| {
-        say(&format!("improve: {e}"));
+        crate::call::say(WRITER, &format!("improve: {e}"));
         2
     })
 }
 
 fn write_claim(subject: &str, t: &Value) -> Result<(), i32> {
     claim_write(subject, t).map_err(|e| {
-        say(&format!("improve: {e}"));
+        crate::call::say(WRITER, &format!("improve: {e}"));
         1
     })
 }
@@ -172,7 +175,7 @@ fn write_claim(subject: &str, t: &Value) -> Result<(), i32> {
 /// The KPI `kpi` as improve::target reads it, after saying why not (exit 1).
 fn target(k: &Value, kpi: &str) -> Result<Value, i32> {
     improve::target(k, kpi, &effect()?, &waiting()).map_err(|why| {
-        say(&format!("improve: {why}"));
+        crate::call::say(WRITER, &format!("improve: {why}"));
         1
     })
 }
@@ -206,15 +209,15 @@ fn file(kpi: &str, text: &str) -> Result<i32, i32> {
     let id = match add(&text, &detail, "runtime-fault", "") {
         Ok(id) => id,
         Err(3) => {
-            say(&format!("improve: a row with that text is already open; claim it: fleet-triage improve claim {kpi} <its id>"));
+            crate::call::say(WRITER, &format!("improve: a row with that text is already open; claim it: fleet-triage improve claim {kpi} <its id>"));
             return Err(3);
         }
         Err(4) => {
-            say(&format!("improve: the row went to the outbox for inbox-triage; fleet-triage improve claims it by its #kpi/{kpi} tag once it has an id"));
+            crate::call::say(WRITER, &format!("improve: the row went to the outbox for inbox-triage; fleet-triage improve claims it by its #kpi/{kpi} tag once it has an id"));
             return Ok(0);
         }
         Err(rc) => {
-            say(&format!("improve: the add failed ({rc})"));
+            crate::call::say(WRITER, &format!("improve: the add failed ({rc})"));
             return Err(1);
         }
     };
@@ -234,9 +237,10 @@ fn claimed(subject: &str, kpi: &str, t: &Value) -> Result<i32, i32> {
 /// board is not written.
 fn claim(kpi: &str, subject: &str) -> Result<i32, i32> {
     if !improve::subject_ok(subject) {
-        say(&format!(
-            "improve: claim takes a row id (ar-N) or item:<slug>, not {subject}"
-        ));
+        crate::call::say(
+            WRITER,
+            &format!("improve: claim takes a row id (ar-N) or item:<slug>, not {subject}"),
+        );
         return Err(2);
     }
     let k = kpis()?;
@@ -271,7 +275,7 @@ pub fn verb(args: &[String]) -> i32 {
         ["claim", kpi, subject] => claim(kpi, subject),
         ["list", rest @ ..] => list(rest.first() == Some(&"--json")),
         _ => {
-            say(USAGE);
+            crate::call::say(WRITER, USAGE);
             Err(2)
         }
     };

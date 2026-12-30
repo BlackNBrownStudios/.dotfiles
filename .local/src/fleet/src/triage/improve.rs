@@ -3,6 +3,7 @@
 //! here; mod.rs makes them.
 
 use super::ledger;
+use crate::bench::vals::s;
 use crate::json::{self, Value};
 
 /// Never picked. board_days and board_open: a session whose job is shrinking the board would delete
@@ -10,10 +11,6 @@ use crate::json::{self, Value};
 /// a gap to read, not a red. The churn_* rows are report-only too: a row filed to bring runtime merges
 /// down is itself runtime churn, and the runtime-churn watch is what reports them.
 const NEVER: [&str; 3] = ["board_days", "board_open", "systems_no_skill"];
-
-fn s(x: &str) -> Value {
-    Value::Str(x.into())
-}
 
 /// The KPI furthest past its threshold that no live claim and no outbox line (`waiting`) owns, as
 /// {kpi, value, threshold, bound, last}; None when none is.
@@ -128,44 +125,68 @@ pub fn adopt(feed: &Value, k: &Value, e: &[Value], board: &str, profile: &str) -
     let done = feed.at("done").items().iter().map(|r| (r, false));
     let mut found = Vec::new();
     for (r, default_open) in rows.chain(done) {
+        if !in_lane(r, board, profile) {
+            continue;
+        }
         // `{open: true} + .`: a row's own open wins
         let open = r.get("open").cloned().unwrap_or(Value::Bool(default_open));
-        let id = r.str_at("id");
-        if r.str_at("project") != board
-            || r.str_at("owner") != "agent"
-            || r.str_at("profile") != profile
-            || !r.at("dup").is_null()
-            || !row_id(id)
+        match row_claims(r, &open, k, &owned, &seen) {
+            Ok(c) => found.extend(c),
+            Err(()) => return Vec::new(),
+        }
+    }
+    newest_per_kpi(found, k)
+}
+
+/// A row adopt may take: on this fleet's board lane, no dup, a plain row id.
+fn in_lane(r: &Value, board: &str, profile: &str) -> bool {
+    r.str_at("project") == board
+        && r.str_at("owner") == "agent"
+        && r.str_at("profile") == profile
+        && r.at("dup").is_null()
+        && row_id(r.str_at("id"))
+}
+
+/// One adoptable row and the 7d value its claim starts from: (open, row number, kpi, id, value).
+type Found = (Value, f64, String, String, Value);
+
+/// The claims one row's #kpi/<k> tags make; Err when a baseline is not a number (adopt claims none).
+fn row_claims(
+    r: &Value,
+    open: &Value,
+    k: &Value,
+    owned: &[Value],
+    seen: &[String],
+) -> Result<Vec<Found>, ()> {
+    let id = r.str_at("id");
+    let n = id
+        .rsplit('-')
+        .next()
+        .and_then(|n| n.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let mut out = Vec::new();
+    for tag in r.at("tags").items() {
+        let Some(kpi) = tag.as_str().and_then(|t| t.strip_prefix("kpi/")) else {
+            continue;
+        };
+        if k.at(kpi).str_at("status") != "past"
+            || owned.contains(&s(kpi))
+            || seen.contains(&format!("{id} {kpi}"))
         {
             continue;
         }
-        for tag in r.at("tags").items() {
-            let Some(kpi) = tag.as_str().and_then(|t| t.strip_prefix("kpi/")) else {
-                continue;
-            };
-            if k.at(kpi).str_at("status") != "past"
-                || owned.contains(&s(kpi))
-                || seen.contains(&format!("{id} {kpi}"))
-            {
-                continue;
-            }
-            let Ok(from) = baseline(r.at("details"), kpi) else {
-                return Vec::new();
-            };
-            if from.is_none() && !open.truthy() {
-                continue;
-            }
-            let n = id.rsplit('-').next().and_then(|n| n.parse::<f64>().ok());
-            let value = from.unwrap_or_else(|| k.at(kpi).at("7d").clone());
-            found.push((
-                open.clone(),
-                n.unwrap_or(0.0),
-                kpi.to_string(),
-                id.to_string(),
-                value,
-            ));
+        let from = baseline(r.at("details"), kpi)?;
+        if from.is_none() && !open.truthy() {
+            continue;
         }
+        let value = from.unwrap_or_else(|| k.at(kpi).at("7d").clone());
+        out.push((open.clone(), n, kpi.to_string(), id.to_string(), value));
     }
+    Ok(out)
+}
+
+/// Sorted by [open, n], the last row found for each KPI, as its claim.
+fn newest_per_kpi(found: Vec<Found>, k: &Value) -> Vec<Value> {
     let found = json::sort_by(found, |(open, n, ..)| {
         Value::Arr(vec![open.clone(), Value::Num(*n)])
     });
