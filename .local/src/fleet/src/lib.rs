@@ -7,6 +7,7 @@
 pub mod acct;
 pub mod agent_agy;
 pub mod agent_codex;
+pub mod agent_web;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
@@ -31,6 +32,7 @@ pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
 pub mod ere;
+pub mod figure;
 pub mod forge;
 pub mod hash;
 pub mod host_ssh;
@@ -86,10 +88,12 @@ pub mod switches;
 pub mod termux_lease;
 pub mod text;
 pub mod timeline;
+pub mod tmx;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
+pub mod web_check;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
@@ -242,6 +246,13 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
 /// A shell word in single quotes, one word to bash and zsh.
 pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// One word of [A-Za-z0-9._-], safe to use as a file name or an unquoted shell word.
+pub(crate) fn word(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 /// The stdout a verb prints, written whole: a closed pipe is no error.

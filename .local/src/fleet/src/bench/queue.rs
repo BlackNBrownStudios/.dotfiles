@@ -24,8 +24,9 @@ fn add<'a>(vals: impl Iterator<Item = &'a Value>) -> Result<f64, String> {
     .sum()
 }
 
-/// `m($v)` of queue_line: minutes, as hours from 120, `-` for none.
-fn minutes(v: &Value) -> Result<String, String> {
+/// `m($v)` of queue_line: minutes, as hours from 120, `-` for none. The hubs' Scorecard words
+/// its queue table with it too (`hub_core::scorecard`), so the table and this line agree.
+pub fn minutes(v: &Value) -> Result<String, String> {
     if matches!(v, Value::Null) {
         return Ok("-".into());
     }

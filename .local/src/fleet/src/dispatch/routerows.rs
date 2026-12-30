@@ -524,8 +524,8 @@ mod tests {
     fn a_stuck_waiting_row_is_a_sheet_move_with_its_own_text_and_gates() {
         let report = json::parse(
             r#"{"rows":[],"waiting":[
-            {"project":"p","key":"w-1","group":"stuck","move":"sheet","rec":"sheet","gate":"ask/k1 after/x","why":"dead","profile":"bnb","raw":"- [ ] old <!-- id:w-1 -->"},
-            {"project":"p","key":"w-2","group":"next"}]}"#,
+            {"project":"p","key":"w-1","group":"blocked","move":"sheet","rec":"sheet","gate":"ask/k1 after/x","why":"dead","profile":"bnb","raw":"- [ ] old <!-- id:w-1 -->"},
+            {"project":"p","key":"w-2","group":"ready"}]}"#,
         )
         .unwrap();
         let m = moves(&board(), &report);
