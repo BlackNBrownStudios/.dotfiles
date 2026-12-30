@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 
 /// What a world key on a hopped worker client exits with (EX_TEMPFAIL): the request it recorded
 /// waits under the client's token for `hop-take`.
-pub const HOP_RC: i32 = crate::EX_TEMPFAIL;
+pub const HOP_RC: i32 = crate::EX_TEMPFAIL; // mechanism: the exit code land waits on
 
 /// How the last step of a land reaches the server.
 #[derive(Default, Clone)]
@@ -292,14 +292,17 @@ fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i
     land(bsrv, bmode, &a)
 }
 
-/// Whether a request a worker sent back is one a world key sends: no popup command but tmx's own
-/// two, no stray verb. The worker wrote it, so this machine runs nothing else.
+/// Whether a request a worker sent back is one a world key sends: no popup command but tmx's picker
+/// or a script this checkout ships (`@<path>`), no stray verb. The worker wrote it, so this machine
+/// runs nothing else.
 pub fn request_ok(req: &[String]) -> bool {
     match req.first().map(String::as_str).unwrap_or("") {
         "root" | "page" | "hop" | "toggle" | "back" | "board" | "open" => true,
-        "popup" => {
-            req.len() == 3 && req[1] == "tmx" && matches!(req[2].as_str(), "pick" | "sessionize")
-        }
+        "popup" => match req {
+            [_, t, p] if t == "tmx" => p == "pick",
+            [_, c] => shipped(c).is_some(),
+            _ => false,
+        },
         w => req.len() == 1 && is_world(w),
     }
 }
@@ -446,11 +449,31 @@ fn focus_terminal(pid: &str) {
 
 /// popup <cmd> [arg...]: run it in a popup on the terminal typed in last and focus it, so a desktop
 /// key shows a tool where you work. No terminal attached: one floating kitty.
+/// The file `@<path>` names under this checkout's .local.
+fn shipped(word: &str) -> Option<String> {
+    shipped_in(&crate::front::local().ok()?, word)
+}
+
+/// The file `@<path>` names under `local`: a relative path, no `..`, that exists.
+fn shipped_in(local: &std::path::Path, word: &str) -> Option<String> {
+    let rel = word.strip_prefix('@')?;
+    let path = std::path::Path::new(rel);
+    let plain = path
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    let full = local.join(path);
+    (plain && !rel.is_empty() && full.is_file()).then(|| full.display().to_string())
+}
+
 pub fn popup(args: &[String]) -> i32 {
     if args.is_empty() {
         return die("popup needs a command");
     }
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let first = shipped(&args[0]);
+    let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(f) = &first {
+        words[0] = f;
+    }
     let Some((srv, client, pid)) = newest_client() else {
         let mut k = vec!["--class", "floating-term", "-e"];
         k.extend(&words);
@@ -696,6 +719,15 @@ mod tests {
         assert!(r(&["popup", "tmx", "pick"]));
         assert!(!r(&["popup", "tmx", "rm"]));
         assert!(!r(&["popup", "sh", "pick"]));
+        assert!(!r(&["popup", "@../../etc/passwd"]));
+        let d = crate::test_util::Scratch::new("shp");
+        std::fs::create_dir_all(d.0.join("src")).unwrap();
+        std::fs::write(d.0.join("src/a.sh"), "").unwrap();
+        let full = d.0.join("src/a.sh").display().to_string();
+        assert_eq!(shipped_in(&d.0, "@src/a.sh"), Some(full));
+        for bad in ["@src/../src/a.sh", "@/etc/passwd", "@", "src/a.sh", "@src/b.sh"] {
+            assert_eq!(shipped_in(&d.0, bad), None, "{bad}");
+        }
         assert!(r(&["hub"]));
         assert!(!r(&["hub", "x"]));
     }

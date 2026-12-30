@@ -7,13 +7,12 @@
 use super::{die, land, tm, worlds};
 use agent_core::files::{flock_within, replace, Mode};
 use std::path::PathBuf;
-use std::process::Command;
 
 /// How long a mark waits on the places lock: the holder runs one list-clients, so past this a
 /// server is wedged and the mark fails loudly rather than queue every later hook behind it.
-const MARK_LOCK_SECS: u64 = 5;
+const MARK_LOCK_SECS: u64 = 5; // mechanism: one list-clients holds it
 /// How long a closed session stays reopenable.
-const RECENT_DAYS: i64 = 7;
+const RECENT_DAYS: i64 = 7; // mechanism: the window recent promises in its usage
 
 fn place_file(tty: &str) -> PathBuf {
     tm::state("places").join(tty.replace('/', "_"))
@@ -202,16 +201,7 @@ pub fn recent(arg: &str) -> i32 {
                 .enumerate()
                 .map(|(i, r)| format!("{i}\t{}\n", display(r)))
                 .collect();
-            let mut c = Command::new("fzf");
-            c.args([
-                "--reverse",
-                "--border",
-                "--no-sort",
-                "--delimiter=\t",
-                "--with-nth=2",
-                "--prompt=reopen > ",
-            ]);
-            c.arg("--header=Enter: reopen it where it was . Esc: cancel");
+            let mut c = tm::fzf("2", "reopen > ", "Enter: reopen it where it was . Esc: cancel");
             let choice = tm::fed(&mut c, &input);
             match choice
                 .split('\t')

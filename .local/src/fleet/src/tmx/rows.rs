@@ -10,10 +10,10 @@
 
 use super::{die, land, tm, worlds};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::process::Command;
 
-const ROW_WIDTH: usize = 80;
-const SESSION_NAME_WIDTH: usize = 30;
+/// The widest a row may be: the hub runs in an 80-column tmux pane (dashboards rule 11).
+const ROW_WIDTH: usize = 80; // mechanism: the hub pane width
+const SESSION_NAME_WIDTH: usize = 30; // mechanism: the name column of a row
 const FAV_MARK: &str = "\u{2605} ";
 
 /// The fleet state's view of every agent window, when it is fresh enough to trust.
@@ -492,16 +492,11 @@ pub fn pick() -> i32 {
     }
     let q = tm::word(&tm::own());
     std::env::set_var("TMX_PICK_DIR", &dir);
-    let mut c = Command::new("fzf");
-    c.args([
-        "--reverse",
-        "--border",
-        "--no-sort",
-        "--delimiter=\t",
-        "--with-nth=4",
-        "--prompt=worlds > ",
-    ]);
-    c.arg("--header=Enter/click: go there . Tab/right-click: fold or unfold a world . Esc: cancel");
+    let mut c = tm::fzf(
+        "4",
+        "worlds > ",
+        "Enter/click: go there . Tab/right-click: fold or unfold a world . Esc: cancel",
+    );
     for (key, verb) in [
         ("enter", "tree-enter"),
         ("left-click", "tree-enter"),

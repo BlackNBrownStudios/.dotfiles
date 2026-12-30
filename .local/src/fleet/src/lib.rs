@@ -215,6 +215,13 @@ pub(crate) fn quoted(s: &str) -> String {
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
+/// One word of [A-Za-z0-9._-], safe to use as a file name or an unquoted shell word.
+pub(crate) fn word(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
 pub(crate) fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }

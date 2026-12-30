@@ -23,7 +23,8 @@ Verbs: <world> | ensure <world> [<session>] | ls | pick | rows | hop <world> | t
        | ssh <host>  (a login shell on a fleet host) | open <world> <file> [line]
        | land <world> <last|root|page|session[:window]> | back | mark
        | recent [--list | <session>]  (reopen a session closed in the last 7 days, where it was)
-       | hop-take <token> | board (Prefix+i) | sessionize (Prefix+f) | scratch open|send|popup
+       | hop-take <token> | board (Prefix+i) | scratch open|send|popup
+       | redirect <verb> [arg...]  (a hop client's key, handed to the machine it came from)
        | reload";
 
 /// `tmx: <msg>` on stderr, exit 1.
@@ -34,12 +35,6 @@ pub fn die(msg: &str) -> i32 {
 
 fn hop_dir() -> PathBuf {
     tm::state("hop")
-}
-
-fn token_ok(t: &str) -> bool {
-    !t.is_empty()
-        && t.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 /// (client tty, token) when the client that pressed the key was hopped here from another machine:
@@ -58,7 +53,7 @@ fn hop_client() -> Option<(String, String)> {
         .split(|b| *b == 0)
         .find_map(|kv| kv.strip_prefix(b"TMX_HOP_TOKEN=".as_slice()))?;
     let tok = String::from_utf8_lossy(tok).into_owned();
-    token_ok(&tok).then(|| (tty.to_string(), tok))
+    crate::word(&tok).then(|| (tty.to_string(), tok))
 }
 
 /// On a hop client, hand the verb to the machine it came from: record it under the client's token,
@@ -108,21 +103,13 @@ fn hop_redirect(args: &[&str]) -> bool {
 /// hop-take <token>: print the recorded request and delete it (run on the worker by land).
 fn hop_take(tok: &str) -> i32 {
     let f = hop_dir().join(tok);
-    if token_ok(tok) {
+    if crate::word(tok) {
         if let Ok(text) = std::fs::read_to_string(&f) {
             print!("{text}");
             let _ = std::fs::remove_file(&f);
         }
     }
     0
-}
-
-fn sessionize(rest: &[String]) -> i32 {
-    let local = match crate::front::local() {
-        Ok(l) => l,
-        Err(e) => return die(&e),
-    };
-    tm::exec(std::process::Command::new(local.join("src/tmux/sessionizer.sh")).args(rest))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -135,8 +122,8 @@ pub fn run(args: &[String]) -> i32 {
     let redirected = match verb {
         "ls" | "list" | "client" | "popup" | "land" | "mark" | "ensure" | "rows" | "tree-rows"
         | "tree-enter" | "tree-fold" | "reload" | "hop-take" | "goto" | "ssh" | "scratch"
-        | "-h" | "--help" => false,
-        "pick" | "sessionize" => hop_redirect(&["popup", "tmx", verb]),
+        | "redirect" | "-h" | "--help" => false,
+        "pick" => hop_redirect(&["popup", "tmx", verb]),
         _ => hop_redirect(if a.is_empty() { &["pick"] } else { &a }),
     };
     if redirected {
@@ -157,7 +144,7 @@ pub fn run(args: &[String]) -> i32 {
         "recent" => places::recent(arg(1)),
         "board" => land::board(),
         "hop-take" => hop_take(arg(1)),
-        "sessionize" => sessionize(&args[1..]),
+        "redirect" => i32::from(!hop_redirect(&a[1..])),
         "mark" => places::mark(&args[1..]),
         "ensure" => ensure::cmd(arg(1), arg(2)),
         "pick" => rows::pick(),
@@ -203,7 +190,7 @@ mod tests {
         assert!(hop_dir().join("12.34").exists());
         assert_eq!(hop_take("12.34"), 0);
         assert!(!hop_dir().join("12.34").exists());
-        assert!(!token_ok("a b") && !token_ok("") && token_ok("1.a_b-c"));
+        assert!(!crate::word("a b") && !crate::word("") && crate::word("1.a_b-c"));
     }
 
     #[test]
@@ -215,5 +202,7 @@ mod tests {
         assert!(!hop_redirect(&["root", "hub"]));
         assert!(!hop_redirect(&["x\ny"]));
         assert_eq!(run(&["--help".to_string()]), 0);
+        let redirect: Vec<String> = ["redirect", "popup", "tmx", "pick"].map(String::from).into();
+        assert_eq!(run(&redirect), 1);
     }
 }

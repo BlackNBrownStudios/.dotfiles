@@ -158,6 +158,17 @@ pub fn state(sub: &str) -> std::path::PathBuf {
     agent_core::paths::state_home().join("tmx").join(sub)
 }
 
+/// The fzf every tmx picker draws: reversed, bordered, rows kept in order, tab-split, showing
+/// field `nth`.
+pub fn fzf(nth: &str, prompt: &str, header: &str) -> Command {
+    let mut c = Command::new("fzf");
+    c.args(["--reverse", "--border", "--no-sort", "--delimiter=\t"]);
+    c.arg(format!("--with-nth={nth}"))
+        .arg(format!("--prompt={prompt}"))
+        .arg(format!("--header={header}"));
+    c
+}
+
 /// `cmd` fed `input` on stdin, its stdout as text; its stderr and the terminal stay this one's, so
 /// fzf draws. Empty on a failure or a cancel.
 pub fn fed(cmd: &mut Command, input: &str) -> String {

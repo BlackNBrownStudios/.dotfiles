@@ -27,10 +27,6 @@ pub fn manifest(world: &str) -> PathBuf {
     dir().join(format!("{world}.conf"))
 }
 
-fn read(p: &Path) -> String {
-    std::fs::read_to_string(p).unwrap_or_default()
-}
-
 /// A line as `read -r a b rest` splits it: two words, then the rest with its outer blanks cut.
 pub fn split3(line: &str) -> (&str, &str, &str) {
     let mut rest = line.trim();
@@ -97,7 +93,7 @@ pub fn files() -> Vec<(String, PathBuf)> {
 
 /// A manifest's session and window lines as written: (name, dir, command). `~` stays unexpanded.
 pub fn entries(manifest: &Path) -> Vec<(String, String, String)> {
-    read(manifest)
+    std::fs::read_to_string(manifest).unwrap_or_default()
         .lines()
         .map(split3)
         .filter(|(n, _, _)| !(n.is_empty() || n.starts_with('#') || n.starts_with('@')))
@@ -149,7 +145,7 @@ fn directive(key: &str) -> Vec<(String, String)> {
     let at = format!("@{key}");
     let mut v = Vec::new();
     for (w, f) in files() {
-        for (k, d, _) in read(&f).lines().map(split3) {
+        for (k, d, _) in std::fs::read_to_string(&f).unwrap_or_default().lines().map(split3) {
             if k == at {
                 let d = expand(d);
                 v.push((w.clone(), d.strip_suffix('/').unwrap_or(&d).to_string()));

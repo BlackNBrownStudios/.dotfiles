@@ -50,7 +50,7 @@ server   one per socket   hub, lab, ...      .config/tmux-servers/<world>.conf, 
 
 ## Data flow for a key
 
-1. `Prefix+f` matches `bind f` in `.tmux.conf`, which opens `display-popup -E` running `tmx sessionize`, which runs `sessionizer.sh`.
+1. `Prefix+f` matches `bind f` in `.tmux.conf`, which opens `display-popup -E` running `sessionizer.sh`; on a client hopped in from another machine it hands the key back with `tmx redirect`.
 2. The script sources `panel-lib.sh`, builds its rows, and renders them in fzf.
 3. On Enter it asks `tmux-world route <dir>` for the world and session, then calls `tmx goto <world> <session>`, which ensures the world and hops the client.
 
