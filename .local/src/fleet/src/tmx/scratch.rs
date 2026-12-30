@@ -290,8 +290,8 @@ mod tests {
         let s = Script::new();
         s.env("TEST_LIVE", "hub lab")
             .env("HOME", "/h")
-            .ok("tmux -L hub list-clients", "100 /dev/pts/1 11\n")
-            .ok("tmux -L lab list-clients", "300 /dev/pts/7 22\n")
+            .ok("tmux -L hub list-clients", "100 hub /dev/pts/1 11\n")
+            .ok("tmux -L lab list-clients", "300 lab /dev/pts/7 22\n")
             .ok("display-popup", "");
         assert_eq!(popup(), 0);
         assert!(

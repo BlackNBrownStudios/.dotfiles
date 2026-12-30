@@ -164,16 +164,17 @@ fn closed() -> Vec<Closed> {
     v
 }
 
-fn age(t: i64) -> String {
-    super::rows::idle_text((crate::clock::now_f64() as i64 - t) / 60)
-}
-
 fn display(r: &Closed) -> String {
     let dir = agent_core::paths::tilde_in(
         std::path::Path::new(&crate::var("HOME")),
         std::path::Path::new(&r.3),
     );
-    format!("{:<4} {}/{}  {dir}", age(r.0), r.1, r.2)
+    format!(
+        "{:<4} {}/{}  {dir}",
+        agent_core::fmt::idle_min((crate::clock::now_f64() as i64 - r.0) / 60),
+        r.1,
+        r.2
+    )
 }
 
 type Closed = (i64, String, String, String);

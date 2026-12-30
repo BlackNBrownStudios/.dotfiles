@@ -94,17 +94,9 @@ impl Fleet {
     /// "<bucket> <idle>" for an agent window, empty for any other.
     fn col(&self, target: &str) -> String {
         match self.state.get(target) {
-            Some((b, idle)) => format!("{b:<7} {:>3}", idle_text(*idle)),
+            Some((b, idle)) => format!("{b:<7} {:>3}", agent_core::fmt::idle_min(*idle)),
             None => String::new(),
         }
-    }
-}
-
-pub(super) fn idle_text(min: i64) -> String {
-    match min {
-        m if m < 60 => format!("{m}m"),
-        m if m < 1440 => format!("{}h", m / 60),
-        m => format!("{}d", m / 1440),
     }
 }
 
@@ -345,7 +337,7 @@ fn session_row(
         let disp = format!(
             "  {s}  {:<w$} {wh}  idle {}  stranded",
             mid(sess, SESSION_NAME_WIDTH),
-            idle_text((ctx.now - num(5)) / 60),
+            agent_core::fmt::idle_min((ctx.now - num(5)) / 60),
             w = SESSION_NAME_WIDTH
         );
         return Some(Sess::Stranded(row(s, sess, "", &fav(disp, starred))));
@@ -496,7 +488,10 @@ pub fn tree_fold(key: &str) -> String {
             .collect()
     };
     let _ = agent_core::files::replace(&f, body);
-    format!("reload:{} tree-rows\n", tm::word(&tm::own()))
+    format!(
+        "reload:{} tree-rows\n",
+        agent_core::conf::shell_quote(&tm::own())
+    )
 }
 
 /// tree-enter <key>: Enter on the STRANDED header folds it; on any other row it accepts.
@@ -538,31 +533,37 @@ pub fn pick() -> i32 {
         let _ = std::fs::remove_dir_all(&dir);
         return die("no tmux servers are running");
     }
-    let q = tm::word(&tm::own());
+    let q = agent_core::conf::shell_quote(&tm::own());
     std::env::set_var("TMX_PICK_DIR", &dir);
     let mut c = tm::fzf(
         "4",
         "worlds > ",
         "Enter/click: go there . Tab/right-click: fold or unfold a world . Esc: cancel",
     );
-    for (key, verb) in [
-        ("enter", "tree-enter"),
-        ("left-click", "tree-enter"),
-        ("tab", "tree-fold"),
-        ("right-click", "tree-fold"),
-    ] {
-        c.args(["--bind", &format!("{key}:transform:{q} {verb} {{5}}")]);
+    for b in pick_binds(&q) {
+        c.args(["--bind", &b]);
     }
-    c.args([
-        "--bind",
-        "double-click:ignore",
-        "--bind",
-        &format!("change:reload:{q} tree-rows {{q}}"),
-    ]);
     let choice = tm::fed(&mut c, &tree_rows(""));
     // Before the hop: enter may exec tmux.
     let _ = std::fs::remove_dir_all(&dir);
     go_row(&choice)
+}
+
+/// The picker's keys: Enter and a click go, Tab and a right-click fold, a search reloads; `q` is
+/// this program, quoted.
+fn pick_binds(q: &str) -> Vec<String> {
+    let mut v: Vec<String> = [
+        ("enter", "tree-enter"),
+        ("left-click", "tree-enter"),
+        ("tab", "tree-fold"),
+        ("right-click", "tree-fold"),
+    ]
+    .iter()
+    .map(|(key, verb)| format!("{key}:transform:{q} {verb} {{5}}"))
+    .collect();
+    v.push("double-click:ignore".into());
+    v.push(format!("change:reload:{q} tree-rows {{q}}"));
+    v
 }
 
 /// Go to the row fzf printed: a fleet host's shell, a worker's world, a world, a window or a session.
@@ -701,5 +702,19 @@ mod tests {
         tree_fold("STRANDED");
         assert!(tree_rows("q").contains("- STRANDED  1  x\tSTRANDED\nhub\tz\t\t  z  stranded\t\n"));
         assert_eq!(tree_enter("hub"), "accept\n");
+    }
+
+    #[test]
+    fn the_picker_binds_enter_and_a_click_to_go_tab_and_a_right_click_to_fold() {
+        let b = pick_binds("/t");
+        for want in [
+            "enter:transform:/t tree-enter {5}",
+            "left-click:transform:/t tree-enter {5}",
+            "tab:transform:/t tree-fold {5}",
+            "right-click:transform:/t tree-fold {5}",
+            "change:reload:/t tree-rows {q}",
+        ] {
+            assert!(b.iter().any(|x| x == want), "{want} not in {b:?}");
+        }
     }
 }

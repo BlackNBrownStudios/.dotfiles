@@ -67,23 +67,13 @@ pub fn leave_mode(srv: &str, target: &str) -> bool {
         == "0"
 }
 
-/// A shell word as `printf %q` writes a plain one, else single-quoted: what tmux's -E and a popup
-/// hand to sh.
-pub fn word(s: &str) -> String {
-    let plain = !s.is_empty()
-        && !s.starts_with('=')
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_./:@%+,=-".contains(&b));
-    if plain {
-        s.into()
-    } else {
-        crate::quoted(s)
-    }
-}
-
 /// The words as one shell line.
 pub fn line(words: &[&str]) -> String {
-    words.iter().map(|w| word(w)).collect::<Vec<_>>().join(" ")
+    words
+        .iter()
+        .map(|w| agent_core::conf::shell_quote(w))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Run `cmd` on this terminal and return its exit.

@@ -14,7 +14,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/bin/tmx"
+  TMX="$(realpath "$REPO_ROOT/.local/bin/tmx")"  # its own path, as it names itself
   CLOSE="$REPO_ROOT/.local/bin/tmux-close"
   export TMUX_SERVERS_DIR="$SANDBOX/manifests" TMUX_TMPDIR="$SANDBOX/sockets"
   mkdir -p "$TMUX_SERVERS_DIR" "$TMUX_TMPDIR"

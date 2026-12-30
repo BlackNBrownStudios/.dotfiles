@@ -361,7 +361,10 @@ pub fn open(srv: &str, file: &str, line: &str) -> i32 {
             type_keys(
                 srv,
                 &t,
-                &[&format!("nvim +{line} {}", tm::word(&file)), "Enter"],
+                &[
+                    &format!("nvim +{line} {}", agent_core::conf::shell_quote(&file)),
+                    "Enter",
+                ],
             );
         }
         c => {

@@ -11,7 +11,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/bin/tmx"
+  TMX="$(realpath "$REPO_ROOT/.local/bin/tmx")"  # its own path, as it names itself
   export SCRATCH_HANDOFF="$SANDBOX/state/scratch-handoff" SCRATCH_EXIT_TIMEOUT=0.2
 
   # A live process stands in for the scratch Claude: its session file is matched by pid.
@@ -86,7 +86,7 @@ session_file() {
 # The stub with a hook in front of it: the attach "ends" with whatever a send would have left.
 attach_ends_with() {
   tmux_script <<EOF
-case " \$* " in *" new-session "*) [ -n "$1" ] && { mkdir -p "${SCRATCH_HANDOFF%/*}"; printf '%s\n' "$1" > "$SCRATCH_HANDOFF"; } ;; esac
+case " \$* " in *" new-session -A -s scratch "*) [ -n "$1" ] && { mkdir -p "${SCRATCH_HANDOFF%/*}"; printf '%s\n' "$1" > "$SCRATCH_HANDOFF"; } ;; esac
 STUB_FALLTHROUGH=1
 EOF
 }
@@ -101,6 +101,7 @@ EOF
 
 @test "open hops to where a send went once the attach ends" {
   attach_ends_with "lab paste-idea"
+  printf 'paste-idea\n' > "$NOTES_FIXTURE/tmux.sessions.lab"   # the send started it there
   run "$TMX" scratch open "$WORK"
   assert_success
   assert_called "tmux -L lab attach -t =paste-idea"

@@ -118,6 +118,15 @@ pub fn age(secs: i64) -> String {
     }
 }
 
+/// Idle minutes as tmux rows show them: minutes, then hours, then whole days from a day up.
+pub fn idle_min(min: i64) -> String {
+    match min {
+        m if m < 60 => format!("{m}m"),
+        m if m < 1440 => format!("{}h", m / 60),
+        m => format!("{}d", m / 1440),
+    }
+}
+
 /// A ratio as a whole percent, or - when it is unread.
 pub fn pct(v: Option<f64>) -> String {
     v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))
@@ -183,6 +192,9 @@ mod tests {
         assert_eq!(age(300), "5m");
         assert_eq!(age(7200), "2h");
         assert_eq!(age(3 * 86400), "3d");
+        assert_eq!(idle_min(59), "59m");
+        assert_eq!(idle_min(1439), "23h");
+        assert_eq!(idle_min(1440), "1d");
         assert_eq!(tenth_hours(5400.0), "1.5h");
         assert_eq!(tenth_hours(7200.0), "2h");
         assert_eq!(tenth_hours(2670.0), "45m");

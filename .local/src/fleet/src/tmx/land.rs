@@ -138,7 +138,7 @@ fn arrive(srv: &str, sess: &str, a: &Arrive) -> i32 {
 /// The session attached most recently on `srv`, other than its landing.
 fn recent_session(srv: &str) -> String {
     let landing = ensure::landing(srv);
-    let mut v: Vec<(u64, String)> = tm::out(
+    let mut v: Vec<(u64, String, String)> = tm::out(
         srv,
         &[
             "list-sessions",
@@ -147,14 +147,16 @@ fn recent_session(srv: &str) -> String {
         ],
     )
     .lines()
-    .filter_map(|l| {
-        l.split_once(' ')
-            .map(|(t, n)| (t.parse().unwrap_or(0), n.to_string()))
+    // As `sort -rn | cut -d' ' -f2-`: a line with no time is a name at 0, and a tie goes to the
+    // later line in byte order.
+    .map(|l| match l.split_once(' ') {
+        Some((t, n)) => (t.parse().unwrap_or(0), l.to_string(), n.to_string()),
+        None => (0, l.to_string(), l.to_string()),
     })
-    .filter(|(_, n)| *n != landing)
+    .filter(|(_, _, n)| *n != landing)
     .collect();
-    v.sort_by_key(|a| std::cmp::Reverse(a.0));
-    v.into_iter().next().map(|(_, n)| n).unwrap_or_default()
+    v.sort();
+    v.pop().map(|(_, _, n)| n).unwrap_or_default()
 }
 
 /// land <server> [last|root|page|<session>[:<window>]]: the far side of a hop.
@@ -342,7 +344,10 @@ pub fn enter(target: &str, mode: &str) -> i32 {
         // comes back. -E must run `land`, never hop: $TMUX still names the server being left.
         let back = match &loc {
             Some((s, sess, win, _)) if target.contains('@') && !sess.is_empty() => {
-                format!("TMX_BACK={} ", tm::word(&format!("{s}/{sess}:{win}")))
+                format!(
+                    "TMX_BACK={} ",
+                    agent_core::conf::shell_quote(&format!("{s}/{sess}:{win}"))
+                )
             }
             _ => String::new(),
         };
@@ -364,18 +369,11 @@ pub fn enter(target: &str, mode: &str) -> i32 {
 pub fn newest_client() -> Option<(String, String, String)> {
     let mut best: Option<(u64, String, String, String)> = None;
     for s in tm::live() {
-        for l in tm::out(
-            &s,
-            &[
-                "list-clients",
-                "-F",
-                "#{client_activity} #{client_name} #{client_pid}",
-            ],
-        )
-        .lines()
-        {
+        // The server is in the line, as each world's stub fixture and the bash it replaced wrote it.
+        let fmt = format!("#{{client_activity}} {s} #{{client_name}} #{{client_pid}}");
+        for l in tm::out(&s, &["list-clients", "-F", &fmt]).lines() {
             let f: Vec<&str> = l.split(' ').collect();
-            let [t, name, pid] = f[..] else { continue };
+            let [t, _, name, pid] = f[..] else { continue };
             let t = t.parse().unwrap_or(0);
             if best.as_ref().is_none_or(|b| t > b.0) {
                 best = Some((t, s.clone(), name.to_string(), pid.to_string()));
@@ -626,8 +624,8 @@ pub fn open_ssh(host: &str) -> i32 {
     });
     match mark {
         None => {
-            let q = tm::word(host);
-            let run = format!("{} ssh {q} || {{ printf '\\nssh to %s ended (%s); Enter closes\\n' {q} $?; read -r _; }}", tm::word(&tm::own()));
+            let q = agent_core::conf::shell_quote(host);
+            let run = format!("{} ssh {q} || {{ printf '\\nssh to %s ended (%s); Enter closes\\n' {q} $?; read -r _; }}", agent_core::conf::shell_quote(&tm::own()));
             let home = var("HOME");
             let sid = tm::out(
                 &srv,
@@ -792,7 +790,7 @@ mod tests {
             .ok("detach-client -E", "");
         assert_eq!(enter("hub", "a b"), 0);
         let log = s.log().join("\n");
-        assert!(log.contains("land hub 'a b'"), "{log}");
+        assert!(log.contains(r"land hub a\ b"), "{log}");
         assert!(!log.contains("TMX_BACK"), "{log}");
     }
 
@@ -818,10 +816,10 @@ mod tests {
     fn newest_client_is_the_latest_activity_on_any_server() {
         let s = Script::new();
         s.env("TEST_LIVE", "hub lab")
-            .ok("tmux -L hub list-clients", "100 /dev/pts/1 11\n")
+            .ok("tmux -L hub list-clients", "100 hub /dev/pts/1 11\n")
             .ok(
                 "tmux -L lab list-clients",
-                "300 /dev/pts/2 22\n200 /dev/pts/3 33\n",
+                "300 lab /dev/pts/2 22\n200 lab /dev/pts/3 33\n",
             );
         assert_eq!(
             newest_client(),

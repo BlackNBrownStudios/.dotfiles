@@ -22,7 +22,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/bin/tmx"
+  TMX="$(realpath "$REPO_ROOT/.local/bin/tmx")"  # its own path, as it names itself
   export TMX
 
   export TMUX_SERVERS_DIR="$SANDBOX/manifests"

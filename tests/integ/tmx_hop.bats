@@ -18,7 +18,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/bin/tmx"
+  TMX="$(realpath "$REPO_ROOT/.local/bin/tmx")"  # its own path, as it names itself
   export TMX
 
   export TMUX_SERVERS_DIR="$SANDBOX/manifests"
@@ -65,6 +65,7 @@ at() {
   export TMUX_TMPDIR="$SANDBOX/sockets"
   mkdir -p "$TMUX_TMPDIR/tmux-$(id -u)"
   unix_sock "$TMUX_TMPDIR/tmux-$(id -u)/stranded"
+  export TMUX="$TMUX_TMPDIR/tmux-$(id -u)/hub,1,0"   # a real client's socket sits in that dir
   at hub daily 0
   run "$TMX" stranded
   assert_success
