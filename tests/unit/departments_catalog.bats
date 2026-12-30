@@ -11,6 +11,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   PUB="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+  CORE="$PUB/.local/bin/agent-core"   # a test that points PUB at a fixture still reads defaults with this one
   PRIV="${DEPARTMENTS_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}"
   CAT="$PRIV/.config/agentctl/departments.tsv"
   MAP="$PRIV/.config/shared-hooks/project-map.json"
@@ -42,7 +43,7 @@ repo_dir() {
 # A repo source is judged there, never in the working tree, which can sit on any branch or an old
 # commit (ar-8040: trader and personal-sites checkouts 60 and 14 commits behind failed this test).
 # Nothing fetches here (a unit test makes no network call): the ref is as last fetched.
-default_ref() { MERGE_PROOF_REMOTE='' MERGE_PROOF_BRANCH='' "$PUB/.local/bin/agent-core" merge-proof ref "$1"; }
+default_ref() { MERGE_PROOF_REMOTE='' MERGE_PROOF_BRANCH='' "$CORE" merge-proof ref "$1"; }
 
 # ref_paths <checkout> <ref> <path>: the files on ref that path names. A glob's * and ? do not
 # cross a /, as in compgen -G: a match has as many slashes as the pattern. A source is a file, so a
