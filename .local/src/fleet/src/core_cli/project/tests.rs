@@ -394,6 +394,32 @@ fn for_path_keeps_a_branch_from_claiming_the_repo() {
 }
 
 #[test]
+fn for_path_resolves_a_worktree_to_its_repo_not_the_worktree_directory_name() {
+    // NEGATIVE CONTROL: without the git common dir this answers "mono-wt-junk", a fresh ~/.agent
+    // namespace for every worktree.
+    let (s, mono) = mono_repo("project-for-path-worktree");
+    let wt = s.0.join("repos/mono-wt-junk");
+    git(
+        &mono,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-branch",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let apps = mono_map(&mono, APPS);
+    assert_eq!(at(&wt, &apps, ""), "mono-canon");
+    assert_eq!(
+        at(&wt, &apps, "apps/beta"),
+        "beta",
+        "the app mapping holds inside it"
+    );
+}
+
+#[test]
 fn for_path_keeps_a_temp_dir_repo_and_with_no_registry_is_the_last_segment() {
     let s = crate::test_util::Scratch::new("project-for-path-tmp");
     // the temp dir is no special case: a registered repo there keeps its project

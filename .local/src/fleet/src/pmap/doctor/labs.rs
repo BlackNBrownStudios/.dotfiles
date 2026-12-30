@@ -55,7 +55,17 @@ pub(super) fn stages(roots: Option<&[String]>, c: &Ctx, r: &mut Report) {
     let Some(roots) = roots else {
         return r.skip("lab roots unavailable (notes cannot run); cannot check project stages");
     };
-    let stage_check = crate::env_set("STAGE_CHECK").unwrap_or_else(|| "project-stage-check".into());
+    // The checker built beside this binary, as the bash ran the one beside itself: a PATH one may be
+    // another checkout's.
+    let stage_check = crate::env_set("STAGE_CHECK").unwrap_or_else(|| {
+        crate::front::own_exe()
+            .map(|me| {
+                me.with_file_name("project-stage-check")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_else(|_| "project-stage-check".into())
+    });
     let (mut n, mut quiet) = (0, true);
     for d in roots
         .iter()
@@ -94,17 +104,26 @@ pub(super) fn stage_verdict(
     name: &str,
     stage: &str,
 ) -> bool {
-    let (rc, out) = crate::code_and_out(
-        Command::new(stage_check)
-            .args([name, "--stage", stage])
-            .env("LAB_STAGES", c.ladder.join(" "))
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
+    let run = Command::new(stage_check)
+        .args([name, "--stage", stage])
+        .env("LAB_STAGES", c.ladder.join(" "))
+        .stdin(Stdio::null())
+        .output();
+    let Ok(run) = run else {
+        r.skip(format!(
+            "project-stage-check could not run for \"{name}\": it did not start"
+        ));
+        return false;
+    };
+    let (rc, out) = (
+        run.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&run.stdout),
     );
     if rc == 2 {
+        let err = String::from_utf8_lossy(&run.stderr);
         r.skip(format!(
             "project-stage-check could not run for \"{name}\": {}",
-            out.lines().last().unwrap_or("")
+            out.lines().chain(err.lines()).last().unwrap_or("")
         ));
         return false;
     }
