@@ -159,6 +159,27 @@ fn fix_cell(name: &str, fix: Option<&Fix>, fixes: &Fixes, next: bool) -> Cell {
     }
 }
 
+/// An area's row: its name linking to its tab, its level, its line, its fix (`next`: the one `F`
+/// takes) and its details.
+fn night_row(r: &briefing::NightRow, fixes: &Fixes, next: bool) -> Row {
+    let a = &r.area;
+    let level = match a.level {
+        briefing::Level::Bad => Tone::Bad,
+        _ => Tone::Warn,
+    };
+    let details: Vec<&str> = a.details.iter().map(Shown::full).collect();
+    Row::of(vec![
+        Cell {
+            href: Some(a.link.to_string()),
+            ..Cell::new(a.name)
+        },
+        Cell::tone(a.level.word(), level),
+        Cell::new(a.line.full()),
+        fix_cell(a.name, r.fix.as_ref(), fixes, next),
+        Cell::new(&details.join("; ")),
+    ])
+}
+
 /// Since last night: the areas that are not ok, each linking to the tab that owns its fact, a
 /// bad one with its fix; the ok ones in one dim line (dashboards rule 4). None is not read yet,
 /// which says so and is never an all-clear.
@@ -183,30 +204,10 @@ pub fn night(n: Option<&Night>, fixes: &Fixes) -> Section {
         .collect();
     let next = next_fix(n, fixes).map(|(name, _)| name);
     if !n.rows.is_empty() {
-        let rows = n.rows.iter().map(|r| {
-            let a = &r.area;
-            let level = match a.level {
-                briefing::Level::Bad => Tone::Bad,
-                _ => Tone::Warn,
-            };
-            let fix = fix_cell(a.name, r.fix.as_ref(), fixes, next == Some(a.name));
-            Row::of(vec![
-                Cell {
-                    href: Some(a.link.to_string()),
-                    ..Cell::new(a.name)
-                },
-                Cell::tone(a.level.word(), level),
-                Cell::new(a.line.full()),
-                fix,
-                Cell::new(
-                    &a.details
-                        .iter()
-                        .map(Shown::full)
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                ),
-            ])
-        });
+        let rows = n
+            .rows
+            .iter()
+            .map(|r| night_row(r, fixes, next == Some(r.area.name)));
         parts.push(Part::table(Table {
             id: "home-night",
             cols: vec![
