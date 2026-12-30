@@ -511,7 +511,8 @@ promote_split() {
   mkdir -p "$SANDBOX/pub/tests/fixtures/settings" "$SANDBOX/priv/.config/agentctl/agents"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/pub/tests/fixtures/settings/settings.json"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/priv/.config/agentctl/settings.json"
-  cp "$AGENTCTL_CONF_DIR"/*.conf "$SANDBOX/priv/.config/agentctl/agents/"
+  # the case's own runner confs, if any: the real registry has no runner row, so a case may stub none
+  cp -R "$AGENTCTL_CONF_DIR"/. "$SANDBOX/priv/.config/agentctl/agents/"
   git_repo "$SANDBOX/pub" pub
   git_repo "$SANDBOX/priv" priv
   export SETTINGS_REPO="$SANDBOX/pub" SETTINGS_REGISTRY="$SANDBOX/priv/.config/agentctl/settings.json" AGENTCTL_CONF_DIR="$SANDBOX/priv/.config/agentctl/agents"
