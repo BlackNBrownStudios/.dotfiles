@@ -260,7 +260,7 @@ taken_over() {
   assert_not_called "tmux-close -L lab session game-agent-1"
 }
 
-# start_record writes session: and then moves the item to running, so a run mid-start reads queued with no started.
+# The start (startfresh.rs record) writes session: and then moves the item to running, so a run mid-start reads queued with no started.
 @test "reap: a handed-off review item whose session name a start still recording holds leaves that session open (ar-11265)" {
   taken_over '/^started: /d'
   reap_prs() {
@@ -286,7 +286,7 @@ taken_over() {
   assert_output --partial 'left game-agent-1 open: whether another item holds it did not read (rc 64, queue item fix-crash)'
 }
 
-# A start whose move to running failed leaves its item queued with session: set (start_record). NEGATIVE CONTROL: with
+# A start whose move to running failed leaves its item queued with session: set (startfresh.rs record). NEGATIVE CONTROL: with
 # that record read as a holder at the start of the pass, the live run was settled and a second agent put on its red PR.
 @test "reap: a live review item is not ended by a queued item's leftover record of its session name (ar-11265)" {
   pr_item OPEN

@@ -581,19 +581,28 @@ fn model_id(router: &Router, h: &str, m: &str) -> Result<String, String> {
 }
 
 fn gateway_launch(c: &Call) -> Result<i32, String> {
-    let (it, router) = (item(c)?, Router::load()?);
+    Ok(match launch_of(c, &item(c)?)? {
+        Ok(l) => l.print(),
+        Err(rc) => rc,
+    })
+}
+
+/// The launch of `it` on the harness and model the call's flags name (`LAUNCH_FLAGS`), or the
+/// refusal's exit, said; Err when the harness map cannot be read.
+pub(super) fn launch_of(c: &Call, it: &Value) -> Result<Result<Launch, i32>, String> {
+    let router = Router::load()?;
     let (h, model) = (need(c, "--harness")?, need(c, "--model")?);
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let id = match model_id(&router, h, model) {
         Ok(id) => id,
-        Err(why) => return Ok(refuse(2, &why)),
+        Err(why) => return Ok(Err(refuse(2, &why))),
     };
     let start = Start {
         router: &router,
-        it: &it,
+        it,
         h,
         model,
-        slug: key_text(&it, "slug"),
+        slug: key_text(it, "slug"),
         id,
         cwd: need(c, "--cwd")?,
         host: of("--host"),
@@ -601,10 +610,7 @@ fn gateway_launch(c: &Call) -> Result<i32, String> {
         brief: of("--brief"),
         account: c.flag("--account"),
     };
-    Ok(match start.launch() {
-        Ok(l) => l.print(),
-        Err(rc) => rc,
-    })
+    Ok(start.launch())
 }
 
 const LAUNCH_FLAGS: &[&str] = &[

@@ -96,16 +96,16 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/settle.sh` | `reap_once` | branch | closes a gone run by the panel witness, then the process one (process_gone); a claude-cloud run is never lost with a machine | liveness | done |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `lost_ladder` | branch | a lost trainee or direct run is requeued on claude, as trainee_verbs.rs `requeue` sends one back | default | ar-3981 |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `restoring` | name | reads the claude session ids of the saved pane rows; no run type is chosen | liveness | keep |
-| `.local/src/fleet-dispatch/lib/start.sh` | `cmd_start` | branch | parses the harness flag and hands a job item on with it | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/start.sh` | `start_lock_item` | branch | a cloud-routed item runs on claude-cloud; the lane picks for the item's harness | harnesses | keep |
+| `.local/src/fleet/src/dispatch/startrun.rs` | `run` | branch | parses the harness flag and hands a job item on with it | harnesses | keep |
+| `.local/src/fleet/src/dispatch/startrun.rs` | `lock_item` | branch | a cloud-routed item runs on claude-cloud; the lane picks for the item's harness | harnesses | keep |
 | `.local/src/fleet/src/dispatch/startload.rs` | `resume_check` | branch | a resume takes the harness the item last ran on, refused for one that cannot resume | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/start.sh` | `start_load_item` | branch | a resume of a harness other than claude keeps that harness for its launch; the checks are `startload.rs` `resume_check` | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/start.sh` | `start_worker_checks` | branch | hands the start's harness and the harness list to `store start-host-checks`, which holds a worker to its fleet_harnesses past claude | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/start.sh` | `start_fresh` | branch | chooses the harness (claude by default) and builds a claude or other command; a sandboxed non-claude run is a trainee's | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/start.sh` | `start_other_cmd` | branch | a harness other than claude: no lane sandbox, its launcher, a direct run, its billing source | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/start.sh` | `start_launch` | branch | a sandboxed harness's launch reads the trainee block, any other does not | harnesses | keep |
+| `.local/src/fleet/src/dispatch/startrun.rs` | `load_item` | branch | a resume of a harness other than claude keeps that harness for its launch; the checks are `startload.rs` `resume_check` | harnesses | keep |
+| `.local/src/fleet/src/dispatch/startfresh.rs` | `worker_checks` | branch | hands the start's harness and the harness list to `store start-host-checks`, which holds a worker to its fleet_harnesses past claude | harnesses | keep |
+| `.local/src/fleet/src/dispatch/startfresh.rs` | `fresh` | branch | chooses the harness (claude by default) and builds a claude or other command; a sandboxed non-claude run is a trainee's | harnesses | keep |
+| `.local/src/fleet/src/dispatch/startfresh.rs` | `other_cmd` | branch | a harness other than claude: no lane sandbox, its launcher, a direct run, its billing source | harnesses | keep |
+| `.local/src/fleet/src/dispatch/startfresh.rs` | `trainee` | branch | a sandboxed harness's launch reads the trainee block, any other does not | harnesses | keep |
 | `.local/src/fleet/src/dispatch/lanepick.rs` | `route` | branch | claude logs its lane, a trainee or direct run lane trainee, a routed one its lane, claude-cloud nothing | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/start.sh` | `item_brief` | default | a brief asked for with no harness is claude's | harnesses | keep |
+| `.local/src/fleet/src/dispatch/startrun.rs` | `brief` | default | a brief asked for with no harness is claude's | harnesses | keep |
 | `.local/src/fleet/src/dispatch/brief.rs` | `brief` | branch | a canary, trainee-review or validate item gets its own brief | item_match | keep |
 | `.local/src/fleet/src/dispatch/lanepick.rs` | `pick` | branch | the model lane picks only for a queued claude item | default | keep |
 | `.local/src/fleet/src/dispatch/stack.rs` | `host_why` | branch | a harness other than claude must be in the worker's list | host_tool | keep |

@@ -59,6 +59,30 @@ struct Placer {
     holds_pr: HoldsPr,
 }
 
+/// Why a machine (empty: this one) cannot push the item's change: it is tagged needs:workflow-scope
+/// and the machine's gh token lacks that scope (`scope` for this one), `ghwf` in a worker's kit.
+pub(super) fn workflow_scope_why(
+    t: &Table,
+    it: &Value,
+    host: &str,
+    scope: &dyn Fn() -> bool,
+) -> Option<String> {
+    if !has_tag(it, "needs:workflow-scope") {
+        return None;
+    }
+    let holds = if host.is_empty() {
+        scope()
+    } else {
+        t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
+    };
+    let at = if host.is_empty() {
+        "this machine"
+    } else {
+        host
+    };
+    (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
+}
+
 /// route_place's answer.
 #[derive(Debug, PartialEq, Default)]
 struct Placed {
@@ -174,30 +198,15 @@ impl Placer {
     }
 
     /// Why this machine cannot cut the item's worktree: no checkout at the repo its project maps, or
-    /// none of the open PR's repo it is stacked on. A project that maps none is start_fresh's to
+    /// none of the open PR's repo it is stacked on. A project that maps none is startfresh.rs's to
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     fn own_checkout_why(&self) -> Option<String> {
         checkout_why(&self.it, &self.dir, &*self.holds_pr)
     }
 
-    /// Why a machine (empty: this one) cannot push the item's change: it is tagged
-    /// needs:workflow-scope and the machine's gh token lacks that scope, `ghwf` in a worker's kit.
     fn workflow_scope_why(&self, host: &str) -> Option<String> {
-        if !has_tag(&self.it, "needs:workflow-scope") {
-            return None;
-        }
-        let holds = if host.is_empty() {
-            (self.scope)()
-        } else {
-            self.t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
-        };
-        let at = if host.is_empty() {
-            "this machine"
-        } else {
-            host
-        };
-        (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
+        workflow_scope_why(&self.t, &self.it, host, &*self.scope)
     }
 
     /// Whether the worker's probed kit says its gh token holds the workflow scope.

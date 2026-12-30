@@ -144,7 +144,6 @@
 .local/src/fleet-dispatch/lib/restore.sh 152
 .local/src/fleet-dispatch/lib/row-facts.sh 73
 .local/src/fleet-dispatch/lib/settle.sh 583
-.local/src/fleet-dispatch/lib/start.sh 304
 .local/src/fleet-dispatch/lib/trainee.sh 311
 .local/src/fleet-dispatch/lib/verdicts.sh 352
 .local/src/fleet-pulse/enroll.sh 271

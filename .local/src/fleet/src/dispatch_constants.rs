@@ -47,7 +47,7 @@ pub const DISPATCH_HOST_DEAD: i64 = 1800;
 pub const DISPATCH_ASK_FRESH_H: i64 = 24;
 pub const DISPATCH_LANE_FLOOR: &str = "sonnet";
 // The bound on each of a start's two store syncs (the push here, the pull on the worker), its wait on the
-// sync lock included, so a slow remote holds a pass about two minutes at most (worker_store_pull).
+// sync lock included, so a slow remote holds a pass about two minutes at most (startfresh.rs worker_pull).
 // measured: a full sync 8 to 16 s on the busy fleet home (2026-12-02), p99 16s
 // mechanism: a bound on one sync, near four times its measured p99
 pub const WORKER_PULL_SECS: i64 = 60;

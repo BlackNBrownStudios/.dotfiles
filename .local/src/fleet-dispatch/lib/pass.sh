@@ -572,7 +572,7 @@ cmd_run() {
   # write gates onto the rows they un-start (agent-queue return, writers.rs pending_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
   [ "$DRY" = 1 ] || { serve_events; pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
-  start_jobs; pass_mark jobs
+  dispatch_store start-jobs ${DRY:+--dry "$DRY"}; pass_mark jobs   # job items: an agentctl runner, no session (jobs.rs)
   pass_reset
   [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }

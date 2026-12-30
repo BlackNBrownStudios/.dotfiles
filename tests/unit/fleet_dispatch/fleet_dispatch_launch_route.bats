@@ -14,8 +14,8 @@ load 'main'
   agent-queue add --project game --slug uc "ultracode the importer"
   agent-queue add --project game --slug lp "/loop 5m check the deploy"
   agent-queue add --project game --slug wf "run a Workflow over the PRs"
-  for s in plain uc lp wf; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
-  agent-queue add --project game --slug off "fix the footer" && CLAUDE_AUTO_DROP_TOOLS='' cmd_start --item off >/dev/null || fail "start off"
+  for s in plain uc lp wf; do start_session --item "$s" >/dev/null || fail "start $s"; done
+  agent-queue add --project game --slug off "fix the footer" && CLAUDE_AUTO_DROP_TOOLS='' start_session --item off >/dev/null || fail "start off"
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
   # The default is claude-telemetry.sh's, the one list every automated start reads.
@@ -24,13 +24,13 @@ load 'main'
   assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
   # A value that is not a list of tool names never reaches the command line.
   agent-queue add --project game --slug bad "fix the header" >/dev/null
-  CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run cmd_start --item bad
+  CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run start_session --item bad
   assert_output --partial 'CLAUDE_AUTO_DROP_TOOLS is not a comma list of tool names'
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a bad list reached the command line"
   # With the file that holds the list gone, a start says so and drops none.
   rm "$HOME/.config/shared-hooks/claude-telemetry.sh"
   agent-queue add --project game --slug gone "fix the sidebar" >/dev/null
-  run cmd_start --item gone
+  run start_session --item gone
   assert_output --partial 'claude-telemetry.sh is missing, so this start drops no tools'
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a start with no list file dropped tools"
 }
@@ -43,7 +43,7 @@ load 'main'
   agent-queue add --project game --slug art "purge gh-artifacts-nas, then Artifacts older than a week"
   agent-queue add --project game --slug wfs "list the Workflows that failed"
   agent-queue add --project game --slug wf "run a Workflow over the PRs"
-  for s in ci art wfs wf; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
+  for s in ci art wfs wf; do start_session --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
@@ -57,7 +57,7 @@ load 'main'
 @test "with no DISPATCH_SANDBOX_PROFILE a start has no --settings and keeps the ambient GitHub token (control)" {
   sandbox_ready
   agent-queue add --project game --slug open "fix the menu"
-  cmd_start --item open >/dev/null || fail "start"
+  start_session --item open >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
   refute_output --partial '--settings'
   refute_output --partial 'GH_TOKEN'
@@ -68,7 +68,7 @@ load 'main'
   sandbox_ready
   DISPATCH_SANDBOX_PROFILE=lane
   agent-queue add --project game --slug closed "fix the menu"
-  cmd_start --item closed >/dev/null || fail "start"
+  start_session --item closed >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'AGENT_QUEUE_ITEM=closed '
   assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
@@ -88,7 +88,7 @@ load 'main'
   printf 'scoped-token\n' > "$SANDBOX/lane.token"
   DISPATCH_SANDBOX_PROFILE=lane DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/lane.token"
   agent-queue add --project game --slug tok "fix the menu"
-  cmd_start --item tok >/dev/null || fail "start"
+  start_session --item tok >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < '$SANDBOX/lane.token')\" env -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
   refute_output --partial 'scoped-token'
@@ -98,7 +98,7 @@ load 'main'
   # An unreadable token file refuses the start.
   DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/missing"
   agent-queue add --project game --slug tok2 "fix the footer"
-  run cmd_start --item tok2
+  run start_session --item tok2
   assert_failure
   assert_output --partial 'is not a readable, non-empty file'
 }
@@ -108,13 +108,13 @@ load 'main'
   sandbox_ready
   agent-queue add --project game --slug nope "fix the menu"
   DISPATCH_SANDBOX_PROFILE=absent
-  run cmd_start --item nope
+  run start_session --item nope
   assert_failure
   assert_output --partial 'Refusing to run unsandboxed'
   assert_output --partial 'nothing started'
   printf '{"sandbox": {"filesystem": {"allowWrite": "~/.agent"}}}\n' > "$AGENTCTL_SANDBOX_DIR/bad.json"
   DISPATCH_SANDBOX_PROFILE=bad
-  run cmd_start --item nope
+  run start_session --item nope
   assert_failure
   assert_output --partial 'not a valid profile'
   [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started without the sandbox it asked for"
@@ -128,7 +128,7 @@ load 'main'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   DISPATCH_SANDBOX_PROFILE=lane
   agent-queue add --project game --slug cx "fix the menu"
-  run cmd_start --item cx --harness codex --model sol
+  run start_session --item cx --harness codex --model sol
   assert_failure 2
   assert_output --partial "cannot enforce lane sandbox 'lane'"
   assert_not_called 'wt new'

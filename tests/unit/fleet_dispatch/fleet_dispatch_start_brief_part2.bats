@@ -383,7 +383,7 @@ load 'common'
 
 
 # ar-545: on 2026-11-06 dispatch was held and every start was a hand, plan or after: start, which
-# defaulted to opus (35 opus items to 5 sonnet). The pick lives in cmd_start, so every start gets it.
+# defaulted to opus (35 opus items to 5 sonnet). The pick lives in start_session, so every start gets it.
 @test "a hand start with no --model starts the model-lane pick and logs the run" {
   game_ready
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -594,9 +594,9 @@ load 'common'
   stub claude-acct '[ "$1" = trust ] && { echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/trust.rc" 2>/dev/null || echo 0)"; }; exit 0'
   agent-queue add --project game --slug a "do a"
   agent-queue add --project game --slug p --mode plan "plan p"
-  cmd_start --item a >/dev/null || fail "start a"
+  start_session --item a >/dev/null || fail "start a"
   echo 1 > "$NOTES_FIXTURE/trust.rc"
-  run cmd_start --item p
+  run start_session --item p
   assert_success
   assert_output --partial 'game-agent-1: claude did not show "plan mode on"; look at its pane'
   assert_called 'claude-acct trust lab =game-agent-1: bypass permissions on'
@@ -610,7 +610,7 @@ load 'common'
   stub claude-acct '[ "$1" = trust ] && echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   echo '{"harnesses": {"claude": {}}}' > "$HOME/.config/agentctl/harnesses.json"
   agent-queue add --project game --slug a "do a"
-  run cmd_start --item a
+  run start_session --item a
   assert_success
   assert_output --partial "start: claude's ready is unknown, so its pane is not waited on: it states no ready (ready in $HOME/.config/agentctl/harnesses.json)"
   assert_not_called 'claude-acct trust'
@@ -622,10 +622,10 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug a "do a"
   stub wt 'exit 1'
-  run cmd_start --item a
+  run start_session --item a
   assert_failure
   [ -n "$(qitem queued a)" ] || fail "a left queued/"
-  run cmd_start --item nope
+  run start_session --item nope
   assert_failure
   assert_output --partial 'no queue item: nope'
 }
@@ -635,7 +635,7 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug first "do first"
   legacy second "after: first" --project game "do second"
-  run cmd_start --item second
+  run start_session --item second
   assert_failure
   assert_output --partial 'start: second waits on after first'
   assert_not_called 'wt new'

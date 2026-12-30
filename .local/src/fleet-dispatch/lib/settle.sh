@@ -355,9 +355,11 @@ item_ask() { local asks=${3-}; [ $# -ge 3 ] || asks=$(open_asks) || return 1; di
 
 # settled <store op and words> -- a native settler (fleet src/dispatch/closers.rs `tell`), its stdin the op's and what it
 # did shown. A row it could not settle prints as \x1f<slug>\x1f<reason>\x1f<title>\x1f<item json>: reap_stuck's.
-settled() {
+settled() { settled_by dispatch_store "$@"; }
+# settled_by <store call> -- settled through another store wrapper (place_store for a start).
+settled_by() {
   local out rc=0 l slug why title it
-  out=$(dispatch_store "$@") || rc=$?
+  out=$("$@") || rc=$?
   while IFS= read -r l; do
     case "$l" in
     $'\x1f'*) IFS=$'\x1f' read -r _ slug why title it <<<"$l"
@@ -927,6 +929,9 @@ reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST
 
 # reap_held_rows -- return each queued item held on what its board row can carry to that row (heldrows.rs).
 reap_held_rows() { dispatch_store reap-held-rows; }
+
+# reap_jobs -- close each running job item whose runner has finished or left no run record past DISPATCH_REAP_GRACE (jobs.rs).
+reap_jobs() { active_items | dispatch_store reap-jobs --grace "$DISPATCH_REAP_GRACE"; }
 
 # reap_steps -- the reap's steps before its sessions, each timed (pass_mark). The PR-proof closes are landed.rs's.
 reap_steps() {

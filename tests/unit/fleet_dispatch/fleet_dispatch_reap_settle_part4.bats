@@ -180,7 +180,7 @@ load 'common'
   agent-queue add --project game --slug b "do b"
   agent-queue add --project game --slug c "do c"
   stub wt 'echo "game-$WT_N"'
-  for s in a b c; do WT_N=$s cmd_start --item "$s" >/dev/null; done
+  for s in a b c; do WT_N=$s start_session --item "$s" >/dev/null; done
   agent-queue set a pr=12 merged=0123abcd
   agent-queue move c done --status ok
   printf 'game-c\n' > "$NOTES_FIXTURE/tmux.sessions.lab"

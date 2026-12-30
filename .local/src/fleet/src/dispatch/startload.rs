@@ -2,7 +2,7 @@
 //! resume, and the close of one whose PR has already merged.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR --host-secs S [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (start.sh start_load_item)
+//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR --host-secs S [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (startrun.rs load_item)
 //! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (landed.rs queued_merged)
 //! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
@@ -20,7 +20,7 @@ use crate::runtypes::RunTypes;
 use std::path::Path;
 
 pub(super) const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
-const MERGED: i32 = 4; // mechanism: cmd_start's exits, which start_item_done reads
+const MERGED: i32 = 4; // mechanism: the start's exits, which start_item_done reads
 const LIVE: i32 = 6; // mechanism: a run of the item is still live
 const HELD: i32 = 7; // mechanism: the item is held, so it stays queued
 
@@ -59,13 +59,13 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 /// Where a run's own records and process are read.
-struct Runs<'a> {
-    harnesses: &'a str,
-    run_types: &'a str,
-    threads: &'a Path,
-    proc: &'a Path,
+pub(super) struct Runs<'a> {
+    pub harnesses: &'a str,
+    pub run_types: &'a str,
+    pub threads: &'a Path,
+    pub proc: &'a Path,
     /// The bound of a worker's live read (fleet-hosts.sh `_FH_PANEL_SECS`).
-    host_secs: &'a str,
+    pub host_secs: &'a str,
 }
 
 fn start_load(c: &Call) -> Result<i32, String> {
@@ -79,35 +79,54 @@ fn start_load(c: &Call) -> Result<i32, String> {
         host_secs: need(c, "--host-secs")?,
     };
     let flag = |name: &str| c.flag(name).unwrap_or("");
-    let (resume, session) = (flag("--resume"), flag("--session"));
+    let asked = Asked {
+        resume: flag("--resume"),
+        session: flag("--session"),
+        row: flag("--row"),
+    };
+    Ok(match load(slug, &asked, wait, &runs) {
+        Ok(it) => text_out(&it.to_json()),
+        Err(rc) => rc,
+    })
+}
+
+/// What the start asked of the item: the conversation it resumes, the session it names, the row it works.
+pub(super) struct Asked<'a> {
+    pub resume: &'a str,
+    pub session: &'a str,
+    pub row: &'a str,
+}
+
+/// The item a start of `slug` launches, or the exit of the refusal, said (a close of its merged PR
+/// told on stdout, `closers::tell`).
+pub(super) fn load(slug: &str, asked: &Asked, wait: &str, runs: &Runs) -> Result<Value, i32> {
+    let refuse = super::claude_start::refuse;
+    let (resume, session) = (asked.resume, asked.session);
     let Some(it) = sys::show_points(slug) else {
-        return Ok(super::claude_start::refuse(
-            2,
-            &format!("no queue item: {slug}"),
-        ));
+        return Err(refuse(2, &format!("no queue item: {slug}")));
     };
     if let Some(why) = self_why(&it, resume, session, sys::show) {
-        return Ok(super::claude_start::refuse(2, &format!("{slug} {why}")));
+        return Err(refuse(2, &format!("{slug} {why}")));
     }
     if !resume.is_empty() {
-        if let Err((rc, why)) = resume_check(slug, &it, resume, &runs) {
-            return Ok(super::claude_start::refuse(rc, &why));
-        }
-        return Ok(text_out(&it.to_json()));
+        return match resume_check(slug, &it, resume, runs) {
+            Ok(()) => Ok(it),
+            Err((rc, why)) => Err(refuse(rc, &why)),
+        };
     }
-    if !flag("--row").is_empty() || !session.is_empty() {
+    if !asked.row.is_empty() || !session.is_empty() {
         let why = "--item is a launch of its own: no --row or --session";
-        return Ok(super::claude_start::refuse(2, why));
+        return Err(refuse(2, why));
     }
-    fresh_load(slug, it, wait, &runs)
+    fresh_load(slug, it, wait, runs)
 }
 
 /// The item of a start that is no resume, printed once it is queued, held by nothing, its PR unmerged
 /// and no run of its own live.
-fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32, String> {
+fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<Value, i32> {
     let state = key_text(&it, "state");
     if state != "queued" {
-        return Ok(super::claude_start::refuse(
+        return Err(super::claude_start::refuse(
             1,
             &format!("{slug} is {state}, not queued"),
         ));
@@ -118,7 +137,7 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     let hold = key_text(&it, "hold");
     if !hold.is_empty() {
         let why = format!("{slug} waits on {hold}; it starts once that clears");
-        return Ok(super::claude_start::refuse(HELD, &why));
+        return Err(super::claude_start::refuse(HELD, &why));
     }
     // One read of the PR gives the merge start_merged looks for and the head the brief names.
     let line = match tagged(&it, "validate") || key_text(&it, "pr").is_empty() {
@@ -127,10 +146,10 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     };
     match start_merged(slug, &it, Some(&line), wait) {
         Merged::GoOn => {}
-        Merged::Busy => return Ok(MERGED),
+        Merged::Busy => return Err(MERGED),
         Merged::Closed(done, did) => {
             tell(slug, &done, did);
-            return Ok(MERGED);
+            return Err(MERGED);
         }
     }
     // start_merged drops a partial's fix or land try on a PR that merged (ar-10647), so the brief
@@ -139,7 +158,7 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
         match sys::show_points(slug) {
             Some(fresh) => it = fresh,
             None => {
-                return Ok(super::claude_start::refuse(
+                return Err(super::claude_start::refuse(
                     2,
                     &format!("no queue item: {slug}"),
                 ))
@@ -148,12 +167,12 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     }
     if let Some(why) = runs.live_why(&it).or_else(|| runs.remote_why(&it)) {
         let why = format!("{slug} {why}; it stays queued until that run ends");
-        return Ok(super::claude_start::refuse(LIVE, &why));
+        return Err(super::claude_start::refuse(LIVE, &why));
     }
     if let Some(head) = pr_head(&waited(&it), &line) {
         it.put("pr_head", Value::Str(head));
     }
-    Ok(text_out(&it.to_json()))
+    Ok(it)
 }
 
 /// `<pr> <head>`: the head its forge reads now of the one open PR the item waits on, which the brief
@@ -209,7 +228,7 @@ fn resume_check(slug: &str, it: &Value, resume: &str, runs: &Runs) -> Result<(),
     }
     let agent = agent(it);
     if agent == "claude" {
-        // resume_item refused `resume` itself running; another conversation of the item running is a
+        // resume_item (startrun.rs) refused `resume` itself running; another conversation of the item running is a
         // second session on it.
         return match runs.live_why(it) {
             Some(why) => Err((1, format!("{slug} {why}; end it before resuming {resume}"))),

@@ -13,7 +13,7 @@ bats_require_minimum_version 1.5.0
   agent-queue add --project game --slug a "do a"
   agent-queue add --project game --slug n --tags tier3 "do n"
   agent-queue add --project game --slug p --mode plan "plan p"
-  for s in a n p; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
+  for s in a n p; do start_session --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_line --index 0 --partial "AGENT_QUEUE_ITEM=a AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode bypassPermissions"

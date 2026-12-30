@@ -440,7 +440,7 @@ load 'main'
   row game agent ga-7 "- [ ] feat(game): the sounds $T #normal #after/ga-1 <!-- id:ga-7 -->"
   # The human's own row is not pulled: a cleared gate commits an agent row only.
   row game human gh-9 "- [ ] feat(game): the human's row $T #high #after/ga-1 <!-- id:gh-9 -->"
-  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
   assert_output --partial "pull-after ga-1: ga-3 is low priority, so a pass starts it in its turn"
@@ -487,7 +487,7 @@ load 'main'
   at=$(date -d "@$(( $(date -d "$fin" +%s) + 2 * 86400 ))" +%Y-%m-%d/%H%M)
   started_item ga-1 x:y "" "" human done/2026-12-01
   sed -i "/^---\$/i status: ok\nfinished: $fin" "$(qitem done/2026-12-01 ga-1)"
-  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
   assert_output --partial "skip game: ga-2 waits until #at/$at: its needs: line asks that long after ga-1 merged"
@@ -558,7 +558,7 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
-  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   DISPATCH_OFF_PROJECTS=game run cmd_pull_after ga-1
   assert_success
   [ ! -e "$NOTES_FIXTURE/started" ]
@@ -622,7 +622,7 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
-  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after --queue-only ga-1
   assert_success
   assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | paste -sd,)" "ga-2"
@@ -636,7 +636,7 @@ load 'main'
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
   row game agent ga-3 "- [ ] feat(game): the paint $T #low #after/ga-1 <!-- id:ga-3 -->"
   row game agent ga-4 "- [ ] feat(game): then its roof $T #high #after/ga-1 <!-- id:ga-4 -->"
-  cmd_start() { cat >/dev/null; echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { cat >/dev/null; echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
   assert_equal "$(paste -sd, "$NOTES_FIXTURE/started")" "start --item ga-2,start --item ga-4"
