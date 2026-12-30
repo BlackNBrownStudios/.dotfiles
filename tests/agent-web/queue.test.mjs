@@ -864,7 +864,7 @@ test("the inbox's panel is the waiting lines with their triage, and no queue tab
     const view = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], facets: [], columns: QCOLS.map((k) => col(k)) };
     const cols = ["title", "project", "source", "since", "hold", "answer"].map((key) => ({ key, name: key === "title" ? "line" : key }));
     const cells = [
-      { v: "a want", ctl: { ctl: "inbox-approve", target: "0" } },
+      { v: "a want", ctl: { ctl: "inbox-approve", target: "0", lead: true } },
       { v: "outbox", tone: "dim" }, { v: "human" }, { v: "-" }, { v: "", tone: "warn" },
       { v: "no kept answer yet: Propose keeps one", tone: "dim", ctl: { ctl: "inbox-actions", target: "0", intake: [{ key: "edit", label: "Edit" }, { key: "drop", label: "Drop" }] } },
     ];

@@ -159,6 +159,9 @@ pub struct Ctl {
     /// The board row a backlog row's verbs write (Start, Sooner, Later, Priority, Drop).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board: Option<BoardAt>,
+    /// Drawn before the cell's value: a row's tick box, so the boxes line up.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
     /// The inbox line's triage verbs, worded and enabled by its shared description.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub intake: Vec<IntakeVerb>,
@@ -204,6 +207,7 @@ impl Ctl {
             count: None,
             hold: None,
             board: None,
+            lead: false,
             intake: vec![],
         }
     }

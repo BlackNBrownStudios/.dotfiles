@@ -58,6 +58,7 @@ fn control_targets_follow_the_shown_rows_and_approval_marks_follow_hashes() {
         let approve = row.cells[0].ctl.as_ref().unwrap();
         let actions = row.cells[5].ctl.as_ref().unwrap();
         assert_eq!(approve.ctl, "inbox-approve");
+        assert!(approve.lead, "the tick box leads its line");
         assert_eq!(actions.ctl, "inbox-actions");
         assert_eq!(approve.target, i.to_string());
         assert_eq!(actions.target, i.to_string());

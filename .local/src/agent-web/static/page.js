@@ -39,7 +39,8 @@ function viewCell(c, col) {
   const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : esc(c.v);
   const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
   const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
-  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}${more}${c.ctl ? viewCtl(c.ctl, true) : ""}</td>`;
+  const ctl = c.ctl ? viewCtl(c.ctl, true) : "";
+  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${c.ctl?.lead ? `${ctl} ${v}${more}` : `${v}${more}${ctl}`}</td>`;
 }
 
 const VIEW_ROW = { total: "allrow", sel: "sel" };
