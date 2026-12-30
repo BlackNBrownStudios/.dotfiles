@@ -435,7 +435,10 @@ impl Run<'_> {
 
 /// The PR's state as `agent-core forge view` reads it, MERGED or not.
 fn merged(pr: &str, here: &str) -> bool {
-    sys::forge_pr(&["view", pr, here, "state", ".state"], false).out.trim() == "MERGED"
+    sys::forge_pr(&["view", pr, here, "state", ".state"], false)
+        .out
+        .trim()
+        == "MERGED"
 }
 
 #[cfg(test)]

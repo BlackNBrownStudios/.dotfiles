@@ -32,7 +32,9 @@ fn forgejo(s: &Script, policy: &str, behind_seq: &[u64]) -> Land {
     for n in behind_seq {
         s.ok(BEHIND, &n.to_string());
     }
-    s.ok("agent-core forge fetch", "").ok(AHEAD, "").ok(TRIAL, "tree");
+    s.ok("agent-core forge fetch", "")
+        .ok(AHEAD, "")
+        .ok(TRIAL, "tree");
     s.ok("git merge-base HEAD origin/main", "mb");
     s.on("git rev-parse -q --verify HEAD^2", 1, "", "");
     // no submodules to follow after a merge-up

@@ -175,7 +175,8 @@ pub(crate) fn reaped_sys(sys: &mut crate::forge_pr::Sys, pr: &Pr) {
 /// The GH_REPO a reaped call sets: the PR's repo, unless one is set or the ref names none.
 fn gh_repo(pr: &Pr) -> Option<String> {
     let held = !crate::var("GH_REPO").is_empty();
-    (pr.owner_repo().contains('/') && pr.pr_ref.contains('#') && !held).then(|| pr.owner_repo().to_string())
+    (pr.owner_repo().contains('/') && pr.pr_ref.contains('#') && !held)
+        .then(|| pr.owner_repo().to_string())
 }
 
 /// gh, its stdout on success (a warning on stderr is dropped), else what

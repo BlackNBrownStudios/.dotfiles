@@ -18,7 +18,10 @@ use agent_core::merge_proof::{fetch_lock, fetch_lock_wait, lost_ref_race};
 /// terminal for as long as nobody answers.
 pub(super) fn fetch(sys: &Sys, dir: &str, secs: u64, args: &[&str]) -> Ran {
     let common = sys
-        .git_out(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .git_out(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
         .unwrap_or_else(|| dir.to_string());
     let turn = fetch_lock(&common);
     let mut note = String::new();

@@ -68,12 +68,17 @@ pub fn helper_pairs(hosts: &[&str], helper: &str) -> Vec<(String, String)> {
 pub fn host_env(gh_token: bool, hosts: &[&str]) -> Vec<(String, String)> {
     let mut pairs: Vec<(String, String)> = Vec::new();
     if gh_token {
-        pairs.extend(GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf".into(), from.into())));
+        pairs.extend(
+            GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf".into(), from.into())),
+        );
     }
     if let Some(helper) = forgejo_helper() {
         pairs.extend(helper_pairs(hosts, &helper));
     }
-    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     let mut env = config_env(caller_count(), &pairs);
     env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
     env
@@ -100,7 +105,13 @@ mod tests {
     #[test]
     fn a_helper_clears_the_users_first() {
         let p = helper_pairs(&["fj.example"], "!h");
-        assert_eq!(p[0], ("credential.https://fj.example.helper".into(), String::new()));
-        assert_eq!(p[1], ("credential.https://fj.example.helper".into(), "!h".into()));
+        assert_eq!(
+            p[0],
+            ("credential.https://fj.example.helper".into(), String::new())
+        );
+        assert_eq!(
+            p[1],
+            ("credential.https://fj.example.helper".into(), "!h".into())
+        );
     }
 }

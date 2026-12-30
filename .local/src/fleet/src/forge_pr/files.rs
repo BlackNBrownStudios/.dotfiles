@@ -27,7 +27,10 @@ pub(super) fn files(sys: &Sys, args: &[&str]) -> Ran {
     match ref_forgejo(sys, &r, &checkout) {
         Ok(fj) if fj.split_once('/').map(|(_, p)| p) == Some(repo) => forgejo(&fj, n, with),
         Ok(_) | Err(1) => gh_files(sys, with, repo, n, given, remote),
-        Err(rc) => failed(1, &format!("the forge of {r} could not be told (ref-forge rc {rc})")),
+        Err(rc) => failed(
+            1,
+            &format!("the forge of {r} could not be told (ref-forge rc {rc})"),
+        ),
     }
 }
 
@@ -41,7 +44,9 @@ fn forgejo(fj: &str, n: &str, with: bool) -> Ran {
     let got = if with {
         c.pr_file_lines(fj, n).map(|all| {
             all.into_iter()
-                .map(|(count, path)| format!("{}\t{path}", count.map_or("-".into(), |c| c.to_string())))
+                .map(|(count, path)| {
+                    format!("{}\t{path}", count.map_or("-".into(), |c| c.to_string()))
+                })
                 .collect::<Vec<_>>()
         })
     } else {
@@ -56,44 +61,92 @@ fn forgejo(fj: &str, n: &str, with: bool) -> Ran {
 /// gh-files: the paths of GitHub PR N of REPO, as [`files`] prints them. A diff too big for
 /// GitHub to list (its `not_available` error) is read from CHECKOUT's git between the PR's base and
 /// head, fetched from REMOTE (origin when empty). Every failure says why on stdout.
-pub(super) fn gh_files(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: &str) -> Ran {
+pub(super) fn gh_files(
+    sys: &Sys,
+    with: bool,
+    repo: &str,
+    n: &str,
+    checkout: &str,
+    remote: &str,
+) -> Ran {
     let pre = if with {
         "(.additions + .deletions | tostring) + \"\\t\""
     } else {
         "\"\""
     };
-    let jq = format!(".[] | ({pre}) as $p | $p + .filename, (.previous_filename // empty | $p + .)");
+    let jq =
+        format!(".[] | ({pre}) as $p | $p + .filename, (.previous_filename // empty | $p + .)");
     let path = format!("repos/{repo}/pulls/{n}/files");
     // stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
     let r = sys.run(&["gh", "api", &path, "--paginate", "--jq", &jq]);
     let out = r.out.trim_end_matches('\n');
     if r.ok() {
-        return said(0, if out.is_empty() { String::new() } else { format!("{out}\n") });
+        return said(
+            0,
+            if out.is_empty() {
+                String::new()
+            } else {
+                format!("{out}\n")
+            },
+        );
     }
     if out.is_empty() {
-        return said(1, format!("gh api failed for {repo}#{n} with no error body on stdout\n"));
+        return said(
+            1,
+            format!("gh api failed for {repo}#{n} with no error body on stdout\n"),
+        );
     }
     if !out.contains("not_available") {
         return said(1, format!("{out}\n"));
     }
-    match from_git(sys, with, repo, n, checkout, if remote.is_empty() { "origin" } else { remote }) {
+    match from_git(
+        sys,
+        with,
+        repo,
+        n,
+        checkout,
+        if remote.is_empty() { "origin" } else { remote },
+    ) {
         Ok(all) => said(0, lines(&all)),
-        Err(why) => said(1, format!("the diff of {repo}#{n} is too big for GitHub to list{why}\n")),
+        Err(why) => said(
+            1,
+            format!("the diff of {repo}#{n} is too big for GitHub to list{why}\n"),
+        ),
     }
 }
 
 /// The paths of PR N from CHECKOUT's git, or the end of the sentence that says why not.
-fn from_git(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: &str) -> Result<Vec<String>, String> {
+fn from_git(
+    sys: &Sys,
+    with: bool,
+    repo: &str,
+    n: &str,
+    checkout: &str,
+    remote: &str,
+) -> Result<Vec<String>, String> {
     if checkout.is_empty() {
         return Err(" and no checkout was given to read it from".into());
     }
     let q = ".baseRefOid + \" \" + .headRefOid";
-    let oids = sys.run(&["gh", "pr", "view", n, "-R", repo, "--json", "baseRefOid,headRefOid", "-q", q]);
+    let oids = sys.run(&[
+        "gh",
+        "pr",
+        "view",
+        n,
+        "-R",
+        repo,
+        "--json",
+        "baseRefOid,headRefOid",
+        "-q",
+        q,
+    ]);
     let mut two = oids.out.split_whitespace();
     let pair = oids.ok().then(|| (two.next(), two.next()));
     let Some((Some(base), Some(head))) = pair else {
         let err = crate::sms::read::last_line(&oids.err);
-        return Err(format!(", and gh pr view gave no base and head to read it from {checkout}: {err}"));
+        return Err(format!(
+            ", and gh pr view gave no base and head to read it from {checkout}: {err}"
+        ));
     };
     let got = fetch::fetch(sys, checkout, 0, &[remote, base, head]);
     if !got.ok() {
@@ -102,7 +155,11 @@ fn from_git(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: 
     }
     // A success keeps its stderr to itself: a huge diff warns about skipped rename detection.
     // --numstat --no-renames lists a rename as its two paths, each counted.
-    let stat: &[&str] = if with { &["--numstat", "--no-renames"] } else { &["--name-status", "-M"] };
+    let stat: &[&str] = if with {
+        &["--numstat", "--no-renames"]
+    } else {
+        &["--name-status", "-M"]
+    };
     let range = format!("{base}...{head}");
     let mut args = vec!["diff"];
     args.extend_from_slice(stat);
@@ -110,9 +167,16 @@ fn from_git(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: 
     let diff = sys.git(checkout, &args);
     if !diff.ok() {
         let err = crate::sms::read::last_line(&diff.err);
-        return Err(format!(", and git diff {range} in {checkout} failed: {err}"));
+        return Err(format!(
+            ", and git diff {range} in {checkout} failed: {err}"
+        ));
     }
-    Ok(diff.out.lines().filter(|l| !l.is_empty()).flat_map(|l| diff_line(l, with)).collect())
+    Ok(diff
+        .out
+        .lines()
+        .filter(|l| !l.is_empty())
+        .flat_map(|l| diff_line(l, with))
+        .collect())
 }
 
 /// One line of `git diff --numstat` (WITH) or `--name-status` as the paths it names.

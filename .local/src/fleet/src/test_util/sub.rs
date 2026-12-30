@@ -105,7 +105,9 @@ impl Sub {
         ENV.iter().for_each(|(k, v)| {
             c.env(k, v);
         });
-        c.dir(&self.top.join(at)).real("git ").real("agent-core forge ");
+        c.dir(&self.top.join(at))
+            .real("git ")
+            .real("agent-core forge ");
         c
     }
 }

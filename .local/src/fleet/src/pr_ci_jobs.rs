@@ -36,7 +36,9 @@ impl Cuts {
             exec: setting("PR_CI_EXEC_CUT", env!("FLEET_PR_CI_EXEC_CUT")),
             hook: setting("PR_CI_HOOK_CUT", env!("FLEET_PR_CI_HOOK_CUT")),
             // An empty slack is the default, as bash's `${PR_CI_HOOK_CUT_SLACK:-5}`.
-            slack: slack.parse().unwrap_or_else(|_| env!("FLEET_PR_CI_HOOK_CUT_SLACK").parse().unwrap_or(5)),
+            slack: slack
+                .parse()
+                .unwrap_or_else(|_| env!("FLEET_PR_CI_HOOK_CUT_SLACK").parse().unwrap_or(5)),
         }
     }
 
@@ -54,13 +56,21 @@ impl Cuts {
         if one(&pull) {
             return Some("true");
         }
-        let exec = (!self.exec.is_empty()).then(|| compile(&self.exec)).flatten();
-        let hook = (!self.hook.is_empty()).then(|| compile(&self.hook)).flatten();
+        let exec = (!self.exec.is_empty())
+            .then(|| compile(&self.exec))
+            .flatten();
+        let hook = (!self.hook.is_empty())
+            .then(|| compile(&self.hook))
+            .flatten();
         if (!self.exec.is_empty() && exec.is_none()) || (!self.hook.is_empty() && hook.is_none()) {
             return None;
         }
         let is = |e: &Option<Ere>, m: &String| e.as_ref().is_some_and(|e| e.is_match(m));
-        if msgs.iter().any(|m| is(&exec, m)) && msgs.iter().all(|m| one_line(m) && (is(&exec, m) || is(&hook, m))) {
+        if msgs.iter().any(|m| is(&exec, m))
+            && msgs
+                .iter()
+                .all(|m| one_line(m) && (is(&exec, m) || is(&hook, m)))
+        {
             return Some("true");
         }
         if !self.hook.is_empty() && one(&compile(&format!("{}|{}", self.pull, self.hook))?) {
@@ -101,7 +111,10 @@ fn job_steps(repo: &str, id: &str, dir: Option<&Path>) -> Option<(usize, i64)> {
         .iter()
         .find(|s| matches!(s.str_at("conclusion"), "failure" | "cancelled"));
     let secs = failed.map_or(-1, |s| {
-        match (crate::clock::epoch(s.str_at("completed_at")), crate::clock::epoch(s.str_at("started_at"))) {
+        match (
+            crate::clock::epoch(s.str_at("completed_at")),
+            crate::clock::epoch(s.str_at("started_at")),
+        ) {
             (Some(end), Some(start)) => end - start,
             _ => -1,
         }
@@ -125,7 +138,10 @@ pub fn steps(repo: &str, dir: Option<&Path>, pr: &Value) -> Option<Value> {
     let cuts = Cuts::from_env();
     let rollup = pr.at("statusCheckRollup").items();
     let mut read: Vec<(String, usize, &'static str)> = Vec::new();
-    for c in rollup.iter().filter(|c| c.str_at("conclusion") == "FAILURE") {
+    for c in rollup
+        .iter()
+        .filter(|c| c.str_at("conclusion") == "FAILURE")
+    {
         let Some(id) = job_id(c, true) else { continue };
         let (n, secs) = job_steps(repo, &id, dir)?;
         let mut p = "false";

@@ -44,11 +44,24 @@ impl Repo {
             at.to_string()
         } else {
             let map = sys.project_map();
-            let key = map.at("paths").entries().iter().find(|(_, v)| v.as_str() == Some(at)).map(|(k, _)| k.clone());
+            let key = map
+                .at("paths")
+                .entries()
+                .iter()
+                .find(|(_, v)| v.as_str() == Some(at))
+                .map(|(k, _)| k.clone());
             let home = crate::var("HOME");
-            let dir = key.map(|k| k.strip_prefix('~').map_or(k.clone(), |rest| format!("{home}{rest}"))).unwrap_or_default();
+            let dir = key
+                .map(|k| {
+                    k.strip_prefix('~')
+                        .map_or(k.clone(), |rest| format!("{home}{rest}"))
+                })
+                .unwrap_or_default();
             if dir.is_empty() || !Path::new(&dir).is_dir() {
-                return Err(format!("{at} is neither a directory nor a project in {}", sys.map.display()));
+                return Err(format!(
+                    "{at} is neither a directory nor a project in {}",
+                    sys.map.display()
+                ));
             }
             dir
         };
@@ -60,14 +73,22 @@ impl Repo {
         }
         // The URL as configured, not as url.<base>.insteadOf rewrites it (the drill maps both to local paths).
         let url = |name: &str| {
-            sys.git_out(&top, &["config", "--get", &format!("remote.{name}.pushurl")])
-                .or_else(|| sys.git_out(&top, &["config", "--get", &format!("remote.{name}.url")]))
-                .unwrap_or_default()
+            sys.git_out(
+                &top,
+                &["config", "--get", &format!("remote.{name}.pushurl")],
+            )
+            .or_else(|| sys.git_out(&top, &["config", "--get", &format!("remote.{name}.url")]))
+            .unwrap_or_default()
         };
         let (mut github, mut forgejo) = (String::new(), String::new());
-        for name in sys.git_out(&top, &["remote"]).unwrap_or_default().split_whitespace() {
+        for name in sys
+            .git_out(&top, &["remote"])
+            .unwrap_or_default()
+            .split_whitespace()
+        {
             let host = remote::url_host(&url(name));
-            let on_github = host == "github.com" || host == "ssh.github.com" || host.starts_with("github.com-");
+            let on_github =
+                host == "github.com" || host == "ssh.github.com" || host.starts_with("github.com-");
             let pick = if on_github { &mut github } else { &mut forgejo };
             if pick.is_empty() {
                 *pick = name.to_string();
@@ -103,7 +124,9 @@ impl Repo {
             "status" => match std::fs::read_to_string(&self.state) {
                 Ok(text) => {
                     let since = crate::json::parse(&text).map(|v| v.str_at("since").to_string());
-                    let since = since.filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".into());
+                    let since = since
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "unknown".into());
                     line(format!("on since {since}: {slug} lands on GitHub"))
                 }
                 Err(_) => line(format!("off: {slug} lands on Forgejo")),
@@ -136,7 +159,10 @@ impl Repo {
 
     /// The tip of BRANCH on REMOTE, empty when it has none; None when the remote cannot be read.
     fn tip(&self, sys: &Sys, remote: &str, branch: &str) -> Option<String> {
-        let out = sys.git_out(&self.top, &["ls-remote", remote, &format!("refs/heads/{branch}")])?;
+        let out = sys.git_out(
+            &self.top,
+            &["ls-remote", remote, &format!("refs/heads/{branch}")],
+        )?;
         Some(out.split('\t').next().unwrap_or("").to_string())
     }
 
@@ -145,7 +171,9 @@ impl Repo {
             return Ok(said(0, "already off\n".into()));
         }
         let (top, gh, fj, slug) = (&self.top, &self.github, &self.forgejo, &self.slug);
-        let head = sys.git_out(top, &["ls-remote", "--symref", gh, "HEAD"]).unwrap_or_default();
+        let head = sys
+            .git_out(top, &["ls-remote", "--symref", gh, "HEAD"])
+            .unwrap_or_default();
         let branch = head
             .lines()
             .find_map(|l| {
@@ -157,7 +185,9 @@ impl Repo {
         if !sys.git(top, &["fetch", "-q", gh, &branch]).ok() {
             return Err(format!("fetch from {gh} failed; failover stays on"));
         }
-        let gh_tip = sys.git_out(top, &["rev-parse", "FETCH_HEAD"]).unwrap_or_default();
+        let gh_tip = sys
+            .git_out(top, &["rev-parse", "FETCH_HEAD"])
+            .unwrap_or_default();
         let fj_tip = self
             .tip(sys, fj, &branch)
             .ok_or_else(|| format!("Forgejo ({fj}) is unreachable; failover stays on"))?;
@@ -165,7 +195,10 @@ impl Repo {
             if !sys.git(top, &["fetch", "-q", fj, &branch]).ok() {
                 return Err(format!("fetch from {fj} failed; failover stays on"));
             }
-            if !sys.git(top, &["merge-base", "--is-ancestor", &fj_tip, &gh_tip]).ok() {
+            if !sys
+                .git(top, &["merge-base", "--is-ancestor", &fj_tip, &gh_tip])
+                .ok()
+            {
                 return Err(format!("{fj}/{branch} ({fj_tip}) holds commits {gh}/{branch} ({gh_tip}) lacks: they diverged. Merge them by hand into one branch, push it to both, then run this again. Failover stays on."));
             }
         }
@@ -174,12 +207,19 @@ impl Repo {
             return Err(format!("push to {fj} was refused; failover stays on"));
         }
         if self.tip(sys, fj, &branch).as_deref() != Some(gh_tip.as_str()) {
-            return Err(format!("{fj}/{branch} is not at {gh_tip} after the push; failover stays on"));
+            return Err(format!(
+                "{fj}/{branch} is not at {gh_tip} after the push; failover stays on"
+            ));
         }
         if !self.gh(sys, &["variable", "delete", "FORGE_FAILOVER"]) {
             return Err(format!("Forgejo is caught up, but deleting FORGE_FAILOVER on {slug} failed; failover stays on, run this again"));
         }
         let _ = std::fs::remove_file(&self.state);
-        Ok(said(0, format!("off: {fj}/{branch} fast-forwarded to {gh_tip}; {slug} lands on Forgejo again\n")))
+        Ok(said(
+            0,
+            format!(
+                "off: {fj}/{branch} fast-forwarded to {gh_tip}; {slug} lands on Forgejo again\n"
+            ),
+        ))
     }
 }

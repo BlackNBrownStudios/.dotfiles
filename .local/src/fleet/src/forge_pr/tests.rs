@@ -23,10 +23,20 @@ fn git(dir: &Path, args: &[&str]) {
 fn a_verb_with_the_wrong_words_is_a_usage_error() {
     let s = Scratch::new("forge-usage");
     let sys = sys(&s);
-    for words in [&[][..], &["nope"], &["view", "o/r#1"], &["fetch", ".", "soon"], &["failover", "sideways"]] {
+    for words in [
+        &[][..],
+        &["nope"],
+        &["view", "o/r#1"],
+        &["fetch", ".", "soon"],
+        &["failover", "sideways"],
+    ] {
         let r = call(words, &sys);
         assert_eq!(r.code, EX_USAGE, "{words:?}");
-        assert!(r.err.starts_with("usage: agent-core forge "), "{words:?}: {}", r.err);
+        assert!(
+            r.err.starts_with("usage: agent-core forge "),
+            "{words:?}: {}",
+            r.err
+        );
     }
 }
 
@@ -48,13 +58,31 @@ fn a_github_view_prints_jq_and_tells_a_lost_pr_from_an_unread_one() {
     let s = Scratch::new("forge-view");
     let sys = sys(&s);
     let x = Script::new();
-    x.on("gh pr view 1 -R o/r --json state -q .state", 0, "OPEN\n", "a gh warning\n")
-        .on("gh pr view 2 ", 1, "", "GraphQL: Could not resolve to a PullRequest with the number of 2.\n")
-        .on("gh pr view 3 ", 1, "", "GraphQL: Could not resolve to a Repository with the name 'o/r'.\n")
-        .on("gh pr view 4 ", 1, "", "HTTP 502\n");
+    x.on(
+        "gh pr view 1 -R o/r --json state -q .state",
+        0,
+        "OPEN\n",
+        "a gh warning\n",
+    )
+    .on(
+        "gh pr view 2 ",
+        1,
+        "",
+        "GraphQL: Could not resolve to a PullRequest with the number of 2.\n",
+    )
+    .on(
+        "gh pr view 3 ",
+        1,
+        "",
+        "GraphQL: Could not resolve to a Repository with the name 'o/r'.\n",
+    )
+    .on("gh pr view 4 ", 1, "", "HTTP 502\n");
     let view = |n: &str| call(&["view", &format!("o/r#{n}"), "", "state", ".state"], &sys);
     let one = view("1");
-    assert_eq!((one.code, one.out.as_str(), one.err.as_str()), (0, "OPEN\n", ""));
+    assert_eq!(
+        (one.code, one.out.as_str(), one.err.as_str()),
+        (0, "OPEN\n", "")
+    );
     assert_eq!(view("2").code, 3);
     // A repo no checkout here has is missing; a forge that does not answer is unread.
     assert_eq!(view("3").code, 3);
@@ -74,7 +102,10 @@ fn a_ref_of_no_project_has_no_checkout() {
 fn a_checkout_names_the_remote_that_is_a_repo_in_any_case() {
     let s = Scratch::new("forge-remote");
     git(&s.0, &["init", "-q"]);
-    git(&s.0, &["remote", "add", "up", "git@github.com:Own/Repo.git"]);
+    git(
+        &s.0,
+        &["remote", "add", "up", "git@github.com:Own/Repo.git"],
+    );
     let dir = s.0.display().to_string();
     let r = call(&["repo-remote", &dir, "own/repo"], &sys(&s));
     assert_eq!((r.code, r.out.as_str()), (0, "up\n"));
@@ -92,14 +123,23 @@ fn a_fetch_asks_nobody_for_a_credential_and_says_git_s_cause() {
     git(&work, &["init", "-q"]);
     git(&work, &["config", "protocol.ext.allow", "always"]);
     let remote = s.0.join("remote.sh");
-    let body = format!("#!/bin/sh\nprintf %s \"$GIT_TERMINAL_PROMPT\" >{}\necho 'fatal: no way in' >&2\nexit 1\n", said.display());
+    let body = format!(
+        "#!/bin/sh\nprintf %s \"$GIT_TERMINAL_PROMPT\" >{}\necho 'fatal: no way in' >&2\nexit 1\n",
+        said.display()
+    );
     std::fs::write(&remote, body).unwrap();
     std::fs::set_permissions(&remote, std::fs::Permissions::from_mode(0o755)).unwrap();
     let url = format!("ext::{}", remote.display());
     let dir = work.display().to_string();
     let r = call(&["fetch", &dir, "0", &url, "main"], &sys(&s));
     assert_eq!(r.code, 1, "code {} out {:?} err {:?}", r.code, r.out, r.err);
-    assert!(r.out.starts_with("fatal:"), "code {} out {:?} err {:?}", r.code, r.out, r.err);
+    assert!(
+        r.out.starts_with("fatal:"),
+        "code {} out {:?} err {:?}",
+        r.code,
+        r.out,
+        r.err
+    );
     assert_eq!(std::fs::read_to_string(&said).unwrap(), "0");
 }
 
@@ -113,8 +153,18 @@ fn a_fetch_that_works_prints_nothing() {
     std::fs::create_dir_all(&work).unwrap();
     git(&work, &["init", "-q"]);
     let (dir, from) = (work.display().to_string(), origin.display().to_string());
-    let r = call(&["fetch", &dir, "30", &from, "main:refs/heads/got"], &sys(&s));
-    assert_eq!((r.code, r.out.as_str()), (0, ""), "code {} out {:?} err {:?}", r.code, r.out, r.err);
+    let r = call(
+        &["fetch", &dir, "30", &from, "main:refs/heads/got"],
+        &sys(&s),
+    );
+    assert_eq!(
+        (r.code, r.out.as_str()),
+        (0, ""),
+        "code {} out {:?} err {:?}",
+        r.code,
+        r.out,
+        r.err
+    );
     git(&work, &["rev-parse", "--verify", "-q", "refs/heads/got"]);
 }
 
@@ -128,5 +178,9 @@ fn a_failover_refuses_a_checkout_that_is_not_forgejo_canonical() {
     assert!(r.err.contains("is not Forgejo-canonical"), "{}", r.err);
     // NEGATIVE CONTROL: neither a directory nor a project
     let r = call(&["failover", "status", "no-such-project"], &sys(&s));
-    assert!(r.err.contains("is neither a directory nor a project"), "{}", r.err);
+    assert!(
+        r.err.contains("is neither a directory nor a project"),
+        "{}",
+        r.err
+    );
 }

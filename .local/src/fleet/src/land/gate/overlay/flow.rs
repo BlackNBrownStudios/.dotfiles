@@ -912,7 +912,10 @@ fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_rea
         move |args: &[String]| {
             // The gate's own fetch, `timeout SECS git -C DIR fetch ...`, then the other landing's.
             let own = std::process::Command::new("timeout").args(args).status();
-            assert!(own.is_ok_and(|st| st.success()), "the gate's fetch: {args:?}");
+            assert!(
+                own.is_ok_and(|st| st.success()),
+                "the gate's fetch: {args:?}"
+            );
             g(&private, &["fetch", "-q", "origin", after]);
         }
     };

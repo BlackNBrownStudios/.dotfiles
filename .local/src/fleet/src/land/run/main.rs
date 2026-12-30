@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::Instant;
 
-use agent_core::forge::remote::{url_host, url_repo};
 use crate::git_creds::{config_env, GITHUB_SSH};
+use agent_core::forge::remote::{url_host, url_repo};
 
 use super::args::{self, Args};
 use super::{outage, place, Gate, Knobs, Land};
@@ -518,7 +518,6 @@ mod tests {
             assert_eq!(pr_ref(url), None, "{url}");
         }
     }
-
 
     /// ar-7581: a Forgejo landing keeps its ssh remote, and only a GitHub one sends
     /// git@github.com over https. Both stop fetches recursing into submodules.

@@ -59,7 +59,13 @@ impl Sys {
 
     /// WORDS run with stdout and stderr captured, in DIR when given (else the call's own), stdin
     /// STDIN when given.
-    fn run_in(&self, dir: Option<&Path>, words: &[&str], stdin: Option<&str>, extra: &[(String, String)]) -> Ran {
+    fn run_in(
+        &self,
+        dir: Option<&Path>,
+        words: &[&str],
+        stdin: Option<&str>,
+        extra: &[(String, String)],
+    ) -> Ran {
         let env: Vec<(&str, &str)> = self
             .env
             .iter()
@@ -185,9 +191,13 @@ fn verb(words: &[&str], sys: &Sys) -> Ran {
             let r = &rest[usize::from(lines_flag)..];
             files::gh_files(sys, lines_flag, r[0], r[1], r[2], r[3])
         }
-        ("branch-prs", [dir, branch, more @ ..]) if more.len() <= 2 => {
-            branch::branch_prs(sys, dir, branch, more.first().copied().unwrap_or(""), more.get(1).copied().unwrap_or(""))
-        }
+        ("branch-prs", [dir, branch, more @ ..]) if more.len() <= 2 => branch::branch_prs(
+            sys,
+            dir,
+            branch,
+            more.first().copied().unwrap_or(""),
+            more.get(1).copied().unwrap_or(""),
+        ),
         ("repo-remote", [dir, repo]) => match repo_remote(sys, dir, repo) {
             Some(name) => said(0, format!("{name}\n")),
             None => Ran::none(1),
@@ -197,7 +207,9 @@ fn verb(words: &[&str], sys: &Sys) -> Ran {
             Err(_) => usage(),
         },
         ("creds", [_, ..]) => fetch::creds(sys, rest),
-        ("failover", [how, at @ ..]) if at.len() <= 1 => failover::failover(sys, how, at.first().copied().unwrap_or(".")),
+        ("failover", [how, at @ ..]) if at.len() <= 1 => {
+            failover::failover(sys, how, at.first().copied().unwrap_or("."))
+        }
         _ => usage(),
     }
 }
@@ -238,7 +250,9 @@ fn remotes(sys: &Sys, dir: &str) -> Vec<(String, String)> {
     names
         .split_whitespace()
         .map(|n| {
-            let url = sys.git_out(dir, &["remote", "get-url", n]).unwrap_or_default();
+            let url = sys
+                .git_out(dir, &["remote", "get-url", n])
+                .unwrap_or_default();
             (n.to_string(), url)
         })
         .collect()
@@ -305,7 +319,10 @@ pub fn ref_forgejo(sys: &Sys, r: &str, checkout: &str) -> Result<String, i32> {
         let urls = sys
             .git_out(checkout, &["config", "--get-regexp", "^remote\\..*\\.url$"])
             .unwrap_or_default();
-        for url in urls.lines().filter_map(|l| l.split_once(' ').map(|(_, u)| u.trim())) {
+        for url in urls
+            .lines()
+            .filter_map(|l| l.split_once(' ').map(|(_, u)| u.trim()))
+        {
             if remote::url_repo(url) != want {
                 continue;
             }
@@ -342,10 +359,18 @@ pub fn ref_forgejo(sys: &Sys, r: &str, checkout: &str) -> Result<String, i32> {
 /// remotes: case is the forge's mark, and a ref differing only in case is a GitHub one.
 fn map_forgejo(sys: &Sys, repo: &str) -> Option<String> {
     let map = sys.project_map();
-    let host = map.at("forges").at("forgejo").as_str().filter(|h| !h.is_empty())?;
+    let host = map
+        .at("forges")
+        .at("forgejo")
+        .as_str()
+        .filter(|h| !h.is_empty())?;
     let trackers = map.at("trackers").entries();
-    trackers.iter().find(|(_, t)| matches!(t, Value::Obj(_)) && t.at("forgejo").as_str() == Some(repo))?;
-    Hosts::from_env().listed(host).then(|| format!("{host}/{repo}"))
+    trackers
+        .iter()
+        .find(|(_, t)| matches!(t, Value::Obj(_)) && t.at("forgejo").as_str() == Some(repo))?;
+    Hosts::from_env()
+        .listed(host)
+        .then(|| format!("{host}/{repo}"))
 }
 
 #[cfg(test)]

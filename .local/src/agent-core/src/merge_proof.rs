@@ -128,7 +128,9 @@ pub fn fetch_lock(common_dir: &str) -> Option<File> {
     let locks = crate::paths::state_dir("WT_LOCK_DIR", "wt");
     let _ = std::fs::create_dir_all(&locks);
     let f = File::create(locks.join(format!("fetch-{}.lock", lock_name(common_dir)))).ok()?;
-    flock_within(f, Mode::Exclusive, fetch_lock_wait()).ok().flatten()
+    flock_within(f, Mode::Exclusive, fetch_lock_wait())
+        .ok()
+        .flatten()
 }
 
 /// wt's repo name rule (panel_session_name): the repo directory's name, no leading dot, its other dots as `_`.

@@ -110,6 +110,9 @@ fn creds(url: &str, forgejo: &str) -> Vec<(String, String)> {
         return Vec::new();
     };
     let pairs = helper_pairs(&[forgejo], &helper);
-    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     config_env(caller_count(), &pairs)
 }

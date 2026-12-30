@@ -37,7 +37,9 @@ pub(super) fn branch_prs(sys: &Sys, checkout: &str, branch: &str, sha: &str, sin
 fn forgejo_pulls(repo: &str, since: &str) -> Result<Vec<Value>, String> {
     let mut c = crate::forge::client_for(repo, "").map_err(|f| f.err)?;
     let Ok(since) = since.parse::<i64>().map(|s| s - SKEW_S) else {
-        let got = c.pages(repo, "pulls?state=all", Some(PAGES)).map_err(|f| f.err)?;
+        let got = c
+            .pages(repo, "pulls?state=all", Some(PAGES))
+            .map_err(|f| f.err)?;
         return as_json(api::json_line(&got));
     };
     let mut all = Vec::new();
@@ -63,7 +65,9 @@ fn forgejo_pulls(repo: &str, since: &str) -> Result<Vec<Value>, String> {
 /// The items of a list the client read, as fleet's JSON.
 fn as_json(line: Result<String, api::Fail>) -> Result<Vec<Value>, String> {
     let line = line.map_err(|f| f.err)?;
-    Ok(crate::json::parse(&line).map(|v| v.items().to_vec()).unwrap_or_default())
+    Ok(crate::json::parse(&line)
+        .map(|v| v.items().to_vec())
+        .unwrap_or_default())
 }
 
 /// The PRs of ALL whose head is BRANCH, or SHA once the branch is gone, in gh's shape, by number.
@@ -88,13 +92,17 @@ fn pick(all: &[Value], branch: &str, sha: &str) -> Value {
             ("repo", p.at("base").at("repo").at("full_name").clone()),
         ])
     });
-    Value::Arr(crate::json::sort_by(rows.collect(), |r| r.at("number").clone()))
+    Value::Arr(crate::json::sort_by(rows.collect(), |r| {
+        r.at("number").clone()
+    }))
 }
 
 /// GitHub's side: `gh pr list --head BRANCH` in CHECKOUT, each PR's repo read off its URL.
 fn gh(sys: &Sys, checkout: &str, branch: &str) -> Ran {
     let fields = "number,url,state,headRefOid";
-    let words = ["gh", "pr", "list", "--head", branch, "--state", "all", "--json", fields];
+    let words = [
+        "gh", "pr", "list", "--head", branch, "--state", "all", "--json", fields,
+    ];
     let r = sys.run_in(Some(std::path::Path::new(checkout)), &words, None, &[]);
     let Some(list) = r.ok().then(|| crate::json::parse(&r.out)).flatten() else {
         return Ran::none(1);

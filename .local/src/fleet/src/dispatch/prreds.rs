@@ -129,7 +129,9 @@ pub(super) fn unstarted_cut(slug: &str, it: &Value, head: &str, jobs: &str) -> b
         &["view", &pr, &dir, "headRefOid,statusCheckRollup", "."],
         false,
     );
-    let Some(pr_json) = json::parse(&view.out).filter(|v| view.ok() && v.at("headRefOid").as_str() == Some(head)) else {
+    let Some(pr_json) =
+        json::parse(&view.out).filter(|v| view.ok() && v.at("headRefOid").as_str() == Some(head))
+    else {
         return false;
     };
     let at = (!dir.is_empty()).then(|| Path::new(dir.as_str()));
@@ -137,7 +139,9 @@ pub(super) fn unstarted_cut(slug: &str, it: &Value, head: &str, jobs: &str) -> b
     let Some(steps) = crate::pr_ci_jobs::steps(&repo, at, &pr_json) else {
         return false;
     };
-    match crate::pr_ci::Checks::read(&steps, &crate::pr_ci::Settings::from_env()).and_then(|c| c.infra()) {
+    match crate::pr_ci::Checks::read(&steps, &crate::pr_ci::Settings::from_env())
+        .and_then(|c| c.infra())
+    {
         Ok(true) => true,
         Ok(false) => {
             set(slug, &[&format!("steps_read={head} {jobs}")]);
@@ -178,7 +182,9 @@ pub(super) fn regate_wait(slug: &str, it: &Value, head: &str, jobs: &str) -> boo
         let rc = match is_repo_ref(&pr) {
             true => crate::pr_ci_jobs::regate(split_ref(&pr).0, jobs, None),
             false => match checkout(&project) {
-                Some(dir) => crate::pr_ci_jobs::regate("{owner}/{repo}", jobs, Some(Path::new(&dir))),
+                Some(dir) => {
+                    crate::pr_ci_jobs::regate("{owner}/{repo}", jobs, Some(Path::new(&dir)))
+                }
                 None => 2,
             },
         };

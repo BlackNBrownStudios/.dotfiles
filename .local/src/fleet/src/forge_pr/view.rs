@@ -22,9 +22,15 @@ pub(super) fn view(sys: &Sys, r: &str, checkout: &str, fields: &str, jq: &str) -
             let known = repo_remote(sys, checkout, repo).is_some();
             gh(sys, None, known, n, fields, jq, &["-R", repo])
         }
-        Err(1) if !checkout.is_empty() => {
-            gh(sys, Some(std::path::Path::new(checkout)), true, n, fields, jq, &[])
-        }
+        Err(1) if !checkout.is_empty() => gh(
+            sys,
+            Some(std::path::Path::new(checkout)),
+            true,
+            n,
+            fields,
+            jq,
+            &[],
+        ),
         Err(_) => Ran::none(1),
     }
 }
@@ -39,7 +45,12 @@ fn forgejo(sys: &Sys, repo: &str, n: &str, fields: &str, jq: &str) -> Ran {
         return Ran::none(1);
     };
     // On stdin, never an argument: a PR's comments have no size cap (one argv entry caps at 128 KB).
-    sys.run_in(None, &["jq", "-r", jq], Some(&format!("{}\n", merged.to_json())), &[])
+    sys.run_in(
+        None,
+        &["jq", "-r", jq],
+        Some(&format!("{}\n", merged.to_json())),
+        &[],
+    )
 }
 
 /// The PR in gh's shape, with statusCheckRollup and comments when FIELDS names them; None when any
@@ -51,11 +62,17 @@ fn forgejo_fields(repo: &str, n: &str, fields: &str) -> Option<Value> {
     if named(fields, "statusCheckRollup") {
         let sha = v.str_at("headRefOid").to_string();
         let checks = api::checks(&c.statuses(repo, &sha).ok()?).ok()?;
-        v.put("statusCheckRollup", crate::json::parse(&api::json_line(&checks).ok()?)?);
+        v.put(
+            "statusCheckRollup",
+            crate::json::parse(&api::json_line(&checks).ok()?)?,
+        );
     }
     if named(fields, "comments") {
         let comments = c.comments(repo, n).ok()?;
-        v.put("comments", crate::json::parse(&api::json_line(&comments).ok()?)?);
+        v.put(
+            "comments",
+            crate::json::parse(&api::json_line(&comments).ok()?)?,
+        );
     }
     Some(v)
 }
