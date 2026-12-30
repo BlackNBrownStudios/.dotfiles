@@ -662,6 +662,23 @@ fn a_checks_latency_is_24_hourly_bars_with_an_hour_of_no_result_marked_none() {
         !hours[21].none,
         "the last bar is the hour before the read, so 3 hours back is 2 before it"
     );
+    let beta = Check {
+        gatus_group: "pmp-beta".into(),
+        ..c.clone()
+    };
+    let p = status(
+        &app_status(vec![c.clone(), beta], vec![]),
+        &HashMap::new(),
+        at,
+    );
+    let ids: Vec<_> = charts(&p[1]).iter().map(|c| c.id.clone()).collect();
+    let want = [
+        "rel-days-pmp-api",
+        "rel-latency-pmp-api",
+        "rel-days-pmp-beta-api",
+        "rel-latency-pmp-beta-api",
+    ];
+    assert_eq!(ids, want, "one name in two groups is two charts");
     let quiet = Check {
         latency: vec![],
         ..c
