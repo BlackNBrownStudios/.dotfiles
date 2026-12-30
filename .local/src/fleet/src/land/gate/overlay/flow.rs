@@ -459,26 +459,23 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
     // ar-12479: #7562 deleted archive-stale-plans.sh while plan-archive.conf ran it, and the 04:15 run exited 127.
     let mut f = Fx::new("ov-calls-hooks");
     f.private_main("a\nb\n");
-    f.private_main_has(
-        CONF,
-        "COMMAND=\"$HOME/.config/shared-hooks/tool.sh --yes\"\n",
-    );
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.config/shared-hooks/tool --yes\"\n");
     // Review of ar-12479: a skill script and a systemd unit source shared-hooks scripts too.
     let (skill, unit) = (
-        ".claude/skills/lab/regen.sh",
+        ".claude/skills/lab/regen",
         ".config/systemd/user/agentctl@.service",
     );
-    f.private_main_has(skill, ". \"$HOME/.config/shared-hooks/tool.sh\"\n");
+    f.private_main_has(skill, "#!/bin/sh\n. \"$HOME/.config/shared-hooks/tool\"\n");
     f.private_main_has(
         unit,
-        "ExecStart=/bin/bash -c '. %h/.config/shared-hooks/tool.sh; exec x'\n",
+        "ExecStart=/bin/bash -c '. %h/.config/shared-hooks/tool; exec x'\n",
     );
-    f.head_deletes(".config/shared-hooks/tool.sh");
+    f.head_deletes(".config/shared-hooks/tool");
     let why = f.refused();
     for caller in [CONF, skill, unit] {
         assert!(
             why.contains(&format!(
-                "calls: private {caller} runs .config/shared-hooks/tool.sh"
+                "calls: private {caller} runs .config/shared-hooks/tool"
             )),
             "{why}"
         );
