@@ -111,7 +111,7 @@ pub struct Conf {
     sync: String,
     assess: String,
     main_cache: String,
-    lib_dir: String,
+    worktrees: String,
     panel_secs: String,
     map: String,
     gated_re: String,
@@ -175,7 +175,7 @@ impl Conf {
             sync: env_set("SCHEDULES_SYNC").unwrap_or_else(|| bin("schedules-sync")),
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
             main_cache: ENV.value("MAIN_CACHE"),
-            lib_dir: text(local.join("lib")),
+            worktrees: crate::checkout_work::worktrees(),
             panel_secs: ENV.value("_FH_PANEL_SECS"),
             map: ENV.value("SO_PROJECT_MAP"),
             gated_re: ENV.value("BOARD_GATED_RE"),
@@ -230,7 +230,7 @@ impl Conf {
             slot_label: &self.slot_label,
             queue_label: &self.queue_label,
             map: &self.map,
-            lib_dir: &self.lib_dir,
+            worktrees: &self.worktrees,
             gated_re: &self.gated_re,
         })
     }
@@ -339,11 +339,6 @@ impl Conf {
                 grace_min: BROWSER_GRACE_MIN,
             },
         })
-    }
-
-    /// Where the shared bash libs are, for the checkout reads held.rs makes outside a pass.
-    pub fn lib_dir(&self) -> &str {
-        &self.lib_dir
     }
 
     pub fn edit_re(&self) -> &str {
