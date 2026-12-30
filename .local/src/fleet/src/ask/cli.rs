@@ -99,6 +99,12 @@ pub fn list_all() -> Result<String, String> {
     list_rows(&asks::root(), &["--all".into()], here, clock::now())
 }
 
+/// What `list --all --open` prints: every open ask of every project.
+pub fn list_open() -> Result<String, String> {
+    let all = ["--all".into(), "--open".into()];
+    list_rows(&asks::root(), &all, here, clock::now())
+}
+
 fn list_verb(args: &[String]) -> i32 {
     match list_rows(&asks::root(), args, here, clock::now()) {
         Ok(out) => {

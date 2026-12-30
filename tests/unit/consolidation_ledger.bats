@@ -263,7 +263,7 @@ NS
   assert_success
 }
 
-@test "ledger is a kept read: a later read answers from the first until --live reads now (kept.sh, ar-7988)" {
+@test "ledger is a kept read: a later read answers from the first until --live reads now (kept_run.rs, ar-7988)" {
   export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_DIR="$SANDBOX/kept"
   run bash -c '"$0" ledger --json 2>/dev/null | jq -c "[.runners, .timers]"' "$SUBJECT"
   assert_output '[2,2]'

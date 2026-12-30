@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, models, sources, skills and landed (lib/kpi.sh): outcomes per model and lane, points and dollars per source.
+# fleet-bench, models, sources, skills and landed (src/bench/native): outcomes per model and lane, points and dollars per source.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 
 load 'common'
