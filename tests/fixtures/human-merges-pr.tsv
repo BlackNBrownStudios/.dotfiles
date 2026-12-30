@@ -1,4 +1,4 @@
-# human_merges_pr (.local/src/fleet-dispatch/lib/adopt.sh): whether own_parked_pr gives a parked PR no owner of <owner> (rc 0, "yes").
+# human_merges_pr (fleet src/dispatch/mergeask.rs, its cargo test reads these rows): whether own_parked_pr gives a parked PR no owner of <owner> (rc 0, "yes").
 # A legal-pr or auth-pr item's green PR is barred until the human answers approve on its merge ask at that head (ar-10621).
 # The answer column stands for the ask the item's merge_ask names: the human's answer text, judge (an answer of approve the
 # judge or an agent gave, which agent-ask decision does not print), none (still pending). Only an answer that is approve or approved, bar case and closing punctuation, lands.

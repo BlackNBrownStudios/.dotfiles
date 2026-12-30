@@ -11,6 +11,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Changed
 
+- `fleet-bench kpi`: a `hand_compacted_share` KPI, the hand sessions that compacted over all hand sessions in the nightly token-usage snapshots, lower is better; its threshold is `hand_compacted_share_max` in `kpi-thresholds` (ar-12148).
 - The Rust crates under `.local/src` are one Cargo workspace: one `Cargo.lock` and one `target/` (`.local/src/target`), so the `.local/bin` fronts link `../src/target/release/<tool>`; `dotfiles-autopull`, the installer, CI, `tests/rust.sh` and the fleet-agent image build there, and autopull moves a home link from a crate's old `target/release` to the workspace build and deletes that old `target/` once the build is in place; timebox stays its own workspace (ar-10965).
 - `agent-usage burn`: merged PRs also count each `landed_by:` pair of a queue item that finished in the window, credited to the session that ran agent-land, deduped by repo name and number across renamed owners and Forgejo hosts, so a session that lands and winds down in one turn is no longer a zero-merge session (ar-9101).
 - `hub`, `agent-web`: Infra > Machines' Space names every machine without an owner split: a row with no node inventory reads `no data` in its free, class and other cells (no longer `-`, which reads as none) and `no split` on its second line, and a new line under the table names `no owner reading: <hosts>`, a machine with a split but no `cc:host_owner_cores` (mac-mini), whose other then names no process (ar-8516).
