@@ -12,7 +12,12 @@ use crate::clock;
 
 /// The words that make the time after them a start no earlier than it, never a deadline ("done
 /// before X" is one), each ending in the space the time follows.
-const HOLD_WORDS: [&str; 3] = ["nothing before ", "not before ", "no earlier than "];
+const HOLD_WORDS: [&str; 4] = [
+    "nothing before ",
+    "not before ",
+    "no earlier than ",
+    "waits on ",
+];
 
 /// What a phase line's tags put on its item.
 #[derive(Debug, Default, PartialEq)]
@@ -190,6 +195,28 @@ pub(super) fn refusal(n: &str, name: &str, marker: Option<&str>, has_row: bool) 
 mod tests {
     use super::{line_tags, prose_at, refusal, LineTags};
     use crate::clock;
+
+    #[test]
+    fn waits_on_a_date_is_a_hold_and_an_unread_date_is_refused() {
+        let line = "P7c judge the snapshots: waits on 2027-01-06 09:00";
+        assert_eq!(line_tags(line).at.as_deref(), Some("at:2027-01-06T09:00"));
+        assert_eq!(refusal("7c", line, None, false), None);
+        let bad = "P7c judge the snapshots: waits on 2027-01-06";
+        assert!(refusal("7c", bad, None, false)
+            .unwrap()
+            .contains("a time the queue does not read"));
+        for text in [
+            "P9 fix the filer `waits on 2027-01-06 09:00`",
+            "P9 waits on the deploy",
+            "P9 awaits on 2027-01-06 09:00",
+        ] {
+            assert_eq!(line_tags(text).at, None, "{text}");
+            assert_eq!(refusal("9", text, None, false), None, "{text}");
+        }
+        assert!(refusal("7c", line, Some("at:2027-01-07T09:00"), false)
+            .unwrap()
+            .contains("two start times"));
+    }
 
     /// The local `at:` of the UTC minute `utc` (`YYYY-MM-DDTHH:MM`), as the test host's zone reads it.
     fn local_of(utc: &str) -> String {
