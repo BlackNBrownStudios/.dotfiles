@@ -209,6 +209,14 @@ bash of 41 code lines, over 40 and not bootstrap: $d/over.sh
 bash of 41 code lines, over 40 and not bootstrap: $d/owed.sh"
 }
 
+# The list holds one path a line and no count (ar-12511): a count pinned there is a bar a merge on main can lower
+# under every queued PR, and the scan above reads only the path, so a count put back would pass unseen.
+@test "the oversize list names paths only, no count a merge on main could lower (ar-12511)" {
+  local bad
+  bad=$(grep -v '^#' "$REPO_ROOT/tests/bash-oversize.baseline" | awk 'NF != 1' || true)
+  [ -z "$bad" ] || fail "tests/bash-oversize.baseline lines carry more than a path (rule 6 of tests/lint-port-ratchet.py reads the counts from git):"$'\n'"$bad"
+}
+
 # The queue's case (ar-12511): a branch adds two lines to a listed file of 58 code lines, main then cuts the same
 # file by five under it, and the merged tree, at 55, stays green. With a count per line (60, then main's 53) the
 # merge failed every queued PR stacked on it, as #7361's did. A listed file growing against its own base is rule 6
