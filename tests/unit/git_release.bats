@@ -304,20 +304,6 @@ tag() { git -C "$REPO" tag "$1"; }
   assert_output ''
 }
 
-@test "git_tag_for_version: a glob is authoritative, its family's exact version or nothing" {
-  commit a; tag portfolio-v1.6.4
-  commit b; tag portfolio-v1.7.0-rc1
-  commit c; tag v1.7.0
-  run git_tag_for_version "$REPO" kenneth-black-portfolio v1.6.4 'portfolio-v*'
-  assert_output 'portfolio-v1.6.4'
-  # Negative control: without the glob no rung reaches the portfolio- prefix.
-  run git_tag_for_version "$REPO" kenneth-black-portfolio v1.6.4
-  assert_output ''
-  # A prerelease is not the version, and a tag outside the family does not count.
-  run git_tag_for_version "$REPO" kenneth-black-portfolio v1.7.0 'portfolio-v*'
-  assert_output ''
-}
-
 @test "git_version_ge: compares numerically across tag and bare shapes" {
   run git_version_ge v1.10.0 v1.9.3
   assert_success

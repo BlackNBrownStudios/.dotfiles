@@ -207,7 +207,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
         labels,
         [
             "inbox",
-            "agent backlog",
+            "agent board",
             "up next",
             "running",
             "on a PR",
@@ -1412,7 +1412,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
-    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent board");
     assert!(!rail.nodes.is_empty());
     // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
     for n in (rail.nodes.iter()).filter(|n| !SOURCED.contains(&n.key.as_str())) {

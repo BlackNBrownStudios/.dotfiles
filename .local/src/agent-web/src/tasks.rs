@@ -928,7 +928,7 @@ mod tests {
         assert_eq!(b["preset"], "stage:backlog owner:agent -state:doing");
         assert!(
             b["rows"].as_array().unwrap().is_empty(),
-            "the human row is not the agent backlog"
+            "the human row is not the agent board"
         );
         let b = staged_answer("backlog", &[("q", "ar-2")]);
         assert_eq!(

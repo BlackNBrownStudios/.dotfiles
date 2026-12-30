@@ -22,7 +22,7 @@ use crate::pagedraw::Draw;
 
 const ARROW: &str = " -> ";
 const GAP: &str = "    ";
-/// The narrow form's label column: `agent backlog`.
+/// The narrow form's label column: `agent board` and a gap.
 const LABEL_COLS: usize = 13;
 // mechanism: a display width, the head's column (`links 24h`) of the links line.
 const LINKS_HEAD: usize = 11;
@@ -561,7 +561,7 @@ mod tests {
         Rail {
             nodes: vec![
                 node("inbox", "inbox", "1"),
-                node("backlog", "agent backlog", "1234"),
+                node("backlog", "agent board", "1234"),
                 q,
                 run,
                 node("review", "on a PR", "4"),
@@ -604,13 +604,13 @@ mod tests {
         assert_eq!(t[1], "Bottleneck: dispatch paused.");
         assert_eq!(
             t[2],
-            "inbox -> agent backlog -> up next    -> running   -> on a PR -> done today"
+            "inbox -> agent board -> up next    -> running   -> on a PR -> done today"
         );
         assert_eq!(
             t[3],
-            "1        1234             272           9            4          299"
+            "1        1234           272           9            4          299"
         );
-        assert_eq!(t[4], "                          past bound    1 waiting");
+        assert_eq!(t[4], "                        past bound    1 waiting");
         assert_eq!(
             t[5],
             "links 24h  intake -  promote 12  DISPATCH 1068 paused  land 40"
@@ -695,7 +695,7 @@ mod tests {
             .position(|l| l.trim_start().starts_with('^'))
             .unwrap();
         assert_eq!(t[caret - 3], t[2].replace("running", "RUNNING"));
-        assert_eq!(t[caret], format!("{}^^^^^^^", " ".repeat(40)));
+        assert_eq!(t[caret], format!("{}^^^^^^^", " ".repeat(38)));
         let at = |s: &str| {
             t.iter()
                 .position(|l| l == s)
