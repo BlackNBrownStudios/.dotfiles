@@ -45,15 +45,14 @@ pub(super) fn dup_target(
 }
 
 /// `base` with the open rows `own` marked done, so each keeps its detail lines and no open-row check
-/// names it; one that holds the very words of a text of `texts` stays open, as a line sent again.
+/// names it; one whose words, tags aside, are a text of `texts` stays open, as a line sent again.
 fn own_rows_shut(base: &str, own: &[String], texts: &[String]) -> String {
+    let words = |t: &str| crate::propose::bare_words(t).to_lowercase();
+    let said: Vec<String> = texts.iter().map(|t| words(t)).collect();
     let shut = |l: &str| {
         md::is_open_task(l)
             && md::row_id(l).is_some_and(|id| own.iter().any(|o| o.eq_ignore_ascii_case(&id)))
-            && !texts
-                .iter()
-                .filter_map(|t| open_twin(base, t))
-                .any(|twin| twin == l)
+            && !said.contains(&words(&md::task_text(l)))
     };
     base.split_inclusive('\n')
         .map(|l| match l.trim_end_matches('\n') {

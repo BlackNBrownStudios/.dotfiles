@@ -110,15 +110,25 @@ pub(super) fn has_word(text: &str, w: &str) -> bool {
     text.split_whitespace().any(|t| t.eq_ignore_ascii_case(w))
 }
 
-/// `text` as a row, its leading tags moved to its end, where the filing reads them as it does any
-/// row's: one of `types` (space-separated) leads it and it loses nothing to the row length cut. A
-/// leading `#p:` word goes, as the inbox line's own is read off the line.
+/// `text` as a row led by its words, when one of `types` (space-separated) leads those and the row
+/// loses nothing to the length cut. Its leading tags move to the end, less the `#agent`, `#p:` and
+/// `#from/` the filing reads off the line, and any the board refuses there (`#medium`, a second priority).
 fn typed_row(text: &str, types: &str) -> Option<String> {
     let words = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(text, "", false);
+    let off_line = |t: &str| t == "#agent" || t.starts_with("#p:") || t.starts_with("#from/");
+    let refused =
+        |row: &str| !crate::projects::row_findings(&format!("- [ ] {row}"), false).is_empty();
     let row = text[..text.len() - words.len()]
         .split_whitespace()
-        .filter(|t| !t.starts_with("#p:"))
-        .fold(words, |row, tag| format!("{row} {tag}"));
+        .filter(|t| !off_line(t))
+        .fold(words, |row, tag| {
+            let tagged = format!("{row} {tag}");
+            if refused(&tagged) {
+                row
+            } else {
+                tagged
+            }
+        });
     let alt = types.split_whitespace().collect::<Vec<_>>().join("|");
     let typed = Ere::new(&format!("^({alt})(\\([^()]*\\))?!?:[[:space:]]")).is_match(&row);
     (typed && clean(&row, ROW_CHARS) == clean(&row, usize::MAX)).then_some(row)
@@ -1360,9 +1370,15 @@ mod tests {
     #[test]
     fn a_lines_leading_tags_do_not_hide_its_row_type() {
         let row = |t: &str| typed_row(t, "fix feat");
-        let tagged = "#agent #p:p #rbw/k #from/sc-3 fix(x): y #size/s";
-        let moved = "fix(x): y #size/s #agent #rbw/k #from/sc-3";
-        assert_eq!(row(tagged).as_deref(), Some(moved), "every tag is kept");
+        let tagged = "#agent #p:p #rbw/Key #from/sc-3 #high fix(x): y #size/s";
+        let moved = "fix(x): y #size/s #rbw/Key #high";
+        assert_eq!(row(tagged).as_deref(), Some(moved));
+        // A tag the board refuses would fail the whole filing.
+        let refused = "#medium #low fix(x): y #high";
+        assert_eq!(row(refused).as_deref(), Some("fix(x): y #high"));
+        let full = format!("fix(x): {}", "y".repeat(ROW_CHARS - 8));
+        let named = format!("#agent #from/a-long-plan-name-p1 {full}");
+        assert_eq!(row(&named), Some(full), "the line's own tags take no room");
         assert_eq!(row("fix(x): y").as_deref(), Some("fix(x): y"));
         assert_eq!(row("#agent look at x"), None, "no type: the planner's");
         assert_eq!(row(&format!("fix(x): {}", "y".repeat(ROW_CHARS))), None);

@@ -68,7 +68,8 @@ fn a_near_twin_of_the_row_its_own_session_works_is_no_twin() {
     // NEGATIVE CONTROLS: another session's row is a twin, and so is the row's very words sent again.
     let twin = Some("ar-5776".to_string());
     assert_eq!(target(&near, "ar-5813"), twin);
-    assert_eq!(target(&as_rows(&[NOTES_ROW]), "ar-5776"), twin);
+    let again = format!("{NOTES_ROW} #agent #from/ar-5776");
+    assert_eq!(target(&as_rows(&[&again]), "ar-5776"), twin);
 }
 
 #[test]
