@@ -29,7 +29,9 @@ impl Scan {
     /// The scan `WT_SCAN_FILE` names, or none: no variable, no file, an empty one (a warm whose read
     /// failed with no rows), or another format.
     pub fn from_env() -> Scan {
-        crate::env_set("WT_SCAN_FILE").map_or_else(Scan::default, |f| Scan::parse(&std::fs::read_to_string(f).unwrap_or_default()))
+        crate::env_set("WT_SCAN_FILE").map_or_else(Scan::default, |f| {
+            Scan::parse(&std::fs::read_to_string(f).unwrap_or_default())
+        })
     }
 
     fn parse(text: &str) -> Scan {
@@ -37,7 +39,10 @@ impl Scan {
         if lines.next() != Some(SCAN_HEADER) {
             return Scan::default();
         }
-        let mut s = Scan { read: true, ..Scan::default() };
+        let mut s = Scan {
+            read: true,
+            ..Scan::default()
+        };
         for l in lines {
             let mut f = l.split('\t');
             match (f.next(), f.next(), f.next()) {
@@ -57,15 +62,32 @@ impl Scan {
 
 /// An oid as the store writes one: 40 to 64 lowercase hex digits.
 fn is_oid(s: &str) -> bool {
-    (40..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    (40..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The head oid of each MERGED PR in the store's answer to `prs <args>`, kept when `keep` takes its
-/// row; and whether the store answered (exit 0). A store that does not start answers nothing.
-fn store_heads(args: &[&str], keep: impl Fn(&crate::json::Value) -> bool) -> (Vec<String>, bool) {
+/// row; and whether the store answered in full (exit 0). Rows count only from a full answer, or with
+/// `partial` from a stale one too (exit 1 with rows, as `pr_store --partial` reads it: a merge the
+/// store holds stays true). A store that does not start, or one that is behind (exit 3), answers nothing.
+fn store_heads(
+    args: &[&str],
+    partial: bool,
+    keep: impl Fn(&crate::json::Value) -> bool,
+) -> (Vec<String>, bool) {
     let mut c = Command::new(crate::schedules::program());
-    c.arg("prs").args(args).stdin(Stdio::null()).stderr(Stdio::null());
-    let Ok(out) = crate::output(&mut c) else { return (Vec::new(), false) };
+    c.arg("prs")
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(out) = crate::output(&mut c) else {
+        return (Vec::new(), false);
+    };
+    let ok = out.status.success();
+    if !ok && !(partial && out.status.code() == Some(1)) {
+        return (Vec::new(), false);
+    }
     let heads = crate::json::parse(&String::from_utf8_lossy(&out.stdout))
         .map(|v| {
             v.items()
@@ -77,13 +99,13 @@ fn store_heads(args: &[&str], keep: impl Fn(&crate::json::Value) -> bool) -> (Ve
                 .collect()
         })
         .unwrap_or_default();
-    (heads, out.status.success())
+    (heads, ok)
 }
 
-/// Every MERGED PR head in every repo's store rows (`--partial`: a stale repo's too, since a merge
-/// the store holds stays true); whether the store answered in full.
+/// Every MERGED PR head in every repo's store rows, a stale repo's too; whether the store answered
+/// in full.
 fn store_heads_all() -> (Vec<String>, bool) {
-    store_heads(&["--partial", "all", "--state", "merged"], |_| true)
+    store_heads(&["all", "--state", "merged"], true, |_| true)
 }
 
 /// The head oid of each MERGED PR from `branch`, read under the store key of the forge `dir` lands on
@@ -96,17 +118,28 @@ fn store_heads_all() -> (Vec<String>, bool) {
 /// answer or an oid that is not hex gives nothing, which keeps a tree.
 pub fn merged_pr_heads(dir: &str, branch: &str, scan: &Scan) -> Vec<String> {
     if !branch.is_empty() {
-        let key = remote::checkout_store_key(dir, &Hosts::from_env(), &remote::state_dir(), &crate::map_path());
+        let key = remote::checkout_store_key(
+            dir,
+            &Hosts::from_env(),
+            &remote::state_dir(),
+            &crate::map_path(),
+        );
         if let Some(key) = key {
-            let (heads, _) = store_heads(&[&key, "--state", "merged", "--branch", branch], |r| {
-                r.get("branch").and_then(|b| b.as_str()) == Some(branch)
-            });
+            let (heads, _) = store_heads(
+                &[&key, "--state", "merged", "--branch", branch],
+                false,
+                |r| r.get("branch").and_then(|b| b.as_str()) == Some(branch),
+            );
             if !heads.is_empty() {
                 return heads;
             }
         }
     }
-    let mut heads = if scan.read { scan.heads.clone() } else { store_heads_all().0 };
+    let mut heads = if scan.read {
+        scan.heads.clone()
+    } else {
+        store_heads_all().0
+    };
     heads.sort();
     heads.dedup();
     heads
@@ -124,10 +157,22 @@ fn walk_heads(dir: &str, revs: &[String], args: &[&str]) -> Option<String> {
     let lazy = crate::ancestry::NO_LAZY_FETCH;
     let mut held = String::new();
     if !revs.is_empty() {
-        let want: HashSet<&str> = revs.iter().map(|r| r.strip_prefix('^').unwrap_or(r)).filter(|k| !k.is_empty()).collect();
+        let want: HashSet<&str> = revs
+            .iter()
+            .map(|r| r.strip_prefix('^').unwrap_or(r))
+            .filter(|k| !k.is_empty())
+            .collect();
         let mut c = Command::new("git");
-        c.arg("-C").arg(dir).args(["cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objectname)"]);
-        c.envs(lazy.iter().copied()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        c.arg("-C").arg(dir).args([
+            "cat-file",
+            "--batch-all-objects",
+            "--unordered",
+            "--batch-check=%(objectname)",
+        ]);
+        c.envs(lazy.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         let mut child = crate::spawn(&mut c).ok()?;
         let mut found = HashSet::new();
         for line in BufReader::new(child.stdout.take()?).lines() {
@@ -157,8 +202,16 @@ fn walk_heads(dir: &str, revs: &[String], args: &[&str]) -> Option<String> {
 fn all_clean_merges<'a>(dir: &str, walk: impl Iterator<Item = &'a str>) -> bool {
     walk.filter(|l| !l.trim().is_empty()).all(|l| {
         l.split_whitespace().count() > 2
-            && git(dir, &["diff-tree", "--no-commit-id", "--cc", l.split_whitespace().next().unwrap_or_default()])
-                .is_some_and(|d| d.is_empty())
+            && git(
+                dir,
+                &[
+                    "diff-tree",
+                    "--no-commit-id",
+                    "--cc",
+                    l.split_whitespace().next().unwrap_or_default(),
+                ],
+            )
+            .is_some_and(|d| d.is_empty())
     })
 }
 
@@ -173,8 +226,12 @@ fn nothing_only_here(dir: &str, heads: &[String]) -> bool {
     if !git_ok(dir, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
         return false;
     }
-    walk_heads(dir, &not_lines(heads), &["--parents", "HEAD", "--not", "--remotes"])
-        .is_some_and(|out| all_clean_merges(dir, out.lines()))
+    walk_heads(
+        dir,
+        &not_lines(heads),
+        &["--parents", "HEAD", "--not", "--remotes"],
+    )
+    .is_some_and(|out| all_clean_merges(dir, out.lines()))
 }
 
 /// The scan's walk already shows that [`landed`]'s head pass fails for `dir`: HEAD reaches, past the
@@ -185,11 +242,18 @@ fn nothing_only_here(dir: &str, heads: &[String]) -> bool {
 /// branch read and a walk against all 16,796 merged heads (about 0.65s), 13s of a 24s slot scan
 /// (2026-12-15, ar-9795). This walk is 10ms a tree.
 fn head_pass_fails(dir: &str, main: Option<&str>, scan: &Scan) -> bool {
-    let Some(main) = main.map(str::to_string) else { return false };
+    let Some(main) = main.map(str::to_string) else {
+        return false;
+    };
     if !scan.mains.contains(&main) {
         return false;
     }
-    let Some(out) = git(dir, &["rev-list", "--parents", "HEAD", "--not", "--remotes"]) else { return false };
+    let Some(out) = git(
+        dir,
+        &["rev-list", "--parents", "HEAD", "--not", "--remotes"],
+    ) else {
+        return false;
+    };
     let unheld = out.lines().filter(|l| {
         let c = l.split_whitespace().next().unwrap_or_default();
         !c.is_empty() && !scan.only.contains(&(main.clone(), c.to_string()))
@@ -217,7 +281,11 @@ pub fn landed(path: &str, base: &str, scan: &Scan) -> bool {
     }
     let pruned = crate::var("WT_PRUNED_REPOS");
     let main = remote::main_checkout(path).map(|m| m.display().to_string());
-    if main.as_deref().is_some_and(|m| pruned.lines().any(|l| l == m)) && super::repo::submodule_pushed(path, "HEAD") {
+    if main
+        .as_deref()
+        .is_some_and(|m| pruned.lines().any(|l| l == m))
+        && super::repo::submodule_pushed(path, "HEAD")
+    {
         return true;
     }
     if head_pass_fails(path, main.as_deref(), scan) {
@@ -232,11 +300,25 @@ pub fn landed(path: &str, base: &str, scan: &Scan) -> bool {
 /// any MERGED PR ([`merged_pr_heads`]). bundle-state's question, asked of a rev that is not `dir`'s HEAD.
 pub fn in_merged_pr(dir: &str, branch: &str, rev: &str, scan: &Scan) -> bool {
     // --ignore-missing would drop a rev this repo lacks too, and an empty walk reads as landed.
-    if !git_ok(dir, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]) {
+    if !git_ok(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    ) {
         return false;
     }
     let heads = merged_pr_heads(dir, branch, scan);
-    !heads.is_empty() && walk_heads(dir, &not_lines(&heads), &["-n", "1", rev, "--not", "--remotes"]).is_some_and(|o| o.is_empty())
+    !heads.is_empty()
+        && walk_heads(
+            dir,
+            &not_lines(&heads),
+            &["-n", "1", rev, "--not", "--remotes"],
+        )
+        .is_some_and(|o| o.is_empty())
 }
 
 /// Read the store once into `file` for a scan over many trees, and for each of `mains` walk those
@@ -256,7 +338,9 @@ pub fn warm(file: &str, mains: &[String]) -> std::io::Result<()> {
     }
     if !heads.is_empty() {
         for main in mains.iter().filter(|m| !m.is_empty()) {
-            let Some(only) = walk_heads(main, &heads, &["--not", "--remotes"]) else { continue };
+            let Some(only) = walk_heads(main, &heads, &["--not", "--remotes"]) else {
+                continue;
+            };
             writeln!(out, "M\t{main}")?;
             for oid in only.lines().filter(|l| !l.is_empty()) {
                 writeln!(out, "O\t{main}\t{oid}")?;
@@ -299,19 +383,40 @@ mod tests {
         run(&main, &["checkout", "--quiet", "-b", "work"]);
         run(&main, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
         let head = run(&main, &["rev-parse", "HEAD"]);
-        assert!(!nothing_only_here(m, &[]), "a commit on no remote and in no head is work");
+        assert!(
+            !nothing_only_here(m, &[]),
+            "a commit on no remote and in no head is work"
+        );
         assert!(nothing_only_here(m, std::slice::from_ref(&head)));
-        assert!(!nothing_only_here(m, &["f".repeat(40)]), "a head the repo lacks is ignored");
+        assert!(
+            !nothing_only_here(m, &["f".repeat(40)]),
+            "a head the repo lacks is ignored"
+        );
         // A clean merge of the trunk on top of the merged head adds nothing.
         run(&main, &["checkout", "--quiet", "main"]);
-        run(&main, &["commit", "--quiet", "--allow-empty", "-m", "trunk"]);
+        run(
+            &main,
+            &["commit", "--quiet", "--allow-empty", "-m", "trunk"],
+        );
         run(&main, &["push", "--quiet", "origin", "main"]);
         run(&main, &["checkout", "--quiet", "work"]);
         run(&main, &["merge", "--quiet", "--no-edit", "--no-ff", "main"]);
         assert!(nothing_only_here(m, std::slice::from_ref(&head)));
-        assert!(in_merged_pr(m, "", &head, &Scan { read: true, heads: vec![head.clone()], ..Scan::default() }));
+        assert!(in_merged_pr(
+            m,
+            "",
+            &head,
+            &Scan {
+                read: true,
+                heads: vec![head.clone()],
+                ..Scan::default()
+            }
+        ));
         run(&main, &["commit", "--quiet", "--allow-empty", "-m", "more"]);
-        assert!(!nothing_only_here(m, &[head]), "a plain commit past the head is work");
+        assert!(
+            !nothing_only_here(m, &[head]),
+            "a plain commit past the head is work"
+        );
     }
 
     #[test]
@@ -331,9 +436,15 @@ mod tests {
         let t = Scratch::new("wt-landed");
         let main = repo(&t.0);
         let m = main.to_str().unwrap();
-        let none = Scan { read: true, ..Scan::default() };
+        let none = Scan {
+            read: true,
+            ..Scan::default()
+        };
         assert!(landed(m, "origin/main", &none));
-        run(&main, &["commit", "--quiet", "--allow-empty", "-m", "local"]);
+        run(
+            &main,
+            &["commit", "--quiet", "--allow-empty", "-m", "local"],
+        );
         run(&main, &["push", "--quiet", "origin", "main"]);
         assert!(landed(m, "HEAD~1", &none), "pushed to its upstream");
     }
