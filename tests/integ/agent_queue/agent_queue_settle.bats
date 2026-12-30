@@ -555,7 +555,7 @@ tags: validate" --project game --from shepherd "validate a"
   [ -n "$(item queued wb)" ]
 }
 
-@test "the reap guard settles an item already in a dead hold in one pass, and a second pass changes nothing (ar-6144)" {
+@test "the reap guard settles an item already in a dead hold in one pass, failed or cancelled, and a second pass changes nothing (ar-6144, ar-12293)" {
   export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug da "a"
   "$AQ" set da row=game:gm-1
@@ -582,17 +582,13 @@ tags: validate" --project game --from shepherd "validate a"
   assert_output ""
   assert_not_called "ptask"
   [ -z "$(asks)" ]
-}
-
-# ar-12293: where-is-our-rust-cozy-penguin-p2 and ar-12237 sat held on ar-11715, closed cancelled by a return,
-# their after: set by hand while it was open and they were not queued, so the return took neither along.
-@test "the reap guard returns an item after a cancelled close to its row, and asks drop for one with no row (ar-12293)" {
-  export DISPATCH_FIX_TRIES=2
+  # ar-12293: where-is-our-rust-cozy-penguin-p2 and ar-12237 sat held on ar-11715, closed cancelled by a return,
+  # their after: set by hand while it was open and they were not queued, so the return took neither along.
   "$AQ" add --project game --from shepherd --slug ca "a"
-  "$AQ" set ca row=game:gm-1
+  "$AQ" set ca row=game:gm-11
   "$AQ" return ca --why "back to its row" >/dev/null
   legacy cb "after: ca" --project game --from shepherd "b"
-  "$AQ" set cb row=game:gm-2; "$AQ" set cb open_pr=o/game#9
+  "$AQ" set cb row=game:gm-12; "$AQ" set cb open_pr=o/game#9
   run bash -c "'$AQ' show cb --json | jq -r .hold"
   assert_output --partial "after ca closed cancelled, dead"
   : > "$NOTES_FIXTURE/calls.log"
@@ -601,8 +597,8 @@ tags: validate" --project game --from shepherd "validate a"
   f="$(done_item cb)"
   [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" cancel_cause)" = "returned with ca, which closed cancelled (end returned)" ]
-  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --owner agent wait --unstart gm-2"
+  assert_called "ptask game --owner agent tag --add after/gm-11 gm-12"
+  assert_called "ptask game --owner agent wait --unstart gm-12"
   [ -z "$(asks)" ]
   # A second pass finds nothing.
   : > "$NOTES_FIXTURE/calls.log"
@@ -611,16 +607,16 @@ tags: validate" --project game --from shepherd "validate a"
   assert_output ""
   assert_not_called "ptask"
   # One with no row to go back to is asked about once, drop recommended: retry would undo a close made on purpose.
-  "$AQ" add --project game --from shepherd --slug da "a"
-  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop da --why "set aside" >/dev/null
-  legacy dn "after: da" --project game --from shepherd "has no row"
+  "$AQ" add --project game --from shepherd --slug xa "a"
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop xa --why "set aside" >/dev/null
+  legacy xn "after: xa" --project game --from shepherd "has no row"
   run "$AQ" settle-after --all
   assert_success
   a="$(asks)"
   [ "$(wc -l <<<"$a")" -eq 1 ]
   grep -q "^recommend: drop" "$a"
-  grep -q "retry=queue da again" "$a"
-  [ -n "$(field "$(item queued dn)" dead_ask)" ]
+  grep -q "retry=queue xa again" "$a"
+  [ -n "$(field "$(item queued xn)" dead_ask)" ]
   run "$AQ" settle-after --all
   assert_success
   [ "$(asks | wc -l)" -eq 1 ]
