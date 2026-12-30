@@ -250,9 +250,7 @@ fn keep_answer(kept: &Path, file: &Path, text: &str) -> std::io::Result<()> {
             }
         }
     }
-    let tmp = kept.join(format!(".tmp.{}.{}", std::process::id(), unique()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, file)
+    agent_core::files::replace(file, text)
 }
 
 /// A number no other call in this process returns.
