@@ -94,11 +94,8 @@ fn link(t: &Summary, i: usize, key: &str) -> Option<String> {
 /// A table's head: its name, how many rows it shows of how many, and its tone and line.
 fn head(name: &str, t: &Summary, tone: Tone, says: Option<&str>) -> Option<Head> {
     Some(Head {
-        name: Shown::title(name),
         count: Some(t.count()),
-        tone,
-        says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
-        fold: None,
+        ..Head::new(name, tone, says)
     })
 }
 
