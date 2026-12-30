@@ -732,21 +732,9 @@ build_crate() {
     [ "$3" != staged ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
   fi
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  # An after build takes the deploy's claim while it waits, never while it builds, so it goes next and a landing waits
-  # behind one crate at most. Past BUILD_SECS it waits on without the claim, so a host short of memory still lands.
-  # Why: flock wakes its waiters in no order, and razer-laptop's hub sat behind a dozen builds for over 35 minutes while
-  # every bar read ? (2026-12-29 23:24, ar-12119 again).
-  rc=75
-  if [ "$3" = after ] && build_first; then
-    build_slot "$((left < BUILD_SECS ? left : BUILD_SECS))" "$need"
-    rc=$?
-    build_first_end
-    left=$((AFTER_SECS - SECONDS + t0))
-  fi
-  if [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then
-    build_slot "$left" "$need"
-    rc=$?
-  fi
+  # An after build goes next once the deploy has built (BUILD_NEXT).
+  build_slot "$left" "$need" "$([ "$3" != after ] || echo next)"
+  rc=$?
   [ "$3" != staged ] || rm -f "$STAGED_WAIT"
   [ "$rc" -eq 0 ] || return "$rc"
   [ "$3" != staged ] || [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for the host's build slot"
