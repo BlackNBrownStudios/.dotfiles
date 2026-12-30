@@ -525,7 +525,7 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
     }
 }
 
-/// The inbox lines past BENCH_INBOX_LATE_MIN with no question open, from the snapshot the Flow page reads.
+/// The inbox lines past BENCH_INBOX_LATE_MIN still waiting on intake, from the snapshot the Flow page reads.
 fn inbox_late(cache: &Cache) -> Result<String, Unread> {
     let (rc, out) = chain_run::pipeline_read(io::now(), cache);
     match (

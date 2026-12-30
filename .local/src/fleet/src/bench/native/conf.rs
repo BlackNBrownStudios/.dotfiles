@@ -193,7 +193,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("PRIO_SAMPLE", "3"),
     ("CHAIN_DAYS", "7"),
     ("CHAIN_LOCK_WAIT_S", "600"),
-    // minutes an inbox line may wait with no question open before `--check inbox-age` names it;
+    // minutes an inbox line may wait on intake before `--check inbox-age` names it;
     // intake files a line in about 2 (p90), so one a day old has nobody on it
     ("BENCH_INBOX_LATE_MIN", "1440"),
     // hub Home's ranked NEEDS YOU (hub_core::home::needs)

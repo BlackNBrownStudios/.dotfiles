@@ -11,7 +11,7 @@
 //! own (plan lib-caller-sh-69-caller-hand-breezy-prism P5). A registry that cannot be read is a failed rollup,
 //! never a list of our own. WIP and the age of what sits in a
 //! step (p50, p90, oldest, minutes) come from the state files: the inbox lines (aged from the intake
-//! record's first event of the same text; a line it never saw counts in WIP, not in the age), the rows
+//! record's start of the line's present stay; one it never saw, or that waits on the human, counts in WIP, not in the age), the rows
 //! on the active profile's agent boards (on_board, the rows board_open counts) no active item has
 //! started (aged from the day they were filed), the queue items by
 //! state (aged from ready, started; a held queued item has no ready, so it counts in WIP but
