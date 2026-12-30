@@ -2,21 +2,15 @@
 //! and compact (a long lesson swapped for its short text). Each reads the file once, writes the kept
 //! lines only if the file still holds what it read, and appends what left to `_archive/`.
 
-use super::{chains, find, first_date, is_sp, key_of, nonblank, parse, Doc, SHOWN};
+use super::{blank, chains, find, first_date, key_of, nonblank, parse, Doc, SHOWN};
 use crate::clock;
+use crate::text::say;
 use agent_core::files;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-
-/// Write to stdout as the verb goes, so a later exit keeps what was said.
-pub(crate) fn say(b: &[u8]) {
-    let mut o = std::io::stdout().lock();
-    let _ = o.write_all(b).and_then(|()| o.flush());
-}
 
 /// The `*.md` files of a directory, sorted, no dotfile, each a regular file.
 pub(crate) fn md_files(dir: &Path) -> Vec<PathBuf> {
@@ -366,7 +360,7 @@ fn replaced_by(first: &[u8]) -> Vec<u8> {
     if let Some(i) = find(&by, b"<!--") {
         by.truncate(i);
     }
-    while by.last().is_some_and(|&b| is_sp(b)) {
+    while by.last().is_some_and(|&b| blank(b)) {
         by.pop();
     }
     by
@@ -541,7 +535,7 @@ pub(crate) fn dump(c: &Compact) -> i32 {
 /// then one pointer to its evidence.
 fn with_pointer(text: &[u8], ptr: &[u8], key: &str) -> Vec<u8> {
     let mut t = text.to_vec();
-    while t.last().is_some_and(|&b| is_sp(b)) {
+    while t.last().is_some_and(|&b| blank(b)) {
         t.pop();
     }
     const OLD: &[u8] = b"\n  Evidence: `_archive/";

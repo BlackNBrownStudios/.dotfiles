@@ -1,7 +1,9 @@
 //! Shell idioms the ported bash read by, one copy for every tool: `$(cat f)`, the `none` an empty
 //! list prints, `grep -F` in bytes ([`find`]), a shell text read without its comments
-//! ([`uncomment`]), `[[:space:]]` ([`blank`]), a name byte ([`ident`]) and awk's records.
+//! ([`uncomment`]), `[[:space:]]` ([`blank`]), a name byte ([`ident`]), awk's records and `echo` to a
+//! reader that may close early ([`say`]).
 
+use std::io::Write;
 use std::path::Path;
 
 /// `$(cat <path>)`: the file's text less its trailing newlines; `None` when it cannot be read.
@@ -74,6 +76,13 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
         i += 1;
     }
     Some(line)
+}
+
+/// `text` on stdout as the verb goes, so a later exit keeps what was said; a reader that closed early
+/// (`| head -1`) ends the write quietly, as SIGPIPE ended the bash.
+pub fn say(text: impl AsRef<[u8]>) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_ref()).and_then(|()| out.flush());
 }
 
 /// POSIX `[[:space:]]` in the C locale: space, tab, newline, vertical tab, form feed, carriage return.

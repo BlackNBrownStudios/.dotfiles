@@ -5,6 +5,7 @@
 
 use crate::ask::sys::{run, Opt};
 use crate::json::{self, Value};
+use crate::text::ident;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[cfg(test)]
@@ -18,10 +19,6 @@ const VIA_SHOWN: usize = 5; // mechanism: one readable detail line
 const QUOTED: usize = 200; // mechanism: one line
 const LANE: &str = "hub quarantine soon: unreadable: ";
 const HUB: &str = "hub quarantine soon: ";
-
-fn word(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
 
 fn trim_nl(s: &str) -> &str {
     s.trim_end_matches('\n')
@@ -44,7 +41,7 @@ fn moved_reason(marker: &str) -> Option<&str> {
     while let Some(p) = marker[from..].find(pat).map(|p| p + from) {
         let mut at = p + pat.len();
         from = p + 1;
-        if b.get(at).is_some_and(|&c| word(c)) {
+        if b.get(at).is_some_and(|&c| ident(c)) {
             continue;
         }
         if b.get(at) == Some(&b':') {
@@ -70,7 +67,7 @@ fn ids_in(s: &str) -> Vec<String> {
     let b = s.as_bytes();
     let (mut out, mut i) = (Vec::new(), 0);
     while i < b.len() {
-        if !b[i].is_ascii_lowercase() || (i > 0 && word(b[i - 1])) {
+        if !b[i].is_ascii_lowercase() || (i > 0 && ident(b[i - 1])) {
             i += 1;
             continue;
         }
@@ -85,7 +82,7 @@ fn ids_in(s: &str) -> Vec<String> {
                 .iter()
                 .take_while(|c| c.is_ascii_digit())
                 .count();
-        if b.get(j) == Some(&b'-') && d > j + 1 && !b.get(d).is_some_and(|&c| word(c)) {
+        if b.get(j) == Some(&b'-') && d > j + 1 && !b.get(d).is_some_and(|&c| ident(c)) {
             out.push(s[i..d].to_string());
             i = d;
         } else {

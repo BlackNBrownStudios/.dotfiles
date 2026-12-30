@@ -2,9 +2,10 @@
 //! (`.config/agent-stores/stores.json`).
 
 use super::rank::{dup, pick, Pick};
-use super::rewrite::{archive, compact, dump, md_files, say, supersede, Archive, Compact};
+use super::rewrite::{archive, compact, dump, md_files, supersede, Archive, Compact};
 use super::{chains, cut, parse, Doc, SHOWN};
 use crate::clock::today;
+use crate::text::say;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

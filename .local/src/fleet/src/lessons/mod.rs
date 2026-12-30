@@ -16,7 +16,7 @@ mod tests;
 
 pub use cli::cli;
 
-pub(crate) use crate::text::find;
+pub(crate) use crate::text::{blank, find};
 use std::collections::HashMap;
 
 /// The bytes a key hashes: the first line, whitespace runs as one space, trimmed.
@@ -63,13 +63,8 @@ impl Doc {
     }
 }
 
-/// awk's `[[:space:]]` in the C locale.
-pub(crate) fn is_sp(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 pub(crate) fn nonblank(s: &[u8]) -> bool {
-    s.iter().any(|&b| !is_sp(b))
+    s.iter().any(|&b| !blank(b))
 }
 
 /// The records awk reads: split on newline, no empty record after a final one.
@@ -118,7 +113,7 @@ fn day_heading(s: &[u8]) -> bool {
         p += 2;
     }
     let skip = |mut p: usize| {
-        while s.get(p).is_some_and(|&b| is_sp(b)) {
+        while s.get(p).is_some_and(|&b| blank(b)) {
             p += 1;
         }
         p
@@ -165,7 +160,7 @@ fn dated_bullet(s: &[u8]) -> bool {
 pub(crate) fn squeeze(s: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     for &b in s {
-        if is_sp(b) {
+        if blank(b) {
             if out.last() != Some(&b' ') {
                 out.push(b' ');
             }
@@ -398,7 +393,7 @@ pub(crate) fn cut(s: &[u8]) -> Vec<u8> {
             continue;
         }
         let pre = &s[..i - 1];
-        let word = &pre[pre.iter().rposition(|&b| is_sp(b)).map_or(0, |w| w + 1)..];
+        let word = &pre[pre.iter().rposition(|&b| blank(b)).map_or(0, |w| w + 1)..];
         let word: Vec<u8> = lower(word).collect();
         if matches!(&word[..], b"e.g" | b"i.e" | b"vs" | b"etc" | b"cf") {
             continue;
@@ -413,10 +408,10 @@ pub(crate) fn cut(s: &[u8]) -> Vec<u8> {
         return s[..if p > 0 { p } else { q }].to_vec();
     }
     let mut c = s[..197].to_vec();
-    if let Some(last) = c.iter().rposition(|&b| is_sp(b)) {
+    if let Some(last) = c.iter().rposition(|&b| blank(b)) {
         let from = c[..last]
             .iter()
-            .rposition(|&b| !is_sp(b))
+            .rposition(|&b| !blank(b))
             .map_or(0, |b| b + 1);
         c.truncate(from);
     }
