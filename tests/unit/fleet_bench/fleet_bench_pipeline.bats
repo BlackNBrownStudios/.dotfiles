@@ -156,7 +156,7 @@ SH
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | .wip' <<<"$output")" null
 }
 
-@test "pipeline: backlog is the board feed's one count of agent rows no item has picked up, never counted again here (ar-4991, ar-7720)" {
+@test "pipeline: backlog is the board feed's one count of open agent rows nobody works on, never counted again here (ar-4991, ar-7720)" {
   pipeline_fixture
   run "$SUBJECT" pipeline --json
   assert_success
@@ -165,6 +165,10 @@ SH
   # NEGATIVE CONTROL: with no profile the ages cannot be read, so the step reads null, never a bare count
   run env BENCH_PROFILE= "$SUBJECT" pipeline --json
   assert_success
+  assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
+  # NEGATIVE CONTROL: rows dispatch has not sorted have no count of those worked on, so none of the rest
+  jq -c '.totals.board.sorted = null' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
   # NEGATIVE CONTROL: a feed that carries no totals.board is no count either, never the rows counted here
   jq -c 'del(.totals)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
