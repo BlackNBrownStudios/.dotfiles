@@ -62,7 +62,7 @@ load 'common'
   q later gm-2 "at:2099-01-01T09:00"
   run dispatch_store held-queued --cut "$cut"
   assert_output 'later (at:2099-01-01T09:00, queued 2026-11-01T10:00:00Z)'
-  # An item with a PR whose row can carry its ask is what reap_ask_held returns (ar-11992), so it trips once over the window.
+  # An item with a PR whose row can carry its ask is what the reap-ask-held store op returns (ar-11992), so it trips once over the window.
   ask=$(agent-ask post --project game --task asked --options 'a=go|b=stop' "which way for asked?")
   q asked gm-6 "ask:$ask=a+b"
   agent-queue set asked open_pr=o/game#6 >/dev/null
