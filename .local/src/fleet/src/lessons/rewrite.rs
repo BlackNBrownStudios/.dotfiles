@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// Write to stdout as the verb goes, so a later exit keeps what was said.
@@ -56,11 +57,8 @@ fn month_files(dir: &Path, ext: &str) -> Vec<PathBuf> {
 }
 
 fn stem(f: &Path) -> String {
-    let n = f
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    n.strip_suffix(".md").map(str::to_string).unwrap_or(n)
+    let n = f.file_name().unwrap_or_default().to_string_lossy();
+    agent_core::paths::stem(&n, "md").to_string()
 }
 
 /// Each line with its newline.
@@ -80,17 +78,8 @@ fn swap_in(snap: &[u8], keep: &[u8], f: &Path) -> bool {
     if fs::read(f).ok().as_deref() != Some(snap) {
         return false;
     }
-    let name = f
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = f.with_file_name(format!(".{name}.swap"));
-    let mode = fs::metadata(f).map(|m| m.permissions());
-    let done = fs::write(&tmp, keep)
-        .and_then(|()| mode.and_then(|p| fs::set_permissions(&tmp, p)))
-        .and_then(|()| fs::rename(&tmp, f));
-    if done.is_err() {
-        let _ = fs::remove_file(&tmp);
+    let mode = fs::metadata(f).map(|m| m.permissions().mode() & 0o7777);
+    if mode.and_then(|m| files::replace_mode(f, keep, m)).is_err() {
         eprintln!("lessons: cannot replace {}", f.display());
         std::process::exit(1);
     }

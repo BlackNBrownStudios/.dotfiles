@@ -16,6 +16,7 @@ mod tests;
 
 pub use cli::cli;
 
+pub(crate) use crate::text::find;
 use std::collections::HashMap;
 
 /// The bytes a key hashes: the first line, whitespace runs as one space, trimmed.
@@ -69,10 +70,6 @@ pub(crate) fn is_sp(b: u8) -> bool {
 
 pub(crate) fn nonblank(s: &[u8]) -> bool {
     s.iter().any(|&b| !is_sp(b))
-}
-
-pub(crate) fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// The records awk reads: split on newline, no empty record after a final one.
