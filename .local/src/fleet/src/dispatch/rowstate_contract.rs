@@ -129,6 +129,9 @@ impl State {
     }
 }
 
+/// Who ends the hold of a project that is off or not started.
+const STARTS_PROJECT: &str = "the human, by starting its project";
+
 fn human(live: bool, why: impl Into<String>) -> State {
     st("human", "the human, by one ask", live, why)
 }
@@ -444,7 +447,7 @@ impl<'a> Row<'a> {
     fn not_listed(&self) -> Option<State> {
         let (f, project) = (self.on.facts, &self.id.0);
         if let Some(off) = f.off.get(project) {
-            return Some(self.held_project("project off", off));
+            return Some(self.held_by("project off", STARTS_PROJECT, off));
         }
         if self.listed.is_some() {
             return None;
@@ -452,7 +455,7 @@ impl<'a> Row<'a> {
         Some(match f.unlisted.get(project) {
             Some(why) => {
                 let why = format!("dispatch does not list project {project}: {why}");
-                self.held_project("human", &why)
+                self.held_by("human", STARTS_PROJECT, &why)
             }
             None => {
                 let why = "dispatch does not list it, though it lists its project";
@@ -507,7 +510,7 @@ impl<'a> Row<'a> {
         }
         self.off.starts_with("kind ").then(|| {
             let why = format!("{}, so no worker or judge reads it on the lane", self.off);
-            self.to_sheet(&why, "kind")
+            self.held_by("human", "the human, by turning its kind on", &why)
         })
     }
 
@@ -537,7 +540,7 @@ impl<'a> Row<'a> {
             Some(st("none", "none", false, self.off))
         } else if !self.nobody.is_empty() && !self.nobody.starts_with("tier3 only:") {
             let why = format!("no worker takes it: {}", self.nobody);
-            Some(self.to_sheet(&why, "nobody"))
+            Some(self.held_by("human", "the human, by giving it a worker", &why))
         } else if !self.open.is_empty() {
             Some(self.gated())
         } else if !self.off.is_empty() {
@@ -677,17 +680,17 @@ impl<'a> Row<'a> {
         sheet(why, "rbw", "")
     }
 
-    /// A row of a project that is off or not started: the row waits on nothing but that, or on a gate
-    /// of its own, so it needs no line on a decision sheet.
-    fn held_project(&self, state: &'static str, why: &str) -> State {
+    /// A row its project, its kind or the worker list holds: it waits on nothing but that, or on a gate
+    /// of its own, and no answer on a decision sheet starts it, so it joins none (ar-12140).
+    fn held_by(&self, state: &'static str, owner: &'static str, why: &str) -> State {
         if self.open.is_empty() {
-            st(state, "the human, by starting its project", true, why)
+            st(state, owner, true, why)
         } else {
             self.gated()
         }
     }
 
-    /// A row of a listed project no worker or judge reads goes to the human (ar-7864): its gates
+    /// A row whose merge is the human's goes to them (ar-7864): its gates
     /// first, and an answer on its sheet line is theirs, so a start that cannot start is not sheeted
     /// again.
     fn to_sheet(&self, why: &str, rule: &str) -> State {

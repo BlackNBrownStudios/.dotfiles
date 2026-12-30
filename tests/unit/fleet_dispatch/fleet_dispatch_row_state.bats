@@ -69,7 +69,7 @@ contract_board() {
   contract_board
   run cmd_row_state --dry-run
   assert_failure 1
-  assert_line '12 of 25 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
+  assert_line '11 of 25 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
   assert_line '  gm-1 (game): ready, owner dispatch'
   assert_line '  gm-2 (game): started, owner its queue item'
   assert_line '  gm-3 (game): parent, owner its child rows: 1 open child row(s)'
@@ -87,8 +87,8 @@ contract_board() {
   assert_line '  ar-1 (arc): project off, owner the human, by starting its project: no worker covers arc: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
   # A started row no live item names: its item ended during the pass, so route runs reap's settle on it (ar-8999).
   assert_line '  go-1 (game): started, owner reap, by route: started with no live queue item [unowned]'
-  # A kind the lane turns off, and a row no worker takes for its #needs/human-merge tag, go to the human sheet.
-  assert_line '  go-3 (game): human, owner the decision sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
+  # A kind the lane turns off is held by that switch: no sheet answer starts it (ar-12140). A #needs/human-merge row's merge is the human's.
+  assert_line '  go-3 (game): human, owner the human, by turning its kind on: kind design is off, so no worker or judge reads it on the lane'
   assert_line '  go-4 (game): human, owner the decision sheet, by route: its row is tagged needs/human-merge, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
   # A gate on a row never filed: route takes it off, and the judge reads the row again (plan mighty-dawn P13).
   assert_line '  go-5 (game): waits, owner the judge, by route: #after/gx-404 waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work) [unowned]'
@@ -104,10 +104,11 @@ contract_board() {
   assert_line '  go-14 (game): shaping, owner a shaping item, by route: judge: bundle: two tasks in one [unowned]'
   # The unowned rows come first, so the report leads with what is wrong.
   assert_line --index 1 --partial ' [unowned]'
-  assert_line --index 12 --partial ' [unowned]'
-  refute_line --index 13 --partial ' [unowned]'
+  assert_line --index 11 --partial ' [unowned]'
+  refute_line --index 12 --partial ' [unowned]'
   assert_line '  human, the human, by one ask: 4 (1 unowned)'
-  assert_line '  human, the decision sheet, by route: 3 (3 unowned)'
+  assert_line '  human, the decision sheet, by route: 2 (2 unowned)'
+  assert_line '  human, the human, by turning its kind on: 1'
   refute_line --partial '  none, none: '
   assert_line '  parent, its child rows: 1'
   assert_line '  project off, the human, by starting its project: 1'
@@ -119,11 +120,11 @@ contract_board() {
   assert_line '  waits, the clearer of its gate: 5 (3 unowned)'
   assert_line '  waits, the judge, by route: 1 (1 unowned)'
   assert_line '  waits, the clearer of its gate, by route: 1 (1 unowned)'
-  assert_line --index -1 'board_unowned_rows=12'
+  assert_line --index -1 'board_unowned_rows=11'
   run cmd_row_state --json --dry-run
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
-    '[12,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
+    '[11,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
   # Every row is in one group, and only a started or ready one has no reason: the board and the bar count from these.
   assert_equal "$(jq -c '[.rows[] | select((.group | IN("started", "ready", "blocked", "scheduled") | not)
     or ((.reason == "") != (.group | IN("started", "ready")))) | .key]' <<<"$output")" '[]'
@@ -237,9 +238,9 @@ contract_board() {
   # NEGATIVE CONTROL: the same feed, a briefed M row with no gate, is ready.
   assert_line '  gs-4 (game): ready, owner dispatch'
   # An epic sized L is not too big, as row-state reads it: this fixture's kind policy holds it, not its size.
-  assert_line '  gs-5 (game): human, owner the human, by one ask: kind epic is off, so no worker or judge reads it on the lane, and no ask puts it to the human [unowned]'
+  assert_line '  gs-5 (game): human, owner the human, by turning its kind on: kind epic is off, so no worker or judge reads it on the lane'
   assert_line '  shaping, a shaping item, by route: 3 (3 unowned)'
-  assert_line --index -1 'board_unowned_rows=4'
+  assert_line --index -1 'board_unowned_rows=3'
   # A shaping row behind a gate of its own reads that gate: promote would refuse it until the gate clears.
   sed -i 's|<!-- id:gs-1 -->|#at/2099-01-01/0000 <!-- id:gs-1 -->|' "$NOTES_FIXTURE/rows.game.agent"
   jq -c 'if .id == "gs-1" then .tags = ["at/2099-01-01/0000"] | .raw |= sub(" <!--"; " #at/2099-01-01/0000 <!--") | .text = .raw else . end' \
@@ -519,10 +520,10 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   assert_output $'gk-1 human true -\ngk-2 human false -'
 }
 
-# ar-5891 (kind design off) and hc-1028 (an auth row on the human-merge list) reached the human sheet with no
-# capabilities.md key, so their lines name none; recs moves each to the human sheet, never back to a gate on the agent
-# board that nothing clears (ar-12140).
-@test "route: a kind-off and a human-merge row join the decision sheet recommended sheet with no capability, and recs moves each to the human sheet beside a capability-keyed row (ar-7830, ar-12140)" {
+# hc-1028 (an auth row on the human-merge list) reached the human sheet with no capabilities.md key, so its line names
+# none; recs moves it to the human sheet, never back to a gate on the agent board that nothing clears. A row of a kind
+# that is off names no act of the human's and no answer starts it, so it joins no sheet (ar-12140).
+@test "route: a human-merge row joins the decision sheet recommended sheet with no capability, and recs moves it to the human sheet beside a capability-keyed row; a kind-off row joins none (ar-7830, ar-12140)" {
   route_board
   row game agent gd-1 "- [ ] design(game): a new menu look $T <!-- id:gd-1 -->"
   row game agent gd-2 "- [ ] fix(game): the playtest auth code #tier/3 #needs/human-merge <!-- id:gd-2 -->"
@@ -531,7 +532,8 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   run cmd_route
   assert_success
   local s="$HOME/.agent/asks/game/sheet1.md"
-  grep -q ' - gd-1 (sheet): kind design is off' "$s" || fail "$(cat "$s")"
+  run grep 'gd-1' "$s"
+  assert_failure
   grep -q ' - gd-2 (sheet): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
   grep -q ' - gd-3 (sheet): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
   # NEGATIVE CONTROL: a skip naming a capabilities.md key carries the key
@@ -542,10 +544,10 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   assert_success
   grep -qxF 'notes --profile bnb ptask game owner gr-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   local k
-  for k in gd-1 gd-2 gd-3; do
+  for k in gd-2 gd-3; do
     grep -qE "ptask game owner $k human( |\$)" "$NOTES_FIXTURE/calls.log" || fail "$k: $(cat "$NOTES_FIXTURE/calls.log")"
   done
-  run grep -E 'owner gd-[123] human .*capability' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'owner gd-1 |owner gd-[23] human .*capability' "$NOTES_FIXTURE/calls.log"
   assert_failure
   run grep '/left' "$NOTES_FIXTURE/rows.game.agent"
   assert_failure
@@ -682,7 +684,7 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   done
   agent-queue set game-holder row=game:gs-2 >/dev/null
   run moves_of gm-1 gs-1 gs-2 gs-3 gs-4 gr-3 gs-5 ge-6
-  assert_output $'ge-6 human false link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false settle'
+  assert_output $'ge-6 human true link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false settle'
   # gs-5 is started with no live item, so route's settle (reap's sweeps) takes it, never a link (ar-8999).
   # A live row has no why of its own; its link line says what it links.
   run cmd_route --dry-run
@@ -838,7 +840,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run starved_run
-  assert_equal "$(stuck_lines)" 8
+  assert_equal "$(stuck_lines)" 7
   # NEGATIVE CONTROL: ar-1's project is off, so the row is held by that and never trips (ar-12140).
   refute_line --regexp '^ *ar-1 '
   assert_line --regexp '^ *go-13 \(game, shaping\): judge: prod-write: writes prod data, and it names no person'
@@ -865,7 +867,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   run row_state_write; assert_success
   run row_state_write; assert_success
   run starved_run
-  assert_equal "$(stuck_lines)" 8
+  assert_equal "$(stuck_lines)" 7
   # A host that retakes the fleet lease keeps its last tenure's record until its first pass: that is no record.
   touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$ROW_STATE"
   run starved_run
@@ -886,7 +888,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   # Each pass appends one record to the dispatch store: the count, above 0 or not, route's turn, the unowned keys and
   # those of them no move takes.
   assert_equal "$(jq -c '[.board_unowned_rows, .over, .routed, (.unowned | length), (.nomove | index("go-8") != null), (.nomove | index("go-6")), (.ts | test("^[0-9-]{10}T[0-9:]{8}Z$"))]' "$FLEET_DISPATCH_DIR/unowned.jsonl")" \
-    '[12,true,true,12,true,null,true]'
+    '[11,true,true,11,true,null,true]'
   # One pass above 0 is route's to move in that pass: no page yet.
   run starved_run
   refute_output --partial 'rows unowned with no move'
@@ -896,7 +898,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line --regexp '^rows unowned with no move on two passes in a row: .*go-8'
   # NEGATIVE CONTROL: a row route moves (go-6's sheet move) is the stuck rows', never this line's.
   [[ $(grep '^rows unowned with no move' <<<"$output") != *go-6* ]] || fail "the unowned line names go-6: $output"
-  assert_line --index -1 --partial 'board_unowned_rows read 12 then 12, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
+  assert_line --index -1 --partial 'board_unowned_rows read 11 then 11, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
   # The trip counts its rows for the record stats publishes, so the hub draws it on promote with that count
   # (queue_verdict.rs), never as an urgent item on dispatch; the page's reason line says the same.
   local n; n=$(jq .starve_rows "$STARVED_REC")

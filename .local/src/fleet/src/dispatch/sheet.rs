@@ -4,8 +4,8 @@
 //! is how a reader tells a sheet from any other ask (ask/due.rs owns it). A row on it is gated
 //! #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is settled line by
 //! line (reconcile.sh settle_sheet_line). The rows' gates are the record of which sheets are open; there
-//! is no store of its own. A row of a project dispatch does not list, or has off, is held by that and is
-//! on no sheet (rowstate_contract.rs held_project).
+//! is no store of its own. A row of a project dispatch does not list, or has off, is held by that, as one of a kind that is
+//! off or that no worker takes is, and is on no sheet (rowstate_contract.rs held_by).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), for reconcile.sh's settle:
 //! sheet-join --profile P --project P --id ID --rec R --text T [--gate OLD] [--sheet ASK]
