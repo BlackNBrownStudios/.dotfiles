@@ -39,6 +39,15 @@ const STATUSES: [(&str, Level); 6] = [
     ("unreleased", Level::Ok),
 ];
 
+/// What a collector word says on its own, whatever watches or deploys sit beside it: `ok` is one
+/// level on every card. A word not in [`STATUSES`] is new, so amber.
+pub fn word_level(status: &str) -> Level {
+    STATUSES
+        .iter()
+        .find(|(s, _)| *s == status)
+        .map_or(Level::Warn, |(_, l)| *l)
+}
+
 /// How the tab says a collector word: `unknown` is a channel the collector could not read, which
 /// is what the human needs to hear. Every other word is said as it is written.
 fn shown(status: &str) -> &str {
@@ -100,13 +109,23 @@ pub fn blank(cell: &str) -> bool {
     cell.is_empty() || cell == "-" || BLANKS.contains(&cell)
 }
 
+/// A version read as a whole commit hash is said as its 7-char short form, as a tag is said whole.
+fn short_version(v: &str) -> String {
+    let hash = matches!(v.len(), 40 | 64) && v.bytes().all(|b| b.is_ascii_hexdigit());
+    if hash {
+        crate::run_detail::short_sha(v).to_string()
+    } else {
+        v.to_string()
+    }
+}
+
 impl Side {
     /// The cell: the value, `manual` for a channel moved by hand, `not recorded` for a release
     /// tag or a recorded pin nothing has made yet, `none` when this side has no source, `not
     /// read` when a read failed.
     fn text(&self, none: &str) -> String {
         match &self.version {
-            Some(v) => v.clone(),
+            Some(v) => short_version(v),
             None if self.source == "manual" => "manual".into(),
             None if self
                 .error
@@ -325,10 +344,7 @@ impl Release {
     }
 
     fn word(&self) -> Level {
-        STATUSES
-            .iter()
-            .find(|(s, _)| *s == self.status)
-            .map_or(Level::Warn, |(_, l)| *l)
+        word_level(&self.status)
     }
 
     /// What the channel says about its app: an unread one's watches and deploys, never its word.
@@ -1038,6 +1054,7 @@ fn app(
                 .iter()
                 .filter(|r| r.channel == h.channel && !r.unread())
                 .filter_map(value)
+                .map(|v| short_version(&v))
             {
                 if !vs.contains(&v) {
                     vs.push(v);

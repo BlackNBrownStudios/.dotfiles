@@ -206,11 +206,9 @@ fn row(a: &App) -> Row {
     } else {
         Cell::tone(checks, Tone::level(a.checks.level))
     };
-    // The app's word is its verdict: ok is green here, where every other cell's ok is plain.
-    let status = match Tone::level(a.level) {
-        Tone::Plain => Tone::Ok,
-        t => t,
-    };
+    // The app's word is its verdict, drawn by the word alone so `ok` is one hue on every card: a
+    // tripped watch or failed deploy says so in the cells beside it, never by recolouring it.
+    let status = verdict(crate::releases::word_level(&a.status));
     Row {
         go: Some(Go {
             key: OPEN,
