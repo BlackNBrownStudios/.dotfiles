@@ -33,10 +33,8 @@ fn or_text(it: &Value, key: &str, alt: &str) -> String {
 
 /// A harness's hold in minutes: its `provider_hold_min`, else DISPATCH_PROVIDER_HOLD_MIN.
 fn hold_min(map: &Value, h: &str) -> i64 {
-    match map.at("harnesses").at(h).at("provider_hold_min") {
-        v if v.truthy() => v.as_f64().map_or(DISPATCH_PROVIDER_HOLD_MIN, |m| m as i64),
-        _ => DISPATCH_PROVIDER_HOLD_MIN,
-    }
+    let v = map.at("harnesses").at(h).at("provider_hold_min");
+    v.as_f64().map_or(DISPATCH_PROVIDER_HOLD_MIN, |m| m as i64)
 }
 
 /// The window in minutes: the longest hold of any harness with a source; None when none has one.
@@ -216,12 +214,11 @@ pub(crate) fn scan(
     Scan { ledger, said }
 }
 
-/// The queue's runs the scan reads: done since the window's first day, in review, queued after a
-/// provider end or with a ladder stamp, and running with a ladder stamp. A list that is not read
-/// adds nothing.
-fn queue_runs(win: i64, now: i64) -> Vec<Value> {
+/// The queue's runs the scan reads, through `list` (an agent-queue call): done since the window's
+/// first day, in review, queued after a provider end or with a ladder stamp, and running with a
+/// ladder stamp. A list that is not read adds nothing.
+fn queue_runs(win: i64, now: i64, list: &dyn Fn(&[&str]) -> Vec<Value>) -> Vec<Value> {
     let since = clock::local_day(now - win * 60);
-    let list = |args: &[&str]| sys::queue_items(args).unwrap_or_default();
     let stamped = |it: &Value| !or_text(it, "ladder_provider_end", "").is_empty();
     let mut runs = list(&["list", "--json", "--state", "done", "--since", &since]);
     runs.extend(list(&["list", "--json", "--state", "review"]));
@@ -257,7 +254,8 @@ fn scan_op(c: &Call) -> Result<i32, String> {
         return Ok(0);
     };
     let now = clock::now();
-    let items: Vec<Value> = queue_runs(win, now)
+    let list = |args: &[&str]| sys::queue_items(args).unwrap_or_default();
+    let items: Vec<Value> = queue_runs(win, now, &list)
         .iter()
         .filter_map(|it| scanned(&map, it))
         .collect();
@@ -411,5 +409,98 @@ mod tests {
                 ended + DISPATCH_PROVIDER_HOLD_MIN * 60
             )
         );
+    }
+
+    #[test]
+    fn a_ladder_stamp_is_the_run_and_its_end_and_a_run_with_no_session_is_dash() {
+        let stamp = NOW - 60;
+        let it = item(&format!(
+            r#"{{"slug": "t", "agent": "claude", "trainee": "nim:x", "ladder_provider_end": "{}", "state": "done", "finished": "{}", "sessions": "ses_c"}}"#,
+            iso(stamp),
+            iso(NOW - 99_999)
+        ));
+        let out = run_scan("", &[it], None);
+        let hold = stamp + DISPATCH_PROVIDER_HOLD_MIN * 60;
+        assert_eq!(out.ledger, format!("t@{}\tnim\t{hold}\n", iso(stamp)));
+        let it = item(&format!(
+            r#"{{"slug": "n", "agent": "nim", "state": "done", "finished": "{}"}}"#,
+            iso(NOW - 60)
+        ));
+        assert_eq!(run_scan("", &[it], Some("stop")).ledger, "n@-\tnim\t0\n");
+        // NEGATIVE CONTROL: a stamp with no trainee is no ladder run; its own end and session count.
+        let it = item(&format!(
+            r#"{{"slug": "s", "agent": "nim", "ladder_provider_end": "{}", "state": "done", "finished": "{}", "sessions": "ses_s"}}"#,
+            iso(NOW - 60),
+            iso(NOW - 120)
+        ));
+        assert_eq!(
+            run_scan("", &[it], Some("stop")).ledger,
+            "s@ses_s\tnim\t0\n"
+        );
+    }
+
+    #[test]
+    fn a_hold_ending_now_is_lifted_and_a_run_ending_at_the_window_edge_is_not_read() {
+        assert_eq!(run_scan(&format!("k\tgo\t{NOW}\n"), &[], None).ledger, "");
+        let it = item(&format!(
+            r#"{{"slug": "e", "agent": "go", "state": "done", "finished": "{}", "end_reason": "provider"}}"#,
+            iso(NOW - 300 * 60)
+        ));
+        assert_eq!(run_scan("", std::slice::from_ref(&it), None).ledger, "");
+        // NEGATIVE CONTROL: a second later it is in the window and held.
+        let it = item(
+            &it.to_json()
+                .replace(&iso(NOW - 300 * 60), &iso(NOW - 300 * 60 + 1)),
+        );
+        assert_eq!(run_scan("", &[it], None).said.len(), 1);
+    }
+
+    #[test]
+    fn the_queue_read_takes_done_since_the_window_s_day_review_and_only_stamped_or_provider_ends_of_the_rest(
+    ) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let list = |args: &[&str]| {
+            asked.borrow_mut().push(args.join(" "));
+            let state = args[3];
+            let rows = match state {
+                "active" => vec![
+                    r#"{"slug": "qp", "state": "queued", "end_reason": "provider"}"#,
+                    r#"{"slug": "qs", "state": "queued", "ladder_provider_end": "x"}"#,
+                    r#"{"slug": "qn", "state": "queued", "end_reason": "stop"}"#,
+                    r#"{"slug": "pp", "state": "pending", "end_reason": "provider"}"#,
+                ],
+                "running" => vec![
+                    r#"{"slug": "rs", "ladder_provider_end": "x"}"#,
+                    r#"{"slug": "rn"}"#,
+                ],
+                _ => vec![],
+            };
+            let mut out: Vec<Value> = rows.into_iter().map(item).collect();
+            if matches!(state, "done" | "review") {
+                out.push(item(&format!(r#"{{"slug": "{state}"}}"#)));
+            }
+            out
+        };
+        let slugs: Vec<String> = queue_runs(2880, NOW, &list)
+            .iter()
+            .map(|it| it.at("slug").text())
+            .collect();
+        assert_eq!(slugs, ["done", "review", "qp", "qs", "rs"]);
+        // A two-day window: its first day is two days back, whichever way the arithmetic slips.
+        let since = clock::local_day(NOW - 2 * 86_400);
+        assert_eq!(
+            asked.borrow()[0],
+            format!("list --json --state done --since {since}")
+        );
+    }
+
+    #[test]
+    fn a_file_s_mtime_is_its_epoch_and_a_missing_file_has_none() {
+        let s = crate::test_util::Scratch::new("provscan-mtime");
+        let f = s.0.join("item.json");
+        std::fs::write(&f, "{}").unwrap();
+        let t = mtime(f.to_str().unwrap()).unwrap();
+        assert!((clock::now() - t).abs() < 60, "{t}");
+        assert_eq!(mtime(s.0.join("none").to_str().unwrap()), None);
     }
 }
