@@ -531,24 +531,38 @@ impl Gates<'_> {
     fn cancelled(&mut self, l: &Line, sheet: bool) -> Settled {
         let rsn = plain(field(l.ask, "closed_reason"), 160);
         let joined = Ere::new("^(joined|duplicate of) ([A-Za-z0-9_-]+):");
-        if joined.is_match(&rsn) {
-            let (how, to) = (joined.group(&rsn, 1), joined.group(&rsn, 2));
-            if ask_show(self.pass, &to).is_ok() {
-                let how = if how == "joined" {
-                    how.as_str()
-                } else {
-                    "was cancelled as a duplicate of"
-                };
-                if l.retag(&l.moved(&to)) {
-                    sys::logline(&format!(
-                        "moved {} row {} from #{} to ask {to}: ask {} {how} it",
-                        l.p, l.id, l.g, l.aid
-                    ));
-                } else {
-                    say(TOOL, &format!("settle_answered_gates: could not retag {} row {} from #{} to #ask/{to}", l.p, l.id, l.g));
-                }
-                return Settled::Row;
+        // An ask for one protected change cancelled as superseded (its PR moved) goes to the ask for the content the
+        // PR has now (agent-ask successor, ar-12346); a human's or a moot cancel of one goes on below.
+        let (how, to) = if joined.is_match(&rsn) {
+            let how = joined.group(&rsn, 1);
+            let how = if how == "joined" {
+                how
+            } else {
+                "was cancelled as a duplicate of".to_string()
+            };
+            (how, joined.group(&rsn, 2))
+        } else if rsn.starts_with("superseded:") {
+            let to = ask_read(self.pass, &["successor", l.aid]).unwrap_or_default();
+            ("was superseded by".to_string(), to)
+        } else {
+            (String::new(), String::new())
+        };
+        if !to.is_empty() && ask_show(self.pass, &to).is_ok() {
+            if l.retag(&l.moved(&to)) {
+                sys::logline(&format!(
+                    "moved {} row {} from #{} to ask {to}: ask {} {how} it",
+                    l.p, l.id, l.g, l.aid
+                ));
+            } else {
+                say(
+                    TOOL,
+                    &format!(
+                        "settle_answered_gates: could not retag {} row {} from #{} to #ask/{to}",
+                        l.p, l.id, l.g
+                    ),
+                );
             }
+            return Settled::Row;
         }
         match self.done.land_row(l.p, l.id) {
             3 => {
@@ -642,10 +656,12 @@ impl Gates<'_> {
     /// repose_ask: a cancelled ask posed again once, in its row's project when it was filed with none (ar-5747), as a
     /// gate when ask_failed_rows posted it as an approval (a `cleared` verdict names it), its context opening with
     /// REPOSED_MARK and REPOSED/<ask id> naming the new ask, the row's gate moved to it. False when it is not posed
-    /// again (posed once already, or no question), so the caller puts the row on the sheet.
+    /// again (posed once already, an ask for one protected change, or no question), so the caller puts the row on the sheet.
     fn repose(&mut self, l: &Line, rsn: &str) -> bool {
         let ctx = field(l.ask, "context");
-        if ctx.starts_with(REPOSED_MARK) {
+        // Nor an ask for one protected change: a copy holds content its PR may no longer have, and agent-land takes a
+        // yes only to the ask as it posted it (ask/consent.rs), so it could approve nothing (ar-12346).
+        if ctx.starts_with(REPOSED_MARK) || ask_read(self.pass, &["successor", l.aid]).is_ok() {
             return false;
         }
         let record = sys::dir().join("reposed").join(l.aid);
