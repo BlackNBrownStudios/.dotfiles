@@ -1,0 +1,107 @@
+dotfiles-deploy - converge ~/ onto the TRACKED source by turning copies into links.
+
+THE BUG THIS EXISTS FOR
+-----------------------
+Two repos stow into the same $HOME: the public ~/.dotfiles and the private overlay
+~/.dotfiles-private. When a file moved from public to private, the public tree kept a
+PHYSICAL copy of it - gitignored there, so nothing in the public repo ever complains
+about it again. $HOME still points at the public tree (directly, or through a folded
+directory link like ~/.config/systemd -> ../.dotfiles/.config/systemd), so that orphaned
+copy is what actually runs, while the tracked source in the private repo is what gets
+reviewed and merged. The two then drift, silently, forever.
+
+Measured on this machine 2026-08-09: 56 of the private repo's 299 tracked files have a
+physical twin in the public tree, and 53 private deploy paths resolve to the public copy
+rather than to the tracked source. Only 5 of those had drifted in CONTENT yet. The other
+48 are the same latent bug that has simply not been edited since the split.
+
+The worst instance found: ~/.config/systemd/user/agentctl@.service, which is what systemd
+actually executes, was a 07-27 copy in the public tree missing the telemetry fix merged in
+the private repo on 08-05 (3b80c8f, "source the Claude OTel env, so runners are measurable
+at all"). Every headless runner had been starting without telemetry for four days, and
+nothing anywhere reported an error.
+
+WHY dotfiles-drift CANNOT CLOSE IT
+----------------------------------
+dotfiles-drift DETECTS. It reports MIRROR findings and is deliberately left alone (a
+Sentinel watch calls `dotfiles-drift --quiet`). It only looks at .local/bin, .local/lib and
+.config/systemd/user, so it misses e.g. .claude/commands/dream.md, and it only fires
+once the content has ALREADY diverged. It never repairs.
+
+This script is the converging half: after `--apply`, `--check` is clean.
+
+WHAT IT DOES
+------------
+  1. Builds a manifest of every path each repo actually DEPLOYS: tracked, minus whatever
+     that repo's .stow-local-ignore excludes. A tracked symlink can only be MISSING (git
+     stores those as mode 120000 blobs holding the link target, so diffing one against a
+     resolved file is a guaranteed false positive - the same 15-false-positives lesson
+     dotfiles-drift records).
+  2. A path deployed by BOTH repos is a HARD ERROR, not a precedence rule. Ambiguous
+     ownership is the disease; quietly picking a winner is how it hid for six weeks.
+     (In practice there is nothing to pick: README.md, .gitignore and .stow-local-ignore
+     are tracked in both repos and stow-ignored by both, so they never deploy at all.)
+  3. Symlinks only, never copies. Copying a file to "fix" it creates a second source of
+     truth, which is the original bug. Where the deployed content is a physical file, it
+     shows the diff against the tracked source and replaces the file with a link to it.
+     A submodule (one gitlink, one deploy path) that stow laid out as a real directory of
+     per-file links becomes one directory link; a directory holding anything else is refused.
+  4. Every link it writes is the RELATIVE link stow writes (lib/stow-link.sh). An absolute
+     link resolves the same but stow does not own it, and one aborts the whole `stow .`
+     run, so a new file never deploys. Such a link reads ABSLINK and --apply rewrites it.
+  5. A MISSING path gets a link per file, as `stow --no-folding` writes it, except where
+     that cannot work or would litter the other repo: there one finding names the directory,
+     and one link serves it. See fold_point.
+  6. A FOLDED directory (a directory link into a repo that tools write through) is unfolded
+     the way `stow --no-folding` lays it out: a link per deploy path, the ignored runtime
+     entries moved out of the checkout into $HOME, the other repo's twins removed. A build
+     cache (a directory holding a CACHEDIR.TAG, as cargo's target/ does) stays in the checkout:
+     dotfiles-autopull installs its builds there, and ~/.local/bin links point into it. A tracked absolute
+     link stow ignores (an enable into /usr/lib) is kept as it is; any other
+     tracked path stow ignores blocks it. Only a full --apply does it, never --missing. See unfold.
+  7. A STALE link (dangling, into a repo) is removed; --missing does that too. A checkout
+     mid-rebase, merge or checkout, detached or off its default branch holds it (HELD). A
+     link into a tracked crate link that is not built yet (crate_links: agent-queue) is no
+     STALE link: it resolves once the crate builds, and pruned, a failed build lost the command.
+     The tracked crate link itself reads UNBUILT: its tool does not run. This script builds nothing,
+     so --apply says so and does not converge; --missing, which runs before a pass's builds, skips it.
+     A directory whose last tracked file was deleted is looked in too (load_retired).
+  8. A RUNTIME directory (a link to a checkout directory no repo tracks) moves out of the
+     checkout whole, under a full --apply only.
+
+The tracked source always wins. When the physical copy differs it is backed up first,
+under $XDG_STATE_HOME/dotfiles-deploy/backup/<stamp>/, because its content exists in no
+repo's history and cannot be recovered any other way.
+
+WORKING TREE, NOT origin/main
+-----------------------------
+This reads `git ls-files` - the working tree, which is what stow deploys. That is a
+deliberate split of concerns from dotfiles-drift, which compares against origin/main to
+answer "is what is MERGED deployed". Two questions, two answers:
+  dotfiles-drift   is the checked-out tree behind what was merged?
+  dotfiles-deploy  does ~/ point at the checked-out tree?
+Both must be clean for merged to equal running.
+
+INTERFACE
+---------
+  dotfiles-deploy            same as --check (the default is never destructive)
+  dotfiles-deploy --check    read-only report; exit 1 if there is work to do
+  dotfiles-deploy --apply    do the repair, then re-check; exit 1 if it did not converge
+  dotfiles-deploy --quiet    print nothing; exit 1 if there is work to do (for a watch)
+  dotfiles-deploy --json     machine-readable report
+  dotfiles-deploy --missing  with any of the above: only MISSING and STALE paths, so --apply
+                             attaches a link where nothing resolves, prunes a dangling one, and
+                             never converts a copy or unfolds a directory. Safe to run
+                             unattended; every dotfiles-autopull pass runs `--apply --missing`,
+                             so a newly tracked file is linked however its checkout was pulled,
+                             and setup_dotfiles_private runs it after the overlay's first stow.
+  dotfiles-deploy --only <dir>  with any of the above, repeatable: only findings at or under
+                             <dir> (relative to $HOME), or the fold above it, e.g. one fold
+                             while its app is closed.
+
+Exit codes:  0 clean   1 work to do / did not converge   2 refused (see below)
+
+It REFUSES (2) rather than reporting clean when a repo is present but enumerates zero
+deploy paths, or when two repos claim the same path. "Nothing to check" and "everything
+passed" must not print the same thing - every failure in this repo's tooling has been a
+silent success.

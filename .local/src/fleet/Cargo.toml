@@ -38,6 +38,11 @@ path = "src/bin/claude-acct.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-node"
+path = "src/bin/fleet-node.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-dispatch"
 path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
@@ -110,6 +115,21 @@ required-features = ["front"]
 [[bin]]
 name = "day-log"
 path = "src/bin/day-log.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "dotfiles-deploy"
+path = "src/bin/dotfiles-deploy.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "dotfiles-drift"
+path = "src/bin/dotfiles-drift.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "skill-deploy"
+path = "src/bin/skill-deploy.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -195,6 +215,26 @@ required-features = ["front"]
 [[bin]]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl-run"
+path = "src/bin/agentctl-run.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-codex"
+path = "src/bin/agent-codex.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-agy"
+path = "src/bin/agent-agy.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-request"
+path = "src/bin/agent-request.rs"
 required-features = ["front"]
 
 [[bin]]

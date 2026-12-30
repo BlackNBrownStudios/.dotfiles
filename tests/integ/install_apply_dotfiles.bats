@@ -49,3 +49,14 @@ setup() {
   [ -L "$HOME/.local/src" ] || fail 'the folded parent was unfolded'
   [ -e "$PUB/.local/src/untracked" ] || fail 'a runtime entry moved out of the checkout'
 }
+
+@test "before the fleet crate is built, first-link.sh links a missing submodule as one directory and stow runs after" {
+  mkdir -p "$PUB/.local/lib" "$PUB/.local/src/installation_scripts/lib"
+  cp "$REPO_ROOT/.local/lib/stow-link.sh" "$REPO_ROOT/.local/lib/machine-role.sh" "$PUB/.local/lib/"
+  cp "$REPO_ROOT/.local/src/installation_scripts/lib/first-link.sh" "$PUB/.local/src/installation_scripts/lib/"
+  ln -sfn ../src/target/release/dotfiles-deploy "$PUB/.local/bin/dotfiles-deploy"
+  run apply_dotfiles
+  assert_success
+  assert_equal "$(readlink "$HOME/.local/src/sub")" '../../.dotfiles/.local/src/sub'
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/calls")" 'stow --no-folding .'
+}

@@ -1,5 +1,5 @@
 # fleet-agent: the whole agent runtime in one image, so a session runs on any box with docker.
-# What goes in is `fleet-node install`, the same definition a native host runs; this file adds
+# What goes in is `node-install` (`fleet-node install`), the same definition a native host runs; this file adds
 # only the user, systemd and sshd, and the split between what the image owns and what a login owns.
 # systemd is PID 1, so the user units a lease peer runs (fleet-lease, the singleton lanes,
 # store-sync) run here as on a native host; fleet-agent up passes the flags it needs.
@@ -40,7 +40,7 @@ LABEL org.opencontainers.image.source=https://github.com/BlackNBrownStudios/.dot
 # only costs `base` time; it installs what this stage did not.
 ARG OS_CATALOGS="BASIC RUNTIME FLEET TMUX_BUILD"
 
-# The floor fleet-node install itself needs (sudo, curl, git, stow), plus what the entrypoint
+# The floor node-install itself needs (sudo, curl, git, stow), plus what the entrypoint
 # uses (rsync, sshd) and the init (systemd, with dbus and pam_systemd for the user manager and
 # each ssh login's session). zsh is the login shell, as on every native host. Then the catalogs,
 # with recommends, as the installer's own apt install takes them. One that will not install fails no
@@ -76,7 +76,7 @@ RUN --mount=type=bind,source=.,target=/src \
 
 FROM ${BASE_IMAGE} AS base-in
 
-# The Rust tools: the installer's own build step (fleet-node install, fleet module, on base), then only
+# The Rust tools: the installer's own build step (node-install, fleet module, on base), then only
 # the binaries. Each crate's target dir is dropped with the stage, so this image is the size of the tools.
 FROM base-in AS tools-build
 ARG BASE_DONE
@@ -84,7 +84,7 @@ USER kblack0610
 WORKDIR /home/kblack0610
 RUN --mount=type=bind,source=.,target=/src \
     cp -a --no-preserve=ownership /src ~/.dotfiles \
-    && ~/.dotfiles/.local/bin/fleet-node install --only fleet --skip-steps "$BASE_DONE" \
+    && ~/.dotfiles/.local/src/installation_scripts/node-install --only fleet --skip-steps "$BASE_DONE" \
     && ~/.dotfiles/containers/fleet-agent/collect-tools.sh ~/.dotfiles /tmp/tools
 
 FROM scratch AS tools
@@ -109,7 +109,7 @@ RUN --mount=type=bind,source=.,target=/src \
     --mount=type=bind,from=tools-in,source=/,target=/tools \
     cp -a --no-preserve=ownership /src ~/.dotfiles \
     && cp -a --no-preserve=ownership /tools/. ~/.dotfiles/.local/src/ \
-    && FLEET_PREBUILT_TOOLS=1 ~/.dotfiles/.local/bin/fleet-node install --only fleet,dotfiles --skip-steps "$BASE_DONE" \
+    && FLEET_PREBUILT_TOOLS=1 ~/.dotfiles/.local/src/installation_scripts/node-install --only fleet,dotfiles --skip-steps "$BASE_DONE" \
     && rm -rf ~/.cargo/registry ~/.cargo/git ~/.cache ~/.npm \
     && for t in ~/.dotfiles/.local/src/target ~/.dotfiles/.local/src/*/target; do \
          rm -rf "$t/debug" "$t/release/deps" "$t/release/build" "$t/release/.fingerprint" "$t/release/incremental"; \
@@ -141,7 +141,7 @@ COPY containers/fleet-agent/sshd.conf /etc/ssh/sshd_config.d/fleet-agent.conf
 COPY containers/fleet-agent/entrypoint.sh /usr/local/sbin/fleet-agent-entrypoint
 
 LABEL org.opencontainers.image.source=https://github.com/BlackNBrownStudios/.dotfiles \
-      org.opencontainers.image.description="fleet-agent: the agent runtime (fleet-node install) under systemd, behind sshd" \
+      org.opencontainers.image.description="fleet-agent: the agent runtime (node-install) under systemd, behind sshd" \
       org.opencontainers.image.revision=${FLEET_REV}
 EXPOSE 22
 # The signal systemd shuts down on, so docker stop ends the units, sessions included, cleanly.
