@@ -310,7 +310,7 @@ pub(super) fn append(file: &Path, line: &str, keep: usize) -> std::io::Result<()
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    files::append(file, &format!("{line}\n"))?;
+    files::append(file, format!("{line}\n"))?;
     let text = std::fs::read_to_string(file)?;
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() <= keep * 2 {

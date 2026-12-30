@@ -144,7 +144,7 @@ tag() { git -C "$REPO" tag "$1"; }
   assert_output ''
 }
 
-# git_tags
+# git_version_ge
 
 @test "git_version_ge: compares numerically across tag and bare shapes" {
   run git_version_ge v1.10.0 v1.9.3

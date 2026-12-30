@@ -343,7 +343,7 @@ plans_unheld() {
 
 # plans_orphaned [<plans_unheld lines file>] -> each plans_unheld line (read from the file when given, so a pass reads
 # the sessions once) whose plan still has an open phase (a superseded plan has none, plan_phases) while no active queue
-# item names it: an approved plan its session left with work nothing carries. Its loose rows are not its business:
+# item carries it (names it, or is running under the session that approved it, crate::planlinks::orphaned): an approved plan its session left with work nothing carries. Its loose rows are not its business:
 # reconcile_loose takes those for an open plan and a finished one alike. Fails when the sessions or the queue cannot
 # be read: a blind pass acts on nothing.
 plans_orphaned() {
