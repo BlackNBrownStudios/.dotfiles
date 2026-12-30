@@ -636,7 +636,7 @@ EOF2
 EOF
   run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent --dry-run
   assert_success
-  assert_line --index 2 --regexp '^would queue timed-p2	phases 2	after -	at:2099-01-01T21:00 high$'
+  assert_line --index 2 --regexp '^would queue timed-p2	phases 2	after -	at/2099-01-01/2100 high$'
   assert_line --index 3 --partial 'of the plan '"$SANDBOX"'/timed.md: Cut the build. Read the plan whole'
   # NEGATIVE CONTROL: an unmarked phase keeps the plan's priority and has no at: hold.
   assert_line --index 4 --regexp '^would queue timed-p3	phases 3	after -$'
@@ -664,7 +664,7 @@ EOF
 EOF
   run "$AQ" add --plan "$SANDBOX/tagged.md" --project level --dry-run
   assert_success
-  assert_line --regexp '^would queue tagged-p2	phases 2	after -	at:2099-01-01T21:00 [a-z]+	needs:cluster$'
+  assert_line --regexp '^would queue tagged-p2	phases 2	after -	at/2099-01-01/2100 [a-z]+	needs:cluster$'
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tagged.md" --project level
   assert_success
   assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster size/s at/2099-01-01/2100"

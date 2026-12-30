@@ -601,7 +601,7 @@ fn a_nightly_hold_counts_its_queued_items_and_the_board_rows_due_that_night() {
         tags: tags.into(),
         ..Default::default()
     };
-    let held = Held::read(&[item("nightly:App size/s"), item("after:x")], Some(&f));
+    let held = Held::read(&[item("nightly/App size/s"), item("after:x")], Some(&f));
     assert_eq!(
         held.count("app", "2026-11-25"),
         3,

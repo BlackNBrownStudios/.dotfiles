@@ -546,11 +546,11 @@ EOF
   assert_success
   run bash -c "'$AQ' show bg-c --json | jq -r .tags"
   assert_output "at/0900 size/s"
-  # An item written before, in the board spelling, holds on that time; one in the colon spelling reads as no gate (negative control).
+  # An item written before, in the board spelling, holds on that time; one in the colon spelling holds as dead, and says what to write.
   legacy bg-d "tags: at:2099-11-30T09:00" --project game "d"
   legacy bg-i "tags: at/2099-11-30/0900" --project game "i"
-  run bash -c "'$AQ' show bg-d --json | jq -r '.hold // \"none\"'"
-  assert_output "none"
+  run bash -c "'$AQ' show bg-d --json | jq -r .hold"
+  assert_output --partial "at:2099-11-30T09:00 is the retired colon spelling of a gate, which nothing reads"
   run bash -c "'$AQ' show bg-i --json | jq -r .hold"
   assert_output "at/2099-11-30/0900"
 }
@@ -706,10 +706,10 @@ EOF
   [ "$(st rbw/infra/x)" = "clear||rbw/infra/x" ]
   [ "$(st rbw/infra/y)" = "pending|rbw infra/y (not in rbw yet)|rbw/infra/y" ]
   [ "$(st at/1100)" = "clear||at/1100" ]
-  [ "$(st at/1300)" = "pending|at 13:00|at/1300" ]
+  [ "$(st at/1300)" = "pending|at 1300|at/1300" ]
   [[ "$(st at/2599)" == dead"|"*"a time tag is at/HHMM"* ]]
   [ "$(st at/2026-01-02/0900)" = "clear||at/2026-01-02/0900" ]
-  [[ "$(st ask/a1/a)" == "pending|ask a1=a (pending)|ask/a1/a" ]]
+  [[ "$(st ask/a1/a)" == "pending|ask a1/a (pending)|ask/a1/a" ]]
   # A judge's answer releases the gate like the human's.
   [ "$(st ask/a2/a)" = "clear||ask/a2/a" ]
   # No option named on an ask that offers some: every option releases it.
@@ -798,7 +798,7 @@ EOF
   run "$AQ" gate --json --all
   assert_failure 3
   [ "$(jq -sr 'map(.tag) | sort | join(" ")' <<<"$output")" = "after/ar-2 after/ar-3 after/ar-4 ask/AbC12x/a rbw/infra/x" ]
-  [ "$(st ask/AbC12x/a)" = "pending|ask AbC12x=a (pending)" ]
+  [ "$(st ask/AbC12x/a)" = "pending|ask AbC12x/a (pending)" ]
   [ "$(grep -c '^notes board --json --waiting$' "$NOTES_FIXTURE/calls.log")" = 1 ]
   [ "$(grep -c '^notes board --json --id' "$NOTES_FIXTURE/calls.log")" = 1 ]
   # Once ar-2 closes done, ar-1's gate clears.
@@ -1105,7 +1105,7 @@ nrun() {
   AGENT_QUEUE_NOW=2026-11-06T06:50 run bash -c "'$AQ' stats --json | jq -c .sitting.held_by"
   assert_output '{"nightly":1}'
   run "$AQ" add --project game --tags "nightly/Org/game" "x"
-  assert_failure; assert_output --partial "nightly/<repo>"
+  assert_failure; assert_output --partial "nightly/Org/game is a board row's gate form, which an item does not read"
 }
 
 # ar-1585: a nightly/unity-core-playground hold printed "drop-closed-gates.yml due HH:MM" all day.
