@@ -165,6 +165,14 @@ fn pending(epochs: &[i64], now: i64, win: i64, decay: Option<i64>, fresh: i64) -
     (n + fresh, sum + fresh as f64)
 }
 
+/// The value of `key` in one block of `systemctl show`, empty when the block has none.
+pub(super) fn show_field<'a>(block: &'a str, key: &str) -> &'a str {
+    block
+        .lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+        .unwrap_or_default()
+}
+
 /// The start epochs of the headless land units (lib/adopt.sh dispatch_land's `fleet-land-*`) in
 /// `show` (`systemctl --user show 'fleet-land-*' -p Id,ActiveState,ActiveEnterTimestamp
 /// --timestamp=unix`, blank-line-separated blocks): a unit active or still activating counts at its
@@ -175,12 +183,7 @@ fn land_starts(show: &str, own: &[(String, i64)], now: i64) -> Vec<i64> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for block in show.split("\n\n") {
-        let get = |k: &str| {
-            block
-                .lines()
-                .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-                .unwrap_or_default()
-        };
+        let get = |k: &str| show_field(block, k);
         let (id, st) = (get("Id"), get("ActiveState"));
         if id.is_empty() || !matches!(st, "active" | "activating") {
             continue;
