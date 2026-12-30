@@ -265,7 +265,7 @@ pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
 
 /// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
 pub fn board(ids: &[String]) -> Option<Value> {
-    json::parse(&Commands.board(ids)?)
+    json::parse(&Commands.board(&crate::planlinks::by_id(ids))?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.

@@ -667,7 +667,7 @@ judge_n() {
   printf '# ep\n\nepic: gm-20\n\n## Phases\n\n- [ ] P1 one\n' > "$PLAN_DIRS/wait.md"
   run epic_take repeat
   assert_failure
-  assert_output --partial 'waits on the human: its plan wait.md has no approval in the last 30 days'
+  assert_output --partial 'waits on the human: its plan wait.md has no approval on record'
   rm "$PLAN_DIRS/wait.md"
   approved_plan ep gone-session "- [x] one\n- [ ] two"
   sed -i 's/^# Plan$/# Plan\n\nepic: gm-20/' "$SANDBOX/ep.md"

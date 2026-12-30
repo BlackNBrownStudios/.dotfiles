@@ -248,14 +248,14 @@ plan_next_label() {
 # approved plan owns no phase for (crate::planlinks `loose`, the rule; the store op plans-loose): found work a
 # plan has not taken, which dispatch files it a phase (reconcile_plans) and fleet-bench counts (plan_rows_loose).
 # A plan with no `## Phases` section owns none: there is no checklist to add the phase to (ar-11056).
-# The plans are the newest approval of each file name within PLAN_LEDGER_DAYS and since PLAN_CUTOVER_EPOCH; with
-# a plan file, that plan alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails
+# The plans are the newest approval of each file name on the ledger, at any age; with a plan file, that plan
+# alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails
 # when the board, the chain event log or the queue cannot be read: a blind pass finds none.
 plans_loose() {
   plan_store_ready || return 2
   if [ $# -gt 0 ]; then _pp_store plans-loose -- "$1"
   else
-    _pp_store plans-loose --ledger "${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" --days "$PLAN_LEDGER_DAYS" --cut "$PLAN_CUTOVER_EPOCH"
+    _pp_store plans-loose --ledger "${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}"
   fi
 }
 
@@ -311,18 +311,12 @@ plan_phase_list() {
 }
 
 # The approved-plan ledger: one JSON line per approval, written only by the ExitPlanMode hook
-# (plan-approved.sh). A session that lasts past PLAN_LEDGER_DAYS is not looked at again.
-PLAN_LEDGER_DAYS=30
+# (plan-approved.sh), read whole: a plan counts until its phases close or drop, at any age (a 30-day window
+# hid 99 unfinished plans, and a cutover left 35 for the human alone to file, ar-12392).
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 
-# Plans approved before this moment (2026-12-08 18:00 PST) are never filed by reconcile_plans: plan-approved.sh files a
-# chain at approval from then on, and the 62 orphans approved earlier that nothing carried were listed in one inbox
-# report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them; plans_loose leaves them out, so no loose row of theirs is counted or taken. Once every such approval is
-# past PLAN_LEDGER_DAYS (2027-01-07) no orphan predates it and the constant can go.
-: "${PLAN_CUTOVER_EPOCH:=1796781600}"   # mechanism: the moment approvals began filing their chains, a fact, not a tuning
-
 # plans_unheld -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links one file,
-# and a live session of any of its approvals holds it), its newest approval within PLAN_LEDGER_DAYS, whose session
+# and a live session of any of its approvals holds it), its newest approval, whose session
 # is neither running nor recently written to (a transcript written inside PLAN_QUIET_MIN). The one session test of
 # the plans reconcile_plans may write to: the orphans (plans_orphaned) and the plans whose loose rows it takes
 # (reconcile_loose). A plan its session holds is that session's, and an add --plan on it would queue its phases a
@@ -330,7 +324,7 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # down are crate::planlinks, which fleet-bench counts with too.
 plans_unheld() {
   plan_store_ready || return 2
-  _pp_store plan-unheld --ledger "${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" --days "$PLAN_LEDGER_DAYS" --quiet-min "$PLAN_QUIET_MIN"
+  _pp_store plan-unheld --ledger "${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" --quiet-min "$PLAN_QUIET_MIN"
 }
 
 # plans_orphaned [<plans_unheld lines file>] -> each plans_unheld line (read from the file when given, so a pass reads
@@ -358,7 +352,8 @@ plan_board_rows() { _pp_store plan-board-rows <<<"$1"; }
 # an open row names its file (`/<slug>.md`, as agent-queue's phase briefs do, or the older `<slug> P<n>`
 # title), or a reconcile_plans filing record (PLANS_FILED) covers every phase open now. A record with no
 # phase set (written before ar-4900) covers whatever is open. reconcile_plans files a plan this passes over;
-# fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
+# fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523), each
+# with the reason reconcile_plans recorded (plan_unfiled_note).
 plan_carried() {
   plan_store_ready || return 2
   _pp_checked plan-carried --filed "${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}" -- "$1" <<<"$2"

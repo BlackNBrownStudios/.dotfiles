@@ -1,7 +1,7 @@
 //! The store ops of crate::planlinks, what plan-phases.sh's wrappers call: plan-unheld
-//! (`--ledger --days --quiet-min`), plan-orphaned (plan-unheld's lines on stdin), plan-board-rows (a board
+//! (`--ledger --quiet-min`), plan-orphaned (plan-unheld's lines on stdin), plan-board-rows (a board
 //! feed on stdin), plan-carried (`--filed`, a plan, plan-board-rows' lines on stdin) and plans-loose
-//! (`--ledger --days --cut`, or one plan), and plan-tick-taken (plan-orphaned's lines on stdin; plantick::tick_taken).
+//! (`--ledger`, or one plan), and plan-tick-taken (plan-orphaned's lines on stdin; plantick::tick_taken).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a read that failed, so no answer, and plan-carried's no;
 //! 64 a bad call.
@@ -11,11 +11,11 @@ use crate::json::Value;
 use crate::planlinks::{self, Commands, Ledger, Plans};
 
 pub(crate) const OPS: [(&str, &[&str]); 6] = [
-    ("plan-unheld", &["--ledger", "--days", "--quiet-min"]),
+    ("plan-unheld", &["--ledger", "--quiet-min"]),
     ("plan-orphaned", &[]),
     ("plan-board-rows", &[]),
     ("plan-carried", &["--filed"]),
-    ("plans-loose", &["--ledger", "--days", "--cut"]),
+    ("plans-loose", &["--ledger"]),
     ("plan-tick-taken", &[]),
 ];
 
@@ -31,11 +31,11 @@ fn json_lines(out: Option<Vec<Value>>) -> i32 {
     answer(out.map(|v| v.into_iter().map(|v| v.to_json())))
 }
 
+/// Every approval on `--ledger`: a plan counts until its phases close or drop, at any age.
 fn ledger(c: &Call) -> Result<Ledger, String> {
     Ok(Ledger {
         file: c.need("--ledger")?.into(),
-        now: crate::clock::now(),
-        days: whole(c, "--days")?,
+        since: None,
     })
 }
 
@@ -60,10 +60,7 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
         "plans-loose" => {
             let found = match c.words.first() {
                 Some(plan) => planlinks::loose(Plans::One(plan), &Commands, &home()),
-                None => {
-                    let (l, cut) = (ledger(c)?, whole(c, "--cut")?);
-                    planlinks::loose(Plans::Approved(&l, cut), &Commands, &home())
-                }
+                None => planlinks::loose(Plans::Approved(&ledger(c)?), &Commands, &home()),
             };
             json_lines(found)
         }

@@ -388,40 +388,35 @@ esac; exit 0'
   assert_equal "$(adds)" 1
 }
 
-# 2026-12-08: the switch and the day cap only rationed old plans; filing at approval leaves none (merry-wondering-gizmo P9).
-@test "reconcile_plans files every orphan approved since the cutover in one pass, with no day cap; one approved before it never" {
+# ar-12392: no cutover and no window: an orphan of any age is filed, and a filing that fails leaves its reason on record.
+@test "reconcile_plans files every orphan of any age in one pass, with no day cap; a failed filing records why (ar-12392)" {
   plan_reconcile_fixture
   approved_plan big gone-big '- [ ] one\n- [ ] two\n- [ ] three\n- [ ] four\n- [ ] five\n- [ ] six\n- [ ] seven'
   approved_plan old gone-old '- [x] one\n- [ ] two'
-  PLAN_CUTOVER_EPOCH=$(( $(date +%s) - 3600 ))
-  jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'if (.plan | endswith("/old.md")) then .epoch = $t - 60 else . end' \
+  jq -c 'if (.plan | endswith("/old.md")) then .epoch -= 40 * 86400 else . end' \
     "$PLAN_LEDGER" > "$PLAN_LEDGER.new" && mv "$PLAN_LEDGER.new" "$PLAN_LEDGER"
+  # NEGATIVE CONTROL: old's filing is made to fail, and the record names why
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; [[ " $* " != *"/old.md "* ]] || { echo "agent-queue: no such project: game" >&2; exit 2; }; echo "held x-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_success
-  # big's 7 phases and orphan's 2 go in the same pass: no day budget holds either
-  assert_equal "$(adds)" 2
-  grep -q -- "--plan $SANDBOX/big.md " "$NOTES_FIXTURE/aq-adds"
-  grep -q -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
-  run grep -c -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
-  assert_output 0
-  [ ! -e "$FLEET_DISPATCH_DIR/plans-held" ] || fail "a pass wrote the retired plans-held record"
-  # the next pass: both carried by their filing records, old still never filed
-  run reconcile_plans
-  assert_equal "$(adds)" 2
-  # NEGATIVE CONTROL: the same plan approved at the cutover is filed
-  PLAN_CUTOVER_EPOCH=$(( PLAN_CUTOVER_EPOCH - 60 ))
-  run reconcile_plans
+  # big's 7 phases, orphan's 2 and the 40-day-old plan's 1 go in the same pass: no day budget or age holds any
   assert_equal "$(adds)" 3
-  grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
+  for p in big orphan old; do grep -q -- "--plan $SANDBOX/$p.md " "$NOTES_FIXTURE/aq-adds"; done
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-held" ] || fail "a pass wrote the retired plans-held record"
+  run cut -f1,3 "$FLEET_DISPATCH_DIR/plans-unfiled"
+  assert_output "$SANDBOX/old.md"$'\t'"agent-queue add --plan exited 2: agent-queue: no such project: game"
+  # the next pass files it, and its failure leaves the record; big and orphan are carried by their filing records
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held x-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
+  run reconcile_plans
+  assert_equal "$(adds)" 4
+  [ ! -s "$FLEET_DISPATCH_DIR/plans-unfiled" ] || fail "a filed plan kept its failure: $(cat "$FLEET_DISPATCH_DIR/plans-unfiled")"
 }
 
-# ar-11546: an old plan only the human files still has the phases its taken rows closed ticked, so plans_unqueued
-# counts only the plans with work left.
-@test "reconcile_plans ticks each open phase of an orphan whose every taken row closed done, an old plan too (ar-11546)" {
+# ar-11546: an orphan has the phases its taken rows closed ticked, so plans_unqueued counts only the plans with work left.
+@test "reconcile_plans ticks each open phase of an orphan whose every taken row closed done (ar-11546)" {
   unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session '- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five'
-  export PLAN_CUTOVER_EPOCH=$(( $(date +%s) + 3600 ))
   row() { jq -cn --arg i "$1" --arg s "$2" --arg c "$3" --arg m "$4" --argjson p "$5" \
     '{project: "game", owner: "agent", id: $i, state: $s, closed: (if $c == "" then null else $c end), dup: null, marker: $m, prs: $p, text: "fix: x", tags: []}'; }
   { row gm-5 done 2026-12-20 'id:gm-5 done:2026-12-20 pr:o/r#12' '["o/r#12"]'
@@ -444,8 +439,6 @@ esac; exit 0'
   grep -qxF -- '- [ ] P4 four (takes gm-5) (takes gm-8)' "$SANDBOX/orphan.md" || fail "a phase with a row still open was ticked"
   grep -qxF -- '- [ ] P5 five' "$SANDBOX/orphan.md" || fail "a phase that takes no row was ticked"
   grep -q 'ticked phase 1 of orphan.md: the rows it takes (gm-5) closed (o/r#12)' "$FLEET_DISPATCH_JOURNAL"
-  # the old plan itself is still never filed
-  [ -z "$(agent-queue list --json --state queued,held)" ] || fail "a plan approved before the cutover was filed"
 }
 
 @test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {

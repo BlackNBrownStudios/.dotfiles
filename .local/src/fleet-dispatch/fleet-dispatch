@@ -487,7 +487,7 @@ REPOSED="$DIR/reposed"
 
 # reconcile_plans -- queue an approved plan its session left behind: the first open phase an item, every
 # later one its own row gated #after/ the one before (agent-queue add --plan, from any caller, past the cap),
-# which dispatch starts in turn; only a plan approved since PLAN_CUTOVER_EPOCH. No
+# which dispatch starts in turn; a plan of any age. No
 # row stands for the whole plan (ar-5605). A plan is skipped while its session holds it (plans_unheld) or something carries its open phases: an active item (plans_orphaned),
 # an open row that names the plan file or a filing record (plan_carried; an epic row only points at it).
 # A done item that ran one phase holds none of the others: 84 of the 115 orphans on 2026-11-26 sat behind
@@ -495,12 +495,14 @@ REPOSED="$DIR/reposed"
 # ("<plan><TAB><n,n>", plan_filed_mark), so a plan is filed again only when a phase outside every record of it is open and rows a human dropped
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
 # waits), so that plan is tried again next pass. The daily cap never holds a plan's phases: the plan came in through
-# a row it already counted (notes `Writer::capped`). One still open after a pass shows in plans_unqueued.
+# a row it already counted (notes `Writer::capped`). One still open after a pass shows in plans_unqueued, with the
+# reason its filing failed from PLANS_UNFILED (plan_unfiled_note).
 # `- [-]` is how a human drops a phase. Before the orphans, each plan no session holds that has loose rows (plans_loose: an
 # open #of/<its epic> row while it has an open phase, or a row one of its items filed, that no phase takes), its chain in
 # flight or not, gets one `takes <row>` phase line a row, appended to its checklist, and an agent-queue add --plan files
 # them (reconcile_loose, plan_file_loose); a row so taken is no longer loose, so no later pass files it (ar-9122).
 PLANS_FILED="$DIR/plans-filed"
+PLANS_UNFILED="$DIR/plans-unfiled"
 
 # shellcheck source=../src/fleet-dispatch/epics.sh
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic

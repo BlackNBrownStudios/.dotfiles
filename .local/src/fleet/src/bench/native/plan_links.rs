@@ -11,7 +11,7 @@ use agent_core::names::basename;
 use std::collections::HashSet;
 
 /// The plan reads through the run's cache; `board` is the command that lists the board, to which a
-/// narrowed read appends its `--id`s.
+/// read appends its own words (`--id`s, the carry flags).
 struct Reads<'a> {
     cache: &'a Cache,
     board: Vec<String>,
@@ -29,9 +29,9 @@ impl Feeds for Reads<'_> {
         self.run(&strs(&["queue_view", "--state", state]))
     }
 
-    fn board(&self, ids: &[String]) -> Option<String> {
+    fn board(&self, args: &[String]) -> Option<String> {
         let mut argv = self.board.clone();
-        argv.extend(ids.iter().flat_map(|i| ["--id".to_string(), i.clone()]));
+        argv.extend(args.iter().cloned());
         self.run(&argv)
     }
 
@@ -53,18 +53,21 @@ fn unfiled(cache: &Cache) -> Option<Vec<Unfiled>> {
     })
 }
 
-/// The loose rows of every plan approved since the cutover, a plan with a session too.
+/// The loose rows of every approved plan, a plan with a session too.
 fn loose(cache: &Cache) -> Option<Vec<Value>> {
-    let (ledger, cutover) = planlinks::window()?;
     let reads = Reads {
         cache,
         board: strs(&planlinks::BOARD_ARGV),
     };
-    planlinks::loose(Plans::Approved(&ledger, cutover), &reads, &conf::home())
+    planlinks::loose(
+        Plans::Approved(&planlinks::approvals()),
+        &reads,
+        &conf::home(),
+    )
 }
 
-/// The chain count's two lines. plans_unqueued counts an old plan too, so a plan nothing carries shows
-/// red until it is filed or its phases are dropped (merry-wondering-gizmo P9).
+/// The chain count's two lines. plans_unqueued counts a plan of any age, so a plan nothing carries
+/// shows red until it is filed or its phases are dropped (ar-12392).
 pub(super) fn count_lines(cache: &Cache) -> String {
     let n = |x: Option<usize>| x.map_or_else(|| "?".to_string(), |n| n.to_string());
     let unqueued = unfiled(cache).map(|p| p.len());
@@ -79,58 +82,58 @@ pub(super) fn count_lines(cache: &Cache) -> String {
     )
 }
 
-/// One line naming up to 8 of the counted plans approved before `day`, which wait on the human's pick
-/// (the plan's "never auto-filed": its 11-30 run filed 53 phases at once, ar-7060); "" for none.
-fn old_line(plans: &[Unfiled], day: &str) -> String {
-    let old: Vec<&str> = plans
+/// One line per counted plan, oldest approval first, naming why its filing failed; "" for none.
+fn unqueued_lines(plans: &[Unfiled]) -> String {
+    plans
         .iter()
-        .filter(|p| p.old)
-        .map(|p| basename(&p.plan))
-        .collect();
-    if old.is_empty() {
-        return String::new();
-    }
-    let n = old.len();
-    let mut names = old[..n.min(8)].join(", ");
-    if n > 8 {
-        names.push_str(&format!(", {} more", n - 8));
-    }
-    format!("plans_unqueued: {n} plans approved before {day} wait on the human, who files each (agent-queue add --plan) or drops its phases (- [-]); an agent files none: {names}")
+        .map(|p| {
+            format!(
+                "plans_unqueued: {} ({}, approved {}): {}\n",
+                basename(&p.plan),
+                p.project,
+                clock::local_day(p.approved),
+                p.why
+            )
+        })
+        .collect()
 }
 
-/// What `store chain-notes` prints of the plans: [`old_line`] and the loose rows, over the cache
+/// What `store chain-notes` prints of the plans: [`unqueued_lines`] and the loose rows, over the cache
 /// `--read-cache` names. A read that fails names nothing: the counts above it read `?`.
 pub fn plan_notes(c: &Call) -> (String, Vec<Value>) {
     let Ok(cache) = super::ops::cache(c) else {
         return (String::new(), Vec::new());
     };
-    let day = planlinks::window().map_or_else(String::new, |(_, cut)| clock::local_day(cut));
-    let old = unfiled(&cache).map_or_else(String::new, |p| old_line(&p, &day));
-    (old, loose(&cache).unwrap_or_default())
+    let unqueued = unfiled(&cache).map_or_else(String::new, |p| unqueued_lines(&p));
+    (unqueued, loose(&cache).unwrap_or_default())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn plan(name: i64, approved: i64, old: bool) -> Unfiled {
-        Unfiled {
+    #[test]
+    fn each_unqueued_plan_is_named_with_why_its_filing_failed() {
+        let plan = |name: &str, why: &str| Unfiled {
             plan: format!("/p/{name}.md"),
             project: "demo".into(),
-            approved,
-            old,
-        }
-    }
-
-    #[test]
-    fn the_old_plans_line_names_eight_and_counts_the_rest() {
-        let plans: Vec<Unfiled> = (1..=10).map(|i| plan(i, i, i != 1)).collect();
-        let line = old_line(&plans, "2026-12-01");
-        assert!(line.starts_with("plans_unqueued: 9 plans approved before 2026-12-01 wait"));
-        assert!(line.ends_with(
-            "an agent files none: 2.md, 3.md, 4.md, 5.md, 6.md, 7.md, 8.md, 9.md, 1 more"
-        ));
-        // NEGATIVE CONTROL: a plan approved since the cutover is not the human's pick
-        assert_eq!(old_line(&plans[..1], "2026-12-01"), "");
+            approved: 1_796_781_600,
+            why: why.into(),
+        };
+        let day = clock::local_day(1_796_781_600);
+        let lines = unqueued_lines(&[
+            plan("a", "add failed: x (d)"),
+            plan("b", planlinks::NOT_TRIED),
+        ]);
+        assert_eq!(
+            lines,
+            format!(
+                "plans_unqueued: a.md (demo, approved {day}): add failed: x (d)\n\
+                 plans_unqueued: b.md (demo, approved {day}): {}\n",
+                planlinks::NOT_TRIED
+            )
+        );
+        // NEGATIVE CONTROL: no plan, no line
+        assert_eq!(unqueued_lines(&[]), "");
     }
 }

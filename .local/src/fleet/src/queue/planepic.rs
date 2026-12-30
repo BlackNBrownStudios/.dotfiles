@@ -140,7 +140,9 @@ fn propose_approved(n: &dyn Notes, g: &Gate, plan: &str, project: &str) -> Resul
 /// stands for the plan decides it, answered `drop` included, so nothing is proposed over one.
 fn unproposed(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     let mut state = "no approval of it in the last week is on record".to_string();
-    let approved = planlinks::approvals(PROPOSED_SEEN_DAYS).approved_for(plan);
+    let approved = planlinks::approvals()
+        .within(PROPOSED_SEEN_DAYS)
+        .approved_for(plan);
     let asked = open_ask(g.asks, plan).is_some();
     if asked {
         state = "the ask that stands for it decides".to_string();
