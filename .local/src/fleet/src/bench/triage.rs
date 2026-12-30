@@ -106,10 +106,7 @@ fn sample(line: &[u8]) -> Vec<u8> {
     if s.first() == Some(&b'[') {
         if let Some(end) = s.iter().position(|&b| b == b']') {
             s = &s[end + 1..];
-            let skip = s
-                .iter()
-                .take_while(|&&b| agent_core::pick::blank(b))
-                .count();
+            let skip = s.iter().take_while(|&&b| crate::text::blank(b)).count();
             s = &s[skip..];
         }
     }

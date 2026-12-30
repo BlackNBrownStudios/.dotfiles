@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-sessions PR rows end to end, the command-line proofs left: a sibling-repo PR, a Forgejo or mirror clone's PR store, a stacked branch inside another open PR. The store ops and reads they drive (pr_of_head, pr_made_here, repo_prs, session_prs, sibling_pr, landing_of, store_fill, sync_facts) are Rust tests in src/sessions/gitfacts.rs, proof.rs, fills.rs, own_prs.rs and prs_store.rs (ar-10985, ar-11844).
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
-# shard-seconds: 8 (3 cases left of the 14 that read 32)
 
 load 'common'
 

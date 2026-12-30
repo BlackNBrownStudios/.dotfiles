@@ -34,8 +34,12 @@ pub(crate) fn is_ifs(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
-/// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1.
+/// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1; under a test script, a line `Script::said` reads.
 pub(super) fn say(msg: &str) {
+    #[cfg(test)]
+    if crate::test_util::calls::said(msg) {
+        return;
+    }
     crate::call::say("fleet-bench", msg);
 }
 

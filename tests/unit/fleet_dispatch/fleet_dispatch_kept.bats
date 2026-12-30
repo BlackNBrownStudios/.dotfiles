@@ -4,7 +4,6 @@
 # (ar-7988). common.bash turns kept reads off (DISPATCH_KEPT_MIN=0), so each case here turns them on. The hop off
 # the holder: fleet_dispatch_starved_stats.bats. Then the lease holder's own row in that table (ar-11071).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 25 (an estimate: about 2 s a test measured here, doubled for CI, plus one more real pass)
 
 load 'main'
 

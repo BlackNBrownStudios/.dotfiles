@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 80 (its one test took 30s here, scaled by part10's ratio of CI JUnit to local times; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
 

@@ -1,5 +1,5 @@
-//! The reads bench makes of the other tools of this crate (the queue, dispatch, claude-acct and
-//! agent-ask), made in this process. A `BENCH_*_CMD` setting's default names one, with its
+//! The reads bench makes of the other tools of this crate (the queue, dispatch, claude-acct,
+//! agent-ask and session-outcomes), made in this process. A `BENCH_*_CMD` setting's default names one, with its
 //! arguments, where an override names a program (native/conf.rs, sources_read::run). Each answers
 //! as the tool's verb does: its exit status and its stdout.
 //!
@@ -8,7 +8,7 @@
 
 use super::items::LISTING;
 use crate::call::strs;
-use crate::{acct, ask, dispatch, queue};
+use crate::{acct, ask, dispatch, queue, session_outcomes};
 
 /// What a read came to: the verb's exit status and stdout.
 pub type Answer = (i32, String);
@@ -28,6 +28,9 @@ const READS: &[(&str, Read)] = &[
     }),
     ("acct_status", |_| {
         acct::cli::status_json().map_or((1, String::new()), |t| (0, t + "\n"))
+    }),
+    ("outcome_lessons", |_| {
+        session_outcomes::lessons_cached_json().map_or((1, String::new()), |t| (0, t))
     }),
     ("dispatch_holds", |_| {
         (0, dispatch::ladder::provider_holds())

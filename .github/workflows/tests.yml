@@ -544,19 +544,15 @@ jobs:
         run: |
           read -r tier part <<<"$SHARD"
           echo "TIER=$tier" >>"$GITHUB_ENV"
+          # Each file is named from tests/, where make runs. A pull request runs tests/pr-files.sh's fixed set.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            edited=$(git diff --name-only --no-renames --diff-filter=d HEAD^1 HEAD -- "tests/$tier/*.bats")
-            # tests/pins.txt: the tier's files that pin a changed path's calls, a <dir>/ entry its bats files.
-            pinned=$(git diff --name-only --no-renames HEAD^1 HEAD | awk -v t="$tier/" '
-              NR == FNR { sub(/[[:space:]]+#.*/, ""); if ($0 !~ /^#/) for (i = 2; i <= NF; i++) if (index($i, t) == 1) p[$1] = p[$1] " tests/" $i; next }
-              $0 in p { print p[$0] }' tests/pins.txt - | tr ' ' '\n' | sed '/^$/d; s#/$#/*.bats#' | sort -u | xargs -r git ls-files --)
-            files=$({ sed -n "s#^$tier/[^ ]*#tests/&#; s/ .*//; /^tests/p" tests/broad.txt; echo "$edited"; echo "$pinned"; } | sed '/^$/d' | sort -u)
+            files=$(tests/pr-files.sh "$tier" HEAD^1)
           else
-            files=$(git ls-files "tests/$tier/*.bats" | sort)
+            files=$(git ls-files "tests/$tier/*.bats" | sed 's#^tests/##' | sort)
           fi
           files=$(awk -v i="${part%/*}" -v n="${part#*/}" 'NR % n == i % n' <<<"$files")
           [ -n "$files" ] || { echo "::error::no $tier file for shard $part"; exit 1; }
-          sed 's#^tests/##' <<<"$files" | tee "$RUNNER_TEMP/files"   # make runs in tests/
+          tee "$RUNNER_TEMP/files" <<<"$files"
       - uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}

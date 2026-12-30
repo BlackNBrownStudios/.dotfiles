@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # schedules-sync, the exporter feed and the nightly: feed paging, direct reads, jobs, quarantine lanes and the night set.
 # One of the tests/unit/schedules_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 29 (estimated by test share of the old schedules_sync.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

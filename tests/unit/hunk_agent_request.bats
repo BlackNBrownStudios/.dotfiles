@@ -11,7 +11,6 @@ setup() {
 }
 
 @test "agent-request extension: bun unit tests pass" {
-  # Names the extension so tests/pick.sh picks this file when .config/hunk/extensions/agent-request.ts changes.
   [ -f "$BATS_TEST_DIRNAME/../../.config/hunk/extensions/agent-request.ts" ]
   run bun test "$BATS_TEST_DIRNAME/../hunk/agent-request.test.ts"
   assert_success
