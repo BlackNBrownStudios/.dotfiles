@@ -594,6 +594,7 @@ tags: validate" --project game --from shepherd "validate a"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" settle-after --all
   assert_success
+  assert_equal "$("$AQ" show cb --json | jq -r .state)" done
   f="$(done_item cb)"
   [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" cancel_cause)" = "returned with ca, which closed cancelled (end returned)" ]
@@ -609,7 +610,7 @@ tags: validate" --project game --from shepherd "validate a"
   # NEGATIVE CONTROL: after a drop its row never runs again, so the item stays for the cleanup loop, untouched.
   "$AQ" add --project game --from shepherd --slug ya "a"
   "$AQ" set ya row=game:gm-14
-  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop ya --why "set aside" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop ya --as moot --why "set aside" >/dev/null
   legacy yb "after: ya" --project game --from shepherd "b"
   "$AQ" set yb row=game:gm-15
   : > "$NOTES_FIXTURE/calls.log"

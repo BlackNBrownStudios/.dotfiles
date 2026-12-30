@@ -151,8 +151,8 @@ impl Settle<'_> {
             drop(lock);
             drop(guard);
             let why = format!(
-                "{slug} closed {}, so there is nothing left to validate",
-                c.st
+                "{slug} {}, so there is nothing left to validate",
+                how(&c.st)
             );
             return Ok(self.return_failed(slug, &why, "", true));
         }
@@ -198,7 +198,7 @@ impl Settle<'_> {
         }
         // A return files no ask, and it reads the chain again under the queue lock: the settle lock goes.
         drop(guard);
-        let rc = self.return_failed(slug, &format!("{slug} closed {}", c.st), "", false);
+        let rc = self.return_failed(slug, &format!("{slug} {}", how(&c.st)), "", false);
         if rc == 0 {
             return Ok(0);
         }
@@ -363,13 +363,13 @@ impl Settle<'_> {
                 self.s,
                 p,
                 &format!(
-                    "after={new}: {slug} closed {}, {taker} took over its PR",
-                    c.st
+                    "after={new}: {slug} {}, {taker} took over its PR",
+                    how(&c.st)
                 ),
             );
             println!(
-                "re-gated {s} onto {taker}, which took over the PR of {slug} (closed {})",
-                c.st
+                "re-gated {s} onto {taker}, which took over the PR of {} {slug}",
+                how(&c.st).trim_start_matches("was ")
             );
         }
         unstamp(&c.items) && ok
@@ -447,20 +447,20 @@ impl Settle<'_> {
         }
         ctx += &format!(". The {n} queued items after it ({list}) start only once it lands, so as they are they never start. They were not sent back on their own because {why}.");
         let q = format!(
-            "{slug} closed {}: what happens to the {n} queued items waiting on it?",
-            c.st
+            "{slug} {}: what happens to the {n} queued items waiting on it?",
+            how(&c.st)
         );
         let wait = format!("the items wait on {slug} for good");
         match self.post(slug, &c.sf, &opts, rec, &wait, &ctx, &q) {
             Err(e) => {
-                eprintln!("agent-queue: the ask for the {n} items after {slug} (closed {}) did not post ({e}), so they stay as they are for the next settle-after", c.st);
+                eprintln!("agent-queue: the ask for the {n} items after {} {slug} did not post ({e}), so they stay as they are for the next settle-after", how(&c.st).trim_start_matches("was "));
                 Ok(1)
             }
             Ok(aid) => {
                 self.stamp(slug, &aid)?;
                 println!(
-                    "asked {aid}: {slug} closed {}, {n} items after it ({list})",
-                    c.st
+                    "asked {aid}: {slug} {}, {n} items after it ({list})",
+                    how(&c.st)
                 );
                 Ok(0)
             }
@@ -549,11 +549,7 @@ impl Settle<'_> {
         for (_, f) in &c.items {
             let p = Path::new(f);
             if store::field(p, "dead_ask") != aid && set_header(p, &[("dead_ask", aid)]).is_ok() {
-                item_set(
-                    self.s,
-                    p,
-                    &format!("dead_ask={aid}: {slug} closed {}", c.st),
-                );
+                item_set(self.s, p, &format!("dead_ask={aid}: {slug} {}", how(&c.st)));
             }
         }
         Ok(())
@@ -601,7 +597,7 @@ impl Settle<'_> {
                 let st = store::latest_done(&self.s.dir, slug)
                     .map(|f| store::field(&f, "status"))
                     .unwrap_or_default();
-                let why = format!("{slug} closed {st}");
+                let why = format!("{slug} {}", how(&st));
                 Ok(self.return_failed(slug, &why, aid, pick == "drop"))
             }
             _ => {
@@ -976,6 +972,15 @@ fn cause(slug: &str, st: &str, end: &str) -> String {
 /// would never clear and reopen refuses it, so its chain stays for the cleanup loop (a drop cancels it, cause kept).
 fn dead_close(st: &str, end: &str) -> bool {
     st == "failed" || (st == "cancelled" && end == "returned")
+}
+
+/// What a settled close did, in the record's words: `failed`, or `was returned` for a returned cancel (dead_close).
+fn how(st: &str) -> &'static str {
+    if st == "failed" {
+        "failed"
+    } else {
+        "was returned"
+    }
 }
 
 /// A row's key, `${row#*:}`: what follows its board.
