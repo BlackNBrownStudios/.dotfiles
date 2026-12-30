@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 # The TRANSPORT half of the contract: whose wire, whose money, whose data.
 #
-# role.sh answers what an agent may DO. Nothing answered where its tokens GO --
+# The role (run/role.rs) answers what an agent may DO. Nothing answered where its tokens GO --
 # so of the raw call sites this replaced, one set transport, one defensively
 # scrubbed it, and six silently INHERITED whatever was in the environment,
 # including the two runners that read the personal notes vault.
 #
 # Two mechanisms, and they only work together:
 #
-#   scrub.sh   removes every transport variable, unconditionally
-#   route.sh   puts back exactly what a route file DECLARES
+#   the scrub (run/mod.rs, lib/scrub.list) removes every transport variable, unconditionally
+#   run/route.rs  puts back exactly what a route file DECLARES
 #
 # The scrub alone would break a runner that legitimately needs the gateway and
 # expresses that by exporting ANTHROPIC_BASE_URL for agentctl-run to
@@ -30,7 +30,8 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  sandbox_agentctl_run   # the built Rust front, its data files linked beside it
+  RUN="$SANDBOX/bin/agentctl-run"
   export AGENTCTL_ROUTES="$SANDBOX/routes"
   mkdir -p "$AGENTCTL_ROUTES"
 
@@ -82,6 +83,13 @@ EOF
   refute_output --partial 'evil.example'
 }
 
+@test "an unreadable scrub list refuses the run instead of skipping the scrub" {
+  AGENTCTL_SCRUB_LIST="$BATS_TEST_TMPDIR/missing.list" \
+    run "$RUN" --role fixture --route safe --data-class personal --explain
+  assert_failure 78
+  assert_output --partial 'scrub list is unreadable'
+}
+
 @test "a clean environment reports (none), so the line is not a stuck string" {
   run "$RUN" --role fixture --route safe --data-class personal --explain
   assert_success
@@ -119,7 +127,7 @@ EOF
 }
 
 @test "the refusal happens before the harness is sourced" {
-  # No flags line means harness_exec was never reached. That ordering is what
+  # No flags line means the harness was never reached. That ordering is what
   # makes "the model was never invoked" structural rather than incidental.
   run "$RUN" --role fixture --route paid --data-class personal --explain
   assert_equal "$status" 78
