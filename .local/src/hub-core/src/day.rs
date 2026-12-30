@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::boards::{self, DayRow, HourGrid};
 use crate::display::Shown;
+use crate::links::{Kind, Link};
 use crate::log_bench;
 use crate::view::{
     clock, Bar, Chart, Fold, Head, Part, Run, Section, Seg, Swatch, Tile, Tone, Unit, OTHER, SLOTS,
@@ -17,6 +18,8 @@ use crate::view::{
 pub const CHART_DAYS: usize = 30; // mechanism: a month of days, as the Costs charts show
 /// A live record gathered longer ago than this is late: day-log.timer writes every 5 minutes.
 const LATE_SECS: i64 = 900; // mechanism: three missed passes of the 5-minute timer
+/// An open PR nobody touched for this many days counts as older, as `day-log show` lists them.
+const OPEN_DAYS: i64 = 7; // mechanism: display only
 const NO_RECORD: &str = "No day record yet. The fleet-lease holder's day-log.timer writes one every 5 minutes: fleet-lease holder, then systemctl --user status day-log.timer there";
 
 /// Day's sections: the day's head and figures, its sessions, its merges by hour and its timeline.
@@ -88,7 +91,7 @@ fn weekday(date: &str) -> String {
 
 /// The tiles, the bench's headline, the fleet's counts and its holds.
 fn figures(rec: &Value, now: i64) -> Vec<Part> {
-    let mut out = vec![tiles(rec)];
+    let mut out = vec![tiles(rec, now)];
     out.extend(Part::lines(
         [rec["bench"]["headline"].as_str().unwrap_or("")],
         Tone::Dim,
@@ -102,10 +105,21 @@ fn figures(rec: &Value, now: i64) -> Vec<Part> {
     out
 }
 
-/// The day's four tiles: merged, open, waiting and sessions.
-fn tiles(rec: &Value) -> Part {
+/// How many of the open PRs were last touched over `OPEN_DAYS` before the record was gathered.
+fn older(rec: &Value, now: i64) -> usize {
+    let ts = |v: &Value| v.as_str().and_then(crate::fleet::ts);
+    let from = ts(&rec["gathered_at"]).unwrap_or(now) - OPEN_DAYS * 86_400;
+    let open = rec["open"].as_array().into_iter().flatten();
+    open.filter(|pr| ts(&pr["updated_at"]).is_some_and(|t| t < from))
+        .count()
+}
+
+/// The day's four tiles: merged, open and how many of them are old, waiting with the way to Home,
+/// which answers them, and sessions.
+fn tiles(rec: &Value, now: i64) -> Part {
     let n = boards::day_counts(rec);
     let waiting = boards::waiting_total(rec);
+    let old = older(rec, now);
     let tile = |key: &str, value: String, hue: &'static str, sub: String| Tile {
         label: Shown::title(crate::vocab::tile(key)),
         value: Shown::note_kept(&value),
@@ -116,6 +130,17 @@ fn tiles(rec: &Value) -> Part {
             .collect(),
     };
     let sessions = boards::total_sessions(rec).map_or("-".into(), |s| s.to_string());
+    let mut waits = tile(
+        "waiting",
+        waiting.to_string(),
+        if waiting > 0 { "b-needs" } else { "b-done" },
+        format!("{} nightly, {} asks", n.nightly, n.asks),
+    );
+    if waiting > 0 {
+        let home = Link::to(Kind::Tab, "home").href();
+        waits.sub.push(Run::new(", ", Tone::Dim));
+        waits.sub.push(Run::link("Home answers them", home));
+    }
     Part::Tiles {
         tiles: vec![
             tile(
@@ -124,13 +149,17 @@ fn tiles(rec: &Value) -> Part {
                 "c1",
                 format!("{} repo(s)", n.repos),
             ),
-            tile("open", n.open.to_string(), "b-working", String::new()),
             tile(
-                "waiting",
-                waiting.to_string(),
-                if waiting > 0 { "b-needs" } else { "b-done" },
-                format!("{} nightly, {} asks", n.nightly, n.asks),
+                "open",
+                n.open.to_string(),
+                "b-working",
+                if old > 0 {
+                    format!("{old} older than {OPEN_DAYS} days")
+                } else {
+                    String::new()
+                },
             ),
+            waits,
             tile("sessions", sessions, "c3", "with token use that day".into()),
         ],
     }

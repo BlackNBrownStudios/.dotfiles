@@ -86,6 +86,37 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
 }
 
 #[test]
+fn the_open_tile_counts_the_old_prs_and_waiting_links_home() {
+    let mut rec = record();
+    let pr = |at: &str| json!({"repo": "x", "updated_at": at});
+    rec["open"] = json!([
+        pr("2026-11-03T09:00:00Z"),
+        pr("2026-10-20T09:00:00Z"),
+        pr("2026-10-01T09:00:00Z")
+    ]);
+    let tiles = |rec: &Value, now: i64| {
+        let g = merges_by_hour(rec, &chrono::Utc);
+        let p = serde_json::to_value(day(Some(rec), &g, now)).unwrap();
+        p[0]["parts"][0]["tiles"].clone()
+    };
+    let t = tiles(&rec, NOW);
+    let open = t[1].to_string();
+    assert!(open.contains("2 older than 7 days"), "{open}");
+    let waits = t[2]["sub"].to_string();
+    assert!(
+        waits.contains("Home answers them") && waits.contains("#home"),
+        "{waits}"
+    );
+    // A past day keeps the count it had: its age is measured from when it was gathered.
+    assert_eq!(tiles(&rec, NOW + 60 * 86_400)[1], t[1]);
+    rec["waiting"] = json!({});
+    rec["open"] = json!([]);
+    let none = tiles(&rec, NOW);
+    assert!(!none[1].to_string().contains("older"));
+    assert!(!none[2].to_string().contains("#home"));
+}
+
+#[test]
 fn a_past_day_says_it_is_past_and_no_record_says_who_writes_one() {
     let mut r = record();
     r["live"] = false.into();
