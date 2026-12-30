@@ -446,8 +446,8 @@ fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     }
     match list {
         Some((e, ns)) if needs_tail(&bb[e..]) => Ok(ns),
-        _ if body.contains('-') => Err(format!("phase {n}: (after {body}) holds a range this cannot read; a run of one phase's sub-phases is written (after 13a-13e; needs <result>), any other range lists each phase: (after 1, 2, 3; needs <result>)")),
-        _ => Err(format!("phase {n}: (after {body}) does not parse; write (after N; needs <result>) or (after N, M; needs <result>))")),
+        Some((e, _)) if bb[e..].starts_with(b"-") => Err(format!("phase {n}: (after {body}) holds a range this cannot read; a run of one phase's sub-phases is written (after 13a-13e; needs <result>), any other range lists each phase: (after 1, 2, 3; needs <result>)")),
+        _ => Err(format!("phase {n}: (after {body}) does not parse; write (after N; needs <result>) or (after N, M; needs <result>)")),
     }
 }
 
@@ -1149,7 +1149,7 @@ mod tests {
         for bad in ["13e-13a", "1-3", "13-13e"] {
             let e = plan(bad).unwrap_err();
             assert!(
-                e.contains(&format!("(after {bad})")) && e.contains("a range"),
+                e.contains(&format!("(after {bad}; needs x)")) && e.contains("a range"),
                 "{e}"
             );
         }

@@ -6,6 +6,7 @@
 /// The sub-phase label (`P13a`) a row's text opens with, as plans.rs `sub_label` reads one.
 fn sub_phase_head(text: &str) -> Option<&str> {
     let word = text.split_whitespace().next()?;
+    let word = word.trim_end_matches([':', '.', ',', ')']);
     let digits = word.strip_prefix(['P', 'p'])?;
     let letter = digits.chars().last()?;
     let n = &digits[..digits.len() - letter.len_utf8()];
@@ -49,6 +50,7 @@ mod tests {
             "P13a (independent) pr-ci.sh in Rust #size/s",
             "p13b pr-ci",
             "P3c (after 3; needs x)",
+            "P13a: pr-ci.sh in Rust",
         ] {
             let why = refusal(t, true).unwrap_or_default();
             assert!(why.contains("agent-queue add --plan"), "{t}");
