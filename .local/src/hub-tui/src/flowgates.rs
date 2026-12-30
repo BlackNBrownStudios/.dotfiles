@@ -422,7 +422,10 @@ mod tests {
         assert!(s.contains("Held: load 5.1 over the 4.0 cap"), "{s}");
         let waiting = s.split_once("NOT TAKEN NOW").map_or("", |(_, w)| w);
         assert!(
-            waiting.lines().take(3).any(|l| l.contains("home/finance") && l.contains("off")),
+            waiting
+                .lines()
+                .take(3)
+                .any(|l| l.contains("home/finance") && l.contains("off")),
             "finance is off: {s}"
         );
         assert!(

@@ -316,7 +316,11 @@ fn day_keys(d: &crate::spend_history::DayView) -> Vec<Part> {
             hotkey: ", .",
         }));
     }
-    let opts = d.cuts.iter().map(|c| Opt::new(c, c, *c == d.cut_id)).collect();
+    let opts = d
+        .cuts
+        .iter()
+        .map(|c| Opt::new(c, c, *c == d.cut_id))
+        .collect();
     out.push(Part::Switch(Switch {
         label: "group",
         key: "g",
