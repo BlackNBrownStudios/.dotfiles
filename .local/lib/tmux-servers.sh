@@ -23,7 +23,7 @@ tmux_servers_all() {
 }
 
 # tmux_live_servers -- the servers that answer, by name, one per line. A socket file can outlive
-# its server, so only one that answers has-session counts. servers.sh lists worlds with it;
+# its server, so only one that answers has-session counts. tmx lists worlds with the same rule (agent-core tmux.rs);
 # worktree.sh needs it because a worktree's agent may be running on any of them.
 tmux_live_servers() {
   local s
