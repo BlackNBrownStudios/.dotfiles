@@ -205,6 +205,8 @@ struct Trees<'a> {
     dir: PathBuf,
     vendor: PathBuf,
     suites: BTreeSet<String>,
+    /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
+    changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
 }
 
@@ -242,7 +244,12 @@ fn has_bats(v: &Path) -> bool {
 
 impl<'a> Trees<'a> {
     // gate: none
-    fn new(c: &'a Ctx, conf: &'a Conf, suites: BTreeSet<String>) -> Gate<Trees<'a>> {
+    fn new(
+        c: &'a Ctx,
+        conf: &'a Conf,
+        suites: BTreeSet<String>,
+        changed: Vec<String>,
+    ) -> Gate<Trees<'a>> {
         let dir = conf.root.join(format!("overlay.{}", std::process::id()));
         sweep(&conf.root);
         if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
@@ -257,6 +264,7 @@ impl<'a> Trees<'a> {
             dir,
             vendor: PathBuf::new(),
             suites,
+            changed,
             seen: HashMap::new(),
         };
         let clone = |from: &str, to: &str| {
@@ -396,11 +404,16 @@ impl<'a> Trees<'a> {
             // With no link no suite runs, which reads as red.
             let _ = std::os::unix::fs::symlink(&self.vendor, &link);
         }
-        let reds: BTreeSet<String> = self
+        let mut reds: BTreeSet<String> = self
             .suites
             .iter()
             .flat_map(|s| self.suite(s, &rows))
             .collect();
+        reds.extend(calls::missing(
+            &self.dir.join("pub"),
+            &self.dir.join("priv"),
+            &self.changed,
+        )?);
         self.seen.insert(key, reds.clone());
         Ok(reds)
     }
@@ -779,7 +792,7 @@ fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
-/// main, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
+/// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
 /// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
@@ -831,7 +844,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &c.head,
         &base,
     )?;
-    let mut t = Trees::new(c, conf, suites)?;
+    let mut t = Trees::new(c, conf, suites, calls::changed(at, &base, &landed)?)?;
     // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
@@ -927,7 +940,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
     })?;
     let Some(ppr) = found else {
         // gate: al-overlay-gate
-        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing or one it drops is still listed: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
+        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, or a private file still calls a command it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
     };
     let (of, n) = ppr.rsplit_once('#').unwrap_or((&ppr, ""));
     let theirs = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
@@ -958,6 +971,8 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
     // gate: al-overlay-gate
     die(format!("overlay: #{pr} is red against private main {at} until {ppr} lands: {reds}; land it first (agent-land {n} --repo {of} --item {item} --partial), then re-run this landing"))
 }
+
+mod calls;
 
 #[cfg(test)]
 mod flow;

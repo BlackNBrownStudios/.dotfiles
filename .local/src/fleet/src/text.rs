@@ -1,9 +1,10 @@
 //! Shell idioms the ported bash read by, one copy for every tool: `$(cat f)`, the `none` an empty
 //! list prints, `grep -F` in bytes ([`find`]), a shell text read without its comments
-//! ([`uncomment`]), a name byte ([`ident`]), awk's records and a lab page's stage tag
-//! ([`head_tag`]).
+//! ([`uncomment`]), a name byte ([`ident`]), awk's records, a lab page's stage tag ([`head_tag`])
+//! and `echo` to a reader that may close early ([`say`]).
 
 use fleet_base::clock::c_space;
+use std::io::Write;
 use std::path::Path;
 
 /// `$(cat <path>)`: the file's text less its trailing newlines; `None` when it cannot be read.
@@ -93,6 +94,13 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
         i += 1;
     }
     Some(line)
+}
+
+/// `text` on stdout as the verb goes, so a later exit keeps what was said; a reader that closed early
+/// (`| head -1`) ends the write quietly, as SIGPIPE ended the bash.
+pub fn say(text: impl AsRef<[u8]>) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_ref()).and_then(|()| out.flush());
 }
 
 /// `[A-Za-z0-9_]`: a byte a shell or C name goes on with.

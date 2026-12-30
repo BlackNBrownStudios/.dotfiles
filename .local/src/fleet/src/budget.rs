@@ -7,6 +7,7 @@
 
 use crate::proof::{self, Env};
 use agent_core::shlib;
+use fleet_base::clock::today;
 use fleet_base::json;
 use fleet_base::var;
 use std::path::PathBuf;
@@ -20,10 +21,6 @@ fn env_or_default(k: &str, key: &str) -> String {
 
 fn state(env: &Env, name: &str) -> PathBuf {
     env.state_dir.join(name)
-}
-
-fn today() -> String {
-    fleet_base::clock::local_day(fleet_base::clock::now())
 }
 
 /// A whole number of 1 or more read from a file's text, as `[[ $n =~ ^[0-9]+$ ]]` takes it.
@@ -78,7 +75,7 @@ pub fn raise(env: &Env, name: &str) -> (String, String) {
 }
 
 /// awk's number of a string: its leading decimal, 0 for none.
-fn awk_num(s: &str) -> f64 {
+pub(crate) fn awk_num(s: &str) -> f64 {
     let s = s.trim_start();
     let end = s
         .char_indices()
