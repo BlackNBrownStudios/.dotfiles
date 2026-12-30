@@ -11,7 +11,6 @@
 //! - `chain-counts` and `pipeline-read`: chain_run.rs.
 //! - `models-section`: models_run.rs.
 //! - `kpi-now` and `scorecard-part`: kpi_run.rs.
-//! - `improve-live`, `improve-closes`, `improve-claim` and `improve-add`: fleet-triage's retro (src/triage/mod.rs).
 
 use super::io::{self, Cache};
 use super::reads;
@@ -33,7 +32,6 @@ pub fn answer(c: &Call) -> Option<i32> {
         .or_else(|| super::rules_run::op(c))
         .or_else(|| super::models_run::op(c))
         .or_else(|| super::kpi_run::op(c))
-        .or_else(|| crate::triage::op(c))
 }
 
 pub(super) fn cache(c: &Call) -> Result<Cache, String> {

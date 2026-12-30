@@ -135,7 +135,7 @@ fn outcomes_latest() -> Result<String, String> {
 }
 
 /// The newest outcome row of each session, whole (core.sh outcomes_newest).
-fn outcomes_newest() -> String {
+pub(crate) fn outcomes_newest() -> String {
     let Ok(dir) = conf::outcomes_dir() else {
         return String::new();
     };

@@ -1,6 +1,10 @@
 # shellcheck shell=bash
 # fleet-triage lib/triage.sh: Acts on reds: routes each to a fix item, files board rows (board_upsert), promotes a cause that keeps failing to an ask, retires fixed rows; the triage subcommand and its coverage, causes, route and backs modes.
-# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+# Function definitions only, and TRIAGE_WRITER; the entry point sources it (docs/architecture.md "Fleet code").
+
+# The writer fleet-bench's caused rows name (their origin), and the runner name notes must see to take that
+# --origin and to let it retire them.
+TRIAGE_WRITER=fleet-bench # mechanism: the runner name notes vouches an origin by, no operator choice
 
 # upsert_why <key> <priority tag> -> the priority reason (priority-reasons.tsv) of a triage row, by
 # its priority: a firing alert at #high is a firing-alert, which the board's daily cap never holds

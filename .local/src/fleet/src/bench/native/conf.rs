@@ -92,6 +92,7 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_CAL_MIN", "0.25"),
     ("BENCH_CAL_MAX", "4"),
     ("BENCH_GUARD_RECUR", "2"),
+    ("BENCH_GUARD_SEEN", "3"),
     ("TRIAGE_WATCH_AFTER", "1800"),
     // the merged PRs `sections` covers
     ("BENCH_SECTIONS_DAYS", "7"),

@@ -35,8 +35,13 @@ const READS: &[(&str, Read)] = &[
     ("acct_status", |_| {
         acct::cli::status_json().map_or((1, String::new()), |t| (0, t + "\n"))
     }),
-    ("outcome_lessons", |_| {
-        session_outcomes::lessons_cached_json().map_or((1, String::new()), |t| (0, t))
+    // `--seen` adds the lessons the dream sweep found again, which retro's guard rows read.
+    ("outcome_lessons", |a| match a {
+        [] => session_outcomes::lessons_cached_json(false).map_or((1, String::new()), |t| (0, t)),
+        [s] if s == "--seen" => {
+            session_outcomes::lessons_cached_json(true).map_or((1, String::new()), |t| (0, t))
+        }
+        _ => (2, String::new()),
     }),
     ("dispatch_holds", |_| {
         (0, dispatch::ladder::provider_holds())

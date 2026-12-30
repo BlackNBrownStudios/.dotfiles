@@ -41,6 +41,7 @@ pub use close::close_to_start;
 pub(super) use io::time_arg;
 pub use io::{json_lines, now, words};
 pub use kpi_run::kpi_now;
+pub(crate) use models_run::outcomes_newest;
 pub use ops::answer;
 pub use plan_links::plan_notes;
 pub use release::release_notes;

@@ -42,8 +42,6 @@ TRIAGE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # shellcheck source=../../lib/row-tags.sh
 . "$TRIAGE_DIR/../../lib/row-tags.sh"   # row_size_set: whether a row text already carries its size
 # shellcheck source=/dev/null
-. "$TRIAGE_DIR/lib/improve.sh"
-# shellcheck source=/dev/null
 . "$TRIAGE_DIR/lib/triage.sh"
 # shellcheck source=/dev/null
 . "$TRIAGE_DIR/lib/spent-asks.sh"
