@@ -610,7 +610,6 @@ impl State {
     }
 }
 
-/// `%Y%m%dT%H%M%S` in the local zone, once a run: every backup of a run sits under one stamp.
 /// Every directory ("/<dir>", "/" for $HOME) holding a manifest path, and the paths themselves.
 fn manifest_dirs(manifest: &[Entry]) -> (HashSet<String>, HashSet<String>) {
     let mut dirs: HashSet<String> = HashSet::new();
@@ -680,6 +679,7 @@ fn add_deleted_dirs(r: &str, range: &str, mine: &mut HashSet<String>) -> bool {
     true
 }
 
+/// `%Y%m%dT%H%M%S` in the local zone, once a run: every backup of a run sits under one stamp.
 fn stamp() -> String {
     crate::clock::local_stamp(crate::clock::now_f64() as i64).replacen('-', "T", 1)
 }
