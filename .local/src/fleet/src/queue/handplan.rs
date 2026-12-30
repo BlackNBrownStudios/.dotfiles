@@ -89,9 +89,8 @@ fn header(text: &str, store: &str, home: &str) -> Vec<Pair> {
                 vec![]
             }
         };
-        // A sub-phase (`3b`) is no number a tick can place.
         let ns: Vec<String> = mine.iter().map(|p| plan::n_text(&p.n)).collect();
-        if ns.is_empty() || ns.iter().any(|n| n.parse::<u64>().is_err()) {
+        if ns.is_empty() || ns.iter().any(|n| n.parse::<plan::Label>().is_err()) {
             return None;
         }
         Some(vec![pair("plan", &file), pair("phases", &ns.join(" "))])

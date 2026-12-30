@@ -80,6 +80,23 @@ impl std::fmt::Display for Label {
     }
 }
 
+impl From<u64> for Label {
+    fn from(n: u64) -> Self {
+        Label { n, sub: None }
+    }
+}
+
+impl std::str::FromStr for Label {
+    type Err = ();
+    /// `2` or `1b`, all of the word: the label a `--phase` or a `phases:` field names.
+    fn from_str(s: &str) -> Result<Self, ()> {
+        match label_at(s.as_bytes(), 0) {
+            Some((e, l)) if e == s.len() => Ok(l),
+            _ => Err(()),
+        }
+    }
+}
+
 impl Label {
     /// The label as plan_phase_list writes its `n`: a number, or a sub-phase's string.
     fn to_value(self) -> Value {
@@ -91,7 +108,7 @@ impl Label {
 }
 
 /// A phase's label from plan_phase_list's `n`: a whole number, or a sub-phase's `<digits><letter>`.
-fn n_label(n: &Value) -> Option<Label> {
+pub(crate) fn n_label(n: &Value) -> Option<Label> {
     match n {
         Value::Num(f) | Value::Lit(f, _) if f.fract() == 0.0 && *f >= 0.0 => Some(Label {
             n: *f as u64,

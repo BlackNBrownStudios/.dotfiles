@@ -7,6 +7,7 @@
 
 use crate::ere::{self, Ere};
 use crate::json::{self, Value};
+use crate::queue::plan::Label;
 use crate::text::records;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -235,8 +236,8 @@ pub fn phase_list_text(text: &str) -> Vec<Value> {
 
 /// How a caller names a box of a plan.
 pub enum Pick<'a> {
-    /// Its phase number, as `numbered` counts.
-    Number(u64),
+    /// Its phase label, as `numbered` counts: a number, or a sub-phase's `1b`.
+    Label(Label),
     /// Its words: the lines with the same `P<n>` label when they open with one, whatever the rest
     /// now says, else the lines they start, a row mark in neither.
     Named(&'a str),
@@ -245,9 +246,9 @@ pub enum Pick<'a> {
 /// Each `## Phases` line `pick` names, ticked or not: its line number from 0, its mark and name.
 pub fn picked<'a>(text: &'a str, pick: &Pick) -> Vec<(usize, u8, &'a str)> {
     match pick {
-        Pick::Number(n) => checklist(text)
+        Pick::Label(l) => checklist(text)
             .zip(numbered(&phases_text(text, false)))
-            .filter(|(_, p)| p.at("n").as_f64() == Some(*n as f64))
+            .filter(|(_, p)| crate::queue::plan::n_label(p.at("n")) == Some(*l))
             .map(|(line, _)| line)
             .collect(),
         Pick::Named(words) => checklist(text)
@@ -275,8 +276,8 @@ pub fn boxed(text: &[u8], row: usize, mark: u8, note: &str) -> Vec<u8> {
 
 /// The line of the open phase numbered `n`; none when no line, or two, carry that number, the one
 /// that does is not open, or the plan is superseded.
-pub fn open_row(text: &str, n: u64) -> Option<usize> {
-    match picked(text, &Pick::Number(n))[..] {
+pub fn open_row(text: &str, n: impl Into<Label>) -> Option<usize> {
+    match picked(text, &Pick::Label(n.into()))[..] {
         [(row, b' ', _)] if !superseded_text(text) => Some(row),
         _ => None,
     }

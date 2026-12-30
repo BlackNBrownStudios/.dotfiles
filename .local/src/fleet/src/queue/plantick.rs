@@ -10,6 +10,7 @@
 //! for a box whose taken rows other work closed ([`tick_taken`]).
 
 use super::addops::die;
+use super::plan;
 use super::planfile;
 use super::planscan::{self, Landed};
 use super::setverbs;
@@ -132,7 +133,7 @@ pub(super) fn settled(
         let Some((n, (mark, note, why))) = phase_n(&p).zip(settle_of(&p, closed)) else {
             continue;
         };
-        let Found::Open(at) = find(&read, &Pick::Number(n), &note) else {
+        let Found::Open(at) = find(&read, &Pick::Label(n), &note) else {
             continue;
         };
         let verb = match (mark, dry) {
@@ -148,12 +149,9 @@ pub(super) fn settled(
     (said, changed.then_some(out))
 }
 
-/// The number of a phase a box can be found by: none for a sub-phase's label.
-fn phase_n(p: &Value) -> Option<u64> {
-    match p.at("n") {
-        Value::Num(_) | Value::Lit(..) => p.at("n").as_f64().map(|n| n as u64),
-        _ => None,
-    }
+/// The label of a phase a box can be found by: its number, or a sub-phase's `1b`.
+fn phase_n(p: &Value) -> Option<plan::Label> {
+    plan::n_label(p.at("n"))
 }
 
 /// How an open phase settles on `closed`, as [`settled`] says: `(box mark, note after its line, why)`.
@@ -499,17 +497,42 @@ mod tests {
         let p2 = Found::Open(2);
         assert_eq!(find(PLAN, &Pick::Named("P2 b"), "o/r#42"), p2);
         assert_eq!(find(PLAN, &Pick::Named("p2 reworded"), "o/r#42"), p2);
-        assert_eq!(find(PLAN, &Pick::Number(2), "o/r#42"), p2);
+        assert_eq!(find(PLAN, &Pick::Label(2.into()), "o/r#42"), p2);
         assert_eq!(find(PLAN, &Pick::Named("c too"), "#42"), Found::Open(4));
         assert_eq!(find(PLAN, &Pick::Named("c"), "#42"), Found::Unnamed(2));
         assert_eq!(find(PLAN, &Pick::Named("gone"), "#42"), Found::Unnamed(0));
-        assert_eq!(find(PLAN, &Pick::Number(9), "#42"), Found::Unnamed(0));
+        assert_eq!(find(PLAN, &Pick::Label(9.into()), "#42"), Found::Unnamed(0));
+    }
+
+    #[test]
+    fn a_sub_phase_box_is_found_and_settled_by_its_label() {
+        let t = "## Phases\n- [x] P1 a\n- [ ] P1b sub <!-- row:gm-5 -->\n- [ ] P2 b\n";
+        assert_eq!(
+            find(t, &Pick::Label("1b".parse().unwrap()), "#9"),
+            Found::Open(2)
+        );
+        assert_eq!(find(t, &Pick::Label(1.into()), "#9"), Found::Shut);
+        let closed = HashMap::from([(
+            "gm-5".to_string(),
+            Close::Done {
+                proof: "o/r#12".into(),
+                word: false,
+            },
+        )]);
+        let (said, new) = settled(t.as_bytes(), "/x/p.md", &closed, false);
+        assert_eq!(
+            said,
+            ["ticked phase 1b of p.md: its row gm-5 closed (o/r#12)"]
+        );
+        let new = String::from_utf8(new.unwrap()).unwrap();
+        assert!(new.contains("- [x] P1b sub"), "{new}");
+        assert!(new.contains("- [ ] P2 b"), "{new}");
     }
 
     #[test]
     fn a_ticked_box_is_ours_only_with_this_prs_number() {
         assert_eq!(find(PLAN, &Pick::Named("P1 a"), "#4"), Found::Ours);
-        assert_eq!(find(PLAN, &Pick::Number(1), "o/r#4"), Found::Ours);
+        assert_eq!(find(PLAN, &Pick::Label(1.into()), "o/r#4"), Found::Ours);
         // NEGATIVE CONTROL: another PR's tick, one whose number only starts the same, and a `[-]`
         assert_eq!(find(PLAN, &Pick::Named("P1 a"), "#42"), Found::Shut);
         assert!(!names_pr("a (o/r#42)", "o/r#4"));
