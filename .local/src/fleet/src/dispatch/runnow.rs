@@ -4,9 +4,12 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); each reads the queue
 //! items as JSON on stdin, as `jq -s` did, and refuses a stdin that does not parse, as jq failed:
 //! pass-order --now N --fresh-h H            the items in the order a pass tries them, one JSON line each (queue.sh pass_order)
+//! run-now-label < item                      `urgent` or `ask`, the word the run log names an item that runs now by (queue.sh prep_floor)
+//! item-without [--slug S] [--slugs-file F] [--items-file F] < items   the items whose slug none of those name (queue.sh round_picks, claude_only_skip)
+//! round-pool --pick S [--reserved R] < pool the pool behind the pick S: the items after it and the one R reserved units for (queue.sh round_picks)
 
-use super::op::{lines, Ops};
-use crate::call::{whole, Call};
+use super::op::{item, lines, text_out, Ops};
+use crate::call::{need, whole, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::queue::order::{chain_high, human_ask, str_or_empty};
@@ -32,6 +35,52 @@ pub(crate) fn fresh_ask(it: &Value, now: i64, h: f64) -> Result<bool, String> {
 /// ASK_JQ's `runs_now`: what reserves run units: urgent, or a fresh ask.
 pub(crate) fn runs_now(it: &Value, now: i64, h: f64) -> Result<bool, String> {
     Ok(it.at("priority").as_str() == Some("urgent") || fresh_ask(it, now, h)?)
+}
+
+/// `urgent` or `ask`: the word the run log names an item that runs now by.
+pub(crate) fn runs_now_label(it: &Value) -> &'static str {
+    if it.at("priority").as_str() == Some("urgent") {
+        "urgent"
+    } else {
+        "ask"
+    }
+}
+
+/// The slugs a call names: `--slug`, and the lines of `--slugs-file` and the items of `--items-file`.
+fn named(c: &Call) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = c.flag("--slug").map(String::from).into_iter().collect();
+    if let Some(f) = c.flag("--slugs-file") {
+        // no file is none named, as the awk read that fed it was `2>/dev/null`
+        let text = std::fs::read_to_string(f).unwrap_or_default();
+        out.extend(text.lines().filter(|l| !l.is_empty()).map(String::from));
+    }
+    if let Some(f) = c.flag("--items-file") {
+        let text = c.read_file("--items-file", f)?;
+        out.extend(json::slurp(&text, f)?.iter().map(|i| i.at("slug").text()));
+    }
+    Ok(out)
+}
+
+/// `select(.slug as $s | any($d[]; .slug == $s) | not)`: the items none of `gone` names.
+pub(crate) fn item_without<'a>(items: &'a [Value], gone: &[String]) -> Vec<&'a Value> {
+    items
+        .iter()
+        .filter(|it| !gone.contains(&it.at("slug").text()))
+        .collect()
+}
+
+/// round_picks' pool once `pick` is taken: the items behind it, and the one `reserved` units for;
+/// with `pick` not in the pool, every item but it.
+pub(crate) fn round_pool<'a>(pool: &'a [Value], pick: &str, reserved: &str) -> Vec<&'a Value> {
+    let at = pool.iter().position(|it| it.at("slug").text() == pick);
+    pool.iter()
+        .enumerate()
+        .filter(|(i, it)| {
+            let slug = it.at("slug").text();
+            slug != pick && (at.is_none_or(|k| *i > k) || slug == reserved)
+        })
+        .map(|(_, it)| it)
+        .collect()
 }
 
 /// `(" " + (.tags // "") + " ") | contains(" <t> ")`: a tags string that is no string is jq's error.
@@ -161,10 +210,40 @@ fn fresh(c: &Call) -> Result<(i64, f64), String> {
     Ok((whole(c, "--now")?, whole(c, "--fresh-h")?))
 }
 
-pub(crate) const OPS: &Ops = &[("pass-order", &["--now", "--fresh-h"], 0, |c| {
-    let (now, h) = fresh(c)?;
-    lines(pass_order(&slurp(&c.stdin_text()?)?, now, h)?)
-})];
+pub(crate) const OPS: &Ops = &[
+    ("pass-order", &["--now", "--fresh-h"], 0, |c| {
+        let (now, h) = fresh(c)?;
+        lines(pass_order(&slurp(&c.stdin_text()?)?, now, h)?)
+    }),
+    ("run-now-label", &[], 0, |c| {
+        Ok(text_out(runs_now_label(&item(c)?)))
+    }),
+    (
+        "item-without",
+        &["--slug", "--slugs-file", "--items-file"],
+        0,
+        |c| {
+            let items = slurp(&c.stdin_text()?)?;
+            let gone = named(c)?;
+            lines(
+                item_without(&items, &gone)
+                    .iter()
+                    .map(|i| i.to_json())
+                    .collect(),
+            )
+        },
+    ),
+    ("round-pool", &["--pick", "--reserved"], 0, |c| {
+        let pool = slurp(&c.stdin_text()?)?;
+        let reserved = c.flag("--reserved").unwrap_or_default();
+        lines(
+            round_pool(&pool, need(c, "--pick")?, reserved)
+                .iter()
+                .map(|i| i.to_json())
+                .collect(),
+        )
+    }),
+];
 
 #[cfg(test)]
 mod tests {
@@ -286,6 +365,60 @@ mod tests {
         );
         // NEGATIVE CONTROL: with no ask window the normal ask is not starved
         assert_eq!(starved_items(&q, &cut, NOW, 0.0).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_run_log_names_an_item_that_runs_now_urgent_or_ask() {
+        assert_eq!(
+            runs_now_label(&parse(r#"{"priority":"urgent"}"#).unwrap()),
+            "urgent"
+        );
+        // NEGATIVE CONTROL: any other priority is the human's ask
+        assert_eq!(
+            runs_now_label(&parse(r#"{"priority":"high"}"#).unwrap()),
+            "ask"
+        );
+        assert_eq!(runs_now_label(&Value::Null), "ask");
+    }
+
+    #[test]
+    fn items_without_drops_each_named_slug_and_keeps_the_order() {
+        let q = items(&[r#"{"slug":"a"}"#, r#"{"slug":"b"}"#, r#"{"slug":"c"}"#]);
+        let left = |gone: &[&str]| -> Vec<String> {
+            let gone: Vec<String> = gone.iter().map(|s| s.to_string()).collect();
+            item_without(&q, &gone)
+                .iter()
+                .map(|i| i.at("slug").text())
+                .collect()
+        };
+        assert_eq!(left(&["b"]), ["a", "c"]);
+        assert_eq!(left(&["a", "c"]), ["b"]);
+        // NEGATIVE CONTROL: none named, or one not in the queue, drops nothing
+        assert_eq!(left(&[]), ["a", "b", "c"]);
+        assert_eq!(left(&["z"]), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn the_round_pool_is_what_follows_the_pick_and_the_item_that_reserved_units() {
+        let q = items(&[
+            r#"{"slug":"a"}"#,
+            r#"{"slug":"b"}"#,
+            r#"{"slug":"c"}"#,
+            r#"{"slug":"d"}"#,
+        ]);
+        let pool = |pick: &str, reserved: &str| -> Vec<String> {
+            round_pool(&q, pick, reserved)
+                .iter()
+                .map(|i| i.at("slug").text())
+                .collect()
+        };
+        assert_eq!(pool("b", ""), ["c", "d"]);
+        // the reserved item ahead of the pick stays
+        assert_eq!(pool("c", "a"), ["a", "d"]);
+        // NEGATIVE CONTROL: a pick outside the pool leaves every other item, and the reserved one
+        // is not the pick itself
+        assert_eq!(pool("z", ""), ["a", "b", "c", "d"]);
+        assert_eq!(pool("c", "c"), ["d"]);
     }
 
     #[test]
