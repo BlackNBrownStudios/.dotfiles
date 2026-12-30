@@ -83,7 +83,9 @@ pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>>
         .map(|p| (p, row_ids(&plans::phase_list(p))))
         .filter(|l| !l.1.is_empty())
         .collect();
-    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| f.board(ids))?;
+    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| {
+        f.board(&crate::planlinks::by_id(ids))
+    })?;
     let mut said = Vec::new();
     for (plan, _) in lists {
         match planfile::rewrite_bytes(plan, false, |text| Ok(settled(text, plan, &closed, false))) {
