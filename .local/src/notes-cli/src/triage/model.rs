@@ -11,7 +11,7 @@ const START: &str = "INBOX-TRIAGE-START";
 const END: &str = "INBOX-TRIAGE-END";
 
 /// Model text as one printable ASCII line of at most `width` characters, punctuation folded
-/// rather than dropped (`md_ascii`, then every other byte outside space..~ removed), cut at a
+/// rather than dropped (then every other byte outside space..~ removed), cut at a
 /// word's end, never inside one: a row cut mid-tag kept the stub (`#o` of `#of/<id>`) beside the
 /// whole tag the filer carries back (ar-12175). One word wider than `width` is cut at it.
 pub(super) fn clean(s: &str, width: usize) -> String {
@@ -189,7 +189,7 @@ impl Pass {
 }
 
 /// Run `cmd` over `prompt` (a file on its stdin) from a scratch directory: (exit, stdout, stderr).
-fn call(cmd: &[String], template: &Path, prompt: &[u8]) -> (i32, String, String) {
+pub(super) fn call(cmd: &[String], template: &Path, prompt: &[u8]) -> (i32, String, String) {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let base = std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, PathBuf::from);
@@ -229,6 +229,11 @@ mod tests {
         assert_eq!(clean("a \u{2014} b\u{2026} \u{e9}x", 100), "a  -  b... x");
         assert_eq!(clean("abcdef", 3), "abc");
         assert_eq!(clean("two\nlines\ttab", 100), "twolinestab");
+        let arrow = clean("left\u{2014}right and a \u{2192} arrow", 100);
+        assert_eq!(arrow, "left - right and a -> arrow");
+        let s = "curly \u{2018}quotes\u{2019} an ellipsis\u{2026} a bullet \u{2022} a middot \u{b7} a \u{e9}";
+        let want = "curly 'quotes' an ellipsis... a bullet - a middot - a ";
+        assert_eq!(clean(s, 100), want);
     }
 
     #[test]

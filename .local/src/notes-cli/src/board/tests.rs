@@ -646,7 +646,7 @@ fn a_row_carries_the_rank_fault_bit() {
 }
 
 // `unbriefed` is doctor's `no brief` test on one row (`needs_brief`), read by
-// `agentctl-inbox-plan --backfill`: an open agent row with no goal+check is unbriefed; a briefed
+// `notes inbox-plan --backfill`: an open agent row with no goal+check is unbriefed; a briefed
 // row, an exempt one, a closed one and a human-lane row are not.
 #[test]
 fn an_open_agent_row_with_no_brief_is_unbriefed() {

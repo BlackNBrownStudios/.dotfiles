@@ -44,7 +44,6 @@ AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
 # overlay (lab-sync's regen-project-index.sh), so this suite is where the grammar is pinned.
 LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
 # The shared markdown renderer every preview pane goes through, same reason again.
-MD_RENDER_LIB="$REPO_ROOT/.local/lib/md-render.sh"
 # The merge-proof gate. Its OTHER consumer is the private overlay's `ticket` CLI, so
 # this suite is where the git-graph contract is pinned -- the private side has no bats
 # tier of its own, and an unpinned gate is one nobody notices going soft.
@@ -64,7 +63,7 @@ PLAN_PHASES_LIB="$REPO_ROOT/.local/lib/plan-phases.sh"
 FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -431,7 +430,7 @@ sandbox_deployed() {
   # sandbox_init rewrites $HOME -- so without this the source silently no-ops and a
   # test asserting on proof output sees an empty file rather than a failure.
   mkdir -p "$HOME/.local/lib"
-  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,md-render,agent-merge-proof,git-release,md-splice,plan-phases}.sh "$HOME/.local/lib/"
+  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,agent-merge-proof,git-release,md-splice,plan-phases}.sh "$HOME/.local/lib/"
 
   export AGENTCTL_CONF_DIR="$HOME/.config/agentctl/agents"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"

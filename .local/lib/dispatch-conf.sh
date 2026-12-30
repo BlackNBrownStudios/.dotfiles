@@ -2,7 +2,7 @@
 # dispatch-conf.sh - the one reading of fleet-dispatch.conf, so every tool agrees on what a key holds:
 # fleet-dispatch's dispatch_conf_load reads live `dispatch.*` settings ahead of their conf lines through
 # dispatch_conf_pairs (fleet's dispatch_conf.rs reads the same for the native verbs). The off list is the project
-# pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off), which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
+# pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off), which fleet-dispatch reads here; agentctl-release-cut and fleet-bench read them through fleet's switches.rs. dispatch_off_project is the shell's one match on it.
 
 
 # dispatch_conf_pairs <conf> -> one KEY=VALUE line per live dispatch.* override (`settings set dispatch.<NAME>`,
@@ -38,19 +38,4 @@ dispatch_switches_off() {
   awk -F'\t' '$2 == "dispatch" && $3 == "off" { printf "%s%s", s, $1; s = " " }'
 }
 
-# dispatch_off_list -> the DISPATCH_OFF_PROJECTS value: the environment's when it is set (a test, a hand override),
-# else the pages' #dispatch/off tags; rc 1 when dispatch_switches cannot read them. agentctl-release-cut and
-# fleet-bench's PR classes (and its native watch reds, through fleet's switches.rs) read the list through this.
-dispatch_off_list() {
-  local sw
-  [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || { printf '%s\n' "$DISPATCH_OFF_PROJECTS"; return 0; }
-  sw=$(dispatch_switches) || return 1
-  dispatch_switches_off <<<"$sw"
-}
-
-# dispatch_off_project <list> <project> -> exit 0 when <project> is on <list>, a DISPATCH_OFF_PROJECTS value
-# (space-separated names); fleet-dispatch's off_project and agentctl-release-cut both match with this
-dispatch_off_project() {
-  [[ " $1 " == *" $2 "* ]]
-}
 # Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: dispatch

@@ -112,6 +112,8 @@ struct Cli {
 enum Cmd {
     /// The inbox-triage runner: route the outbox and file each sheet's `## Inbox`, and the `--priority` and `--link` board passes
     InboxTriage(triage::Args),
+    /// The inbox-plan runner: plan each Inbox line triage left for the planner and file it planned, or `--backfill` brief the open agent rows
+    InboxPlan(triage::plan::Args),
     /// Create today's daily note (idempotent), then link refs + backlogs
     Today {
         /// Create today's note for EVERY configured profile, not just the active one
@@ -1422,6 +1424,9 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Cmd::InboxTriage(a) = &cli.cmd {
         std::process::exit(triage::run(a));
+    }
+    if let Cmd::InboxPlan(a) = &cli.cmd {
+        std::process::exit(triage::plan::run(a));
     }
     if let Some(done) = profile_free(&cli.cmd) {
         return done;

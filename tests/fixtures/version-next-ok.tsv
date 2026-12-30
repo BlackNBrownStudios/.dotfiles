@@ -1,5 +1,5 @@
 # May a sheet hold this version beside the shipped tag? <yes|no> TAB <shipped> TAB <version>
-# Read by tests/unit/git_release.bats (git_version_next_ok) and the fleet crate (release_state/tags.rs version_next_ok).
+# Read by the fleet crate (release_state/tags.rs version_next_ok).
 # No: at or below the tag, two minors up, a major that skips minor 0, no version.
 yes	v1.2.3	v1.2.4
 yes	v1.2.3	v1.2.9

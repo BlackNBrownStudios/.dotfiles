@@ -283,6 +283,16 @@ path = "src/bin/quarantine-expiry.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agentctl-release-cut"
+path = "src/bin/agentctl-release-cut.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl-wave-roll"
+path = "src/bin/agentctl-wave-roll.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "project-map"
 path = "src/bin/project-map.rs"
 required-features = ["front"]

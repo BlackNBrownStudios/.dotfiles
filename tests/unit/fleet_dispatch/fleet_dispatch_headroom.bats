@@ -477,8 +477,7 @@ load 'main'
 
   run walk_store t3 ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pay null,pg-3 true,schema null'
-  run dispatch_off_project "$DISPATCH_OFF_PROJECTS" finance
-  assert_success
+  [[ " $DISPATCH_OFF_PROJECTS " == *" finance "* ]]
 }
 
 @test "tier3 gate: a tier-3 row is never a day pick, even with a dispatch verdict: the tier-3 gate queues it" {

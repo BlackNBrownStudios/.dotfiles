@@ -1018,7 +1018,7 @@ pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
 /// An agent-owned row `line` (`agent_sheet::owner`) with its own detail lines `details` needs a brief and carries
 /// none: not exempt (an epic, an ask row, a triage red) and no `goal:` plus `check:` or `item:`
 /// line. The one test behind doctor's `no brief` count and the board feed's `unbriefed`, which
-/// `agentctl-inbox-plan --backfill` selects on. The caller checks that the row is open.
+/// `notes inbox-plan --backfill` selects on. The caller checks that the row is open.
 pub(crate) fn needs_brief(line: &str, details: &[String]) -> bool {
     !is_brief_exempt(line) && !has_brief(details)
 }

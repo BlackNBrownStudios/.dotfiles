@@ -1,6 +1,6 @@
 //! The tag reads release-state's native verbs and fleet-bench's release link make: git-release.sh's
 //! read rules (`git_tags`, `git_latest_tag`, `git_product_tag`,
-//! `git_version_next_ok`, `_gr_subjects`) run as the same git, as a program; [`prev_tag`],
+//! `_gr_subjects`) run as the same git, as a program; [`prev_tag`],
 //! [`tag_at`] and [`tag_changes`] are this file's alone since refresh left bash. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
 //! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
 //! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
@@ -122,6 +122,11 @@ pub fn tag_version(tag: &str) -> &str {
     v.strip_prefix('v').unwrap_or(v)
 }
 
+/// `vX.Y.Z` exactly, the shape a release tag names.
+pub fn release(v: &str) -> bool {
+    Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
+}
+
 /// `git_version_ge a b`: a's version is b's or above, by GNU `sort -V` (the last line of the two
 /// sorted is a's), ties of the version order broken as sort breaks them, by the locale's collation.
 pub fn version_ge(a: &str, b: &str) -> bool {
@@ -133,7 +138,7 @@ pub fn sort_v(a: &str, b: &str) -> std::cmp::Ordering {
     filevercmp(a.as_bytes(), b.as_bytes()).then_with(|| crate::ere::collate(a, b))
 }
 
-/// `git_version_next_ok`: whether `v` is above `shipped` and a version the project could ship next,
+/// Whether `v` is above `shipped` and a version the project could ship next,
 /// the same major at most one minor up, or the next major at minor 0. The fields are read as the
 /// shell reads them: a minor is the second dot field (the whole version with no dot), and one that
 /// is no number is no next version.
@@ -324,6 +329,25 @@ pub fn tags(repo: &str, name: &str, scoped: bool, given: &str) -> Vec<String> {
     }
     let g = tag_glob(repo, name, scoped, given);
     tag_lines(repo, &pats(&g), &["--sort=-v:refname"]).unwrap_or_default()
+}
+
+/// `git_tags_since`: the project's tags created on day `since` (YYYY-MM-DD) or after, lowest version
+/// first; none with no `since`.
+pub fn tags_since(repo: &str, name: &str, scoped: bool, given: &str, since: &str) -> Vec<String> {
+    if !has_git(repo) || since.is_empty() {
+        return Vec::new();
+    }
+    let g = tag_glob(repo, name, scoped, given);
+    let fmt = [
+        "--sort=v:refname",
+        "--format=%(refname:short) %(creatordate:short)",
+    ];
+    let rows = tag_lines(repo, &pats(&g), &fmt).unwrap_or_default();
+    rows.iter()
+        .filter_map(|l| l.split_once(' ').or(Some((l, ""))))
+        .filter(|(_, day)| *day >= since)
+        .map(|(t, _)| t.to_string())
+        .collect()
 }
 
 /// `git_latest_tag` (a repo of its own) and `git_product_tag` (`scoped`): the highest tag of the
@@ -799,7 +823,7 @@ pub(super) mod tests {
 
     #[test]
     fn version_next_ok_is_a_patch_a_minor_or_the_next_major() {
-        // the table tests/unit/git_release.bats holds the shell's git_version_next_ok to, read here and
+        // the table tests/fixtures/version-next-ok.tsv, read here and
         // not embedded, so it is no input of the release binary
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),

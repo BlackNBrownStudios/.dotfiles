@@ -42,6 +42,46 @@ fn token_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("forgejo-token"))
 }
 
+/// so_forgejo_git_env: with a bot token on file (`$FORGEJO_TOKEN_FILE`, else `~/.config/forgejo/token`),
+/// the `GIT_CONFIG_*` pairs, after the caller's, that clear each of HOSTS' credential helpers and set
+/// one asking this checkout's forgejo-token; none without a token. Readers: stage_check's mirror fetch
+/// and wave-roll's tag fetch.
+pub(crate) fn token_git_env(hosts: &[&str]) -> Vec<(String, String)> {
+    let home = crate::var("HOME");
+    let token = crate::var_or(
+        "FORGEJO_TOKEN_FILE",
+        &format!("{home}/.config/forgejo/token"),
+    );
+    let has_token = std::fs::metadata(&token).is_ok_and(|m| m.len() > 0);
+    let Ok(local) = crate::front::local() else {
+        return Vec::new();
+    };
+    if hosts.is_empty() || !has_token {
+        return Vec::new();
+    }
+    let bin = local
+        .join("bin/forgejo-token")
+        .to_string_lossy()
+        .replace('\'', "'\\''");
+    let helper = format!("!f() {{ [ \"$1\" = get ] || return 0; t=$(FORGEJO_TOKEN_RBW=false '{bin}') || return 1; printf 'username=token\\npassword=%s\\n' \"$t\"; }}; f");
+    let n: usize = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let pairs = hosts.iter().flat_map(|h| {
+        let key = format!("credential.https://{h}.helper");
+        [(key.clone(), String::new()), (key, helper.clone())]
+    });
+    let mut env: Vec<(String, String)> = (n..)
+        .zip(pairs)
+        .flat_map(|(i, (k, v))| {
+            [
+                (format!("GIT_CONFIG_KEY_{i}"), k),
+                (format!("GIT_CONFIG_VALUE_{i}"), v),
+            ]
+        })
+        .collect();
+    env.push(("GIT_CONFIG_COUNT".into(), (n + env.len() / 2).to_string()));
+    env
+}
+
 /// A failed forge read: its why on stderr (newline-ended), its exit code.
 pub(crate) fn fail(f: Fail) -> i32 {
     eprint!("{}", f.err);

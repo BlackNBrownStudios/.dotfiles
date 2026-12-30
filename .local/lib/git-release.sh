@@ -43,7 +43,6 @@
 #   git_tag_date      <repo> <tag>                                   -> YYYY-MM-DD
 #   git_version_ge    <a> <b>                                        -> 0 when a >= b
 #   git_version_max   < versions                                     -> the highest line
-#   git_version_next_ok <shipped> <v>                                -> 0 when v is a plausible next open version
 #   git_open_prs      <repo> [title-regex] [limit]                   -> N "#num title" lines
 #
 # A glob is space-separated patterns; one that starts with `!` subtracts (_gr_pats).
@@ -92,21 +91,6 @@ git_version_ge() {
   local a b
   a="$(git_tag_version "$1")" b="$(git_tag_version "$2")"
   [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -1)" = "$a" ]
-}
-
-# git_version_next_ok <shipped> <v> - true when <v> is above <shipped> and a version the
-# project could ship next: the same major at most one minor up, or the next major at minor 0.
-# The sheet's `Version:` is the next open version, so this is what it may hold beside its
-# tag (agentctl-wave-roll's pick; fleet-bench's version_tag_drift reads its Rust twin, `version_next_ok` in
-# .local/src/fleet/src/release_state/tags.rs, which a change here changes in the same PR). 2026-10-25 a stray
-# `v1.16.0 (planned)` on an app tagged v0.4.0 was promoted, and the sheet ran so far ahead of
-# its tags that no tag could ever roll it again.
-git_version_next_ok() {
-  local s v sa sb va vb
-  s="$(git_tag_version "$1")" v="$(git_tag_version "$2")"
-  [ "$s" != "$v" ] && git_version_ge "$v" "$s" || return 1
-  sa="${s%%.*}" sb="$(cut -d. -f2 <<<"$s")" va="${v%%.*}" vb="$(cut -d. -f2 <<<"$v")"
-  { [ "$va" = "$sa" ] && [ "$vb" -le $((sb + 1)) ]; } || { [ "$va" = $((sa + 1)) ] && [ "$vb" = 0 ]; }
 }
 
 # git_version_max < versions -> the highest, as given (`v1.10.0` beats `v1.9.3`). Bare versions

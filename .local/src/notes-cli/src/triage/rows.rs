@@ -157,7 +157,7 @@ fn no_parent(text: &str) -> String {
 /// The id the line's own last `#of/<id>` names, when that is an open row of `p`, epic or not: a
 /// session splitting an L row files its children under it, and the model, told to pick only epics,
 /// would drop the link (epic_checked), leaving the L row looking unsplit to dispatch.
-fn own_parent(line: &str, p: &str, board: &Value) -> Option<String> {
+pub(super) fn own_parent(line: &str, p: &str, board: &Value) -> Option<String> {
     let id = parent_word(line);
     let rows = board["rows"].as_array().into_iter().flatten();
     let open =
@@ -265,5 +265,321 @@ mod tests {
             "epic(a): b #of/ar-1"
         );
         assert!(unparented(&["a #of/x".into(), "b".into()]) && !unparented(&["a #of/x".into()]));
+    }
+    // The ported cases of the old tests/unit/inbox_epics.bats, on its board.
+    fn board() -> Value {
+        json!({"rows": [
+            {"id": "gm-1", "project": "game", "type": "epic", "state": "open", "text": "epic(ui): menus"},
+            {"id": "gm-2", "project": "game", "type": "epic", "state": "done", "text": "epic(ui): old"},
+            {"id": "gm-3", "project": "game", "type": "fix", "state": "open", "text": "fix(ui): a row"},
+            {"id": "ap-1", "project": "app", "type": "epic", "state": "doing", "text": "epic(api): auth"},
+            {"id": null, "project": "app", "type": "epic", "state": "open", "text": "epic(api): no id"}]})
+    }
+
+    fn rc(row: &str, p: &str, line: &str) -> String {
+        let b = board();
+        let l = list();
+        row_checked(
+            row,
+            p,
+            &super::super::link::epics_open(&b),
+            line,
+            &b,
+            Some(&l),
+        )
+    }
+
+    #[test]
+    fn only_open_epics_with_an_id_are_listed_and_own_parent_is_an_open_row_of_the_project() {
+        let lines: Vec<String> = super::super::link::epics_open(&board())
+            .into_iter()
+            .map(|e| e.line)
+            .collect();
+        assert_eq!(
+            lines,
+            ["gm-1\tgame\tepic(ui): menus", "ap-1\tapp\tepic(api): auth"]
+        );
+        let own = |l: &str| own_parent(l, "game", &board());
+        assert_eq!(
+            own("feat(ui): a child #of/gm-3 #size/s").as_deref(),
+            Some("gm-3")
+        );
+        assert_eq!(own("feat(ui): a child #of/gm-1").as_deref(), Some("gm-1"));
+        for id in ["gm-2", "gm-404", "ap-1"] {
+            assert_eq!(own(&format!("feat(ui): a child #of/{id}")), None);
+        }
+        assert_eq!(own("feat(ui): no parent at all"), None);
+    }
+
+    #[test]
+    fn a_split_row_goes_under_the_lines_parent_and_carries_its_after_and_drops_pts() {
+        let line = "feat(ui): the stage cells #of/gm-3 #agent";
+        assert_eq!(
+            rc("feat(ui): show the cells #size/s #of/gm-1", "game", line),
+            "feat(ui): show the cells #size/s #of/gm-3"
+        );
+        assert_eq!(
+            rc("feat(ui): show the legend #size/s", "game", line),
+            "feat(ui): show the legend #size/s #of/gm-3"
+        );
+        assert_eq!(rc("", "game", line), "");
+        assert_eq!(
+            rc("epic(ui): a new pass #of/gm-1", "game", line),
+            "epic(ui): a new pass #of/gm-1"
+        );
+        assert_eq!(
+            rc(
+                "feat(ui): show the cells #of/gm-1",
+                "game",
+                "a line #of/gm-2"
+            ),
+            "feat(ui): show the cells #of/gm-1"
+        );
+        assert_eq!(
+            rc("feat(ui): show the cells #of/gm-3", "game", "a line"),
+            "feat(ui): show the cells"
+        );
+        assert_eq!(
+            rc(
+                "feat(ui): show the cells #pts/3 #size/m",
+                "game",
+                "feat(ui): the cells #pts/5"
+            ),
+            "feat(ui): show the cells #size/m"
+        );
+        assert_eq!(
+            rc(
+                "feat(ui): show the cells #size/m",
+                "game",
+                "feat(ui): the cells"
+            ),
+            "feat(ui): show the cells #size/m"
+        );
+        let line = "feat(ui): the stage cells #of/gm-3 #size/l #after/gm-9 #agent";
+        assert_eq!(
+            rc("feat(ui): show the cells #size/m", "game", line),
+            "feat(ui): show the cells #size/m #of/gm-3 #after/gm-9"
+        );
+        assert_eq!(
+            rc("feat(ui): show the legend #size/s", "game", line),
+            "feat(ui): show the legend #size/s #of/gm-3 #after/gm-9"
+        );
+        assert_eq!(
+            rc("feat(ui): show the cells #after/gm-9", "game", line),
+            "feat(ui): show the cells #after/gm-9 #of/gm-3"
+        );
+        assert_eq!(rc("", "game", line), "");
+    }
+
+    #[test]
+    fn the_lines_whole_gates_are_kept_and_quoted_or_partial_ones_are_not() {
+        let line = "fix(ci): own the entry to its end #at/2026-12-26/0900 #pr/org/repo/12 #hold/forge #agent";
+        assert_eq!(rc("fix(ci): prove the budget green #size/s", "game", line), "fix(ci): prove the budget green #size/s #at/2026-12-26/0900 #pr/org/repo/12 #hold/forge");
+        assert_eq!(
+            rc(
+                "fix(ci): b #at/2026-12-26/0900",
+                "game",
+                "fix(ci): b #at/2026-12-26/0900"
+            ),
+            "fix(ci): b #at/2026-12-26/0900"
+        );
+        assert_eq!(
+            rc(
+                "fix(ci): b",
+                "game",
+                "fix(ci): a row drops its #at/<date> or #at/. gate"
+            ),
+            "fix(ci): b"
+        );
+        let needs = "#agent #from/x-1 check(deploy): read the pods #high #at/2026-12-26/0900 #needs/cluster";
+        assert_eq!(
+            rc("check(deploy): read the pods #normal", "game", needs),
+            "check(deploy): read the pods #normal #at/2026-12-26/0900 #needs/cluster"
+        );
+        assert_eq!(
+            rc(
+                "fix(ci): b",
+                "game",
+                "fix(ci): a row drops its #needs/<x> or #needs/ tag, not `#needs/cluster`"
+            ),
+            "fix(ci): b"
+        );
+        for bad in [
+            "#at/2026-12-26",
+            "#at/2026-13-01/0900",
+            "#at/2500",
+            "#pr/12",
+            "#pr/org/repo",
+            "#hold/",
+            "`#hold/forge`",
+            "`wait #hold/forge`",
+            "`#at/0900 or #pr/o/r/1`",
+        ] {
+            assert_eq!(
+                rc(
+                    "fix(ci): b",
+                    "game",
+                    &format!("fix(ci): a row names {bad} in its words")
+                ),
+                "fix(ci): b",
+                "{bad}"
+            );
+        }
+        let clause = "fix(ci): wait (#pr/org/my.repo/12 #hold/forge), then #at/2026-12-26/0900, or #at/0930.";
+        assert_eq!(
+            rc("fix(ci): b", "game", clause),
+            "fix(ci): b #hold/forge #at/2026-12-26/0900 #at/0930"
+        );
+    }
+
+    #[test]
+    fn with_reason_prices_a_row_and_an_epic_takes_the_reason_alone() {
+        let l = list();
+        let w = |r: &str| with_reason(r, "#why/red-main", Some(&l));
+        assert_eq!(
+            w("fix(notes): file an epic(x) title as a row #normal"),
+            "fix(notes): file an epic(x) title as a row #why/red-main #high"
+        );
+        assert_eq!(
+            w("#agent epic(ui): menus #normal"),
+            "#agent epic(ui): menus #why/red-main"
+        );
+        assert_eq!(w("epic(ui): menus"), "epic(ui): menus #why/red-main");
+        assert!(!unparented(&[]));
+        assert!(!unparented(&[
+            "fix(ui): a #of/gm-3".into(),
+            "fix(ui): b #size/s #of/gm-1".into()
+        ]));
+    }
+
+    #[test]
+    fn epic_checked_keeps_only_an_open_epic_of_the_project() {
+        let e = super::super::link::epics_open(&board());
+        assert_eq!(
+            epic_checked("fix(ui): a bug #size/s #of/gm-1 #high", "game", &e),
+            "fix(ui): a bug #size/s #of/gm-1 #high"
+        );
+        for id in ["gm-404", "gm-2", "gm-3", "ap-1"] {
+            assert_eq!(
+                epic_checked(&format!("fix(ui): a bug #of/{id} #size/s"), "game", &e),
+                "fix(ui): a bug #size/s"
+            );
+        }
+        assert_eq!(
+            epic_checked("fix(ui): the * menu", "game", &[]),
+            "fix(ui): the * menu"
+        );
+        assert!(!epic_known("gm-1", "game", &[]) && !epic_known("", "game", &e));
+        assert_eq!(
+            parent_word("fix(ui): a bug #of/gm-1 #size/s #of/gm-5"),
+            "gm-5"
+        );
+        assert_eq!(parent_word("fix(ui): a bug #size/s"), "");
+        assert_eq!(
+            no_parent("fix(ui): a bug #of/gm-1 #size/s #of/gm-5"),
+            "fix(ui): a bug #size/s"
+        );
+    }
+
+    #[test]
+    fn a_cut_or_ambiguous_why_is_completed_or_dropped_and_the_lines_reason_wins() {
+        let line = "fix(ui): the cells flicker #agent";
+        assert_eq!(
+            rc("fix(ui): the cells flicker #why/runtim", "game", line),
+            "fix(ui): the cells flicker #why/runtime-fault"
+        );
+        assert_eq!(
+            rc("fix(ui): the cells flicker #why/ru #size/s", "game", line),
+            "fix(ui): the cells flicker #why/runtime-fault #size/s"
+        );
+        assert_eq!(
+            rc(
+                "fix(ui): the cells flicker #why/runtime_fault",
+                "game",
+                line
+            ),
+            "fix(ui): the cells flicker #why/runtime-fault"
+        );
+        let long = format!("fix(ui): {} #why/runtime-fault", "x".repeat(130));
+        let cut = &long[..150];
+        let head = &cut[..cut.rfind("#why/").unwrap()];
+        assert_eq!(rc(cut, "game", line), format!("{head}#why/runtime-fault"));
+        assert_eq!(
+            rc(
+                "fix(ui): a #why/f",
+                "game",
+                "fix(ui): a #why/requested #agent"
+            ),
+            "fix(ui): a #why/requested #high"
+        );
+        assert_eq!(
+            rc(
+                "fix(ui): a #why/no-such-reason",
+                "game",
+                "fix(ui): a #agent"
+            ),
+            "fix(ui): a"
+        );
+        assert_eq!(
+            rc("fix(ui): a #why/fault", "game", "fix(ui): a #why/requested"),
+            "fix(ui): a #why/fault"
+        );
+        assert_eq!(
+            rc("fix(ui): a #why/", "game", "fix(ui): a #why/requested"),
+            "fix(ui): a #why/requested #high"
+        );
+        assert_eq!(
+            rc("fix(ui): a #why/qu", "game", "fix(ui): a #agent"),
+            "fix(ui): a"
+        );
+        assert_eq!(
+            rc("fix(ui): a #why/fi", "game", "fix(ui): a #agent"),
+            "fix(ui): a"
+        );
+        assert_eq!(
+            rc("fix(ui): a", "game", "fix(ui): a #why/runtim"),
+            "fix(ui): a #why/runtime-fault #high"
+        );
+        assert_eq!(
+            rc("fix(ui): a #why/quick-fault", "game", "fix(ui): a"),
+            "fix(ui): a #why/quick-fault"
+        );
+        let line = "#agent #from/hc-2207 fix(ci): unity trees go unscheduled #size/m #why/red-main #of/hc-182 #high";
+        assert_eq!(
+            rc(
+                "fix(ci): unity trees go unscheduled #normal #size/m",
+                "home",
+                line
+            ),
+            "fix(ci): unity trees go unscheduled #size/m #why/red-main #high"
+        );
+        assert_eq!(
+            rc(
+                "feat(ui): a menu #HIGH #size/s",
+                "game",
+                "feat(ui): a menu #why/feature #normal"
+            ),
+            "feat(ui): a menu #size/s #why/feature #normal"
+        );
+        assert_eq!(
+            rc("fix(ui): a #low", "game", "fix(ui): a #why/runtim"),
+            "fix(ui): a #why/runtime-fault #high"
+        );
+        assert_eq!(
+            rc(
+                "fix(ui): a #size/s",
+                "game",
+                "fix(ui): a #why/red-main #high"
+            ),
+            "fix(ui): a #size/s #why/red-main #high"
+        );
+        assert_eq!(
+            rc(
+                "fix(ui): a #why/fault #normal",
+                "game",
+                "fix(ui): a #why/red-main #high"
+            ),
+            "fix(ui): a #why/fault #normal"
+        );
     }
 }

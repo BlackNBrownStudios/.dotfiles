@@ -9,7 +9,9 @@ use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
 use super::vague::first_word;
-use super::{field, run_cmd, stop_word, Args, Line, Pass, CALLS_RC_CAPPED, EX_NO_PROJECT, NAME};
+use super::{
+    field, run_cmd, stop_word, Args, Line, Pass, CALLS_RC_CAPPED, EX_NO_PROJECT, NAME, NOTES,
+};
 use anyhow::Result;
 use fleet::board_keys::BOARD_KEY_ERE;
 use fleet::ere::Ere;
@@ -565,8 +567,8 @@ impl Pass {
             self.say("notes ingest page failed");
         }
         // A row waits for its plan: the planner runs as its own unit, so intake never waits on it.
-        let _ = Command::new("agentctl-inbox-plan")
-            .arg("--kick")
+        let _ = Command::new(NOTES)
+            .args(["inbox-plan", "--kick"])
             .stdout(Stdio::null())
             .status();
         let handled =

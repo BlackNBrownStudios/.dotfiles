@@ -350,17 +350,6 @@ tag() { git -C "$REPO" tag "$1"; }
   assert_output $'v1.9.0\nv1.9.1\nv1.10.0'
 }
 
-@test "git_version_next_ok: above the tag and at most its next release" {
-  # the table the Rust twin is held to; its no rows are the negative controls
-  local want shipped v yes=0 no=0
-  while IFS=$'\t' read -r want shipped v; do
-    case "$want" in "#"*) continue ;; esac
-    run git_version_next_ok "$shipped" "$v"
-    if [ "$want" = yes ]; then assert_success; yes=$((yes + 1)); else assert_failure; no=$((no + 1)); fi
-  done < "$REPO_ROOT/tests/fixtures/version-next-ok.tsv"
-  [ "$yes" -gt 0 ] && [ "$no" -gt 0 ]
-}
-
 @test "git_checkout: a submodule is a checkout, a worktree of it or of a repo is not" {
   git_checkout "$REPO"
   commit "one"
