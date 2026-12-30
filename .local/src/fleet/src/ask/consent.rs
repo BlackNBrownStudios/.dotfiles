@@ -149,6 +149,36 @@ pub fn asks_for_one(a: &Ask) -> bool {
         && tail.is_some_and(|t| t.get(12..16) == Some(" of ") && t.ends_with(')'))
 }
 
+/// The PR an ask `post` made is for, as its token names it.
+fn pr_of(a: &Ask) -> Option<&str> {
+    if !asks_for_one(a) {
+        return None;
+    }
+    let (_, t) = a.get("context").rsplit_once("(change ")?;
+    t.get(16..t.len() - 1)
+}
+
+/// The ask that took over from OLD, an ask for one protected change, once its PR changed: the newest
+/// one `post` made for the same PR after it, None while there is none. A row gated on OLD follows it
+/// (fleet-dispatch's settle_answered_gates): a copy of OLD posed again would hold content the PR no
+/// longer has, and would be no yes to any (stand_in), ar-12346. Err when OLD is no such ask.
+pub fn successor(held: &[Ask], old: &Ask) -> Result<Option<String>, String> {
+    let id = old.get("id");
+    let pr = pr_of(old).ok_or_else(|| format!("{id} is no ask for one protected change"))?;
+    let at = |a: &Ask| crate::clock::epoch_of(a.get("created"));
+    let Some(since) = at(old) else {
+        return Ok(None);
+    };
+    let newer = held
+        .iter()
+        .filter(|a| a.get("id") != id && a.get("context").starts_with(OPENS))
+        .filter(|a| pr_of(a) == Some(pr))
+        .filter_map(|a| Some((at(a)?, a.get("id"))))
+        .filter(|(t, _)| *t > since)
+        .max_by_key(|(t, _)| *t);
+    Ok(newer.map(|(_, id)| id.to_string()))
+}
+
 /// A changed line's text with what a reader would not see spelled out: blanks at an end, tabs and runs
 /// of blanks (an ask is stored with them squeezed), control characters and any that is not ASCII.
 fn visible(l: &str) -> String {
@@ -275,7 +305,8 @@ fn all() -> Vec<Ask> {
 pub fn settled(of: &str, item: &str) {
     let held = all();
     if held.iter().any(|a| a.get("context").ends_with(&mark(of))) {
-        drop_older(&held, of);
+        // Moot: no answer is owed, so a row gated on the ask goes on without it (fleet-dispatch's cancelled_moot).
+        drop_older(&held, of, "moot: the PR changes no protected file now");
         lift(item, of);
     }
 }
@@ -314,7 +345,7 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
         ))),
         Stand::Unasked => {
             // A no covered the older content, so it holds this one no more.
-            drop_older(&held, c.of);
+            drop_older(&held, c.of, SUPERSEDED);
             lift(c.item, c.of);
             Err(match post(c) {
                 Ok(id) => Refused::Human(format!("{needs}: posted ask {id}. {THEN}")),
@@ -378,12 +409,15 @@ fn lift(item: &str, of: &str) {
     }
 }
 
-/// Drop the PR's open asks for content it no longer has: a yes to one would approve nothing, and a
-/// session holds one open ask, so it would refuse the new one.
-fn drop_older(held: &[Ask], of: &str) {
+/// Why an ask for content the PR no longer has is dropped before the ask for its new content is posted;
+/// a row gated on it follows that one (`successor`).
+const SUPERSEDED: &str = "superseded: the PR changed";
+
+/// Drop the PR's open asks, saying WHY: a yes to one would approve nothing, and a session holds one
+/// open ask, so it would refuse the new one.
+fn drop_older(held: &[Ask], of: &str, why: &str) {
     for a in held {
         if a.get("status") == "pending" && a.get("context").ends_with(&mark(of)) {
-            let why = "superseded: the PR changed";
             let _ = super::TOOL.call(&["drop", a.get("id"), why]).run();
         }
     }
@@ -393,10 +427,13 @@ fn drop_older(held: &[Ask], of: &str) {
 const APPROVE: &str = "this change merges";
 const HOLD: &str = "nothing merges and the PR stays open";
 
+/// How the context of every ask `post` makes starts, which a copy another tool posts again does not.
+const OPENS: &str = "A protected file is one an agent may change only with your yes";
+
 /// The ask's context, as it is stored.
 fn context(c: &Change) -> String {
     oneline(&format!(
-        "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work. Its lines (- old, + new): {}. {}",
+        "{OPENS}, because a wrong edit stops shared work. Its lines (- old, + new): {}. {}",
         shown(c.diff),
         token(c.diff, c.of)
     ))
@@ -494,6 +531,60 @@ mod tests {
         assert!(!ask("question", &end));
         assert!(!ask("approval", &format!("{end} and more")));
         assert!(!ask("approval", "it lands (change of plan)"));
+    }
+
+    #[test]
+    fn a_row_follows_the_newest_ask_its_pr_has_and_never_a_copy_or_another_prs() {
+        let ask = |id: &str, at: &str, ctx: &str| {
+            Ask::parse(&format!(
+                "id: {id}\nkind: approval\ncreated: {at}\ncontext: {ctx}\n"
+            ))
+        };
+        let of = |pr: &str, hex: &str| format!("{OPENS}, because. (change {hex} of {pr})");
+        let old = ask(
+            "A",
+            "2026-12-29T22:40:45-0800",
+            &of("o/r#8", "aaaaaaaaaaaa"),
+        );
+        let held = [
+            old.clone(),
+            ask(
+                "B",
+                "2026-12-30T08:19:30-0800",
+                &of("o/r#8", "bbbbbbbbbbbb"),
+            ),
+            ask(
+                "C",
+                "2026-12-30T08:20:00-0800",
+                &of("o/r#80", "cccccccccccc"),
+            ),
+            // fleet-dispatch's re-post of A: A's old content, and no yes to anything.
+            ask(
+                "R",
+                "2026-12-30T08:28:20-0800",
+                &format!(
+                    "Re-posed by fleet-dispatch: ask A was cancelled. {}",
+                    of("o/r#8", "aaaaaaaaaaaa")
+                ),
+            ),
+            ask(
+                "Z",
+                "2026-12-28T00:00:00-0800",
+                &of("o/r#8", "000000000000"),
+            ),
+        ];
+        assert_eq!(successor(&held, &old), Ok(Some("B".to_string())));
+        let newest = ask(
+            "D",
+            "2026-12-30T09:00:00-0800",
+            &of("o/r#8", "dddddddddddd"),
+        );
+        let more = [&held[..], &[newest]].concat();
+        assert_eq!(successor(&more, &old), Ok(Some("D".to_string())));
+        assert_eq!(successor(&more, &more[5]), Ok(None));
+        // NEGATIVE CONTROL: an ask for no protected change has no successor to follow.
+        let plain = ask("Q", "2026-12-30T08:00:00-0800", "pick a colour");
+        assert!(successor(&held, &plain).is_err());
     }
 
     #[test]

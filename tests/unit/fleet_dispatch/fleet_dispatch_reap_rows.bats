@@ -363,6 +363,29 @@ rerun_item() {
   assert_failure
 }
 
+@test "reap: a row on an ask for one protected change follows its PR's newer ask, and one with none is never posed again (ar-12346)" {
+  settle_fixture
+  local d="$HOME/.agent/asks/game" rows
+  ask pc1 cancelled '' approval '' ''
+  printf 'closed_reason: superseded: the PR changed\ncontext: A protected file is one. (change aaaaaaaaaaaa of o/r#8)\nsuccessor_fixture: pc2\n' >> "$d/pc1.md"
+  ask pc2 pending '' approval '' ''
+  ask pc3 cancelled '' approval '' ''
+  printf 'closed_reason: superseded: the PR changed\ncontext: A protected file is one. (change bbbbbbbbbbbb of o/r#9)\n' >> "$d/pc3.md"
+  row game agent gm-20 "- [ ] feat(game): waits on the PR $T #ask/pc1/approve <!-- id:gm-20 -->"
+  row game agent gm-21 "- [ ] feat(game): no newer ask $T #ask/pc3/approve <!-- id:gm-21 -->"
+  run settle_answered_gates
+  assert_success
+  rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  grep -q '^- \[ \] feat(game): waits on the PR .*#ask/pc2/approve <!-- id:gm-20 -->' <<<"$rows" || fail "$rows"
+  grep -q 'moved game row gm-20 from #ask/pc1/approve to ask pc2: ask pc1 was superseded by it' "$FLEET_DISPATCH_JOURNAL"
+  # NEGATIVE CONTROL: before ar-12346 each was posed again word for word, old content and all (o8CpZL), an ask no yes could answer.
+  run grep -F 'Re-posed by fleet-dispatch' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  grep -q '^- \[ \] feat(game): no newer ask .*#ask/sheet1/line <!-- id:gm-21 -->' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-21 (sheet): ask pc3 was cancelled (superseded: the PR changed) and is not posed again' "$d/sheet1.md" ||
+    fail "$(cat "$d/sheet1.md")"
+}
+
 @test "reap: a re-post routed to a sheet row (or joining one) gates the row on that ask once, and an _unscoped ask is posed in the row's project (ar-5747, ar-8573)" {
   settle_fixture
   local d="$HOME/.agent/asks"

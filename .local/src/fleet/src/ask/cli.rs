@@ -1,5 +1,5 @@
 //! agent-ask, all of it: `main` is the tool. The read verbs (`list`, `count`, `show`, `decision`,
-//! `answer-names`, `resumable`, `dropped`) run here on agent-core's `Ask`, the one reader of an ask file; every
+//! `answer-names`, `resumable`, `dropped`, `successor`) run here on agent-core's `Ask`, the one reader of an ask file; every
 //! other verb is a `store` op of the same name (`STORE_VERBS`), so a verb and its op are one code
 //! path. `--help` prints `usage.txt`; the design behind the verbs is `.config/agent-ask/README.md`.
 //! `store` is also callable by name (`agent-ask store <op> [-- words]`, what the tests read); its
@@ -30,6 +30,7 @@ const VERBS: &[(&str, crate::front::Verb)] = &[
     ("answer-names", answer_names_verb),
     ("resumable", resumable_verb),
     ("dropped", dropped_verb),
+    ("successor", successor_verb),
     ("typed", typed_verb),
     ("harness-prefixes", harness_prefixes_verb),
     ("launch-ready", launch_ready_verb),
@@ -270,6 +271,25 @@ fn finish(r: Result<String, (i32, String)>) -> i32 {
 
 fn show_verb(args: &[String]) -> i32 {
     finish(show_in(&asks::root(), args))
+}
+
+/// `successor <id>`: the ask that took over from an ask for one protected change once its PR changed
+/// (consent::successor), empty while there is none; exit 1 when the ask is no such ask.
+fn successor_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
+    let (_, old) = ask_named(root, args, "successor")?;
+    // Asked of no ask first, so any other ask is refused before every ask on file is read.
+    super::consent::successor(&[], &old)
+        .map_err(|why| (1, format!("agent-ask successor: {why}")))?;
+    let held: Vec<Ask> = asks::files(root, Scope::All)
+        .iter()
+        .filter_map(|f| Ask::read(f))
+        .collect();
+    let to = super::consent::successor(&held, &old).map_err(|why| (1, why))?;
+    Ok(to.map_or_else(String::new, |id| format!("{id}\n")))
+}
+
+fn successor_verb(args: &[String]) -> i32 {
+    finish(successor_in(&asks::root(), args))
 }
 
 fn decision_verb(args: &[String]) -> i32 {
@@ -760,6 +780,26 @@ mod tests {
             "no answer"
         );
         assert_eq!(answer_names_in(&root, &args(&[])).unwrap_err().0, 2);
+    }
+
+    #[test]
+    fn successor_names_the_newer_ask_for_the_prs_change_and_refuses_any_other_ask() {
+        let s = Scratch::new("ask-successor");
+        let root = seed(&s);
+        let ask = |id: &str, at: &str, hex: &str| {
+            write(
+                &root.join(format!("demo/{id}.md")),
+                &format!("id: {id}\nproject: demo\nkind: approval\nstatus: pending\ncreated: {at}\ncontext: A protected file is one an agent may change only with your yes, because. (change {hex} of o/r#8)\n"),
+            )
+        };
+        ask("P1", "2026-12-30T08:00:00-0800", "aaaaaaaaaaaa");
+        assert_eq!(successor_in(&root, &args(&["P1"])).unwrap(), "", "none yet");
+        ask("P2", "2026-12-30T08:19:30-0800", "bbbbbbbbbbbb");
+        assert_eq!(successor_in(&root, &args(&["P1"])).unwrap(), "P2\n");
+        assert_eq!(successor_in(&root, &args(&["P2"])).unwrap(), "");
+        assert_eq!(successor_in(&root, &args(&["A1"])).unwrap_err().0, 1);
+        assert_eq!(successor_in(&root, &args(&["nope"])).unwrap_err().0, 1);
+        assert_eq!(successor_in(&root, &args(&[])).unwrap_err().0, 2);
     }
 
     /// Every way an ask stands answered, by the id its test names it.

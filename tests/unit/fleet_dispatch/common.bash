@@ -535,7 +535,8 @@ trainee_repo() {
 # sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
 # prints an ask; post writes a pending ask from its flags, a "Decision sheet:" question as sheet<N> and any other as
 # rep<N>, and prints its id (line and drop run agent-ask's code in process, sheet.rs, over the same files); answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
-# the human's answer alone. Every call but show, answer-names and decision is logged.
+# the human's answer alone; successor fails for an ask with no protected change's token and prints its successor_fixture:.
+# Every call but show, successor, answer-names and decision is logged.
 sheet_asks() {
   mkdir -p "$HOME/.agent/asks/game"
   stub agent-ask "$(cat <<'STUB'
@@ -543,6 +544,9 @@ d="$HOME/.agent/asks/game" L="$NOTES_FIXTURE/calls.log"
 case $1 in
 show) cat "$HOME"/.agent/asks/*/"$2".md 2>/dev/null ;;
 list) for f in "$d"/*.md; do grep -qx 'status: pending' "$f" 2>/dev/null && tr '\n' '\t' < "$f" && echo; done; exit 0 ;;
+successor) f=$(compgen -G "$HOME/.agent/asks/*/$2.md" | head -n 1)
+  [ -n "$f" ] && grep -Eq '^context: .*\(change [0-9a-f]{12} of [^ ]+\)$' "$f" || exit 1
+  sed -n 's/^successor_fixture: //p' "$f" ;;
 answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
 decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
     grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&

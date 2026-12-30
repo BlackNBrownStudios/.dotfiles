@@ -234,10 +234,11 @@ settle_answered_gates() {
         rsn=$(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask" | tr -cd ' -~' | tr -d '#<>' | cut -c1-160)
         # join_ask moved the asker's sessions to the older ask, and expire cancels an ask on a row as a
         # duplicate of the answer the human gave on it since (WArrA5, ar-4703): the gate follows, options and all.
-        # The option goes with it: the other ask's answer settles the row as any answer does.
-        if [[ $rsn =~ ^(joined|duplicate\ of)\ ([A-Za-z0-9_-]+): ]] && to=${BASH_REMATCH[2]} && how=${BASH_REMATCH[1]} &&
-          ask_show "$to" >/dev/null; then
-          [ "$how" = joined ] || how='was cancelled as a duplicate of'
+        # An ask for one protected change its PR moved past goes to the ask for the content the PR has now
+        # (agent-ask successor, ar-12346). The option goes with it: the other ask's answer settles the row as any answer does.
+        to=$(ask_read successor "$aid") how='was superseded by'
+        [[ $rsn =~ ^(joined|duplicate\ of)\ ([A-Za-z0-9_-]+): ]] && to=${BASH_REMATCH[2]} how=${BASH_REMATCH[1]/duplicate of/was cancelled as a duplicate of}
+        if [ -n "$to" ] && ask_show "$to" >/dev/null; then
           if np "$prof" ptask "$p" --owner agent tag --add "ask/$to${g#ask/$aid}" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
             logline "moved $p row $id from #$g to ask $to: ask $aid $how it"
           else
@@ -376,7 +377,9 @@ repose_ask() {
     A[$f]=$(sed -n "/^$f: */{s///p;q;}" <<<"$ask")
   done
   ctx=${A[context]}
-  [[ $ctx != "$REPOSED_MARK"* ]] || return 1
+  # Nor an ask for one protected change: a copy holds content its PR may no longer have, and agent-land takes a yes
+  # only to the ask as it posted it (ask/consent.rs), so it could approve nothing (o8CpZL, ar-12346).
+  [[ $ctx != "$REPOSED_MARK"* ]] && ! ask_read successor "$aid" >/dev/null || return 1
   new=$(cat "$REPOSED/$aid" 2>/dev/null)
   # The record is the new ask's id.
   if [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then gate="ask/$new${g#ask/$aid}"

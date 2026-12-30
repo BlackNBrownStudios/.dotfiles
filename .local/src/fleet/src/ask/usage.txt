@@ -101,6 +101,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
   agent-ask restore <id>              take a dropped ask back to pending
   agent-ask edit <id> <text...>       rewrite a pending ask's question
   agent-ask dropped [project|--all]   dropped asks, newest first: when, who, why, id, project, question
+  agent-ask successor <id>            the ask that took over from an ask for one protected change once its
+                                      PR changed, empty while none has; exit 1 for any other ask
   agent-ask count [project|--all]     a project's pending asks, parked ones left out (for badges); --all is Home's Question count, ? when unread
   agent-ask resumable [project|--all] answered asks whose `resume` has not run yet
   agent-ask mark-resumed <id>         stamp `resumed_at`; the answer is consumed

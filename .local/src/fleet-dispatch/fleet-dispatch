@@ -477,7 +477,8 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # ask posed again from its own fields, and the row's gate moved to the new ask with its option, so the
 # human decides (lesson 2026-09-16: a cancel is nobody deciding). Once per cancelled ask: REPOSED/<ask id>
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
-# to that same ask and the human gets one question. Returns 1, posing nothing, for an ask this posed, cancelled
+# to that same ask and the human gets one question. Returns 1, posing nothing, for an ask for one protected change
+# (its row follows the PR's newer ask instead, ar-12346), an ask this posed, cancelled
 # again, or one with no question, and the caller puts the row on the decision sheet (sheet_dead, ar-8874). A post
 # that fails leaves the gate for the next pass. A re-post that post
 # routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
