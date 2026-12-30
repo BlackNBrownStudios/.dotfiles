@@ -308,10 +308,24 @@ jobs:
             !*.pb
       # Every job checks out twice at most (text_only_checkout.bats): GitHub's runners stall about 1 checkout in 100,
       # and one stall in lint threw a queue build out (run 52424562781, ar-1304).
+      # On an ARC pod it also prints the facts a stall leaves no other trace of: the stall of 2026-12-19 could
+      # only be read later from metrics kept 7 days (ar-10768). It is inline, not a script, since a failed
+      # checkout may leave no file to run. Every probe is capped and the step cannot fail the job.
       - &checkout-said
         name: Say the first checkout failed
         if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
+        continue-on-error: true
+        run: |
+          echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
+          case "${RUNNER_NAME:-}" in arc-*) ;; *) exit 0 ;; esac
+          ws=${GITHUB_WORKSPACE:-$PWD}
+          echo "runner $RUNNER_NAME, node ${NODE_NAME:-not set (the pod has no NODE_NAME)}"
+          timeout 10 df -h "$ws" || echo "df -h $ws failed or ran past 10 s"
+          timeout 10 df -i "$ws" || echo "df -i $ws failed or ran past 10 s"
+          echo "resolving github.com:"
+          { time timeout 10 getent hosts github.com || echo "github.com did not resolve within 10 s"; } 2>&1
+          if [ -d "$ws/.git" ]; then timeout 20 du -sh "$ws/.git" || echo "du $ws/.git failed or ran past 20 s"; else echo "no .git in $ws"; fi
+          exit 0
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
