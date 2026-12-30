@@ -29,6 +29,7 @@
 
 use crate::clock;
 use crate::json::{self, Value};
+use crate::read_text as read;
 use agent_core::files;
 use std::collections::HashSet;
 use std::fs;
@@ -84,12 +85,6 @@ fn valid_sid(sid: &str) -> Result<(), Refused> {
     } else {
         Ok(())
     }
-}
-
-fn read(p: &Path) -> Option<String> {
-    fs::read(p)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// The lines of `text` as `grep`, `sed` and `paste` read them: a last line with no newline counts.
@@ -187,7 +182,7 @@ impl Ledger<'_> {
     /// The values of the session's `<key>: ` lines, newline-joined; empty for no entry.
     fn entry_values(&self, sid: &str, key: &str) -> String {
         let prefix = format!("{key}: ");
-        read(&under(self.dir, sid))
+        read(under(self.dir, sid))
             .map(|t| {
                 lines(&t)
                     .iter()
@@ -220,7 +215,7 @@ impl Ledger<'_> {
             "escalated" => "fact: ",
             _ => "escalated: NEEDS ",
         };
-        let old = read(&under(self.dir, sid)).unwrap_or_default();
+        let old = read(under(self.dir, sid)).unwrap_or_default();
         let mut body: String = lines(&old)
             .iter()
             .filter(|l| l.starts_with(keep))
@@ -442,7 +437,7 @@ impl Ledger<'_> {
     }
 
     fn label_lines(&self, sid: &str) -> Vec<String> {
-        read(&under(self.labels, sid))
+        read(under(self.labels, sid))
             .map(|t| lines(&t).iter().map(|l| l.to_string()).collect())
             .unwrap_or_default()
     }

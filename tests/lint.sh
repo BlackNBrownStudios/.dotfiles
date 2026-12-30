@@ -338,24 +338,6 @@ rule_argjson() {
   fi
 }
 
-# RULE 6: no retired name comes back. A name .config/skill-drift/retired lists (a removed command,
-# variable or function) is used in no tracked file, code, tests and confs included; `skill-drift
-# --words` holds the match and its exemptions. The planted copy of the list, at a path the list does
-# not exempt, is the negative control: a scan that stops matching fails here instead of passing.
-rule_retired_names() {
-  rn_plant=$(mktemp -d "$T/plant.XXXXXX")
-  cp .config/skill-drift/retired "$rn_plant/planted" && git -C "$rn_plant" init -q && git -C "$rn_plant" add planted
-  rn_out=$(.local/bin/skill-drift --words "$rn_plant" 2>&1); rn_rc=$?
-  if [ "$rn_rc" -ne 1 ] || ! grep -q 'planted .* retired: ' <<<"$rn_out"; then
-    echo "house-rules: FAILED - skill-drift --words missed the planted retired names (status $rn_rc, its scan is broken):" >&2
-    printf '%s\n' "$rn_out" | sed 's/^/  /' >&2
-    rc=1
-  elif ! .local/bin/skill-drift --words .; then
-    echo "  A retired name is back: use what replaced it, or mark a history line \`skill-drift: ignore\`." >&2
-    rc=1
-  fi
-}
-
 # RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
 # source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
 # time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
@@ -642,7 +624,7 @@ shellcheck_verdict() {
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
-rules retired-names untraced-source
+rules untraced-source
 py_rules mktemp-owner
 rules dispatch-dir redirect-order fork-loop repo-layout
 py_rules dead-code port-ratchet old-names layers

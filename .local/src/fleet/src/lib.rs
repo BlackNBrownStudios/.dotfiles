@@ -68,6 +68,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod skill_drift;
 pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
@@ -152,6 +153,13 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
         ),
         Err(_) => (127, String::new()),
     }
+}
+
+/// A file as text, invalid UTF-8 replaced; None when it cannot be read.
+pub(crate) fn read_text(p: impl AsRef<std::path::Path>) -> Option<String> {
+    std::fs::read(p)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`

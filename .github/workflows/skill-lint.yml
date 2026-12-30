@@ -20,12 +20,20 @@ on:
         description: "true for a repo that tracks no skills on purpose; it fails on finding none otherwise"
         type: boolean
         default: false
+      fronts:
+        description: >-
+          where the skill-drift binary comes from. registry (the default): the LAN registry fleet-bin fills,
+          keyed on the public checkout, so the caller passes `secrets: inherit` (CI_REGISTRY_PASSWORD, with
+          the var CI_REGISTRY) and a runner that reaches it. artifact: this run's fleet-bin artifact, for
+          tests.yml here, whose skills job needs queue-bin.
+        type: string
+        default: registry
       runs-on:
         description: >-
           one runner label, a JSON string such as this repo's LINUX_RUNNER_LIGHT, or a JSON label list such as a Unity repo's.
           Any slot may take it, a warm Unity one too: on a self-hosted runner the first step
           sets that tree's untracked state aside (home-config roles/ci-host, ci-fresh-workspace). The private repo
-          passes ["self-hosted","light"], its ARC scale set arc-repo-dotfiles-private, since GitHub bills hosted minutes there.
+          passes ["self-hosted","light","linux-amd64"], its ARC scale set arc-repo-dotfiles-private, since GitHub bills hosted minutes there; linux-amd64 because the registry skill-drift build is x86_64 (tests/registry-runner.bats there).
         type: string
         default: ubuntu-24.04
 
@@ -69,6 +77,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.claude/
+            /.github/actions/
             /tests/skill-lint.baseline
             /.config/shared-hooks/project-map.json
       - name: Say the first checkout failed
@@ -84,14 +93,14 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.claude/
+            /.github/actions/
             /tests/skill-lint.baseline
             /.config/shared-hooks/project-map.json
       # The linter comes from the public repo: its own commit when that repo is the caller,
       # so a PR is tested with the linter it changes, and main for everyone else. .claude/hooks
       # holds hand_methods.py, which owns what a valid metadata.replaces row is (BADMETA), and
       # .local/src/docs the systems.md registry metadata.system is checked against (SYSTEM), and
-      # .local/lib the dotfiles-repos.sh that skill-drift sources for PUB and PRIV, and
-      # .local/src/skill-drift its own function libs.
+      # .github/actions the fleet-bin action that fetches the skill-drift binary.
       # The caller's project map, when it has one (the private repo), adds the own system ids.
       # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -103,8 +112,24 @@ jobs:
             .local/bin
             .claude/hooks
             .local/src/docs
-            .local/lib
-            .local/src/skill-drift
+            .github/actions
+      # skill-drift is a Rust front: .local/bin/skill-drift links to .local/src/target/release, where
+      # these put the binary. A build would not fit the 5 minutes, so it comes prebuilt: from this run's
+      # queue-bin (the caller's root checkout is this repo, so its .github/actions has queue-bin), or
+      # from the LAN registry keyed on the public checkout's HEAD (fleet-bin.sh, ar-9054).
+      - name: skill-drift (this run's queue-bin build)
+        if: inputs.fronts == 'artifact'
+        uses: ./.github/actions/queue-bin
+        with:
+          path: .skill-lint/.local/src/target/release
+      - name: skill-drift (prebuilt, from the LAN registry)
+        if: inputs.fronts == 'registry'
+        uses: ./.skill-lint/.github/actions/fleet-bin
+        with:
+          path: .skill-lint
+          fronts: skill-drift
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Exits 2 if it finds nothing at all, so a path change that silently empties the
       # input list fails the job instead of reporting success. allow-empty is the one exception.
       - name: Lint skills, commands and agents
