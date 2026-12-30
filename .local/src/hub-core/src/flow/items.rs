@@ -187,7 +187,11 @@ fn title(r: &Row) -> Cell {
             ..Cell::new(text)
         };
     };
-    let why = r.stuck_why.as_deref().map(|w| Run::new(w, Tone::Dim));
+    let why = r.stuck_why.clone().map(|text| Run {
+        text,
+        tone: Tone::Dim,
+        href: None,
+    });
     Cell {
         more: std::iter::once(Run::new(stuck, Tone::Warn))
             .chain(why)
@@ -282,7 +286,7 @@ mod tests {
     fn cells_carry_their_tones() {
         let mut r = row("a", "running");
         r.stuck = Some("stuck".into());
-        r.stuck_why = Some("STALLED 42m idle: PR #7 CI red".into());
+        r.stuck_why = Some(Shown::note("STALLED 42m idle: PR #7 CI red"));
         let t = table(&[&r], "running", None, "");
         let title = &t.rows[0].cells[0];
         assert_eq!(title.tone, Tone::Warn);

@@ -382,7 +382,11 @@ fn put_queue(r: &mut Row, q: &crate::queue::QueueRow) {
     r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
     r.ci = q.val("ci").shown();
     r.stuck = q.stuck().then(|| q.state_word().to_string());
-    r.stuck_why = q.stuck().then(|| q.state_why()).flatten();
+    r.stuck_why = q
+        .stuck()
+        .then(|| q.state_why())
+        .flatten()
+        .map(|w| Shown::note(&w));
 }
 
 #[cfg(test)]

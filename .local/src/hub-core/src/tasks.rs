@@ -188,7 +188,7 @@ pub struct Row {
     #[serde(skip_deserializing)]
     pub stuck: Option<String>,
     #[serde(skip)]
-    pub stuck_why: Option<String>,
+    pub stuck_why: Option<Shown>,
     #[serde(skip_deserializing)]
     pub status: Option<String>,
     #[serde(skip_deserializing)]
