@@ -9,8 +9,8 @@
 
 pub use super::kickpace::*;
 pub use super::kickround::{
-    claude_only_skip, held_settle, pick_item, pick_stop, place_store, probed_workers, round_picks,
-    start_round_pick, start_units, Place, Round, RoundPick,
+    held_settle, pick_item, pick_stop, place_store, probed_workers, round_picks, start_units,
+    Place, Round, RoundPick,
 };
 use super::switch::{stub, Pass};
 

@@ -22,7 +22,6 @@ rs-pub pass_begin  # ar-8003 P238a: on port/dispatch-switch, its callers are P23
 rs-pub pass_mark  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
 rs-pub pass_reset  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
 rs-pub pass_steps_end  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
-rs-pub room_flush  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
 rs-pub room_reads_said  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
 rs-pub room_said  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line
 rs-pub settle_kept  # ar-8003 P238a: on port/dispatch-switch, its callers are P237's slices and P239's entry; the first that calls it deletes this line

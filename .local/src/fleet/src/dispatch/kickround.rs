@@ -11,7 +11,7 @@ use super::kickcycle::{item_skip, kick_yields, start_item_prep, trainee_load};
 use super::kickpace::{acct_room, acct_rows, fill_own_row, gate, load_gateway_down, machine_why};
 use super::pass::{room_flush, settle};
 use super::reap::oom_ask;
-use super::startrows::{item_units, no_route_list, pick_stop as stop_for, PickStop, Stop};
+use super::startrows::{item_units, pick_stop as stop_for, PickStop, Stop};
 use super::switch::Pass;
 use super::{held, place, runnow, sys};
 use crate::call::say;
@@ -334,7 +334,11 @@ pub fn pick_stop(pass: &mut Pass) -> Result<(), String> {
 /// for them all. Routed, each was refused the same way, about 3 s an item through pick_item and
 /// start_item_prep, so a kick round over about 100 ran 47 min (ar-8640). Read once a call. Not in a dry run,
 /// which routes nothing, nor on the trainee floor.
-pub fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
+#[expect(
+    dead_code,
+    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
+)]
+pub(crate) fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
     if pass.dry || pass.round.trainee_pass || pass.round.items.is_empty() {
         return Ok(());
     }
@@ -409,6 +413,36 @@ pub fn pick_item(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
 }
 
 fn pick_read(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
+    pick_prep(pass, items)?;
+    let floors = format!(
+        "{}{}",
+        u8::from(pass.round.trainee_pass),
+        u8::from(pass.round.batch_pass)
+    );
+    let now = crate::clock::now().to_string();
+    let fresh = pass.pace.ask_fresh_h.clone();
+    let records = place_store(
+        pass,
+        &[
+            "pick-item",
+            "--now",
+            &now,
+            "--fresh-h",
+            &fresh,
+            "--floor",
+            &floors,
+        ],
+    );
+    // a store op that failed: fail closed, no whole pick record, no start
+    let f = pick_records(pass, &records.unwrap_or_default())?;
+    let r = &mut pass.round;
+    (r.picked, r.place_host, r.pick_why) = (f[1].clone(), f[2].clone(), f[3].clone());
+    (r.pick_full, r.pick_reserved) = (f[4] == "1", f[5].clone());
+    Ok(f[0].parse().unwrap_or(1))
+}
+
+/// The reads pick-item takes from the pass's own state, each once a pick.
+fn pick_prep(pass: &mut Pass, items: &[Value]) -> Result<(), String> {
     pass.place.items = lines(items);
     pass.place.self_pace.clear();
     pass.pace.place_item.clear();
@@ -424,24 +458,12 @@ fn pick_read(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
         pass.place.self_pace = machine_why(pass);
     }
     trainee_load(pass)?; // here, not in the op, so the pass reads each once
-    load_gateway_down(pass)?;
-    let floors = format!("{}{}", u8::from(floor), u8::from(pass.round.batch_pass));
-    let now = crate::clock::now().to_string();
-    let fresh = pass.pace.ask_fresh_h.clone();
-    let records = place_store(
-        pass,
-        &[
-            "pick-item",
-            "--now",
-            &now,
-            "--fresh-h",
-            &fresh,
-            "--floor",
-            &floors,
-        ],
-    );
-    // NO_ROUTE-less on a store op that failed: fail closed, no whole pick record, no start
-    let text = records.unwrap_or_default();
+    load_gateway_down(pass).map(drop)
+}
+
+/// pick-item's NUL records: each skip and oom acted on, the pick's six fields returned (a held reply when
+/// the op gave none).
+fn pick_records(pass: &mut Pass, text: &str) -> Result<Vec<String>, String> {
     let mut f: Vec<String> = Vec::new();
     let mut recs = text.split('\0');
     while let Some(rec) = recs.next() {
@@ -469,7 +491,6 @@ fn pick_read(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
             _ => {}
         }
     }
-    let r = &mut pass.round;
     if f.len() != 6 {
         f = [
             "1",
@@ -482,9 +503,7 @@ fn pick_read(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
         .map(String::from)
         .to_vec();
     }
-    (r.picked, r.place_host, r.pick_why) = (f[1].clone(), f[2].clone(), f[3].clone());
-    (r.pick_full, r.pick_reserved) = (f[4] == "1", f[5].clone());
-    Ok(f[0].parse().unwrap_or(1))
+    Ok(f)
 }
 
 /// lib/queue.sh:179 `round_picks` -- start_round_pick's picks, in the round it opened. A later pick reads
@@ -510,53 +529,8 @@ fn picks_loop(pass: &mut Pass) -> Result<i32, String> {
     let mut pool = pass.round.items.clone();
     loop {
         let (pending, launching) = (pass.pace.start_pending, pass.pace.launching_n);
-        let r = &pass.round;
-        if r.items.is_empty() || (pool.is_empty() && pending != 0) || r.n + pending >= r.room {
-            return Ok(0);
-        }
-        if kick_yields(pass)? == 0 {
-            pass.round.yielded = true; // the pass it yields to starts what fit (room_flush)
-            room_flush(pass, 1)?;
-            return Ok(0);
-        }
-        // a fresh read: neither an earlier pick's nor the caller's (ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)
-        let kept = std::mem::take(&mut pass.pace.acct_rows);
-        pass.pace.pick_acct_rows.clear();
-        let fresh = acct_rows(pass);
-        pass.pace.acct_rows = kept;
-        pass.pace.pick_acct_rows = fresh;
-        if pass.round.n + pending + launching > 0 {
-            let why = gate(pass).unwrap_or_default();
-            if !why.is_empty() {
-                pass.round.gated = why;
-                return Ok(0);
-            }
-        }
-        let from = (if pool.is_empty() {
-            &pass.round.items
-        } else {
-            &pool
-        })
-        .clone();
-        if pick_item(pass, &from)? != 0 {
-            // A pick that fails with launches pending launches them first: the next round picks against what they
-            // freed or took (a serve's, beside its round's launches: cmd_kick's next round).
-            if pending + launching > 0 {
-                if pending == 0 {
-                    let why = &pass.round.pick_why;
-                    say(
-                        "fleet-dispatch",
-                        &format!("kick: {why} beside the {launching} launching, the next round reads it with them done"),
-                    );
-                }
-                return Ok(0);
-            }
-            let again = lines(&from) != lines(&pass.round.items); // a pool's failed pick reads every item first
-            let items = pass.round.items.clone();
-            if !again || pick_item(pass, &items)? != 0 {
-                pick_stop(pass)?;
-                return Ok(1);
-            }
+        if let Some(rc) = pick_ready(pass, &pool, pending, launching)? {
+            return Ok(rc);
         }
         let picked = pass.round.picked.clone();
         let slug = slug_of(&picked);
@@ -571,28 +545,97 @@ fn picks_loop(pass: &mut Pass) -> Result<i32, String> {
             .into_iter()
             .cloned()
             .collect();
-        let i = pass.round.picks.len();
-        pass.round.picks.push(RoundPick::default());
-        let rc = start_item_prep(pass, &picked, i)?;
-        if rc == 3 {
-            pass.round.picks.truncate(i);
-            pass.round.usage = true;
-            room_flush(pass, 1)?; // a fault, not a hold: what fit stays owed
-            return Ok(0);
+        if let Some(rc) = start_picked(pass, &picked)? {
+            return Ok(rc);
         }
-        if rc != 0 {
-            pass.round.picks.truncate(i);
-            continue;
-        }
-        let host = pass.round.picks[i].host.clone();
-        pass.round.picks[i].it = picked.clone();
-        start_units(pass, &picked, &host, -1);
-        pass.round.room_picks += 1; // the room read's starts: what it owed (room_flush)
-        pass.pace.start_pending += 1;
-        let pick = &pass.round.picks[i];
-        let line = format!("{}\t{}\n", pick.harness, pick.acct);
-        pass.round.acct_pending += &line;
     }
+}
+
+/// One pick's read before it starts: Some(rc) ends the round (the room is full, the gate or a yield stops it,
+/// or no item can be picked), None means `picked` holds the item to start.
+fn pick_ready(
+    pass: &mut Pass,
+    pool: &[Value],
+    pending: i64,
+    launching: i64,
+) -> Result<Option<i32>, String> {
+    let r = &pass.round;
+    if r.items.is_empty() || (pool.is_empty() && pending != 0) || r.n + pending >= r.room {
+        return Ok(Some(0));
+    }
+    if kick_yields(pass)? == 0 {
+        pass.round.yielded = true; // the pass it yields to starts what fit (room_flush)
+        room_flush(pass, 1)?;
+        return Ok(Some(0));
+    }
+    // a fresh read: neither an earlier pick's nor the caller's (ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)
+    let kept = std::mem::take(&mut pass.pace.acct_rows);
+    pass.pace.pick_acct_rows.clear();
+    let fresh = acct_rows(pass);
+    pass.pace.acct_rows = kept;
+    pass.pace.pick_acct_rows = fresh;
+    if pass.round.n + pending + launching > 0 {
+        let why = gate(pass).unwrap_or_default();
+        if !why.is_empty() {
+            pass.round.gated = why;
+            return Ok(Some(0));
+        }
+    }
+    let from = (if pool.is_empty() {
+        &pass.round.items
+    } else {
+        pool
+    })
+    .to_vec();
+    if pick_item(pass, &from)? == 0 {
+        return Ok(None);
+    }
+    // A pick that fails with launches pending launches them first: the next round picks against what they
+    // freed or took (a serve's, beside its round's launches: cmd_kick's next round).
+    if pending + launching > 0 {
+        if pending == 0 {
+            let why = &pass.round.pick_why;
+            say(
+                "fleet-dispatch",
+                &format!("kick: {why} beside the {launching} launching, the next round reads it with them done"),
+            );
+        }
+        return Ok(Some(0));
+    }
+    let again = lines(&from) != lines(&pass.round.items); // a pool's failed pick reads every item first
+    let items = pass.round.items.clone();
+    if !again || pick_item(pass, &items)? != 0 {
+        pick_stop(pass)?;
+        return Ok(Some(1));
+    }
+    Ok(None)
+}
+
+/// Prepare and book one picked item: Some(0) ends the round (a fault, not a hold), None goes on to the next pick.
+fn start_picked(pass: &mut Pass, picked: &str) -> Result<Option<i32>, String> {
+    let i = pass.round.picks.len();
+    pass.round.picks.push(RoundPick::default());
+    let rc = start_item_prep(pass, picked, i)?;
+    if rc != 0 {
+        pass.round.picks.truncate(i);
+    }
+    if rc == 3 {
+        pass.round.usage = true;
+        room_flush(pass, 1)?; // a fault, not a hold: what fit stays owed
+        return Ok(Some(0));
+    }
+    if rc != 0 {
+        return Ok(None);
+    }
+    let host = pass.round.picks[i].host.clone();
+    pass.round.picks[i].it = picked.to_owned();
+    start_units(pass, picked, &host, -1);
+    pass.round.room_picks += 1; // the room read's starts: what it owed (room_flush)
+    pass.pace.start_pending += 1;
+    let pick = &pass.round.picks[i];
+    let line = format!("{}\t{}\n", pick.harness, pick.acct);
+    pass.round.acct_pending += &line;
+    Ok(None)
 }
 
 /// lib/queue.sh:170 `start_round_pick` -- one round of start_items: pick and prepare items in turn into its
@@ -603,7 +646,11 @@ fn picks_loop(pass: &mut Pass) -> Result<i32, String> {
 /// read ends the round, `yielded` when a kick stops for a waiting pass; rc 1 when a pick ended the pass.
 /// The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): a directory
 /// the route ops read, and `Pace::pick_share` for the reads in this process.
-pub fn start_round_pick(pass: &mut Pass) -> Result<i32, String> {
+#[expect(
+    dead_code,
+    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
+)]
+pub(crate) fn start_round_pick(pass: &mut Pass) -> Result<i32, String> {
     let base = if pass.pace.scratch.is_empty() {
         std::env::temp_dir()
     } else {
@@ -627,12 +674,6 @@ pub fn start_round_pick(pass: &mut Pass) -> Result<i32, String> {
         let _ = std::fs::remove_dir_all(&dir);
     }
     rc
-}
-
-/// `no_route_list` -> NO_ROUTE as one clause: its first three entries and a count of the rest.
-pub fn no_route_clause(pass: &Pass) -> String {
-    let entries: Vec<&str> = pass.round.no_route.iter().map(String::as_str).collect();
-    no_route_list(&entries)
 }
 
 #[cfg(test)]
