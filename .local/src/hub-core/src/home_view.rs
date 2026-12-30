@@ -268,40 +268,8 @@ fn proposal_row(p: &Proposal, now: i64) -> Row {
     }
 }
 
-/// Proposals: one row per stream (`proposals::by_stream`), under `streams_view` where the
-/// surface searches them, the picked stream marked; and, when a search is in force, the records
-/// it keeps (`records`), each with its Accept and Reject.
-pub fn proposals(
-    h: &Home,
-    streams: &[StreamRow],
-    streams_view: Option<Summary>,
-    records: Option<(&[&Proposal], Summary)>,
-    now: i64,
-) -> Section {
-    let head = Head {
-        count: (!h.proposals_head.is_empty()).then(|| h.proposals_head.text().to_string()),
-        ..Head::new(
-            "Proposals",
-            Tone::warn_if(h.proposals_failed, Tone::Plain),
-            None,
-        )
-    };
-    if h.proposals.is_empty() && streams.is_empty() {
-        let says = match (h.proposals_failed, h.proposals_unread) {
-            (true, _) => crate::reading::State::NotRead("proposals, see above".into()).words(""),
-            (false, true) => "reading".into(),
-            (false, false) => "Nothing proposed.".into(),
-        };
-        return Section {
-            id: "proposals",
-            head: Some(Head {
-                says: Some(Shown::note_kept(&says)),
-                ..head
-            }),
-            parts: vec![],
-        };
-    }
-    let open = open_stream(records.as_ref().map(|(_, v)| v)).to_string();
+/// The streams table: one row per stream (`proposals::by_stream`), the `open` one marked.
+fn streams_table(streams: &[StreamRow], view: Option<Summary>, open: &str, now: i64) -> Table {
     let ago = |t: Option<i64>| t.map_or("-".to_string(), |t| dur_since(Some(t), now));
     let rows = streams.iter().map(|r| Row {
         key: Some(r.stream.clone()),
@@ -318,11 +286,11 @@ pub fn proposals(
             Cell::new(&r.count.to_string()),
         ])
     });
-    let mut parts = vec![Part::table(Table {
+    Table {
         pre: "t",
         id: "home-str",
         hint: "search, or project:dotfiles",
-        view: streams_view,
+        view,
         cols: vec![
             Col::new("stream", "stream", false, 0).lead().flex(12),
             Col::new("project", "project", false, 2).capped(24),
@@ -333,23 +301,73 @@ pub fn proposals(
         rows: rows.collect(),
         empty: Some(Shown::note("No stream matches.")),
         ..Table::default()
-    })];
+    }
+}
+
+/// The records a proposals search keeps, each with its Accept and Reject.
+fn records_table(kept: &[&Proposal], view: Summary, now: i64) -> Table {
+    Table {
+        id: "home-prop",
+        hint: "search, or stream:dream project:dotfiles",
+        view: Some(view),
+        cols: vec![
+            Col::new("stream", "stream", false, 3),
+            Col::new("project", "project", false, 2),
+            Col::new("proposal", "proposal", false, 0).flex(20),
+            Col::new("created", "age", true, 1),
+            Col::new("verb", "action", false, 0),
+        ],
+        rows: kept.iter().map(|p| proposal_row(p, now)).collect(),
+        empty: Some(Shown::note("No proposal matches.")),
+        ..Table::default()
+    }
+}
+
+/// What the Proposals head says when there is no proposal and no stream.
+fn no_proposals(h: &Home) -> String {
+    match (h.proposals_failed, h.proposals_unread) {
+        (true, _) => crate::reading::State::NotRead("proposals, see above".into()).words(""),
+        (false, true) => "reading".into(),
+        (false, false) => "Nothing proposed.".into(),
+    }
+}
+
+/// Proposals: the streams table under `streams_view` where the surface searches them, the
+/// picked stream marked; and, when a search is in force, the records it keeps (`records`).
+pub fn proposals(
+    h: &Home,
+    streams: &[StreamRow],
+    streams_view: Option<Summary>,
+    records: Option<(&[&Proposal], Summary)>,
+    now: i64,
+) -> Section {
+    let head = Head {
+        count: (!h.proposals_head.is_empty()).then(|| h.proposals_head.text().to_string()),
+        ..Head::new(
+            "Proposals",
+            Tone::warn_if(h.proposals_failed, Tone::Plain),
+            None,
+        )
+    };
+    if h.proposals.is_empty() && streams.is_empty() {
+        return Section {
+            id: "proposals",
+            head: Some(Head {
+                says: Some(Shown::note_kept(&no_proposals(h))),
+                ..head
+            }),
+            parts: vec![],
+        };
+    }
+    let open = open_stream(records.as_ref().map(|(_, v)| v)).to_string();
+    let mut parts = vec![Part::table(streams_table(
+        streams,
+        streams_view,
+        &open,
+        now,
+    ))];
     if let Some((kept, view)) = records {
-        parts.push(Part::table(Table {
-            id: "home-prop",
-            hint: "search, or stream:dream project:dotfiles",
-            view: Some(view),
-            cols: vec![
-                Col::new("stream", "stream", false, 3),
-                Col::new("project", "project", false, 2),
-                Col::new("proposal", "proposal", false, 0).flex(20),
-                Col::new("created", "age", true, 1),
-                Col::new("verb", "action", false, 0),
-            ],
-            rows: kept.iter().map(|p| proposal_row(p, now)).collect(),
-            empty: Some(Shown::note("No proposal matches.")),
-            ..Table::default()
-        }));
+        parts.push(Part::table(records_table(kept, view, now)));
     }
     Section {
         id: "proposals",
