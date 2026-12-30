@@ -747,10 +747,10 @@ pub fn score_repo(
 
 /// `hub-cases score --if-stale` rescores no sooner than this after the last write, whatever moved
 /// (the unit runs every 10 min and a whole score is minutes of CPU; readers allow `FLAKE_STALE_SECS`).
-pub const SCORE_MIN_SECS: i64 = 3600;
+pub const SCORE_MIN_SECS: i64 = 3600; // mechanism: a CPU floor 36x under the 36 h staleness bound readers enforce, not an operator choice
 /// Nor sooner than this when the ledger and the cause tables are the ones the last score read (only
 /// the rolling false-red window has moved).
-pub const SCORE_IDLE_SECS: i64 = 6 * 3600;
+pub const SCORE_IDLE_SECS: i64 = 6 * 3600; // mechanism: the false-red window is days, so hours of drift change no verdict
 
 /// Whether the score on disk, `age_secs` old, still stands: young, or older but over the same
 /// inputs and not yet idle-old.
