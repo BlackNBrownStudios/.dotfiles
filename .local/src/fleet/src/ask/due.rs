@@ -340,7 +340,10 @@ fn in_dialog_or_unknown(id: &str, sid: &str) -> bool {
 pub fn demote_check(env: &Env, file: &Path) {
     let ask = env.ask(file);
     let (rule, level, id) = (ask.get("judge_rule"), ask.get("judge_level"), ask.get("id"));
-    if rule.is_empty() || delay::live(env).wait(rule, level).is_none() {
+    if rule.is_empty()
+        || delay::never_demoted(env).iter().any(|t| t == rule)
+        || delay::live(env).wait(rule, level).is_none()
+    {
         return;
     }
     let (bar, min, precision) = (
@@ -1217,12 +1220,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         }
     }
     let text = batch_cut(env, &today) + &batch_plans::rows(env, &today);
-    let tmp = format!("{file}.{}.tmp", std::process::id());
-    if std::fs::write(&tmp, text)
-        .and_then(|_| std::fs::rename(&tmp, file))
-        .is_err()
-    {
-        let _ = std::fs::remove_file(&tmp);
+    if agent_core::files::replace(Path::new(file), text).is_err() {
         return (String::new(), 1);
     }
     eprintln!("agent-ask batch: cut today's batch");

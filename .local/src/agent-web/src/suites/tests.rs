@@ -524,7 +524,7 @@ fn the_quarantine_table_lists_each_held_test_with_its_lane_line() {
     assert_eq!(t["rows"][1]["cells"][5]["v"], "now passing");
     assert_eq!(t["rows"][0]["cells"][4]["v"], "ended");
     assert_eq!(t["view"]["total"], 3);
-    assert_eq!(t["rows"][0]["cells"][2]["href"], "#tasks?q=id:=ucp-2");
+    assert_eq!(t["rows"][0]["cells"][2]["href"], "#projects/rows/ucp-2");
     let shown = |q: Query| {
         let v = held_body(&Loaded::default(), q);
         qtable(&v)["rows"].as_array().unwrap().len()

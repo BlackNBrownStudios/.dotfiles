@@ -575,8 +575,10 @@ PY
   printf '%s\n' 'let s = if n == 1 { "" } else { "s" };' > "$t/b.rs"
   printf '%s\n' 'let s = if n != 1 { "s" } else { "" };' > "$t/c.rs"
   printf '%s\n' 'fn live() {}' '#[cfg(test)]' 'mod tests {' '    fn age(secs: f64) -> u8 { 0 }' '}' > "$t/d.rs"
-  run check_owner_copies "$DOC" "$t/a.rs" "$t/b.rs" "$t/c.rs" "$t/d.rs"
+  printf '%s\n' 'pub fn span(d: i64) -> String { format!("{}d", d / 86_400) }' > "$t/e.rs"
+  run check_owner_copies "$DOC" "$t/a.rs" "$t/b.rs" "$t/c.rs" "$t/d.rs" "$t/e.rs"
   assert_failure
+  assert_output --partial "$t/e.rs:1:"
   assert_output --partial "$t/a.rs:1:"
   assert_output --partial "$t/b.rs:1:"
   assert_output --partial "$t/c.rs:1:"

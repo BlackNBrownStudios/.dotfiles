@@ -135,6 +135,7 @@ fn tiles(rec: &Value, now: i64) -> Part {
             .then(|| Run::new(&sub, Tone::Dim))
             .into_iter()
             .collect(),
+        ..Tile::default()
     };
     let sessions = boards::total_sessions(rec).map_or("-".into(), |s| s.to_string());
     // Home lists what waits now, so only today's count leads there.

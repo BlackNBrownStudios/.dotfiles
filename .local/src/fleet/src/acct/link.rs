@@ -1,7 +1,7 @@
 //! `link` and `plans-store`: every account shares the main `~/.claude` setup, opens on its prompt
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
-use super::accounts::{write_new, Ctx};
+use super::accounts::Ctx;
 use crate::clock;
 use crate::deploy::is_link;
 use std::fs;
@@ -122,6 +122,10 @@ pub fn plans_store(c: &Ctx, init: bool) -> i32 {
 
 /// Make `_live` when it is missing (from main's own dir when it has one), merge what main held into
 /// it, park main's old dir, and link main to it.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves an account dir or entry aside or into the live store"
+)]
 fn link_live(root: &Path, live: &Path, main: &Path) -> Result<(), String> {
     if !live.is_dir() {
         let made = if main.is_dir() && !is_link(main) {
@@ -154,6 +158,10 @@ fn link_live(root: &Path, live: &Path, main: &Path) -> Result<(), String> {
 }
 
 /// Main's own plans dir, merged into `_live` already, moves aside to `<dir>.pre-live-<day>`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves an account dir or entry aside or into the live store"
+)]
 fn park_plans(main: &Path, live: &Path) -> Result<(), String> {
     if !main.is_dir() || is_link(main) {
         return Ok(());
@@ -269,11 +277,7 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
         );
         return;
     };
-    let tmp = PathBuf::from(format!("{}.{}.tmp", f.display(), std::process::id()));
-    let wrote = write_new(&tmp, new.as_bytes(), 0o600).and_then(|_| fs::rename(&tmp, &f));
-    if wrote.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
+    let _ = agent_core::files::replace_private(&f, new.as_bytes());
 }
 
 /// `link`: the plans store first (so the accounts below share the linked store), then per account
@@ -312,6 +316,10 @@ pub fn shares(path: &str) -> bool {
 /// Link the account's `e` to main's: one hop to the real file, an entry in MERGE merged into
 /// main's first, and whatever the account already had parked. False when the account's entry
 /// is not left on main's.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves an account dir or entry aside or into the live store"
+)]
 fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) -> bool {
     let from = c.main_dir.join(e);
     if !from.exists() {
@@ -356,6 +364,10 @@ fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) -> bool {
 
 /// Never delete what an account already had: move its `e` to `.pre-share-<day>/` for a manual
 /// merge. False when it could not.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves an account dir or entry aside or into the live store"
+)]
 fn park(name: &str, dir: &Path, e: &str, day: &str) -> bool {
     let mut bk = dir.join(format!(".pre-share-{day}"));
     let _ = fs::create_dir_all(&bk);

@@ -234,7 +234,7 @@ const VIEW_PART = {
   // is body text and may wrap.
   line: (p) => `<div class="cline${p.runs.every((r) => r.tone === "dim") ? "" : " cbody"}">${viewRuns(p.runs)}</div>`,
   tiles: (p) => `<div class="kb-tiles roomy">` + p.tiles.map((t) =>
-    tile(esc(shownFull(t.label)), esc(shownFull(t.value)), viewHue(t.hue), viewRuns(t.sub))).join("") + `</div>`,
+    tile(esc(shownFull(t.label)), esc(shownFull(t.value)), viewHue(t.hue), viewRuns(t.sub), t.href, PILL_LEVEL[t.tone])).join("") + `</div>`,
   switch: viewSwitch,
   table: viewTable,
   chart: viewChart,

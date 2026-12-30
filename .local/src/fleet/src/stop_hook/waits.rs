@@ -75,14 +75,6 @@ fn names(v: &Value, id: &str) -> bool {
     v.str_at("sessions").split(' ').any(|s| s == id)
 }
 
-/// An item a train runs: its own sessions come and go, so none of them closes it.
-fn train(v: &Value) -> bool {
-    v.str_at("from") == "auto:train"
-        || v.str_at("tags")
-            .split([' ', ','])
-            .any(|t| t == "auto:train")
-}
-
 /// item-open: a session leaving its item running with no PR, ask or background run is told to
 /// close it, before reap fails it as stopped.
 // gate: hook-stop-item-open
@@ -95,8 +87,8 @@ pub(super) fn item_open(stop: &mut Stop) -> Verdict {
     let (rc, v) = show(&i, &sid);
     let recorded = [v.str_at("pr"), v.str_at("open_pr"), v.str_at("report")].concat();
     let open = match rc {
-        0 => v.str_at("state") == "running" && names(&v, &sid) && !train(&v) && recorded.is_empty(),
-        3 => !train(&v),
+        0 => v.str_at("state") == "running" && names(&v, &sid) && recorded.is_empty(),
+        3 => true,
         _ => false,
     };
     if !open || stop.inflight() || ask_held(stop, &i) || coordinator(stop, &sid) {

@@ -129,15 +129,14 @@ fn item_open_blocks_a_running_item_with_nothing_that_closes_it() {
 }
 
 #[test]
-fn item_open_passes_a_pr_a_train_an_ask_on_the_item_and_a_coordinator() {
+fn item_open_passes_a_pr_an_ask_on_the_item_and_a_coordinator() {
     let s = Scratch::new("item-pass");
     let sc = attended();
     let show = "agent-queue show ar-1 --json --sid sid-1";
     sc.ok(show, &item("running", r#","pr":"o/r#4""#))
-        .ok(show, &item("running", r#","from":"auto:train""#))
         .ok(show, &item("done", ""))
         .on(show, 3, &item("", ""), "");
-    for _ in 0..3 {
+    for _ in 0..2 {
         assert!(item_open(&mut stop_at(&s.0, "")).is_none());
     }
     assert!(

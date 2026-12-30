@@ -2,7 +2,7 @@
 # Sourced, never executed (SC2148).
 #
 # pr-ci.sh - the bash side of the one reading of a PR's statusCheckRollup, for every script that asks gh
-# whether a PR is red: fleet-dispatch (a parked review item's PR, own-parked-pr through forge-pr ci-steps and ci-regate); the PR board
+# whether a PR is red: fleet-dispatch (a parked review item's PR, own-parked-pr through forge-pr ci-steps); the PR board
 # (pr-viewer) calls the Rust directly. The rule is Rust, fleet's src/pr_ci.rs, which says what ci, red and infra mean; pr_ci
 # calls it. Here are its settings, exported because it reads them from the environment (the fleet crate embeds the three
 # it reads, build.rs PR_CI, for fleet-sessions and agent-land, which run no bash), and the gh reads it needs beside the rollup.
@@ -16,20 +16,13 @@ pr_ci() {
 }
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
 # out of ci and red; empty: off. unity-core-playground's Drop closed gates runs on a PR's close or
-# unlabel event and runs Checks again on the PRs the landing slot refused. Its jobs attach to the PR's
-# head, and its concurrency group cancels the older run still queued, so PR #2870 (Checks SUCCESS
+# push and cancels its branch's Unity runs. Its jobs attach to the PR's head, so PR #2870 (Checks SUCCESS
 # @bcdee033) read CI FAIL and drew a false nudge (2026-11-18, ar-3499).
 export PR_CI_NO_VERDICT="${PR_CI_NO_VERDICT-^Drop closed gates\$}"
 # REVIEW_CONTEXT: the commit status a second agent's verdict is (agent-land --verdict, validate gate reads it), its one
 # home (skip-guard reads it here too). It is a review, not CI, so ci, red and infra leave it out: a fail verdict
 # would read as red Checks and draw a fix-ci session that has nothing to fix (ar-5450).
 export REVIEW_CONTEXT=review
-# PR_CI_REGATE: an ERE over a red job's failure annotations that marks the red as the merge gate's own
-# re-gate, which the merge gate runs and no fix of the branch's can; empty: off. unity-core-playground's
-# Checks fails its Merge gate line with "re-gate: main changed <files> that <classes> depend on" (gate-line.py
-# STALE) when main moved under a green gate, and train.py conduct re-gates such a stale green. Of the last 40
-# playground heads fleet-dispatch gave a fix-ci try, 21 were red on that line alone (#3227 spent 7, 2026-11-29, ar-6427).
-export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
 # PR_CI_PULL_CUT: an ERE over a red job's failure annotations that marks the red as the runners': the
 # test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap,
 # or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step or a notes
@@ -55,24 +48,9 @@ export PR_CI_EXEC_CUT="${PR_CI_EXEC_CUT-^Error: failed to run script step: Inter
 # measured: 2026-12-22, the 4 hook-only dotfiles jobs under 600 s in the ci-failures cache were each a checkout cut
 # at its 2 minute guard, at 120 s.
 export PR_CI_HOOK_CUT_SLACK="${PR_CI_HOOK_CUT_SLACK:-5}" # mechanism: the pod teardown a cut step is charged, not an operator choice
-# pr_ci_regate <owner/repo> <red job ids> -> true when every red check is an Actions job whose failure
-# annotations, less the runner's own "Process completed with exit code" line, are all PR_CI_REGATE's: a
-# re-gate red and nothing else. A check that is not a job (-), a job with no such annotation, any other
-# annotation beside it (a fetch error, "a Checks job ended failure" for a red sibling) is a code red (1); a
-# job whose annotations gh cannot read returns 2, no verdict. <owner/repo> may be gh's {owner}/{repo}, for a
-# caller inside the checkout.
-pr_ci_regate() {
-  local id msgs
-  [ -n "$PR_CI_REGATE" ] && [ "${2:--}" != - ] || return 1
-  for id in ${2//,/ }; do
-    [ "$id" != - ] || return 1
-    msgs=$(set -o pipefail; pr_ci_failures "$1" "$id" | jq -r 'if length > 0 and all(test($ENV.PR_CI_REGATE)) then "regate" else "other" end') || return 2
-    [ "$msgs" = regate ] || return 1
-  done
-}
 # pr_ci_failures <owner/repo> <job id> -> the job's failure annotations as one JSON array of messages, less
 # the runner's own "Process completed with exit code" line; rc 1 when gh cannot read them. Every page, read
-# as one list: a job's notices can push its failures past the first page. pr_ci_regate reads it; ci-lost-runner (Rust) reads the same list in lost_runner.rs.
+# as one list: a job's notices can push its failures past the first page. pr_ci_steps reads it; ci-lost-runner (Rust) reads the same list in lost_runner.rs.
 pr_ci_failures() {
   (set -o pipefail; gh api "repos/$1/check-runs/$2/annotations?per_page=100" --paginate 2>/dev/null | jq -cs '
     [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]')

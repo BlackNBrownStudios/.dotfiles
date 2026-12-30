@@ -19,11 +19,10 @@ const STUCK_MIN: i64 = 60; // mechanism: the watch shepherd-stuck trips past an 
 /// infra, a tripped watch), a STALLED row (past fleet-sessions' stall threshold already) and a
 /// usage-limit stop. A line the last pass left unhandled is as urgent as the line itself: on
 /// 2026-11-09 any leftover skipped the debounce, which started 59 passes a day. An answered ask has
-/// no line: ask-resume hands the answer to its session. A critical: line is urgent too: its #high
-/// row has already waited FLEET_SHEPHERD_CRITICAL_MIN (ar-3761). A pace: machine reads HOLD line is
-/// urgent too: an overloaded machine (fleet-assess HOLD) with no hold set should not wait the
+/// no line: ask-resume hands the answer to its session. A pace: machine reads HOLD line is urgent
+/// too: an overloaded machine (fleet-assess HOLD) with no hold set should not wait the
 /// debounce for a pass to set one (ar-3285). FLEET_SHEPHERD_URGENT_RE overrides it.
-pub const URGENT_RE: &str = "^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|critical:|pace: machine reads HOLD)";
+pub const URGENT_RE: &str = "^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|pace: machine reads HOLD)";
 
 /// FLEET_SHEPHERD_URGENT_RE when set, else [`URGENT_RE`].
 pub fn urgent_re() -> String {

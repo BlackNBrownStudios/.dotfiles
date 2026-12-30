@@ -229,7 +229,7 @@ rd() { jq -nc --arg f "$1" '{tool_name:"Read", tool_input:{file_path:$f}}' | pyt
 
 # ar-5878: a pgrep -f wait matches its own shell and other sessions' processes, so it never ends.
 @test "a pgrep -f wait loop is denied in the background too, in any wrapper" {
-  run bg 'while pgrep -f gate-and-land >/dev/null; do sleep 30; done'
+  run bg 'while pgrep -f suite.sh >/dev/null; do sleep 30; done'
   denied
   assert_output --partial 'tail --pid'
   run bg "ssh host 'until ! pgrep -af ansible-playbook; do sleep 20; done'"
