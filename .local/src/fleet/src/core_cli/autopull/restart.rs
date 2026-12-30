@@ -106,7 +106,8 @@ fn panes(c: &Ctx, runs: &[String]) {
         cmd.stdin(Stdio::null()).stderr(Stdio::null());
         cmd
     };
-    for srv in agent_core::tmux::servers().0 {
+    // Unprobed: a wedged server would hang has-session, so the capped list-panes is the probe.
+    for srv in agent_core::tmux::sockets().unwrap_or_default() {
         let (ok, list) = super::quiet(&mut tmux(
             &srv,
             &[
