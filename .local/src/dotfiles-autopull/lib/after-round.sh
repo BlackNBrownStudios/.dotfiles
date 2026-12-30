@@ -38,66 +38,6 @@ after_head() {
   key=$(build_key "$rev")
 }
 
-# served_crates -> the crate lines on stdin (rust_crates') with a binary a running user unit of its name serves
-# (`<bin>.service` active: agent-web), each once, in their order. No systemctl (macOS): none.
-served_crates() {
-  local line bins b
-  command -v systemctl >/dev/null 2>&1 || return 0
-  while IFS= read -r line; do
-    IFS=$'\t' read -r _ bins _ <<<"$line"
-    for b in $bins; do
-      [ "$(systemctl --user show "$b.service" -p ActiveState --value 2>/dev/null </dev/null)" = active ] || continue
-      printf '%s\n' "$line"
-      break
-    done
-  done | awk '!seen[$0]++'
-}
-
-# served_first -> the crate lines on stdin, the served ones (served_crates) first (rust_crates, after class), so a round builds the live site before
-# the tools no process runs: razer-laptop's round of 2026-12-30 built agent-panel, then agent-web (ar-12448).
-served_first() {
-  local all served
-  all=$(cat)
-  served=$(served_crates <<<"$all")
-  [ -n "$served" ] || { printf '%s\n' "$all"; return 0; }
-  printf '%s\n' "$served"
-  grep -vxF -f <(printf '%s\n' "$served") <<<"$all" || true
-}
-
-# after_turn <ref> -> succeeds when build_at builds its current crate now, after after_head: a head that moved the Rust
-# inputs (moved, kept until it is served) first puts the served crates the round built before this one ahead of it again
-# (served_again), unless this crate or the one before it is such a build, so another crate builds between two of them and
-# none starves. A move the round ends on is the next round's: the pass that pulled it asked for one (after_build).
-# shellcheck disable=SC2034 # build_at reads again, once and moved
-after_turn() {
-  local was=$key
-  after_head "$1"
-  [ "$key" = "$was" ] || moved=1
-  if [ "$again" -gt 0 ]; then
-    again=$((again - 1)) once=1
-    return 0
-  fi
-  if [ -n "$moved" ] && [ -z "$once" ]; then
-    moved=''
-    ! served_again "$i" || return 1
-  fi
-  once=''
-}
-
-# served_again <next> -> build_at's todo with the served crates it holds before the line at <next>-1 put again ahead of
-# that line, i at the first of them and again their count; fails when there is none. Why: razer-laptop's agent-web, built
-# at 08:52 at the head of 08:46, ran it for 2h while #7623 to #7651 landed, as the round's five other crates waited about
-# 20 min each for room and agent-web's next build waited for the round's end (2026-12-30, ar-12448).
-# shellcheck disable=SC2034 # build_at reads i and again
-served_again() {
-  local at=$(($1 - 1)) rq=()
-  [ "$at" -gt 0 ] || return 1
-  mapfile -t rq < <(printf '%s\n' "${todo[@]:0:at}" | served_crates)
-  [ "${#rq[@]}" -gt 0 ] || return 1
-  todo=("${todo[@]:0:at}" "${rq[@]}" "${todo[@]:at}")
-  i=$at again=${#rq[@]}
-}
-
 # after_installed <targets> -> an after build's binaries (one path a line) put in place and their units restarted as the
 # build ends, so a later crate's slow, failed or killed build holds none of it back: hp-victus's fleet fronts built at
 # 12:14 waited for a hub build oomd killed at 12:23 (ar-11420), and razer-laptop's agent-web built at 18:23 was restarted
