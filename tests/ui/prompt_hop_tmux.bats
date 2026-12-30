@@ -52,8 +52,9 @@ press() {
   [ -s "$SANDBOX/press.conf" ] || fail "$1 is not bound"
   t source-file "$SANDBOX/press.conf"
 }
-# at: the line copy mode's cursor is on.
-at() { t display-message -p -t '=one:' '#{copy_cursor_line}'; }
+# at: the line copy mode's cursor is on. On the top row, tmux before 3.7 reads its position counter
+# (`19:04 [31/113]`, right-aligned) as part of the line.
+at() { t display-message -p -t '=one:' '#{copy_cursor_line}' | sed -E 's/ {3,}[0-9].*\[[0-9]+\/[0-9]+\].*$//'; }
 
 @test "Alt+Up goes back a prompt at a time and stops at the first" {
   press M-Up; assert_equal "$(at)" '❯ prompt three'
