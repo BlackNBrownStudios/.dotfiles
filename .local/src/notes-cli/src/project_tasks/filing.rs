@@ -146,8 +146,8 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
-    /// The row is for the board or nowhere (`--board-only`): one the gate would keep as an
-    /// improvement is refused with nothing written ([`intake`]'s `board_or_nothing`), never sent to
+    /// The row is for the board or nowhere (`--board-only`): one the intake gate refuses is
+    /// refused here with nothing written ([`intake`]'s `board_or_nothing`), never sent to
     /// the outbox. A red whose watch or alert is its record (fleet-bench's board_upsert, ar-12242).
     pub(crate) board_only: bool,
     /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.

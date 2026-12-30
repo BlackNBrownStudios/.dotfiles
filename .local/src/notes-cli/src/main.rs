@@ -806,9 +806,8 @@ enum PtaskCmd {
         /// board_upsert): a near twin is then only a row under the same key
         #[arg(long, value_name = "PREFIX")]
         key: Option<String>,
-        /// File it on the board or not at all: a row the intake gate would keep as an improvement
-        /// (`notes improve --check` exits 0) is refused (exit 6) and nothing is written, never sent
-        /// to the outbox. For a red whose watch or alert is its record (fleet-bench's board_upsert)
+        /// File it on the board or not at all: a row the intake gate refuses (as inbox-triage would)
+        /// is refused (exit 6) and nothing is written, never sent to the outbox. For a red whose watch or alert is its record (fleet-bench's board_upsert)
         #[arg(long)]
         board_only: bool,
         /// The stable key of the fault this row is about (a cause hash, a unit, a watch). It goes

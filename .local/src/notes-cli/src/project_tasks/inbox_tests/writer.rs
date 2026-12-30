@@ -394,8 +394,8 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
 }
 
 /// ar-12242: fleet-triage sent every red to the outbox and the gate turned away the ones below high
-/// there, about 996 lines a day and none filed. A `--board-only` add the gate would keep as an
-/// improvement is refused (exit 6) and writes nothing; one it takes still goes to the outbox.
+/// there, about 996 lines a day and none filed. A `--board-only` add the intake gate refuses
+/// is refused (exit 6) and writes nothing; one it takes still goes to the outbox.
 #[test]
 fn a_board_only_red_the_gate_refuses_writes_nothing() {
     let v = vault("board-only", "", "");
