@@ -984,7 +984,7 @@ pub fn releases(r: &crate::releases::Releases) -> Card {
     }
     c.big = Shown::note(&r.apps.len().to_string());
     c.unit = "apps tracked".into();
-    c.counted = Shown::note(&format!("release-state show: {}", r.summary.full()));
+    c.counted = Shown::note(&format!("release-state show: {}", r.says()));
     if !r.errors.is_empty() {
         c.error = Some(Shown::note(&crate::display::Shown::joined(&r.errors, "; ")));
     }
@@ -1010,7 +1010,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
     let n = |st: JobState| s.rows.iter().filter(|r| r.state == st).count();
     let (failing, stale, never) = (n(JobState::Failing), n(JobState::Stale), n(JobState::Never));
     // A row with no purpose is the tab's lint, not a fault: it joins no level here (its count is in
-    // the summary `counted` says).
+    // the line `counted` says).
     let look = stale + never;
     let mut c = Card::new("schedules", "Schedules", "")
         .bar(s.rows.len() - failing - look, look, failing)
@@ -1019,7 +1019,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         .part("Never ran", never, lvl(never, Level::Warn));
     c.big = Shown::note(&s.rows.len().to_string());
     c.unit = "scheduled things".into();
-    c.counted = Shown::note(s.summary.full());
+    c.counted = Shown::note(&s.says());
     // The fleet-bench red is Alerts' fact (dashboards rule 2): here it is a count that opens
     // Alerts, never the card's error line.
     let (reds, own): (Vec<&Shown>, Vec<&Shown>) = s

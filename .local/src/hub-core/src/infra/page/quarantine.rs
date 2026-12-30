@@ -1,12 +1,12 @@
 //! Infra's Quarantine section described once (`view`): a red line when quarantine.json did not
-//! parse, each repo's line (its entries, nearest end and last nightly's counts) with its nightly's
-//! link, then one row per quarantined test of every repo, soonest end first. agent-web's `page.js`
+//! parse, a tile per repo (its entries over its nearest end and last nightly's counts) linking its
+//! nightly, then one row per quarantined test of every repo, soonest end first. agent-web's `page.js`
 //! draws it under the Tests section (ci.js wires its bar), hub-tui's `pagedraw` in the terminal.
 
 use crate::display::Shown;
 use crate::quarantine::{Entry, Lane};
 use crate::table::Summary;
-use crate::view::{Cell, Col, Part, Row, Run, Section, Table, Tone};
+use crate::view::{Cell, Col, Part, Row, Run, Section, Table, Tile, Tone};
 
 /// The table's view-key prefix in the URL (`qq`, `qs`, `qsort`, `qdir`, `qpg`); ci.js `QTN_PRE` is
 /// written from it (agent-web assets.rs `generated`).
@@ -43,6 +43,23 @@ fn entry_row(e: &Entry, t: &Summary, i: usize) -> Row {
     ])
 }
 
+/// A repo's tile: its quarantined count, the rest of its line under it, its nightly the link.
+fn lane_tile(l: &Lane) -> Tile {
+    let n = l.entries().map_or("-".into(), |n| n.to_string());
+    Tile {
+        sub: vec![Run::new(&l.detail(), Tone::Dim)],
+        href: l
+            .url()
+            .filter(|u| u.starts_with("https://"))
+            .map(String::from),
+        ..Tile::figure(
+            &format!("{} quarantined", l.name()),
+            &n,
+            Tone::verdict(l.level()),
+        )
+    }
+}
+
 /// The section, none while no repo has a quarantine and its file read: `lanes` the repos'
 /// quarantines, `error` why the file did not parse, `rows` the entries the view keeps with `t`
 /// their summary (a surface pages them or folds them as it draws).
@@ -59,13 +76,11 @@ pub fn section(
         .map(|e| Part::line(e.full(), Tone::Bad))
         .into_iter()
         .collect();
-    parts.extend(lanes.iter().map(|l| {
-        let mut runs = vec![Run::new(&l.says(), Tone::level(l.level()))];
-        if let Some(u) = l.url().filter(|u| u.starts_with("https://")) {
-            runs.push(Run::link("nightly", u.to_string()));
-        }
-        Part::Line { runs }
-    }));
+    if !lanes.is_empty() {
+        parts.push(Part::Tiles {
+            tiles: lanes.iter().map(lane_tile).collect(),
+        });
+    }
     let head = super::head("Quarantine", &t, Tone::Plain, None);
     let empty = if t.total > 0 {
         "No quarantined test matches."
@@ -115,13 +130,19 @@ mod tests {
     }
 
     #[test]
-    fn each_quarantined_test_is_a_row_under_its_repos_line() {
+    fn each_quarantined_test_is_a_row_under_its_repos_tile() {
         let l = lanes();
         let all = crate::quarantine::entries(&l);
         let (rows, t) = View::default().summary(&all);
         let s = section(&l, None, &rows, t).unwrap();
         assert_eq!(s.head.as_ref().unwrap().count.as_deref(), Some("2"));
-        assert!(matches!(&s.parts[0], Part::Line { .. }));
+        let Part::Tiles { tiles } = &s.parts[0] else {
+            panic!("no tiles")
+        };
+        assert_eq!(
+            (tiles[0].label.full(), tiles[0].value.full()),
+            ("play quarantined", "2")
+        );
         let Part::Table(tb) = s.parts.last().unwrap() else {
             panic!("no table")
         };

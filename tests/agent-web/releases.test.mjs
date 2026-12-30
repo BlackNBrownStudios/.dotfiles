@@ -111,7 +111,9 @@ const binksRow = { go: { key: "app", pick: "binks", how: "set" }, cells: [
   { v: "binks", href: "#projects/binks" }, { v: "alpha", tone: "warn", tip: note("alpha: no alpha target deployed") }, { v: "v1 prod" }, { v: "drift", tone: "bad" },
   { v: "Partial outage: chat", tone: "bad" }, { v: "1 drift, 1 not read", tone: "warn" }, { v: "v2 11-05" }, { v: "11-06 15:00 fail", tone: "warn" },
 ] };
-const LEAD = [vline(vrun("2 apps: 1 drift, 1 ok", "head"), vrun("refreshed 10:58 (2m ago)", "dim")), vline(vrun("1 channel not read: steam GetAppBetas failed (1)", "warn"))];
+// A figure tile as hub_core::view::Tile::figure serializes it: a tone only when judged.
+const vtile = (label, value, tone, sub = [], href) => ({ label: note(label), value: note(value), hue: "b-working", ...(tone ? { tone } : {}), sub, ...(href ? { href } : {}) });
+const LEAD = [{ kind: "tiles", tiles: [vtile("apps", "2"), vtile("drift", "1", "bad"), vtile("ok", "1", "ok")] }, vline(vrun("refreshed 10:58 (2m ago)", "dim")), vline(vrun("1 channel not read: steam GetAppBetas failed (1)", "warn"))];
 const RUNS_READING = vline(vrun("Release runs: reading...", "dim"));
 // The Queue build form as hub_core::releases::build describes it (its fields are tested there
 // to be the build-queue row's params).
@@ -167,7 +169,7 @@ const page = async (d = data(PAGE), name = "binks", log = changelog()) => {
 test("the head is the page's with the Queue build action, then its question and the lines over the apps; Coverage and the runs count under them", () => {
   show();
   const h = box.innerHTML;
-  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">1<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">What is deployed where, and which builds made it\?<\/div><div class="cline cbody">2 apps: 1 drift, 1 ok <span class="muted">refreshed 10:58 \(2m ago\)<\/span><\/div><div class="cline cbody"><span class="warn">1 channel not read: steam GetAppBetas failed \(1\)<\/span><\/div>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">1<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">What is deployed where, and which builds made it\?<\/div><div class="kb-tiles roomy"><div class="kb-tile" style="--c:[^"]*"><span class="tl">apps<\/span><span class="tv">2<\/span><\/div><div class="kb-tile" data-tone="bad"><span class="tl">drift<\/span><span class="tv">1<\/span><\/div><div class="kb-tile" data-tone="ok"><span class="tl">ok<\/span><span class="tv">1<\/span><\/div><\/div><div class="cline"><span class="muted">refreshed 10:58 \(2m ago\)<\/span><\/div><div class="cline cbody"><span class="warn">1 channel not read: steam GetAppBetas failed \(1\)<\/span><\/div>/);
   assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline cbody">prev 2\/2, deployed 1\/2<\/div><\/details>/);
   const app = h.indexOf('data-vv="binks"');
   assert.ok(app > 0 && h.indexOf("rel-coverage") > app, "Coverage after the apps");
@@ -178,7 +180,7 @@ test("the head is the page's with the Queue build action, then its question and 
 });
 
 test("no snapshot draws the page's unread line and its empty words, never a stale table", () => {
-  const lead = [vline(vrun("not read", "head")), vline(vrun("unread: release-state show: no snapshot yet", "warn"))];
+  const lead = [{ kind: "tiles", tiles: [vtile("apps", "-")] }, vline(vrun("unread: release-state show: no snapshot yet", "warn"))];
   show(data({ apps: { lead, rows: [], empty: "No apps.", count: "0", view: { ...table, total: 0, shown: 0 } } }));
   assert.match(box.innerHTML, /<span class="warn">unread: release-state show: no snapshot yet<\/span>/);
   assert.match(box.innerHTML, /No apps\./);
@@ -383,22 +385,23 @@ test("leaving the page for the table draws the list again", async () => {
 });
 
 const bcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
-// The Apps page's last line: the Release runs count (hub_core::builds::release_line) as a link.
-const showApps = (d = data({ apps: { runs: vline(vrun("Release runs: 3 in 30d, 1 failed", "bad", "#infra/runs?bq=release:*")) } })) => { show(d); };
+// The Apps page's last part: the Release runs count (hub_core::builds::release_line) as a linked tile.
+const runsTile = (value, tone, sub) => ({ kind: "tiles", tiles: [vtile("Release runs", value, tone, [sub], "#infra/runs?bq=release:*")] });
+const showApps = (d = data({ apps: { runs: runsTile("3", "bad", vrun("in 30d, 1 failed", "dim")) } })) => { show(d); };
 
 test("the Apps table ends in the served Release runs count, linking to Infra's Runs with the release facet", () => {
   showApps();
   const b = box.innerHTML;
-  assert.match(b, /<div class="cline cbody"><a class="bad" href="#infra\/runs\?bq=release:\*">Release runs: 3 in 30d, 1 failed<\/a><\/div>/);
-  assert.ok(b.indexOf("Release runs:") > b.indexOf('data-vv="binks"'), "after the apps");
+  assert.match(b, /<div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/runs\?bq=release:\*" data-tone="bad"><span class="tl">Release runs<\/span><span class="tv">3<\/span><span class="ts1"><span class="muted">in 30d, 1 failed<\/span><\/span><\/a><\/div>/);
+  assert.ok(b.indexOf("Release runs") > b.indexOf('data-vv="binks"'), "after the apps");
   assert.doesNotMatch(b, /relrun|sec-runs|<tr class="br/, "no run table here: Infra's Runs is its one home");
 });
 
 test("a failed builds read shows the count line as not read, never a zero", () => {
   const NOT_READ = run("NOT_READ");
-  showApps(data({ apps: { runs: vline(vrun(`Release runs: ${NOT_READ}`, "warn", "#infra/runs?bq=release:*")) } }));
-  assert.match(box.innerHTML, new RegExp(`>Release runs: ${NOT_READ}<`));
-  assert.doesNotMatch(box.innerHTML, /Release runs: 0/);
+  showApps(data({ apps: { runs: runsTile("-", "warn", vrun(NOT_READ, "warn")) } }));
+  assert.match(box.innerHTML, new RegExp(`<span class="tl">Release runs</span><span class="tv">-</span><span class="ts1"><span class="warn">${NOT_READ}</span>`));
+  assert.doesNotMatch(box.innerHTML, /<span class="tv">0</);
 });
 
 test("a builds event re-reads the apps, whose count and build runs it changes, only while the tab is open", async () => {

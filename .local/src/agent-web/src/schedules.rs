@@ -95,7 +95,7 @@ mod tests {
         };
         let s = Schedules {
             at: 300,
-            summary: hub_core::display::Shown::sub("2 scheduled, 1 red"),
+            ci_at: None,
             rows: vec![
                 row("ci", "app / Tests", JobState::Failing),
                 row("timer", "dream", JobState::Ok),
@@ -107,7 +107,7 @@ mod tests {
             ..Default::default()
         };
         let v: serde_json::Value = serde_json::from_str(&render(&s, &q)).unwrap();
-        let rows = &v["page"][0]["parts"][1]["rows"];
+        let rows = &v["page"][0]["parts"][2]["rows"];
         assert_eq!(rows.as_array().unwrap().len(), 1);
         assert_eq!(rows[0]["cells"][1]["v"], "app / Tests");
         assert_eq!(v["table"]["total"], 2);

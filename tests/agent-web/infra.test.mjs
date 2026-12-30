@@ -61,14 +61,16 @@ const waitingPart = (queue) => ptable("w", "Waiting for a runner", QCOLS, queue.
 const line = (...runs) => ({ kind: "line", runs });
 // A machine page's Running list (infra.js RUN_COLS): the runners' columns but its host.
 const RUN_KEYS = ["slot", "state", "pool", "ran", "usual", "job", "ref"];
-// The CI runners section (hub_core::infra::page ci.rs): its head, a red line per job nobody can
-// take, and the runners table in the `e` fold under their count, a late run marked.
+// A figure tile as hub_core::view::Tile::figure serializes it: a tone only when judged.
+const fig = (label, value, tone, sub, href) => ({ label: sh(label), value: sh(value), hue: "b-working", ...(tone ? { tone } : {}), sub: sub ? [{ text: sh(sub), tone: "dim" }] : [], ...(href ? { href } : {}) });
+// The CI runners section (hub_core::infra::page ci.rs): its head, the failed-24h tile, a red line
+// per job nobody can take, and the runners table in the `e` fold under their count, a late run marked.
 const RCOLS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"].map((k) => pcol(k, k, k === "ran" || k === "usual"));
 const rrow = (r) => ({ cells: [{ v: r.host, href: `#infra/machines/${r.host}` }, { v: r.slot }, { v: r.state }, { v: r.pool, tone: "dim" }, { v: r.late ? "1h56m!" : "1m", tone: r.late ? "warn" : "plain" }, { v: "10m", tone: "dim" }, { v: r.job }, { v: `${r.repo}#${r.pr}`, tone: "dim" }] });
 const ciSection = (c) => ({
   id: "ci", head: { name: sh("CI runners"), tone: c.red.length ? "bad" : c.failed ? "warn" : "plain", says: sh(`${c.busy} running, ${c.queued} queued`) },
   parts: [
-    ...(c.failed ? [line({ text: sh(`${c.failed} failed in 24h`), tone: "warn", href: "#infra/runs?bs=red" })] : []),
+    ...(c.failed ? [{ kind: "tiles", tiles: [fig("failed 24h", String(c.failed), "warn", "", "#infra/runs?bs=red")] }] : []),
     ...c.red.map((r) => line({ text: r, tone: "bad" })),
     c.rows.length
       ? { kind: "fold", fold: { key: "ci-pods", hotkey: "e" }, name: sh(`${c.rows.length} jobs running, one per pod`), parts: [ptable("r", "Runners", RCOLS, c.rows.map(rrow), { hint: "search, or host:razer-laptop pool:unity" })] }
@@ -100,11 +102,11 @@ test("the Runners inner tab lists no runs and no finished table: they are Runs a
   assert.match(h, /<h3 class="sec" id="sec-local">Local Unity <span class="n">0<\/span><\/h3>/, "none failed: the head's count, no line");
 });
 
-test("Runners' head draws the served failed-in-24h line as a link to Runs' red runs", () => {
+test("Runners' head draws the served failed-24h tile as a link to Runs' red runs", () => {
   Object.assign(ist, { open: {} });
   const c = { hosts: 1, slots: 1, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: LOCAL_OK };
-  assert.match(section({ ...c, failed: 2 }), /<h2 class="sec warn" id="sec-ci">CI runners<\/h2><div class="cline[^"]*">[^<]*<\/div><div class="cline cbody"><a [^>]*href="#infra\/runs\?bs=red"[^>]*>2 failed in 24h<\/a><\/div>/);
-  assert.doesNotMatch(section(c), /failed in 24h/, "none failed: no line");
+  assert.match(section({ ...c, failed: 2 }), /<h2 class="sec warn" id="sec-ci">CI runners<\/h2><div class="cline[^"]*">[^<]*<\/div><div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/runs\?bs=red" data-tone="warn"><span class="tl">failed 24h<\/span><span class="tv">2<\/span><\/a><\/div>/);
+  assert.doesNotMatch(section(c), /failed 24h/, "no runs read: no tile");
   assert.match(section(c), /No runner is running a job\./);
 });
 
@@ -231,18 +233,20 @@ test("a failed Prometheus read still draws the strip, so Jobs stays reachable", 
 });
 
 // hub_core::infra::page::providers_section via agent-web infra.rs providers_doc: problems first,
-// each cell in its verdict's tone, the says lines over the table.
+// each cell in its verdict's tone, a tile per provider not ok and one for the ok rest over the
+// table; with no rows its says lines are the whole answer.
 const pcell = (v, tone, href) => ({ v, tone, ...(href ? { href } : {}) });
 const PROV_COLS = [pcol("provider"), pcol("state"), { ...pcol("incident"), flex: 12 }];
 const PROV_ROWS = [
   { cells: [pcell("GitHub", "bad", "https://www.githubstatus.com"), pcell("incident", "bad"), pcell("Actions down (critical)", "bad", "https://stspg.io/x")] },
   { cells: [pcell("Claude", "plain", "https://status.claude.com"), pcell("ok", "plain"), pcell("-", "plain")] },
 ];
-const providers = ({ level = "bad", count = "1", says = ["GitHub: Actions down (critical)"], rows = PROV_ROWS } = {}) => {
+const PROV_TILES = [fig("GitHub", "incident", "bad", "Actions down (critical)", "https://stspg.io/x"), fig("ok", "1", "ok", "Claude")];
+const providers = ({ level = "bad", count = "1", says = ["GitHub: Actions down (critical)"], rows = PROV_ROWS, tiles = PROV_TILES } = {}) => {
   const tone = { ok: "plain" }[level] || level;
   const table = ptable("v", "", PROV_COLS, rows, { head: undefined, hint: "search, or state:incident", empty: sh("No provider matches.") });
   const head = { name: { role: "title", text: "Providers" }, tone, ...(count ? { count } : {}) };
-  return { level, page: [{ id: "providers", head, parts: [...says.map((x) => ({ kind: "line", runs: [{ text: sh(x), tone }] })), ...(rows.length ? [table] : [])] }] };
+  return { level, page: [{ id: "providers", head, parts: rows.length ? [{ kind: "tiles", tiles }, table] : says.map((x) => ({ kind: "line", runs: [{ text: sh(x), tone }] })) }] };
 };
 
 test("Providers names the open incident in red, flags its inner tab, and draws on the Prometheus-down path too", () => {
@@ -252,7 +256,7 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
-  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline cbody"><span class="bad">GitHub: Actions down \(critical\)<\/span><\/div>/);
+  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="kb-tiles roomy"><a class="kb-tile" href="https:\/\/stspg.io\/x" data-tone="bad"><span class="tl">GitHub<\/span><span class="tv">incident<\/span><span class="ts1"><span class="muted">Actions down \(critical\)<\/span><\/span><\/a>/);
   assert.match(main, /<td class="bad"><a href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td class="bad">incident<\/td><td class="wrap bad"><a href="https:\/\/stspg.io\/x"/);
   assert.match(main, /<td>ok<\/td><td class="wrap">-<\/td>/, "an ok provider is plain and a dash");
   ist.data = { ok: false, error: { role: "note", text: "no answer" }, providers: providers() };
@@ -263,13 +267,13 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
 
 test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
   doc.getElementById = page;
-  const clear = providers({ level: "ok", count: null, says: [], rows: [PROV_ROWS[1]] });
+  const clear = providers({ level: "ok", count: null, says: [], rows: [PROV_ROWS[1]], tiles: [PROV_TILES[1]] });
   ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, page: pageFor(ci), providers: clear };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   let main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
-  // Its table is a shared one, with its own bar under its v keys.
-  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div id="infra-v-stale"><\/div><div data-tbl="v">[\s\S]*?<input id="infra-v-q"/);
+  // The ok tile, then its table: a shared one, with its own bar under its v keys.
+  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div class="kb-tiles roomy"><div class="kb-tile" data-tone="ok"><span class="tl">ok<\/span><span class="tv">1<\/span>[\s\S]*?<div id="infra-v-stale"><\/div><div data-tbl="v">[\s\S]*?<input id="infra-v-q"/);
   ist.data.providers = providers({ level: "warn", count: null, says: ["provider-status not read: provider-status exited 127"], rows: [] });
   run(`renderInfra()`);
   main = els["infra-main"].innerHTML;

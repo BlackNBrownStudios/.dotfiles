@@ -655,7 +655,7 @@ fn row(kind: &str, name: &str, streak: i32, purpose: &str) -> Schedule {
 }
 
 #[test]
-fn exceptions_lead_and_the_summary_counts_them() {
+fn exceptions_lead_and_the_page_tiles_count_them() {
     let mut quiet = row(TIMER, "quiet", 4, "why");
     quiet.every = Some(10);
     quiet.judge(AT);
@@ -674,11 +674,42 @@ fn exceptions_lead_and_the_summary_counts_them() {
     rank(&mut rows);
     let names: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(names, ["red", "quiet", "new", "gap", "a", "b", "off"]);
+    let mut s = Schedules {
+        at: AT,
+        ci_at: Some(AT - 600),
+        rows,
+        ..Schedules::default()
+    };
+    let said = |s: &Schedules| {
+        let (rows, t) = crate::table::View::default().summary(&s.rows);
+        let p = super::page::page(s, &rows, t, "");
+        let crate::view::Part::Tiles { tiles } = &p[0].parts[0] else {
+            panic!("no tiles")
+        };
+        let t: Vec<String> = tiles
+            .iter()
+            .map(|t| format!("{} {}", t.label.full(), t.value.full()))
+            .collect();
+        let crate::view::Part::Line { runs } = &p[0].parts[1] else {
+            panic!("no CI line")
+        };
+        (t.join(", "), runs[0].text.full().to_string(), tiles[1].tone)
+    };
     assert_eq!(
-        summary(&rows, Some(AT - 600), AT),
+        said(&s),
+        (
+            "scheduled 7, failing 1, stale 1, never ran 1, off 1, no purpose 2".into(),
+            "CI read 10m ago".into(),
+            crate::view::Tone::Bad
+        )
+    );
+    assert_eq!(
+        s.says(),
         "7 scheduled: 1 failing, 1 stale, 1 never ran, 1 off, 2 no purpose, CI read 10m ago"
     );
-    assert!(summary(&rows, None, AT).ends_with("CI not read"));
+    s.ci_at = None;
+    assert_eq!(said(&s).1, "CI not read");
+    assert!(s.says().ends_with("CI not read"));
 }
 
 #[test]
@@ -830,7 +861,7 @@ fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
     assert!(rows.iter().any(|r| !r.unit.is_empty()));
     let s = Schedules {
         at: AT,
-        summary: Shown::sub(&summary(&rows, Some(AT - 600), AT)),
+        ci_at: Some(AT - 600),
         rows,
         errors: vec![crate::display::Shown::note("k8s: kubectl not found")],
     };
@@ -851,7 +882,7 @@ mod the_page {
         };
         Schedules {
             at: 1_794_002_400,
-            summary: Shown::sub("3 scheduled"),
+            ci_at: None,
             rows: vec![
                 row("ci", "app / Tests", ""),
                 row("agentctl", "dream", "dream"),
@@ -927,7 +958,7 @@ mod the_page {
         let s = sample();
         let p = build(&s, "");
         assert!(
-            matches!(&p[0].parts[1], Part::Line { runs } if runs[0].text.full() == "unread: k8s: prometheus down")
+            matches!(&p[0].parts[2], Part::Line { runs } if runs[0].text.full() == "unread: k8s: prometheus down")
         );
         let (rows, t) = View::new::<Schedule>("nothing-matches", "", "", "").summary(&s.rows);
         let none = page::page(&s, &rows, t, "");

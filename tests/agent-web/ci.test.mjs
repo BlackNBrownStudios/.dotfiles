@@ -507,10 +507,10 @@ const lane = ({ rows = TROWS, view = ttable(), head = {}, empty = "No suites in 
   return { ...l, table: { pre: "t", id: "tst", head: { name: { role: "title", text: name }, count: String(view.total), tone: "bad", ...head }, cols: SCOLS, rows, empty: { role: "note", text: empty }, view } };
 };
 const tdata = (o = {}) => ({ at: NOW() - 60, stale_after: 1800, totals: TOTALS, lanes: [lane()], errors: [], table: ttable(), ...o });
-// The Quarantine section as hub-core describes it (infra::page::quarantine): each repo's line, then
+// The Quarantine section as hub-core describes it (infra::page::quarantine): a tile per repo, then
 // the table of held tests, an error line first when the file did not parse.
-const QSAYS = "unity-core-playground: 2 quarantined over 2 owner rows, 1 ended; nightly 11-12: 8 known red, 1 now pass";
-const QLINE = { kind: "line", runs: [{ text: { role: "note", text: QSAYS }, tone: "bad" }, { text: { role: "note", text: "nightly" }, tone: "plain", href: "https://github.com/o/play/actions/runs/43215863750" }] };
+const QDETAIL = "over 2 owner rows, 1 ended; nightly 11-12: 8 known red, 1 now pass";
+const QLINE = { kind: "tiles", tiles: [{ label: sh("unity-core-playground quarantined"), value: sh("2"), hue: "b-working", tone: "bad", sub: [{ text: sh(QDETAIL), tone: "dim" }], href: "https://github.com/o/play/actions/runs/43215863750" }] };
 const QCOLS = [{ key: "test", name: "test", flex: 16 }, { key: "repo", name: "repo" }, { key: "row", name: "row" }, { key: "ends", name: "ends" }, { key: "left", name: "left", num: true }, { key: "nightly", name: "nightly" }];
 const qview = (o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "ended", n: 1 }, { name: "ending", n: 0 }, { name: "held", n: 1 }], columns: QCOLS.map((c) => tcol(c.key)), facets: [], ...o });
 const qrow = (test, row, ends, left, lt, nightly) => ({ cells: [{ v: test }, { v: "unity-core-playground", href: "#projects?q=unity-core-playground" }, { v: row, href: `#tasks?q=id:=${row}` }, { v: ends }, tone(left, lt), tone(nightly, nightly === "now passing" ? "ok" : "dim")] });
@@ -607,12 +607,12 @@ test("a suite whose failures are all quarantined is amber, and its tests say qua
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
 
-test("the Quarantine table lists each held test under each lane's line with its nightly link", () => {
+test("the Quarantine table lists each held test under each lane's tile with its nightly link", () => {
   showTests(tdata({ quarantine: qdata() }));
   const b = tests_.innerHTML;
   assert.ok(b.indexOf('data-tbl="t"') < b.indexOf('id="sec-quarantine"'), "below the suites");
   assert.match(b, /<h2 class="sec" id="sec-quarantine">Quarantine <span class="n">2<\/span><\/h2>/);
-  assert.match(b, /<div class="cline cbody"><span class="bad">unity-core-playground: 2 quarantined[^<]*<\/span> <a href="https:\/\/github.com\/o\/play\/actions\/runs\/43215863750"[^>]*>nightly<\/a>/);
+  assert.match(b, /<div class="kb-tiles roomy"><a class="kb-tile" href="https:\/\/github.com\/o\/play\/actions\/runs\/43215863750" data-tone="bad"><span class="tl">unity-core-playground quarantined<\/span><span class="tv">2<\/span><span class="ts1"><span class="muted">over 2 owner rows[^<]*<\/span><\/span><\/a><\/div>/);
   assert.match(b, /<div data-tbl="q">.*id="qtn-q"/s);
   assert.match(b, /<td class="wrap">P\.<wbr>Gone<\/td><td><a [^>]*href="#projects\?q=unity-core-playground"[^>]*>unity-core-playground<\/a><\/td><td><a [^>]*href="#tasks\?q=id:=ucp-1"[^>]*>ucp-1<\/a><\/td><td>2026-11-10<\/td><td class="n bad">ended<\/td><td class="muted">failing<\/td>/);
   assert.match(b, /<td class="n">8d<\/td><td class="ok">now passing<\/td>/);

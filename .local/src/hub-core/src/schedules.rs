@@ -298,13 +298,38 @@ impl Row for Schedule {
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Schedules {
     pub at: i64,
-    /// `41 scheduled: 3 failing, 1 stale, 2 never ran, 4 off, 2 no purpose, CI read 4m ago`.
-    #[serde(deserialize_with = "crate::display::read::sub")]
-    pub summary: crate::display::Shown,
+    /// When CI's runs were last read, None when they were not.
+    #[serde(default)]
+    pub ci_at: Option<i64>,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub errors: Vec<Shown>,
+}
+
+impl Schedules {
+    /// `41 scheduled: 3 failing, 1 stale, 2 never ran, 4 off, 2 no purpose, CI read 4m ago`: the
+    /// Home card's counted line.
+    pub fn says(&self) -> String {
+        let n = |s: JobState| self.rows.iter().filter(|r| r.state == s).count();
+        let gaps = self.rows.iter().filter(|r| r.purpose.is_empty()).count();
+        format!(
+            "{} scheduled: {} failing, {} stale, {} never ran, {} off, {gaps} no purpose, {}",
+            self.rows.len(),
+            n(JobState::Failing),
+            n(JobState::Stale),
+            n(JobState::Never),
+            n(JobState::Off),
+            self.ci_read(),
+        )
+    }
+
+    /// `CI read 4m ago`, or `CI not read`.
+    pub fn ci_read(&self) -> String {
+        self.ci_at.map_or("CI not read".to_string(), |t| {
+            format!("CI read {} ago", age(self.at - t))
+        })
+    }
 }
 
 /// The newest-first runs' streak and, when red, when it began. A run that neither passed nor
@@ -1076,22 +1101,6 @@ fn rank(rows: &mut [Schedule]) {
     rows.sort_by(|a, b| (key(a), &a.kind, &a.id).cmp(&(key(b), &b.kind, &b.id)));
 }
 
-fn summary(rows: &[Schedule], ci_at: Option<i64>, at: i64) -> String {
-    let n = |s: JobState| rows.iter().filter(|r| r.state == s).count();
-    let gaps = rows.iter().filter(|r| r.purpose.is_empty()).count();
-    let read = ci_at.map_or("CI not read".to_string(), |t| {
-        format!("CI read {} ago", age(at - t))
-    });
-    format!(
-        "{} scheduled: {} failing, {} stale, {} never ran, {} off, {gaps} no purpose, {read}",
-        rows.len(),
-        n(JobState::Failing),
-        n(JobState::Stale),
-        n(JobState::Never),
-        n(JobState::Off),
-    )
-}
-
 /// `agentctl liveness`'s faults by runner, from its `<runner>: <fault>` lines; the fleet-wide
 /// `fleet:` lines belong to the fleet-liveness watch. It exits 1 when it names any.
 fn parse_liveness(out: &str) -> HashMap<String, String> {
@@ -1395,7 +1404,7 @@ pub fn read_with(
     rank(&mut rows);
     Schedules {
         at,
-        summary: Shown::sub(&summary(&rows, ci_at, at)),
+        ci_at,
         rows,
         errors: crate::display::Shown::notes(errors),
     }

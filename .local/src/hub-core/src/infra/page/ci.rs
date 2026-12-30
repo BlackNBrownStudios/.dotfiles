@@ -1,7 +1,7 @@
-//! Infra's CI runners section (layout id `ci`) described once: the head with the CI glance, the
-//! runs that went red in a day or the green line, the red lines, the CI pool in units, one row per
-//! CI machine and the runners table, folded until `e`. hub-tui's `pagedraw` and agent-web's
-//! `page.js` only draw it.
+//! Infra's CI runners section (layout id `ci`) described once: the head with the CI glance, a
+//! tile row of the runs that went red in a day and the CI pool's units, the red lines, the CI
+//! pool's TAKEN BY rows, one row per CI machine and the runners table, folded until `e`. hub-tui's
+//! `pagedraw` and agent-web's `page.js` only draw it.
 
 use agent_core::fmt::{counted, dur_secs, pct};
 use fleet_tools::text::dash;
@@ -13,7 +13,7 @@ use crate::jobpods::{Units, TAKEN_BY};
 use crate::links::{Kind, Link};
 use crate::machines::Machine;
 use crate::table::{Row as _, Summary, View};
-use crate::view::{Cell, Col, Fold, Head, Meter, Part, Row, Run, Table, Tone};
+use crate::view::{Cell, Col, Fold, Head, Meter, Part, Row, Run, Table, Tile, Tone};
 
 /// The runners fold's key: the web keeps its state under it, the terminal opens it with `e`.
 pub const PODS: &str = "ci-pods";
@@ -36,38 +36,68 @@ pub(super) fn ci_head(ci: &Ci, failed: Option<usize>) -> Head {
 /// The section's parts, in draw order.
 pub(super) fn parts(i: &Infra, o: &Opts) -> Vec<Part> {
     let ci = &i.ci;
+    let mut tiles: Vec<Tile> = o.failed.map(|n| failed(ci, n)).into_iter().collect();
+    if let Some(u) = &ci.glance.units {
+        tiles.extend(pool_tiles(u));
+    }
     let mut parts = vec![];
-    if let Some(n) = o.failed.filter(|n| *n > 0) {
-        // Opens Runs on its red chip, the red runs newest first.
-        let href = format!("{}?bs=red", Link::to(Kind::Section, "infra/runs").href());
-        parts.push(Part::Line {
-            runs: vec![Run {
-                tone: Tone::Warn,
-                ..Run::link(&format!("{n} failed in 24h"), href)
-            }],
-        });
-    } else if o.failed.is_some()
-        && ci.glance.busy + ci.glance.queued == 0
-        && ci.local.as_ref().is_some_and(|c| c.n == Some(0))
-    {
-        parts.push(Part::line(
-            "green: nothing waiting or failed in 24h",
-            Tone::Ok,
-        ));
+    if !tiles.is_empty() {
+        parts.push(Part::Tiles { tiles });
     }
     // A waiting job no online runner can take, worded by `hub_core::ci`: a live fault.
     parts.extend(ci.red.iter().map(|r| Part::line(r.full(), Tone::Bad)));
     if let Some(u) = &ci.glance.units {
-        parts.extend(pool(u));
+        parts.push(pool(u));
     }
     parts.push(Part::table(machines_table(&i.machines)));
     parts.push(runners(&ci.rows, &o.runners));
     parts
 }
 
-/// The CI pool in units (`jobpods::Units`): its head, the line of taken, free and real use, and
-/// the TAKEN BY rows, each kind's share metered, the free row last and muted.
-fn pool(u: &Units) -> Vec<Part> {
+/// The runs that went red in a day, once the runs read lands: amber and opening Runs on its red
+/// chip (the red runs newest first) when any did, green when none did and nothing waits, here or
+/// in Local Unity.
+fn failed(ci: &Ci, n: usize) -> Tile {
+    if n > 0 {
+        let href = format!("{}?bs=red", Link::to(Kind::Section, "infra/runs").href());
+        return Tile {
+            href: Some(href),
+            ..Tile::figure("failed 24h", &n.to_string(), Tone::Warn)
+        };
+    }
+    let quiet =
+        ci.glance.busy + ci.glance.queued == 0 && ci.local.as_ref().is_some_and(|c| c.n == Some(0));
+    let tile = Tile::figure("failed 24h", "0", Tone::Plain);
+    match quiet {
+        true => Tile {
+            tone: Tone::Ok,
+            sub: vec![Run::new("nothing waiting", Tone::Dim)],
+            ..tile
+        },
+        false => tile,
+    }
+}
+
+/// The CI pool's figures (`Units::figures`): its units, then taken (amber once it is all taken),
+/// free and real use.
+fn pool_tiles(u: &Units) -> Vec<Tile> {
+    let full = u.share() >= 1.0;
+    u.figures()
+        .into_iter()
+        .map(|(label, value, sub)| Tile {
+            sub: vec![Run::new(&sub, Tone::Dim)],
+            ..Tile::figure(
+                label,
+                &value,
+                Tone::warn_if(full && label == "taken", Tone::Plain),
+            )
+        })
+        .collect()
+}
+
+/// The CI pool in units (`jobpods::Units`): the TAKEN BY rows, each kind's share metered, the
+/// free row last and muted.
+fn pool(u: &Units) -> Part {
     let keys = ["kind", "pods", "each", "units", "share"];
     let drops = [0, 3, 4, 2, 1];
     let cols = (keys.into_iter().zip(TAKEN_BY).zip(drops).enumerate())
@@ -98,15 +128,11 @@ fn pool(u: &Units) -> Vec<Part> {
             }
         })
         .collect();
-    vec![
-        Part::line(u.head.full(), Tone::Head),
-        Part::line(u.line.full(), Tone::warn_if(u.share() >= 1.0, Tone::Plain)),
-        Part::table(Table {
-            cols,
-            rows,
-            ..Table::default()
-        }),
-    ]
+    Part::table(Table {
+        cols,
+        rows,
+        ..Table::default()
+    })
 }
 
 /// One row per CI machine, the fullest first: its units (allocatable cores, or the fixed slots of

@@ -234,6 +234,22 @@ fn line_text(p: &Part) -> Option<(String, Tone, Option<String>)> {
     }
 }
 
+/// A tile row's tiles as label, value, tone and link.
+fn tiles_of(p: &Part) -> Option<Vec<(String, String, Tone, Option<String>)>> {
+    match p {
+        Part::Tiles { tiles } => Some(
+            tiles
+                .iter()
+                .map(|t| {
+                    let (l, v) = (t.label.full().to_string(), t.value.full().to_string());
+                    (l, v, t.tone, t.href.clone())
+                })
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 fn slot(host: &str, late: bool) -> Slot {
     Slot {
         host: host.into(),
@@ -251,7 +267,7 @@ fn slot(host: &str, late: bool) -> Slot {
 }
 
 /// The CI head says the glance, amber after a red run in a day, red over a job no runner can
-/// take; the failed runs are a line that opens Runs on its red chip.
+/// take; the failed runs are a tile that opens Runs on its red chip.
 #[test]
 fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
     let mut i = infra();
@@ -269,12 +285,13 @@ fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
     );
     assert_eq!(h.tone, Tone::Warn);
     assert_eq!(
-        line_text(&s.parts[0]),
-        Some((
-            "2 failed in 24h".into(),
+        tiles_of(&s.parts[0]).unwrap()[0],
+        (
+            "failed 24h".into(),
+            "2".into(),
             Tone::Warn,
             Some("#infra/runs?bs=red".into())
-        ))
+        )
     );
     i.ci.red = vec![Shown::note_kept("no runner takes macos")];
     let s = ci_section(&i, &o);
@@ -285,13 +302,14 @@ fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
     );
 }
 
-/// A quiet CI with the runs read in is one green line; before that read lands it says neither.
+/// A quiet CI with the runs read in is a green tile; before that read lands there is none.
 #[test]
-fn a_quiet_ci_is_one_green_line_once_the_runs_read_lands() {
+fn a_quiet_ci_is_a_green_tile_once_the_runs_read_lands() {
     let mut i = infra();
     i.ci.local = Some(crate::count_line::CountLine::new(
-        "Local Unity 0 failed",
+        "Local Unity",
         0,
+        "failed",
         Level::Ok,
         Link::to(Kind::Tab, "infra"),
     ));
@@ -300,16 +318,14 @@ fn a_quiet_ci_is_one_green_line_once_the_runs_read_lands() {
             failed,
             ..Opts::default()
         };
-        line_text(&ci_section(&i, &o).parts[0]).map(|l| (l.0, l.1))
+        tiles_of(&ci_section(&i, &o).parts[0]).map(|t| (t[0].1.clone(), t[0].2))
     };
-    assert_eq!(
-        green(Some(0)),
-        Some(("green: nothing waiting or failed in 24h".into(), Tone::Ok))
-    );
+    assert_eq!(green(Some(0)), Some(("0".into(), Tone::Ok)));
     assert_eq!(green(None), None);
 }
 
-/// The pool: its head and line, then TAKEN BY with each kind's share metered, the free row muted.
+/// The pool: its figures as tiles, then TAKEN BY with each kind's share metered, the free row
+/// muted.
 #[test]
 fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
     let mut i = infra();
@@ -322,8 +338,7 @@ fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
             each: Some(4.0),
             units: 8.0,
         }],
-        head: Shown::note_kept("CI POOL 16 units (1 unit = 1 CI core)"),
-        line: Shown::note_kept("taken 8.0 of 16 (50%), free 8.0"),
+        free: 8.0,
         rows: vec![
             ["ci-build-slot", "2", "4.00", "8.0", "50%"]
                 .map(String::from)
@@ -333,11 +348,18 @@ fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
         ..Default::default()
     });
     let s = ci_section(&i, &Opts::default());
+    let tiles = tiles_of(&s.parts[0]).expect("the pool's tiles");
+    let figures: Vec<(&str, &str)> = tiles.iter().map(|t| (t.0.as_str(), t.1.as_str())).collect();
     assert_eq!(
-        line_text(&s.parts[0]).map(|l| (l.0, l.1)),
-        Some(("CI POOL 16 units (1 unit = 1 CI core)".into(), Tone::Head))
+        figures,
+        [
+            ("CI pool", "16"),
+            ("taken", "8.0"),
+            ("free", "8.0"),
+            ("real use", "-")
+        ]
     );
-    let Part::Table(t) = &s.parts[2] else {
+    let Part::Table(t) = &s.parts[1] else {
         panic!("no TAKEN BY table")
     };
     let keys: Vec<&str> = t.cols.iter().map(|c| c.name).collect();

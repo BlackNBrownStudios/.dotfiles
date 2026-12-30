@@ -1,14 +1,15 @@
-//! The Schedules page described once (`view`): the reader's summary, what it could not read and
-//! the list in the `table` section, and the row opened in `detail`. hub-tui draws it with
+//! The Schedules page described once (`view`): a tile per state's count, when CI was read, what
+//! it could not read and the list in the `table` section, and the row opened in `detail`. hub-tui draws it with
 //! `pagedraw.rs`, agent-web with `page.js`.
 
 use agent_core::fmt::dur_secs;
 
 use super::{Run as Ran, Schedule, Schedules};
 use crate::display::Shown;
+use crate::reading::JobState;
 use crate::table::Summary;
 use crate::view::{
-    clock, Cell, Col, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Table, Tone,
+    clock, Cell, Col, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Table, Tile, Tone,
 };
 use crate::vocab::Level;
 
@@ -49,7 +50,11 @@ pub fn cols() -> Vec<Col> {
 /// The page: `rows` are what the view keeps of `s`, `table` its summary, `open` the key of the
 /// row whose detail shows (empty: none).
 pub fn page(s: &Schedules, rows: &[&Schedule], table: Summary, open: &str) -> Vec<Section> {
-    let mut parts = vec![Part::line(s.summary.full(), Tone::Head)];
+    let read = s.ci_read();
+    let mut parts = vec![
+        Part::Tiles { tiles: tiles(s) },
+        Part::line(&read, Tone::warn_if(s.ci_at.is_none(), Tone::Dim)),
+    ];
     for e in &s.errors {
         parts.push(Part::line(&format!("unread: {}", e.full()), Tone::Warn));
     }
@@ -77,6 +82,24 @@ pub fn page(s: &Schedules, rows: &[&Schedule], table: Summary, open: &str) -> Ve
             .map(|r| detail(r, s.at)),
     );
     out
+}
+
+/// Every schedule, then each state's count: failing is red, stale, never ran and no purpose are
+/// amber, each only when there is one.
+fn tiles(s: &Schedules) -> Vec<Tile> {
+    let n = |st: JobState| s.rows.iter().filter(|r| r.state == st).count();
+    let gaps = s.rows.iter().filter(|r| r.purpose.is_empty()).count();
+    let tile = |label: &str, n: usize, on: Tone| {
+        Tile::figure(label, &n.to_string(), if n > 0 { on } else { Tone::Plain })
+    };
+    vec![
+        tile("scheduled", s.rows.len(), Tone::Plain),
+        tile("failing", n(JobState::Failing), Tone::Bad),
+        tile("stale", n(JobState::Stale), Tone::Warn),
+        tile("never ran", n(JobState::Never), Tone::Warn),
+        tile("off", n(JobState::Off), Tone::Plain),
+        tile("no purpose", gaps, Tone::Warn),
+    ]
 }
 
 /// The day alone for an older time; the detail has the clock.

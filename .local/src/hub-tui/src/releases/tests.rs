@@ -168,7 +168,7 @@ fn apps(s: &Releases, w: usize, now: i64) -> [Vec<String>; 3] {
 fn the_head_and_lead_sit_over_the_chips_and_the_runs_count_under_the_table() {
     let [top, _, under] = apps(&sample(), 80, AT + 120);
     assert!(top[0].starts_with("APPS (2)"), "{top:?}");
-    assert!(top[1].starts_with("2 apps: 1 drift, 1 ok"), "{top:?}");
+    assert!(top[1].starts_with("apps 2   drift 1   ok 1"), "{top:?}");
     assert!(
         top.last().unwrap().contains("all"),
         "the view's chips close the top: {top:?}"
@@ -340,8 +340,7 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
         "STATUS  Partial outage: api",
         "  Watches        1 watch, 1 firing",
         "  Firing         alpha-spend",
-        "CHECKS (1)\nNo Gatus check yet: alpha-beta\napi alpha Down",
-        "  Uptime         24h 50%",
+        "CHECKS (1)\nNo Gatus check yet: alpha-beta\napi Down alpha   up 24h 50%",
         "  Latency        p50 80ms, p95 120ms",
         "  Last 3 days\n        . \u{2588} x",
         "No response times in 24 hours.",

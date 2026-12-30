@@ -401,7 +401,7 @@ fn unity_line(jobs: &[Job], errs: &[String]) -> crate::count_line::CountLine {
     } else {
         crate::vocab::Level::Ok
     };
-    CountLine::new(format!("Local Unity: {n} failed in 24h"), n, level, link)
+    CountLine::new("Local Unity", n, "failed in 24h", level, link)
 }
 
 /// Collect every source in parallel: the slow ones are network (Prometheus) and journald.

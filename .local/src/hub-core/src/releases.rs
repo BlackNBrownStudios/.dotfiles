@@ -526,6 +526,18 @@ pub fn check_badge(read: &Result<HashMap<String, Badge>, String>, app: &str) -> 
 }
 
 impl Releases {
+    /// `17 apps: 1 floating, 8 ok, 4 released, 4 unreleased`, or not read with no snapshot: the
+    /// Home card's counted line.
+    pub fn says(&self) -> String {
+        let words = || self.apps.iter().map(|a| a.status.as_str());
+        match self.apps.len() {
+            0 if self.at == 0 => NOT_READ.into(),
+            0 => "no apps".into(),
+            1 => format!("1 app: {}", counts(words())),
+            n => format!("{n} apps: {}", counts(words())),
+        }
+    }
+
     /// Each app's CHECKS cell from [`crate::app_status::badges`]: its banner, `no check` for an
     /// app without one, and `not read` on every row (with the reason in `errors`) when the read
     /// failed. Safe to call again on a newer read.
@@ -843,8 +855,6 @@ pub struct Releases {
     pub at: i64,
     /// The tab's question, from `hub_core::layout`.
     pub question: Shown,
-    /// `17 apps: 1 floating, 8 ok, 4 released, 4 unreleased`.
-    pub summary: Shown,
     /// `9 channels not read: steam GetAppBetas failed (6), ...`; empty when every one was read.
     pub gaps: Shown,
     /// Every app's [`Coverage`] summed: `coverage: prev 40/40, deployed 20/30, ...`.
@@ -1183,8 +1193,8 @@ fn gaps(rows: &[Release]) -> String {
     )
 }
 
-/// `4 ok, 1 released, 2 not read`, worst first, each word with its count and none with no rows.
-fn counts<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
+/// Each status word as the tab says it, with its count and level, worst first; none with no rows.
+pub fn tally<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, usize, Level)> {
     let mut n: Vec<(&str, usize)> = vec![];
     for w in words {
         match n.iter_mut().find(|(s, _)| *s == w) {
@@ -1193,21 +1203,18 @@ fn counts<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
         }
     }
     n.sort_by_key(|(s, _)| rank(s));
-    n.iter()
-        .map(|(s, c)| format!("{c} {}", shown(s)))
-        .collect::<Vec<_>>()
-        .join(", ")
+    n.into_iter()
+        .map(|(s, c)| (shown(s), c, word_level(s)))
+        .collect()
 }
 
-fn says(apps: &[App]) -> String {
-    match apps.len() {
-        0 => "no apps".into(),
-        1 => format!("1 app: {}", counts(apps.iter().map(|a| a.status.as_str()))),
-        n => format!(
-            "{n} apps: {}",
-            counts(apps.iter().map(|a| a.status.as_str()))
-        ),
-    }
+/// `4 ok, 1 released, 2 not read`: the [`tally`] as one line.
+fn counts<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
+    tally(words)
+        .iter()
+        .map(|(s, c, _)| format!("{c} {s}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Every channel's and every project's raw facts, unjoined: what the release graph reads.
@@ -1266,7 +1273,6 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
             Releases {
                 at: s.generated_epoch,
                 question,
-                summary: Shown::sub(&says(&apps)),
                 gaps: Shown::note(&gaps(&rows)),
                 coverage,
                 apps,
@@ -1281,7 +1287,6 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
         }
         Err(e) => Releases {
             question,
-            summary: Shown::sub(NOT_READ),
             errors: vec![Shown::note(&e)],
             ..Default::default()
         },

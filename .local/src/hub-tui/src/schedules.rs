@@ -26,8 +26,8 @@ pub fn row_id(r: &Schedule) -> RowId {
     (r.kind.clone(), r.id.clone())
 }
 
-/// The page drawn for the terminal: the lines over the list (the reader's summary, what it could
-/// not read, the view's chips and count), the list (its header, then a line per row), and the
+/// The page drawn for the terminal: the lines over the list (the state tiles, the view's chips and
+/// count, when CI was read, what could not be read), the list (its header, then a line per row), and the
 /// open row's detail for the pane.
 pub struct Drawn {
     pub top: Vec<Line<'static>>,
@@ -117,7 +117,7 @@ mod tests {
         };
         Schedules {
             at: 1_794_002_400,
-            summary: Shown::sub("2 scheduled, 1 red, 1 no purpose"),
+            ci_at: None,
             rows: vec![
                 row("ci", "app / Tests", -3, "the one full run"),
                 row("timer", "journal", 9, ""),
@@ -131,11 +131,15 @@ mod tests {
     }
 
     #[test]
-    fn the_top_says_the_summary_the_view_and_what_was_not_read() {
+    fn the_top_tiles_the_states_then_the_view_and_what_was_not_read() {
         let top = drawn(&SchedulesView::default(), &sample(), 80).top;
-        assert_eq!(text(&top[0]), "2 scheduled, 1 red, 1 no purpose");
+        assert_eq!(
+            text(&top[0]),
+            "scheduled 2   failing 1   stale 0   never ran 0   off 0   no purpose 1"
+        );
         assert!(text(&top[1]).ends_with("2 of 2"), "{:?}", text(&top[1]));
-        assert_eq!(text(&top[2]), "unread: k8s: prometheus down");
+        assert_eq!(text(&top[2]), "CI not read");
+        assert_eq!(text(&top[3]), "unread: k8s: prometheus down");
     }
 
     #[test]

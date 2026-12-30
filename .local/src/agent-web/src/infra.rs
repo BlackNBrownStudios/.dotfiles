@@ -531,7 +531,9 @@ mod tests {
             .iter()
             .find(|s| s["id"] == "ci")
             .unwrap();
-        assert!(ci.to_string().contains("2 failed in 24h"), "{ci}");
+        // The failed tile, opening Runs on its red chip.
+        let ci = ci.to_string();
+        assert!(ci.contains("failed 24h") && ci.contains("bs=red"), "{ci}");
     }
 
     fn view_query(pairs: &[(&str, &str)]) -> ViewQuery {

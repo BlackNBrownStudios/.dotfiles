@@ -55,8 +55,11 @@ const field = (label, ...runs) => ({ kind: "field", label, runs });
 const cols = KEYS.map((key) => ({ key, name: key, num: ["next", "last", "took", "passed", "failed"].includes(key), cap: 0, drop: 0 }));
 const row = (name, o = {}) => ({ cells: [cell("ci"), cell(name), cell("failing", { tone: "bad", tip: sh("red since 11-01") }), cell("02:00 daily"), cell("-"), cell("11-06"), cell("42m"), cell("-"), cell("11-06"), cell("red 6", { tone: "bad" }), cell("queued nightly-triage-1", { tone: "dim" })], go: { key: "open", pick: `ci|${name}`, how: "flip" }, ...o });
 const ran = (n) => field("Run", r("11-06 02:00", "dim"), r("failure", "bad"), r("in 42m: PlayMode 2", "dim"), r("Open run", "plain", `https://ci/${n}`));
+// A figure tile as hub_core::view::Tile::figure serializes it: a tone only when judged.
+const fig = (label, value, tone) => ({ label: sh(label), value: sh(value), hue: "b-working", ...(tone ? { tone } : {}), sub: [] });
+const TILES = { kind: "tiles", tiles: [fig("scheduled", "4"), fig("failing", "2", "bad"), fig("stale", "0"), fig("never ran", "0"), fig("off", "0"), fig("no purpose", "1", "warn")] };
 const page = (open) => [
-  { id: "table", parts: [line(r("4 scheduled: 2 failing", "head")), {
+  { id: "table", parts: [TILES, line(r("CI read 4m ago", "dim")), {
     kind: "table", pre: "", id: "sched", hint: "search, or kind:ci state:failing -name:dream", view: table, cols, empty: sh("Nothing is scheduled."),
     rows: [row("playground / Tests", open ? { kind: "sel" } : {}), row("journal-sync", { cells: row("journal-sync").cells.map((c, i) => (i === 1 ? cell("journal-sync", { tone: "warn", tip: sh("this schedule does not say why it exists") }) : c)) }),
       row("dream", { go: { key: "runner", pick: "dream", how: "set" } })],
@@ -77,7 +80,8 @@ test("the table draws its head, hub-core's columns and cells, and a missing purp
   show();
   const h = box.innerHTML;
   assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-schedules">Schedules <span class="n">\d+(?: of \d+)?<\/span><\/h2>/, "the head is its title and the view's count");
-  assert.match(h, /4 scheduled: 2 failing/, "the summary line is the description's");
+  assert.match(h, /<div class="kb-tiles roomy"><div class="kb-tile" style="--c:[^"]*"><span class="tl">scheduled<\/span><span class="tv">4<\/span><\/div><div class="kb-tile" data-tone="bad"><span class="tl">failing<\/span><span class="tv">2<\/span>/, "each state's count is a tile, failing red");
+  assert.match(h, /<div class="cline"><span class="muted">CI read 4m ago<\/span><\/div>/, "when CI was read is a caption");
   assert.match(h, /<div id="sched-tail">.*<div class="muted fold">Read \d\d:\d\d\.<\/div><\/div>/);
   for (const c of KEYS) assert.match(h, new RegExp(`data-tsort="${c}"`));
   for (const c of ["result", "repo"]) assert.doesNotMatch(h, new RegExp(`data-tsort="${c}"`), `${c} sorts and filters without a column`);

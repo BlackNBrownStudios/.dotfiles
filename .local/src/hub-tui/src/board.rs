@@ -512,8 +512,9 @@ pub(crate) mod tests {
     /// The Local Unity count of a ledger read with no failed gate in it.
     fn no_local_failures() -> hub_core::count_line::CountLine {
         hub_core::count_line::CountLine::new(
-            "Local Unity: 0 failed in 24h",
+            "Local Unity",
             0,
+            "failed in 24h",
             hub_core::vocab::Level::Ok,
             hub_core::links::Link::to(
                 hub_core::links::Kind::JobsView,
@@ -595,7 +596,7 @@ pub(crate) mod tests {
         let i = fixture();
         let ci = tab(&i, "ci", 260);
         assert!(
-            ci.starts_with("CI RUNNERS  3 running, 4 queued (oldest 2h28m), drain - (1h rate unread for light), 4/5 runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed\n2 failed in 24h\nCI MACHINES (1)\nmachine"),
+            ci.starts_with("CI RUNNERS  3 running, 4 queued (oldest 2h28m), drain - (1h rate unread for light), 4/5 runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed\nfailed 24h 2\nCI MACHINES (1)\nmachine"),
             "{ci}"
         );
         // One row for the machine, its jobs by kind; the pod rows stay folded behind `e`.
@@ -606,8 +607,8 @@ pub(crate) mod tests {
             ),
             "{ci}"
         );
-        // No CI node read: no pool block, and the head names no units.
-        assert!(!ci.contains("CI POOL"), "{ci}");
+        // No CI node read: no pool tiles or block, and the head names no units.
+        assert!(!ci.contains("CI pool"), "{ci}");
         assert_line(&ci, "+ 3 jobs running, one per pod e opens it");
         assert!(!has(&ci, "PlayMode 4"), "{ci}");
         let ci = tab_pods(&i, "ci", 160);
@@ -696,7 +697,7 @@ pub(crate) mod tests {
         assert_eq!(names, want);
         let ci = tab(&i, "ci", 160);
         assert!(ci.starts_with("CI RUNNERS  3 running, 4 queued"), "{ci}");
-        assert_line(&ci, "2 failed in 24h");
+        assert_line(&ci, "failed 24h 2");
         // The queue is its own section after the slots; Local Unity is a count line, never a table.
         assert!(tab(&i, "waiting", 160).starts_with("WAITING FOR A RUNNER ("));
         assert!(tab(&i, "local", 160).starts_with("Local Unity: not read"));
@@ -765,9 +766,9 @@ pub(crate) mod tests {
             &ci,
             "CI RUNNERS 0 running, 0 queued, -/- runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed",
         );
-        assert_line(&ci, "green: nothing waiting or failed in 24h");
-        // Before the runs read lands, nothing says green: their failures are not known yet.
-        assert!(!section(None, "ci").contains("green"));
+        assert_line(&ci, "failed 24h 0 nothing waiting");
+        // Before the runs read lands, no failed tile is drawn: their failures are not known yet.
+        assert!(!section(None, "ci").contains("failed 24h"));
         // No runner with a job is one line, with no fold, header or chips.
         assert_line(&ci, "No runner is running a job.");
         let waiting = section(Some(0), "waiting");
@@ -844,9 +845,12 @@ pub(crate) mod tests {
             ci.contains(", taken 3.0/4 units (75%), 4/5 runners up"),
             "{ci}"
         );
+        // The pool's figures are tiles on the failed tile's line.
+        assert_line(
+            &ci,
+            "failed 24h 2 CI pool 4 units, 1 per CI core taken 3.0 75% free 1.0 25% real use 14.6 364%",
+        );
         for line in [
-            "CI POOL 4 units (1 unit = 1 CI core)",
-            "taken 3.0 of 4 (75%), free 1.0, real use 14.6 (364%)",
             "taken by pods each units share",
             "free 1.0 25%",
             "machine state units taken real mem jobs running",
