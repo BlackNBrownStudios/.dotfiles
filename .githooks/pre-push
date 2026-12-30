@@ -140,37 +140,51 @@ if command -v agent-hold >/dev/null 2>&1; then
   load_holds=$(agent-hold list --kind load 2>/dev/null | cut -f1 | paste -sd, -)
 fi
 
+# The rust step and the ledger's own scan build in the host's one build slot, capped at the room the user slice has
+# (build_slot, .local/lib/build-scope.sh), never in the pushing session's scope: on 2026-12-28 razer-laptop's
+# sessions pushed at once, their clippy runs filled the 20G slice and systemd-oomd killed 13 units,
+# 5 agent sessions among them (ar-11404). It waits for neither, and a run its scope's cap killed says
+# nothing of the sources (build_oom).
+# shellcheck source=../.local/lib/build-scope.sh
+. .local/lib/build-scope.sh
+
+# in_slot <label> <cmd...>: <cmd> in the build slot as build_argv wraps it, its output in $out. rc 0, the
+# command's rc, or 75 with $slot_why set when it never ran or its scope's cap killed it.
+in_slot() {
+  local label=$1 r
+  shift
+  (
+    build_slot 0 || { r=$?; echo "$label: $(build_slot_why "$r")"; exit "$r"; }
+    build_argv '' "$@" && "${BUILD_ARGV[@]}" 7>&-
+  ) >"$out" 2>&1
+  r=$?
+  slot_why=
+  if [ "$r" -eq 75 ] || [ "$r" -eq 76 ]; then
+    slot_why=$(build_slot_why "$r")
+  elif [ "$r" -ne 0 ] && build_oom "$r" "$(<"$out")"; then
+    slot_why="killed at its scope's memory cap, exit $r"
+  fi
+  if [ -n "$slot_why" ]; then return 75; fi
+  return "$r"
+}
+
 if picked=$(tests/rust-changed.sh <<<"$changed"); then
   if [ -n "$picked" ]; then
     # The workspace builds in its git-ignored target/ (.local/src/target) in this worktree, never one
     # target shared by worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
     # mtime, so a worktree whose build.rs is older than another's build ran the other's build script
-    # (ar-10674). An agent slot is reused across tasks, so its cache stays warm.
-    # The gate builds in the host's one build slot, capped at the room the user slice has (build_slot,
-    # .local/lib/build-scope.sh), never in the pushing session's scope: on 2026-12-28 razer-laptop's
-    # sessions pushed at once, their clippy runs filled the 20G slice and systemd-oomd killed 13 units,
-    # 5 agent sessions among them (ar-11404). It waits for neither, and a run its scope's cap killed says
-    # nothing of the sources (build_oom): CI runs the same step.
-    # shellcheck source=../.local/lib/build-scope.sh
-    . .local/lib/build-scope.sh
+    # (ar-10674). An agent slot is reused across tasks, so its cache stays warm. CI runs the same step.
     mapfile -t crates <<<"$picked"
     if [ -n "$load_holds" ]; then
       echo "pre-push: rust clippy left to CI: load hold in force ($load_holds)" >&2
       step "rust fmt" env CLIPPY=0 RUST_TESTS=0 tests/rust.sh "${crates[@]}"
     else
       t=$SECONDS
-      (
-        build_slot 0 || { r=$?; echo "rust: $(build_slot_why "$r")"; exit "$r"; }
-        build_argv '' env CLIPPY=1 RUST_TESTS=0 tests/rust.sh "${crates[@]}" && "${BUILD_ARGV[@]}" 7>&-
-      ) >"$out" 2>&1
-      r=$?
-      if [ "$r" -eq 0 ]; then
+      if in_slot rust env CLIPPY=1 RUST_TESTS=0 tests/rust.sh "${crates[@]}"; then
         printf 'pre-push: rust fmt+clippy ok (%ds)\n' $((SECONDS - t)) >&2
         grep -i "not installed" "$out" >&2 || true
-      elif [ "$r" -eq 75 ] || [ "$r" -eq 76 ]; then
-        echo "pre-push: rust left to CI ($(build_slot_why "$r"))" >&2
-      elif build_oom "$r" "$(<"$out")"; then
-        echo "pre-push: rust left to CI (killed at its scope's memory cap, exit $r)" >&2
+      elif [ -n "$slot_why" ]; then
+        echo "pre-push: rust left to CI ($slot_why)" >&2
       else
         printf 'pre-push: rust fmt+clippy FAILED (%ds)\n' $((SECONDS - t)) >&2
         cat "$out" >&2
@@ -186,16 +200,38 @@ fi
 # ledger: a launch outside agentctl-run needs its row in the private PIPELINES.md, which public CI
 # cannot read (the private repo's ledger.yml holds it only after the merge). A launch and its row
 # land as two PRs: point DOTFILES_PRIVATE at the private worktree that carries the row. The scan is
-# the deployed fleet-bench's (PATH), never this worktree's build, which may be stale or missing (ar-10760). A work machine
-# skips it; the private ledger.yml checks it on merge.
+# the deployed fleet-bench's (PATH), never this worktree's build, which may be stale or missing (ar-10760),
+# unless the push changes the scan itself: then the deployed one is the old scan, which refused #7396's
+# exemption of the launcher until it was deployed, so this worktree's fleet-bench is built and run (ar-12283).
+# A build that never ran (slot, room, cap or load hold) leaves the step to the private ledger.yml on merge,
+# as a work machine does.
 # shellcheck source=../.local/lib/machine-role.sh
 . .local/lib/machine-role.sh
 priv=${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}
 if ! is_work_machine && [ -r "$priv/.config/agentctl/PIPELINES.md" ] \
   && grep -qE '^(\.local|\.config|\.claude/skills)/' <<<"$changed"; then
-  step "ledger (launch table: $priv)" env LEDGER_PIPELINES="$priv/.config/agentctl/PIPELINES.md" \
-    LEDGER_SRC="$ROOT/.local:$ROOT/.config:$ROOT/.claude/skills:$priv/.local:$priv/.config:$priv/.claude/skills" \
-    fleet-bench ledger --unlisted
+  scan=fleet-bench
+  if grep -qxE '\.local/src/fleet/src/bench/native/(launches|ledger_run)\.rs' <<<"$changed"; then
+    scan=
+    t=$SECONDS
+    if [ -n "$load_holds" ]; then
+      echo "pre-push: ledger left to the private ledger.yml on merge: the push changes the launch scan, and a load hold ($load_holds) holds its build" >&2
+    elif in_slot "ledger build" cargo build --release --quiet --manifest-path "$ROOT/.local/src/Cargo.toml" \
+      --target-dir "$ROOT/.local/src/target" -p fleet --bin fleet-bench; then
+      scan=$ROOT/.local/src/target/release/fleet-bench
+    elif [ -n "$slot_why" ]; then
+      echo "pre-push: ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run ($slot_why)" >&2
+    else
+      printf "pre-push: ledger build of this worktree's fleet-bench FAILED (%ds)\n" $((SECONDS - t)) >&2
+      cat "$out" >&2
+      rc=1
+    fi
+  fi
+  if [ -n "$scan" ]; then
+    step "ledger (launch table: $priv)" env LEDGER_PIPELINES="$priv/.config/agentctl/PIPELINES.md" \
+      LEDGER_SRC="$ROOT/.local:$ROOT/.config:$ROOT/.claude/skills:$priv/.local:$priv/.config:$priv/.claude/skills" \
+      "$scan" ledger --unlisted
+  fi
 fi
 
 if [ "$rc" -ne 0 ]; then
