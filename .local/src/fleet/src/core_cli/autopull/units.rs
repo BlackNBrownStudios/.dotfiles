@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{capped, quiet, Ctx};
+use super::{base, capped, quiet, Ctx};
+use crate::queue::closerows::kv as get;
 
 /// A guard on a hung user bus; `show '*'` measured 0.4s.
 const MANAGER_SECS: u64 = 30; // mechanism: a guard, not a budget
@@ -23,27 +24,16 @@ fn systemctl(args: &[&str]) -> (bool, String) {
 
 /// `show` output, blank-line separated blocks of `Prop=value`, as one map per unit.
 fn blocks(out: &str) -> Vec<HashMap<String, String>> {
-    let mut v = Vec::new();
-    let mut cur = HashMap::new();
-    for l in out.lines() {
-        if l.is_empty() {
-            if !cur.is_empty() {
-                v.push(std::mem::take(&mut cur));
-            }
-            continue;
-        }
-        if let Some((k, val)) = l.split_once('=') {
-            cur.insert(k.to_string(), val.to_string());
-        }
-    }
-    if !cur.is_empty() {
-        v.push(cur);
-    }
-    v
-}
-
-fn get<'a>(b: &'a HashMap<String, String>, k: &str) -> &'a str {
-    b.get(k).map_or("", String::as_str)
+    let block = |b: &str| -> HashMap<String, String> {
+        b.lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    out.split("\n\n")
+        .map(block)
+        .filter(|m| !m.is_empty())
+        .collect()
 }
 
 /// The deploy report linked a user unit or an environment.d file.
@@ -120,9 +110,7 @@ pub(super) fn back_units(c: &Ctx) {
         return;
     };
     for note in super::entries(&dir, false) {
-        let Some(unit) = note.file_name().map(|n| n.to_string_lossy().into_owned()) else {
-            continue;
-        };
+        let unit = base(&note);
         if !c.home.join(".config/systemd/user").join(&unit).exists() {
             continue;
         }
@@ -188,28 +176,16 @@ pub(super) fn wanted(c: &Ctx, target: &str, suffix: &str) {
     }
     let units: Vec<String> = super::entries(&dir, true)
         .iter()
-        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .map(|p| base(p))
         .filter(|n| n.ends_with(suffix))
         .collect();
     if units.is_empty() {
         return;
     }
-    let mut args = vec![
-        "show",
-        "-p",
-        "Id",
-        "-p",
-        "LoadState",
-        "-p",
-        "ActiveState",
-        "-p",
-        "InactiveExitTimestampMonotonic",
-        "-p",
-        "ConditionTimestampMonotonic",
-        "-p",
-        "ConditionResult",
-        "--",
-    ];
+    let props = "Id LoadState ActiveState InactiveExitTimestampMonotonic ConditionTimestampMonotonic ConditionResult";
+    let mut args = vec!["show"];
+    args.extend(props.split(' ').flat_map(|p| ["-p", p]));
+    args.push("--");
     args.extend(units.iter().map(String::as_str));
     let todo = never_started(&systemctl(&args).1);
     if todo.is_empty() {
@@ -257,11 +233,9 @@ pub(super) fn restart_stale(c: &Ctx, unit: &str, file: &Path, what: &str) -> boo
         return false;
     }
     let show = |p: &str, extra: &[&str]| {
-        let mut a = vec!["--user", "show", unit, "-p", p, "--value"];
+        let mut a = vec!["show", unit, "-p", p, "--value"];
         a.extend_from_slice(extra);
-        let mut cmd = Command::new("systemctl");
-        cmd.args(&a);
-        quiet(&mut cmd).1.trim().to_string()
+        systemctl(&a).1.trim().to_string()
     };
     if show("ActiveState", &[]) != "active" {
         return false;
@@ -311,14 +285,10 @@ fn command_script(conf: &str, home: &str) -> Option<String> {
     let cmd = last_value(conf, "COMMAND=")?;
     let cmd = cmd.strip_prefix(['"', '\'']).unwrap_or(cmd);
     let word = cmd.split([' ', '"', '\'']).next().unwrap_or("");
-    let word = if let Some(r) = word.strip_prefix("${HOME}") {
-        format!("{home}{r}")
-    } else if let Some(r) = word.strip_prefix("$HOME") {
-        format!("{home}{r}")
-    } else {
-        word.to_string()
-    };
-    Some(word)
+    let rest = ["${HOME}", "$HOME"]
+        .iter()
+        .find_map(|p| word.strip_prefix(p));
+    Some(rest.map_or_else(|| word.to_string(), |r| format!("{home}{r}")))
 }
 
 /// One line per persistent agentctl runner it restarted. A KIND=persistent conf's unit is
@@ -355,11 +325,12 @@ pub(super) fn runners(c: &Ctx) {
         if !script.is_file() {
             continue;
         }
-        let what = script
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        restart_stale(c, &format!("agentctl@{name}.service"), &script, &what);
+        restart_stale(
+            c,
+            &format!("agentctl@{name}.service"),
+            &script,
+            &base(&script),
+        );
     }
 }
 

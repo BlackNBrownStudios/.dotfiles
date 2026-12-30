@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{capped, crates, last_line, merged, resolve, units, Ctx};
+use super::{base, capped, crates, last_line, merged, units, Ctx};
 
 /// A guard on a hung deploy check, never a budget.
 const CHECK_SECS: u64 = 600; // mechanism: a guard on a hung deploy check
@@ -59,71 +59,13 @@ fn deploy_check(c: &Ctx, krate: &Path) {
         c.announce(&format!("~: {}", last_line(&out)));
     } else {
         c.report(&shown, rc, &out);
-        let name = krate
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = base(krate);
         c.announce(&format!(
             "~: {name} deploy check failed (exit {rc}): {}; {}",
             last_line(&out),
             c.report_in()
         ));
     }
-}
-
-/// One word as bash's `printf %q` writes it, so the line typed into the shell reads back as the argv.
-fn shell_quote(w: &str) -> String {
-    if w.is_empty() {
-        return "''".into();
-    }
-    if w.chars().any(|ch| ch.is_ascii_control()) {
-        let mut s = String::from("$'");
-        for ch in w.chars() {
-            match ch {
-                '\n' => s.push_str("\\n"),
-                '\t' => s.push_str("\\t"),
-                '\r' => s.push_str("\\r"),
-                '\\' => s.push_str("\\\\"),
-                '\'' => s.push_str("\\'"),
-                ch if ch.is_ascii_control() => s.push_str(&format!("\\{:03o}", ch as u32)),
-                ch => s.push(ch),
-            }
-        }
-        s.push('\'');
-        return s;
-    }
-    let mut s = String::new();
-    for (i, ch) in w.chars().enumerate() {
-        let special = matches!(
-            ch,
-            ' ' | '!'
-                | '"'
-                | '$'
-                | '&'
-                | '\''
-                | '('
-                | ')'
-                | '*'
-                | ','
-                | ';'
-                | '<'
-                | '>'
-                | '?'
-                | '['
-                | '\\'
-                | ']'
-                | '^'
-                | '`'
-                | '{'
-                | '|'
-                | '}'
-        ) || (i == 0 && matches!(ch, '#' | '~'));
-        if special {
-            s.push('\\');
-        }
-        s.push(ch);
-    }
-    s
 }
 
 /// One line per tmux pane it respawned. A window whose own process is a Rust tool (hub:board runs
@@ -142,7 +84,10 @@ fn panes(c: &Ctx, runs: &[String]) {
     if !proc_dir.is_dir() || crate::which("tmux").is_none() {
         return;
     }
-    let want: Vec<PathBuf> = runs.iter().filter_map(|t| resolve(Path::new(t))).collect();
+    let want: Vec<PathBuf> = runs
+        .iter()
+        .filter_map(|t| crate::acct::link::readlink_f(Path::new(t)))
+        .collect();
     if want.is_empty() {
         return;
     }
@@ -154,11 +99,10 @@ fn panes(c: &Ctx, runs: &[String]) {
         co: co.to_string_lossy().into_owned(),
         want,
     };
-    let tsecs = TMUX_SECS;
     let tmux = |srv: &str, args: &[&str]| {
         let mut a = vec!["-L", srv];
         a.extend_from_slice(args);
-        let mut cmd = capped(tsecs, "tmux", &a);
+        let mut cmd = capped(TMUX_SECS, "tmux", &a);
         cmd.stdin(Stdio::null()).stderr(Stdio::null());
         cmd
     };
@@ -206,10 +150,7 @@ fn pane(c: &Ctx, scan: &Scan, tmux: &dyn Fn(&str, &[&str]) -> Command, srv: &str
     if !scan.want.contains(&exe) {
         return;
     }
-    let bin = exe
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let bin = base(&exe);
     if !exe.is_file() {
         c.announce(&format!(
             "~: tmux pane {srv}/{where_} runs a {bin} that is gone and nothing replaced it, left running"
@@ -258,7 +199,12 @@ fn exec_line(raw: &[u8]) -> Option<String> {
     }
     let words: String = raw
         .split(|b| *b == 0)
-        .map(|w| format!(" {}", shell_quote(&String::from_utf8_lossy(w))))
+        .map(|w| {
+            format!(
+                " {}",
+                agent_core::conf::shell_quote(&String::from_utf8_lossy(w))
+            )
+        })
         .collect();
     Some(format!("exec{words}"))
 }
@@ -288,18 +234,5 @@ mod tests {
         );
         assert_eq!(exec_line(b""), None);
         assert_eq!(exec_line(b"\0"), None);
-    }
-
-    #[test]
-    fn words_quote_as_bash_printf_q_does() {
-        assert_eq!(shell_quote("/home/a b/hub"), "/home/a\\ b/hub");
-        assert_eq!(shell_quote("--tab"), "--tab");
-        assert_eq!(shell_quote("a=b%c+d-e.f/g:h@i_j"), "a=b%c+d-e.f/g:h@i_j");
-        assert_eq!(shell_quote(""), "''");
-        assert_eq!(shell_quote("it's"), "it\\'s");
-        assert_eq!(shell_quote("$x*?"), "\\$x\\*\\?");
-        assert_eq!(shell_quote("~/x#y"), "\\~/x#y");
-        assert_eq!(shell_quote("#c"), "\\#c");
-        assert_eq!(shell_quote("a\tb"), "$'a\\tb'");
     }
 }

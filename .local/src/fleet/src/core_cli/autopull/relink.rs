@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{crates, entries, Ctx};
+use super::{base, crates, entries, Ctx};
 
 /// `input` is the bash's unlinked_tools: "<name><TAB><built path>" per installer tool with nothing at
 /// ~/.local/bin/<name>.
@@ -52,10 +52,7 @@ fn home_links(c: &Ctx) -> Vec<(PathBuf, String)> {
 
 /// Point `link` at `target`, replacing it in one rename so no read finds it missing.
 fn relink(link: &Path, target: &str) -> std::io::Result<()> {
-    let name = link
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = base(link);
     let tmp = link.with_file_name(format!(".{name}.relink-{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     std::os::unix::fs::symlink(target, &tmp)?;
@@ -80,10 +77,7 @@ fn relink_moved(c: &Ctx) {
         if new == target || !agent_core::paths::executable(Path::new(&new)) {
             continue;
         }
-        let name = link
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = base(&link);
         if relink(&link, &new).is_ok() {
             c.announce(&format!(
                 "~: {name} now runs the workspace build (.local/src/target/release)"

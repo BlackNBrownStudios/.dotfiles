@@ -2,6 +2,8 @@
 //! or failed, and nothing otherwise; a failure's whole report goes to the log.
 
 use std::path::PathBuf;
+
+use agent_core::paths::executable;
 use std::process::Command;
 
 use super::{capped, merged, quiet, units, Ctx};
@@ -35,10 +37,6 @@ fn tool(c: &Ctx, var: &str, rel: &str) -> PathBuf {
         .unwrap_or_else(|| c.public.join(rel))
 }
 
-fn executable(p: &std::path::Path) -> bool {
-    agent_core::paths::executable(p)
-}
-
 /// Lines of `out` starting with any of `heads`.
 fn count(out: &str, heads: &[&str]) -> usize {
     out.lines()
@@ -48,17 +46,13 @@ fn count(out: &str, heads: &[&str]) -> usize {
 
 /// What `dotfiles-deploy --apply --missing` linked or pruned, as the line says it.
 fn missing_what(n: usize, m: usize) -> String {
-    let mut what = String::new();
-    if n > 0 {
-        what = format!("linked {n} missing file(s) into $HOME");
-    }
-    if m > 0 {
-        if !what.is_empty() {
-            what.push_str(", ");
-        }
-        what.push_str(&format!("pruned {m} dangling link(s)"));
-    }
-    what
+    let linked = (n > 0).then(|| format!("linked {n} missing file(s) into $HOME"));
+    let pruned = (m > 0).then(|| format!("pruned {m} dangling link(s)"));
+    [linked, pruned]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A move can add a tracked file and stow never runs on pull, so link every deploy path (both
@@ -207,15 +201,7 @@ fn dangling_front(c: &Ctx) -> Option<String> {
         .join("\n");
     super::crates::crate_links_at(&c.public, rev)
         .into_iter()
-        .find(|(_, t)| {
-            !t.exists() && {
-                let bin = t
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                !failed_at(&rows, rev, &bin)
-            }
-        })
+        .find(|(_, t)| !t.exists() && { !failed_at(&rows, rev, &super::base(t)) })
         .map(|(name, _)| name)
 }
 

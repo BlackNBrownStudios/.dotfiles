@@ -59,20 +59,17 @@ impl Ctx {
 
     /// One `[YYYY-MM-DD HH:MM:SS] <line>` in the log; a log that cannot be written loses the line.
     fn log(&self, line: &str) {
-        use std::io::Write;
+        let stamp = crate::clock::local_is(crate::clock::now_f64() as i64).replacen('T', " ", 1);
+        let stamp = stamp.get(..19).unwrap_or(&stamp);
+        self.append(&format!("[{stamp}] {line}\n"));
+    }
+
+    /// `text` at the end of the log, its dir made first; a log that cannot be written loses it.
+    fn append(&self, text: &str) {
         if let Some(dir) = self.log.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let now = crate::clock::now_f64() as i64;
-        let stamp = crate::clock::local_is(now).replacen('T', " ", 1);
-        let stamp = stamp.get(..19).unwrap_or(&stamp);
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.log)
-        {
-            let _ = writeln!(f, "[{stamp}] {line}");
-        }
+        let _ = agent_core::files::append(&self.log, text);
     }
 
     /// Print the line and log it.
@@ -86,24 +83,17 @@ impl Ctx {
         self.log(&format!("{cmd} exited {rc}, its report:"));
         let lines: Vec<&str> = out.lines().collect();
         let tail = &lines[lines.len().saturating_sub(REPORT_LINES)..];
-        let body: String = tail.iter().map(|l| format!("    {l}\n")).collect();
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.log)
-        {
-            let _ = f.write_all(body.as_bytes());
-        }
+        self.append(
+            &tail
+                .iter()
+                .map(|l| format!("    {l}\n"))
+                .collect::<String>(),
+        );
     }
 
     /// `path` with the home written `~`.
     fn tilde(&self, path: &Path) -> String {
-        let s = path.display().to_string();
-        match s.strip_prefix(&*self.home.to_string_lossy()) {
-            Some(rest) => format!("~{rest}"),
-            None => s,
-        }
+        agent_core::paths::tilde_in(&self.home, path)
     }
 
     /// "report in ~/.cache/dotfiles-autopull/autopull.log", the tail every failure line ends with.
@@ -169,14 +159,7 @@ fn last_line(out: &str) -> &str {
     out.lines().last().unwrap_or("")
 }
 
-/// A path as `readlink -f` resolves it: every link followed, the last part allowed to be missing.
-fn resolve(p: &Path) -> Option<PathBuf> {
-    if let Ok(c) = std::fs::canonicalize(p) {
-        return Some(c);
-    }
-    let parent = std::fs::canonicalize(p.parent()?).ok()?;
-    Some(parent.join(p.file_name()?))
-}
+use crate::acct::park::unpark::base_name as base;
 
 /// The entries of `dir`, sorted, as a glob `dir/*` lists them (dot files included only when `dots`).
 fn entries(dir: &Path, dots: bool) -> Vec<PathBuf> {
@@ -218,20 +201,18 @@ pub fn run(args: &[String]) -> i32 {
                 Err(rc) => rc,
             }
         }
-        ["restart"] => match ctx() {
-            Ok(c) => {
-                restart::run(&c, &crate::stdin());
+        [verb @ ("restart" | "relink")] => ctx().map_or_else(
+            |rc| rc,
+            |c| {
+                let input = crate::stdin();
+                if *verb == "restart" {
+                    restart::run(&c, &input)
+                } else {
+                    relink::run(&c, &input)
+                }
                 0
-            }
-            Err(rc) => rc,
-        },
-        ["relink"] => match ctx() {
-            Ok(c) => {
-                relink::run(&c, &crate::stdin());
-                0
-            }
-            Err(rc) => rc,
-        },
+            },
+        ),
         [] => usage("autopull: no verb"),
         _ => usage("autopull: attach STEP... | restart | relink"),
     }
@@ -252,21 +233,6 @@ mod tests {
     #[test]
     fn merged_reads_a_missing_program_as_127() {
         assert_eq!(merged(&mut Command::new("/nonexistent/prog")).0, 127);
-    }
-
-    #[test]
-    fn resolve_allows_a_missing_last_part() {
-        let d = std::env::temp_dir();
-        let p = d.join("autopull-resolve-missing-file");
-        assert_eq!(
-            resolve(&p),
-            Some(
-                std::fs::canonicalize(&d)
-                    .unwrap()
-                    .join("autopull-resolve-missing-file")
-            )
-        );
-        assert_eq!(resolve(Path::new("/nonexistent-dir/x")), None);
     }
 
     #[test]
