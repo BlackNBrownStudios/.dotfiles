@@ -59,7 +59,6 @@
 .local/bin/gh-app 94
 .local/bin/gh-run-wait 103
 .local/bin/git-store-fsck 71
-.local/bin/hub-figure 75
 .local/bin/knowledge-retired 61
 .local/bin/lessons 596
 .local/bin/machine-mode 142
@@ -119,8 +118,6 @@
 .local/src/agent-run/lib/calls.sh 45
 .local/src/agent-run/lib/role.sh 116
 .local/src/agent-run/lib/route.sh 214
-.local/src/agent-web/deploy-check 42
-.local/src/agent-web/seat-check 56
 .local/src/dotfiles-autopull/lib/build-named.sh 74
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116

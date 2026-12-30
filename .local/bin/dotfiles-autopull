@@ -41,7 +41,7 @@
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
 # keeps a home link into one that dangles until its crate is built, so a failed build loses no
 # command). A build restarts a running unit named after one whose binary is newer than the unit
-# (agent-web), then runs the crate's deploy-check when it ships one (deploy_check: agent-web times
+# (agent-web), then runs its .local/bin/<unit>-deploy-check when there is one (deploy_check: agent-web times
 # every tab), and respawns a tmux pane whose own process runs a binary a build replaced (hub:board,
 # restart_panes); notes, a published copy, goes over that copy (notes_live). A persistent agentctl runner is one long-lived process that
 # keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
@@ -435,14 +435,14 @@ restart_panes() {
   done < <(tmux_servers_all)
 }
 
-# deploy_check <crate> -> one line when the crate ships an executable deploy-check, run once
-# its unit restarted on the new binary: the check proves the new build live (agent-web: every tab
-# of the site drawn within its budget, .local/src/agent-web/deploy-check). Its last line says what
+# deploy_check <bin> -> one line when .local/bin/<bin>-deploy-check is executable, run once its
+# unit restarted on the new binary: the check proves the new build live (agent-web: every tab of
+# the site drawn within its budget, agent-web-deploy-check, a fleet front). Its last line says what
 # it found; a failed check's report goes to the log. It never fails the pass. It runs under the lock
 # of the build that restarted the unit on purpose (agent-web's: after.lock): a restart by the next
 # round mid-check would time a server that just started.
 deploy_check() {
-  local check="$1/deploy-check" out rc
+  local check="${REPOS[0]}/.local/bin/$1-deploy-check" out rc
   [ -x "$check" ] || return 0
   out=$(capped "$CHECK_SECS" "$check" 2>&1)
   rc=$?
@@ -450,7 +450,7 @@ deploy_check() {
     announce "~: $(printf '%s\n' "$out" | tail -n 1)"
   else
     log_report "$check" "$rc" "$out"
-    announce "~: ${1##*/} deploy check failed (exit $rc): $(printf '%s\n' "$out" | tail -n 1); report in ${LOG/#"$HOME"/\~}"
+    announce "~: $1 deploy check failed (exit $rc): $(printf '%s\n' "$out" | tail -n 1); report in ${LOG/#"$HOME"/\~}"
   fi
 }
 
@@ -850,18 +850,16 @@ attach_rust() {
 
 # restart_built -> one line per unit it restarted and per tmux pane it respawned, for the binary paths on
 # stdin. A failed build leaves the binary on disk in place; a unit older than that binary is restarted
-# either way (restart_stale), and a restarted unit's crate deploy-check runs at once, so its cold pass
+# either way (restart_stale), and a restarted unit's deploy-check runs at once, so its cold pass
 # is cold (deploy_check). Then each pane running a replaced binary is respawned (restart_panes).
 restart_built() {
-  local target crate bin m targets=()
+  local target crate bin targets=()
   while IFS= read -r target; do
     targets+=("$target")
     crate=${target%/target/release/*}
     bin=${target##*/}
     [ -f "$crate/Cargo.toml" ] || continue
-    # The deploy-check sits in the binary's own crate, a workspace member (agent-web), not the build root.
-    m=$(bin_crate "${REPOS[0]}" "$bin") && crate=${REPOS[0]}/$m
-    ! restart_stale "$bin.service" "$target" "$bin" || deploy_check "$crate"
+    ! restart_stale "$bin.service" "$target" "$bin" || deploy_check "$bin"
   done
   restart_panes ${targets[@]+"${targets[@]}"}
 }
