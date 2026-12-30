@@ -80,11 +80,8 @@
 .local/lib/prom-textfile.sh 45
 .local/lib/run-types.sh 85
 .local/lib/scratch.sh 48
-.local/src/agentctl/list.sh 100
-.local/src/agentctl/skips.sh 132
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116
-.local/src/fleet-bench/lib/scorecard.sh 219
 .local/src/fleet-dispatch/epics.sh 63
 .local/src/fleet-dispatch/fleet-dispatch 220
 .local/src/fleet-dispatch/lib/adopt.sh 128
