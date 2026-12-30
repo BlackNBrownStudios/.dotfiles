@@ -1,0 +1,81 @@
+name: deploy binaries
+# Every Rust tool a deploy installs, built at the release profile (tests/deploy-bins.sh) and uploaded as
+# deploy-bin-<deploy_key>, which dotfiles-autopull installs, so no machine compiles after a merge. It starts with the
+# merge queue's own tests, so the build is there about when main moves; the queue waits only for tests.yml, never for
+# this. The run on main covers a merge around the queue, and finds the queue run's build otherwise: the two share a
+# commit, so the group makes it wait. A pull request runs it only when it changes how the build is made.
+on:
+  merge_group:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [.github/workflows/main-bins.yml, tests/deploy-bins.sh]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: main-bins-${{ github.sha }}
+
+# git aborts a checkout transfer silent for 20 s (why and the numbers: tests.yml's env, ar-10545).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
+  TEST_IMAGE_KIND: rust
+  DOCKER_NETWORK: bridge    # cargo fetches the crates
+
+jobs:
+  build:
+    name: deploy binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 5
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.ttf
+            !*.jpeg
+            !*.jpg
+            !*.png
+            !*.woff2
+            !*.webp
+            !*.wav
+            !*.pb
+            /.local/src/**
+      - name: Is this Rust built already
+        id: key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . .local/lib/crate-links.sh
+          key=$(deploy_key . HEAD)
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-W%V)" >>"$GITHUB_OUTPUT"
+          # The same runs a machine takes a build from (ci_fetch).
+          have=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=deploy-bin-$key&per_page=30" --jq '[.artifacts[]
+            | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)
+            | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | .id][0] // empty')
+          echo "have=$have" >>"$GITHUB_OUTPUT"
+          echo "deploy-bin-$key: ${have:+built by run $have}${have:-not built yet}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/test-image
+        if: steps.key.outputs.have == ''
+        with:
+          week: ${{ steps.key.outputs.week }}
+      - name: Build
+        if: steps.key.outputs.have == ''
+        run: tests/docker.sh --run tests/deploy-bins.sh deploy-bin
+      - name: Upload
+        if: steps.key.outputs.have == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 5
+        with:
+          name: deploy-bin-${{ steps.key.outputs.key }}
+          path: deploy-bin
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

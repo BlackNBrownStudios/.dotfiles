@@ -1,61 +1,63 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# ci-bins.sh - the binaries CI built for a commit, put where a local build would leave them, so a deploy compiles
-# nothing. tests.yml's queue-bin uploads the fleet fronts as the `fleet-bin` artifact of the run that tested the commit
-# main moved to, with fleet-bin.ids naming the git id of each input. Why: on 2026-12-30 each merge had the workstation
-# compile the fleet crate CI had just built, 8 CPUs at a time, over dispatch's load line, so no session started.
-# It uses dotfiles-autopull's globals (REPOS, BUILD_TREE) and origin-repo.sh, so only that script sources it.
+# ci-bins.sh - the deploy build CI made of a commit, put where a local build would leave it, so a deploy compiles
+# nothing. main-bins.yml builds every tool a deploy installs, at the release profile, while the merge queue tests the
+# commit, and uploads them as deploy-bin-<deploy_key>. Why: on 2026-12-30 each merge had the workstation compile what CI
+# compiles, 8 CPUs at a time, over dispatch's load line, so no session started. Never tests.yml's fleet-bin: that one is
+# built at opt-level 0 for the tests (tests/cargo-ci.env).
+# It uses dotfiles-autopull's globals (REPOS, BUILD_DIR, BUILD_TREE), crate-links.sh and origin-repo.sh, so only that script sources it.
 
-# ci_bins <rev> <dir> <bin>... -> 0 with each <bin> CI built from <rev>'s inputs in <dir>; else 1 and CI_BINS_WHY says
-# why. One artifact is kept in $BUILD_TREE/ci (a pass and its after round each have their own), and used again for each <rev> with the same inputs.
-CI_BINS_WHY=''
+CI_BINS_WHY=''  # why the last ci_bins failed
+CI_BINS_MISS='' # the key this pass found no build of, so its other crates do not ask again
+CI_WAIT=''      # the commit a staged round here waits for CI to build (ci_waits)
+
+# ci_bins <rev> <dir> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>; else 1, and CI_BINS_WHY.
+# A build is kept in $BUILD_DIR/ci/<key>, for the after round and each later <rev> with the same Rust.
 ci_bins() {
-  local rev=$1 into=$2 got="$BUILD_TREE/ci" slug id b fronts
+  local rev=$1 into=$2 key got b
   shift 2
-  # Asked before any download: a crate CI publishes no binary of would fetch the others for nothing.
-  fronts=$(git -C "${REPOS[0]}" show "$rev:.local/src/fleet/Cargo.toml" 2>/dev/null)
+  key=$(deploy_key "${REPOS[0]}" "$rev") || { CI_BINS_WHY="${rev:0:8} lists no Rust inputs"; return 1; }
+  got="$BUILD_DIR/ci/$key"
+  [ "$key" != "$CI_BINS_MISS" ] || return 1
+  [ -d "$got" ] || ci_fetch "$key" "$got" || { CI_BINS_MISS=$key; return 1; }
   for b in "$@"; do
-    grep -qxF "name = \"$b\"" <<<"$fronts" || { CI_BINS_WHY="CI publishes no $b"; return 1; }
+    [ -f "$got/$b" ] || { CI_BINS_WHY="CI's build has no $b"; return 1; }
   done
-  if ! ci_bins_match "$rev" "$got"; then
-    slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || { CI_BINS_WHY='the checkout has no GitHub origin'; return 1; }
-    id=$(timeout 60 gh api "repos/$slug/actions/workflows/tests.yml/runs?head_sha=$rev&per_page=10" --jq '.workflow_runs[].id' 2>/dev/null |
-      while IFS= read -r id; do
-        [ -z "$(timeout 60 gh api "repos/$slug/actions/runs/$id/artifacts?name=fleet-bin" --jq '.artifacts[] | select(.expired | not) | .id' 2>/dev/null </dev/null)" ] || { echo "$id"; break; }
-      done)
-    [ -n "$id" ] || { CI_BINS_WHY="no CI run of ${rev:0:8} has its binaries"; return 1; }
-    rm -rf "$got.new"
-    # A stalled download holds the pass lock; measured: 157 MB in the workstation's 2026-12-30 runs.
-    timeout 300 gh run download "$id" -R "$slug" -n fleet-bin -D "$got.new" >/dev/null 2>&1 || {
-      rm -rf "$got.new"
-      CI_BINS_WHY="run $id's binaries did not download"
-      return 1
-    }
-    ci_bins_match "$rev" "$got.new" || { rm -rf "$got.new"; CI_BINS_WHY="run $id built other inputs than ${rev:0:8} has"; return 1; }
-    rm -rf "$got" && mv "$got.new" "$got" || { CI_BINS_WHY="run $id's binaries could not be kept"; return 1; }
-  fi
-  for b in "$@"; do
-    [ -f "$got/$b" ] || { CI_BINS_WHY="CI's build of ${rev:0:8} lacks $b"; return 1; }
-  done
-  mkdir -p "$into" || { CI_BINS_WHY="$into cannot be made"; return 1; }
+  # cargo's stamp says these files are its own build of another key (build_crate): with CI's in their place it is not.
+  mkdir -p "$into" && rm -f "$into"/../built-key.* || { CI_BINS_WHY="$into cannot be written"; return 1; }
   for b in "$@"; do
     install -m 755 "$got/$b" "$into/$b" || { CI_BINS_WHY="$b could not be copied"; return 1; }
   done
 }
 
-# ci_bins_match <rev> <dir> -> true when <dir>'s fleet-bin.ids names this machine's architecture and the git id <rev>
-# has for every input. The same test agent-land's overlay gate makes (same_inputs, land/gate/overlay.rs).
-ci_bins_match() {
-  local ids="$2/fleet-bin.ids" want here
-  [ -s "$ids" ] && [ "$(head -n 1 "$ids")" = "$(uname -m)" ] || return 1
-  want=$(sed 1d "$ids") && [ -n "$want" ] || return 1
-  here=$(sed "s|^\(.*\) [^ ]*\$|$1:\1|" <<<"$want" | git -C "${REPOS[0]}" cat-file --batch-check='%(objectname)' 2>/dev/null | sed 's/^.* missing$/missing/')
-  [ "$here" = "$(sed 's/^.* //' <<<"$want")" ]
+# ci_fetch <key> <dir> -> 0 with CI's build of <key> in <dir>, and only the newest other build kept beside it.
+# Only a run of this repo's main or its merge queue counts: any pull request's run, a fork's too, can upload an
+# artifact by this name.
+ci_fetch() {
+  local slug run new="$2.new.$$"
+  slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || { CI_BINS_WHY='the checkout has no GitHub origin'; return 1; }
+  run=$(timeout 60 gh api "repos/$slug/actions/artifacts?name=deploy-bin-$1&per_page=30" --jq '[.artifacts[]
+    | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)
+    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | .id][0] // empty' 2>/dev/null)
+  [ -n "$run" ] || { CI_BINS_WHY='CI has no build of it yet'; return 1; }
+  mkdir -p "${2%/*}"
+  # A stalled download holds the pass lock. measured: 80 s for 157 MB on the workstation, 2026-12-30.
+  if ! timeout 300 gh run download "$run" -R "$slug" -n "deploy-bin-$1" -D "$new" >/dev/null 2>&1; then
+    CI_BINS_WHY="run $run's build did not download"
+  elif grep -q 'not found' <<<"$(ldd "$new"/* 2>&1)"; then
+    CI_BINS_WHY="run $run's build needs a newer C library than this machine has"
+  elif mv "$new" "$2"; then
+    # shellcheck disable=SC2012 # the names are hashes
+    ls -1dt "${2%/*}"/* | tail -n +3 | while IFS= read -r run; do rm -rf "$run"; done
+    return 0
+  fi
+  rm -rf "$new"
+  return 1
 }
 
 # ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate and bins): CI's build of
-# the same inputs is in place, or this machine compiles nothing and keeps the binary on disk. False: cargo builds it.
+# it is in place, or this machine compiles nothing and keeps the binary on disk. False: cargo builds it.
 # shellcheck disable=SC2154 # build_at's locals
 ci_or_kept() {
   local b new=''
@@ -67,8 +69,17 @@ ci_or_kept() {
   elif compiles_here; then
     return 1
   else
+    [ "$1" != staged ] || CI_WAIT=$rev
     announce "~: $bins not updated to ${rev:0:8}, the binary on disk stays: $CI_BINS_WHY, and this machine compiles nothing"
   fi
+}
+
+# ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing and
+# has no build of <up>, so the checkout stays on its old head: moved without it, each front refuses the new bash (exit
+# 3). No count of passes gets past it; the next landing's or shell's pass asks again.
+ci_waits() {
+  [ "$CI_WAIT" = "$4" ] || return 1
+  announce "$1: $2 stays at ${3:0:8} until CI's build of ${4:0:8} can be installed ($CI_BINS_WHY)"
 }
 
 # compiles_here -> false on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries

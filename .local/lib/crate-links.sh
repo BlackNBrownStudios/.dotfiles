@@ -150,4 +150,25 @@ bin_path() {
 # ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
 # Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
 ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }
+
+# rust_paths <checkout> <rev> -> every tracked path a crate is built from at <rev>, one a line: each crate dir, and the
+# outside inputs tests/rust-inputs.txt lists (integ/tree_scans.bats keeps it whole); fails when <rev> has no such list.
+# The workspace root is no crate dir: it holds every bash tool and doc too, and that list names its manifest and lock.
+rust_paths() {
+  local inputs
+  inputs=$(git -C "$1" show "$2:tests/rust-inputs.txt" 2>/dev/null) || return 1
+  git -C "$1" ls-tree -r --name-only "$2" -- .local/src/ | sed -n 's|^\(\.local/src/.*\)/Cargo\.toml$|\1|p'
+  awk '!/^#/ && NF > 1 && $2 !~ /^tests\// { sub(/\/$/, "", $2); print $2 }' <<<"$inputs"
+}
+
+# deploy_key <checkout> <rev> -> the name of the deploy build of <rev> for this kind of machine (main-bins.yml's
+# artifact is deploy-bin-<key>): a hash of the OS and architecture and the git id of every file the build reads, its
+# toolchain, image and build script too, so two commits with the same Rust share one build. Fails with rust_paths.
+deploy_key() {
+  local p list paths=()
+  list=$(rust_paths "$1" "$2") || return 1
+  while IFS= read -r p; do [ -z "$p" ] || paths+=("$p"); done <<<"$list"
+  { uname -sm; git -C "$1" ls-tree -r "$2" -- "${paths[@]}" tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env tests/deploy-bins.sh; } |
+    git hash-object --stdin
+}
 # Rust or bash: Bash: bootstrap, the installer sources it before the stow, and autopull and dotfiles-deploy use it to build and link the crate fronts that do not exist yet | carried by: stays | system: dispatch

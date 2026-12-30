@@ -6,35 +6,50 @@ bats_require_minimum_version 1.5.0
 
 load 'dotfiles_autopull'
 
-# ci_run <arch> <id of f>: gh serves run 7 for any commit, its fleet-bin artifact built from f's git id <id of f>
+# inputs: origin's main lists f as a file the Rust reads, so each merge of f is another deploy build
+inputs() { add_upstream pub tests/rust-inputs.txt 'fleet f'; }
+
+# ci_built <bin>: gh has CI's deploy build of origin's main, holding <bin>, from run 7 of the merge queue
+ci_built() {
+  local key
+  key=$(. "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh" && deploy_key "$SANDBOX/pub-up" HEAD)
+  rm -rf "$SANDBOX/artifact" && mkdir -p "$SANDBOX/artifact/deploy-bin-$key"
+  printf '#!/bin/sh\necho "CI %s"\n' "$1" >"$SANDBOX/artifact/deploy-bin-$key/$1"
+}
+
+# ci_run <head branch> <head repository id>: the run gh's artifacts came from
 ci_run() {
-  mkdir -p "$SANDBOX/artifact"
-  printf '#!/bin/sh\necho "CI agent-queue"\n' >"$SANDBOX/artifact/agent-queue"
-  printf '%s\nf %s\n' "$1" "$2" >"$SANDBOX/artifact/fleet-bin.ids"
+  jq -n --arg b "$1" --argjson r "$2" '{artifacts: [{expired: false, workflow_run: {id: 7, repository_id: 1, head_repository_id: $r, head_branch: $b}}]}' >"$SANDBOX/artifacts.json"
+}
+
+setup_gh() {
+  ci_run gh-readonly-queue/main/pr-1-abc 1
   cat >"$SANDBOX/bin/gh" <<'STUB'
-#!/bin/sh
+#!/bin/bash
 printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 case "$*" in
-  *'workflows/tests.yml/runs?'*) echo 7 ;;
-  *'runs/7/artifacts?name=fleet-bin'*) echo 70 ;;
-  'run download 7 '*) while [ "$1" != -D ]; do shift; done; mkdir -p "$2" && cp "$SANDBOX"/artifact/* "$2/" ;;
+  'api repos/'*'/actions/artifacts?name=deploy-bin-'*)
+    name=${2#*name=} name=${name%%&*}
+    [ ! -d "$SANDBOX/artifact/$name" ] || jq -r "$4" "$SANDBOX/artifacts.json" ;;
+  'run download 7 '*)
+    while [ $# -gt 0 ]; do case $1 in -n) name=$2 ;; -D) dir=$2 ;; esac; shift; done
+    mkdir -p "$dir" && cp "$SANDBOX/artifact/$name"/* "$dir/" ;;
 esac
 STUB
   chmod +x "$SANDBOX/bin/gh"
 }
-
-f_at_main() { git -C "$SANDBOX/pub-up" rev-parse HEAD:f; }
 
 compile_no() {
   export DOTFILES_MACHINE_ENV="$SANDBOX/machine.env"
   echo DOTFILES_COMPILE=no >"$DOTFILES_MACHINE_ENV"
 }
 
-@test "a pass installs CI's build of the merged commit and runs no cargo, with or without DOTFILES_COMPILE=no" {
+@test "a pass installs CI's build of the merged commit and runs no cargo, and asks once for each build" {
   rust_tool fleet agent-queue 500 front
-  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
   merge pub v2
-  ci_run "$(uname -m)" "$(f_at_main)"
+  ci_built agent-queue
   run "$PULL" --now "$PUB"
   assert_success
   assert_line "~: installed agent-queue (CI's build)"
@@ -42,56 +57,91 @@ compile_no() {
   run "$PUB/.local/src/target/release/agent-queue"
   assert_output 'CI agent-queue'
   run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
-  # a later commit with the same inputs takes the kept copy: nothing is downloaded again
+  # a later commit with the same Rust takes the kept build: gh is not asked
   : >"$NOTES_FIXTURE/calls.log"
-  compile_no
   add_upstream pub other x
   run "$PULL" --now "$PUB"
   assert_success
-  run ! grep -qE '^(cargo|gh run download) ' "$NOTES_FIXTURE/calls.log"
+  assert_equal "$(cat "$PUB/other")" x
+  run grep -E '^(cargo|gh (api|run)) ' "$NOTES_FIXTURE/calls.log"
+  refute_output
 }
 
-@test "with DOTFILES_COMPILE=no a commit CI has no build of moves the checkout, keeps the binary, says why and runs no cargo" {
+@test "with DOTFILES_COMPILE=no and no build yet the checkout stays on its old head, and moves once CI has one" {
   rust_tool fleet agent-queue 500 front
-  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
   compile_no
   merge pub v2
-  ci_run "$(uname -m)" 0123456789012345678901234567890123456789
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line --regexp '^~: agent-queue not updated to [0-9a-f]{8}, the binary on disk stays: run 7 built other inputs than [0-9a-f]{8} has, and this machine compiles nothing$'
-  assert_equal "$(cat "$PUB/f")" v2
-  [ ! -s "$PUB/.local/src/target/release/agent-queue" ]
+  assert_line --regexp "main stays at [0-9a-f]{8} until CI's build of [0-9a-f]{8} can be installed \\(CI has no build of it yet\\)\$"
+  assert_equal "$(cat "$PUB/f")" v1
   run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+  ci_built agent-queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$PUB/f")" v2
+  run "$PUB/.local/src/target/release/agent-queue"
+  assert_output 'CI agent-queue'
+}
 
-  # NEGATIVE CONTROL: the same miss on a machine that compiles builds it with cargo
-  rm "$DOTFILES_MACHINE_ENV"
-  merge pub v3
+# NEGATIVE CONTROL of the hold: a machine that compiles builds it and moves
+@test "a machine that compiles builds with cargo what CI has not built, and moves" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
   run "$PULL" --now "$PUB"
   assert_success
   assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v2
 }
 
-@test "a build for another architecture is never installed" {
+@test "an artifact by the right name from a pull request's run, or a fork's branch named main, is not installed" {
   rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
   compile_no
   merge pub v2
-  ci_run sparc64 "$(f_at_main)"
+  ci_built agent-queue
+  ci_run fix/x 1
   run "$PULL" --now "$PUB"
-  assert_success
-  assert_line --partial 'the binary on disk stays: run 7 built other inputs'
-  [ ! -s "$PUB/.local/src/target/release/agent-queue" ]
+  assert_line --partial 'CI has no build of it yet'
+  ci_run main 2
+  run "$PULL" --now "$PUB"
+  assert_line --partial 'CI has no build of it yet'
+  assert_equal "$(cat "$PUB/f")" v1
+  run ! grep -q '^gh run download ' "$NOTES_FIXTURE/calls.log"
 }
 
-@test "the after round compiles nothing either with DOTFILES_COMPILE=no, and downloads nothing for a tool CI does not publish" {
-  rust_tool agent-web agent-web 500
-  rm "$PUB/.local/src/target/release/agent-web"
+@test "CI's build in place of cargo's drops cargo's stamp, so a return to the old Rust is built again" {
+  rust_tool fleet agent-queue 500 front
   touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
+  "$PULL" --now "$PUB"
+  merge pub v3
+  ci_built agent-queue
+  run "$PULL" --now "$PUB"
+  assert_line "~: installed agent-queue (CI's build)"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+}
+
+@test "a build this machine's C library cannot load is not installed" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
   compile_no
-  ci_run "$(uname -m)" "$(f_at_main)"
-  run "$PULL" --after-round
-  assert_success
-  assert_line --partial 'agent-web not updated to '
-  assert_line --partial 'CI publishes no agent-web, and this machine compiles nothing'
-  run ! grep -qE '^(cargo|gh) ' "$NOTES_FIXTURE/calls.log"
+  merge pub v2
+  ci_built agent-queue
+  printf '#!/bin/sh\necho "agent-queue: version GLIBC_2.99 not found"\n' >"$SANDBOX/bin/ldd"
+  chmod +x "$SANDBOX/bin/ldd"
+  run "$PULL" --now "$PUB"
+  assert_line --partial "run 7's build needs a newer C library than this machine has"
+  assert_equal "$(cat "$PUB/f")" v1
 }

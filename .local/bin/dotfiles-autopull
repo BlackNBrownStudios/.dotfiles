@@ -454,15 +454,11 @@ build_at() {
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
-# file a crate is built from, which is each crate dir and tests/rust-inputs.txt (integ/tree_scans.bats keeps it whole).
-# The workspace root is no crate dir: it holds every bash tool and doc too, and that list names its manifest and lock.
-# A <rev> without that list is its own key.
+# file a crate is built from (rust_paths). A <rev> without that list is its own key.
 build_key() {
-  local repo=${REPOS[0]} inputs p paths=()
-  inputs=$(git -C "$repo" show "$1:tests/rust-inputs.txt" 2>/dev/null) || { echo "$1"; return; }
-  while IFS= read -r p; do paths+=("$p"); done < <(
-    git -C "$repo" ls-tree -r --name-only "$1" -- .local/src/ | sed -n 's|^\(\.local/src/.*\)/Cargo\.toml$|\1|p'
-    awk '!/^#/ && NF > 1 && $2 !~ /^tests\// { sub(/\/$/, "", $2); print $2 }' <<<"$inputs")
+  local repo=${REPOS[0]} list p paths=()
+  list=$(rust_paths "$repo" "$1") || { echo "$1"; return; }
+  while IFS= read -r p; do [ -z "$p" ] || paths+=("$p"); done <<<"$list"
   { rustc -vV 2>/dev/null; git -C "$repo" ls-tree -r "$1" -- "${paths[@]}"; } | git hash-object --stdin
 }
 
@@ -919,6 +915,7 @@ stays() {
     announce "$1: the build of ${4:0:8} was cut short, so $2 stays at ${3:0:8} and the next pass resumes it"
     return 0
   fi
+  ! ci_waits "$@" || return 0
   lost=$(lost_tools "$6" "$4")
   if [ -n "$lost" ]; then
     announce "$1: ${4:0:8} moves where these tools build and there is no build there yet, so $2 stays at ${3:0:8} and a later pass tries again: $lost"
