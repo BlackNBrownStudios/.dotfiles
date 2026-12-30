@@ -20,7 +20,8 @@ const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$
 /// One snapshot's text, its write time and where it was read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
-    pub text: String,
+    /// The file's bytes as text, parsed by its reader, never shown as they are.
+    pub raw: String,
     /// The file's mtime.
     pub written: Option<SystemTime>,
     /// The file as the human finds it: `~/...` here, `<holder>:~/...` on the holder.
@@ -45,10 +46,10 @@ pub fn read(run: &dyn Runner, local: &Path) -> Result<Body, String> {
 /// (agent-web: its unit's ExecCondition) calls it directly; every other one goes through `read`.
 pub fn here(path: &Path) -> Result<Body, String> {
     let source = agent_core::paths::tilde(path);
-    let text = std::fs::read_to_string(path).map_err(|e| missing(&source, e.kind(), &e))?;
+    let raw = std::fs::read_to_string(path).map_err(|e| missing(&source, e.kind(), &e))?;
     let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     Ok(Body {
-        text,
+        raw,
         written,
         source,
     })
@@ -90,7 +91,7 @@ fn hop(run: &dyn Runner, holder: &str, local: &Path) -> Result<Body, String> {
         .ok()
         .map(|s| UNIX_EPOCH + Duration::from_secs(s));
     Ok(Body {
-        text: text.to_string(),
+        raw: text.to_string(),
         written,
         source,
     })
@@ -159,10 +160,10 @@ mod tests {
             let run = fleet(1, "1798656966\n{\"key\":\"ar-12454\"}\n");
             let b = read(&run, &f).unwrap();
             assert_eq!(
-                b.text, "{\"key\":\"ar-12454\"}\n",
+                b.raw, "{\"key\":\"ar-12454\"}\n",
                 "{name}: the holder's body"
             );
-            assert!(!b.text.contains("leftover"), "{name}: never the local copy");
+            assert!(!b.raw.contains("leftover"), "{name}: never the local copy");
             assert_eq!(
                 b.written,
                 Some(UNIX_EPOCH + Duration::from_secs(1_798_656_966)),
@@ -182,7 +183,7 @@ mod tests {
             let (dir, f) = stale("candidates.jsonl");
             let run = fleet(held, "never");
             let b = read(&run, &f).unwrap();
-            assert_eq!(b.text, "leftover from Dec 12\n", "held {held}");
+            assert_eq!(b.raw, "leftover from Dec 12\n", "held {held}");
             assert!(b.written.is_some());
             assert_eq!(
                 run.ran.borrow().len(),

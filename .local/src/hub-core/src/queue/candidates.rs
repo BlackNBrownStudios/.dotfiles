@@ -201,7 +201,7 @@ pub fn candidates_here(path: &std::path::Path) -> Result<Candidates, String> {
 }
 
 fn candidates_of_body(b: &crate::dispatch_snapshot::Body) -> Candidates {
-    let mut c = parse_candidates(&b.text);
+    let mut c = parse_candidates(&b.raw);
     c.written = b.written;
     c
 }

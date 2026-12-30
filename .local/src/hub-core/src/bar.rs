@@ -314,7 +314,7 @@ pub fn workers(
     local: &std::path::Path,
 ) -> Result<Workers, String> {
     let b = crate::dispatch_snapshot::read(run, local)?;
-    let mut w = Workers::parse(&b.text).map_err(|e| format!("{}: {e}", b.source))?;
+    let mut w = Workers::parse(&b.raw).map_err(|e| format!("{}: {e}", b.source))?;
     w.written = b.written;
     Ok(w)
 }
