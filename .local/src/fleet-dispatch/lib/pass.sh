@@ -67,20 +67,7 @@ room_record() {
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   read -r fits runnable < <(place_routed room-fits --room "$2" --before "$3") || :
   [ -z "$runnable" ] || room_picks=0 room_held='' room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $free ${wake%% *}"
-  # A read none fits while an item is runnable names why, as a cap to 0 does (room_flush): its room 0 ends the closes an
-  # earlier read owed, and with held null they read as starts lost. Why: 13 of 13 unserved closes on razer after
-  # 2026-12-30 11:00Z ended on a read with no run units free seconds after the earlier read's launch took the last one,
-  # its start landing 1 to 11 s later (ar-12441). A pick later in the read names its own stop over this.
-  [ "$fits" != 0 ] || [ "${runnable:-0}" -eq 0 ] || room_held=$(room_none_why "$2")
   [ "$3" = 0 ] || room_picks=''; room_base=$room_picks   # beside launches: no pick yet is no read of the room (room_flush); room_pick_back's floor
-}
-
-# room_none_why <room> -- why a read with ACCT_RC set (room_record) fits no runnable item, worded for pass_lines.rs HOLDS:
-# no account has room, no run units free here or on a worker, or units free that no source takes the items on.
-room_none_why() {
-  if [ "${ACCT_RC:-0}" != 0 ]; then echo "no account has room, so no source with room takes a runnable item"
-  elif [ "${1:-0}" -le 0 ]; then echo "no run units free here or on a worker"
-  else echo "no source with room it may run on takes a runnable item"; fi
 }
 
 # room_pick_back -- a pick round_picks counted in room_picks that a hold then kept from starting (start_item_done's rc 4: another

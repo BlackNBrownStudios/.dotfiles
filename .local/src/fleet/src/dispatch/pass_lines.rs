@@ -160,8 +160,8 @@ fn hold_word(why: &str) -> Option<&'static str> {
 /// serve's read that readied nothing beside its round's launches: room above 0 is null there, as a 0
 /// would end the closes the round's own read still owes (close_start). `held` names what held the
 /// read (`hold_word`) on a line whose room is 0 while an item is runnable, whether the cap took a room
-/// that fit a start to 0 (ar-10368) or none fit (room_record's own why: no run units free, ar-12441),
-/// and is null on any other, so close_start counts a close such a line ends as held, not unserved.
+/// that fit a start to 0 (ar-10368) or none fit (`units` with free 0, else `route`, ar-12441), and is
+/// null on any other, so close_start counts a close such a line ends as held, not unserved.
 fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
     let f: Vec<&str> = read.split_whitespace().collect();
     let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
@@ -182,8 +182,16 @@ fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
             (fits, n) => Value::Num(fits.min(f64::from(n.parse::<u32>().ok()?))),
         },
     };
+    // none fit: no run units free (free 0, as room_record writes no account room too), else no source takes them
+    let none_fit = || {
+        (*f.get(2)? == "0").then_some(if matches!(free, Value::Num(u) if u == 0.0) {
+            "units"
+        } else {
+            "route"
+        })
+    };
     let held = match room {
-        Value::Num(r) if r == 0.0 && runnable > 0.0 => hold_word(why),
+        Value::Num(r) if r == 0.0 && runnable > 0.0 => hold_word(why).or_else(none_fit),
         _ => None,
     };
     Some(Value::obj(vec![
@@ -387,17 +395,16 @@ mod tests {
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);
         let gate = "gate: account usage unreadable (x)";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""usage""#);
-        // a read none fit names room_record's why, a fault's or a serve's with it (ar-12441)
-        assert_eq!(held("1000 4 0 7 0", "0", "no run units free"), r#""units""#);
-        assert_eq!(
-            held("1000 4 0 7 0", "null", "no run units free"),
-            r#""units""#
-        );
-        assert_eq!(held("1000 4 0 7 0", "none", route), r#""route""#);
+        // a read none fit names units with none free, else route, a fault's or a serve's too; a pick's
+        // own why wins (ar-12441)
+        assert_eq!(held("1000 4 0 7 0", "0", ""), r#""units""#);
+        assert_eq!(held("1000 4 0 7 0", "null", ""), r#""units""#);
+        assert_eq!(held("1000 4 0 7 9", "none", ""), r#""route""#);
+        assert_eq!(held("1000 4 0 7 0", "0", route), r#""route""#);
         // NEGATIVE CONTROL: no reason, real room, no runnable item, a fault's or a serve's read with room: none
         assert_eq!(held("1000 4 3 7 9", "0", ""), "null");
         assert_eq!(held("1000 4 3 7 9", "1", route), "null");
-        assert_eq!(held("1000 0 0 7 9", "0", route), "null");
+        assert_eq!(held("1000 0 0 7 0", "0", ""), "null");
         assert_eq!(held("1000 4 3 7 9", "null", route), "null");
         assert_eq!(held("1000 4 3 7 9", "none", route), "null");
         assert_eq!(held("1000 4 null 7 9", "0", route), "null");
