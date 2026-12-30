@@ -115,18 +115,19 @@ mod tests {
     use std::fs;
 
     fn git(d: &std::path::Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args([
-                "-C",
-                d.to_str().unwrap(),
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "user.name=t",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
+        let out = crate::output(
+            Command::new("git")
+                .args([
+                    "-C",
+                    d.to_str().unwrap(),
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "user.name=t",
+                ])
+                .args(args),
+        )
+        .unwrap();
         assert!(
             out.status.success(),
             "git {args:?}: {}",
@@ -137,13 +138,14 @@ mod tests {
 
     /// A merge of main that stops on its conflict (git exits 1 there, which is the point).
     fn merge_conflicting(d: &std::path::Path) {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(d)
-            .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-            .args(["merge", "-q", "--no-commit", "main"])
-            .output()
-            .unwrap();
+        let out = crate::output(
+            Command::new("git")
+                .arg("-C")
+                .arg(d)
+                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+                .args(["merge", "-q", "--no-commit", "main"]),
+        )
+        .unwrap();
         assert_eq!(
             out.status.code(),
             Some(1),
