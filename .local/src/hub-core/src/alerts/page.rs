@@ -641,13 +641,9 @@ fn history(a: &Alerts, o: &Opts) -> Built {
 /// The pages ntfy has not taken: a count line, the flush control, then their table.
 fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
     let mut parts = vec![];
-    let (mut rows, mut summary) = o.pending_view.summary(spooled);
-    table::page(
-        &mut rows,
-        &mut summary,
-        o.pending_page,
-        crate::layout::page_rows("pending"),
-    );
+    let (rows, summary) =
+        o.pending_view
+            .shown_page(spooled, o.pending_page, crate::layout::page_rows("pending"));
     let n = spooled.len();
     if n > 0 {
         parts.push(Part::line(

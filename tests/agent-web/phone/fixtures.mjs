@@ -749,22 +749,37 @@ const PROJECT_SWITCHES = [
   { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", prio: "normal", focus_until: "" },
   { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", prio: "focus", focus_until: "12-01 14:30" },
 ];
-// Fleet's and Bars' keys as settings.rs serves them: each one table of SettingRow rows (an item plus
-// its section), cut to its own view (hub_core::settings_rows).
-const SETTING_COLS = ["setting", "section", "value", "source", "by", "since"];
+// Fleet as settings.rs serves it: the keys it keeps (`items`, SettingRow rows: an item plus its
+// section) and hub_core::settings_view::fleet's section over them, cut to its own view.
+const SETTING_COLS = ["setting", "section", "value", "source", "by", "since", "key"];
 const SETTING_STATES = ["all", "changed", "window", "stale", "human", "locked"];
 const FLEET_SETTINGS = [
   setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: shown("sub", "0 to 50"), stale: true, section: shown("title", "Pace") }),
   setItem("pace.RESERVE_PCT", "Pace reserve", "int", 10, 7, "window", { min: 0, max: 50, range: shown("sub", "0 to 50"), section: shown("title", "Pace") }),
-  ...rows(SLUGS.length, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
-  setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: "Hooks", schedule: [], reason: shown("note", "A pushed tag cannot be taken back."), file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
+  ...rows(SLUGS.length, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: shown("title", "Runners") })),
+  setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: shown("title", "Hooks"), schedule: [], reason: shown("note", "A pushed tag cannot be taken back."), file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
 ];
-const settingTable = (items) => ({ rows: items, table: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section))], source: ["default", "override", "window"] }) });
+const SOURCE_TONE = { override: "ok", window: "warn" };
+const settingRow = (it) => vrow([
+  { v: it.label.text, tone: "head", tip: it.description, ...(it.stale ? { more: [run("stale", "warn")] } : {}) },
+  { v: it.section.text, tone: "dim" },
+  it.kind === "locked" ? { v: "locked", tone: "dim" } : { v: it.value_text, ctl: { ctl: "setting", target: it.key, sole: true } },
+  it.kind === "locked" ? { v: "locked", tone: "dim" } : { v: it.source_text.text, tone: SOURCE_TONE[it.source] || "dim" },
+  ...[it.by, it.since, it.key].map((v) => ({ v, tone: "dim" })),
+], { key: it.key });
+const fleetPage = (items) => [{ id: "fleet", parts: [
+  { kind: "line", runs: [run("15 settings, 2 off default, 1 windows, next ends Tue 22:00."), run("1 stale older than 14 days: promote or end each.", "warn")] },
+  { kind: "table", pre: "f", id: "set-fleet", hint: "search, or section:Runners", head: { name: shown("title", "Keys"), count: `${items.length} of ${items.length}`, tone: "plain" },
+    view: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section.text))], source: ["default", "override", "window"] }),
+    cols: SETTING_COLS.map((key) => ({ key, name: key, ...(key === "setting" ? { flex: 16 } : key === "source" ? { pill: true } : {}) })), rows: items.map(settingRow), empty: shown("note", "No setting is in the registry.") },
+  { kind: "keys", keys: "Set or end a value in agent-web's Settings." },
+] }];
 const settings = {
   error: null,
   tally: { total: 15, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: shown("sub", "Tue 22:00"), stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
-  fleet: settingTable(FLEET_SETTINGS),
-  // Only Flow's sections ride as groups: Fleet's and Bars' keys are the two tables above.
+  items: FLEET_SETTINGS,
+  page: fleetPage(FLEET_SETTINGS),
+  // Only Flow's sections ride as groups: Fleet's keys are the table above.
   groups: [
     { id: "dispatch", inner: "dispatch", title: shown("title", "Dispatch"), items: [
       setItem("dispatch.ENABLED", "Dispatch running", "bool", "true", "true", "default"),
@@ -803,16 +818,30 @@ const settingsLive = {
     ],
   },
   holds: {
-    error: null, hours: [1, 4, 12, 24],
-    rows: [
-      { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" },
-      { resource: "mac-desktop", kind: "claim", by: "agent-23", since: "Mon 30 Nov 09:10", until: "-", reason: shown("note", "driving the store console"), can_release: false, level: "ok" },
-    ],
-    // settings.rs cuts the rows to the view (hub_core::settings_rows) and names every hold in `held`.
-    table: table(2, ["resource", "kind", "by", "since", "until", "why"], ["all", "resource", "claim"], { kind: ["resource", "claim"], by: ["human", "agent-23"] }),
+    error: null, hours: [1, 4, 12, 24], on_flow: ["dispatch"],
+    // settings.rs draws the rows cut to the view in `page` and names every hold in `held`.
     held: [{ resource: "dispatch", by: "human", until: "Mon 30 Nov 12:00", level: "ok" }, { resource: "mac-desktop", by: "agent-23", until: "-", level: "ok" }],
   },
   mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
+  // hub_core::settings_view::switches: the mode and the lease, the line to Flow, the holds.
+  page: [
+    { id: "settings-switches", head: { name: shown("title", "Switches"), tone: "warn" }, parts: [
+      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", lead: true }, { key: "now", name: "in force", flex: 20 }],
+        rows: [vrow([{ v: "Machine mode", tone: "head" }, { v: "quiet", tone: "warn", more: [run("low load, set by hand", "dim")], ctl: { ctl: "live-mode", target: "", lead: true } }])] },
+      { kind: "line", runs: [run("Set by hand: the clock wants full in the day (08:00-22:00). Auto gives it back.", "warn")] },
+      { kind: "ctl", ctl: "live-lease", target: "" },
+    ] },
+    { id: "settings-stages", head: { name: shown("title", "Stages"), tone: "plain" }, parts: [{ kind: "line", runs: [run("Each stage's switch and hold is on its connector on the", "dim"), run("Flow tab.", "plain", "#flow"), run("Held now: dispatch.")] }] },
+    { id: "settings-holds", head: { name: shown("title", "Holds"), count: "2", tone: "plain" }, parts: [
+      { kind: "ctl", ctl: "hold-form", target: "" },
+      { kind: "table", pre: "h", id: "set-holds", hint: "search, or kind:claim", view: table(2, ["resource", "kind", "by", "since", "until", "why"], ["all", "resource", "claim"], { kind: ["resource", "claim"], by: ["human", "agent-23"] }),
+        cols: [...vcols(["resource", "kind", "by", "since", "until"]), { key: "why", name: "why", flex: 16 }], rows: [
+          vrow([{ v: "dispatch", tone: "head" }, { v: "resource", tone: "dim" }, { v: "human", tone: "dim" }, "Mon 30 Nov 08:00", "Mon 30 Nov 12:00", { v: "deploy window for the agent-web release", ctl: { ctl: "hold-release", target: "dispatch" } }]),
+          vrow([{ v: "mac-desktop", tone: "head" }, { v: "claim", tone: "dim" }, { v: "agent-23", tone: "dim" }, "Mon 30 Nov 09:10", "-", { v: "driving the store console", more: [run("its holder releases it", "dim")] }]),
+        ], empty: shown("note", "Nothing is held.") },
+      { kind: "keys", keys: "Change these in agent-web's Settings." },
+    ] },
+  ],
 };
 
 // Releases: the Apps page hub_core::releases::page describes (hub_core::view), as agent-web's releases.rs
