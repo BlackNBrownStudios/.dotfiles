@@ -11,7 +11,7 @@
 //!   close (a red stopped it), it is quiet again with nothing to land: close it.
 //!
 //! A window closes only unshown, with Claude in front (an editor's buffer is not in the scrollback)
-//! and no turn running in its footer, by wind-down.sh close (scrollback, window, a reap that refuses
+//! and no turn running in its footer, by wind-down close (scrollback, window, a reap that refuses
 //! a dirty tree), its own open asks set to reopen it first (logged once in .reopen-failed when one
 //! cannot be). A failed close is recorded in .close-failed (not tried again) and paged once
 //! (close_page). A worker's pane goes over ssh (pane_run). Having acted, it refreshes the document
@@ -412,7 +412,7 @@ fn close_how(ctx: &Ctx, row: &Row, start: i64, in_mode: bool, screen: &str) -> O
     })
 }
 
-/// Close the row's window by wind-down.sh close. True when it closed.
+/// Close the row's window by wind-down close. True when it closed.
 fn close_window(
     ctx: &Ctx,
     row: &Row,

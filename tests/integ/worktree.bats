@@ -30,7 +30,7 @@ setup() {
   unset CLAUDE_CODE_SESSION_ID TMUX_PANE # run from inside a Claude session, `wt done` would arm its sentinel
   mkdir -p "$WT_ROOT"
 
-  # The stub answers has-session with EXISTS by default (wind-down.sh needs that shape).
+  # The stub answers has-session with EXISTS by default (wind-down needs that shape).
   # For a worktree nobody is sitting in, "gone" is the honest answer.
   : > "$NOTES_FIXTURE/tmux.no-session"
 }
