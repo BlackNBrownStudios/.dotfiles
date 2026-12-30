@@ -1,15 +1,15 @@
-//! Infra's five tables' views (Machines: space, machines and pools; Runners: runners and queued)
+//! Infra's five tables' views (Machines: space, machines and pools; Runners: runners and waiting)
 //! on the shared data table. Each table keeps its own view; the tables of the inner tab shown take
 //! the table keys (`/ f s S x`) one at a time, and `c` passes them to the next. The Machines tab's
-//! three are described by `hub_core::infra::page` and drawn by `pagedraw` (`board::infra`), as
-//! agent-web draws them; this file draws the Runners tab's two from `hub_core::ci`.
+//! three and the Waiting table are described by `hub_core::infra::page` and drawn by `pagedraw`
+//! (`board::infra`), as agent-web draws them; this file draws the runners from `hub_core::ci`.
 
 use hub_core::ci::{Queued, Slot};
 use hub_core::infra::Infra;
 use hub_core::jobpods::Booked;
 use hub_core::links::Link;
 use hub_core::machines::{Machine, Pool, SlotUnits};
-use hub_core::table::{Row, View};
+use hub_core::table::Row;
 use hub_core::workload::HostSpace;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
@@ -219,8 +219,7 @@ impl InfraTables {
                 out
             }
             2 => folded(&d, &infra.ci.rows),
-            3 => queued(&d, &infra.ci.queue),
-            // Space, Machines and Job kinds are `hub_core::infra::page`'s, drawn by `pagedraw`.
+            // Space, Machines, Job kinds and Waiting are `hub_core::infra::page`'s, drawn by `pagedraw`.
             _ => vec![],
         }
     }
@@ -314,8 +313,8 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
     )
 }
 
-/// A pool page's machines (`hub_core::infra::page::machines_table`, the Machines tab's table under
-/// no view, drawn by `pagedraw`), a blank line, and its waiting jobs (`pooltab`): no keys.
+/// A pool page's machines and waiting jobs (`hub_core::infra::page::pool_page_of`, the Machines
+/// and Waiting tables under no view, drawn by `pagedraw`): no keys.
 pub fn page_tables(
     rows: &[Machine],
     waiting: &[Queued],
@@ -323,21 +322,20 @@ pub fn page_tables(
     now: i64,
     w: usize,
 ) -> Vec<Line<'static>> {
+    let secs = hub_core::infra::page::pool_page_of(
+        rows,
+        waiting,
+        &hub_core::infra::page::PoolOpts::default(),
+        now,
+    );
     let draw = crate::pagedraw::Draw::plain(p, w);
-    let table =
-        hub_core::infra::page::machines_table(rows, &View::default(), now, Some("Machines"));
-    let mut out = draw.parts_lines(&[hub_core::view::Part::table(table)]);
-    out.push(Line::raw(""));
-    let t = DataTable::default();
-    let d = Draw {
-        t: &t,
-        keys: false,
-        picks: false,
-        more: false,
-        p,
-        w,
-    };
-    out.extend(queued(&d, waiting));
+    let mut out = vec![];
+    for (i, s) in secs.iter().enumerate() {
+        if i > 0 {
+            out.push(Line::raw(""));
+        }
+        out.extend(draw.parts_lines(&s.parts));
+    }
     out
 }
 
@@ -468,68 +466,6 @@ fn runners(d: &Draw, rows: &[Slot]) -> Vec<Line<'static>> {
             keep: vec![0, 2, 4, 6, 7, 1, 3, 5],
             right: vec![4, 5],
             cap: vec![(6, 40), (7, 40)],
-            ..Default::default()
-        },
-    )
-}
-
-const QUEUED_HEAD: [&str; 8] = [
-    "JOB",
-    "POOL",
-    "REF",
-    "N",
-    "WAIT",
-    "NEEDS",
-    "CAN RUN ON",
-    "STARTS",
-];
-
-/// The waiting jobs, what each needs, who can take it and about when it starts there
-/// (`Queued::starts`, `-` with no usual time); one nobody can take is red.
-fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
-    let p = d.p;
-    d.table(
-        "WAITING".into(),
-        rows,
-        "nothing waiting",
-        None,
-        |q| {
-            let s = if q.stuck { p.bad() } else { Style::default() };
-            let can = if !q.can.is_empty() {
-                q.can
-                    .iter()
-                    .map(|f| format!("{} ({})", f.host, f.state))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            } else if q.labels.is_empty() {
-                "-".into()
-            } else if q.hosted {
-                "GitHub".into()
-            } else {
-                "nobody".into()
-            };
-            vec![
-                cell(&q.job, s),
-                dash(&q.pool).into(),
-                dash(q.reference()).into(),
-                q.n.to_string().into(),
-                dur_secs(q.wait as f64).into(),
-                dash(q.labels.join(", ")).into(),
-                cell(can, s),
-                match q.starts {
-                    None => "-".into(),
-                    Some(0) => format!("now {}", q.at).into(),
-                    Some(t) => format!("in {} {}", dur_secs(t as f64), q.at).into(),
-                },
-            ]
-        },
-        Table {
-            header: QUEUED_HEAD.to_vec(),
-            keep: vec![0, 4, 7, 6, 2, 1, 3, 5],
-            flex: Some(6),
-            flexmin: 14,
-            right: vec![3, 4],
-            cap: vec![(0, 44)],
             ..Default::default()
         },
     )
