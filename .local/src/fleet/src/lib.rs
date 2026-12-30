@@ -5,6 +5,7 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;

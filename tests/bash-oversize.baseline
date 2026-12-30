@@ -110,8 +110,6 @@
 .local/lib/prom-textfile.sh 45
 .local/lib/run-types.sh 85
 .local/lib/scratch.sh 48
-.local/src/agentctl/list.sh 100
-.local/src/agentctl/skips.sh 132
 .local/src/agent-run/agentctl-run 155
 .local/src/agent-run/lib/agent.sh 99
 .local/src/agent-run/lib/calls.sh 45
