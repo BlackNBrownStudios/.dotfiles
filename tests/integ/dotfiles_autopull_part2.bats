@@ -65,6 +65,9 @@ load 'dotfiles_autopull'
 @test "the BEHIND grace covers the lock wait, the pass, one it gave way to and each held pass (ar-10550)" {
   run "$PULL" --flight-secs
   assert_output 6000
+  # the same passes, counted: how many foreground passes deploy-step runs while a cut build holds the checkout (ar-12450)
+  run "$PULL" --passes
+  assert_output 5
 }
 
 @test "a tool the installer lists and this home never linked is built and linked, and a failed build links nothing (ar-10550)" {

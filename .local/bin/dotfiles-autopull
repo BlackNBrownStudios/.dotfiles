@@ -20,6 +20,8 @@
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
 #                                   dotfiles-drift gives a merge before it counts it as BEHIND
+#   dotfiles-autopull --passes      print the most passes a fetched merge waits on before its checkout moves:
+#                                   how many foreground --now passes deploy-step runs while a cut build holds it
 #
 # Stow serves the main checkouts, so a merged change is live only once its checkout moves, and a
 # file it adds or moves to the other repo only once it has a link: every pass, moved or not (another
@@ -144,7 +146,10 @@ LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long 
 # to one more pass (give_way), whose staged builds take one more budget, and a cut build holds the checkout
 # for up to HOLD_PASSES more passes (hold_checkout), each with a budget of its own, before the move.
 HOLD_PASSES=3 # measured: ctl-hel1 cut at most 2 pre-merge builds in a row (14 cuts, autopull.log 2026-12-16..19), plus one
-[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + (HOLD_PASSES + 2) * BUILD_SECS))"; exit 0; }
+# The most passes a fetched merge waits on before its checkout moves: its own, one it gave way to, and each held pass.
+PASSES=$((HOLD_PASSES + 2))
+[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + PASSES * BUILD_SECS))"; exit 0; }
+[ "${1:-}" = --passes ] && { echo "$PASSES"; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0
 
