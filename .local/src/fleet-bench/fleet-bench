@@ -203,10 +203,6 @@
 #   fleet-bench flow [--from T] [--to T] [--json] [--hourly]
 #                                phases in (plans started, phases added) against phases ticked,
 #                                open at each end, and whether the fleet is draining
-#   fleet-bench landing [--json] | landing score
-#                                when a queue item lands (its project's usual and 85% time over the last 7
-#                                days) as the newest night scored it; score (nightly-measure) appends tonight's
-#                                score per project to landing.jsonl: shown only at 30+ items and 75-95% by the 85% time
 #   fleet-bench epics [--json] [--project P]
 #                                each project's features from idea to verified: per epic its brief,
 #                                plans, rows, items, PRs and step; no ETA
