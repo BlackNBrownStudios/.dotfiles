@@ -286,8 +286,7 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
     // AGENT_QUEUE_SID names this run's own id, which the item claims only once the pane is open and
     // the round pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is
     // an older run's (ar-9389).
-    let mut cmd = String::new();
-    let tel = sourced();
+    let (mut cmd, tel) = (String::new(), sourced());
     if !slug.is_empty() {
         cmd = format!("AGENT_QUEUE_ITEM={} AGENT_QUEUE_SID={} ", q(&slug), q(&sid));
         // Ahead of the next flag: it takes a list, so a brief after it would join it.

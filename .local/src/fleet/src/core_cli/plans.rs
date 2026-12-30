@@ -21,8 +21,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::usage;
+use agent_core::paths::base_name;
+use crate::clock::DAY;
 
-const DAY: u64 = 86_400; // mechanism: seconds in a day
 /// How deep the stale-dir scan follows links and subdirs, so a link loop ends.
 const MAX_DEPTH: usize = 16; // limit(size): a link loop ends here
 
@@ -74,15 +75,7 @@ fn archive(args: &[String]) -> i32 {
         println!("no plans dir: {}", root.display());
         return 0;
     }
-    let mut j = Janitor {
-        archive: root.join("_archive"),
-        live: root.join("_live"),
-        root,
-        now: SystemTime::now(),
-        ask: if yes { None } else { Some(Box::new(ask_tty)) },
-        archived: 0,
-        failed: 0,
-    };
+    let mut j = Janitor::new(root, if yes { None } else { Some(Box::new(ask_tty)) });
     if let Err(e) = fs::create_dir_all(&j.archive) {
         eprintln!("archive-plans: {}: {e}", j.archive.display());
         return 1;
@@ -93,11 +86,14 @@ fn archive(args: &[String]) -> i32 {
     j.dotfiles();
     let idle = j.idle(live);
     println!("=== done ===");
-    let words = format!(
-        "archived {}, {} moves failed, {idle} idle open plans listed",
-        j.archived, j.failed
-    );
-    let verdict = match (j.failed, j.archived) {
+    report(j.archived, j.failed, idle)
+}
+
+/// The run's verdict, recorded as an outcome when a runner (AGENTCTL_NAME) ran it; exit 1 when a
+/// move failed.
+fn report(archived: usize, failed: usize, idle: usize) -> i32 {
+    let words = format!("archived {archived}, {failed} moves failed, {idle} idle open plans listed");
+    let verdict = match (failed, archived) {
         (0, 0) => "NOOP",
         (0, _) => "WORKED",
         _ => "FAILED",
@@ -130,6 +126,20 @@ struct Janitor {
     failed: usize,
 }
 
+impl Janitor {
+    fn new(root: PathBuf, ask: Option<Ask>) -> Janitor {
+        Janitor {
+            archive: root.join("_archive"),
+            live: root.join("_live"),
+            root,
+            now: SystemTime::now(),
+            ask,
+            archived: 0,
+            failed: 0,
+        }
+    }
+}
+
 /// The entries of `dir`, sorted by name; none when it cannot be read.
 fn entries(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = fs::read_dir(dir)
@@ -137,12 +147,6 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default();
     v.sort();
     v
-}
-
-fn name_of(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 fn is_md(p: &Path) -> bool {
@@ -206,7 +210,7 @@ impl Janitor {
     fn age(&self, t: SystemTime) -> u64 {
         self.now
             .duration_since(t)
-            .map_or(0, |d| d.as_secs() / DAY)
+            .map_or(0, |d| d.as_secs() / DAY as u64)
     }
 
     fn mtime_age(&self, p: &Path) -> Option<u64> {
@@ -236,7 +240,7 @@ impl Janitor {
             self.root.display()
         );
         for d in entries(&self.root) {
-            let name = name_of(&d);
+            let name = base_name(&d);
             if name.starts_with(['_', '.']) || !fs::metadata(&d).is_ok_and(|m| m.is_dir()) {
                 continue;
             }
@@ -297,7 +301,7 @@ impl Janitor {
             if left(&f).as_deref() != Some("0") {
                 continue;
             }
-            let name = name_of(&f);
+            let name = base_name(&f);
             let dest = dest_dir.join(&name);
             if exists_or_link(&dest) {
                 println!("  _archive/_live/{name} exists, left as is");
@@ -311,31 +315,37 @@ impl Janitor {
                 continue;
             }
             println!("  archived _live/{name}");
-            // Links match by exact target, never a pattern, so a name's glob characters match only themselves.
-            for d in entries(&self.root) {
-                let l = d.join(&name);
-                if link_of(&l).as_deref() == Some(&format!("../_live/{name}")) {
-                    let _ = fs::remove_file(&l);
-                }
+            self.follow_links(&name, &dest_dir, &aliases);
+        }
+    }
+
+    /// The links to a plan `name` just moved into `dest_dir` (`_archive/_live`): a project dir's link
+    /// goes, an archived dir's is re-pointed, and an alias in `_live` moves along with it.
+    fn follow_links(&self, name: &str, dest_dir: &Path, aliases: &[(PathBuf, String)]) {
+        // Links match by exact target, never a pattern, so a name's glob characters match only themselves.
+        for d in entries(&self.root) {
+            let l = d.join(name);
+            if link_of(&l).as_deref() == Some(&format!("../_live/{name}")) {
+                let _ = fs::remove_file(&l);
             }
-            for d in entries(&self.archive) {
-                let l = d.join(&name);
-                if link_of(&l).as_deref() == Some(&format!("../../_live/{name}")) {
-                    let _ = relink(&l, &format!("../_live/{name}"));
-                }
+        }
+        for d in entries(&self.archive) {
+            let l = d.join(name);
+            if link_of(&l).as_deref() == Some(&format!("../../_live/{name}")) {
+                let _ = relink(&l, &format!("../_live/{name}"));
             }
-            let full = self.live.join(&name).to_string_lossy().into_owned();
-            for (a, to) in &aliases {
-                if *to != name && *to != full {
-                    continue;
-                }
-                let there = dest_dir.join(name_of(a));
-                if exists_or_link(&there) {
-                    // Its name is taken there: it stays, still reaching the plan.
-                    let _ = relink(a, &format!("../_archive/_live/{name}"));
-                } else if fs::rename(a, &there).is_ok() {
-                    let _ = relink(&there, &name);
-                }
+        }
+        let full = self.live.join(name).to_string_lossy().into_owned();
+        for (a, to) in aliases {
+            if to != name && *to != full {
+                continue;
+            }
+            let there = dest_dir.join(base_name(a));
+            if exists_or_link(&there) {
+                // Its name is taken there: it stays, still reaching the plan.
+                let _ = relink(a, &format!("../_archive/_live/{name}"));
+            } else if fs::rename(a, &there).is_ok() {
+                let _ = relink(&there, name);
             }
         }
     }
@@ -344,7 +354,7 @@ impl Janitor {
     fn loose(&mut self) {
         let loose: Vec<PathBuf> = entries(&self.root)
             .into_iter()
-            .filter(|p| is_md(p) && !name_of(p).starts_with('.'))
+            .filter(|p| is_md(p) && !base_name(p).starts_with('.'))
             .collect();
         if loose.is_empty() {
             return;
@@ -357,7 +367,7 @@ impl Janitor {
             let to = self.archive.join("_root");
             let _ = fs::create_dir_all(&to);
             for p in loose {
-                let _ = fs::rename(&p, to.join(name_of(&p)));
+                let _ = fs::rename(&p, to.join(base_name(&p)));
             }
         }
     }
@@ -375,7 +385,7 @@ impl Janitor {
         let to = self.root.join("dotfiles");
         let _ = fs::create_dir_all(&to);
         for p in entries(&from) {
-            let n = name_of(&p);
+            let n = base_name(&p);
             if !n.starts_with('.') {
                 let _ = fs::rename(&p, to.join(n));
             }
@@ -436,19 +446,11 @@ mod tests {
     use std::time::Duration;
 
     fn janitor(root: &Path) -> Janitor {
-        Janitor {
-            root: root.to_path_buf(),
-            archive: root.join("_archive"),
-            live: root.join("_live"),
-            now: SystemTime::now(),
-            ask: None,
-            archived: 0,
-            failed: 0,
-        }
+        Janitor::new(root.to_path_buf(), None)
     }
 
     fn old(p: &Path, days: u64) {
-        let t = SystemTime::now() - Duration::from_secs(days * DAY);
+        let t = SystemTime::now() - Duration::from_secs(days * DAY as u64);
         fs::File::options()
             .write(true)
             .open(p)

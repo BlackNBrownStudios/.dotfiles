@@ -161,14 +161,9 @@ fn drift_bin() -> PathBuf {
         .into_iter()
         .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
         .map(|d| d.join("skill-drift"))
-        .find(|f| executable(f))
+        .find(|f| agent_core::paths::executable(f))
         .or_else(|| crate::front::local().ok().map(|l| l.join("bin/skill-drift")))
         .unwrap_or_default()
-}
-
-fn executable(f: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The pairs of `real` whose line on this side is text the edit wrote, from skill-drift's JSON.
@@ -235,7 +230,7 @@ fn warning(payload: &str) -> Option<String> {
     let wrote = written(input);
     let drift = drift_bin();
     let mut pairs = Vec::new();
-    if executable(&drift) && wrote.lines().any(|l| l.chars().count() >= PAIR_MIN_CHARS) {
+    if agent_core::paths::executable(&drift) && wrote.lines().any(|l| l.chars().count() >= PAIR_MIN_CHARS) {
         let real_s = real.to_string_lossy().into_owned();
         let mut cmd = Command::new(&drift);
         cmd.args(["--dups", "--file", &real_s, "--json"]);
