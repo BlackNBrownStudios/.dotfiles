@@ -107,6 +107,21 @@ pub fn project_for_path(path: &str) -> String {
     cached().map_or_else(|| bare_name(path), |r| r.project_for_path(path))
 }
 
+/// The project a worktree session is named for: a panel target's "<world>/" and ":<window>" and
+/// the "-agent-N" worktree suffix off (lab/demo-agent-4:1 -> demo). The one place it is stripped.
+pub fn session_project(s: &str) -> &str {
+    let s = s.split_once('/').map_or(s, |(_, r)| r);
+    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let s = match s.rsplit_once(':') {
+        Some((h, n)) if !h.is_empty() && digits(n) => h,
+        _ => s,
+    };
+    match s.rsplit_once("-agent-") {
+        Some((h, n)) if !h.is_empty() && digits(n) => h,
+        _ => s,
+    }
+}
+
 /// What git says about the checkout holding a directory, read off `.git` without running git:
 /// the worktree's top, the repo it is a worktree of (the common dir's parent, so every worktree
 /// collapses to one checkout), and the branch checked out there.
@@ -358,6 +373,16 @@ impl Registry {
     /// than `default`), not another spelling of one. The same test as `project_known`.
     pub fn known(&self, name: &str) -> bool {
         self.index.get(&name.to_lowercase()).map(String::as_str) == Some(name)
+    }
+
+    /// The checkout paths the `paths` section registers, as written.
+    pub fn checkout_paths(&self) -> Vec<String> {
+        self.raw
+            .get("paths")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|m| m.keys().cloned())
+            .collect()
     }
 
     /// The project keys the `paths` section names, sorted and unique.
@@ -911,6 +936,20 @@ fn branch_app(branch: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn session_project_strips_world_window_and_agent() {
+        for (s, want) in [
+            ("demo-agent-4", "demo"),
+            ("unity-core-playground-agent-60", "unity-core-playground"),
+            ("lab/demo-agent-4:1", "demo"),
+            ("hub/demo:2", "demo"),
+            ("demo", "demo"),
+            ("agent-7", "agent-7"),
+        ] {
+            assert_eq!(session_project(s), want, "{s}");
+        }
+    }
+
     #[test]
     fn agent_queue_project_map_wins() {
         let p = |s: &str| Some(PathBuf::from(s));

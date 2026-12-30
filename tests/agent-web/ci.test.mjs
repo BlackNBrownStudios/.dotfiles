@@ -50,7 +50,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => (url.startsWith("/api/builds/joblog") ? "job 5 log: boom" : "FAIL: step 3 exited 1") };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "page.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
 const NOW = () => Math.round(Date.now() / 1e3);
@@ -60,17 +60,49 @@ const red = {
   forge: "github.com", repo: "binks", id: 77, attempt: 2, workflow: "Tests", name: "Tests", title: { role: "title", text: "fix the gate" }, branch: "agent-3/gate", event: "pull_request", sha: "abc", status: "completed",
   conclusion: "failure", prs: [12], url: "https://github.com/o/binks/actions/runs/77", owner: "agent-3", state: "red", level: "bad", started: NOW() - 300, took: 125, release: null,
 };
-const bdata = (o = {}) => ({
-  at: NOW() - 60, stale_after: 1800, rows: [red], errors: [],
-  table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 1, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], columns: ["started", "state", "repo", "workflow", "branch", "took", "owner", "release", "forge", "event", "title"].map(bcol), facets: [] },
-  ...o,
+// A display::Shown as the page sends it.
+const sh = (text) => ({ role: "note", text });
+// hub_core::builds::page::cols, the Runs table's columns.
+const BLD_KEYS = [["started", "started", 1], ["state", "state"], ["repo", "repo"], ["workflow", "workflow"], ["class", "class"], ["branch", "branch"], ["took", "took", 1], ["usual", "usual", 1], ["eta", "eta", 1], ["owner", "owner"], ["release", "release"], ["title", "change"]];
+const bldCols = () => BLD_KEYS.map(([key, name, num]) => ({ key, name, ...(num ? { num: true } : {}), ...(key === "branch" ? { flex: 10 } : {}) }));
+const pline = (text, tone) => ({ kind: "line", runs: [{ text: sh(text), tone }] });
+// One run's row as hub_core::builds::page draws it: the key is the ledger's four-part identity.
+let LINKS = false; // the cells hub_core links to the project and the run record
+const bldRow = (r) => ({
+  key: `${r.forge}|${r.repo}|${r.id}|${r.attempt}`,
+  cells: [{ v: "12:00" }, { v: r.state, tone: { bad: "bad", warn: "warn" }[r.level] || "plain" }, { v: r.repo, ...(LINKS ? { href: `#projects/${r.repo}` } : {}) }, { v: r.name || r.workflow, ...(LINKS ? { href: `#infra/runs/${encodeURIComponent(r.repo)}%2F${r.id}` } : {}) }, { v: "unclassed", tone: "dim" }, { v: r.branch, tone: "dim" },
+    { v: r.took ? "2m" : "-" }, { v: "-", tone: "dim" }, { v: "-" }, { v: r.owner || "-", tone: "dim" },
+    r.release ? { v: r.release.tag, tone: "dim", href: r.release.href, tip: sh("this release as a pipeline") } : { v: "-", tone: "dim" },
+    { v: r.title.text, tone: "dim", tip: sh(r.title.text) }],
 });
+// hub_core::builds::runs_page: one section holding the ledger's warnings, the class totals and the own table.
+const runsPage = (d) => {
+  const stale = NOW() - d.at > d.stale_after;
+  const t = d.table;
+  const parts = [];
+  if (stale) parts.push(pline("ledger older than 30m", "warn"));
+  if (d.class_totals?.length) {
+    parts.push({ kind: "fold", fold: { key: "bld-classes" }, name: sh("Cost by class"), parts: [{ kind: "table", pre: "", id: "bld-classes-t", hint: "",
+      cols: [{ key: "class", name: "class" }, { key: "day", name: "24h", num: true }, { key: "month", name: "30d", num: true }],
+      rows: d.class_totals.map((c) => ({ cells: [{ v: c.class }, { v: c.day.says.text }, { v: c.month.says.text }] })) }] });
+  }
+  parts.push({ kind: "table", pre: "", id: "bld", hint: "search a run, or repo:binks state:red release:*", empty: sh(t.total ? "No run matches." : "No runs in the ledger."), cols: bldCols(), rows: d.rows.map(bldRow), view: t });
+  return [{ id: "runs", head: { name: { role: "title", text: "Runs" }, count: t.shown === t.total ? String(t.total) : `${t.shown} of ${t.total}`, tone: stale ? "warn" : "plain", says: sh(`${t.total} runs in 30 days`) }, parts }];
+};
+const bdata = (o = {}) => {
+  const d = {
+    at: NOW() - 60, stale_after: 1800, rows: [red], errors: [],
+    table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 1, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], columns: BLD_KEYS.map(([k]) => k).map(bcol), facets: [] },
+    ...o,
+  };
+  return { page: runsPage(d), ...d };
+};
 const prow = (o = {}) => ({
   state: "red", why: { role: "note", text: "the last 2 runs failed" }, forge: "github.com", repo: "o/play", project: "unity-core-playground", pipeline: { role: "title", text: "Tests (all)" }, file: ".github/workflows/test.yml",
   trigger: "night", nightly: "on", schedule: "nightly 02:00 on playground-night", next: NOW() + 3600, runner: "playground-night", last: NOW() - 7200, last_id: 41, last_result: "failure",
   pass: 60, runs: 5, usual: 1500, p90: 2400, running: 0, ...o,
 });
-const pdata = (o = {}) => ({
+const pdataRaw = (o = {}) => ({
   at: NOW() - 60, summary: { role: "sub", text: "2 pipelines in 1 repo: 1 red" }, red: 1, errors: [],
   rows: [prow(), prow({ state: "green", why: { role: "note", text: "passing" }, pipeline: { role: "title", text: "Lint" }, file: ".github/workflows/lint.yml", trigger: "push", nightly: "", schedule: "", next: null, last_result: "success", pass: 100, running: 1 })],
   table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], facets: [],
@@ -78,34 +110,45 @@ const pdata = (o = {}) => ({
     links: [{ repo: "#projects/unity-core-playground", next: "#schedules/playground-night", last: "#infra/runs/o%2Fplay%2F41" }, { repo: "#projects/unity-core-playground" }] },
   ...o,
 });
+const pdata = (o = {}) => {
+  const d = pdataRaw(o);
+  const cols = ["state", "repo", "pipeline", "trigger", "nightly", "schedule", "next", "last", "pass", "runs", "usual", "p90"].map((key) => ({ key, name: key.toUpperCase(), ...(key === "pipeline" ? { flex: 10 } : {}) }));
+  d.page = [{ id: "pipelines", parts: [{ kind: "table", id: "pip", pre: "l", hint: "search pipelines", head: { name: { text: "Pipelines" }, count: "2", tone: "bad" }, cols, view: d.table, rows: d.rows.map((r) => ({ key: `${r.repo}|${r.file}`, cells: [{ v: r.state, tone: "bad", tip: r.why }, { v: r.project, href: "#projects/unity-core-playground" }, { v: r.pipeline.text, tip: { text: r.file } }, ...Array.from({ length: 9 }, () => ({ v: "fixture" }))] })) }] }];
+  return d;
+};
 pipes = pdata(); // every Infra show reads the pipelines too
 // A table's read answered with d, as query.js hands it to the tab (the tab takes it from there).
 const answered = (t, d) => run("querySet")(run(`${t}.path()`), d);
 const showPipes = (d = pdata()) => { run("st.tab = 'infra'; st.arg = 'pipelines'"); Object.assign(run("pip"), { err: null, sel: null, detail: null }); answered("pip", d); run("pip.render()"); };
-const prowEl = (key) => ({ dataset: { pkey: key }, closest: (sel) => (sel === "tr.pipr" ? { dataset: { pkey: key } } : null) });
+const prowEl = (key) => ({ dataset: { key }, closest: (sel) => (sel === "tr[data-key]" ? { dataset: { key } } : null) });
 const showBuilds = (d = bdata()) => { run("st.tab = 'infra'; st.arg = 'runs'"); Object.assign(run("bld"), { err: null, sel: null, log: null, detail: null }); answered("bld", d); run("bld.render()"); };
-const brow = (key) => ({ dataset: { bkey: key }, closest: (sel) => (sel === "tr.br" ? { dataset: { bkey: key } } : null) });
+// A click on the Runs row with this key (viewRow's data-key).
+const brow = (key) => ({ dataset: { key }, closest: (sel) => (sel === "tr[data-key]" ? { dataset: { key } } : null) });
 const BKEY = "github.com|binks|77|2";
 
-test("the CI runs section lists each run's state, owner and the release it ran on", () => {
+test("the CI runs section lists each run's state, owner, the release it ran on and the change it ran", () => {
   showBuilds(bdata({ rows: [red, { ...red, id: 78, release: { project: "binks", tag: "v1.2.0", href: "#releases/apps/binks%2Fv1.2.0" } }] }));
   const b = runs.innerHTML;
   assert.match(b, /<div data-tbl="b"><div id="bld-head"><h2 class="sec" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2>/, "the head is its title and the view's count");
+  assert.match(b, /placeholder="search a run, or repo:binks state:red release:\*"/, "the bar carries the description's hint");
   assert.doesNotMatch(b, /ledger older/, "a fresh ledger draws no warn line");
-  assert.match(b, /<td><span class="cchip state bad">Red<\/span><\/td><td>binks<\/td><td class="wrap">Tests<\/td>/);
-  assert.match(b, /<td class="muted">agent-3<\/td><td class="muted">-<\/td><\/tr>/, "no release draws a dash");
-  assert.match(b, /<td class="muted"><a href="#releases\/apps\/binks%2Fv1.2.0" title="this release as a pipeline">v1.2.0<\/a><\/td><\/tr>/, "the release links its page");
+  assert.match(b, /<td class="bad">red<\/td><td>binks<\/td><td>Tests<\/td>/);
+  assert.match(b, /<td class="muted">agent-3<\/td><td class="muted">-<\/td><td class="muted" title="fix the gate">/, "no release draws a dash");
+  assert.match(b, /<td class="muted" title="this release as a pipeline"><a href="#releases\/apps\/binks%2Fv1.2.0">v1.2.0<\/a><\/td>/, "the release links its page");
+  assert.match(b, /<td class="muted" title="fix the gate">fix the gate<\/td><\/tr>/, "the change it ran tells two runs of one workflow apart");
+  assert.match(b, /<tr class="click" data-key="github.com\|binks\|77\|2">/, "a row carries its run's key");
 });
 
 test("WORKFLOW is the name a run pools under, and the run's own arguments stay on its record", async () => {
   const long = { ...red, workflow: "Tests (affected, only P.ShapeCityPlayTests P.HubPlayTests, all red)", name: "Tests (affected)" };
   showBuilds(bdata({ rows: [long] }));
-  assert.match(runs.innerHTML, /<td class="wrap">Tests \(affected\)<\/td>/);
+  assert.match(runs.innerHTML, /<td>Tests \(affected\)<\/td>/);
   assert.doesNotMatch(runs.innerHTML, /ShapeCity/, "no argument list in the table");
+  detail = rdetail();
+  detail.page_view[0].parts.push(fld("Named", long.workflow));
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   await settled();
   assert.match(runs.innerHTML, /<b>Named<\/b> Tests \(affected, only P.ShapeCityPlayTests P.HubPlayTests, all red\)/);
-  assert.doesNotMatch(run("runDetail")(red, { log: null, detail: null }, {}), /<b>Named<\/b>/, "a plain name draws no second one");
   fire(runs, "click", { type: "click", target: brow(BKEY) });
 });
 
@@ -118,13 +161,13 @@ test("a run with no owning session draws a dash, and an empty ledger says so", (
 
 test("a ledger that is not being refreshed is amber", () => {
   showBuilds(bdata({ at: NOW() - 7200 }));
-  assert.match(runs.innerHTML, /<h2 class="sec warn" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2><div class="cline warn">ledger older than 30m<\/div>/);
+  assert.match(runs.innerHTML, /<h2 class="sec warn" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2><div class="cline warn">2 runs in 30 days<\/div><div class="cline cbody"><span class="warn">ledger older than 30m<\/span><\/div>/);
 });
 
 test("the runs draw the page they are sent with its pager, and one page draws none", () => {
   showBuilds(bdata({ table: { ...bdata().table, total: 250, shown: 250, pager: { page: 2, pages: 3, per: 100 } } }));
   const b = runs.innerHTML;
-  assert.match(b, /<div id="bld-body" class="tbl-body">.*<td><span class="cchip state bad">Red<\/span><\/td>.*<nav class="tpager".*rows 101-200 of 250<\/span><\/nav><\/div><\/div>/s);
+  assert.match(b, /<div id="bld-body" class="tbl-body">.*<td class="bad">red<\/td>.*<nav class="tpager".*rows 101-200 of 250<\/span><\/nav><\/div><\/div>/s);
   assert.doesNotMatch(b, /not shown/);
   showBuilds();
   assert.doesNotMatch(runs.innerHTML, /tpager/, "negative control: one page");
@@ -139,6 +182,7 @@ test("the runs draw only while Infra is the open tab", () => {
 });
 
 test("opening a run reads its log then, and only then; clicking again closes it", async () => {
+  detail = rdetail();
   showBuilds(bdata({ rows: [{ ...red, release: { project: "binks", tag: "v1.2.0", href: "#releases/apps/binks%2Fv1.2.0" } }] }));
   asked.length = 0;
   fire(runs, "click", { type: "click", target: brow(BKEY) });
@@ -150,13 +194,11 @@ test("opening a run reads its log then, and only then; clicking again closes it"
   assert.match(b, /<b>Run<\/b> github.com binks #77 attempt 2/);
   assert.match(b, /<b>PRs<\/b> #12/);
   assert.match(b, /<b>Release<\/b> <a href="#releases\/apps\/binks%2Fv1.2.0">binks v1.2.0<\/a>/);
-  assert.match(b, /<td colspan="11">/, "the detail spans every column, class and release included");
+  assert.match(b, /<td colspan="12">/, "the detail spans every column, class, release and change included");
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   assert.doesNotMatch(runs.innerHTML, /joblog/);
 });
 
-// A display::Shown as the page sends it.
-const sh = (text) => ({ role: "note", text });
 const job = (i, o = {}) => ({
   name: `PlayMode ${i}`, class: "aws/on-demand", wait_text: sh("1m"), took_text: sh("32m45"), cost_text: sh("33m no rate"), runner: "aws-burst-1-pool-2",
   steps_text: sh("checkout 2s, PlayMode 32m40"), ...o,
@@ -164,6 +206,44 @@ const job = (i, o = {}) => ({
 // A served table summary of n rows over these columns, as hub_core::table::View::summary sends it.
 const tsum = (cols, n, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [], columns: cols.map(bcol), ...o });
 const JOB_KEYS = ["job", "result", "class", "wait", "took", "cost", "runner"];
+const JOB_COLS = [["job", "job"], ["result", "result"], ["class", "class"], ["wait", "wait", 1], ["took", "took", 1], ["cost", "cost", 1], ["runner", "runner"]];
+const fld = (label, text) => ({ kind: "field", label, runs: [{ text: sh(text), tone: "plain" }] });
+const hopRuns = (h) => [{ text: h.text, tone: "plain", ...(h.href ? { href: h.href } : {}) }];
+const psec = (id, name, says, parts) => ({ id, head: { name: { role: "title", text: name }, tone: "plain", ...(says ? { says: sh(says) } : {}) }, parts });
+// hub_core::builds::run_sections from the page fixture `p` and the jobs `d` carries: the sections
+// /api/builds/detail sends as `page_view`, its Jobs table cut to the rows the read kept.
+const runSecs = (d) => {
+  const p = d.page, jt = d.jobs_table || tsum(JOB_KEYS, d.jobs.length);
+  const sum = psec("summary", "Summary", "", [{ kind: "line", runs: [{ text: d.title, tone: "head" }] }, { kind: "line", runs: [{ text: d.header, tone: "dim" }] },
+    fld("Run", `github.com binks #77 attempt 2`), fld("Event", "pull_request"), fld("PRs", "#12"), fld("Release", "binks v1.2.0")]);
+  sum.parts[4] = fld("PRs", "#12");
+  sum.parts[5] = { kind: "field", label: "Release", runs: [{ text: sh("binks v1.2.0"), tone: "plain", href: "#releases/apps/binks%2Fv1.2.0" }] };
+  const jobsRows = d.jobs.map((j) => ({ cells: [{ v: j.name, tone: "plain" }, { v: j.conclusion || "running", tone: j.conclusion ? "plain" : "warn" }, { v: j.class, tone: "dim" }, { v: j.wait_text.text }, { v: j.took_text.text }, { v: j.cost_text.text }, { v: j.runner, tone: "dim" }] }));
+  const jobsT = { kind: "table", pre: "j", id: "bldj", hint: "search a job or a step, or result:failure class:pool", empty: sh("No job matches."), view: jt, cols: JOB_COLS.map(([key, name, num]) => ({ key, name, ...(num ? { num: true } : {}) })), rows: jobsRows };
+  const steps = d.jobs.filter((j) => j.steps_text.text).map((j) => ({ kind: "line", runs: [{ text: sh(j.name), tone: "plain" }, { text: j.steps_text, tone: "dim" }] }));
+  const cover = [pline(d.coverage_text.text, d.coverage === "complete" ? "plain" : "warn")];
+  if (d.attempts.length > 1) cover.push(fld("Attempts", d.attempts.join(", ")));
+  const tail = [...(steps.length ? [{ kind: "fold", fold: { key: "bld-steps" }, name: sh("Steps"), parts: steps }] : []), { kind: "fold", fold: { key: "bld-cover" }, name: sh(`Coverage ${d.coverage}`), parts: cover }];
+  if (!p) return [sum, psec("jobs", "Jobs", "", [jobsT, ...tail])];
+  const note = (t, tone) => (t.text ? [pline(t.text, tone)] : []);
+  const ch = p.changes;
+  const changes = psec("changes", "Changes", ch.since ? `since ${ch.since}` : "", [...note(ch.note, "dim"),
+    ...ch.commits.map((k) => ({ kind: "line", runs: [{ text: sh(k.sha), tone: "plain" }, ...(k.pr ? [{ text: sh(`#${k.pr}`), tone: "dim" }] : []), { text: k.subject, tone: "plain" }] })),
+    ...(ch.more ? [pline(`and ${ch.more} more commits`, "dim")] : []),
+    ...ch.prs.filter((x) => x.title.text).map((x) => ({ kind: "line", runs: [{ text: sh("PR"), tone: "dim" }, { text: sh(`#${x.number}`), tone: "dim", href: x.url }, { text: x.title, tone: "dim" }] }))]);
+  const t = p.tests;
+  const tests = psec("tests", "Tests", "", t.note.text ? note(t.note, "dim") : [...note(t.says, "plain"),
+    ...t.failed.flatMap((f) => [{ kind: "line", runs: [{ text: sh(f.new ? "new" : "failed"), tone: "bad" }, { text: sh(`${f.tier} ${f.suite} ${f.name}`), tone: "bad" }] }, ...note(f.message, "dim")]), ...note(t.compared, "dim")]);
+  const stageRows = p.stages.columns.flatMap((c) => c.jobs.map((j, i) => ({ key: String(j.id), cells: [{ v: i ? "" : c.label.text, tone: "dim" }, { v: j.name }, { v: j.state }, { v: j.took_text.text, tip: sh(j.log ? "open this job's log" : "not ended: click to re-read the jobs") }, { v: j.step ? `at ${j.step}` : "", tone: "bad" }] })));
+  const stages = [...note(p.stages.note, "warn"), ...(stageRows.length ? [{ kind: "table", pre: "", id: "bld-stages", hint: "", cols: ["stage", "job", "state", "took", "failing step"].map((n) => ({ key: n.split(" ")[0], name: n })), rows: stageRows }] : [])];
+  const jobs = psec("jobs", "Jobs", p.stages.source, [...stages, ...(d.jobs.length ? [jobsT] : [pline("No job of this run is recorded.", "dim")]), ...tail]);
+  const a = p.artifacts;
+  const arts = psec("artifacts", "Artifacts", a.says.text, [...note(a.note, "dim"), ...a.items.map((x) => ({ kind: "line", runs: [x.name, x.size_text.text, x.place, x.expired ? "expired" : `until ${x.expires.slice(0, 10)}`].map((v, i) => ({ text: sh(v), tone: i === 3 || x.expired ? "dim" : "plain" })) }))]);
+  const c = p.chain;
+  const chain = psec("chain", "Chain", "", [fld("Started by", c.trigger), ...(c.upstream ? [{ kind: "field", label: "After", runs: hopRuns(c.upstream) }] : []),
+    ...(c.release ? [{ kind: "field", label: "Release", runs: hopRuns(c.release) }, ...(c.reached.length ? [fld("Reached", c.reached.map((x) => x.text).join(", "))] : [])] : []), ...c.notes.flatMap((n) => note(n, "dim")), { kind: "line", runs: hopRuns(c.flow) }]);
+  return [sum, changes, tests, jobs, arts, chain];
+};
 const rdetail = (o = {}) => {
   const d = {
     key: { forge: "github.com", repo: "binks", id: 77, attempt: 2 }, title: { role: "title", text: "#77 Tests red 46m" },
@@ -171,7 +251,7 @@ const rdetail = (o = {}) => {
     coverage_text: sh("partial: the archive holds 2 of the run's jobs so far"), attempts: [1, 2],
     jobs: [job(1), job(2, { class: "hosted", runner: "github-hosted", conclusion: "success" })], ...o,
   };
-  return { jobs_table: tsum(JOB_KEYS, d.jobs.length), ...d };
+  return { ...d, page_view: runSecs(d) };
 };
 
 test("an opened run shows its header, every job, the steps and the coverage", async () => {
@@ -180,19 +260,19 @@ test("an opened run shows its header, every job, the steps and the coverage", as
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   await settled();
   const b = runs.innerHTML;
-  assert.match(b, /<b>#77 Tests red 46m<\/b>/);
+  assert.match(b, /<div class="cline cbody">#77 Tests red 46m<\/div>/);
   assert.match(b, /end to end 46m \| before first job 2m/);
-  assert.equal((b.match(/<td class="wrap">PlayMode \d+<\/td>/g) || []).length, 130, "every job the page was sent, none capped here");
-  assert.match(b, /<td class="wrap">PlayMode 0<\/td><td><span class="cchip state neutral">Running<\/span><\/td>/, "a job with no conclusion yet is running");
+  assert.equal((b.match(/<tr><td>PlayMode \d+<\/td>/g) || []).length, 130, "every job the page was sent, none capped here");
+  assert.match(b, /<tr><td>PlayMode 0<\/td><td class="warn">running<\/td>/, "a job with no conclusion yet is running");
   assert.match(b, /<td class="n">32m45<\/td><td class="n">33m no rate<\/td>/, "a job with minutes and no rate says its minutes, never $0");
-  assert.match(b, /<b>Steps<\/b>/);
-  assert.match(b, /<b>Coverage<\/b> <span class="muted">partial<\/span>/);
+  assert.match(b, /<summary>Steps<\/summary>/);
+  assert.match(b, /<summary>Coverage partial<\/summary>/);
   assert.match(b, /<b>Attempts<\/b> 1, 2/);
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   detail = rdetail();
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   await settled();
-  assert.match(runs.innerHTML, /<td><span class="cchip state ok">Success<\/span><\/td><td class="muted">hosted<\/td>.*<td class="wrap muted">github-hosted<\/td><\/tr>/);
+  assert.match(runs.innerHTML, /<tr><td>PlayMode 2<\/td><td>success<\/td><td class="muted">hosted<\/td>/);
   fire(runs, "click", { type: "click", target: brow(BKEY) });
 });
 
@@ -241,31 +321,32 @@ const openPage = async (page, d = {}) => {
   await settled();
   return runs.innerHTML;
 };
-const jbox = (id) => ({ dataset: { jobbox: String(id) }, closest: (sel) => (sel === "[data-jobbox]" ? { dataset: { jobbox: String(id) } } : null) });
+const jbox = (id) => ({ dataset: { key: String(id) }, closest: (sel) => (sel === ".sdet tr[data-key]" ? { dataset: { key: String(id) } } : null) });
 
 test("an opened run draws Summary, Changes, Tests, Jobs, Artifacts and Chain in that order from the one detail read", async () => {
   const b = await openPage(rpage());
   const at = (s) => b.indexOf(s);
-  const order = ["<b>Summary</b>", "<b>Changes</b>", "<b>Tests</b>", "<b>Jobs</b>", "<b>Artifacts</b>", "<b>Chain</b>"].map(at);
+  const heads = ["summary", "changes", "tests", "jobs", "artifacts", "chain"];
+  const order = heads.map((h) => at(`id="sec-${h}"`));
   assert.ok(order.every((n) => n >= 0) && order.every((n, i) => !i || order[i - 1] < n), `sections out of order: ${order}`);
-  assert.match(b, /since #76 \(a1b2c3d, green\)/);
-  assert.match(b, /<code>d4e5f6a<\/code> <span class="muted">#12<\/span> fix\(gate\): stop the retry/);
+  assert.match(b, /<div class="cline muted">since #76 \(a1b2c3d, green\)<\/div>/);
+  assert.match(b, /d4e5f6a <span class="muted">#12<\/span> fix\(gate\): stop the retry/);
   assert.match(b, /and 2 more commits/);
-  assert.match(b, /<b>new<\/b> playmode Suite Case<div class="muted">Expected 1 but was 2<\/div>/);
+  assert.match(b, /<span class="bad">new<\/span> <span class="bad">playmode Suite Case<\/span>/);
+  assert.match(b, /<span class="muted">Expected 1 but was 2<\/span>/);
   assert.match(b, /against #70 on main \(1 new\)/);
-  assert.match(b, /<b>Artifacts<\/b> <span class="muted">2 artifacts, 88M live<\/span>/);
-  assert.match(b, /<div class="cline"><b>release-binks-mac<\/b> 88M store until 2026-12-01<\/div>/);
-  assert.match(b, /<div class="cline muted"><b>release-binks-old<\/b> 10B github expired<\/div>/);
+  assert.match(b, /<div class="cline muted">2 artifacts, 88M live<\/div>/);
+  assert.match(b, /<div class="cline cbody">release-binks-mac 88M store <span class="muted">until 2026-12-01<\/span><\/div>/);
+  assert.match(b, /<span class="muted">release-binks-old<\/span> <span class="muted">10B<\/span> <span class="muted">github<\/span> <span class="muted">expired<\/span>/);
   assert.match(b, /<b>After<\/b> <a href="#infra\/runs\/binks%2F70">#70 Checks green<\/a>/);
   assert.match(b, /<b>Reached<\/b> steam-beta 11-19 14:02/);
   assert.match(b, /<a href="#releases\/flow">Flow: binks<\/a>/);
 });
 
-test("the Jobs section is a graph of columns whose finished jobs open a log and whose running job does not", async () => {
+test("the Jobs section is a stage table whose finished jobs open a log and whose running job does not", async () => {
   const b = await openPage(rpage());
-  assert.match(b, /<div class="rcol"><div class="muted">Stage 1<\/div><button type="button" class="rjob green" data-jobbox="5" title="open this job's log">/);
-  assert.match(b, /class="rjob running" data-jobbox="6" title="not ended: click to re-read the jobs"/);
-  assert.match(b, /<span class="bad">at PlayMode<\/span>/);
+  assert.match(b, /<tr class="click" data-key="5"><td class="muted">Stage 1<\/td><td>shard 5<\/td><td>green<\/td><td title="open this job&#39;s log">1m<\/td>/);
+  assert.match(b, /<tr class="click" data-key="6">.*<td title="not ended: click to re-read the jobs">/);
   asked.length = 0;
   fire(runs, "click", { type: "click", target: jbox(5) });
   await settled();
@@ -295,7 +376,7 @@ test("a job still running re-reads the jobs when clicked and opens its log once 
 
 test("a green run folds Tests to one line and a repo with no declared tests says so; each section says why it is empty", async () => {
   let b = await openPage(rpage({ tests: { note: sh(""), says: sh("All green: 2915 tests in 98 suites"), folded: true, failed: [], more: 0, compared: sh(""), errors: [] } }));
-  assert.match(b, /<b>Tests<\/b><\/div><div class="cline">All green: 2915 tests in 98 suites<\/div><\/div>/);
+  assert.match(b, /id="sec-tests">Tests<\/h2><div class="cline cbody">All green: 2915 tests in 98 suites<\/div>/);
   b = await openPage(rpage({
     tests: { note: sh("no declared tests: shell-tests is not in testWorkflows for dotfiles"), says: sh(""), failed: [], errors: [] },
     changes: { note: sh("no clone of o/binks on this machine"), since: "", commits: [], more: 0, prs: [] },
@@ -305,7 +386,7 @@ test("a green run folds Tests to one line and a repo with no declared tests says
   assert.match(b, /no declared builds: shell-tests is not in buildWorkflows for dotfiles/);
   assert.match(b, /no declared tests: shell-tests is not in testWorkflows for dotfiles/);
   assert.match(b, /no clone of o\/binks on this machine/);
-  assert.match(b, /<div class="cline warn">jobs not read: gh failed<\/div>/);
+  assert.match(b, /<div class="cline cbody"><span class="warn">jobs not read: gh failed<\/span><\/div>/);
   fire(runs, "click", { type: "click", target: brow(BKEY) });
 });
 
@@ -317,7 +398,7 @@ test("a run's own page draws the same sections and its job boxes open a log", as
   await run("TABS.infra.show()");
   for (let i = 0; i < 4; i++) await settled();
   const h = run("runPage()");
-  assert.ok(["<b>Summary</b>", "<b>Changes</b>", "<b>Tests</b>", "<b>Jobs</b>", "<b>Artifacts</b>", "<b>Chain</b>"].every((t) => h.includes(t)));
+  assert.ok(["summary", "changes", "tests", "jobs", "artifacts", "chain"].every((t) => h.includes(`id="sec-${t}"`)));
   asked.length = 0;
   fire(infraMain, "click", { type: "click", target: jbox(7) });
   await settled();
@@ -328,12 +409,9 @@ test("a run's own page draws the same sections and its job boxes open a log", as
 });
 
 // The Run times fold went to Pipelines (usual, p90, pass); the runs are the table alone.
-test("the runs carry no Run times fold, and their counts are Runners' failed 24h link to the red runs", () => {
+test("the runs carry no Run times fold", () => {
   showBuilds(bdata({ counts: { total: 2, running: 0, queued: 0, red: 1, recent_red: 3 } }));
   assert.doesNotMatch(runs.innerHTML, /Run times/);
-  assert.equal(run("failed24h()"), '<div class="cline warn"><a href="#infra/runs?bs=red" title="the red runs, newest first">3 failed in 24h</a></div>');
-  Object.assign(run("bld").data, { counts: { total: 2, running: 0, queued: 0, red: 0, recent_red: 0 } });
-  assert.equal(run("failed24h()"), "", "none failed draws nothing");
 });
 
 test("the runs total each class over 24 hours and the window, worded by the server", () => {
@@ -343,7 +421,7 @@ test("the runs total each class over 24 hours and the window, worded by the serv
     { class: "release", day: w("0 runs, 0.0h, -"), month: w("2 runs, 2.0h, 45m no rate (1 not fetched)") },
   ] }));
   const h = runs.innerHTML;
-  assert.match(h, /<b>Cost by class<\/b>/);
+  assert.match(h, /<summary>Cost by class<\/summary>/);
   assert.match(h, /<td>gate<\/td><td class="n">1 run, 0.5h, \$0.24<\/td><td class="n">2 runs, 2.0h, \$0.96<\/td>/);
   assert.match(h, /<td>release<\/td><td class="n">0 runs, 0.0h, -<\/td><td class="n">2 runs, 2.0h, 45m no rate \(1 not fetched\)<\/td>/);
   showBuilds();
@@ -411,20 +489,37 @@ const TCOLS = ["state", "tier", "suite", "tests", "failed", "quarantined", "skip
 const ttable = (o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "failed", n: 1 }, { name: "quarantined", n: 0 }, { name: "skipped", n: 0 }, { name: "passed", n: 1 }], columns: TCOLS.map(tcol), facets: [], ...o });
 const SAYS = "5 tests in 2 suites: 1 failed, 1 skipped, 3 passed";
 const TOTALS = { suites: 2, tests: 5, passed: 3, failed: 1, skipped: 1, failed_suites: 1, time: 2 };
-// One lane of /api/tests: a declared workflow, the run shown of it and that run's suites.
-const lane = (o = {}) => ({
-  workflow: ".github/workflows/test.yml", run: pickRun(9), pinned: false, runs: [pickRun(9), pickRun(8, { state: "green", branch: "feat/x" })], says: SAYS, totals: TOTALS,
-  rows: [suite(), suite({ tier: "ui", suite: "c.bats", tests: 1, passed: 1, failed: 0, skipped: 0, state: "passed", level: "ok", time: 70 })], fold: null, note: null, errors: [],
-  table: ttable(), ...o,
-});
+// A suite as hub-core's lane table describes it (infra::page::suites): keyed by run, tier and file.
+const SCOLS = [{ key: "suite", name: "suite", flex: 16 }, { key: "state", name: "state", pill: true }, { key: "tier", name: "tier" },
+  ...["tests", "failed", "quarantined", "skipped", "time"].map((key) => ({ key, name: key, num: true, ...(key === "failed" ? { named: true } : {}) }))];
+const tone = (v, t) => (t && t !== "plain" ? { v, tone: t } : { v });
+const srowOf = (o = {}, time = "1.25s", run = 9) => {
+  const s = suite(o);
+  return { key: `${run}|${s.tier}|${s.suite}`, opens: false, cells: [{ v: s.suite }, tone(s.state, s.level === "ok" ? "plain" : s.level), { v: s.tier }, { v: String(s.tests) },
+    tone(String(s.failed), s.failed ? "bad" : "dim"), tone(String(s.quarantined), s.quarantined ? "warn" : "dim"), tone(String(s.skipped), "dim"), { v: time }] };
+};
+const TROWS = [srowOf(), srowOf({ tier: "ui", suite: "c.bats", tests: 1, passed: 1, failed: 0, skipped: 0, state: "passed", level: "ok" }, "1m")];
+// One lane of /api/tests: a declared workflow, the run shown of it, and its table as hub-core
+// describes it (`rows`, `view`, `head` and `empty` go into it).
+const lane = ({ rows = TROWS, view = ttable(), head = {}, empty = "No suites in this run.", ...o } = {}) => {
+  const l = { workflow: ".github/workflows/test.yml", run: pickRun(9), pinned: false, runs: [pickRun(9), pickRun(8, { state: "green", branch: "feat/x" })], totals: TOTALS, fold: null, note: null, errors: [], ...o };
+  const name = l.workflow.replace(/^.*\//, "").replace(/\.ya?ml$/, "");
+  return { ...l, table: { pre: "t", id: "tst", head: { name: { role: "title", text: name }, count: String(view.total), tone: "bad", ...head }, cols: SCOLS, rows, empty: { role: "note", text: empty }, view } };
+};
 const tdata = (o = {}) => ({ at: NOW() - 60, stale_after: 1800, totals: TOTALS, lanes: [lane()], errors: [], table: ttable(), ...o });
-const held = (o) => ({ test: "P.Yard.Each(\"a\")", repo: "unity-core-playground", row: "db-265", owner: "db-265 fix(yard): x", ends: "2026-11-20", days_left: 8, left: { role: "chip", text: "8d" }, level: "ok", nightly: "failing", ...o });
-const qdata = (o = {}) => ({
-  lanes: [{ repo: "unity-core-playground", says: "unity-core-playground: 2 quarantined over 2 owner rows, 1 ended; nightly 11-12: 8 known red, 1 now pass", level: "bad", url: "https://github.com/o/play/actions/runs/43215863750" }],
-  rows: [held({ test: "P.Gone", row: "ucp-1", ends: "2026-11-10", days_left: -2, left: { role: "chip", text: "ended" }, level: "bad" }), held({ nightly: "now passing" })], error: null,
-  table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "ended", n: 1 }, { name: "ending", n: 0 }, { name: "held", n: 1 }], columns: ["test", "repo", "row", "ends", "left", "nightly"].map(tcol), facets: [],
-    links: [{ repo: "#projects?q=unity-core-playground", row: "#tasks?q=id:=ucp-1" }, { repo: "#projects?q=unity-core-playground", row: "#tasks?q=id:=db-265" }] },
-  ...o,
+// The Quarantine section as hub-core describes it (infra::page::quarantine): each repo's line, then
+// the table of held tests, an error line first when the file did not parse.
+const QSAYS = "unity-core-playground: 2 quarantined over 2 owner rows, 1 ended; nightly 11-12: 8 known red, 1 now pass";
+const QLINE = { kind: "line", runs: [{ text: { role: "note", text: QSAYS }, tone: "bad" }, { text: { role: "note", text: "nightly" }, tone: "plain", href: "https://github.com/o/play/actions/runs/43215863750" }] };
+const QCOLS = [{ key: "test", name: "test", flex: 16 }, { key: "repo", name: "repo" }, { key: "row", name: "row" }, { key: "ends", name: "ends" }, { key: "left", name: "left", num: true }, { key: "nightly", name: "nightly" }];
+const qview = (o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "ended", n: 1 }, { name: "ending", n: 0 }, { name: "held", n: 1 }], columns: QCOLS.map((c) => tcol(c.key)), facets: [], ...o });
+const qrow = (test, row, ends, left, lt, nightly) => ({ cells: [{ v: test }, { v: "unity-core-playground", href: "#projects?q=unity-core-playground" }, { v: row, href: `#tasks?q=id:=${row}` }, { v: ends }, tone(left, lt), tone(nightly, nightly === "now passing" ? "ok" : "dim")] });
+const QROWS = [qrow("P.Gone", "ucp-1", "2026-11-10", "ended", "bad", "failing"), qrow("P.Yard.Each(\"a\")", "db-265", "2026-11-20", "8d", "plain", "now passing")];
+const qdata = ({ lines = [QLINE], rows = QROWS, view = qview(), error = null } = {}) => ({
+  id: "quarantine", head: { name: { role: "title", text: "Quarantine" }, count: String(view.total), tone: "plain" },
+  parts: [...(error ? [{ kind: "line", runs: [{ text: { role: "note", text: error }, tone: "bad" }] }] : []), ...lines,
+    { kind: "table", pre: "q", id: "qtn", hint: "search, or repo:unity-core-playground row:ucp-1450 nightly:failing", cols: QCOLS, rows,
+      empty: { role: "note", text: view.total ? "No quarantined test matches." : "No quarantine lists its tests yet." }, view }],
 });
 const showTests = (d = tdata()) => { run("st.tab = 'infra'; st.arg = 'tests'; st.views.infra = ''"); Object.assign(run("cas"), { run: null, tier: "", suite: "", key: null, data: null, err: null }); Object.assign(run("tst"), { err: null, sel: null }); answered("tst", d); run("tst.render()"); };
 // An opened suite's tests as /api/tests/cases sends them: the summary counts every test of the
@@ -436,7 +531,7 @@ const cdata = (rows, n, pager) => {
 };
 // A click on a tile of the opened suite's tests.
 const caseTile = (ts) => ({ dataset: {}, closest: (sel) => (sel === "[data-tbl]" ? { dataset: { tbl: "c" } } : sel === "[data-ts]" ? { dataset: { ts } } : null) });
-const srow = (key) => ({ dataset: { skey: key }, closest: (sel) => (sel === "tr.sr" ? { dataset: { skey: key } } : null) });
+const srow = (key) => ({ dataset: {}, closest: (sel) => (sel === '[data-tbl="t"] tr[data-key]' ? { dataset: { key } } : null) });
 
 test("the Tests section draws the run's totals, its picker and each suite", () => {
   showTests();
@@ -446,18 +541,15 @@ test("the Tests section draws the run's totals, its picker and each suite", () =
   assert.match(run("testsTiles")(tdata()), /<span class="tl">tests<\/span><span class="tv">5<\/span><span class="ts1">1 failed, 1 skipped<\/span>/);
   assert.equal(run("testsTiles")(tdata({ lanes: [] })), "", "no lane, no tile");
   assert.match(b, /<select data-twin="run" aria-label="CI run of test"><option value="" selected>default \(latest nightly\)<\/option><option value="9">main abc1234 red, [^<]* ago<\/option><option value="8">feat\/x abc1234 green/);
-  assert.match(b, /<td><span class="cchip state bad">Failed<\/span><\/td><td>unit<\/td><td class="wrap">a\.<wbr>bats<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td>/);
+  assert.match(b, /<tr class="click" data-key="9\|unit\|a\.bats"><td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td><span class="cchip state bad">Failed<\/span><\/td><td>unit<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td><\/tr>/);
   assert.match(b, /<td class="n muted">0<\/td><td class="n">1m<\/td>/);
   assert.doesNotMatch(b, /5 tests in 2 suites/, "a lone lane's counts are the TESTS tile's, never a second line");
-  assert.doesNotMatch(b, /<th[^>]*>history<\/th>/, "no history, no column");
 });
 
-const histRow = (o) => suite({ history: ["passed", "failed", "passed", "passed"], flake: 25, ...o });
-
 test("two lanes draw two headed blocks, each with its own run line, counts and suites", () => {
-  const second = lane({ workflow: "playmode.yml", run: pickRun(5, { state: "green", event: "schedule" }), runs: [pickRun(5, { state: "green", event: "schedule" })], says: "34 tests in 1 suite: 0 failed, 1 skipped, 33 passed",
-    totals: { ...TOTALS, failed: 0, failed_suites: 0 }, rows: [suite({ suite: "p.Play", state: "passed", level: "ok", failed: 0 })], table: ttable({ total: 1, shown: 1 }) });
-  showTests(tdata({ lanes: [lane(), second], totals: { ...TOTALS, suites: 3 } }));
+  const second = lane({ workflow: "playmode.yml", run: pickRun(5, { state: "green", event: "schedule" }), runs: [pickRun(5, { state: "green", event: "schedule" })], head: { tone: "plain", says: { role: "note", text: "34 tests in 1 suite: 0 failed, 1 skipped, 33 passed" } },
+    totals: { ...TOTALS, failed: 0, failed_suites: 0 }, rows: [srowOf({ suite: "p.Play", state: "passed", level: "ok", failed: 0 }, "1.25s", 5)], view: ttable({ total: 1, shown: 1 }) });
+  showTests(tdata({ lanes: [lane({ head: { says: { role: "note", text: SAYS } } }), second], totals: { ...TOTALS, suites: 3 } }));
   const b = tests_.innerHTML;
   const heads = [...b.matchAll(/<h3 class="sec[^"]*" id="sec-tests-(\d)">([^<]*)/g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(heads, [["0", "test "], ["1", "playmode "]], "a lane is named by its workflow file, no path or extension");
@@ -468,7 +560,7 @@ test("two lanes draw two headed blocks, each with its own run line, counts and s
   assert.match(b, /<option value="5">main abc1234 nightly green/, "the nightly is named");
   assert.match(b, /34 tests in 1 suite: 0 failed, 1 skipped, 33 passed/);
   assert.equal((b.match(/<table class="tbl">/g) || []).length, 2, "a table for each lane");
-  assert.ok(b.indexOf("sec-tests-0") < b.indexOf("a.<wbr>bats") && b.indexOf("a.<wbr>bats") < b.indexOf("sec-tests-1") && b.indexOf("sec-tests-1") < b.indexOf("p.<wbr>Play"));
+  assert.ok(b.indexOf("sec-tests-0") < b.indexOf(" a.<wbr>bats<") && b.indexOf(" a.<wbr>bats<") < b.indexOf("sec-tests-1") && b.indexOf("sec-tests-1") < b.indexOf(" p.<wbr>Play<"));
 });
 
 test("a pick in one lane keeps the runs another lane was pinned to, and a lane left alone follows its default", () => {
@@ -484,7 +576,7 @@ test("a pick in one lane keeps the runs another lane was pinned to, and a lane l
 });
 
 test("a lane with no finished run keeps its name and says why, with no picker and no table", () => {
-  showTests(tdata({ lanes: [lane(), lane({ workflow: "soak.yml", run: null, runs: [], rows: [], totals: { ...TOTALS, suites: 0, tests: 0, failed: 0, failed_suites: 0 }, says: "", note: "soak.yml: no finished run in the ledger", table: ttable({ total: 0, shown: 0 }) })] }));
+  showTests(tdata({ lanes: [lane(), lane({ workflow: "soak.yml", run: null, runs: [], rows: [], totals: { ...TOTALS, suites: 0, tests: 0, failed: 0, failed_suites: 0 }, head: { count: null, tone: "plain" }, empty: "soak.yml: no finished run in the ledger", view: ttable({ total: 0, shown: 0 }) })] }));
   const b = tests_.innerHTML;
   assert.match(b, /<h3 class="sec" id="sec-tests-1">soak<\/h3><div class="panel muted">soak.yml: no finished run in the ledger/);
   assert.equal((b.match(/<select data-twin="run"/g) || []).length, 1, "only the lane with a run has a picker");
@@ -492,21 +584,9 @@ test("a lane with no finished run keeps its name and says why, with no picker an
 });
 
 test("a lane lists its suites in the order the server sends, the failed first", () => {
-  showTests(tdata({ lanes: [lane({ rows: [suite({ suite: "bad.bats" }), suite({ suite: "ok.bats", failed: 0, state: "passed", level: "ok" })] })] }));
+  showTests(tdata({ lanes: [lane({ rows: [srowOf({ suite: "bad.bats" }), srowOf({ suite: "ok.bats", failed: 0, state: "passed", level: "ok" })] })] }));
   const b = tests_.innerHTML;
-  assert.ok(b.indexOf("bad.<wbr>bats") < b.indexOf("ok.<wbr>bats"));
-});
-
-test("each suite carries its class history as a strip and its flake rate, in a column of its own", () => {
-  showTests(tdata({ lanes: [lane({ rows: [histRow(), histRow({ suite: "b.bats", history: ["failed", "failed"], flake: 0 })] })] }));
-  const b = tests_.innerHTML;
-  assert.match(b, /<th data-role="" data-label="history">history<\/th><\/tr>/);
-  assert.equal((b.match(/<span class="hstrip"/g) || []).length, 2, "a strip for each class");
-  assert.match(b, /<span class="hstrip" title="last 4 runs, oldest first: passed, failed, passed, passed"><i class="passed"><\/i><i class="failed"><\/i><i class="passed"><\/i><i class="passed"><\/i><\/span> <span class="warn" title="[^"]*">25% flaky<\/span>/);
-  assert.equal((b.match(/flaky/g) || []).length, 1, "no flake rate on a class that never flipped");
-  // a lane without history beside it draws no column
-  showTests(tdata({ lanes: [lane({ rows: [histRow()] }), lane({ workflow: "b.yml" })] }));
-  assert.equal((tests_.innerHTML.match(/<th[^>]*>history<\/th>/g) || []).length, 1);
+  assert.ok(b.indexOf(" bad.<wbr>bats<") < b.indexOf(" ok.<wbr>bats<"));
 });
 
 test("the counts of every lane add up in the tests tile and match the lanes' own", () => {
@@ -516,13 +596,14 @@ test("the counts of every lane add up in the tests tile and match the lanes' own
 });
 
 test("a suite whose failures are all quarantined is amber, and its tests say quarantined", async () => {
-  showTests(tdata({ lanes: [lane({ rows: [suite({ failed: 0, quarantined: 1, state: "quarantined", level: "warn" })] })] }));
-  assert.match(tests_.innerHTML, /<td><span class="cchip state warn">Quarantined<\/span><\/td><td>unit<\/td><td class="wrap">a\.<wbr>bats<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
+  showTests(tdata({ lanes: [lane({ rows: [srowOf({ failed: 0, quarantined: 1, state: "quarantined", level: "warn" })] })] }));
+  assert.match(tests_.innerHTML, /<td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td><span class="cchip state warn">Quarantined<\/span><\/td><td>unit<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
   cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="cchip state warn">Quarantined<\/span> held one/);
   assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles kb-scroll">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">quarantined<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(tests_.innerHTML, /<tr class="sel click" data-key="9\|unit\|a\.bats"><td class="wrap"><span class="muted">-<\/span> a\.<wbr>bats<\/td><td><span class="cchip state warn">/, "the opened suite is marked");
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
 
@@ -530,24 +611,26 @@ test("the Quarantine table lists each held test under each lane's line with its 
   showTests(tdata({ quarantine: qdata() }));
   const b = tests_.innerHTML;
   assert.ok(b.indexOf('data-tbl="t"') < b.indexOf('id="sec-quarantine"'), "below the suites");
-  assert.match(b, /<div class="cline bad">unity-core-playground: 2 quarantined[^<]*<a href="https:\/\/github.com\/o\/play\/actions\/runs\/43215863750"[^>]*>nightly<\/a>/);
+  assert.match(b, /<h2 class="sec" id="sec-quarantine">Quarantine <span class="n">2<\/span><\/h2>/);
+  assert.match(b, /<div class="cline cbody"><span class="bad">unity-core-playground: 2 quarantined[^<]*<\/span> <a href="https:\/\/github.com\/o\/play\/actions\/runs\/43215863750"[^>]*>nightly<\/a>/);
   assert.match(b, /<div data-tbl="q">.*id="qtn-q"/s);
   assert.match(b, /<td class="wrap">P\.<wbr>Gone<\/td><td><a [^>]*href="#projects\?q=unity-core-playground"[^>]*>unity-core-playground<\/a><\/td><td><a [^>]*href="#tasks\?q=id:=ucp-1"[^>]*>ucp-1<\/a><\/td><td>2026-11-10<\/td><td class="n bad">ended<\/td><td class="muted">failing<\/td>/);
-  assert.match(b, /<td class="n ">8d<\/td><td class="">now passing<\/td>/);
+  assert.match(b, /<td class="n">8d<\/td><td class="ok">now passing<\/td>/);
   assert.match(b, /data-ts="ended"/);
   // no run picked still lists the quarantine
   showTests(tdata({ lanes: [], quarantine: qdata() }));
   assert.match(tests_.innerHTML, /id="sec-quarantine"/);
-  // a bad file is the table's red line; no repo with a quarantine draws nothing
-  showTests(tdata({ quarantine: qdata({ lanes: [], rows: [], error: "quarantine.json: EOF", table: { ...qdata().table, total: 0, links: [] } }) }));
-  assert.match(tests_.innerHTML, /<div class="kb-card err">quarantine.json: EOF<\/div>/);
-  showTests(tdata({ quarantine: qdata({ lanes: [], rows: [], table: { ...qdata().table, total: 0, links: [] } }) }));
+  // a bad file is the section's red line; no repo with a quarantine is no section
+  showTests(tdata({ quarantine: qdata({ lines: [], rows: [], error: "quarantine.json: EOF", view: qview({ total: 0, shown: 0 }) }) }));
+  assert.match(tests_.innerHTML, /<div class="cline cbody"><span class="bad">quarantine.json: EOF<\/span><\/div>/);
+  assert.match(tests_.innerHTML, /No quarantine lists its tests yet\./);
+  showTests(tdata({ quarantine: null }));
   assert.doesNotMatch(tests_.innerHTML, /sec-quarantine/);
 });
 
 test("the suites and the Quarantine each draw the page they are sent under their own pager", () => {
   const pager = { page: 1, pages: 2, per: 100 };
-  showTests(tdata({ lanes: [lane({ table: ttable({ total: 150, shown: 150, pager }) })], quarantine: qdata({ table: { ...qdata().table, total: 120, shown: 120, pager } }) }));
+  showTests(tdata({ lanes: [lane({ view: ttable({ total: 150, shown: 150, pager }) })], quarantine: qdata({ view: qview({ total: 120, shown: 120, pager }) }) }));
   const b = tests_.innerHTML, q = b.indexOf('id="sec-quarantine"');
   assert.match(b.slice(0, q), /<div id="tst-body" class="tbl-body">.*<nav class="tpager".*rows 1-100 of 150<\/span><\/nav><\/div><\/div>/s, "the suites' pager inside their data-tbl");
   assert.match(b.slice(q), /<nav class="tpager".*rows 1-100 of 120<\/span><\/nav>/s);
@@ -643,11 +726,11 @@ test("the repo picker sits above the lanes, and a new repo drops the picked runs
 test("a green run is one line that lists its suites through the passed chip", () => {
   showTests(tdata({ lanes: [lane({ rows: [], fold: "All green: 5 tests in 2 suites: 0 failed, 1 skipped, 4 passed" })] }));
   assert.match(tests_.innerHTML, /<button class="btn sm" data-ts="passed"[^>]*>All green: 5 tests in 2 suites/);
-  assert.doesNotMatch(tests_.innerHTML, /<tr class="sr/);
+  assert.doesNotMatch(tests_.innerHTML, /data-key="9\|/);
 });
 
 test("a run with no artifacts says why, and no lane at all names the declared workflows", () => {
-  showTests(tdata({ lanes: [lane({ rows: [], note: "this run uploaded no junit-* artifact", table: ttable({ total: 0, shown: 0 }) })] }));
+  showTests(tdata({ lanes: [lane({ rows: [], note: "this run uploaded no junit-* artifact", view: ttable({ total: 0, shown: 0 }) })] }));
   assert.match(tests_.innerHTML, /<div class="panel muted">this run uploaded no junit-\* artifact/);
   showTests(tdata({ lanes: [] }));
   assert.match(tests_.innerHTML, /No repo has a finished run of a declared test workflow in the ledger \(testWorkflows in the project map\)\./);
@@ -718,19 +801,24 @@ test("the Tests table sorts under its own keys and the run picker names the run 
   run("st.views.infra = ''");
 });
 
-test("the Pipelines table states each pipeline with its why, its night's schedule link and its times", () => {
+test("the Pipelines table draws the described cells and uses the l table controls", () => {
   showPipes();
   const b = pipes_.innerHTML;
-  assert.match(b, /<div id="pip-head"><h2 class="sec bad" id="sec-pipelines">Pipelines <span class="n">2<\/span><\/h2><\/div><div id="pip-stale"><\/div><div data-tbl="l">/, "the bar and rows sit in the l table");
-  // tblPatch reads data-tsort; the block's data-tbl is what keeps the sort on the l keys
-  assert.match(b, /<button class="thsort" data-tsort="/, "a header click is one the shared listener reads");
-  assert.doesNotMatch(b, /data-lsort/);
-  assert.match(b, /<td title="the last 2 runs failed"><span class="cchip state bad">Red<\/span><\/td><td><a class="tl" href="#projects\/unity-core-playground">unity-core-playground<\/a><\/td><td class="wrap" title=".github\/workflows\/test.yml">Tests \(all\)<\/td>/);
-  assert.match(b, /<td class="wrap muted"><a class="tl" href="#schedules\/playground-night">nightly 02:00 on playground-night<\/a><\/td><td class="n" title="[^"]+"><a class="tl" href="#schedules\/playground-night">/, "a night member's schedule and next start open its runner's row");
-  assert.match(b, /<td title="[^"]+"><span class="cchip state bad">Failure<\/span> <a class="tl" href="#infra\/runs\/o%2Fplay%2F41">\d+[mhd]\d*[mh]?<\/a>/, "the last run is its result pill and linked age, the stamp its tooltip");
-  assert.match(b, /<td class="n bad">60%<\/td><td class="n">5<\/td><td class="n muted">25m<\/td><td class="n muted">40m<\/td>/);
-  assert.match(b, /<td title="passing"><span class="cchip state ok">Green<\/span> <span class="muted">1 running<\/span><\/td>/);
-  assert.match(b, /<td class="wrap muted">-<\/td><td class="n">-<\/td>/, "no schedule and no next start draw a dash");
+  assert.match(b, /Pipelines <span class="n">2/);
+  assert.match(b, /data-tbl="l"/);
+  assert.match(b, /<button class="thsort" data-tsort="/);
+  assert.match(b, /data-key="o\/play\|.github\/workflows\/test.yml"/);
+  assert.match(b, /<td class="bad" title="the last 2 runs failed">red<\/td>/);
+  assert.match(b, /href="#projects\/unity-core-playground"/);
+  assert.match(b, /Tests \(all\)/);
+  assert.match(b, /fixture/, "cells come from the description, not the raw pipeline");
+});
+
+test("a Pipelines read that failed says why, with no table to draw", () => {
+  showPipes({ rows: [], errors: ["the runs ledger could not be read"] });
+  assert.match(pipes_.innerHTML, /Pipelines/);
+  assert.match(pipes_.innerHTML, /the runs ledger could not be read/);
+  showPipes();
 });
 
 test("opening a pipeline reads its detail then, and only then, and shows why, purpose, crons, jobs and its last runs", async () => {
@@ -739,19 +827,23 @@ test("opening a pipeline reads its detail then, and only then, and shows why, pu
     night_title: { role: "title", text: "Tests (all) night" },
     runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: { role: "title", text: "nightly" }, state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }],
     runs_table: tsum(["started", "result", "branch", "event", "title", "took"], 1, { links: [{ started: "#infra/runs/o%2Fplay%2F41" }] }) };
+  pdetail.page = [{ id: "pipeline-detail", parts: [
+    ...[["Purpose", "Every test, nightly"], ["Cron", "0 2 * * *"], ["Jobs", "EditMode, PlayMode"], ["Night title", "Tests (all) night"]].map(([label, text]) => ({ kind: "field", label, runs: [{ text: { text }, tone: "plain" }] })),
+    { kind: "table", id: "prun", pre: "lr", hint: "search runs", cols: [{ key: "started", name: "Started" }], view: pdetail.runs_table, rows: [{ cells: [{ v: "2h ago", href: "#infra/runs/o%2Fplay%2F41" }] }] },
+  ] }];
   const KEY = "o/play|.github/workflows/test.yml";
   asked.length = 0;
   fire(pipes_, "click", { type: "click", target: prowEl(KEY) });
-  assert.match(pipes_.innerHTML, /<tr class="wdet"><td colspan="12"><div class="sdet"><div class="cline bad">the last 2 runs failed<\/div><div class="cline"><b>File<\/b> .github\/workflows\/test.yml<\/div><div class="cline muted">reading/);
+  assert.match(pipes_.innerHTML, /<tr class="wdet"><td colspan="12"><div class="sdet">.*Reading/s);
   await settled();
   assert.deepEqual(asked, ["/api/pipelines/detail?repo=o%2Fplay&file=.github%2Fworkflows%2Ftest.yml"]);
   const b = pipes_.innerHTML;
   assert.match(b, /<b>Purpose<\/b> Every test, nightly/);
-  assert.match(b, /<b>Crons<\/b> 0 2 \* \* \*/);
+  assert.match(b, /<b>Cron<\/b> 0 2 \* \* \*/);
   assert.match(b, /<b>Jobs<\/b> EditMode, PlayMode/);
   assert.match(b, /<b>Night title<\/b> Tests \(all\) night/);
   assert.match(b, /<div data-tbl="lr"><div id="prun-tiles"><\/div><div class="tqbar"><input id="prun-q" data-tsearch/, "the Last runs bar sits in its own lr block");
-  assert.match(b, /<td class="n"><a class="tl" href="#infra\/runs\/o%2Fplay%2F41">[^<]+<\/a><\/td><td><span class="cchip state bad">Failure<\/span><\/td><td class="wrap muted">main<\/td>/, "started links the run the server named");
+  assert.match(b, /href="#infra\/runs\/o%2Fplay%2F41">2h ago<\/a>/, "the described last run links its record");
   asked.length = 0;
   fire(pipes_, "input", typed("prun-q", "lr", "branch:main"));
   await settled();
@@ -769,7 +861,7 @@ test("the Pipelines table filters under its own l keys, apart from the Pools tab
   run("st.views.infra = 'pq=pool&lq=repo%3Aplay&ls=red'");
   assert.equal(run("tblParams(st.views.infra, PIP_PRE).toString()"), "lq=repo%3Aplay&ls=red");
   const pre = [...Object.values(run("INFRA_TABLES")), ...Object.values(run("MACHINE_TABLES")), ...Object.values(run("POOL_TABLES")),
-    run("PROV_PRE"), run("RUNS_PRE"), run("RJOBS_PRE"), run("PIP_PRE"), run("PRUN_PRE"), run("TESTS_PRE"), run("QTN_PRE"), run("CASES_PRE"), run("FLK_PRE"), ""];
+    run("RUNS_PRE"), run("RJOBS_PRE"), run("PIP_PRE"), run("PRUN_PRE"), run("TESTS_PRE"), run("QTN_PRE"), run("CASES_PRE"), run("FLK_PRE"), ""];
   assert.equal(new Set(pre).size, pre.length, `every Infra table has its own view-key prefix: ${pre}`);
   // Jobs keeps the plain keys (""), so no prefix's keys may be another's: "h" + "sq" would read "hs" + "q".
   const keys = pre.flatMap((p) => ["q", "s", "sort", "dir", "pg"].map((k) => p + k));
@@ -816,8 +908,10 @@ test("Infra's strip counts runs needing a look on Runs, a red pipeline on Pipeli
 });
 
 test("a run's workflow cell opens its record and its repo cell its project", () => {
-  showBuilds(bdata({ table: { ...bdata().table, links: [{ workflow: "#infra/runs/binks%2F77", repo: "#projects/binks" }] } }));
-  assert.match(runs.innerHTML, /<td><a class="tl" href="#projects\/binks">binks<\/a><\/td><td class="wrap"><a class="tl" href="#infra\/runs\/binks%2F77">Tests<\/a><\/td>/);
+  LINKS = true;
+  showBuilds(bdata());
+  LINKS = false;
+  assert.match(runs.innerHTML, /<td><a href="#projects\/binks">binks<\/a><\/td><td><a href="#infra\/runs\/binks%2F77">Tests<\/a><\/td>/);
 });
 
 test("a run's page reads the run by its repo and id, shows its newest attempt with its jobs and log, and says so when the ledger has none", async () => {

@@ -50,7 +50,7 @@
 #   fleet-dispatch start --project P [--profile X] [--agent] [--model M] [--harness H]
 #       (--item SLUG | --brief FILE --row KEY [--mode plan] [--queue-only] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
-#       [--host W]                   start ONE session the way every agent must: see cmd_start
+#       [--host W]                   start ONE session the way every agent must: see src/dispatch/startrun.rs
 #   fleet-dispatch hosts [--json] [--live]  each fleet worker, then this machine while it holds the fleet lease, from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, the slice's tmpfs, then each dispatched session's memory and age (probe_hosts asks it on each worker, and on the holder; holder_room here)
@@ -61,8 +61,6 @@
 #   fleet-dispatch run-result SLUG      one line on what a headless run left (patch files and lines, else PR, note or state), for its replay's agent-panel row
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
 #   fleet-dispatch run-oomed SLUG SINCE  a sandboxed run's pane asks before its tail: exit 0 when an OOM kill ended the run, so the tail judges nothing and reap requeues it
-#   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason
-#   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote
 #   (run, kick, start, fill, promote, pull-after and route do nothing on a machine that does not hold the fleet lease: lease_guard; reap there runs on the holder, holder_hop)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record; page when a world's server died (native: src/fleet/src/dispatch/record.rs)
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (agent-core wake), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
@@ -109,8 +107,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/adopt.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/start.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/restore.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/sheet.sh"
@@ -145,7 +141,7 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "mem "* | "restore --here") DISPATCH_WORKER_VERB=1; dispatch_constants_load ;;
+  "mem "* | "cpu-read "* | "restore --here") DISPATCH_WORKER_VERB=1; dispatch_constants_load ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
@@ -162,9 +158,9 @@ esac
 # The start's settings (DISPATCH_CLUSTER_PROJECTS and its words, DISPATCH_FORGE_BOT, the grant read, the start and
 # sync bounds, LANE_FALLBACK_TTL) default in fleet src/dispatch_constants.rs, which dispatch_constants_load reads.
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip puts an agent row on the decision sheet when the judge names a capabilities.md key, else reads shaping (skip_move)
-: "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
-: "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (adopt_close_decision)
-DISPATCH_CLOSE_COMMENT_S=300   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (adopt_close_decision)
+: "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (settle-closed, fleet src/dispatch/reapclose.rs)
+: "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (settle-closed)
+DISPATCH_CLOSE_COMMENT_S=300   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (settle-closed)
 # .local/bin: where the sibling tools and ../lib are (SPLIT_BIN, set by the tool libs block).
 HERE=$SPLIT_BIN
 # shellcheck source=../lib/human-ask.sh
@@ -310,8 +306,6 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # Every registry lookup in this run reads dispatch's map, so_pr_view's forge lookup (so_map_forgejo) too:
 # one assignment, not a PROJECT_MAP_FILE= prefix per call, which so_pr_view's callers lacked (au-33).
 PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
-# shellcheck source=../lib/plan-phases.sh
-. "$HERE/../lib/plan-phases.sh"
 # shellcheck source=../lib/forge-pr.sh
 . "$HERE/../lib/forge-pr.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
 # shellcheck source=../lib/agent-merge-proof.sh
@@ -357,13 +351,7 @@ declare -gA REAP_HOST=()
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
 
-# The one canary predicate: `from: canary`, the field a canary item carries and agent-queue's outcome stamp (fleet src/queue/outcome.rs) reads (847 of 847
-# items agree with the tag it also writes, 2026-11-29). is_canary and host_takers use it.
-# shellcheck disable=SC2016
-CANARY_JQ='def canary_item: (.from // "") == "canary";'
-
-# shellcheck source=../lib/run-types.sh
-. "$HERE/../lib/run-types.sh"   # run_type_get, run_type_of_harness
+: "${DISPATCH_RUN_TYPES:=$SPLIT_DIR/../../../.config/fleet-dispatch/run-types.json}"   # as fleet src/dispatch/sys.rs run_types
 
 # lane_cached <slug> -> the verdict a pass recorded today for an item no source could take;
 # the store op lane-cache records it, so later passes do not ask model-lane again for every
@@ -373,8 +361,8 @@ CANARY_JQ='def canary_item: (.from // "") == "canary";'
 
 # --- judgment ------------------------------------------------------------------------
 
-# worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
-# then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself
+# A hand start (startfresh.rs worker_pull) pushes the start of each item (store_push) and has <host>'s store pull them,
+# then checks that store reads each running. A pass's round runs the two halves itself
 # (START_PULL, start_round_run): one push for all its worker starts (round_push), then one pull a worker. One sync
 # a start, each waiting on the sync lock behind the others, held a round about 30 s a start (2026-12-07, ar-8066;
 # 2026-12-08, ar-8363). A worker's session closes its item in the worker's own store
@@ -421,7 +409,7 @@ FLOOR_SHUT=10
 
 # --- mode: job items: an agentctl runner run with no model session (QUEUE.md "Job items") ---
 # A job item's `run:` is "<runner> [args]". It keeps every hold a queued item has (at:, night, after:, hold:),
-# because runnable's `.hold` is what start_jobs reads; a start takes no run unit and no pace, since no
+# because runnable's `.hold` is what start-jobs (jobs.rs) reads; a start takes no run unit and no pace, since no
 # session runs. The start is `agentctl start <runner> --no-block -- <args>`; the runner's own ledger line
 # (agentctl's runs.jsonl, written when the run stops) closes the item, in reap_jobs: WORKED and NOOP close it
 # ok, any other word failed. No process watches the run, so a dispatch restart orphans nothing.
@@ -497,19 +485,23 @@ REPOSED="$DIR/reposed"
 # reconcile_plans -- queue an approved plan its session left behind: the first open phase an item, every
 # later one its own row gated #after/ the one before (agent-queue add --plan, from any caller, past the cap),
 # which dispatch starts in turn; only a plan approved since PLAN_CUTOVER_EPOCH. No
-# row stands for the whole plan (ar-5605). A plan is skipped while its session holds it (plans_unheld) or something carries its open phases: an active item (plans_orphaned),
-# an open row that names the plan file or a filing record (plan_carried; an epic row only points at it).
+# row stands for the whole plan (ar-5605). A plan is skipped while its session holds it (plan-unheld) or something carries its open phases: an active item (plan-orphaned),
+# an open row that names the plan file or a filing record (plan-carried; an epic row only points at it).
 # A done item that ran one phase holds none of the others: 84 of the 115 orphans on 2026-11-26 sat behind
 # that old skip (ar-4900). PLANS_FILED records each filing with the phases open then
 # ("<plan><TAB><n,n>", plan_filed_mark), so a plan is filed again only when a phase outside every record of it is open and rows a human dropped
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
 # waits), so that plan is tried again next pass. The daily cap never holds a plan's phases: the plan came in through
 # a row it already counted (notes `Writer::capped`). One still open after a pass shows in plans_unqueued.
-# `- [-]` is how a human drops a phase. Before the orphans, each plan no session holds that has loose rows (plans_loose: an
+# `- [-]` is how a human drops a phase. Before the orphans, each plan no session holds that has loose rows (plans-loose: an
 # open #of/<its epic> row while it has an open phase, or a row one of its items filed, that no phase takes), its chain in
 # flight or not, gets one `takes <row>` phase line a row, appended to its checklist, and an agent-queue add --plan files
 # them (reconcile_loose, plan_file_loose); a row so taken is no longer loose, so no later pass files it (ar-9122).
 PLANS_FILED="$DIR/plans-filed"
+PLAN_LEDGER="${PLAN_LEDGER:-$(store_dir plans)/approved.jsonl}" || exit 2   # plan-approved's record of each approval
+PLAN_LEDGER_DAYS=30
+PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
+: "${PLAN_CUTOVER_EPOCH:=1796781600}"   # mechanism: the moment approvals began filing their chains, a fact, not a tuning
 
 # shellcheck source=../src/fleet-dispatch/epics.sh
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
@@ -530,7 +522,7 @@ REAP_WAIT_S=${REAP_WAIT_S:-300}
 DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
-# The board-save flag `fill --wake` reads (agentctl-inbox-triage --watch writes it, and a pass with more rows to judge than one call, judge_once), and the most rounds one runs: a
+# The board-save flag `fill --wake` reads (notes inbox-triage --watch writes it, and a pass with more rows to judge than one call, judge_once), and the most rounds one runs: a
 # save that lands during a round gets one more round (fill.rs wake).
 DISPATCH_PROMOTE_WAKE=${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}
 DISPATCH_PROMOTE_ROUNDS=${DISPATCH_PROMOTE_ROUNDS:-3}   # mechanism: a bound on rounds for saves systemd merged, as KICK_ROUNDS; the 15-min pass reads a save past it

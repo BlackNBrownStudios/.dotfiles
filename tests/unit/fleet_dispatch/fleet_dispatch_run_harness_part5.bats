@@ -25,7 +25,7 @@ load 'fleet_dispatch_run_harness'
   [[ "$(qfield "$f" trainee)" =~ ^gotrain:(glm|kimi)$ ]] || fail "no trainee stamp: $(cat "$f")"
   assert_equal "$(qfield "$f" agent)" gotrain
   assert_called 'srt --settings'
-  assert_called 'fleet-dispatch trainee-review t-one'
+  assert_called 'fleet-dispatch direct-land t-one'
   assert_called '--lane trainee --by rule'
   # t-one takes go's last slot (claude-acct counts every item live on the source), so the next size-s
   # row takes the verdict's fit.

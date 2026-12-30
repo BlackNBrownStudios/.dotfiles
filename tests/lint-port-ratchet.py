@@ -12,7 +12,8 @@ merge commit's first parent in CI, else the merge base with origin/main):
   (LIB_LITERAL): where Rust crosses into a bash lib, or runs a bash script. Counted per lib (its
   basename), and per crate file for a sourcing script whose lib comes from elsewhere.
 - storeop: a call in bash under .local/src, .local/lib or .local/bin to a Rust store op, an internal
-  verb that exists so bash can call into Rust (`<tool> store <op>` or its wrapper, STORE_WRAPPERS).
+  verb that exists so bash can call into Rust (`<tool> store <op>`, its wrapper in STORE_WRAPPERS, or a
+  file's own one-line wrapper of one, counted in that file).
   Counted per call, per file, so a second call on a line already counted is one more. A store op is the
   bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
@@ -35,6 +36,8 @@ The rules:
    count may rise only by the sourcing scripts that named no lib and, in the same crate file, now name
    it (named_in_place): a tool whose bash entry handed Rust the lib's path loses that entry in its last
    phase, so the same script names the lib itself, and the crate has no more bridges than before.
+   Store-op calls a change moves out of a file it deletes into that file's callers may rise elsewhere by as
+   many as the deleted file held: a lib deleted with no wrapper left behind moves its calls, it adds none.
 2. lines: with a PR title (--title), a tool's lines may not rise over REV's, unless the title is a
    `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge queue
    run, a local run with none given) skips this rule and says so.
@@ -52,7 +55,7 @@ The rules:
    still has bash (rule 2's lines) is held to rule 2's terms: a `fix` title may add a case for its live bash, and with no
    title it is skipped. A case that proves the command line itself takes the place of one a Rust test covers. Why: 4,174
    cases drove eight Rust tools through a shell and took 112 of the full run's 192 test-minutes (2026-12-28).
-5. size: a change that deletes script code lines (bash or Python, net, under .local, the tools of rule 3's `port` lines left out) and adds
+5. size: a change that deletes script code lines (bash or Python, net, anywhere but tests/, the tools of rule 3's `port` lines left out) and adds
    `floor` Rust code lines or more (under .local/src, tests left out) fails when it adds more than `size` (RATIO_CONF)
    Rust lines per script line deleted. Covers every port PR, since rule 3 sees only the tool dirs of its `port` lines. A
    change that deletes no bash is no port and is not measured. Why: the parked ports repeated helpers and kept bash, and
@@ -64,10 +67,13 @@ The rules:
 
 --bash-left REV prints the port's one progress figure, which no rule gates: `bash_left=` the code lines (code_line) of
 every tracked bash file (is_shell) at REV whose `# Rust or bash:` line does not say "not agent system", tests and links
-left out; `bash_left_note=` its `start` line of RATIO_CONF at REV and how many bash files carry no verdict line; then one
-`unmarked <code lines> <path>` line for each of those, which are not counted and so are listed, so none can hide.
-fleet-bench reads it as the `bash_left` KPI (BENCH_BASH_LEFT_CMD). Why: every figure before it had its own base, so a
-different percentage each day said nothing (plan how-is-our-bash-misty-quasar P6).
+left out; `bash_left_note=` its `start` line of RATIO_CONF at REV and how many bash files carry no verdict line;
+`code_total=` the code lines of every tracked bash, Python and Rust file at REV (a Rust test file or test module, tests
+and links left out), and `code_total_note=` its `total` line of RATIO_CONF; then one `unmarked <code lines> <path>`
+line for each bash file with no verdict, which bash_left does not count and so lists, so none can hide. fleet-bench
+reads them as the `bash_left` and `code_total` KPIs (BENCH_BASH_LEFT_CMD). Why: every figure before bash_left had its
+own base, so a different percentage each day said nothing (plan how-is-our-bash-misty-quasar P6); and bash_left falls
+when one bash line becomes four of Rust, which code_total shows as growth (plan are-we-doing-propre-tingly-lighthouse P2).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -104,6 +110,7 @@ STORE_CALL = re.compile(
     r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
     r"|(?<![\w-])(?:" + "|".join(STORE_WRAPPERS) + r")(?![\w-])"
 )
+LOCAL_WRAPPER = re.compile(r"^\s*([A-Za-z_][\w-]*)\(\)\s*\{(.*)$", re.M)
 STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 # A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
@@ -146,14 +153,19 @@ def crate_code_lines(root, files, rev=None, under=CRATE):
         if not path.startswith(under) or not path.endswith(".rs") or is_rust_test_file(path):
             continue
         text = read_at(root, path, rev)
-        if text is None:
-            continue
-        lines = text.splitlines()
-        for i, line in enumerate(lines):
-            if heads_test_module(lines, i):
-                break
-            if code_line(line):
+        if text is not None:
+            for line in rust_code_lines(text):
                 yield path, line
+
+
+def rust_code_lines(text):
+    """The code lines of a Rust file's text above its test module."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if heads_test_module(lines, i):
+            break
+        if code_line(line):
+            yield line
 
 
 def bridge_sites(root, files, rev=None):
@@ -197,10 +209,14 @@ def storeops(root, files, rev=None):
         text = read_at(root, path, rev)
         if text is None or not is_shell(path, text):
             continue
+        # A file's own wrapper, a one-line function that hands its arguments to a store (`_pp_store() { "$AQ" store "$@"; }`):
+        # each call to it is a store-op call.
+        own = [m.group(1) for m in LOCAL_WRAPPER.finditer(text) if STORE_CALL.search(m.group(2)) and 'store "$@"' in m.group(2)]
+        call = re.compile(STORE_CALL.pattern + "".join(rf"|(?<![\w-]){re.escape(w)}(?![\w-])" for w in own))
         for line in text.splitlines():
-            if not code_line(line) or re.match(r"^\s*(?:" + "|".join(STORE_WRAPPERS) + r")\(\)", line):
+            if not code_line(line) or re.match(r"^\s*(?:" + "|".join(STORE_WRAPPERS + tuple(own)) + r")\(\)", line):
                 continue
-            n = len(STORE_CALL.findall(line.split(" #", 1)[0]))
+            n = len(call.findall(line.split(" #", 1)[0]))
             if n:
                 counts[path] += n
     return counts
@@ -241,8 +257,8 @@ def tool_cases(root, files, rev=None):
 
 def ratio_conf(text):
     """RATIO_CONF -> (ratio, floor, {tool: (bash code lines at start, rust code lines at start, crate dir)}, size,
-    (bash_left at the port's start, its date) or None)."""
-    ratio, floor, ports, size, start = None, 0, {}, None, None
+    (bash_left at the port's start, its date) or None, (code_total at the port's start, its date) or None)."""
+    ratio, floor, ports, size, start, total = None, 0, {}, None, None, None
     for raw in text.splitlines():
         w = raw.split("#", 1)[0].split()
         if w[:1] == ["ratio"] and len(w) == 2:
@@ -253,39 +269,54 @@ def ratio_conf(text):
             size = float(w[1])
         elif w[:1] == ["port"] and len(w) == 5 and w[1] in TOOLS:
             ports[w[1]] = (int(w[2]), int(w[3]), w[4].rstrip("/") + "/")
-        elif w[:1] == ["start"] and len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[2]):
-            start = (int(w[1]), w[2])
+        elif w[:1] in (["start"], ["total"]) and len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[2]):
+            if w[0] == "start":
+                start = (int(w[1]), w[2])
+            else:
+                total = (int(w[1]), w[2])
         elif w:
-            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'size <r>', 'floor <n>', 'start <lines> <YYYY-MM-DD>' "
-                             f"or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
-    return ratio, floor, ports, size, start
+            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'size <r>', 'floor <n>', 'start <lines> <YYYY-MM-DD>', "
+                             f"'total <lines> <YYYY-MM-DD>' or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
+    return ratio, floor, ports, size, start, total
 
 
-def bash_left(root, rev):
-    """(code lines of agent-system bash at <rev>, [(code lines, path)] of the bash files with no verdict line)."""
-    left, unmarked = 0, []
+def port_figures(root, rev):
+    """(code lines of agent-system bash at <rev>, [(code lines, path)] of the bash files with no verdict line,
+    code lines of every bash, Python and Rust file at <rev>), tests left out of both counts."""
+    left, unmarked, total = 0, [], 0
     for path, text in texts_at(root, rev):
-        if path.startswith("tests/") or path.endswith(".bats") or "/tests/" in path or "/test/" in path or not is_shell(path, text):
+        if path.startswith("tests/") or path.endswith(".bats") or "/tests/" in path or "/test/" in path:
+            continue
+        if path.endswith(".rs"):
+            total += 0 if is_rust_test_file(path) else sum(1 for _ in rust_code_lines(text))
+            continue
+        shell = is_shell(path, text)
+        if not (shell or is_python(path, text)):
             continue
         n = sum(1 for ln in text.splitlines() if code_line(ln))
+        total += n
+        if not shell:
+            continue
         verdict = re.search(r"^# Rust or bash: (.*)$", text, re.M)
         if verdict is None:
             unmarked.append((n, path))
         elif "not agent system" not in verdict.group(1):
             left += n
-    return left, sorted(unmarked, key=lambda u: (-u[0], u[1]))
+    return left, sorted(unmarked, key=lambda u: (-u[0], u[1])), total
 
 
 def print_bash_left(root, rev):
     """--bash-left's lines; 2 when the tree or the conf at <rev> cannot be read."""
     try:
-        left, unmarked = bash_left(root, rev)
-        start = ratio_conf(read_at(root, RATIO_CONF, rev) or "")[4]
+        left, unmarked, total = port_figures(root, rev)
+        start, total_start = ratio_conf(read_at(root, RATIO_CONF, rev) or "")[4:]
     except (subprocess.CalledProcessError, ValueError) as e:
         print(f"port-ratchet: --bash-left {rev}: {e}", file=sys.stderr)
         return 2
     since = f"start {start[0]} on {start[1]}" if start else f"no start line in {RATIO_CONF}"
+    total_since = f"start {total_start[0]} on {total_start[1]}" if total_start else f"no total line in {RATIO_CONF}"
     print(f"bash_left={left}\nbash_left_note={since}; {len(unmarked)} bash files with no verdict line, not counted")
+    print(f"code_total={total}\ncode_total_note={total_since}")
     for n, path in unmarked:
         print(f"unmarked {n} {path}")
     return 0
@@ -298,15 +329,16 @@ def port_counts(root, files, rev, ports):
 
 
 def pr_size(root, files, rev, ports):
-    """(Rust code lines under .local/src, shell and Python code lines under .local) of <files> at <rev>,
+    """(Rust code lines under .local/src, shell and Python code lines anywhere but tests/) of <files> at <rev>,
     leaving out the tools a `port` line names (rule 3 holds those) and test code. A Python helper a port
-    deletes is the script it replaces as much as a bash one is (agent-usage-budget.py, ar-11026)."""
+    deletes is the script it replaces as much as a bash one is (agent-usage-budget.py, ar-11026), and so is a
+    hook under .config or .claude (ar-12232 ported three that read as no script deleted)."""
     crates = [d for _, _, d in ports.values()]
     rust = sum(1 for p, _ in crate_code_lines(root, files, rev, ".local/src/") if not any(p.startswith(d) for d in crates))
     bash = 0
     for path in files:
         parts = path.split("/")
-        if parts[0] != ".local" or path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
+        if parts[0] == "tests" or path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
             continue
         if len(parts) > 2 and parts[1] in ("src", "bin") and parts[2] in ports:
             continue
@@ -330,7 +362,7 @@ def ratio_findings(root, base, files, now_c, then_c):
     if text is None:
         return out, f"no {RATIO_CONF} at {base}, the ratio rule skipped"
     try:
-        ratio, floor, ports, size, _ = ratio_conf(text)
+        ratio, floor, ports, size, _, _ = ratio_conf(text)
     except ValueError as e:
         return out, f"{e} (at {base}), the ratio rule skipped"
     if ratio is None:
@@ -454,6 +486,15 @@ def size_controls(put, commit, against, run, code):
     put(osh, sh(20))
     put(".local/src/fleet/src/dispatch/m.rs", code(16))
     put(".local/src/fleet-dispatch/d.sh", "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+    hook = ".claude/hooks/h.sh"
+    put(hook, sh(10))
+    put(ors, code(60) + code(40, "h"))
+    put(osh, sh(10))
+    commit("a hook")
+    put(hook, "#!/usr/bin/env bash\n")
+    put(osh, sh(9))
+    put(ors, code(60) + code(40, "h") + code(36, "k"))
+    checks.append(("size: a hook deleted outside .local counts as script ported (36 against 1 + 10)", against() == 0))
     put(RATIO_CONF, "ratio 7.5\nsize abc\n")
     checks.append(("size: a change writing a bad size line fails", against() == 1))
     return checks
@@ -512,6 +553,16 @@ def self_test():
         checks.append(("a site re-added after a shrink fails", against() == 1))
         put(".local/src/fleet/src/x.rs", rs())
         checks += moved_controls(d, put, against, commit)
+        put(".local/lib/w.sh", '#!/usr/bin/env bash\n_w() { "$AQ" store "$@"; }\nf() { _w op; }\n')
+        commit("a lib with its own wrapper")
+        put(".local/bin/c", '#!/usr/bin/env bash\nagent-queue store op\n')
+        checks.append(("a store-op call added outside a tool fails", against() == 1))
+        os.remove(os.path.join(d, ".local/lib/w.sh"))
+        checks.append(("the same call moved out of a lib the change deletes passes", against() == 0))
+        put(".local/bin/c", '#!/usr/bin/env bash\nagent-queue store op\nagent-queue store op\n')
+        checks.append(("more calls than the deleted lib held fail", against() == 1))
+        os.remove(os.path.join(d, ".local/bin/c"))
+        put(".local/lib/w.sh", '#!/usr/bin/env bash\n_w() { "$AQ" store "$@"; }\nf() { _w op; }\n')
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
         checks.append(("a second store-op call on a counted line fails", against() == 1))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
@@ -642,20 +693,29 @@ def oversize_cases(put, run, against, commit, checks):
 def bash_left_cases(put, run, commit, checks):
     """self_test's cases for --bash-left, on top of the tree the rules' cases left."""
     end = " | carried by: stays | system: dispatch\n"
-    put(RATIO_CONF, "ratio 7.5\nstart 900 2026-12-17\n")
+    put(RATIO_CONF, "ratio 7.5\nstart 900 2026-12-17\ntotal 5000 2026-12-17\n")
     commit("start")
     rc, before = run("--bash-left", "HEAD")
     base = int(before.split("\n", 1)[0].removeprefix("bash_left=")) if rc == 0 else -1
+    total = int(re.search(r"^code_total=(\d+)$", before, re.M).group(1)) if rc == 0 else -1
     put(".local/bin/glue", "#!/usr/bin/env bash\n# a comment\n\nx=1\n// a heredoc line is no code line\ny=2\n# Rust or bash: Bash: glue" + end)
     put(".local/bin/mine.sh", "x=1\ny=2\n# Rust or bash: Bash: not agent system (desktop)" + end)
     put(".config/unmarked.sh", "x=1\ny=2\nz=3\n")
     put(".local/src/t/tests/case.sh", "x=1\n# Rust or bash: Bash: glue" + end)
     put(".local/bin/notes.txt", "x=1\n# Rust or bash: Bash: glue" + end)
+    put(".local/bin/p.py", "#!/usr/bin/env python3\n# a comment\n\nx = 1\ny = 2\n")
+    put("tests/t.py", "x = 1\n")
+    put(".local/src/c/src/lib.rs", "// a comment\n\nfn a() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n")
+    put(".local/src/c/src/m/tests.rs", "fn t() {}\n")
+    put(".local/src/c/tests/it.rs", "fn t() {}\n")
     commit("bash left")
     rc, out = run("--bash-left", "HEAD")
     checks.append(("bash_left counts the glue file's code lines only, and lists the unmarked one",
                    rc == 0 and base >= 0 and out.startswith(f"bash_left={base + 2}\nbash_left_note=start 900 on 2026-12-17; ")
                    and "unmarked 3 .config/unmarked.sh\n" in out))
+    # bash 2 + 2 + 3 (glue, not agent system, unmarked), Python 2, Rust 1; tests, test modules, comments and blanks none
+    checks.append(("code_total counts the code lines of bash, Python and Rust only, beside its start",
+                   rc == 0 and total >= 0 and f"\ncode_total={total + 10}\ncode_total_note=start 5000 on 2026-12-17\n" in out))
     checks.append(("bash_left with no such revision exits 2", run("--bash-left", "nosuchrev")[0] == 2))
 
 
@@ -713,6 +773,9 @@ def main():
     # A tool whose bash shrinks by at least as many lines as its store-op calls rise: each call
     # stands for a body deleted, so a one-line cut buys one call, not a free hand.
     lifted = {t for t in TOOLS if 0 < rise[t] <= then[t] - now[t]}
+    # Store-op calls in a file the change deletes, moved to its callers when the file goes: the
+    # crossings stay as many, so as many rises elsewhere are a move, not a new call.
+    moved = sum(n for (kind, path), n in was.items() if kind == "storeop" and path not in files)
 
     out = []
     for key in sorted(k for k, n in up.items() if n > 0):
@@ -720,6 +783,10 @@ def main():
         n, t = have.get(key, 0), storeop_tool(key)
         if t in lifted:
             print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {t} cuts {then[t] - now[t]} lines of bash for {rise[t]} store-op call(s)")
+            continue
+        if kind == "storeop" and up[key] <= moved:
+            moved -= up[key]
+            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: moved from a file this change deletes")
             continue
         if kind == "bridge" and up[key] <= named[path]:
             print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {named[path]} sourcing script(s) that named no lib name it in place")

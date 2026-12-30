@@ -1,8 +1,8 @@
 # Which open rows are on the agent board, read two ways: notes-cli's board::FeedRow::on_agent_board
-# (the tiers line's Today, the feed's totals.agent and each project's agent_open) and hub-core's
-# AGENTS chip (tasks::Row::in_state("agents")). Both suites read this file, so the two counts cannot
+# (the tiers line's Open, the feed's totals.agent and each project's agent_open) and hub-core's
+# OPEN tile (tasks::Row::in_state("open")). Both suites read this file, so the two counts cannot
 # drift. A row that cannot start yet (a #at/ gate still ahead, the human's #hold/row-<id>) is on the board:
-# dispatch's record says it is scheduled or blocked.
+# dispatch's record says what it waits on.
 # Columns: owner, state (open, doing, done), row type, gate tag (#at/ or #hold/) or -, on the board (1 or 0).
 agent	open	fix	-	1
 agent	doing	fix	-	1

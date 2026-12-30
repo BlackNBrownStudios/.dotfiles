@@ -1,0 +1,15 @@
+agent-voice - say something into a Claude session: a gungan take is typed into a live
+session's pane, or starts a new one. Super+Alt+R runs it. Usage: .config/hypr/docs/voice.md.
+
+  agent-voice                  the hotkey: first press starts a take, second opens the picker
+  agent-voice pick <file>      fzf over the targets for the transcript in FILE; Enter sends
+  agent-voice targets          the picker's rows, `<target><TAB><label>`, the likeliest first
+  agent-voice send --to <target> [text...]   text from args, else stdin; TARGET is
+      tmux:<server>/<session>:<window> (a page's ref), pane:<server>/<pane>, or new:<project>
+
+Typing goes only through `agent-panel send`, behind the one-pane guard: a dead target, a
+session in a dialog, or two panes for one target type nothing (exit 2). Exit 3: the text sits
+in the pane's input box, unsent. Exit 4: a new: take is queued but did not start
+(fleet-dispatch's reason on stderr); a dispatch pass starts it.
+Nothing is lost: gungan logs every take before it prints it and copies it to the clipboard, so a
+take that was not sent is on the clipboard and in `gungan history`.

@@ -11,7 +11,7 @@
 //!   close (a red stopped it), it is quiet again with nothing to land: close it.
 //!
 //! A window closes only unshown, with Claude in front (an editor's buffer is not in the scrollback)
-//! and no turn running in its footer, by wind-down.sh close (scrollback, window, a reap that refuses
+//! and no turn running in its footer, by wind-down close (scrollback, window, a reap that refuses
 //! a dirty tree), its own open asks set to reopen it first (logged once in .reopen-failed when one
 //! cannot be). A failed close is recorded in .close-failed (not tried again) and paged once
 //! (close_page). A worker's pane goes over ssh (pane_run). Having acted, it refreshes the document
@@ -192,7 +192,7 @@ fn close_page(ctx: &Ctx, sid: &str, target: &str, fact: &str) {
     if !taken {
         return;
     }
-    let _ = sys::append(&paged, &format!("{sid}\n"));
+    let _ = sys::append(&paged, format!("{sid}\n"));
     note(
         ctx,
         &format!("close-failed: {target}: paged, closing its window failed ({fact})"),
@@ -412,7 +412,7 @@ fn close_how(ctx: &Ctx, row: &Row, start: i64, in_mode: bool, screen: &str) -> O
     })
 }
 
-/// Close the row's window by wind-down.sh close. True when it closed.
+/// Close the row's window by wind-down close. True when it closed.
 fn close_window(
     ctx: &Ctx,
     row: &Row,
@@ -444,7 +444,7 @@ fn close_window(
         let line = format!("{sid} {}", row.asks);
         let ledger = ctx.ledger.join(".reopen-failed");
         if !has_line(&ledger, &line) {
-            let _ = sys::append(&ledger, &format!("{line}\n"));
+            let _ = sys::append(&ledger, format!("{line}\n"));
             note(ctx, &format!("close: {target}: its asks ({}) could not be set to reopen it, so its window stays for the next check ({fact})", row.asks));
         }
         return false;
@@ -463,7 +463,7 @@ fn close_window(
             false
         }
         _ => {
-            let _ = sys::append(&failed, &format!("{sid}\n"));
+            let _ = sys::append(&failed, format!("{sid}\n"));
             note(
                 ctx,
                 &format!("close: {target}: closing its window failed ({fact})"),

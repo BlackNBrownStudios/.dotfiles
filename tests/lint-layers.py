@@ -89,7 +89,8 @@ def imports(code):
 IN_CRATE = {'sleep': 'std::thread::sleep', 'date': 'crate::clock', 'uname': 'crate::hosts::host_name',
             'hostname': 'crate::hosts::host_name', 'jq': 'crate::json'}
 # a file under SRC that runs jq -> the data its filter is, so jq is the filter's own interpreter
-JQ_DATA = {'runtypes.rs': "a run type's item_match, from the profile",
+JQ_DATA = {'runtypes/mod.rs': "a run type's item_match, from the profile",
+           'runtypes/check.rs': "a run type's item_match, which the check compiles",
            'session_outcomes/reads/metrics.rs': "a lesson's sig regexes, which jq's test() reads",
            'session_outcomes/lessons/effect.rs': "a lesson's sig regex, which jq's test() reads",
            'dispatch/runend.rs': 'the .local/lib/*.jq files bash runs too'}
@@ -100,6 +101,7 @@ SOURCES = re.compile(r'(?:^|\\n|[\n;&|{(]|\b(?:then|do|else)\b)\s*(?:\.|source)\
                      r'(?:[$~/]|\{[^}]*\}\\?["\']?\s*(?:[;&|\n]|\\n))')
 CMD_KEY = re.compile(r'"[A-Z][A-Z0-9_]*_CMD"\s*,\s*$')  # the default after an env name: ("X_CMD", "<cmd>")
 TIMEOUT = re.compile(r'^timeout\s+\S+\s+')
+BRACE = re.compile(r'[{}]')  # brace matching jumps brace to brace, not byte to byte (ar-12203)
 TEST_MOD = re.compile(r'#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
 
 
@@ -111,12 +113,12 @@ def test_spans(code):
         if m.group(2) == ';':
             files.add(m.group(1))
             continue
-        depth, i = 0, m.end() - 1
-        while i < len(code):
-            depth += {'{': 1, '}': -1}.get(code[i], 0)
+        depth, i = 0, len(code)
+        for b in BRACE.finditer(code, m.end() - 1):
+            depth += 1 if b.group() == '{' else -1
             if depth == 0:
+                i = b.start()
                 break
-            i += 1
         spans.append((m.start(), i + 1))
     return spans, files
 
@@ -286,7 +288,7 @@ def planted_controls():
              'ask/b.rs': 'use crate::{clock, acct::x};\nuse crate::queue::y;\n',
              'ask/mod.rs': '#[cfg(test)]\nmod tests;\n', 'ask/tests.rs': 'fn t() { Command::new("agent-queue"); }\n',
              'store/mod.rs': 'use crate::queue::item;\n',
-             'runtypes.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
+             'runtypes/mod.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("date"); }\n}\n',
              'acct/c.rs': 'use crate::queue::item;\nfn q() { Command::new("agent-queue"); }\n',
              'report/mod.rs': 'use crate::bench::f;\n',

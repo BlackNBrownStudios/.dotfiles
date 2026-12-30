@@ -178,4 +178,4 @@ fi
 [ "$conflicts" -eq 0 ] || exit 1
 [ -n "$apply" ] || [ "$changed" -eq 0 ] || exit 1
 exit 0
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes
+# Rust or bash: Bash: bootstrap, the first and only link into $HOME on a work machine, which builds no Rust (docs/operations/work-machine.md) | carried by: stays | system: notes

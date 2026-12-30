@@ -36,7 +36,7 @@ it costs no tokens and prints the provenance, not just the value.
 ## Adding one
 
 Every key is explicit; a forgotten one is a hard error rather than a silent `no`.
-See `../lib/route.sh` for the five load-time invariants, each of which encodes a
+See `.local/src/fleet/src/run/route.rs` for the five load-time invariants, each of which encodes a
 past incident -- most importantly that a gateway route cannot claim
 `PERSONAL_SAFE=yes` while sitting behind a failover edge, because failover fires
 inside the router *after* the key check, so no scoped key can prevent the spill.

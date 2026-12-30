@@ -14,7 +14,7 @@
 # other file in the suite.
 
 # runner_exports -> the names a fleet-shepherd pass writes into its .pass.sh (launch.rs: its
-# CARRIED list and its `export X=` lines) and agentctl-run exports for its agent. Read from the
+# CARRIED list and its `export X=` lines) and agentctl-run (run/mod.rs, run/agent.rs) exports for its agent. Read from the
 # launchers, so a name added there is checked here without a second list. PATH is kept and
 # AGENTCTL_STATE_DIR re-pointed into the sandbox, so neither is a leak.
 runner_exports() {
@@ -23,8 +23,9 @@ runner_exports() {
     local launch="$root/.local/src/fleet/src/shepherd/launch.rs"
     awk '/^const CARRIED/ {l = 1; next} l && /^\];/ {exit} l' "$launch" | tr -d ' ",'
     grep -oE '"export [A-Z_]+=' "$launch" | grep -oE '[A-Z_]+=$' | tr -d =
-    awk '/^ *export [A-Z_]+/ {l = 1} l {print} l && !/\\$/ {l = 0}' "$root/.local/src/agent-run/agentctl-run" |
-      grep -oE '\b[A-Z][A-Z_]+\b' | grep -v '^[A-Z]$'
+    # the AGENT*/ROUTE* names the Rust agentctl-run sets for its harness and agent (run/mod.rs set(), agent.rs export())
+    grep -hoE '(set|set_var)\("[A-Z_]+"|^ *\("[A-Z_]+", ' "$root"/.local/src/fleet/src/run/*.rs |
+      grep -oE '[A-Z][A-Z_]+' | grep -E '^(AGENT|ROUTE)'
   } | tr ' ' '\n' | grep -E '^[A-Z][A-Z_]+$' | grep -vxE 'PATH|AGENTCTL_STATE_DIR' | sort -u
 }
 

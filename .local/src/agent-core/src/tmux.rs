@@ -1,7 +1,7 @@
 //! Thin wrappers over the `tmux` CLI: list-panes, capture-pane, and the jump.
 //!
 //! Sessions live on several tmux SERVERS, one per socket (`hub`, `lab`, ... see
-//! `.local/src/tmux/servers.sh`). A bare `tmux` only reaches `$TMUX`'s server, or the
+//! `.local/src/fleet/src/tmx/`). A bare `tmux` only reaches `$TMUX`'s server, or the
 //! `default` socket from outside tmux, which does not exist here. So every call names
 //! its server with `-L`, and a target is `<server>/<session>:<window>`.
 
@@ -117,25 +117,28 @@ pub fn has_session(
     run(&mut c).is_ok_and(|s| s.success())
 }
 
+/// The socket names in tmux's socket dir, unprobed: a file can outlive its server, and a wedged
+/// server never answers, so a caller that cannot wait on one caps its own call (autopull's restart).
+/// No socket dir is no tmux, not a gap.
+pub fn sockets() -> Result<Vec<String>, String> {
+    let dir = socket_dir().ok_or("tmux socket dir: `id -u` failed")?;
+    match std::fs::read_dir(&dir) {
+        Ok(e) => Ok(e
+            .flatten()
+            .filter(|e| e.file_type().map(|t| t.is_socket()).unwrap_or(false))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
+}
+
 /// Servers with a live process behind their socket, sorted, and one line per thing that
-/// stopped it telling. A socket file can outlive its server, so only ones that answer
-/// `has-session` count (same rule as `.local/lib/tmux-servers.sh`); no socket dir is
-/// no tmux, not a gap.
+/// stopped it telling: only sockets that answer `has-session` count (same rule as
+/// `.local/lib/tmux-servers.sh`).
 pub fn servers() -> (Vec<String>, Vec<String>) {
     let (mut names, mut gaps) = (Vec::new(), Vec::new());
-    let Some(dir) = socket_dir() else {
-        return (names, vec!["tmux socket dir: `id -u` failed".into()]);
-    };
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (names, gaps),
-        Err(e) => return (names, vec![format!("{}: {e}", dir.display())]),
-    };
-    for name in entries
-        .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_socket()).unwrap_or(false))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-    {
+    for name in sockets().map_err(|e| gaps.push(e)).unwrap_or_default() {
         match answers(&name) {
             Ok(true) => names.push(name),
             Ok(false) => {}

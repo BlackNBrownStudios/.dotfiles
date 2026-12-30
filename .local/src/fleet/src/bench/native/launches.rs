@@ -13,7 +13,7 @@ const LAUNCH: &str = r#"\b(claude|claude_bin)\b[^|#]* (-p|--print)( |$|")|\bopen
 const SECTION: &str = "## Model calls outside agentctl-run";
 
 /// `<path>:<line>:<text>` per launch line under each directory that exists. Comment and echo lines,
-/// docs, yaml and tests are not call sites, and agent-run's harnesses are the launcher itself. git grep
+/// docs, yaml and tests are not call sites, and agentctl-run's harnesses (fleet/src/run/harness) are the launcher itself. git grep
 /// honours .gitignore, so build output is never read; it works on a plain directory too.
 pub(super) fn headless(dirs: &[String]) -> Vec<String> {
     let mut found = Vec::new();
@@ -37,7 +37,7 @@ pub(super) fn headless(dirs: &[String]) -> Vec<String> {
             String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .map(|l| format!("{base}/{l}"))
-                .filter(|l| !quiet(l) && !l.contains("/agent-run/harnesses/")),
+                .filter(|l| !quiet(l) && !l.contains("/fleet/src/run/harness/")),
         );
     }
     found

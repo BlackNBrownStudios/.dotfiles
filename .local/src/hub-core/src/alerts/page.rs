@@ -14,7 +14,7 @@ use crate::links::{Kind as LinkKind, Link};
 use crate::reds::Red;
 use crate::table::{self, Keys, View};
 use crate::view::{
-    clock, Cell, Col, Ctl, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Table, Tone,
+    clock, Cell, Col, Ctl, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Table, Tile, Tone,
     WatchHold,
 };
 
@@ -25,6 +25,9 @@ pub const HISTORY: &str = "h";
 pub const PENDING: &str = "p";
 /// The view key that names the opened firing row (`key`).
 pub const OPEN: &str = "sel";
+/// The least room a table's name gets on a narrow terminal: other columns drop until it has this.
+/// Of the names live on 2026-12-29 it holds 28 of Firing's 34 whole and all of Fixes'.
+const NAME: usize = 44; // mechanism: the page's shape on every terminal, not a per-host choice
 
 /// How the page is viewed: each table's view and page (no Fixes page: every fix, the terminal), the firing row opened (its `key`), the
 /// spool `agent-notify pending` listed (None where it is not read: the terminal), and now.
@@ -128,13 +131,23 @@ fn when(t: Option<i64>, now: i64) -> String {
     t.map_or("-".into(), |t| clock(t, now))
 }
 
-/// A level and its word as a run, `<name> <word>` in its hue.
-fn chip(name: &str, l: Level) -> Run {
-    Run::new(&format!("{name} {}", l.word().to_lowercase()), tone(l))
+/// The page that shows why a health domain is in its state. Any other domain has none: its watches
+/// are Firing's rows, right under its tile.
+fn explains(domain: &str) -> Option<String> {
+    let tab = match domain {
+        "agents" => "sessions",
+        "ci" => "ci",
+        "queue" => "flow",
+        "spend" => "costs",
+        "k3s" | "machines" => "infra",
+        _ => return None,
+    };
+    Some(Link::tab(tab).href())
 }
 
-/// Health: the pulse lines (ntfy where the spool is read, agents, ci), then every chip they do not
-/// name, the not-green first, then when it was read.
+/// Health: a state tile per pulse line (ntfy where the spool is read, agents, ci), one per other
+/// chip that is not green, worst first, and one that counts and names the green rest; then when
+/// it was read.
 fn health(a: &Alerts, o: &Opts) -> Built {
     let pulse = super::pulse(a, o.pending.unwrap_or(Ok(&[])), o.now);
     let pulse: Vec<_> = pulse
@@ -152,11 +165,9 @@ fn health(a: &Alerts, o: &Opts) -> Built {
     } else {
         Tone::Plain
     };
-    let mut parts: Vec<Part> = pulse
+    let mut tiles: Vec<Tile> = pulse
         .iter()
-        .map(|l| Part::Line {
-            runs: vec![chip(l.name, l.level), Run::new(l.why.full(), Tone::Dim)],
-        })
+        .map(|l| Tile::state(l.name, l.level, l.why.full(), explains(l.name)))
         .collect();
     let mut rest: Vec<_> = a
         .health
@@ -169,17 +180,30 @@ fn health(a: &Alerts, o: &Opts) -> Built {
         Level::Nodata => 2,
         Level::Ok => 3,
     });
+    let (green, off): (Vec<_>, Vec<_>) = rest.into_iter().partition(|c| c.level == Level::Ok);
+    tiles.extend(
+        off.iter()
+            .map(|c| Tile::state(&c.domain, c.level, "", explains(&c.domain))),
+    );
+    if !green.is_empty() {
+        let names: Vec<&str> = green.iter().map(|c| c.domain.as_str()).collect();
+        tiles.push(Tile {
+            label: Shown::name("others ok"),
+            value: Shown::name(&green.len().to_string()),
+            tone: Tone::Ok,
+            sub: vec![Run::new(&names.join(", "), Tone::Dim)],
+            ..Tile::default()
+        });
+    }
+    let mut parts = vec![Part::Tiles { tiles }];
     if a.health.is_empty() {
         parts.push(Part::line(
             "No health: Prometheus did not answer.",
             Tone::Dim,
         ));
-    } else if !rest.is_empty() {
-        parts.push(Part::Line {
-            runs: rest.iter().map(|c| chip(&c.domain, c.level)).collect(),
-        });
     }
-    parts.push(Part::labelled("read", &clock(a.at, o.now), Tone::Plain));
+    let read = format!("Read {}", clock(a.at, o.now));
+    parts.push(Part::line(&read, Tone::Dim));
     let n = (!a.health.is_empty()).then_some(a.health.len());
     (head("health", n, worst, ""), parts)
 }
@@ -228,7 +252,7 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         view: Some(summary),
         cols: vec![
             Col::new("sev", "sev", false, 0),
-            Col::new("what", "what", false, 1),
+            Col::new("what", "what", false, 0).flex(NAME),
             Col::new("project", "project", false, 6).capped(16),
             Col::new("system", "system", false, 8).capped(16),
             Col::new("source", "source", false, 7),
@@ -238,7 +262,7 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         ],
         rows,
         empty: Some(Shown::note_kept(empty)),
-        more: None,
+        ..Table::default()
     })];
     if let Some(r) = open.and_then(|k| a.firing.iter().find(|r| key(r) == k)) {
         parts.extend(opened(r, o.now));
@@ -373,7 +397,7 @@ fn pages(r: &Alert, now: i64) -> Table {
         id: "al-pages",
         cols: vec![
             Col::new("sev", "sev", false, 0),
-            Col::new("alert", "alert", false, 1),
+            Col::new("alert", "alert", false, 0).flex(NAME),
             Col::new("place", "where", false, 3),
             Col::new("since", "since", true, 2),
         ],
@@ -413,12 +437,13 @@ fn fixes(a: &Alerts, o: &Opts) -> Built {
     let t = Table {
         pre: FIXES,
         id: "al-f",
+        head: None,
         hint: "search, or outcome:fixing project:dotfiles",
         view: Some(summary),
         cols: vec![
             Col::new("outcome", "outcome", false, 0),
             Col::new("row", "row", false, 2),
-            Col::new("red", "red", false, 1),
+            Col::new("red", "red", false, 0).flex(NAME),
             Col::new("project", "project", false, 3),
             Col::new("queued", "queued", true, 4),
         ],
@@ -503,6 +528,7 @@ fn watches(a: &Alerts, o: &Opts) -> Built {
     let t = Table {
         pre: WATCHES,
         id: "al-w",
+        head: None,
         hint: "search, or project:dotfiles system:fleet severity:high",
         view: Some(summary),
         cols: vec![
@@ -587,12 +613,13 @@ fn history(a: &Alerts, o: &Opts) -> Built {
     parts.push(Part::table(Table {
         pre: HISTORY,
         id: "al-h",
+        head: None,
         hint: "search, or verb:tripped",
         view: Some(summary),
         cols: vec![
             Col::new("when", "when", true, 1),
             Col::new("verb", "verb", false, 2),
-            Col::new("text", "text", false, 0),
+            Col::new("text", "text", false, 0).flex(NAME),
         ],
         rows: rows
             .iter()
@@ -635,13 +662,9 @@ fn history(a: &Alerts, o: &Opts) -> Built {
 /// The pages ntfy has not taken: a count line, the flush control, then their table.
 fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
     let mut parts = vec![];
-    let (mut rows, mut summary) = o.pending_view.summary(spooled);
-    table::page(
-        &mut rows,
-        &mut summary,
-        o.pending_page,
-        crate::layout::page_rows("pending"),
-    );
+    let (rows, summary) =
+        o.pending_view
+            .shown_page(spooled, o.pending_page, crate::layout::page_rows("pending"));
     let n = spooled.len();
     if n > 0 {
         parts.push(Part::line(
@@ -657,12 +680,13 @@ fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
         parts.push(Part::table(Table {
             pre: PENDING,
             id: "al-p",
+            head: None,
             hint: "search, or priority:high",
             view: Some(summary),
             cols: vec![
                 Col::new("at", "raised", true, 1),
                 Col::new("priority", "priority", false, 2),
-                Col::new("title", "page", false, 0),
+                Col::new("title", "page", false, 0).flex(NAME),
             ],
             rows: rows
                 .iter()

@@ -13,7 +13,7 @@ metadata:
 
 One pass that makes the text sent on every request smaller without losing a rule. Read `~/.local/src/docs/analysis-streams.md` first: it is the pass. This file adds only the fixed-context parts.
 
-The size of each part comes from `agent-usage burn --json` (`first_request_parts` per start, `every_request_parts` `context_share` across the window); the bytes of each home from `wc -c`. What must survive comes from the rule register, `~/.config/agentctl/rules.jsonl`, read by `fleet-bench rules`. Restated text comes from `skill-drift --dups`. Budgets are the ones `~/.claude/hooks/context-budget-guard.sh` warns on.
+The size of each part comes from `agent-usage burn --json` (`first_request_parts` per start, `every_request_parts` `context_share` across the window); the bytes of each home from `wc -c`. What must survive comes from the rule register, `~/.config/agentctl/rules.jsonl`, read by `fleet-bench rules`. Restated text comes from `skill-drift --dups`. Budgets are the ones `~/.claude/hooks/agent-core context-guard` warns on.
 
 ## Scope and triggers
 
@@ -29,7 +29,7 @@ Siblings: stale or wrong claims are `docs-cleanup`; a rule the human just gave i
 | `global_claude_md` | `~/.dotfiles-private/.claude/CLAUDE.md` | private PR, `update-rules` |
 | `repo_claude_md` | each repo's root `CLAUDE.md` or `AGENTS.md` | one PR in that repo; another repo's is a queue item for it |
 | `memory_md` | `~/.claude/projects/*/memory/MEMORY.md` | edit in place, detail into topic files |
-| `preflight` | `.config/shared-hooks/session-preflight.sh` output | public PR |
+| `preflight` | `sessions preflight` output (`.local/src/fleet/src/session_registry/preflight/`) | public PR |
 | `agent_listing` | `.claude/agents/*.md` descriptions, both repos | PR per repo |
 | `skill_listing` | skill descriptions (`LONGDESC`, `LISTBUDGET`) | PR per repo |
 

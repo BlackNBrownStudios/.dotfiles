@@ -762,15 +762,6 @@ EOF
   assert_output 'kept'
 }
 
-@test "session_project names the project of a worktree session or a panel target" {
-  assert_equal "$(session_project demo-agent-4)" demo
-  assert_equal "$(session_project unity-core-playground-agent-60)" unity-core-playground
-  assert_equal "$(session_project lab/demo-agent-4:1)" demo
-  assert_equal "$(session_project hub/demo:2)" demo
-  assert_equal "$(session_project demo)" demo
-  assert_equal "$(session_project agent-7)" agent-7
-}
-
 # ar-10536: ctl-hel1 held the fleet lease with no playground checkout; "no tag" read as `sheet` and
 # wave-roll rolled v0.6.0 -> v0.6.1 with nothing cut.
 @test "project_version_owner: a cut project with no tag and no git checkout here is unread, never sheet (ar-10536)" {

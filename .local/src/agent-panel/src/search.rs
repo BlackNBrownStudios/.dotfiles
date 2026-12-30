@@ -5,7 +5,7 @@
 //! row. The sessions index (`~/.agent/sessions/index.tsv`, written only by `sessions index`)
 //! keeps every title a session had, its first and last prompt, branch and touched files. Each
 //! row gets a note of that text, saved beside the map file, and every typed word must appear in
-//! the note: the rule `sessions search` applies, `.local/bin/sessions` cmd_filter.
+//! the note: the rule `sessions search` applies, `fleet/src/session_registry/index.rs` filter.
 //! A typed word that names a topic in `topics.conf` also matches any of that topic's words, so
 //! "audio" finds the session that only ever said "music" or "speaker".
 
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use crate::render::Row;
 use agent_core::agent::Agent;
 
-/// The sessions index, as `.local/bin/sessions` names it.
+/// The sessions index, as `fleet/src/session_registry/index.rs` names it.
 pub fn index_path() -> PathBuf {
     agent_core::store::path("sessions").join("index.tsv")
 }

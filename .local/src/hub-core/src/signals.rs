@@ -153,7 +153,7 @@ fn has_clock(t: &str) -> bool {
 }
 
 /// A runner stopped at its day budget today: the newest outcome line of its activity.log is
-/// `outcome=BLOCKED budget: over its daily budget: <detail>` (lib/budget.sh), at or after
+/// `outcome=BLOCKED budget: over its daily budget: <detail>` (budget.rs), at or after
 /// `day_start`. It waits for a raise or for midnight, so it needs the human whatever its kind.
 /// The hourly call cap (`budget: rate: ...`) clears itself within the hour, so it is no stop.
 pub fn budget_stop(log: &str, day_start: i64) -> Option<(String, Option<i64>)> {

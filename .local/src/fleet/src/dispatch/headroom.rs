@@ -496,14 +496,7 @@ fn headroom_op(c: &Call) -> Result<i32, String> {
 /// beside it is renamed into place or removed, so a pass killed in its read leaves no temp in the synced
 /// store (ar-10960).
 fn write_file(file: &str, body: &str) -> bool {
-    let tmp = format!("{file}.{}", std::process::id());
-    let ok = std::fs::write(&tmp, body)
-        .and_then(|()| std::fs::rename(&tmp, file))
-        .is_ok();
-    if !ok {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    ok
+    agent_core::files::replace(std::path::Path::new(file), body).is_ok()
 }
 
 /// `headroom-write`: the headroom read now with the pass's held items, written whole beside the
@@ -527,7 +520,7 @@ fn write_op(c: &Call) -> Result<i32, String> {
         std::thread::scope(|s| {
             for h in &peers {
                 let (roster, body) = (&roster, &body);
-                s.spawn(move || crate::hosts::put(h, push, &[], body, roster));
+                s.spawn(move || crate::host_ssh::put(h, push, &[], body, roster));
             }
         });
     }

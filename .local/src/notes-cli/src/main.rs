@@ -63,6 +63,7 @@ mod report;
 mod sheet;
 mod shipped;
 mod show;
+mod split_phase;
 mod stages;
 mod standing;
 mod status;
@@ -110,7 +111,7 @@ struct Cli {
     reason = "parsed once per process; boxing the Projects flags buys nothing"
 )]
 enum Cmd {
-    /// The inbox-triage sweep's `--priority` and `--link` passes (run by agentctl-inbox-triage)
+    /// The inbox-triage runner: route the outbox and file each sheet's `## Inbox`, and the `--priority` and `--link` board passes
     InboxTriage(triage::Args),
     /// Create today's daily note (idempotent), then link refs + backlogs
     Today {
@@ -806,6 +807,10 @@ enum PtaskCmd {
         /// board_upsert): a near twin is then only a row under the same key
         #[arg(long, value_name = "PREFIX")]
         key: Option<String>,
+        /// File it on the board or not at all: a row the intake gate refuses (as inbox-triage would)
+        /// is refused (exit 6) and nothing is written, never sent to the outbox. For a red whose watch or alert is its record (fleet-bench's board_upsert)
+        #[arg(long)]
+        board_only: bool,
         /// The stable key of the fault this row is about (a cause hash, a unit, a watch). It goes
         /// in the row's marker with the writer's name, out of reach of a title edit: an open row
         /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
@@ -1051,7 +1056,7 @@ enum PtaskCmd {
     /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
     /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
     /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
-    /// each must pass the ready check, and a paused board passes them (`notes-pause-split`)
+    /// each must pass the ready check, and a paused board passes them (`notes-continue`)
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,

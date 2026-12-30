@@ -12,10 +12,10 @@ setup() {
   export HOME="$BATS_TEST_TMPDIR/h ome"
   unset DOTFILES DOTFILES_PRIVATE DOTFILES_MACHINE_ENV
   PUB="$HOME/.dotfiles" PRIV="$HOME/.dotfiles-private"
-  mkrepo "$PUB" .zshrc .config/nvim/init.lua .config/nvim/lua/a.lua .claude/core/CLAUDE.md \
+  mkrepo "$PUB" .zshrc .config/nvim/init.lua .config/nvim/lua/a.lua work-machine/CLAUDE.md \
     .claude/skills/ops/debug/SKILL.md .local/bin/fleet-tool
   mkdir -p "$PUB/work-machine"
-  printf '%s\n' '# rows' .zshrc .config/nvim/ '.claude/core/CLAUDE.md -> .claude/CLAUDE.md' \
+  printf '%s\n' '# rows' .zshrc .config/nvim/ 'work-machine/CLAUDE.md -> .claude/CLAUDE.md' \
     '.claude/skills/ops/debug -> .claude/skills/debug' >"$PUB/work-machine/manifest"
   mkrepo "$PRIV" .claude/settings-extra.json
   # What a personal deploy left behind: a fleet tool, a private file, a private skill, and a link
@@ -64,7 +64,7 @@ work_role() {
   assert_success
   [ "$(readlink "$HOME/.zshrc")" = "$PUB/.zshrc" ]
   [ "$(readlink "$HOME/.config/nvim/lua/a.lua")" = "$PUB/.config/nvim/lua/a.lua" ]
-  [ "$(readlink "$HOME/.claude/CLAUDE.md")" = "$PUB/.claude/core/CLAUDE.md" ]
+  [ "$(readlink "$HOME/.claude/CLAUDE.md")" = "$PUB/work-machine/CLAUDE.md" ]
   [ "$(readlink "$HOME/.claude/skills/debug")" = "$PUB/.claude/skills/ops/debug" ]
   [ ! -L "$HOME/.local/bin/fleet-tool" ]
   [ ! -L "$HOME/.claude/settings-extra.json" ]
@@ -109,7 +109,7 @@ work_role() {
   run "$WD" --apply
   assert_success
   assert_output --partial 'relinked ~/.claude/CLAUDE.md'
-  [ "$(readlink "$HOME/.claude/CLAUDE.md")" = "$PUB/.claude/core/CLAUDE.md" ]
+  [ "$(readlink "$HOME/.claude/CLAUDE.md")" = "$PUB/work-machine/CLAUDE.md" ]
 }
 
 @test "a real file where the manifest wants a link is a CONFLICT and is kept" {
@@ -142,6 +142,14 @@ work_role() {
   run "$REPO_ROOT/.local/bin/skill-deploy"
   assert_failure 2
   assert_output --partial 'work-deploy deploys it'
+}
+
+@test "a deploy binary that cannot read the machine role refuses rather than deploy" {
+  # Copied out of its checkout it finds no machine-role, so it cannot rule out a work machine.
+  cp "$(readlink -f "$REPO_ROOT/.local/bin/skill-deploy")" "$BATS_TEST_TMPDIR/skill-deploy"
+  run "$BATS_TEST_TMPDIR/skill-deploy" --dry-run
+  assert_failure 2
+  assert_output --partial 'cannot tell whether this is a work machine'
 }
 
 # org_check <org in ~/.claude.json> [claude args] -> _claude_org_ok's exit and message, from .ai-rc

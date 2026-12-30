@@ -52,7 +52,7 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
     let (mut dirty, mut ahead) = (0, 0);
     if Path::new(&cwd).is_dir() && git::git_ok(&cwd, &["rev-parse", "--git-dir"]) {
         let base = origin_base(&cwd);
-        (dirty, ahead) = gitfacts::unlanded_here(conf.lib_dir(), &cwd, &base, origin_base);
+        (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, origin_base);
         row = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
     }
     let mut row = items_now(row, me);
@@ -164,7 +164,7 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
     let cache = scratch.0.to_string_lossy();
     let pass = conf.pass(&cache, "", true)?;
     let rows = gitfacts::all_rows(&pass, cwd).unwrap_or_default();
-    // Only a failed refresh or PR list read is a wait: a trains or labels parse does not touch the PR's state.
+    // Only a failed refresh or PR list read is a wait: a merge queue or bases file does not touch the PR's state.
     let failed = std::fs::read_to_string(pass.file("unreadable")).unwrap_or_default();
     let store = |l: &str| l.starts_with("PR store refresh (") || l.starts_with("PR store (");
     if failed.lines().any(store) {
@@ -306,7 +306,6 @@ mod tests {
             stale_min: 120,
             hung: "hung".into(),
             ended: "ended".into(),
-            canary: "^canary-".into(),
         }
     }
 

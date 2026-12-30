@@ -168,7 +168,7 @@ load_lib() {
 # ── Usage ────────────────────────────────────────────────────────────────────
 
 @test "panel_usage prints the whole header block, with no hardcoded line range" {
-  # Replaces servers.sh:436's `sed -n '2,40p'`, which truncates the moment the header grows
+  # Replaces tmx:436's `sed -n '2,40p'`, which truncates the moment the header grows
   # past line 40. Assert on the LAST line of the block, which is what a range would drop.
   load_lib
   run panel_usage "$SKELETON"

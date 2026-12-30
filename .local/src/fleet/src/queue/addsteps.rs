@@ -3,7 +3,7 @@
 //! the ops the bash steps used to call one by one (named_row, slugify, add_gates, board_gates, start_gate,
 //! check_after, land_step, job_keep_gates), with the project, weight and landing-after reads they made in
 //! bash. What add.rs reads from bash before the call and passes in: the caller (lib/caller.sh), the tmux
-//! and host probes of a hand start (glue hand-session), and from add --plan a plan's epic (plan_epic).
+//! and host probes of a hand start (glue hand-session), and from add --plan a plan's epic (planfile::epic).
 
 use super::addcheck::named_row;
 use super::gate::find_item;
@@ -95,7 +95,7 @@ pub struct Resolve<'a> {
     pub project: &'a str,
     pub from: &'a str,
     pub row: &'a str,
-    /// The epic as given, else the plan's (plan_epic, read in bash).
+    /// The epic as given, else the plan's (planfile::epic).
     pub epic: &'a str,
     pub want: &'a str,
     /// AQ_ITEM_PLAN: the add is a phase of this plan.
@@ -252,7 +252,7 @@ pub struct Admit<'a> {
     /// The gates holding a row the phase takes in Waiting: the add waits on them too, filed as that row.
     pub held: &'a str,
     /// The caller's own machinery may queue an item still held: dispatch's adds (a validate item waits
-    /// on its author) and a plan's phases (fleet-dispatch reap_held_rows returns them once rows exist).
+    /// on its author).
     pub queue_holds: bool,
 }
 
@@ -624,7 +624,7 @@ mod tests {
         let e = admit(&w, &a, || unreachable!()).unwrap_err();
         assert!(e.starts_with("cannot hold new on the board"), "{e}");
         // NEGATIVE CONTROL: a job keeps its hold in queued/ (no row carries --run), dispatch's own add
-        // and a plan's phase are the reap's, and an add that can start now is queued.
+        // is the reap's, and an add that can start now is queued.
         (a.after, a.mode) = ("dep", "job");
         assert!(!admit(&w, &a, || unreachable!()).unwrap().held_board);
         (a.mode, a.queue_holds) = ("oneshot", true);

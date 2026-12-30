@@ -21,8 +21,13 @@ pub const OWNERS: [&str; 2] = ["human", "agent"];
 /// The chip that lists each project's open rows as a tree, epic, story, subtask.
 pub const TREE: &str = "tree";
 
+/// The chip that lists every agent row nobody has started, what `Totals::board` counts and the bar shows.
+pub const OPEN_ROWS: &str = "open";
+
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::{BLOCKED, READY, SCHEDULED, STARTED};
+use agent_core::board_count::{
+    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -63,8 +68,8 @@ pub struct Row {
     /// An open row nothing is working and dispatch will not take: parked by the human's
     /// `#hold/row-<id>` (notes-cli `dispatch_hold`).
     pub parked: bool,
-    /// An open agent row's place in the board's one count (`Totals::board`): started, ready,
-    /// blocked or scheduled, and why. None on any other row, and while dispatch's record is unread.
+    /// An open agent row's place in the board's one count (`Totals::board`): its group, one of
+    /// [`GROUPS`], and why. None on any other row, and while dispatch's record is unread.
     pub group: Option<RowGroup>,
     pub priority: String,
     pub tier: Option<u8>,
@@ -83,13 +88,11 @@ pub struct Row {
     pub since: Option<String>,
     /// `YYYY-MM-DD` the triager filed it from an inbox (its `filed:` marker token).
     pub filed: Option<String>,
-    /// `filed` is the feed's `today`, which `feed` works out: a row alone cannot know the day.
-    pub filed_today: bool,
     pub sheet: String,
     pub line: usize,
     #[serde(rename = "raw")]
     pub raw_line: String,
-    /// The sheet section the sweep lays it out in (`epics`, `now`, `next`, `backlog`, `done`);
+    /// The sheet section it is in (`epics`, `now`, `next`, `backlog`, `waiting`, `done`);
     /// None on a row no sheet section holds. With `rank` it is the one order a view draws (notes-cli rank.rs).
     /// Sent as `section`.
     #[serde(rename = "section")]
@@ -121,6 +124,17 @@ pub struct Row {
     pub closed: Option<String>,
     /// The PRs its marker names.
     pub prs: Vec<String>,
+    /// The id of the row a dup close folded it into, which owns the work now (`notes board
+    /// --json --id` and the feed send it on a closed row).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dup: Option<String>,
+    /// Its detail lines as written (`was: <words>`), which only a row's page reads.
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::display::read::notes_kept"
+    )]
+    pub details: Vec<Shown>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
     /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
@@ -172,8 +186,8 @@ pub struct Row {
     /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
     /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
     /// place, a board row's rank), the minutes in its state and running, what it waits on (an
-    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
-    /// done item's close status, how a board row would start, and a line's kept answer.
+    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item and
+    /// why it is stuck (`QueueRow::state_why`), a done item's close status, how a board row would start, and a line's kept answer.
     #[serde(skip_deserializing)]
     pub order: Option<u64>,
     #[serde(skip_deserializing)]
@@ -186,6 +200,8 @@ pub struct Row {
     pub ci: Option<String>,
     #[serde(skip_deserializing)]
     pub stuck: Option<String>,
+    #[serde(skip)]
+    pub stuck_why: Option<Shown>,
     #[serde(skip_deserializing)]
     pub status: Option<String>,
     #[serde(skip_deserializing)]
@@ -196,7 +212,10 @@ pub struct Row {
 
 /// The sections in sheet order, then a row in none. `board` is the agent
 /// board's rows inside its budget; the human sheet has none.
-pub const SECTIONS: [&str; 6] = ["epics", "now", "next", "board", "backlog", "done"];
+pub const SECTIONS: [&str; 7] = ["epics", "now", "next", "board", "backlog", WAITING, "done"];
+
+/// The section of a sheet's `## Waiting` rows, which its lists leave out until their gate clears.
+const WAITING: &str = "waiting";
 
 /// A section's place in [`SECTIONS`]; past the end for a row in none.
 pub fn section_order(section: Option<&str>) -> usize {
@@ -213,6 +232,7 @@ pub fn section_title(section: Option<&str>) -> &'static str {
         Some("next") => "NEXT UP",
         Some("board") => "BOARD",
         Some("backlog") => "BACKLOG",
+        Some(WAITING) => "WAITING",
         Some("done") => "DONE",
         _ => "OTHER",
     }
@@ -333,7 +353,7 @@ impl Row {
     }
 
     /// Who does the row: its `#owner/` tag, else the human (notes-cli README, "The task row",
-    /// owner). The `mine` and `agents` chips and the OWNER column read this.
+    /// owner). The `mine` and `open` chips and the OWNER column read this.
     pub fn who(&self) -> &str {
         self.owner.as_deref().unwrap_or_default()
     }
@@ -350,10 +370,15 @@ impl Row {
         }
     }
 
-    /// An open row an agent owns: what `Totals::board` counts and the `agents` chip lists
+    /// An open row an agent owns: what `Totals::board` counts and the `open` chip lists
     /// (notes-cli `FeedRow::on_agent_board`).
     pub fn on_agent_board(&self) -> bool {
         self.who() == OWNERS[1] && self.state != "done" && !self.is_epic()
+    }
+
+    /// An agent-board row nobody has started: the one open count ([`agent_core::board_count::unstarted`]).
+    pub fn unstarted(&self) -> bool {
+        self.on_agent_board() && unstarted(&self.state, self.group.as_ref())
     }
 
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
@@ -362,21 +387,28 @@ impl Row {
         self.section_id.as_deref() == Some("epics")
     }
 
-    /// Open, and its `#at/` gate is still ahead: dispatch holds it until `held_until`.
+    /// Open, and out of its owner's list for now: its `#at/` gate is still ahead, or it is a human
+    /// row its sheet keeps in Waiting.
     pub fn held(&self) -> bool {
-        self.state == "open" && self.held_until.is_some()
+        let waiting = self.who() == OWNERS[0] && self.in_waiting();
+        self.state == "open" && (self.held_until.is_some() || waiting)
     }
 
-    /// The group of an open agent row that is not started, `ready`, `blocked` or `scheduled`; None
-    /// on any other row, and on one dispatch has not sorted.
-    pub fn waits(&self) -> Option<&str> {
+    /// In its sheet's `## Waiting`: open work, and off the sheet's own lists until its gate clears.
+    pub fn in_waiting(&self) -> bool {
+        self.section_id.as_deref() == Some(WAITING)
+    }
+
+    /// Which of [`GROUPS`] an open agent row is in; None on any other row, and on one dispatch has
+    /// not sorted.
+    pub fn in_group(&self) -> Option<&str> {
         let g = self.group.as_ref().map(|g| g.group.as_str());
-        g.filter(|g| self.on_agent_board() && matches!(*g, READY | BLOCKED | SCHEDULED))
+        g.filter(|_| self.on_agent_board())
     }
 
-    /// Why a blocked or scheduled row has not started, None on any other.
-    fn waits_on(&self) -> Option<String> {
-        self.waits()?;
+    /// Why an agent row has not started, None on one that is worked or waits on nothing.
+    pub fn waits_on(&self) -> Option<String> {
+        self.in_group()?;
         self.group
             .as_ref()
             .map(RowGroup::words)
@@ -386,10 +418,8 @@ impl Row {
     /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the
     /// sheet's state.
     pub fn state_word(&self) -> &str {
-        match self.waits() {
+        match self.in_group() {
             Some(group) => group,
-            // Its queue item is live and the sheet does not say so yet.
-            None if self.state == "open" && self.started() => "doing",
             None if self.held() => "held",
             None if self.parked && self.state == "open" => "parked",
             None => &self.state,
@@ -430,9 +460,10 @@ impl Row {
             .flatten()
     }
 
-    /// In the group dispatch calls started, whatever its sheet says.
-    fn started(&self) -> bool {
-        self.group.as_ref().is_some_and(|g| g.group == STARTED)
+    /// When a PR no task claims was opened, what Work's `when` shows for it while it is open.
+    fn pr_opened(&self) -> Option<&str> {
+        let open = self.status.as_deref() == Some("open");
+        self.since.as_deref().filter(|_| open)
     }
 
     /// Started (`[/]`).
@@ -468,22 +499,43 @@ impl crate::table::Row for Row {
         "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
         "lands",
     ];
-    // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
-    // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
+    // The human's open tasks (the view Board opens on); every open agent task, then the groups
+    // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine",
-        "agents",
-        READY,
-        BLOCKED,
-        SCHEDULED,
-        "epics",
-        TREE,
-        "all",
-        "in progress",
-        "filed today",
-        "urgent",
-        "requested",
+        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED, "epics", TREE,
         "done",
+    ];
+    const LEGEND: &'static [(&'static str, &'static str)] = &[
+        ("mine", "your open tasks"),
+        (
+            OPEN_ROWS,
+            "every agent task nobody has started: the next five add up to it",
+        ),
+        (
+            NEXT,
+            "nothing is in its way: it starts when a machine has room",
+        ),
+        (
+            PLANNED,
+            "it is behind other agent work and starts when that clears",
+        ),
+        (SCHEDULED, "it starts by itself on that day"),
+        (
+            ON_HUMAN,
+            "only you move it: your answer, a secret, or a project you switched off",
+        ),
+        (STUCK, "nothing will move it until an agent repairs it"),
+        (STARTED, "a session is on it, or its PR is open"),
+        ("epics", "the open epics, each with its open and done tasks"),
+        (
+            TREE,
+            "every open task, yours and the agents', under its epic",
+        ),
+        ("done", "closed tasks, newest first"),
+    ];
+    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
+        (ON_HUMAN, crate::vocab::Level::Warn),
+        (STUCK, crate::vocab::Level::Warn),
     ];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
@@ -541,7 +593,7 @@ impl crate::table::Row for Row {
             "answer" => some(self.answer.as_ref().map(Shown::full)),
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
-            "finished" => some(self.finished.as_deref()),
+            "finished" => some(self.done_at().or_else(|| self.pr_opened())),
             "lands" => some(self.lands.as_deref()),
             _ => Val::None,
         }
@@ -549,10 +601,10 @@ impl crate::table::Row for Row {
 
     /// `mine`, the view Board opens on: the open tasks the human owns. Every chip but `epics` and
     /// `tree` lists tasks: an epic is a deliverable, listed on its own chip with what hangs under
-    /// it. A held row is not work that can start, so it lists on `all`. An `id:=` term still finds
+    /// it. A held row is not work that can start, so it lists on `tree`. An `id:=` term still finds
     /// any row, epic, held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
-        // A row `all` built is on the Tasks tab, whose default is every task at every stage: only
+        // A row `join::all` built is on the Tasks tab, whose default is every task at every stage: only
         // an epic, a deliverable with its own chip, stays off it.
         if !self.stage.is_empty() {
             return !self.is_epic();
@@ -562,34 +614,23 @@ impl crate::table::Row for Row {
 
     fn in_state(&self, s: &str) -> bool {
         match s {
-            // The open tasks an agent owns, open or started.
-            "agents" => self.on_agent_board(),
-            // The parts of that count which are not started (`Totals::board`).
-            READY | BLOCKED | SCHEDULED => self.waits() == Some(s),
+            OPEN_ROWS => self.unstarted(),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
             TREE => self.state != "done",
-            "all" => !self.is_epic(),
-            "in progress" => self.doing() && !self.is_epic(),
-            "filed today" => self.filed_today && !self.is_epic(),
-            // Asks of work still open: a closed row is Done's, not the chip's.
-            "urgent" => self.state != "done" && self.priority == "urgent" && !self.is_epic(),
-            "requested" => self.state != "done" && self.requested && !self.is_epic(),
             // Every closed row, by day then project (`Feed::board_rows`), with its PR in WHEN.
             "done" => self.state == "done",
-            _ => false,
+            group => self.in_group() == Some(group),
         }
     }
 
-    /// The three groups are dispatch's: with its record unread no row has one, and a 0 on each
-    /// chip would say the board is clear.
+    /// The groups are dispatch's: with its record unread only a row its sheet marks `doing` has one,
+    /// and a 0 on the others would say the board is clear.
     fn counted(rows: &[&Self], chip: &str) -> bool {
-        !matches!(chip, READY | BLOCKED | SCHEDULED)
-            || rows.iter().any(|r| r.waits().is_some())
-            // A queue item with no row, or an inbox line, is on no sheet and in no group.
-            || !(rows.iter()).any(|r| {
-                !r.sheet.is_empty() && r.on_agent_board() && !r.doing() && r.group.is_none()
-            })
+        // A queue item with no row, or an inbox line, is on no sheet and in no group.
+        !GROUPS.contains(&chip)
+            || !(rows.iter())
+                .any(|r| !r.sheet.is_empty() && r.on_agent_board() && r.group.is_none())
     }
 
     /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
@@ -687,9 +728,9 @@ pub struct FocusOpen {
 }
 
 /// The release windows, the agent board's rows and the human sheet's feature epics: the
-/// windows' Sprint, the board (Today), release epics (aimed at a release), and epics
+/// windows' Sprint, the board (Open), release epics (aimed at a release), and epics
 /// aimed at none (notes-cli `epics::strip_counts`). `words` is the one form every surface
-/// shows, `Sprint 12/71 | Today 75 | Release epics 4 | Epic backlog 12`, written by notes-cli's
+/// shows, `Sprint 12/71 | Open 75 | Release epics 4 | Epic backlog 12`, written by notes-cli's
 /// one formatter (`board::tiers`) into the feed; `None` from a notes that predates it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tiers {
@@ -724,8 +765,11 @@ pub struct Feed {
     /// `None` from a notes that predates `totals`: every Board number then reads `-`, never 0.
     pub totals: Option<Totals>,
     pub projects: Vec<Project>,
-    /// Every project's open rows; never a `focus` row.
+    /// Every project's open rows, those in Waiting too; never a `focus` row.
     pub rows: Vec<Row>,
+    /// The `## Waiting` rows as notes sends them apart; [`feed`] moves them into `rows`.
+    #[serde(rename = "waiting", skip_serializing)]
+    pub in_waiting: Vec<Row>,
     /// Closed rows, newest first (the feed's `done`).
     pub done: Vec<Row>,
     /// Every closed row by the epic its `of/<id>` tag names (lower-cased id), counted over the
@@ -813,32 +857,38 @@ impl Feed {
         feed.chain(self.uncounted()).collect()
     }
 
-    /// Why the three groups carry no count, so their missing chips are never read as a clear board.
+    /// Why the groups carry no count, so their missing chips are never read as a clear board.
     pub fn uncounted(&self) -> Option<Shown> {
         let board = self.totals.as_ref()?.board.as_ref()?;
         let why = board.why.as_deref();
         board.sorted.is_none().then(|| {
             Shown::note_led(
-                "ready, blocked and scheduled are not counted",
+                "the groups are not counted",
                 why.unwrap_or("dispatch has not sorted the rows"),
             )
         })
     }
 
-    /// The tiers line in the CLI's words ([`Tiers`]): every project's from the feed's `tiers`, one
-    /// project's from its `projects` entry. None when the feed carries neither (an older notes,
-    /// or a project it does not list), so a view shows nothing rather than a 0: notes and the hub
-    /// build from this one repo, so that skew lasts one rebuild.
+    /// The tiers line in the CLI's words ([`Tiers`]), every project's from the feed's `tiers`, one
+    /// project's from its `projects` entry, then how many tasks were filed today, open or closed.
+    /// None when the feed carries neither (an older notes, or a project it does not list), so a view
+    /// shows nothing rather than a 0: notes and the hub build from this one repo, so that skew lasts
+    /// one rebuild.
     pub fn agent_tiers(&self, scope: Option<(&str, &str)>) -> Option<String> {
-        match scope {
-            None => self.tiers.clone(),
+        let tiers = match scope {
+            None => self.tiers.as_ref(),
             Some((profile, project)) => self
                 .projects
                 .iter()
                 .find(|p| p.profile == profile && p.project == project)?
                 .tiers
-                .clone(),
-        }
+                .as_ref(),
+        }?;
+        let filed = (self.rows.iter().chain(&self.done))
+            .filter(|r| in_scope(r, scope) && !r.is_epic())
+            .filter(|r| r.filed.as_deref() == Some(self.day.as_str()))
+            .count();
+        Some(format!("{tiers} | Filed today {filed}"))
     }
 
     /// The release windows' lines ([`SprintLine`]): every project's, or one project's from its
@@ -950,13 +1000,11 @@ fn row_title(home: &str, text: &str) -> (String, String) {
 }
 
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
-    let out = runner.run(&["notes".into(), "board".into(), "--json".into()])?;
+    let out = runner.run(&["notes", "board", "--json", "--waiting"].map(String::from))?;
     let mut f: Feed = serde_json::from_str(&out).map_err(|e| format!("notes board --json: {e}"))?;
     let (focus, rows): (Vec<Row>, Vec<Row>) = f.rows.drain(..).partition(|r| r.owner.is_none());
     f.rows = rows;
-    for r in &mut f.rows {
-        r.filed_today = r.filed.as_deref() == Some(f.day.as_str());
-    }
+    f.rows.append(&mut f.in_waiting);
     groups::fill(
         &mut f,
         runner,
@@ -1384,6 +1432,8 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
 }
 
 mod action;
+mod by_id;
+pub use by_id::{row_by_id, rows_by_id};
 pub mod count;
 mod groups;
 pub use groups::entries;
@@ -1391,8 +1441,8 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, finished, preset, stage_counts, stage_of, with_queue, Sources, ACTIVE, LABELS,
-    PRESET_STAGES, SOURCED,
+    all, candidate_row, finished, preset, queue_row, stage_counts, stage_of, with_queue, Sources,
+    ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;

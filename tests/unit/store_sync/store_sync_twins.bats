@@ -131,3 +131,32 @@ copies() { git -C "$1" ls-tree -r --name-only master -- queue | grep -- "-$2\.md
   run copies "$ORIGIN" v
   assert_output 'queue/done/2026-12-22/20261222-055506-v.md'
 }
+
+# after-deploy-7541-*: razer-laptop's add landed while its sync fetched, after the pass's own commit, so the pre-merge
+# commit left it out and the next pass committed it after the merge, past every twin check (2026-12-30, ar-12084).
+@test "a slug added here while the fetch runs, that the other host also added, goes into the pre-merge commit and merges to one copy (ar-12084)" {
+  peer a; peer b
+  twin b queued 20261230-022322 v
+  on b --now >/dev/null
+  cat > "$SANDBOX/upload-pack-mid-add" <<EOF
+#!/usr/bin/env bash
+q="$SANDBOX/a/queue/queued"
+mkdir -p "\$q"
+[ -e "\$q/20261230-022320-v.md" ] || sed 's/^queued: .*/queued: 2026-12-30T10:23:20Z/' "$SANDBOX/b/queue/queued/20261230-022322-v.md" > "\$q/20261230-022320-v.md"
+# Negative control: an item of another slug added in the same window waits for the next pass's own commit.
+printf 'slug: w\n---\nt\n' > "\$q/20261230-022321-w.md"
+exec git-upload-pack "\$@"
+EOF
+  chmod +x "$SANDBOX/upload-pack-mid-add"
+  git -C "$SANDBOX/a" config remote.origin.uploadpack "$(printf %q "$SANDBOX/upload-pack-mid-add")"
+  echo '{"n":"a"}' >> "$SANDBOX/a/queue/events.jsonl"
+  run on a --now
+  assert_success
+  run git -C "$SANDBOX/a" log --format=%s --name-status --no-renames --grep='local edits before merging origin' master
+  assert_line --regexp '^A	queue/queued/20261230-022320-v.md$'
+  refute_line --partial '20261230-022321-w.md'
+  run copies "$ORIGIN" v
+  assert_output 'queue/queued/20261230-022320-v.md'
+  [ ! -e "$SANDBOX/a/queue/queued/20261230-022322-v.md" ]
+  grep -q 'merge: v was added on both hosts; keeping queue/queued/20261230-022320-v.md' "$SANDBOX/a/.sync/sync.log"
+}

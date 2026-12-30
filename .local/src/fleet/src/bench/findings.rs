@@ -1,6 +1,6 @@
 //! fleet-bench findings (verbs.rs): conclusions that want a decision, reached by rules over counted
 //! facts, and what answered them. The `findings-run` op and the verbs read the files (the Prometheus
-//! snapshots sample.sh gathers, the merge rows, the progress tail, the findings and responses stores,
+//! snapshots the sampler gathers, the merge rows, the progress tail, the findings and responses stores,
 //! Sentinel's watch states); these compute over them.
 
 use super::vals::round1;

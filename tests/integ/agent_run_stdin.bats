@@ -9,7 +9,8 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  sandbox_agentctl_run   # the built Rust front, its data files linked beside it
+  RUN="$SANDBOX/bin/agentctl-run"
 
   # A role fixture written INLINE, not copied. The real roles live in the private overlay
   # (`.config/agentctl/` is gitignored here), so a public test that read them would pass on

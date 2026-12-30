@@ -8,7 +8,7 @@
 //! - `add <text>`     — append `- [ ] <text>` under `## Focus`, freshly stamped.
 //! - `done <query>`   — check off the first open item whose text matches `<query>`.
 //!
-//! The session-start hook (`session-preflight.sh`) surfaces the same open items at turn 1,
+//! The session-start hook (`sessions preflight`) surfaces the same open items at turn 1,
 //! so the read side is shared: this is the write side.
 
 use crate::config::{self, Profile};

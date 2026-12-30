@@ -239,7 +239,7 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
   run "$ACCT" move agent-2 --server lab
   assert_success
-  assert_output --partial 'no launch env from'
+  assert_output --partial "no launch env: $HOME/.config/shared-hooks/claude-telemetry.sh is missing; the resume exports no telemetry"
   run tmux_calls
   assert_line --partial "respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") AGENT_QUEUE_ITEM=fix-menu claude --model opus --resume sid-1"
 }
@@ -628,13 +628,13 @@ item_header() { sed -n "/^---$/q; s/^$2: //p" "$HOME/.agent/queue/running/202611
 
   session lab gate %11 400 401 shell ""
   proc 402 401 ""
-  printf '/bin/zsh\0-c\0source /s/shell-snapshots/x.sh && eval '"'"'scripts/test/ci-gate.sh --pr 9'"'"'\0' > "$CLAUDE_ACCT_PROC/402/cmdline"
+  printf '/bin/zsh\0-c\0source /s/shell-snapshots/x.sh && eval '"'"'scripts/test/suite.sh --pr 9'"'"'\0' > "$CLAUDE_ACCT_PROC/402/cmdline"
   : > "$FIX/calls.log"
   run "$ACCT" park gate --server lab --stop-shells
   assert_failure
-  assert_output --partial 'claude-acct: park gate: a local gate or suite is running (402: scripts/test/ci-gate.sh --pr 9'
+  assert_output --partial 'claude-acct: park gate: a local gate or suite is running (402: scripts/test/suite.sh --pr 9'
   assert_output --partial 'stopping it throws the run away, so park it once the run ends'
-  assert_output --partial 'shell 402  scripts/test/ci-gate.sh'
+  assert_output --partial 'shell 402  scripts/test/suite.sh'
   [ ! -e "$(PARKED_LEDGER gate)" ]
   run tmux_calls
   refute_output --partial 'send-keys'

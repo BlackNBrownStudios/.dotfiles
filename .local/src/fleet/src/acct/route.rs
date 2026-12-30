@@ -300,7 +300,7 @@ fn unit_secs(u: &str) -> Option<i64> {
 }
 
 /// `s` as a count when it is all ASCII digits, none when empty or anything else.
-fn digits(s: &str) -> Option<i64> {
+pub(crate) fn digits(s: &str) -> Option<i64> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         .then(|| s.parse().ok())
         .flatten()
@@ -524,10 +524,7 @@ impl Probe {
         }
         self.put(&cache, &r.why);
         if r.held > 0 {
-            let tmp = with_suffix(&until_file, &format!(".{}", std::process::id()));
-            if fs::write(&tmp, format!("{}\n", now + r.held)).is_ok() {
-                let _ = fs::rename(&tmp, &until_file);
-            }
+            let _ = agent_core::files::replace(&until_file, format!("{}\n", now + r.held));
         } else {
             let _ = fs::remove_file(&until_file);
         }

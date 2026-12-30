@@ -12,24 +12,27 @@ use super::moveverbs::{
     Judged, Move, Moved,
 };
 use super::ownstamps::add_session;
-use super::setverbs::{env, exclusive, find, item_set, transition};
-use super::{gate, hold, owners, ownstamps, store};
+use super::setverbs::{env, exclusive, find, item_set, synced, transition};
+use super::{gate, hold, owners, ownstamps, store, writers};
 use crate::store::set::{pair, Pair};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const CLAIM_USAGE: &str = "usage: agent-queue claim <slug> [--sid id]";
 const REQUEUE_USAGE: &str = "usage: agent-queue requeue <slug> --hold <resource> [--class <class>]";
 const HANDOFF_USAGE: &str = "usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]";
+const HANDOFF_START_USAGE: &str = "usage: agent-queue handoff-start <session id>";
 /// AGENT_HANDOFF_MAX unset: the handoffs one item may make before its run finishes where it is.
 const HANDOFF_MAX: u64 = 2; // mechanism: the bash body's default, AGENT_HANDOFF_MAX overrides it
 
-/// requeue's tags: `hold:<res>` added once, and with a class, every desk: class replaced by that one (one
-/// class per item).
+/// requeue's tags: `hold/<res>` added once (a hold on `res` in either spelling counts), and with a class,
+/// every desk: class replaced by that one (one class per item).
 fn requeue_tags(tags: &str, res: &str, cls: &str) -> String {
-    let tag = format!("hold:{res}");
     let mut words: Vec<String> = tags.split_whitespace().map(String::from).collect();
-    if !words.contains(&tag) {
-        words.push(tag);
+    if !words
+        .iter()
+        .any(|w| super::gatetag::hold_res(w).as_deref() == Some(res))
+    {
+        words.push(super::gatetag::Gate::Hold(res.to_string()).board());
     }
     if !cls.is_empty() {
         words.retain(|w| !w.starts_with("desk:"));
@@ -225,7 +228,7 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
 }
 
 /// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,
-/// held on an agent-hold resource: the item gains `hold:<resource>` and waits in queued/ (hold_for), and
+/// held on an agent-hold resource: the item gains `hold/<resource>` and waits in queued/ (hold_for), and
 /// dispatch starts it once the resource frees. For a session that finds a resource it needs held by another
 /// (`agent-hold claim` said busy). A wait on the human is no requeue (ar-7309): a run posts its ask
 /// (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts the item on its board row behind
@@ -268,7 +271,7 @@ pub fn requeue(args: &[String]) -> i32 {
                 if let Some((m, mv)) = moved {
                     report(s, &m, &mv, &ends);
                 }
-                println!("{slug}: requeued behind hold:{res}: it waits in the queue, and dispatch starts it once that clears");
+                println!("{slug}: requeued behind hold/{res}: it waits in the queue, and dispatch starts it once that clears");
                 0
             }
             Err(rc) => rc,
@@ -436,7 +439,8 @@ fn await_prs(pr: &str, merged: &str, wait: &str, partial: bool) -> (String, bool
 /// (salvage_line in the next brief), unless the item has a PR, which the next brief continues (brief.rs pr_line). The
 /// note becomes `handoff:`, which the next brief names first (handoff_line). The item goes back to queued with
 /// end_reason: handoff, an unrated end (lib/end-reasons.conf), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2)
-/// per item, so a run that keeps handing off finishes where it is instead.
+/// per item, so a run that keeps handing off finishes where it is instead. Its start is
+/// asked for when this session's window closes (handoff_start).
 ///
 /// --await <owner>/<repo>#<N> (lever 1 of the same plan, ar-6496): the session is waiting on that open PR's
 /// checks and ends before the wait passes the prompt-cache TTL, since a wake after it rewrites the whole
@@ -483,6 +487,51 @@ pub fn handoff(args: &[String]) -> i32 {
         }
         0
     })
+}
+
+/// `agent-queue handoff-start <session id>`: dispatch is asked to start each item that session handed off,
+/// through add's start guards. The window's close runs it behind the kill (wind_down fire.rs), once the
+/// conversation has exited: dispatch refuses a start while one the item records is live (startload.rs
+/// live_why), so an ask made by the handoff itself was spent on a refusal.
+pub fn handoff_start(args: &[String]) -> i32 {
+    let [sid] = args else {
+        return die(HANDOFF_START_USAGE);
+    };
+    synced(|s| {
+        if handed_off(&s.dir, sid).is_empty() {
+            return 0;
+        }
+        let pids: Vec<String> = agent_core::live::rows()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.sid == *sid)
+            .map(|r| r.pid)
+            .collect();
+        crate::wt::state::await_exit(&pids);
+        // Read again: a pass may have started one during the wait.
+        match world(s) {
+            Ok(w) => {
+                for f in handed_off(&s.dir, sid) {
+                    let field = |k: &str| store::field(&f, k);
+                    let (slug, priority) = (field("slug"), field("priority"));
+                    writers::start_at_add(s, &w, &f.to_string_lossy(), &slug, &priority);
+                }
+                0
+            }
+            Err(rc) => rc,
+        }
+    })
+}
+
+/// The queued items session SID was the last to work and handed off. One parked on its PR (--await) is in
+/// review, with nothing to start.
+fn handed_off(dir: &Path, sid: &str) -> Vec<PathBuf> {
+    let mut items = store::items_in(&dir.join("queued"));
+    items.retain(|f| {
+        store::field(f, "end_reason") == "handoff"
+            && store::field(f, "sessions").split_whitespace().last() == Some(sid)
+    });
+    items
 }
 
 /// handoff under the lock: the move first, so one that is refused leaves the item as it was, its handoffs
@@ -588,11 +637,12 @@ mod tests {
 
     #[test]
     fn requeue_adds_its_hold_once_and_one_class() {
-        assert_eq!(requeue_tags("", "gpu", ""), "hold:gpu");
+        assert_eq!(requeue_tags("", "gpu", ""), "hold/gpu");
         assert_eq!(requeue_tags("a hold:gpu", "gpu", ""), "a hold:gpu");
+        assert_eq!(requeue_tags("a hold/gpu", "gpu", ""), "a hold/gpu");
         assert_eq!(
             requeue_tags("desk:cpu a", "gpu", "gpu"),
-            "a hold:gpu desk:gpu"
+            "a hold/gpu desk:gpu"
         );
     }
 
@@ -680,5 +730,27 @@ mod tests {
         assert!(resource_shaped("gpu.0_a-b"));
         assert!(!resource_shaped(".."));
         assert!(!resource_shaped("a/b"));
+    }
+
+    #[test]
+    fn a_closed_session_starts_only_the_queued_items_it_handed_off_last() {
+        let d = crate::test_util::Scratch::new("handoff-start");
+        for (slug, state, end, sessions) in [
+            ("go", "queued", "handoff", "older sid-1"),
+            ("rq", "queued", "limit", "older sid-1"),
+            ("nx", "queued", "handoff", "sid-1 newer"),
+            ("none", "queued", "handoff", ""),
+            ("wt", "review", "handoff", "older sid-1"),
+        ] {
+            let f = d.0.join(format!("{state}/20261230T100000-{slug}.md"));
+            let head = format!("slug: {slug}\nend_reason: {end}\nsessions: {sessions}\n---\nx\n");
+            crate::test_util::write(&f, &head);
+        }
+        let slugs = |sid: &str| -> Vec<String> {
+            let items = handed_off(&d.0, sid);
+            items.iter().map(|f| store::field(f, "slug")).collect()
+        };
+        assert_eq!(slugs("sid-1"), ["go"]);
+        assert!(slugs("").is_empty(), "no session handed off nothing");
     }
 }

@@ -182,15 +182,10 @@ pub(super) fn stamp_first_row(mut block: Vec<String>, cause: Option<&Cause>) -> 
 
 /// The line of `have` (a sheet's Inbox) that `first` would repeat: the same text, or for a caused
 /// line the one with its cause, whatever its title says (a watch's since-date moves daily).
-pub(super) fn inbox_twin(have: &[sheet::InboxLine], first: &str) -> Option<String> {
+pub(super) fn inbox_twin(have: Vec<sheet::InboxLine>, first: &str) -> Option<sheet::InboxLine> {
     let cause = Cause::of(first);
-    let twin = have
-        .iter()
-        .find(|l| l.raw == first || (cause.is_some() && Cause::of(&l.raw) == cause))?;
-    if twin.raw != first {
-        eprintln!("already in the inbox by cause: {}", twin.raw.trim());
-    }
-    Some(twin.raw.clone())
+    have.into_iter()
+        .find(|l| l.raw == first || (cause.is_some() && Cause::of(&l.raw) == cause))
 }
 
 /// The id of the open row of `base` with the cause `line` carries, whatever either title says.

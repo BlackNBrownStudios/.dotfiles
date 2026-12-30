@@ -1,7 +1,7 @@
-//! start.sh's depth 0: the lines a start's brief reads off its item, and the `routed:` it records.
+//! The start's depth 0: the lines a start's brief reads off its item, and the `routed:` it records.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! start-routed HARNESS                   the `routed:` a start on HARNESS records (start.sh)
+//! start-routed HARNESS                   the `routed:` a start on HARNESS records (startfresh.rs)
 
 use super::key_text;
 use super::op::{item, text_out, Ops};

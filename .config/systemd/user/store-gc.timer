@@ -1,0 +1,13 @@
+[Unit]
+Description=Run store-sync gc hourly: git's gc for the agent store, which commits and fetches no longer start
+# Only an agent-store peer has a store to gc (store-sync join writes this file; ar-10533).
+ConditionPathExists=%h/.agent/.sync/peer
+
+[Timer]
+# A pass under git's threshold only counts loose objects, so hourly costs little and keeps packs current.
+OnCalendar=hourly
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

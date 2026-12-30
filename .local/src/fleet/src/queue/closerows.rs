@@ -309,7 +309,7 @@ pub(super) type Said = Result<String, String>;
 type Active<'a> = dyn Fn() -> Option<&'a [Item]> + 'a;
 
 /// `key` of an item header, or "".
-fn kv<'a>(head: &'a HashMap<String, String>, key: &str) -> &'a str {
+pub(crate) fn kv<'a>(head: &'a HashMap<String, String>, key: &str) -> &'a str {
     head.get(key).map_or("", String::as_str)
 }
 

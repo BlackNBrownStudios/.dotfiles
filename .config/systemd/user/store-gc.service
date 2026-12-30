@@ -1,0 +1,12 @@
+[Unit]
+Description=Git gc of the agent store (~/.agent) in its own unit (store-sync gc)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/store-sync gc
+# No MemoryHigh on purpose: git's auto gc ran detached inside agentctl@sentinel.service and its 1G memory.high
+# throttled pack-objects for over 7 minutes, which raised host memory PSI and held the fleet (ar-12237).
+Nice=10
+IOSchedulingClass=idle
+# A full repack of the 4 GB store, the slowest case a --auto pass can start.
+TimeoutStartSec=1h

@@ -41,6 +41,7 @@ board stop	tool
 board write	row
 budget list	tool
 budget raise	row
+build queue	row
 day show	tool
 day week	tool
 dispatch list	tool

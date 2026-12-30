@@ -136,6 +136,7 @@ const HOLDS: &[(&str, &str)] = &[
     ("machine pace", "pace"),
     ("a hold set after the pick", "late"),
     ("another start took", "taken"),
+    ("still live in a run of their own", "live"),
 ];
 
 /// The word for what held a read (`HOLDS`): the kind whose words come first in `why`, `other` for a
@@ -380,6 +381,8 @@ mod tests {
             ),
             r#""slot""#
         );
+        let live = "1 queue item(s) this pass picked are still live in a run of their own, and another start took 1";
+        assert_eq!(held("1000 4 3 7 9", "0", live), r#""live""#);
         assert_eq!(held("1000 4 3 7 9", "0", "something new"), r#""other""#);
         let gate = "gate: held (agent-hold dispatch); a reboot";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);

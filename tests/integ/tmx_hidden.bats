@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # A world a machine opts out of ($TMUX_SERVERS_DIR/hidden), and `tmx reload`.
 #
-# integ tier: servers.sh runs against the recording tmux stub, so every assertion is "which
+# integ tier: tmx runs against the recording tmux stub, so every assertion is "which
 # tmux command did it issue". Each hidden-world test has a negative control, so a filter that
 # hides everything (or nothing) cannot pass.
 
@@ -13,7 +13,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
+  TMX="$(realpath "$REPO_ROOT/.local/bin/tmx")"  # its own path, as it names itself
   export TMUX_SERVERS_DIR="$SANDBOX/manifests"
   mkdir -p "$TMUX_SERVERS_DIR"
   printf 'hub ~\n' > "$TMUX_SERVERS_DIR/hub.conf"

@@ -58,7 +58,7 @@ real_epic_board() {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug d "research(game): which engine"
   stub wt 'echo "game-d"'
-  cmd_start --item d >/dev/null
+  start_session --item d >/dev/null
   agent-queue set d report="$SANDBOX/doc.md" ask=abc123
   run cmd_reap
   assert_success
@@ -71,7 +71,7 @@ real_epic_board() {
   agent-queue add --project game --slug d "research(game): which engine"
   agent-queue add --project game --slug validate-d-abc12345 "review d" >/dev/null
   stub wt 'echo "game-d"'
-  cmd_start --item d >/dev/null
+  start_session --item d >/dev/null
   agent-queue set d report="$SANDBOX/doc.md" open_pr=o/game#12 validate=validate-d-abc12345 >/dev/null
   run cmd_reap
   assert_success
@@ -84,7 +84,7 @@ real_epic_board() {
   for s in 1 2; do
     stub wt "echo game-r$s"
     agent-queue add --project game --slug "r$s" --tags "red cause:c0ffee0$s" "fix(runner): gc is FAILED" >/dev/null
-    cmd_start --item "r$s" >/dev/null
+    start_session --item "r$s" >/dev/null
     agent-queue set "r$s" report="$SANDBOX/doc.md" >/dev/null
   done
   printf 'red cause:c0ffee01\tgc\nred cause:c0ffee02\tci\n' > "$NOTES_FIXTURE/causes"
@@ -122,16 +122,18 @@ real_epic_board() {
   grep -q '^fix-other.- \[ \]' "$NOTES_FIXTURE/rows.game.agent" || fail "a row whose plan the pass did not judge was closed"
 }
 
-@test "reap queues an approved plan whose session is gone as its phase items, chained by after:, and files it once" {
-  # A plan's phases are the queue's from any caller (agent-queue pull_ok): they need no board row (ar-3628 P3).
+@test "reap queues an approved plan whose session is gone: the phase that can start, a waiting one only on a board, and files it once" {
+  # A phase that must wait goes to the board at the door (ar-12145); on a project with no board it is refused, so
+  # only the phase that can start now is queued and the plan stays unmarked for the next pass to file the rest.
   unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
   # phase three names two, so it waits on it; an unmarked line would wait on nothing (ar-10422)
   approved_plan orphan gone-session '- [x] one\n- [ ] two\n- [ ] three (after 2; needs two)'
   run reconcile_plans
   assert_success
-  assert_equal "$(agent-queue list --json --state queued,held | jq -r '.slug + " " + (.after // "")' | paste -sd,)" 'orphan-p2 ,orphan-p3 orphan-p2'
-  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_JOURNAL"
+  assert_equal "$(agent-queue list --json --state queued,held | jq -r '.slug + " " + (.after // "")' | paste -sd,)" 'orphan-p2 '
+  assert_output --partial 'cannot hold orphan-p3 on the board'
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a plan whose waiting phase was refused is marked filed"
   rm -f "$FLEET_DISPATCH_DIR/plans-filed"
   # held with nothing filed (its epic: new proposal waits): not marked filed, so the next pass tries again (ar-5605)
   stub agent-queue 'case "$1" in add) echo "agent-queue: x.md waits on its epic: new proposal in inbox-triage; nothing filed" >&2; exit 5 ;; esac; exit 0'
@@ -286,14 +288,14 @@ esac; exit 0'
   assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
 }
 
-@test "reconcile_plans files nothing on a plan_carried with no answer or a ledger that does not parse, and says each (P264 review)" {
+@test "reconcile_plans files nothing on a plan-carried with no answer or a ledger that does not parse, (P264 review)" {
   plan_reconcile_fixture
   # the carried op killed: exit 137 is no answer, never "nothing carries it"
-  printf '#!/usr/bin/env bash\n[ "$2" != plan-carried ] || exit 137\nexec %q "$@"\n' "$_PP_AQ" > "$SANDBOX/aq-dies"
-  chmod +x "$SANDBOX/aq-dies"
-  _PP_AQ="$SANDBOX/aq-dies" run reconcile_plans
+  mkdir -p "$SANDBOX/dies"
+  printf '#!/usr/bin/env bash\n[ "$2" != plan-carried ] || exit 137\nexec %q "$@"\n' "$SANDBOX/bin/agent-queue" > "$SANDBOX/dies/agent-queue"
+  chmod +x "$SANDBOX/dies/agent-queue"
+  PATH="$SANDBOX/dies:$PATH" run reconcile_plans
   assert_success
-  assert_output --partial 'the plan op plan-carried failed (exit 137)'
   assert_equal "$(adds)" 0
   cp "$PLAN_LEDGER" "$PLAN_LEDGER.whole"
   printf '{"epoch": \n' >> "$PLAN_LEDGER"   # a torn append
@@ -911,8 +913,8 @@ esac; exit 0'
   assert_output 'ar-92'
   # a backslash in the text is kept, one line, and the file keeps its blank last line
   printf '# Plan\n\n## Phases\n\n- [x] P1 one\n\n' > "$SANDBOX/bs.md"
-  plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
-  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
+  jq -cn '{row: "ar-1", title: "C:\\new\\temp"}' | agent-queue store plan-take-loose -- "$SANDBOX/bs.md" > /dev/null
+  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1) (independent)' "$SANDBOX/bs.md"
   assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
   # no ## Phases section: the plan owns no loose row, so the KPI counts none and the pass files none (ar-11056)
   loose_plan

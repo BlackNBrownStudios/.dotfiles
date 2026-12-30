@@ -358,10 +358,7 @@ pub(crate) mod tests {
             "",
         );
         let rule = bucket::tests::rule();
-        let panel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/fleet-worker-panel.sh");
-        let lib = panel.parent().unwrap();
-        let (dirty, ahead) =
-            gitfacts::unlanded_here(lib.to_str().unwrap(), d, base, |_| String::new());
+        let (dirty, ahead) = gitfacts::unlanded_here(d, base, |_| String::new());
         let words = format!("idle 0 0 0 90 1 {dirty} {ahead} - - - 1 - - - - - - -");
         let mut words: Vec<String> = words.split_whitespace().map(str::to_string).collect();
         words.push(item);

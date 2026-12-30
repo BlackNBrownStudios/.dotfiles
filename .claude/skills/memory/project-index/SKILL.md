@@ -12,7 +12,7 @@ metadata:
 # project-index
 
 Maintain the per-project **anchor** at `~/.agent/anchors/{project}.md` - a project's single
-front door. The SessionStart hook (`session-preflight.sh`) injects it first in turn-1
+front door. The SessionStart hook (`sessions preflight`) injects it first in turn-1
 context: Key facts, Blockers and the AUTO block, inside the preflight's 9,000 B budget, which
 drops trailing sections when it is full. The Decisions log is not injected; the preflight
 prints one pointer line to it instead.
@@ -63,7 +63,7 @@ The AUTO block it writes:
   missing or over 14 days old is flagged STALE. A key with exactly one lab project also gets
   its STATUS text. A `Project page` line names the command for the rest (docs, plans, lessons,
   queue, asks, knowledge notes).
-- **Active plans** - the newest 5 open plans among the newest 60 files in `~/.agent/plans/{project}/` (`plan_open` in `plan-phases.sh`: not superseded, and a phase still unchecked, or no checklist and no `## Results` yet; a pointer stub counts as the plan it names).
+- **Active plans** - the newest 5 open plans among the newest 60 files in `~/.agent/plans/{project}/` (`agent-queue store plan-open`: not superseded, and a phase still unchecked, or no checklist and no `## Results` yet; a pointer stub counts as the plan it names).
 
 ## After running - curate the part the script can't
 
@@ -83,6 +83,6 @@ reaches the model as a 2 KB preview, so move history to lessons or a dated sessi
 
 ```bash
 # the anchor shows up at the top of session context:
-CLAUDE_PROJECT_DIR=$HOME/<project-dir> bash ~/.dotfiles/.config/shared-hooks/session-preflight.sh \
+CLAUDE_PROJECT_DIR=$HOME/<project-dir> sessions preflight </dev/null \
   | jq -r '.hookSpecificOutput.additionalContext' | sed -n '1,20p'
 ```

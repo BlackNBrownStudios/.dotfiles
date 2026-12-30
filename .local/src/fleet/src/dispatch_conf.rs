@@ -137,7 +137,7 @@ impl Conf {
 
 /// Whether an item's `origin` says a start of the fleet opened its session, so a resume of it takes
 /// [`Conf::model_env`]. None is the human's own session, which filed the item itself, and a resume of
-/// one keeps none; `resume` is a fleet item resumed (start.sh records it only on an item with an
+/// one keeps none; `resume` is a fleet item resumed (startfresh.rs records it only on an item with an
 /// origin), so a second resume keeps the pin too (ar-11643). `scratch` is the human's own send.
 pub fn fleet_started(origin: &str) -> bool {
     matches!(origin, "run" | "hand" | "ask" | "resume")

@@ -157,21 +157,10 @@ function railWalk(r) {
   return r.order.map((k) => at.get(k)).filter(Boolean);
 }
 
-// The flow verdict's lines (hub-core `queue_verdict`), each on Stats in its tone's hue and
-// named by the entry it is about, with the page that shows its cause. A line whose Do is a runner's
-// pass carries that runner (`run`): its Run now sits on the line. The ones that name no entry (the
-// verdict could not be read) come first. A verdict line is never the head (hub-core `worst`).
-const saidRow = (who, l) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(shownFull(l.line))}` +
-  `${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
-  `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`;
 // The rail's head (hub-core `worst`): where work stops or piles up, in its tone.
 function railHeadLine(r) {
   const h = r?.head;
   return h ? `<div class="cline ${toneClass(h.tone)}">${esc(shownFull(h.text))}</div>` : "";
-}
-function railSaid(r, walk) {
-  return (r.unplaced || []).map((l) => saidRow("", l)).join("") +
-    walk.flatMap(([e]) => (e.said || []).map((l) => saidRow(shownFull(e.label), l))).join("");
 }
 
 // The rail alone, on both inner tabs (picking an entry is how either moves between stages); its
@@ -186,12 +175,12 @@ function railHtml(r, picked) {
 const railTrouble = (r) => [r.error ? `inbox: ${shownFull(r.error)}` : r.absent ? "inbox: no snapshot" : "",
   r.stages_error ? `stages: ${shownFull(r.stages_error)}` : ""].filter(Boolean);
 
-// Stats' lines over the picked entry's figures: the head, every verdict line, the moves note and
-// what the rail could not read.
-function railStats(r) {
-  const said = railSaid(r, railWalk(r)), note = r.moves_note ? `<div class="muted fnote">${esc(shownFull(r.moves_note))}</div>` : "";
-  const trouble = railTrouble(r).map((t) => `<div class="rstop">${esc(t)}</div>`).join("");
-  return railHeadLine(r) + (said || note || trouble ? `<div class="flow">${said}${note}${trouble}</div>` : "");
+// Stats' lines over the picked entry's figures: the head, the verdict lines with each one's Run
+// now and the moves note (`said`, /api/flow's, described once in hub-core flow/stats.rs `verdict`),
+// and what the rail could not read.
+function railStats(r, said) {
+  const lines = viewParts(said || []), trouble = railTrouble(r).map((t) => `<div class="rstop">${esc(t)}</div>`).join("");
+  return railHeadLine(r) + (lines || trouble ? `<div class="flow">${lines}${trouble}</div>` : "");
 }
 
 // The count the Stats strip button carries, and its tone: each of Stats' lines in red or amber

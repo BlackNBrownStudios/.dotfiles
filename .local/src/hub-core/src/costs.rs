@@ -315,7 +315,7 @@ impl Paths {
         Paths {
             calls: crate::fleet::Paths::from_env().calls,
             notes_state: crate::fleet::Paths::from_env().notes_state,
-            headroom: agent_core::store::dispatch_dir().join("headroom.json"),
+            headroom: crate::capacity::headroom_path(),
             tokens: crate::boards::token_usage_dir(),
             fleet_cost: crate::boards::fleet_cost(),
             budget: crate::boards::budget(),

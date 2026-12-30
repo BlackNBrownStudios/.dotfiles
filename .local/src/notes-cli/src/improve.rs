@@ -1,6 +1,6 @@
 //! `notes improve <project> -- "<text>"`: an agent's nice-to-have, kept where it can be pulled
 //! from and never filed as a board row. The triager's `improvement` verdict (the priority rubric
-//! in `agentctl-inbox-triage`) is the caller. The line goes to the project's `improvements.md`,
+//! in `notes inbox-triage`) is the caller. The line goes to the project's `improvements.md`,
 //! created from `templates/improvements.md` on the first write, and into the chain event log as
 //! `improvement`, like every other write of intake.
 //!

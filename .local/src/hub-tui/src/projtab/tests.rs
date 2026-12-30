@@ -139,13 +139,13 @@ fn in_flight_carries_the_board_and_epic_counts_once_the_feed_joined_them() {
     let mut tiered = pr.cards[0].clone();
     tiered.agent_tiers = Some(hub_core::tasks::Tiers {
         words: Some(Shown::note(
-            "Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5",
+            "Sprint 12/71 | Open 75 | Release epics 2 | Epic backlog 5",
         )),
         ..Default::default()
     });
     let t = draw(&tiered, Some(&pg), &ProjView::default()).join("\n");
     assert!(
-            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5"),
+            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Open 75 | Release epics 2 | Epic backlog 5"),
             "{t}"
         );
 }
@@ -543,15 +543,15 @@ fn enter_opens_the_selected_project_a_search_opens_every_row_and_a_name_opens_it
         pv.table.sel, 1,
         "every row leaves the selection where it was"
     );
-    pv.open_rows(&mut tv, "Agents");
+    pv.open_rows(&mut tv, "Open");
     assert_eq!(
         (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
-        ("agents", "")
+        ("open", "")
     );
     pv.open_rows(&mut tv, "water");
     assert_eq!(
         (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
-        ("all", "water")
+        ("tree", "water")
     );
     pv.close(&mut tv);
     assert!(!pv.key(&mut tv, key('z'), &pr.cards, 10));

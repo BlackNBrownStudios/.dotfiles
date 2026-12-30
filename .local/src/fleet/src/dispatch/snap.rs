@@ -38,8 +38,7 @@ pub(super) fn cached(
     if rc != 0 {
         return (rc, String::new());
     }
-    let part = dir.join(format!("part.{name}.{key}.{}", std::process::id()));
-    if std::fs::write(&part, &text).is_err() || std::fs::rename(&part, &file).is_err() {
+    if agent_core::files::replace(&file, &text).is_err() {
         return (1, String::new());
     }
     // One copy a command: an older key is never keyed again, and a long kick kept 59 copies and 376 MiB
@@ -109,12 +108,6 @@ pub(super) fn record(scratch: &str, ingest: &str) -> (i32, String) {
     })
 }
 
-fn word(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-
 /// The `(host, server:session)` pairs of the items a worker holds. A name that is not one word of
 /// [A-Za-z0-9._-] is left out, so session_live asks about it on its own ssh.
 fn worker_sessions(items: &[Value], me: &str) -> Vec<(String, String)> {
@@ -125,7 +118,7 @@ fn worker_sessions(items: &[Value], me: &str) -> Vec<(String, String)> {
             let (host, session) = (f("host"), f("session"));
             let (server, sess) = session.split_once(':')?;
             let held = f("state") != "queued" && f("mode") != "job";
-            (held && !host.is_empty() && host != me && word(server) && word(sess))
+            (held && !host.is_empty() && host != me && crate::word(server) && crate::word(sess))
                 .then(|| (host.to_owned(), session.to_owned()))
         })
         .collect();

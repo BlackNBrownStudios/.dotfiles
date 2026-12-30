@@ -118,7 +118,7 @@ fn fetch_turn(repo: &str) -> Option<File> {
     flock_within(f, Mode::Exclusive, wait).ok().flatten()
 }
 
-/// wt_repo_name's rule: the repo directory's name, no leading dot, its other dots as `_`.
+/// wt's repo name rule (panel_session_name): the repo directory's name, no leading dot, its other dots as `_`.
 fn lock_name(common_dir: &str) -> String {
     let d = common_dir.strip_suffix('/').unwrap_or(common_dir);
     let d = d.strip_suffix("/.git").unwrap_or(d);

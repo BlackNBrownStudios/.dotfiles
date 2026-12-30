@@ -12,12 +12,12 @@
 //! Nothing here reads but [`read`], which both surfaces call: agent-web's
 //! `/api/releases/version` and the hub TUI's Releases pane.
 
-use crate::display::Shown;
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::builds::{Paths, Run, RunKey};
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::queue::{Item, State};
 use crate::release_graph::{self, pr_ref, repo_key, Pr, Shipment};
@@ -107,16 +107,15 @@ pub fn parse_feed(json: &str) -> Result<Feed, String> {
 }
 
 /// The run ids every app's cuts of `version` can draw: what the caller reads from the archive.
-pub fn run_keys(apps: &[&App], runs: &[Run], version: &str) -> Vec<RunKey> {
+fn run_keys(apps: &[&App], runs: &[Run], version: &str) -> Vec<RunKey> {
     apps.iter()
         .flat_map(|a| release_page::run_keys(a, runs, version))
         .collect()
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct PrCell {
     /// `#12` for the project's repo, else `owner/repo#12`.
-    #[serde(rename = "text")]
     pub pr_ref: String,
     /// `open`, `merged`, `closed`, or empty for a PR the store does not hold.
     pub state: String,
@@ -124,7 +123,7 @@ pub struct PrCell {
 }
 
 /// One row aimed at the version.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Row {
     pub id: String,
     pub title: crate::display::Shown,
@@ -143,7 +142,7 @@ pub struct Row {
 }
 
 /// The rows by state, as the bar draws them.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Bar {
     pub done: usize,
     pub doing: usize,
@@ -151,9 +150,24 @@ pub struct Bar {
     pub dropped: usize,
 }
 
-/// One app's cut of the version: how its shown cut went, who fixes it when red, and its
-/// release page (None when the app has no cut of the version).
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+impl Bar {
+    fn of(rows: &[Row]) -> Bar {
+        let mut bar = Bar::default();
+        for r in rows {
+            match r.state.as_str() {
+                "done" => bar.done += 1,
+                "doing" => bar.doing += 1,
+                "dropped" => bar.dropped += 1,
+                _ => bar.open += 1,
+            }
+        }
+        bar
+    }
+}
+
+/// One app's cut of the version: how its shown cut went, who fixes it when red, and its release
+/// page (None when the app has no cut of the version).
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct AppRelease {
     pub app: String,
     /// The worst of its shown cut's runs (`release_page::worst`), or `no cut`.
@@ -163,13 +177,19 @@ pub struct AppRelease {
     pub reached_text: Shown,
     /// The owners of its red runs (agent session names), joined; empty when none is red or
     /// none is owned.
-    #[serde(rename = "fixing")]
     pub fixers: String,
     pub href: String,
     pub page: Option<release_page::Page>,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+impl AppRelease {
+    /// How many cuts of the version its release page lists.
+    pub fn cuts(&self) -> usize {
+        self.page.as_ref().map_or(0, |p| p.cuts.len())
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Page {
     pub project: String,
     pub version: String,
@@ -282,26 +302,14 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
     }
 }
 
-/// Each app's release of `version`, its page drawn when it has one.
-fn app_releases(
-    apps: &[&App],
-    runs: &[Run],
-    records: &HashMap<RunKey, Record>,
-    version: &str,
-) -> Vec<AppRelease> {
-    apps.iter()
-        .map(|a| app_release(a, runs, records, version))
-        .collect()
-}
-
+/// An app's release of `version`: its release page and how the cut it shows went, or `no cut`.
 fn app_release(
     a: &App,
     runs: &[Run],
     records: &HashMap<RunKey, Record>,
     version: &str,
 ) -> AppRelease {
-    let page = release_page::build(a, runs, records, version);
-    let Some(p) = page else {
+    let Some(p) = release_page::build(a, runs, records, version) else {
         return AppRelease {
             app: a.project.clone(),
             state: "no cut".into(),
@@ -325,8 +333,8 @@ fn app_release(
         app: a.project.clone(),
         state,
         level,
-        tag: p.tag.clone(),
         reached_text: shown.map(|s| s.reached_text.clone()).unwrap_or_default(),
+        tag: p.tag.clone(),
         fixers: fixing.join(", "),
         href: release_page::link(&a.project, &p.version).href(),
         page: Some(p),
@@ -408,6 +416,7 @@ pub struct Inputs<'a> {
     /// The version's lab mark ([`mark_of`]).
     pub mark: Option<&'a str>,
     pub runs: &'a [Run],
+    /// The job archive's records of the runs the apps' cuts can draw ([`run_keys`]).
     pub records: &'a HashMap<RunKey, Record>,
     pub feed: Result<Feed, String>,
     pub items: &'a [Item],
@@ -438,20 +447,15 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
         .collect();
     rows.sort_by_key(|r| state_rank(&r.state));
     let cuts: Vec<_> = i.apps.iter().flat_map(|a| cuts_of(a, &want).1).collect();
-    let apps = app_releases(i.apps, i.runs, i.records, &want);
+    let apps: Vec<AppRelease> = i
+        .apps
+        .iter()
+        .map(|a| app_release(a, i.runs, i.records, &want))
+        .collect();
     // A failed cut made no tag, but its app draws a page for it.
     let drawn = apps.iter().any(|a| a.page.is_some());
     if cuts.is_empty() && rows.is_empty() && i.mark.is_none() && !drawn {
         return None;
-    }
-    let mut bar = Bar::default();
-    for r in &rows {
-        match r.state.as_str() {
-            "done" => bar.done += 1,
-            "doing" => bar.doing += 1,
-            "dropped" => bar.dropped += 1,
-            _ => bar.open += 1,
-        }
     }
     let window = i.own.iter().find_map(|l| {
         feed.projects
@@ -479,7 +483,7 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
             &opened
         }),
         due_text: Shown::sub(if due.is_empty() { "no due day" } else { &due }),
-        bar,
+        bar: Bar::of(&rows),
         rows_note: Shown::note_kept(if !rows.is_empty() {
             ""
         } else if errors.is_empty() {
@@ -532,65 +536,6 @@ pub fn read(
     )?;
     page.errors.extend(crate::display::Shown::notes(pr_errors));
     Some(page)
-}
-
-/// The page as text, for the hub TUI: the header and bar, the rows, then each app's cut.
-pub fn lines(p: &Page) -> Vec<String> {
-    let (cut, opened, due, b) = (
-        p.cut_text.full(),
-        p.opened_text.full(),
-        p.due_text.full(),
-        &p.bar,
-    );
-    let mut out = vec![
-        format!("Version {} {}: {}, {cut}", p.project, p.version, p.status),
-        format!(
-            "  opened {opened}  due {due}  rows: {} done, {} doing, {} open, {} dropped",
-            b.done, b.doing, b.open, b.dropped
-        ),
-    ];
-    if !p.rows_note.is_empty() {
-        out.push(format!("  {}", p.rows_note.full()));
-    }
-    for r in &p.rows {
-        let who = if r.assignee.is_empty() {
-            "-".to_string()
-        } else {
-            format!("{} {}", r.assignee, r.assignee_state)
-        };
-        let prs: Vec<String> = r
-            .prs
-            .iter()
-            .map(|c| format!("{} {}", c.pr_ref, c.state).trim().to_string())
-            .collect();
-        out.push(format!(
-            "    {}  {}  {}  {}  {}",
-            r.id,
-            r.state,
-            who,
-            if prs.is_empty() {
-                "-".into()
-            } else {
-                prs.join(", ")
-            },
-            r.title.full()
-        ));
-    }
-    for a in &p.apps {
-        let fixing = if a.fixers.is_empty() {
-            String::new()
-        } else {
-            format!(", fixing: {}", a.fixers)
-        };
-        out.push(format!("  {} {} {}{fixing}", a.app, a.tag, a.state));
-        if !a.reached_text.is_empty() {
-            out.push(format!("    reached {}", a.reached_text.full()));
-        }
-    }
-    for e in &p.errors {
-        out.push(format!("  {e}"));
-    }
-    out
 }
 
 #[cfg(test)]
@@ -725,7 +670,7 @@ mod tests {
             ..red_run("ucp", "v0.0.1", "")
         };
         let p = at(&[&unlined], &[failed], None).expect("a failed cut has a page");
-        assert_eq!(p.apps[0].page.as_ref().unwrap().cuts[0].state, "red");
+        assert_eq!(p.apps[0].state, "red");
         // NEGATIVE CONTROL: unmarked, uncut and unaimed, nothing names it.
         assert!(at(&[&unlined], &[], None).is_none());
     }
@@ -865,7 +810,7 @@ mod tests {
         let shipped = &p.rows[2];
         assert_eq!(shipped.prs[0].state, "merged");
         assert_eq!(shipped.prs[0].url, "https://github.com/o/ucp/pull/12");
-        assert_eq!(shipped.href, "#tasks?q=id:=ucp-1");
+        assert_eq!(shipped.href, "#projects/rows/ucp-1");
         assert_eq!(
             (p.opened_text.text(), p.due_text.text()),
             ("2026-11-18", "2026-11-19")
@@ -958,24 +903,5 @@ mod tests {
             .map(|a| a.project.as_str())
             .collect();
         assert_eq!(names, ["ucp"]);
-    }
-
-    #[test]
-    fn lines_say_the_header_rows_and_each_app() {
-        let cut = app("ucp", "o/ucp", vec![ship("v0.5.3", "0.5.3", 10, false)]);
-        let p = page(&[&cut], &[], Ok(feed()), &[], &[]).unwrap();
-        let l = lines(&p);
-        assert_eq!(l[0], "Version ucp 0.5.3: cut, v0.5.3 t10");
-        assert!(
-            l[1].contains("1 done, 1 doing, 1 open, 0 dropped"),
-            "{}",
-            l[1]
-        );
-        assert!(
-            l.iter()
-                .any(|x| x.contains("ucp-1  done  -  #12  ship menu")),
-            "{l:?}"
-        );
-        assert!(l.iter().any(|x| x == "  ucp v0.5.3 no runs"), "{l:?}");
     }
 }

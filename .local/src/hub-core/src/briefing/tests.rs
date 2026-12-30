@@ -1401,3 +1401,32 @@ fn briefing_detail_facts_are_ui_notes_and_the_document_keeps_its_layout() {
     assert!(json.get("details_markdown").is_none());
     assert_eq!(json["details"].as_array().unwrap().len(), b.details.len());
 }
+
+#[test]
+fn the_api_sends_the_areas_table_head_so_a_phone_draws_row_cards() {
+    let page = NightPage::from(Night::default());
+    let v = serde_json::to_value(&page).unwrap();
+    let roles: Vec<(String, String)> = v["table"]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["key"].as_str().unwrap().into(),
+                c["role"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    let want = [
+        ("area", "lead"),
+        ("state", "status"),
+        ("what", "glance"),
+        ("fix", "glance"),
+        ("details", ""),
+    ];
+    assert_eq!(roles, want.map(|(k, r)| (k.to_string(), r.to_string())));
+    assert!(
+        v["rows"].is_array() && v["since_label"].is_object(),
+        "the night's own fields stay at the top level"
+    );
+}

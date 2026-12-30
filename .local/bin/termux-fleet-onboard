@@ -7,7 +7,7 @@
 #   2. sshd over the tailnet   -> `ssh -p 8022 <phone>` from any fleet machine (key-based)
 #   3. notes-on-phone          -> the notes CLI + sync + widget (delegates to notes-bootstrap)
 #   4. terminal profile        -> theme + row-saving layout (delegates to termux-style)
-#   5. fleet lease shortcuts   -> lease-status and lease-pin widgets (delegates to termux-lease)
+#   5. fleet lease shortcuts   -> lease-status and lease-pin widgets (termux-bins fetches termux-lease, which writes them)
 #
 # Prereqs on the phone (the irreducible manual bit):
 #   - Termux + Termux:Boot installed from the SAME source (F-Droid).
@@ -166,17 +166,17 @@ printf '\nAdd the fleet lease shortcuts (lease-status, lease-pin)? [y/N]: ' >&2
 ask LEASE_ANS
 case "${LEASE_ANS:-N}" in
     [yY]*)
-        # termux-lease asks for the ssh hosts only when stdin is a terminal.
-        if [ ! -x "$HOME/.dotfiles/.local/bin/termux-lease" ]; then
-            say "needs the dotfiles clone: git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles && ~/.dotfiles/.local/bin/termux-lease install"
-        elif has_tty; then
-            "$HOME/.dotfiles/.local/bin/termux-lease" install < /dev/tty || say "no lease shortcuts yet - re-run ~/.dotfiles/.local/bin/termux-lease install"
-        else
-            "$HOME/.dotfiles/.local/bin/termux-lease" install || say "no lease shortcuts yet - re-run ~/.dotfiles/.local/bin/termux-lease install"
-        fi
+        # termux-bins asks for the ssh hosts only when stdin is a terminal, and puts termux-lease in its bin dir.
+        bins="$HOME/.dotfiles/.local/bin/termux-bins" tty=/dev/stdin
+        has_tty && tty=/dev/tty
+        # shellcheck disable=SC2088 # a command for the human to type, ~ and all
+        again='~/.dotfiles/.local/bin/termux-bins termux-lease && ~/.local/bin/termux-lease install'
+        # shellcheck disable=SC2015 # say runs when any step fails, the clone missing included
+        [ -x "$bins" ] && "$bins" termux-lease < "$tty" && "${TERMUX_BINS_DIR:-$HOME/.local/bin}/termux-lease" install \
+            || say "no lease shortcuts yet - run $again (it needs the clone: git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles)"
         ;;
     *) say "skipping lease shortcuts" ;;
 esac
 
 printf '\n\033[32mDone.\033[0m This phone is on the fleet (%s). Termux:Boot keeps it wired across reboots.\n' "$GATUS"
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Bash: bootstrap, first enrollment of a phone: it runs in Termux before the dotfiles clone or any Rust binary exists there | carried by: stays | system: dispatch

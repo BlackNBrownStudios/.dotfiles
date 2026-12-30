@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
-# .claude/settings.json ssh denies: Read and Edit refuse every ssh key shape (any name form, any
+# .claude/fleet/settings.json ssh denies: Read and Edit refuse every ssh key shape (any name form, any
 # subfolder, backups) but leave the ssh config editable. The globs are applied gitignore-style,
 # as Claude Code reads them: `*` stays inside one path segment, `**/` spans zero or more.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  SETTINGS="$BATS_TEST_DIRNAME/../../.claude/settings.json"
+  SETTINGS="$BATS_TEST_DIRNAME/../../.claude/fleet/settings.json"
 }
 
 # denied TOOL PATH -> exit 0 when a `TOOL(//...)` deny rule matches the absolute PATH.

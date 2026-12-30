@@ -1,6 +1,6 @@
 //! Starting an ended session again, for the tools of the crate that ask dispatch to (agent-ask's
-//! reopen on an answer). `start` is still the bash's (lib/start.sh, ported by ar-8003), so this runs
-//! dispatch's own command for it; a caller names what to resume and never the command.
+//! reopen on an answer). `start` reads the entry's environment (start_session: the trainee load and the walk env),
+//! so this runs dispatch's own command for it; a caller names what to resume and never the command.
 
 use super::sys::{last_line, TOOL};
 use crate::ask::sys::{run, Opt};

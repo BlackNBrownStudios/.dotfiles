@@ -18,6 +18,12 @@ pub fn usd_opt(c: Option<f64>) -> String {
     c.map_or("-".into(), usd)
 }
 
+/// Dollars to a fixed `places` at any size (`$0.123`, `$1234.50`), `-` for none: a table column
+/// whose width must not change with the amount. `+ 0.0` reads an empty sum's `-0` as `$0.00`.
+pub fn usd_places(c: Option<f64>, places: usize) -> String {
+    c.map_or("-".into(), |c| format!("${:.places$}", c + 0.0))
+}
+
 /// Dollars at a size that does not claim more than an estimate knows: cents only under $10,
 /// thousands separated.
 pub fn usd_est(v: f64) -> String {
@@ -118,6 +124,32 @@ pub fn age(secs: i64) -> String {
     }
 }
 
+/// Idle minutes as tmux rows show them: minutes, then hours, then whole days from a day up.
+pub fn idle_min(min: i64) -> String {
+    match min {
+        m if m < 60 => format!("{m}m"),
+        m if m < 1440 => format!("{}h", m / 60),
+        m => format!("{}d", m / 1440),
+    }
+}
+
+/// An age that names under a minute and counts weeks past a week: `now`, `9m`, `3h`, `2d`, `5w`,
+/// as the sessions tables print it.
+pub fn age_weeks(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 60 => "now".into(),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s if s < 604_800 => format!("{}d", s / 86_400),
+        s => format!("{}w", s / 604_800),
+    }
+}
+
+/// A ratio as a whole percent, or - when it is unread.
+pub fn pct(v: Option<f64>) -> String {
+    v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))
+}
+
 /// The noun for `n`: `fix` for one, else its own plural (`fixes`), for text that puts words
 /// between the number and the noun (`3 beta checks`).
 pub fn noun<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
@@ -155,6 +187,10 @@ mod tests {
         assert_eq!(usd_opt(None), "-");
         assert_eq!(usd_est(9.5), "$9.50");
         assert_eq!(usd_est(12_345.0), "$12,345");
+        assert_eq!(usd_places(Some(0.1234), 3), "$0.123");
+        assert_eq!(usd_places(Some(1234.5), 2), "$1234.50");
+        assert_eq!(usd_places(Some(-0.0), 2), "$0.00");
+        assert_eq!(usd_places(None, 2), "-");
     }
 
     #[test]
@@ -178,6 +214,9 @@ mod tests {
         assert_eq!(age(300), "5m");
         assert_eq!(age(7200), "2h");
         assert_eq!(age(3 * 86400), "3d");
+        assert_eq!(idle_min(59), "59m");
+        assert_eq!(idle_min(1439), "23h");
+        assert_eq!(idle_min(1440), "1d");
         assert_eq!(tenth_hours(5400.0), "1.5h");
         assert_eq!(tenth_hours(7200.0), "2h");
         assert_eq!(tenth_hours(2670.0), "45m");

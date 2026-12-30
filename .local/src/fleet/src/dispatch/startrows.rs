@@ -1,10 +1,10 @@
-//! start.sh and queue.sh's depth 1 that read an item or a row (plan P216): the harness a start
+//! The start and queue.sh's depth 1 that read an item or a row (plan P216): the harness a start
 //! runs, the units it holds, the restart of a started row, the lane record of a pick, the session
 //! item a failed job files, a doc+ask row's brief, and why a pick round stopped. The tmux, ssh and
 //! agent-queue writes around them stay bash.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); an item op reads the item on stdin:
-//! start-opens [--harness H --origin O]   `<harness>\x1f<origin>` a start of the item records, each the caller's word, else its default (start.sh)
+//! start-opens [--harness H --origin O]   `<harness>\x1f<origin>` a start of the item records, each the caller's word, else its default (startfresh.rs)
 //! item-units                             the run units the item's start holds: 2 for heavy, else 1 (queue.sh, hosts.sh)
 //! pick-stop --why W --started N [--unrouted 1 --no-room T --quiet 1 --full 1 --falls 1]   `<act>\x1f<why>` of a round no pick could add to; stdin the NO_ROUTE entries (queue.sh pick_stop)
 //! no-route-list                          the NO_ROUTE entries on stdin as one clause, the first three and a count of the rest (queue.sh)
@@ -30,7 +30,7 @@ pub(crate) fn awaiting_line(it: &Value) -> Option<String> {
 /// The `origin:` a start records when its caller names none: `hand` only for the human, since it lends
 /// the session their trust (agent-core caller.rs). An agent's own start, or one whose caller cannot be
 /// read, is a `run`.
-fn start_origin(caller: &Caller) -> &'static str {
+pub(super) fn start_origin(caller: &Caller) -> &'static str {
     if caller.human() {
         "hand"
     } else {
@@ -169,7 +169,7 @@ pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str)
     let tags = match it.or("tags", &Value::Null) {
         Value::Str(t) => t
             .split(' ')
-            .filter(|t| !t.is_empty() && !t.starts_with("at:"))
+            .filter(|t| !t.is_empty() && !crate::queue::gatetag::is_time(t))
             .collect::<Vec<_>>()
             .join(" "),
         _ => String::new(),

@@ -1,0 +1,6 @@
+termux-lease - see and move the fleet lease from the phone, through a fleet machine.
+
+  termux-lease status    who holds the fleet lease: `fleet-lease status` on the first host that answers
+  termux-lease pin       pick a host from `fleet-lease homes` (or type one), confirm, and run
+                         `fleet-lease pin <host>` there; the human's emergency switch (docs/phone.md)
+  termux-lease install   write the Termux:Widget shortcuts lease-status and lease-pin

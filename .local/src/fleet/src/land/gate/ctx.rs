@@ -90,6 +90,7 @@ impl Ctx {
             } else {
                 Forge::Forgejo
             }),
+            unproven: Some(ran_unproven(&self.of("trainee"), &self.of("agent"))),
             ..Facts::default()
         }
     }
@@ -215,13 +216,34 @@ impl Ctx {
         r
     }
 
+    /// [`Ctx::op_ran`] on another PR, OF its `--pr --repo --fj --pr-ref`, with each of ENV set while it runs: the
+    /// overlay gate asks whether the item's private PR can land now.
+    pub fn op_about(
+        &self,
+        of: [&str; 4],
+        (op, flags, words): (&str, &[&str], &[&str]),
+        env: &[(&'static str, &str)],
+    ) -> Ran {
+        let call = env
+            .iter()
+            .fold(self.call_of(of, op, flags, words), |c, (k, v)| c.env(k, v));
+        let r = call.run();
+        crate::signals::stop_if_caught();
+        r
+    }
+
     /// OP's call, with those of the landing's own flags it takes: fj-detect runs before the PR's repo is known.
     fn op_call(&self, op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let own = [&self.pr, &self.repo, &self.fj, &self.pr_ref];
+        let own = [&self.pr, &self.repo, &self.fj, &self.pr_ref].map(String::as_str);
+        self.call_of(own, op, flags, words)
+    }
+
+    /// OP's call with those of the PR flags OF it takes.
+    fn call_of(&self, of: [&str; 4], op: &str, flags: &[&str], words: &[&str]) -> Call {
         let mut args = vec![op];
-        for (flag, value) in PR_FLAGS.iter().zip(own) {
+        for (flag, value) in PR_FLAGS.iter().zip(of) {
             if crate::land::cli::takes(op, flag) {
-                args.extend([*flag, value.as_str()]);
+                args.extend([*flag, value]);
             }
         }
         args.extend(flags);
@@ -485,9 +507,27 @@ pub fn git_ok(args: &[&str]) -> bool {
     git(args).is_ok()
 }
 
+/// Whether the item's own run is its trainee's: `trainee:` names the pair (`<harness>:<model>`) and the item is still on
+/// that harness. A reject or a send-back puts it on claude and keeps `trainee:` (row_why reads it), so claude's redo is
+/// no unproven run.
+fn ran_unproven(trainee: &str, agent: &str) -> bool {
+    trainee
+        .split_once(':')
+        .is_some_and(|(harness, _)| !agent.is_empty() && harness == agent)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_trainees_own_run_is_unproven() {
+        assert!(ran_unproven("opencode:go/glm", "opencode"));
+        // NEGATIVE CONTROL: claude's redo after a reject, no trainee, an unread agent
+        assert!(!ran_unproven("opencode:go/glm", "claude"));
+        assert!(!ran_unproven("", "opencode"));
+        assert!(!ran_unproven("opencode:go/glm", ""));
+    }
 
     #[test]
     fn a_killed_program_answers_no_exit_of_its_own() {

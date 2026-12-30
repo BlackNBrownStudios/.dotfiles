@@ -432,10 +432,10 @@ def vocab_words(src):
 
 COMMENT = re.compile(r"^\s*(#|//)")
 QUOTED = re.compile(r'"([^"\\\n]*)"|\'([^\'\\\n]*)\'')
-# A pair `("bug", "fix")` maps another word to a word, and a word after then or else is one branch of a
-# classifier: neither is a list of the fact's words.
+# A pair `("bug", "fix")` maps another word to a word, and a word after then, else or a Rust match
+# arm's `=>` is one branch of a classifier: neither is a list of the fact's words.
 PAIR = re.compile(r'^\s*\(\s*"([^"]*)"\s*,\s*"[^"]*"\s*\),?\s*$')
-BRANCH = re.compile(r"\b(then|else)\s*\(?\s*$")
+BRANCH = re.compile(r"(\b(then|else)|=>)\s*\(?\s*$")
 
 
 # A line whose quoted strings are mostly other names (a table's column roster that names `epic` and

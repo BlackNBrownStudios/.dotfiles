@@ -749,7 +749,7 @@ fn tag_findings(n: usize, tags: &[String], line: &str) -> Vec<String> {
             out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));
         }
     }
-    let owners = crate::agent_sheet::owner_words(line);
+    let owners = agent_core::rows::owner_words(line);
     if owners.len() > 1 {
         out.push(format!("line {n}: {} #owner/ tags, keep one", owners.len()));
     }
@@ -921,7 +921,7 @@ pub(crate) fn untriaged_finding(content: &str, today: chrono::NaiveDate) -> Opti
     }
     let first = rows.first()?;
     Some(format!(
-        "{} untriaged open row(s) with no #urgent, #high, #normal or #low, {old} older than a day (first: line {first}; `agentctl-inbox-triage --backlog --priority` ranks them)",
+        "{} untriaged open row(s) with no #urgent, #high, #normal or #low, {old} older than a day (first: line {first}; `notes inbox-triage --priority` ranks them)",
         rows.len()
     ))
 }

@@ -253,23 +253,30 @@ fn listed(dir: &Path) -> i32 {
         .stdin(Stdio::null()))
 }
 
-/// `budget <global|repo|memory>`: the context budget in bytes, from the file the guard reads
-/// (`.config/context-budget/budget.conf` of this binary's checkout), the one home of those numbers.
+/// `budget <global|repo|memory>`: the context budget in bytes ([`context_budget`]).
 fn budget(kind: &str) -> i32 {
-    let conf = crate::front::local()
-        .map(|l| l.join("../.config/context-budget/budget.conf"))
-        .unwrap_or_default();
-    let Ok(text) = std::fs::read_to_string(conf) else {
+    let Some(vals) = context_budget(kind) else {
         return 2;
     };
-    let key = format!("CONTEXT_BUDGET_{}=", kind.to_uppercase());
-    let vals: String = text
-        .lines()
-        .filter_map(|l| l.strip_prefix(key.as_str()))
-        .map(|v| format!("{v}\n"))
-        .collect();
-    put(&vals);
+    put(&vals.iter().map(|v| format!("{v}\n")).collect::<String>());
     0
+}
+
+/// Each `CONTEXT_BUDGET_<KIND>=` value in `.config/context-budget/budget.conf` of this binary's
+/// checkout, the one home of those numbers (read here and by `agent-core context-guard`); None when
+/// the file cannot be read.
+pub fn context_budget(kind: &str) -> Option<Vec<String>> {
+    let conf = crate::front::local()
+        .map(|l| l.join("../.config/context-budget/budget.conf"))
+        .ok()?;
+    let text = std::fs::read_to_string(conf).ok()?;
+    let key = format!("CONTEXT_BUDGET_{}=", kind.to_uppercase());
+    Some(
+        text.lines()
+            .filter_map(|l| l.strip_prefix(key.as_str()))
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// `project_release_version <project>`: `v<version>` of its newest shipped tag, else nothing.

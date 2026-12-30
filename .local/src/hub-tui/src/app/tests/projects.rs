@@ -931,7 +931,9 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     assert!(sc.contains("step 3 failed"), "{sc}");
     a.handle(Msg::Log(gen + 9, Ok("stale".into())));
     assert!(!screen(&mut a, 110, 40).contains("stale"));
+    let key = a.ci.selected(a.builds.as_ref().unwrap()).unwrap().key();
     let opened = |title: &str| hub_core::run_detail::RunDetail {
+        key: key.clone(),
         title: hub_core::display::Shown::name(title),
         header: hub_core::display::Shown::sub("end to end 46m | complete"),
         coverage_state: "complete".into(),
@@ -1004,7 +1006,7 @@ fn infra_runs_shows_every_run_and_counts_a_red_and_tests_its_note() {
     let s = screen(&mut a, 160, 80);
     assert!(s.contains("[Runs 1]") || s.contains("[Runs 2]"), "{s}");
     assert!(
-        s.contains("RUNS  3 runs in 30 days: 0 running, 1 queued, 1 red"),
+        s.contains("RUNS (3)  3 runs in 30 days: 0 running, 1 queued, 1 red"),
         "{s}"
     );
     assert!(s.contains("dotfiles"), "a run of no release is listed: {s}");
@@ -1027,7 +1029,7 @@ fn enter_on_infra_runs_opens_the_runs_table_and_t_is_no_key() {
     assert_eq!(a.infra_open, Some(Opened::Runs));
     let s = screen(&mut a, 120, 30);
     assert!(
-        s.contains("Runs  3 runs in 30 days") && s.contains("RELEASE"),
+        s.contains("RUNS (3)  3 runs in 30 days") && s.contains("release"),
         "{s}"
     );
     press(&mut a, KeyCode::Char('j'));

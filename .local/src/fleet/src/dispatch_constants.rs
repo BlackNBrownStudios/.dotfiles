@@ -23,8 +23,6 @@ pub const DISPATCH_PROVIDER_HOLD_MIN: i64 = 60;
 pub const DISPATCH_STARVED_MIN: i64 = 60;
 // mechanism: fixed repeat-move count that identifies a flapping item.
 pub const DISPATCH_FLAP_MOVES: i64 = 3;
-// mechanism: fixed grace for a PR waiting only on its re-gate.
-pub const DISPATCH_REGATE_HOURS: i64 = 12;
 // mechanism: fixed lookback for landed items shown to the judge.
 pub const DISPATCH_TWIN_DAYS: i64 = 14;
 // mechanism: fixed title-word overlap for a near-item candidate.
@@ -47,7 +45,7 @@ pub const DISPATCH_HOST_DEAD: i64 = 1800;
 pub const DISPATCH_ASK_FRESH_H: i64 = 24;
 pub const DISPATCH_LANE_FLOOR: &str = "sonnet";
 // The bound on each of a start's two store syncs (the push here, the pull on the worker), its wait on the
-// sync lock included, so a slow remote holds a pass about two minutes at most (worker_store_pull).
+// sync lock included, so a slow remote holds a pass about two minutes at most (startfresh.rs worker_pull).
 // measured: a full sync 8 to 16 s on the busy fleet home (2026-12-02), p99 16s
 // mechanism: a bound on one sync, near four times its measured p99
 pub const WORKER_PULL_SECS: i64 = 60;
@@ -142,7 +140,6 @@ const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     ),
     (stringify!(DISPATCH_STARVED_MIN), &DISPATCH_STARVED_MIN),
     (stringify!(DISPATCH_FLAP_MOVES), &DISPATCH_FLAP_MOVES),
-    (stringify!(DISPATCH_REGATE_HOURS), &DISPATCH_REGATE_HOURS),
     (stringify!(DISPATCH_TWIN_DAYS), &DISPATCH_TWIN_DAYS),
     (stringify!(DISPATCH_TWIN_MIN), &DISPATCH_TWIN_MIN),
     (stringify!(DISPATCH_TWIN_TOP), &DISPATCH_TWIN_TOP),

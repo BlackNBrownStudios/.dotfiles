@@ -16,7 +16,7 @@ setup() {
   tmux_passthrough_shim
 
   SRV=hub
-  WD="$REPO_ROOT/.local/src/tmux/wind-down.sh"
+  WD="$REPO_ROOT/.local/bin/wind-down"
   AQ="$REPO_ROOT/.local/bin/agent-queue"
   # The world manifests, where tmux-close reads them by default.
   mkdir -p "$HOME/.config" "$HOME/.dotfiles"
@@ -53,9 +53,9 @@ closed() { timeout 10 "$REAL_TMUX" -L "$SRV" wait-for closed || fail "no window 
 # wind_down <window> [--session]: arm in that window, then fire as the Stop hook does.
 wind_down() {
   local w="$1"; shift
-  in_window "$w" bash "$WD" arm "$@" || fail "arm failed"
+  in_window "$w" "$WD" arm "$@" || fail "arm failed"
   # No session id, so the sentinel is keyed by project alone (CLAUDE_PROJECT_DIR's basename).
-  in_window "$w" bash "$WD" fire "$HOME/.agent/spin-down/dotfiles.request" || fail "fire failed"
+  in_window "$w" "$WD" fire "$HOME/.agent/spin-down/dotfiles.request" || fail "fire failed"
 }
 
 @test "closing the shepherd window closes that window only" {

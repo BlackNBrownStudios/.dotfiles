@@ -86,7 +86,8 @@ impl Ran {
     }
 }
 
-/// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet.
+/// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet. A test's held
+/// script answers it as it answers `crate::output` (test_util::calls).
 pub fn run(words: &[&str], o: &Opt) -> Ran {
     let Some((prog, args)) = words.split_first() else {
         return Ran::none(EX_NO_RUN);
@@ -116,6 +117,10 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         } else {
             Stdio::inherit()
         });
+    #[cfg(test)]
+    if let Some(o) = crate::test_util::calls::ran(&mut cmd) {
+        return ran_of(o);
+    }
     let Ok(mut child) = crate::spawn(&mut cmd) else {
         return Ran::none(EX_NO_RUN);
     };
@@ -130,20 +135,20 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
     if let Some(t) = feeder {
         let _ = t.join();
     }
-    match done {
-        Ok(o) => {
-            use std::os::unix::process::ExitStatusExt;
-            Ran {
-                code: o
-                    .status
-                    .code()
-                    .or_else(|| o.status.signal().map(|s| 128 + s))
-                    .unwrap_or(1),
-                out: String::from_utf8_lossy(&o.stdout).into_owned(),
-                err: String::from_utf8_lossy(&o.stderr).into_owned(),
-            }
-        }
-        Err(_) => Ran::none(EX_NO_RUN),
+    done.map_or(Ran::none(EX_NO_RUN), ran_of)
+}
+
+/// A finished child's exit (128 plus the signal that killed it), stdout and stderr.
+fn ran_of(o: std::process::Output) -> Ran {
+    use std::os::unix::process::ExitStatusExt;
+    Ran {
+        code: o
+            .status
+            .code()
+            .or_else(|| o.status.signal().map(|s| 128 + s))
+            .unwrap_or(1),
+        out: String::from_utf8_lossy(&o.stdout).into_owned(),
+        err: String::from_utf8_lossy(&o.stderr).into_owned(),
     }
 }
 
@@ -364,32 +369,46 @@ fn parse_defaults(text: &str, mut known: Vec<(String, String)>) -> Vec<(String, 
     out
 }
 
-/// The `agent-queue ask-holds` read: the items held behind an ask, and whether the read worked.
+/// The `agent-queue ask-holds` read: the items held behind an ask, the items carrying one as their merge
+/// ask, and whether the read worked.
 /// An empty read must not show every queue-held ask as free, so a closer with no human acts only
 /// when `read` is true.
 pub struct Queue {
     pub read: bool,
     /// `(slug, ask id, releasing options)` each.
     pub holds: Vec<(String, String, String)>,
+    /// `(slug, ask id)` each: an item that records the ask as its `merge_ask`, so it carries the answer
+    /// (dispatch reads the approve from the ask) without being held on it.
+    pub carries: Vec<(String, String)>,
 }
 
 impl Queue {
     fn load(queue_cmd: &str) -> Queue {
         let r = run(&with(queue_cmd, &["ask-holds"]), &Opt::quiet());
-        let holds = r
-            .out
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| {
-                let mut c = l.splitn(3, '\t');
-                let mut next = || c.next().unwrap_or("").to_string();
-                (next(), next(), next())
-            })
-            .collect();
+        let (mut holds, mut carries) = (Vec::new(), Vec::new());
+        for l in r.out.lines().filter(|l| !l.is_empty()) {
+            let mut c = l.splitn(4, '\t');
+            let mut next = || c.next().unwrap_or("").to_string();
+            let (slug, ask, opts, kind) = (next(), next(), next(), next());
+            if kind == "merge_ask" {
+                carries.push((slug, ask));
+            } else {
+                holds.push((slug, ask, opts));
+            }
+        }
         Queue {
             read: r.ok(),
             holds,
+            carries,
         }
+    }
+
+    /// The item that carries ask `id`'s answer as its merge ask, if one does.
+    pub fn carrier(&self, id: &str) -> Option<&str> {
+        self.carries
+            .iter()
+            .find(|(_, a)| a == id)
+            .map(|(slug, _)| slug.as_str())
     }
 
     /// Whether an active queue item is held behind ask `id`.
@@ -508,6 +527,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_finished_child_reads_its_exit_or_128_plus_its_signal() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = |raw| std::process::Output {
+            status: std::process::ExitStatus::from_raw(raw),
+            stdout: b"o".to_vec(),
+            stderr: b"e".to_vec(),
+        };
+        let r = ran_of(out(3 << 8));
+        assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (3, "o", "e"));
+        assert_eq!(ran_of(out(9)).code, 137, "killed by signal 9");
+    }
+
+    #[test]
     fn defaults_fill_paths_and_earlier_keys_and_keep_quoted_edge_spaces() {
         let paths = vec![("home".to_string(), "/h".to_string())];
         let got = parse_defaults(
@@ -551,9 +583,13 @@ mod tests {
         let q = Queue::load(&logging_stub(
             &s.0,
             0,
-            "fix-menu\tK1\tyes|go\nship\tK1\t\nother\tK12\tok\n",
+            "fix-menu\tK1\tyes|go\nship\tK1\t\nother\tK12\tok\nreview\tM1\t\tmerge_ask\n",
         ));
         assert!(q.read);
+        // A merge ask's item carries it and is not held on it.
+        assert_eq!(q.carrier("M1"), Some("review"));
+        assert!(!q.waits("M1") && q.carrier("K1").is_none());
+        assert_eq!(q.holds.len(), 3);
         assert!(q.waits("K1") && q.waits("K12"));
         assert!(!q.waits("K") && !q.waits("fix-menu"));
         assert_eq!(q.holds[1], ("ship".into(), "K1".into(), String::new()));

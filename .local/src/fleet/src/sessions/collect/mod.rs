@@ -66,8 +66,6 @@ pub struct Cfg<'a> {
     pub plans: &'a str,
     /// EDIT_TOOLS_RE.
     pub edit_re: &'a str,
-    /// FLEET_TRAIN_DRIVERS.
-    pub drivers: &'a str,
     /// FLEET_GATE_LOGS.
     pub logs: &'a str,
     /// fleet-assess.
@@ -280,8 +278,8 @@ fn held_asks(v: &Value) -> Vec<String> {
         .as_str()
         .unwrap_or("")
         .split_whitespace()
-        .filter_map(|t| t.strip_prefix("ask:"))
-        .map(|id| format!("{}\t{sessions}", id.split('=').next().unwrap_or("")))
+        .filter_map(crate::queue::gatetag::ask_id)
+        .map(|id| format!("{id}\t{sessions}"))
         .collect()
 }
 
@@ -702,7 +700,7 @@ mod tests {
             health: "GREEN",
             consent: "-",
         };
-        let [_, wait] = landing::pr_wait(&q.row("a"), &pr, "", "", &base);
+        let wait = landing::pr_wait(&q.row("a"), &pr, "", &base);
         assert_eq!(wait, "failed validate-a-1");
     }
 

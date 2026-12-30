@@ -198,15 +198,21 @@ fn a_line_filed_as_written_never_folds() {
         to: None,
         details: Vec::new(),
     };
-    assert_eq!(dup_target(&as_is, true, None, &b, &line(&typed)), None);
+    assert_eq!(dup_target(&as_is, true, None, &b, &line(&typed), &[]), None);
     let as_rows = How::Rows {
         texts: vec![ROWS[1].to_string()],
         to: None,
         details: Vec::new(),
     };
     assert_eq!(
-        dup_target(&as_rows, false, None, &b, &line(&typed)).as_deref(),
+        dup_target(&as_rows, false, None, &b, &line(&typed), &[]).as_deref(),
         Some("sc-4"),
         "the same line given a title folds"
+    );
+    let own = ["sc-4".to_string()];
+    assert_eq!(
+        dup_target(&as_rows, false, None, &b, &line(&typed), &own),
+        None,
+        "never into the row its own session works"
     );
 }

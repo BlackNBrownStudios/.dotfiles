@@ -2,6 +2,7 @@
 //! tags of an item outside queued/, which the listing judges no hold for (ar-12197).
 
 use super::{item_grant_names, run};
+use crate::queue::gatetag;
 
 /// hold_pending asked of the agent-hold at `bin`, with no evaluator: who holds `res` and why, or
 /// nothing once it is free or grants one of `names`. A check that fails holds.
@@ -22,17 +23,17 @@ pub(super) fn pending(bin: &str, res: &str, names: &str) -> String {
     }
 }
 
-/// resource_held: the first hold:<resource> tag of `tags` that holds the item at `file` now, as
+/// resource_held: the first hold gate (`hold/<resource>`, or `hold:` as items written before P4 say) of `tags` that holds the item at `file` now, as
 /// `<tag> (<who holds it and why>)`, the words tag_hold gives a queued item; None while each is free or
 /// grants the item (its grant names, one check a tag). For a reader with no evaluator and an item
 /// outside queued/, which the listing judges no hold for: dispatch's parked-PR owner (ar-12197).
 pub fn resource_held(bin: &str, tags: &str, file: &str) -> Option<String> {
     let mut names: Option<String> = None;
     tags.split_whitespace()
-        .filter(|t| t.len() > 5 && t.starts_with("hold:"))
-        .find_map(|t| {
+        .filter_map(|t| Some((t, gatetag::hold_res(t)?)))
+        .find_map(|(t, res)| {
             let names = names.get_or_insert_with(|| item_grant_names(file));
-            let why = pending(bin, &t[5..], names);
+            let why = pending(bin, &res, names);
             (!why.is_empty()).then(|| format!("{t} ({why})"))
         })
 }

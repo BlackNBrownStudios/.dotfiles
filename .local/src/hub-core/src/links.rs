@@ -27,8 +27,10 @@ pub enum Kind {
     SessionsView,
     /// An agent-queue item, by its slug.
     Queue,
-    /// A board row, task or epic, by its id (`ar-1494`): the Tasks table filtered to exactly that
-    /// id. The default chip lists the row it names, an open epic too (`tasks::Row`'s `PIN`).
+    /// A board row, task or epic, by its id (`ar-1494`): the address of its page,
+    /// `#projects/rows/<id>` on Projects' list inner tab, read by `task_page`. Until a surface
+    /// draws that page, agent-web and the hub TUI open the Tasks table filtered to exactly that
+    /// id (`id:=<id>`), which also stays the web's search for it.
     Row,
     /// The rows under an epic, by the epic's id: the Tasks table filtered to its `of/<id>` tag.
     Children,
@@ -144,6 +146,12 @@ pub const PAGES: &[Page] = &[
         word: "sessions",
         inner: "sessions",
     },
+    Page {
+        kind: Kind::Row,
+        tab: "projects",
+        word: "rows",
+        inner: "list",
+    },
 ];
 
 /// A page's old word, still read so a saved link or a `hub tab` habit lands on the page; nothing
@@ -221,10 +229,7 @@ impl Link {
             Kind::Tab => format!("#{seg}"),
             Kind::Project => format!("#projects/{seg}"),
             Kind::Queue => format!("#flow/{seg}"),
-            // `id:ar-1` alone would match `ar-10`.
-            Kind::Row => format!("#tasks?q=id:={seg}"),
-            // Every lane's rows: Tasks opens on `mine`, and an epic's rows are mostly the agents'.
-            Kind::Children => format!("#tasks?q=tag:=of/{seg}&s=all"),
+            Kind::Children => format!("#tasks?q=tag:=of/{seg}"),
             Kind::Alert => format!("#alerts/{seg}"),
             // ci.js's runs table keys its view with `b` (`bq`); `pr:=` is exact, so #1 is not #10.
             Kind::PrRuns => format!("#infra/runs?bq=pr:={seg}"),
@@ -263,7 +268,8 @@ impl Link {
             | Kind::App
             | Kind::Version
             | Kind::Runner
-            | Kind::Session => {
+            | Kind::Session
+            | Kind::Row => {
                 unreachable!("in PAGES")
             }
         }
@@ -286,7 +292,6 @@ impl Link {
             }
             Kind::Project => ("projects", id.clone()),
             Kind::Queue => ("flow", id.clone()),
-            Kind::Row => ("tasks", format!("id:={id}")),
             Kind::Children => ("tasks", format!("tag:=of/{id}")),
             Kind::Alert => ("alerts", String::new()),
             Kind::PrRuns => ("infra", format!("runs pr:={id}")),
@@ -323,7 +328,8 @@ impl Link {
             | Kind::App
             | Kind::Version
             | Kind::Runner
-            | Kind::Session => {
+            | Kind::Session
+            | Kind::Row => {
                 unreachable!("in PAGES")
             }
         })
@@ -582,12 +588,12 @@ mod tests {
         );
         assert_eq!(
             both(Kind::Row, "ar-455"),
-            ("#tasks?q=id:=ar-455".into(), a("tasks", "id:=ar-455"))
+            ("#projects/rows/ar-455".into(), a("projects", "rows/ar-455"))
         );
         assert_eq!(
             both(Kind::Children, "ar-1282"),
             (
-                "#tasks?q=tag:=of/ar-1282&s=all".into(),
+                "#tasks?q=tag:=of/ar-1282".into(),
                 a("tasks", "tag:=of/ar-1282")
             )
         );
@@ -688,7 +694,7 @@ mod tests {
         );
         assert_eq!(
             Link::to(Kind::Row, "a&q=x #y").href(),
-            "#tasks?q=id:=a%26q%3Dx%20%23y"
+            "#projects/rows/a%26q%3Dx%20%23y"
         );
         assert_eq!(Link::tab("nope").tab_args(), None, "no such tab");
     }

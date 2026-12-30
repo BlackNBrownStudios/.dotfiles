@@ -1,5 +1,5 @@
 //! `## Waiting` (plan ar-10439 P1): a row held there keeps its id, its brief and its twin check,
-//! stays off the board's rows, lists with `--all`, and goes back to Tasks once it is started or closed.
+//! stays off the board's rows and in its count, lists with `--all`, and goes back to Tasks once it is started or closed.
 
 use super::{agent, ok, Home, CHECK, GOAL};
 use serde_json::Value;
@@ -70,7 +70,12 @@ fn a_waiting_row_keeps_its_id_brief_and_twin_and_stays_off_the_board_rows() {
     let v = h.feed(&[]);
     assert_eq!(ids_of(&v["rows"]), ["dm-2"], "{}", h.sheet());
     assert!(v.get("waiting").is_none(), "{v}");
+    // Counted all the same, so the open total leaves no row out.
+    assert_eq!(v["totals"]["agent"], 2, "{v}");
+    assert_eq!(v["totals"]["board"]["open"], 2, "{v}");
+    assert_eq!(v["projects"][0]["agent_open"], 2, "{v}");
     let v = h.feed(&["--waiting"]);
+    assert_eq!(v["totals"]["agent"], 2, "listed or not, one count: {v}");
     assert_eq!(ids_of(&v["rows"]), ["dm-2"]);
     assert_eq!(ids_of(&v["waiting"]), ["dm-1"], "{v}");
     assert_eq!(v["waiting"][0]["section"], "waiting");

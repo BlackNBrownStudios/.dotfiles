@@ -5,7 +5,7 @@
 # nothing to assert against a stub: `set-option -w` and `show-options -w` are the storage
 # layer, and faking them would only test the fake.
 #
-# The `protected` verb is the reason this file matters most. wind-down.sh:174 asks it what
+# The `protected` verb is the reason this file matters most. wind-down:174 asks it what
 # NOT to kill. It fails OPEN: has_tag on a missing option is simply false, so any drift
 # between the tag a user sets and the option `protected` reads means a pinned window is
 # reaped anyway, on a timer, silently.
@@ -13,7 +13,7 @@
 # (cleanup.sh and stale-detector.sh were the other two consumers. Both were deleted once it
 # turned out they were reachable only from launcher.sh and dashboard.sh, which were
 # themselves bound only by commented-out lines in .tmux.conf. The kill path that survives
-# is wind-down.sh.)
+# is wind-down.)
 
 setup() {
   load '../vendor/bats-support/load'

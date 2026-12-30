@@ -19,7 +19,7 @@
 # Terminal, editor, desktop
 work-machine/tmux.conf -> .tmux.conf
 # The fleet's tmux scripts stay off: world, worktree, tag, scratch and fleet panel code
-.local/src/tmux/ :!.local/src/tmux/servers.sh :!.local/src/tmux/worlds.sh :!.local/src/tmux/worktree.sh :!.local/src/tmux/lib/ :!.local/src/tmux/tags.sh :!.local/src/tmux/scratch.sh :!.local/src/tmux/close.sh :!.local/src/tmux/wind-down.sh :!.local/src/tmux/sessionizer.sh :!.local/src/tmux/fleet.sh :!.local/src/tmux/projects.sh :!.local/src/tmux/questions.sh :!.local/src/tmux/pr-viewer.sh :!.local/src/tmux/claude-status.sh
+.local/src/tmux/ :!.local/src/tmux/worktree.sh :!.local/src/tmux/lib/ :!.local/src/tmux/tags.sh :!.local/src/tmux/sessionizer.sh
 .local/bin/rgs
 .local/bin/keys
 .config/kitty/
@@ -39,11 +39,12 @@ work-machine/tmux.conf -> .tmux.conf
 .local/bin/work-deploy
 
 # Claude Code: the core rules and settings (hooks: large-read-guard and failed-output-note), and the generic skills
-.claude/core/CLAUDE.md -> .claude/CLAUDE.md
-.claude/core/settings.json -> .claude/settings.json
-# The hooks this repo's own .claude/settings.json calls when Claude works in ~/.dotfiles, less the wind-down Stop hook
-.claude/hooks/ :!.claude/hooks/stop-post.d/95-wind-down.sh
-.local/bin/review-findings
+work-machine/CLAUDE.md -> .claude/CLAUDE.md
+.claude/settings.json
+# The hooks .claude/settings.json calls, and the lib they import; the fleet file and its hooks stay off
+.claude/hooks/large-read-guard.py
+.claude/hooks/failed-output-note.py
+.claude/hooks/hooklib.py
 .claude/skills/ops/debug -> .claude/skills/debug
 .claude/skills/ops/gh-workflows -> .claude/skills/gh-workflows
 .claude/skills/workstreams/final-pass -> .claude/skills/final-pass

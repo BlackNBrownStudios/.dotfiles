@@ -525,7 +525,7 @@ mod tests {
         // with a sibling-repo PR open and red.
         for b in [
             "PR acme/widgets#2913 open, CI FAIL",
-            "PR owner/repo#9 open, waiting on its train",
+            "PR owner/repo#9 open, waiting on GitHub's merge queue",
             "PR #9 open, CI FAIL",
             "unlanded work in /w/repo2: PR #9 open, CI FAIL",
             "unlanded work in /w/repo2: PR o/r#9 open, CI FAIL",

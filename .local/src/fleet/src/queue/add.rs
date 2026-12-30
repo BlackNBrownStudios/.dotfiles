@@ -14,7 +14,7 @@ use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
-use super::{takes, writers};
+use super::{gatetag, takes, writers};
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::front;
 use crate::store::caller::Caller;
@@ -35,7 +35,7 @@ const DESK_START_MIN: &str = "10"; // mechanism: the hold world's --desk-start-m
 /// A --running add with this caller: whose kind, item, session and tool decide its pulls.
 impl Caller {
     /// The human, in an interactive Claude session (not a terminal).
-    fn human_session(&self) -> bool {
+    pub fn human_session(&self) -> bool {
         self.human() && self.claude && !self.headless
     }
 
@@ -64,11 +64,19 @@ impl Caller {
         from == "human" && self.human() && self.item.is_empty()
     }
 
-    /// The `from` of a --running record that names no --from or --want (ar-4154).
-    fn running_from(&self) -> String {
-        if !self.item.is_empty() {
-            format!("item:{}", self.item)
-        } else if !self.session.is_empty() {
+    /// The `from` of a --running record that names no --from or --want (ar-4154): the claude found
+    /// above the caller, else the ids `fleet-host-run` forwards (`env_session`, `env_item`), since a
+    /// worker's process tree shows no claude above sshd (ar-11257). As in [`Caller::who`], they only
+    /// ever name a session, never clear one.
+    fn running_from(&self, env_session: &str, env_item: &str) -> String {
+        let (item, session) = if self.claude {
+            (self.item.clone(), self.session.clone())
+        } else {
+            (self.works(env_item), self.who(env_session, ""))
+        };
+        if !item.is_empty() {
+            format!("item:{item}")
+        } else if !session.is_empty() {
             "session".into()
         } else {
             "human".into()
@@ -239,7 +247,7 @@ fn set(
         "--run" => a.run = crate::store::text::oneline(&val()?),
         "--priority" => (a.priority, a.priority_given) = (val()?, true),
         "--weight" => a.weight = val()?,
-        "--tags" => a.tags = takes::word_list(&val()?).join(" "),
+        "--tags" => a.tags = gatetag::item_form(&takes::word_list(&val()?).join(" ")),
         "--after" => a.after = format!("{} {}", a.after, val()?),
         "--from" => (a.from, a.from_given) = (val()?, true),
         "--agent" => a.agent = val()?,
@@ -283,18 +291,21 @@ fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
 }
 
 /// A `from` the queue knows (add_check_args).
+/// A control character (a newline) would write a frontmatter line of its own, and the env's
+/// `AGENT_QUEUE_ITEM` reaches here as `item:<slug>` (running_from), so neither path may carry one.
 fn from_known(from: &str) -> bool {
+    if from.chars().any(char::is_control) {
+        return false;
+    }
     let after = |p: &str| from.strip_prefix(p).is_some_and(|r| !r.is_empty());
     let board = from
         .strip_prefix("board:")
         .and_then(|r| r.split_once(':'))
         .is_some_and(|(p, k)| !p.is_empty() && !k.is_empty());
-    matches!(
-        from,
-        "human" | "session" | "shepherd" | "canary" | "trainee"
-    ) || ["research:", "auto:", "item:", "ask:"]
-        .iter()
-        .any(|p| after(p))
+    matches!(from, "human" | "session" | "shepherd" | "trainee")
+        || ["research:", "auto:", "item:", "ask:"]
+            .iter()
+            .any(|p| after(p))
         || board
 }
 
@@ -523,6 +534,10 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         Ok(a) => a,
         Err(rc) => return rc,
     };
+    let sid = match running_sid(&a, &caller) {
+        Ok(sid) => sid,
+        Err(rc) => return rc,
+    };
     if let Err(e) = settle_priority(&mut a, &caller, false) {
         return die(e);
     }
@@ -544,6 +559,7 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         host,
         pull_ok,
         aq_by,
+        sid,
     };
     let more = run_flags(&a, &caller, &phase, &ctx, s);
     let c = match call("add-run", &world, more) {
@@ -645,10 +661,11 @@ fn check(
         return no(format!("--weight is heavy or light, not {}", a.weight));
     }
     if a.running && !a.from_given && a.want.is_empty() {
-        a.from = caller.running_from();
+        let env = |k| crate::env_set(k).unwrap_or_default();
+        a.from = caller.running_from(&env("CLAUDE_CODE_SESSION_ID"), &env("AGENT_QUEUE_ITEM"));
     }
     if !from_known(&a.from) {
-        return no(format!("--from is human, session, shepherd, canary, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
+        return no(format!("--from is human, session, shepherd, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
     }
     if a.agent.is_empty()
         || a.agent
@@ -796,14 +813,61 @@ struct Ctx {
     host: String,
     pull_ok: bool,
     aq_by: String,
+    /// The calling claude's session id (`claude_sid`); empty for a pull's own add.
+    sid: String,
+}
+
+/// A --running add that resolves no session exits 2, the refusal exit of `claim` (ar-12286).
+const EX_NO_SESSION: i32 = 2; // mechanism: the exit contract the item names
+
+/// `session_gate` over the environment's session id and item.
+fn running_sid(a: &Args, caller: &Caller) -> Result<String, i32> {
+    let env = |k| crate::env_set(k);
+    session_gate(
+        a,
+        caller,
+        env("CLAUDE_CODE_SESSION_ID"),
+        &env("AGENT_QUEUE_ITEM").unwrap_or_default(),
+    )
+}
+
+/// The session id an add records, or the refusal (exit 2) of a --running add that has none. Only a
+/// --running add that is no board pull reads the calling claude (a pull started inside a claude would
+/// stamp that claude's session on the item it starts); a caller with no claude above it (a terminal, a script) has none to give.
+/// It runs first, so a plan's keep phase, its first write, is refused before anything is queued.
+fn session_gate(
+    a: &Args,
+    caller: &Caller,
+    env: Option<String>,
+    env_item: &str,
+) -> Result<String, i32> {
+    if !a.running || caller.pull() {
+        return Ok(env.unwrap_or_default());
+    }
+    let sid = claude_sid(caller, env);
+    // A claude that works a queue item (its own, or AGENT_QUEUE_ITEM) has an owner to record, so it is no orphan.
+    let item = caller.works(env_item);
+    if sid.is_empty() && caller.claude && item.is_empty() {
+        addops::note("--running needs the calling agent's session (CLAUDE_CODE_SESSION_ID unset and none found above this process): run it from the session that works the item");
+        return Err(EX_NO_SESSION);
+    }
+    Ok(sid)
+}
+
+/// The Claude session a --running add records: the environment's id, else the calling claude's, read
+/// from the process tree as claim reads it (ar-12286). Empty when none resolves.
+fn claude_sid(caller: &Caller, env: Option<String>) -> String {
+    env.filter(|e| !e.is_empty())
+        .or_else(|| Some(caller.session.clone()).filter(|s| caller.claude && !s.is_empty()))
+        .unwrap_or_default()
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
-/// Dispatch's own adds, a plan's phases and a validate item (held on its author's item, which has no row
-/// for a board row to wait on) may wait in queued/ on a gate; anyone else's held add goes to its board row
+/// Dispatch's own adds and a validate item (held on its author's item, which has no row for a board row
+/// to wait on) may wait in queued/ on a gate; anyone else's held add, a plan's phase included, goes to its board row
 /// (addsteps::Admit queue_holds, ar-10197).
-fn queue_holds(a: &Args, caller: &Caller, phase: &Phase) -> bool {
-    caller.kind == "dispatch" || !phase.plan.is_empty() || a.from == "auto:validate"
+fn queue_holds(a: &Args, caller: &Caller) -> bool {
+    caller.kind == "dispatch" || a.from == "auto:validate"
 }
 
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
@@ -836,7 +900,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--land", flag(caller.land())),
         ("--pull", flag(caller.pull())),
         ("--pull-ok", flag(x.pull_ok)),
-        ("--queue-holds", flag(queue_holds(a, caller, phase))),
+        ("--queue-holds", flag(queue_holds(a, caller))),
         ("--caller-item", caller.item.clone()),
         (
             "--me",
@@ -852,10 +916,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
             "--admission-log",
             s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
         ),
-        (
-            "--sid",
-            crate::env_set("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
-        ),
+        ("--sid", x.sid.clone()),
         ("--aq-by", x.aq_by.clone()),
         ("--wake-lib", s.wake_lib()),
     ];
@@ -991,6 +1052,41 @@ mod tests {
     }
 
     #[test]
+    fn a_running_adds_session_is_the_environments_else_the_calling_claudes_ar_12286() {
+        let own = Caller::parse(r#"{"kind":"session","claude":true,"session":"c1"}"#);
+        assert_eq!(claude_sid(&own, Some("e1".into())), "e1");
+        assert_eq!(claude_sid(&own, None), "c1");
+        assert_eq!(claude_sid(&own, Some(String::new())), "c1");
+        // NEGATIVE CONTROL: no claude above it and no environment id resolves nothing
+        let bare = Caller::parse(r#"{"kind":"human","session":"c1"}"#);
+        assert_eq!(claude_sid(&bare, None), "");
+    }
+
+    #[test]
+    fn a_running_add_with_no_session_is_refused_with_2_and_a_pull_or_terminal_is_not_ar_12286() {
+        let run = Args {
+            running: true,
+            ..Args::default()
+        };
+        let agent = Caller::parse(r#"{"kind":"session","claude":true}"#);
+        assert_eq!(session_gate(&run, &agent, None, ""), Err(2));
+        assert_eq!(
+            session_gate(&run, &Caller::parse(""), None, ""),
+            Ok(String::new())
+        );
+        let held = Caller::parse(r#"{"kind":"session","claude":true,"item":"x"}"#);
+        assert_eq!(session_gate(&run, &held, None, ""), Ok(String::new()));
+        let with = Caller::parse(r#"{"kind":"session","claude":true,"session":"c1"}"#);
+        assert_eq!(session_gate(&run, &with, None, ""), Ok("c1".into()));
+        let pull = Caller::parse(r#"{"kind":"dispatch"}"#);
+        assert_eq!(session_gate(&run, &pull, None, ""), Ok(String::new()));
+        let term = Caller::parse(r#"{"kind":"human"}"#);
+        assert_eq!(session_gate(&run, &term, None, ""), Ok(String::new()));
+        let queued = Args::default();
+        assert_eq!(session_gate(&queued, &agent, None, ""), Ok(String::new()));
+    }
+
+    #[test]
     fn the_plan_flag_is_found_before_the_task_words_only() {
         assert!(plan_given(&words(&["--project", "x", "--plan", "p.md"])));
         assert!(!plan_given(&words(&["--", "--plan"])));
@@ -1008,6 +1104,7 @@ mod tests {
         assert!(!from_known("board:x"));
         assert!(!from_known("auto:"));
         assert!(!from_known("bot"));
+        assert!(!from_known("item:x\nsession: forged"));
         assert!(item_line("item: ar-1.p2"));
         assert!(!item_line("item: Ar-1"));
     }
@@ -1038,10 +1135,35 @@ mod tests {
         assert!(c(r#"{"kind":"dispatch"}"#).pull());
         assert!(!c(r#"{"kind":"human","item":"ar-1"}"#).at_hand("human"));
         assert_eq!(
-            c(r#"{"kind":"dispatch","item":"ar-1"}"#).running_from(),
+            c(r#"{"kind":"dispatch","item":"ar-1"}"#).running_from("", ""),
             "item:ar-1"
         );
         assert!(human.hand("human", true) && !human.hand("session", true));
+    }
+
+    #[test]
+    fn a_running_from_with_no_claude_found_is_the_forwarded_ids_and_a_claude_found_keeps_its_own() {
+        let from = |j: &str, s: &str, i: &str| Caller::parse(j).running_from(s, i);
+        // over ssh (fleet-host-run, ar-11257): the worker's tree shows no claude, only the forwarded ids
+        let ssh = r#"{"kind":"human"}"#;
+        assert_eq!(from(ssh, "s1", "ar-9"), "item:ar-9");
+        assert_eq!(from(ssh, "s1", ""), "session");
+        assert_eq!(from(ssh, "", ""), "human");
+        // a claude found decides: the environment neither names another item nor makes it a session
+        let own = r#"{"kind":"human","claude":true,"session":"s1"}"#;
+        assert_eq!(from(own, "s2", "ar-9"), "session");
+        assert_eq!(
+            from(r#"{"kind":"human","claude":true}"#, "s2", "ar-9"),
+            "human"
+        );
+        assert_eq!(
+            from(
+                r#"{"kind":"session","claude":true,"item":"ar-1"}"#,
+                "",
+                "ar-9"
+            ),
+            "item:ar-1"
+        );
     }
 
     #[test]

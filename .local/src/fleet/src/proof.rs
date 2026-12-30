@@ -224,7 +224,7 @@ pub fn reasons(whys: &[String]) -> String {
     s
 }
 
-/// Publish VERDICT for runner `name` where readers look: last-outcome (fleet.sh, the liveness and
+/// Publish VERDICT for runner `name` where readers look: last-outcome (fleet-view, the liveness and
 /// drift watches), bad_streak, the standing hold, and a line in activity.log (`agentctl status`).
 /// A FAILED, STALLED or BLOCKED line ends `why: <reasons>`, or `why: unrecorded` when the runner
 /// gave none: a missing reason is a counted defect (fleet-bench failed_unexplained), never silence.

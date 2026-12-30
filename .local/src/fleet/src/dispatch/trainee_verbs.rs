@@ -13,7 +13,7 @@
 //! `fleet-dispatch trainee-patch <slug>`: the base commit, then the diff, of a run that waits for
 //! review here; the dispatching machine reads a fleet worker's run through it (trainee_fetch).
 
-use super::direct::{git, git_out, linked_base, restore};
+use super::direct::{git, git_out, linked_base, restore, take_no_diff};
 use super::key_text;
 use super::sys::{self, EndPaths, TOOL};
 use super::trainee_gate::{file_ok, manifests};
@@ -60,17 +60,6 @@ pub fn patch_verb(args: &[String]) -> i32 {
         .and_then(|()| out.write_all(&patch))
         .and_then(|()| out.flush());
     i32::from(done.is_err())
-}
-
-/// The kind of no-diff the run declared in `file`'s first line, the file then removed so it never
-/// counts as the run's diff; empty with no file.
-fn take_no_diff(file: &Path) -> &'static str {
-    if !file.is_file() {
-        return "";
-    }
-    let text = std::fs::read(file).unwrap_or_default();
-    let _ = std::fs::remove_file(file);
-    super::trainee::no_diff_kind(text.split(|b| *b == b'\n').next().unwrap_or_default())
 }
 
 /// Why the run's session ended (item_end), read where the run ran: the review runs there, so the
@@ -352,7 +341,7 @@ fn unbuildable(repo: &str, base: &str) -> Option<String> {
 }
 
 /// The reject of a run that left no diff, by what it declared or how its session ended.
-fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
+pub(super) fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
     let trainee = key_text(it, "trainee");
     let ends = match sys::end_lists() {
         Ok(e) => e,

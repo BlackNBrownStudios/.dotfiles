@@ -42,5 +42,5 @@ bats_require_minimum_version 1.5.0
 @test "--help lists every verb of the header, down to its last one" {
   run cmd_run --help
   assert_success
-  assert_output --partial 'fleet-dispatch run-log'
+  assert_output --partial 'fleet-dispatch restore'
 }

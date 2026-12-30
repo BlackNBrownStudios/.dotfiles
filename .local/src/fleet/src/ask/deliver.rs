@@ -91,47 +91,67 @@ pub(crate) fn board_text(s: &str) -> String {
         .collect()
 }
 
-/// An answer nobody is left to act on, as one typed, sized agent board row in the ask's project.
-/// notes exit 3 (an open twin) and 4 (the outbox took it for inbox-triage) carry it too. Any other
+/// An answer nobody is left to act on, as one typed, sized, briefed agent board row in the ask's
+/// project. notes exit 3 (an open twin) and 4 (the outbox took it for inbox-triage) carry it too. Any other
 /// exit, or no project to file on, is why it failed, so the delivery records failed and a board shows
 /// it "not sent"; swallowed, the answer reached nobody and nothing said so (reflective-penguin P2,
-/// 2026-11-20). `want` is the want channel (`ask` for the human's answer): the daily intake cap never
-/// refuses a want, and without one it refused the human's answers once alert rows had used the day's
-/// 10 (2026-11-27, ask gbLMPs). `ask` is a machine channel (notes MACHINE_WANTS), so dispatch still
-/// counts the row as an ask's, not the human's typed want.
+/// 2026-11-20).
 fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     if ask.get("project").is_empty() {
         return Err("it names no project, so no board row carries it".into());
     }
     let board = board_of(ask);
-    let row = format!(
-        "{ANSWER_ROW_LEAD}{} {} #size/s",
-        board_text(text),
-        answer_row_tag(ask.get("id"))
-    );
-    let mut w = vec!["notes", "ptask"];
-    let profile = ask.get("profile");
-    if !profile.is_empty() {
-        w.extend(["--profile", profile]);
-    }
-    w.extend([
-        board.as_str(),
-        "--owner",
-        "agent",
-        "add",
-        &row,
-        "--origin",
-        "agent-ask",
-    ]);
-    if !want.is_empty() {
-        w.extend(["--want", want]);
-    }
+    let w = answer_row_words(ask, &board, text, want);
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
     match sys::run(&w, &Opt::silent()).code {
         0 | 3 | 4 => Ok(()),
         rc => Err(format!(
             "the {board} board refused its row (notes exit {rc})"
         )),
     }
+}
+
+/// The `notes ptask` words that file an answer's row on `board`. The row carries its brief, a
+/// `goal:` and a `check:` line (README "The brief"): the agent board's door refuses a row without
+/// one, so without it the row sat in the Inbox for good (once-our-board-is-melodic-spring P4,
+/// ar-12244). `want` is the want channel (`ask` for the human's answer): the daily intake cap never
+/// refuses a want, and without one it refused the human's answers once alert rows had used the day's
+/// 10 (2026-11-27, ask gbLMPs). `ask` is a machine channel (notes MACHINE_WANTS), so dispatch still
+/// counts the row as an ask's, not the human's typed want.
+fn answer_row_words(ask: &Ask, board: &str, text: &str, want: &str) -> Vec<String> {
+    let id = ask.get("id");
+    let row = format!(
+        "{ANSWER_ROW_LEAD}{} {} #size/s",
+        board_text(text),
+        answer_row_tag(id)
+    );
+    let mut w = vec!["notes".to_string(), "ptask".to_string()];
+    let profile = ask.get("profile");
+    if !profile.is_empty() {
+        w.extend(["--profile".to_string(), profile.to_string()]);
+    }
+    w.extend([board, "--owner", "agent", "add"].map(String::from));
+    w.push(row);
+    w.extend(["--origin", "agent-ask"].map(String::from));
+    if !want.is_empty() {
+        w.extend(["--want".to_string(), want.to_string()]);
+    }
+    for d in answer_brief(ask) {
+        w.extend(["--detail".to_string(), d]);
+    }
+    w
+}
+
+/// The brief of an answer's row: carry out the answer its asker can no longer act on, proven by
+/// the PR or row that did it.
+fn answer_brief(ask: &Ask) -> [String; 2] {
+    let id = ask.get("id");
+    [
+        format!("goal: the answer to ask {id} is carried out, since the session that asked it is gone"),
+        format!(
+            "check: the work the answer decides is merged or filed as its own row, and that PR or row closes this one (agent-ask show {id} has the question and its context)"
+        ),
+    ]
 }
 
 /// Answering IS starting (usage.txt, "ANSWERING IS STARTING"). Only the model resume obeys runner.ask-resume.ENABLED:
@@ -188,6 +208,17 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
         })
         .map(|(slug, _, _)| slug.clone())
         .collect()
+}
+
+/// The queue item that records ask `id` as its merge ask (`merge_ask: <id> <head>`, dispatch's
+/// mergeask.rs), when `answer` is an approve: dispatch reads that from the ask itself (merge_approved),
+/// so the item carries it as a held item does, and a board row would be a second copy no door takes
+/// (ar-12461). Any other answer (hold, or what to change) dispatch never reads, so a row still carries it.
+fn carried_by(env: &Env, id: &str, answer: &str) -> Option<String> {
+    if !crate::dispatch::brief::approve_said(answer) {
+        return None;
+    }
+    env.queue().carrier(id).map(str::to_string)
 }
 
 /// The answer released the queue items held on its ask, and a fleet-dispatch kick starts them now
@@ -447,10 +478,17 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     let pick = pick_of(&run.answer);
     let gated =
         agent_core::sheet_rows::ask_gate_open(&agent_core::sheet_rows::notes_dir(), &id, &pick);
-    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated;
+    let carrier = carried_by(env, &id, &run.answer);
+    let nothing_takes =
+        takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated && carrier.is_none();
     if gated {
         run.went
             .push(format!("its board row gated #ask/{id} starts from it"));
+    }
+    if let Some(slug) = carrier {
+        run.went.push(format!(
+            "queue item {slug} carries it: dispatch reads the approve from its merge ask"
+        ));
     }
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.start(file, (&resume, runs, took), &held, &named);
@@ -743,6 +781,51 @@ mod tests {
         Ask::parse(body)
     }
 
+    /// An answer whose session ended files a row the agent board's door takes: typed, sized, and
+    /// with a goal: and a check: line. Without them it sat in the Inbox for good (ar-12244).
+    #[test]
+    fn an_answer_row_carries_its_brief() {
+        let a = ask("id: A1\nproject: demo\nquestion: Keep it?\n");
+        let w = answer_row_words(&a, "demo", "Keep it? -> answered: keep", "ask");
+        let at = |k: &str| {
+            w.iter()
+                .position(|x| x == k)
+                .unwrap_or_else(|| panic!("{k}: {w:?}"))
+        };
+        assert_eq!(
+            w[..6],
+            ["notes", "ptask", "demo", "--owner", "agent", "add"]
+        );
+        assert_eq!(
+            w[6],
+            "chore(ask): Keep it? -> answered: keep (ask A1) #size/s"
+        );
+        let details: Vec<&str> = w
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i > 0 && w[i - 1] == "--detail")
+            .map(|(_, d)| d.as_str())
+            .collect();
+        assert_eq!(details.len(), 2, "{w:?}");
+        assert!(
+            details[0].starts_with("goal: ") && details[0].contains("ask A1"),
+            "{details:?}"
+        );
+        assert!(
+            details[1].starts_with("check: ") && details[1].contains("agent-ask show A1"),
+            "{details:?}"
+        );
+        assert_eq!(w[at("--origin") + 1], "agent-ask");
+        assert_eq!(w[at("--want") + 1], "ask");
+        // NEGATIVE CONTROL: a judge's answer files on no want channel, and its brief is the same.
+        let j = answer_row_words(&a, "demo", "t", "");
+        assert!(!j.iter().any(|x| x == "--want"), "{j:?}");
+        assert_eq!(j.iter().filter(|x| *x == "--detail").count(), 2);
+        // A work profile's ask files on that profile.
+        let p = answer_row_words(&ask("id: A2\nprofile: work\n"), "demo", "t", "");
+        assert_eq!(p[2..4], ["--profile", "work"]);
+    }
+
     #[test]
     fn the_said_answer_names_who_gave_it_and_that_the_human_can_override() {
         let a = ask("id: A1\njudge_rule: ship_deploy\njudge_reason: rules say fix it.\nanswer_note: held by hc-1.\n");
@@ -765,6 +848,29 @@ mod tests {
             answer_said(&g, "fix", "judge"),
             "fix (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this knowledge ask; the human can override in this session)"
         );
+    }
+
+    /// A merge ask's answer is carried by the queue item that records it as `merge_ask: <id> <head>`
+    /// (ar-12461: 2SJFpI, ox203L and kTWhrv filed rows notes refused, logged "not delivered").
+    #[test]
+    fn a_merge_ask_is_carried_by_its_queue_item_and_an_ask_with_none_is_not() {
+        use crate::test_util::{logging_stub, Scratch};
+        let s = Scratch::new("carried");
+        let queue = logging_stub(&s.0, 0, "rev\tM1\t\tmerge_ask\nheld\tH1\tgo\n");
+        let env = Env::for_test(s.0.join("asks"), &[("AGENT_ASK_QUEUE_CMD", &queue)]);
+        assert_eq!(carried_by(&env, "M1", "approve").as_deref(), Some("rev"));
+        assert_eq!(
+            carried_by(&env, "M1", "in session: Approve.").as_deref(),
+            Some("rev")
+        );
+        // the carrier is not a hold: it releases nothing and starts no dispatch kick
+        assert!(released_by(&env, "M1", "approve").is_empty());
+        // NEGATIVE CONTROL: dispatch reads approve alone, so a hold or what to change still files its row
+        assert!(carried_by(&env, "M1", "hold").is_none());
+        assert!(carried_by(&env, "M1", "no, fix the contact address").is_none());
+        // and a held ask or one nothing records is carried by no merge ask
+        assert!(carried_by(&env, "H1", "approve").is_none());
+        assert!(carried_by(&env, "Z9", "approve").is_none());
     }
 
     #[test]

@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 # fleet-hosts.sh - the fleet worker roster and the one ssh path to a worker.
 #
-#   . fleet-hosts.sh                                   sourced by the bash tools
-#   bash fleet-hosts.sh put <name> <path> [<stale>...] fleet_put, for a caller that is no shell (fleet-sessions)
+#   . fleet-hosts.sh   sourced by the bash tools
 #
 # The roster is the home-config Ansible inventory group `fleet_workers` (FLEET_HOSTS_GROUP), the
 # same file that provisions them (roles/fleet-worker): no second hosts file. fleet-dispatch places
@@ -51,14 +50,6 @@ _fh_core() {
     FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_HOST="$FLEET_HOST" agent-core hosts "$@"
 }
 
-# fleet_inventory_repo -> home-config's checkout, from the project map; rc 1 with no word on a
-# machine whose map names none (it has no fleet).
-fleet_inventory_repo() { _fh_core repo; }
-
-# fleet_roster_ref <checkout> -> its default branch's remote-tracking ref, such as forgejo/master, on
-# the remote it lands on, else origin.
-fleet_roster_ref() { _fh_core ref "$1"; }
-
 # fleet_inventory -> where the roster is read from: FLEET_INVENTORY, else
 # "<checkout> <ref>:ansible/inventory.yml".
 fleet_inventory() { _fh_core inventory; }
@@ -66,10 +57,6 @@ fleet_inventory() { _fh_core inventory; }
 # fleet_roster_fetch: fetch that ref alone; rc 1, said on stderr, when it fails, and the roster stays
 # as last fetched.
 fleet_roster_fetch() { _fh_core fetch; }
-
-# fleet_roster_fresh <checkout>: fetch the roster when it is due, one reader at a time under a lock
-# beside the stamp, the others reading what it fetched.
-fleet_roster_fresh() { _fh_core fresh "$1"; }
 
 # fleet_hosts -> one JSON object a line per host of FLEET_HOSTS_GROUP, in file order: {name, dest,
 # port, place, repos, first, harnesses, agent_cpus, local} (each field: hosts.rs `parse`). Nothing
@@ -89,24 +76,6 @@ fleet_cap_hosts() { _fh_core cap; }
 # fleet worker, one a line: a host that runs CI and no agent work.
 fleet_ci_only_hosts() { _fh_core ci-only; }
 
-
-# fleet_tools_host -> the machine that holds the tools lease: nothing for this machine, else the other
-# machine's name; rc 1 when no holder is known. Only a machine `fleet-node tools` passes (rbw, the admin
-# cluster contexts, the mounts) takes that lease, so it is where the cluster login and the vault are;
-# both reads are local, no network. The fleet lease, which runs dispatch, is no witness: razer-laptop
-# holds it first (lease-homes, 2026-12-02) with no rbw and only the fleet-read kubeconfig (ar-7584, ar-7769).
-# fleet-dispatch places a needs:cluster item there (lease_why), agent-queue reads an rbw gate there (rbw_listing).
-fleet_tools_host() { fleet_lease_host tools; }
-
-# fleet_lease_host <lease> -> the machine that holds <lease> (fleet or tools): nothing for this machine, else the
-# other machine's name; rc 1 when no holder is known. Both reads are local, no network.
-fleet_lease_host() {
-  local h
-  fleet-lease held --lease "$1" >/dev/null 2>&1 && return 0
-  # A holder named for this machine is its own lapsed record (`held` refused it): no holder is known.
-  h=$(fleet-lease holder --lease "$1" 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
-  printf '%s' "$h"
-}
 
 # fleet_lease_here [--lease L] -- rc 0 unless another machine holds the lease (`fleet-lease held` exit 1): this
 # machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. For a
@@ -141,19 +110,6 @@ fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/nul
 # ssh. FLEET_SSH_DEADLINE and FLEET_SSH_WEDGED_DIR: fleet_ssh_bound below. The roster is read once per shell
 # (fleet_hosts) and handed to the call, which is host_ssh.rs's.
 fleet_host_run() { fleet_hosts >/dev/null; _fh_core run "$@"; }
-
-# fleet_put <name> <path> [<stale path>...] -- stdin: a document the lease holder publishes; written on the
-# worker as <path> under its ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there sees
-# half of it, then each <stale path> (same root) removed. An empty stdin writes nothing and leaves the
-# worker's last copy. The one write path for a document pushed to a peer: fleet-sessions' state.json
-# (the fleet crate's src/sessions/driver/publish.rs) and fleet-bench's pipeline.json (pipeline_push). Rc is fleet_host_run's.
-fleet_put() {
-  local h="$1"; shift
-  # shellcheck disable=SC2016 # the worker's shell expands these
-  FLEET_SSH_STDIN=1 fleet_host_run "$h" sh -c 'r=${XDG_STATE_HOME:-$HOME/.local/state}; f=$r/$1; shift
-    mkdir -p "${f%/*}" && cat > "$f.tmp" && [ -s "$f.tmp" ] && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }
-    for s; do rm -f "$r/$s"; done' fleet-put "$@"
-}
 
 # fleet_host_panel <name> -> that worker's `agent-panel list --json` rows, each with the worker in
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
@@ -232,21 +188,4 @@ fleet_ssh_bound() {
   trap 'rm -rf "$FLEET_SSH_WEDGED_DIR"' EXIT
 }
 
-# _fh_sq <args...> -> each argument in POSIX single quotes, space-separated, which sh, bash and zsh
-# all read back literally. Not bash's %q: it leaves a leading = bare, which zsh expands to a
-# command's path, so `has-session -t =<name>` exited 1 on a zsh worker and reap read every session
-# there as gone (razer-laptop, 2026-11-18).
-_fh_sq() {
-  local a q="'" out=''
-  for a in "$@"; do out+="'${a//$q/$q\\$q$q}' "; done
-  printf '%s' "$out"
-}
-
-# Run as a program, not sourced.
-if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
-  case "${1:-}:$#" in
-    put:[3-9]) fleet_put "${@:2}" ;;
-    *) echo "usage: fleet-hosts.sh put <name> <path> [<stale path>...]" >&2; exit 2 ;;
-  esac
-fi
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

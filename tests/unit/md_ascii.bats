@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# md-render.sh md_ascii: the Unicode-to-ASCII fold agentctl-inbox-plan and agentctl-inbox-triage run text through.
+# md-render.sh md_ascii: the Unicode-to-ASCII fold agentctl-inbox-plan runs text through.
 # Inputs are written as printf byte escapes so this file stays plain ASCII.
 
 setup() {

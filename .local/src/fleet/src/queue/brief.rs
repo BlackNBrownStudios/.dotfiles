@@ -11,7 +11,7 @@
 //! count, and they must add more than 20 characters: a line already on the row (its words, a `was:` or
 //! `full:` detail) or any `was:`/`full:` line is the row's own history, as in a dispatch promotion's
 //! body, which copies the row (ar-5817), and is never written to it again. An open item with no row
-//! (canary, trainee, auto:epics verify and ask: items excepted: their config, epic or ask is their
+//! (trainee, auto:epics verify and ask: items excepted: their config, epic or ask is their
 //! brief) gets a story row, unless it records `intake:`: its add's row went to the outbox, so intake
 //! decides its row (61 items, 2026-12-08: improvements and drops counted as owed).
 //!
@@ -355,13 +355,10 @@ fn row_record(r: &Value, by: &HashMap<String, Vec<Worked>>) -> Record {
 
 /// Work with its own record, so add files it no row: a job item (its command is its record: a row
 /// would let a failed job un-start it), a board row's item, an ask's resume (ask-resume sets its
-/// row), a canary or a trainee review (the trainee's row). The briefs check reads the same set, so
+/// row) or a trainee review (the trainee's row). The briefs check reads the same set, so
 /// an open job is not a missing row (ar-9974).
 pub fn own_record(mode: &str, from: &str) -> bool {
-    mode == "job"
-        || from.starts_with("board:")
-        || from.starts_with("ask:")
-        || matches!(from, "canary" | "trainee")
+    mode == "job" || from.starts_with("board:") || from.starts_with("ask:") || from == "trainee"
 }
 
 /// An open item that may need a row: none named, and not one whose origin or tags is its brief.
@@ -371,13 +368,6 @@ fn rowless(i: &Value) -> bool {
         && !i.at("row").truthy()
         && !own_record(&truthy_text(i.at("mode")), &from)
         && from != "auto:epics"
-        && !tags_canary(&truthy_text(i.at("tags")))
-}
-
-/// `test("(^| )canary( |$)")`: `$` also matches before a final newline.
-fn tags_canary(tags: &str) -> bool {
-    let t = tags.strip_suffix('\n').unwrap_or(tags);
-    t.split(' ').any(|w| w == "canary")
 }
 
 fn new_record(i: &Value) -> Record {
@@ -514,15 +504,6 @@ mod tests {
     }
 
     #[test]
-    fn a_canary_tag_is_a_whole_word_and_a_final_newline_ends_it() {
-        assert!(tags_canary("x canary"));
-        assert!(tags_canary("canary\n"));
-        assert!(!tags_canary("canary\n\n"));
-        assert!(!tags_canary("x\ncanary"));
-        assert!(!tags_canary("canaryx"));
-    }
-
-    #[test]
     fn a_body_is_cut_at_the_dispatch_template_and_loses_its_markers_and_trailing_blanks() {
         let it = |task: &str| item("x", &format!(r#","task":{}"#, json::quote(task)));
         assert_eq!(
@@ -564,8 +545,6 @@ mod tests {
         let items = [
             item("verify-ep-3", r#","from":"auto:epics""#),
             item("ask-abc", r#","from":"ask:abc""#),
-            item("probe", r#","from":"canary""#),
-            item("tagged", r#","from":"human","tags":"x canary""#),
             item("deploy-step", r#","from":"item:ar-1","mode":"job""#),
             item("docs-pass", r#","from":"auto:docs-cleanup""#),
             item("plain", r#","from":"human""#),
@@ -577,7 +556,7 @@ mod tests {
                 ("new".into(), "plain".into())
             ]
         );
-        let r = &records(&items[6..], &json::parse(r#"{"rows":[]}"#).unwrap())[0];
+        let r = &records(&items[4..], &json::parse(r#"{"rows":[]}"#).unwrap())[0];
         assert_eq!(
             (
                 r.proj.as_str(),

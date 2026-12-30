@@ -16,7 +16,7 @@ setup() {
   say() { :; }
   notes() {
     printf '%s\n' "$*" >>"$LOG/notes"
-    case "$1 ${2:-}" in "board --json") cat "$LOG/board.json" ;; "row types") echo "fix feat" ;; "config ") printf 'state  %s\n' "$LOG" ;; esac
+    case "$1 ${2:-}" in "board --json") cat "$LOG/board.json" ;; "row types") echo "fix feat" ;; "config ") printf 'state  %s\n' "$LOG" ;; "inbox-triage --blocked-by") return 1 ;; esac
   }
   plan_row() { jq -r .id <<<"$1" >>"$LOG/picked"; PLANNED=$((PLANNED + 1)); }
 }

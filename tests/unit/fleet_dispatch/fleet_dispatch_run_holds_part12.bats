@@ -63,23 +63,3 @@ load 'fleet_dispatch_run_holds'
   assert_success
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
 }
-
-# 2026-11-18: canary work filled the workstation first while razer-laptop sat idle.
-@test "fleet_first: a canary item goes to a worker that lists canary while this machine has room" {
-  project game beta "$SANDBOX/repos/game"   # no board row: the canary is the only item
-  worker '2.0 16 1 50' true '[canary]'
-  agent-queue add --project game --slug c --from canary --tags canary "Canary eval c: run fleet-bench canary start c" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=c"
-}
-
-@test "fleet_first: a canary starts here when the worker that lists canary does not take a session" {
-  project game beta "$SANDBOX/repos/game"   # no board row: the canary is the only item
-  WORKER_MEM='mem 67108864 8053063 - - - 0' worker '2.0 16 1 12' true '[canary]'   # under its memory floor
-  agent-queue add --project game --slug c --from canary --tags canary "Canary eval c: run fleet-bench canary start c" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item c'
-  assert_not_called 'wt new --host'
-}

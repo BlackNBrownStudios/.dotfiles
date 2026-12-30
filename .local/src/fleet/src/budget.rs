@@ -1,29 +1,28 @@
-//! An automated call's budget (agent-run's budget.sh, the port): its day and hour caps over the
-//! call ledger (calls.rs), the stop that reports BLOCKED and pages the raise once a day, the
-//! raise in the name's state dir, and the batch size a runner fits to BUDGET_CALL_USD. The rules
-//! and the defaults' why are budget.sh's header; its BUDGET_DEFAULT_* lines are read through
-//! agent_core::shlib. The caps a call runs on come from its environment (BUDGET_CALL_USD,
-//! BUDGET_DAY_USD, MAX_CALLS_HOUR), an empty one read as unset, as budget.sh's `${X:-default}`.
+//! An automated call's budget: its day and hour caps over the call ledger (calls.rs), the stop
+//! that reports BLOCKED (exit 75) and pages the raise once a day, the raise in the name's state
+//! dir (`agentctl budget <name> raise <usd>`, lifted at midnight), and the batch size a runner fits
+//! to BUDGET_CALL_USD. Only a named call (--agent, or AGENTCTL_NAME from the unit) is budgeted; a
+//! hand run is not an automated lane. A cap is a checkpoint, not a wall: development comes first.
+//! The caps a call runs on come from its environment (BUDGET_CALL_USD, BUDGET_DAY_USD,
+//! MAX_CALLS_HOUR), an empty one read as unset, else the DEFAULT_* below.
 
+use crate::clock::today;
 use crate::json;
 use crate::proof::{self, Env};
 use crate::var;
-use agent_core::shlib;
 use std::path::PathBuf;
 
-/// `$X`, else budget.sh's BUDGET_DEFAULT_<key>.
-fn env_or_default(k: &str, key: &str) -> String {
-    Some(var(k))
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| shlib::budget_default(key))
-}
+/// The most one print call may spend: claude's --max-budget-usd.
+const DEFAULT_CALL_USD: &str = "2"; // tuning: a conf sets its own per-call cap
+/// The day and hour caps every lane runs on, the human's call (ar-4732, 2026-11-23): caps a lane
+/// is unlikely to hit, while each conf's BUDGET_CALL_USD still bounds a runaway call.
+const DEFAULT_DAY_USD: &str = "1000"; // tuning: ar-4732
+const DEFAULT_CALLS_HOUR: &str = "120"; // tuning: ar-4732
+/// The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
+const HELD_WHY: &str = "at its budget cap";
 
 fn state(env: &Env, name: &str) -> PathBuf {
     env.state_dir.join(name)
-}
-
-fn today() -> String {
-    crate::clock::local_day(crate::clock::now())
 }
 
 /// A whole number of 1 or more read from a file's text, as `[[ $n =~ ^[0-9]+$ ]]` takes it.
@@ -78,7 +77,7 @@ pub fn raise(env: &Env, name: &str) -> (String, String) {
 }
 
 /// awk's number of a string: its leading decimal, 0 for none.
-fn awk_num(s: &str) -> f64 {
+pub(crate) fn awk_num(s: &str) -> f64 {
     let s = s.trim_start();
     let end = s
         .char_indices()
@@ -95,7 +94,7 @@ fn awk_num(s: &str) -> f64 {
 
 /// awk's `print` of a number: whole as an integer, else `%.6g` (six significant digits, exponent
 /// form below 1e-4 or from 1e6, trailing zeros dropped).
-fn awk_print(n: f64) -> String {
+pub(crate) fn awk_print(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e16 {
         return format!("{}", n as i64);
     }
@@ -120,10 +119,32 @@ fn awk_print(n: f64) -> String {
 /// `(<day cap>, <hour cap>)`: BUDGET_DAY_USD and MAX_CALLS_HOUR (or the defaults) plus today's
 /// raise.
 pub fn caps(env: &Env, name: &str) -> (String, String) {
+    caps_of(env, name, &var("BUDGET_DAY_USD"), &var("MAX_CALLS_HOUR"))
+}
+
+/// [`caps`] from a day and hour cap given (a conf's lines, as `agentctl budget` reads them), each
+/// empty for the default.
+pub fn caps_of(env: &Env, name: &str, day: &str, hour: &str) -> (String, String) {
+    let or = |v: &str, d: &str| {
+        if v.is_empty() {
+            d.to_string()
+        } else {
+            v.to_string()
+        }
+    };
     let (usd, calls) = raise(env, name);
-    let day = awk_num(&env_or_default("BUDGET_DAY_USD", "DAY_USD")) + awk_num(&usd);
-    let hour = awk_num(&env_or_default("MAX_CALLS_HOUR", "CALLS_HOUR")) + awk_num(&calls);
+    let day = awk_num(&or(day, DEFAULT_DAY_USD)) + awk_num(&usd);
+    let hour = awk_num(&or(hour, DEFAULT_CALLS_HOUR)) + awk_num(&calls);
     (awk_print(day), awk_print(hour))
+}
+
+/// A named call's per-call cap from its conf's BUDGET_CALL_USD line, the default when it sets none.
+pub fn call_cap(conf: &str) -> String {
+    if conf.is_empty() {
+        DEFAULT_CALL_USD.into()
+    } else {
+        conf.into()
+    }
 }
 
 /// `(<dollars today>, <calls in the last hour>)` for `name` from the ledger. `at` is local ISO
@@ -207,10 +228,10 @@ pub fn page(env: &Env, name: &str, why: &str) {
     let _ = child.wait();
 }
 
-/// `whys` and budget.sh's BUDGET_HELD_WHY, each once: the reasons a budget stop reports.
+/// `whys` and HELD_WHY, each once: the reasons a budget stop reports.
 fn held(whys: &[String]) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
-    for w in whys.iter().cloned().chain([shlib::budget_held_why()]) {
+    for w in whys.iter().cloned().chain([HELD_WHY.to_string()]) {
         if !w.is_empty() && !all.contains(&w) {
             all.push(w);
         }
@@ -249,7 +270,7 @@ pub fn check(env: &Env, whys: &[String]) -> Result<(), String> {
     if let Some(why) = over(env, &name) {
         return Err(stop(env, &name, &why, whys));
     }
-    proof::unhold(env, &name, &shlib::budget_held_why());
+    proof::unhold(env, &name, HELD_WHY);
     Ok(())
 }
 
@@ -258,7 +279,7 @@ pub fn call_usd() -> String {
     if crate::calls::name().is_empty() {
         return String::new();
     }
-    env_or_default("BUDGET_CALL_USD", "CALL_USD")
+    call_cap(&var("BUDGET_CALL_USD"))
 }
 
 /// The one line agentctl-run's explain prints.
@@ -335,7 +356,7 @@ mod tests {
 
     #[test]
     fn the_held_reason_is_added_once() {
-        let why = shlib::budget_held_why();
+        let why = HELD_WHY.to_string();
         assert_eq!(held(&[]), vec![why.clone()]);
         assert_eq!(held(&["x".into(), why.clone()]), vec!["x".to_string(), why]);
     }

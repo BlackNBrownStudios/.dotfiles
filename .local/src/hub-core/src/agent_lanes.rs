@@ -19,6 +19,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
+use fleet_tools::text::dash;
 
 /// One lane: a harness and model, with what its real work says.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -43,14 +44,6 @@ fn num(v: Option<u64>) -> String {
     v.map_or_else(|| "-".into(), |n| n.to_string())
 }
 
-fn dash(s: &str) -> String {
-    if s.is_empty() {
-        "-".into()
-    } else {
-        s.to_string()
-    }
-}
-
 impl Lane {
     /// The lane's name as one word, `codex/sol`, the scorecard's spelling.
     pub fn name(&self) -> String {
@@ -66,7 +59,7 @@ impl Lane {
     pub fn cell(&self, col: &str) -> String {
         match col {
             "harness" => self.harness.clone(),
-            "model" => dash(&self.model),
+            "model" => dash(&self.model).into(),
             "items" => num(self.items),
             "landed" => self
                 .landed

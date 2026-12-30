@@ -1,14 +1,17 @@
 #!/usr/bin/env bats
-# .claude/core/settings.json, the work machine's Claude settings, holds the same env and a subset of
-# the deny list of .claude/settings.json, and no hook but large-read-guard and failed-output-note, so
-# the two cannot drift and no fleet hook reaches a work machine (docs/operations/work-machine.md).
+# .claude/settings.json is this repo's Claude project file and the work machine's user settings
+# (work-machine/manifest). It holds the same env and a subset of the deny list of the fleet file,
+# .claude/fleet/settings.json (a personal machine's ~/.claude/settings.json, by .stow-local-links), and no
+# hook but large-read-guard and failed-output-note, so the two cannot drift and no fleet hook reaches a
+# work machine (docs/operations/work-machine.md). A project file overrides the user file's values, so on
+# a personal machine it must change nothing the fleet file sets.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   ROOT="$BATS_TEST_DIRNAME/../.."
-  CORE="$ROOT/.claude/core/settings.json"
-  FULL="$ROOT/.claude/settings.json"
+  CORE="$ROOT/.claude/settings.json"
+  FULL="$ROOT/.claude/fleet/settings.json"
 }
 
 @test "core env equals the personal env" {
@@ -67,4 +70,22 @@ setup() {
   assert_output "$(printf '%s\n' \
     'PostToolUseFailure python3 ~/.claude/hooks/failed-output-note.py || true' \
     'PreToolUse python3 ~/.claude/hooks/large-read-guard.py || true')"
+}
+
+@test "every core value the fleet file also sets is the fleet file's, so the project file overrides nothing on a personal machine" {
+  run jq -rn --slurpfile c "$CORE" --slurpfile f "$FULL" '
+    ($c[0] | del(.hooks, .permissions.allow, .permissions.deny, .enabledPlugins)) as $core
+    | [$core | paths(scalars) | select(. as $p | $f[0] | getpath($p) != null)
+       | select(. as $p | ($core | getpath($p)) != ($f[0] | getpath($p))) | join(".")] | .[]'
+  assert_success
+  assert_output ''
+}
+
+@test "each core hook is the fleet file's hook, byte for byte, so a personal machine runs it once" {
+  run jq -rn --slurpfile c "$CORE" --slurpfile f "$FULL" '
+    [$f[0].hooks | to_entries[] | .key as $e | .value[] | .matcher as $m | .hooks[] | "\($e) \($m) \(.command)"] as $fleet
+    | $c[0].hooks | to_entries[] | .key as $e | .value[] | .matcher as $m | .hooks[]
+    | "\($e) \($m) \(.command)" | select(IN($fleet[]) | not)'
+  assert_success
+  assert_output ''
 }

@@ -77,6 +77,39 @@ fn promote_row(c: &Call) -> Result<i32, String> {
     }))
 }
 
+/// A hand start's promote of `row` (`start --brief --row`): `task` its brief, past the promote hold,
+/// taking a row its own item left started. Some((item, epic took)) for a queued row, the item empty
+/// when it queued none to start now; None, the why said, for a refused one. Err is the exit of a
+/// setting that cannot be read, said.
+pub(super) fn hand_start(
+    row: &Value,
+    task: String,
+    mode: &str,
+    now: bool,
+) -> Result<Option<(String, String)>, i32> {
+    let rules = Rules::load()?;
+    let ask = Ask {
+        task,
+        mode: mode.to_string(),
+        now,
+        restart: true,
+        hand: true,
+        ..Ask::default()
+    };
+    Ok(promote(&Row::of(row), &ask, &rules).map(|t| {
+        // the first line, as the bash read EPIC_TOOK
+        let said = t.said.lines().next().unwrap_or_default();
+        (
+            t.item,
+            if t.epic {
+                said.to_string()
+            } else {
+                String::new()
+            },
+        )
+    }))
+}
+
 /// One pick of a fill: the candidate as a pass names it, its own words the task. The words said on
 /// a queued row, None for a refused one (why said on stderr).
 pub(super) fn pick(row: &Value, tags: &str, pass_gates: &str, rules: &Rules) -> Option<String> {
@@ -929,7 +962,7 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
     let Some(kind) = row_kinds(&[&line]).and_then(|k| k.into_iter().next()) else {
         return skip(project, &format!("{key}: its kind could not be read"));
     };
-    if kind == "epic" {
+    if agent_core::rows::is_epic(Some(kind.as_str())) {
         let said = take_epic::take_epic(r, rules, ask.repeat)?;
         cleared.untag(r, key, &format!("take {key}: taken"));
         return Some(Took {
@@ -1115,6 +1148,34 @@ mod tests {
         let old = json::parse(r#"{"rows":[]}"#);
         assert!(past_parent("p", "ar-1", old.as_ref(), false).is_some());
         assert!(past_parent("p", "ar-1", None, false).is_some());
+    }
+
+    // ar-12478: a fill pick (no --now) leaves a row whose #after/ row is open or whose #ask/ is
+    // unanswered; start --now passes the pending #after/ alone.
+    #[test]
+    fn a_fill_refuses_a_pending_after_or_ask_and_start_now_passes_the_after_alone() {
+        let pass = "\x1eafter/ar-2\x1fpending\x1fopen\x1f\x1fwaits on ar-2\n\
+                    ask/K1/approve\x1fpending\x1fin review\x1f\x1fwaits on ask K1\n\
+                    ask/K2/approve\x1fclear\x1f\x1fask:K2=approve\x1f";
+        let r = Row {
+            project: "p".into(),
+            key: "ar-1".into(),
+            ..Row::default()
+        };
+        let ask = |now: bool| Ask {
+            now,
+            pass_gates: pass.into(),
+            ..Ask::default()
+        };
+        let gated = |line: &str, now: bool| past_gates(&r, line, &ask(now));
+        assert!(gated("- [ ] x #after/ar-2 #high", false).is_none());
+        assert!(gated("- [ ] x #ask/K1/approve #high", false).is_none());
+        assert!(gated("- [ ] x #ask/K1/approve", true).is_none());
+        let now = gated("- [ ] x #after/ar-2", true).expect("start --now passes a pending #after/");
+        assert_eq!(now.off, ["after/ar-2"]);
+        // NEGATIVE CONTROL: an answered ask clears, and its queue words go on the item
+        let clear = gated("- [ ] x #ask/K2/approve", false).expect("a clear ask passes");
+        assert_eq!(clear.tags, ["ask:K2=approve"]);
     }
 
     #[test]

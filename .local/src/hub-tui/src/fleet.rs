@@ -1,20 +1,16 @@
 //! The Sessions tab's frame around the session table (controls.rs): the state document's age over
-//! it. `changes` (watch.log) lives here but the Log tab draws it. Nightly reds and the open asks
+//! it. Log's Changes is `hub_core::changes` (logtab.rs). Nightly reds and the open asks
 //! are Home's Needs you (`hub_core::home::needs`). It judges nothing: the bucket, the reason and
 //! every cell come from fleet-sessions, as agent-web's Sessions tab reads them (`hub_core::boards`).
 
-use chrono::{Local, TimeZone};
 use hub_core::boards::Watch;
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use serde_json::Value;
 
-use crate::fit::{cell, clip_line, Cell};
-use crate::fmt::{dash, older, str_at, Palette};
+use crate::fit::{cell, Cell};
+use crate::fmt::{dash, str_at, Palette};
 use agent_core::fmt::{dur_min, dur_secs, hours_min};
-
-/// Changes listed under the table; watch.log keeps them all.
-use hub_core::layout::FOLD_ROWS;
 
 /// The SESSION column's width; a longer name keeps its tail.
 pub const NAME_MAX: usize = 30;
@@ -202,40 +198,6 @@ pub fn page(watch: &Watch, table: Vec<Line<'static>>, p: Palette, now: i64) -> V
     out
 }
 
-/// Log's Changes section: watch.log's transitions, newest first, at most `FOLD_ROWS`.
-pub fn changes(watch: &Watch, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    if watch.transitions.is_empty() {
-        out.push(Line::styled("  none logged yet", p.dim()));
-    }
-    let today = Local
-        .timestamp_opt(now, 0)
-        .single()
-        .map(|t| t.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
-    for t in watch.transitions.iter().rev().take(FOLD_ROWS) {
-        let when = match t.ts.split_once(' ') {
-            Some((d, hm)) if d == today => hm.to_string(),
-            _ => t.ts.get(5..).unwrap_or(&t.ts).to_string(),
-        };
-        let style = match t.to.as_deref() {
-            Some(b) => stage_style(p, b),
-            None if t.kind == "gone" => p.dim(),
-            None => Style::new(),
-        };
-        out.push(clip_line(
-            Line::from(vec![
-                Span::styled(format!("  {when:<11} "), p.dim()),
-                Span::raw(format!("{}  ", short(&t.target))),
-                Span::styled(t.log_line.clone(), style),
-            ]),
-            w,
-        ));
-    }
-    out.extend(older(watch.transitions.len(), FOLD_ROWS, p));
-    out
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -315,12 +277,8 @@ pub mod tests {
     }
 
     #[test]
-    fn changes_are_newest_first() {
+    fn the_page_draws_no_changes_log() {
         let p = Palette { no_color: true };
-        let out = text(&changes(&fixture(), p, 1_000_000, 160));
-        let a = out.find("stage NEEDS -> WORKING").unwrap();
-        let b = out.find("new: NEEDS").unwrap();
-        assert!(a < b, "{out}");
         let sessions = text(&page(&fixture(), p, 1_000_000, 160));
         assert!(!sessions.contains("new: NEEDS"), "{sessions}");
     }

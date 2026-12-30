@@ -103,6 +103,13 @@ pub fn executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
+/// The last component of `p`, empty for none (bash `basename`, for a path that names a file).
+pub fn base_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
 pub fn has_suffix(p: &Path, ext: &str) -> bool {
     p.extension().is_some_and(|e| e == ext)
@@ -134,6 +141,21 @@ pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .collect()
+}
+
+/// Every regular file under `dir` whose name `keep` takes. Symlinks are not followed.
+pub fn walk(dir: &Path, keep: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let unread = |e: std::io::Error| format!("{}: unreadable ({e})", dir.display());
+    for entry in std::fs::read_dir(dir).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
+        let kind = entry.file_type().map_err(unread)?;
+        if kind.is_dir() {
+            walk(&entry.path(), keep, out)?;
+        } else if kind.is_file() && entry.file_name().to_str().is_some_and(keep) {
+            out.push(entry.path());
+        }
+    }
+    Ok(())
 }
 
 /// The files directly under `dir` whose name `keep` passes, sorted by path; none when it cannot be

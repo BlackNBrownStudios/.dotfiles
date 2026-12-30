@@ -405,11 +405,15 @@ report"
 @test "findings: each rule reads its threshold from kpi-thresholds" {
   use_fixture
   printf 'finding_pool_wait_s=9999999\nfinding_merge_ratio=0\nfinding_host_load_per_core=9999\n' > "$KPI_THRESHOLDS"
-  run fired 17:00
+  eval_at 17:00
+  run open_at 17:00
+  assert_success
   assert_output ''
   printf 'finding_host_load_per_core=0.01\n' > "$KPI_THRESHOLDS"
   rm -f "$FLEET_BENCH_DIR/findings.jsonl"
-  run fired 17:00
+  eval_at 17:00
+  run open_at 17:00
+  assert_success
   assert_output --partial 'host-overload hp-victus'
 }
 

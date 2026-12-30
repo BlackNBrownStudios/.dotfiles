@@ -381,13 +381,11 @@ impl Item {
         self.extra_str("trainee").is_some()
     }
 
-    /// The ids of the asks it is held on: its `ask:<id>` and `ask:<id>=<options>` tags,
-    /// agent-queue's hold.
-    pub fn ask_holds(&self) -> impl Iterator<Item = &str> {
+    /// The ids of the asks it is held on: its ask gates in either spelling (`ask/<id>[/<option>]`,
+    /// the older `ask:<id>[=<options>]`), agent-queue's hold.
+    pub fn ask_holds(&self) -> impl Iterator<Item = String> + '_ {
         self.tag_list()
-            .filter_map(|t| t.strip_prefix("ask:"))
-            .map(|a| a.split('=').next().unwrap_or(a))
-            .filter(|id| !id.is_empty())
+            .filter_map(fleet_tools::queue::gatetag::ask_id)
     }
 
     /// Whether it is held on ask `id`.
@@ -691,10 +689,12 @@ impl Item {
 
     /// The ask its hold names, the one the human still has to answer. An answered ask keeps its
     /// tag, so a tag alone names none.
-    fn held_ask(&self) -> Option<&str> {
+    fn held_ask(&self) -> Option<String> {
         let held = self.held_by()?;
-        self.ask_holds()
-            .find(|id| held.contains(&format!("ask:{id}")))
+        self.ask_holds().find(|id| {
+            held.split_whitespace()
+                .any(|w| fleet_tools::queue::gatetag::ask_id(w).as_deref() == Some(id.as_str()))
+        })
     }
 
     /// Why an item in review or held in queued sits there: review is a PR to merge; an item its

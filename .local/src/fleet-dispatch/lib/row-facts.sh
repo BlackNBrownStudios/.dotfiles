@@ -43,18 +43,6 @@ load_pool_idle() {
   POOL_IDLE=$(PROM_TIMEOUT=5 dispatch_store idle-repos "$DISPATCH_CLASSES") || POOL_IDLE=''
 }
 
-# row_lane <profile> <project> <lane> <key> -> the lane the row is on: the one given, else the other
-# board's, said on stderr; exit 1 when it is on neither. A hand start typed without --agent found
-# nothing and was told its open agent row was "no longer open" (2026-11-19).
-row_lane() {
-  local other=agent
-  [ "$3" = human ] || other=human
-  if [ -n "$(row_line "$1" "$2" "$3" "$4")" ]; then echo "$3"
-  elif [ -n "$(row_line "$1" "$2" "$other" "$4")" ]; then say "start: $4 is on the $other board, so it starts from there"; echo "$other"
-  else return 1
-  fi
-}
-
 # walk_env -- in the caller's subshell, export what a walk and judged_keys read besides their stdin.
 walk_env() {
   export SUGGEST OFF_SAY GATES_FAILED VERDICTS DISPATCH_T3_OBSERVER UNATTENDED_TIER_CEILING DISPATCH_WORKERS \
@@ -110,7 +98,7 @@ cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST
 
 # row_state_read <op> [words] -- stalled_read with what the row-state ops read besides (rowstate.rs, their one home: the
 # Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
-row_state_read() { load_gates; (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG; stalled_read "$@"); }
+row_state_read() { load_gates; (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG; stalled_read "$@"); }
 
 # row-state --dry-run [--json] -- each open agent row with its Board contract state and the owner that moves it. rc 1
 # above 0, 2 with an `unreadable:` line when a read fails.

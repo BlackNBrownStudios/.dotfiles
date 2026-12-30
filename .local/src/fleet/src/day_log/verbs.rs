@@ -182,12 +182,7 @@ fn snapshot(dir: &Path, day: &str, ci: Option<Value>) -> Result<Option<PathBuf>,
         crate::call::say(TOOL, &why);
         fail(1, &format!("could not write {}", out.display()))
     };
-    let lock = std::fs::File::options()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(dir.join(".lock"))
-        .and_then(|f| f.lock().map(|()| f))
+    let lock = agent_core::files::flock(&dir.join(".lock"))
         .map_err(|e| unwritten(format!("{}/.lock: {e}", dir.display())))?;
     let start = super::local(day, 0, "00:00").map_err(unwritten)?;
     let end = super::local(day, 1, "00:00").map_err(unwritten)?;

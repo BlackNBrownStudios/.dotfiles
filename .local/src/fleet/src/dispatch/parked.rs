@@ -28,7 +28,7 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::{approved_at, human_merges_pr, merge_ask, pr_open_at_filing, short};
 use super::op::{item, line, Ops};
-use super::prreds::{infra_rerun, pr_event, regate_wait, stack_held, unstarted_cut};
+use super::prreds::{infra_rerun, pr_event, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
 use crate::call::{need, Call};
@@ -177,10 +177,10 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     if (green && !r.validating.is_empty()) || head.is_empty() || unrecorded {
         return None;
     }
-    if o.cause == "fix-ci" && (stack_held(slug, it) || regate_wait(slug, it, head, p.jobs)) {
+    if o.cause == "fix-ci" && stack_held(slug, it) {
         return None;
     }
-    let fix = fix_tries()?;
+    let fix = fix_tries("own-parked-pr")?;
     let mut tries = tried(it, o.owner);
     let human = key_text(it, "fix_human");
     let (howners, kind, mut clear) = escalation(slug, it, &o, head, &human, (&mut tries, fix))?;
@@ -212,15 +212,18 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     ask_human(p, it, &o, r, &asked)
 }
 
-/// The hold:<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
+/// The hold/<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
 /// before any rerun, lander, headless land or ask: a land try on a paused item spent its tries and moved
 /// it to queued/, and a green PR landed past the pause (ar-12197: #7178, hold ar-8003-rewrites).
 fn tag_held(it: &Value) -> Option<String> {
     let tags = key_text(it, "tags");
-    if !tags.contains("hold:") {
+    if !tags
+        .split_whitespace()
+        .any(|t| crate::queue::gatetag::hold_res(t).is_some())
+    {
         return None;
     }
-    crate::queue::hold::resource_held(&super::verbs::hold_bin(), &tags, &key_text(it, "file"))
+    crate::queue::hold::resource_held(&crate::stage_hold::hold_bin(), &tags, &key_text(it, "file"))
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'
@@ -397,15 +400,12 @@ fn ask_human(p: &Pr, it: &Value, o: &Owner, r: &Read, a: &Asked) -> Option<Strin
     ))
 }
 
-/// DISPATCH_FIX_TRIES from dispatch.conf; a conf that does not read leaves the item parked.
-fn fix_tries() -> Option<i64> {
+/// DISPATCH_FIX_TRIES from dispatch.conf, None (said under `who`) when the conf does not read: the
+/// caller then leaves the item as it was.
+pub(super) fn fix_tries(who: &str) -> Option<i64> {
     crate::dispatch_conf::Conf::load()
         .and_then(|c| c.whole("DISPATCH_FIX_TRIES"))
-        .map_err(|why| {
-            logline(&format!(
-                "own-parked-pr: DISPATCH_FIX_TRIES did not read ({why})"
-            ))
-        })
+        .map_err(|why| logline(&format!("{who}: DISPATCH_FIX_TRIES did not read ({why})")))
         .ok()
 }
 

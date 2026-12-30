@@ -340,7 +340,7 @@ impl Land {
     /// step closes it with the PR as proof. An `intake:` item lands here with no row when inbox-triage folded its outbox
     /// line into another row, and an ask's item has no board row, yet the check reads one for both (ar-5591: platform
     /// #1786, unity-core-playground #3956 #4072 #4079 #4096). Left out: the work with a record of its own that add files
-    /// no row for (queue/addrun.rs story): a job, a board: item, a canary or a trainee. A twin (add exits 3) is not
+    /// no row for (queue/addrun.rs story): a job, a board: item or a trainee. A twin (add exits 3) is not
     /// adopted: it is a word match, and closing it with this PR would close an open row for other work.
     // gate: none
     pub(super) fn landed_row(&mut self) -> Gate {
@@ -413,7 +413,7 @@ impl Land {
         let from = of("from");
         of("mode") == "job"
             || from.starts_with("board:")
-            || ["canary", "trainee"].contains(&from.as_str())
+            || from == "trainee"
             || !of("takes").is_empty()
     }
 
@@ -592,7 +592,6 @@ mod tests {
         }
         for it in [
             r#"{"from":"board:game:gm-1"}"#,
-            r#"{"from":"canary"}"#,
             r#"{"from":"trainee"}"#,
             r#"{"from":"session","mode":"job"}"#,
             r#"{"from":"session","takes":"game:gm-2"}"#,

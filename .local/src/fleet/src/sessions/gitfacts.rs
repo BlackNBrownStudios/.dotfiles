@@ -5,16 +5,15 @@
 //! pushed (`worker_git_facts`, `worker_clone`), and the dotfiles checkouts off their default branch
 //! (`off_default_checkouts`).
 //!
-//! The dirty paths and the unlanded-file count stay in `fleet-worker-panel.sh` (`dirty_paths`,
-//! `unlanded_files`): that text is also run on each fleet worker, so it cannot become Rust-only
-//! without a second definition. One bridge per row reads both (`checkout_reads`). The
-//! superproject's base, which `unlanded_files` reads for a submodule, is computed here (`pass_base`:
-//! this pass's fetch, then the default base) and handed over, so the lib's own reader is not needed.
+//! The dirty paths and the unlanded-file count are [`crate::checkout_work`]'s, the rule a fleet
+//! worker's panel reads too (`agent-core checkout work`). The superproject's base, which the count
+//! reads for a submodule, is this pass's (`pass_base`: its fetch, then the default base).
 
 use super::git::{self, git_ok, NO_LAZY_FETCH};
 use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
+use crate::checkout_work;
 use crate::field;
 use crate::json::{self, Value};
 use crate::text::dash;
@@ -38,7 +37,7 @@ fn is_ancestor(dir: &str, a: &str, b: &str) -> bool {
     prs::is_ancestor(dir, a, b)
 }
 
-/// `dir`'s default base after this pass's fetch of it: the base reader a pass hands `unlanded_files`.
+/// `dir`'s default base after this pass's fetch of it: the base reader a pass hands `checkout_work::unlanded`.
 fn pass_base(p: &Pass, dir: &str) -> String {
     git::tick_fetch(dir, p.cache);
     git::default_base(dir, &p.base())
@@ -370,72 +369,21 @@ fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
     ok.then_some(text)
 }
 
-/// What one checkout's row reads from the shared panel lib in one call: its dirty paths (one per
-/// line, `\x1e` after them) and its unlanded-file count. `PB` is the superproject's base, which
-/// `unlanded_files` reads for a submodule's pin (empty for a checkout that is none).
-const CHECKOUT_READS: &str = r#". "$1/fleet-worker-panel.sh" && { rb() { printf '%s\n' "$PB"; }
-dirty_paths "$2" "$3" "$4" "$5"; printf '\036%s\n' "$(unlanded_files "$2" "$5" rb)"; }"#;
-
-/// The dirty paths and the unlanded-file count of `dir` against `base` (fleet-worker-panel.sh
-/// `dirty_paths` and `unlanded_files`, the rules every fleet worker reads too).
-fn checkout_reads(
-    lib_dir: &str,
-    base_of: impl FnOnce(&str) -> String,
-    dir: &str,
-    edited: &str,
-    foreign: &str,
-    base: &str,
-) -> (String, String) {
-    let sup =
-        remote::git(dir, &["rev-parse", "--show-superproject-working-tree"]).unwrap_or_default();
-    let pb = if sup.is_empty() {
-        String::new()
-    } else {
-        base_of(&sup)
-    };
-    let out = crate::output(
-        Command::new("bash")
-            .args([
-                "-c",
-                CHECKOUT_READS,
-                "_",
-                lib_dir,
-                dir,
-                edited,
-                foreign,
-                base,
-            ])
-            .env("PB", pb)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-    .unwrap_or_default();
-    let (paths, ahead) = out.rsplit_once('\x1e').unwrap_or(("", "0"));
-    let ahead = ahead.trim();
-    let ahead = if ahead.parse::<i64>().is_ok() {
-        ahead
-    } else {
-        "0"
-    };
-    (paths.trim_end_matches('\n').to_string(), ahead.to_string())
-}
-
 /// How many dirty paths `dir` holds now and how many files off `base`, outside a pass: `base_of` reads a
 /// submodule's superproject.
 pub(super) fn unlanded_here(
-    lib_dir: &str,
     dir: &str,
     base: &str,
     base_of: impl FnOnce(&str) -> String,
 ) -> (usize, usize) {
-    let (paths, ahead) = checkout_reads(lib_dir, base_of, dir, "", "", base);
-    (paths.lines().count(), ahead.parse().unwrap_or(0))
+    (
+        checkout_work::dirty_paths(&checkout_work::worktrees(), dir, "", false, base).len(),
+        checkout_work::unlanded(dir, base, base_of),
+    )
 }
 
 /// The cells git_facts and worker_git_facts end in, from a PR row (None for no PR).
 struct Pr {
-    branch: String,
     number: String,
     state: String,
     ci: String,
@@ -447,7 +395,6 @@ impl Pr {
     fn of(row: Option<&str>) -> Pr {
         let f = |i| row.map_or("", |r| field(r, i)).to_string();
         Pr {
-            branch: f(0),
             number: f(1),
             state: f(2),
             ci: f(3),
@@ -456,8 +403,8 @@ impl Pr {
         }
     }
 
-    /// The CI cell: an open PR's reads the run ledger (`open_pr_ci`), any other keeps the store's.
-    fn ci_cell(&self, p: &Pass, dir: &str, shell: &str, chain: &str) -> String {
+    /// The CI cell: an open PR's reads its red jobs (`open_pr_ci`), any other keeps the store's.
+    fn ci_cell(&self, p: &Pass, dir: &str) -> String {
         if self.state != "OPEN" {
             return self.ci.clone();
         }
@@ -465,13 +412,8 @@ impl Pr {
             p,
             &OpenCi {
                 dir,
-                branch: &self.branch,
-                pr: &self.number,
-                oid: &self.oid,
                 ci: &self.ci,
                 red: &self.red,
-                shell,
-                chain,
             },
         )
     }
@@ -482,10 +424,6 @@ pub struct Checkout<'a> {
     pub dir: &'a str,
     /// The files the session edited, one absolute path per line.
     pub edited: &'a str,
-    /// The open job of the session's background shell, `-` for none.
-    pub shell: &'a str,
-    /// chain_hold's answer.
-    pub chain: &'a str,
     /// 1 for a repo the session edited that is not its cwd (dirty_paths).
     pub foreign: &'a str,
     /// The session's own PR numbers, space-separated (`proof::own_prs`): pr_of_head reads them first.
@@ -540,21 +478,12 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     let base = git::default_base(d, &p.base())
         .trim_end_matches('\n')
         .to_string();
-    let (paths, ahead) = checkout_reads(
-        p.lib_dir,
-        |sup| pass_base(p, sup),
-        d,
-        c.edited,
-        c.foreign,
-        &base,
-    );
-    let dirty = if paths.is_empty() {
-        0
-    } else {
-        paths.lines().count()
-    };
+    let paths = checkout_work::dirty_paths(p.worktrees, d, c.edited, !c.foreign.is_empty(), &base);
+    let dirty = paths.len();
+    let paths = paths.join("\n");
+    let ahead = checkout_work::unlanded(d, &base, |sup| pass_base(p, sup)).to_string();
     let pr = Pr::of(pr_for_head(p, d, &branch, &ahead, "", "", c.own).as_deref());
-    let ci = pr.ci_cell(p, d, c.shell, c.chain);
+    let ci = pr.ci_cell(p, d);
     let inpr = head_in_pr(d, &pr, &base) || merged_inpr(&pr.state, &ahead, &based_on(d, &base));
     format!(
         "1 {dirty} {ahead} {} {} {} {} {} {} {} {}",
@@ -649,14 +578,7 @@ fn worker_head_in_pr(p: &Pass, clone: &str, head: &str, pr: &Pr, unpushed: i64) 
 /// it unless it carries commits no remote holds. behind, conflicts and fork are not read on a
 /// worker (-). A row with no `git`, or a repo with no clone here, is a read with a gap: named
 /// unreadable and blind_row, so tick keeps the row's last cells.
-pub fn worker_git_facts(
-    p: &Pass,
-    row: &str,
-    clone: &str,
-    shell: &str,
-    chain: &str,
-    own: &str,
-) -> String {
+pub fn worker_git_facts(p: &Pass, row: &str, clone: &str, own: &str) -> String {
     let f = worker_cells(row).unwrap_or_default();
     let cell = |i: usize| f.get(i).map_or("", String::as_str);
     let g = if cell(1).is_empty() { "-" } else { cell(1) };
@@ -690,7 +612,7 @@ pub fn worker_git_facts(
         p.blind_row();
     } else if !head.is_empty() {
         pr = Pr::of(pr_for_head(p, clone, branch, ahead, head, up, own).as_deref());
-        ci = pr.ci_cell(p, clone, shell, chain);
+        ci = pr.ci_cell(p, clone);
     }
     let inpr =
         worker_head_in_pr(p, clone, head, &pr, unpushed) || merged_inpr(&pr.state, ahead, based);
@@ -1063,15 +985,6 @@ mod tests {
         assert_eq!(pr_holding_head(&p, &s.dir, &s.shas[0]), None);
     }
 
-    /// The folder of fleet-worker-panel.sh, whose dirty_paths and unlanded_files git_facts sources.
-    fn lib_dir() -> &'static str {
-        const PANEL: &str = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../lib/fleet-worker-panel.sh"
-        );
-        PANEL.rsplit_once('/').unwrap().0
-    }
-
     /// A worker's `git` read as fleet-worker-panel.sh's wp_git writes it, on branch feat/x.
     fn worker_row(main: &str, origin: &str, head: &str, unpushed: u32) -> String {
         format!(
@@ -1097,7 +1010,7 @@ mod tests {
             "feat/x\t9\tOPEN\tPASS\toid-pr\n",
         )
         .unwrap();
-        let facts = |row: &str, clone: &str| worker_git_facts(&p, row, clone, "-", "", "");
+        let facts = |row: &str, clone: &str| worker_git_facts(&p, row, clone, "");
         // The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
         assert_eq!(
             facts(&worker_row(&wt, origin, "oid-old", 0), &wt),
@@ -1150,7 +1063,7 @@ mod tests {
             )
         };
         let pr = |own: &str| {
-            let out = worker_git_facts(&p, &row(&s.shas[0]), &s.dir, "-", "", own);
+            let out = worker_git_facts(&p, &row(&s.shas[0]), &s.dir, own);
             out.split(' ').nth(3).unwrap().to_string()
         };
         assert_eq!(pr("3"), "3");
@@ -1218,7 +1131,6 @@ mod tests {
             stale_min: 120,
             hung: "HUNG".into(),
             ended: "ENDED".into(),
-            canary: String::new(),
         }
     }
 
@@ -1241,8 +1153,6 @@ mod tests {
         Checkout {
             dir,
             edited: "",
-            shell: "-",
-            chain: "",
             foreign: "",
             own: "",
             tops: "",
@@ -1267,7 +1177,6 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            lib_dir: lib_dir(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         super::super::git::tests::seed_forge(cache, &wt, "forgejo fj.example/o/r");
@@ -1332,7 +1241,6 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            lib_dir: lib_dir(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         let key = runs::prs_key(&wt, cache).unwrap();
@@ -1391,7 +1299,6 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            lib_dir: lib_dir(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         std::fs::write(runs::prs_key(&sm, cache).unwrap(), "").unwrap();
@@ -1442,7 +1349,6 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            lib_dir: lib_dir(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         std::fs::write(runs::prs_key(&wt, cache).unwrap(), "").unwrap();

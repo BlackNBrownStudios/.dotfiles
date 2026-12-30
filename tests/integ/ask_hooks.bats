@@ -252,6 +252,9 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_called "ptask demo --owner agent add chore(ask): ship it? -> answered: now (ask $a) #size/s"
   # The human's answer files on the ask channel, which the daily intake cap never refuses.
   assert_called "(ask $a) #size/s --origin agent-ask --want ask"
+  # Its brief, so the agent board's door files it instead of holding it in the Inbox (ar-12244).
+  assert_called "--want ask --detail goal: the answer to ask $a is carried out"
+  assert_called "--detail check: the work the answer decides is merged or filed as its own row"
   [ "$(calls | grep -c 'ptask demo --owner agent add')" -eq 1 ]
   assert_not_called '#it'
 }

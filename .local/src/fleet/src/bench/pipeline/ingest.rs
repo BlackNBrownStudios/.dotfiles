@@ -30,8 +30,9 @@ const GATE_ENDS: [&str; 17] = [
 ];
 
 /// The ingest actions the inbox, backlog and review steps read.
-const STEP_ACTIONS: [&str; 9] = [
+const STEP_ACTIONS: [&str; 10] = [
     "added",
+    "asked",
     "filed",
     "moved",
     "dup",

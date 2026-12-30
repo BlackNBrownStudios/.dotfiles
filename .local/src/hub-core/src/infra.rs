@@ -18,6 +18,8 @@ use crate::machines::{self, Machine, Pool};
 use crate::prom::{self, Series, W};
 use crate::workload::{self, Space};
 
+pub mod page;
+
 /// Keeps a machine's run ledger series only while its textfile is fresh, as `cc:host_local_done_24h`.
 const LOCAL_FRESH: &str =
     r#"and on (instance) (time() - node_textfile_mtime_seconds{file=~".*fleet_local.prom"} < 180)"#;

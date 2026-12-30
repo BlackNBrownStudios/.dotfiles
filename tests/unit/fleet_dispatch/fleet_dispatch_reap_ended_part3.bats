@@ -103,7 +103,7 @@ load 'fleet_dispatch_reap_ended'
   id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
   run cmd_reap
   grep -q "queue item fix-crash queued on ask $id: its final landing waits on it" "$FLEET_DISPATCH_JOURNAL" || fail "the hold was not logged"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .pr, .tags] | join(" ")')" "queued yes o/game#12 ask:$id=a+b"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .pr, .tags] | join(" ")')" "queued yes o/game#12 ask/$id/a/b"
   run agent-queue next --json
   assert_failure
   run cmd_reap

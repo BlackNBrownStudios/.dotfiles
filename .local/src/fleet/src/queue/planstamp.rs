@@ -74,7 +74,7 @@ impl Run<'_> {
 }
 
 /// Puts `marks` on the lines of `plan` as they read now; whether any line changed. The file keeps its
-/// time, which says when its author last wrote it (own_plan_pointer, archive-stale-plans.sh).
+/// time, which says when its author last wrote it (own_plan_pointer, agent-core plans archive).
 fn write(plan: &str, marks: &[Mark]) -> io::Result<bool> {
     planfile::rewrite(plan, true, |t| plans::marked(t, marks))
 }

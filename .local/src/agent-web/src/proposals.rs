@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use hub_core::home::{Home, SHOWN};
 use hub_core::proposals::{self, Proposal, StreamRow};
-use hub_core::table::{self, Summary, View};
+use hub_core::table::{Summary, View};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{off, ReadCache};
@@ -69,22 +69,10 @@ pub struct ProposalsPage {
 /// One page of `SHOWN` rows: no other tab lists every proposal, so Home's glance pages them.
 pub fn rows(open: &[Proposal], q: &ViewQuery) -> ProposalsPage {
     let view = View::new::<Proposal>(&q.q, &q.s, &q.sort, &q.dir);
-    let (mut kept, mut proposals_table) = view.summary(open);
-    table::page(
-        &mut kept,
-        &mut proposals_table,
-        q.pg.parse().unwrap_or(1),
-        SHOWN,
-    );
+    let (kept, proposals_table) = view.shown_page(open, q.pg.parse().unwrap_or(1), SHOWN);
     let by_stream = proposals::by_stream(open);
-    let (mut shown, mut streams_table) =
-        View::new::<StreamRow>(&q.tq, &q.ts, &q.tsort, &q.tdir).summary(&by_stream);
-    table::page(
-        &mut shown,
-        &mut streams_table,
-        q.tpg.parse().unwrap_or(1),
-        SHOWN,
-    );
+    let (shown, streams_table) = View::new::<StreamRow>(&q.tq, &q.ts, &q.tsort, &q.tdir)
+        .shown_page(&by_stream, q.tpg.parse().unwrap_or(1), SHOWN);
     ProposalsPage {
         proposals_head: hub_core::display::Shown::sub(&hub_core::proposals::heading(open)),
         streams: shown.into_iter().cloned().collect(),

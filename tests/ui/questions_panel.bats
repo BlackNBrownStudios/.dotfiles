@@ -28,7 +28,7 @@ teardown() { ui_teardown; }
 
 ask_file() { find "$HOME/.agent/asks" -name "$1.md"; }
 status_of() { sed -n 's/^status: //p' "$(ask_file "$1")"; }
-open_panel() { tmux_start "$REPO_ROOT/.local/src/tmux/questions.sh"; }
+open_panel() { tmux_start "$REPO_ROOT/.local/bin/questions"; }
 # live_session <claude session id>: that session runs now (agent-ask live-sessions), so its ask is
 # LIVE and sorts above the dead ones.
 live_session() { mkdir -p "$HOME/.claude/sessions"; printf '{"pid":%d,"sessionId":"%s"}\n' "$$" "$1" >"$HOME/.claude/sessions/$$.json"; }

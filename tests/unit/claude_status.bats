@@ -1,10 +1,9 @@
 #!/usr/bin/env bats
-# claude-status.sh generates the tmux status-left string: the !n / ~n / checkmark-n / dot-n
-# counts that tell you at a glance which agent windows need you. It classifies nothing from
-# pane text: `!n` is the questions panel's own count (`questions.sh count`, stubbed here by a
-# number in a file), `~n` and the check count `agent-panel list`'s live glyphs, so every branch
-# is drivable from a canned list. That the panel and the bar read one number is the integ test
-# in tests/integ/questions_panel.bats.
+# claude-status (the fleet crate's front, .local/src/fleet/src/claude_status.rs) generates the tmux
+# status-left string: the !n / ~n / checkmark-n / dot-n counts that tell you at a glance which agent
+# windows need you. It classifies nothing from pane text: `!n` is Home's Needs you count
+# (`$QUESTIONS_NEEDS needs_headline`, hub-figure, stubbed here by a number in a file), `~n` and the
+# check count `agent-panel list`'s live glyphs, so every branch is drivable from a canned list.
 #
 # This is the surface where a wrong answer is worst: a missed `!` means an agent sat blocked
 # on a question while the status bar said everything was fine.
@@ -14,17 +13,23 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  printf '#!/bin/sh\n[ "$1" = count ] && cat "$NOTES_FIXTURE/questions.count" 2>/dev/null || echo 0\n' > "$NOTES_FIXTURE/questions.sh"
-  chmod +x "$NOTES_FIXTURE/questions.sh"
-  export QUESTIONS_SH="$NOTES_FIXTURE/questions.sh"
-  source "$STATUS_SH"
+  printf '#!/bin/sh\n[ "$1" = needs_headline ] && cat "$NOTES_FIXTURE/questions.count" 2>/dev/null || echo 0\n' > "$NOTES_FIXTURE/needs"
+  chmod +x "$NOTES_FIXTURE/needs"
+  export QUESTIONS_NEEDS="$NOTES_FIXTURE/needs"
 }
+
+# get_session_status <session>: the --session verb, the status of one session
+get_session_status() { "$STATUS_BIN" --session "$1"; }
+# get_short_name <session>: --format with no agents and no questions prints the short name alone
+get_short_name() { "$STATUS_BIN" --format "$1"; }
+# project_glyphs: the status-left run, which projects each window's glyph first
+project_glyphs() { "$STATUS_BIN" >/dev/null; }
 
 # agent <server> <session> <idx> <glyph> -- one live agent in the fake list
 agent() {
   printf '%s/%s:%s\t%s\tproj\tsummary\n' "$1" "$2" "$3" "$4" >> "$NOTES_FIXTURE/agent-panel.list"
 }
-# questions <n> -- what `questions.sh count` prints: Home's Needs you count, or ? when unread
+# questions <n> -- what hub-figure needs_headline prints: Home's Needs you count, or ? when unread
 questions() { echo "$1" > "$NOTES_FIXTURE/questions.count"; }
 
 # ── no agents ────────────────────────────────────────────────────────────────
@@ -82,12 +87,12 @@ questions() { echo "$1" > "$NOTES_FIXTURE/questions.count"; }
   assert_output '·1'
 }
 
-@test "a questions reader that fails or prints junk counts as none" {
+@test "a Needs you reader that prints nothing is !?, one that prints junk counts as none" {
   agent hub work 0 '~'
-  printf '#!/bin/sh\nexit 1\n' > "$QUESTIONS_SH"
+  printf '#!/bin/sh\nexit 1\n' > "$QUESTIONS_NEEDS"
   run get_session_status work
-  assert_output '~1'
-  printf '#!/bin/sh\necho oops\n' > "$QUESTIONS_SH"
+  assert_output '!?'
+  printf '#!/bin/sh\necho oops\n' > "$QUESTIONS_NEEDS"
   run get_session_status work
   assert_output '~1'
 }
@@ -184,7 +189,7 @@ glyph_calls() { grep -o 'set-option -wq[u]* -t =[^ ]* @agent_glyph[^;]*' "$NOTES
   agent hub play 2 '!'
   agent lab work 3 '~'
   windows work:0 work:1 play:2 work:3
-  project_glyphs "$(cat "$NOTES_FIXTURE/agent-panel.list")"
+  project_glyphs
   run glyph_calls
   assert_line 'set-option -wq -t =work:0 @agent_glyph ~'
   assert_line 'set-option -wq -t =work:1 @agent_glyph ✓'
@@ -197,7 +202,7 @@ glyph_calls() { grep -o 'set-option -wq[u]* -t =[^ ]* @agent_glyph[^;]*' "$NOTES
   agent hub work 9 '!'
   agent hub gone 0 '~'
   windows work:0
-  project_glyphs "$(cat "$NOTES_FIXTURE/agent-panel.list")"
+  project_glyphs
   run glyph_calls
   assert_output 'set-option -wq -t =work:0 @agent_glyph ~'
 }
@@ -205,7 +210,7 @@ glyph_calls() { grep -o 'set-option -wq[u]* -t =[^ ]* @agent_glyph[^;]*' "$NOTES
 @test "no tmux write when every window already shows its glyph" {
   agent hub work 0 '~'
   printf 'work:0\t~\nwork:1\t\n' > "$NOTES_FIXTURE/tmux.agent_glyphs"
-  project_glyphs "$(cat "$NOTES_FIXTURE/agent-panel.list")"
+  project_glyphs
   run glyph_calls
   assert_output ''
 }
@@ -213,7 +218,7 @@ glyph_calls() { grep -o 'set-option -wq[u]* -t =[^ ]* @agent_glyph[^;]*' "$NOTES
 @test "a window whose agent left loses its glyph, a changed one is rewritten" {
   agent hub work 0 '✓'
   printf 'work:0\t~\nwork:1\t✓\nwork:2\t\n' > "$NOTES_FIXTURE/tmux.agent_glyphs"
-  project_glyphs "$(cat "$NOTES_FIXTURE/agent-panel.list")"
+  project_glyphs
   run glyph_calls
   assert_line 'set-option -wq -t =work:0 @agent_glyph ✓'
   assert_line 'set-option -wqu -t =work:1 @agent_glyph'
@@ -227,7 +232,7 @@ glyph_calls() { grep -o 'set-option -wq[u]* -t =[^ ]* @agent_glyph[^;]*' "$NOTES
   agent hub work 1 '✓'
   agent hub work 1 '~'
   windows work:0 work:1
-  project_glyphs "$(cat "$NOTES_FIXTURE/agent-panel.list")"
+  project_glyphs
   run glyph_calls
   assert_line 'set-option -wq -t =work:0 @agent_glyph !'
   assert_line 'set-option -wq -t =work:1 @agent_glyph ~'
@@ -236,13 +241,13 @@ glyph_calls() { grep -o 'set-option -wq[u]* -t =[^ ]* @agent_glyph[^;]*' "$NOTES
 @test "the status-left run projects the glyphs, and a failed agent-panel clears nothing" {
   agent hub work 0 '~'
   printf 'work:0\t\nwork:1\t✓\n' > "$NOTES_FIXTURE/tmux.agent_glyphs"
-  run "$STATUS_SH"
+  run "$STATUS_BIN"
   run glyph_calls
   assert_line 'set-option -wq -t =work:0 @agent_glyph ~'
   assert_line 'set-option -wqu -t =work:1 @agent_glyph'
   : > "$NOTES_FIXTURE/calls.log"
   printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/agent-panel"
-  run "$STATUS_SH"
+  run "$STATUS_BIN"
   run glyph_calls
   assert_output ''
 }
@@ -270,4 +275,18 @@ glyph_calls() { grep -o 'set-option -wq[u]* -t =[^ ]* @agent_glyph[^;]*' "$NOTES
   run get_short_name ""
   assert_success
   assert_output ''
+}
+
+@test "--current labels the session tmux is in" {
+  agent hub dotfiles 0 '~'
+  echo dotfiles > "$NOTES_FIXTURE/tmux.session"
+  run "$STATUS_BIN" --current
+  assert_success
+  assert_output 'dot~1'
+}
+
+@test "--help prints the usage" {
+  run "$STATUS_BIN" --help
+  assert_success
+  assert_output --partial 'claude-status'
 }

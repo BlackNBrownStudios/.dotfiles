@@ -4,7 +4,6 @@
 # ask-store.sh - where agent-ask keeps its asks, and whether one is still open.
 #
 #   ask_root            the store: $AGENT_ASK_ROOT, else ~/.agent/asks (one <project>/<id>.md per ask)
-#   ask_file <id>       the ask's file, whichever project holds it; 1 when no ask has that id
 #   ask_open <file>     0 when the ask is still open (`status: pending`), parked or not
 #   ask_open_files      the open ones of the ask files named on stdin, one a line, in one grep;
 #                       always 0, since an empty list and a missing file just mean none open
@@ -19,17 +18,9 @@
 
 # shellcheck source=agent-store.sh
 declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
-# Resolved once a process, since ask_file runs per lookup; rc 2 and no path when the registry cannot say.
+# Resolved once a process; rc 2 and no path when the registry cannot say.
 _ASK_STORE="$(store_dir asks)"
 ask_root() { local r="${AGENT_ASK_ROOT:-$_ASK_STORE}"; [ -n "$r" ] || return 2; printf '%s\n' "$r"; }
-
-ask_file() {
-  local f r
-  case "$1" in ''|*/*) return 1 ;; esac
-  r="$(ask_root)" || return 1
-  for f in "$r"/*/"$1".md; do [ -f "$f" ] && { printf '%s\n' "$f"; return 0; }; done
-  return 1
-}
 
 ASK_OPEN_LINE='status: pending'
 

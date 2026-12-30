@@ -24,7 +24,7 @@ To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl
 | `workers` | `role` (a file in `roles/`), `harness` (a key of `harnesses.json`), `model`, `floor` and `effort`; `auto` lets the system pick, and `floor` is the lowest lane `model-lane` may pick |
 | `gates` | `order`, the gates in the order a landing runs them, and `when`, the rule an optional gate runs under |
 
-A stage with no worker runs in agent-land. `done` is where work ends. The gate `checks` waits for CI: gates before it need no result, gates after it judge the head that merges. `split` runs when the landing owns its item, on a merged PR too, so it leads the order or is left out. A gate's `when` reads only `project`, `tier` and `forge` (`GATE_FACTS`), the facts agent-land knows before its first gate; an item whose tier cannot be read is held as tier 3. Order matters beyond correctness: `overlay` comes before the second `hold` because it may wait long for a build slot, and a hold set meanwhile must still stop the merge.
+A stage with no worker runs in agent-land. `done` is where work ends. The gate `checks` waits for CI: gates before it need no result, gates after it judge the head that merges. `split` runs when the landing owns its item, on a merged PR too, so it leads the order or is left out. A gate's `when` reads only `project`, `tier` and `forge` (`GATE_FACTS`), the facts agent-land knows before its first gate; an item whose tier cannot be read is held as tier 3. Order matters beyond correctness: `overlay` comes before the second `hold` because it may wait long for its turn to build, and a hold set meanwhile must still stop the merge.
 
 ## Rules
 
@@ -38,9 +38,10 @@ Rules are read in order and the first that matches wins. A rule holds when every
 | `gate_label` | The PR carries, or does not carry, the human-only label `gate-guard` names |
 | `reviewed` | The review passed the head that would merge, or has not; a later merge of the base alone keeps the pass, any other commit ends it |
 | `verdict` | The stage ended on one of the listed outputs |
+| `unproven` | A free model `model-lane score` has not promoted for the item's class ran it (the item's `trainee:`, while the item is still on that harness: a redo on claude is not), or not; agent-land refuses such a landing that no rule sends to review |
 | `sample` | The item is drawn, one in this many (a whole number above 0) |
 
-A `land` rule reads only what agent-land knows at its review gate: `project`, `tier`, `forge`, `work_level`, `paths`, `gate_label`, `reviewed`, `verdict` and `sample` (`LAND_FACTS`). It reads the PR's labels and draws the sample only when a rule names them.
+A `land` rule reads only what agent-land knows at its review gate: `project`, `tier`, `forge`, `work_level`, `paths`, `gate_label`, `reviewed`, `verdict`, `sample` and `unproven` (`LAND_FACTS`). It reads the PR's labels and draws the sample only when a rule names them.
 
 ## A project's own file
 

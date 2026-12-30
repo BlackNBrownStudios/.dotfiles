@@ -60,6 +60,7 @@ policy lint". Why: a number an operator would tune, hidden in code, is a switch 
 """
 import argparse
 import collections
+import functools
 import json
 import os
 import re
@@ -159,7 +160,14 @@ def opens_test_mod(lines, i):
     return False
 
 
+# The per-file scans below are cached by (path, text): the base pass reads each file the change left alone as the work
+# tree has it, and the whole-tree setter pass re-reads the scanned files, so only a changed file is scanned twice (ar-12203).
+@functools.cache
 def hits(path, text):
+    return tuple(_hits(path, text))
+
+
+def _hits(path, text):
     """(NAME, alias, line number, marked, limit) for each policy-shaped default in one file's text. alias is
     the shell variable the default is assigned to and marked a mechanism: comment (a limit(<class>): one for a
     limit), each only for a line that holds one default. limit is whether NAME or alias reads as a limit."""
@@ -207,7 +215,12 @@ def line_reads(path, line):
     return [n for n in names if is_switch(n)]
 
 
+@functools.cache
 def switch_reads(path, text):
+    return tuple(_switch_reads(path, text))
+
+
+def _switch_reads(path, text):
     """(NAME, line number, set-by marked) for each read of a limit, time or count switch in one file's text,
     past the same test files and test mods hits() skips."""
     rust = path.endswith(".rs")
@@ -226,17 +239,22 @@ def switch_reads(path, text):
 def setters(texts):
     """Every NAME some file of the tree sets, a match on a line that also reads that NAME left out
     (X="${X:-5}" sets nothing)."""
+    return set().union(*(file_setters(path, text) for path, _rel, text in texts))
+
+
+@functools.cache
+def file_setters(path, text):
+    """The NAMEs one file's text sets, as setters() counts them."""
     out = set()
-    for path, _rel, text in texts:
-        if not any(c in text for c in ("=", ":", "export", "env(", "env_set(", "set_var(", "putenv(", "setdefault(")):
-            continue
-        for line in text.replace("\\\n", " ").splitlines():
-            found = {g for m in SETTER.findall(line) for g in m if g}
-            found |= {n for m in EXPORT.findall(line) for n in re.findall(r"(?<![\w$-])[A-Z_][A-Z0-9_]*", m)}
-            if found:
-                read = set(line_reads(path, line)) | set(SHELL_DEFAULT.findall(line))
-                out |= found - read
-    return out
+    if not any(c in text for c in ("=", ":", "export", "env(", "env_set(", "set_var(", "putenv(", "setdefault(")):
+        return frozenset()
+    for line in text.replace("\\\n", " ").splitlines():
+        found = {g for m in SETTER.findall(line) for g in m if g}
+        found |= {n for m in EXPORT.findall(line) for n in re.findall(r"(?<![\w$-])[A-Z_][A-Z0-9_]*", m)}
+        if found:
+            read = set(line_reads(path, line)) | set(SHELL_DEFAULT.findall(line))
+            out |= found - read
+    return frozenset(out)
 
 
 def tree_texts(root, rev=None):

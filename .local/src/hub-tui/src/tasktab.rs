@@ -15,6 +15,7 @@
 //! the sheet at the row. This file writes nothing: it hands the app a `tasks::Write`, and a row
 //! edited since the read fails in `notes` and the page re-reads.
 
+use agent_core::board_count::STARTED;
 use hub_core::table::View;
 use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -253,20 +254,8 @@ impl TaskView {
 
     /// `page` is the body's height, for PgUp/PgDn.
     pub fn key(&mut self, k: KeyEvent, f: Option<&Feed>, page: usize) -> Ask {
-        if let Some(p) = self.prompt.as_mut() {
-            match k.code {
-                KeyCode::Enter => {
-                    let p = self.prompt.take().unwrap();
-                    return self.submit(p);
-                }
-                KeyCode::Esc => self.prompt = None,
-                KeyCode::Backspace => {
-                    p.text.pop();
-                }
-                KeyCode::Char(c) => p.text.push(c),
-                _ => {}
-            }
-            return Ask::Done;
+        if self.prompt.is_some() {
+            return self.prompt_key(k);
         }
         if self.table.typing.is_some() {
             self.table.key::<Row>(k.code);
@@ -276,13 +265,11 @@ impl TaskView {
         if self.table.moves(k, shown(f, self).len(), page) {
             return Ask::Done;
         }
-        let prompt = |kind, row| {
-            Some(Prompt {
-                kind,
-                text: String::new(),
-                row,
-            })
-        };
+        self.row_key(k, f)
+    }
+
+    /// The keys that act on the rows: cycle, sort, clear, start, shift a release, open.
+    fn row_key(&mut self, k: KeyEvent, f: &Feed) -> Ask {
         match k.code {
             KeyCode::Char('f') => {
                 let rows = scoped(f, self);
@@ -296,11 +283,6 @@ impl TaskView {
                 self.table.clear();
                 self.said = None;
             }
-            KeyCode::Char('a') => {
-                if let Some(r) = self.target(f) {
-                    self.prompt = prompt(Kind::Add, r);
-                }
-            }
             KeyCode::Char('s') => {
                 if let Some(r) = self.target(f) {
                     let label = format!("start in {}", group(&r));
@@ -308,20 +290,61 @@ impl TaskView {
                     return self.ask(label, on(&r, Verb::Start { raw }));
                 }
             }
-            KeyCode::Char(c @ ('d' | 'D')) => {
+            KeyCode::Char(c @ ('+' | '-')) => {
                 if let Some(r) = self.target(f) {
-                    let kind = if c == 'd' {
-                        Kind::Proof
+                    let raw = r.raw_line.clone();
+                    let (word, verb) = if c == '+' {
+                        ("sooner", Verb::Promote { raw })
                     } else {
-                        Kind::Unverified
+                        ("later", Verb::Demote { raw })
                     };
-                    self.prompt = prompt(kind, r);
+                    return self.ask(format!("a release {word} in {}", group(&r)), on(&r, verb));
                 }
             }
-            KeyCode::Char(c @ ('x' | 'X')) => {
+            KeyCode::Char('o') => {
+                return match self.selected(f) {
+                    Some(r) => Ask::Open(r.sheet.clone(), r.line),
+                    None => Ask::Done,
+                };
+            }
+            _ => return self.prompt_open_key(k, f),
+        }
+        Ask::Done
+    }
+
+    /// With a prompt open every key is its: Enter submits, Esc drops it.
+    fn prompt_key(&mut self, k: KeyEvent) -> Ask {
+        let Some(p) = self.prompt.as_mut() else {
+            return Ask::Pass;
+        };
+        match k.code {
+            KeyCode::Enter => {
+                let p = self.prompt.take().unwrap();
+                return self.submit(p);
+            }
+            KeyCode::Esc => self.prompt = None,
+            KeyCode::Backspace => {
+                p.text.pop();
+            }
+            KeyCode::Char(c) => p.text.push(c),
+            _ => {}
+        }
+        Ask::Done
+    }
+
+    /// The keys that open a prompt on the selected row.
+    fn prompt_open_key(&mut self, k: KeyEvent, f: &Feed) -> Ask {
+        let prompt = |kind, row| {
+            Some(Prompt {
+                kind,
+                text: String::new(),
+                row,
+            })
+        };
+        match k.code {
+            KeyCode::Char('a') => {
                 if let Some(r) = self.target(f) {
-                    let kind = if c == 'x' { Kind::Why } else { Kind::Dup };
-                    self.prompt = prompt(kind, r);
+                    self.prompt = prompt(Kind::Add, r);
                 }
             }
             KeyCode::Char('m') => {
@@ -349,22 +372,21 @@ impl TaskView {
                     });
                 }
             }
-            KeyCode::Char(c @ ('+' | '-')) => {
+            KeyCode::Char(c @ ('d' | 'D')) => {
                 if let Some(r) = self.target(f) {
-                    let raw = r.raw_line.clone();
-                    let (word, verb) = if c == '+' {
-                        ("sooner", Verb::Promote { raw })
+                    let kind = if c == 'd' {
+                        Kind::Proof
                     } else {
-                        ("later", Verb::Demote { raw })
+                        Kind::Unverified
                     };
-                    return self.ask(format!("a release {word} in {}", group(&r)), on(&r, verb));
+                    self.prompt = prompt(kind, r);
                 }
             }
-            KeyCode::Char('o') => {
-                return match self.selected(f) {
-                    Some(r) => Ask::Open(r.sheet.clone(), r.line),
-                    None => Ask::Done,
-                };
+            KeyCode::Char(c @ ('x' | 'X')) => {
+                if let Some(r) = self.target(f) {
+                    let kind = if c == 'x' { Kind::Why } else { Kind::Dup };
+                    self.prompt = prompt(kind, r);
+                }
             }
             _ => return Ask::Pass,
         }
@@ -440,11 +462,12 @@ fn prio_style(priority: &str, p: Palette) -> ratatui::style::Style {
 fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
     let tree = view.chip_order::<Row>().is_some();
     let prio = prio_style(&r.priority, p);
-    let state = if r.state == "doing" {
-        cell("doing", p.good())
+    let tone = if r.state == "doing" || r.in_group() == Some(STARTED) {
+        p.good()
     } else {
-        cell(r.state_word().to_string(), Default::default())
+        Default::default()
     };
+    let state = cell(r.state_word().to_string(), tone);
     let mut title = "  ".repeat(if tree { r.depth } else { 0 }) + r.title.text();
     if r.requested {
         title += "  #requested";
@@ -680,7 +703,7 @@ pub(crate) mod tests {
                     profile: "bnb".into(),
                     project: "demo".into(),
                     agent_open: 1,
-                    tiers: Some("Today 1 | Release epics 0 | Epic backlog 0".into()),
+                    tiers: Some("Open 1 | Release epics 0 | Epic backlog 0".into()),
                     ..Default::default()
                 },
                 tasks::Project {
@@ -711,7 +734,7 @@ pub(crate) mod tests {
                 agent: 1,
                 ..Default::default()
             }),
-            tiers: Some("Today 1 | Release epics 0 | Epic backlog 0".into()),
+            tiers: Some("Open 1 | Release epics 0 | Epic backlog 0".into()),
             ..Default::default()
         }
     }
@@ -739,11 +762,11 @@ pub(crate) mod tests {
         v.key(KeyEvent::from(KeyCode::Enter), Some(f), 10)
     }
 
-    /// Board on its `all` chip, every owner's rows: the keys these tests drive are the same on any
+    /// Board on its `tree` chip, every owner's open rows: the keys these tests drive are the same on any
     /// chip, and the fixture's rows span both owners.
     fn every_owner() -> TaskView {
         let mut v = TaskView::default();
-        v.table.view.state = "all".into();
+        v.table.view.state = tasks::TREE.into();
         v
     }
 
@@ -751,27 +774,21 @@ pub(crate) mod tests {
     fn the_rows_are_one_table_in_the_sheets_sections_under_the_focus_count() {
         let f = fixture();
         let mut v = TaskView::default();
-        // Board opens on `mine`, the open tasks the human owns; the agents' tasks, the epics and
-        // each project's tree are the next three chips.
+        // Board opens on `mine`, the open tasks the human owns; the agents' tasks, the epics, each
+        // project's tree and the closed rows are the other chips while no record sorts the groups.
         let s = text(&f, &v, 120);
-        assert!(
-            s.contains("mine 2  agents 1  epics 0  tree 3  all 4  in progress 0"),
-            "{s}"
-        );
-        v.table.view.state = "all".into();
+        assert!(s.contains("mine 2  open 1  epics 0  tree 3  done 1"), "{s}");
+        v.table.view.state = tasks::TREE.into();
         let s = text(&f, &v, 120);
         let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h} missing from\n{s}"));
         assert!(
-            s.contains("ALL PROJECTS  4 rows on all; Today 1 | Release epics 0 | Epic backlog 0"),
+            s.contains("ALL PROJECTS  3 rows on tree, 1 on done; Open 1 | Release epics 0"),
             "{s}"
         );
         assert!(
-            s.contains("all 4  in progress 0  filed today 0  urgent 1"),
-            "{s}"
+            !s.contains("ship the title"),
+            "a closed row is on done alone:\n{s}"
         );
-        // Each section is named once, over its first row, then the closed rows with day and PR.
-        assert!(at("NOW (1)") < at("NEXT UP (1)") && at("BACKLOG (1)") < at("DONE 11-03 (1)"));
-        assert!(s.contains("11-03  pr 63"), "{s}");
         assert!(at("FOCUS  bnb 1 open, in the daily note") < at("PRIORITY"));
         assert!(
             at("SECTION") < at("TITLE") && at("TITLE") < at("EPIC") && at("PROJECT") < at("OWNER"),
@@ -783,20 +800,17 @@ pub(crate) mod tests {
         assert!(text(&f, &v, 160).contains("v0.1.0"));
         // j/k follow the page's order, not the feed's.
         let order: Vec<&str> = shown(&f, &v).iter().map(|r| r.row_text.as_str()).collect();
-        assert_eq!(
-            order,
-            [
-                "fix the menu",
-                "sweep the logs",
-                "water the beds",
-                "ship the title"
-            ]
-        );
+        assert_eq!(order, ["fix the menu", "sweep the logs", "water the beds"]);
         let (_, line) = page(&f, &v, Palette { no_color: true }, 120);
         // heading, chips, status, focus count, blank, table header, then the first row.
         assert_eq!(line, Some(6));
-        // A closed row is read-only here.
-        v.table.sel = 4;
+        // `done` heads its rows with the day they closed, each with its PR, and they are read-only.
+        v.table.view.state = "done".into();
+        let s = text(&f, &v, 120);
+        assert!(
+            s.contains("DONE 11-03 (1)") && s.contains("11-03  pr 63"),
+            "{s}"
+        );
         assert_eq!(v.key(key('s'), Some(&f), 10), Ask::Done);
         assert!(matches!(&v.said, Some(Err(e)) if e.contains("closed row")));
         let one = TaskView {
@@ -813,7 +827,7 @@ pub(crate) mod tests {
     fn f_steps_past_the_groups_no_record_counts() {
         let f = fixture();
         let mut v = every_owner();
-        v.table.view.state = "agents".into();
+        v.table.view.state = tasks::OPEN_ROWS.into();
         v.key(key('f'), Some(&f), 10);
         assert_eq!(v.table.view.state, "epics", "their chips are not drawn");
     }
@@ -834,21 +848,21 @@ pub(crate) mod tests {
             2,
             "Esc clears the view, back to Board's first chip, mine"
         );
-        v.table.view.state = "all".into();
+        v.table.view.state = tasks::TREE.into();
 
         v.key(key('/'), Some(&f), 10);
         typed(&mut v, &f, "owner:agent");
         enter(&mut v, &f);
         assert_eq!(shown(&f, &v)[0].row_text, "sweep the logs");
         assert!(
-            text(&f, &v, 120).contains("2 rows on all;"),
-            "the open and the closed agent row"
+            text(&f, &v, 120).contains("1 row on tree, 1 on done;"),
+            "the open agent row, and the closed one on its own chip"
         );
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
 
         // f steps the chips, c the sort column, S its direction; s is still Start.
         v.key(key('f'), Some(&f), 10);
-        assert_eq!(v.table.view.state, "agents", "f steps from mine to agents");
+        assert_eq!(v.table.view.state, "open", "f steps from mine to open");
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         v.key(key('c'), Some(&f), 10);
         assert_eq!(v.table.view.sort, "section");
@@ -1119,11 +1133,11 @@ pub(crate) mod tests {
             1,
             "a project opens on mine: its human sheet's rows"
         );
-        v.table.view.state = "all".into();
-        assert_eq!(shown(&f, &v).len(), 3, "only bnb/demo's rows");
+        v.table.view.state = tasks::TREE.into();
+        assert_eq!(shown(&f, &v).len(), 2, "only bnb/demo's rows");
         let s = text(&f, &v, 60);
         assert!(
-            s.contains("BOARD  3 rows on all; Today 1 | Release epics 0"),
+            s.contains("BOARD  2 rows on tree, 1 on done; Open 1 | Release epics 0"),
             "{s}"
         );
         let mut windowed = f.clone();
@@ -1139,7 +1153,7 @@ pub(crate) mod tests {
             !s.contains("SPRINTS") && !s.contains("v0.3.0"),
             "Board shows rows only; the windows are Projects' Sprints tab's:\n{s}"
         );
-        // The chip line (all .. done) clips under 66 columns; the table under it never does.
+        // The chip line (mine .. done) clips under 66 columns; the table under it never does.
         let s = text(&f, &v, 60);
         let table = &s[s.find("SECTION").unwrap()..];
         assert!(!table.contains('~'), "no row is clipped:\n{s}");

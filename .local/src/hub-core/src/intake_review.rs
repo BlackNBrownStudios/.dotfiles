@@ -6,7 +6,7 @@
 //!
 //! - waiting lines: `notes board --json` `.inbox.lines`, the one count every surface shows
 //! - when each came in and why it stayed: the chain event log, through `intake_trace`
-//! - kept answers: `agentctl-inbox-triage --report --json`, worded by the triager (`says`)
+//! - kept answers: `notes inbox-triage --report --json`, worded by the triager (`says`)
 //! - inbox switches: `notes projects --switches`, a project at `inbox off` is left by every sweep
 //! - the runner: `inbox-triage` in `agentctl list --json`
 
@@ -23,11 +23,11 @@ use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
 
 /// The triager, whose verbs the review rows run and whose report the view reads.
-pub const TRIAGE: &str = "agentctl-inbox-triage";
+pub const TRIAGE: &[&str] = &["notes", "inbox-triage"];
 /// The source name the triager gives the outbox's lines.
 const OUTBOX: &str = "outbox";
 const RUNNER: &str = "inbox-triage";
-const REPORT: &[&str] = &[TRIAGE, "--report", "--json"];
+const REPORT: &[&str] = &["notes", "inbox-triage", "--report", "--json"];
 const SWITCHES: &[&str] = &["notes", "projects", "--switches"];
 const BOARD: &[&str] = &["notes", "board", "--json"];
 
@@ -75,7 +75,7 @@ struct FeedLine {
     raw: String,
 }
 
-/// The owner of a sheet's `## Inbox` that no triage reads: `agentctl-inbox-triage` reads each
+/// The owner of a sheet's `## Inbox` that no triage reads: `notes inbox-triage` reads each
 /// project's human inbox (`notes ptask <p> inbox`), so an agent sheet's line only waits.
 const UNREAD_OWNER: &str = "agent";
 
@@ -404,7 +404,7 @@ mod tests {
             ),
             ("notes board --json", Ok(BOARD)),
             ("notes log --days 7 --json", Ok(LOG)),
-            ("agentctl-inbox-triage --report --json", report),
+            ("notes inbox-triage --report --json", report),
             (
                 "agentctl list --json",
                 Ok(r#"[{"name":"dream","enabled":true},{"name":"inbox-triage","enabled":false}]"#),

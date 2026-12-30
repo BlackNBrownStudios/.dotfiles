@@ -225,6 +225,10 @@ fn listed_open(s: &Setting, r: &str, dir: &str) -> Option<PathBuf> {
 
 /// Rewrite the repo's open-PR list from gh. A failed read caches "unread"; with `keep` and a list
 /// already there, it keeps that list for another TTL instead. False when no list could be written.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits the list gh wrote into the temp"
+)]
 fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
     let tmp = agent_core::files::temp_beside(list);
     let Ok(out) = File::create(&tmp) else {
@@ -246,11 +250,8 @@ fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
         let _ = fs::remove_file(&tmp);
         return agent_core::files::touch(list);
     }
-    let ok = fs::write(&tmp, UNREAD).and_then(|()| fs::rename(&tmp, list));
-    if ok.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    ok.is_ok()
+    let _ = fs::remove_file(&tmp);
+    agent_core::files::replace(list, UNREAD).is_ok()
 }
 
 /// `refresh` keeping the last good list, one at a time per list: a refresh already running for it
@@ -281,7 +282,7 @@ fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
 /// rbw-listing: "listed" then rbw's folder and name list, or why it could not be read
 /// (hold.rs rbw_pending). Read-only: only `rbw unlocked` and `rbw list --fields folder,name`, never
 /// get, unlock or sync (Auth-State Safety). It reads where the vault is, the tools lease holder
-/// (fleet_tools_host): here when this machine holds that lease, else over the one ssh path to it
+/// ([`crate::hosts::lease_holder`]): here when this machine holds that lease, else over the one ssh path to it
 /// (fleet_host_run), one call for both reads. The fleet lease holder that runs dispatch may have
 /// no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 fn rbw_listing(s: &Setting) -> i32 {

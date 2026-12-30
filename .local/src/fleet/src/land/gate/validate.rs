@@ -21,7 +21,7 @@ const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
 const VALIDATE_WAIT: i32 = 5; // mechanism: agent-land's own exit, read by one-shot and the validate item's session
 
 /// The protected-gate op's exit when the human has not said yes (land/protected.rs): no fault, so none is recorded.
-const HUMANS_TURN: i32 = 3; // mechanism: that op's own exit
+pub const HUMANS_TURN: i32 = 3; // mechanism: that op's own exit
 
 pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
     let (why, mut facts) = why(c, def)?;
@@ -136,6 +136,12 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
     Ok((Some(why), facts))
 }
 
+/// A rule that lands an unproven run with no review: refused, so a definition that names no rule for `unproven`
+/// fails closed rather than landing a free model's work unread.
+fn lands_unproven(rule: &Route, facts: &Facts) -> bool {
+    rule.stage == DONE && facts.unproven == Some(true) && facts.reviewed != Some(true)
+}
+
 /// What a rule read that the landing reads only when a rule names it: the label gate-guard names, when the PR has it.
 #[derive(Default)]
 struct Seen {
@@ -158,6 +164,10 @@ fn route<'a>(c: &Ctx, def: &'a Factory, facts: &mut Facts, seen: &mut Seen) -> G
         }
         if !r.when.holds(facts) {
             continue;
+        }
+        if lands_unproven(r, facts) {
+            // gate: al-validate-gate
+            return fail("validate", format!("#{pr} is the run of a free model model-lane has not promoted for its class ({}), and no land rule in the factory definition sends it to review", c.of("trainee")));
         }
         if r.stage != DONE && r.stage != REVIEW {
             // gate: al-validate-gate
@@ -195,11 +205,13 @@ fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
 pub fn protected(c: &Ctx) -> Gate {
-    let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
+    let list = protected_list(c);
     let project = c.of("project");
     let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
     flags.extend(["--item", &c.item, "--project", &project, "--list", &list]);
     let r = c.op_ran("protected-gate", &flags, &[]);
+    // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
+    eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
     let why = if said.is_empty() {
         last(&r)
@@ -215,6 +227,11 @@ pub fn protected(c: &Ctx) -> Gate {
         HUMANS_TURN => fail("protected", why),
         _ => fail("protected-gate", why),
     }
+}
+
+/// The list of protected files: the running agent-land's, for either repo's PR.
+pub fn protected_list(c: &Ctx) -> String {
+    format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin)
 }
 
 /// This session is the validate item's.
@@ -404,4 +421,32 @@ fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Ga
         desc,
         fix,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn to(stage: &str) -> Route {
+        Route {
+            stage: stage.into(),
+            when: Default::default(),
+            why: None,
+        }
+    }
+
+    #[test]
+    fn an_unproven_run_never_lands_unreviewed() {
+        let on = |unproven, reviewed| Facts {
+            unproven,
+            reviewed,
+            ..Facts::default()
+        };
+        assert!(lands_unproven(&to(DONE), &on(Some(true), Some(false))));
+        // NEGATIVE CONTROL: to review, after a pass, a promoted run, or an unread fact, it is no hit
+        assert!(!lands_unproven(&to(REVIEW), &on(Some(true), Some(false))));
+        assert!(!lands_unproven(&to(DONE), &on(Some(true), Some(true))));
+        assert!(!lands_unproven(&to(DONE), &on(Some(false), Some(false))));
+        assert!(!lands_unproven(&to(DONE), &on(None, Some(false))));
+    }
 }

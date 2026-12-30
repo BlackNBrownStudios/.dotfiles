@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
-# agent-request: file:line notes gathered into one draft per repo, sent as one agent-queue item
-# or one `@file` line typed into the repo's Claude pane. agent-queue and agent-panel are stubs
-# that log to calls.log; git is real, on a throwaway repo.
+# agent-request (the Rust front): file:line notes gathered into one draft per repo, sent as one
+# agent-queue item or one `@file` line typed into the repo's Claude pane. The note parsing, list and
+# JSON formats, quoting, brief and one-pane guard are unit tests in .local/src/fleet/src/request/;
+# these prove the wiring. agent-queue and agent-panel are stubs that log to calls.log; git is real.
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -9,9 +10,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  AR="$REPO_ROOT/.local/bin/agent-request"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"   # for the PATH copy
-  export AGENT_PANE_LIB="$REPO_ROOT/.local/lib/agent-pane.sh"
+  sandbox_split_tool agent-request   # the built Rust front, on PATH for nvim too
+  AR="$SANDBOX/bin/agent-request"
   REPO="$SANDBOX/repo"
   mkdir -p "$REPO/cfg"
   printf '{\n  "spawnRate": 3,\n  "max": 10\n}\n' > "$REPO/cfg/a.json"
@@ -26,10 +26,6 @@ cat > "$NOTES_FIXTURE/queue.stdin"
 echo "queued demo-slug -> /queue/demo-slug.md"
 EOF
   chmod +x "$SANDBOX/bin/agent-queue"
-  # nvim finds it on PATH. A stub that execs the real CLI, never a copy: store_dir --write answers
-  # only the file the registry names as the requests store's writer.
-  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$AR" > "$SANDBOX/bin/agent-request"
-  chmod +x "$SANDBOX/bin/agent-request"
   cd "$REPO"
 }
 
@@ -125,15 +121,6 @@ pane_row() { # <cwd> <pane> [status]
   run grep -c '^agent-panel send' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   assert [ -f "$("$AR" path)" ]
-}
-
-@test "send --session waits out a session in a dialog" {
-  two_notes
-  pane_row "$REPO" hub/%7 waiting > "$NOTES_FIXTURE/agent-panel.list"
-  run "$AR" send --session
-  assert_equal "$status" 2
-  run grep -c '^agent-panel send' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
 }
 
 @test "--pane picks the session; an untaken Enter exits 3" {

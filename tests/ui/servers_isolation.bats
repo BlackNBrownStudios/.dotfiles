@@ -1,16 +1,16 @@
 #!/usr/bin/env bats
-# Tier 3: servers.sh (on PATH as `tmx`) against REAL tmux servers.
+# Tier 3: tmx (on PATH as `tmx`) against REAL tmux servers.
 #
-# The first test in this file is the one that matters. servers.sh exists for exactly one
+# The first test in this file is the one that matters. tmx exists for exactly one
 # safety property - "a single `tmux kill-server` takes out every session at once, because
 # they share one process... splitting hub / lab into their own sockets makes that blast
-# radius exactly one server wide" (servers.sh:11-16). That was a claim in a comment. Here it
+# radius exactly one server wide" (tmx:11-16). That was a claim in a comment. Here it
 # is an assertion.
 #
 # Isolation note: this file uses tmux_passthrough_shim, NOT the -S shim the other ui tests
-# use. servers.sh manages several servers on several sockets and calls `tmux -L <name>`
+# use. tmx manages several servers on several sockets and calls `tmux -L <name>`
 # itself; pinning -S over the top would collapse every world onto one socket and make the
-# subject untestable. Isolation is therefore $TMUX_TMPDIR (which servers.sh reads directly
+# subject untestable. Isolation is therefore $TMUX_TMPDIR (which tmx reads directly
 # for SOCKET_DIR) plus the container - see the helper's comment for why that is sound here
 # and nowhere else.
 
@@ -22,7 +22,7 @@ setup() {
   sandbox_init basic
   require_tmux || return 1
 
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
+  TMX="$REPO_ROOT/.local/bin/tmx"
   export TMUX_SERVERS_DIR="$SANDBOX/manifests"
   mkdir -p "$TMUX_SERVERS_DIR"
 
@@ -251,7 +251,7 @@ windows_of() { "${REAL_TMUX}" -L "$1" list-windows -t "=$2" -F '#{window_name}' 
   assert_equal "$(sessions_of "$SRV_A")" 'tilde'
   # `tilde:` and NOT `=tilde` -- the `=` exact-match prefix is valid only for SESSION
   # targets; against a pane target tmux fails with "can't find pane" and returns nothing.
-  # servers.sh:131 documents this trap for its own send-keys call, and this test walked
+  # tmx:131 documents this trap for its own send-keys call, and this test walked
   # straight into it: the empty result read as "~ did not expand" rather than "bad target".
   run bash -c "'${REAL_TMUX}' -L '$SRV_A' display-message -p -t 'tilde:' '#{pane_current_path}'"
   assert_output "$HOME"
@@ -322,7 +322,7 @@ windows_of() { "${REAL_TMUX}" -L "$1" list-windows -t "=$2" -F '#{window_name}' 
 @test "a world is DISCOVERED from its manifest, with no code change" {
   # This is what makes a per-client world a config edit rather than a code change.
   # KNOWN_SERVERS used to be a hardcoded (hub lab), so every new world meant editing
-  # servers.sh; dropping in a .conf has to be enough. Neither server here is running,
+  # tmx; dropping in a .conf has to be enough. Neither server here is running,
   # so this also pins that a discovered world is offered BEFORE it is ever started.
   manifest "$SRV_A" "one $MDIR"
   manifest "$SRV_B" "two $MDIR"

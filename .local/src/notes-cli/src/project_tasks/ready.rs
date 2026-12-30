@@ -149,20 +149,29 @@ fn capabilities_doc() -> std::path::PathBuf {
 /// The door of the human sheet for `owner <id> human` (capabilities.md: an action only the human
 /// can do is a row there, a choice is an ask). A person moves any row; a session, queue item or
 /// runner moves only one whose brief or new `details` carry a `capability: <key>` line naming a
-/// key of the human-only table, so nothing lands there without the reason (plan pelsae P2).
-pub(super) fn human_door(writer: &Writer, row: &str, brief: &[String]) -> Result<()> {
+/// key of the human-only table, so nothing lands there without the reason (plan pelsae P2). Some
+/// refusal, to print before exiting `agent_core::capabilities::NO_KEY_EXIT`, when the row names no such key; an error
+/// when the keys cannot be read, which is no fault of the row.
+pub(super) fn human_door(writer: &Writer, row: &str, brief: &[String]) -> Result<Option<String>> {
     if !writer.automated {
-        return Ok(());
+        return Ok(None);
     }
     let doc = capabilities_doc();
-    let Some(why) = unkeyed(brief, &agent_core::capabilities::keys(&doc)) else {
-        return Ok(());
+    let keys = agent_core::capabilities::keys(&doc);
+    if keys.is_empty() {
+        bail!(
+            "no capability key could be read from {}, so the row was not moved to the human sheet",
+            doc.display()
+        );
+    }
+    let Some(why) = unkeyed(brief, &keys) else {
+        return Ok(None);
     };
-    bail!(
+    Ok(Some(format!(
         "{}: {why}, so it was not moved to the human sheet. A session moves a row there only for an act of the human-only table of {}, named on a detail line (`--detail \"capability: <key>\"`); a choice is an ask (`kblab ask add`), and anything else stays the agent's",
         md::row_id(row).unwrap_or_else(|| row.trim().to_string()),
         doc.display(),
-    )
+    )))
 }
 
 /// Why `brief` gives no reason a row is the human's, or None when one of its `capability: <key>`
@@ -336,6 +345,23 @@ mod tests {
         // NEGATIVE CONTROL: the brief line alone, as the add filed it before, waits in the Inbox.
         let bare = d(&[&block[0], &format!("  {}", detail.lines().next().unwrap())]);
         let (_, why) = unready_block(Lane::Agent, &bare).expect("no brief");
+        assert!(why.starts_with("no brief"), "{why}");
+    }
+
+    /// fleet's answer row (`ask::deliver::answer_row_words`) for an answer whose session ended:
+    /// its `(ask <id>)` tag is no `ask:` marker, so it needs the goal: and check: lines it is filed
+    /// with, and with them it is ready (ar-12244).
+    #[test]
+    fn an_answered_ask_row_with_its_brief_is_ready() {
+        let row = "- [ ] chore(ask): Keep it? -> answered: keep (ask A1) #size/s #owner/agent <!-- id:dm-9 -->";
+        let block = d(&[
+            row,
+            "  goal: the answer to ask A1 is carried out, since the session that asked it is gone",
+            "  check: the work the answer decides is merged or filed as its own row, and that PR or row closes this one (agent-ask show A1 has the question and its context)",
+        ]);
+        assert!(unready_block(Lane::Agent, &block).is_none(), "{block:?}");
+        // NEGATIVE CONTROL: the row as it was filed before, with no brief, waits in the Inbox.
+        let (_, why) = unready_block(Lane::Agent, &block[..1]).expect("no brief");
         assert!(why.starts_with("no brief"), "{why}");
     }
 

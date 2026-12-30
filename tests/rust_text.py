@@ -1,16 +1,30 @@
 """The one Rust text scanner the tree's Python lints share, read by tests/lint-dead-code.py (callers of a pub fn) and
 tests/lint-layers.py (imports between the fleet tools): Rust with its comments and literals blanked, so a name in a
-comment or a string is neither code nor an import. Block comments nest, as Rust's do."""
+comment or a string is neither code nor an import. Block comments nest, as Rust's do. A lint reads one file several
+times (its imports, its spawns, its test modules), so each text is scanned once per process and its result kept."""
+import functools
 import re
 
 RAW = re.compile(r'b?r(#*)"')
+# Every place a span can start; the bytes between two of them are code, skipped in C, not one at a time (ar-12203).
+OPENS = re.compile(r'//|/\*|b?r#*"|"|\'')
+NOT_NL = re.compile(r'[^\n]')
 
 
+@functools.cache
 def rust_spans(text):
     """(start, end, kind) per comment ('comment'), string literal ('string') and char literal ('char') of the text,
     in order; what lies between them is code."""
+    return tuple(_spans(text))
+
+
+def _spans(text):
     i, n = 0, len(text)
     while i < n:
+        nxt = OPENS.search(text, i)
+        if not nxt:
+            return
+        i = nxt.start()
         c = text[i]
         two = text[i:i + 2]
         start = i
@@ -51,6 +65,7 @@ def rust_spans(text):
         yield start, i, kind
 
 
+@functools.cache
 def rust_code(text):
     """(code, words): text with every comment and string or char literal blanked, which brace matching
     reads, and text with only its comments blanked, which callers are counted from. A name in a string is
@@ -59,7 +74,7 @@ def rust_code(text):
     for start, end, kind in rust_spans(text):
         out.append(text[at:start])
         kept.append(text[at:start])
-        gone = re.sub(r'[^\n]', ' ', text[start:end])
+        gone = NOT_NL.sub(' ', text[start:end])
         out.append(gone)
         kept.append(gone if kind == "comment" else text[start:end])
         at = end

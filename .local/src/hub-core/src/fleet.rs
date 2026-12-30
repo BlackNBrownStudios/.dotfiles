@@ -11,7 +11,7 @@
 //! | legend       | `~/.config/agentctl/lanes.tsv`, each row kind (lead, a lane) to what it means (`who::legend`) |
 //! | registry     | each conf's KIND, ROLE, MODEL, PROMPT and EFFECT, its role's `roles/<role>.role`, the tail of agentctl-run's `calls.jsonl`, and nightly-measure.conf's Langfuse project for the call links |
 //! | dispatch     | the tail of fleet-dispatch's `verdicts.jsonl`, and its day on the chain record (`ingest.jsonl`) |
-//! | judges       | `judge-eval --all --json`, the one scorer (`~/.local/src/docs/judges.md`): the answer judge's tiles and each judge's per-rule table |
+//! | judges       | `judge-eval --all --json` in process (fleet's `judge_eval::cli::report_json`), the one scorer (`~/.local/src/docs/judges.md`): the answer judge's tiles and each judge's per-rule table |
 //!
 //! One runner's page (`#sessions/runners/<name>`, read only when opened) is `runner::read`.
 //!
@@ -59,8 +59,6 @@ pub struct Paths {
     pub roles: PathBuf,
     /// agentctl-run's one line per model call (`AGENTCTL_CALLS` overrides it, as agentctl-run's).
     pub calls: PathBuf,
-    /// The judge scorer; `JUDGE_EVAL` overrides it (tests, a checkout).
-    pub judge_eval: String,
     /// The notes CLI's state dir, which holds the chain event log (`ingest.jsonl`).
     pub notes_state: PathBuf,
     /// fleet-sessions' `state.json`: the live sessions a lead row counts.
@@ -84,7 +82,6 @@ impl Paths {
                 .unwrap_or_else(|| jobs.agentctl.join("calls.jsonl")),
             jobs,
             dispatch: agent_core::store::dispatch_dir(),
-            judge_eval: std::env::var("JUDGE_EVAL").unwrap_or_else(|_| "judge-eval".into()),
             notes_state: agent_core::paths::home_state("notes"),
             state: crate::boards::fleet_state(),
             lanes: home.join(".config/agentctl/lanes.tsv"),
@@ -538,41 +535,18 @@ pub fn files(paths: &Paths) -> Fleet {
     files_with(paths, judge_eval(paths))
 }
 
-/// `judge-eval --all --json`, the slow part (seconds): agent-web keeps it and hands it to
-/// `files_with` and `runner::read_with`, so only the files are read per request.
+/// `judge-eval --all --json` in process over the confs this reader reads, so both see the same
+/// lanes: the slow part (seconds), which agent-web keeps and hands to `files_with` and
+/// `runner::read_with`, so only the files are read per request.
 pub fn judge_eval(paths: &Paths) -> Result<String, String> {
-    let out = run_judge_eval(paths, &["--all", "--json"])?;
-    if !out.status.success() {
-        return Err(format!("{} exited {}", paths.judge_eval, out.status));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    fleet_tools::judge_eval::cli::report_json(&paths.agents)
 }
 
-/// `judge-eval prompts <lane>`, about 0.3 s (measured at load 28, 2026-11-23): the lane's full instruction set, and each
-/// problem judge-eval names on stderr when it fails (a PROMPT file it cannot read). The text it
-/// could read still shows beside them.
+/// `judge-eval prompts <lane>` in process over the confs this reader reads, about 0.3 s (measured
+/// at load 28, 2026-11-23): the lane's full instruction set, and each problem it met (a PROMPT file
+/// it cannot read). The text it could read still shows beside them.
 pub fn judge_prompts(paths: &Paths, lane: &str) -> (String, Vec<String>) {
-    let out = match run_judge_eval(paths, &["prompts", lane]) {
-        Ok(out) => out,
-        Err(e) => return (String::new(), vec![e]),
-    };
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    if out.status.success() {
-        return (text, vec![]);
-    }
-    let mut errors: Vec<String> = String::from_utf8_lossy(&out.stderr)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect();
-    if errors.is_empty() {
-        errors.push(format!(
-            "{} prompts {lane} exited {}",
-            paths.judge_eval, out.status
-        ));
-    }
-    (text, errors)
+    fleet_tools::judge_eval::cli::prompts_page(&paths.agents, lane)
 }
 
 /// Every part but judge-eval's, read fresh, with judge-eval's answer given.
@@ -1238,16 +1212,6 @@ pub(crate) fn local_minute(t: i64) -> String {
         .single()
         .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
-}
-
-/// judge-eval run on the confs this reader reads, so both see the same lanes.
-fn run_judge_eval(paths: &Paths, args: &[&str]) -> Result<std::process::Output, String> {
-    std::process::Command::new(&paths.judge_eval)
-        .args(args)
-        .env("AGENTCTL_CONF_DIR", &paths.agents)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("{}: {e}", paths.judge_eval))
 }
 
 /// The answer judge's tiles, each lane's per-rule table and each lane's score, by agent name.

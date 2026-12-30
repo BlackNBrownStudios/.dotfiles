@@ -26,7 +26,7 @@ The docs every repo carries, as one picture. A line ending `[row: ...]` is check
   AGENTS.md            rules for this repo only, read by every CLI; under the
                        context budget; no restated global rule
                        [row: Root AGENTS.md and CLAUDE.md are each under]
-                       [no restated rule: context-budget-guard, skill-drift --dups]
+                       [no restated rule: agent-core context-guard, skill-drift --dups]
   CLAUDE.md            "@AGENTS.md" plus Claude-only lines; absent when the repo
                        has nothing repo-specific
                        [row: A root AGENTS.md comes with]
@@ -51,7 +51,7 @@ per project, outside the repo (homes per the global CLAUDE.md Memory Routing tab
   board: epic(docs) row            where a failing docs row files [project-stage-check --file]
 ```
 
-The budget numbers are in `.config/context-budget/budget.conf` of the dotfiles repo, read by `context-budget-guard.sh` and by the `docs` rows. A folder of a monorepo is held to the rows that read its own folder; the root-file rows apply at the repo root.
+The budget numbers are in `.config/context-budget/budget.conf` of the dotfiles repo, read by `agent-core context-guard` and by the `docs` rows. A folder of a monorepo is held to the rows that read its own folder; the root-file rows apply at the repo root.
 
 ## The table
 
@@ -66,7 +66,7 @@ The budget numbers are in `.config/context-budget/budget.conf` of the dotfiles r
 | `docs/` | These docs |
 ```
 
-`repo-layout-check` matches a tracked top-level entry to a row by its path with the trailing `/` dropped. A row may name a path at any depth, or a shell glob, and must match something git tracks. dotfiles runs the check in its lint (`tests/lint.sh` rule 19).
+`repo-layout-check` matches a tracked top-level entry to a row by its path with the trailing `/` dropped. A row may name a path at any depth, or a shell glob, and must match something git tracks. dotfiles runs the check as a Rust test, `layout_check::tests::this_repos_tree_meets_its_layout_table`, in CI's rust job.
 
 ## Changing this doc
 

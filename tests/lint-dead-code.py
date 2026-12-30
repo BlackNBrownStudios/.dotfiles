@@ -54,6 +54,8 @@ COMMENT = re.compile(r'^\s*(?:#|//)')
 # A backslash escape ends a word: $'\nwp_main' calls wp_main, not nwp_main.
 ESCAPE = re.compile(r'\\.')
 CFG = re.compile(r'#\s*\[\s*cfg\s*\(([^\]]*)\)\s*\]')
+BRACE = re.compile(r"[{}]")
+NOT_NL = re.compile(r"[^\n]")
 # A file whose inner attribute gates it on test is test code from its first line.
 FILE_TEST = re.compile(r'^\s*#!\[\s*cfg\s*\((?:any\s*\()?\s*test\b', re.M)
 USE = re.compile(r'\buse\s[^;]*;')
@@ -92,7 +94,7 @@ def in_tests(rel):
 
 def blank(text, a, b):
     """text with [a, b) turned to spaces, its newlines kept, so every offset and line stays where it was."""
-    return text[:a] + re.sub(r'[^\n]', ' ', text[a:b]) + text[b:]
+    return text[:a] + NOT_NL.sub(' ', text[a:b]) + text[b:]
 
 
 def strip_test_items(code, words):
@@ -112,15 +114,12 @@ def strip_test_items(code, words):
             if mm := TEST_MOD.search(code, i, end):
                 mods.append(mm.group(1))
         else:
-            depth, end = 0, brace
-            while end < len(code):
-                if code[end] == "{":
-                    depth += 1
-                elif code[end] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                end += 1
+            depth, end = 0, len(code)
+            for br in BRACE.finditer(code, brace):  # brace to brace, not byte to byte (ar-12203)
+                depth += 1 if br.group() == "{" else -1
+                if depth == 0:
+                    end = br.start()
+                    break
             end += 1
         code, words = blank(code, m.start(), end), blank(words, m.start(), end)
         pos = m.start()

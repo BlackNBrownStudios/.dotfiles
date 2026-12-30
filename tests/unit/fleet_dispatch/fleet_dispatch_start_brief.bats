@@ -345,7 +345,7 @@ load 'common'
 
 # 2026-12-05, razer-laptop: the tmux server a start's `wt new` created kept the start lock (fd 7) for its whole life,
 # so every later start and kick waited DISPATCH_START_WAIT and failed. A child that can outlive the start runs under
-# no_inherit, with none of the start's descriptors past stderr.
+# sys.rs no_inherit, with none of the start's descriptors past stderr.
 @test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start and none of its START_ words" {
   two_items
   stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; env | grep "^START_" > "$NOTES_FIXTURE/wt.env"; echo game-agent-1'
@@ -373,7 +373,7 @@ load 'common'
   assert_success
   assert_called "systemd-run --user --scope --expand-environment=no --quiet --collect timeout --kill-after=5 600 wt new"
   [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
-  # The scope keeps no_inherit's other half: none of the start's lock descriptors.
+  # The scope keeps sys.rs no_inherit's other half: none of the start's lock descriptors.
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
   run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
   assert_failure

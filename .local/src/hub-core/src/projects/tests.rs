@@ -845,7 +845,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
             agent_open: 75,
             epic_open: 3,
             epic_backlog: 9,
-            tiers: Some("Today 75 | Release epics 3 | Epic backlog 9".into()),
+            tiers: Some("Open 75 | Release epics 3 | Epic backlog 9".into()),
             ..Project::default()
         }],
         rows: vec![Row {
@@ -856,7 +856,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         }],
         totals: Some(crate::tasks::Totals {
             open: 80,
-            board: Some(crate::flow::tests::agents(5)),
+            board: Some(crate::flow::tests::agents(75)),
             ..Default::default()
         }),
         ..Feed::default()
@@ -873,12 +873,12 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     );
     assert_eq!((trader.inbox, trader.requested), (2, 1));
     // The agent board and feature epic counts in the CLI's words, which every surface uses; the
-    // strip's Board is the agent board (totals.agent, the Today count), never every lane's open.
-    assert!(counts(trader).ends_with("; Today 75 | Release epics 3 | Epic backlog 9"));
+    // strip's Board is the agent board (totals.agent, the Open count), never every lane's open.
+    assert!(counts(trader).ends_with("; Open 75 | Release epics 3 | Epic backlog 9"));
     assert_eq!(trader.agent_tiers.as_ref().map(|t| t.board), Some(75));
-    assert_eq!(p.board.as_ref().map(BoardCount::open), Some(75));
+    assert_eq!(p.board.as_ref().map(|b| b.open), Some(75));
     assert!(
-        !counts(&p.cards[2]).contains("Today"),
+        !counts(&p.cards[2]).contains("Open"),
         "no feed project, no tiers"
     );
     assert_eq!(p.cards[1].running[0].slug, "a");
@@ -1275,7 +1275,7 @@ fn the_board_is_the_feeds_count_with_epics_and_human_rows_apart() {
         totals: Some(crate::tasks::Totals {
             open: 80,
             agent: 75,
-            board: Some(crate::flow::tests::agents(45)),
+            board: Some(crate::flow::tests::agents(115)),
             epic_open: 3,
             epic_backlog: 9,
             human: 5,
@@ -1291,7 +1291,7 @@ fn the_board_is_the_feeds_count_with_epics_and_human_rows_apart() {
     let mut p = Projects::default();
     p.set_board(Some(&feed));
     let board = p.board.as_ref().unwrap();
-    assert_eq!((board.not_started, board.open()), (45, 115));
+    assert_eq!(board.open, 115);
     assert_eq!((p.board_human, p.board_epics), (Some(5), Some(12)));
     assert_eq!(p.board_profiles[0].profile, "bnb");
     // A failed feed states no figure, so a surface draws ? and never a 0 that reads as idle.

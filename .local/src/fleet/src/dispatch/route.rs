@@ -20,7 +20,7 @@ use super::lease::{Lease, Ties};
 use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
-use super::routing::{agent, is_canary, Pass, Router};
+use super::routing::{agent, Pass, Router};
 use super::stack::stack_dir;
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
@@ -55,6 +55,30 @@ pub(super) struct Placer {
     holds_pr: HoldsPr,
 }
 
+/// Why a machine (empty: this one) cannot push the item's change: it is tagged needs:workflow-scope
+/// and the machine's gh token lacks that scope (`scope` for this one), `ghwf` in a worker's kit.
+pub(super) fn workflow_scope_why(
+    t: &Table,
+    it: &Value,
+    host: &str,
+    scope: &dyn Fn() -> bool,
+) -> Option<String> {
+    if !has_tag(it, "needs:workflow-scope") {
+        return None;
+    }
+    let holds = if host.is_empty() {
+        scope()
+    } else {
+        t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
+    };
+    let at = if host.is_empty() {
+        "this machine"
+    } else {
+        host
+    };
+    (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
+}
+
 /// route_place's answer.
 #[derive(Debug, PartialEq, Default)]
 struct Placed {
@@ -86,7 +110,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
         return 0;
     };
     let mut f = probe.split_whitespace();
-    let (load, cores) = (f.next().unwrap_or("0"), f.next().unwrap_or("1"));
+    let cores = f.nth(1).unwrap_or("1");
     let word = |n| t.room_word(name, n).parse::<i64>().unwrap_or(0);
     let (slots, free) = (word(0), t.free(name));
     let unseen = num(t.room_word(name, 1)) + (slots - free) as f64;
@@ -97,7 +121,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
     };
     let cores = t.agent_cores(name).map_or(num(cores), |n| n as f64);
     let booked = t.booking(name).0.f();
-    room_share(share, num(load), cores, booked, unseen, t)
+    room_share(share, num(&t.judged_load(name).0), cores, booked, unseen, t)
 }
 
 impl Placer {
@@ -166,30 +190,15 @@ impl Placer {
     }
 
     /// Why this machine cannot cut the item's worktree: no checkout at the repo its project maps, or
-    /// none of the open PR's repo it is stacked on. A project that maps none is start_fresh's to
+    /// none of the open PR's repo it is stacked on. A project that maps none is startfresh.rs's to
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     pub(super) fn own_checkout_why(&self) -> Option<String> {
         checkout_why(&self.it, &self.dir, &*self.holds_pr)
     }
 
-    /// Why a machine (empty: this one) cannot push the item's change: it is tagged
-    /// needs:workflow-scope and the machine's gh token lacks that scope, `ghwf` in a worker's kit.
     pub(super) fn workflow_scope_why(&self, host: &str) -> Option<String> {
-        if !has_tag(&self.it, "needs:workflow-scope") {
-            return None;
-        }
-        let holds = if host.is_empty() {
-            (self.scope)()
-        } else {
-            self.t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
-        };
-        let at = if host.is_empty() {
-            "this machine"
-        } else {
-            host
-        };
-        (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
+        workflow_scope_why(&self.t, &self.it, host, &*self.scope)
     }
 
     /// Whether the worker's probed kit says its gh token holds the workflow scope.
@@ -213,7 +222,7 @@ impl Placer {
     /// The machines provisioned for the item, in the inventory's order, this one last when the
     /// roster does not list it, for a start on `agent` (host_agent). An item tied to a lease has one
     /// taker at most, its holder. With `first`, only the machines whose `first` names a class of the
-    /// item: its own canary, or a trainee floor start.
+    /// item: a trainee floor start.
     fn takers(&self, agent: Option<&str>, first: bool) -> Vec<String> {
         self.takers_with(agent, first, false)
     }
@@ -259,11 +268,10 @@ impl Placer {
 
     /// The classes a roster row's `first` may name that the item is of.
     fn first_classes(&self) -> Vec<&'static str> {
-        let of = [
-            ("canary", is_canary(&self.it)),
-            ("trainee", self.pass.floor.is_some()),
-        ];
-        of.iter().filter(|(_, is)| *is).map(|(c, _)| *c).collect()
+        match self.pass.floor {
+            Some(_) => vec!["trainee"],
+            None => vec![],
+        }
     }
 
     /// Whether this machine may take the item: it has a checkout here, a harness it runs (it alone
@@ -700,13 +708,11 @@ pub(super) mod tests {
 
     #[test]
     fn only_a_first_machine_of_the_item_s_class_is_offered_ahead() {
-        let mut p = placer(r#"{"from":"canary"}"#);
-        p.t.roster[2].put("first", v(r#"["canary"]"#));
-        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
-        p.it = v("{}");
+        let mut p = placer("{}");
+        p.t.roster[2].put("first", v(r#"["trainee"]"#));
         assert!(p.takers(Some("claude"), true).is_empty());
         p.pass.floor = Some(String::new());
-        assert!(p.takers(Some("claude"), true).is_empty());
+        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
     }
 
     #[test]
@@ -719,6 +725,27 @@ pub(super) mod tests {
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of o/other, whose open PR #49 it is stacked on"
         );
+    }
+
+    #[test]
+    fn a_machine_is_judged_by_the_cores_busy_not_its_blocked_threads() {
+        let mut p = placer("{}");
+        // Load 20 is over the 0.7 pace, but 4.0 cores are busy and the 15-min load (3.0) is within it.
+        p.t.set("probe", "w1", "20 24 1 60 0 1 55.0 1 2 4.0 3.0");
+        assert_eq!(host_share(&p.t, "w1"), 50);
+        assert_eq!(p.t.why("w1", 1), None);
+        // NEGATIVE CONTROL: cores busy over the pace give no room, and so do blocked threads that
+        // have held for 15 minutes (no spike), and a worker that reports no busy reading.
+        for probe in [
+            "20 24 1 60 0 1 55.0 1 2 30.0 3.0",
+            "20 24 1 60 0 1 55.0 1 2 4.0 19.0",
+            "20 24 1 60 0 1 55.0 1 2 - 3.0",
+            "20 24 1 60 0 1 55.0 1 2",
+        ] {
+            p.t.set("probe", "w1", probe);
+            assert_eq!(host_share(&p.t, "w1"), 0, "{probe}");
+            assert!(p.t.why("w1", 1).is_some(), "{probe}");
+        }
     }
 
     #[test]

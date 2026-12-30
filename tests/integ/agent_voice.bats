@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-voice: a gungan take typed into a live session's pane through `agent-panel send`, behind
-# the one-pane guard (.local/lib/agent-pane.sh), or started as a new session. agent-panel,
+# the one-pane guard (fleet's pane_guard.rs), or started as a new session. agent-panel,
 # agent-notify and fzf are the sandbox stubs; gungan, kitty, notify-send, agent-queue and
 # fleet-dispatch are stubs written here. Every call lands in calls.log.
 

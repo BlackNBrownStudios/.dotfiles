@@ -1,9 +1,9 @@
 //! Which approved plans and board rows are linked, the one reader of each rule: the plans no session
 //! holds, the orphans among them, the board rows that carry one, and the open rows a plan has no phase
-//! for. plan-phases.sh reaches it through the `agent-queue store` plan ops (queue/planlinkops.rs), and
+//! for. fleet-dispatch reaches it through the `agent-queue store` plan ops (queue/planlinkops.rs), and
 //! fleet-bench counts plans_unqueued and plan_rows_loose with it in process (bench/native). The
-//! numbers (days, quiet minutes) are plan-phases.sh's: its wrappers pass them to the store ops, and the native
-//! callers take the mirrors here, pinned to the lib by a test.
+//! numbers (days, quiet minutes) are fleet-dispatch's: it passes them to the store ops, and the native
+//! callers take the mirrors here.
 
 use crate::ere::Ere;
 use crate::json::{self, text_at, Value};
@@ -15,9 +15,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// plan-phases.sh `BOARD_GATED_RE`: the tag ERE of a row that waits on a gate.
+/// The tag ERE of a board row that waits on a gate.
 pub const BOARD_GATED_RE: &str = "^(after|at|ask|pr|hold|rbw|nightly|outbox)/";
-/// plan-phases.sh's default `PLAN_DIRS`, a dir a line, before the plan store.
+/// The default `PLAN_DIRS`, a dir a line, before the plan store.
 const PLAN_HOMES: [&str; 2] = [".claude/plans", ".claude-personal/plans"];
 
 /// `$PLAN_DIRS`, else the plan stores' default, colon-separated.
@@ -86,13 +86,13 @@ impl Feeds for Commands {
     }
 }
 
-/// plan-phases.sh's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override), and
-/// its default `PLAN_CUTOVER_EPOCH`. bench/native/conf.rs's tests pin each to the bash lib.
-pub const LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number
-pub const QUIET_MIN: i64 = 60; // mechanism: the bash lib's number
+/// fleet-dispatch's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override), and
+/// its default `PLAN_CUTOVER_EPOCH`. bench/native/conf.rs's tests pin each to its line there.
+pub const LEDGER_DAYS: i64 = 30; // mechanism: fleet-dispatch's number
+pub const QUIET_MIN: i64 = 60; // mechanism: fleet-dispatch's number
 pub const CUTOVER_EPOCH: &str = "1796781600";
 
-/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
+/// `$PLAN_STORE`, as fleet-dispatch's caller sets it: else the registry's `plans` store.
 pub fn store() -> String {
     crate::env_set("PLAN_STORE")
         .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
@@ -108,7 +108,7 @@ pub(crate) fn approvals(days: i64) -> Ledger {
     }
 }
 
-/// The ledger over plan-phases.sh's window, and its cutover; None when the cutover is no number.
+/// The ledger over fleet-dispatch's window, and its cutover; None when the cutover is no number.
 pub fn window() -> Option<(Ledger, i64)> {
     let cutover = crate::env_set("PLAN_CUTOVER_EPOCH").unwrap_or_else(|| CUTOVER_EPOCH.to_string());
     Some((approvals(LEDGER_DAYS), cutover.trim().parse().ok()?))
@@ -264,8 +264,13 @@ fn items_of(listing: &str) -> Option<Vec<Item>> {
     Some(values.iter().map(Item::from_json).collect())
 }
 
-/// plans_orphaned: each unheld plan with an open phase that no active queue item names: an approved
-/// plan its session left with work nothing carries. None when the queue cannot be read.
+/// plans_orphaned: each unheld plan with an open phase that no active queue item carries: an approved
+/// plan its session left with work nothing carries. An item carries it when it names the plan, or when
+/// its `sessions:` lists the session that approved it while the item is `running`: that session opened
+/// an item to build the phase itself, and a second item for it makes two PRs for one phase (dotfiles#7385
+/// and #7389, ar-12117). An item parked in review or waiting is not building, so it hides nothing. An
+/// unrelated running item of the approving session does hide the plan until it ends: the session holds it.
+/// None when the queue cannot be read.
 pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
     if unheld.is_empty() {
         return Some(unheld);
@@ -276,7 +281,11 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
             .into_iter()
             .filter(|l| {
                 let plan = text_at(l, "plan");
-                !items.iter().any(|i| i.names_plan(&plan)) && has_open_phase(&plan)
+                let sid = text_at(l, "session");
+                !items
+                    .iter()
+                    .any(|i| i.names_plan(&plan) || (i.state == "running" && i.builds_for(&sid)))
+                    && has_open_phase(&plan)
             })
             .collect(),
     )
@@ -316,7 +325,7 @@ pub fn board_rows(board: &str) -> Option<Vec<String>> {
     Some(
         feed_rows(board)?
             .iter()
-            .filter(|r| r.at("type").as_str() != Some("epic"))
+            .filter(|r| !agent_core::rows::is_epic(r.at("type").as_str()))
             .filter(|r| r.at("state").as_str() != Some("done"))
             .map(|r| {
                 let mut line = vec![text_at(r, "raw")];
@@ -558,7 +567,7 @@ fn bare_text(text: &str) -> String {
 /// six standing epics).
 fn standing_epics(rows: &[Value]) -> HashSet<String> {
     rows.iter()
-        .filter(|r| r.at("type").as_str() == Some("epic"))
+        .filter(|r| agent_core::rows::is_epic(r.at("type").as_str()))
         .filter_map(|r| {
             let id = text_at(r, "id");
             let t = bare_text(&text_at(r, "text"));
@@ -683,7 +692,7 @@ fn claimable(rows: &[Value]) -> Vec<&Value> {
     let phase = PhaseRow::new();
     let verify = Ere::new("^(- \\[.\\] )?check\\(epics\\)");
     rows.iter()
-        .filter(|r| open_agent(r) && r.at("type").as_str() != Some("epic"))
+        .filter(|r| open_agent(r) && !agent_core::rows::is_epic(r.at("type").as_str()))
         .filter(|r| !verify.is_match(&text_at(r, "text")) && !phase.is(r))
         .collect()
 }
@@ -813,19 +822,6 @@ mod tests {
 
     fn entry(epoch: i64, plan: &str, session: &str) -> String {
         format!(r#"{{"epoch":{epoch},"plan":"{plan}","session":"{session}"}}"#)
-    }
-
-    #[test]
-    fn the_shells_gate_tags_and_plan_dirs_are_mirrored() {
-        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/plan-phases.sh");
-        let text = std::fs::read_to_string(lib).unwrap();
-        let [a, b] = PLAN_HOMES.map(|d| format!("$HOME/{d}"));
-        for want in [
-            format!("\nBOARD_GATED_RE='{BOARD_GATED_RE}'\n"),
-            format!("\n: \"${{PLAN_DIRS:={a}:{b}${{PLAN_STORE:+:$PLAN_STORE}}}}\"\n"),
-        ] {
-            assert!(text.contains(&want), "{want}");
-        }
     }
 
     #[test]
@@ -995,5 +991,28 @@ mod tests {
             loose_rows(&plan, "b", "", &f).unwrap(),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn a_plan_whose_approving_session_has_an_item_is_not_an_orphan() {
+        let s = Scratch::new("planlinks-builder");
+        let plan = s.0.join("open.md");
+        write(&plan, "# P\n\n## Phases\n\n- [ ] P1 one\n");
+        let plan = plan.to_string_lossy().into_owned();
+        let line = |sid: &str| json::parse(&entry(1, &plan, sid)).unwrap();
+        // the planning session builds P1 under its own item, which names no plan (ar-12117)
+        let f = Fake {
+            queue: r#"{"slug":"mine","state":"running","task":"build it","sessions":"old s1"}"#,
+            ..fake("")
+        };
+        assert!(orphaned(vec![line("s1")], &f).unwrap().is_empty());
+        assert_eq!(orphaned(vec![line("s2")], &f).unwrap().len(), 1);
+        assert_eq!(orphaned(vec![line("")], &f).unwrap().len(), 1);
+        // an item parked in review is not building: it hides nothing
+        let parked = Fake {
+            queue: r#"{"slug":"mine","state":"review","task":"build it","sessions":"s1"}"#,
+            ..fake("")
+        };
+        assert_eq!(orphaned(vec![line("s1")], &parked).unwrap().len(), 1);
     }
 }

@@ -13,7 +13,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
+  TMX="$(realpath "$REPO_ROOT/.local/bin/tmx")"  # its own path, as it names itself
   export TMX_PICK_DIR="$SANDBOX/pick"
   mkdir -p "$TMX_PICK_DIR"
   : > "$TMX_PICK_DIR/open"
@@ -91,14 +91,6 @@ shown() { "$TMX" tree-rows "$@" | cut -f4; }
   "$TMX" tree-fold STRANDED >/dev/null
   run shown
   refute_output --partial 'loose  stranded'
-}
-
-@test "the picker binds Enter and a click to go, Tab and a right-click to fold" {
-  run grep -E 'bind "(enter|left-click|tab|right-click):' "$TMX"
-  assert_line --partial 'enter:transform:$q tree-enter {5}'
-  assert_line --partial 'left-click:transform:$q tree-enter {5}'
-  assert_line --partial 'tab:transform:$q tree-fold {5}'
-  assert_line --partial 'right-click:transform:$q tree-fold {5}'
 }
 
 @test "a search shows every row, open or not" {

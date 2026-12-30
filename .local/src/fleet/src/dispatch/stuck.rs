@@ -310,6 +310,7 @@ pub(super) fn posting() -> Post<'static> {
         resume: "",
         task: "",
         blocker: "",
+        agent: "",
         question: "",
     }
 }

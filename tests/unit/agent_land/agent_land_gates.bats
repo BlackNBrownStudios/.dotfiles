@@ -457,6 +457,23 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort -u)" 'status: cancelled'
 }
 
+@test "protected: each file that sizes CI or checks its size asks alone, and the CI inventory alone does not" {
+  local f
+  protected_change 46 19
+  gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
+  for f in apps/actions-runner-controller/{big-job-room/room.py,listener-values.yaml} scripts/ci/{check-scale-set-sizes,render-ci-topology}.py apps/github-runner-exporter/deployment.yaml tests/{shard,hosted-busy}.sh; do
+    printf '%s\n' ansible/inventory.yml "$f" >"$NOTES_FIXTURE/files"
+    run gate
+    assert_failure 3
+    assert_output --partial "#42 changes $f, which only the human may approve"
+  done
+  # A cut made in the inventory is refused by the size check in home-config's CI, so an ordinary host edit lands unasked.
+  echo ansible/inventory.yml >"$NOTES_FIXTURE/files"
+  run gate
+  assert_success
+  assert_output 'protected: no protected file changed'
+}
+
 @test "protected: the human's yes does not stand in for a second agent on the PR's other files" {
   protected_change 46 19
   printf '%s\n' apps/actions-runner-controller/org-pool/heavy/kustomization.yaml .local/lib/judge.sh >"$NOTES_FIXTURE/files"
@@ -1413,7 +1430,7 @@ EOF
   assert_output --partial 'landed #42'
 }
 
-# The overlay gate can wait long for the host's build slot, so the last hold read comes after it. Its one suite here
+# The overlay gate can wait long for its turn to build, so the last hold read comes after it. Its one suite here
 # sets the hold, as the human would during that wait.
 @test "a land hold set while the overlay gate runs stops the merge (ar-11171)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds" HOLD="$REPO_ROOT/.local/bin/agent-hold"
@@ -1471,7 +1488,7 @@ EOF
   assert_output --partial 'ship is requeued behind hold land with o/r#42 in open_pr:'
   assert_output --partial '(/wind-down, not auto)'
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
-  assert_line 'tags: hold:land'
+  assert_line 'tags: hold/land'
   assert_line 'open_pr: o/r#42'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
@@ -1494,7 +1511,7 @@ EOF
   assert_failure 6
   assert_output --partial 'ship is requeued behind hold lock with o/r#42 in open_pr:'
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
-  assert_line 'tags: hold:lock'
+  assert_line 'tags: hold/lock'
 }
 
 @test "a scoped hold granted to the item lets it land in its own session (ar-9776)" {

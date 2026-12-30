@@ -12,6 +12,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  # `list --json` asks agentctl-run what each runner takes.
+  sandbox_agentctl_run
   TIMERS="$HOME/.config/systemd/user"
   for n in alpha beta; do
     printf 'NAME=%s\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=\047test runner %s\047\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' "$n" "$n" > "$AGENTCTL_CONF_DIR/$n.conf"

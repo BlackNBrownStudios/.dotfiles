@@ -20,6 +20,7 @@ use crate::jsonl;
 use crate::outcome_rows::{DAY, NAME};
 use crate::outcomes;
 use crate::session_outcomes::env::Env;
+use crate::session_registry::file;
 use agent_core::files;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -131,7 +132,7 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
         ]);
         let file = cache_file(env);
         std::fs::create_dir_all(&env.out)
-            .and_then(|()| files::append(&file, &format!("{}\n", row.to_json())))
+            .and_then(|()| files::append(&file, format!("{}\n", row.to_json())))
             .map_err(|e| format!("append to {} failed: {e}", file.display()))?;
     }
     Ok(due.len())
@@ -141,8 +142,7 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
 /// one bad line never ends the night's scan; text that is not JSON still fails it, since the rows after
 /// it in that file would be lost unseen.
 pub(super) fn registry(sessions: &Path) -> Result<Vec<Value>, String> {
-    let mut files = outcomes::files(sessions)?;
-    files.retain(|f| f.ends_with("sessions.jsonl"));
+    let files = file::files(sessions, "").all()?;
     let rows = outcomes::newest_with(&files, None, |why| {
         eprintln!("{NAME} lessons: {why}: skipped");
         Ok(())

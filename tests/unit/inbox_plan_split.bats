@@ -75,21 +75,21 @@ plan() {
 }
 
 @test "a fleet-bench keyed red keeps its own title, key first, so the next red of its runner finds the row (ar-9308)" {
-  # 2026-12-12: the model retitled three playground-train reds, so board_upsert's key prefix found no
+  # 2026-12-12: the model retitled three nightly-sync reds, so board_upsert's key prefix found no
   # row and each red filed a twin (ar-9290, ar-9301, ar-9306).
-  ROW='{"from":"scratch","project":"scratch","owner":"agent","text":"#agent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault","raw":"- [ ] red","details":[],"hold":false,"requested":false}'
+  ROW='{"from":"scratch","project":"scratch","owner":"agent","text":"#agent #from/fleet-bench fix(runner): nightly-sync is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault","raw":"- [ ] red","details":[],"hold":false,"requested":false}'
   plan '{"row": "fix(train): the shape gate stops on #3835", "goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
-  assert_output --partial '-> --as fix\(runner\):\ playground-train\ is\ FAILED:\ 2026-12-12\ why:\ conduct\ exit\ 1\ #high\ #why/runtime-fault\ #agent\ #from/fleet-bench\ #size/m '
+  assert_output --partial '-> --as fix\(runner\):\ nightly-sync\ is\ FAILED:\ 2026-12-12\ why:\ conduct\ exit\ 1\ #high\ #why/runtime-fault\ #agent\ #from/fleet-bench\ #size/m '
   refute_output --partial 'shape gate'
   refute_output --partial 'REFUSED'
   # The title board_upsert reads: its key is the runner's, the one every later red of it upserts by.
-  run bash -c '. "$1/.local/lib/board-keys.sh"; [[ "fix(runner): playground-train is FAILED: x" =~ $BOARD_KEY_ERE ]] && echo "key=${BASH_REMATCH[1]}"' _ "$REPO_ROOT"
-  assert_output 'key=fix(runner): playground-train is '
+  run bash -c '. "$1/.local/lib/board-keys.sh"; [[ "fix(runner): nightly-sync is FAILED: x" =~ $BOARD_KEY_ERE ]] && echo "key=${BASH_REMATCH[1]}"' _ "$REPO_ROOT"
+  assert_output 'key=fix(runner): nightly-sync is '
 }
 
 @test "a keyed red over 150 characters keeps its trailing #why/ whole and its leading priority (ar-9308 review)" {
   local why; why="$(printf 'the reason %.0s' {1..12})"
-  ROW="$(jq -cn --arg t "#urgent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: $why#size/s #why/runtime-fault" \
+  ROW="$(jq -cn --arg t "#urgent #from/fleet-bench fix(runner): nightly-sync is FAILED: 2026-12-12 why: $why#size/s #why/runtime-fault" \
     '{from: "scratch", project: "scratch", owner: "agent", text: $t, raw: "- [ ] red", details: [], hold: false, requested: false}')"
   plan '{"goal": "g", "approach": ["a"], "checks": ["c"], "size": "s", "split": []}'
   assert_output --partial 'the\ reason\ #why/runtime-fault\ #urgent\ #from/fleet-bench\ #size/s '
@@ -106,7 +106,7 @@ plan() {
 # says <stderr line> and exits <rc>, printing the counters plan_row left.
 file_exit() {
   # Match `notes ptask <project> --exact file ...`: $1=ptask $2=project $3=--exact $4=file.
-  printf '#!/usr/bin/env bash\necho "$*" >>"%s/notes.calls"\nif [[ "$1" == "ptask" && "$4" == "file" ]]; then\n  echo "%s" >&2\n  exit %s\nfi\nexit 0\n' "$BATS_TEST_TMPDIR" "$2" "$1" \
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/notes.calls"\n[[ "$1" == "inbox-triage" ]] && exit 1\nif [[ "$1" == "ptask" && "$4" == "file" ]]; then\n  echo "%s" >&2\n  exit %s\nfi\nexit 0\n' "$BATS_TEST_TMPDIR" "$2" "$1" \
     >"$SANDBOX/bin/notes"; chmod +x "$SANDBOX/bin/notes"
   { echo INBOX-PLAN-START
     printf '{"row":"feat(brand): a brand kit","goal":"g","approach":["a"],"checks":["c"],"size":"l","split":["docs(brand): guide #size/m","feat(brand): logos #size/s"]}\n'

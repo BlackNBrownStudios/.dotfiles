@@ -214,28 +214,54 @@ fn rows(
 /// settings; each refusal on stderr. The two never share a rule: a delay row refuses every human
 /// criterion (a hard stop) and a grace row takes only those.
 pub fn live(env: &Env) -> Live {
+    live_with(env, &demoted(env), &mut |e| eprintln!("agent-ask: {e}"))
+}
+
+/// The demote list: the `<type>@<level>` that leads each line of AGENT_ASK_DEMOTED, none when it
+/// does not read, past any type of AGENT_ASK_NEVER_DEMOTE.
+pub fn demoted(env: &Env) -> Vec<String> {
+    let text = std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED")).unwrap_or_default();
+    listed(&text, &never_demoted(env))
+}
+
+/// AGENT_ASK_NEVER_DEMOTE: the ask types no override takes out of the live set.
+pub fn never_demoted(env: &Env) -> Vec<String> {
+    super::judge::list(env, "AGENT_ASK_NEVER_DEMOTE")
+}
+
+/// The cells of the demote file `text`, but a line for a type in `never`: one written before its
+/// type joined the list (or on another host) no longer holds it.
+fn listed(text: &str, never: &[String]) -> Vec<String> {
+    text.lines()
+        .map(|l| l.split('\t').next().unwrap_or(""))
+        .filter(|c| {
+            !never
+                .iter()
+                .any(|t| c.split('@').next() == Some(t.as_str()))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// `live` under the demote list `demoted`, each refusal to `say`: judge-eval's promote reads the
+/// cells the rows open with none demoted, to tell a demoted cell from one no row opens.
+pub fn live_with(env: &Env, demoted: &[String], say: &mut dyn FnMut(String)) -> Live {
     use super::judge::{list, strs};
     let (levels, stops) = (list(env, "JUDGE_LEVELS"), list(env, "JUDGE_HARD_STOPS"));
     let human = list(env, "JUDGE_HUMAN_CRITERIA");
-    let demoted: Vec<String> = std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED"))
-        .unwrap_or_default()
-        .lines()
-        .map(|l| l.split('\t').next().unwrap_or("").to_string())
-        .collect();
     let lv = strs(&levels);
-    let say = &mut |e| eprintln!("agent-ask: {e}");
     let delay = cells(
         &env.ctx.conf("DELAY_RULES", ""),
         &lv,
         &strs(&stops),
-        &demoted,
+        demoted,
         say,
     );
     let grace = grace_cells(
         &env.ctx.conf("GRACE_RULES", ""),
         &lv,
         &strs(&human),
-        &demoted,
+        demoted,
         say,
     );
     Live {
@@ -428,6 +454,20 @@ mod tests {
     fn a_demoted_cell_is_left_out() {
         let (c, _) = read("t@repo=5", &["t@self"]);
         assert_eq!(c, [t("t", "repo", 5)]);
+    }
+
+    #[test]
+    fn a_demote_line_for_a_never_demoted_type_holds_nothing() {
+        let text = "proceed_or_hold@repo\t2026-12-07T22:26:32-0800\tx\nt@self\t2026-12-07T00:00:00-0800\ty\n";
+        let never = ["proceed_or_hold".to_string()];
+        assert_eq!(listed(text, &never), ["t@self"]);
+        // negative control: with the list empty the same line demotes its cell
+        assert_eq!(listed(text, &[]), ["proceed_or_hold@repo", "t@self"]);
+        // a type whose name only starts with a listed one is still demoted
+        assert_eq!(
+            listed("proceed_or_hold_x@repo\t-\tz\n", &never),
+            ["proceed_or_hold_x@repo"]
+        );
     }
 
     #[test]

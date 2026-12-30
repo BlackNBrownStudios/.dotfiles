@@ -294,7 +294,7 @@ J
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
   agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r"
-  cmd_start --item r >/dev/null || fail "start r"
+  start_session --item r >/dev/null || fail "start r"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial '/one-shot fix r'
   refute_output --partial '--pr-only'
@@ -304,7 +304,7 @@ J
   # reflective-penguin P2: triage's escalation of a red whose fixes did not hold is the root-cause pass
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug r2 --tags 'red cause:cd34 escalate retry:r' "fix r again" >/dev/null
-  cmd_start --item r2 >/dev/null || fail "start r2"
+  start_session --item r2 >/dev/null || fail "start r2"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
   refute_output --partial 'this is its cause item'
@@ -312,7 +312,7 @@ J
   : > "$NOTES_FIXTURE/cmds.log"
   stub fleet-triage "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
   agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
-  cmd_start --item r3 >/dev/null || fail "start r3"
+  start_session --item r3 >/dev/null || fail "start r3"
   run cat "$NOTES_FIXTURE/fb.log"
   assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
   run cat "$NOTES_FIXTURE/cmds.log"
@@ -322,7 +322,7 @@ J
   # an alert's cause item names its rule's for: and threshold as the check that may be wrong
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug r4 --tags 'red alert cause:ab9f cause retry:ar-1,ar-3' "check(alert): Drift on h1" >/dev/null
-  cmd_start --item r4 >/dev/null || fail "start r4"
+  start_session --item r4 >/dev/null || fail "start r4"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'what it counts; for an alert, its rule'
   assert_output --partial 'for: duration or threshold), not the system'
@@ -331,7 +331,7 @@ J
   agent-queue add --project game --slug f1 --tags 'red cause:gh78' "fix f" >/dev/null
   agent-queue move f1 done --status cancelled --why 'the cron never ran' >/dev/null
   agent-queue add --project game --slug f2 --tags 'red cause:gh78 final retry:f1' "fix f last" >/dev/null
-  cmd_start --item f2 >/dev/null || fail "start f2"
+  start_session --item f2 >/dev/null || fail "start f2"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'so this is its final item: triage queues none after it. What each earlier item found: f1: the cron never ran.'
   assert_output --partial 'close this item with agent-queue move f2 done --status cancelled --why'
@@ -390,7 +390,7 @@ J
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
   agent-queue add --project game --slug lp --tags 'legal-pr tier2' "docs(docs): privacy and terms pages" >/dev/null
-  cmd_start --item lp >/dev/null || fail "start lp"
+  start_session --item lp >/dev/null || fail "start lp"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial '/one-shot --pr-only docs(docs): privacy and terms pages'
   assert_output --partial 'compliance-counsel'
@@ -399,7 +399,7 @@ J
   # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug lq --tags 'tier2' "docs(docs): privacy and terms pages" >/dev/null
-  cmd_start --item lq >/dev/null || fail "start lq"
+  start_session --item lq >/dev/null || fail "start lq"
   run cat "$NOTES_FIXTURE/cmds.log"
   refute_output --partial '--pr-only'
   refute_output --partial 'pr_owner=human'
@@ -437,7 +437,7 @@ J
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
   agent-queue add --project game --slug ap --tags 'auth-pr tier3' "feat(web): a read-only login page" >/dev/null
-  cmd_start --item ap >/dev/null || fail "start ap"
+  start_session --item ap >/dev/null || fail "start ap"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial '/one-shot --pr-only feat(web): a read-only login page'
   assert_output --partial 'security-engineer'
@@ -447,30 +447,18 @@ J
   # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug aq --tags 'tier3' "feat(web): a read-only login page" >/dev/null
-  cmd_start --item aq >/dev/null || fail "start aq"
+  start_session --item aq >/dev/null || fail "start aq"
   run cat "$NOTES_FIXTURE/cmds.log"
   refute_output --partial '--pr-only'
   refute_output --partial 'pr_owner=human'
   refute_output --partial 'security-engineer'
 }
 
-@test "canary: a canary item starts on its task as written: no /one-shot and no PR or landing lines" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug c --from canary --tags canary "Canary eval c: run fleet-bench canary start c" >/dev/null
-  cmd_start --item c >/dev/null || fail "start c"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --regexp 'bypassPermissions Canary\\ eval\\ c:\\ run\\ fleet-bench\\ canary\\ start\\ c$'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'Run agent-land in the foreground'
-  refute_output --partial 'PR body'
-}
-
 @test "red: a plain item's brief does not name fix-red" {
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
   agent-queue add --project game --slug p --tags 'ui' "fix p"
-  cmd_start --item p >/dev/null || fail "start p"
+  start_session --item p >/dev/null || fail "start p"
   run cat "$NOTES_FIXTURE/cmds.log"
   refute_output --partial 'fix-red'
 }

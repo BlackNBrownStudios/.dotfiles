@@ -58,21 +58,15 @@ load 'common'
   printf '%s\n' '{"session_id":"s2"}' > "$SANDBOX/rows"
   run outcomes_newest "$SANDBOX/rows" '.n'
   assert_output "2"
-  run outcomes_by_session '.prs // []'
-  assert_output '{"7":[],"s1":[],"s2":[1]}'
   mkdir -p "$BENCH_OUTCOMES_DIR/c"
   printf '%s\n' '{"session_id":' > "$BENCH_OUTCOMES_DIR/c/2026-10.jsonl"
   run outcomes_newest "" '.n'
   assert_failure
   assert_output --partial "c/2026-10.jsonl: line 1: not JSON"
-  run outcomes_by_session '.'
-  assert_failure
   rm -r "$BENCH_OUTCOMES_DIR"/*
   run outcomes_newest
   assert_success
   assert_output ""
-  run outcomes_by_session '.'
-  assert_output '{}'
 }
 
 @test "read cache: with_reads nested joins the open cache and gives the caller its traps back" {

@@ -317,14 +317,7 @@ impl Ledger<'_> {
     fn lock(&self) -> Result<fs::File, Refused> {
         let p = self.dir.join("mark.lock");
         fs::create_dir_all(self.dir)
-            .and_then(|()| {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .open(&p)
-            })
-            .and_then(|f| f.lock().map(|()| f))
+            .and_then(|()| agent_core::files::flock(&p))
             .map_err(|e| refused(1, format!("fleet-sessions: {}: {e}", p.display())))
     }
 
@@ -623,7 +616,7 @@ fn sweep(dir: &Path, seen: &HashSet<String>, touch: bool, cut: i64, judged: fn(&
 }
 
 /// A session id as Claude and Codex write one: 8-4-4-4-12 hex digits.
-fn session_id(n: &str) -> bool {
+pub(crate) fn session_id(n: &str) -> bool {
     let b = n.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| {

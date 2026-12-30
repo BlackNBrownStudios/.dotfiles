@@ -8,6 +8,7 @@ use super::add::Setting;
 use super::board::{self, Row, NOTES};
 use super::events::{self, Ask};
 use super::gate::{find_item, own_prs, Engine, State};
+use super::gatetag::Gate;
 use super::hold::{self, has_word, Eval, World};
 use super::{store, tags, waitpath};
 use std::path::Path;
@@ -157,16 +158,22 @@ fn tag_gate(w: &World, e: &mut Eval, p: &Pending, t: &str, attag: &str) -> Resul
     Ok(e.hold("", &tags, "", "", false).why.starts_with(t))
 }
 
-/// The board gate of each hold tag holding the item now, and the desk rank beside a held `hold/`.
+/// The board gate of each hold tag holding the item now (either spelling), and the desk rank beside a
+/// held `hold/`.
 fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
-    let attag = p
+    // Each gate judged in its colon twin, so both spellings go back to the row alike.
+    let colon: Vec<String> = p
         .tags
         .split_whitespace()
+        .map(|t| Gate::parse(t).map_or_else(|| t.to_string(), |g| g.colon()))
+        .collect();
+    let attag = colon
+        .iter()
         .rev()
         .find(|t| at_date(t))
-        .unwrap_or("");
+        .map_or("", String::as_str);
     let (mut out, mut desk) = (Vec::new(), String::new());
-    for t in p.tags.split_whitespace() {
+    for t in colon.iter().map(String::as_str) {
         if t.starts_with("desk:") && t.len() > 5 {
             // Not a gate: the rank its hold: gives it among the desk's waiters, which promote puts back.
             desk = format!("desk/{}", &t[5..]);
@@ -453,12 +460,14 @@ pub fn waits_turn(slug: &str, priority: &str) -> Option<String> {
     })
 }
 
-/// The dispatch hold (asked as no session) keeps agent-queue from starting these items itself, at add
-/// or when a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
+/// The dispatch hold a pass reads (fleet-dispatch's dispatch_hold: the dispatch stage's hold, or a
+/// restore walk reopening sessions) keeps agent-queue from starting these items itself, at add or when
+/// a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
 pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
-    let why = Eval::new(w).hold_pending("dispatch", "");
-    (!why.is_empty())
-        .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
+    let why = crate::stage_hold::dispatch_hold(&w.hold_bin, &["--no-caller"]);
+    (!why.is_empty()).then(|| {
+        format!("agent-queue: no start while dispatch is held or a restore runs ({why}), so {slugs} stays queued for the next dispatch pass")
+    })
 }
 
 /// Ask dispatch to start a just-queued item now (an event served on its write, fleet-dispatch-events.path and events.rs): a plan

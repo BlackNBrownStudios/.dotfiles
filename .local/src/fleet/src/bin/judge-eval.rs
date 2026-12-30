@@ -1,13 +1,5 @@
-//! judge-eval's front. `--version`, `store` (the reads the bash entry calls), `prompts` and
-//! `calls` are native; every other verb is the bash entry's, exec'd with the same arguments.
+//! judge-eval: every verb is native (judge_eval::cli).
 
 fn main() {
-    fleet::front::main_with(
-        "judge-eval",
-        fleet::judge_eval::cli::run,
-        &[
-            ("prompts", fleet::judge_eval::cli::prompts),
-            ("calls", fleet::judge_eval::cli::calls),
-        ],
-    )
+    fleet::front::main_native("judge-eval", fleet::judge_eval::cli::main)
 }

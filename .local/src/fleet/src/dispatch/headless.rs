@@ -54,6 +54,17 @@ fn one_repo_ref(pr: &str, it: &Value) -> bool {
     is_repo_ref(pr) && !pr.contains(char::is_whitespace) && split.is_empty()
 }
 
+/// A PR a headless agent-land can take: one GitHub ref of an item that is not split. As pr_fj: ref-forge exits 0 for a
+/// Forgejo PR, 1 and 2 for GitHub's, past 2 for a forge it cannot read (never read as GitHub).
+pub(super) fn takes(pr: &str, it: &Value) -> bool {
+    let project = key_text(it, "project");
+    one_repo_ref(pr, it)
+        && matches!(
+            forge_pr(&["ref-forge", pr, &pr_dir(pr, &project)], false).code,
+            1 | 2
+        )
+}
+
 /// headless_land: while the unit is active on this host, a later reap takes it here, so no lander starts
 /// on the PR it lands, even once its head moves (agent-land merging its base up). The unit gone with the
 /// stamp on this head (it ended without landing), or stamped on another host, which this host cannot read:
@@ -63,17 +74,10 @@ fn one_repo_ref(pr: &str, it: &Value) -> bool {
 /// unit's start fails. The stamp goes first, so a started unit always has one. Held, it is Taken and says
 /// why in the log: the PR stays parked with no lander, and the next pass or green wake asks again. Under
 /// this machine's load with a worker open, Not with no stamp. settle_item also calls it for a handed-off
-/// item whose PR merged, `head` its merge commit: agent-land then only records, and it waits out the load.
+/// item whose PR merged, and start_merged for a queued one, `head` its merge commit: agent-land then only records,
+/// and it waits out the load.
 pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: &Held) -> Land {
-    if !one_repo_ref(pr, it) {
-        return Land::Not;
-    }
-    // As pr_fj: 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read (never read as GitHub).
-    let project = key_text(it, "project");
-    if !matches!(
-        forge_pr(&["ref-forge", pr, &pr_dir(pr, &project)], false).code,
-        1 | 2
-    ) {
+    if !takes(pr, it) {
         return Land::Not;
     }
     let unit = format!("fleet-land-{slug}");

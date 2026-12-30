@@ -10,9 +10,9 @@ The tmux cockpit: a set of tmux servers, key-bound popup panels and small CLIs t
 
 - Worlds: each world is a tmux server on its own socket (`hub`, `lab`, plus private ones), so one `kill-server` takes out one world. `tmx` hops, toggles and repairs them (`Prefix+P`, `Prefix+C-h`, `Prefix+N`, `Prefix+C-n`).
 - Routing: a directory belongs to a world by the manifests in `.config/tmux-servers/`, asked through `tmux-world route <dir>`.
-- Finders: `sessionizer.sh` (`Prefix+f`) opens a repo or worktree as a session, `tmx pick` (`Prefix+P`) is the one picker across every world, `projects.sh` (`Prefix+p`) lists projects with stage and open counts.
+- Finders: `sessionizer.sh` (`Prefix+f`) opens a repo or worktree as a session, `tmx pick` (`Prefix+P`) is the one picker across every world, `projects-finder` (`Prefix+p`) lists projects with stage and open counts.
 - Worktrees: `wt new` and `wt done` (`Prefix+F`, `Prefix+X`) cut a worktree under `~/.worktrees/` with its own session and reap it again.
-- Agent surfaces: `agent-panel` (`Prefix+g`), `questions.sh` (`Prefix+y`), `fleet.sh` (`Prefix+C-g`), `hub` (`Prefix+i`), and the scratch Claude (`Prefix+A`).
+- Agent surfaces: `agent-panel` (`Prefix+g`), `questions` (`Prefix+y`), `fleet-view` (`Prefix+C-g`), `hub` (`Prefix+i`), and the scratch Claude (`Prefix+A`).
 - Window tags (`tags.sh`, `tmux-tags`) and one editor window per session (`editor.sh`, `Prefix+Space`).
 - Recovery: `fleet-dispatch record` and `restore` bring a dead world's conversations back.
 
@@ -30,7 +30,7 @@ The agent runtime itself: the machinery that takes a piece of agent work from in
 
 - Runners: one conf per runner becomes a `systemd --user` service and timer. `agentctl list`, `status`, `start`, `stop`, `enable`, `disable`, `pause`, `resume`, `logs`, `reload`, `budget` manage them (`~/.config/agentctl/README.md` has the conf schema and lanes).
 - One launcher for every model call: `agentctl-run` resolves a role (what the agent may do), a route (whose wire and data) and a harness (`claude`, `opencode`, `raw`) into one invocation, and refuses when it cannot enforce the role (`.local/src/agent-run/docs/contract.md`).
-- Budgets: each automated call carries a per-call cap, a per-day cap and a calls-per-hour cap, checked from `calls.jsonl` before the call (`.local/src/agent-run/lib/budget.sh`). Over one, the run is BLOCKED and exits 75.
+- Budgets: each automated call carries a per-call cap, a per-day cap and a calls-per-hour cap, checked from `calls.jsonl` before the call (`.local/src/fleet/src/budget.rs`). Over one, the run is BLOCKED and exits 75.
 - Work queue: `agent-queue` is the one intake and the only writer of the store under `~/.agent/queue/`, one file per item, state is the directory.
 - Dispatch: `fleet-dispatch run` starts queue items as interactive sessions behind the account, idle and rate gates, and tops the queue up from board rows a judge picks.
 - Sessions: `fleet-sessions` computes each session's bucket and writes the state document every view renders (`fleet-states.md`). `fleet-shepherd` nudges stalled ones.

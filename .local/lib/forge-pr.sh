@@ -3,7 +3,7 @@
 #
 # forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
 # API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
-# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo, project-name.sh.
+# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo and so_pr_dir, project-name.sh.
 
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
@@ -18,9 +18,10 @@ declare -F fan_out >/dev/null || . "$_FORGE_PR_LIB/fan-out.sh" || return 1   # f
 # so_forgejo_pages and so_branch_prs, which page in bash over so_forgejo_get (in parallel on fan_out, and
 # bounded by since) until P16 moves paging. SO_FORGEJO_ERR says why so_forgejo_auth failed:
 # rc 1 = no token or the read failed (worth a retry), rc 2 = the host is not listed (never called).
-# Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES.
-# The page size of those bash pages, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50).
-SO_FORGEJO_PAGE=50
+# Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES SO_FORGEJO_PAGE.
+# The page size of those bash pages, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50); a test's
+# smaller one reaches forge-pr through the environment.
+: "${SO_FORGEJO_PAGE:=50}"   # mechanism: Forgejo's MAX_RESPONSE_ITEMS, the page it serves
 # so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
 # state,headRefName,headRefOid,body,createdAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeCommit` shape (headRefName
 # is `#N`). Why it failed goes to stderr. Fails 3 when the forge says the PR does not exist (a JSON 404
@@ -98,12 +99,12 @@ so_ref_forgejo() {
 }
 
 # so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
-# project-name.sh, which so_pr_dir's callers source) has that `forgejo` slug exactly, on its forges.forgejo
+# project-name.sh, which this function sources when the caller has not) has that `forgejo` slug exactly, on its forges.forgejo
 # host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
 # so_ref_forgejo matches remotes: case is the forge's mark.
 so_map_forgejo() {
-  local map out hosts
-  declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
+  declare -F project_map_file >/dev/null || . "${PROJECT_NAME_LIB:-$_FORGE_PR_LIB/../../.config/shared-hooks/project-name.sh}" 2>/dev/null || return 1   # alone, a lib has no map: gh read the mirror's PR (ar-12289)
+  local map out hosts; map=$(project_map_file) && [ -f "$map" ] || return 1
   out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
     | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
   hosts=$(so_forgejo_hosts) || return 3
@@ -139,7 +140,7 @@ _so_forgejo_page() { so_forgejo_get "$1" "$2" && echo; }
 # whose head is <sha> was opened or pushed after that commit existed, so it is on a page read, and one opened
 # seconds ago is on page 1. The run's start is no bound: a restarted run that pushes nothing new leaves its PR older.
 # Read to the end, home-config's ten pages were read on every reap that looked for a review item's PR (ar-9665).
-# fleet-dispatch branch_pr reads its item's PR through it.
+# fleet-dispatch store branch-pr (dispatch/takeover.rs) reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
 SO_BRANCH_PR_SKEW=3600   # covers clock skew between the committing host and the forge
 so_branch_prs() {

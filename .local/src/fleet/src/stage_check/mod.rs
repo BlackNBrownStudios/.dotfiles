@@ -15,6 +15,8 @@ mod systems;
 #[cfg(test)]
 mod tests;
 
+pub use helpers::context_budget;
+
 use crate::json::Value;
 use agent_core::forge::remote::git;
 use project_map::Registry;

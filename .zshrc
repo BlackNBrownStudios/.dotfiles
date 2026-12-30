@@ -98,7 +98,7 @@ autoload -Uz add-zsh-hook
 (( $+functions[_tmux_rename_window] )) && add-zsh-hook precmd _tmux_rename_window
 
 # --- Tmux Servers ---
-# hub and lab are separate tmux SERVERS (see `tmx`, .local/src/tmux/servers.sh).
+# hub and lab are separate tmux SERVERS (see `tmx`, .local/src/fleet/src/tmx/).
 # A bare `tmux` typed at a prompt outside tmux should land in `hub` — today's daily
 # note — rather than the unnamed default socket, which is deliberately empty.
 #

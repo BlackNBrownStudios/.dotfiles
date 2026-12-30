@@ -59,7 +59,8 @@ pub(crate) fn open_rows(content: &str) -> Vec<(usize, &str)> {
     open_in(content, TASKS)
 }
 
-/// Every open row of `## Waiting` with its 1-based line number. No board view reads these.
+/// Every open row of `## Waiting` with its 1-based line number. The board counts these and
+/// lists them only when asked (`board --json --waiting`).
 pub(crate) fn waiting_rows(content: &str) -> Vec<(usize, &str)> {
     open_in(content, WAITING)
 }
@@ -317,6 +318,16 @@ pub(crate) fn put_in(content: &str, heading: &str, block: &[String]) -> String {
         }
     };
     lines.splice(at..at, block.iter().cloned());
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// `content` with `block` where `old` stands, its detail lines replaced with it. `old` is a line
+/// read from this same `content`.
+pub(crate) fn replace_line(content: &str, old: &InboxLine, block: &[String]) -> String {
+    let mut lines: Vec<&str> = content.lines().collect();
+    lines.splice(old.line - 1..old.last, block.iter().map(String::as_str));
     let mut out = lines.join("\n");
     out.push('\n');
     out
@@ -862,7 +873,7 @@ mod tests {
     const WAITS: &str = "# a\nVersion: v1.13.0\n\n## Inbox\n\n## Waiting\n- [ ] held #after/ar-1 <!-- id:a-1 -->\n  goal: wait\n    keep: this indent\n\n## Tasks\n- [ ] now <!-- id:a-2 -->\n  goal: go\n\n---\n### Done\n- [x] shipped\n";
 
     #[test]
-    fn waiting_rows_are_found_by_identity_but_no_board_view_reads_them() {
+    fn waiting_rows_are_found_by_identity_and_are_not_in_the_list_to_work_from() {
         let open: Vec<&str> = open_rows(WAITS).into_iter().map(|(_, l)| l).collect();
         assert_eq!(open, ["- [ ] now <!-- id:a-2 -->"], "NEGATIVE CONTROL");
         assert_eq!(current_rows(WAITS, Some((1, 13, 0))).len(), 1);

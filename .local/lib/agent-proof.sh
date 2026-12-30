@@ -76,10 +76,6 @@ proof_why() {
   _AGENT_PROOF_WHY+=("$r")
 }
 
-# proof_reasons - the reasons given since the last report as one line, the first few distinct
-# ones and the rest counted. proof_report clears them, so call it before that.
-proof_reasons() { _proof_core reasons "${_AGENT_PROOF_WHY[@]}"; }
-
 # proof_watch FILE... - record a fingerprint (mtime and size) of each artifact before the run:
 # agent-core prints T0, a newline, then one FILE=mtime:size line each.
 proof_watch() {
@@ -120,10 +116,6 @@ proof_outcome() {
   _proof_core outcome "$1" "$2" "${3:-}" "${_AGENT_PROOF_WHY[@]}" || true
   _AGENT_PROOF_WHY=()
 }
-
-# proof_streak_carry NAME - count a bad last-outcome written before bad_streak existed as one bad
-# pass. Callers: every writer of a pass's PENDING seed (agentctl's start, agentctl-steps).
-proof_streak_carry() { _proof_core streak-carry "$1" || true; }
 
 # proof_hold_end NAME - NAME's standing hold is over: NAME started work (a fleet-dispatch kick).
 proof_hold_end() { _proof_core hold-end "$1" || true; }

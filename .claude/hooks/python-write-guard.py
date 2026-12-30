@@ -6,7 +6,7 @@ The Edit/Write guards (manual-mode-investigate and hosted-runner-guard) match th
 patches a file skips every one of them. Usage-cleanup pass 6 (7 days to 2026-11-09) counted 11.2k
 of 15k python3 calls as `open().read().replace()` patches (ar-2018). Outside manual mode only
 hosted-runner-guard and the permission denies check anything, each on its own files, so the deny is
-held to those files (guarded); context-budget-guard only warns, after the write, so it is not one (ar-11899):
+held to those files (guarded); agent-core context-guard only warns, after the write, so it is not one (ar-11899):
 in the 7 days to 2026-11-22, 94% of about 1,700 denies were of other files, each a turn spent to
 repeat the change through Edit with no guard to run (teapot P7, ar-2780).
 
@@ -334,7 +334,7 @@ def denied_paths():
 def guarded(target):
     """True when an Edit or Write of target meets a check python would skip: a guard hook that runs
     outside manual mode (hosted-runner-guard on a workflow) or a settings.json permission deny. Any
-    other file has none to skip: context-budget-guard only warns, after the write, so a budget file passes."""
+    other file has none to skip: agent-core context-guard only warns, after the write, so a budget file passes."""
     global WORKFLOW, DENIED
     if WORKFLOW is None:
         WORKFLOW = hooklib.load("hosted-runner-guard").WORKFLOW

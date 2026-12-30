@@ -55,15 +55,7 @@ impl SchedulesView {
             _ => String::new(),
         };
         let shown = rows.len();
-        let d = Draw {
-            p,
-            w,
-            open: &|_| true,
-            typing: None,
-            fold: hub_core::layout::FOLD_ROWS,
-            cursor: None,
-            at: Default::default(),
-        };
+        let d = Draw::plain(p, w);
         let mut out = Drawn {
             top: vec![],
             list: vec![],

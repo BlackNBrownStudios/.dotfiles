@@ -321,7 +321,7 @@ fn untriaged_counts_open_untagged_rows_and_the_old_ones() {
             \x20 - [ ] a child row is not a row\n";
     assert_eq!(
             untriaged_finding(sheet, today).unwrap(),
-            "3 untriaged open row(s) with no #urgent, #high, #normal or #low, 2 older than a day (first: line 3; `agentctl-inbox-triage --backlog --priority` ranks them)"
+            "3 untriaged open row(s) with no #urgent, #high, #normal or #low, 2 older than a day (first: line 3; `notes inbox-triage --priority` ranks them)"
         );
     assert_eq!(untriaged_finding("- [ ] fine #high\n", today), None);
 }

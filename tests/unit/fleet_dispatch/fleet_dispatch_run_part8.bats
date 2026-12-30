@@ -168,7 +168,7 @@ load 'run'
   assert_called 'agent-codex run -m gpt-6.1-sol'
   assert_called 'claude-acct room --source codex'
   assert_called 'model-lane log --item fix-menu --task Fix the menu sides --lane sonnet --by rule --picked sonnet --ran sol --harness codex'
-  # the verdict that routed it is the one logged: model-lane is asked once, not again by cmd_start
+  # the verdict that routed it is the one logged: model-lane is asked once, not again by start_session
   [ "$(grep -c '^model-lane classify' "$NOTES_FIXTURE/calls.log")" -eq 1 ]
   assert_not_called '--lane eval'
   f=$(qitem running fix-menu)

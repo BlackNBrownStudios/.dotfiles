@@ -14,7 +14,7 @@
 use super::io::{self, Cache, Temp};
 use super::verbs::cache;
 use super::{chain_run, conf, reads};
-use crate::bench::pipeline::{holds, view};
+use crate::bench::pipeline::{holds, inbox, view};
 use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read};
 use crate::call::strs;
 use crate::clock;
@@ -25,8 +25,9 @@ use std::path::Path;
 
 const CHAIN_USAGE: &str = "usage: fleet-bench chain [--json|--check] [--kpi <key>]";
 const PIPELINE_USAGE: &str =
-    "usage: fleet-bench pipeline [--json | --check mix|held|owner|ask-hold|chain-lag]";
-const CHECK_USAGE: &str = "usage: fleet-bench pipeline --check mix|held|owner|ask-hold|chain-lag";
+    "usage: fleet-bench pipeline [--json | --check mix|held|owner|ask-hold|chain-lag|inbox-age]";
+const CHECK_USAGE: &str =
+    "usage: fleet-bench pipeline --check mix|held|owner|ask-hold|chain-lag|inbox-age";
 /// How old another watermark's snapshot file is when a count deletes it.
 // mechanism: cache housekeeping, past twice the age a snapshot is reused at
 const SNAPSHOT_KEEP_S: u64 = 7200;
@@ -455,7 +456,8 @@ enum Unread {
 /// session owns (ownerless, the ownerless_running KPI, which reap flags), or a queued item a pending
 /// ask names as its task with no ask:<id> tag holding it (ask-hold: a blocked item is queued and held
 /// on its ask, so the ask's answer resumes it; a running or review item with a pending ask is a live
-/// session waiting, which is fine). Exit 2 when its source cannot be read. mix, owner, ask-hold and
+/// session waiting, which is fine), or an inbox line waiting over a day with no question open
+/// (inbox-age). Exit 2 when its source cannot be read. mix, owner, ask-hold and
 /// chain-lag are each one Sentinel watch (queue-class-starved, queue-ownerless, queue-ask-unheld,
 /// chain-lag, in ~/.agent/watches), so one that stays red masks no other.
 fn pipeline_check(kind: &str) -> i32 {
@@ -518,7 +520,22 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
             held.ok_or(failed)
         }
         "chain-lag" => joined(lag_lines()),
+        "inbox-age" => inbox_late(cache),
         _ => Err(Unread::Kind),
+    }
+}
+
+/// The inbox lines past BENCH_INBOX_LATE_MIN still waiting on intake, from the snapshot the Flow page reads.
+fn inbox_late(cache: &Cache) -> Result<String, Unread> {
+    let (rc, out) = chain_run::pipeline_read(io::now(), cache);
+    match (
+        json::values(&out).first().map(|pl| pl.at("inbox_late")),
+        inbox::late_min(),
+    ) {
+        (Some(Value::Arr(late)), Some(limit)) if rc == 0 => {
+            Ok(inbox::late_line(late, limit).unwrap_or_default())
+        }
+        _ => Err(Unread::Named("the inbox lines or the intake record")),
     }
 }
 

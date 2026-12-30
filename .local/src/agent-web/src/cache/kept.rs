@@ -540,9 +540,8 @@ mod tests {
     #[tokio::test]
     async fn each_slow_read_loads_from_its_snapshot_and_refreshes_once() {
         use hub_core::{app_flags, builds, costs, epics, intake_review, jobs, queue};
-        use hub_core::{settings_page, stages, tasks, worklog};
+        use hub_core::{settings_page, stages, tasks};
         loads_and_refreshes_once("kept-test-costs", (), costs::Costs::default()).await;
-        loads_and_refreshes_once("kept-test-worklog", (), worklog::Gathered::default()).await;
         loads_and_refreshes_once("kept-test-settings", (), settings_page::Page::default()).await;
         loads_and_refreshes_once("kept-test-apps", (), app_flags::Page::default()).await;
         loads_and_refreshes_once("kept-test-epics", (), Vec::<epics::Chain>::new()).await;

@@ -840,10 +840,12 @@ fn pr_item_failed(i: &Item) -> bool {
         && i.tag_list().any(|t| t == "tier3")
 }
 
-/// A human-sheet row that needs the human: open, `#urgent` or `#high`, of a [`human_only`] type.
+/// A human-sheet row that needs the human: open and not [`Row::held`], `#urgent` or `#high`, of a
+/// [`human_only`] type.
 fn needs_the_human(r: &Row) -> bool {
     r.who() == "human"
         && r.state == "open"
+        && !r.held()
         && SHEET_PRIORITIES.contains(&r.priority.as_str())
         && r.r#type.as_deref().is_some_and(human_only)
 }

@@ -114,6 +114,7 @@ key driver
 key due
 key due_at
 key due_on
+key dup # the row id a dup-closed row folded into (tasks.rs)
 key effect_mode
 key ended
 key ended_at
@@ -288,6 +289,7 @@ key queue
 key queue_item
 key r#ref
 key r#type
+key raw # a board row's whole line, the address a board write sends back (view.rs BoardAt)
 key raw_line
 key read
 key reader

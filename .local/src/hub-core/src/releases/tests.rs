@@ -13,11 +13,11 @@ fn a_snapshot_reads_as_a_state_not_a_bare_flag() {
 use crate::table::View;
 
 /// The tab with no queue items: the joins these tests pin need none.
-fn read(runner: &dyn Runner) -> Releases {
+pub(super) fn read(runner: &dyn Runner) -> Releases {
     super::read(runner, &[])
 }
 
-struct Fake(Result<String, String>);
+pub(super) struct Fake(pub(super) Result<String, String>);
 impl Runner for Fake {
     fn run(&self, argv: &[String]) -> Result<String, String> {
         assert_eq!(argv[..3], ["release-state", "show", "--json"]);
@@ -85,7 +85,7 @@ fn a_host_with_no_snapshot_has_no_badge_and_a_broken_read_still_says_so() {
     assert!(channels(&broken, "game").unwrap_err().contains("jq"));
 }
 
-fn row(project: &str, id: &str, status: &str) -> serde_json::Value {
+pub(super) fn row(project: &str, id: &str, status: &str) -> serde_json::Value {
     serde_json::json!({
         "project": project, "id": id, "channel": "prod", "where": null, "implicit": false,
         "tag": null, "pinned": {"value": "v2", "source": "m"},
@@ -94,7 +94,7 @@ fn row(project: &str, id: &str, status: &str) -> serde_json::Value {
     })
 }
 
-fn snapshot(rows: Vec<serde_json::Value>) -> Fake {
+pub(super) fn snapshot(rows: Vec<serde_json::Value>) -> Fake {
     Fake(Ok(
         serde_json::json!({ "generated_epoch": 100, "rows": rows }).to_string(),
     ))
@@ -962,4 +962,24 @@ fn deploys_today_counts_the_ok_ones_since_midnight_per_app_busiest_first() {
         [("a".to_string(), 2), ("b".to_string(), 1)]
     );
     assert!(Releases::default().deploys_today(0).is_empty());
+}
+
+#[test]
+fn a_whole_commit_hash_is_said_short_and_a_tag_whole() {
+    let sha = "62a8865007df8fa75e07d00ce3315ea5e7a4554b";
+    assert_eq!(short_version(sha), "62a8865");
+    assert_eq!(short_version("v0.6.3-apociseum1"), "v0.6.3-apociseum1");
+    assert_eq!(short_version("sha256:f6140a7b8e4f"), "sha256:f6140a7b8e4f");
+    let side = Side {
+        version: Some(sha.into()),
+        ..Side::default()
+    };
+    assert_eq!(side.text("none"), "62a8865");
+}
+
+#[test]
+fn a_status_word_has_one_level_whatever_sits_beside_it() {
+    assert_eq!(word_level("ok"), Level::Ok);
+    assert_eq!(word_level("drift"), Level::Bad);
+    assert_eq!(word_level("brand-new"), Level::Warn);
 }
