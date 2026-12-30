@@ -10,7 +10,7 @@
 #                                          the same for `codex exec resume`: that thread goes on,
 #                                          here, once --salvage's branch is checked out at its SHA
 #
-# A run that ends with its item still open and no PR on it (a canary excepted) saves its work, also
+# A run that ends with its item still open and no PR on it saves its work, also
 # when its timeout or a closed pane signals it: uncommitted changes are committed (the repo's hooks
 # run) and HEAD, unless a branch on origin already holds it, goes to salvage/<slug>; the item records
 # `salvage: <branch>@<sha>`, so a resume in another worktree starts from it (fleet-dispatch
