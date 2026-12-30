@@ -225,7 +225,7 @@ load 'common'
   # 2026-11-12 agent-24: its landing gate ran before the PR existed, started outside the claude's tree, and the
   # session's background shell was `until ! pgrep -f 'land-gate.sh 7431211'; do sleep 20; done`, a `jobs` class by time-use.conf.
   landed_fixture
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf" FLEET_QUEUE_GATES='land-gate.sh|agent-land'
   printf 'gate land-gate.sh\n' > "$FLEET_TIME_USE_CONF"
   mkdir -p "$SANDBOX/tasks"
   local out="$SANDBOX/tasks/b1.output"; : > "$out"

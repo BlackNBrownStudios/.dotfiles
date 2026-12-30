@@ -404,14 +404,6 @@ impl<'a> Cells<'a> {
             Ok(Value::Arr(self.split(i, sep)?))
         }
     }
-    /// `if (.[i] // "-") == "-" then null else .[i] | split(sep) end`
-    fn list(&self, i: usize, sep: &str) -> Result<Value, String> {
-        if self.is(i, "-", "-") {
-            Ok(Value::Null)
-        } else {
-            Ok(Value::Arr(self.split(i, sep)?))
-        }
-    }
     /// `(.[i] // "0") == "1"`
     fn flag(&self, i: usize) -> Value {
         Value::Bool(self.is(i, "0", "1"))
