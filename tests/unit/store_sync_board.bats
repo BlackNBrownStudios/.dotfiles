@@ -12,6 +12,8 @@ setup() {
   sandbox_init
   BIN="$REPO_ROOT/.local/bin/store-sync"
   export AQ_REAL="$REPO_ROOT/.local/bin/agent-queue"   # the stubs below pass store ops to it
+  # renumber calls agent-queue by PATH: the build under test, which a test's own stub replaces
+  aq_stub 'exec "$AQ_REAL" "$@"'
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
   export STORE_SYNC_SSH_KEY=/nonexistent
   ORIGIN="$SANDBOX/origin.git"
