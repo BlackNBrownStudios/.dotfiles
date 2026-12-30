@@ -103,6 +103,7 @@ fn table(rows: &[&Row], view: Option<Summary>, cands: Result<&Candidates, &str>)
         pre: PRE,
         id: ID,
         hint: "search, or project:dotfiles",
+        head: None,
         view,
         cols: vec![
             Col::new("order", "#", true, 0),
