@@ -146,7 +146,7 @@ fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> Str
 }
 
 /// The feed totals of `p`'s projects in [`tiers`]'s words: what `notes doctor` and each
-/// profile's heading on `agent-board.md` show.
+/// profile's heading on `agent-board.md` show. Counted by dispatch's groups, as the feed is, so Open is the bar's.
 pub(crate) fn agent_tiers(p: &config::Profile) -> String {
     let today = chrono::Local::now().date_naive();
     let (mut projects, mut rows) = (Vec::new(), Vec::new());
@@ -158,7 +158,7 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
         projects.push(proj);
         rows.extend(r);
     }
-    totals_tiers(&totals_of(&rows, &projects))
+    totals_tiers(&agent_board::totals(&mut rows, &mut projects))
 }
 
 /// More open `#urgent` rows than this on one agent board, and urgent says nothing about what

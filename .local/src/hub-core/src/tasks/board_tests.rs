@@ -1,5 +1,27 @@
 use super::*;
 
+/// A line of the shared fixture as the feed carries it.
+fn fixture_row(owner: &str, state: &str, ty: &str, gate: &str) -> Row {
+    // The feed as notes-cli writes it: an epic's section is `epics`, and a gate is labelled
+    // only on a row still open or started.
+    let section = match (ty, state) {
+        (_, "done") => "done",
+        ("epic", _) => "epics",
+        _ => "board",
+    };
+    Row {
+        owner: Some(owner.into()),
+        state: state.into(),
+        r#type: Some(ty.into()),
+        section_id: Some(section.into()),
+        held_until: (gate.starts_with("at/") && state != "done").then(|| "2099-12-31T00:00".into()),
+        parked: gate.starts_with("hold/row-") && state == "open",
+        // notes places a row its sheet marks doing with no record at all.
+        group: agent_core::board_count::place(state == "doing", "ar", "ar-1", None),
+        ..Row::default()
+    }
+}
+
 // The `open` chip is the tiers line's Open: notes-cli counts it (`board::FeedRow::on_agent_board`)
 // and this crate cannot link that one, so both suites read one table and pin their rule to it.
 #[test]
@@ -13,25 +35,7 @@ fn the_open_chip_matches_the_shared_agent_board_fixture() {
         let [owner, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
             panic!("five columns: {l}")
         };
-        // The feed as notes-cli writes it: an epic's section is `epics`, and a gate is labelled
-        // only on a row still open or started.
-        let section = match (ty, state) {
-            (_, "done") => "done",
-            ("epic", _) => "epics",
-            _ => "board",
-        };
-        let row = Row {
-            owner: Some(owner.into()),
-            state: state.into(),
-            r#type: Some(ty.into()),
-            section_id: Some(section.into()),
-            held_until: (gate.starts_with("at/") && state != "done")
-                .then(|| "2099-12-31T00:00".into()),
-            parked: gate.starts_with("hold/row-") && state == "open",
-            // notes places a row its sheet marks doing with no record at all.
-            group: agent_core::board_count::place(state == "doing", "ar", "ar-1", None),
-            ..Row::default()
-        };
+        let row = fixture_row(owner, state, ty, gate);
         let on = View::new::<Row>("", OPEN_ROWS, "", "").apply(std::slice::from_ref(&row));
         let open = want == "1" && state != "doing";
         assert_eq!(row.on_agent_board(), want == "1", "{l}");
