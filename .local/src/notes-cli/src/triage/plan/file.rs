@@ -2,7 +2,7 @@
 //! (`ptask add`), a held row's plan session, a backfill's brief, and each refusal on the record.
 
 use super::super::field;
-use super::super::line::{DOOR_RC, GATE_RC};
+use super::super::line::{row_id, DOOR_RC, GATE_RC};
 use super::super::model::{clean, jstr};
 use super::super::route::{blocker_of, shaped};
 use super::super::rows::line_words;
@@ -183,12 +183,10 @@ impl Plan {
             }
         }
         // A written row's marker, or the open row a twin joined: then the work is already on the board.
-        let Some(id) = first_group(
-            &o.out,
-            "^  - \\[ \\] .*<!-- id:([a-z][a-z0-9]*-[0-9][0-9]*)",
-        ) else {
+        let id = row_id(&o.out);
+        if id.is_empty() {
             return self.twin_joined(&o.out, from, text);
-        };
+        }
         self.n.planned += 1;
         let split_why = self.add_splits(p, &id, field(row, "owner"), text, &f.rows);
         let why = format!("{} plan lines{split_why}", dets.len());
@@ -601,9 +599,7 @@ mod tests {
         let stub = dir.join("notes");
         let calls = dir.join("calls");
         let body = format!("#!/bin/sh\necho \"$*\" >>'{}'\n[ \"$1\" = ptask ] && [ \"$4\" = file ] && {{ echo '{err}' >&2; exit {rc}; }}\nexit 0\n", calls.display());
-        std::fs::write(&stub, body).unwrap();
-        std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        crate::exec_stub::write_exec(&stub, &body);
         let p = Plan {
             notes: stub.display().to_string(),
             board: json!({"rows": []}),

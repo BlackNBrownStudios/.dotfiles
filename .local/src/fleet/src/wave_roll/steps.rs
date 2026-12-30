@@ -269,7 +269,7 @@ impl Pass {
 
 /// `$(cmd 2>&1 </dev/null)`: the exit (bash's, 127 for one that would not start) and both streams
 /// in the order written, the trailing newlines cut.
-fn joined(c: &mut Command) -> (i32, String) {
+pub(super) fn joined(c: &mut Command) -> (i32, String) {
     let Ok((mut r, w)) = std::io::pipe() else {
         return (126, String::new());
     };
@@ -307,7 +307,7 @@ fn tail(out: &str, n: usize) -> String {
 }
 
 /// `$(tail -3 <<<"$out" | tr '\n' ' ')`: OUT's last three lines, each ended by a space.
-fn tail_line(out: &str) -> String {
+pub(super) fn tail_line(out: &str) -> String {
     tail(out, 3).split('\n').map(|l| format!("{l} ")).collect()
 }
 
