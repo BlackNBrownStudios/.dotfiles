@@ -4,7 +4,7 @@ A run type is a kind of run the fleet starts, ends and scores: a claude session,
 
 ## Run type and harness
 
-A harness is one launchable instance in `harnesses.json` (`claude-lazer`, `opencode-go`, `ocfree`, `codex`). A run type groups the harnesses that behave alike, so opencode holds `opencode` and `opencode-go`, and agy holds `agy` and `agy-claude`. A mode (`canary`, `trainee`) is not a harness: it is an item that wraps a harness run and is judged another way. `raw` is the agent-run harness `harnesses/raw.sh`, a plain chat call that dispatch never starts.
+A harness is one launchable instance in `harnesses.json` (`claude-lazer`, `opencode-go`, `ocfree`, `codex`). A run type groups the harnesses that behave alike, so opencode holds `opencode` and `opencode-go`, and agy holds `agy` and `agy-claude`. A mode (`canary`, `trainee`) is not a harness: it is an item that wraps a harness run and is judged another way. `raw` is the agentctl-run harness `.local/src/fleet/src/run/harness/raw.rs`, a plain chat call that dispatch never starts.
 
 ## Fields
 

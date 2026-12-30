@@ -316,6 +316,9 @@ pub struct Col {
     pub flex: usize,
     #[serde(skip)]
     pub drop: u8,
+    /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pill: bool,
 }
 
 impl Col {
@@ -336,6 +339,11 @@ impl Col {
     /// Capped at `cap` on 80 columns, growing to `grow` on a wider terminal.
     pub fn grows(self, cap: usize, grow: usize) -> Col {
         Col { cap, grow, ..self }
+    }
+
+    /// A state word, drawn as a pill on the web.
+    pub fn pill(self) -> Col {
+        Col { pill: true, ..self }
     }
 
     /// Takes the room the other columns leave, never under `least`.
@@ -372,6 +380,12 @@ pub struct Row {
     /// Whether it opens rows under it: Some(open) for one that does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opens: Option<bool>,
+    /// The record it stands for (a queue item's slug), which the tab's own click and keys act on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// It moves in the table's drag order, between the other rows that do.
+    #[serde(skip_serializing_if = "is_default")]
+    pub drag: bool,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {

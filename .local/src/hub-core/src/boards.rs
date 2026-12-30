@@ -1065,19 +1065,24 @@ pub struct Watch {
     pub lanes: Lanes,
 }
 
-pub fn watch(state: &Path, log: &Path, r: &dyn Runner) -> Watch {
-    let state = self::state(state, r);
-    // Only the end is read: the log only grows (4.8 MB by 2026-11), and a line averages under
-    // 100 bytes, so a kilobyte per line kept covers the last `WATCH_LOG_LINES` with room.
+/// The last `WATCH_LOG_LINES` of watch.log, oldest first. Only the end is read: the log only
+/// grows (4.8 MB by 2026-11), and a line averages under 100 bytes, so a kilobyte per line kept
+/// covers them with room.
+pub fn transitions(log: &Path) -> Vec<Transition> {
     let log = crate::fleet::tail(log, WATCH_LOG_LINES as u64 * 1024)
         .map(|(t, _)| t)
         .unwrap_or_default();
     let lines: Vec<&str> = log.lines().collect();
     let skip = lines.len().saturating_sub(WATCH_LOG_LINES);
-    let transitions: Vec<Transition> = lines[skip..]
+    lines[skip..]
         .iter()
         .filter_map(|l| parse_transition(l))
-        .collect();
+        .collect()
+}
+
+pub fn watch(state: &Path, log: &Path, r: &dyn Runner) -> Watch {
+    let state = self::state(state, r);
+    let transitions = self::transitions(log);
     let lanes = lanes(
         &state,
         &transitions,

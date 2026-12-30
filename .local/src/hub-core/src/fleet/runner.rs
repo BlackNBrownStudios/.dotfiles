@@ -276,14 +276,18 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// The page for `name` at `at`, with the timer starts given. Err for a name with no conf.
+/// The page for `name` at `at`, with the timer starts given and no scoring: a unit test never
+/// scores this machine's own asks and calls. Err for a name with no conf.
+#[cfg(test)]
 pub fn runner(
     paths: &Paths,
     name: &str,
     at: i64,
     timers: &HashMap<String, i64>,
 ) -> Result<Runner, String> {
-    runner_with(paths, name, at, timers, &|| super::judge_eval(paths))
+    runner_with(paths, name, at, timers, &|| {
+        Err("a unit test scores nothing".into())
+    })
 }
 
 /// The dispatch judge's extras: its counts and the newest `PAGE_ROWS` verdicts.
@@ -864,7 +868,6 @@ mod tests {
             dispatch: root.join("dispatch"),
             state: root.join("state.json"),
             // Never run: no fixture conf below is a judge.
-            judge_eval: root.join("no-judge-eval").display().to_string(),
             notes_state: root.join("notes"),
             lanes: root.join("lanes.tsv"),
             fleet_cost: root.join("fleet-cost.json"),
@@ -1337,67 +1340,61 @@ mod tests {
 
     #[test]
     fn a_lanes_page_carries_judge_eval_prompts_and_any_other_runner_none() {
-        let (_fx, mut paths) = fixture("instructions");
-        let missing = paths.judge_eval.clone();
-        paths.judge_eval = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("testdata/judge-eval")
-            .display()
-            .to_string();
+        let (fx, paths) = fixture("instructions");
+        let prompt = fx.0.join("lane.md");
+        write(&prompt, "Answer each ask.\n");
         for (name, conf) in [
-            ("lane", "PROMPT=\"$HOME/lane.md\"\n"),
-            ("scored", "SCORE=plan-dispatched\n"),
-            ("plain", "DESCRIPTION=no prompt\n"),
-            ("broken", "PROMPT=/gone.md\n"),
-            ("silent", "PROMPT=/x.md\n"),
+            (
+                "lane",
+                format!("PROMPT=\"{}\"\nMODEL=sonnet\n", prompt.display()),
+            ),
+            ("scored", "SCORE=plan-dispatched\n".to_string()),
+            ("plain", "DESCRIPTION=no prompt\n".to_string()),
+            ("broken", "PROMPT=/gone.md\nMODEL=sonnet\n".to_string()),
         ] {
-            write(&paths.agents.join(format!("{name}.conf")), conf);
+            write(&paths.agents.join(format!("{name}.conf")), &conf);
         }
-        let page = |p: &Paths, n: &str| runner(p, n, T, &HashMap::new()).unwrap();
+        let page = |n: &str| runner(&paths, n, T, &HashMap::new()).unwrap();
+        // A unit test binary sits outside a checkout's release dir, so no call site is read: the
+        // page says so, the one problem a readable lane has here.
+        let others = |r: &Runner| -> Vec<String> {
+            errors(r)
+                .into_iter()
+                .filter(|e| !e.starts_with("instructions: no call sites are read: "))
+                .map(String::from)
+                .collect()
+        };
 
-        let r = page(&paths, "lane");
-        assert_eq!(
-            r.prompt_md,
-            format!("instructions for lane from {}\n", paths.agents.display()),
-            "judge-eval is asked about the confs this page reads"
-        );
-        assert_eq!(r.errors, Vec::<Shown>::new());
-
-        // SCORE alone makes a lane too (its judges read fails here: the stand-in only does prompts).
-        let r = page(&paths, "scored");
-        assert!(r.prompt_md.starts_with("instructions for scored"));
+        let r = page("lane");
+        assert!(r.prompt_md.starts_with("=== lane ===\n"), "{}", r.prompt_md);
+        assert!(r.prompt_md.contains("model: sonnet\n"), "{}", r.prompt_md);
         assert!(
-            !errors(&r).iter().any(|e| e.starts_with("instructions")),
+            r.prompt_md
+                .contains(&format!("--- PROMPT {} (sha ", prompt.display()))
+                && r.prompt_md.contains("Answer each ask.\n"),
+            "the page reads the confs this page reads: {}",
+            r.prompt_md
+        );
+        assert_eq!(others(&r), Vec::<String>::new());
+
+        // SCORE alone makes a lane too, and its missing PROMPT is named.
+        let r = page("scored");
+        assert!(r.prompt_md.starts_with("=== scored ===\n"));
+        assert!(
+            others(&r).contains(&"instructions: scored: its conf names no PROMPT".to_string()),
             "{:?}",
             r.errors
         );
 
-        let r = page(&paths, "plain");
+        let r = page("plain");
         assert_eq!((r.prompt_md.as_str(), r.errors.len()), ("", 0));
 
         // A failed read is an error line beside the text it did print, never an empty section.
-        let r = page(&paths, "broken");
-        assert_eq!(r.prompt_md, "model: sonnet\n");
+        let r = page("broken");
+        assert!(r.prompt_md.contains("model: sonnet\n"), "{}", r.prompt_md);
         assert_eq!(
-            r.errors,
+            others(&r),
             ["instructions: broken: PROMPT=/gone.md is not a readable file"]
-        );
-        let r = page(&paths, "silent");
-        assert_eq!(r.prompt_md, "");
-        assert_eq!(r.errors.len(), 1);
-        assert!(
-            errors(&r)[0].starts_with("instructions: ")
-                && errors(&r)[0].contains("prompts silent exited"),
-            "{:?}",
-            r.errors
-        );
-
-        paths.judge_eval = missing;
-        let r = page(&paths, "lane");
-        assert_eq!(r.prompt_md, "");
-        assert!(
-            errors(&r)[0].starts_with(&format!("instructions: {}: ", paths.judge_eval)),
-            "{:?}",
-            r.errors
         );
     }
 }

@@ -1110,6 +1110,7 @@ fn walk(rs: &[crate::tokens::Share], open: &[String], depth: usize, pre: &str, o
             }),
             depth,
             opens: has.then_some(on),
+            ..Row::default()
         });
         if on {
             walk(&r.parts, open, depth + 1, &format!("{path}/"), out);

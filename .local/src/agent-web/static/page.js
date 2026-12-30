@@ -29,9 +29,14 @@ const viewSwitch = (s) => `<div class="seg fseg"><span class="muted">${esc(s.lab
 const VIEW_CTL = {};
 const viewCtl = (c, cell = false) => (Object.hasOwn(VIEW_CTL, c.ctl) ? VIEW_CTL[c.ctl](c, cell) : "");
 
+// A pill's hue by its cell's tone: plain and dim are grey.
+const PILL_LEVEL = { ok: "ok", warn: "warn", bad: "bad" };
+
 // A cell: its value in its tone (a link when it has an href), a meter before it, its full words on
 // hover when cut, then the runs and the control after it.
 function viewCell(c, col) {
+  // A state word (hub_core::view::Col::pill) is ui.md rule 4's soft pill in its tone's hue.
+  if (col.pill) return `<td>${c.v && c.v !== "-" ? statePill(c.v, PILL_LEVEL[c.tone] || "") : esc(c.v)}</td>`;
   // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
   const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
@@ -43,11 +48,14 @@ function viewCell(c, col) {
 }
 
 const VIEW_ROW = { total: "allrow", sel: "sel" };
-// A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets.
+// A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets,
+// a row that stands for a record its key (the tab's click acts on it), and a row that moves in the
+// table's drag order the shared drag (table.js tblDrag).
 function viewRow(r, cols, order) {
   const go = r.go ? ` data-vk="${esc(r.go.key)}" data-vv="${esc(r.go.pick)}" data-vhow="${r.go.how}"` : "";
+  const key = r.key ? ` data-key="${esc(r.key)}"${r.drag ? tblDragRow(r.key) : ""}` : "";
   // A row a click acts on reads as one (app.css tr.click).
-  const cls = [VIEW_ROW[r.kind], r.go && "click"].filter(Boolean).join(" ");
+  const cls = [VIEW_ROW[r.kind], (r.go || r.key) && "click"].filter(Boolean).join(" ");
   const cells = order.map((i) => {
     let td = viewCell(r.cells[i], cols[i]);
     if (i === order[0] && (r.depth || r.opens != null)) {
@@ -56,21 +64,24 @@ function viewRow(r, cols, order) {
     }
     return td;
   }).join("");
-  return `<tr${go}${cls ? ` class="${cls}"` : ""}>${cells}</tr>`;
+  return `<tr${go}${cls ? ` class="${cls}"` : ""}${key}>${cells}</tr>`;
 }
 
 // A table's labels for tblHead. Its columns are drawn in the description's order (a cut puts its
 // key column first), each one the view's summary carries.
 const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, c.num ? "n" : ""]]));
 
-// A table's rows under its head, or its empty words, then what it leaves out.
-function viewRows(t) {
+// A table's rows under its head, or its empty words, then what it leaves out. `under(r, n)` is
+// what the tab draws below a row across its n columns (an opened row's detail).
+function viewRows(t, under = () => "") {
   const more = t.more ? `<div class="muted more">${esc(shownFull(t.more))}</div>` : "";
   if (!t.rows.length && t.empty) return t.view ? tblEmpty(t.view, shownFull(t.empty), "panel muted") : `<div class="panel muted">${esc(shownFull(t.empty))}</div>`;
+  // No row and no words for none: its head says it all, as the terminal draws it (pagedraw empty).
+  if (!t.rows.length) return "";
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
   const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols };
-  return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order)), "", { tail: more, id: has ? "" : t.id });
+  return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order) + under(r, order.length)), "", { tail: more, id: has ? "" : t.id });
 }
 
 // A head's tone as secHead's level (warn and bad colour it), and its says line under it.
@@ -158,6 +169,18 @@ function viewSplit(d, id = "table") {
   const parts = page[at].parts, i = parts.findIndex((p) => p.kind === "table" && !p.pre);
   if (i < 0) return { before: page.slice(0, at), lead: parts, table: null, rest: [], after: page.slice(at + 1) };
   return { before: page.slice(0, at), lead: parts.slice(0, i), table: parts[i], rest: parts.slice(i + 1), after: page.slice(at + 1) };
+}
+
+// A page's table `x` as its tab's tblTab, made the first time a read holds it: its bar with its
+// state chips, its legend and its repaint; `find(id)` finds it in the newest read.
+function pageTable(x, tab, el, find, refresh, render) {
+  if (VIEW_TABS.has(x.id)) return;
+  VIEW_TABS.set(x.id, tblTab({
+    chips: true, tab, id: x.id, el, pre: x.pre, hint: x.hint, state: { id: x.id }, refresh, render,
+    table: () => { const f = find(x.id); return f && viewSummary(f); },
+    wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
+    body: () => { const f = find(x.id); return f ? viewRows(f) : ""; },
+  }));
 }
 
 // Every table of a page with its own bar (a prefix and a search), for the tab's tblTab wiring.

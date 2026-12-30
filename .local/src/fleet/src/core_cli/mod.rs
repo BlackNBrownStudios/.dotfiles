@@ -1,5 +1,5 @@
-//! agent-core: the CLI the shared bash libs call for logic that lives in Rust. One group per lib it
-//! replaced, each its own module; `agent-core <group> <verb> ARGS`. There is no bash tool behind it,
+//! agent-core: the CLI the shared bash libs and hooks call for logic that lives in Rust. One group per
+//! lib or hook it replaced, each its own module; `agent-core <group> <verb> ARGS`. There is no bash tool behind it,
 //! so `--version` says `bash none`. A write to a closed pipe stops a listing quietly with exit 0, as
 //! `head` expects.
 
@@ -9,11 +9,14 @@ mod budget;
 mod calls;
 mod capabilities;
 mod checkout;
+mod compact;
 mod conf;
+mod context_guard;
 mod factory;
 mod hosts;
 mod judge;
 mod machine_mode;
+mod plans;
 mod pr_ci;
 pub(crate) mod project;
 mod prom;
@@ -23,7 +26,7 @@ mod sandbox;
 mod session;
 mod settings;
 pub mod state;
-mod telemetry;
+pub mod telemetry;
 mod wake;
 
 use std::io::Write;
@@ -32,7 +35,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, conf, factory, hosts, judge, machine-mode, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -61,11 +64,14 @@ pub fn run(args: &[String]) -> i32 {
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
         "checkout" => checkout::run(rest),
+        "compact" => compact::run(rest),
         "conf" => conf::run(rest),
+        "context-guard" => context_guard::run(rest),
         "factory" => factory::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
+        "plans" => plans::run(rest),
         "pr-ci" => pr_ci::run(rest),
         "project" => project::run(rest),
         "prom" => prom::run(rest),
@@ -106,7 +112,12 @@ mod tests {
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
         assert_eq!(code(&["telemetry"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "attr"]), EX_USAGE);
-        assert_eq!(code(&["telemetry", "launch-env", "maybe"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "launch-env"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "launch-env", "on", "dir"]), EX_USAGE);
+        assert_eq!(code(&["plans"]), EX_USAGE);
+        assert_eq!(code(&["plans", "tidy"]), EX_USAGE);
+        assert_eq!(code(&["compact", "bogus"]), EX_USAGE);
+        assert_eq!(code(&["context-guard", "extra"]), EX_USAGE);
         assert_eq!(code(&["project"]), EX_USAGE);
         assert_eq!(code(&["project", "slug"]), EX_USAGE);
         assert_eq!(code(&["live"]), EX_USAGE);

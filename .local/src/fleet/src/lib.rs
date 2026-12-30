@@ -5,6 +5,9 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod agent_agy;
+pub mod agent_codex;
+pub mod agent_web;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
@@ -24,11 +27,13 @@ pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
+pub mod deploy;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
 pub mod ere;
+pub mod figure;
 pub mod forge;
 pub mod hash;
 pub mod host_ssh;
@@ -46,6 +51,7 @@ pub mod links_rules;
 pub mod live_sessions;
 pub mod machine;
 pub mod moved;
+pub mod node;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
@@ -63,8 +69,11 @@ pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
 pub mod release_state;
+pub mod request;
 pub mod row_tags;
+pub mod run;
 pub mod runtypes;
+pub mod said;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
@@ -89,6 +98,7 @@ pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
+pub mod web_check;
 pub mod wind_down;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
@@ -207,6 +217,15 @@ pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
     s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
 }
 
+/// The exit a command that could not start takes, as bash's: 127 not found, else 126.
+pub(crate) fn exec_rc(e: &std::io::Error) -> i32 {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    }
+}
+
 /// `${K:-default}`.
 pub(crate) fn var_or(k: &str, default: &str) -> String {
     env_set(k).unwrap_or_else(|| default.into())
@@ -287,7 +306,6 @@ pub mod front {
         match tool {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
-            "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),
             _ => None,
         }
     }
@@ -768,9 +786,11 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["fleet-dispatch", "judge-eval"] {
-            assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
-        }
+        assert_ne!(
+            Some(bash),
+            front::bash_hash("fleet-dispatch"),
+            "one hash a tool"
+        );
         assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),
@@ -783,6 +803,7 @@ mod tests {
         );
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
+        assert!(front::version_line("judge-eval").ends_with(" bash none"));
         assert!(front::version_line("agent-land").ends_with(" bash none"));
         assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
         assert!(front::version_line("release-state").ends_with(" bash none"));
