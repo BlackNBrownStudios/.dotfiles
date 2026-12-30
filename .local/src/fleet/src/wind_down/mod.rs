@@ -67,6 +67,10 @@ pub(crate) fn stop_fire(sid: &str, project: &str, failed: bool) {
 }
 
 /// [`stop_fire`] in the spin-down store at `spin`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves the armed sentinel to .fired, so a second Stop does not fire it again"
+)]
 fn fire_in(spin: &Path, sid: &str, project: &str, failed: bool) {
     let stale = |n: &str| n.ends_with(".request") || n.ends_with(".fired");
     crate::stop_hook::prune(spin, stale, crate::stop_hook::DAY);
