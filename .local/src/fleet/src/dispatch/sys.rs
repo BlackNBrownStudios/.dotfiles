@@ -123,7 +123,7 @@ pub fn agy_runs() -> String {
     })
 }
 
-/// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).
+/// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (fleet-dispatch sets the same).
 pub fn run_types() -> String {
     crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
         crate::front::local()

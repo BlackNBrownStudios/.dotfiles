@@ -1,9 +1,9 @@
 //! Which approved plans and board rows are linked, the one reader of each rule: the plans no session
 //! holds, the orphans among them, the board rows that carry one, and the open rows a plan has no phase
-//! for. plan-phases.sh reaches it through the `agent-queue store` plan ops (queue/planlinkops.rs), and
+//! for. fleet-dispatch reaches it through the `agent-queue store` plan ops (queue/planlinkops.rs), and
 //! fleet-bench counts plans_unqueued and plan_rows_loose with it in process (bench/native). The
-//! numbers (days, quiet minutes) are plan-phases.sh's: its wrappers pass them to the store ops, and the native
-//! callers take the mirrors here, pinned to the lib by a test.
+//! numbers (days, quiet minutes) are fleet-dispatch's: it passes them to the store ops, and the native
+//! callers take the mirrors here.
 
 use crate::ere::Ere;
 use crate::json::{self, text_at, Value};
@@ -15,9 +15,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// plan-phases.sh `BOARD_GATED_RE`: the tag ERE of a row that waits on a gate.
+/// The tag ERE of a board row that waits on a gate.
 pub const BOARD_GATED_RE: &str = "^(after|at|ask|pr|hold|rbw|nightly|outbox)/";
-/// plan-phases.sh's default `PLAN_DIRS`, a dir a line, before the plan store.
+/// The default `PLAN_DIRS`, a dir a line, before the plan store.
 const PLAN_HOMES: [&str; 2] = [".claude/plans", ".claude-personal/plans"];
 
 /// `$PLAN_DIRS`, else the plan stores' default, colon-separated.
@@ -93,11 +93,11 @@ impl Feeds for Commands {
     }
 }
 
-/// plan-phases.sh's `PLAN_QUIET_MIN` (a plain assignment, so no env override); bench/native/conf.rs's
-/// tests pin it to the bash lib.
-pub const QUIET_MIN: i64 = 60; // mechanism: the bash lib's number
+/// fleet-dispatch's `PLAN_QUIET_MIN` (a plain assignment, so no env override); bench/native/conf.rs's
+/// tests pin it to its line there.
+pub const QUIET_MIN: i64 = 60; // mechanism: fleet-dispatch's number
 
-/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
+/// `$PLAN_STORE`, as fleet-dispatch's caller sets it: else the registry's `plans` store.
 pub fn store() -> String {
     crate::env_set("PLAN_STORE")
         .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
@@ -890,19 +890,6 @@ mod tests {
 
     fn entry(epoch: i64, plan: &str, session: &str) -> String {
         format!(r#"{{"epoch":{epoch},"plan":"{plan}","session":"{session}"}}"#)
-    }
-
-    #[test]
-    fn the_shells_gate_tags_and_plan_dirs_are_mirrored() {
-        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/plan-phases.sh");
-        let text = std::fs::read_to_string(lib).unwrap();
-        let [a, b] = PLAN_HOMES.map(|d| format!("$HOME/{d}"));
-        for want in [
-            format!("\nBOARD_GATED_RE='{BOARD_GATED_RE}'\n"),
-            format!("\n: \"${{PLAN_DIRS:={a}:{b}${{PLAN_STORE:+:$PLAN_STORE}}}}\"\n"),
-        ] {
-            assert!(text.contains(&want), "{want}");
-        }
     }
 
     #[test]

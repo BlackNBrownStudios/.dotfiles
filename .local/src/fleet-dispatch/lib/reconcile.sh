@@ -19,7 +19,7 @@ row_done_items() {
 # unstart_orphans -- settles each started row no queue item owns (fleet src/dispatch/orphans.rs), what it did a line each.
 unstart_orphans() {
   dispatch_store unstart-orphans --grace "$DISPATCH_REAP_GRACE" --orphan-hours "$DISPATCH_ORPHAN_HOURS" \
-    --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" --gated-re "$BOARD_GATED_RE" </dev/null
+    --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" </dev/null
 }
 
 # reap_reconcile -- the reap's closing steps over what the session loop left: replays, orphaned starts,
@@ -109,7 +109,9 @@ ask_failed_rows() {
 # sheet_pick <row id> <answer> <sheet context> -> what the answer on a decision sheet does to that row's line: start,
 # sheet or drop, else nothing (the answer does not decide it). The row's own word first ("gm-4 sheet", "gm-4: start",
 # "gm-4:start"; drop only so, by the human's word); else the one bulk option the rest of the answer names, every
-# "<id> <word>" pair cut: recs is the line's own recommendation, start-all and sheet-all their word.
+# "<id> <word>" pair cut: recs is the line's own recommendation, start-all and sheet-all their word. A key line (a
+# sheet notes refused for want of a capability key, ar-12358) is decided by its own word alone: no bulk option starts
+# a row the human kept for themselves.
 SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|drop)([^a-z0-9_-]|$)'
 sheet_pick() {
   local id=${1,,} a=${2,,} ctx=$3 re rest o b=''
@@ -117,6 +119,7 @@ sheet_pick() {
   [[ $a =~ $re ]] && { printf '%s' "${BASH_REMATCH[3]}"; return 0; }
   # Named with any other word ("gm-4 leave, rest recs"), it is no part of the rest: a bulk word never starts it.
   [[ ! $a =~ (^|[^a-z0-9_-])$id([^a-z0-9_-]|$) ]] || return 0
+  re="(^| )- $id \\(key[,)]"; [[ ! ${ctx,,} =~ $re ]] || return 0
   rest=$(sed -E "s/(^|[^a-z0-9_-])[a-z]+-[0-9]+$SHEET_WORD/\1 \4/g" <<<"$a")
   for o in recs start-all sheet-all; do
     [[ $rest =~ (^|[^a-z0-9_-])$o([^a-z0-9_-]|$) ]] || continue
@@ -135,11 +138,13 @@ sheet_pick() {
 # settle_sheet_line <profile> <project> <row id> <gate> <sheet id> <ask file> <row tags> <board json> -- do what the
 # answered sheet says to one of its rows (sheet_pick), never SETTLE_SKIP_RE over the whole answer, so a "gm-4 drop"
 # there drops gm-4 alone: start retags it #ask/<sheet>, a gate the answer clears, so the row is gated work picks start
-# with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names; one notes refuses goes on the next sheet); drop drops it on the
+# with no verdict; sheet moves it to the human lane (sheet_row, its line's capability, or on a line with none the one the
+# answer names, "gm-4 sheet physical", a stray word notes refuses): one notes refuses for want of a key goes on the next sheet as a key line, which asks for the key or the
+# row's own start (sheet_pick), any other refusal with its recommendation kept; drop drops it on the
 # human's words; an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare
 # #ask/<sheet> (a start) reads dead only on an answer that names several options; that row goes on the next sheet too.
 settle_sheet_line() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 t=$7 ans ctx pick cap="" why re
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 t=$7 ans ctx pick cap="" why re key=""
   [[ $g == */line ]] || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "your answer on sheet $aid named several options" "$8"; return 0; }
   ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask"); ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$ask")
   pick=$(sheet_pick "$id" "$ans" "$ctx")
@@ -150,7 +155,9 @@ settle_sheet_line() {
         { say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$aid"; return 0; } ;;
     sheet)
       re="(^| )- $id \\(sheet, capability: ([^)]+)\\)"; [[ $ctx =~ $re ]] && cap="capability: ${BASH_REMATCH[2]}"
-      sheet_row "$prof" "$p" "$id" ${cap:+"$cap"} || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet (a capability key, capabilities.md)" "$8"; return 0; }
+      re="(^|[^a-z0-9_-])${id,,}[[:space:]:=]+sheet[[:space:]]+(capability:[[:space:]]*)?([a-z][a-z0-9-]*)"; [[ -z $cap && ${ans,,} =~ $re ]] && cap="capability: ${BASH_REMATCH[3]}"
+      # sheet-row's exit 2: notes refused it for want of a capability key, so it comes back a key line (ar-12358)
+      sheet_row "$prof" "$p" "$id" ${cap:+"$cap"} || { [ $? != 2 ] || key=key; sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet${key:+ without a capability key}" "$8" "$key"; return 0; }
       np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         say "settle_answered_gates: $p row $id moved to the human lane, but #$g stayed on it" ;;
     drop)
@@ -161,18 +168,18 @@ settle_sheet_line() {
   logline "decision sheet $aid: $p row $id -> $pick ($why)"
 }
 
-# sheet_rejoin <profile> <project> <row id> <gate> <sheet id> <ask file> <why> <board json> -- the row's line of a
-# sheet that did not settle it goes on the board's next sheet, its recommendation kept (sheet when its line is gone).
+# sheet_rejoin <profile> <project> <row id> <gate> <sheet id> <ask file> <why> <board json> [key] -- the row's line of
+# a sheet that did not settle it goes on the board's next sheet, its recommendation kept (sheet when its line is gone).
+# key makes it a key line (a row notes will not move to the human sheet without a capability key): its why asks for the
+# key or the row's own start, and only those settle it, so recs never starts it (sheet_pick, ar-12358).
 sheet_rejoin() {
-  local re rec=sheet ctx
+  local re rec=sheet ctx why=$7
   ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$6")
-  re="(^| )- $3 \\((start|sheet)([^)]*)\\)"
+  re="(^| )- $3 \\((start|sheet|key)([^)]*)\\)"
   [[ $ctx =~ $re ]] && rec="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
-  if sheet_join "$1" "$2" "$3" "$rec" "$7" "$8" "$4"; then
-    logline "decision sheet $5: $2 row $3 -> the next sheet ($7)"
-  else
-    say "settle_answered_gates: $2 row $3 did not join its board's next decision sheet ($7)"
-  fi
+  [ "${9:-$rec}" != key ] || why="$why; answer \"$3 sheet <key>\" with a key of capabilities.md, or \"$3 start\" to give it to an agent, since recs leaves it here"
+  sheet_join "$1" "$2" "$3" "${9:-$rec}" "$why" "$8" "$4" && { logline "decision sheet $5: $2 row $3 -> the next sheet ($7)"; return 0; }
+  say "settle_answered_gates: $2 row $3 did not join its board's next decision sheet ($7)"
 }
 
 # settle_other_answer <profile> <project> <id> <gate> <ask id> <ask text> <board json>: an answered ask that is
@@ -417,33 +424,33 @@ repose_ask() {
   return 0
 }
 
-# reconcile_plans ticks the phases each orphan's taken rows already closed (plan_tick_taken), then files, every pass
+# reconcile_plans ticks the phases each orphan's taken rows already closed (plan-tick-taken), then files, every pass
 # and with no daily cap, the loose rows (reconcile_loose) and then each orphan of every approved plan, of any age,
-# that no session holds (plans_unheld), the newest first. plan-approved.sh files a chain at approval, so the orphans
-# that reach this are a plan whose epic: new proposal held that add, and a plan approved in a session the hook could
-# not file from. A filing that fails or is held records its reason (the plan-unfiled-note store op), which fleet-bench's
-# plans_unqueued names beside the plan. Why no cutover: one left 35 approved plans for the human alone to file, and
-# none was (ar-12392); the backlog that cutover rationed (53 phases at once, ar-7060) was settled plan by plan first
-# (ar-12391).
+# that no session holds (plan-unheld), the newest first. agent-queue plan-approved files a chain at approval, so the
+# orphans that reach this are a plan whose epic: new proposal held that add, and a plan approved in a session the hook
+# could not file from. A filing that fails or is held records its reason (the plan-unfiled-note store op), which
+# fleet-bench's plans_unqueued names beside the plan. Why no cutover: one left 35 approved plans for the human alone to
+# file, and none was (ar-12392); the backlog that cutover rationed (53 phases at once, ar-7060) was settled plan by
+# plan first (ar-12391).
 reconcile_plans() {
   local unheld orphans c plan project out rc board rows open loose_filed=""
-  unheld=$(plans_unheld) || return 0
-  plans_orphaned <(printf '%s\n' "$unheld") | plan_tick_taken | while IFS= read -r c; do logline "$c"; echo "$c"; done
+  unheld=$(agent-queue store plan-unheld --ledger "$PLAN_LEDGER" --quiet-min "$PLAN_QUIET_MIN") || return 0
+  agent-queue store plan-orphaned <<<"$unheld" | agent-queue store plan-tick-taken | while IFS= read -r c; do logline "$c"; echo "$c"; done
   [ -n "$unheld" ] || return 0
   # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
   # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
-  if orphans=$(plans_orphaned <(printf '%s\n' "$unheld")); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
+  if orphans=$(agent-queue store plan-orphaned <<<"$unheld"); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
   reconcile_loose "$unheld"
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice. A row in a sheet's
   # ## Waiting or aimed at a later release carries its plan too (crate::planlinks CARRY_FLAGS).
   board=$(notes board --json --later --waiting 2>/dev/null) && [ -n "$board" ] || return 0
-  rows=$(plan_board_rows "$board") || return 0
+  rows=$(agent-queue store plan-board-rows <<<"$board") || return 0
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
     grep -qxF -- "$plan" <<<"$loose_filed" && continue
-    plan_carried "$plan" "$rows" || [ $? -ne 1 ] && continue   # carried, or no answer: never filed on a guess
-    open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
+    agent-queue store plan-carried --filed "$PLANS_FILED" -- "$plan" <<<"$rows" || [ $? -ne 1 ] && continue   # carried, or no answer: never filed on a guess
+    open=$(agent-queue store plan-phase-list -- "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
       plan_filed_mark "$plan" "$open"
@@ -455,25 +462,26 @@ reconcile_plans() {
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
-      _pp_store plan-unfiled-note -- "$plan" "held: ${out##*$'\n'}" 2>/dev/null || :
+      agent-queue store plan-unfiled-note -- "$plan" "held: ${out##*$'\n'}" 2>/dev/null || :
     elif plan_fix_row "$plan" "$project" "$out"; then
       plan_filed_mark "$plan" "$open"
     else
       say "could not file the phases of $plan: $out"
-      _pp_store plan-unfiled-note -- "$plan" "agent-queue add --plan exited $rc: ${out##*$'\n'}" 2>/dev/null || :
+      agent-queue store plan-unfiled-note -- "$plan" "agent-queue add --plan exited $rc: ${out##*$'\n'}" 2>/dev/null || :
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
 }
 
-# reconcile_loose <plans_unheld lines> -- hand each of those plans its loose rows (plans_loose, read once) to
+# reconcile_loose <plan-unheld lines> -- hand each of those plans its loose rows (plans-loose, read once) to
 # plan_file_loose, an open plan or a finished one, its chain in flight or not, the newest plan first: a row a plan's
 # epic or items found is that plan's work until a phase takes it (2026-12-11: 12 loose rows, all under plans with an
-# open phase, which only a finished plan's rows ever reached, ar-9122). plans_loose names only plans
+# open phase, which only a finished plan's rows ever reached, ar-9122). plans-loose names only plans
 # with a `## Phases` section to add to, so this can file every row the KPI (plan_rows_loose) counts. Loose rows that
 # cannot be read file nothing. Each plan handed on is added to the caller's loose_filed, one path a line.
 reconcile_loose() {
   local loose plan project rows
-  loose=$(plans_loose 2>/dev/null) && [ -n "$loose" ] || return 0
+  loose=$(agent-queue store plans-loose --ledger "$PLAN_LEDGER" 2>/dev/null) &&
+    [ -n "$loose" ] || return 0
   # three lines for each plan with loose rows: its path, its project, its rows as one JSON array (@tsv would escape
   # the backslashes in a title), so a plan with none costs no fork
   while IFS= read -r plan && IFS= read -r project && IFS= read -r rows; do
@@ -487,25 +495,21 @@ reconcile_loose() {
 }
 
 # plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
-# phases open then (plan_carried). A record from before P9 carries two more fields, the count filed and its day, which
+# phases open then (plan-carried). A record from before P9 carries two more fields, the count filed and its day, which
 # nothing reads now.
-plan_filed_mark() { mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && { _pp_store plan-unfiled-note -- "$1" 2>/dev/null || :; }; }
+plan_filed_mark() { mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && { agent-queue store plan-unfiled-note -- "$1" 2>/dev/null || :; }; }
 
 
 # plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
-# `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan_loose_phase_text) to the plan's checklist for each loose row, then file them:
+# `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan-take-loose) to the plan's checklist for each loose row, then file them:
 # agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
 # landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
-# before the add, so a failed add leaves an open phase the next pass files (reconcile_plans, plan_carried).
+# before the add, so a failed add leaves an open phase the next pass files (reconcile_plans, plan-carried).
 plan_file_loose() {
-  local plan="$1" project="$2" row n text rows=() out rc open
-  while IFS= read -r row; do
-    n=$(plan_next_label "$plan") && [ -n "$n" ] || { say "could not number a phase of $plan for loose row $(jq -r .row <<<"$row")"; return 0; }
-    text=$(plan_loose_phase_text "$row" "$n")
-    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan"; return 0; }
-    rows+=("$(jq -r .row <<<"$row")")
-  done <<<"$3"
-  open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
+  local plan="$1" project="$2" taken rows=() out rc open
+  taken=$(agent-queue store plan-take-loose -- "$plan" <<<"$3" 2>&1) || { say "could not add the phases for its loose rows to $plan: $taken"; return 0; }
+  mapfile -t rows < <(cut -f2 <<<"$taken")
+  open=$(agent-queue store plan-phase-list -- "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
   out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
     plan_filed_mark "$plan" "$open"
@@ -522,7 +526,7 @@ plan_cause() {
   printf 'plan:%s\n' "$(printf '%s' "${b%.md}" | tr -c 'A-Za-z0-9._' '-' | tr -s '-' | cut -c1-120)"
 }
 
-# plan_fix_retire <plans_unheld lines> <plans_orphaned lines> -- on each board of a project with an unheld plan,
+# plan_fix_retire <plan-unheld lines> <plan-orphaned lines> -- on each board of a project with an unheld plan,
 # closes the fix(plan) rows whose plan this pass judged and found no orphan: fixed and filed (an item names it) or
 # finished. A row whose plan the pass did not judge (a live session holds it, or it left the ledger window) stays:
 # a dry run lists the open causes, and only an unheld plan's leaves the keep list. Called only on a complete

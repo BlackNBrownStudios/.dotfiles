@@ -1,4 +1,4 @@
-//! The store ops of crate::planlinks, what plan-phases.sh's wrappers call: plan-unheld
+//! The store ops of crate::planlinks, what fleet-dispatch calls: plan-unheld
 //! (`--ledger --quiet-min`), plan-orphaned (plan-unheld's lines on stdin), plan-board-rows (a board
 //! feed on stdin), plan-carried (`--filed`, a plan, plan-board-rows' lines on stdin) and plans-loose
 //! (`--ledger`, or one plan), plan-tick-taken (plan-orphaned's lines on stdin; plantick::tick_taken), and

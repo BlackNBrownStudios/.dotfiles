@@ -12,8 +12,7 @@
 #   fleet-bench report           live table, ETA accuracy so far, when the sampler last ran
 #   fleet-bench accuracy --json  per basis: how far its raw ETAs ran, and the factor new ones get
 #   fleet-bench headline         the last 24h in one line (the popup and the morning briefing)
-#   fleet-bench scorecard        write the last 24h to <date>.md and latest.md in BENCH_SCORECARD_DIR
-#   fleet-bench sessions --json  the scorecard's session rows, one JSON object each (day-log reads them)
+#   fleet-bench sessions --json  the last 24h's session rows, one JSON object each (day-log reads them)
 #   fleet-bench stats --json [--since E]
 #                                each session's whole life since E: minutes per bucket, nudges,
 #                                escalations, phases ticked, peak context, merged PRs, lines, CI
@@ -100,7 +99,7 @@
 #                                --check exits 1 when filed exceeded closed on each of the last 3 complete days (the
 #                                runtime-churn watch's probe)
 #   fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]
-#                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
+#                                the Bottlenecks table (the hub Scorecard page's section), or its rows as JSON;
 #                                --check with no name runs all three, each its line, the worst exit code;
 #                                --check waiting (the fleet-waiting watch) exits 1 when a session waiting on
 #                                the human (NEEDS) in the newest sample has waited, unbroken, past
@@ -226,20 +225,16 @@
 # State is ~/.agent/bench/*.jsonl. Every number is counted, never a model's grade.
 # Formulas, fields and outcomes: the fleet-bench skill.
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
-# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/flow_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP,
+# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/flow_verbs.rs), BENCH_NOTES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CLAUDE_VERSION_CMD, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_BASH_LEFT_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
-# FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CLAUDE_VERSION_CMD, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_BASH_LEFT_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/scorecard.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/trainee.sh"
 # <<< tool libs
 
 set -uo pipefail
@@ -247,8 +242,6 @@ set -uo pipefail
 BENCH_BIN=$SPLIT_BIN
 # shellcheck source=../lib/end-reasons.sh
 . "$BENCH_BIN/../lib/end-reasons.sh"
-# shellcheck source=../lib/run-types.sh
-. "$BENCH_BIN/../lib/run-types.sh"   # schema validation for chain and kpi run-type reads
 # shellcheck source=../lib/scratch.sh
 . "$BENCH_BIN/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
 . "$BENCH_BIN/../lib/dotfiles-repos.sh"
@@ -276,14 +269,10 @@ BENCH_BIN=$SPLIT_BIN
 
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
-BENCH_WINDOW_H=24            # what a scorecard and the headline cover, and review's first window
-: "${BENCH_SCORECARD_DIR:=$HOME/.notes/lab/projects/current/agent-runtime/docs/bench}"
+BENCH_WINDOW_H=24            # what the headline and sessions cover, and review's first window
+: "${BENCH_SCORECARD_DIR:=$HOME/.notes/lab/projects/current/agent-runtime/docs/bench}"   # where asks writes asks.md (native/asks.rs)
 BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
-BENCH_TIME_DAYS=7
-: "${BENCH_QUEUE_DAYS:=7}"           # what the queue line and the scorecard's queue tables cover
-: "${BENCH_KINDS:=${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}}"   # fleet-dispatch's kinds: nearest-promotion reads which kinds open a PR
-: "${BENCH_TRAINEE_CMD:=timeout 120 fleet-dispatch trainee-pool --json}"   # the trainee pool and the floor's state, as dispatch reads them
-: "${BENCH_PROMOTE_CMD:=timeout 120 model-lane score --dry}"   # the promotion verdict of every trainee pair and class, whose bars are model-lane's; the scorecard names the nearest
+: "${BENCH_QUEUE_DAYS:=7}"           # what the queue line and queue --json cover
 : "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold; retro adds --seen
 BENCH_SIZES_DAYS=28          # the done items fleet-bench sizes calibrates on
 BENCH_SIZES_MIN=10           # items with work_min a size needs before it is calibrated
@@ -327,13 +316,9 @@ BENCH_GUARD_SEEN=3          # retro: dream sweeps that found a lesson again (its
 : "${BENCH_HARNESSES:=$HOME/.config/agentctl/harnesses.json}"   # each harness's `source`: a lane's capacity, a session's and an item's source
 : "${BENCH_ROOM_CMD:=claude-acct room}"   # retro: exit 0 when a Claude account has room, or with --source <name>, when that source has
 : "${BENCH_HOLDS_CMD:=timeout 30 fleet-dispatch provider-holds}"   # sources: {source: why} for each source a provider refusal holds (the ledger's one reader)
-: "${BENCH_WAKES_CMD:=agent-usage wakes}"   # given --since <window>h --json
-: "${BENCH_TOKENS_CMD:=agent-usage tokens line}"   # the newest nightly token-usage snapshot's row
 : "${BENCH_CALLS:=${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}}"   # one row per agent call (fleet/src/calls.rs)
 BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # the nightly token-usage snapshots: the token KPIs' days
-: "${BENCH_WEEK_CMD:=day-log week --line}"         # the newest stored week: what moved, against the week before
 : "${BENCH_COMMS_CMD:=comms-lint}"                 # the newest nightly comms snapshot: `line` and `kpi --json`
-WAKE_CALLS_TARGET=2          # calls a passing background-task wake should take: read the verdict, nothing else
 : "${BENCH_ITEMS_CMD:=queue_view --state active}"   # the queue's items: work already asked for
 : "${BENCH_VITALS:=you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item}"   # the front page: question=kpi,kpi in order; every view reads this list. Only what the human acts on: flow lives in the FLOW strip, trust in kpi --check
 : "${BENCH_DONE_ITEMS_CMD:=queue_view --state done --brief}"   # given --since <day>: each item's task cut to its first line, no reader of done items reads a body (ar-9435)
@@ -344,7 +329,6 @@ WAKE_CALLS_TARGET=2          # calls a passing background-task wake should take:
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
 DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
-BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/trainee-floor.jsonl}" || exit 2   # why the trainee floor started no trainee run, a line when a host's cause changes or a day starts (fleet-dispatch trainee_floor_record): the Trainee section's per-day causes
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
 : "${BENCH_DOCTOR_PROJECTS_CMD:=notes doctor --projects}"   # one `<profile>/<project>: <finding>` line each, read by board (about 0.2 s)
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
@@ -359,7 +343,6 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
 : "${BENCH_FLEET_COST_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json}"
-: "${BENCH_HUB_FIGURE_CMD:=hub-figure}"   # the hub Costs card's figures (costs_headline, costs_api_cash, costs_sub_burn): the fleet's 24h dollars
 : "${BENCH_SKILL_CMD:=agentctl skill --dangling}"   # each runner whose SKILL= names no skill, as "<runner> SKILL=<name>"
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows

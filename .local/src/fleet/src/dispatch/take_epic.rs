@@ -143,7 +143,7 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
         }
     }
     if !wait.is_empty() {
-        return no(&format!(" waits on the human: its plan {} has no approval on record (plan-approved.sh), or the session that approved it is still live", wait.join(" ")));
+        return no(&format!(" waits on the human: its plan {} has no approval on record (agent-queue plan-approved), or the session that approved it is still live", wait.join(" ")));
     }
     let queued = queue.into_iter().filter(|f| queue_chain(project, id, f));
     flight.extend(queued.map(|f| base(f).to_string()));
