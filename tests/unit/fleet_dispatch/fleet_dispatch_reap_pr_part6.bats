@@ -266,7 +266,8 @@ load 'fleet_dispatch_reap_pr'
   # (answered long before its delivery: the test runs both within one second)
   sed -i 's/^answered_at: .*/answered_at: 2026-01-01T00:00:00Z/' "$HOME"/.agent/asks/*/"$old".md
   agent-queue set fix-crash "ask=$old" >/dev/null
-  run ask_answered_requeue fix-crash "$(agent-queue show fix-crash --json)" queued
+  agent-ask drop "$id" "the test reads the answered ask alone" >/dev/null
+  run park_on_ask fix-crash "probe" queued
   assert_failure
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags | split(" ") | first)] | join("|")')" "queued|cleanup"
 }

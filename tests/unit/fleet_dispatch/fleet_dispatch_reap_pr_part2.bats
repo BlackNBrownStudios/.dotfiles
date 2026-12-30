@@ -29,14 +29,16 @@ load 'fleet_dispatch_reap_pr'
   # a second item on that cause, stuck past its hours, joins the standing ask rather than posting or filing another
   started_item fix-crash-p2 lab:game-agent-2 run '' 'board:game:fix crash p2'
   sed -i 's/^---$/tags: red cause:ab12cd34\n---/' "$AGENT_QUEUE_DIR"/running/*-fix-crash-p2.md
-  run reap_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" 0 "queue item fix-crash-p2: probe" "chore(review): probe"
+  mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '0 0\nchore(review): probe\n' > "$FLEET_DISPATCH_DIR/stuck/fix-crash-p2"   # stuck since the epoch: past its hours
+  run reap_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" "queue item fix-crash-p2: probe" "chore(review): probe"
   assert_output "queue item fix-crash-p2 (ask $id, returned to its board row behind ask $id)"
   assert_equal "$(agent-queue show fix-crash-p2 --json | jq -r '.ask // ""')" "$id"
   assert_equal "$(grep -c '^blocker: fleet-dispatch/game:cause-ab12cd34$' "$HOME"/.agent/asks/*/*.md)" 1
   assert_not_called 'ptask game --owner agent add'
   # NEGATIVE CONTROL: an item with no cause keys the ask on itself, so it posts its own
   started_item lone lab:game-agent-3 run '' 'board:game:lone'
-  run reap_stuck lone "$(agent-queue show lone --json)" 0 "queue item lone: probe" "chore(review): probe"
+  printf '0 0\nchore(review): probe\n' > "$FLEET_DISPATCH_DIR/stuck/lone"
+  run reap_stuck lone "$(agent-queue show lone --json)" "queue item lone: probe" "chore(review): probe"
   refute_output "queue item lone (ask $id)"
   assert_output --regexp '^queue item lone \(ask ([A-Za-z0-9_-]+), returned to its board row behind ask \1\)$'
 }

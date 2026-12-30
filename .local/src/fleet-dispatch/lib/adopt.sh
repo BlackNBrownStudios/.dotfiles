@@ -555,7 +555,7 @@ partial_validate_held() {
     if agent-queue drop "$v" --as moot --why "its author $1's PR $5 merged without its verdict" >/dev/null 2>&1; then
       logline "reaped $2: cancelled validate item $v: $5 merged without its verdict"; return 1
     fi
-    reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: its validate item $v, moot since $5 merged, did not cancel" \
+    reap_stuck "$1" "$3" "reaped $2: queue item $1 left: its validate item $v, moot since $5 merged, did not cancel" \
       "chore(land): validate item $v of a partial whose rest merged ($5) will not drop, so the partial stays parked; drop it or close the partial"
     return 0
   fi
