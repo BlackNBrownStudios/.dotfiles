@@ -377,10 +377,10 @@ case "${args[0]}" in
       jq -c --args '$ARGS.positional as $ids | {today: "", rows: [(.rows + .done)[] | select(.id as $i | $ids | index($i))]}' "${ids[@]}"
     # $F/waiting: the ids that sit in `## Waiting`, one a line, which only --waiting lists, under their own key
     elif [ -f "$F/waiting" ]; then
-      w=false; [[ " ${args[*]} " != *" --waiting "* ]] || w=true
-      jq -c --rawfile ids "$F/waiting" --argjson w "$w" '($ids | split("\n")) as $in
+      w=; [[ " ${args[*]} " != *" --waiting "* ]] || w=1
+      jq -c --rawfile ids "$F/waiting" --arg w "$w" '($ids | split("\n")) as $in
         | ([.rows[] | select(.id | IN($in[]))]) as $held | .rows |= map(select(.id | IN($in[]) | not))
-        | if $w then .waiting = $held else . end'
+        | if $w != "" then .waiting = $held else . end'
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
