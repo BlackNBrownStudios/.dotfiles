@@ -323,14 +323,15 @@ build_extra() {
   return 1
 }
 
-# build_slot [secs] [MiB] [next]: hold one of the host's build slots on fd 7, with room for <MiB> (build_room), until the
+# build_slot [secs] [MiB] [next|alone]: hold one of the host's build slots on fd 7, with room for <MiB> (build_room), until the
 # calling (sub)shell exits. The room is read under BUILD_ROOM_LOCK, so no two builds count the same room, and slot 0 is let
 # go while there is none, so a build that waits for memory never blocks one that fits. Call it in the subshell that runs
 # the build, and run the build itself with 7>&- so a child it leaves behind (an sccache server) cannot hold the slot
 # after it. Says on stderr when it waits, then waits at most <secs> for both (with none: as long as every slot is held,
 # and BUILD_ROOM_SECS for both from the first reading with no room); rc 75 when the slots stayed held, 76 when no room came
 # (build_slot_why). While the deploy holds its claim (build_first), slot 0 goes to it first and no extra slot is taken;
-# with next, this build's own claim (build_next) puts it ahead of every other. While slot 0 is held it tries for an extra
+# with next, this build's own claim (build_next) puts it ahead of every other; with alone, it takes slot 0 only, so it
+# runs only while no other build does (autopull's warming). While slot 0 is held it tries for an extra
 # slot every BUILD_ROOM_POLL seconds (build_extra): memory and load send no event. No flock (macOS): no wait for the slot.
 build_slot() {
   local secs=${1:-} start=$SECONDS left rc said_slot='' said_room=''
@@ -339,7 +340,7 @@ build_slot() {
   while :; do
     [ "${3:-}" != next ] || build_next
     if command -v flock >/dev/null 2>&1 && ! flock -n 7; then
-      if build_extra "${2:-}"; then BUILD_SLOT_HELD=1 && build_next_end && return 0; fi
+      if [ "${3:-}" != alone ] && build_extra "${2:-}"; then BUILD_SLOT_HELD=1 && build_next_end && return 0; fi
       [ -n "$said_slot" ] || echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it and leaves no room or idle CPU beside it" >&2
       said_slot=1
       left=${secs:+$((secs - SECONDS + start))}

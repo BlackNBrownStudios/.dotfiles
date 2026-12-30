@@ -168,12 +168,12 @@ building() {
   capped "$secs" "${BUILD_ARGV[@]}"
 }
 
-# warming <secs> <cmd...>: an optional cache step run as a build, its output on stdout, only when the build slot is free
+# warming <secs> <cmd...>: an optional cache step run as a build, its output on stdout, only when slot 0 is free (alone)
 # and the slice has room for it now; skipped (rc 0, a log line) otherwise, since the next read or pass does its work. In a
 # subshell, so the slot goes with it. Why: kept-step ran beside a cargo build on hp-victus (2026-12-21 07:44, ar-11029).
 warming() (
   local rc=0
-  build_slot 0 "$BUILD_LIGHT_MB" 2>/dev/null || rc=$?
+  build_slot 0 "$BUILD_LIGHT_MB" alone 2>/dev/null || rc=$?
   case $rc in
     0) building "$@" 2>&1 7>&- ;;
     75 | 76) shift && log "${1##*/} ${*:2}: skipped, $(build_slot_why "$rc")" ;;
