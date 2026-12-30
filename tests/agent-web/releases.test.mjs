@@ -117,15 +117,28 @@ const tablesOf = (a) => ({
   builds: served(a.builds, ["tag", "workflow", "state", "started", "ended"], "tag", ["state", "started"]),
 });
 const appData = (a) => data({ app: a, tables: tablesOf(a) });
-const data = (o = {}) => ({
-  at: NOW() - 120, reading: { state: "live" }, errors: [], table,
-  gaps: { role: "note", text: "1 channel not read: steam GetAppBetas failed (1)" }, coverage: { role: "note", text: "prev 2/2, deployed 1/2" }, rows: [binks],
-  blanks: ["none declared", "not recorded", "manual", "not read", "none merged", "no check"], ...o,
-});
+// The Apps page as hub_core::releases::page describes it (hub_core::view), tested in Rust for what
+// each line and cell says; these tests pin how releases.js wires it around the shared table.
+const note = (text) => ({ role: "note", text });
+const vrun = (text, tone = "plain", href) => ({ text: note(text), tone, ...(href ? { href } : {}) });
+const vline = (...runs) => ({ kind: "line", runs });
+const VCOLS = [["project", "app"], ["stage", "stage"], ["live", "deployed"], ["status", "status"], ["checks", "checks"], ["channels", "channels"], ["released", "released"], ["last_deploy", "last deploy"]].map(([key, name]) => ({ key, name }));
+const binksRow = { go: { key: "app", pick: "binks", how: "set" }, cells: [
+  { v: "binks", href: "#projects/binks" }, { v: "alpha", tone: "warn", tip: note("alpha: no alpha target deployed") }, { v: "v1 prod" }, { v: "drift", tone: "bad" },
+  { v: "Partial outage: chat", tone: "bad" }, { v: "1 drift, 1 not read", tone: "warn" }, { v: "v2 11-05" }, { v: "11-06 15:00 fail", tone: "warn" },
+] };
+const LEAD = [vline(vrun("2 apps: 1 drift, 1 ok", "head"), vrun("refreshed 10:58 (2m ago)", "dim")), vline(vrun("1 channel not read: steam GetAppBetas failed (1)", "warn"))];
+const RUNS_READING = vline(vrun("Release runs: reading...", "dim"));
+const appsPage = ({ tone = "warn", count = "1", lead = LEAD, rows = [binksRow], empty = "No app matches.", view = table, coverage = "prev 2/2, deployed 1/2", runs = RUNS_READING } = {}) => [{
+  id: "table", head: { name: { role: "title", text: "Apps" }, count, tone, says: note("What is deployed where, and which builds made it?") },
+  parts: [...lead, { kind: "table", pre: "", id: "rel", hint: "search, or stage:alpha channel:prod status:drift", view, cols: VCOLS, rows, empty: note(empty) },
+    ...(coverage ? [{ kind: "fold", fold: { key: "rel-coverage" }, name: { role: "title", text: "Coverage" }, parts: [vline(vrun(coverage))] }] : []), runs],
+}];
+const data = (o = {}) => ({ errors: [], page: appsPage(o.apps), tags: ["binks-v2", "binks-v1"], ...o });
 
 const target = (attrs, tr = null, ch = null) => ({
   dataset: attrs,
-  closest: (sel) => (sel === "tr.jr" ? tr : sel === "tr.rc" ? ch : sel === "[data-ts]" && "ts" in attrs ? { dataset: attrs } : null),
+  closest: (sel) => (sel === 'tr[data-vk="app"]' ? tr : sel === "tr.rc" ? ch : sel === "[data-ts]" && "ts" in attrs ? { dataset: attrs } : null),
 });
 const show = (d = data()) => {
   run("st.tab = 'releases'; st.page = ''; relCh = null");
@@ -133,7 +146,7 @@ const show = (d = data()) => {
   Object.assign(run("relcl"), { project: null, tag: "", data: null, err: null });
   run("relst.render()");
 };
-const APP = { dataset: { key: "binks" } };
+const APP = { dataset: { vk: "app", vv: "binks" } };
 const clickApp = () => fire("click", { type: "click", target: target({}, APP) });
 // The app's page as the router opens it (`#releases/apps/<name>`): the read asks for the app,
 // whose changelog is read once it lands.
@@ -151,50 +164,41 @@ const page = async (d = data(PAGE), name = "binks", log = changelog()) => {
 };
 const clickChannel = (id) => fire("click", { type: "click", target: target({}, null, { dataset: { ch: `binks|${id}` } }) });
 
-test("the head counts the apps, names what it could not read under it, and folds the coverage shut at the bottom", () => {
+test("the head is the page's with the Queue build action, then its question and the lines over the apps; Coverage and the runs count under them", () => {
   show();
   const h = box.innerHTML;
-  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
-  assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline">prev 2\/2, deployed 1\/2<\/div><\/details>/);
-  assert.ok(h.indexOf("rel-coverage") > h.indexOf(`data-key="binks"`), "after the apps");
-  // When the snapshot was taken is a quiet line at the apps table's foot, never a tile.
-  assert.match(h, /<div class="muted fold">Read \d\d:\d\d, 2m ago\.<\/div>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">1<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline"><span class="muted">What is deployed where, and which builds made it\?<\/span><\/div><div class="cline cbody">2 apps: 1 drift, 1 ok <span class="muted">refreshed 10:58 \(2m ago\)<\/span><\/div><div class="cline cbody"><span class="warn">1 channel not read: steam GetAppBetas failed \(1\)<\/span><\/div>/);
+  assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline cbody">prev 2\/2, deployed 1\/2<\/div><\/details>/);
+  const app = h.indexOf('data-vv="binks"');
+  assert.ok(app > 0 && h.indexOf("rel-coverage") > app, "Coverage after the apps");
+  assert.ok(h.indexOf("Release runs: reading...") > h.indexOf("rel-coverage"), "the runs count last");
   assert.doesNotMatch(h, /REFRESHED/, "a time is not a count");
-  assert.doesNotMatch(h, /older than the collector's cadence/, "a fresh snapshot draws no stale line");
+  show(data({ apps: { tone: "plain" } }));
+  assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Apps /, "a plain head");
 });
 
-test("a snapshot older than the collector's cadence is amber, and a full read draws no gap line", () => {
-  const old = { at: NOW() - 7200, reading: { state: "stale", detail: NOW() - 7200 } };
-  show(data({ ...old, gaps: "" }));
-  assert.match(box.innerHTML, /<h2 class="sec warn" id="sec-releases">Apps /, "a stale snapshot hues the head");
-  assert.doesNotMatch(box.innerHTML, /not read:/);
-  assert.match(box.innerHTML, /<div class="cline warn">Snapshot taken 2h00m ago, older than the collector's cadence\.<\/div>/, "and says why while it holds");
-  show(data({ gaps: "" }));
-  assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Apps /, "fresh and fully read: a plain head");
-});
-
-test("no snapshot names the error instead of drawing a stale table", () => {
-  show(data({ at: 0, rows: [], gaps: "", errors: ["release-state show: no snapshot yet"], table: { ...table, total: 0 } }));
-  assert.match(box.innerHTML, /release-state show: no snapshot yet/);
-  assert.match(box.innerHTML, /Read -, no snapshot read\./);
+test("no snapshot draws the page's unread line and its empty words, never a stale table", () => {
+  const lead = [vline(vrun("not read", "head")), vline(vrun("unread: release-state show: no snapshot yet", "warn"))];
+  show(data({ apps: { lead, rows: [], empty: "No apps.", count: "0", view: { ...table, total: 0, shown: 0 } } }));
+  assert.match(box.innerHTML, /<span class="warn">unread: release-state show: no snapshot yet<\/span>/);
   assert.match(box.innerHTML, /No apps\./);
+  assert.doesNotMatch(box.innerHTML, /data-vv=/);
 });
 
+test("a failed read looks like one", () => {
+  show({ page: [], errors: ["release-state: boom"] });
+  assert.match(box.innerHTML, /release-state: boom/);
+  assert.doesNotMatch(box.innerHTML, /Loading/);
+});
 
-test("an app is one row: its stage in its own column, what is deployed, its channels amber when one was not read, blanks dimmed", () => {
-  show(data({ table: { ...table, links: [{ project: "#projects/binks" }] } }));
+test("an app is one row of the served cells: its name links to its Projects card, the row opens its page", () => {
+  show();
   const b = box.innerHTML;
-  assert.match(b, /<tr class="jr" data-key="binks"><td><a class="tl" href="#projects\/binks">binks<\/a><\/td><td title="alpha: no alpha target deployed"><span class="cchip state warn">Alpha<\/span><\/td><td class="wrap">v1 prod<\/td><td><span class="cchip state bad">Drift<\/span><\/td><td><span class="cchip state bad">Partial outage: chat<\/span><\/td><td class="wrap warn">1 drift, 1 not read<\/td><td class="">v2 11-05<\/td><td class="warn">11-06 15:00 fail<\/td><\/tr>/);
+  assert.match(b, /<tr data-vk="app" data-vv="binks" data-vhow="set" class="click"><td><a href="#projects\/binks">binks<\/a><\/td><td class="warn" title="alpha: no alpha target deployed">alpha<\/td><td>v1 prod<\/td><td class="bad">drift<\/td>/);
   assert.match(b, /data-label="checks"><button class="thsort" data-tsort="checks"/, "the app's Gatus banner is a column of its own");
-  assert.match(b, /data-label="stage"><button class="thsort" data-tsort="stage"/, "the stage sorts and filters as a column");
   assert.match(b, /data-label="deployed"><button class="thsort" data-tsort="live"/, "a deploy is not the app being live");
   assert.match(b, /placeholder="search, or stage:alpha channel:prod status:drift"/);
-  assert.equal(b.match(/<tr class="jr"/g).length, 1, "one row per app, not one per channel");
-  assert.doesNotMatch(b, /binks-prod/, "channels wait for the app's page");
-  show(data({ rows: [{ ...binks, stage: "", stage_level: "ok", checks: { says: { role: "note", text: "no check" }, level: "ok" }, released_text: { role: "note", text: "none declared" }, last_deploy_text: { role: "note", text: "not recorded" }, deploy_level: "" }] }));
-  assert.match(box.innerHTML, /<td class="muted">no check<\/td>/, "an app Gatus does not check is dimmed, never up");
-  assert.match(box.innerHTML, /<td>binks<\/td><td class="muted" title="alpha: no alpha target deployed">-<\/td>/, "no stage, a dash; no link, plain text");
-  assert.match(box.innerHTML, /<td class="muted">none declared<\/td><td class="muted">not recorded<\/td>/);
+  assert.equal(b.match(/data-vk="app"/g).length, 1, "one row per app, not one per channel");
 });
 
 test("a click on an app goes to its page, keeping the view for the way back; its name goes to its Projects card", () => {
@@ -205,7 +209,7 @@ test("a click on an app goes to its page, keeping the view for the way back; its
   assert.equal(loc.hash, "#releases/apps/binks?s=attention");
   assert.doesNotMatch(box.innerHTML, /binks-prod/, "nothing opens inline");
   loc.hash = "";
-  fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "a" ? {} : sel === "tr.jr" ? APP : null) } });
+  fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "a" ? {} : sel === 'tr[data-vk="app"]' ? APP : null) } });
   assert.equal(loc.hash, "", "the name's link is the browser's");
   run("st.views.releases = ''");
 });
@@ -223,7 +227,7 @@ test("an app's page reads its app, heads it with the way back and its Projects c
   const b = box.innerHTML;
   assert.match(b, /^<div class="seg fseg istrip kb-scroll" role="tablist">/, "the strip stays on top");
   assert.match(b, /<div class="bhead"><span>Releases \/ <b>binks<\/b> <span class="cchip state bad">Drift<\/span><\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div>/);
-  assert.doesNotMatch(b, /rel-q|<tr class="jr"|Release runs:/, "no search bar, list or Release runs line under a page");
+  assert.doesNotMatch(b, /rel-q|data-vk="app"|Release runs:/, "no search bar, list or Release runs line under a page");
   assert.match(b, /<div class="cline"><b>Stage<\/b> <span class="cchip state warn">Alpha<\/span> <span class="muted">alpha: no alpha target deployed<\/span><\/div>/);
   assert.match(b, /<b>Coverage<\/b> <span class="muted">prev 1\/1, deployed 1\/2 \(1 none declared\)<\/span>/);
   run("st.views.releases = ''");
@@ -434,26 +438,25 @@ test("a pick the collector refuses keeps the tag picker, so another tag can be t
 test("leaving the page for the table draws the list again", async () => {
   await page();
   run("st.page = ''; relst.render()");
-  assert.match(box.innerHTML, /<tr class="jr" data-key="binks">/);
+  assert.match(box.innerHTML, /<tr data-vk="app" data-vv="binks"/);
   assert.doesNotMatch(box.innerHTML, /All apps/);
 });
 
 const bcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
-// The Apps footer: the served Release runs count (hub_core::builds::release_line, Releases::release_runs).
-const RUNS_LINE = { says: { role: "note", text: "Release runs: 3 in 30d, 1 failed" }, n: 3, level: "bad", href: "#infra/runs?bq=release:*" };
-const showApps = (d = data({ release_runs: RUNS_LINE })) => { show(d); };
+// The Apps page's last line: the Release runs count (hub_core::builds::release_line) as a link.
+const showApps = (d = data({ apps: { runs: vline(vrun("Release runs: 3 in 30d, 1 failed", "bad", "#infra/runs?bq=release:*")) } })) => { show(d); };
 
 test("the Apps table ends in the served Release runs count, linking to Infra's Runs with the release facet", () => {
   showApps();
   const b = box.innerHTML;
-  assert.match(b, /<div class="cline"><a class="bad" href="#infra\/runs\?bq=release:\*">Release runs: 3 in 30d, 1 failed<\/a><\/div>/);
-  assert.ok(b.indexOf("Release runs:") > b.indexOf(`data-key="binks"`), "after the apps");
+  assert.match(b, /<div class="cline cbody"><a class="bad" href="#infra\/runs\?bq=release:\*">Release runs: 3 in 30d, 1 failed<\/a><\/div>/);
+  assert.ok(b.indexOf("Release runs:") > b.indexOf('data-vv="binks"'), "after the apps");
   assert.doesNotMatch(b, /relrun|sec-runs|<tr class="br/, "no run table here: Infra's Runs is its one home");
 });
 
 test("a failed builds read shows the count line as not read, never a zero", () => {
   const NOT_READ = run("NOT_READ");
-  showApps(data({ release_runs: { says: { role: "note", text: `Release runs: ${NOT_READ}` }, n: null, level: "warn", href: "#infra/runs?bq=release:*" } }));
+  showApps(data({ apps: { runs: vline(vrun(`Release runs: ${NOT_READ}`, "warn", "#infra/runs?bq=release:*")) } }));
   assert.match(box.innerHTML, new RegExp(`>Release runs: ${NOT_READ}<`));
   assert.doesNotMatch(box.innerHTML, /Release runs: 0/);
 });
@@ -566,7 +569,6 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
 });
 
 // hub_core::lanes::Flow as served: its words are Shown (lane label a name, sub a sub, the rest notes).
-const note = (text) => ({ role: "note", text });
 test("Flow reads /api/releases/lanes only while it shows, draws CI and Release lanes whose segments open their records, and a pick re-reads", async () => {
   const T = 1_800_000_000;
   const seg = (a, key, link) => ({ a, b: a + 120, key, title: { role: "note", text: `${key} run` }, link, n: 1 });

@@ -1103,16 +1103,17 @@ impl App {
             (area, None)
         };
         let mut lines = vec![strip];
-        let head = self.rv.status(s, self.p, now);
-        let table = self.rv.table(s, self.p, w, true);
+        let [top, grid, under] = self
+            .rv
+            .apps(s, self.builds.as_ref(), self.p, (w, now, true));
         // The rows under the table's header line.
         let h = (list.height as usize)
-            .saturating_sub(lines.len() + head.len() + 2)
+            .saturating_sub(lines.len() + top.len() + under.len() + 1)
             .max(1);
         self.page = h.saturating_sub(1).max(1);
-        lines.extend(head);
-        lines.extend(self.rv.table.window(table, h));
-        lines.push(releases::footer(self.builds.as_ref(), self.p));
+        lines.extend(top);
+        lines.extend(self.rv.table.window(grid, h));
+        lines.extend(under);
         f.render_widget(Paragraph::new(lines), list);
         let Some(area) = pane else { return };
         if let Some(r) = self.rv.shown(s).get(self.rv.table.sel).copied() {
