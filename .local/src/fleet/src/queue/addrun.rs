@@ -121,7 +121,13 @@ pub(super) struct Promoted {
     pub priority: String,
 }
 
+/// How many times the hold reads the done items before its lock (Add::past) when done/ changed
+/// meanwhile, before it reads them under the lock: one read takes seconds, and done/ takes a few
+/// hundred items a day, so a second try almost never sees a change (ar-12129).
+const PAST_TRIES: u32 = 3; // mechanism: a bound on retries, no operator choice
+
 /// The hold's read of the done items (Add::past), made before its lock.
+#[derive(Default)]
 struct Past {
     finished: Option<String>,
     returned: Option<Promoted>,
@@ -373,13 +379,22 @@ impl Add<'_> {
     fn hold(&self, land_pull: &dyn Fn() -> bool) -> Step<String> {
         // The done history is read before the lock: a board row's read opens every done item
         // (row_last_done, 1.7 s for 22k at load 10, twice) and held the write lock past a reader's
-        // 1 s wait (ar-12129). Under the lock it stands while done/ is unchanged, else is read again.
-        let seen = store::done_stamp(self.dir);
-        let mut past = self.past();
-        let lock = self.lock()?;
-        if store::done_stamp(self.dir) != seen {
-            past = self.past();
-        }
+        // 1 s wait (ar-12129). It stands while done/ is unchanged under the lock; a change lets the
+        // lock go and reads again, and only past PAST_TRIES is it read under the lock.
+        let mut tries = 0;
+        let (lock, past) = loop {
+            tries += 1;
+            let seen = store::done_stamp(self.dir);
+            let past = self.past();
+            let lock = self.lock()?;
+            if store::done_stamp(self.dir) == seen {
+                break (lock, past);
+            }
+            if tries == PAST_TRIES {
+                break (lock, self.past());
+            }
+            drop(lock);
+        };
         let copies = store::active_copies(self.dir, &self.r.slug);
         if copies.len() > 1 {
             return die(&super::cli::twins(&self.r.slug, &copies));
@@ -422,8 +437,13 @@ impl Add<'_> {
     }
 
     /// What the done items say of this add: why it is already finished ok (checked before slug is
-    /// reused: an explicit --slug is the same work by name), else the returned item it reopens.
+    /// reused: an explicit --slug is the same work by name), else the returned item it reopens. None
+    /// read for a slug still active, which the hold refuses (one that left for done/ changed the
+    /// stamp), and no returned item for an add the hold sends to the board, which never reads it.
     fn past(&self) -> Past {
+        if !store::active_copies(self.dir, &self.r.slug).is_empty() {
+            return Past::default();
+        }
         let text = if self.r.slug_from_text {
             self.text.as_str()
         } else {
@@ -434,7 +454,10 @@ impl Add<'_> {
                 addcheck::finished(self.dir, &self.r.slug, text, &self.from, addops::reopened)
             })
             .flatten();
-        let returned = finished.is_none().then(|| self.returned_work()).flatten();
+        let to_board = self.held_board || !self.rows.is_empty();
+        let returned = (finished.is_none() && !to_board)
+            .then(|| self.returned_work())
+            .flatten();
         Past { finished, returned }
     }
 
