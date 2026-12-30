@@ -16,8 +16,10 @@
 //! lock; one that cannot be read is said on stderr and lets the close through, as a watch not known here does.
 //!
 //! A CronJob's alert clears only on the job's next run (ar-10954), so a merged close of one with no proves_at: takes
-//! that run's time from Prometheus (`cron_run`, read before the lock; close.rs proves_stamp writes it with the close),
-//! and the refusal of an unmerged one names it.
+//! that run's time from Prometheus (`alert_clears`, read before the lock; close.rs proves_stamp writes it with the close),
+//! and the refusal of an unmerged one names it. Any other alert clears once its rule's longest range window has aged
+//! past the fix (`increase(x[1h])` holds a pre-fix event an hour), so its close takes now plus that window, off the rule's
+//! expr in Prometheus's rules API, the expr Alertmanager's generatorURL carries (ar-12512).
 //!
 //! The helpers are the one home of the red item's watch reads: agent-land's watch gates and fleet-dispatch's reap call
 //! them as store ops (below), and fleet-sessions' watch_wait_text reads json_watch and watch_close_held
@@ -76,6 +78,10 @@ pub(crate) trait Progs {
     fn prom(&self, _query: &str) -> Option<String> {
         None
     }
+    /// Prometheus's alerting rules named `alert` (`/api/v1/rules`), as JSON; None when they cannot be read.
+    fn rules(&self, _alert: &str) -> Option<String> {
+        None
+    }
 }
 
 pub(crate) struct Real;
@@ -99,6 +105,12 @@ impl Progs for Real {
 
     fn prom(&self, query: &str) -> Option<String> {
         agent_core::prom::q(query, None).ok()
+    }
+
+    fn rules(&self, alert: &str) -> Option<String> {
+        let base = agent_core::prom::config("CC_PROM_URL")?;
+        let params = [("type", "alert"), ("rule_name[]", alert)];
+        agent_core::prom::api(&base, "rules", &params).ok()
     }
 }
 
@@ -366,26 +378,126 @@ impl<'a> Red<'a> {
     }
 }
 
-/// The next run of the CronJob the red alert item in `f` is about, for its close ok to stamp (close.rs proves_stamp),
-/// else empty: the item is no red alert's, has neither a merge nor a proves_at: and so claims no fix, or its alert's
-/// subject is no CronJob. A Prometheus that cannot be read is said on stderr and leaves the close as it is.
-pub(super) fn cron_run(slug: &str, f: &Path) -> String {
-    let (at, said) = close_run(&Red::read(slug, f), &Real);
+/// When the red alert item in `f` can first read clear (alert_clears), for its close ok to stamp (close.rs proves_stamp),
+/// else empty: the item is no red alert's, has neither a merge nor a proves_at: and so claims no fix, or nothing holds
+/// its alert past the fix. A Prometheus that cannot be read is said on stderr and leaves the close as it is.
+pub(super) fn alert_run(slug: &str, f: &Path) -> String {
+    let (at, said) = close_run(&Red::read(slug, f), &Real, clock::now());
     if let Some(l) = said {
         eprintln!("{l}");
     }
     at
 }
 
-fn close_run(i: &Red, p: &dyn Progs) -> (String, Option<String>) {
+fn close_run(i: &Red, p: &dyn Progs, now: i64) -> (String, Option<String>) {
     let own = !i.proves_at.is_empty();
     if i.merged.is_empty() && !own {
         return (String::new(), None);
     }
-    match next_run(i, p) {
-        Ok(at) => (at.unwrap_or_default(), None),
-        Err(job) => (String::new(), Some(format!("agent-queue: {}: {}, since Prometheus could not be asked whether {job} is a CronJob: if it is, triage may queue its red again before its next run", i.slug, if own { "proves_at counts at most a day past this close" } else { "proves_at not set" }))),
+    match alert_clears(i, p, now) {
+        Ok(at) => (at.map(|(t, _)| t).unwrap_or_default(), None),
+        Err(why) => (
+            String::new(),
+            Some(format!(
+                "agent-queue: {}: {}, since {why}",
+                i.slug,
+                if own {
+                    "proves_at counts at most a day past this close"
+                } else {
+                    "proves_at not set"
+                }
+            )),
+        ),
     }
+}
+
+/// When a red alert item's alert can first read the fix, and what that time is: its CronJob's next run (next_run), else
+/// `now` plus the longest range window its rule counts (rule_window), as a pre-fix event stays in that window until it
+/// ages out. 2026-12-30 (ar-12424): CoreHostRoom's `increase(node_vmstat_oom_kill[1h])` held an 18:21Z kill past the
+/// 18:47Z merge until 19:21Z, and triage reopened the closed fix at 19:03Z. Ok(None) for no red alert, or one held by
+/// neither; Err why when Prometheus could not be read.
+fn alert_clears(
+    i: &Red,
+    p: &dyn Progs,
+    now: i64,
+) -> Result<Option<(String, &'static str)>, String> {
+    if !has_word(&i.tags, "red") || !has_word(&i.tags, "alert") {
+        return Ok(None);
+    }
+    match next_run(i, p) {
+        Ok(Some(at)) => return Ok(Some((at, "its CronJob's next run"))),
+        Err(job) => return Err(format!("Prometheus could not be asked whether {job} is a CronJob: if it is, triage may queue its red again before its next run")),
+        Ok(None) => {}
+    }
+    let Some(alert) = alert_name(&i.title) else {
+        return Ok(None);
+    };
+    let doc = p
+        .rules(alert)
+        .and_then(|out| crate::json::parse(&out))
+        .ok_or_else(|| format!("Prometheus could not be asked for {alert}'s rule: if it counts a range window, triage may queue its red again before that window ages out"))?;
+    let w = rule_window(&doc, alert);
+    Ok((w > 0).then(|| {
+        (
+            clock::utc_z(now + w),
+            "once its rule's range window ages out",
+        )
+    }))
+}
+
+/// The longest range window, in seconds, of the alerting rules named `alert` in a rules API answer; 0 for none.
+fn rule_window(doc: &Value, alert: &str) -> i64 {
+    let groups = doc.at("data").at("groups");
+    groups
+        .items()
+        .iter()
+        .flat_map(|g| g.at("rules").items().iter())
+        .filter(|r| {
+            r.at("type").as_str() == Some("alerting") && r.at("name").as_str() == Some(alert)
+        })
+        .filter_map(|r| r.at("query").as_str().map(longest_range))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The longest `[<duration>]` or subquery `[<duration>:<step>]` in a PromQL expr, in seconds; a bracket that holds no
+/// duration (a regex's `[a-z]`) counts for nothing.
+fn longest_range(expr: &str) -> i64 {
+    expr.split('[')
+        .skip(1)
+        .filter_map(|r| prom_secs(r.split(']').next()?.split(':').next()?.trim()))
+        .max()
+        .unwrap_or(0)
+}
+
+/// A Prometheus duration (`1h`, `1h30m`, `500ms`) in whole seconds; None for anything else.
+fn prom_secs(d: &str) -> Option<i64> {
+    let (mut rest, mut secs) = (d, 0);
+    if rest.is_empty() {
+        return None;
+    }
+    while !rest.is_empty() {
+        let n = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .filter(|&n| n > 0)?;
+        let v: i64 = rest[..n].parse().ok()?;
+        rest = &rest[n..];
+        let u = rest
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        secs += match &rest[..u] {
+            "y" => v * 365 * 86400,
+            "w" => v * 7 * 86400,
+            "d" => v * 86400,
+            "h" => v * 3600,
+            "m" => v * 60,
+            "s" => v,
+            "ms" => v / 1000,
+            _ => return None,
+        };
+        rest = &rest[u..];
+    }
+    Some(secs)
 }
 
 /// When the CronJob a red alert item is about has made its next run, as proves_at: takes it: its next schedule time, plus the
@@ -397,9 +509,6 @@ fn close_run(i: &Red, p: &dyn Progs) -> (String, Option<String>) {
 /// shares a CronJob's name takes that job's run. Ok(None) when the alert's subject is no CronJob, Err the
 /// subject when Prometheus could not be read.
 fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
-    if !has_word(&i.tags, "red") || !has_word(&i.tags, "alert") {
-        return Ok(None);
-    }
     let Some(job) = alert_subject(&i.title) else {
         return Ok(None);
     };
@@ -426,6 +535,13 @@ fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
         .first()
         .and_then(|s| s.at("value").items().get(1)?.as_str()?.parse::<f64>().ok());
     Ok(at.map(|t| clock::utc_z(t as i64)))
+}
+
+/// The alert name of an alert item's title, `<type>(<area>): <AlertName> ...`; None for one that is no rule name.
+fn alert_name(title: &str) -> Option<&str> {
+    let name = title.split_once(": ")?.1.split_whitespace().next()?;
+    let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b':';
+    (name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.bytes().all(ok)).then_some(name)
 }
 
 /// The subject of an alert item's title, `<type>(<area>): <AlertName> <subject> firing ...`, without the kind triage
@@ -487,8 +603,8 @@ fn cause_check(i: &Red, p: &dyn Progs, causes: &Causes, said: &mut Vec<String>) 
     let Some(c) = listed(&out, &cs) else {
         return 0;
     };
-    let at = match next_run(i, p) {
-        Ok(Some(at)) => format!("{at}, its CronJob's next run"),
+    let at = match alert_clears(i, p, clock::now()) {
+        Ok(Some((at, what))) => format!("{at}, {what}"),
         _ => "<UTC, e.g. 2026-11-22T12:00:00Z>".into(),
     };
     said.push(format!("agent-queue: {slug} is a red item whose cause {c} triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set {slug} proves_at={at}) and close it again, or leave it in review (agent-queue move {slug} review) until the red clears"));
@@ -733,6 +849,10 @@ mod tests {
             let (rc, out) = self.run("prom", &[query], false);
             (rc == 0).then_some(out)
         }
+        fn rules(&self, alert: &str) -> Option<String> {
+            let (rc, out) = self.run("rules", &[alert], false);
+            (rc == 0).then_some(out)
+        }
     }
 
     fn fake(path: &[&'static str], rules: &[(&'static str, i32, &'static str)]) -> Fake {
@@ -866,6 +986,9 @@ mod tests {
     const NEXT: &str =
         r#"{"status":"success","data":{"result":[{"metric":{},"value":[1,"1797996000"]}]}}"#;
     const NO_SERIES: &str = r#"{"status":"success","data":{"result":[]}}"#;
+    const NO_RULES: &str = r#"{"status":"success","data":{"groups":[]}}"#;
+    /// 2027-01-01T00:00:00Z, the close's `now`.
+    const NOW: i64 = 1_798_761_600;
 
     fn alert(title: &str, merged: &str) -> Red<'static> {
         Red {
@@ -878,9 +1001,13 @@ mod tests {
     fn a_cronjob_alerts_close_takes_the_jobs_next_run() {
         let p = fake(
             &[],
-            &[("cronjob=\"pg-backup\"", 0, NEXT), ("prom", 0, NO_SERIES)],
+            &[
+                ("cronjob=\"pg-backup\"", 0, NEXT),
+                ("prom", 0, NO_SERIES),
+                ("rules ", 0, NO_RULES),
+            ],
         );
-        let at = |i: &Red| close_run(i, &p);
+        let at = |i: &Red| close_run(i, &p, NOW);
         let set = || ("2026-12-23T03:20:00Z".to_string(), None);
         let none = || (String::new(), None);
         for title in [
@@ -896,7 +1023,7 @@ mod tests {
             p.calls.borrow()[2],
             "prom clamp_min(min(kube_cronjob_next_schedule_time{cronjob=\"pg-backup\"}), time()) + (quantile(0.5, kube_job_status_completion_time{job_name=~\"pg-backup-[0-9]+\"} - kube_job_status_start_time{job_name=~\"pg-backup-[0-9]+\"}) or vector(0))"
         );
-        // A subject that is no CronJob has no series.
+        // A subject that is no CronJob has no series, and these rules count no range window.
         assert_eq!(
             at(&alert("check(alert): NodeDown pg-backup2 firing", "abc")),
             none()
@@ -913,7 +1040,7 @@ mod tests {
             ..alert(title, merged)
         };
         assert_eq!((at(&own("abc")), at(&own(""))), (set(), set()));
-        // Never asked: no fix claimed, no alert, or a subject that is no Kubernetes name.
+        // Never asked: no fix claimed or no alert.
         p.calls.borrow_mut().clear();
         assert_eq!(at(&alert(title, "")), none());
         let runner = Red {
@@ -921,9 +1048,75 @@ mod tests {
             ..red("red cause:c1", title)
         };
         assert_eq!(at(&runner), none());
+        assert!(p.calls.borrow().is_empty());
+        // A subject that is no Kubernetes name is no CronJob, so only its rule is asked.
         assert_eq!(at(&alert("check(alert): X - firing", "abc")), none());
         assert_eq!(at(&alert("check(alert): X a\"} firing", "abc")), none());
-        assert!(p.calls.borrow().is_empty());
+        assert_eq!(*p.calls.borrow(), ["rules X", "rules X"]);
+    }
+
+    /// CoreHostRoom's rule as the rules API lists it, beside a rule of another name with a longer window.
+    const OOM_RULES: &str = r#"{"status":"success","data":{"groups":[{"name":"host","rules":[
+        {"type":"alerting","name":"CoreHostRoom","query":"increase(node_vmstat_oom_kill{instance=~\"[a-z].*\"}[1h]) > 0 or max_over_time(node_load1[20m:1m]) > 8"},
+        {"type":"alerting","name":"CoreHostDisk","query":"increase(x[7d]) > 0"},
+        {"type":"recording","name":"CoreHostRoom","query":"sum(y[2d])"}]}]}}"#;
+
+    #[test]
+    fn a_merged_alerts_close_takes_its_rules_range_window() {
+        // ar-12424: a merged fix of CoreHostRoom (increase(...[1h])) was reopened at TRIAGE_WATCH_AFTER, 16 min after
+        // the merge, while the 1h window still held its pre-fix kill. The close now stamps the window's end; that it
+        // holds triage past the 30m mark is causes.rs a_closed_fix_stands_until_its_patience_past_its_proves_at.
+        let p = fake(&[], &[("prom", 0, NO_SERIES), ("rules ", 0, OOM_RULES)]);
+        let title = "fix(telemetry): CoreHostRoom asus-laptop firing reason=oom";
+        let hour = clock::utc_z(NOW + 3600);
+        assert_eq!(close_run(&alert(title, "abc"), &p, NOW), (hour, None));
+        assert_eq!(p.calls.borrow().last().unwrap(), "rules CoreHostRoom");
+        // The longest window of the rule named, not of its neighbours; one with none stamps nothing.
+        let disk = "fix(telemetry): CoreHostDisk asus-laptop firing";
+        assert_eq!(
+            close_run(&alert(disk, "abc"), &p, NOW).0,
+            clock::utc_z(NOW + 7 * 86400)
+        );
+        let other = "fix(telemetry): NodeDown asus-laptop firing";
+        assert_eq!(
+            close_run(&alert(other, "abc"), &p, NOW),
+            (String::new(), None)
+        );
+        // An unmerged close's refusal names the same time.
+        let p = fake(
+            &["fleet-triage"],
+            &[
+                ("--causes", 0, "red alert cause:c1\tk"),
+                ("prom", 0, NO_SERIES),
+                ("rules ", 0, OOM_RULES),
+            ],
+        );
+        let (_, said) = check(&alert(title, ""), &p, &no_file());
+        assert!(said[0].contains("proves_at=20"), "{said:?}");
+        assert!(
+            said[0].contains(", once its rule's range window ages out)"),
+            "{said:?}"
+        );
+        // Rules that cannot be read are said, and set nothing.
+        let p = fake(&[], &[("prom", 0, NO_SERIES)]);
+        let (at, said) = close_run(&alert(title, "abc"), &p, NOW);
+        assert_eq!(at, "");
+        assert!(said.unwrap().starts_with("agent-queue: fix-w: proves_at not set, since Prometheus could not be asked for CoreHostRoom's rule"));
+    }
+
+    #[test]
+    fn a_range_is_a_prometheus_duration_and_anything_else_counts_for_nothing() {
+        for (expr, secs) in [
+            ("rate(x[5m])", 300),
+            ("rate(x[1h30m]) / rate(y[90s])", 5400),
+            ("max_over_time(x[2d:5m])", 172800),
+            ("x{a=~\"[0-9]+\"}", 0),
+            ("x[1w] or y[500ms]", 604800),
+            ("x[5q]", 0),
+            ("x", 0),
+        ] {
+            assert_eq!(longest_range(expr), secs, "{expr}");
+        }
     }
 
     #[test]
@@ -940,7 +1133,7 @@ mod tests {
                     proves_at: own.into(),
                     ..alert("check(alert): X pg-backup firing", "abc")
                 };
-                let (at, said) = close_run(&item, &fake(&[], &out));
+                let (at, said) = close_run(&item, &fake(&[], &out), NOW);
                 assert_eq!(at, "");
                 assert!(said.unwrap().starts_with(&format!("agent-queue: fix-w: {what}, since Prometheus could not be asked whether pg-backup is a CronJob")));
             }
