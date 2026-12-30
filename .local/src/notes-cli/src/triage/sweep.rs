@@ -9,7 +9,7 @@ use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
 use super::vague::first_word;
-use super::{field, run_cmd, stop_word, Args, Line, Pass, capped, EX_NO_PROJECT, NAME};
+use super::{capped, field, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME};
 use anyhow::Result;
 use fleet::board_keys::BOARD_KEY_ERE;
 use fleet::ere::Ere;
