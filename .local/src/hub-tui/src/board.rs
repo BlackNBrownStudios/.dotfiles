@@ -6,7 +6,7 @@
 use hub_core::infra::Infra;
 use ratatui::text::{Line, Span};
 
-use crate::fit::{clip_line, wrap};
+use crate::fit::clip_line;
 use crate::fmt::Palette;
 use crate::infratables::InfraTables;
 
@@ -201,67 +201,20 @@ fn machines(
         .collect()
 }
 
-/// Infra's Providers (`hub_core::providers`): the head with every open incident under it, then
-/// one aligned row a provider, problems first. Not read yet, or provider-status not answering,
-/// says so and draws no rows, so a missing answer never reads as all clear.
+/// Infra's Providers as `hub_core::infra::page::providers_section` describes it: no answer yet
+/// says so, never an all clear.
 pub fn providers(
     pr: Option<&hub_core::providers::Providers>,
     p: Palette,
     w: usize,
 ) -> Vec<Line<'static>> {
-    let Some(pr) = pr else {
-        return vec![Line::styled(
-            "PROVIDERS  reading provider-status...",
-            p.dim(),
-        )];
-    };
-    // The count is hub-core's `open`, the one agent-web's head and the waybar chip read.
-    let head = match pr.open().len() {
-        0 => "PROVIDERS".to_string(),
-        n => format!("PROVIDERS  {n}"),
-    };
-    let mut out = vec![Line::styled(head, p.hue(pr.level()).patch(p.head()))];
-    for l in wrap(&pr.says(), "; ", w.saturating_sub(2)) {
-        out.push(Line::styled(format!("! {l}"), p.hue(pr.level())));
+    let s = hub_core::infra::page::providers_section(pr, &hub_core::table::View::default());
+    let mut out = vec![];
+    crate::pagedraw::Draw::plain(p, w).section(&s, &mut out);
+    if out.last().is_some_and(|l| l.width() == 0) {
+        out.pop();
     }
-    // No rows: its `says` line is the whole answer, never an empty table.
-    if !pr.rows.is_empty() {
-        out.extend(provider_rows(&pr.rows, p, w));
-    }
-    out.into_iter().map(|l| clip_line(l, w)).collect()
-}
-
-/// The providers on the shared table (`fit::Table`): each row in its level's hue, `-` for no
-/// incident; the incident column takes the room left and the state drops last.
-fn provider_rows(
-    rows: &[hub_core::providers::Provider],
-    p: Palette,
-    w: usize,
-) -> Vec<Line<'static>> {
-    use crate::fit::{cell, Table};
-    let cells = rows
-        .iter()
-        .map(|r| {
-            let incident = match hub_core::table::Row::val(r, "incident") {
-                hub_core::table::Val::Text(t) if !t.is_empty() => t,
-                _ => "-".into(),
-            };
-            let st = p.hue(r.level());
-            vec![
-                cell(r.provider.clone(), st),
-                cell(r.state.clone(), st),
-                cell(incident, st),
-            ]
-        })
-        .collect();
-    Table {
-        header: vec!["provider", "state", "incident"],
-        rows: cells,
-        keep: vec![0, 1, 2],
-        flex: Some(2),
-        ..Default::default()
-    }
-    .fit(w, p.dim())
+    out
 }
 
 /// Runners' Local Unity: one count line served by `hub_core::jobs::unity_failed_line`, whose
@@ -854,11 +807,11 @@ pub(crate) mod tests {
             .iter()
             .map(plain)
             .collect();
-        assert_eq!(l[0], "PROVIDERS  1");
-        assert_eq!(l[1], "! GitHub: Actions down (critical)");
-        assert_eq!(l[2], "provider  state     incident");
-        assert_eq!(l[3], "GitHub    incident  Actions down (critical)");
-        assert_eq!(l[4], "Claude    ok        -");
+        assert_eq!(l[0], "PROVIDERS (1)");
+        assert_eq!(l[1], "GitHub: Actions down (critical)");
+        let at = |name: &str| l.iter().position(|x| x.starts_with(name)).unwrap();
+        assert!(at("GitHub") < at("Claude"), "{l:?}");
+        assert!(l[at("Claude")].ends_with(" -"), "{l:?}");
         let unread = hub_core::providers::parse(127, "", 0);
         let l: Vec<String> = providers(Some(&unread), Palette::default(), 120)
             .iter()
@@ -868,10 +821,10 @@ pub(crate) mod tests {
             l,
             [
                 "PROVIDERS",
-                "! provider-status not read: provider-status exited 127"
+                "provider-status not read: provider-status exited 127"
             ]
         );
-        assert!(plain(&providers(None, Palette::default(), 80)[0]).contains("reading"));
+        assert!(plain(&providers(None, Palette::default(), 80)[1]).contains("Reading"));
     }
 
     #[test]
