@@ -894,7 +894,7 @@ const ladder = (o = {}) => ({
     { name: "odd", profile: "personal", type: null, stage: "beta", next: shown("next", ""), met: 0, total: 0, fail: 0, todo: 0, human: 0, filed_open: 0, filed_closed: 0, error: shown("note", "no such stage"), state: "not read", met_says: shown("chip", ""), filed_says: shown("chip", "") },
   ],
   says: shown("note", ""), gate_says: shown("note", "report only until 2026-11-19 (in 6 days)"), gate_level: "warn",
-  filer_says: shown("note", "last 04:30 today: 2 filed"), filer_level: "bad", kinds_says: shown("note", "on fix feat; off legal"), kinds_level: "",
+  filer_says: shown("note", "last 04:30 today: 2 filed"), filer_level: "bad", kinds_says: shown("note", "on fix feat; off legal"), kinds_level: "ok",
   failing: 2, doc: "stages.md", filer_href: "#schedules?q=name:=project-index",
   table: ladTable(["project", "type", "stage", "next", "met", "failing", "filed"], 2, [{ name: "all", n: 2 }, { name: "failing", n: 1 }]),
   ...o,
@@ -918,7 +918,8 @@ test("Ladder: the gate, filer and kinds lines, projects failing in red, a check 
   // The gate, filer and kinds are state tiles, never small lines (ui.md rule 8).
   assert.match(stages, /<div class="kb-tile" data-tone="warn"><span class="tl">gate<\/span><span class="tv">warn<\/span><span class="ts1">report only until 2026-11-19 \(in 6 days\)<\/span><\/div>/);
   assert.match(stages, /<a class="kb-tile" href="#schedules\?q=name:=project-index" data-tone="bad"><span class="tl">filer<\/span><span class="tv">red<\/span><span class="ts1">last 04:30 today: 2 filed<\/span><\/a>/);
-  assert.match(stages, /<span class="tl">kinds<\/span><span class="tv">[^<]+<\/span><span class="ts1">on fix feat; off legal<\/span>/);
+  // A clean kinds.json read is Ok (Ladder::default), so the tile says ok, never "no data".
+  assert.match(stages, /<div class="kb-tile" data-tone="ok"><span class="tl">kinds<\/span><span class="tv">ok<\/span><span class="ts1">on fix feat; off legal<\/span><\/div>/);
   assert.doesNotMatch(stages, /cline vital/, "no state is a small line");
   assert.match(stages, /<code>stages.md<\/code>/, "the doc by its name, no local path");
   assert.match(stages, /data-open="bnb\/busy" data-inner="stage">.*<td class="n bad"[^>]*>2 <span class="muted">4 todo<\/span><\/td>/s, "failing is red, not-yet rows are a TODO");
