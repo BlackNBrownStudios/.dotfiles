@@ -85,6 +85,16 @@ impl Tone {
         }
     }
 
+    /// A verdict's colour; grey (no verdict) is muted.
+    pub fn level(l: crate::vocab::Level) -> Tone {
+        match l {
+            crate::vocab::Level::Bad => Tone::Bad,
+            crate::vocab::Level::Warn => Tone::Warn,
+            crate::vocab::Level::Ok => Tone::Ok,
+            crate::vocab::Level::Neutral => Tone::Dim,
+        }
+    }
+
     /// Warn when `on`, else `or`.
     pub fn warn_if(on: bool, or: Tone) -> Tone {
         if on {
@@ -119,6 +129,29 @@ pub enum Part {
     Keys {
         keys: &'static str,
     },
+    /// A control the web tab wires itself; the terminal has keys and draws none.
+    Ctl(Ctl),
+}
+
+/// Where a tab's own button or form goes: its kind (the web tab's `VIEW_CTL` entry) and what it
+/// acts on.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Ctl {
+    pub ctl: &'static str,
+    pub target: String,
+    /// What else the control needs: a PR to fill a form with, the state a button turns on.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub arg: String,
+}
+
+impl Ctl {
+    pub fn new(ctl: &'static str, target: &str) -> Ctl {
+        Ctl {
+            ctl,
+            target: target.to_string(),
+            arg: String::new(),
+        }
+    }
 }
 
 impl Part {
@@ -316,7 +349,8 @@ pub enum How {
     Join,
 }
 
-/// One cell: its printed figure, its tone, its words on hover, and a meter drawn before it.
+/// One cell: its printed figure, its tone, its words on hover, a meter drawn before it, the page
+/// its figure links to, the runs after it, and a control the web wires after those.
 #[derive(Serialize, Debug, Default)]
 pub struct Cell {
     #[serde(rename = "v")]
@@ -327,6 +361,12 @@ pub struct Cell {
     pub tip: Option<Shown>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter: Option<Meter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<Run>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ctl: Option<Ctl>,
 }
 
 impl Cell {

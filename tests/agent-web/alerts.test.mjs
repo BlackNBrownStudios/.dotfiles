@@ -1,7 +1,9 @@
-// Unit tests for the Alerts tab (.local/src/agent-web/static/alerts.js), run by `node --test` from
-// tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
-// browser loads them; only the DOM is a stub. What fires, its owner, the order and every count are
-// hub_core::alerts, tested in Rust; this checks that the page draws them, each in its inner tab.
+// Unit tests for the Alerts tab (.local/src/agent-web/static/alerts.js on page.js), run by
+// `node --test` from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm
+// context, as the browser loads them; only the DOM is a stub. What each section says, which rows a
+// table keeps, their order and every count are hub_core::alerts::page, tested in Rust and drawn by
+// the hub TUI too; this checks alerts.js wires the description it is sent: the inner tabs, each
+// table's own keys, a firing row's `sel`, and the controls a `ctl` marks.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -33,88 +35,113 @@ const ctx = vm.createContext({
   clearInterval() {},
   location: { pathname: "/", hash: "" },
   history: { replaceState() {} },
-  fetch: async (url) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => rowRead(url) || {}, text: async () => "" }),
+  fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "" }),
 });
-// The server's firing rows whole, the last `show`'s: the list sends them slim (alerts::FiringRow),
-// and an opened row reads its own, /api/alerts/row (alerts::row).
-let served = [];
-function rowRead(url) {
-  const [path, qs] = String(url).split("?");
-  if (path !== "/api/alerts/row") return null;
-  const q = new URLSearchParams(qs);
-  return { at: NOW, row: served.find((a) => a.source === q.get("source") && a.what.text === q.get("what") && a.place === q.get("place")) || null };
-}
-const slim = ({ about, action, evidence, pages, ...a }) => ({ ...a, ...(pages?.length ? { alerts: pages.length } : {}), ...(pages?.length === 1 ? { page: pages[0].what } : {}) });
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
-// The open row's read in flight (alerts.js `alertFull`); the tab redraws in its own reaction,
-// attached first, so the row is drawn once this resolves.
-const rowLanded = () => Promise.resolve(run('QUERY.get("/api/alerts/row")?.fetching')).catch(() => {});
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "page.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const alst = run("alst");
 
-const NOW = Math.floor(Date.now() / 1e3);
-const fix = (slug, outcome, o = {}) => ({ slug, red: `watch ${slug}`, outcome, level: { "came back": "bad", queued: "neutral", fixed: "ok", cancelled: "ok" }[outcome] || "ok", queued: new Date(Date.now() - 3 * 3600e3).toISOString(), pr: null, pr_url: null, ...o });
-const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610-lab/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170", links: [
-    { what: "row", text: { role: "sub", text: "ar-3" }, href: "#tasks?q=id:=ar-3" }, { what: "item", text: { role: "sub", text: "red-x-1124" }, href: "#queue/red-x-1124" },
-    { what: "pr", text: { role: "sub", text: ".dotfiles#1170" }, href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: { role: "sub", text: "CI runs of Kblack0610-lab/.dotfiles#1170" }, href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
-    fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: { role: "sub", text: "ar-2" }, href: "#queue/ar-2" }] })];
-const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
-// sev_level and state_level are hub-core's (`Alert::settle`): urgent and high are bad, a missing owner is bad, fixing and queued are warn.
-// about and action are display::Shown on the wire (hub-core alerts.rs); the fixtures write their words.
-const shownAlert = (a) => ({ ...a, about: { role: "note", text: a.about }, action: { role: "next", text: a.action } });
-const alert = (what, o = {}) => shownAlert({ sev_level: ["urgent", "high"].includes(o.sev || "high") ? "bad" : "neutral", state_level: { error: "bad", "no owner": "bad", unfixed: "bad", fixing: "warn", queued: "warn" }[o.state || "no owner"] || "ok", sev: "high", what: { role: "note", text: what }, project: "", source: "sentinel", since: NOW - 3600, owner: "-", state: "no owner", about: "", place: "", action: "", evidence: "", ...o });
+// hub_core::view as serialized.
+const sh = (text, role = "note") => ({ role, text });
+const runOf = (text, tone = "plain", href) => ({ text: sh(text), tone, ...(href ? { href } : {}) });
+const line = (...runs) => ({ kind: "line", runs });
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
-const table = { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "trip", n: 1 }, { name: "error", n: 1 }, { name: "no owner", n: 1 }],
-  columns: ["sev", "what", "project", "system", "source", "since", "owner", "state"].map(col), facets: [] };
-const watch = (name, state) => ({ name, state, level: { TRIP: "bad", ERROR: "bad", OK: "ok" }[state] || "neutral", severity: "normal", since: NOW - 60, lastrun: NOW - 30, lasttrip: null, place: "GitHub", what: "", action: "", evidence: "" });
-const firing = [
-  alert("playground-nightly", { project: "unity-core-playground", owner: "ar-9 fixing", state: "fixing", slug: "ar-9", owner_href: "#queue/ar-9", about: "the nightly on main", place: "GitHub, unity", action: "read the run", evidence: "PlayMode 2 failed" }),
-  alert("dream", { state: "error", sev: "normal" }),
-];
-const counts = { firing: 2, tripped: 1, errors: 1, no_owner: 0, fixes_open: 2, fixes_settled: 2, history: 1, history_older: 3, watches: 3, watches_tripped: 1, watches_error: 1, watches_ok: 1, watches_new: 0, alertmanager: 0, alertmanager_alerts: 0 };
-const strip = { firing: 2, fixes: 2, watches: 2 };
-// Watches' and History's summaries (hub_core::table over Watch and Action), each table's own.
-const watchesTable = { q: "", state: "", sort: "", dir: "", total: 3, shown: 3,
-  states: [{ name: "all", n: 3 }, { name: "trip", n: 1, tone: "bad" }, { name: "error", n: 1, tone: "bad" }, { name: "new", n: 0 }, { name: "ok", n: 1, tone: "ok" }],
-  columns: ["name", "state", "severity", "project", "system", "since", "lastrun", "place", "quarantine"].map(col), facets: [] };
-// Fixes' summary (hub_core::table over Red): it opens on the open ones; `settled` holds the rest.
-const fixesTable = { q: "", state: "", sort: "", dir: "", total: 4, shown: 2, states: [{ name: "open", n: 2 }, { name: "settled", n: 2 }, { name: "all", n: 4 }],
-  columns: ["outcome", "row", "red", "project", "queued"].map(col), facets: [] };
-// The spooled pages' summary (hub_core::table over Pending).
-const pendingTable = (n) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], columns: ["at", "priority", "title"].map(col), facets: [] });
-const historyTable = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "loud", n: 0 }, { name: "failed", n: 0 }],
-  columns: ["when", "actor", "verb", "prio", "source", "text"].map(col), facets: [] };
-const data = (o = {}) => ({
-  at: NOW, tone: "bad", health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "bad" }],
-  rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: { role: "note", text: "Sentinel: playground-nightly" }, source: "agent-notify" }],
-  watches: [watch("playground-nightly", "TRIP"), watch("dream", "ERROR"), watch("disk", "OK")], counts, strip, errors: [],
-  fix_rows: openFixes, fixes_table: fixesTable, pending: [], pending_table: pendingTable(0),
-  watches_table: watchesTable, history_table: historyTable, ...o,
-});
-const show = (d, inner = "") => { served = d.rows; d = { ...d, rows: d.rows.map(slim) }; run(`st.tab = 'alerts'; st.arg = ${JSON.stringify(inner)}`); Object.assign(alst, { data: d, err: null, sel: null }); ctx.__shown = d; run("querySet(alst.path(), __shown)"); for (const k of Object.keys(run("alertsOpen"))) delete run("alertsOpen")[k]; run("alst.render()"); return box.innerHTML; };
+const view = (n, keys, states = [{ name: "all", n }]) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states, columns: keys.map(col), facets: [] });
+const cols = (keys) => keys.map((key) => ({ key, name: key }));
+const cell = (v, o = {}) => ({ v, ...o });
+const head = (name, count, tone = "plain", says) => ({ name: sh(name, "title"), ...(count == null ? {} : { count: String(count) }), tone, ...(says ? { says: sh(says) } : {}), fold: { key: name.toLowerCase() } });
+const ctl = (c, target = "", arg = "") => ({ ctl: c, target, ...(arg ? { arg } : {}) });
 
-test("the sections come in the layout's order, each open: the strip, then one inner tab each, health with firing", () => {
+// A firing row: its cells as hub_core::alerts::page `firing_cells` writes them, keyed by `page::key`.
+const FIRE = ["sev", "what", "project", "system", "source", "since", "owner", "state"];
+const frow = (what, o = {}) => {
+  const source = o.source || "sentinel", key = `${source}|${what}|${o.place || ""}`;
+  return {
+    key, cells: [cell(o.sev || "high", { tone: "bad" }), cell(what), cell(o.project || "-", { tone: "dim" }), cell("-", { tone: "dim" }), cell(source, { tone: "dim" }),
+      cell("1h00m"), cell(o.owner || "-", o.href ? { href: o.href } : {}), cell(o.state || "no owner", { tone: "bad" })],
+    go: { key: "sel", pick: key, how: "flip" },
+  };
+};
+// A watch's row as `watch_cells` writes it: its name carries Recheck and Resolve, its quarantine
+// cell its pause and quarantine with what the watch holds now.
+const WATCH = ["name", "state", "severity", "project", "system", "since", "lastrun", "place", "quarantine"];
+const wrow = (name, state = "TRIP", o = {}) => {
+  const flags = [o.paused && "paused", o.quarantine && "held", (o.can ?? state === "TRIP") && "can"].filter(Boolean).join(" ");
+  const shown = o.paused ? `paused (was ${state})` : o.quarantine ? `${state}/Q` : state;
+  const q = o.quarantine
+    ? cell(`until ${o.quarantine.until} by ${o.quarantine.owner}`, { tone: "warn", more: [runOf(o.quarantine.why, "dim")], ctl: ctl("watch-hold", name, flags) })
+    : cell("", { ctl: ctl("watch-hold", name, flags) });
+  return { cells: [cell(name, { ctl: ctl("watch", name) }), cell(shown, { tone: state === "OK" ? "ok" : "bad" }), cell("normal", { tone: "dim" }), cell(o.project || "-", { tone: "dim" }),
+    cell("-", { tone: "dim" }), cell("10:00"), cell("10:01"), cell("GitHub", { tone: "dim" }), q] };
+};
+const firingTable = (rows) => ({ kind: "table", pre: "", id: "al", hint: "search, or project:dotfiles", view: view(rows.length, FIRE, [{ name: "all", n: rows.length }, { name: "trip", n: 1 }]),
+  cols: cols(FIRE), rows: rows.map(({ key, ...r }) => r), empty: sh(rows.length ? "No firing row matches." : "Nothing is firing.") });
+
+// A body as agent-web's alerts.rs answers it: the tab's level and strip, then the page.
+// `open` is the opened firing row: its key and the parts hub-core draws under the table.
+function data(o = {}) {
+  const firing = o.firing ?? [frow("playground-nightly", { project: "unity-core-playground", owner: "ar-9 fixing", href: "#queue/ar-9", state: "fixing" }), frow("dream", { sev: "normal", state: "error" })];
+  const watches = o.watches ?? [wrow("playground-nightly"), wrow("dream", "ERROR", { can: false }), wrow("disk", "OK")];
+  const sel = o.open && firing.find((r) => r.key === o.open.key);
+  const ftable = firingTable(firing.map((r) => (r === sel ? { ...r, kind: "sel" } : r)));
+  const pending = o.pending || 0;
+  const page = o.page || [
+    { id: "health", head: head("Health", 2, "bad"), parts: [line(runOf("agents ok", "ok"), runOf("3 live", "dim")), line(runOf("k3s red", "bad"), runOf("ci ok", "ok")), line(runOf("read", "dim"), runOf("10:00"))] },
+    { id: "firing", head: head("Firing", firing.length, o.tone === "ok" ? "plain" : "bad", "1 trip, 1 error, 0 no owner, 0 alertmanager"), parts: [ftable, ...(sel ? o.open.parts : []), { kind: "keys", keys: "/ searches" }] },
+    { id: "fixes", head: head("Fixes", 1, "plain", "1 open"), parts: [{ kind: "table", pre: "f", id: "al-f", hint: "search, or outcome:fixing", view: view(1, ["outcome", "row", "red", "project", "queued"]),
+      cols: cols(["outcome", "row", "red", "project", "queued"]), rows: [{ cells: [cell("Came back", { tone: "bad" }), cell("ar-3", { href: "#tasks?q=id:=ar-3" }), cell("watch ar-3", { more: [runOf("item red-x-1124", "plain", "#queue/red-x-1124")] }), cell("-", { tone: "dim" }), cell("3h00m")] }] }] },
+    { id: "watches", head: head("Watches", watches.length, "warn", o.watchesSays ?? "2 of 3 need a look"), parts: [{ kind: "ctl", ...ctl("sentinel") }, { kind: "table", pre: "w", id: "al-w", hint: "search, or severity:high", view: view(watches.length, WATCH), cols: cols(WATCH), rows: watches, empty: sh("No watch matches.") }] },
+    { id: "history", head: head("History", 4, "plain", "pages in 7 days"), parts: [
+      ...(pending ? [line(runOf(`${pending} page${pending === 1 ? "" : "s"} waiting for ntfy`, "warn"))] : []),
+      { kind: "ctl", ...ctl("flush", "", String(pending)) },
+      ...(pending ? [{ kind: "table", pre: "p", id: "al-p", hint: "search, or priority:high", view: view(1, ["at", "priority", "title"]), cols: cols(["at", "priority", "title"]), rows: [{ cells: [cell("2026-11-30T20:01:02-08:00"), cell("high", { tone: "dim" }), cell("Sentinel: spend")] }] }] : []),
+      { kind: "table", pre: "h", id: "al-h", hint: "search, or verb:tripped", view: view(1, ["when", "verb", "text"]), cols: cols(["when", "verb", "text"]), rows: [{ cells: [cell("10:00"), cell("tripped", { tone: "dim" }), cell("Sentinel: playground-nightly")] }] },
+      line(runOf("+3 older on Log", "plain", "#log/actions")),
+    ] },
+  ];
+  return { at: 1, tone: o.tone || "bad", counts: { firing: firing.length }, strip: o.strip || { firing: 2, fixes: 1, watches: 2 }, errors: o.errors || [], quarantine_hours: o.quarantine_hours || [4, 24, 72, 168], page };
+}
+// The read landed: query.js holds it (a write's patch edits that), the tab takes it and draws.
+const show = (d, inner = "") => {
+  run(`st.tab = 'alerts'; st.arg = ${JSON.stringify(inner)}`);
+  ctx.__shown = d;
+  run("querySet(alst.path(), __shown)");
+  alst.take({ data: d, err: null, path: alst.path() });
+  for (const k of Object.keys(run("alertsOpen"))) delete run("alertsOpen")[k];
+  run("alst.render()");
+  return box.innerHTML;
+};
+// A click on a page element that sets a view key (page.js viewClick).
+const clickRow = (vk, vv, vhow = "flip") => fire("click", { target: { dataset: { vk, vv, vhow }, closest: (s) => (s === "[data-vk]" ? { dataset: { vk, vv, vhow } } : null) } });
+
+test("the sections come in the layout's order, each in its inner tab, under the strip and the tab's head", () => {
   const h = show(data());
-  const at = (k) => h.indexOf(`data-k="${k}" id="sec-${k}" open>`);
+  const at = (k) => h.indexOf(`id="sec-${k}"`);
   const order = ["health", "firing", "fixes", "watches", "history"].map(at);
   assert.ok(order.every((i) => i >= 0), order.join(","));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.ok(h.indexOf('class="seg fseg istrip kb-scroll"') < order[0], "the strip is the first row");
-  assert.match(h, /cchip bad">firing<\/span>/);
-  // Each fold's head is its title and count, toned by its own level; the state chips break the firing count down.
-  assert.match(h, /<summary><h2 class="sec bad">Firing <span class="n">2<\/span><\/h2><\/summary>/);
-  assert.match(h, /data-ts="trip"[^>]*><span class="tl">trip<\/span><span class="tv">1<\/span>/);
-  assert.match(h, /<div class="kb-phead"><h2 class="sec bad">Alerts<\/h2><div class="kb-pact"><span class="cchip bad">firing<\/span><\/div><\/div>/, "the page head, hued by the tab's level, with the level chip");
-  assert.match(show(data({ tone: "ok" })), /<summary><h2 class="sec">Firing <span class="n">2<\/span><\/h2>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec bad">Alerts<\/h2><div class="kb-pact"><span class="cchip bad">firing<\/span><\/div><\/div>/, "the page head, hued by the tab's level, with its word");
+  assert.match(h, /<h2 class="sec bad">Firing <span class="n">2<\/span><\/h2>/, "a head is its name and count in its tone");
+  assert.match(h, /1 trip, 1 error, 0 no owner/, "and its says line");
   // Health and Firing show; the rest wait behind the strip.
-  assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="health" id="sec-health"/);
-  assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="firing" id="sec-firing"/);
-  for (const k of ["fixes", "watches", "history"]) assert.match(h, new RegExp(`<div data-in="${k}" hidden><details class="sec-d" data-k="${k}" id="sec-${k}"`));
-  // Each label carries the reader's count, History none.
-  assert.match(h, /data-itab="firing"[^>]*>Firing <span class="pill warn">2<\/span>/);
-  assert.match(h, /data-itab="watches"[^>]*>Watches <span class="pill warn">2<\/span>/);
-  assert.match(h, /data-itab="history"[^>]*>History<\/button>/);
+  assert.match(h, /<div data-in="firing"><details[^>]*id="sec-health"/);
+  assert.match(h, /<div data-in="firing"><details[^>]*id="sec-firing"/);
+  for (const k of ["fixes", "watches", "history"]) assert.match(h, new RegExp(`<div data-in="${k}" hidden><details[^>]*id="sec-${k}"`));
+  assert.match(h, /data-itab="watches"[^>]*>Watches <span class="pill warn">2<\/span>/, "a label carries the strip's count");
+  assert.match(h, /data-itab="history"[^>]*>History<\/button>/, "History none");
+  // Firing's table is the tab's own: its bar, its state tiles, its rows, each one a click sets `sel` with.
+  const firing = h.slice(order[1], order[2]);
+  assert.match(firing, /<input id="al-q" data-tsearch/);
+  assert.match(firing, /data-ts="trip"/);
+  assert.match(firing, /<tr data-vk="sel" data-vv="sentinel\|playground-nightly\|" data-vhow="flip">/);
+  assert.match(firing, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link");
+  assert.equal(h.split('id="al-q"').length, 2, "drawn once, not again by page.js");
+  // A cell's runs and a linked line are drawn as sent.
+  assert.match(h, /watch ar-3 <a href="#queue\/red-x-1124">item red-x-1124<\/a>/);
+  assert.match(h, /<a href="#log\/actions">\+3 older on Log<\/a>/);
+  assert.doesNotMatch(h, /\/ searches/, "keys are the terminal's");
 });
 
 test("an old #alerts/<section> link opens the inner tab holding it", () => {
@@ -126,54 +153,44 @@ test("an old #alerts/<section> link opens the inner tab holding it", () => {
   assert.equal(run("route('#alerts/health').arg"), "firing", "Health opens with Firing");
   assert.equal(run("route('#infra/health').section"), "health", "a moved name still scrolls to it");
   const h = show(data(), "history");
-  assert.match(h, /<div data-in="history"><details class="sec-d" data-k="history" id="sec-history"/);
-  assert.match(h, /<div data-in="firing" hidden><details class="sec-d" data-k="health" id="sec-health"/);
+  assert.match(h, /<div data-in="history"><details[^>]*id="sec-history"/);
+  assert.match(h, /<div data-in="firing" hidden><details[^>]*id="sec-health"/);
 });
 
-test("a rule firing in many places is one row with its count, and opens its alerts with their own text", async () => {
-  const page = (img, sev) => alert(`CVEs in ${img}`, { source: "alertmanager", sev, state: "firing", place: `image=${img}`, about: `${img} has 3`, action: "routed to ntfy" });
-  const rule = alert("HomelabCriticalVulnerability", { source: "alertmanager", state: "firing", about: "", action: "routed to ntfy", pages: [page("postgres", "high"), page("nginx", "normal")] });
-  const c = { ...counts, firing: 1, alertmanager: 1, alertmanager_alerts: 2 };
-  const h = show(data({ rows: [rule], counts: c }));
-  assert.match(h, /<td class="wrap">HomelabCriticalVulnerability <span class="muted">\(2 alerts\)<\/span><\/td>/);
-  assert.ok(!h.includes("image=nginx"), "its alerts start closed");
-  const tr = { dataset: { key: "alertmanager|HomelabCriticalVulnerability|" } };
-  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
-  assert.match(box.innerHTML, /Reading\.\.\./, "its alerts are their own read");
-  await rowLanded();
-  const o = box.innerHTML;
-  assert.ok(!o.includes("Reading..."), "read once opened");
-  assert.match(o, /<b>What to do<\/b> routed to ntfy/);
-  assert.ok(o.indexOf("image=postgres") < o.indexOf("image=nginx"), "the reader's order");
-  assert.match(o, /<td class="wrap">CVEs in nginx<div class="muted">nginx has 3<\/div><\/td><td class="wrap muted">image=nginx<\/td>/);
-  assert.ok(!o.includes("What it checks"), "the descriptions differ: none on the row");
-  assert.equal(o.split("routed to ntfy").length, 2, "the shared action once, on the row");
+test("a firing row's click opens it by `sel` in the URL, which the server answers with its words under the table", async () => {
+  const asked = [];
+  const opened = { key: "sentinel|playground-nightly|", parts: [line({ text: sh("playground-nightly"), tone: "head" }), line(runOf("What it checks", "dim"), runOf("the nightly on main")), line(runOf("PlayMode 2 failed", "dim"))] };
+  ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data({ open: opened }) }; };
+  run("st.views.alerts = ''");
+  show(data());
+  assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "every row starts closed");
+  clickRow("sel", "sentinel|playground-nightly|");
+  await settle();
+  assert.deepEqual(asked, ["/api/alerts?sel=sentinel%7Cplayground-nightly%7C"]);
+  assert.equal(run("st.views.alerts"), "sel=sentinel%7Cplayground-nightly%7C", "an opened row is a link");
+  const h = show(data({ open: opened }));
+  assert.match(h, /<tr data-vk="sel" data-vv="sentinel\|playground-nightly\|" data-vhow="flip" class="sel">/);
+  assert.ok(h.indexOf("</table>") < h.indexOf("the nightly on main"), "its words come under the table");
+  assert.match(h, /PlayMode 2 failed/);
+  // The same row again shuts it.
+  clickRow("sel", "sentinel|playground-nightly|");
+  await settle();
+  assert.equal(asked.at(-1), "/api/alerts");
+  assert.equal(run("st.views.alerts"), "");
 });
 
-test("a standing hold's row opens to Release, which runs the hold-release action for its resource after a confirm", async () => {
-  const hold = alert("hold dispatch", { source: "hold", sev: "high", state: "firing", place: "~/.agent/holds/dispatch (by human)", about: "deploy", action: "release it" });
-  const h = show(data({ rows: [hold], counts: { ...counts, firing: 1 } }));
-  assert.ok(!h.includes("data-hrel"), "closed rows carry no button");
-  const tr = { dataset: { key: "hold|hold dispatch|~/.agent/holds/dispatch (by human)" } };
-  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
-  assert.match(box.innerHTML, /<button class="btn sm" data-hrel="dispatch" data-pending="hold:dispatch">Release<\/button>/);
-  const alertRow = alert("CVEs in nginx", { source: "alertmanager", state: "firing", place: "image=nginx", about: "x" });
-  show(data({ rows: [alertRow], counts: { ...counts, firing: 1 } }));
-  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? { dataset: { key: "alertmanager|CVEs in nginx|image=nginx" } } : null), dataset: {} } });
-  assert.ok(!box.innerHTML.includes("data-hrel"), "only a hold has one");
-  // The hold open again, its answer on query.js as a read leaves it (Release patches that), then
-  // Release clicked through the tab's own listener.
-  const withHold = data({ rows: [hold], counts: { ...counts, firing: 1 } });
-  const held = () => { show(withHold); ctx.__d = withHold; run("querySet(alst.path(), __d)"); };
-  held();
-  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
-  assert.match(box.innerHTML, /data-hrel="dispatch"/);
+test("a standing hold's opened row has Release, which runs hold-release after a confirm and drops the row in the click", async () => {
+  const hold = frow("hold dispatch", { source: "hold", state: "firing" });
+  const withHold = data({ firing: [hold], open: { key: hold.key, parts: [line({ text: sh("hold dispatch"), tone: "head" }), { kind: "ctl", ...ctl("hold-release", "dispatch") }] } });
+  const shut = data({ firing: [hold] });
+  assert.ok(!show(shut).includes("data-hrel"), "a closed row carries no button");
+  const held = () => show(withHold);
+  assert.match(held(), /<button class="btn sm" data-hrel="dispatch" data-pending="hold:dispatch">Release<\/button>/);
   // A write waits for reply(); a read of the list answers at once with what the server holds now.
   const asked = [], reads = [], was = { fetch: ctx.fetch, confirm: ctx.confirm };
   let answer = null, server = withHold;
   const json = (status, body) => ({ ok: status === 200, status, statusText: "", headers: { get: () => "application/json" }, json: async () => body, text: async () => (typeof body === "string" ? body : "") });
   ctx.fetch = (url, init) => {
-    if (rowRead(url)) return Promise.resolve(json(200, rowRead(url)));
     if (!init?.method || init.method === "GET") { reads.push(url); return Promise.resolve(json(200, server)); }
     asked.push([url, init?.body]); return new Promise((done) => { answer = done; });
   };
@@ -190,11 +207,13 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   click();
   assert.equal(attrs["aria-busy"], "true", "pending in the click");
   assert.ok(btn.disabled, "the button is disabled while the write runs");
-  assert.ok(!box.innerHTML.includes("data-hrel"), "the hold's row leaves the table before the action answers");
-  assert.equal(withHold.rows.length, 1, "on a copy: the answer read keeps its row");
+  assert.ok(!box.innerHTML.includes("data-hrel"), "the hold's row and its words leave before the action answers");
+  assert.ok(!box.innerHTML.includes("hold dispatch"));
+  assert.match(box.innerHTML, /<h2 class="sec[^"]*">Firing <span class="n">0<\/span>/, "one off Firing's count");
+  assert.equal(withHold.page[1].parts[0].rows.length, 1, "on a copy: the answer read keeps its row");
   assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
   assert.deepEqual(reads, [], "nothing is read before the write answers");
-  server = data({ rows: [], counts: { ...counts, firing: 0 } });
+  server = data({ firing: [] });
   reply(200, { action: "hold-release", output: "" });
   await settle();
   assert.deepEqual(reads.map((u) => u.split("?")[0]), ["/api/alerts"], "the list is read again, behind");
@@ -203,7 +222,6 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   // A refusal puts the row back and says why under it; the read after it still has the row.
   server = withHold;
   held();
-  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
   click();
   assert.ok(!box.innerHTML.includes("data-hrel"), "gone in the click again");
   reply(409, "hold dispatch is not held");
@@ -211,190 +229,6 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   assert.match(box.innerHTML, /data-hrel="dispatch"/, "the row is back");
   assert.match(box.innerHTML, /hold dispatch is not held/, "and the refusal says why");
   Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm });
-});
-
-test("a rule firing in one place keeps its row and names its alert's summary", () => {
-  const one = alert("CVEs in nginx", { source: "alertmanager", state: "firing", place: "image=nginx", about: "nginx has 3" });
-  const rule = alert("HomelabCriticalVulnerability", { source: "alertmanager", state: "firing", about: "nginx has 3", pages: [one] });
-  const h = show(data({ rows: [rule], counts: { ...counts, firing: 1, alertmanager: 1, alertmanager_alerts: 1 } }));
-  assert.doesNotMatch(h, /\(1 alerts?\)/, "rows and alerts agree: no second count");
-  assert.match(h, /<td class="wrap">HomelabCriticalVulnerability <span class="muted">CVEs in nginx<\/span><\/td>/);
-});
-
-test("a firing row names its project, a fleet-wide one a dash, and the watches list carries it too", () => {
-  const h = show(data({ watches: [{ ...watch("playground-nightly", "TRIP"), project: "unity-core-playground" }, watch("disk", "OK")] }));
-  assert.match(h, /<td class="wrap">playground-nightly<\/td><td class="muted">unity-core-playground<\/td><td class="muted">-<\/td><td class="muted">sentinel<\/td>/);
-  assert.match(h, /<td class="wrap">dream<\/td><td class="muted">-<\/td><td class="muted">-<\/td><td class="muted">sentinel<\/td>/);
-  assert.match(h, /<td>playground-nightly<\/td><td><span class="cchip state bad">TRIP<\/span><\/td><td class="muted">normal<\/td><td class="muted">unity-core-playground<\/td>/);
-});
-
-test("health names every domain, the red first, and lists no component row", () => {
-  const h = show(data());
-  assert.ok(h.indexOf("k3s red") < h.indexOf("ci ok"), h);
-  assert.match(h, /<h2 class="sec bad">Health <span class="n">2<\/span><\/h2>/, "a red domain tones the head");
-  assert.match(show(data({ health: [{ name: "ci", tone: "ok" }] })), /<h2 class="sec">Health <span class="n">1<\/span><\/h2>/);
-  const read = new RegExp(`<div class="cline"><b>read</b> ${run(`clock(${NOW} * 1e3)`)}</div></div>`);
-  assert.match(h, read, "when it was read is a fact in Health's box");
-  assert.ok(!h.includes("k3s/nodes"), "the domain chip says it; a component row repeated it");
-  const none = show(data({ health: [] }));
-  assert.match(none, /No health: Prometheus did not answer\./);
-  assert.match(none, /<h2 class="sec">Health<\/h2>/);
-  assert.match(none, read, "the read time stays with no health");
-});
-
-test("health opens on one line each for ntfy, agents and ci, each its level and why, above the other domains' chips", () => {
-  const why = (text) => ({ role: "sub", text });
-  const pulse = [
-    { name: "ntfy", level: "red", tone: "bad", why: why("2 pages waiting, oldest 20m") },
-    { name: "agents", level: "warn", tone: "warn", why: why("7 open, 2 stalled") },
-    { name: "ci", level: "ok", tone: "ok", why: why("no red runs") },
-  ];
-  const h = show(data({ pulse, health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "ok" }] }));
-  const health = h.slice(h.indexOf('id="sec-health"'), h.indexOf('id="sec-firing"'));
-  for (const name of ["ntfy", "agents", "ci"]) {
-    assert.equal(health.split(`data-pulse="${name}"`).length - 1, 1, `one ${name} line: ${health}`);
-  }
-  assert.match(health, /data-pulse="ntfy"><span class="cchip bad">ntfy red<\/span> <span class="muted"[^>]*>2 pages waiting, oldest 20m<\/span>/);
-  assert.match(health, /<span class="cchip warn">agents warn<\/span> <span class="muted"[^>]*>7 open, 2 stalled<\/span>/);
-  assert.match(health, /<span class="cchip ok">ci ok<\/span> <span class="muted"[^>]*>no red runs<\/span>/);
-  assert.ok(health.indexOf('data-pulse="ci"') < health.indexOf("k3s ok</span></div><div class=\"cline\"><b>read"), "the lines come above the chips");
-  assert.match(h, /<h2 class="sec bad">Health <span class="n">2<\/span><\/h2>/, "a red line tones the head though every chip is green");
-  const none = show(data({ pulse: [{ name: "ntfy", level: "nodata", tone: "neutral", why: why("agent-notify pending: timed out") }], health: [] }));
-  assert.match(none, /data-pulse="ntfy"><span class="cchip ">ntfy no data<\/span>/, "no data, never ok, even with Prometheus down");
-  assert.match(none, /<h2 class="sec">Health<\/h2>/, "a no data line is a fact in the box, not an amber head");
-  assert.match(none, /No health: Prometheus did not answer\./);
-});
-
-test("a domain with its own line has no second chip under it, and still counts", () => {
-  const why = { role: "sub", text: "" };
-  const pulse = [{ name: "agents", level: "warn", tone: "warn", why }, { name: "ci", level: "red", tone: "bad", why }];
-  const own = [{ name: "agents", tone: "warn" }, { name: "ci", tone: "warn" }];
-  const box = (health) => {
-    const h = show(data({ pulse, health }));
-    return h.slice(h.indexOf('id="sec-health"'), h.indexOf('id="sec-firing"'));
-  };
-  const times = (h, s) => h.split(s).length - 1;
-  const h = box([...own, { name: "k3s", tone: "ok" }]);
-  assert.equal(times(h, "ci red"), 1, h);
-  assert.equal(times(h, "ci warn"), 0, h);
-  assert.equal(times(h, "agents warn"), 1, h);
-  assert.equal(times(h, "k3s ok"), 1, h);
-  assert.match(h, /<h2 class="sec bad">Health <span class="n">3<\/span><\/h2>/, "the count is every domain, the head the worst tone");
-  assert.ok(!box(own).includes('<div class="cline"></div>'), "no empty row when every domain has a line");
-});
-
-test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
-  show(data());
-  assert.match(box.innerHTML, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link, built by no JS");
-  assert.match(box.innerHTML, /<span class="cchip state bad">Error<\/span>/);
-  assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "the detail starts closed");
-  const tr = { dataset: { key: "sentinel|playground-nightly|GitHub, unity" } };
-  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
-  assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "the list did not send the words");
-  await rowLanded();
-  const h = box.innerHTML;
-  assert.match(h, /<b>What it checks<\/b> the nightly on main/);
-  assert.match(h, /<b>Where<\/b> GitHub, unity/);
-  assert.match(h, /<b>What to do<\/b> read the run/);
-  assert.match(h, /<pre class="joblog">PlayMode 2 failed<\/pre>/);
-  // The next list read re-reads the open row, and its words stay on while that read runs.
-  alst.data = { ...alst.data, at: NOW + 60 };
-  run("alst.render()");
-  assert.match(box.innerHTML, /<pre class="joblog">PlayMode 2 failed<\/pre>/, "no flash of Reading...");
-  assert.ok(!box.innerHTML.includes("Reading..."));
-  await rowLanded();
-});
-
-test("a source that failed is an error line, and nothing firing says so", () => {
-  const h = show(data({ tone: "neutral", rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
-  assert.match(h, /<div class="kb-card err">watches: no such dir<\/div>/);
-  assert.match(h, /Nothing is firing\./);
-  assert.match(h, /cchip ">no data<\/span>/);
-});
-
-test("fixes: a table of the open ones, each leading with its outcome and ticket, then red, run, PR, CI and age", () => {
-  const h = show(data(), "fixes");
-  assert.match(h, /<h2 class="sec">Fixes <span class="n">2<\/span><\/h2>/);
-  const part = h.slice(h.indexOf('id="sec-fixes"'), h.indexOf('id="sec-watches"'));
-  assert.match(part, /<div data-tbl="f">.*id="al-f-q"/s, "its own search, in the block its keys belong to");
-  assert.match(part, /data-ts="settled"/, "the settled ones are a tile, no fold");
-  assert.ok(part.indexOf("Came back") < part.indexOf("Queued"), "the server's order is kept");
-  assert.match(part, /Came back<\/span><\/td><td><a class="tl" href="#tasks\?q=id:=ar-3">ar-3<\/a><\/td><td class="wrap">watch ar-3</, "the ticket leads");
-  assert.match(part, /item <a class="tl" href="#queue\/red-x-1124">red-x-1124<\/a>/);
-  assert.match(part, /pr <a class="tl" href="https:\/\/github.com\/Kblack0610-lab\/.dotfiles\/pull\/1170"[^>]*>.dotfiles#1170<\/a>/);
-  assert.match(part, /<a class="tl" href="#infra\/runs\?bq=pr:=[^"]+">CI runs of Kblack0610-lab\/.dotfiles#1170<\/a>/);
-  assert.equal(part.match(/#tasks\?/g).length, 1, "a fix with no row draws no ticket link");
-  assert.match(part, /CI runs of Kblack0610-lab\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
-  assert.match(part, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
-  assert.match(part, /<td class="n">3h00m<\/td>/);
-  assert.doesNotMatch(part, /fixes-settled/);
-});
-
-test("fixes: a failed read says so, never an empty list; a view that keeps none says which; the page sent draws its pager", () => {
-  const failed = show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 }, errors: [{ role: "note", text: "fleet-bench reds: exit 1" }] }), "fixes");
-  assert.match(failed, /<h2 class="sec bad">Fixes<\/h2><\/summary><div class="kb-card err">not read: the fixes\.<\/div>/);
-  assert.ok(!failed.includes("No red was queued"));
-  assert.match(show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 } }), "fixes"), /No red was queued as a fix this week\./);
-  assert.match(show(data({ fix_rows: [], fixes_table: { ...fixesTable, shown: 0 } }), "fixes"), /No fix is open\./);
-  assert.match(show(data({ fix_rows: [], fixes_table: { ...fixesTable, shown: 0, q: "project:x" } }), "fixes"), /No fix matches\./);
-  // Page 2 of 2 of 53 open: the head counts every open fix, the rows are the page.
-  const sent = Array.from({ length: 3 }, (_, i) => fix(`ar-${50 + i}`, "queued"));
-  const many = show(data({ fix_rows: sent, counts: { ...counts, fixes_open: 53 }, fixes_table: { ...fixesTable, total: 53, shown: 53, pager: { page: 2, pages: 2, per: 50 } } }), "fixes");
-  const part = many.slice(many.indexOf('id="sec-fixes"'), many.indexOf('id="sec-watches"'));
-  assert.equal(part.match(/Queued/g).length, 3);
-  assert.match(part, /Fixes <span class="n">53<\/span>/);
-  assert.match(part, /<nav class="tpager".*rows 51-53 of 53<\/span><\/nav>/s);
-  // Negative control: a list on one page draws no pager.
-  assert.doesNotMatch(show(data(), "fixes"), /tpager/);
-});
-
-test("history counts the older pages and sends them to Log", () => {
-  const h = show(data());
-  assert.match(h, /<h2 class="sec">History <span class="n">4<\/span><\/h2>/);
-  assert.match(h, /\+3 older on <a href="#log\/actions">Log<\/a>/);
-});
-
-test("watches open on their inner tab with nothing tripped, no count on the label, and a fold the reader set stays", () => {
-  // The head is the title and every watch; one line says how many of them the tab's badge counts, and
-  // the tiles say how many tripped and failed, so no line repeats those.
-  const h0 = show(data());
-  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look<\/div>/);
-  assert.doesNotMatch(h0, /1 tripped, 1 error/);
-  const quiet = data({ counts: { ...counts, watches_tripped: 0, watches_error: 0 }, strip: { ...strip, watches: 0 } });
-  const h = show(quiet, "watches");
-  assert.doesNotMatch(h, /of 3 need a look/, "no badge, no line about it");
-  assert.match(h, /data-k="watches" id="sec-watches" open>/);
-  assert.match(h, /data-itab="watches"[^>]*>Watches<\/button>/);
-  run("alertsOpen.watches = false; alst.render()");
-  assert.match(box.innerHTML, /data-k="watches" id="sec-watches"><summary>/);
-});
-
-// One inner tab's section of the page.
-const section = (h, k, next) => h.slice(h.indexOf(`id="sec-${k}"`), next ? h.indexOf(`<div data-in="${next}"`) : undefined);
-
-test("watches are a shared table: state tiles in their hue, a search bar on the rows, every watch in the reader's order", () => {
-  const sec = section(show(data(), "watches"), "watches", "history");
-  assert.match(sec, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile" data-tone="bad" data-ts="trip"><span class="tl">trip<\/span><span class="tv">1<\/span><\/button>/);
-  assert.match(sec, /<button class="kb-tile" data-tone="ok" data-ts="ok"><span class="tl">ok<\/span><span class="tv">1<\/span>/);
-  assert.match(sec, /<button class="kb-tile zero" data-ts="new">/, "a state no watch is in is plain");
-  assert.match(sec, /<div class="tqbar"><input id="al-w-q" data-tsearch/);
-  assert.ok(sec.indexOf("tqbar") < sec.indexOf("<table"), "the bar sits on top of the table");
-  const at = ["playground-nightly", "dream", "disk"].map((n) => sec.indexOf(`<td>${n}</td>`));
-  assert.ok(at.every((i) => i >= 0) && at[0] < at[1] && at[1] < at[2], at.join(","));
-  // The ok fold is gone: the OK tile filters to them.
-  assert.doesNotMatch(sec, /watches-ok|\+1 ok/);
-  const none = section(show(data({ watches: [], watches_table: { ...watchesTable, total: 3, shown: 0 } }), "watches"), "watches", "history");
-  assert.match(none, /No watch matches\./);
-  assert.match(section(show(data({ watches: [], watches_table: { ...watchesTable, total: 0, shown: 0 } }), "watches"), "watches", "history"), /No watch defined\./);
-});
-
-test("history is a shared table with its own search bar, and still sends the older pages to Log", () => {
-  const sec = section(show(data(), "history"), "history");
-  assert.match(sec, /<div data-tbl="h">/);
-  assert.match(sec, /<div class="tqbar"><input id="al-h-q" data-tsearch/);
-  assert.match(sec, /<td class="wrap">Sentinel: playground-nightly<\/td>/);
-  assert.match(sec, /\+3 older on <a href="#log\/actions">Log<\/a>/);
-  assert.match(section(show(data({ history: [], history_table: { ...historyTable, total: 1, shown: 0 } }), "history"), "history"), /No page matches\./);
 });
 
 test("a search in Watches or History asks the server with that table's own keys, beside the others", async () => {
@@ -416,8 +250,8 @@ test("a search in Watches or History asks the server with that table's own keys,
 
 test("a page pick or a search in Fixes or the spooled pages asks the server by their own keys, beside the other keys", async () => {
   const asked = [];
-  ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() }; };
-  show(data(), "fixes");
+  ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data({ pending: 1 }) }; };
+  show(data({ pending: 1 }), "fixes");
   run("st.views.alerts = 's=error'");
   const pg = { dataset: { tpg: "2" }, disabled: false };
   fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-tpg]" ? pg : sel === "[data-tbl]" ? { dataset: { tbl: "f" } } : null) } });
@@ -431,8 +265,8 @@ test("a page pick or a search in Fixes or the spooled pages asks the server by t
   run("st.views.alerts = ''");
 });
 
-test("an error body with no counts shows its error, not a blank tab", () => {
-  const h = show({ rows: [], errors: ["join panicked"] });
+test("an error body with no page shows its error, not a blank tab", () => {
+  const h = show({ errors: [sh("join panicked")] });
   assert.match(h, /<div class="kb-card err">join panicked<\/div>/);
 });
 
@@ -450,13 +284,12 @@ const press = (attrs) => {
   fire("click", { target: { closest: (sel) => (sel.includes("[data-act]") ? b : null), dataset: {} } });
 };
 
-test("Sentinel's and the pager's controls are the table's rows, each posted with its confirm after the asks it words", async () => {
+test("Sentinel's and the pager's controls draw where the page marks them, each posted with its confirm after the asks it words", async () => {
   ctx.actionRowsSet = ACTION_ROWS;
   run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
-  const pending = [{ at: "2026-11-30T20:01:02-08:00", priority: "high", title: { role: "title", text: "Sentinel: spend" } }];
-  const mine = [alert("playground-nightly", { pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" })];
-  const page = data({ pending, pending_table: pendingTable(1), firing: mine, rows: mine });
-  // Each run refreshes the page, so the read answers with the same alerts.
+  const nightly = "sentinel|playground-nightly|";
+  const opened = { key: nightly, parts: [{ kind: "ctl", ...ctl("watch", "playground-nightly", "Kblack0610-lab/.dotfiles#1170") }] };
+  const page = data({ pending: 1 });
   const posted = [];
   ctx.fetch = async (url, o) => {
     if (o?.method === "POST") posted.push([url, JSON.parse(o.body)]);
@@ -467,10 +300,12 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   assert.match(h, /data-al-open="w:disk" data-pr="">Resolve</, "and its Resolve, which opens a form");
   assert.match(h, /Recheck tripped<\/button>/);
   assert.match(h, /data-act="sentinel-run" data-at=""/);
-  assert.match(h, /1 page waiting for ntfy<\/span> <button class="btn sm" data-act="flush"/);
+  assert.match(h, /1 page waiting for ntfy<\/span><\/div><div class="set-row"><button class="btn sm" data-act="flush"/);
   assert.match(h, /Sentinel: spend/);
+  assert.doesNotMatch(show(data()), /data-act="flush"/, "nothing waiting, no Resend");
 
   // Recheck asks nothing: one click posts it.
+  show(page);
   press({ "data-act": "recheck", "data-at": "disk" });
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(posted.shift(), ["/api/action/recheck", { target: "disk" }]);
@@ -484,9 +319,8 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(posted.shift(), ["/api/action/sentinel-run", { confirm: true }]);
 
-  // A firing watch's Resolve fills the fix PR it knows; the form posts the PR typed or kept.
-  run("alst.sel = alertKey(alst.data.rows[0])");
-  run("alst.render()");
+  // A firing watch's Resolve fills the fix PR the page names; the form posts the PR typed or kept.
+  show(data({ pending: 1, open: opened }));
   assert.match(box.innerHTML, /data-al-open="f:playground-nightly" data-pr="Kblack0610-lab\/.dotfiles#1170"/);
   press({ "data-al-open": "f:playground-nightly", "data-pr": "Kblack0610-lab/.dotfiles#1170" });
   assert.match(box.innerHTML, /data-al-pr value="Kblack0610-lab\/.dotfiles#1170"/);
@@ -496,7 +330,7 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(posted.shift(), ["/api/action/resolve", { target: "playground-nightly", pr: "Kblack0610-lab/.dotfiles#1170", confirm: true }]);
   assert.equal(run("alAct.open"), "", "a sent Resolve closes its form");
-  run("alst.sel = null; AB.rows = null");
+  run("AB.rows = null");
 });
 
 test("a refused action shows the server's words under its control, and Keep it drops an ask", async () => {
@@ -547,28 +381,25 @@ test("Resolve with no PR typed neither asks nor posts: it says what to give and 
 });
 
 test("a failed read of the action table says so once in the head, where every button needs it; a good read takes it off", () => {
-  const mine = [alert("playground-nightly")];
   run("AB.rows = null; AB.err = 'Could not read action (HTTP 502): gone'");
-  const h = show(data({ firing: mine, rows: mine }));
+  const h = show(data());
   assert.equal((h.match(/Actions not read: Could not read action \(HTTP 502\): gone/g) || []).length, 1, "said once, never per row");
   assert.match(h.slice(0, h.indexOf('<div id="al-stale">')), /Actions not read/, "in the head, seen on every inner tab, not only over Watches");
   assert.doesNotMatch(h, /data-act="recheck"/, "no button without its row");
   // NEGATIVE CONTROL: with the rows read, nothing is said.
   ctx.actionRowsSet = ACTION_ROWS;
   run("AB.rows = actionRowsSet; AB.err = null");
-  assert.doesNotMatch(show(data({ firing: mine, rows: mine })), /Actions not read/);
+  assert.doesNotMatch(show(data()), /Actions not read/);
   run("AB.rows = null");
 });
 
-// A watch's pause and quarantine (moved from Settings' Watches, 2026-12-18): each row's last cell,
-// posted to /api/alerts/{watch,quarantine,unquarantine}.
+// A watch's pause and quarantine: each row's last cell, posted to /api/alerts/{watch,quarantine,unquarantine}.
 const pressW = (attrs) => {
   const b = { disabled: false, dataset: {}, hasAttribute: (k) => k in attrs };
   for (const [k, v] of Object.entries(attrs)) b.dataset[k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] = v;
   fire("click", { target: { closest: (sel) => (sel.includes("[data-wk]") ? b : null), dataset: {} } });
 };
 const typeW = (field, value) => fire("input", { target: { dataset: { wf: field }, value, hasAttribute: () => false } });
-const held = (name, o = {}) => ({ ...watch(name, "TRIP"), paused: false, quarantine: null, can_quarantine: true, ...o });
 const watchPosts = () => {
   const posted = [];
   ctx.fetch = async (url, o) => {
@@ -583,10 +414,11 @@ test("a watch's pause asks first and its resume does not, each posting the name 
   run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', ask: '', msg: {} })");
   const was = ctx.fetch, posted = watchPosts();
   try {
-    let h = show(data({ watches: [held("disk"), held("lag", { state: "OK", level: "ok", paused: true, can_quarantine: false })], counts: { ...counts, watches_paused: 1 } }), "watches");
-    assert.match(h, /paused \(was OK\)/i, "a paused watch shows the state it froze at");
+    const h = show(data({ watches: [wrow("disk"), wrow("lag", "OK", { paused: true })], watchesSays: "1 paused" }), "watches");
+    assert.match(h, /paused \(was OK\)/, "a paused watch shows the state it froze at");
     assert.match(h, /1 paused/);
     assert.match(h, /data-wk="resume" data-wn="lag"/);
+    assert.match(h, /data-wk="pause" data-wn="disk"/);
     pressW({ "data-wk": "pause", "data-wn": "disk" });
     assert.deepEqual(posted, [], "the first click only asks");
     assert.match(box.innerHTML, /Sure\? <button class="btn sm primary" data-wk="pause" data-wn="disk" data-yes>/);
@@ -603,12 +435,12 @@ test("a red watch takes a quarantine with a span and a reason, a quarantined one
   run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', ask: '', msg: {} })");
   const was = ctx.fetch, posted = watchPosts();
   try {
-    const rows = [held("disk"), held("lag", { quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: { role: "note", text: "waits on the vendor" } } }), held("ok-one", { state: "OK", level: "ok", can_quarantine: false })];
-    let h = show(data({ watches: rows, quarantine_hours: [4, 24, 72, 168] }), "watches");
+    const rows = [wrow("disk"), wrow("lag", "TRIP", { quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: "waits on the vendor" } }), wrow("ok-one", "OK")];
+    let h = show(data({ watches: rows }), "watches");
     assert.equal(h.match(/data-wq="disk"/g).length, 1, "the red, unquarantined watch offers one");
     assert.doesNotMatch(h, /data-wq="ok-one"|data-wq="lag"/);
-    assert.match(h, /until Tue 1 Dec 14:30 by human/);
-    assert.match(h, /TRIP\/Q/i, "a quarantined red is marked");
+    assert.match(h, /until Tue 1 Dec 14:30 by human <span class="muted">waits on the vendor<\/span>/);
+    assert.match(h, /TRIP\/Q/, "a quarantined red is marked");
     assert.match(h, /data-wk="unquarantine" data-wn="lag"/);
     pressW({ "data-wq": "disk" });
     h = box.innerHTML;

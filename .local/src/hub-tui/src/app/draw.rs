@@ -264,10 +264,10 @@ impl App {
         match self.tab {
             Tab::Alerts if self.av.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Alerts if self.av.on() == "firing" => format!(
-                "<-/-> view  j/k move  Enter open  o fix PR  i its item  w ok watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
+                "<-/-> view  j/k move  Enter open  o fix PR  i its item  w watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Alerts => format!(
-                "<-/-> view  j/k PgUp/PgDn scroll  w ok watches  r refresh  {tabs} tabs  q quit"
+                "<-/-> view  j/k PgUp/PgDn scroll  w watches  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Infra if self.infra_page.is_some() && self.infra_open != Some(Opened::Jobs) => format!(
                 "Esc {}  o Grafana  <-/-> view  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",

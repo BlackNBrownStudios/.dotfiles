@@ -21,6 +21,7 @@ key app_href
 key applies
 key area
 key area_group # an area group a sprint row files under, a facet value (sprint_page.rs)
+key arg # a control's argument for the tab that wires it: a fix PR ref, a watch's flags, a count (view.rs Ctl)
 key argv
 key arm_key
 key artifact
@@ -331,7 +332,7 @@ key score
 key script
 key section_id # the section id a site host files under (sites.rs)
 key seed
-key sel # the chart bar picked, a day key (view.rs)
+key sel # the chart bar picked, a day key (view.rs); the firing row opened, its key (alerts/page.rs)
 key server
 key services
 key set

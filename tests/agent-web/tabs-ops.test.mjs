@@ -11,8 +11,8 @@ const keptTable = (word, o = {}) => ({ at: 0, rows: [], errors: [word], table, .
 // What each tab's renderer reads past a table answer's (costs.rs, alerts.rs as served), empty; Costs'
 // read errors are a warn line of its page (hub_core::costs::page), as costs.rs serves them.
 const COSTS = (word) => ({ amber: [], page: [{ id: "totals", parts: [{ kind: "line", runs: [{ text: { role: "note", text: word }, tone: "warn" }] }] }] });
-const zero = { firing: 0, tripped: 0, errors: 0, no_owner: 0, fixes_open: 0, fixes_settled: 0, history: 0, history_older: 0, watches: 0, watches_tripped: 0, watches_error: 0, watches_ok: 0, watches_new: 0, alertmanager: 0, alertmanager_alerts: 0 };
-const ALERTS = { tone: "ok", health: [], rows: [], fixes: { open: [], settled: [] }, fixes_table: table, history: [], watches: [], counts: zero, strip: { firing: 0, fixes: 0, watches: 0 }, watches_table: table, history_table: table };
+// Alerts' page (hub_core::alerts::page) with Firing's table alone, empty.
+const ALERTS = { tone: "ok", counts: { firing: 0 }, strip: { firing: 0, fixes: 0, watches: 0 }, quarantine_hours: [], page: [{ id: "firing", parts: [{ kind: "table", pre: "", id: "al", hint: "search", view: table, cols: [], rows: [] }] }] };
 
 for (const [tab, arg, path, extra, reads] of [
   ["schedules", "", "/api/schedules", {}, ["/api/schedules"]],

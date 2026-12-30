@@ -1,0 +1,235 @@
+use super::super::tests::{infra, ok_watches, red, spooled, watch};
+use super::super::{join, Alert};
+use super::*;
+use crate::reds::{self, Reds};
+
+const NOW: i64 = 1_762_200_000;
+
+/// One tripped watch with its words and an open fix, one error watch, the ok ones, and the
+/// fix row filed under the trip.
+fn sample() -> Alerts {
+    let mut trip = watch("nightly", "TRIP", "high", Some(NOW - 3 * 3600));
+    trip.what = Shown::note("the nightly on main");
+    trip.action = Shown::next("read the run");
+    trip.probe_output = "PlayMode 2 failed".into();
+    let mut ws = ok_watches();
+    ws.push(trip);
+    ws.push(watch("dream", "ERROR", "normal", Some(NOW - 600)));
+    let fixes = reds::split(vec![serde_json::from_str(
+        r#"{"slug":"ar-9","red":"watch nightly","queued":"2025-11-03T10:00:00Z","outcome":"fixing","pr":"Kblack0610-lab/.dotfiles#1170","pr_url":"https://github.com/Kblack0610-lab/.dotfiles/pull/1170"}"#,
+    )
+    .unwrap()]);
+    join(&infra(&[]), Ok(ws), Ok(fixes), Ok(String::new()), Ok(vec![]), NOW)
+}
+
+fn opts(now: i64) -> Opts<'static> {
+    Opts { now, ..Default::default() }
+}
+
+fn section<'a>(p: &'a [Section], id: &str) -> &'a Section {
+    p.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("no {id}"))
+}
+
+fn tables(s: &Section) -> Vec<&Table> {
+    s.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Table(t) => Some(&**t),
+            _ => None,
+        })
+        .collect()
+}
+
+fn texts(s: &Section) -> Vec<String> {
+    s.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Line { runs } => Some(runs.iter().map(|r| r.text.full()).collect::<Vec<_>>().join(" ")),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ctls(s: &Section) -> Vec<&Ctl> {
+    s.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Ctl(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+fn col<'a>(t: &'a Table, row: usize, key: &str) -> &'a Cell {
+    let i = t.cols.iter().position(|c| c.key == key).unwrap();
+    &t.rows[row].cells[i]
+}
+
+#[test]
+fn the_sections_come_in_the_layouts_order_and_page_of_builds_only_the_named() {
+    let a = sample();
+    let ids: Vec<_> = page(&a, &opts(NOW)).iter().map(|s| s.id).collect();
+    assert_eq!(ids, crate::layout::resolve("alerts").unwrap().sections);
+    let one: Vec<_> = page_of(&a, &opts(NOW), &["watches", "nope"]).iter().map(|s| s.id).collect();
+    assert_eq!(one, ["watches"], "an unknown id builds nothing");
+}
+
+#[test]
+fn firing_says_its_counts_and_each_row_opens_by_its_key() {
+    let a = sample();
+    let p = page(&a, &opts(NOW));
+    let s = section(&p, "firing");
+    let h = s.head.as_ref().unwrap();
+    assert_eq!(h.count.as_deref(), Some(a.counts.firing.to_string().as_str()));
+    assert_eq!(h.says.as_ref().unwrap().full(), "1 trip, 1 error, 0 no owner, 0 alertmanager");
+    let t = tables(s)[0];
+    assert_eq!((t.pre, t.id), ("", "al"));
+    assert_eq!(col(t, 0, "what").value, "nightly", "the trip leads");
+    let go = t.rows[0].go.as_ref().unwrap();
+    assert_eq!((go.key, go.pick.as_str()), (OPEN, key(&a.firing[0]).as_str()));
+    // negative control: nothing opened draws no words under the table.
+    assert!(texts(s).is_empty(), "{:?}", texts(s));
+}
+
+#[test]
+fn the_opened_row_reads_its_words_its_fix_and_its_watch_control() {
+    let a = sample();
+    let o = Opts { sel: Some(key(&a.firing[0])), ..opts(NOW) };
+    let p = page(&a, &o);
+    let s = section(&p, "firing");
+    assert_eq!(tables(s)[0].rows[0].kind, Kind::Sel);
+    let t = texts(s);
+    assert_eq!(t[0], "nightly");
+    assert!(t.iter().any(|l| l.contains("the nightly on main")), "{t:?}");
+    assert!(t.iter().any(|l| l.contains("read the run")), "{t:?}");
+    assert!(t.contains(&"PlayMode 2 failed".to_string()), "{t:?}");
+    let w = ctls(s);
+    assert_eq!((w[0].ctl, w[0].target.as_str()), ("watch", "nightly"));
+    assert_eq!(w[0].arg, "Kblack0610-lab/.dotfiles#1170", "Resolve is filled with the fix PR");
+}
+
+#[test]
+fn a_bare_red_says_no_watch_file_says_more_and_a_gone_key_opens_nothing() {
+    let mut a = sample();
+    a.firing.push(Alert {
+        what: Shown::note("item x"),
+        source: "red_now".into(),
+        ..Default::default()
+    });
+    let k = key(a.firing.last().unwrap());
+    let p = page(&a, &Opts { sel: Some(k), ..opts(NOW) });
+    let t = texts(section(&p, "firing"));
+    assert!(t.iter().any(|l| l == "No watch file says more: red_now reports only that it is red."), "{t:?}");
+    let p = page(&a, &Opts { sel: Some("red_now|gone|".into()), ..opts(NOW) });
+    assert!(texts(section(&p, "firing")).is_empty());
+}
+
+#[test]
+fn a_rule_row_names_its_alert_count_and_opens_to_each_alert_with_its_own_words() {
+    let mut a = sample();
+    let alert = |i: usize| Alert {
+        what: Shown::note(&format!("disk {i}")),
+        location: format!("node-{i}"),
+        about: Shown::note(&format!("own words {i}")),
+        source: ALERTMANAGER.into(),
+        ..Default::default()
+    };
+    a.firing.push(Alert {
+        what: Shown::note("DiskFull"),
+        source: ALERTMANAGER.into(),
+        pages: (0..3).map(alert).collect(),
+        ..Default::default()
+    });
+    let k = key(a.firing.last().unwrap());
+    let p = page(&a, &Opts { sel: Some(k), ..opts(NOW) });
+    let s = section(&p, "firing");
+    let t = tables(s);
+    assert_eq!(col(t[0], 2, "what").value, "DiskFull (3 alerts)");
+    let pages = t[1];
+    assert_eq!((pages.id, pages.rows.len()), ("al-pages", 3));
+    assert_eq!(col(pages, 1, "alert").more[0].text.full(), "own words 1");
+    assert_eq!(col(pages, 1, "place").value, "node-1");
+}
+
+#[test]
+fn fixes_are_a_paged_table_and_a_failed_read_is_the_sections_error() {
+    let a = sample();
+    let p = page(&a, &opts(NOW));
+    let s = section(&p, "fixes");
+    let t = tables(s)[0];
+    assert_eq!((t.pre, t.id), (FIXES, "al-f"));
+    assert_eq!(col(t, 0, "outcome").value, "Fixing");
+    assert_eq!(col(t, 0, "red").value, "watch nightly");
+    // The fpg key picks the page.
+    let mut many = sample();
+    let per = crate::layout::page_rows("fixes");
+    many.fixes = reds::split(
+        (0..per + 10)
+            .map(|i| red(&format!("ar-{i}"), "watch x", "fixing"))
+            .collect(),
+    );
+    let rows = |pg: usize| {
+        let p = page(&many, &Opts { fixes_page: pg, ..opts(NOW) });
+        tables(section(&p, "fixes"))[0].rows.len()
+    };
+    assert_eq!((rows(1), rows(2), rows(9)), (per, 10, 10), "fpg counts from 1, past the last is the last");
+    let mut bad = sample();
+    bad.fixes = Reds::default();
+    bad.errors.push(Shown::note("fleet-bench reds: timed out"));
+    let p = page(&bad, &opts(NOW));
+    let s = section(&p, "fixes");
+    assert_eq!(s.head.as_ref().unwrap().tone, Tone::Bad);
+    assert!(tables(s).is_empty(), "never an empty list that reads as all fixed");
+}
+
+#[test]
+fn watches_list_every_one_with_its_controls_and_a_held_ones_state() {
+    let mut a = sample();
+    a.watches[0].paused = true;
+    let p = page(&a, &opts(NOW));
+    let s = section(&p, "watches");
+    assert_eq!(ctls(s)[0].ctl, "sentinel");
+    let t = tables(s)[0];
+    assert_eq!(t.rows.len(), a.watches.len(), "the ok ones too");
+    assert!(col(t, 0, "state").value.starts_with("paused (was "));
+    assert_eq!(col(t, 0, "name").ctl.as_ref().unwrap().ctl, "watch");
+    let hold = col(t, 0, "quarantine").ctl.as_ref().unwrap();
+    assert_eq!(hold.ctl, "watch-hold");
+    assert!(hold.arg.split(' ').any(|f| f == "paused"), "{}", hold.arg);
+}
+
+#[test]
+fn history_shows_the_spool_and_its_flush_only_where_the_spool_is_read() {
+    let mut a = sample();
+    a.counts.history_older = 4;
+    let spool = vec![spooled(5), spooled(9)];
+    let o = Opts { pending: Some(Ok(&spool)), ..opts(NOW) };
+    let p = page(&a, &o);
+    let s = section(&p, "history");
+    let said = texts(s);
+    assert_eq!(said[0], "2 pages waiting for ntfy");
+    assert!(said[1].starts_with("+4 older on "), "{said:?}");
+    assert_eq!((ctls(s)[0].ctl, ctls(s)[0].arg.as_str()), ("flush", "2"));
+    let t = tables(s);
+    assert_eq!((t[0].id, t[0].rows.len()), ("al-p", 2));
+    // negative control: the terminal reads no spool, so it draws neither the line nor the flush.
+    let p = page(&a, &opts(NOW));
+    let s = section(&p, "history");
+    assert_eq!(texts(s).len(), 1, "the older line alone");
+    assert!(ctls(s).is_empty());
+    assert_eq!(tables(s)[0].id, "al-h");
+}
+
+#[test]
+fn opts_of_reads_each_tables_own_view_keys() {
+    let q: HashMap<String, String> = [("q", "nightly"), ("fq", "x"), ("fpg", "2"), ("sel", "k")]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let o = Opts::of(&q, Ok(&[]), NOW);
+    assert_eq!(o.firing.q, "nightly");
+    assert_eq!(o.fixes.q, "x");
+    assert_eq!(o.fixes_page, 2);
+    assert_eq!(o.sel.as_deref(), Some("k"));
+    assert!(o.watches.q.is_empty(), "w has no q of its own here");
+}

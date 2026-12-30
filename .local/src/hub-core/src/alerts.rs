@@ -14,6 +14,8 @@
 //!
 //! A source that cannot be read is an error line on the tab, never an empty (green) section.
 
+pub mod page;
+
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -92,7 +94,7 @@ pub struct Alert {
     pub about: Shown,
     pub action: Shown,
     /// The watch's `where:` (a host, path or label set): with `source` and `what` it names the
-    /// row, so `/api/alerts/row` finds it by these words exactly.
+    /// row, so the page's `sel` key (`page::key`) names it by these words exactly.
     #[serde(rename = "place")]
     pub location: String,
     /// The watch's last probe output, its lines as the probe printed them.

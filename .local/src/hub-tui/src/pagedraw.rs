@@ -17,13 +17,15 @@ const METER_CELLS: usize = 10;
 
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
 /// typed into the tab's own table (pre ""), and the row a cursor sits on (a table id and the
-/// index among its rows that click).
+/// index among its rows that click). The cursor's table draws every row, since the cursor reaches
+/// each, and `at` says which output line the cursor's row is on once drawn.
 pub struct Draw<'a> {
     pub p: Palette,
     pub w: usize,
     pub open: &'a dyn Fn(&str) -> bool,
     pub typing: Option<&'a str>,
     pub cursor: Option<(&'a str, usize)>,
+    pub at: std::cell::Cell<Option<usize>>,
 }
 
 impl Draw<'_> {
@@ -174,6 +176,8 @@ impl Draw<'_> {
                 out.push(self.line(s));
             }
             Part::Table(t) => self.table(t, out),
+            // A control the web wires; the terminal reaches it by the keys its Keys part names.
+            Part::Ctl(_) => {}
             Part::Chart(c) => self.chart(c, out),
             Part::Fold { fold, name, parts } => {
                 let (mark, keys) = self.fold_keys(Some(fold));
@@ -188,18 +192,34 @@ impl Draw<'_> {
         }
     }
 
-    /// The typed or standing query of the tab's own table, on a line over it.
+    /// The state chips (the one in force in the head style) and the typed or standing query of
+    /// the tab's own table, on a line over it.
     fn query(&self, t: &Table) -> Option<Line<'static>> {
         if !t.pre.is_empty() {
             return None;
         }
-        let q = t.view.as_ref().map_or("", |v| v.q.as_str());
-        match self.typing {
-            Some(typed) => Some(Span::styled(format!("/{typed}_"), self.p.head())),
-            None if !q.is_empty() => Some(Span::raw(format!("/{q}"))),
-            None => None,
+        let v = t.view.as_ref();
+        let mut s: Vec<Span<'static>> = vec![];
+        let states = v.map_or(&[][..], |v| v.states.as_slice());
+        if states.len() > 1 {
+            let on = v.map_or("", |v| v.state.as_str());
+            for (i, c) in states.iter().enumerate() {
+                let hue = c.tone.map_or_else(Style::new, |l| self.style(Tone::level(l)));
+                let lit = if i == 0 { on.is_empty() } else { on == c.state };
+                s.push(Span::styled(
+                    format!("{}{} {}", if i == 0 { "" } else { "  " }, c.state, c.n),
+                    if lit { hue.patch(self.p.head()) } else { hue },
+                ));
+            }
         }
-        .map(|s| self.line(vec![s]))
+        let bar = if s.is_empty() { "" } else { " | " };
+        let q = v.map_or("", |v| v.q.as_str());
+        match self.typing {
+            Some(typed) => s.push(Span::styled(format!("{bar}/{typed}_"), self.p.head())),
+            None if !q.is_empty() => s.push(Span::raw(format!("{bar}/{q}"))),
+            None => {}
+        }
+        (!s.is_empty()).then(|| self.line(s))
     }
 
     fn table(&self, t: &Table, out: &mut Vec<Line<'static>>) {
@@ -210,19 +230,32 @@ impl Draw<'_> {
             }
             return;
         }
-        let shown = t.rows.len().min(FOLD_ROWS);
         let cursor = self.cursor.filter(|(id, _)| *id == t.id).map(|(_, i)| i);
+        let shown = if cursor.is_some() {
+            t.rows.len()
+        } else {
+            t.rows.len().min(FOLD_ROWS)
+        };
         let mut clicks = 0;
+        let mut hit = None;
         let rows = t.rows[..shown]
             .iter()
-            .map(|r| {
+            .enumerate()
+            .map(|(i, r)| {
                 let on = r.go.is_some() && {
                     clicks += 1;
                     cursor == Some(clicks - 1)
                 };
+                if on {
+                    hit = Some(i);
+                }
                 self.cells(r, on)
             })
             .collect();
+        // The header is the first line the table draws, then one line a row.
+        if let Some(i) = hit {
+            self.at.set(Some(out.len() + 1 + i));
+        }
         let mut keep: Vec<usize> = (0..t.cols.len()).collect();
         keep.sort_by_key(|&i| (i != 0, t.cols[i].drop));
         let mark = t
@@ -272,6 +305,9 @@ impl Draw<'_> {
                     let pc = |f: f64| (f.clamp(0.0, 1.0) * 100.0).round() as u32;
                     let (on, off) = bar(Some(pc(m.frac)), m.mark.map(pc), METER_CELLS);
                     text = format!("[{on}{off}] {text}");
+                }
+                for m in &c.more {
+                    text = format!("{text}  {}", m.text.full());
                 }
                 if i == 0 && (r.depth > 0 || r.opens.is_some()) {
                     let mark = match r.opens {
