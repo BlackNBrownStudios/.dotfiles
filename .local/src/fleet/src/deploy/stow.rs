@@ -1,7 +1,8 @@
 //! The relative link stow writes (stow-link.sh) and the crate links of `.local/bin` (crate-links.sh).
 
 use super::{basename, dirname, is_link, link_text, phys_dir};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// The text of the relative link stow writes at `link` for `src`: up from link's physical dir to
 /// the longest common prefix, then down to src. None when either parent dir does not resolve.
@@ -50,6 +51,99 @@ pub fn crate_target(text: &str) -> bool {
         && text
             .strip_prefix("../")
             .is_some_and(|r| r.contains("/target/release/"))
+}
+
+/// The built binary a crate link's text names under `checkout`.
+pub fn link_path(checkout: &Path, t: &str) -> PathBuf {
+    checkout.join(".local").join(t.trim_start_matches("../"))
+}
+
+/// "(name, built path)" per link the checkout has in `.local/bin` into a crate's build, built or
+/// not (crate-links.sh's crate_links), sorted by name.
+pub fn crate_links(checkout: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(checkout.join(".local/bin")) else {
+        return Vec::new();
+    };
+    let mut v: Vec<(String, PathBuf)> = rd
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                return None;
+            }
+            let t = std::fs::read_link(e.path()).ok()?;
+            let t = t.to_string_lossy();
+            crate_target(&t).then(|| (name, link_path(checkout, &t)))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// Give `to` a working build of each of its crate links (crate-links.sh's crate_borrow, whose twin
+/// tests/fail-before.sh keeps in bash). A build whose `--version` exits 0 fits its checkout's bash
+/// (the front's contract, which fleet-node ready reads too) and is kept; any other, or none, is
+/// replaced by a copy of `from`'s. A copy, never a link: the front finds its bash entry from its own
+/// canonical path, so the copy runs `to`'s bash. Names each tool it could not give a working build on
+/// stderr (no build in `from`, a failed copy, or a copy whose --version refuses, as when `from`'s
+/// build predates `to`'s bash) and returns false.
+pub fn crate_borrow(from: &Path, to: &Path) -> bool {
+    let version = |bin: &Path| {
+        crate::output(
+            Command::new(bin)
+                .arg("--version")
+                .stdin(Stdio::null())
+                .stderr(Stdio::piped()),
+        )
+    };
+    let mut all = true;
+    for (name, built) in crate_links(to) {
+        if version(&built).is_ok_and(|o| o.status.success()) {
+            continue;
+        }
+        let Ok(rel) = built.strip_prefix(to) else {
+            continue;
+        };
+        let src = from.join(rel);
+        if !src.is_file() {
+            eprintln!(
+                "crate_borrow: {name}: {} has no build to copy",
+                from.display()
+            );
+            all = false;
+            continue;
+        }
+        // Through a temp name and a rename, so a binary a process still runs is replaced, never
+        // written into.
+        let tmp = PathBuf::from(format!("{}.borrow.{}", built.display(), std::process::id()));
+        let copied = built
+            .parent()
+            .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+            && std::fs::copy(&src, &tmp).is_ok()
+            && std::fs::rename(&tmp, &built).is_ok();
+        if !copied {
+            let _ = std::fs::remove_file(&tmp);
+            eprintln!("crate_borrow: {name}: could not copy {}", src.display());
+            all = false;
+            continue;
+        }
+        match version(&built) {
+            Ok(o) if o.status.success() => {}
+            o => {
+                let out = o.map_or_else(
+                    |e| e.to_string(),
+                    |o| {
+                        let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+                        s.push_str(&String::from_utf8_lossy(&o.stderr));
+                        s.trim_end().replace('\n', "; ")
+                    },
+                );
+                eprintln!("crate_borrow: {name}: the copy's --version refused: {out}");
+                all = false;
+            }
+        }
+    }
+    all
 }
 
 /// `path` in `checkout` is a crate link: `.local/bin/<name>`, a link into a crate's build.

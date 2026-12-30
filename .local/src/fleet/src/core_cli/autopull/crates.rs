@@ -1,34 +1,13 @@
 //! The checkout's Cargo workspace and the links it tracks into its build, as the steps read them on
 //! disk or at a rev. The bash twin is `.local/lib/crate-links.sh`, which the pull and build (bootstrap)
-//! keep; this reads the same files by the same rules.
+//! keep; this reads the same files by the same rules. The on-disk scan, [`crate_links`], lives in
+//! `deploy::stow` with the link's shape, where `wt prepare`'s borrow reads it too.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::deploy::stow::crate_target;
-
-/// The built binary a crate link's text names under `checkout`.
-fn link_path(checkout: &Path, t: &str) -> PathBuf {
-    checkout.join(".local").join(t.trim_start_matches("../"))
-}
-
-/// "(name, built path)" per link the checkout has in `.local/bin` into a crate's build (crate_links).
-pub(super) fn crate_links(checkout: &Path) -> Vec<(String, PathBuf)> {
-    super::entries(&checkout.join(".local/bin"), false)
-        .into_iter()
-        .filter_map(|l| {
-            let t = std::fs::read_link(&l).ok()?;
-            let t = t.to_string_lossy();
-            if !crate_target(&t) {
-                return None;
-            }
-            Some((
-                l.file_name()?.to_string_lossy().into_owned(),
-                link_path(checkout, &t),
-            ))
-        })
-        .collect()
-}
+pub(super) use crate::deploy::stow::crate_links;
+use crate::deploy::stow::{crate_target, link_path};
 
 /// [`crate_links`] for the links `rev` tracks, whatever is checked out (crate_links_at).
 pub(super) fn crate_links_at(checkout: &Path, rev: &str) -> Vec<(String, PathBuf)> {

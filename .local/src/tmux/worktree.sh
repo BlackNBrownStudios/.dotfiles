@@ -97,8 +97,6 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
 # shellcheck source=../../lib/agent-units.sh
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
-# shellcheck source=../../lib/crate-links.sh
-. "${SELF%/*}/../../lib/crate-links.sh" || exit 1         # crate_borrow, for wt_prepare
 # shellcheck source=../../lib/agent-store.sh
 . "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, the archive and spin-down stores
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
@@ -131,13 +129,12 @@ WT_LOG="${WT_LOG:-$(store_dir wt)/done.log}" || exit 2
 # Where `new` takes its per-repo lock. Prefix+F runs in the background now, so nothing
 # serializes two presses any more; without the lock both pick the same slot.
 WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
-# Where a new pane's command waits for the pane to read it (wt_pane_cmd).
-WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
 # What `agent-core wt` reads: the server wt's calls go to, the slot claims (a claim of this run,
-# WT_SELF_PID, is not another `wt new` preparing it) and the prefix that tells wt's own lock.
-export WT_SERVER WT_LOCK_DIR WT_HOLD_REASON WT_ROOT WT_PROJECT_MAP WT_SELF_PID=$$
+# WT_SELF_PID, is not another `wt new` preparing it), the prefix that tells wt's own lock, and this
+# script, which a pane `wt new` opens runs as `_prepare`.
+export WT_SERVER WT_LOCK_DIR WT_HOLD_REASON WT_ROOT WT_PROJECT_MAP WT_SELF_PID=$$ WT_SELF="$SELF"
 
 # wt_repo_lock <repo> -- hold the `wt new` lock of <repo> until exit (or until its slot claim), or die.
 wt_repo_lock() {
@@ -145,19 +142,11 @@ wt_repo_lock() {
   # shellcheck disable=SC2064 # expand <repo> now: the caller's copy is local
   trap "agent-core wt repo-unlock $(printf %q "$1")" EXIT
 }
-# wt_pane_cmd <cmd> -- set WT_PANE_RUN to the short command a new pane runs for <cmd> and WT_PANE_FILE to the file
-# it reads (`agent-core wt pane-cmd`), both empty for an empty <cmd>. Not a $(...): the caller's cleanup needs the file.
-wt_pane_cmd() {
-  { read -r WT_PANE_RUN; read -r WT_PANE_FILE; } < <(printf %s "$1" | agent-core wt pane-cmd "$WT_CMD_DIR")
-  [ -z "$1" ] || [ -n "$WT_PANE_FILE" ]
-}
 
 # The functions live in parts by concern in .local/src/tmux/lib/worktree-*.sh; this file keeps the usage text, the globals, the picker and the verb dispatch.
 WT_LIB="${SELF%/*}/lib"
 # shellcheck source=lib/worktree-fetch.sh
 . "$WT_LIB/worktree-fetch.sh" || exit 1     # wt_fetch_pruned, wt_work_reason_fetched; the repo plumbing, tmux state and eligibility are `agent-core wt`
-# shellcheck source=lib/worktree-new.sh
-. "$WT_LIB/worktree-new.sh" || exit 1       # wt_ensure_session, cmd_new, wt_prepare, cmd_prepare
 # shellcheck source=lib/worktree-reap.sh
 . "$WT_LIB/worktree-reap.sh" || exit 1      # wt_land, wt_reap, cmd_reap, cmd_revive
 # shellcheck source=lib/worktree-archive.sh
@@ -203,13 +192,14 @@ cmd_pick() {
 # ── Dispatch ─────────────────────────────────────────────────────────────────
 case "${1:-}" in
 --list) agent-core wt list ;;
+# `new` is agent-core's; exec, so the locks it takes are held as this run's pid (WT_SELF_PID).
 new)
   shift
-  cmd_new "$@"
+  exec agent-core wt new "$@"
   ;;
 _prepare)
   shift
-  cmd_prepare "$@"
+  exec agent-core wt prepare-pane "$@"
   ;;
 done)
   shift

@@ -444,7 +444,7 @@ Measured on unity-core-playground (5k files in the main tree; `External/asset-li
 | 9 | `git lfs checkout -- <changed files>` in submodules that moved | pane | 0.07s for a real LFS file (a bare `lfs checkout` scanned the whole tree: 20s+, #456 #460) |
 | 10 | delete the old merged branch, `wt: ready.` | pane | instant |
 
-Steps 5 to 10 are `wt_prepare`/`agent-core wt recycle`; a fresh slot replaces 6 to 9 with `git worktree add`. Before these fixes a recycle took 30s or more, nearly all of it step 9; the last full trace measured 7.6s with step 8 at 3.1s, which #474 then removed.
+Steps 5 to 10 are `agent-core wt prepare` (`.local/src/fleet/src/wt/new.rs`) and `agent-core wt recycle`; a fresh slot replaces 6 to 9 with `git worktree add`. Before these fixes a recycle took 30s or more, nearly all of it step 9; the last full trace measured 7.6s with step 8 at 3.1s, which #474 then removed.
 
 The git and git-lfs behaviour these steps are built around, none of it obvious:
 
@@ -480,13 +480,11 @@ s=$(date +%s%3N); c=$(agent-core wt slot-candidates "$repo" "$main"); echo "scan
 s=$(date +%s%3N); agent-core wt next-slot "$repo" "$main" -- $c; echo "under the lock $(( $(date +%s%3N)-s ))ms"'
 ```
 
-The slow half, with a timestamp on every command. This really recycles the slot you name, so pick an idle one (`agent-core wt next-slot` says which):
+The slow half, with git's own timing of every git command it runs. This really recycles the slot you name, so pick an idle one (`agent-core wt next-slot` says which); `SHELL=true` ends it where the pane would become a shell:
 
 ```bash
-bash -c 'source ~/.dotfiles/.local/src/tmux/worktree.sh
-exec 9>/tmp/prepare.log; BASH_XTRACEFD=9; PS4="+\${EPOCHREALTIME} "; set -x
-wt_prepare "$PWD" ~/.worktrees/<repo>-agent-N N recycle'
-awk '{t=substr($1,2); if (p!="") printf "%7.2fs  %s\n", t-pt, p; pt=t; $1=""; p=substr($0,1,120)}' /tmp/prepare.log | sort -rn | head
+SHELL=true GIT_TRACE2_PERF=/tmp/prepare.log wt _prepare "$PWD" ~/.worktrees/<repo>-agent-N N recycle
+grep -E '\| (start|exit) +\|' /tmp/prepare.log   # each git's argv, then its exit with the seconds it took (6th column)
 ```
 
 Under zsh, write `${c}` rather than `$c` before a colon in a refspec: `$c:r` is a zsh filename modifier and silently mangles `"+$c:refs/..."`.

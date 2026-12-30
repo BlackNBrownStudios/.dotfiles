@@ -118,7 +118,6 @@
 .local/src/store-sync/twins.sh 194
 .local/src/tmux/lib/worktree-archive.sh 190
 .local/src/tmux/lib/worktree-done.sh 192
-.local/src/tmux/lib/worktree-new.sh 160
 .local/src/tmux/lib/worktree-orphans.sh 118
 .local/src/tmux/lib/worktree-reap.sh 139
 .local/src/tmux/panel-lib.sh 139

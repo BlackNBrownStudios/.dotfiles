@@ -1,6 +1,6 @@
 //! `wt new` puts an idle worktree on a new branch: [`recycle`]. Ported from worktree-rows.sh's
 //! wt_recycle and wt_fill_unfilled (P7c, ar-12271). Network git calls run over the caller's
-//! credentials: worktree-new.sh runs this verb under `host_creds`, which sets the git config env.
+//! credentials: [`super::new::prepare`] runs this verb under `forge-pr creds` (host_creds), which sets the git config env.
 
 use super::repo::{self, stamp_now};
 use super::state::{self, PANEL};
@@ -58,7 +58,7 @@ fn fill_unfilled(path: &str, heads: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Take each new submodule commit from the MAIN checkout's copy first. `wt_prepare`'s fetch already
+/// Take each new submodule commit from the MAIN checkout's copy first. `new::prepare`'s fetch already
 /// brought it there (git fetches submodules on demand when a pointer moves), but every worktree has its
 /// own submodule store, so `update` went back to the network for it: ~1s of ssh to github for
 /// unity-core, against 8ms locally. Anything the main copy lacks is left to `update`.

@@ -160,7 +160,7 @@ wt_archive_tree() {
   # lock was refused above, and wt's own hold comes off here.
   git -C "$main" worktree unlock "$path" 2>/dev/null || :
   out=$(git -C "$main" worktree remove --force "$path" 2>&1) ||
-    { wt_hold "$path"; panel_fail "kept $name (bundle kept at $file): git worktree remove refused: $out"; return 2; }
+    { agent-core wt hold "$path"; panel_fail "kept $name (bundle kept at $file): git worktree remove refused: $out"; return 2; }
   [ -z "$branch" ] || git -C "$main" branch -D "$branch" >/dev/null 2>&1 || :
   printf 'archived %s to %s\n' "$name" "$file"
 }
@@ -261,7 +261,7 @@ wt_revive_bundle() {
   host_creds git -C "$path" restore --source="$snap" --worktree -- . || panel_warn "could not put back the uncommitted work; it is commit $snap"
   touch -- "$file"
   agent-core wt heal-submodule-urls "$path"
-  wt_hold "$path"
+  agent-core wt hold "$path"
   printf 'revived %s from %s on %s\n' "$name" "$file" "${branch:-a detached HEAD}"
 }
 # Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

@@ -521,7 +521,7 @@ fn tool_needs(c: &Ctx) -> Vec<String> {
     }
     // Each crate link (agent-queue, the fleet crate's front): stow links it and autopull builds it.
     // Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
-    for name in crate_links(&c.dotfiles) {
+    for (name, _) in crate::deploy::stow::crate_links(&c.dotfiles) {
         let bin = c.under_home(&format!(".local/bin/{name}"));
         if !is_exec(&bin) {
             v.push(format!("{name} is not built here, so ~/.local/bin/{name} dangles: dotfiles-autopull builds it (cargo build --release)"));
@@ -536,28 +536,6 @@ fn tool_needs(c: &Ctx) -> Vec<String> {
             ));
         }
     }
-    v
-}
-
-/// The names of the links the checkout tracks in .local/bin into a crate's release build (crate-links.sh's
-/// crate_links): a link whose text is ../<dir>/target/release/<bin>, built or not.
-fn crate_links(dotfiles: &Path) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dotfiles.join(".local/bin")) else {
-        return Vec::new();
-    };
-    let mut v: Vec<String> = rd
-        .flatten()
-        .filter_map(|e| {
-            let t = std::fs::read_link(e.path()).ok()?.display().to_string();
-            let inside = t.strip_prefix("../")?;
-            let ok = !t.starts_with("../../")
-                && inside
-                    .split_once("/target/release/")
-                    .is_some_and(|(d, b)| !d.is_empty() && !b.is_empty());
-            ok.then(|| e.file_name().to_string_lossy().into_owned())
-        })
-        .collect();
-    v.sort();
     v
 }
 

@@ -27,12 +27,16 @@
 //! - `slot-candidates <repo> <main>`, `next-slot <repo> <main> [-- <candidate>...]` (`N TAB fresh|recycle`)
 //! - `recycle <path> <n> <base>`; `agent-world [<session>]`, `focus <session>`, `pane-cmd <dir>` (the
 //!   command on stdin; prints the pane's command and its file), `run <file>`
+//! - `new [-c <dir>] [--server <name>] [--detach] [--claude] [--host <worker>] [--base <commit>]`: `wt new`,
+//!   which worktree.sh execs; `prepare <main> <path> <n> <recycle|fresh> [<commit>]`: its slow half, the
+//!   fetch and the cut; `prepare-pane <main> <path> <n> <kind> [<cmd>] [<commit>]`: the first pane of a
+//!   session `new` opened inside tmux (`wt _prepare`); `hold <path>`, `ensure-session <name> <dir>`
 
 use super::{print_lines, usage};
 use crate::wt::merged::{self, Scan};
 use crate::wt::repo::{self, Masks};
 use crate::wt::state::{self, Work};
-use crate::wt::{pane, recycle, rows, slots};
+use crate::wt::{new, pane, recycle, rows, slots};
 
 fn yes(b: bool) -> i32 {
     i32::from(!b)
@@ -60,7 +64,8 @@ const USAGE: &str =
      current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
      await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state, gc-states, list, \
      preview, scan-repos, worktrees-of, lock, unlock, repo-lock, repo-unlock, slot-take, slot-claim, slot-drop, \
-     slot-claimed, slot-candidates, next-slot, recycle, agent-world, focus, pane-cmd or run, with their arguments";
+     slot-claimed, slot-candidates, next-slot, recycle, agent-world, focus, pane-cmd, run, new, prepare, prepare-pane, \
+     hold or ensure-session, with their arguments";
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -114,6 +119,17 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
+        ["new", rest @ ..] => new::new(rest),
+        ["prepare", m, p, n, k] => yes(new::prepare(m, p, n, k, "")),
+        ["prepare", m, p, n, k, pin] => yes(new::prepare(m, p, n, k, pin)),
+        ["prepare-pane", m, p, n, k] => new::pane(m, p, n, k, "", ""),
+        ["prepare-pane", m, p, n, k, cmd] => new::pane(m, p, n, k, cmd, ""),
+        ["prepare-pane", m, p, n, k, cmd, pin] => new::pane(m, p, n, k, cmd, pin),
+        ["hold", p] => {
+            new::hold(p);
+            0
+        }
+        ["ensure-session", name, dir] => yes(new::ensure_session(name, dir)),
         _ => state_verb(&a)
             .or_else(|| rows_verb(&a))
             .unwrap_or_else(|| usage(USAGE)),

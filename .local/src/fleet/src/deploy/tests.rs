@@ -6,7 +6,7 @@
 
 use super::ignore::Ignore;
 use super::skills::relative_to;
-use super::stow::{crate_target, link_text_for};
+use super::stow::{crate_borrow, crate_links, crate_target, link_text_for};
 use std::path::Path;
 
 fn ign(pats: &[&str]) -> Ignore {
@@ -208,4 +208,64 @@ fn the_live_public_list_leaves_the_desktop_configs_to_deploy() {
             );
         }
     }
+}
+
+/// A checkout at `dir` with one crate link, `.local/bin/tool -> ../src/target/release/tool`.
+fn crate_checkout(dir: &Path) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir.join(".local/bin")).unwrap();
+    std::os::unix::fs::symlink("../src/target/release/tool", dir.join(".local/bin/tool")).unwrap();
+    dir.join(".local/src/target/release/tool")
+}
+
+/// A front stub at `p` that prints `name` and exits `rc` on `--version`.
+fn build(p: &Path, name: &str, rc: i32) {
+    use std::os::unix::fs::PermissionsExt;
+    crate::test_util::write(
+        p,
+        &format!("#!/bin/sh\n[ \"$1\" = --version ] && exit {rc}\necho {name}\n"),
+    );
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn crate_borrow_keeps_a_build_that_runs_and_replaces_one_that_does_not() {
+    let s = crate::test_util::Scratch::new("crate-borrow");
+    let (main, tree) = (s.0.join("main"), s.0.join("tree"));
+    let main_bin = crate_checkout(&main);
+    let tree_bin = crate_checkout(&tree);
+    assert_eq!(
+        crate_links(&tree),
+        vec![("tool".to_string(), tree_bin.clone())]
+    );
+    // NEGATIVE CONTROL: no build in the main checkout to copy fails the call.
+    assert!(!crate_borrow(&main, &tree));
+    build(&main_bin, "main-build", 0);
+    assert!(crate_borrow(&main, &tree), "a missing build is copied");
+    assert!(!tree_bin.is_symlink(), "a copy, never a link");
+    assert!(std::fs::read_to_string(&tree_bin)
+        .unwrap()
+        .contains("main-build"));
+    build(&tree_bin, "own-build", 0);
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        std::fs::read_to_string(&tree_bin)
+            .unwrap()
+            .contains("own-build"),
+        "a build that runs is kept"
+    );
+    build(&tree_bin, "stale-build", 3);
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        std::fs::read_to_string(&tree_bin)
+            .unwrap()
+            .contains("main-build"),
+        "a refused build is replaced"
+    );
+    // NEGATIVE CONTROL: a main build that does not fit the tree either is copied and fails the call.
+    build(&main_bin, "skewed-build", 3);
+    build(&tree_bin, "stale-build", 3);
+    assert!(!crate_borrow(&main, &tree));
+    assert!(std::fs::read_to_string(&tree_bin)
+        .unwrap()
+        .contains("skewed-build"));
 }
