@@ -55,10 +55,6 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
     Ok(rc)
 }
 
-fn col(r: &[String], i: usize) -> &str {
-    r.get(i).map_or("", String::as_str)
-}
-
 fn text_view(cx: &Cx, lines: &[String], mut rows: Vec<Vec<String>>) {
     let dash = |s: &str| {
         if s.is_empty() {
@@ -88,14 +84,14 @@ fn text_view(cx: &Cx, lines: &[String], mut rows: Vec<Vec<String>>) {
     }
     let n = |s: &str| s.parse::<f64>().unwrap_or(0.0);
     rows.sort_by(|a, b| {
-        col(a, 0)
-            .cmp(col(b, 0))
-            .then(n(col(a, 2)).total_cmp(&n(col(b, 2))))
+        crate::nth(a, 0)
+            .cmp(crate::nth(b, 0))
+            .then(n(crate::nth(a, 2)).total_cmp(&n(crate::nth(b, 2))))
     });
     println!();
     println!("schedule ({}):", cx.paths.overrides.display());
     for r in &rows {
-        let (k, v, f, u, by) = (col(r, 0), col(r, 1), col(r, 2), col(r, 3), col(r, 4));
+        let (k, v, f, u, by) = (crate::nth(r, 0), crate::nth(r, 1), crate::nth(r, 2), crate::nth(r, 3), crate::nth(r, 4));
         if u.is_empty() {
             println!("  {k} {v} standing, since {}, by {by}", at(f));
         } else {
@@ -194,8 +190,8 @@ fn setting(l: &str, m: &Value) -> Value {
 /// One `schedule[]` entry: an override row, its state against `now` and whether a window of its key
 /// is in force (which shadows a standing row).
 fn scheduled(r: &[String], now: f64, windowed: bool, m: &Value) -> Value {
-    let (k, until) = (col(r, 0), num(col(r, 3)));
-    let from = num(col(r, 2));
+    let (k, until) = (crate::nth(r, 0), num(crate::nth(r, 3)));
+    let from = num(crate::nth(r, 2));
     let state = if until == Value::Null {
         if windowed {
             "shadowed"
@@ -210,10 +206,10 @@ fn scheduled(r: &[String], now: f64, windowed: bool, m: &Value) -> Value {
     let ty = m.at("type").as_str().unwrap_or("").to_string();
     Value::obj(vec![
         ("key", json::text(k)),
-        ("value", typed(col(r, 1), &ty)),
+        ("value", typed(crate::nth(r, 1), &ty)),
         ("from", from),
         ("until", until),
-        ("by", json::text(col(r, 4))),
+        ("by", json::text(crate::nth(r, 4))),
         ("state", json::text(state)),
     ])
 }
@@ -242,7 +238,7 @@ fn json_view(cx: &Cx, lines: &[String], rows: Vec<Vec<String>>) -> Result<Value,
     let now = cx.now as f64;
     let schedule: Vec<Value> = rows
         .iter()
-        .map(|r| scheduled(r, now, windowed(col(r, 0)), &meta(col(r, 0))))
+        .map(|r| scheduled(r, now, windowed(crate::nth(r, 0)), &meta(crate::nth(r, 0))))
         .collect();
     let schedule = json::sort_by(schedule, |v| {
         Value::Arr(vec![v.at("key").clone(), v.at("from").clone()])

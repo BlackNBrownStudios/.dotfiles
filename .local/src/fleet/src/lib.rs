@@ -213,6 +213,23 @@ pub(crate) fn env_set(name: &str) -> Option<String> {
     Some(var(name)).filter(|v| !v.is_empty())
 }
 
+/// A whole number from the environment, `default` when unset or not a number.
+pub(crate) fn env_i64(name: &str, default: i64) -> i64 {
+    env_set(name)
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+/// `s` as a count when it is all ASCII digits, none when empty or anything else.
+pub(crate) fn count(s: &str) -> Option<i64> {
+    agent_core::digits(s).then(|| s.parse().ok()).flatten()
+}
+
+/// Item `i` of a row or an argv, empty past its last, as a bash function reads `$i`.
+pub(crate) fn nth(row: &[String], i: usize) -> &str {
+    row.get(i).map_or("", String::as_str)
+}
+
 /// The first executable `name` on PATH, as `command -v` finds it.
 pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH")?;

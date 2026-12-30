@@ -96,25 +96,19 @@ struct Knobs {
     reserve_callers: String,
 }
 
-fn knob(k: &str, default: i64) -> i64 {
-    crate::env_set(k)
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(default)
-}
-
 impl Knobs {
     fn from_env() -> Knobs {
         Knobs {
-            budget_stale_s: knob("GH_BUDGET_STALE_S", 30),
-            retry_tries: knob("GH_RETRY_TRIES", 4),
+            budget_stale_s: crate::env_i64("GH_BUDGET_STALE_S", 30),
+            retry_tries: crate::env_i64("GH_RETRY_TRIES", 4),
             retry_err: crate::var_or("GH_RETRY_ERR", RETRY_ERR),
-            retry_base_s: knob("GH_RETRY_BASE_S", 2),
-            retry_cap_s: knob("GH_RETRY_CAP_S", 10),
+            retry_base_s: crate::env_i64("GH_RETRY_BASE_S", 2),
+            retry_cap_s: crate::env_i64("GH_RETRY_CAP_S", 10),
             rate_err: crate::var_or("GH_RATE_ERR", RATE_ERR),
-            rate_tries: knob("GH_RATE_TRIES", 3),
-            rate_pause_s: knob("GH_RATE_PAUSE_S", 60),
-            rate_wait_cap_s: knob("GH_RATE_WAIT_CAP_S", 3600),
-            rate_jitter_s: knob("GH_RATE_JITTER_S", 20),
+            rate_tries: crate::env_i64("GH_RATE_TRIES", 3),
+            rate_pause_s: crate::env_i64("GH_RATE_PAUSE_S", 60),
+            rate_wait_cap_s: crate::env_i64("GH_RATE_WAIT_CAP_S", 3600),
+            rate_jitter_s: crate::env_i64("GH_RATE_JITTER_S", 20),
             reserve_callers: crate::var_or("GH_RESERVE_CALLERS", RESERVE_CALLERS),
         }
     }
@@ -135,16 +129,6 @@ fn has(pat: &str, text: &[u8]) -> bool {
 
 fn contains(text: &[u8], what: &str) -> bool {
     text.windows(what.len()).any(|w| w == what.as_bytes())
-}
-
-fn numeric(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
-}
-
-fn arg(args: &[String], i: usize) -> &str {
-    args.get(i).map(String::as_str).unwrap_or("")
 }
 
 /// Wait `s` seconds: the one sleep of gh and gh-run-wait. `GH_SLEEP` is a test's program run with them in its
@@ -292,7 +276,7 @@ fn app_kind(args: &[String]) -> bool {
         }
         json |= a == "--json" || a.starts_with("--json=");
     }
-    match (arg(args, 0), arg(args, 1)) {
+    match (crate::nth(args, 0), crate::nth(args, 1)) {
         ("run", "list" | "view" | "download")
         | ("pr", "checks" | "diff")
         | ("workflow", "list" | "view")
@@ -404,7 +388,7 @@ fn route_owner(args: &[String]) -> Option<String> {
     if !app_kind(args) {
         return None;
     }
-    let api = arg(args, 0) == "api";
+    let api = crate::nth(args, 0) == "api";
     let n = named(args, if api { 1 } else { 2 })?;
     let repo = if api { api_repo(&n)? } else { n.repo };
     if repo.is_empty() {
@@ -505,8 +489,8 @@ fn parent_of(pid: u32) -> Option<u32> {
 /// The command line with bodies, fields and headers blanked, and only the subcommand of secret,
 /// variable and auth: the log must not keep a secret for a week.
 fn redact(args: &[String]) -> String {
-    if matches!(arg(args, 0), "secret" | "variable" | "auth") {
-        return format!("{} {}", arg(args, 0), arg(args, 1));
+    if matches!(crate::nth(args, 0), "secret" | "variable" | "auth") {
+        return format!("{} {}", crate::nth(args, 0), crate::nth(args, 1));
     }
     let mut out = Vec::new();
     let mut skip = false;
@@ -539,7 +523,7 @@ fn redact(args: &[String]) -> String {
 
 /// The call only reads: the routable reads, `repo view`, `search`, and a GET `gh api`.
 fn is_read(args: &[String]) -> bool {
-    match (arg(args, 0), arg(args, 1)) {
+    match (crate::nth(args, 0), crate::nth(args, 1)) {
         ("run", "list" | "view" | "download")
         | ("pr", "list" | "view" | "checks" | "diff")
         | ("issue", "list" | "view")
@@ -768,9 +752,9 @@ impl Gh {
             let t = std::fs::read_to_string(&f).ok()?;
             let w: Vec<String> = t.split_whitespace().map(String::from).collect();
             Some((
-                arg(&w, 0).to_string(),
-                arg(&w, 1).to_string(),
-                arg(&w, 2).parse::<i64>().unwrap_or(0),
+                crate::nth(&w, 0).to_string(),
+                crate::nth(&w, 1).to_string(),
+                crate::nth(&w, 2).parse::<i64>().unwrap_or(0),
             ))
         };
         let (mut rem, mut reset, at) = read().unwrap_or(("-".into(), "-".into(), 0));
@@ -810,14 +794,14 @@ impl Gh {
         if !is_read(&self.args) || self.args.iter().any(|a| a == "rate_limit") {
             return false; // rate_limit: the free probe that shows the reset
         }
-        if arg(&self.args, 0) == "search" {
+        if crate::nth(&self.args, 0) == "search" {
             return false; // spends the search and GraphQL buckets, never the core one this guards
         }
         if std::io::stdin().is_terminal() && self.stdout_tty {
             return false; // the human never waits, so never pays for the reading either
         }
         let (rem, reset) = self.budget_left();
-        let (Some(rem), Some(reset)) = (numeric(&rem), numeric(&reset)) else {
+        let (Some(rem), Some(reset)) = (crate::count(&rem), crate::count(&reset)) else {
             return false;
         };
         // GH_BUDGET_RESERVE (lib/gh-budget.sh, its one home, shared with fleet-assess): calls left
@@ -825,7 +809,7 @@ impl Gh {
         // number defers nothing, and says why on stderr.
         let reserve = crate::env_set("GH_BUDGET_RESERVE")
             .unwrap_or_else(agent_core::shlib::gh_budget_reserve);
-        let Some(reserve) = numeric(&reserve) else {
+        let Some(reserve) = crate::count(&reserve) else {
             eprintln!("gh: GH_BUDGET_RESERVE is not a whole number; no read waits for the reset");
             return false;
         };
@@ -847,7 +831,7 @@ impl Gh {
         (self.k.retry_tries > 1 || self.k.rate_tries > 1)
             && !self.stdout_tty
             && is_read(&self.args)
-            && arg(&self.args, 1) != "download"
+            && crate::nth(&self.args, 1) != "download"
             && !self.args.iter().any(|a| {
                 matches!(
                     a.as_str(),
@@ -961,7 +945,7 @@ impl Gh {
         let t = std::fs::read_to_string(self.spent_file(okey, bkt)).unwrap_or_default();
         let mut w = t.lines().next().unwrap_or("").split_whitespace();
         let (reset, p) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
-        match numeric(reset) {
+        match crate::count(reset) {
             Some(r) if r > now() => {
                 self.spent_reset = Some(r);
                 self.spent_pause = (!p.is_empty()).then(|| p.to_string());
@@ -1047,7 +1031,7 @@ impl Gh {
     /// (ar-11280: day-log's nightly).
     fn app_wait(&self) {
         let until = crate::var("GH_APP_WAIT_UNTIL");
-        let Some(until) = numeric(&until).filter(|_| until.len() <= 12) else {
+        let Some(until) = crate::count(&until).filter(|_| until.len() <= 12) else {
             return;
         };
         let Some(reset) = self.spent_reset.filter(|r| *r <= until) else {
@@ -1299,8 +1283,8 @@ fn run(gh: &mut Gh) -> i32 {
     // and trust any entry that exists, so one interrupted write failed that run for every later reader
     // ("zip: not a valid zip file"). fleet-bench's hold read, hub-core's job log and ci-failures each
     // keep their own copy of what they read, so gh's copy was never reused.
-    if arg(&gh.args, 0) == "run"
-        && arg(&gh.args, 1) == "view"
+    if crate::nth(&gh.args, 0) == "run"
+        && crate::nth(&gh.args, 1) == "view"
         && gh.args.iter().any(|a| a == "--log" || a == "--log-failed")
     {
         gh.lcache = agent_core::files::private_temp_dir("gh-cache").ok();
@@ -1322,7 +1306,7 @@ fn via_app(gh: &mut Gh, owner: &str, okey: &str, mut abkt: String) -> i32 {
     // therefore arrives whole once gh exits, never streamed. Other commands print errors on stderr
     // only, so their stdout streams, except a retryable read, which exec_retry buffers.
     let tok = gh.tok.clone();
-    let r = gh.exec_retry(&tok, arg(&gh.args, 0) == "api", true);
+    let r = gh.exec_retry(&tok, crate::nth(&gh.args, 0) == "api", true);
     if r.rc != 0 && has(&gh.k.rate_err, r.err()) {
         if contains(r.err(), "GraphQL:") {
             abkt = "graphql".into();
@@ -1347,7 +1331,7 @@ fn via_app(gh: &mut Gh, owner: &str, okey: &str, mut abkt: String) -> i32 {
 
 /// The App bucket a routed read spends: pr and issue reads go through GraphQL.
 fn app_bucket(args: &[String]) -> &'static str {
-    match (arg(args, 0), arg(args, 1)) {
+    match (crate::nth(args, 0), crate::nth(args, 1)) {
         ("pr", "list" | "view" | "checks") | ("issue", "list" | "view") => "graphql",
         _ => "core",
     }

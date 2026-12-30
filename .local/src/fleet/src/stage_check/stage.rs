@@ -1,6 +1,6 @@
 //! Stage mode: the Requirements rows of the project's stage and every stage below it.
 
-use super::docs::{cell, depts_text, enforced_from, known_dept, rows};
+use super::docs::{depts_text, enforced_from, known_dept, rows};
 use super::judge::{line, Evidence, Extra};
 use super::{at_least, die, front_page, head_tag, ladder_text, Ctx, R};
 use crate::json::{count, str_or_null, text, Value};
@@ -75,11 +75,11 @@ fn judged(c: &Ctx, ladder: &[&str], target: &str) -> R<Vec<Res>> {
     let mut res: Vec<Res> = Vec::new();
     for row in rows(&c.stages_doc, "Requirements") {
         let (st, app, req, check, dept) = (
-            cell(&row, 0),
-            cell(&row, 1),
-            cell(&row, 2),
-            cell(&row, 3),
-            cell(&row, 4),
+            crate::nth(&row, 0),
+            crate::nth(&row, 1),
+            crate::nth(&row, 2),
+            crate::nth(&row, 3),
+            crate::nth(&row, 4),
         );
         known_dept(&c.stages_doc, &depts, dept, req)?;
         if !at_least(ladder, target, st) || !c.applies(app) {
@@ -111,7 +111,7 @@ fn judged(c: &Ctx, ladder: &[&str], target: &str) -> R<Vec<Res>> {
 /// `--by-dept`: the rows under each Department that has any, with its met count.
 fn by_dept(stages_doc: &str, res: &[Res]) {
     for d in rows(stages_doc, "Departments") {
-        let (id, title) = (cell(&d, 0), cell(&d, 1));
+        let (id, title) = (crate::nth(&d, 0), crate::nth(&d, 1));
         let mine: Vec<&Res> = res.iter().filter(|x| x.dept == id).collect();
         if mine.is_empty() {
             continue;

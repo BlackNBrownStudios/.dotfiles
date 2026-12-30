@@ -131,7 +131,7 @@ pub fn classify(body: &str, model: &str, info: Option<&Value>) -> Option<Refusal
 /// last char, so a multibyte one splits on its boundary.
 fn count_unit(t: &str) -> Option<(i64, i64)> {
     let (n, u) = t.split_at(t.len() - t.chars().last()?.len_utf8());
-    digits(n).zip(unit_secs(u))
+    crate::count(n).zip(unit_secs(u))
 }
 
 /// The seconds a reset like "13d 5h" is away, one smallest unit past it since the minutes are
@@ -288,13 +288,6 @@ fn unit_secs(u: &str) -> Option<i64> {
         "s" => 1,
         _ => return None,
     })
-}
-
-/// `s` as a count when it is all ASCII digits, none when empty or anything else.
-fn digits(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
 }
 
 /// An instant Prometheus query, at an epoch when given, in this many seconds unless PROM_TIMEOUT
@@ -483,7 +476,7 @@ impl Probe {
         let now = clock::now();
         let until = fs::read_to_string(&until_file)
             .ok()
-            .and_then(|t| digits(t.trim_end_matches('\n')))
+            .and_then(|t| crate::count(t.trim_end_matches('\n')))
             .unwrap_or(0);
         if cache.is_file() && written_ago(&cache).is_some_and(|a| a < self.ttl || now < until) {
             return String::from_utf8_lossy(&fs::read(&cache).unwrap_or_default()).into_owned();

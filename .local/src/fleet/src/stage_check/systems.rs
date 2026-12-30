@@ -1,6 +1,6 @@
 //! `--systems` (the systems.md Criteria a project's systems meet) and `--list` (its systems).
 
-use super::docs::{cell, rows, split_comma};
+use super::docs::{rows, split_comma};
 use super::judge::{line, Extra};
 use super::{die, Ctx, R};
 use crate::json::{count, str_or_null, text, tsv_escape, Value};
@@ -73,7 +73,7 @@ impl Ctx {
         let mut known = Vec::new();
         let mut ids = Vec::new();
         for r in rows(&self.systems_doc, "Systems") {
-            let (id, app) = (cell(&r, 0), cell(&r, 1));
+            let (id, app) = (crate::nth(&r, 0), crate::nth(&r, 1));
             known.push(id.to_string());
             if !self.applies(app) || (!self.a.only.is_empty() && id != self.a.only) {
                 continue;
@@ -100,8 +100,8 @@ impl Ctx {
         })?;
         let covered: Vec<(String, String)> = rows(&self.systems_doc, "Criteria")
             .iter()
-            .filter(|r| ids.iter().any(|i| i == cell(r, 0)) && self.applies(cell(r, 1)))
-            .map(|r| (cell(r, 0).to_string(), cell(r, 2).to_string()))
+            .filter(|r| ids.iter().any(|i| i == crate::nth(r, 0)) && self.applies(crate::nth(r, 1)))
+            .map(|r| (crate::nth(r, 0).to_string(), crate::nth(r, 2).to_string()))
             .collect();
         for [sys, crit, _, _] in &got {
             if !known.contains(sys) {
@@ -170,7 +170,7 @@ fn judged(c: &Ctx, known: &[String], ids: &[String]) -> R<Vec<Res>> {
     let mut marks = Marks { loaded: None };
     let mut res: Vec<Res> = Vec::new();
     for row in rows(&c.systems_doc, "Criteria") {
-        let (sys, app, crit, check) = (cell(&row, 0), cell(&row, 1), cell(&row, 2), cell(&row, 3));
+        let (sys, app, crit, check) = (crate::nth(&row, 0), crate::nth(&row, 1), crate::nth(&row, 2), crate::nth(&row, 3));
         if !known.iter().any(|k| k == sys) {
             return Err(die(&format!(
                 "a Criteria row names unknown system \"{sys}\""
@@ -353,7 +353,7 @@ pub(super) fn list(c: &Ctx) -> R<i32> {
 
 fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
     let doc: Vec<Vec<String>> = rows(&c.systems_doc, "Systems");
-    let ids: Vec<&str> = doc.iter().map(|r| cell(r, 0)).collect();
+    let ids: Vec<&str> = doc.iter().map(|r| crate::nth(r, 0)).collect();
     let mut keys: Vec<&str> = own.iter().map(|(k, _)| k.as_str()).collect();
     keys.sort_unstable();
     let own_at = |k: &str| own.iter().find(|(o, _)| o == k).map(|(_, v)| v);
@@ -375,8 +375,8 @@ fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
     }
     let applies: Vec<&str> = doc
         .iter()
-        .filter(|r| split_comma(cell(r, 1)).iter().any(|a| c.tags.contains(a)))
-        .map(|r| cell(r, 0))
+        .filter(|r| split_comma(crate::nth(r, 1)).iter().any(|a| c.tags.contains(a)))
+        .map(|r| crate::nth(r, 0))
         .collect();
     let off: Vec<&str> = keys
         .iter()
@@ -424,7 +424,7 @@ fn clashes(own: &[(String, Value)], mine: &[&str]) -> Vec<String> {
 
 /// The list: the doc's systems that apply, then the project's own.
 fn entries(doc: &[Vec<String>], applies: &[&str], own: &[(String, Value)]) -> Vec<Value> {
-    let ids: Vec<&str> = doc.iter().map(|r| cell(r, 0)).collect();
+    let ids: Vec<&str> = doc.iter().map(|r| crate::nth(r, 0)).collect();
     let own_at = |k: &str| own.iter().find(|(o, _)| o == k).map(|(_, v)| v);
     let al = |v: Option<&Value>| {
         Value::Arr(
@@ -437,12 +437,12 @@ fn entries(doc: &[Vec<String>], applies: &[&str], own: &[(String, Value)]) -> Ve
     };
     let mut out: Vec<Value> = doc
         .iter()
-        .filter(|r| applies.contains(&cell(r, 0)))
+        .filter(|r| applies.contains(&crate::nth(r, 0)))
         .map(|r| {
             Value::obj(vec![
-                ("id", text(cell(r, 0))),
+                ("id", text(crate::nth(r, 0))),
                 ("source", text("doc")),
-                ("aliases", al(own_at(cell(r, 0)))),
+                ("aliases", al(own_at(crate::nth(r, 0)))),
                 ("is", r.get(2).map(|s| text(s)).unwrap_or(Value::Null)),
             ])
         })

@@ -81,8 +81,8 @@ impl Ctx {
             self.covered.clear();
             return;
         };
-        self.since = text_or_empty(v.at("since"));
-        self.covered = text_or_empty(v.at("covered_from"));
+        self.since = crate::json::truthy_text(v.at("since"));
+        self.covered = crate::json::truthy_text(v.at("covered_from"));
         for (k, n) in v.at("skill_sessions").entries() {
             if !k.is_empty() && n.as_f64().is_some_and(|n| n > 0.0) {
                 self.used.insert(k.clone(), count(n));
@@ -378,15 +378,6 @@ impl Ctx {
             .into_iter()
             .filter(|d| Path::new(d).is_dir() && Path::new(&format!("{d}/SKILL.md")).exists())
             .collect()
-    }
-}
-
-/// jq's `"\(.x // "")"`: the value as text, empty for null and false.
-fn text_or_empty(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        String::new()
     }
 }
 

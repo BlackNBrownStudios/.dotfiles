@@ -260,13 +260,6 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-/// A whole number from the environment, its default when unset or not a number.
-fn num_env(k: &str, d: i64) -> i64 {
-    crate::env_set(k)
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(d)
-}
-
 /// One line to stdout; a closed pipe is not an error worth a panic.
 fn out(s: &str) {
     let _ = writeln!(std::io::stdout(), "{s}");
@@ -660,13 +653,13 @@ impl Ctx {
         // name-only one is listed again past twice it. One audit session reading a SKILL.md is a
         // use, so a bar of 0 brought 19 of 35 name-only skills back on 2026-11-08 (about 4.5K
         // chars on every request) for one to four sessions each.
-        self.toggle_max = num_env("SKILL_TOGGLE_MAX_SESSIONS", 5);
+        self.toggle_max = crate::env_i64("SKILL_TOGGLE_MAX_SESSIONS", 5);
         // What this tree may spend of the shared listing. The listing is about 30 KB, and the
         // harness adds built-in and plugin entries no deployed tree can show (about 3.3 KB,
         // measured 2026-12-07), so 24 KB was the most before entries went bare. 18 KB is the
         // context budget: the listing is paid on every session's first turn (23.2 KB median,
         // 2026-12-04..06, ar-8004), so adding a listed skill means cutting another.
-        self.listing_max = num_env("SKILL_LISTING_MAX", 18432);
+        self.listing_max = crate::env_i64("SKILL_LISTING_MAX", 18432);
     }
 
     /// The system vocabulary: the Systems table of systems.md, plus the own ids of the first project

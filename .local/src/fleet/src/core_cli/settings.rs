@@ -87,11 +87,6 @@ fn emit(a: Answer, tool: &str) -> i32 {
     a.rc
 }
 
-/// Argument `i`, empty when missing, as a bash function reads one.
-fn arg(rest: &[String], i: usize) -> &str {
-    rest.get(i).map_or("", String::as_str)
-}
-
 /// An env name a shell may export.
 fn env_name(s: &str) -> bool {
     let mut b = s.bytes();
@@ -124,7 +119,7 @@ pub fn run(args: &[String]) -> i32 {
 
 /// `get` and `require`: the registry read or the error it gives.
 fn loaded(s: Result<Settings, String>, verb: &str, rest: &[String]) -> Answer {
-    let key = arg(rest, 0);
+    let key = crate::nth(rest, 0);
     match verb {
         // get says its error and still exits 0, as the bash reader did
         "get" => match s.and_then(|s| s.get(key)) {
@@ -150,7 +145,7 @@ fn loaded(s: Result<Settings, String>, verb: &str, rest: &[String]) -> Answer {
 /// A verb that reads the registry and answers from an empty one when it cannot be read; None for a
 /// verb that is not one.
 fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
-    let a = |i| arg(rest, i);
+    let a = |i| crate::nth(rest, i);
     let s = || Settings::load(paths.clone()).unwrap_or_else(|_| Settings::empty(paths.clone()));
     Some(match verb {
         "shell" => {
@@ -188,7 +183,7 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
 
 /// A verb that does not read the registry.
 fn plain(verb: &str, rest: &[String]) -> Answer {
-    let a = |i| arg(rest, i);
+    let a = |i| crate::nth(rest, i);
     let line = |v: String| format!("{v}\n");
     match verb {
         "agent-session" => Answer::some(settings::agent_session()),
@@ -201,7 +196,7 @@ fn plain(verb: &str, rest: &[String]) -> Answer {
 
 /// A verb that needs the registry read.
 fn ready(s: &Settings, verb: &str, rest: &[String]) -> Answer {
-    let a = |i| arg(rest, i);
+    let a = |i| crate::nth(rest, i);
     match verb {
         "keys" => Answer::text(
             s.keys(a(0))
