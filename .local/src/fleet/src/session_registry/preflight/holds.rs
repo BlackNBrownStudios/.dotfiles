@@ -14,7 +14,12 @@ pub(super) fn block(c: &Ctx) -> String {
     let Ok(rd) = std::fs::read_dir(&c.holds) else {
         return String::new();
     };
-    let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    // A dotfile (agent-hold's `.lock`) is the store's own bookkeeping, never a hold.
+    let mut files: Vec<_> = rd
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .map(|e| e.path())
+        .collect();
     if files.is_empty() {
         return String::new();
     }
