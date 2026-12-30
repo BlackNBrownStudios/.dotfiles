@@ -129,12 +129,16 @@ ci_checkout() {
   local c
   for c in "cargo check --tests" "nice cargo build --release -p fleet" "cargo test -p fleet --lib store_sync::" "cargo test --no-run" \
     "cargo run --bin x" "cargo nextest run a" "~/.local/bin/build-run cargo test a" "timeout 590 build-run cargo check" \
-    "bash -c 'cargo t'" "ssh hp-victus 'cd ~/.worktrees/none && ~/.local/bin/build-run cargo test'" "cargo install --path ."; do
+    "bash -c 'cargo t'" "ssh hp-victus 'cd $CI/src && ~/.local/bin/build-run cargo test'" \
+    "cargo install --path ." "cargo install --path=." 'cd "$WT" && cargo test' 'cd "$(git rev-parse --show-toplevel)" && cargo clippy' \
+    "build-run nice cargo test" "build-run timeout 600 cargo clippy" "build-run env A=1 cargo test" "build-run bash -c 'cargo test'"; do
     CWD="$CI/src" run at "$c"
     denied
     assert_output --partial 'open the PR'
   done
   run at "cargo test --manifest-path $CI/src/Cargo.toml"
+  denied
+  run at "cargo install --path $CI/src"
   denied
 }
 
@@ -142,10 +146,15 @@ ci_checkout() {
   ci_checkout
   local c
   for c in "cargo fmt" "cargo fmt --check" "cargo metadata" "cargo clippy-driver-x" "cargo install ripgrep" "rg 'cargo test' ." \
-    "git commit -m 'cargo test'" "cd /tmp && cargo test"; do
+    "git commit -m 'cargo test'" "cd /tmp && cargo test" "cargo install --path /tmp/tool" \
+    "ssh otherhost 'cd /srv/other && cargo build'" "ssh otherhost 'cd $CI && cargo build'"; do
     CWD="$CI/src" run at "$c"
     allowed
   done
+  # a comment or a step that names pull_request is no trigger
+  printf 'on: # no pull_request trigger\n  push:\njobs: {a: {if: "github.event_name != pull_request", steps: [{run: cargo build}]}}\n' >"$CI/.github/workflows/tests.yml"
+  CWD="$CI/src" run at "cargo test"
+  allowed
   printf 'on: push\njobs: {a: {steps: [{run: cargo build}]}}\n' >"$CI/.github/workflows/tests.yml"
   CWD="$CI/src" run at "cargo test"
   allowed
@@ -155,6 +164,13 @@ ci_checkout() {
   CWD="$BATS_TEST_DIRNAME" run at "cargo check"
   denied
   assert_output --partial 'open the PR'
+}
+
+@test "a directory the guard cannot read still meets the capped slice's rule" {
+  capped
+  run at 'cd "$WT" && cargo test'
+  denied
+  assert_output --partial '/.local/bin/build-run cargo test'
 }
 
 @test "with no roster to read the build passes: the guard fails open" {

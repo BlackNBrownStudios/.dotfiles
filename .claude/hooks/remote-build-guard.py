@@ -27,6 +27,7 @@ Fail-open: any error allows the command.
 import glob
 import json
 import os
+import re
 import shlex
 import subprocess
 
@@ -60,7 +61,8 @@ CI_MSG = (
 RUN_MSG = " Then start the built binary without build-run, which holds the build's memory and jobs until its command exits."
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
-SESSION_CWD = None  # the payload's cwd, read for a command that names a directory only the worker has
+SESSION_CWD = None  # the payload's cwd
+CI = "ci:"  # marks a remote build CI runs, until ssh_build knows the host is a worker
 
 
 def workers():
@@ -100,34 +102,49 @@ def build_verb(head, argv):
     return None
 
 
-def rust_ci(cwd):
-    """True when the checkout holding cwd has a workflow that runs cargo on a pull request."""
-    d = cwd if os.path.isdir(cwd) else SESSION_CWD
+def rust_ci(d):
+    """True when the checkout holding directory d has a workflow whose own triggers name pull_request and whose steps
+    name cargo; comments do not count. A checkout whose CI reaches cargo only through make is not seen."""
     while d and not os.path.exists(os.path.join(d, ".git")):
         d = os.path.dirname(d) if d != os.path.dirname(d) else None
     if not d:
         return False
     for wf in glob.glob(f"{glob.escape(d)}/.[gf]*/workflows/*.y*ml"):
         with open(wf, encoding="utf-8", errors="replace") as f:
-            text = f.read()
-        if "pull_request" in text and "cargo" in text:
+            text = re.sub(r"(?m)(^|\s)#.*$", "", f.read())
+        on = re.search(r"(?ms)^[\"']?on[\"']?:.*?(?=^\S|\Z)", text)
+        if on and re.search(r"\bpull_request\b", on[0]) and re.search(r"\bcargo\b", text[on.end():]):
             return True
     return False
 
 
-def ci_build(head, argv, cwd):
-    """The deny reason for a build CI runs instead, build-run's included, or None."""
-    if head == "build-run":
-        argv = wrapped(argv)
-        head = argv[0].rsplit("/", 1)[-1] if argv else ""
+def option(argv, name):
+    """The value of `name X` or `name=X` in argv, or None."""
+    for a, after in zip(argv, argv[1:] + [None]):
+        if a == name or a.startswith(name + "="):
+            return a.partition("=")[2] or after
+    return None
+
+
+def ci_verb(head, argv, cwd):
+    """The build verb when CI runs this build instead: cargo in a checkout at cwd, --manifest-path or --path."""
     what = build_verb(head, argv)
-    if not what or what == "cargo install" and "--path" not in argv:
+    if not what or not cwd:
+        return None
+    path = option(argv, "--path")
+    if what == "cargo install" and path is None:
         return None  # a tool from a registry is no CI job's build
-    for flag, value in zip(argv, argv[1:] + [""]):
-        if flag.startswith("--manifest-path"):
-            manifest = flag.partition("=")[2] or value
-            cwd = os.path.dirname(os.path.join(cwd, os.path.expanduser(manifest))) or cwd
-    return CI_MSG.format(what=what) if rust_ci(cwd) else None
+    manifest = option(argv, "--manifest-path")
+    if path or manifest:
+        cwd = os.path.join(cwd, os.path.expanduser(path or os.path.dirname(manifest)))
+    return what if rust_ci(os.path.abspath(cwd)) else None
+
+
+def ci_under_build_run(head, argv, env, cwd):
+    """ci_verb for the command build-run starts, through whatever wrappers follow it."""
+    if head == "build-run" or head in WRAPPERS:
+        return FORGE.reason(shlex.join(wrapped(argv)), cwd, ci_under_build_run)
+    return ci_verb(head, argv, cwd)
 
 
 def slice_cap_gib():
@@ -149,7 +166,8 @@ def remote_build(head, argv, env, cwd):
     """The build a remote simple command runs outside build-run, or None."""
     if head in WRAPPERS:
         return FORGE.reason(shlex.join(wrapped(argv)), cwd, remote_build)
-    return ci_build(head, argv, cwd) or build_verb(head, argv) or ssh_build(head, argv, env, cwd)
+    ci = ci_under_build_run(head, argv, env, cwd)
+    return CI + ci if ci else build_verb(head, argv) or ssh_build(head, argv, env, cwd)
 
 
 def ssh_build(head, argv, env, cwd):
@@ -163,12 +181,15 @@ def ssh_build(head, argv, env, cwd):
         host, remote = argv[1], shlex.join(argv[2:]) if len(argv) > 3 else argv[2]
     else:
         return None
-    what = remote and FORGE.reason(remote, cwd, remote_build)
+    # A remote command starts in the login's home, which every fleet host lays out alike.
+    what = remote and FORGE.reason(remote, os.path.expanduser("~"), remote_build)
     if not what or what.startswith("remote-build-guard:"):
-        return what or None  # CI's build on any host, or a nested ssh that names its own
+        return what or None  # a nested ssh names its own host
     name = host.split("@")[-1].removesuffix("-lan")
     if name not in workers():
         return None
+    if what.startswith(CI):
+        return CI_MSG.format(what=what.removeprefix(CI))
     runs = what in ("cargo run", "cargo r")
     return MSG.format(what=what, host=name, use="cargo build" if runs else what) + (RUN_MSG if runs else "")
 
@@ -177,9 +198,10 @@ def session_build(head, argv, env, cwd):
     """The deny reason for one simple command a session runs: a build sent to a worker, or one run here."""
     if head in WRAPPERS:
         return FORGE.reason(shlex.join(wrapped(argv)), cwd, session_build)
-    ci = ci_build(head, argv, cwd)
+    # An unreadable cd (a variable) or a directory the command itself makes: the session's own checkout stands in.
+    ci = ci_under_build_run(head, argv, env, cwd if cwd and os.path.isdir(cwd) else SESSION_CWD)
     if ci:
-        return ci
+        return CI_MSG.format(what=ci)
     what = build_verb(head, argv)
     if not what:
         return ssh_build(head, argv, env, cwd)
