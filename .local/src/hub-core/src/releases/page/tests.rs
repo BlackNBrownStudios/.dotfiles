@@ -649,7 +649,10 @@ fn a_checks_latency_is_24_hourly_bars_with_an_hour_of_no_result_marked_none() {
     assert_eq!(p[1].head.as_ref().unwrap().count.as_deref(), Some("1"));
     assert_eq!(texts(&p[1])[0], "No Gatus check yet: pmp-beta");
     let cs = charts(&p[1]);
-    assert_eq!((cs[0].bars.len(), cs[0].unit), (90, Unit::None));
+    assert_eq!(
+        (cs[0].bars.len(), cs[0].unit, cs[0].phone),
+        (90, Unit::None, 30)
+    );
     let hours = &cs[1].bars;
     assert_eq!((hours.len(), cs[1].unit), (24, Unit::Ms));
     let had: Vec<_> = hours
@@ -662,6 +665,28 @@ fn a_checks_latency_is_24_hourly_bars_with_an_hour_of_no_result_marked_none() {
         !hours[21].none,
         "the last bar is the hour before the read, so 3 hours back is 2 before it"
     );
+    assert_eq!(
+        hours[21].bar_label.len(),
+        5,
+        "an hour's label is its time, no date"
+    );
+    let quiet = Check {
+        latency: vec![],
+        ..c
+    };
+    let p = status(&app_status(vec![quiet], vec![]), &HashMap::new(), at);
+    assert_eq!(charts(&p[1]).len(), 1);
+    assert!(texts(&p[1]).contains(&"No response times in 24 hours.".to_string()));
+}
+
+#[test]
+fn one_check_name_in_two_groups_draws_two_charts_each() {
+    let c = Check {
+        check_name: "api".into(),
+        gatus_group: "pmp".into(),
+        latency: vec![(0, 180.0)],
+        ..Default::default()
+    };
     let beta = Check {
         gatus_group: "pmp-beta".into(),
         ..c.clone()
@@ -669,7 +694,7 @@ fn a_checks_latency_is_24_hourly_bars_with_an_hour_of_no_result_marked_none() {
     let p = status(
         &app_status(vec![c.clone(), beta], vec![]),
         &HashMap::new(),
-        at,
+        FRESH,
     );
     let ids: Vec<_> = charts(&p[1]).iter().map(|c| c.id.clone()).collect();
     let want = [
@@ -679,13 +704,6 @@ fn a_checks_latency_is_24_hourly_bars_with_an_hour_of_no_result_marked_none() {
         "rel-latency-pmp-beta-api",
     ];
     assert_eq!(ids, want, "one name in two groups is two charts");
-    let quiet = Check {
-        latency: vec![],
-        ..c
-    };
-    let p = status(&app_status(vec![quiet], vec![]), &HashMap::new(), at);
-    assert_eq!(charts(&p[1]).len(), 1);
-    assert!(texts(&p[1]).contains(&"No response times in 24 hours.".to_string()));
 }
 
 #[test]

@@ -598,7 +598,9 @@ pub fn status(s: &AppStatus, q: &HashMap<String, String>, now: i64) -> Vec<Secti
 }
 
 /// The hours a check's response time chart covers, the last ending with the one before this.
-const LATENCY_HOURS: i64 = 24;
+const LATENCY_HOURS: i64 = 24; // mechanism: the 24h of latency app_status reads, not a choice here
+/// The newest days a phone keeps of a check's day bars: 90 thin bars do not read at phone width.
+const PHONE_DAYS: usize = 30; // mechanism: a layout fit to the phone's width, no operator choice
 
 /// One Gatus check: its name, group and state, its uptimes and latency, a bar a day coloured by
 /// what the day saw, and its hourly average response time (`at` is when it was read).
@@ -633,6 +635,7 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
             bars: c.days.iter().map(day_bar).collect(),
             legend: vec![],
             unit: Unit::None,
+            phone: PHONE_DAYS,
         }),
     ];
     out.push(if c.latency.is_empty() {
@@ -661,7 +664,7 @@ fn latency(name: &str, points: &[(i64, f64)], at: i64) -> Part {
         let tip = ms.map_or("no result".into(), |v| format!("average {v:.0} ms"));
         Bar {
             key: format!("h{h}"),
-            bar_label: clock(h, at),
+            bar_label: local(h, "%H:%M"),
             tip: Shown::note_kept(&format!("{}: {tip}", clock(h, at))),
             none: ms.is_none(),
             segs: vec![Seg {
@@ -682,6 +685,7 @@ fn latency(name: &str, points: &[(i64, f64)], at: i64) -> Part {
         bars: bars.collect(),
         legend: vec![],
         unit: Unit::Ms,
+        phone: 0,
     })
 }
 
@@ -695,10 +699,7 @@ fn day_bar(d: &Day) -> Bar {
         (all, fail) if (fail as f64) < 0.01 * all as f64 => (Tone::Warn, "busy"),
         _ => (Tone::Bad, "wait"),
     };
-    let label = Local
-        .timestamp_opt(d.at, 0)
-        .single()
-        .map_or(String::new(), |t| t.format("%b %-d").to_string());
+    let label = local(d.at, "%b %-d");
     let failed = match d.fail {
         0 => String::new(),
         f => format!(", {f} failed of {all}"),
@@ -711,6 +712,14 @@ fn day_bar(d: &Day) -> Bar {
         segs: vec![Seg { v: 1.0, hue }],
         tone,
     }
+}
+
+/// `t` in local time as `fmt` writes it: a chart's bar label, which carries no date it repeats.
+fn local(t: i64, fmt: &str) -> String {
+    Local
+        .timestamp_opt(t, 0)
+        .single()
+        .map_or(String::new(), |d| d.format(fmt).to_string())
 }
 
 /// An app's incidents of the last 7 days: the check, when it began and ended (ongoing in red) and

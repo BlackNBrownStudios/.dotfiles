@@ -585,10 +585,12 @@ impl Draw<'_> {
             if row == 0 && fill == 0 && all > 0.0 {
                 fill = 1;
             }
-            let ch = if b.none && row == 0 {
-                '.'
-            } else {
-                BLOCKS[fill]
+            // A toned bar carries a mark of its own, so it reads with no colour too.
+            let ch = match b.tone {
+                _ if b.none && row == 0 => '.',
+                Tone::Warn | Tone::Bad if fill > 0 => 'x',
+                Tone::Dim if fill > 0 => '.',
+                _ => BLOCKS[fill],
             };
             let first = b.segs.first().map_or(0.0, |s| s.v);
             let style = if b.key == c.sel {

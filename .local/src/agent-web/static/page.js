@@ -111,8 +111,9 @@ const VIEW_UNIT = { usd: (v) => usd(v), ms: (v) => `${Math.round(v)} ms`, none: 
 // A chart: a column per bar, labelled every `every`, the picked one marked; a click on a bar sets
 // its key (data-vk on the chart).
 function viewChart(c) {
-  const cols = c.bars.map((b, i) => ({
-    key: b.key, tip: shownFull(b.tip), label: i % c.every === c.every - 1 || i === c.bars.length - 1 ? b.bar_label : "",
+  const bars = c.phone && isPhone() ? c.bars.slice(-c.phone) : c.bars;
+  const cols = bars.map((b, i) => ({
+    key: b.key, tip: shownFull(b.tip), label: i % c.every === c.every - 1 || i === bars.length - 1 ? b.bar_label : "",
     segs: b.none ? [] : b.segs.map((s) => ({ v: s.v, color: viewHue(s.hue) })),
   }));
   const key = c.legend.length ? " " + legend(c.legend.map((s) => [shownFull(s.name), viewHue(s.hue)])) : "";

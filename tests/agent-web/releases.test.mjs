@@ -462,7 +462,7 @@ test("an app's page leads with its status from /api/releases/app, as hub-core de
     { id: "app-status", head: { name: { role: "title", text: "Status" }, tone: "bad", says: note("Partial outage: chat") },
       parts: [{ kind: "field", label: "Firing", runs: [{ text: note("binks-chat-spend"), tone: "warn", href: "#alerts/binks-chat-spend" }] }] },
     { id: "app-checks", head: { name: { role: "title", text: "Checks" }, count: "1", tone: "plain" },
-      parts: [{ kind: "chart", id: "rel-days-chat", go: "", name: note("Last 90 days"), height: 34, sel: "", every: 30, bars, legend: [], unit: "none" }] },
+      parts: [{ kind: "chart", id: "rel-days-chat", go: "", name: note("Last 90 days"), height: 34, sel: "", every: 30, bars, legend: [], unit: "none", phone: 30 }] },
     { id: "incidents", parts: [vtable("ri", ["check", "from", "to", "fails"], "check", [[{ v: "chat" }, { v: "10:00" }, { v: "ongoing", tone: "bad" }, { v: "3" }]], "Incidents", "", "No incidents in 7 days.")] },
   ] };
   run("st.views.releases = ''");
@@ -477,6 +477,11 @@ test("an app's page leads with its status from /api/releases/app, as hub-core de
   assert.equal(h.match(/class="cc"/g).length, 90, "a bar a day");
   assert.equal(h.match(/background:var\(--c-other\)/g).length, 80, "a bar takes its hue");
   assert.match(h, /data-tip="day 85"/);
+  ctx.matchMedia = () => ({ matches: true });
+  run("relst.render()");
+  assert.equal(box.innerHTML.match(/class="cc"/g).length, 30, "a phone keeps the newest 30 days");
+  assert.match(box.innerHTML, /data-key="d60"/);
+  delete ctx.matchMedia;
   assert.match(h, /class="bad"[^>]*>ongoing</, "the incidents table draws through its own view");
   assert.ok(h.indexOf("Partial outage") < h.indexOf('id="sec-channels"'), "the status leads, the channels follow");
   Object.assign(run("apst"), { page: "apps/other", data: null, err: null });

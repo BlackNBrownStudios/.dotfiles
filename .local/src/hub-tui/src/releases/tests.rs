@@ -308,7 +308,7 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
     let lines: Vec<String> = detail(
         app(&s, "binks"),
         false,
-        Palette::default(),
+        Palette { no_color: true },
         AT,
         100,
         None,
@@ -324,7 +324,7 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
         "CHECKS (1)\nNo Gatus check yet: alpha-beta\napi alpha Down",
         "  Uptime         24h 50%",
         "  Latency        p50 80ms, p95 120ms",
-        "  Last 3 days",
+        "  Last 3 days\n        . \u{2588} x",
         "No response times in 24 hours.",
         "  ongoing       3",
     ] {
