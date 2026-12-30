@@ -4,13 +4,15 @@
 //! under a fold (`F`), then its changelog. The page is the layout's inner tabs (Apps and Release
 //! runs, `hub_core::layout`), switched with Left/Right.
 
-use agent_core::fmt::{counted, dur_secs};
+use std::collections::HashMap;
+
+use agent_core::fmt::dur_secs;
 use hub_core::app_status::AppStatus;
 use hub_core::builds::Builds;
 use hub_core::lanes::Flow;
 use hub_core::layout;
 use hub_core::links::{Kind, Link};
-use hub_core::releases::{page, App, Changelog, Deploy, Level, Release, Releases};
+use hub_core::releases::{page, App, Changelog, Level, Releases};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -32,12 +34,6 @@ pub(crate) fn alert(l: Level, p: Palette) -> Style {
 
 /// The width of the pane's labels, as the longest one.
 const LABEL: usize = 9;
-/// How many releases the pane lists before it says how many more there are.
-const HISTORY_LINES: usize = 8;
-
-/// How many of an opened app's build runs the pane lists; the web lists them all.
-const BUILD_LINES: usize = 6;
-
 /// A read for the opened app's pane (its changelog, its status): whose it is, whether a worker
 /// is still on it (one at a time, so holding a key over many apps asks for the last one only),
 /// what came back, None while it is being read, and when it came back.
@@ -335,155 +331,49 @@ impl ReleasesView {
         self.table.reselect(&rows, id, |a, id| a.project == *id);
     }
 }
-/// One side's pane line: the value, where it was read from, then its image or what failed.
-fn side(s: &hub_core::releases::Side, text: &str) -> String {
-    let mut out = format!("{text} from {}", s.source);
-    if let Some(i) = &s.image {
-        out += &format!(", image {i}");
-    }
-    if let Some(e) = &s.error {
-        out += &format!(": {}", e.full());
-    }
-    out
-}
-
-/// One deployment on one pane line: when, what, how it ended, the run that proves it.
-fn deploy_line(d: &Deploy, now: i64) -> String {
-    let mut out = format!("{} {} {}", clock(d.at, now), d.version, d.state);
-    if let Some(u) = &d.url {
-        out += &format!(" {u}");
-    }
-    out
-}
-
-/// One channel in the pane: its label and status, then each part that has anything to say,
-/// indented under it and wrapped to `w`.
-fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut status = r.status_text.full().to_string();
-    if let Some(t) = r.drift_since {
-        status += &format!(" since {}", clock(t, now));
-    }
-    if let Some(t) = r.probed_at {
-        status += &format!(", probed {}", clock(t, now));
-    }
-    let mut out = vec![clip_line(
-        Line::from(vec![
-            Span::styled(format!("  {}  ", r.label.full()), p.head()),
-            Span::styled(status, level(r.level, p)),
-        ]),
-        w,
-    )];
-    let mut part = |label: &str, text: &str, style: Style| {
-        out.extend(wrapped(&format!("    {label:<LABEL$} "), text, style, p, w));
-    };
-    let plain = Style::default();
-    part("Pinned", &side(&r.pinned, r.pinned_text.full()), plain);
-    part("Live", &side(&r.live, r.live_text.full()), plain);
-    if let Some(t) = &r.tag {
-        part("Tag", t, plain);
-    }
-    if let Some(e) = &r.deploys.error {
-        part(
-            "Deploys",
-            &format!("{} ({})", e.full(), r.deploys.source),
-            p.warn(),
-        );
-    }
-    if let Some(v) = &r.deploys.prev {
-        part("Prev", v, plain);
-    }
-    for d in &r.deploys.history {
-        let style = if d.failed() { p.warn() } else { plain };
-        part("Deploy", &deploy_line(d, now), style);
-    }
-    if let Some(t) = &r.location {
-        part("Where", t, plain);
-    }
-    for t in &r.telemetry {
-        let since = t
-            .since
-            .map_or(String::new(), |at| format!(" since {}", clock(at, now)));
-        part(
-            "Watch",
-            &format!("{} {}{since}", t.watch, t.state),
-            alert(t.level, p),
-        );
-    }
-    if !r.deps.is_empty() {
-        part("Deps", r.deps_text.full(), plain);
-    }
-    out
-}
-
-/// A release's page atop the app's pane, as `hub_core::release_page::lines` says it, or why not.
+/// A release's page atop the app's pane, as `page::release` describes it, or why not.
 pub fn release(
     want: &str,
     read: Option<&Result<hub_core::release_page::Page, String>>,
     p: Palette,
     w: usize,
 ) -> Vec<Line<'static>> {
-    page_lines("release", want, read, hub_core::release_page::lines, p, w)
+    described("release", want, read, page::release, p, w)
 }
 
-/// A version's page atop the pane, as `hub_core::version_page::lines` says it, or why not.
+/// A version's page atop the pane, as `page::version` describes it, or why not.
 pub fn version(
     want: &str,
     read: Option<&Result<hub_core::version_page::Page, String>>,
     p: Palette,
     w: usize,
 ) -> Vec<Line<'static>> {
-    page_lines("version", want, read, hub_core::version_page::lines, p, w)
+    described("version", want, read, page::version, p, w)
 }
 
-fn page_lines<T>(
+fn described<T>(
     word: &str,
     want: &str,
     read: Option<&Result<T, String>>,
-    lines: fn(&T) -> Vec<String>,
+    sections: fn(&T, &HashMap<String, String>) -> Vec<hub_core::view::Section>,
     p: Palette,
     w: usize,
 ) -> Vec<Line<'static>> {
-    let mut out: Vec<Line<'static>> = match read {
-        None => vec![Line::styled(
-            format!("> {word} {want}: reading..."),
-            p.dim(),
-        )],
-        Some(Err(e)) => vec![Line::styled(format!("> {word} {want}: {e}"), p.warn())],
-        Some(Ok(page)) => lines(page)
-            .into_iter()
-            .enumerate()
-            .map(|(i, l)| {
-                clip_line(
-                    Line::styled(l, if i == 0 { p.head() } else { Style::default() }),
-                    w,
-                )
-            })
-            .collect(),
+    let (said, style) = match read {
+        None => ("reading...".to_string(), p.dim()),
+        Some(Err(e)) => (e.clone(), p.warn()),
+        Some(Ok(page)) => {
+            let (d, mut out) = (Draw::plain(p, w), vec![]);
+            for s in sections(page, &HashMap::new()) {
+                d.section(&s, &mut out);
+            }
+            return out;
+        }
     };
-    out.push(Line::default());
-    out
-}
-
-/// The Builds row: how many runs joined to a tag, and how many are still going.
-fn builds_line(n: usize, live: usize) -> String {
-    match (n, live) {
-        (0, _) => "no build run joined to a tag in the last 30 days".to_string(),
-        (n, 0) => counted(n, "run"),
-        (n, l) => format!("{}, {l} in progress", counted(n, "run")),
-    }
-}
-
-/// One shipment of the app's history: its tag, when, the tag before, where it reached, its PRs and rows.
-fn history_line(h: &hub_core::release_graph::Shipment) -> String {
-    format!(
-        "    {}  {}  prev {}  reached {}  prs {}  rows {}",
-        h.tag,
-        h.at_text.full(),
-        h.prev_text.full(),
-        h.reached_text.full(),
-        h.prs_text.full(),
-        h.rows_text.full()
-    )
+    vec![
+        Line::styled(format!("> {word} {want}: {said}"), style),
+        Line::default(),
+    ]
 }
 
 /// The pane: the app's word and its channels, the headline env's channels, the other envs under
@@ -498,102 +388,18 @@ pub fn detail(
     cl: Option<&Result<Changelog, String>>,
     st: Option<&Result<AppStatus, String>>,
 ) -> Vec<Line<'static>> {
-    let says = if hub_core::releases::blank(a.live_text.full()) {
-        a.status_text.full().to_string()
-    } else {
-        format!("{}, {}", a.live_text.full(), a.status_text.full())
+    let open = |_: &str| others;
+    let d = Draw {
+        open: &open,
+        ..Draw::plain(p, w)
     };
-    let mut out = vec![
-        clip_line(
-            Line::from(vec![
-                Span::styled(format!("> {}  ", a.project), p.head()),
-                Span::styled(says, level(a.level, p)),
-            ]),
-            w,
-        ),
-        clip_line(
-            Line::styled(format!("  channels {}", a.channels_text.full()), p.dim()),
-            w,
-        ),
-        clip_line(
-            Line::styled(
-                format!("  stage {}", a.stage_text.full()),
-                match a.stage_level {
-                    Level::Ok => p.dim(),
-                    l => level(l, p),
-                },
-            ),
-            w,
-        ),
-    ];
-    if !a.coverage_text.is_empty() {
-        out.push(clip_line(
-            Line::styled(format!("  coverage {}", a.coverage_text.full()), p.dim()),
-            w,
-        ));
-    }
-    out.extend(status(st, p, now, w));
-    let (lead, rest) = a.channels.split_at(a.lead.min(a.channels.len()));
-    for r in lead {
-        out.extend(channel(r, p, now, w));
-    }
-    if !rest.is_empty() {
-        let n = rest.len();
-        // The key sits by the count, so a narrow pane clips the envs, not how to open them.
-        let spans = vec![
-            Span::styled(
-                format!(
-                    "{} {} (F)",
-                    if others { "-" } else { "+" },
-                    counted(n, "other channel")
-                ),
-                p.head(),
-            ),
-            Span::styled(format!("  {}", a.others_text.full()), p.dim()),
-        ];
-        out.push(clip_line(Line::from(spans), w));
-        if others {
-            for r in rest {
-                out.extend(channel(r, p, now, w));
-            }
+    let mut out = vec![];
+    for s in page::app(a, &HashMap::new(), now) {
+        d.section(&s, &mut out);
+        if s.id == "app" {
+            out.extend(status(st, p, now, w));
         }
     }
-    let plain = Style::default();
-    // The releases, newest first: when each was tagged, the one before it, where it reached
-    // (hub_core::release_graph), as the web's history table says them.
-    if a.history.is_empty() {
-        out.extend(wrapped(
-            &format!("  {:<LABEL$} ", "Releases"),
-            "no tags read",
-            p.dim(),
-            p,
-            w,
-        ));
-    } else {
-        let kind = match a.tag_line.as_str() {
-            "build" => "build tags (no release tag yet)",
-            _ => "release tags",
-        };
-        out.extend(wrapped(
-            &format!("  {:<LABEL$} ", "Releases"),
-            &format!("{} {kind}", a.history.len()),
-            p.dim(),
-            p,
-            w,
-        ));
-        for h in a.history.iter().take(HISTORY_LINES) {
-            let style = if h.reached.is_empty() { p.dim() } else { plain };
-            out.push(clip_line(Line::styled(history_line(h), style), w));
-        }
-        if a.history.len() > HISTORY_LINES {
-            let more = a.history.len() - HISTORY_LINES;
-            out.push(Line::styled(
-                format!("    and {more} older; [ ] walks them in the changelog"),
-                p.dim(),
-            ));
-        }
-    }
-    out.extend(build_lines(a, p, w));
     out.extend(changelog_lines(cl, p, w));
     out.extend(app_flags_line(a, p, w));
     out
@@ -643,29 +449,6 @@ pub(crate) fn changelog_lines(
                 }
             }
         }
-    }
-    out
-}
-
-/// The build runs joined to its tags, newest first, as the web's Builds table says them.
-fn build_lines(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let live = a.builds.iter().filter(|b| b.live).count();
-    let head = format!("  {:<LABEL$} ", "Builds");
-    let mut out = wrapped(&head, &builds_line(a.builds.len(), live), p.dim(), p, w);
-    for b in a.builds.iter().take(BUILD_LINES) {
-        let line = format!(
-            "    {}  {}  {}  {} - {}",
-            b.tag,
-            b.workflow,
-            b.state_text.full(),
-            b.started_text.full(),
-            b.ended_text.full()
-        );
-        out.push(clip_line(Line::styled(line, level(b.level, p)), w));
-    }
-    if a.builds.len() > BUILD_LINES {
-        let more = a.builds.len() - BUILD_LINES;
-        out.push(Line::styled(format!("    and {more} older"), p.dim()));
     }
     out
 }

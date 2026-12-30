@@ -1440,6 +1440,7 @@ mod action_tests;
 mod age_tests;
 pub mod backlog;
 pub mod figures;
+pub mod items;
 pub mod lanes;
 mod mark;
 mod strip;

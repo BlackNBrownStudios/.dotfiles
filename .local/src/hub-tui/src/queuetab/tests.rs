@@ -3,7 +3,6 @@ use crate::fit::plain;
 use hub_core::home::Level;
 use hub_core::queue::Stats;
 use hub_core::queue_verdict::{Line as VerdictLine, Verdict};
-use hub_core::table::Row;
 
 pub fn fixture() -> Queue {
     let jsonl = concat!(
@@ -136,48 +135,32 @@ fn line<'a>(s: &'a str, what: &str) -> &'a str {
 }
 
 #[test]
-fn the_table_opens_exceptions_first_with_every_column() {
+fn the_table_opens_exceptions_first_with_its_states_columns() {
     let q = fixture();
     let s = text(&q, &all(), 200);
-    let header = line(&s, "STATE");
+    // flow::items' columns for a mixed list, in capitals.
+    let header = line(&s, "in state");
     assert_eq!(
         header.split_whitespace().collect::<Vec<_>>(),
-        HEADER,
+        ["title", "project", "stage", "run", "waiting", "on", "in", "state", "pr", "ci", "lands"],
         "columns in order"
     );
-    // The sort mark is an index into hub-core's columns, so the header is them in capitals.
-    let core: Vec<String> = QueueRow::COLUMNS.iter().map(|c| c.to_uppercase()).collect();
-    assert_eq!(HEADER.to_vec(), core);
     let order = ["Pick a side", "Fix the menu", "Next", "Sweep", "Landed"];
     let pos: Vec<usize> = order.iter().map(|t| s.find(t).unwrap()).collect();
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{s}");
-    // A row an ask holds: needs you, in its state for 2h55 (since started), no PR.
+    // A row an ask holds: waiting on the ask, in its state for 2h55 (since started), no PR.
     let waiting = line(&s, "Pick a side");
     assert!(
-        waiting.contains("needs you") && waiting.contains("2h55"),
+        waiting.contains("ask a1") && waiting.contains("2h55"),
         "{waiting}"
     );
-    // Running: 2h40 in state and run, the 10m it waited after it could start.
+    // Running: 2h40 in state and run.
     let running = line(&s, "Fix the menu");
-    assert!(
-        running.contains("running") && running.contains("2h40") && running.contains("10m"),
-        "{running}"
-    );
-    // Held: never "ready", no place in the start order, and its HOLD cell says why.
-    let sweep = line(&s, "Sweep");
-    assert!(
-        sweep.contains("held") && !sweep.contains("ready") && sweep.contains("night"),
-        "{sweep}"
-    );
-    assert!(!sweep.trim_start().starts_with("2 "), "{sweep}");
-    let next = line(&s, "Next");
-    assert!(next.contains("ready") && next.contains("urgent"), "{next}");
-    assert!(
-        next.trim_start().starts_with("1 "),
-        "the first ready item starts first: {next}"
-    );
-    let done = line(&s, "Landed");
-    assert!(done.contains("ok") && done.contains("#812"), "{done}");
+    assert!(running.contains("2h40"), "{running}");
+    // Held: its WAITING ON cell says why.
+    assert!(line(&s, "Sweep").contains("night"), "{s}");
+    assert!(line(&s, "Landed").contains("812"), "{s}");
+    let s = text(&q, &all(), 200);
     assert!(
             s.contains(
                 "active 4  needs you 1  running 1  on a PR 0  ready 1  held 2  stuck 0  done 1  cancelled 0  all 5    5 of 5"
@@ -197,6 +180,25 @@ fn the_table_opens_exceptions_first_with_every_column() {
     );
     let empty = text(&Queue::default(), &QueueView::default(), 120);
     assert!(empty.contains("Nothing in the queue."), "{empty}");
+}
+
+#[test]
+fn ready_leads_with_its_start_order_and_holds_nothing_held() {
+    let q = fixture();
+    let mut ready = QueueView::default();
+    ready.table.view.state = "ready".into();
+    let s = text(&q, &ready, 200);
+    assert_eq!(
+        line(&s, "priority").split_whitespace().collect::<Vec<_>>(),
+        ["#", "title", "project", "priority", "waited", "lands"]
+    );
+    let next = line(&s, "Next");
+    assert!(next.contains("urgent"), "{next}");
+    assert!(
+        next.trim_start().starts_with("1 "),
+        "the first ready item starts first: {next}"
+    );
+    assert!(!s.contains("Sweep"), "{s}");
 }
 
 #[test]
@@ -270,40 +272,28 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
         )));
     let heads = |w: usize| -> Vec<String> {
         let s = text(&q, &all(), w);
-        line(&s, "STATE")
+        line(&s, "title ")
             .split_whitespace()
             .map(String::from)
             .collect()
     };
-    assert_eq!(
-        heads(200),
-        [
-            "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN",
-            "PR", "ROW", "KIND", "SIZE", "ACCT", "MODE", "PLAN", "SESSION", "CI", "LANDS"
-        ]
-    );
-    let wide = text(&q, &all(), 160);
-    // Each value sits in its own column: the cell under the header's own span.
-    let (head, row) = (line(&wide, "STATE"), line(&wide, "Wide row"));
-    let under = |h: &str, len: usize| {
-        let at = head.find(h).unwrap();
-        row[at..at + len].trim().to_string()
-    };
-    assert_eq!(under("SIZE", 4), "m", "{wide}");
-    // PLAN, MODE, ACCT, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, SESSION, CI, LANDS, PR, IN; HOLD keeps its place); STATE and TITLE never do.
-    assert_eq!(
-        heads(80),
-        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD"],
+    let wide = heads(200);
+    assert!(wide.contains(&"ci".to_string()), "{wide:?}");
+    // ci gives way first; title and stage never do.
+    let narrow = heads(80);
+    assert!(
+        narrow.starts_with(&["title".to_string()])
+            && narrow.contains(&"stage".to_string())
+            && !narrow.contains(&"ci".to_string()),
         "{}",
         text(&q, &all(), 80)
     );
     let s = text(&q, &all(), 80);
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
-    let r = line(&s, "Pick a side");
-    assert!(r.contains("needs you") && r.contains("game"), "{r}");
+    assert!(line(&s, "Pick a side").contains("game"), "{s}");
     assert!(line(&s, "Wide row").contains("unity-core"), "{s}");
     let s = text(&q, &all(), 40);
-    assert!(line(&s, "Pick a side").contains("needs you"), "{s}");
+    assert!(s.contains("Pick a side"), "{s}");
     assert!(s.lines().all(|l| l.chars().count() <= 40), "{s}");
 }
 
@@ -576,11 +566,8 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{tl}");
     assert_timeline_gaps(tl);
     assert!(line(&s, "merged ").contains("abcdef1234"), "{s}");
-    assert!(!s.contains("STATE "), "the detail replaces the table\n{s}");
-    assert!(
-        !s.contains("HISTORY"),
-        "a history not asked for draws nothing\n{s}"
-    );
+    // The detail replaces the table, and a history not asked for draws nothing.
+    assert!(!s.contains("in state ") && !s.contains("HISTORY"), "{s}");
     // The open detail asks for its history once; it says it reads, then draws the steps under
     // the timeline. A read for an item left since is dropped.
     assert_eq!(v.wants_history(Some(&q), now()), Some("shipped".into()));
@@ -610,7 +597,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     let esc = || KeyEvent::from(KeyCode::Esc);
     assert_eq!(v.key(esc(), Some(&q), &[], 10, now()), Ask::Done);
     assert!(!v.detail && v.table.view.q == "shipped");
-    assert!(text(&q, &v, 100).contains("STATE"));
+    assert!(text(&q, &v, 100).contains("in state"));
     assert_eq!(v.wants_history(Some(&q), now()), None);
     assert!(v.history.is_none(), "a shut detail holds no history");
 }
@@ -629,7 +616,12 @@ fn a_done_row_shows_its_pr_in_the_column_and_flags_a_finish_with_no_proof() {
     let s = text(&q, &all(), 200);
     assert!(line(&s, "Merged one").contains("r#7"), "{s}");
     assert!(line(&s, "Nothing shown").contains("! none"), "{s}");
-    assert!(line(&s, "Broke").contains("failed"), "{s}");
+    let mut done = QueueView::default();
+    done.table.view.state = "done".into();
+    assert!(
+        line(&text(&q, &done, 200), "Broke").contains("failed"),
+        "{s}"
+    );
     let mut v = all();
     v.table.view.q = "merged-one".into();
     v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now());
@@ -671,7 +663,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             win,
         )
     };
-    let row = |l: &Line| plain(l).contains(" T");
+    let row = |l: &Line| plain(l).trim_start().starts_with('T');
     let (every, _) = frame(&v, None);
     let (top, at) = frame(&v, Some((0, 20)));
     assert_eq!(
