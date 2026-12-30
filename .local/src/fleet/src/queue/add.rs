@@ -14,7 +14,7 @@ use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
-use super::{takes, writers};
+use super::{gatetag, takes, writers};
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::front;
 use crate::store::caller::Caller;
@@ -239,7 +239,7 @@ fn set(
         "--run" => a.run = crate::store::text::oneline(&val()?),
         "--priority" => (a.priority, a.priority_given) = (val()?, true),
         "--weight" => a.weight = val()?,
-        "--tags" => a.tags = takes::word_list(&val()?).join(" "),
+        "--tags" => a.tags = gatetag::item_form(&takes::word_list(&val()?).join(" ")),
         "--after" => a.after = format!("{} {}", a.after, val()?),
         "--from" => (a.from, a.from_given) = (val()?, true),
         "--agent" => a.agent = val()?,
