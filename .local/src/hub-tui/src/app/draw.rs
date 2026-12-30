@@ -1098,9 +1098,7 @@ impl App {
         let flagged = releases::flagged(s);
         let strip = innertabs::strip(innertabs::of("releases"), on, &flagged, self.p, w);
         if on == "flags" {
-            let lines: Vec<_> = std::iter::once(strip)
-                .chain(releases::flags_page(self.p, w))
-                .collect();
+            let lines = [vec![strip], releases::flags_page(self.p, w)].concat();
             f.render_widget(Paragraph::new(lines), area);
             return;
         }

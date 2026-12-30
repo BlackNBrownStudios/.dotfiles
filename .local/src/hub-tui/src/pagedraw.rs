@@ -200,14 +200,7 @@ impl Draw<'_> {
             Part::Field { label, runs } => out.extend(self.field(label, runs)),
             // A control the web wires; the terminal reaches it by the keys its Keys part names.
             Part::Ctl(_) => {}
-            Part::Legend { marks } => {
-                let mut spans = vec![];
-                for m in *marks {
-                    spans.push(Span::styled(m.ch.to_string(), self.style(m.tone)));
-                    spans.push(Span::styled(format!(" {}  ", m.name), self.p.dim()));
-                }
-                out.push(self.line(spans));
-            }
+            Part::Legend { marks } => out.push(self.legend(marks)),
             Part::Lanes(l) => self.lanes(l, out),
             Part::Tiles { tiles } => {
                 // Tiles fill a line, and one that would pass the pane starts the next.
@@ -565,6 +558,16 @@ impl Draw<'_> {
         if let Some(b) = c.bars.iter().find(|b| !c.sel.is_empty() && b.key == c.sel) {
             out.push(self.line(vec![Span::raw(format!("  {}", b.tip.full()))]));
         }
+    }
+
+    /// Each mark's character in its tone, then what it stands for.
+    fn legend(&self, marks: &[Mark]) -> Line<'static> {
+        let mut spans = vec![];
+        for m in marks {
+            spans.push(Span::styled(m.ch.to_string(), self.style(m.tone)));
+            spans.push(Span::styled(format!(" {}  ", m.name), self.p.dim()));
+        }
+        self.line(spans)
     }
 
     /// Swimlanes under their name and count: a label column a third of the line (16 to 40), each

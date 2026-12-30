@@ -26,22 +26,10 @@ pub fn flags(p: &Page, q: &HashMap<String, String>, app: Option<&str>) -> Vec<Se
         }];
     }
     if app.is_some() && p.apps.is_empty() && p.links.is_empty() {
-        let none = format!(
-            "No flag file sits beside this app's channels in {}.",
-            p.repo
-        );
-        let all = Link::to(Kind::Section, "releases/flags").href();
-        let parts = vec![Part::Line {
-            runs: vec![
-                Run::new(&none, Tone::Dim),
-                Run::link("Releases > Flags", all),
-                Run::new("lists every app's.", Tone::Dim),
-            ],
-        }];
         return vec![Section {
             id: "flags",
             head: head(name, Some("0".into()), Tone::Plain, ""),
-            parts,
+            parts: vec![none_here(&p.repo)],
         }];
     }
     let mut parts = vec![Part::Line {
@@ -58,6 +46,31 @@ pub fn flags(p: &Page, q: &HashMap<String, String>, app: Option<&str>) -> Vec<Se
             Run::new(l.note.full(), Tone::Dim),
         ],
     }));
+    let (table, count) = table(p, q, app.is_some());
+    parts.push(table);
+    vec![Section {
+        id: "flags",
+        head: head(name, Some(count), Tone::Plain, ""),
+        parts,
+    }]
+}
+
+/// An app page's words for an app with no flag file beside its channels: where every app's are.
+fn none_here(repo: &str) -> Part {
+    let none = format!("No flag file sits beside this app's channels in {repo}.");
+    let all = Link::to(Kind::Section, "releases/flags").href();
+    Part::Line {
+        runs: vec![
+            Run::new(&none, Tone::Dim),
+            Run::link("Releases > Flags", all),
+            Run::new("lists every app's.", Tone::Dim),
+        ],
+    }
+}
+
+/// Every flag in one table under the `rf` view keys, its app column left out on an app's page
+/// (`one`), and the count the view shows.
+fn table(p: &Page, q: &HashMap<String, String>, one: bool) -> (Part, String) {
     let rows = release_lists::flags(p);
     let (kept, view) = cut(&rows, q, "flags");
     let count = view.count();
@@ -67,11 +80,10 @@ pub fn flags(p: &Page, q: &HashMap<String, String>, app: Option<&str>) -> Vec<Se
         Col::new("value", "value", false, 0).capped(12),
         Col::new("gates", "gates", false, 1).flex(12),
     ];
-    if app.is_some() {
+    if one {
         cols.remove(0);
     }
-    let one = app.is_some();
-    parts.push(Part::table(Table {
+    let t = Part::table(Table {
         pre: pre("flags"),
         id: "rel-rf",
         hint: "search, or app:site",
@@ -81,12 +93,8 @@ pub fn flags(p: &Page, q: &HashMap<String, String>, app: Option<&str>) -> Vec<Se
         cols,
         empty: Some(Shown::note_kept("No flag in these files.")),
         more: None,
-    }));
-    vec![Section {
-        id: "flags",
-        head: head(name, Some(count), Tone::Plain, ""),
-        parts,
-    }]
+    });
+    (t, count)
 }
 
 /// One flag file: its app, whether the cluster holds what the branch says, the commit that last
