@@ -163,6 +163,16 @@ path = "src/bin/agent-core.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "lessons"
+path = "src/bin/lessons.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "quarantine-expiry"
+path = "src/bin/quarantine-expiry.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "project-map"
 path = "src/bin/project-map.rs"
 required-features = ["front"]
