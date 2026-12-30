@@ -3,7 +3,7 @@
 # that cannot build them (ar-9054): the private repo's gate-guard and ledger jobs run on light pods
 # with no rust image and a 5 minute budget.
 #
-#   fleet-bin.sh inputs              what the fronts build from, one path a line (files and folders)
+#   fleet-bin.sh inputs [rev]        what rev's fronts build from (default HEAD), one path a line (files and folders)
 #   fleet-bin.sh fronts              the front binaries, one path a line
 #   fleet-bin.sh key [rev]           the cache key of rev's fronts (default HEAD), from git object ids
 #   fleet-bin.sh ids [rev]           what that key hashes (the machine, then "<input> <git id>" a line), with
@@ -31,59 +31,31 @@ REL=.local/src/target/release
 FRONTS_EVERY_S=10
 FRONTS_TRIES=16
 
+# inputs [rev]: what the fronts build from at rev (default HEAD), one path a line, sorted: the build settings, the fleet
+# crate and each crate it takes by path at any depth, and each path tests/rust-inputs.txt lists for those crates. That file
+# is the one list of a crate's outside inputs (integ/tree_scans.bats holds it to the sources), so nothing is listed here
+# by hand. It is an input itself: a row it gains moves the key, and agent-land's overlay gate (fleet-bin.ids) sees the
+# list change. Read from git at rev, like front_paths: the jobs that call this have no cargo.
 inputs() {
-  # The toolchain, image and cargo settings the build runs with, the crates (unit/ci_bin_keys.bats
-  # checks every file they embed or build.rs reads is covered), and each outside path
-  # tests/rust-inputs.txt lists for them (unit/ci_front_inputs.bats).
-  # One path a line, sorted, so two PRs that each add one rarely edit the same line.
-  cat <<'PATHS'
-.claude/hooks/hooklib.py
-.config/agent-ask
-.config/agent-panel
-.config/agent-stores/stores.json
-.config/machine-mode/hours
-.config/machine-mode/levels
-.config/machine-mode/modes
-.config/priority/priorities.json
-.config/shared-hooks/project-name.sh
-.local/lib/agent-proof.sh
-.local/lib/board-keys.sh
-.local/lib/chain-kpis.conf
-.local/lib/cpu-temp.sh
-.local/lib/dotfiles-repos.sh
-.local/lib/end-reasons.conf
-.local/lib/fleet-hosts.sh
-.local/lib/fleet-worker-panel.sh
-.local/lib/gh-budget.sh
-.local/lib/human-ask.sh
-.local/lib/judge.sh
-.local/lib/main-state.sh
-.local/lib/plan-phases.sh
-.local/lib/pr-ci.sh
-.local/lib/scratch.sh
-.local/lib/triage-routes.sh
-.local/src/Cargo.lock
-.local/src/Cargo.toml
-.local/src/agent-core
-.local/src/agent-run/lib/budget.sh
-.local/src/agent-run/lib/calls.sh
-.local/src/docs/capabilities.md
-.local/src/fleet
-.local/src/fleet-bench
-.local/src/fleet-dispatch
-.local/src/judge-eval
-.local/src/project-map
-.local/src/tmux/lib/worktree-repo.sh
-.local/src/tmux/panel-palette.sh
-tests/Dockerfile
-tests/cargo-ci.env
-tests/fixtures/factory
-tests/fixtures/fix-human-stamp.tsv
-tests/fixtures/human-merges-pr.tsv
-tests/fixtures/time-use-commands.tsv
-tests/fixtures/typed-prompts.tsv
-tests/rust-toolchain
-PATHS
+  local rev=${1:-HEAD} todo=(.local/src/fleet) crates=() c d toml list
+  list=$(git show "$rev:tests/rust-inputs.txt") || { echo "fleet-bin: tests/rust-inputs.txt is not in $rev" >&2; return 1; }
+  while [ ${#todo[@]} -gt 0 ]; do
+    c=${todo[0]}
+    todo=("${todo[@]:1}")
+    [[ " ${crates[*]} " != *" $c "* ]] || continue
+    toml=$(git show "$rev:$c/Cargo.toml") || { echo "fleet-bin: $c/Cargo.toml is not in $rev" >&2; return 1; }
+    crates+=("$c")
+    # A dependency by path: name = { path = "..", ... }. A [[bin]]'s path = "src/..." starts its line, so it is not one.
+    while read -r d; do
+      [ -z "$d" ] || todo+=("$(realpath -m --relative-to=/r "/r/$c/$d")")
+    done < <(sed -n 's/#.*//; s/^[A-Za-z0-9_-]* *= *{.*[{ ,]path *= *"\([^"]*\)".*/\1/p' <<<"$toml")
+  done
+  {
+    printf '%s\n' tests/Dockerfile tests/cargo-ci.env tests/rust-toolchain tests/rust-inputs.txt .local/src/Cargo.toml .local/src/Cargo.lock "${crates[@]}"
+    for c in "${crates[@]}"; do
+      awk -v c="$c" '$1 == c { sub(/\/$/, "", $2); print $2 }' <<<"$list"
+    done
+  } | LC_ALL=C sort -u
 }
 
 # front_paths: a front is a [[bin]] of the fleet crate, so its Cargo.toml is the one list. Read as text from git at
@@ -102,19 +74,20 @@ front_paths() {
 # the inputs: agent-land's overlay gate checks an artifact's lines against its rev, and an input a newer list adds must
 # not go unchecked (ar-11875).
 fronts_ids() {
-  local rev=$1 p id self=.github/actions/fleet-bin/fleet-bin.sh
+  local rev=$1 p id list self=.github/actions/fleet-bin/fleet-bin.sh
   git rev-parse -q --verify "$rev^{commit}" >/dev/null || { echo "fleet-bin: $rev is not a commit here" >&2; return 1; }
+  list=$(inputs "$rev") || return 1
   uname -m
   [ -z "${2-}" ] || echo "$self $(git rev-parse -q --verify "$rev:$self" || echo missing)"
   while read -r p; do
     id=$(git rev-parse -q --verify "$rev:$p") || id=missing
     echo "$p $id"
-  done < <(inputs)
+  done <<<"$list"
 }
 
 fronts_key() {
   local ids
-  ids=$(fronts_ids "$1")
+  ids=$(fronts_ids "$1") || return 1
   echo "fleet-bin-$(printf '%s\n' "$ids" | sha256sum | cut -c1-32)"
 }
 
@@ -164,14 +137,14 @@ fetch_fronts() {
 }
 
 case "${1-}" in
-  inputs) inputs ;;
+  inputs) inputs "${2:-HEAD}" ;;
   fronts) front_paths ;;
   key) fronts_key "${2:-HEAD}" ;;
   ids) fronts_ids "${2:-HEAD}" list ;;
   base-key) [ $# -eq 2 ] || { echo "usage: fleet-bin.sh base-key <rev>" >&2; exit 2; }; base_key "$2" ;;
   fetch) [ $# -ge 2 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }; shift; fetch_fronts "$@" ;;
   *)
-    echo "usage: fleet-bin.sh inputs | fronts | key [rev] | ids [rev] | base-key <rev> | fetch <checkout> <front>..." >&2
+    echo "usage: fleet-bin.sh inputs [rev] | fronts | key [rev] | ids [rev] | base-key <rev> | fetch <checkout> <front>..." >&2
     exit 2
     ;;
 esac

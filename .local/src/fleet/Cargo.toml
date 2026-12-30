@@ -43,6 +43,11 @@ path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "termux-lease"
+path = "src/bin/termux-lease.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "ask-local"
 path = "src/bin/ask-local.rs"
 required-features = ["front"]
@@ -78,6 +83,21 @@ path = "src/bin/judge-eval.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "coord-watch"
+path = "src/bin/coord-watch.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-close-diff"
+path = "src/bin/fleet-close-diff.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "sessions"
+path = "src/bin/sessions.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 required-features = ["front"]
@@ -90,6 +110,16 @@ required-features = ["front"]
 [[bin]]
 name = "agent-usage"
 path = "src/bin/agent-usage.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "claude-status"
+path = "src/bin/claude-status.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "questions"
+path = "src/bin/questions.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -120,6 +150,16 @@ required-features = ["front"]
 [[bin]]
 name = "notes-version-summary"
 path = "src/bin/notes-version-summary.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-sms"
+path = "src/bin/agent-sms.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-voice"
+path = "src/bin/agent-voice.rs"
 required-features = ["front"]
 
 [[bin]]
