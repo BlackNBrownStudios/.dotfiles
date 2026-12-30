@@ -511,14 +511,21 @@ fn runner_row(c: &Ctx, f: &Conf, key: Option<&Key>) -> Consumer {
     unresolved(finish(row, c.mismatch(&prio, key, team, src), stopped), f)
 }
 
-/// A runner whose `agentctl-run resolve` failed shows that, as its mismatch, in place of a default run.
-fn unresolved(row: Consumer, f: &Conf) -> Consumer {
+/// A runner whose `agentctl-run resolve` failed shows that in place of a default run, and, while it is
+/// enabled, as its mismatch after any the row already has; a disabled one stays "disabled".
+fn unresolved(mut row: Consumer, f: &Conf) -> Consumer {
     let Some(e) = &f.resolve_error else {
         return row;
     };
-    let mut row = finish(row, Some(format!("could not resolve: {e}")), false);
     row.runs_on = format!("{} (run not resolved)", f.harness);
-    row
+    if !f.enabled {
+        return row;
+    }
+    let prior = match row.status.strip_prefix("MISMATCH: ") {
+        Some(w) if row.mismatch => format!("{w}; "),
+        _ => String::new(),
+    };
+    finish(row, Some(format!("{prior}could not resolve: {e}")), false)
 }
 
 fn key_row(c: &Ctx, k: &Key, taken: &BTreeSet<&str>) -> Consumer {
@@ -807,15 +814,15 @@ mod tests {
 
     #[test]
     fn a_runner_whose_resolve_failed_is_a_mismatch_naming_why_not_a_default_run() {
-        let failed = Conf {
-            runner: "broken".into(),
-            enabled: true,
+        let failed = |name: &str, enabled: bool| Conf {
+            runner: name.into(),
+            enabled,
             priority: Some("must".into()),
             harness: "claude".into(),
             resolve_error: Some("agentctl-run resolve exited 3: route table unreadable".into()),
             ..Conf::default()
         };
-        let c = built(vec![failed]);
+        let c = built(vec![failed("broken", true), failed("off", false)]);
         let r = row(&c, "broken");
         assert!(r.mismatch);
         assert_eq!(
@@ -823,6 +830,16 @@ mod tests {
             "MISMATCH: could not resolve: agentctl-run resolve exited 3: route table unreadable"
         );
         assert_eq!(r.runs_on, "claude (run not resolved)");
+        let off = row(&c, "off");
+        assert_eq!((off.status.as_str(), off.mismatch), ("disabled", false));
+        assert_eq!(off.runs_on, "claude (run not resolved)");
+        // a mismatch the row already had is kept ahead of the resolve error
+        let had = finish(Consumer::default(), Some("over budget".into()), false);
+        let kept = unresolved(had, &failed("x", true));
+        assert_eq!(
+            kept.status,
+            "MISMATCH: over budget; could not resolve: agentctl-run resolve exited 3: route table unreadable"
+        );
     }
 
     #[test]
