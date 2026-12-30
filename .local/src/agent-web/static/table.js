@@ -148,7 +148,7 @@ function tblBar(id, t, hint, tiles = "", days = null, chips = false) {
   const sheet = filters ? `<span class="tqfb" id="${id}-fbtn">${tblFilterBtn(id, t, days)}</span>` +
     `<dialog class="kb-dlg tqsheet" id="${id}-sheet" aria-labelledby="${id}-sheet-t"><div class="kb-dlg-h"><h2 id="${id}-sheet-t">Filters</h2>` +
     `<button type="button" class="kb-dlg-x" data-dlgclose aria-label="Close" autofocus>&times;</button></div>` +
-    `<div class="kb-dlg-b"><span class="tqf" id="${id}-facets">${filters}</span></div>` +
+    `<div class="tqsheet-b"><span class="tqf" id="${id}-facets">${filters}</span></div>` +
     `<div class="kb-dlg-foot"><button type="button" class="btn primary" data-dlgclose>Done</button></div></dialog>` : `<span class="tqf" id="${id}-facets"></span>`;
   return `<div id="${id}-tiles">${chips ? tblChipRow(t, chips === "headed") : tblTiles(t, tiles)}</div>` +
     `<div class="tqbar"><input id="${id}-q" data-tsearch placeholder="${esc(hint)}" value="${esc(t.q)}" title="${esc(TBL_SYNTAX)}">${sheet}</div>`;
@@ -538,6 +538,12 @@ function tblSheetKeep(root) {
   if (d && !d.open) d.showModal();
 }
 
+// A draw that left no open sheet under the key (a tab change took it, with no close event) ends it, so
+// coming back to that tab does not open the sheet unasked.
+function tblSheetLost() {
+  if (tblSheet && ![...document.querySelectorAll("dialog.tqsheet[open]")].some((d) => tblSheetKey(d) === tblSheet)) tblSheet = null;
+}
+
 function tblMenuShut(except) {
   document.querySelectorAll("details.tfacet[open]").forEach((d) => { if (d !== except) d.open = false; });
 }
@@ -597,6 +603,7 @@ function tblStampAdded(records) {
     if (own) tables.add(own);
     n.querySelectorAll("table.tbl").forEach((t) => tables.add(t));
   }
+  tblSheetLost();
   tables.forEach(tblStamp);
 }
 

@@ -462,7 +462,9 @@ test("a click outside a menu or Escape inside it shuts it, and nothing reopens o
   assert.equal(run("tblMenu"), null);
   run(`tblMenu = { tbl: "n", key: "a", fv: null }`);
   d.open = true;
-  fireDoc("keydown", { key: "Escape", target: { closest: (sel) => (sel === "details.tfacet[open]" ? d : null) } });
+  let kept = false;
+  fireDoc("keydown", { key: "Escape", preventDefault: () => { kept = true; }, target: { closest: (sel) => (sel === "details.tfacet[open]" ? d : null) } });
+  assert.equal(kept, true, "Escape is the menu's, so an open filter sheet stays open");
   doc.querySelectorAll = () => [];
   assert.equal(d.open, false);
   assert.equal(d.summary.focused, true, "Escape hands focus back to the pill");
@@ -536,14 +538,14 @@ test("the head is the state tiles, hued and explained by the server, over one se
 });
 
 test("the bar is the search and a Filters button whose sheet holds the sort, every facet and the window", () => {
-  ctx.t = { ...facetTable(), sort: "b", q: "a:x a:y" };
+  ctx.t = { ...facetTable(), states: [], sort: "b", q: "a:x a:y" };
   ctx.days = { key: "day", on: "7d", windows: [["", "1d"], ["7d", "7d"]] };
   const h = run(`tblBar("tt", t, "search", "", days)`);
   assert.match(h, /<div class="tqbar"><input id="tt-q" data-tsearch[^>]*><span class="tqfb" id="tt-fbtn"><button type="button" class="btn tqfbtn on" data-dlgopen="tt-sheet" aria-haspopup="dialog">Filters <span class="n">4<\/span><\/button><\/span><dialog class="kb-dlg tqsheet" id="tt-sheet"/, "two ticks, a sort and a window: 4 in force");
   const sheet = h.slice(h.indexOf("<dialog"));
   assert.match(sheet, /<span class="tqf" id="tt-facets"><select class="tsort".*data-fkey="a".*data-fkey="repo".*data-twin="day".*<\/span><\/div><div class="kb-dlg-foot">/, "sort, facets and window, in that order, in the sheet");
   assert.match(sheet, /class="kb-dlg-x" data-dlgclose aria-label="Close" autofocus>/, "the close button takes focus on open, not the sort select a focused paint would hold");
-  ctx.t = { ...facetTable(), facets: [{ ...facetTable().facets[1] }] };
+  ctx.t = { ...facetTable(), states: [], facets: [{ ...facetTable().facets[1] }] };
   assert.match(run(`tblBar("tt", t, "search")`), /class="btn tqfbtn" data-dlgopen="tt-sheet" aria-haspopup="dialog">Filters<\/button>/, "nothing in force, no count");
   ctx.t = { ...summary, columns: [], facets: [] };
   assert.match(run(`tblBar("tt", t, "search")`), /data-tsearch[^>]*><span class="tqf" id="tt-facets"><\/span><\/div>$/, "nothing to filter by: no button and no sheet");
@@ -561,6 +563,17 @@ test("a redraw that replaces an open filter sheet opens the new one, on its own 
   ctx.root = { querySelectorAll: () => [again] };
   run(`st.tab = "queue"; tblSheetKeep(root); st.tab = "tt"; tblSheet = null`);
   assert.equal(again.open, false, "the same id on another tab is not reopened");
+});
+
+test("a draw that leaves no open filter sheet ends it, so a tab change and back does not reopen it", () => {
+  const open = { id: "tt-sheet", open: true };
+  run(`st.tab = "tt"; tblSheet = "tt|tt-sheet"`);
+  doc.querySelectorAll = (sel) => (sel === "dialog.tqsheet[open]" ? [open] : []);
+  run("tblSheetLost()");
+  assert.equal(run("tblSheet"), "tt|tt-sheet", "the redraw reopened it: it stays");
+  doc.querySelectorAll = () => [];
+  run("tblSheetLost()");
+  assert.equal(run("tblSheet"), null, "the tab change took it");
 });
 
 test("a first state that filters is a tile, lit when no state is set, so the view in force is never unseen", () => {
