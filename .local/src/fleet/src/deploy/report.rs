@@ -134,7 +134,7 @@ fn apply(s: &mut State) -> i32 {
     print!("{}", diffs(s));
     println!();
     if s.apply_all() {
-        reshare(&s.pub_dir);
+        s.failed += reshare(&s.pub_dir);
     }
     s.classify();
     if s.findings.is_empty() && s.failed == 0 {
@@ -161,10 +161,18 @@ fn apply(s: &mut State) -> i32 {
 /// Every account home links one hop to the file `~/.claude/<entry>` resolved to when it was
 /// shared, so a repair that moved one re-shares them in the same pass (`claude-acct link`'s
 /// share step), or their sessions run on the old file: the fleet settings without its guards.
-fn reshare(pub_dir: &str) {
+fn reshare(pub_dir: &str) -> usize {
     let c = crate::acct::accounts::Ctx::new(&Path::new(pub_dir).join(".local"));
-    crate::acct::link::share_all(&c);
-    println!("  shared    ~/.claude again with every account home (claude-acct link)");
+    match crate::acct::link::share_all(&c) {
+        0 => {
+            println!("  shared    ~/.claude again with every account home (claude-acct link)");
+            0
+        }
+        n => {
+            eprintln!("  FAIL  {n} account home entr(ies) not re-shared with ~/.claude (claude-acct link)");
+            n
+        }
+    }
 }
 
 /// The diff of each MIRROR copy whose content differs, DIFF_CAP lines each.

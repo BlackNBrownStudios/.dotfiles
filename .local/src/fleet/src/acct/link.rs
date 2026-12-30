@@ -288,16 +288,19 @@ pub fn link(c: &Ctx) {
 
 /// Each account's link to each SHARED entry of main. Run again whenever main's entry moves to
 /// another file: an account links one hop to the file main resolved to then, so it stays there.
-pub fn share_all(c: &Ctx) {
+/// The count of entries it could not share, each named on stderr.
+pub fn share_all(c: &Ctx) -> usize {
     let day = clock::local_day(clock::now());
+    let mut failed = 0;
     for (name, dir) in c.accounts() {
         if dir.is_empty() || !Path::new(&dir).is_dir() {
             continue;
         }
         for e in SHARED {
-            share(c, &name, Path::new(&dir), e, &day);
+            failed += usize::from(!share(c, &name, Path::new(&dir), e, &day));
         }
     }
+    failed
 }
 
 /// `path` (under `$HOME`) is a SHARED entry of main, the link every account home follows.
@@ -307,22 +310,30 @@ pub fn shares(path: &str) -> bool {
 }
 
 /// Link the account's `e` to main's: one hop to the real file, an entry in MERGE merged into
-/// main's first, and whatever the account already had parked.
-fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) {
+/// main's first, and whatever the account already had parked. False when the account's entry
+/// is not left on main's.
+fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) -> bool {
     let from = c.main_dir.join(e);
     if !from.exists() {
-        return;
+        return true;
     }
     // One hop to the real file: Claude Code follows a single symlink and renames a temp file over
     // its target, so linking to a stow link would replace that link.
-    let Some(src) = readlink_f(&from) else { return };
+    let Some(src) = readlink_f(&from) else {
+        return true;
+    };
     let dst = dir.join(e);
     if is_link(&dst) && readlink_f(&dst).as_deref() == Some(src.as_path()) {
         // Already shares main's entry; repoint a two-hop link at the real file.
         if fs::read_link(&dst).ok().as_deref() != Some(src.as_path()) {
-            let _ = link_over(&src, &dst);
+            if let Err(err) = link_over(&src, &dst) {
+                eprintln!(
+                    "claude-acct: {name}: cannot repoint {}: {err}",
+                    dst.display()
+                );
+            }
         }
-        return;
+        return true;
     }
     if MERGE.contains(&e) && dst.is_dir() && !is_link(&dst) {
         for k in fs::read_dir(&dst).into_iter().flatten().flatten() {
@@ -334,11 +345,13 @@ fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) {
         let _ = fs::remove_dir(&dst); // anything left (a name clash) is parked below
     }
     if present(&dst) && !park(name, dir, e, day) {
-        return;
+        return false;
     }
     if let Err(err) = symlink(&src, &dst) {
         eprintln!("claude-acct: {name}: cannot link {}: {err}", dst.display());
+        return false;
     }
+    true
 }
 
 /// Never delete what an account already had: move its `e` to `.pre-share-<day>/` for a manual
