@@ -403,13 +403,14 @@ esac; exit 0'
   assert_equal "$(adds)" 3
   for p in big orphan old; do grep -q -- "--plan $SANDBOX/$p.md " "$NOTES_FIXTURE/aq-adds"; done
   [ ! -e "$FLEET_DISPATCH_DIR/plans-held" ] || fail "a pass wrote the retired plans-held record"
-  run cut -f1,3 "$FLEET_DISPATCH_DIR/plans-unfiled"
-  assert_output "$SANDBOX/old.md"$'\t'"agent-queue add --plan exited 2: agent-queue: no such project: game"
+  run cut -f2 "$FLEET_DISPATCH_DIR/plans-unfiled/old.md"
+  assert_output "agent-queue add --plan exited 2: agent-queue: no such project: game"
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-unfiled/big.md" ] || fail "a filed plan has a failure note"
   # the next pass files it, and its failure leaves the record; big and orphan are carried by their filing records
   stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held x-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_equal "$(adds)" 4
-  [ ! -s "$FLEET_DISPATCH_DIR/plans-unfiled" ] || fail "a filed plan kept its failure: $(cat "$FLEET_DISPATCH_DIR/plans-unfiled")"
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-unfiled/old.md" ] || fail "a filed plan kept its failure: $(cat "$FLEET_DISPATCH_DIR/plans-unfiled/old.md")"
 }
 
 # ar-11546: an orphan has the phases its taken rows closed ticked, so plans_unqueued counts only the plans with work left.

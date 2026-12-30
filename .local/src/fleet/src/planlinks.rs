@@ -128,9 +128,13 @@ fn filed() -> String {
     dispatch_record("PLANS_FILED", "plans-filed")
 }
 
-/// reconcile_plans' record of why a plan's last filing failed (the plan-unfiled-note store op).
-fn unfiled_record() -> String {
-    dispatch_record("PLANS_UNFILED", "plans-unfiled")
+/// reconcile_plans' failure notes: a file per plan, named for it, holding `<epoch>\t<why>` of its last
+/// filing that failed or was held; a filing removes it.
+fn unfiled_dir() -> String {
+    agent_core::store::dispatch_dir()
+        .join("plans-unfiled")
+        .display()
+        .to_string()
 }
 
 /// The approved-plan ledger, whole or from a moment on.
@@ -426,59 +430,19 @@ pub struct Unfiled {
 pub const NOT_TRIED: &str =
     "no filing tried: no fleet-dispatch pass has reached it (dispatch held, or its board read failed)";
 
-/// Set `plan`'s line in reconcile_plans' failure record ([`unfiled_record`]) to `why`, or clear it ([`noted`]).
-pub fn note_unfiled(plan: &str, why: Option<&str>) -> std::io::Result<()> {
-    let record = std::path::PathBuf::from(unfiled_record());
-    let old = std::fs::read_to_string(&record).unwrap_or_default();
-    let new = noted(&old, plan, why, agent_core::now());
-    if new == old {
-        return Ok(());
-    }
-    if let Some(dir) = record.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    agent_core::files::replace(&record, new)
-}
-
-/// `record` with `plan`'s lines dropped and, given a `why`, one `<plan>\t<now>\t<why>` line added (tabs and
-/// newlines in it made spaces, cut to 300 chars): reconcile_plans' failure record, read by [`failure`].
-pub fn noted(record: &str, plan: &str, why: Option<&str>, now: i64) -> String {
-    let mut out: String = record
-        .lines()
-        .filter(|l| l.split('\t').next() != Some(plan))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    if let Some(why) = why.filter(|w| !w.is_empty()) {
-        let why: String = why
-            .chars()
-            .map(|c| if c == '\t' || c == '\n' { ' ' } else { c })
-            .take(300)
-            .collect();
-        out.push_str(&format!("{plan}\t{now}\t{why}\n"));
-    }
-    out
-}
-
-/// The last reason `record` (`<plan>\t<epoch>\t<why>` lines, [`noted`]) gives for `plan`, by file
-/// name, with the day it was written.
-fn failure(record: &str, plan: &str) -> Option<String> {
-    record
-        .lines()
-        .filter_map(|l| {
-            let mut c = l.splitn(3, '\t');
-            let (p, at, why) = (c.next()?, c.next()?, c.next()?);
-            (basename(p) == basename(plan) && !why.is_empty()).then(|| {
-                let day = at
-                    .parse()
-                    .map_or_else(|_| "?".to_string(), crate::clock::local_day);
-                format!("{why} ({day})")
-            })
-        })
-        .next_back()
+/// The reason a failure note (`<epoch>\t<why>`, [`unfiled_dir`]) gives, with the day it was written.
+fn failure(note: &str) -> Option<String> {
+    let (at, why) = note.trim_end().split_once('\t')?;
+    (!why.is_empty()).then(|| {
+        let day = at
+            .parse()
+            .map_or_else(|_| "?".to_string(), crate::clock::local_day);
+        format!("{why} ({day})")
+    })
 }
 
 /// plans_unqueued's plans, oldest approval first: each orphan the board (its later and waiting rows
-/// too) and the filing record do not carry, with why its filing failed (`unfiled`, the failure record).
+/// too) and the filing record do not carry, with why its filing failed (`unfiled`, the failure notes' dir).
 /// None when the plans or, with an orphan, the board cannot be read.
 pub fn unfiled(
     l: &Ledger,
@@ -492,9 +456,6 @@ pub fn unfiled(
         return Some(Vec::new());
     }
     let rows = board_rows(&f.board(&CARRY_FLAGS.map(String::from))?)?;
-    let record = std::fs::read(unfiled)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
     let mut out: Vec<Unfiled> = orphans
         .iter()
         .map(|o| Unfiled {
@@ -505,7 +466,10 @@ pub fn unfiled(
         })
         .filter(|u| !carried(&u.plan, &rows, filed))
         .map(|u| Unfiled {
-            why: failure(&record, &u.plan).unwrap_or_else(|| NOT_TRIED.to_string()),
+            why: std::fs::read(Path::new(unfiled).join(basename(&u.plan)))
+                .ok()
+                .and_then(|b| failure(&String::from_utf8_lossy(&b)))
+                .unwrap_or_else(|| NOT_TRIED.to_string()),
             ..u
         })
         .collect();
@@ -513,7 +477,7 @@ pub fn unfiled(
     Some(out)
 }
 
-/// [`unfiled`] over the live ledger, transcripts, filing record and failure record.
+/// [`unfiled`] over the live ledger, transcripts, filing record and failure notes.
 pub fn backlog(f: &dyn Feeds) -> Option<Vec<Unfiled>> {
     let home = agent_core::session::home().display().to_string();
     unfiled(
@@ -521,7 +485,7 @@ pub fn backlog(f: &dyn Feeds) -> Option<Vec<Unfiled>> {
         f,
         &recent_transcripts(&home, QUIET_MIN),
         &filed(),
-        &unfiled_record(),
+        &unfiled_dir(),
     )
 }
 
@@ -893,38 +857,17 @@ mod tests {
     }
 
     #[test]
-    fn a_note_replaces_the_plans_line_and_a_filing_clears_it() {
-        let r = noted("", "/a/p.md", Some("exited 2: no\tsuch\nproject"), 7);
-        assert_eq!(r, "/a/p.md\t7\texited 2: no such project\n");
-        let r = noted(
-            &format!("{r}/b/q.md\t5\theld\n"),
-            "/a/p.md",
-            Some("held: waits"),
-            9,
-        );
-        assert_eq!(r, "/b/q.md\t5\theld\n/a/p.md\t9\theld: waits\n");
-        assert_eq!(noted(&r, "/a/p.md", None, 10), "/b/q.md\t5\theld\n");
-        // NEGATIVE CONTROL: another plan's note, even a near name, is kept
-        assert_eq!(noted(&r, "/a/p.mdx", None, 10), r);
+    fn a_failure_note_gives_its_reason_and_day() {
         assert_eq!(
-            noted("", "/a/p.md", Some(&"x".repeat(400)), 1).len(),
-            "/a/p.md\t1\t".len() + 301
+            failure("bad\theld: its epic waits\n").unwrap(),
+            "held: its epic waits (?)"
         );
-    }
-
-    #[test]
-    fn a_plans_reason_is_its_last_failure_on_record_by_file_name() {
-        let record = "/a/p.md\t1796781600\tadd failed: no project\n\
-                      /b/other.md\t1796781600\tsomething else\n\
-                      /c/p.md\tbad\theld: its epic waits\n";
-        let got = failure(record, "/x/p.md").unwrap();
-        assert_eq!(got, "held: its epic waits (?)");
-        assert!(failure(record, "/x/other.md")
+        assert!(failure("1796781600\tadd failed: no\ttab")
             .unwrap()
-            .starts_with("something else ("));
-        // NEGATIVE CONTROL: a plan with no line, or a near name, has no failure on record
-        assert_eq!(failure(record, "/x/q.md"), None);
-        assert_eq!(failure(record, "/x/p.mdx"), None);
+            .starts_with("add failed: no\ttab ("));
+        // NEGATIVE CONTROL: a note with no reason gives none
+        assert_eq!(failure("1796781600\t\n"), None);
+        assert_eq!(failure("1796781600"), None);
     }
 
     #[test]

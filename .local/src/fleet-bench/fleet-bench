@@ -429,7 +429,7 @@ def kind: sub("\\(.*"; "");
 # `<repo>_fn_over_cap=N` lines; ? for a night with none. the bound is kpi.rs FN_OVER_CAP, which steps
 # down each week.
 # chain_drift: pipeline_json's drift.
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks), at any age; each is named under the chain table with why its filing failed (dispatch's plans-unfiled record, bench/native/plan_links.rs).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks), at any age; each is named under the chain table with why its filing failed (dispatch's plans-unfiled/<plan name> note, bench/native/plan_links.rs).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (planlinks::loose), of a plan with a `## Phases` section, the only kind a phase can be added to (ar-11056); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
 # every one of a plan no live session holds (reconcile_loose): those of a plan its session still holds stay

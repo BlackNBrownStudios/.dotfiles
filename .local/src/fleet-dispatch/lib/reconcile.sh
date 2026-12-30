@@ -428,7 +428,7 @@ repose_ask() {
 # and with no daily cap, the loose rows (reconcile_loose) and then each orphan of every approved plan, of any age,
 # that no session holds (plan-unheld), the newest first. agent-queue plan-approved files a chain at approval, so the
 # orphans that reach this are a plan whose epic: new proposal held that add, and a plan approved in a session the hook
-# could not file from. A filing that fails or is held records its reason (the plan-unfiled-note store op), which
+# could not file from. A filing that fails or is held writes its reason to $DIR/plans-unfiled/<plan name>, which
 # fleet-bench's plans_unqueued names beside the plan. Why no cutover: one left 35 approved plans for the human alone to
 # file, and none was (ar-12392); the backlog that cutover rationed (53 phases at once, ar-7060) was settled plan by
 # plan first (ar-12391).
@@ -462,12 +462,12 @@ reconcile_plans() {
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
-      agent-queue store plan-unfiled-note -- "$plan" "held: ${out##*$'\n'}" 2>/dev/null || :
+      mkdir -p "$DIR/plans-unfiled" && printf '%(%s)T\theld: %s\n' -1 "${out##*$'\n'}" > "$DIR/plans-unfiled/${plan##*/}"
     elif plan_fix_row "$plan" "$project" "$out"; then
       plan_filed_mark "$plan" "$open"
     else
       say "could not file the phases of $plan: $out"
-      agent-queue store plan-unfiled-note -- "$plan" "agent-queue add --plan exited $rc: ${out##*$'\n'}" 2>/dev/null || :
+      mkdir -p "$DIR/plans-unfiled" && printf '%(%s)T\tagent-queue add --plan exited %s: %s\n' -1 "$rc" "${out##*$'\n'}" > "$DIR/plans-unfiled/${plan##*/}"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
 }
@@ -497,7 +497,7 @@ reconcile_loose() {
 # plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
 # phases open then (plan-carried). A record from before P9 carries two more fields, the count filed and its day, which
 # nothing reads now.
-plan_filed_mark() { mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && { agent-queue store plan-unfiled-note -- "$1" 2>/dev/null || :; }; }
+plan_filed_mark() { mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && rm -f "$DIR/plans-unfiled/${1##*/}"; }
 
 
 # plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked

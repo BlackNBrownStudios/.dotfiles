@@ -80,7 +80,7 @@ bats_require_minimum_version 1.5.0
 }
 
 # ar-12392: no cutover and no window, so an approved plan counts until its phases close or drop, at any age, and the
-# chain names each with why its filing failed (fleet-dispatch's plans-unfiled record), or that no pass tried it.
+# chain names each with why its filing failed (fleet-dispatch's plans-unfiled/<plan name> note), or that no pass tried it.
 @test "chain: plans_unqueued counts a 40-day-old plan, names each plan with why its filing failed, and a Waiting row carries one" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
@@ -97,8 +97,8 @@ bats_require_minimum_version 1.5.0
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/plan-board.json" > "$SANDBOX/bin/plan-board"
   chmod +x "$SANDBOX/bin/plan-board"
   # NEGATIVE CONTROL: the filing of failed.md is made to fail, and the record says why
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  printf '%s\t%s\t%s\n' "$SANDBOX/failed.md" "$(date +%s)" 'agent-queue add --plan exited 3: no such project' > "$FLEET_DISPATCH_DIR/plans-unfiled"
+  mkdir -p "$FLEET_DISPATCH_DIR/plans-unfiled"
+  printf '%s\t%s\n' "$(date +%s)" 'agent-queue add --plan exited 3: no such project' > "$FLEET_DISPATCH_DIR/plans-unfiled/failed.md"
   BENCH_BOARD_CMD=plan-board run "$SUBJECT" chain --check --kpi plans_unqueued
   assert_failure 1
   assert_output 'plans_unqueued 2 (max 0)'
