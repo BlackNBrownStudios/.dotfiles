@@ -1,6 +1,6 @@
 #!/bin/bash
 # Resolve a canonical project name from an absolute path.
-# Sourced by session-preflight.sh, stop hooks, etc. Single source of truth.
+# Sourced by stop hooks, etc. Single source of truth.
 #
 #   . project-name.sh
 #   resolve_project_name /home/kblack0610/.dotfiles   # -> dotfiles
@@ -33,7 +33,7 @@ project_map_file() {
   printf '%s' "${PROJECT_MAP_FILE:-$HOME/.config/shared-hooks/project-map.json}"
 }
 
-# wt_root: where `wt` (worktree.sh) puts worktrees, which sessionizer.sh lists, wind-down.sh reaps and
+# wt_root: where `wt` (worktree.sh) puts worktrees, which sessionizer.sh lists, wind-down reaps and
 # step 5 below reads a name from. One env key, so pointing it at a fixture points every reader.
 wt_root() { printf '%s\n' "${WT_ROOT:-$HOME/.worktrees}"; }
 

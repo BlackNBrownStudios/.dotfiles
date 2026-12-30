@@ -182,7 +182,7 @@ function sideRow(r) {
   const pr = r.pr ? sessionPr(r) : "";
   const host = r.agent?.host || "";
   return `<button class="srow kb-rowcard${isSel(r) ? " on" : ""}" data-key="${esc(r.key)}"><span data-role="status"><span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span></span>` +
-    `<span class="sn" data-role="lead">${newDot(r.agent)}${esc(r.task.text || r.target)}</span><span class="sx" data-role="glance" data-last>${esc(r.project)}${host ? " @" + esc(host) : ""}${pr ? " " + pr : ""}${idle ? " | " + idle : ""}</span></button>`;
+    `<span class="sn" data-role="lead">${newDot(r.agent)}${esc(r.task.text || r.target)}</span><span class="sx" data-role="glance" data-last><span class="sxp">${esc(r.project)}${host ? " @" + esc(host) : ""}</span> ${pr || idle ? `<span class="sxr" data-whole>${pr}${pr && idle ? " | " : ""}${idle}</span>` : ""}</span></button>`;
 }
 
 function renderSide(scroll = false) {

@@ -1,11 +1,10 @@
 #!/usr/bin/env bats
-# projects.sh -- Prefix+p, the projects finder.
+# projects-finder -- Prefix+p, the projects finder (fleet crate).
 #
-# integ tier: the script runs as a subprocess against the recording `notes` stub, so no test
-# here reads or writes a vault. The picker itself is not driven (the fzf stub aborts); what
-# is asserted is the data behind it (--list), the action each key maps to (--key), the exact
-# `notes` write each write verb issues, the hub request Enter makes (--board) and the hub
-# call the preview makes (--preview).
+# integ tier: the binary runs as a subprocess against the recording `notes` stub, so no test
+# here reads or writes a vault. The picker is not driven (the fzf stub aborts). Rows and key
+# transforms are unit tests in projects_finder/mod.rs; here: the exact `notes` write each
+# write verb issues, the hub request Enter makes (--board) and the preview's hub call.
 
 bats_require_minimum_version 1.5.0
 
@@ -15,7 +14,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  PROJECTS_SH="$REPO_ROOT/.local/src/tmux/projects.sh"
+  PROJECTS_SH="$(cd "$REPO_ROOT/.local/src/target/release" && pwd -P)/projects-finder"
   export PROJECTS_SH PANEL_NO_COLOR=1
 
   # Five projects across three profiles: one per stage plus an unstaged one, so the sort has
@@ -30,113 +29,7 @@ setup() {
     >"$NOTES_FIXTURE/stats"
 }
 
-# --- the row source -----------------------------------------------------------
-
-@test "--list hides drafts and sorts prod, alpha by open count, then unstaged" {
-  run bash -c "'$PROJECTS_SH' --list | cut -f2"
-  assert_success
-  assert_output $'site\nbig-alpha\nsmall-alpha\nwork'
-}
-
-@test "--list puts a dev project after alpha and before unstaged, in the ladder's order" {
-  printf '%s\n' $'personal\tbuild\tdev\tv0.1.0\t50\t0\t0\t0\t0\t0\t/v/build/README.md' >>"$NOTES_FIXTURE/stats"
-  run bash -c "'$PROJECTS_SH' --list | cut -f2"
-  assert_output $'site\nbig-alpha\nsmall-alpha\nbuild\nwork'
-}
-
-@test "--list --drafts adds the draft last" {
-  run bash -c "'$PROJECTS_SH' --list --drafts | cut -f2"
-  assert_output $'site\nbig-alpha\nsmall-alpha\nwork\nidea'
-}
-
-@test "--list keeps the machine columns first, then the label search reads, then the counts" {
-  run bash -c "'$PROJECTS_SH' --list | sed -n 2p | cut -f1-3"
-  assert_output $'bnb\tbig-alpha\t/v/big/README.md'
-  run bash -c "'$PROJECTS_SH' --list | awk -F'\t' '{print NF}' | sort -u"
-  assert_output '5'
-}
-
-@test "a row is the summary: stage, open and urgent; the rest is the preview's" {
-  run bash -c "'$PROJECTS_SH' --list | sed -n 2p | cut -f5"
-  assert_output ' alpha  9 open  !1'
-  run bash -c "'$PROJECTS_SH' --list | sed -n 3p | cut -f5"
-  assert_output ' alpha  2 open'
-  run bash -c "'$PROJECTS_SH' --list | sed -n 1p | cut -f5"
-  assert_output ' prod   clear'
-  # Unstaged keeps the column, so the counts stay lined up.
-  run bash -c "'$PROJECTS_SH' --list | sed -n 4p | cut -f5"
-  assert_output '        3 open'
-}
-
-@test "rows are numbered for the digit hotkeys and show the name only" {
-  run bash -c "'$PROJECTS_SH' --list | cut -f4"
-  assert_line --index 0 --regexp '^1 site +$'
-  assert_line --index 3 --regexp '^4 work +$'
-  refute_output --partial 'longprof'
-  # ...but only on screen: column 1 goes to `notes --profile`, so it stays whole.
-  run bash -c "'$PROJECTS_SH' --list | sed -n 4p | cut -f1"
-  assert_output 'longprofilename'
-}
-
-# --- keys -----------------------------------------------------------------------
-
-@test "a letter is a hotkey while browsing and types itself while searching" {
-  run "$PROJECTS_SH" --key list j
-  assert_output 'down'
-  FZF_INPUT_STATE=enabled run "$PROJECTS_SH" --key list j
-  assert_output 'put(j)'
-  FZF_INPUT_STATE=enabled run "$PROJECTS_SH" --key list x
-  assert_output 'put(x)'
-}
-
-@test "Esc steps out one layer: the search box, then the filter, then the view" {
-  FZF_INPUT_STATE=enabled FZF_QUERY=manor run "$PROJECTS_SH" --key list esc
-  assert_output 'hide-input'
-  # A filter to clear: show the input so the bind's bare clear-query can land...
-  FZF_INPUT_STATE=hidden FZF_QUERY=manor run "$PROJECTS_SH" --key list esc
-  assert_output 'show-input'
-  # ...and esc-after hides it again; after a plain hide it leaves things alone.
-  FZF_INPUT_STATE=enabled run "$PROJECTS_SH" --key list esc-after
-  assert_output 'hide-input'
-  FZF_INPUT_STATE=hidden run "$PROJECTS_SH" --key list esc-after
-  assert_output 'ignore'
-  FZF_INPUT_STATE=hidden run "$PROJECTS_SH" --key list esc
-  assert_output 'abort'
-}
-
-@test "a digit jumps to that row and opens it" {
-  run "$PROJECTS_SH" --key list 3
-  assert_output 'pos(3)+print(enter)+accept'
-  run "$PROJECTS_SH" --key list enter
-  assert_output 'print(enter)+accept'
-}
-
-@test "o opens the sheet like Enter, b goes to the hub Projects tab" {
-  run "$PROJECTS_SH" --key list o
-  assert_output 'print(enter)+accept'
-  run "$PROJECTS_SH" --key list b
-  assert_output 'print(board)+accept'
-  # Searching, both letters type themselves.
-  FZF_INPUT_STATE=enabled run "$PROJECTS_SH" --key list b
-  refute_output --partial 'accept'
-}
-
-@test "e no longer has a meaning of its own: Enter opens the sheet" {
-  run "$PROJECTS_SH" --key list e
-  refute_output --partial 'print(edit)'
-}
-
-@test "a, g and c reach the project's repo: its agents, its session, a new Claude" {
-  run "$PROJECTS_SH" --key list a
-  assert_output 'print(agents)+accept'
-  run "$PROJECTS_SH" --key list g
-  assert_output 'print(repo)+accept'
-  run "$PROJECTS_SH" --key list c
-  assert_output 'print(claude)+accept'
-  # Negative control: searching, the letters type themselves.
-  FZF_INPUT_STATE=enabled run "$PROJECTS_SH" --key list c
-  assert_output 'put(c)'
-}
+# --- the repo ---------------------------------------------------------------
 
 @test "--repo resolves a project through project-map.json, and a notes-only one fails" {
   mkdir -p "$BATS_TEST_TMPDIR/checkout"
@@ -149,20 +42,6 @@ setup() {
   run "$PROJECTS_SH" --repo idea
   assert_failure
   assert_output ''
-}
-
-@test "d toggles the drafts both ways" {
-  run "$PROJECTS_SH" --key list d
-  assert_output --partial 'change-prompt(all projects> )'
-  assert_output --partial '--list --drafts)'
-  FZF_PROMPT='all projects> ' run "$PROJECTS_SH" --key list d
-  assert_output --partial 'change-prompt(projects> )'
-  refute_output --partial '--drafts'
-}
-
-@test "an unbound key does nothing" {
-  run "$PROJECTS_SH" --key list z
-  assert_output 'ignore'
 }
 
 # --- writes -------------------------------------------------------------------

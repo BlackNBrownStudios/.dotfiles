@@ -19,7 +19,7 @@ use axum::{Json, Router};
 use hub_core::intake_review::{self, Review};
 use hub_core::outbox::{self, Step};
 use hub_core::session_actions::{argv, System};
-use hub_core::table::{self, Keys};
+use hub_core::table::Keys;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -87,13 +87,7 @@ impl StepsCache {
 /// Handled today's page of rows with its summary: the chips count every step, and the view keeps
 /// the rest.
 fn handled_shown(steps: &[Step], k: Keys) -> Value {
-    let (mut rows, mut t) = k.view::<Step>().summary(steps);
-    table::page(
-        &mut rows,
-        &mut t,
-        k.page(),
-        hub_core::layout::page_rows("handled"),
-    );
+    let (rows, t) = k.shown_page(steps, hub_core::layout::page_rows("handled"));
     json!({ "rows": rows, "table": t })
 }
 

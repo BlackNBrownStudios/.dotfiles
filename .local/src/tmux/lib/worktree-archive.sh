@@ -59,7 +59,7 @@ cmd_archive() {
   1) ;;
   *) panel_fail "kept $name: $work"; return 2 ;;
   esac
-  occ=$(wt_occupied_reason "$path") || { panel_fail "kept $name: $occ"; return 1; }
+  occ=$(agent-core wt occupied-reason "$path") || { panel_fail "kept $name: $occ"; return 1; }
   ! out=$(agent-core wt submodule-worktrees "$path") || { panel_fail "kept $name: a submodule worktree lives off it: $out"; return 1; }
   # A bundle of the superproject holds none of a submodule's own commits or edits.
   while IFS=$'\t' read -r _ sub; do
@@ -229,7 +229,7 @@ wt_revive_bundle() {
   name=${name%@*}
   path="$WT_ROOT/$name"
   { [ ! -e "$path" ] && [ ! -L "$path" ]; } || panel_die "$name is taken: another tree is there now"
-  ! wt_session_exists "$name" || panel_die "$name is taken: a live session holds the name"
+  ! agent-core wt session-server "$name" >/dev/null || panel_die "$name is taken: a live session holds the name"
   main=$(wt_repo_of_name "$name") || panel_die "no repo cuts worktrees named like $name"
   repo=$(panel_session_name "$main")
   git -C "$main" bundle verify -q "$file" >/dev/null 2>&1 || panel_die "$file does not verify against $main"

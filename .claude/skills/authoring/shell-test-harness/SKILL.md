@@ -256,7 +256,7 @@ Then update the durable layer, which is not optional either: a lesson in `~/.age
 
 Coverage that ignores blast radius is theatre. Rank by what a bug *does*:
 
-1. Scripts that **delete** things (`wind-down.sh`, and any future reaper) and whatever they consult to decide what to spare. A detector that finds dead windows should only REPORT, printing the `kill-window` command instead of running it, because a false positive there costs a scrollback nobody can recover.
+1. Scripts that **delete** things (`wind-down`, and any future reaper) and whatever they consult to decide what to spare. A detector that finds dead windows should only REPORT, printing the `kill-window` command instead of running it, because a false positive there costs a scrollback nobody can recover.
 2. Scripts whose purpose **is** a safety property (`tmx` - the socket split bounds a kill's blast radius; assert it, do not leave it as a comment).
 3. Everything the user touches daily.
 4. The rest.

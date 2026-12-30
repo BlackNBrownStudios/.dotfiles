@@ -22,6 +22,8 @@ const LEGEND: &str = "
              ignore blocks it; commit, ignore or move that file. Close an app whose state
              lives there first, or use --only.
   STALE   -> --apply (and --missing) removes the dangling link, once its checkout is settled.
+  MISLINKED -> a link row's path (.stow-local-links) links elsewhere; --apply (and --missing)
+             points it at the row's source.
   RUNTIME -> --apply moves the directory out of the checkout to where its link stood.
   UNBUILT -> `dotfiles-autopull --now ~/.dotfiles` builds it; a build that fails is reported in
              ~/.cache/dotfiles-autopull/autopull.log. --apply builds nothing. One no crate

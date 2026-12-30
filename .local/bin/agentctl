@@ -345,7 +345,7 @@ fmt_dur() {
 #     next=<epoch of the runner's own next try, for one no timer starts (a retry); empty when none>
 #     updated=<epoch of the last report>
 #
-# It sits beside that runner's activity.log in the same INBOX dir. Readers (fleet.sh)
+# It sits beside that runner's activity.log in the same INBOX dir. Readers (fleet-view)
 # parse the FILE, not this command — the file is the contract, `report` is just the
 # blessed writer, so a reader keeps working if this script is rewritten.
 #

@@ -23,7 +23,7 @@ This is a stow repo: its tree mirrors `$HOME`, so the table documents the home t
 | `docs/` | These docs |
 | `tests/` | The bats suites, their fixtures and helpers, one tier per folder |
 | `.bashrc`, `.zshrc`, `.zshenv`, `.zprofile`, `.commonrc`, `.tmux.conf`, `.gitconfig`, `.shellcheckrc`, `.ai-rc` | Shell and tool rc files deployed to `$HOME` |
-| `.gitattributes`, `.gitignore`, `.gitmodules`, `.stow-local-ignore` | Git and stow control files |
+| `.gitattributes`, `.gitignore`, `.gitmodules`, `.stow-local-ignore`, `.stow-local-links` | Git and stow control files (`.stow-local-links`: dotfiles-deploy link rows) |
 | `README.md`, `CHANGELOG.md`, `AGENTS.md`, `CLAUDE.md` | Front-door docs; `AGENTS.md` (the repo rules every CLI reads) and `CLAUDE.md` (imports it) are excluded from stow |
 
 # notes-cockpit
@@ -102,6 +102,7 @@ The telemetry checks `agent-web-exit`, `boot-cause`, `pool-test-failures`, `prov
 
 `notes-roll` and `notes-version-summary` are fleet fronts with no bash (`src/version_notes/`): the roll's tag guard reads the registry and git through `release_state`, and the summary runs the `version-summary` agent through `agentctl-run`.
 
+`agentctl-steps`, `agentctl-deploy-step`, `claude-cloud-run` and `fleet-agent` are fleet fronts with no bash (`src/steps.rs`, `src/deploy_step.rs`, `src/cloud_run.rs`, `src/fleet_agent.rs`): each step's and job's outcome goes through `proof`, deploy-step runs on the tools host through `host_ssh::argv` and drops diff lines from its log, and the fleet-agent image smoke runs the front the image built.
 `hub-figure`, `agent-web-seat-check` and `agent-web-deploy-check` are fleet fronts with no bash: `src/figure.rs` serves a hub figure from a cache it refreshes in the background, and `src/web_check.rs` times every agent-web tab against `.local/src/agent-web/deploy-check.conf` (the seat watch's probe and autopull's check after a restart), reaching agent-web through `src/agent_web.rs`.
 
 ### Rust or bash

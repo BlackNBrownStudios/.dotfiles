@@ -113,6 +113,26 @@ path = "src/bin/questions.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "control-menu"
+path = "src/bin/control-menu.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-view"
+path = "src/bin/fleet-view.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "pr-viewer"
+path = "src/bin/pr-viewer.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "projects-finder"
+path = "src/bin/projects-finder.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "day-log"
 path = "src/bin/day-log.rs"
 required-features = ["front"]
@@ -148,6 +168,26 @@ path = "src/bin/agentctl-docs-cleanup.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agentctl-steps"
+path = "src/bin/agentctl-steps.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl-deploy-step"
+path = "src/bin/agentctl-deploy-step.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "claude-cloud-run"
+path = "src/bin/claude-cloud-run.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-agent"
+path = "src/bin/fleet-agent.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "notes-roll"
 path = "src/bin/notes-roll.rs"
 required-features = ["front"]
@@ -170,6 +210,21 @@ required-features = ["front"]
 [[bin]]
 name = "notes-version-summary"
 path = "src/bin/notes-version-summary.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-presence"
+path = "src/bin/fleet-presence.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "session-snapshot"
+path = "src/bin/session-snapshot.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "wind-down"
+path = "src/bin/wind-down.rs"
 required-features = ["front"]
 
 [[bin]]

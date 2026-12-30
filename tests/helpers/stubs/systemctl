@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Stub for `systemctl`, used by the unit and integ tiers.
 #
-# fleet.sh reads unit state exclusively through `systemctl --user show <unit> -p <prop>
-# --value`, so this only has to answer `show`. Values are served per-unit-per-property
+# fleet-view reads unit state through one `systemctl --user show --timestamp=unix <unit>... -p <prop>...`,
+# and other readers through `show <unit> -p <prop> --value`, so this mostly has to answer `show`. Values are served per-unit-per-property
 # from fixture files, which lets a test put a runner into any state (active, failed with a
 # non-zero exit, never-installed) without a real systemd user bus anywhere near it.
 #
@@ -17,7 +17,7 @@
 # `show` with more than one -p prints a Prop=value block per unit, blank-line separated, as real show
 # does; Id is the unit's name unless its fixture says otherwise.
 # A missing file yields an empty value, which is exactly what real `show` does for a unit
-# that was never installed -- the branch fleet.sh renders as an idle runner.
+# that was never installed -- the branch fleet-view renders as an idle runner.
 set -uo pipefail
 
 FIX="${NOTES_FIXTURE:?NOTES_FIXTURE unset - stub used outside the sandbox}"
@@ -29,7 +29,7 @@ props=()
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --user|--value|--timestamp=*|--) shift ;;
+    --user|--value|--|--timestamp=*) shift ;;
     -p) prop="${2:-}"; props+=("$prop"); shift 2 ;;
     --property=*) prop="${1#--property=}"; props+=("$prop"); shift ;;
     *)  args+=("$1"); shift ;;
@@ -100,7 +100,7 @@ if [ "${args[0]:-}" = show ] && [ "${#props[@]}" -gt 1 ]; then
   exit 0
 fi
 
-# args = (show <unit>) for the only form fleet.sh uses.
+# args = (show <unit>), one property.
 [ "${args[0]:-}" = show ] || exit 0
 unit="${args[1]:-}"
 [ -n "$unit" ] && [ -n "$prop" ] || exit 0
