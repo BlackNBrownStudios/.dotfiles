@@ -599,7 +599,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug)" 'verify-gm-5-4'
   # a returned item keeps the slug spent
-  agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
+  agent-queue return verify-gm-5-4 --class hand --why 'not now' >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug)" ''
 }
@@ -769,7 +769,7 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   agent-queue drop verify-gm-5-3 >/dev/null
   agent-queue move verify-gm-6-2 done --status ok >/dev/null
   printf '7\tfix(ui): lobby join button #p:game #of/gm-6\n' > "$NOTES_FIXTURE/outbox"
-  agent-queue return verify-gm-7-4 --why 'not now' >/dev/null
+  agent-queue return verify-gm-7-4 --class hand --why 'not now' >/dev/null
   agent-queue move verify-gm-8-1 done --status ok >/dev/null
   run reconcile_epics
   assert_success

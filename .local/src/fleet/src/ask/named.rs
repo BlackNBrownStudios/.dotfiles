@@ -203,7 +203,7 @@ fn return_held(
     );
     let gates: Vec<String> = open.iter().map(|o| format!("after/{o}")).collect();
     for slug in held {
-        let mut more = vec!["return", slug.as_str(), "--why", &back];
+        let mut more = vec!["return", slug.as_str(), "--class", "wait", "--why", &back];
         for g in &gates {
             more.extend(["--gate", g.as_str()]);
         }

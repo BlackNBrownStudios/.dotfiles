@@ -15,7 +15,7 @@ load 'common'
   legacy gf "after: gt" --project game --from shepherd "follower"
   "$AQ" set gf row=game:gm-8 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" return gt --why "back to the board"
+  run "$AQ" return gt --class hand --why "back to the board"
   assert_success
   # The met at:11:00 stays behind; the live after: names its row; the follower waits on the returned row.
   assert_called "ptask game --owner agent tag --add after/gm-9 --add rbw/infra/y --add at/1300 --add ask/a1/a gm-7"
@@ -26,13 +26,13 @@ load 'common'
   "$AQ" add --project game --running --from shepherd --slug norow "no row" >/dev/null
   legacy behind "after: norow" --project game --from shepherd "behind"
   "$AQ" set behind row=game:gm-6 >/dev/null
-  run "$AQ" return behind --why "back"
+  run "$AQ" return behind --class hand --why "back"
   assert_failure
   assert_output --partial "cannot return behind: it waits on norow, which has no board row"
   [ -n "$(item queued behind)" ]
   # Returning norow takes behind with it: norow closes here, so behind's row waits on nothing.
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" return norow --why "back"
+  run "$AQ" return norow --class hand --why "back"
   assert_success
   assert_called "ptask game --owner agent unstart gm-6"
   [ -z "$(grep "tag .*gm-6" "$NOTES_FIXTURE/calls.log")" ]
@@ -56,7 +56,7 @@ load 'common'
   closeout lp-p12 gm-2 lp-p11
   closeout lp-p13 gm-3 "lp-p12 up"
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" return lp-p11 --why "queue cleanup"
+  run "$AQ" return lp-p11 --class hand --why "queue cleanup"
   assert_success
   assert_output --partial "lp-p12: its row does not wait on lp-p11"
   assert_output --partial "lp-p13: its row does not wait on lp-p12"
@@ -69,7 +69,7 @@ load 'common'
   closeout lh-p1 gm-4
   closeout lh-p2 gm-5 lh-p1 "after_by_hand: yes"
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" return lh-p1 --why "back"
+  run "$AQ" return lh-p1 --class hand --why "back"
   assert_success
   assert_called "tag --add after/gm-4 gm-5"
   # A gate whose row already waits on this row through the board closes a cycle: refused, the row un-started.
@@ -79,7 +79,7 @@ load 'common'
   legacy cw "after: cu" --project game --from shepherd "cycle waiter"
   "$AQ" set cw row=game:gm-6 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" return cw --why "back"
+  run "$AQ" return cw --class hand --why "back"
   assert_success
   assert_output --partial "cw: refused after/gm-7 on its row gm-6 on game: it closes a cycle (gm-6 -> gm-7 -> gm-8 -> gm-6)"
   refute grep -q 'after/gm-7' "$NOTES_FIXTURE/calls.log"
@@ -89,7 +89,7 @@ load 'common'
   legacy cv "after: cu" --project game --from shepherd "no cycle now"
   "$AQ" set cv row=game:gm-6 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" return cv --why "back"
+  run "$AQ" return cv --class hand --why "back"
   assert_success
   assert_called "tag --add after/gm-7 gm-6"
   # A --gate that closes one is refused before anything closes.
@@ -128,7 +128,7 @@ load 'common'
   # A gate written past the check (an older item, a hand edit) is dropped on the return, the other kept.
   sed -i 's|^tags: .*|tags: pr:Org/game#5 pr:Org/game#6|' "$(item running own)"
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" return own --why "back"
+  run "$AQ" return own --class hand --why "back"
   assert_success
   assert_output --partial "dropped pr:Org/game#5"
   assert_called "ptask game --owner agent tag --add pr/Org/game/6 gm-3"
@@ -141,7 +141,7 @@ load 'common'
   "$AQ" set gx row=game:gm-4 >/dev/null
   printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\ncase "$*" in *" tag "*) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
-  run "$AQ" return gx --why "back"
+  run "$AQ" return gx --class hand --why "back"
   assert_failure
   assert_output --partial "did not take its gates, so it stays started: notes ptask game --owner agent tag --add rbw/infra/y gm-4"
   refute grep -q 'unstart gm-4' "$NOTES_FIXTURE/calls.log"
@@ -176,10 +176,10 @@ load 'common'
   assert_success
   assert_called "ptask game --owner agent tag --add ask/p1 gm-7"
   [ "$(grep -n 'tag --add ask/p1' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
-  # NEGATIVE CONTROL: another caller's plain return (reap, the human) needs no gate.
+  # NEGATIVE CONTROL: another caller's return (reap, the human) needs no gate, only a class (ar-12393).
   "$AQ" add --project game --running --from shepherd --slug other "other work" >/dev/null
   "$AQ" set other row=game:gm-8 >/dev/null
-  AGENT_QUEUE_ITEM=blk run "$AQ" return other --why "back"
+  AGENT_QUEUE_ITEM=blk run "$AQ" return other --class hand --why "back"
   assert_success
   assert_called "ptask game --owner agent unstart gm-8"
   # A gate needs a row to carry it, and --drop writes none.
@@ -490,7 +490,7 @@ STUB
   "$AQ" add --project game --running --slug park "approve the look" >/dev/null
   "$AQ" set park "session=lab:game-agent-2" "row=game:gm-8" >/dev/null
   "$AQ" claim park --sid c7cdc5f5 >/dev/null
-  CLAUDE_CODE_SESSION_ID=reap-1 "$AQ" return park --why "session lab:game-agent-2 ended on ask OtPvmy: its board row waits on that ask" >/dev/null
+  CLAUDE_CODE_SESSION_ID=reap-1 "$AQ" return park --class hand --why "session lab:game-agent-2 ended on ask OtPvmy: its board row waits on that ask" >/dev/null
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-park.md)" end_reason)" = returned ] || fail "the return did not close it returned"
   # The ask is still pending: the row waits on the human, not on a reopen.
   run "$AQ" reopen park
@@ -529,7 +529,7 @@ notes ptask game --owner agent run gm-8"
   printf '{"rows":[{"project":"game","id":"gm-9","state":"open","tags_cased":["after/gm-1"]}]}' > "$NOTES_FIXTURE/board.json"
   "$AQ" add --project game --running --slug held "fix the look" >/dev/null
   "$AQ" set held "row=game:gm-9" "pr=o/game#4" "branch=agent-1-look" "session=lab:game-agent-1" >/dev/null
-  "$AQ" return held --why "held in the queue (after gm-1): it waits on its board row" >/dev/null
+  "$AQ" return held --class hand --why "held in the queue (after gm-1): it waits on its board row" >/dev/null
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-held.md)" end_reason)" = returned ] || fail "the return did not close it returned"
   # By hand, --queue takes a row behind any gate once every gate clears, an ask or not; one still waiting is refused.
   run "$AQ" reopen held --queue
@@ -552,7 +552,7 @@ notes ptask game --owner agent run gm-8"
   grep -q ' ptask game --owner agent start gm-9' "$NOTES_FIXTURE/calls.log" || fail "its row was not started"
   # NEGATIVE CONTROL: a returned item with no work files a new item as before.
   "$AQ" set held pr= branch= >/dev/null
-  AQ_RETURN_QUEUED=1 "$AQ" return held --why "back again" >/dev/null
+  AQ_RETURN_QUEUED=1 "$AQ" return held --class hand --why "back again" >/dev/null
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --from board:game:gm-9 --slug gm-9 "fix the look"
   assert_success; assert_output --partial "queued gm-9 -> "
   refute_output --partial "reopened"

@@ -255,7 +255,7 @@ closed_and_passes() {
 @test "an item its own run returns before the start record carries its session: show --sid reads it and the hook passes" {
   real_queue
   unstarted
-  run "$AGENT_QUEUE_BIN" return item-1 --why "another item owns it"
+  run "$AGENT_QUEUE_BIN" return item-1 --class hand --why "another item owns it"
   assert_success
   closed_and_passes
 }
@@ -271,7 +271,7 @@ closed_and_passes() {
 @test "negative control: a claude started from the run's pane stamps no session, so the run's own show still exits 3" {
   real_queue
   unstarted
-  CLAUDE_CODE_SESSION_ID=child run "$AGENT_QUEUE_BIN" return item-1 --why "another item owns it"
+  CLAUDE_CODE_SESSION_ID=child run "$AGENT_QUEUE_BIN" return item-1 --class hand --why "another item owns it"
   assert_success
   run --separate-stderr "$AGENT_QUEUE_BIN" show item-1 --json --sid "$S"
   assert_failure 3
