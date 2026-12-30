@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use agent_core::fmt::age;
 use chrono::{Local, TimeZone};
 
-use super::{blank, build, App, AppBuild, Level, Release, Releases, Side, STALE_SECS};
+use super::{blank, build, App, AppBuild, Release, Releases, Side, STALE_SECS};
 use crate::app_status::{AppStatus, Check, Day, Incident};
 use crate::count_line::CountLine;
 use crate::display::Shown;
@@ -837,8 +837,9 @@ pub fn version(p: &version_page::Page, q: &HashMap<String, String>) -> Vec<Secti
             ("open", b.open),
             ("dropped", b.dropped),
         ]
+        .into_iter()
         .map(|(l, n)| Tile::figure(l, &n.to_string(), Tone::Plain))
-        .to_vec(),
+        .collect(),
     });
     parts.extend(Part::lines(p.errors.iter().map(Shown::full), Tone::Warn));
     let version = Section {
