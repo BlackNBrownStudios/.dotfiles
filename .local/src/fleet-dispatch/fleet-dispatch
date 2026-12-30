@@ -61,9 +61,8 @@
 #   fleet-dispatch run-result SLUG      one line on what a headless run left (patch files and lines, else PR, note or state), for its replay's agent-panel row
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
 #   fleet-dispatch run-oomed SLUG SINCE  a sandboxed run's pane asks before its tail: exit 0 when an OOM kill ended the run, so the tail judges nothing and reap requeues it
-#   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
-#   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
-#   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
+#   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason
+#   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote
 #   (run, kick, start, fill, promote, pull-after and route do nothing on a machine that does not hold the fleet lease: lease_guard; reap there runs on the holder, holder_hop)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record; page when a world's server died (native: src/fleet/src/dispatch/record.rs)
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (agent-core wake), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
@@ -238,7 +237,7 @@ LANE_EVENTS="${DISPATCH_LANE_EVENTS:-$(store_dir model-lane)/demotions.jsonl}" |
 AGY_RUNS="${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # each agy run's log (agent-agy), srt settings and tmp: where item_end reads why it ended
 AGY_RESULT_JQ="${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}"
 HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the gateway harnesses: model map, timeout, key files
-MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work the router keeps off a headless harness (routing.rs)
+MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # the task matrix: its `excluded` kinds with a match are the work the router keeps off a headless harness (routing.rs)
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
 HEADROOM_PUSH=agentctl/dispatch/headroom.json   # where each pass pushes HEADROOM on every peer, under its state root (headroom.rs headroom-write, fleet_put)
 PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass_steps_record), in the synced store so a worker reads them
@@ -369,15 +368,13 @@ declare -gA REAP_HOST=()
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
 
-# The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's outcome stamp (fleet src/queue/outcome.rs) reads (847 of 847
-# items agree with the tag it also writes, 2026-11-29). is_canary, live_canaries and host_takers use it.
+# The one canary predicate: `from: canary`, the field a canary item carries and agent-queue's outcome stamp (fleet src/queue/outcome.rs) reads (847 of 847
+# items agree with the tag it also writes, 2026-11-29). is_canary and host_takers use it.
 # shellcheck disable=SC2016
 CANARY_JQ='def canary_item: (.from // "") == "canary";'
 
 # shellcheck source=../lib/run-types.sh
 . "$HERE/../lib/run-types.sh"   # run_type_get, run_type_of_harness
-# shellcheck source=../src/fleet-dispatch/canary-return.sh
-. "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return
 
 # ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what reserves
 # run units: urgent, or a fresh ask.

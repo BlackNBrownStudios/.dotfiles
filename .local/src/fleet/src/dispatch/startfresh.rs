@@ -121,7 +121,7 @@ impl St {
         }
         let (item, host) = (self.a.item.clone(), self.a.host.clone());
         // Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only
-        // reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder.
+        // reads, starts only where the tools lease is.
         let l = super::lease::Lease::load();
         let held = l.why(&l.ties(&self.it), &host);
         let held_scope = &super::worker::workflow_scope_held;

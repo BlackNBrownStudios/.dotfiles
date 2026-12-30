@@ -70,14 +70,6 @@ live_total() {
     jq -r '[.live, .needs, .working] | map(. // "" | tostring) | join("\u001f")' <<<"$counts" 2>/dev/null) || :
 }
 
-# held_return -- a canary queue item its pinned source holds goes back to its lane (canary_return) once it has
-# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: a gate holds starts, never
-# the queue. Run after the pass.
-held_return() {
-  canary_return "$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)"
-  return 0
-}
-
 # held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: files (another item holds a file it names, or an
 # earlier queued one naming it goes first), live (a run of its own is live) or merge-queue (its PR is in its merge queue, ar-11443). item_skip writes one an item a gate, so an item held pass after pass writes one.
 # Run after the pass. A failed runnable_held read names nothing and says so on stderr; its jq -c output has no blank line, so an empty read ends the loop.
@@ -273,9 +265,9 @@ floor_gate() {
 # cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
 cluster_words() { fleet-shepherd infra 2>/dev/null; }
 
-# The lease each item's start needs (fleet src/dispatch/lease.rs): the fleet lease holder for a needs:lease item, the
-# tools lease holder for one that needs the cluster login, ssh-es to a fleet-client-only host (no fleet worker is one:
-# hc-2068 got Permission denied on hp-victus, ar-10773) or lands on a repo the forge bot cannot push to (grants.rs).
+# The lease each item's start needs (fleet src/dispatch/lease.rs): the tools lease holder for one that needs the cluster
+# login, ssh-es to a fleet-client-only host (no fleet worker is one: hc-2068 got Permission denied on hp-victus,
+# ar-10773) or lands on a repo the forge bot cannot push to (grants.rs).
 # lease_why <item json> <host, empty for here> -> why that machine cannot start the item, or nothing when it can.
 lease_why() { held_on route_store lease-why --host "${2:-}" <<<"$1"; }
 

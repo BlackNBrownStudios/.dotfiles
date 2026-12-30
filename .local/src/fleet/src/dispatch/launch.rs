@@ -22,7 +22,7 @@ pub fn effort(it: &Value) -> Result<String, String> {
     }
 }
 
-/// The launch flags of an item's `context:` (fleet-triage canary queue --context): nothing for
+/// The launch flags of an item's `context:` (a canary lane's, set when the item was queued): nothing for
 /// full; domain keeps the repo's CLAUDE.md and AGENTS.md alone, minimal no CLAUDE.md.
 /// --setting-sources drops the files on the subscription, so no --bare (API key only). Every hook
 /// goes, the project's too: there the project settings hold the fleet's hooks. Dropping the user
@@ -52,8 +52,8 @@ pub fn context(it: &Value, sandbox: &str) -> Result<String, String> {
     ))
 }
 
-/// The model a claude item names before any start ran it (a canary lane's, fleet-triage canary
-/// queue --model): a pin like --model, so the lane is the model it says. Once a start ran it (the
+/// The model a claude item names before any start ran it (a canary lane's, set when it was
+/// queued): a pin like --model, so the lane is the model it says. Once a start ran it (the
 /// item has sessions), `model:` is what that start recorded: a pin still when the start ran the pin
 /// (`pin:`, startfresh.rs claude_cmd), so a requeue after an oom or a validate fail restarts on it (ar-10913),
 /// and a lane's pick otherwise, so a requeued item is picked afresh.

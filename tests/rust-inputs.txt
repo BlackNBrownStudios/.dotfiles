@@ -64,6 +64,8 @@
 .local/src/fleet       .local/src/judge-eval/
 .local/src/fleet       .config/shared-hooks/project-name.sh
 .local/src/fleet       .local/lib/end-reasons.conf
+.local/src/fleet       tests/fixtures/fix-human-stamp.tsv
+.local/src/fleet       tests/fixtures/human-merges-pr.tsv
 .local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/triage-routes.sh
@@ -79,7 +81,6 @@
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/fleet       tests/fixtures/version-next-ok.tsv
-.local/src/fleet       .config/fleet-bench/canary-harvest.json
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv
 .local/src/project-map tests/fixtures/project-relations.json
