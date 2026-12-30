@@ -248,6 +248,11 @@ impl Lease {
             self.take_why = format!("{o} and the store names no backup");
             return Took::NoAnswer;
         }
+        self.take_backup(who, exp, mine, o)
+    }
+
+    /// take's fallback when origin did not answer: backup's write, where `o` says why origin failed.
+    fn take_backup(&mut self, who: &str, exp: i64, mine: bool, o: &str) -> Took {
         match self.take_on("backup", exp, false, who) {
             Took::Held => {
                 self.source = "backup".into();

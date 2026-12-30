@@ -239,71 +239,78 @@ fn fake_proc(proc: &Path, pid: u32, ppid: u32, comm: &str, cg: Option<&str>) {
     }
 }
 
+/// Each `(pid, ppid, comm, cgroup)` under a fake /proc, no cgroup file for an empty one.
+fn fake_procs(p: &Path, rows: &[(u32, u32, &str, &str)]) {
+    for (pid, ppid, comm, cg) in rows {
+        fake_proc(p, *pid, *ppid, comm, (!cg.is_empty()).then_some(*cg));
+    }
+}
+
 #[test]
-fn classify_units_and_ci() {
-    let p = scratch("classify");
+fn classify_user_units() {
+    let p = scratch("classify-units");
     let u = "/user.slice/user-1000.slice/user@1000.service";
-    let c = |pid: &str| classify(&p, pid);
-    fake_proc(&p, 30, 1, "systemd", None);
-    fake_proc(
-        &p,
-        40,
-        30,
-        "fleet-sessions",
-        Some(&format!("{u}/app.slice/fleet-state.service")),
+    let (svc, spawn) = (
+        format!("{u}/app.slice/fleet-state.service"),
+        format!("{u}/session.slice/tmux-spawn-1.scope"),
     );
-    fake_proc(
+    let lane = format!("{u}/app.slice/agentctl@fleet-dispatch.service");
+    let c = |pid: &str| classify(&p, pid);
+    fake_procs(
         &p,
-        50,
-        40,
-        "agent-panel",
-        Some(&format!("{u}/app.slice/fleet-state.service")),
+        &[
+            (30, 1, "systemd", ""),
+            (40, 30, "fleet-sessions", svc.as_str()),
+            (50, 40, "agent-panel", svc.as_str()),
+        ],
     );
     assert_eq!(c("50"), ["unit", "fleet-state.service", "-"]); // ar-916: a service process is a unit
-    fake_proc(
+    fake_procs(
         &p,
-        60,
-        30,
-        "make",
-        Some(&format!("{u}/session.slice/tmux-spawn-1.scope")),
+        &[
+            (60, 30, "make", spawn.as_str()),
+            (70, 30, "bash", lane.as_str()),
+            (80, 30, "make", ""),
+        ],
     );
-    assert_eq!(c("60")[0], "orphan");
-    fake_proc(
-        &p,
-        70,
-        30,
-        "bash",
-        Some(&format!("{u}/app.slice/agentctl@fleet-dispatch.service")),
+    assert_eq!(
+        (c("60")[0].as_str(), c("70")[0].as_str()),
+        ("orphan", "agentctl")
     );
-    assert_eq!(c("70")[0], "agentctl");
-    fake_proc(&p, 80, 30, "make", None);
     let hybrid = format!(
         "1:name=systemd:{u}/app.slice/other.service\n0::{u}/session.slice/tmux-spawn-2.scope\n"
     );
     std::fs::write(p.join("80/cgroup"), hybrid).unwrap();
     assert_eq!(c("80")[0], "orphan");
+    std::fs::remove_dir_all(&p).unwrap();
+}
+
+#[test]
+fn classify_ci_by_runner_slice() {
     // ar-1652, ar-111: a CI pool job or runner under ci.slice is ci, by runner slice
+    let p = scratch("classify-ci");
+    let c = |pid: &str| classify(&p, pid);
     let pool = "/ci.slice/ci-unity.slice/ci-unity-2.slice/docker-f303.scope";
-    fake_proc(&p, 90, 1, "containerd-shim", Some(pool));
-    fake_proc(&p, 91, 90, "Unity", Some(pool));
+    let runner =
+        "/ci.slice/ci-unity.slice/ci-unity-1.slice/actions.runner.host-unity-pool-1.service";
+    fake_procs(
+        &p,
+        &[
+            (90, 1, "containerd-shim", pool),
+            (91, 90, "Unity", pool),
+            (95, 1, "dockerd-job", "/ci.slice/docker-10f3.scope"),
+        ],
+    );
+    fake_procs(
+        &p,
+        &[
+            (96, 1, "Runner.Listener", runner),
+            (99, 1, "Unity", "/system.slice/docker-abcd.scope"),
+        ],
+    );
     assert_eq!(c("91"), ["ci", "ci-unity-2.slice", "-"]);
-    fake_proc(
-        &p,
-        95,
-        1,
-        "dockerd-job",
-        Some("/ci.slice/docker-10f3.scope"),
-    );
     assert_eq!(c("95"), ["ci", "ci.slice", "-"]);
-    fake_proc(
-        &p,
-        96,
-        1,
-        "Runner.Listener",
-        Some("/ci.slice/ci-unity.slice/ci-unity-1.slice/actions.runner.host-unity-pool-1.service"),
-    );
     assert_eq!(c("96"), ["ci", "ci-unity-1.slice", "-"]);
-    fake_proc(&p, 99, 1, "Unity", Some("/system.slice/docker-abcd.scope"));
     assert_eq!(c("99")[0], "orphan");
     std::fs::remove_dir_all(&p).unwrap();
 }
@@ -510,6 +517,15 @@ fn gate_line_names_unmerged_repeats() {
         ],
     );
     assert!(line(&g).ends_with("not merged: feat/a x5"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn gate_line_proves_on_forgejo_and_a_reaped_worktree() {
+    let d = scratch("gate-forgejo");
+    let g = slot_fixture(&d);
+    let line = |g: &Gate| g.line_of(3, 2, 1, 0).unwrap();
+    gate_ledger(&d, &g);
     // a Forgejo-canonical worktree proves on its forgejo remote, not a lagging GitHub origin
     let b = g.worktrees.join("wt-b");
     let base = agent_core::forge::remote::git(b.to_str().unwrap(), &["rev-parse", "origin/main~1"])
@@ -542,7 +558,7 @@ fn gate_line_names_unmerged_repeats() {
     std::fs::remove_file(b.join(".forgejo/workflows/mirror-to-github.yaml")).unwrap();
     assert!(line(&g).contains("feat/b x5"));
     // a reaped worktree reads merged
-    std::fs::remove_dir_all(&a).unwrap();
+    std::fs::remove_dir_all(g.worktrees.join("wt-a")).unwrap();
     assert!(!line(&g).contains("feat/a"));
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -564,7 +580,7 @@ fn facts(gates: Vec<String>, tctl: &str, units: Option<(String, Option<String>)>
 }
 
 #[test]
-fn textfile_gates_and_file() {
+fn textfile_gate_lines() {
     let d = scratch("textfile");
     let proj = d.join("wt/unity-core-playground-agent-7");
     std::fs::create_dir_all(&proj).unwrap();
@@ -601,6 +617,11 @@ fn textfile_gates_and_file() {
         ],
     );
     assert!(gate_lines(&runs[..1], sess)[0].ends_with(r#"repo="unity-core-playground"} 2160"#));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn textfile_body() {
     // the body: no gates still publishes the families; the session count is hub-core's; no sensor, no series
     let b = body(&facts(vec![], "-", None));
     assert!(
@@ -629,6 +650,11 @@ fn textfile_gates_and_file() {
     assert!(b.contains("\ng 1\n") && b.contains("\nfleet_cpu_tctl_celsius 101.2\n"));
     assert!(b.contains("\nfleet_run_units 14\n") && b.contains("\nfleet_run_units_max 5\n"));
     assert!(!body(&facts(vec![], "-", Some(("14".into(), None)))).contains("fleet_run_units_max"));
+}
+
+#[test]
+fn textfile_write() {
+    let d = scratch("textfile-write");
     // readable by node_exporter's user, no temp left; a missing directory fails and writes nothing
     let out = d.join("out");
     std::fs::create_dir_all(&out).unwrap();

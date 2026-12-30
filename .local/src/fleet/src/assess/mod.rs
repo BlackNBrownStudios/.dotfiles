@@ -17,7 +17,7 @@ use crate::out_line;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-const USAGE: &str = include_str!("usage.txt");
+const ASSESS_USAGE: &str = include_str!("usage.txt");
 
 /// The marks an env var may move, with their defaults (each a `: "${NAME:=v}"` line of the bash).
 const MARK_DEFAULTS: [(&str, &str); 7] = [
@@ -74,9 +74,7 @@ impl Marks {
 }
 
 /// A number as awk reads a string: 0 when it is none.
-pub(crate) fn num(s: &str) -> f64 {
-    s.trim().parse().unwrap_or(0.0)
-}
+pub(crate) use agent_core::machine_mode::num;
 
 /// The decision, in priority order: "VERDICT reason" for 1-min load `l` on `c` cores, Tctl `t` ("-"
 /// unread), `m`% memory free, a load hold set (`held`) and `s`% memory stall.
@@ -324,17 +322,27 @@ fn assess(flag: &str) -> i32 {
         .line()
         .iter()
         .for_each(|l| out_line(l));
-    if held {
-        out_line("holds:");
-        for l in hold_list(false).lines() {
-            let f: Vec<&str> = l.split('\t').collect();
-            let g = |i: usize| f.get(i).copied().unwrap_or("");
-            out_line(&format!("  {} since {} by {}: {}", g(0), g(1), g(2), g(3)));
-        }
-    } else {
-        out_line("holds: none");
-    }
+    holds(held);
     out_line(&format!("verdict: {v}\n"));
+    tables();
+    0
+}
+
+/// The report's holds: each with its age and who set it, or none.
+fn holds(held: bool) {
+    if !held {
+        return out_line("holds: none");
+    }
+    out_line("holds:");
+    for l in hold_list(false).lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        let g = |i: usize| f.get(i).copied().unwrap_or("");
+        out_line(&format!("  {} since {} by {}: {}", g(0), g(1), g(2), g(3)));
+    }
+}
+
+/// The report's tables: the heavy rows, then the threads blocked on I/O when there are any.
+fn tables() {
     let row = [
         "PID", "CPU", "NI", "CLASS", "SESSION", "WORKTREE", "COMM", "PANE", "TREE",
     ]
@@ -343,7 +351,7 @@ fn assess(flag: &str) -> i32 {
     rows::rows().iter().for_each(|r| out_line(r));
     let blocked = rows::blocked_rows();
     if blocked.is_empty() {
-        return 0;
+        return;
     }
     out_line("\nblocked on I/O (0% CPU, each thread counts 1 toward load):");
     let head = [
@@ -353,14 +361,13 @@ fn assess(flag: &str) -> i32 {
     blocked
         .iter()
         .for_each(|b| out_line(&rows::blocked_line(&b.split('\t').collect::<Vec<_>>())));
-    0
 }
 
 pub fn cli(args: &[String]) -> i32 {
     let arg = |i: usize| args.get(i).map_or("", String::as_str);
     match arg(0) {
         "-h" | "--help" => {
-            print!("{USAGE}");
+            print!("{ASSESS_USAGE}");
             0
         }
         "--textfile" => textfile::main(arg(1)),
