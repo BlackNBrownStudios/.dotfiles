@@ -588,18 +588,13 @@ EOF
   assert_failure 1
   assert_output --partial 'could not read the lane prompts'
   printf 'PROMPT="%s"\nSCORE=dispatch-queue\n' "$HOME/dispatch-policy.md" > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
-  # an answer that could not be written fails its op
-  run bash -c '"$1" store eval 0 0 0 dispatch-judge > /dev/full' _ "$JUDGE_EVAL"
-  assert_failure
-  assert_output --partial 'the answer was not written'
+  # an answer that could not be written fails the verb
   run bash -c '"$1" dispatch-judge --json > /dev/full' _ "$JUDGE_EVAL"
   assert_failure 1
   assert_output --partial 'the answer was not written'
-  # negative control: with every read answering, the lane's one call is scored, by the verb and the store op alike
+  # negative control: with every read answering, the lane's one call is scored
   run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
   assert_success
-  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
-  run -0 "$JUDGE_EVAL" store eval 0 0 200 dispatch-judge
   assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
 }
 

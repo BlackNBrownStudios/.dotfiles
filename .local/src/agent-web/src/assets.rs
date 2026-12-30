@@ -477,25 +477,6 @@ mod tests {
     }
 
     #[test]
-    fn the_builds_headers_are_hub_cores_columns() {
-        // Rule 8: the CI run tables draw the first columns hub_core::builds sorts and filters;
-        // `forge` and `event` are dropdowns, and `id`, `pr` and `cost` only a query's (a run's
-        // record `id:=`, a PR's runs `pr:=`).
-        use hub_core::table::Row;
-        let js = include_str!("../static/ci.js");
-        let at = js.find("const BLD_COLS = {").expect("no BLD_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::builds::Run::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 5]);
-        assert_eq!(all[all.len() - 5..], ["forge", "event", "id", "pr", "cost"]);
-    }
-
-    #[test]
     fn the_fleet_headers_are_hub_cores_columns() {
         // Rule 8: the Runners table draws the columns hub_core::fleet::who sorts and filters.
         use hub_core::table::Row;
@@ -880,11 +861,6 @@ mod tests {
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
             (
-                "infra.js",
-                "PROV_PRE",
-                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
-            ),
-            (
                 "lanes.js",
                 "LANES_PRE",
                 format!("\"{}\"", crate::agent_lanes::LANES_PRE),
@@ -911,7 +887,7 @@ mod tests {
             (
                 "infra.js",
                 "MACHINE_TABLES",
-                prefixes(&crate::infra::MACHINE_TABLES),
+                prefixes(&hub_core::infra::page::MACHINE_TABLES),
             ),
             (
                 "infra.js",
@@ -977,9 +953,6 @@ mod tests {
                 "{old}"
             );
         }
-        let ui = include_str!("../static/ui.js");
-        let rows = format!("const LOG_ROWS = {};", hub_core::layout::FOLD_ROWS);
-        assert!(ui.contains(&rows), "ui.js lacks {rows}");
     }
 
     #[test]

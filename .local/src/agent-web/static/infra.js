@@ -13,7 +13,7 @@ const INFRA_TIMED = new Set(["/api/infra", "/api/infra/machine", "/api/infra/poo
 const ist = { data: null, err: null, open: {} };
 
 // The tab's read, its tables' view keys riding along; a view change reads what it moved.
-const infraPath = () => { const view = tblViews(st.views.infra, [...Object.values(INFRA_TABLES), PROV_PRE]); return "/api/infra" + (view ? "?" + view : ""); };
+const infraPath = () => { const view = tblViews(st.views.infra, Object.values(INFRA_TABLES)); return "/api/infra" + (view ? "?" + view : ""); };
 const refreshInfra = () => TABS.infra.read();
 
 // Status as the cc:* rules give it: 0 ok, 1 warn, 2 red, anything else no data (hub_core
@@ -40,19 +40,13 @@ const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafa
 // The tab's tables, each with its view keys' prefix in the URL, written from hub_core::infra::page
 // TABLES. The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which
 // the TUI draws too; this file only draws the Runners cells, and page.js the tab's described tables (Machines, Waiting).
-const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", queued: "w" };
-// The Providers table's prefix (infra.rs PROVIDERS_PRE), and the lists of a machine's and a pool's
-// page with theirs (infra.rs MACHINE_TABLES, POOL_TABLES), each beside the tab's in the one URL.
-// All four are written from infra.rs by agent-web's assets.rs test (AGENT_WEB_REGEN=1).
-const PROV_PRE = "v";
+const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", queued: "w", providers: "v" };
+// The lists of a machine's and a pool's page with theirs (hub_core::infra::page MACHINE_TABLES,
+// POOL_TABLES), each beside the tab's in the one URL. All three are written from infra.rs by
+// agent-web's assets.rs test (AGENT_WEB_REGEN=1).
 const MACHINE_TABLES = { devices: "hd", slots: "hs", running: "hr", pods: "hp", containers: "hc", processes: "hx", sessions: "ha", down: "hw", recent: "hj", alerts: "hl" };
 const POOL_TABLES = { machines: "om", waiting: "ow" };
 
-const GIB = 1024 ** 3;
-// hub_core::jobpods::cores: one place, halves up as Rust rounds them (toFixed rounds 0.15 down).
-const cores1 = (c) => (Math.round(c * 10) / 10).toFixed(1);
-// A reading as the slots table says it, as hub_core::machine_page::short does: 0, 2.8, 140.
-const short = (v) => (v === 0 ? "0" : v < 100 ? cores1(v) : Math.round(v).toString());
 // The CI POOL block (hub_core::jobpods::Units): its head, a bar of the share taken beside its line,
 // and the TAKEN BY table, every word and cell Rust's so the hub and the waybar hover print the same.
 function poolSection(u) {
@@ -67,8 +61,6 @@ function poolSection(u) {
     tblPanel(`<tr>${th}</tr>`, rows);
 }
 const ciRef = (x) => (x.pr ? `${x.repo}#${x.pr}` : x.branch || x.repo || "");
-// A judged cell's class, hub_core's level word: bad and warn colour it, the rest do not.
-const lvl = (l) => (l === "bad" || l === "warn" ? ` ${l}` : l === "neutral" ? " muted" : "");
 const td = (cls, html) => `<td${cls ? ` class="${cls}"` : ""}>${html}</td>`;
 
 // Each table's cells by column, in the order the summary's columns come (hub_core Row::COLUMNS);
@@ -196,18 +188,6 @@ function poolColors(d) {
   return Object.fromEntries([...names].sort().map((p, i) => [p, SLOTS[i % SLOTS.length]]));
 }
 
-// The slots table (hub_core::machine_page::SlotUse): each fixed runner, the job pods by kind and
-// state, then the rest of the machine by class (a row with no `now`). A fixed runner has no
-// cores or memory of its own: those cells stay empty, as SlotUse::cores_text says them.
-const SLOTUSE_COLS = { slot: ["slot"], now: ["now"], job: ["job"], cores: ["cores", "n"], mem: ["mem", "n"] };
-const SLOTUSE_CELLS = {
-  slot: (r) => td(r.now ? "" : "muted", esc(r.slot)),
-  now: (r) => td("", r.now ? statePill(r.now, r.now === "off" ? "warn" : "") : ""),
-  job: (r) => td("wrap", r.now ? esc(r.job || "-") : ""),
-  cores: (r) => td("n", r.cores == null ? "" : short(r.cores)),
-  mem: (r) => td("n", r.mem == null ? "" : `${short(r.mem / GIB)}G`),
-};
-
 // An hourly chart's column label: the weekday at midnight, else none.
 const dayTick = (at) => { const d = new Date(at * 1e3); return d.getHours() === 0 ? d.toLocaleDateString([], { weekday: "short" }) : ""; };
 
@@ -227,122 +207,17 @@ function historyChart(h, cores, colors) {
   return `${columns(cols, { height: 120, yfmt: pct })}<div class="muted">${key} hourly means of ${h.step / 60}-minute samples</div>`;
 }
 
-const DOWN_COLS = { from: ["from"], to: ["to"], took: ["took", "n"], cause: ["cause"], why: ["why"] };
-const DOWN_CELLS = {
-  from: (r) => td("", stamp(r.from)),
-  to: (r) => td("", stamp(r.to)),
-  took: (r) => td("n", secs(r.to - r.from)),
-  cause: (r) => td(r.cause === "unknown" ? "warn" : "", esc(r.cause)),
-  why: (r) => td("muted", esc(shownFull(r.why))),
-};
-const RECENT_COLS = { started: ["started"], repo: ["repo"], job: ["job"], runner: ["runner"], conclusion: ["conclusion"], took: ["took", "n"] };
-const RECENT_CELLS = {
-  started: (r, l) => td("", tblLink(l.started, r.started ? stamp(r.started) : "-")),
-  repo: (r) => td("muted", esc(r.repo)),
-  job: (r, l) => td("wrap", tblLink(l.job, r.job)),
-  runner: (r) => td("muted", esc(r.runner)),
-  conclusion: (r) => td("", statePill(r.conclusion || "running", conclusionLevel(r.conclusion))),
-  took: (r) => td("n", secs(r.took)),
-};
-const PAGE_ALERT_COLS = { sev: ["sev"], what: ["what"], source: ["source"], since: ["since", "n"], state: ["state"] };
-const PAGE_ALERT_CELLS = {
-  sev: (a) => td("", statePill(a.sev, a.sev_level)),
-  what: (a, l) => td("wrap", tblLink(l.what, shownFull(a.what))),
-  source: (a) => td("muted", esc(a.source)),
-  since: (a) => td("n", a.since ? stamp(a.since) : "-"),
-  state: (a) => td("", statePill(a.state, a.state_level)),
-};
-// The third-party services we depend on (hub_core::providers): the open incidents first, by
-// hub-core's verdict, then every provider with its status page. An answer that was not read is a
-// warn line, never an empty all-clear table (dashboards.md rule 6).
-const PROV_COLS = { provider: ["provider"], state: ["state"], incident: ["incident"] };
-const PROV_CELLS = {
-  provider: (r, l) => td("", tblLink(l.provider, r.name)),
-  state: (r) => td("", statePill(r.state, r.level)),
-  incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${shownFull(i.name)} (${i.impact})`).join("; "))),
-};
-const PROV_T = infraTab(PROV_PRE, () => ist.data?.providers, () => refreshInfra(), PROV_COLS, PROV_CELLS, "search, or state:incident", "");
-function providersSection(p) {
+// The third-party services we depend on, described once with their verdict
+// (hub_core::infra::page::providers_section) and read beside the gather, so it draws without
+// Prometheus too; its table is page.js's under its own prefix.
+const provPage = () => ist.data?.providers?.page;
+function providersHtml(p) {
   if (!p) return "";
-  const says = (p.says || []).map((s) => `<div class="cline${lvl(p.level)}">${esc(s)}</div>`).join("");
-  // No rows: its says line is the whole answer (hub_core Providers::says), never an empty table.
-  return secHead("providers", "Providers", p.open || null, p.level) + says + (p.table?.total ? PROV_T.html() : "");
+  viewTables(p.page).forEach((x) => infraPageTable(x, provPage));
+  return viewPage("infra", p.page, ist.open);
 }
 
-// Bytes as a reader says them, as hub_core::host_now::bytes does: 2.5G, 340M, 12K.
-function bytes(b) {
-  if (b == null) return "-";
-  const u = ["B", "K", "M", "G", "T"];
-  let v = Math.max(0, b), i = 0;
-  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
-  return (v < 10 && i > 0 ? v.toFixed(1) : Math.round(v)) + u[i];
-}
-const cpuCores = (c) => (c == null ? "-" : c.toFixed(2));
 const degC = (c) => (c == null ? "-" : Math.round(c) + "C");
-
-const DEVICE_COLS = { device: ["device"], hottest: ["hottest", "n"], readings: ["readings"], chip: ["chip"] };
-const DEVICE_CELLS = {
-  device: (r) => td("", esc(r.device)),
-  hottest: (r) => td(`n${r.hottest >= HOT_C ? " warn" : ""}`, degC(r.hottest)),
-  readings: (r) => td("wrap", esc([...r.temps.map(([n, c]) => `${n} ${degC(c)}`), ...r.fans.map(([n, v]) => `${n} ${Math.round(v)}rpm`)].join("  ")) || "-"),
-  chip: (r) => td("muted", esc(r.chip)),
-};
-const POD_COLS = { pod: ["pod"], namespace: ["namespace"], cpu: ["cpu cores", "n"], mem: ["mem", "n"] };
-const POD_CELLS = {
-  pod: (r) => td("wrap", esc(r.pod)),
-  namespace: (r) => td("muted", esc(r.namespace)),
-  cpu: (r) => td("n", cpuCores(r.cpu)),
-  mem: (r) => td("n", bytes(r.mem)),
-};
-// A Docker container's row or a process name's (hub_core::host_now::Proc): the empty column hides.
-const PROC_COLS = { name: ["name"], image: ["image"], cpu: ["cpu cores", "n"], mem: ["mem", "n"], count: ["count", "n"] };
-const PROC_CELLS = {
-  name: (r) => td("wrap", esc(r.name)),
-  image: (r) => td("muted wrap", esc(r.image)),
-  cpu: (r) => td("n", cpuCores(r.cpu)),
-  mem: (r) => td("n", bytes(r.mem)),
-  count: (r) => td("n", r.count == null ? "-" : String(r.count)),
-};
-
-// An agent session (hub_core::host_now::Session): its scope's project and item, then its test runs.
-const SCOPE_COLS = { project: ["project"], item: ["item"], cpu: ["cpu cores", "n"], mem: ["mem", "n"], tests: ["tests"] };
-const SCOPE_CELLS = {
-  project: (r) => td("wrap", esc(r.project)),
-  item: (r) => td("wrap", r.item ? esc(r.item) : "-"),
-  cpu: (r) => td("n", cpuCores(r.cpu)),
-  mem: (r) => td("n", bytes(r.mem)),
-  tests: (r) => td("muted wrap", shownFull(r.tests) ? esc(shownFull(r.tests)) : "-"),
-};
-
-// The machine page's lists on the machine's Running panel: the runners' columns but its host.
-const RUN_COLS = Object.fromEntries(Object.entries(SLOT_COLS).filter(([k]) => k !== "host"));
-// Each machine page list on the shared table under its own view keys (MACHINE_TABLES; infra.rs
-// page_json): its columns, cells, search hint and what it says with no row at all.
-const PAGE_LISTS = {
-  machines: {
-    devices: [DEVICE_COLS, DEVICE_CELLS, "Its node exporter publishes no hwmon reading."],
-    slots: [SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading."],
-    running: [RUN_COLS, SLOT_CELLS, "Nothing runs there now."],
-    pods: [POD_COLS, POD_CELLS, "No Kubernetes pod runs here."],
-    containers: [PROC_COLS, PROC_CELLS, "No Docker container runs here."],
-    processes: [PROC_COLS, PROC_CELLS, "No process reading."],
-    sessions: [SCOPE_COLS, SCOPE_CELLS, "No agent session runs in its own scope here."],
-    down: [DOWN_COLS, DOWN_CELLS, "No downtime record in the window. One is written once a downtime ends."],
-    recent: [RECENT_COLS, RECENT_CELLS, "No CI job in the archive ran there."],
-    alerts: [PAGE_ALERT_COLS, PAGE_ALERT_CELLS, "Nothing firing names it."],
-  },
-};
-// The pool page's two tables are described once in hub-core (`page`, pool_page_of), drawn by page.js.
-const PAGE_T = Object.fromEntries(Object.entries(PAGE_LISTS).map(([word, lists]) => [word, Object.fromEntries(
-  Object.entries(lists).map(([name, [cols, cells, empty]]) => [name,
-    infraTab(INFRA_PAGES.find((p) => p.word === word).tables[name], () => pgst.data?.tables?.[name], () => refreshInfra(), cols, cells, "search", empty)]))]));
-// A page list: its table, or only its empty text when it holds no row at all (no bar over nothing).
-function pageList(d, word, name) {
-  const v = d.tables[name];
-  return v.table.total ? PAGE_T[word][name].html() : `<div class="empty">${esc(PAGE_LISTS[word][name][2])}</div>`;
-}
-// A page list's head count: its rows, or "N of M" while its view hides some.
-const pageN = (d, name) => tblCount(d.tables[name].table);
 
 // One column per hour: the CPU's hottest sensor, amber from HOT_C.
 function tempChart(h) {
@@ -353,42 +228,19 @@ function tempChart(h) {
   return `${columns(cols, { height: 80, yfmt: degC })}<div class="muted">the CPU's hottest sensor each hour, amber from ${HOT_C}C</div>`;
 }
 
-// A part of `live` whose query failed: unknown, so it says not read and why, never none.
-const unread = (l, part) => (l.unread[part] == null ? "" : `<div class="empty">${NOT_READ}: ${esc(l.unread[part])}</div>`);
-
-// What runs on it now (hub_core::host_now): pods, then what runs outside Kubernetes.
-function liveBody(d) {
-  const l = d.live;
-  let h = secHead("", "Pods", pageN(d, "pods"), "", "h3") + (unread(l, "pods") || pageList(d, "machines", "pods"));
-  const inv = unread(l, "inventory");
-  if (inv) return h + secHead("", "Containers, processes, agent sessions, services", null, "", "h3") + inv;
-  if (!l.inventory) return h + secHead("", "Containers, processes, agent sessions, services", null, "", "h3") + `<div class="empty">Not collected: no node_inventory.prom on it (home-config role node-inventory-metrics).</div>`;
-  h += secHead("", "Containers", pageN(d, "containers"), "", "h3") + pageList(d, "machines", "containers");
-  const of = l.processes_total == null ? "" : ` of ${l.processes_total}`;
-  h += secHead("", "Processes", `busiest ${pageN(d, "processes")}${of}`, "", "h3") + pageList(d, "machines", "processes");
-  h += secHead("", "Agent sessions", pageN(d, "sessions"), "", "h3") + pageList(d, "machines", "sessions");
-  return h + secHead("", "Services", l.services.length, "", "h3") + `<div class="panel">${esc(l.services.join("   ")) || "none running"}</div>`;
-}
-
 function machineBody(d) {
   const colors = poolColors(d);
   let h = `<div class="panel">${d.parts.map(pagePart).join("")}${pageRow("Read", clock(d.at * 1e3))}</div>`;
-  // Over every sensor, not the rows a search or a page leaves (infra.rs page_json).
-  const hot = d.sensors_hot;
-  h += secHead("", "Sensors", pageN(d, "devices"), hot ? "warn" : "", "h3") + (!d.live ? `<div class="empty">${NOT_READ}.</div>` : unread(d.live, "sensors") || pageList(d, "machines", "devices"));
-  // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
-  h += secHead("", "Slots", shownFull(d.slots_head) || null, "", "h3") + pageList(d, "machines", "slots");
-  h += secHead("", "Running", pageN(d, "running"), "", "h3") + pageList(d, "machines", "running");
-  if (d.live) h += liveBody(d);
+  // The lists are hub-core's (`page`, machine_page_of), drawn by page.js; the 7-day charts are this
+  // page's own, before the downtime records.
+  viewTables(d.page).forEach((x) => infraPageTable(x, () => pgst.data?.page));
+  const down = d.page.findIndex((s) => s.id === "down");
+  const lists = (ss) => viewParts(ss.flatMap((s) => s.parts), ist.open);
+  h += lists(d.page.slice(0, down));
   const hist = d.history;
-  if (hist) {
-    h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + historyChart(hist, d.cores, colors) + tempChart(hist);
-    // An unread list says not read and why, never the empty text; a record lands once its downtime ends.
-    h += secHead("", "Downtime", hist.down_unread == null ? pageN(d, "down") : null, "", "h3") + (hist.down_unread != null ? `<div class="empty">${NOT_READ}: ${esc(shownFull(hist.down_unread))}</div>` : pageList(d, "machines", "down"));
-  }
-  h += secHead("", "Recent CI jobs", pageN(d, "recent"), "", "h3") + pageList(d, "machines", "recent");
-  h += secHead("", "Alerts", pageN(d, "alerts"), d.tables.alerts.table.total ? "warn" : "", "h3") + pageList(d, "machines", "alerts");
-  return h;
+  h += secHead("", "7 days", hist ? `${hist.readings} reading${hist.readings === 1 ? "" : "s"}` : null, hist ? "" : "warn", "h3");
+  h += hist ? historyChart(hist, d.cores, colors) + tempChart(hist) : `<div class="empty">${NOT_READ}.</div>`;
+  return h + lists(d.page.slice(down));
 }
 
 // One column per hour: its own jobs running; the jobs waiting under it.
@@ -436,14 +288,14 @@ function drawInfra() {
   const head = (action) => pageHead("", "Infra", null, action);
   if (!d) { paint(el, strip + head() + readPanel(ist.err, "Loading...")); return; }
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
-  if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + providersHtml(d.providers)); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
   viewTables(d.page).forEach((x) => infraPageTable(x));
   // Waiting follows the runners it waits for, in the Runners tab.
   html += viewPage("infra", d.page.filter((s) => s.id !== "waiting"), ist.open);
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + viewPage("infra", d.page.filter((s) => s.id === "waiting"), ist.open) +
-    innerWrap("infra", "local", localSection(d.ci)) + innerWrap("infra", "providers", providersSection(d.providers));
+    innerWrap("infra", "local", localSection(d.ci)) + providersHtml(d.providers);
   paint(el, html, ist.open);
   seekSection();
 }
@@ -467,15 +319,15 @@ function overallPill(cc) {
 // `page` reads the sections it is drawn from: the tab's, or an open page's.
 const infraPageTable = (x, page = () => ist.data?.page) => pageTable(x, "infra", "infra-main",
   (id) => viewTables(page() || []).find((t) => t.id === id), () => refreshInfra(), () => renderInfra());
-const infraPageTabs = () => viewTables(ist.data?.page || []).map((x) => VIEW_TABS.get(x.id)).filter(Boolean);
+const infraPageTabs = (page) => viewTables(page || []).map((x) => VIEW_TABS.get(x.id)).filter(Boolean);
 
 // A table's search or dropdown in use keeps focus: only that table's rows and chips repaint, and
 // the others redraw around it (home.js renderHome).
 // An open page's lists stand in for the tab's tables and Providers.
 function infraTabs() {
   const o = infraPage();
-  if (o) return pgst.data ? [...Object.values(PAGE_T[o.p.word] || {}), ...viewTables(pgst.data.page || []).map((x) => VIEW_TABS.get(x.id)).filter(Boolean)] : [];
-  return ist.data ? [...Object.values(INFRA_T), ...infraPageTabs(), PROV_T] : [];
+  if (o) return pgst.data ? infraPageTabs(pgst.data.page) : [];
+  return ist.data ? [...Object.values(INFRA_T), ...infraPageTabs(ist.data.page), ...infraPageTabs(provPage())] : [];
 }
 function renderInfra() {
   const tabs = infraTabs(), busy = tabs.find((t) => t.repaint());

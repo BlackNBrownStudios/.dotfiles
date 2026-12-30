@@ -363,13 +363,6 @@ infra.tables = {
   pools: { rows: [], table: table(0, ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"]) },
   runners: { rows: [], table: table(0, ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"]) },
 };
-// Providers: hub_core::providers::Providers::doc as agent-web's providers_doc serves it, one minor incident.
-infra.providers = {
-  at: NOW, level: "warn", open: 1, says: ["DigitalOcean: Managed Kubernetes Worker Node Connectivity (minor)"],
-  rows: ["DigitalOcean", "GitHub", "Claude", "Cloudflare", "AWS"].map((name, i) => ({ name, kind: "statuspage", page: `https://status.${name.toLowerCase()}.com`, state: i ? "ok" : "incident", level: i ? "ok" : "warn", incidents: i ? [] : [{ name: shown("title", "Managed Kubernetes Worker Node Connectivity"), impact: "minor", url: "https://stspg.io/x" }] })),
-  table: { ...table(5, ["provider", "state", "incident"], ["all", "incident", "unreachable"]), links: [{ provider: "https://status.digitalocean.com", incident: "https://stspg.io/x" }, {}, {}, {}, {}] },
-};
-
 // Log: the day, and the actions table from hub_core::actions.
 const log = {
   date: "2026-11-05", live: true, gathered_at: iso(NOW),
@@ -518,6 +511,18 @@ const run = (text, tone = "plain", href) => ({ text: shown("note", text), tone, 
 const vcols = (keys, nums = []) => keys.map((key) => ({ key, name: key.replace(/_/g, " "), ...(nums.includes(key) ? { num: true } : {}) }));
 const vrow = (vs, o = {}) => ({ cells: vs.map((v) => (typeof v === "string" ? { v } : v)), ...o });
 const vswitch = (label, key, picks, on) => ({ kind: "switch", label, key, hotkey: "", opts: picks.map((p) => ({ pick: p, name: shown("name", p), on: p === on })) });
+// Providers: the section hub_core::infra::page::providers_section describes, beside its level, as
+// agent-web's providers_doc serves it, one minor incident.
+const PROV_INC = "DigitalOcean: Managed Kubernetes Worker Node Connectivity (minor)";
+const pcols = ["provider", "state", "incident"].map((key, i) => ({ key, name: key, num: false, cap: 0, drop: i === 2 ? 1 : 0, ...(i === 2 ? { flex: 12 } : {}) }));
+const prows = ["DigitalOcean", "GitHub", "Claude", "Cloudflare", "AWS"].map((name, i) => {
+  const tone = i ? "plain" : "warn", href = `https://status.${name.toLowerCase()}.com`;
+  return { cells: [{ v: name, tone, href }, { v: i ? "ok" : "incident", tone }, { v: i ? "-" : "Managed Kubernetes Worker Node Connectivity (minor)", tone, ...(i ? {} : { href: "https://stspg.io/x" }) }] };
+});
+infra.providers = { level: "warn", page: [{ id: "providers", head: { name: shown("title", "Providers"), count: "1", tone: "warn" }, parts: [
+  { kind: "line", runs: [{ text: shown("note", PROV_INC), tone: "warn" }] },
+  { kind: "table", pre: "v", id: "infra-v", hint: "search, or state:incident", view: table(5, ["provider", "state", "incident"], ["all", "incident", "unreachable"]), cols: pcols, rows: prows, empty: shown("note", "No provider matches.") },
+] }] };
 // Infra's Machines inner tab: the page hub_core::infra::page describes, as agent-web's infra.rs serves it
 // under page (infra.test.mjs pins how page.js draws it).
 const MACH_PAGE_COLS = ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"];
@@ -635,6 +640,14 @@ const actions = {
   table: ACT_TABLE, counts: { actor: { shepherd: 3, dispatch: 2, sentinel: 2 }, verb: { page: 3, nudge: 2, start: 2 } },
   page: [{ id: "actions", parts: [{ kind: "table", pre: "", id: "actions", hint: "search, or actor:shepherd verb:nudge -actor:dispatch", view: ACT_TABLE, cols: vcols(ACT_KEYS, ["when"]), empty: shown("note", "No action matches."),
     rows: Array.from({ length: 7 }, (_, i) => vrow([{ v: `0${i}:1${i}`, tone: "dim" }, pick(["shepherd", "dispatch", "sentinel"], i), { v: pick(["page", "nudge", "start"], i), tone: "head" }, pick(["high", "normal"], i), { v: pick(["fleet-lead", "cron"], i), tone: "dim" }, TEXT[i]])) }] }],
+};
+// Log's Changes: the section hub_core::changes::feed describes, as agent-web's /api/log/changes
+// answers it: the noisy switch, then the last day of watch.log newest first.
+const CHG_TO = ["WORKING", "NEEDS", "STALLED", "DONE"];
+const logChanges = {
+  page: [{ id: "changes", parts: [{ ...vswitch("show", "noisy", ["", "1"], ""), hotkey: "s", opts: [{ pick: "", name: shown("note", "stage changes"), on: true }, { pick: "1", name: shown("note", "sync and tree too"), on: false }] },
+    { kind: "table", pre: "", id: "changes", hint: "", empty: shown("note", "No changes in the last day."), cols: [{ key: "when", name: "when", drop: 1 }, { key: "session", name: "session", drop: 2 }, { key: "what", name: "what", flex: 20 }],
+      rows: Array.from({ length: 12 }, (_, i) => { const to = pick(CHG_TO, i); return vrow([{ v: `1${i % 10}:0${i % 6}`, tone: "dim" }, { v: `dotfiles-agent-${i}:1`, tip: shown("note", `hub/dotfiles-agent-${i}:1`) }, { v: `${pick(CHG_TO, i + 1)} -> ${to} (busy)`, tone: to === "DONE" ? "ok" : "plain" }]); }) }] }],
 };
 const COST_CUT = ["model", "harness", "sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
 const COST_TABLE = table(6, COST_CUT, ["all"], { model: ["opus-5-5", "gpt-5-codex"], runner: ["queue"] });
@@ -807,6 +820,14 @@ const builds = {
   more: 0, summary: "6 builds, 1 red", at: NOW, stale_after: 3600, errors: [],
   counts: { total: 6, running: 2, queued: 0, red: 2, recent_red: 2 }, look: true,
 };
+// hub_core::builds::runs_page: one Runs section over those rows, each keyed forge|repo|id|attempt.
+const BLD_COLS = [["started", "started"], ["state", "state"], ["repo", "repo"], ["workflow", "workflow"], ["class", "class"], ["branch", "branch"], ["took", "took"], ["usual", "usual"], ["eta", "eta"], ["owner", "owner"], ["release", "release"], ["title", "change"]];
+builds.page = [{
+  id: "runs", head: { name: shown("title", "Runs"), count: "6", tone: "warn", says: shown("note", builds.summary) },
+  parts: [{ kind: "table", pre: "", id: "bld", hint: "search a run, or repo:binks state:red release:*", view: builds.table, empty: shown("note", "No run matches."),
+    cols: BLD_COLS.map(([key, name]) => ({ key, name })),
+    rows: builds.rows.map((r) => vrow([{ v: "10:0" + (r.id % 10) }, { v: r.state, tone: { bad: "bad", warn: "warn" }[r.level] || "plain" }, { v: r.repo, href: `#projects/${r.repo}` }, { v: r.name, href: `#infra/runs/${r.id}` }, { v: r.class, tone: "dim" }, { v: r.branch, tone: "dim" }, { v: "5m" }, { v: "-", tone: "dim" }, { v: "-" }, { v: r.owner, tone: "dim" }, { v: r.release ? r.release.tag : "-", tone: "dim" }, { v: r.title.text, tone: "dim" }], { key: `${r.forge}|${r.repo}|${r.id}|${r.attempt}` })) }],
+}];
 // Releases > Timeline: hub_core::lanes::Flow over a 7d window; `keys` and `windows` copy lanes.rs KEYS
 // and WINDOWS, which a change there must follow.
 const LANE_KEYS = ["green", "red", "running", "queued", "other"];
@@ -933,7 +954,7 @@ export const FIXTURES = {
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
-  "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
+  "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions, "/api/log/changes": logChanges,
   "/api/fleet": { ...fleet, dispatch: { ...fleet.dispatch, recent: [] }, judge: { ...fleet.judge, verdicts: [] } }, "/api/schedules": schedules, "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports, "/api/reports/today": reportsToday, "/api/reports/archive": reportsArchiveList,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),

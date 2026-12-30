@@ -10,7 +10,7 @@ fn n(v: &Value) -> String {
 }
 
 /// A percent.
-fn p(v: &Value) -> String {
+pub(super) fn p(v: &Value) -> String {
     tern(v.is_null(), "-".into(), format!("{}%", v.text()))
 }
 
@@ -22,17 +22,17 @@ fn ms(v: &Value) -> String {
 }
 
 /// Cut or padded on the right to `w` codepoints.
-fn pad(s: &str, w: usize) -> String {
+pub(super) fn pad(s: &str, w: usize) -> String {
     format!("{:<w$}", head(s, w))
 }
 
 /// Padded on the left to `w` codepoints, never cut.
-fn lpad(s: &str, w: usize) -> String {
+pub(super) fn lpad(s: &str, w: usize) -> String {
     format!("{s:>w$}")
 }
 
 /// `.[0:w]` of a value: a string's first codepoints, null as `null`.
-fn cut(v: &Value, w: usize) -> String {
+pub(super) fn cut(v: &Value, w: usize) -> String {
     v.as_str()
         .map_or_else(|| v.text(), |s| head(s, w).to_string())
 }

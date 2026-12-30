@@ -67,7 +67,7 @@
 .local/bin/session-snapshot 141
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
-.local/bin/store-sync 858
+.local/bin/store-sync 857
 .local/bin/store-sync-age 96
 .local/bin/token-expiry 55
 .local/lib/agent-merge-proof.sh 99
@@ -113,7 +113,6 @@
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81
 .local/src/fleet-triage/lib/triage.sh 637
-.local/src/judge-eval/judge-eval 151
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581
 .local/src/store-sync/backup-pace.sh 104

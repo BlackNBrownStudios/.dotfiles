@@ -36,7 +36,9 @@ use crate::run_detail::{self, RunDetail};
 use crate::run_page;
 use crate::table::{Row, Val};
 
+mod page;
 mod totals;
+pub use page::{eta_text, run_sections, runs_page};
 pub use totals::{class_totals, ClassTotal, Window};
 
 /// How long the ledger keeps a run, and so how far back this section reaches.

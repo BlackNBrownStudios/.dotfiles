@@ -33,8 +33,15 @@ use agent_core::priority;
 use std::fs;
 use std::process::{Command, Stdio};
 
-/// The tags whose gate is an event, not a predecessor: such an item's ready time is not its handoff.
-const EVENT_GATES: [&str; 5] = ["ask:", "pr:", "nightly:", "rbw:", "hold:"];
+/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, rbw or hold gate in
+/// either spelling): such an item's ready time is not its handoff.
+fn event_gate(tag: &str) -> bool {
+    use crate::queue::gatetag::Gate;
+    matches!(
+        Gate::parse(tag),
+        Some(Gate::Ask(_) | Gate::Pr(_) | Gate::Nightly(_) | Gate::Rbw(_) | Gate::Hold(_))
+    )
+}
 
 /// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs
 /// (fleet-dispatch lib/pass.sh) to its first clause.
@@ -468,11 +475,7 @@ fn handoffs(items: &[&Value], off: &Off) -> Result<Vec<Handoff>, String> {
             continue;
         }
         let tags = tags_of(it)?;
-        let gated = EVENT_GATES.iter().any(|g| {
-            tags.match_indices(g)
-                .any(|(i, _)| i == 0 || tags.as_bytes()[i - 1] == b' ')
-        });
-        if gated {
+        if tags.split_whitespace().any(event_gate) {
             continue;
         }
         let (ready, start) = if !set(it, "requeued") {
@@ -522,14 +525,15 @@ fn by_priority(h: &[&Handoff]) -> Value {
     out
 }
 
-/// `hold_kind` of a hold line: its first word before any `:`.
+/// `hold_kind` of a hold line: its first word before any `:` or `/` (a gate quoted in either spelling).
 fn hold_kind(v: &Value) -> Result<Value, String> {
     let s = match v {
         Value::Str(s) => s,
         v => return Err(format!("{} cannot be split", v.to_json())),
     };
     let w = first_part(s, ' ').ok_or("null (null) cannot be split")?;
-    Ok(first_part(w, ':').map_or(Value::Null, |k| Value::Str(k.to_string())))
+    let kind = first_part(w, ':').map(|k| k.split('/').next().unwrap_or(k));
+    Ok(kind.map_or(Value::Null, |k| Value::Str(k.to_string())))
 }
 
 /// `source`: the first part of from (human when unset).
@@ -1015,6 +1019,20 @@ mod tests {
     }
 
     const NOW: f64 = 1_793_000_000.0; // 2026-10-26T07:33:20Z
+
+    #[test]
+    fn a_hold_kind_is_the_gate_kind_in_either_spelling() {
+        let kind = |s: &str| hold_kind(&Value::Str(s.into())).unwrap();
+        for (line, k) in [
+            ("ask:A1=go (pending)", "ask"),
+            ("ask/A1/go (pending)", "ask"),
+            ("nightly/game (night set running)", "nightly"),
+            ("at/0930", "at"),
+            ("after ar-1 (open)", "after"),
+        ] {
+            assert_eq!(kind(line).as_str(), Some(k), "{line}");
+        }
+    }
 
     fn at(mins_ago: i64) -> String {
         clock::utc_z(NOW as i64 - mins_ago * 60)

@@ -140,3 +140,29 @@ EOF2
   run jq -r .exit "$SANDBOX/calls.jsonl"
   assert_output 143
 }
+
+@test "a SIGKILLed agy run's srt settings are swept by the next run, so none outlives it (ar-12224)" {
+  local good="$SANDBOX/agy.good"
+  cp "$SANDBOX/bin/agy" "$good"
+  mkfifo "$SANDBOX/up"
+  cat > "$SANDBOX/bin/agy" <<EOF2
+#!/usr/bin/env bash
+echo \$\$ > "$SANDBOX/agy.pid"
+echo up > "$SANDBOX/up"
+exec sleep 300
+EOF2
+  SANDBOX_PROFILE=agy "$RUN" --harness agy --data-class public --role build -p x >/dev/null 2>&1 &
+  local rp=$!
+  read -r _ < "$SANDBOX/up"
+  kill -KILL "$rp"
+  wait "$rp" || true
+  kill "$(cat "$SANDBOX/agy.pid")" 2>/dev/null || true
+  # the precondition: SIGKILL skips the Jail's Drop, so the settings file is left
+  run ls "$HOME/.agent/agy/runs"
+  assert_line --regexp "^srt-run\.$rp\."
+  cp "$good" "$SANDBOX/bin/agy"
+  agy_run --role build -p "the input"
+  assert_success
+  run ls "$HOME/.agent/agy/runs"
+  assert_output 'tmp'
+}
