@@ -149,14 +149,24 @@ SH
   run "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | [.wip, .oldest_min]' <<<"$output")" '[2001,120]'
+  # --check inbox-age: both lines are young; a day in, the ## Inbox line is late and named
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_success
+  assert_output ''
+  ev 90000 '{action: "moved", stage: "intake", text: "a project inbox line"}' > "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_failure 1
+  assert_output '1 inbox line(s) waiting over 24h on intake: 25h a project inbox line'
   # NEGATIVE CONTROL: a feed with no .inbox is no count, never the rows alone
   jq -c 'del(.inbox)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | .wip' <<<"$output")" null
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_failure 2
 }
 
-@test "pipeline: backlog is the board feed's one count of agent rows no item has picked up, never counted again here (ar-4991, ar-7720)" {
+@test "pipeline: backlog is the board feed's one count of open agent rows nobody works on, never counted again here (ar-4991, ar-7720)" {
   pipeline_fixture
   run "$SUBJECT" pipeline --json
   assert_success
@@ -165,6 +175,10 @@ SH
   # NEGATIVE CONTROL: with no profile the ages cannot be read, so the step reads null, never a bare count
   run env BENCH_PROFILE= "$SUBJECT" pipeline --json
   assert_success
+  assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
+  # NEGATIVE CONTROL: rows dispatch has not sorted have no count of those worked on, so none of the rest
+  jq -c '.totals.board.sorted = null' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
   # NEGATIVE CONTROL: a feed that carries no totals.board is no count either, never the rows counted here
   jq -c 'del(.totals)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
@@ -459,37 +473,37 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
-# ar-10535: the check counted every queued hold, so it paged on items no reap step moves (their own PR, stacked
-# after a PR, a plan chain with no rows). It now runs dispatch/heldrows.rs, the reap's own selection.
-# ar-11992: an item with its own PR goes back too, the PR kept on the item its row's promote reopens.
-@test "pipeline --check held: counts what a reap step returns, an item with its own PR or stacked after one included, and passes a chain with no rows (ar-10535, ar-12145)" {
+# ar-10535: the check once counted every queued hold, so it paged on items no reap step moves. ar-12145: that read an
+# exception in the reap as clean, so each exception stayed queued unseen. ar-12146: it counts every queued item with a hold.
+@test "pipeline --check held: counts every queued item with a hold, whatever its kind, and passes a desk turn and a running item (ar-10535, ar-12146)" {
   # r <slug> <hold> [extra json]: a queued item with a board row
   r() { item "$1" queued high "board:game:$1" "$(jq -cn --arg s "$1" --arg h "$2" --argjson x "${3:-{\}}" '{row: "game:\($s)", hold: $h} + $x')"; }
-  # NEGATIVE CONTROLS: a plan chain with no rows, a desk turn, a running hold
-  items_stub "$(r base '' '{"open_pr":"o/game#3"}')" \
-    "$(item p1 queued high plan:x)" "$(item p2 queued high plan:x '{"hold":"after p1"}')" "$(item p3 queued high plan:x '{"hold":"after p2"}')" \
+  # NEGATIVE CONTROLS: no hold, a desk turn (it starts on the next release), a running hold
+  items_stub "$(r base '' '{"open_pr":"o/game#3"}')" "$(item p1 queued high plan:x)" \
     "$(r desk 'hold:unity (behind c, unity-build)')" \
     "$(item run running high board:game:run '{"row":"game:run","hold":"after up"}')"
   export BENCH_ITEMS_CMD=items-stub
   run "$SUBJECT" pipeline --check held
   assert_success
   assert_output ''
-  # what a reap step returns: a wait after an item with an open PR (ar-12145), a far at:, a pending ask its row can carry,
-  # and each of the last two on an item with its own PR (ar-11992); the check names at most five
+  # what a reap step returns (a wait after an item with an open PR, a far at:, a pending ask its row can carry, each on an
+  # item with its own PR too), and what none does (a plan chain with no rows, a dated job); the check names at most five
   cat >> "$SANDBOX/items.jsonl" <<<"$(r stacked 'after base')
 $(r owned 'ask:k1=a+b (pending)' '{"pr":"o/game#1"}')
 $(r pr-at 'at:2099-01-01T09:00' '{"open_pr":"o/game#2"}')
 $(r far 'at:2099-01-01T09:00')
-$(r asked 'ask:k2=a+b (pending)')"
+$(r asked 'ask:k2=a+b (pending)')
+$(item p2 queued high plan:x '{"hold":"after p1"}')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '5 queued on the gate of its board row: stacked (after base), pr-at (at:2099-01-01T09:00), far (at:2099-01-01T09:00), owned (ask:k1=a+b (pending)), asked (ask:k2=a+b (pending))'
+  assert_output '6 queued with a hold: stacked (after base), owned (ask:k1=a+b (pending)), pr-at (at:2099-01-01T09:00), far (at:2099-01-01T09:00), asked (ask:k2=a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
   ln -sf items-stub "$SANDBOX/bin/agent-queue"
   slugs=$("$REPO_ROOT/.local/bin/fleet-dispatch" store held-queued --cut 4102444800 | sed 's/ .*//')
-  assert_equal "$(wc -l <<<"$slugs")" 5
-  for s in $slugs; do [[ $line == *" $s ("* ]] || fail "held_queued names $s, the check does not: $line"; done
+  assert_equal "$(wc -l <<<"$slugs")" 6
+  for s in $slugs; do [[ $s == p2 || $line == *" $s ("* ]] || fail "held_queued names $s, the check does not: $line"; done
+  grep -qx p2 <<<"$slugs" || fail "held_queued does not name p2, the sixth the check counts"
   export BENCH_ITEMS_CMD=false
   run "$SUBJECT" pipeline --check held
   assert_failure 2
@@ -671,7 +685,7 @@ $(r asked 'ask:k2=a+b (pending)')"
   json=$output
   run jq -c '(.steps[] | select(.step == "done" or .step == "inbox") | [.step, .measure, .measure_bound, .score, .verdict]),
     (.stages[] | [.stage, .from, .to, .measure, .measure_bound, .score, .verdict])' <<<"$json"
-  assert_output "$(printf '%s\n' '["inbox",null,null,null,"-"]' '["done",null,null,null,"-"]' '["intake","want","backlog",null,360,null,"-"]' \
+  assert_output "$(printf '%s\n' '["inbox",null,1440,null,"-"]' '["done",null,null,null,"-"]' '["intake","want","backlog",null,360,null,"-"]' \
     '["promote","backlog","queued",null,null,null,"-"]' '["dispatch","queued","running",null,null,null,"-"]' '["land","review","done",null,null,null,"-"]')"
   run jq -c '.stages[] | select(.stage == "promote") | .why' <<<"$json"
   assert_output '[]'
@@ -715,32 +729,32 @@ $(r asked 'ask:k2=a+b (pending)')"
   for k in chain_drift queue_net_24h; do assert_line "$k=?"; done
 }
 
+# tick <now>: one sample pass with no session progress: the pipeline step, its push and the textfiles
+tick() { BENCH_NOW=$1 BENCH_SESSIONS_CMD=false "$SUBJECT" sample; }
+
 @test "pipeline: a tick writes the snapshot before the gauges, even with no session progress" {
   pipeline_fixture
-  source "$SUBJECT_SRC"
-  [ ! -s "$PROGRESS" ]
-  publish_window "$T0"
+  [ ! -s "$FLEET_BENCH_DIR/progress.jsonl" ]
+  tick "$T0"
   run jq -c '[.as_of, (.steps | length)]' "$PIPELINE_SNAPSHOT"
   assert_output "[$T0,6]"
 }
 
 @test "pipeline: no problems and no stop leave a clean snapshot, and a failed write keeps the last one" {
   pipeline_fixture
-  source "$SUBJECT_SRC"
-  publish_window "$T0"
+  tick "$T0"
   run jq -c '[.steps[] | select((.problems | length) > 0 or .blocked)] | length' "$PIPELINE_SNAPSHOT"
   assert_output 0
   before=$(cat "$PIPELINE_SNAPSHOT")
   chmod a-w "${PIPELINE_SNAPSHOT%/*}"
-  run pipeline_snapshot '{"new":true}'
+  run tick "$((T0 + 600))"
   chmod u+w "${PIPELINE_SNAPSHOT%/*}"
-  assert_failure
+  assert_output --partial "could not write $PIPELINE_SNAPSHOT"
   [ "$(cat "$PIPELINE_SNAPSHOT")" = "$before" ]
 }
 
 @test "pipeline: the lease holder pushes its snapshot to every peer, so a peer reads the holder's (ar-7718)" {
   pipeline_fixture
-  source "$SUBJECT_SRC"
   export FLEET_HOST=holder FLEET_INVENTORY="$SANDBOX/inventory.yml" XDG_STATE_HOME="$SANDBOX/holder-state" FLEET_LEASE=lease-stub
   printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        holder:\n          ansible_host: 192.0.2.1\n        peer:\n          ansible_host: 192.0.2.2\n' > "$FLEET_INVENTORY"
   printf '#!/usr/bin/env bash\n[ -e "%s/lease-held" ]\n' "$SANDBOX" > "$SANDBOX/bin/lease-stub"
@@ -759,19 +773,19 @@ SH
   jq -nc --argjson t "$((T0 - 21600))" '{as_of: $t, steps: []}' > "$got"
   # A snapshot off the default path (a hand run with a scratch PIPELINE_SNAPSHOT) never reaches a peer.
   : > "$SANDBOX/lease-held"
-  publish_window "$T0"
+  tick "$T0" >/dev/null
   [ -s "$PIPELINE_SNAPSHOT" ]
   [ ! -e "$SANDBOX/ssh.log" ]
   export PIPELINE_SNAPSHOT="$XDG_STATE_HOME/agentctl/pipeline/pipeline.json"
   # Not the holder (a hand run on a peer): the snapshot is written here and nothing leaves.
   rm "$SANDBOX/lease-held"
-  publish_window "$T0"
+  tick "$T0" >/dev/null
   [ -s "$PIPELINE_SNAPSHOT" ]
   [ ! -e "$SANDBOX/ssh.log" ]
   assert_equal "$(jq .as_of "$got")" "$((T0 - 21600))"
   # The holder: the peer's snapshot is the holder's, byte for byte, and the holder never calls itself.
   : > "$SANDBOX/lease-held"
-  publish_window "$T0"
+  tick "$T0" >/dev/null
   assert_equal "$(jq .as_of "$got")" "$T0"
   cmp "$PIPELINE_SNAPSHOT" "$got"
   [ ! -e "$got.tmp" ]
@@ -781,7 +795,7 @@ SH
   assert_output 1
   # A peer that does not answer keeps its last copy, whose as_of shows its age; the tick names it and goes on.
   printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
-  run publish_window "$((T0 + 600))"
+  run tick "$((T0 + 600))"
   assert_success
   assert_output --partial "pipeline: peer did not take the snapshot"
   [ "$(jq .as_of "$PIPELINE_SNAPSHOT")" = "$((T0 + 600))" ]
@@ -790,11 +804,10 @@ SH
 
 @test "pipeline: a rollup that fails leaves the last snapshot, as_of and all" {
   pipeline_fixture
-  source "$SUBJECT_SRC"
-  publish_window "$T0"
+  tick "$T0"
   before=$(cat "$PIPELINE_SNAPSHOT")
-  bench_store() { [ "$1" != pipeline-read ] && "$SPLIT_BIN/fleet-bench" store "$@"; }
-  run publish_window "$((T0 + 600))"
+  factory_with '.states = []'
+  run tick "$((T0 + 600))"
   assert_success
   assert_output --partial "the rollup failed"
   [ "$(cat "$PIPELINE_SNAPSHOT")" = "$before" ]
@@ -803,8 +816,7 @@ SH
 @test "pipeline: the gauges carry WIP, the age ratio, moves and drift per step, and WIP and score per stage that counts one" {
   pipeline_fixture
   jq -cn '{runnable: 5, held: null, held_kind: null, starved_min: 60}' > "$BENCH_HEADROOM"
-  source "$SUBJECT_SRC"
-  run bench_prom "$T0" "$(bench_store pipeline-read --now "$T0")"
+  run bench_gauges
   assert_success
   assert_line 'agent_chain_wip{step="backlog"} 2'
   assert_line 'agent_chain_age_ratio{step="running"} 0.01'

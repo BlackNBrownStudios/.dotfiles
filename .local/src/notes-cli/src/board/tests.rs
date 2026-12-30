@@ -40,7 +40,7 @@ fn each_board_reads_its_owners_rows() {
     let agent = project_block("demo", &dir, Lane::Agent).unwrap();
     // The agent board lists its board rows under the tiers line.
     assert!(
-        agent.contains("## demo · v0.3.0 — Today 1 | Release epics 0 | Epic backlog 0\n"),
+        agent.contains("## demo · v0.3.0 — Open 1 | Release epics 0 | Epic backlog 0\n"),
         "{agent}"
     );
     assert!(agent.contains("- [ ] agent subtask"), "{agent}");
@@ -354,7 +354,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     );
     assert_eq!(
         counts(&[], Lane::Agent, "demo", &dir),
-        "Today 1 | Release epics 2 | Epic backlog 1",
+        "Open 1 | Release epics 2 | Epic backlog 1",
         "the agent lane reads its feed entry, not the rows passed in"
     );
     // Negative control: no sheet, no epics.
@@ -1093,7 +1093,7 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
     // and the same project on the agent board shows what it left in flight
     let a = project_rollup_line("folded", &dir, Lane::Agent).unwrap();
     assert!(
-        a.contains("v0.0.1 - Today 1 | Release epics 0 | Epic backlog 0"),
+        a.contains("v0.0.1 - Open 1 | Release epics 0 | Epic backlog 0"),
         "{a}"
     );
     assert!(

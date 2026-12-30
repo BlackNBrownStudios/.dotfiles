@@ -1,26 +1,7 @@
-//! [`later_rows`] and [`waiting_rows`]: the feed's `later` and `waiting`, open rows that are off
-//! the open version's board: aimed past its version, or held in the sheet's `## Waiting`.
+//! [`later_rows`] and [`waiting_rows`]: the feed's `later` and `waiting`, open rows that are out of
+//! `rows`: aimed past the open version, or held in the sheet's `## Waiting`.
 
 use super::*;
-
-/// The feed's `later` and `waiting` for one project dir, each read only when its flag
-/// (`--later`, `--waiting`) asks for it and empty otherwise.
-pub(super) fn off_board(
-    (profile, project, dir, today): (&str, &str, &std::path::Path, chrono::NaiveDate),
-    (with_later, with_waiting): (bool, bool),
-) -> (Vec<FeedRow>, Vec<FeedRow>) {
-    let read = |on: bool, rows: fn(&str, &str, &std::path::Path, chrono::NaiveDate) -> _| {
-        if on {
-            rows(profile, project, dir, today)
-        } else {
-            Vec::new()
-        }
-    };
-    (
-        read(with_later, later_rows),
-        read(with_waiting, waiting_rows),
-    )
-}
 
 /// The open task rows of one project dir aimed at a release past its open version, as feed rows whose `version` is the release each is aimed at. The feed's `rows` hold
 /// the open version only, so the priority pass reads these beside them (why: `priority_pass` in
@@ -48,8 +29,8 @@ pub(super) fn later_rows(
 }
 
 /// The open rows of one project dir's `## Waiting` ([`crate::sheet::waiting_rows`]), as feed rows
-/// whose `section` is `waiting`: rows held off the board until their gates clear. `rows` never
-/// holds them, so a reader that wants them asks for these by name.
+/// whose `section` is `waiting`: rows held out of the list to work from until their gates clear.
+/// `rows` never holds them; every feed counts them ([`FeedProject`]'s `waiting`).
 pub(super) fn waiting_rows(
     profile: &str,
     project: &str,

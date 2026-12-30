@@ -17,7 +17,7 @@ use crate::session_actions::Runner;
 /// Every command the view runs, each a read.
 pub const READS: [&[&str]; 4] = [
     &["notes", "outbox", "show", "--json"],
-    &["notes", "board", "--json"],
+    &["notes", "board", "--json", "--waiting"],
     ADMISSION,
     RUNNERS,
 ];
