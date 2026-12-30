@@ -199,10 +199,12 @@ session_live() {
 # under place_store, so the start reads the machine table a pass reads. Every descriptor past stderr closes first: a tmux
 # server the start creates keeps the descriptors it was born with, so one born under a lock (a pass holds .lock and .beside)
 # held it until it died, and every later start and kick waited DISPATCH_START_WAIT (razer-laptop, 2026-12-05). START_PULL is
-# a round's local, and REAP_WATCH_BUSY (0 once a reap's close found a lock busy) the reap's, both exported here.
+# a round's local, REAP_WATCH_BUSY (0 once a reap's close found a lock busy) the reap's and ITEM_SKIPS the entry's, all exported
+# here; a dry pass (DRY=1) adds --dry, so a job item it reaches says what it would run.
 start_session() {
-  ( walk_env; export START_PULL="${START_PULL:-}" _FH_PANEL_SECS REAP_WATCH_BUSY
+  ( walk_env; export START_PULL="${START_PULL:-}" _FH_PANEL_SECS REAP_WATCH_BUSY ITEM_SKIPS
     for f in /dev/fd/*; do f=${f##*/}; [[ $f =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    [ "${DRY:-0}" != 1 ] || set -- --dry "$@"   # mechanism: DRY is a dry run's own mark, never a setting
     place_store start -- "$@" )
 }
 

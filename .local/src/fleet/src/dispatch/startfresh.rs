@@ -70,7 +70,7 @@ pub(super) fn lock_wait(left: i64) -> i64 {
 
 /// TRAINEE_CONF, the trainee block of lanes.yaml (`model-lane trainee`), read once a process and only
 /// for a sandboxed harness, whose brief and direct check read it (trainee_gate.rs `Gate::load`). An
-/// unreadable one stays unset, so the gate reads no trainee lane. Every start ran it before (#7465 CI).
+/// unreadable one stays unset, so the gate reads no trainee lane.
 fn trainee_conf_load() {
     if crate::env_set("TRAINEE_CONF").is_some() {
         return;

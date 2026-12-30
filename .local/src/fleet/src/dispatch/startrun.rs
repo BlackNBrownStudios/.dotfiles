@@ -223,7 +223,7 @@ impl St {
                 let flagged = [&a.harness, &a.model, &a.host, &a.key, &a.session]
                     .iter()
                     .any(|s| !s.is_empty());
-                let rc = super::jobs::start_job_item(&a.item, flagged, env("DRY") == "1");
+                let rc = super::jobs::start_job_item(&a.item, flagged, a.dry);
                 return if rc == 0 { Ok(()) } else { Err(rc) };
             }
             self.lock_item()?;
@@ -305,8 +305,10 @@ impl St {
             .unwrap_or(brief)
             .to_string();
         let promoted = super::promote::hand_start(&row, task, &a.mode, a.now);
-        let Ok(Some((item, epic))) = promoted else {
-            return Err(1);
+        let (item, epic) = match promoted {
+            Ok(Some(t)) => t,
+            Ok(None) => return Err(1),
+            Err(rc) => return Err(rc),
         };
         self.a.lane = lane;
         if item.is_empty() {
@@ -337,10 +339,16 @@ impl St {
     fn resume_item(&mut self) -> Result<(), i32> {
         let resume = self.a.resume.as_str();
         // An unreadable process table counts as live, so nothing resumes it.
-        let live =
-            agent_core::live::rows().map_or(true, |rows| agent_core::live::alive(&rows, &[resume]));
-        if live {
-            let why = format!("conversation {resume} is still running; end it before resuming it");
+        let why = match agent_core::live::rows() {
+            Err(e) => Some(format!(
+                "the process table is unreadable ({e}), so conversation {resume} may still be running; not resuming it"
+            )),
+            Ok(rows) if agent_core::live::alive(&rows, &[resume]) => Some(format!(
+                "conversation {resume} is still running; end it before resuming it"
+            )),
+            Ok(_) => None,
+        };
+        if let Some(why) = why {
             return Err(refuse(1, &why));
         }
         if self.a.item.is_empty() {
@@ -398,7 +406,7 @@ impl St {
         let Some(host_secs) = crate::env_set("_FH_PANEL_SECS") else {
             return Err(refuse(
                 sys::EX_CONFIG,
-                "start: _FH_PANEL_SECS is unset (fleet-hosts.sh, exported by start_session)",
+                "_FH_PANEL_SECS is unset (fleet-hosts.sh, exported by start_session)",
             ));
         };
         let runs = Runs {

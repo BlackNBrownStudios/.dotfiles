@@ -318,6 +318,22 @@ job_running() {
   [ -n "$(qitem running hand2)" ]
 }
 
+# ar-10844: DRY is a pass's shell variable, never exported, so start_session hands it to the Rust start as --dry.
+@test "a dry pass's start of a job item says what it would run and starts nothing; the same start for real runs it" {
+  job_fixture
+  job_add dryhand "at:01:00"
+  DRY=1 run start_session --item dryhand
+  assert_success
+  assert_output --partial "would start job dryhand: agentctl start game-build -- all beta"
+  assert_not_called 'agentctl start'
+  [ -n "$(qitem queued dryhand)" ] || fail "a dry start moved the job item"
+  # Negative control: DRY=0 starts it.
+  DRY=0 run start_session --item dryhand
+  assert_success
+  assert_called "agentctl start game-build --no-block -- all beta"
+  [ -n "$(qitem running dryhand)" ]
+}
+
 @test "reap: a running job item with no started time is left running and named, not read from midnight" {
   job_fixture
   job_add nostart; job_running nostart 600

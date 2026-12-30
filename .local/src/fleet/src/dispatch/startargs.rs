@@ -8,6 +8,8 @@ pub(super) struct Args {
     pub lane: String,
     pub now: bool,
     pub queue_only: bool,
+    /// A dry pass's start (start_session passes it when DRY=1): a job item says what it would run.
+    pub dry: bool,
     pub mode: String,
     pub project: String,
     pub prof: String,
@@ -72,6 +74,7 @@ pub(super) fn parse(words: &[String]) -> Result<Args, String> {
             "--agent" => a.lane = "agent".into(),
             "--now" => a.now = true,
             "--queue-only" => a.queue_only = true,
+            "--dry" => a.dry = true,
             f if VALUED.contains(&f) => {
                 let value = words.get(i + 1).filter(|v| !v.is_empty());
                 let Some(v) = value.cloned() else {
@@ -150,7 +153,7 @@ mod tests {
 
     #[test]
     fn each_flag_lands_in_its_field_and_a_row_id_is_lower_cased() {
-        let line = "--agent --now --queue-only --project p --profile f --row AR-12 --server s --model m \
+        let line = "--agent --now --queue-only --dry --project p --profile f --row AR-12 --server s --model m \
                     --brief b --resume r --cwd c --session n --window w --area a --item i --harness h \
                     --host o --mode plan --prompt hi";
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -159,6 +162,7 @@ mod tests {
             lane: "agent".into(),
             now: true,
             queue_only: true,
+            dry: true,
             mode: "plan".into(),
             project: "p".into(),
             prof: "f".into(),
