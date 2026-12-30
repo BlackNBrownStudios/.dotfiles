@@ -14,5 +14,5 @@ retry_open_asks() {
   local slug tags
   while IFS=$'\t' read -r slug tags; do
     agent-queue set "$slug" tags="$(sed -E 's/(^| )#?ask\/[^ ]*//g; s/^ +//' <<<"$tags")" >/dev/null
-  done < <(agent-queue list --json --state queued | jq -r 'select((.tags // "") | test("(^| )#?ask/")) | [.slug, .tags] | @tsv')
+  done < <(agent-queue list --json --state queued,held | jq -r 'select((.tags // "") | test("(^| )#?ask/")) | [.slug, .tags] | @tsv')
 }
