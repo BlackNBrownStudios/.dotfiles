@@ -46,9 +46,11 @@ pub mod kept;
 pub mod kinds;
 pub mod land;
 pub mod lane_runs;
+pub mod layout_check;
 pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
+pub mod lost_runner;
 pub mod machine;
 pub mod moved;
 pub mod node;
@@ -69,9 +71,11 @@ pub mod questions;
 pub mod queue;
 pub mod release_state;
 pub mod request;
+pub mod retired;
 pub mod row_tags;
 pub mod run;
 pub mod runtypes;
+pub mod said;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
@@ -85,6 +89,7 @@ pub mod sms;
 pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
+pub mod store_fsck;
 pub mod streaks;
 pub mod switches;
 pub mod termux_lease;
@@ -288,7 +293,6 @@ pub mod front {
         match tool {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
-            "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),
             _ => None,
         }
     }
@@ -769,9 +773,11 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["fleet-dispatch", "judge-eval"] {
-            assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
-        }
+        assert_ne!(
+            Some(bash),
+            front::bash_hash("fleet-dispatch"),
+            "one hash a tool"
+        );
         assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),
@@ -784,6 +790,7 @@ mod tests {
         );
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
+        assert!(front::version_line("judge-eval").ends_with(" bash none"));
         assert!(front::version_line("agent-land").ends_with(" bash none"));
         assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
         assert!(front::version_line("release-state").ends_with(" bash none"));

@@ -586,18 +586,20 @@ EOF
 }
 
 # ar-3645: an item on a PR that already merged is that work done; a session started on it finds nothing to do.
-@test "start closes a queued item whose recorded PR already merged and starts no session; an open PR starts as before" {
+# ar-12298: a bare close here skipped agent-land's finish, so the merged PR's After deploy: steps were never filed.
+@test "start hands a queued item whose recorded PR already merged to a headless agent-land and starts no session; an open PR starts as before" {
   pr_item MERGED
+  stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; false'
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   agent-queue add --project game --slug land-12 --pr o/game#13 "land PR 13" >/dev/null
   agent-queue add --project game --slug land-14 --pr o/game#14 "land PR 14" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12
   assert_failure 4
-  assert_output --partial 'land-12 not started: its PR o/game#13 already merged; closed done'
-  done12="$(ls "$AGENT_QUEUE_DIR"/done/*/*-land-12.md)" || fail "land-12 is not done"
-  assert_equal "$(qfield "$done12" status)" ok
-  assert_equal "$(qfield "$done12" merged)" "$OID"
+  grep -qF 'queue item land-12: PR o/game#13 green at' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the headless landing"
+  grep -q '^systemd-run --user --unit fleet-land-land-12 .*agent-land 13 --repo o/game --item land-12$' "$NOTES_FIXTURE/calls.log" || fail "no headless agent-land for land-12"
+  assert_equal "$(agent-queue show land-12 --json | jq -r '[.state, (.headless_land | split(" ") | .[0])] | join("|")')" "queued|$OID"
   assert_not_called 'wt new'
-  assert_not_called 'claude'
+  ! grep -q '^claude ' "$NOTES_FIXTURE/calls.log" || fail "a session started"  # the agent-land unit's PATH may name a claude dir
   # negative control: the same item with its PR open is not closed
   printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-14
@@ -668,6 +670,8 @@ EOF
 @test "start: a merged red watch item whose close finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not 600 s, stays queued and starts no session" {
   pr_item MERGED
   agent-queue add --project game --slug land-12 --pr o/game#13 --tags "red watch" "check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
+  # A Forgejo PR: agent-land takes only GitHub's, so dispatch closes this one itself (ar-12298).
+  stub forge-pr "[ \"\$1\" = ref-forge ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; echo git.example/o/game"
   stub watch-companion-loop 'echo "wait=${SENTINEL_LOCK_WAIT:-unset}" >> "$NOTES_FIXTURE/watch.waits"; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
   echo 75 > "$NOTES_FIXTURE/watch.rc"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12

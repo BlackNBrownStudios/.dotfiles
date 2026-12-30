@@ -77,10 +77,10 @@ load 'fleet_dispatch_run_holds'
   run agent-ask show "$id"
   assert_line 'kind: approval'
   assert_line 'blocker: fleet-dispatch/game:oom-killed-here-fix-crash'
-  assert_equal "$(item | jq -r .tags)" "ask:$id=retry+close"
+  assert_equal "$(item | jq -r .tags)" "ask/$id/retry/close"
   assert_equal "$(item | jq -r .oom)" razer-laptop
   run agent-queue list --json --state queued,held
-  assert_output --partial "ask:$id=retry+close (pending)"
+  assert_output --partial "ask/$id/retry/close (pending)"
   # A later round of the same pass still holds the item as it was: no new ask.
   pick_item "$stale" && fail "the stale item started here"
   assert_equal "$(asks)" 1

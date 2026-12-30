@@ -1,8 +1,8 @@
 //! Infra's Machines inner tab described once (`view`): the headline tiles, the Space table, the
 //! machines table and the job kinds table, and Runners' waiting jobs, in `layout.rs`'s order. A
 //! word, a figure or a column of these sections is written here; hub-tui's `pagedraw.rs` and
-//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`), and
-//! Providers is its own read's (`providers_section`).
+//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`),
+//! Providers is its own read's (`providers_section`) and a machine page's lists are `machine`'s.
 
 use crate::machine_page::GIB;
 use agent_core::fmt::{counted, dur_secs, pct};
@@ -97,15 +97,8 @@ fn link(t: &Summary, i: usize, key: &str) -> Option<String> {
 /// A table's head: its name, how many rows it shows of how many, and its tone and line.
 fn head(name: &str, t: &Summary, tone: Tone, says: Option<&str>) -> Option<Head> {
     Some(Head {
-        name: Shown::title(name),
-        count: Some(if t.shown == t.total {
-            t.total.to_string()
-        } else {
-            format!("{} of {}", t.shown, t.total)
-        }),
-        tone,
-        says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
-        fold: None,
+        count: Some(t.count()),
+        ..Head::new(name, tone, says)
     })
 }
 
@@ -590,8 +583,12 @@ pub fn pool_page_of(
     ]
 }
 
+mod machine;
 mod providers;
+pub use machine::{machine_page_of, MachineOpts, MACHINE_TABLES};
 pub use providers::providers_section;
+pub mod quarantine;
+pub mod suites;
 
 #[cfg(test)]
 mod tests;

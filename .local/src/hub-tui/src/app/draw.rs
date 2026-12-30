@@ -313,15 +313,15 @@ impl App {
             ),
             Tab::Infra if self.jv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Log
-                if (self.log_actions && self.actions_table.typing.is_some())
-                    || (self.log_work && self.work_table.typing.is_some()) =>
+                if (self.log.actions && self.actions_table.typing.is_some())
+                    || (self.log.work && self.work_table.typing.is_some()) =>
             {
                 QUERY_HINT.into()
             }
-            Tab::Log if self.log_work => format!(
+            Tab::Log if self.log.work => format!(
                 "/ query  f state  s sort  S asc/desc  x clear  d window  Esc back  j/k PgUp/PgDn ^d/^u scroll  {tabs} tabs  q quit"
             ),
-            Tab::Log if self.log_actions => format!(
+            Tab::Log if self.log.actions => format!(
                 "/ query  f state  s sort  S asc/desc  x clear  Esc back  j/k PgUp/PgDn ^d/^u scroll  {tabs} tabs  q quit"
             ),
             Tab::Infra if self.jv.log.is_some() => {
@@ -890,7 +890,7 @@ impl App {
             .day
             .as_deref()
             .unwrap_or(logtab::WORK_WINDOWS[self.work_window]);
-        let keys = if self.log_work {
+        let keys = if self.log.work {
             "d window, Esc back"
         } else {
             "W filters it"
@@ -909,7 +909,7 @@ impl App {
             .unwrap_or_default()
             .with_timezone(&chrono::Local)
             .date_naive();
-        let cap = if self.log_work {
+        let cap = if self.log.work {
             WORK_FOCUSED_ROWS
         } else {
             hub_core::layout::FOLD_ROWS
@@ -1012,7 +1012,6 @@ impl App {
         };
         let count = match name {
             "actions" => self.actions.as_ref().map(|g| g.actions.len()),
-            "changes" => Some(b.watch.transitions.len()),
             _ => None,
         };
         let count = count.map_or(String::new(), |n| format!(" ({n})"));
@@ -1030,7 +1029,7 @@ impl App {
                 None => reading("the actions"),
                 Some(g) => logtab::actions(g, &self.actions_table, self.p, now, w),
             },
-            "changes" => fleet::changes(&b.watch, self.p, now, w),
+            "changes" => logtab::changes(&b.watch, self.log.noisy, self.p, now, w),
             _ => vec![],
         });
         l
@@ -1100,7 +1099,7 @@ impl App {
         let flagged = releases::flagged(s);
         let strip = innertabs::strip(innertabs::of("releases"), on, &flagged, self.p, w);
         if on == "flags" {
-            let lines = releases::flags_page(strip, self.p, w);
+            let lines = [vec![strip], releases::flags_page(self.p, w)].concat();
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
@@ -1294,7 +1293,7 @@ fn releases_flow(
         None => lines.push(Line::styled("Reading runs...", p.dim())),
         Some(b) => {
             let flow = rv.flow(b, s, now);
-            lines.extend(releases::flow_lines(&flow, p, now, area.width as usize));
+            lines.extend(releases::flow_page(flow, p, now, area.width as usize));
         }
     }
     let h = (area.height as usize).saturating_sub(1).max(1);

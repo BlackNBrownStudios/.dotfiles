@@ -445,16 +445,16 @@ impl QueueView {
     /// `m`: tick the selected inbox line for Apply, or untick it; a line with no kept answer, or
     /// one no sweep reads, says why it cannot be.
     fn approve(&mut self, q: &Queue, c: &[Candidate], now: i64) {
-        match self.selected_line(q, c, now) {
-            Some(l) if l.off || l.hash.is_none() => {
-                self.said = Some(Err(acts::unkept(l).unwrap_or_default()))
-            }
-            Some(l) => {
-                let h = l.hash.clone().unwrap_or_default();
+        let picked = self
+            .selected_line(q, c, now)
+            .map(|l| (acts::unkept(l), l.hash.clone()));
+        match picked {
+            Some((None, Some(h))) => {
                 if !self.approved.remove(&h) {
                     self.approved.insert(h);
                 }
             }
+            Some((why, _)) => self.said = why.map(|w| Err(w.full().to_string())),
             None => self.said = Some(Err("j/k onto an inbox line to approve it".into())),
         }
     }

@@ -457,14 +457,10 @@ mod tests {
     }
 
     #[test]
-    fn the_release_lists_headers_are_hub_cores_columns() {
-        // relBody writes a list's cells in its map's order, so each map is COLUMNS, in order.
+    fn the_incidents_headers_are_hub_cores_columns() {
+        // relBody writes the list's cells in its map's order, so the map is COLUMNS, in order.
         use hub_core::table::Row;
         let js = include_str!("../static/releases.js");
-        assert_eq!(
-            col_keys(js, "const REL_FLAG_COLS = {"),
-            hub_core::release_lists::Flag::COLUMNS
-        );
         assert_eq!(
             col_keys(js, "const REL_INC_COLS = {"),
             hub_core::app_status::Incident::COLUMNS
@@ -855,16 +851,23 @@ mod tests {
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
-            (
-                "lanes.js",
-                "LANES_PRE",
-                format!("\"{}\"", crate::agent_lanes::LANES_PRE),
-            ),
         ]
         .into_iter()
+        .chain(pre_consts())
         .chain(view_keys())
         .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
         .collect()
+    }
+
+    /// One table's view-key prefix a script names as a string constant.
+    fn pre_consts() -> impl Iterator<Item = (&'static str, &'static str, String)> {
+        [
+            ("ci.js", "TESTS_PRE", hub_core::infra::page::suites::PRE),
+            ("ci.js", "QTN_PRE", hub_core::infra::page::quarantine::PRE),
+            ("lanes.js", "LANES_PRE", crate::agent_lanes::LANES_PRE),
+        ]
+        .into_iter()
+        .map(|(file, name, pre)| (file, name, format!("\"{pre}\"")))
     }
 
     /// The pages' table-name -> view-key prefix maps, each written once beside its route.
@@ -882,7 +885,7 @@ mod tests {
             (
                 "infra.js",
                 "MACHINE_TABLES",
-                prefixes(&crate::infra::MACHINE_TABLES),
+                prefixes(&hub_core::infra::page::MACHINE_TABLES),
             ),
             (
                 "infra.js",
@@ -948,9 +951,6 @@ mod tests {
                 "{old}"
             );
         }
-        let ui = include_str!("../static/ui.js");
-        let rows = format!("const LOG_ROWS = {};", hub_core::layout::FOLD_ROWS);
-        assert!(ui.contains(&rows), "ui.js lacks {rows}");
     }
 
     #[test]
@@ -1253,8 +1253,7 @@ mod tests {
 
     #[test]
     fn each_script_loads_once_and_page_js_before_the_tabs_that_register_its_controls() {
-        // A script listed twice redeclares its top-level consts and throws on every page; alerts.js
-        // adds to page.js's VIEW_CTL at load, so page.js comes first.
+        // A script listed twice redeclares its top-level consts; control registrations need VIEW_CTL.
         let srcs: Vec<&str> = INDEX
             .split("<script src=\"")
             .skip(1)
@@ -1269,7 +1268,9 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        assert!(at("/page.js") < at("/alerts.js"));
+        for script in ["/alerts.js", "/triage.js"] {
+            assert!(at("/page.js") < at(script), "page.js must precede {script}");
+        }
     }
 
     #[test]

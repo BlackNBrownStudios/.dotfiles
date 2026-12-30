@@ -71,11 +71,17 @@ fn flow_draws_a_lane_a_workflow_with_its_runs_marked_by_state_and_says_why_relea
     let mut v = ReleasesView::default();
     v.flow_ask("flowprobe 24h");
     let f = v.flow(&b, &Releases::default(), AT);
-    let out: Vec<String> = flow_lines(&f, Palette { no_color: true }, AT, 100)
+    let narrow = flow_page(f.clone(), Palette { no_color: true }, AT, 80);
+    assert!(narrow.iter().all(|l| l.width() <= 80), "fits 80 columns");
+    let out: Vec<String> = flow_page(f, Palette { no_color: true }, AT, 100)
         .iter()
         .map(text)
         .collect();
-    assert!(out[0].starts_with("flowprobe  window 24h"), "{out:?}");
+    assert!(out[0].contains("flowprobe, window 24h"), "{out:?}");
+    assert!(
+        out.iter().any(|l| l.starts_with("X failed")),
+        "the legend: {out:?}"
+    );
     let lane = out
         .iter()
         .find(|l| l.starts_with("Checks"))
@@ -102,7 +108,7 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
         ("flowprobe", "2000-01-01..2000-01-05")
     );
     let f = v.flow(&Default::default(), &Releases::default(), AT);
-    let out: Vec<String> = flow_lines(&f, Palette { no_color: true }, AT, 100)
+    let out: Vec<String> = flow_page(f, Palette { no_color: true }, AT, 100)
         .iter()
         .map(text)
         .collect();
@@ -123,7 +129,8 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
         }],
         ..Default::default()
     };
-    let lines: Vec<String> = flow_lines(&ended, Palette { no_color: true }, AT, 100)
+    let t1 = ended.t1;
+    let lines: Vec<String> = flow_page(ended, Palette { no_color: true }, AT, 100)
         .iter()
         .map(text)
         .collect();
@@ -136,9 +143,9 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
     d.flow_next_window();
     assert_eq!(d.flow_window, "30d");
     assert!(
-        lines.iter().any(|l| l
-            .trim_end()
-            .ends_with(&crate::fmt::clock(ended.t1 - 60, AT))),
+        lines
+            .iter()
+            .any(|l| l.trim_end().ends_with(&crate::fmt::clock(t1 - 60, AT))),
         "a pair ends its axis on its last minute: {lines:?}"
     );
     v.flow_next_window();
@@ -364,7 +371,9 @@ fn the_pane_draws_the_app_page_then_its_changelog_and_flags_and_folds_each_chann
     assert!(at("steam GetAppBetas failed") < at("HISTORY"), "{open:?}");
     assert!(at("HISTORY") < at("BUILDS") && at("BUILDS") < at("Changelog"));
     assert!(
-        open[at("Flags")].contains("#releases/apps/binks"),
+        open[at("Flags")..]
+            .concat()
+            .contains("#releases/apps/binks"),
         "{open:?}"
     );
 }

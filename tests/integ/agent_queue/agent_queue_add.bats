@@ -138,7 +138,7 @@ load 'common'
   run "$AQ" add --project game --from robot "x"
   assert_failure; assert_output --partial "--from"
   run "$AQ" add --project game --tags "at:25:00" "x"
-  assert_failure; assert_output --partial "at:HH:MM"
+  assert_failure; assert_output --partial "at/HHMM"
   run "$AQ" add --project game --after ghost "x"
   assert_failure; assert_output --partial "no item has that slug"
   run "$AQ" add --project game < /dev/null
