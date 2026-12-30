@@ -1094,7 +1094,7 @@ impl App {
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
-        // The strip, then the apps, with the app's pane under them when it is open.
+        // The strip, then the apps (`h` rows under the table's header), the app's pane under them when it is open.
         let (list, pane) = if self.rv.open {
             let [a, b] = Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .areas(area);
@@ -1106,7 +1106,6 @@ impl App {
         let [top, grid, under] = self
             .rv
             .apps(s, self.builds.as_ref(), self.p, (w, now, true));
-        // The rows under the table's header line.
         let h = (list.height as usize)
             .saturating_sub(lines.len() + top.len() + under.len() + 1)
             .max(1);

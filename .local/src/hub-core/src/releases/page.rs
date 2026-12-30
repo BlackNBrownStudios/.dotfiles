@@ -61,37 +61,12 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
         says: Some(s.question.clone()).filter(|q| !q.is_empty()),
         fold: None,
     };
-    let mut said = vec![Run::new(s.summary.full(), Tone::Head)];
-    if s.at > 0 {
-        said.push(Run::new(
-            &format!(
-                "refreshed {} ({} ago)",
-                clock(s.at, o.now),
-                age(o.now - s.at)
-            ),
-            Tone::warn_if(stale, Tone::Dim),
-        ));
-    }
-    let mut parts = vec![Part::Line { runs: said }];
-    if stale {
-        parts.push(Part::line(
-            &format!(
-                "Snapshot taken {} ago, older than the collector's cadence ({}).",
-                age(o.now - s.at),
-                age(STALE_SECS)
-            ),
-            Tone::Warn,
-        ));
-    }
-    parts.extend(Part::lines([s.gaps.full()], Tone::Warn));
-    for e in &s.errors {
-        parts.push(Part::line(&format!("unread: {}", e.full()), Tone::Warn));
-    }
     let empty = if s.apps.is_empty() {
         "No apps."
     } else {
         "No app matches."
     };
+    let mut parts = lead(s, o.now, stale);
     parts.push(Part::table(Table {
         pre: "",
         id: "rel",
@@ -102,6 +77,45 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
         empty: Some(Shown::note_kept(empty)),
         more: None,
     }));
+    parts.extend(foot(s, o.runs));
+    vec![Section {
+        id: "table",
+        head: Some(head),
+        parts,
+    }]
+}
+
+/// The lines over the table: the summary and its age, the stale line, what could not be read.
+fn lead(s: &Releases, now: i64, stale: bool) -> Vec<Part> {
+    let mut said = vec![Run::new(s.summary.full(), Tone::Head)];
+    if s.at > 0 {
+        said.push(Run::new(
+            &format!("refreshed {} ({} ago)", clock(s.at, now), age(now - s.at)),
+            Tone::warn_if(stale, Tone::Dim),
+        ));
+    }
+    let mut parts = vec![Part::Line { runs: said }];
+    if stale {
+        parts.push(Part::line(
+            &format!(
+                "Snapshot taken {} ago, older than the collector's cadence ({}).",
+                age(now - s.at),
+                age(STALE_SECS)
+            ),
+            Tone::Warn,
+        ));
+    }
+    parts.extend(Part::lines([s.gaps.full()], Tone::Warn));
+    for e in &s.errors {
+        parts.push(Part::line(&format!("unread: {}", e.full()), Tone::Warn));
+    }
+    parts
+}
+
+/// The lines under the table: how full each history column is, then the Release runs count. The
+/// runs live on Infra's Runs under `release:*`; the page ends in their linked count.
+fn foot(s: &Releases, runs: Option<&CountLine>) -> Vec<Part> {
+    let mut parts = vec![];
     if !s.coverage.is_empty() {
         parts.push(Part::Fold {
             fold: Fold::web("rel-coverage"),
@@ -109,8 +123,7 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
             parts: vec![Part::line(s.coverage.full(), Tone::Plain)],
         });
     }
-    // Release runs live on Infra's Runs under `release:*`: the page ends in their linked count.
-    parts.push(match o.runs {
+    parts.push(match runs {
         Some(c) => Part::Line {
             runs: vec![Run {
                 tone: Tone::level(c.level),
@@ -119,11 +132,7 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
         },
         None => Part::line("Release runs: reading...", Tone::Dim),
     });
-    vec![Section {
-        id: "table",
-        head: Some(head),
-        parts,
-    }]
+    parts
 }
 
 /// A cell whose words say the fact is absent (`BLANKS`) is dim; the rest take `tone`.

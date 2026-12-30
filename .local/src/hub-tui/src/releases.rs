@@ -532,7 +532,7 @@ pub fn detail(
             w,
         ));
     }
-    out.extend(status(st, p, now, w));
+    out.extend(checks(st, p, now, w));
     let (lead, rest) = a.channels.split_at(a.lead.min(a.channels.len()));
     for r in lead {
         out.extend(channel(r, p, now, w));
