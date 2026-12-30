@@ -24,5 +24,3 @@ Name a file when a wrong edit stops shared work and it changes seldom enough to 
 - `scripts/ci/check-scale-set-sizes.py`
 - `scripts/ci/render-ci-topology.py`
 - `github-runner-exporter/deployment.yaml`
-- `tests/shard.sh`
-- `tests/hosted-busy.sh`

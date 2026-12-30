@@ -2,7 +2,7 @@
 # The hunk agent-request extension's pure functions (note -> `agent-request add` argv, session
 # choices), run by `bun test` because the extension is TypeScript. Skips where bun is absent off
 # CI; on CI (`CI` set) a missing bun fails, since the image's editors stage has it and CI runs this
-# file there (tests/editors.txt), and a skip there would pass a gate that tested nothing.
+# file there, and a skip there would pass a gate that tested nothing.
 
 setup() {
   load '../vendor/bats-support/load'
