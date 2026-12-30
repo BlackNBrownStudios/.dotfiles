@@ -181,7 +181,7 @@ test("Board, Queue, Projects' focus and Releases' build: a dialog's submit is bu
   });
   await dialogWrite({ id: "p-focus", setup: `pst.pfocus = { key: "personal/demo", hours: "" }`, start: `pFocusGo()` });
   await dialogWrite({
-    id: "rel-new", setup: `Object.assign(relBuild, { action: "cut", version: "1.2.3", sha: "", when: "now" })`, start: `relBuildQueue()`,
-    redraw: `$(REL_DLG + "-body").innerHTML = relBuildFields()`,
+    id: "rel-new", setup: `Object.assign(viewFormOf("rel-new"), { vals: { version: "1.2.3" }, f: { id: "rel-new", action: "build-queue", done: "Queued", notes: [], rows: [[{ key: "version", label: "Version", entry: { kind: "text", ph: "", list: [] } }]] } })`, start: `viewFormQueue(viewFormOf("rel-new"))`,
+    redraw: `viewFormDraw(viewFormOf("rel-new"))`,
   });
 });

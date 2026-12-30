@@ -289,7 +289,6 @@ closed_and_passes() {
   # The hook sources these by their stowed $HOME paths.
   cp "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$HOME/.config/shared-hooks/"
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
-  ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   cd "$SANDBOX"
   run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"
   assert_success

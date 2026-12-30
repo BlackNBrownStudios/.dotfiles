@@ -21,7 +21,7 @@ const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
 const VALIDATE_WAIT: i32 = 5; // mechanism: agent-land's own exit, read by one-shot and the validate item's session
 
 /// The protected-gate op's exit when the human has not said yes (land/protected.rs): no fault, so none is recorded.
-const HUMANS_TURN: i32 = 3; // mechanism: that op's own exit
+pub const HUMANS_TURN: i32 = 3; // mechanism: that op's own exit
 
 pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
     let (why, mut facts) = why(c, def)?;
@@ -205,11 +205,13 @@ fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
 pub fn protected(c: &Ctx) -> Gate {
-    let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
+    let list = protected_list(c);
     let project = c.of("project");
     let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
     flags.extend(["--item", &c.item, "--project", &project, "--list", &list]);
     let r = c.op_ran("protected-gate", &flags, &[]);
+    // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
+    eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
     let why = if said.is_empty() {
         last(&r)
@@ -225,6 +227,11 @@ pub fn protected(c: &Ctx) -> Gate {
         HUMANS_TURN => fail("protected", why),
         _ => fail("protected-gate", why),
     }
+}
+
+/// The list of protected files: the running agent-land's, for either repo's PR.
+pub fn protected_list(c: &Ctx) -> String {
+    format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin)
 }
 
 /// This session is the validate item's.

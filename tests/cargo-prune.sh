@@ -20,12 +20,12 @@ size() { { du -sm .cargo-ci .local/src/target .local/src/*/target 2>/dev/null ||
 before=$(size)
 
 # Every name cargo gives an artifact of ours: each package and each [lib], [[bin]], [[test]],
-# [[bench]] and [[example]] target, in a crate root or a workspace member (timebox's crates/*), and
+# [[bench]] and [[example]] target, in a workspace member, and
 # each tests/*.rs and src/bin/*.rs file there, which cargo names after the file. Only those
 # directories are read, so a fixture manifest deeper down names nothing. A dependency that shares
 # a name only gets rebuilt: cargo rebuilds an artifact whose output is gone.
-manifests=(.local/src/*/Cargo.toml .local/src/*/crates/*/Cargo.toml)
-targets=(.local/src/*/{,crates/*/}{tests,src/bin}/*.rs)
+manifests=(.local/src/*/Cargo.toml)
+targets=(.local/src/*/{tests,src/bin}/*.rs)
 mapfile -t names < <({
   [ "${#manifests[@]}" -eq 0 ] || awk '/^\[/ { sec = $0 }
     sec ~ /^\[(package|lib|\[(bin|test|bench|example)\])\]/ && match($0, /^name *= *"[^"]+"/) {

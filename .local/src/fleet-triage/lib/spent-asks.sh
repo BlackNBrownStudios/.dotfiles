@@ -135,4 +135,4 @@ triage_held_write() {
       'NR == FNR { if (NF) drop[$1] = 1; next } !($1 in drop) && $3 >= cut' <(printf '%s\n%s\n' "$1" "$2") "$f"
   } > "$f.$$" && mv "$f.$$" "$f" || { rm -f "$f.$$"; say "triage: could not write $f"; }
 }
-# Rust or bash: Rust, `src/bench/` beside the routes and reds it acts on | carried by: outbox P23 remainder | system: telemetry
+# Rust or bash: Rust, `src/triage/` beside improve | carried by: hamster P298 | system: telemetry

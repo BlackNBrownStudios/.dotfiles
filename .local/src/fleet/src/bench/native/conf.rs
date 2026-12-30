@@ -135,7 +135,7 @@ pub const FIXED: &[(&str, &str)] = &[
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
-/// (board-keys, triage-routes, main-state, plan-phases): `KEY` and its default as written there.
+/// (board-keys, triage-routes, main-state) or fleet-dispatch's: `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
     (
@@ -157,6 +157,8 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // an item's names an agent-hold grant can give, and the check that exits 1 while a hold in force
     // holds them (session_holds)
     ("BENCH_GRANT_NAMES_CMD", "queue_grant_names"),
+    // fleet-triage improve (src/triage): the row and item record, given --days N
+    ("BENCH_LOG_CMD", "notes log --json"),
     ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     // what the Queue tab's pipeline line reads; pushed to the peers only from this default path
     (
@@ -578,7 +580,7 @@ mod tests {
             "../../lib/board-keys.sh",
             "../../lib/triage-routes.sh",
             "../../lib/main-state.sh",
-            "../../lib/plan-phases.sh",
+            "../fleet-dispatch/fleet-dispatch",
         ]
         .iter()
         .map(|f| std::fs::read_to_string(crate_dir.join(f)).unwrap())

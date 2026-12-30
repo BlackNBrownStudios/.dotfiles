@@ -545,6 +545,10 @@ pub enum Msg {
 /// Log's own view state.
 #[derive(Default)]
 pub(crate) struct LogView {
+    /// The day list (`h`) is open in place of the day.
+    pub days: bool,
+    /// The day list's picked row, newest first.
+    pub day_sel: usize,
     /// The Work table has the keys.
     work: bool,
     /// The Actions table has the keys: its own letters are not Log's.
