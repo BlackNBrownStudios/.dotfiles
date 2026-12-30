@@ -114,7 +114,7 @@ pub fn ask_gate_open(notes: &Path, id: &str, pick: &str) -> bool {
             .any(|(i, _)| {
                 let before = low[..i].chars().next_back();
                 let rest = &low[i + gate.len()..];
-                if before.is_some_and(|c| !c.is_whitespace()) {
+                if before.is_some_and(|c| id_char(c) || c == '/') {
                     return false;
                 }
                 match rest.chars().next() {
