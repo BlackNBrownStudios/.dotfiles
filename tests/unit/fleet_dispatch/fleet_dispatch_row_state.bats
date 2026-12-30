@@ -602,9 +602,9 @@ lab_states() {
   run cmd_route
   assert_success
   local s="$HOME/.agent/asks/game/sheet1.md"
-  grep -q ' - gd-1 (leave): kind design is off' "$s" || fail "$(cat "$s")"
-  grep -q ' - gd-2 (leave): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
-  grep -q ' - gd-3 (leave): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
+  grep -q ' - gd-1 (leave, no start): kind design is off' "$s" || fail "$(cat "$s")"
+  grep -q ' - gd-2 (leave, no start): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
+  grep -q ' - gd-3 (leave, no start): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
   # NEGATIVE CONTROL: a skip naming a capabilities.md key keeps its sheet recommendation and the key
   grep -q ' - gr-2 (sheet, capability: physical): ' "$s" || fail "$(cat "$s")"
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$s"
@@ -617,6 +617,24 @@ lab_states() {
   grep -q '#ask/sheet1/left <!-- id:gd-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   grep -q '#ask/sheet1/left <!-- id:gd-2 -->' "$NOTES_FIXTURE/rows.game.agent"
   grep -q '#ask/sheet1/left <!-- id:gd-3 -->' "$NOTES_FIXTURE/rows.game.agent"
+}
+
+# ar-12198: start on a row no worker takes gated it #ask/<sheet> for good, the human's and live. Its line says no start,
+# so an answer of start settles as a leave.
+@test "route: an answer of start on a human-merge row's no-start line leaves it, and start on a startable line still starts (ar-12198)" {
+  route_board
+  row game agent gd-2 "- [ ] fix(game): the playtest auth code #tier/3 #needs/human-merge <!-- id:gd-2 -->"
+  run cmd_route
+  assert_success
+  local s="$HOME/.agent/asks/game/sheet1.md"
+  grep -q ' - gd-2 (leave, no start): ' "$s" || fail "$(cat "$s")"
+  sed -i -e 's/^status: .*/status: answered/' -e '$a answer: gd-2 start' -e '$a answered_by: human' "$s"
+  run settle_answered_gates
+  assert_success
+  grep -q '#ask/sheet1/left <!-- id:gd-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  # NEGATIVE CONTROL: a line with no such mark keeps start
+  run grep -c '#ask/sheet1 <!-- id:gd-2' "$NOTES_FIXTURE/rows.game.agent"
+  assert_output 0
 }
 
 @test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {

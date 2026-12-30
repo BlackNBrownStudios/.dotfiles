@@ -137,10 +137,13 @@ fn human(live: bool, why: impl Into<String>) -> State {
 }
 
 /// The recommendation on a sheet line is the human sheet only for an act the human must do: a
-/// capabilities.md key, or a secret only the human adds. Any other row recommends leave (ar-7830).
+/// capabilities.md key, or a secret only the human adds. Any other row recommends leave (ar-7830). A row
+/// no worker takes (the human-merge list, a kind off) recommends `leave, no start`:
+/// its line says start does nothing there, and settle_sheet_line reads that word as a leave (ar-12198).
 fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
     let rec = match (capability, rule) {
         ("", "rbw") => "sheet".to_string(),
+        ("", "human-merge" | "kind") => "leave, no start".to_string(),
         ("", _) => "leave".to_string(),
         (c, _) => format!("sheet, capability: {c}"),
     };
