@@ -13,7 +13,7 @@ pub const BOARD_TAGS_ERE: &str = env!("FLEET_BOARD_TAGS_ERE");
 pub const SHAPE_TAG_ERE: &str = env!("FLEET_SHAPE_TAG_ERE");
 
 /// Its CAUSE_MAX: the longest cause marker a row is filed with.
-const CAUSE_MAX: usize = digits(env!("FLEET_CAUSE_MAX"));
+const CAUSE_MAX: usize = digits(env!("FLEET_CAUSE_MAX")); // limit(fact): board-keys.sh CAUSE_MAX, the longest cause marker a row is filed with
 
 /// A decimal setting read at compile time, so a bad CAUSE_MAX fails the build rather than every key.
 const fn digits(s: &str) -> usize {
