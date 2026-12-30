@@ -834,12 +834,6 @@ mod tests {
     }
 
     #[test]
-    fn a_head_stops_at_a_character() {
-        assert_eq!(head("aé", 2), "a");
-        assert_eq!(head("abc", 9), "abc");
-    }
-
-    #[test]
     fn a_person_word_counts_only_as_a_whole_word() {
         assert!(person_act("then you merge it"));
         assert!(person_act("merge audio PR 21 By Hand"));

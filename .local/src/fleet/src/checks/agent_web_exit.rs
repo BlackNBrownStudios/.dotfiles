@@ -284,7 +284,8 @@ fn store_line(log: &Path, verb: &str, line: &Value, stop: Option<&Value>) -> Res
         _ => None,
     };
     let append = |text: String| {
-        agent_core::files::append(log, &text).map_err(|_| format!("cannot append to {}", log.display()))
+        agent_core::files::append(log, &text)
+            .map_err(|_| format!("cannot append to {}", log.display()))
     };
     match (folded, stop) {
         (Some(f), _) => {
@@ -310,9 +311,9 @@ fn store_line(log: &Path, verb: &str, line: &Value, stop: Option<&Value>) -> Res
 fn unstopped_start(record: &str, host: &str) -> Option<i64> {
     let last = record
         .lines()
+        .rev()
         .filter_map(json::parse)
-        .filter(|v| v.get("host").and_then(Value::as_str) == Some(host))
-        .last()?;
+        .find(|v| v.get("host").and_then(Value::as_str) == Some(host))?;
     if last.at("event").as_str() != Some("start") {
         return None;
     }
@@ -327,14 +328,18 @@ fn run_of(s: &str, ok: fn(char) -> bool) -> Option<(&str, &str)> {
 
 /// An oomd kill message's count: `systemd-oomd killed <n> process`.
 fn oomd_killed(m: &str) -> Option<f64> {
-    let (n, rest) = run_of(m.split_once("systemd-oomd killed ")?.1, |c| c.is_ascii_digit())?;
+    let (n, rest) = run_of(m.split_once("systemd-oomd killed ")?.1, |c| {
+        c.is_ascii_digit()
+    })?;
     rest.starts_with(" process").then(|| n.parse().ok())?
 }
 
 /// A main-exit message's code and status: `code=<a-z>, status=<n>[/<name>]`, status the signal name
 /// for a kill and the number for an exit, as `$EXIT_STATUS` gives them.
 fn main_exit(m: &str) -> Option<(String, String)> {
-    let (code, rest) = run_of(m.split_once("Main process exited, code=")?.1, |c| c.is_ascii_lowercase())?;
+    let (code, rest) = run_of(m.split_once("Main process exited, code=")?.1, |c| {
+        c.is_ascii_lowercase()
+    })?;
     let (n, rest) = run_of(rest.strip_prefix(", status=")?, |c| c.is_ascii_digit())?;
     let name = rest
         .strip_prefix('/')
@@ -363,7 +368,10 @@ fn journal_stop_line(entries: &str, host: &str) -> Option<Value> {
         let Some(m) = e.at("MESSAGE").as_str() else {
             continue;
         };
-        let us = e.at("__REALTIME_TIMESTAMP").as_str().and_then(|s| s.parse::<i64>().ok());
+        let us = e
+            .at("__REALTIME_TIMESTAMP")
+            .as_str()
+            .and_then(|s| s.parse::<i64>().ok());
         let t = us.unwrap_or(0) / 1_000_000;
         if m.contains("systemd-oomd killed ") && oomd_killed(m).is_some() {
             cur.0 = oomd_killed(m);
@@ -376,7 +384,9 @@ fn journal_stop_line(entries: &str, host: &str) -> Option<Value> {
         }
     }
     let ((oomd, exit), t, result) = done?;
-    let (code, status) = exit.map_or((Value::Null, Value::Null), |(c, s)| (json::text(&c), json::text(&s)));
+    let (code, status) = exit.map_or((Value::Null, Value::Null), |(c, s)| {
+        (json::text(&c), json::text(&s))
+    });
     let mut line = Value::obj(vec![
         ("at", json::text(&crate::clock::utc_z(t))),
         ("host", json::text(host)),
@@ -396,11 +406,11 @@ fn journal_stop_line(entries: &str, host: &str) -> Option<Value> {
 /// The unit's journal since `since`, for `journal_stop_line`; empty when journalctl is missing or fails.
 fn journal_since(unit: &str, since: i64) -> String {
     // bounded: the unit's own lines since its last start, one run of a unit that restarts at least daily
-    std::process::Command::new("journalctl")
-        .args(["--user", "-u", unit, "--since", &format!("@{since}")])
+    let mut c = std::process::Command::new("journalctl");
+    c.args(["--user", "-u", unit, "--since", &format!("@{since}")])
         .args(["-o", "json", "--output-fields=MESSAGE", "--no-pager", "-q"])
-        .stderr(std::process::Stdio::null())
-        .output()
+        .stderr(std::process::Stdio::null());
+    crate::output(&mut c)
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -519,31 +529,59 @@ mod tests {
     #[test]
     fn a_journal_stop_is_the_last_stop_with_its_exit_and_oomd_kill() {
         let entry = |t: i64, m: &str| {
-            Value::obj(vec![("__REALTIME_TIMESTAMP", json::text(&format!("{t}000000"))), ("MESSAGE", json::text(m))]).to_json()
+            Value::obj(vec![
+                ("__REALTIME_TIMESTAMP", json::text(&format!("{t}000000"))),
+                ("MESSAGE", json::text(m)),
+            ])
+            .to_json()
         };
         let j = [
             entry(1798482088, "agent-web: board refresh slow"),
-            entry(1798482089, "agent-web.service: systemd-oomd killed 77 process(es) in this unit."),
-            entry(1798482090, "agent-web.service: Main process exited, code=killed, status=9/KILL"),
-            entry(1798482091, "agent-web.service: Failed with result 'signal'."),
+            entry(
+                1798482089,
+                "agent-web.service: systemd-oomd killed 77 process(es) in this unit.",
+            ),
+            entry(
+                1798482090,
+                "agent-web.service: Main process exited, code=killed, status=9/KILL",
+            ),
+            entry(
+                1798482091,
+                "agent-web.service: Failed with result 'signal'.",
+            ),
         ]
         .join("\n");
         assert_eq!(
             journal_stop_line(&j, "h").unwrap().to_json(),
             r#"{"at":"2026-12-28T18:21:31Z","host":"h","event":"stop","result":"signal","code":"killed","status":"KILL","reason":null,"oomd_killed":77,"via":"journal"}"#
         );
-        let exited = entry(1, "x: Main process exited, code=exited, status=1/FAILURE") + "\n" + &entry(2, "x: Failed with result 'exit-code'.");
+        let exited = entry(1, "x: Main process exited, code=exited, status=1/FAILURE")
+            + "\n"
+            + &entry(2, "x: Failed with result 'exit-code'.");
         let line = journal_stop_line(&exited, "h").unwrap();
-        assert_eq!(line.fields(&["code", "status", "oomd_killed"]).to_json(), r#"{"code":"exited","status":"1","oomd_killed":null}"#);
+        assert_eq!(
+            line.fields(&["code", "status", "oomd_killed"]).to_json(),
+            r#"{"code":"exited","status":"1","oomd_killed":null}"#
+        );
         assert!(journal_stop_line(&entry(1, "agent-web: listening"), "h").is_none());
     }
 
     #[test]
     fn only_this_hosts_last_start_reads_the_journal() {
         let start = |at: &str, h: &str| format!(r#"{{"at":"{at}","host":"{h}","event":"start"}}"#);
-        let rec = format!("{}\nnot json\n{}\n", start("2026-12-28T18:00:00Z", "h"), start("2026-12-28T19:00:00Z", "g"));
-        assert_eq!(unstopped_start(&rec, "h"), crate::clock::iso_epoch("2026-12-28T18:00:00Z"));
-        let stopped = format!("{rec}{}\n", stop_line("t", "h", "success", "exited", "0", "").to_json());
+        let rec = format!(
+            "{}\nnot json\n{}\n",
+            start("2026-12-28T18:00:00Z", "h"),
+            start("2026-12-28T19:00:00Z", "g")
+        );
+        assert_eq!(
+            unstopped_start(&rec, "h"),
+            crate::clock::iso_epoch("2026-12-28T18:00:00Z")
+        );
+        let stopped = format!(
+            "{rec}{}\n",
+            stop_line("t", "h", "success", "exited", "0", "").to_json()
+        );
         assert_eq!(unstopped_start(&stopped, "h"), None);
     }
 }

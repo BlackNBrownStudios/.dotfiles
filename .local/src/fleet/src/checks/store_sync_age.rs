@@ -456,6 +456,7 @@ mod tests {
         let long = format!("[t] [h] ERROR: {}", "e".repeat(300));
         assert_eq!(newest(&long).1.map(str::len), Some(200));
         assert_eq!(crate::text::cut_bytes("a\u{e9}", 2), "a");
+        assert_eq!(crate::text::cut_bytes("abc", 9), "abc");
     }
 
     #[test]

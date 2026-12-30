@@ -102,7 +102,7 @@ BRANCH=master
 # shellcheck source=../lib/scratch.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_mktemp: every temp under one dir the EXIT trap removes
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace turn renumber merge-item; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace turn renumber merge-item settle; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A push refused because origin moved during the round lost a race to another peer, not a fault, so it
 # costs none of TRIES; this bounds those rounds. measured: a round is about 5 s (hp-victus 2026-12-28:
@@ -194,7 +194,6 @@ rs() {
   STORE="$STORE" SYNC_DIR="$SYNC_DIR" HOST_TAG="$HOST_TAG" STORE_SYNC_BIN="$(realpath "$0")" \
     "$(dirname "$(realpath "$0")")/agent-core" store-sync "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
 }
-
 # Point origin and backup at the conf's URLs; a URL the conf leaves empty keeps the clone's own.
 apply_remotes() {
   local name url
@@ -1030,39 +1029,6 @@ paths_to_commit() {
     <(printf '%s\n' "${files[@]}") <(comm -23 <(printf '%s\n' "$dirty") <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n' | sort -u))
 }
 
-# merge_settle <ref> <merge-tree exit> <merge-tree output> <message>: the merge commit of HEAD and <ref> that
-# merge_ref fast-forwards to, in MERGED, and the open copies it dropped, one a line, in DROPPED (record_kept_closes):
-# a conflict settle_lease and settle_closes settle between them (the lease paths first, the rest by settle_closes),
-# or a clean merge. In the agent store, `rs settle-twins` then keeps a later requeue over the run it ended and drops
-# the merge's queue twins (store_sync::twins says why); MERGED is empty for a conflict nothing settles, a requeue it
-# could not keep, or a settle-twins that did not run.
-merge_settle() {
-  local ref="$1" trc="$2" tree="$3" msg="$4" base='' lt out
-  MERGED='' DROPPED=''
-  # Every conflict on a lease path: the settled tree merges clean. A conflict left: settle_closes takes it.
-  if [ "$trc" = 1 ] && lt=$(settle_lease "$ref" "$tree"); then
-    tree=$lt
-    [ "$(wc -l <<<"$lt")" != 1 ] || trc=lease
-  fi
-  if [ "$trc" = 1 ] && MERGED=$(settle_closes "$ref" "$tree" "$msg"); then
-    DROPPED=$(tail -n +2 <<<"$tree") base=$(g rev-parse "$MERGED^{tree}") msg=$(g show -s --format=%s "$MERGED")
-  elif [ "$trc" = lease ] && MERGED=$(g commit-tree "$tree" -p HEAD -p "$ref" -m "$msg, settled by the lease rule"); then
-    base=$tree msg=$(g show -s --format=%s "$MERGED")
-  elif [ "$trc" = 0 ] && MERGED=$(g commit-tree "$(head -n 1 <<<"$tree")" -p HEAD -p "$ref" -m "$msg"); then
-    base=$(head -n 1 <<<"$tree")
-  else
-    MERGED=''
-  fi
-  # The queue is the agent store's alone, and the phone's notes engine has no Rust build.
-  [ -n "$base" ] && [ "$STORE_NAME" = agent ] || return 0
-  if ! out=$(rs settle-twins "$ref" "$base" "$MERGED" "$msg"); then
-    MERGED=''; log "ERROR: agent-core store-sync settle-twins failed, so the merge's twins and requeues went unread; not merged"
-    return 0
-  fi
-  MERGED=$(head -n 1 <<<"$out")
-  DROPPED=$(printf '%s\n%s\n' "$DROPPED" "$(tail -n +2 <<<"$out")" | sed '/^$/d')
-}
-
 # merge_ref <ref> <message>: merge <ref> into HEAD, the way sync_one and join's carry_old do. The merge runs in
 # memory (merge-tree runs the same merge drivers), and HEAD fast-forwards to its commit, so no `git merge` merges in
 # the working tree. A conflicted one had to be aborted, and a queue write on a file it brought in made the abort fail
@@ -1305,16 +1271,8 @@ scratch_open store-sync || { echo "store-sync: no scratch dir in ${TMPDIR:-/tmp}
 case "${1:-}" in
   merge-ask | merge-hold) rs "$@" ;;
   join | fresh | gc) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
-  merge-derived) shift; cmd_merge_derived "$@" ;;
-  merge-item) shift; cmd_merge_item "$@" ;;
-  merge-note) shift; cmd_merge_note "$@" ;;
-  merge-lesson) shift; cmd_merge_lesson "$@" ;;
-  merge-plan) shift; cmd_merge_plan "$@" ;;
-  merge-overrides) shift; cmd_merge_overrides "$@" ;;
-  merge-board) shift; cmd_merge_board "$@" ;;
-  merge-ids) shift; cmd_merge_ids "$@" ;;
-  merge-lease) shift; cmd_merge_lease "$@" ;;
-  merge-mode) shift; cmd_merge_mode "$@" ;;
+  merge-derived | merge-item | merge-note | merge-lesson | merge-plan | merge-overrides | merge-board | merge-ids | merge-lease | merge-mode)
+    v="cmd_${1//-/_}"; shift; "$v" "$@" ;;
   follow-renumbered) shift; follow_renumbered "$@" ;;
   *) cmd_sync "$@" ;;
 esac
