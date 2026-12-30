@@ -21,7 +21,10 @@ git -C ~/.dotfiles pull
 ~/.dotfiles/.local/bin/termux-style
 pkg upgrade
 ~/.dotfiles/.local/bin/termux-bins
+~/.local/bin/termux-lease install
 ```
+
+The last line rewrites the lease shortcuts. A phone whose shortcuts predate the Rust `termux-lease` (ar-12236) needs it once: its old shortcuts run the deleted clone script.
 
 `termux-style` copies `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. It copies because Termux 0.119 and later ignores a `termux.properties` that is a symlink, so after every `git pull` re-run `termux-style`; a file there that is not the copy it last installed (a hand-rolled file, an edit in place, someone else's link) is kept as `<name>.bak.<stamp>`. <!-- skill-drift: ignore -->
 
