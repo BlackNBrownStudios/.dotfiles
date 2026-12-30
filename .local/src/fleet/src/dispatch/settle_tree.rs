@@ -148,8 +148,8 @@ pub(super) fn land_started(pass: &mut Pass, said: &str) {
             if !slug.is_empty() && !slug.contains(' ') {
                 pass.land_started
                     .insert(format!("fleet-land-{slug}.service"), clock::now());
+                return;
             }
-            return;
         }
     }
 }
@@ -185,7 +185,7 @@ pub(super) fn own_parked_pr(
     let (runs, jobs) = (dash(runs), dash(jobs));
     let p = Pr {
         slug,
-        head: head.trim_start_matches('-'),
+        head: head.strip_prefix('-').unwrap_or(head),
         ci,
         mergeable,
         runs: &runs,
@@ -440,7 +440,7 @@ pub fn merged_handoff(
         return false;
     }
     if !headless_land(pass, slug, it, &apr, merge) {
-        let (n, repo) = sys::split_ref(pr);
+        let (repo, n) = sys::split_ref(pr);
         say_stuck(
             slug,
             it,
@@ -482,7 +482,9 @@ pub(super) fn handoff_ended(
     if !sys::show(slug).is_some_and(|it| awaits_checks(&it)) {
         return Ok(1);
     }
-    let Some(items) = sys::queue_items(&["list", "--json", "--state", "active"]) else {
+    let Some(items) = sys::queue_items(&["list", "--json", "--state", "active"])
+        .filter(|items| !items.is_empty())
+    else {
         return Ok(1);
     };
     if session_held(
@@ -686,7 +688,7 @@ pub fn settle_provider(
     item: &Value,
 ) -> Result<i32, String> {
     let mut s = Settle::new(pass, slug, sess, Some(item), "provider".into())?;
-    Ok(verdict(!s.settle_provider()))
+    Ok(verdict(s.settle_provider()))
 }
 
 /// lib/settle.sh `paused_requeue`: exit 0 when the item ended with no reason of its own while the fleet is paused, and went back to queued/.
@@ -698,7 +700,7 @@ pub fn paused_requeue(
     item: &Value,
 ) -> Result<i32, String> {
     let mut s = Settle::new(pass, slug, sess, Some(item), why.into())?;
-    Ok(verdict(!s.paused_requeue()))
+    Ok(verdict(s.paused_requeue()))
 }
 
 /// lib/settle.sh `settle_row`: hands back the row of an item that ended failed or cancelled: un-started with a `failed`

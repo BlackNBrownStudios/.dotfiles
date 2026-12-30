@@ -45,6 +45,11 @@ impl<'a> Settle<'a> {
         why: String,
     ) -> Result<Self, String> {
         let st = item_state(pass, slug, item)?;
+        let end = if why.is_empty() {
+            Vec::new()
+        } else {
+            vec!["--end".into(), why.clone()]
+        };
         Ok(Settle {
             pass,
             slug,
@@ -52,7 +57,7 @@ impl<'a> Settle<'a> {
             st,
             it: item.cloned().unwrap_or(Value::Null),
             why,
-            end: Vec::new(),
+            end,
         })
     }
 
