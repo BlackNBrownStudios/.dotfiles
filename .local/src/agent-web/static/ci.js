@@ -46,7 +46,8 @@ function runsTable(o) {
 
   function body(d) {
     const m = split(d).table;
-    return m ? viewRows(m, under) : "";
+    // The open row keeps the selected highlight the shared row draws as kind "sel".
+    return m ? viewRows({ ...m, rows: m.rows.map((r) => (r.key === t.sel ? { ...r, kind: "sel" } : r)) }, under) : "";
   }
 
   // The section's head and what leads the table (the ledger's age, what it could not read, the class totals).

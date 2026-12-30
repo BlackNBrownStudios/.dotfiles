@@ -77,17 +77,16 @@ impl BuildsView {
             top: vec![],
             list: vec![],
         };
+        let mut older: Option<String> = None;
         for sec in builds::runs_page(b, Scope::All, &rows, summary, more, title, now) {
             if let Some(t) = d.around(&sec, &mut out.top) {
+                older = t.more.as_ref().map(|m| m.text().to_string());
                 out.list = d.own_grid(t);
             }
         }
         let mut chips = self.table.status(&b.rows, p);
-        if more > 0 {
-            chips.push(Span::styled(
-                format!("    {more} older: narrow with /"),
-                p.dim(),
-            ));
+        if let Some(m) = &older {
+            chips.push(Span::styled(format!("    {m}"), p.dim()));
         }
         out.top.push(Line::from(chips));
         // A view that hides every row says which keys bring them back.

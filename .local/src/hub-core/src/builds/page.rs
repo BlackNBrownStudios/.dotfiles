@@ -192,11 +192,7 @@ pub fn runs_page(
     } else {
         Tone::level(s.counts.level())
     };
-    let count = if table.shown == table.total {
-        table.total.to_string()
-    } else {
-        format!("{} of {}", table.shown, table.total)
-    };
+    let count = table.count();
     let mut parts = warnings(s.errors, stale);
     if scope == Scope::All {
         parts.extend(classes(&b.class_totals));
