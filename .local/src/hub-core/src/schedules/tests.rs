@@ -836,3 +836,112 @@ fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
     };
     crate::assert_reads_back(&s);
 }
+
+mod the_page {
+    use super::super::page::{self, cols, key};
+    use super::*;
+    use crate::view::{How, Kind, Part};
+
+    fn sample() -> Schedules {
+        let row = |kind: &str, name: &str, page: &str| Schedule {
+            kind: kind.into(),
+            id: name.into(),
+            page: page.into(),
+            ..Schedule::default()
+        };
+        Schedules {
+            at: 1_794_002_400,
+            summary: Shown::sub("3 scheduled"),
+            rows: vec![
+                row("ci", "app / Tests", ""),
+                row("agentctl", "dream", "dream"),
+                row("timer", "journal", ""),
+            ],
+            errors: vec![Shown::note("k8s: prometheus down")],
+        }
+    }
+
+    fn build(s: &Schedules, open: &str) -> Vec<crate::view::Section> {
+        let (rows, t) = View::default().summary(&s.rows);
+        page::page(s, &rows, t, open)
+    }
+
+    fn table(p: &[crate::view::Section]) -> &crate::view::Table {
+        p[0].parts
+            .iter()
+            .find_map(|x| match x {
+                Part::Table(t) => Some(&**t),
+                _ => None,
+            })
+            .expect("a table")
+    }
+
+    #[test]
+    fn the_columns_are_the_rows_columns_less_result_and_repo() {
+        let keys: Vec<&str> = cols().iter().map(|c| c.key).collect();
+        let all = Schedule::COLUMNS;
+        assert_eq!(keys, all[..all.len() - 2]);
+        assert_eq!(all[all.len() - 2..], ["result", "repo"]);
+    }
+
+    #[test]
+    fn a_row_opens_its_detail_and_an_agentctl_row_its_runner() {
+        let s = sample();
+        let shut = build(&s, "");
+        assert_eq!(shut.len(), 1, "no row open, no detail");
+        let rows = &table(&shut).rows;
+        let go = |i: usize| rows[i].go.as_ref().unwrap();
+        assert_eq!(
+            (go(0).key, go(0).pick.as_str(), go(0).how),
+            (page::OPEN, "ci|app / Tests", How::Flip)
+        );
+        assert_eq!((go(1).key, go(1).pick.as_str()), (page::GO_RUNNER, "dream"));
+
+        let open = build(&s, &key(&s.rows[2]));
+        assert_eq!(table(&open).rows[2].kind, Kind::Sel);
+        assert_eq!(open[1].id, "detail");
+        assert_eq!(open[1].head.as_ref().unwrap().name.full(), "journal");
+    }
+
+    #[test]
+    fn the_detail_says_a_purpose_is_missing_and_folds_older_runs() {
+        let mut s = sample();
+        s.rows[0].runs = (0..5).map(|i| run(Some(i % 2 == 0), 100 - i)).collect();
+        let p = build(&s, &key(&s.rows[0]));
+        let parts = &p[1].parts;
+        assert!(
+            matches!(&parts[0], Part::Line { runs } if runs[0].text.full().starts_with("no purpose written"))
+        );
+        let runs = parts
+            .iter()
+            .filter(|x| matches!(x, Part::Field { label: "Run", .. }))
+            .count();
+        assert_eq!(runs, 2, "two runs open");
+        assert!(
+            matches!(parts.last(), Some(Part::Fold { name, parts, .. }) if name.full() == "+3 older" && parts.len() == 3)
+        );
+    }
+
+    #[test]
+    fn the_table_says_why_it_is_empty_and_the_section_what_was_not_read() {
+        let s = sample();
+        let p = build(&s, "");
+        assert!(
+            matches!(&p[0].parts[1], Part::Line { runs } if runs[0].text.full() == "unread: k8s: prometheus down")
+        );
+        let (rows, t) = View::new::<Schedule>("nothing-matches", "", "", "").summary(&s.rows);
+        let none = page::page(&s, &rows, t, "");
+        assert_eq!(
+            table(&none).empty.as_ref().unwrap().full(),
+            "No schedule matches."
+        );
+        let blank = Schedules {
+            rows: vec![],
+            ..sample()
+        };
+        assert_eq!(
+            table(&build(&blank, "")).empty.as_ref().unwrap().full(),
+            "Nothing is scheduled."
+        );
+    }
+}
