@@ -399,16 +399,16 @@ item_board_row() {
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
-# With --points each carries its board row's points, which the trainee gate reads (dispatch/trainee.rs `points`): every caller
+# With --sizes each carries its board row's current size, which the trainee gate and the lane pick read: every caller
 # that feeds a start passes it, and a count does not, so it pays no board read.
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
-# pass_queue -- the pass's one checked read of the runnable queue (next_items --points) into NEXT_QUEUED, read again only
+# pass_queue -- the pass's one checked read of the runnable queue (next_items --sizes) into NEXT_QUEUED, read again only
 # once the queue changed under it: a start, a top-up, a promote or a filed trainee batch each unsets NEXT_QUEUED. rc 1 on a failed read,
 # runnable's error on stderr and NEXT_QUEUED unset, so no caller reads a failed read as an empty queue.
 pass_queue() {
   [ -z "${NEXT_QUEUED+x}" ] || return 0
-  local q; q=$(next_items --points) || { unset NEXT_QUEUED; return 1; }
+  local q; q=$(next_items --sizes) || { unset NEXT_QUEUED; return 1; }
   NEXT_QUEUED=$q
 }
 # queued_items -> the pass's runnable queue (pass_queue), one JSON object a line; rc 1 when it cannot be read. Inside $(...) a read
@@ -487,8 +487,8 @@ item_pinned() {
   jq -e '(.agent // "claude") as $a | ($a != "claude" and $a != "claude-cloud" and $a != (.routed // ""))' <<<"$1" >/dev/null 2>&1
 }
 
-# runnable [--points] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
-# after:), one JSON object a line; --points joins each one's board row `points` (agent-queue list --points).
+# runnable [--sizes] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
+# after:), one JSON object a line; --sizes joins each one's board row `size` (agent-queue list --sizes).
 # An item a Claude conversation of its own still runs is left out: a requeue keeps its `sessions:`, and a pass started
 # a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (startload.rs live_why), which a hand start meets.
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
@@ -501,10 +501,10 @@ runnable() { runnable_read kept "$@"; }
 # and lock: that key); live and merge-queue add say, the clause held_mark logs for each. One on files with a board row
 # leaves the queue at the next reap (heldrows.rs), so a files line that stays is an item with no row, or a red.
 runnable_held() { runnable_read held; }
-# runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
+# runnable_read kept|held [--sizes] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
   # The pass's active snapshot, when it holds one, goes in on stdin: a descriptor held across the call is closed by then.
-  dispatch_store pass-queue --want "$1" ${2:+--points 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"
+  dispatch_store pass-queue --want "$1" ${2:+--sizes 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to

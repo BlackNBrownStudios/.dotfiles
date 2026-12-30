@@ -164,7 +164,7 @@ function bRow(r, i) {
 // What a row is leads (its type and area, each its own filterable column), then the epic it
 // serves, then what to do about it. Version, size, tier, since and the whole line are the opened
 // row's (bRow), so the table fits the screen. Cells run in hub-core's COLUMNS order, as tblHead draws.
-const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], owner: ["owner"], id: ["id"], pts: ["pts", "n"] };
+const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], owner: ["owner"], id: ["id"] };
 const B_SPAN = Object.keys(B_COLS).length;
 // The epics chip lists epics only (hub-core `Row::in_default` keeps them out of every other chip but an `id:=` link's),
 // each with what hangs under it: the epic, its rows (a count that opens them), priority, project, id.
@@ -196,7 +196,7 @@ function bLine(r, i) {
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${bDash(r.when)}</td>` +
-    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${bDash(r.id)}</code></td><td class="n">${bDash(r.points)}</td></tr>`;
+    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${bDash(r.id)}</code></td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${B_SPAN}">${bRow(r, i)}</td></tr>` : line;
 }
 

@@ -536,7 +536,7 @@ fn the_feed_parses_each_row_into_one_row_shape() {
 }
 
 // The serialized names of a feed row: the contract the UIs read.
-const FEED_KEYS: [&str; 33] = [
+const FEED_KEYS: [&str; 32] = [
     "profile",
     "project",
     "version",
@@ -549,7 +549,6 @@ const FEED_KEYS: [&str; 33] = [
     "type",
     "area",
     "size",
-    "points",
     "text",
     "tags",
     "tags_cased",

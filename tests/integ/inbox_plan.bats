@@ -101,8 +101,8 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   grep -q 'brand kit' <<<"$(inbox)" || fail "the new line left the Inbox"
 }
 
-@test "the line's own #after/ gate and #pts/ ride on the row the model wrote without them" {
-  sheet '' '- the menu lags #after/123 #pts/3\n'
+@test "the line's own #after/ gate rides on the row the model wrote without it" {
+  sheet '' '- the menu lags #after/123\n'
   leave 'menu lags'
   answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
   run "$PLAN"
@@ -110,7 +110,6 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --partial 'planned 1'
   run cat "$SHEET"
   assert_output --regexp 'fix\(ui\): the menu lags .*#after/123'
-  assert_output --regexp 'fix\(ui\): the menu lags .*#pts/3'
 }
 
 @test "a session's critical line keeps its #why/ on the row the model wrote without it, so the gate files it (negative control: the row's own reason stays)" {
@@ -127,10 +126,10 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --partial 'fix(ui): the menu draws once #why/red-main #size/s #owner/agent'
 }
 
-@test "each row split from a critical line keeps the line's #why/ and #after/ (ar-8462; negative control: a split row's own reason stays, and the line's #pts/ stays on the planned row)" {
+@test "each row split from a critical line keeps the line's #why/ and #after/ (ar-8462; negative control: a split row's own reason stays)" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}' # the runner's own rows, which the board takes, as ar-6670's case
   agent_sheet ''
-  sheet '' '- #agent #from/abcdef01 the brand kit export crashes #why/runtime-fault #high #pts/5 #after/123\n'
+  sheet '' '- #agent #from/abcdef01 the brand kit export crashes #why/runtime-fault #high #after/123\n'
   leave 'brand kit export' agent
   answer '{"row": "fix(brand): the kit export survives #high", "goal": "the export runs", "approach": ["split the export"], "checks": ["it exports"], "size": "m", "split": [{"row": "fix(brand): the guide exports #size/s #high", "goal": "the guide exports", "check": "the guide pdf opens"}, {"row": "fix(brand): the logo set exports #size/s #high #why/red-main", "goal": "the logos export", "check": "the logo zip opens"}]}'
   AGENTCTL_NAME=inbox-plan run "$PLAN"
@@ -144,8 +143,6 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   # The line's #after/ gate holds each part of the work, as row_checked gives every split row.
   assert_line --regexp 'the guide exports .*#after/123'
   assert_line --regexp 'the logo set exports .*#after/123'
-  assert_line --regexp '^- \[ \] fix\(brand\): the kit export survives .*#pts/5'
-  refute_line --regexp 'the (guide|logo set) exports .*#pts/'
 }
 
 @test "a planned line whose row twins an open row joins it and is not filed twice" {
