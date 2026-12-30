@@ -227,6 +227,12 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   "$AGENT_ASK" answer "$a" now 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_not_called 'chore(ask)'
+  # negative control: a gate on another option never starts, so the answer is still filed
+  local c; c="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'third?')"
+  printf -- '- [ ] fix(x): retry landing #size/s #ask/%s/yes <!-- id:dm-3 -->\n' "$c" > "$sheet"
+  "$AGENT_ASK" answer "$c" no 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "(ask $c) #size/s"
   # negative control: the row is closed, so the answer is filed as work again
   printf -- '- [x] fix(x): retry landing #size/s #ask/%s <!-- id:dm-1 -->\n' "$a" > "$sheet"
   local b; b="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'again?')"

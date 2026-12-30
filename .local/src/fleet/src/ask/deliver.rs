@@ -162,14 +162,18 @@ pub(crate) fn start_resume(env: &Env, id: &str, who: &str) {
     );
 }
 
+/// The option an answer names: its first word, lowercased, without trailing punctuation.
+fn pick_of(answer: &str) -> String {
+    let word = answer.split(' ').next().unwrap_or("");
+    word.strip_suffix(['.', ',', ';', ':', '!'])
+        .unwrap_or(word)
+        .to_lowercase()
+}
+
 /// The queue items this answer releases: those held on the ask with no option named, or with the
 /// answer's first word among theirs (agent-queue ask_pending).
 fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
-    let word = answer.split(' ').next().unwrap_or("");
-    let pick = word
-        .strip_suffix(['.', ',', ';', ':', '!'])
-        .unwrap_or(word)
-        .to_lowercase();
+    let pick = pick_of(answer);
     env.queue()
         .holds
         .iter()
@@ -436,8 +440,14 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     let named = named::rows_to_reopen(env, &run.ask, &run.answer);
     // A board row gated `#ask/<id>` starts from this answer (dispatch clears the gate), so it is the
     // answer's carrier as a held item is: a second row would land its PR without the answer's terms.
-    let gated = agent_core::sheet_rows::ask_gate_open(&agent_core::sheet_rows::notes_dir(), &id);
+    let pick = pick_of(&run.answer);
+    let gated =
+        agent_core::sheet_rows::ask_gate_open(&agent_core::sheet_rows::notes_dir(), &id, &pick);
     let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated;
+    if gated {
+        run.went
+            .push(format!("its board row gated #ask/{id} starts from it"));
+    }
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.start(file, (&resume, runs, took), &held, &named);
     finish(file, &stamp, &run);

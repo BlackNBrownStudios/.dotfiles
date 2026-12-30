@@ -100,17 +100,33 @@ pub fn answer_row_open(notes: &Path, id: &str) -> bool {
     open_row_has(notes, &|t| t.contains(ANSWER_ROW_LEAD) && t.contains(&tag))
 }
 
-/// True while an open row carries the gate `#ask/<id>` (bare, or with `/<option>`) on its own line:
-/// the row waits on that ask and starts from its answer, so the answer needs no row of its own.
-pub fn ask_gate_open(notes: &Path, id: &str) -> bool {
-    let gate = format!("#ask/{id}");
+/// True while an open row carries a gate on ask `id` that this answer clears: bare `#ask/<id>`, or
+/// `#ask/<id>/<opt>[/<opt>...]` with `pick` (the answer's first word, lowercased) among the options.
+/// Ids and options compare case-insensitively. Such a row starts from the answer, so it needs no row
+/// of its own; a gate naming other options never starts, so its answer is still filed. Like every
+/// sheet read here it covers the outbox and the work profiles' sheets.
+pub fn ask_gate_open(notes: &Path, id: &str, pick: &str) -> bool {
+    let gate = format!("#ask/{}", id.to_lowercase());
+    let id_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
     find_open_row(notes, &|head, _| {
-        head.match_indices(&gate)
+        let low = head.to_lowercase();
+        low.match_indices(&gate)
             .any(|(i, _)| {
-                matches!(
-                    head[i + gate.len()..].chars().next(),
-                    None | Some('/') | Some(' ')
-                )
+                let before = low[..i].chars().next_back();
+                let rest = &low[i + gate.len()..];
+                if before.is_some_and(|c| !c.is_whitespace()) {
+                    return false;
+                }
+                match rest.chars().next() {
+                    None => true,
+                    Some('/') => rest[1..]
+                        .split(|c: char| !(id_char(c) || c == '/'))
+                        .next()
+                        .unwrap_or("")
+                        .split('/')
+                        .any(|o| o == pick),
+                    Some(c) => !id_char(c),
+                }
             })
             .then_some(())
     })
@@ -245,23 +261,27 @@ mod tests {
     }
 
     #[test]
-    fn a_row_gated_on_an_ask_is_open_by_its_own_gate_tag_only() {
+    fn a_row_gated_on_an_ask_is_open_by_a_gate_this_answer_clears() {
         let n = tree("gate");
         let sheet = n.join("lab/projects/current/demo/README.md");
         let row = |mark: &str, tag: &str| {
             format!("- [{mark}] fix(x): retry landing {tag} #size/s <!-- id:dm-1 -->\n")
         };
-        std::fs::write(&sheet, row(" ", "#ask/Ab12")).unwrap();
-        assert!(ask_gate_open(&n, "Ab12"));
-        std::fs::write(&sheet, row(" ", "#ask/Ab12/yes")).unwrap();
-        assert!(ask_gate_open(&n, "Ab12"));
-        // Negative controls: a ticked row, a longer id, a row only quoting the ask.
-        std::fs::write(&sheet, row("x", "#ask/Ab12")).unwrap();
-        assert!(!ask_gate_open(&n, "Ab12"));
-        std::fs::write(&sheet, row(" ", "#ask/Ab123")).unwrap();
-        assert!(!ask_gate_open(&n, "Ab12"));
-        std::fs::write(&sheet, row(" ", "(ask Ab12)")).unwrap();
-        assert!(!ask_gate_open(&n, "Ab12"));
+        let open = |mark: &str, tag: &str, pick: &str| {
+            std::fs::write(&sheet, row(mark, tag)).unwrap();
+            ask_gate_open(&n, "Ab12", pick)
+        };
+        assert!(open(" ", "#ask/Ab12", "no"));
+        assert!(open(" ", "#ask/ab12", "no"));
+        assert!(open(" ", "(#ask/Ab12),", "no"));
+        assert!(open(" ", "#ask/Ab12/yes/fix", "fix"));
+        // Negative controls: another option, a ticked row, a longer id, a quote, a mid-token tag.
+        assert!(!open(" ", "#ask/Ab12/yes", "no"));
+        assert!(!open(" ", "#ask/Ab12/left", "no"));
+        assert!(!open("x", "#ask/Ab12", "no"));
+        assert!(!open(" ", "#ask/Ab123", "no"));
+        assert!(!open(" ", "(ask Ab12)", "no"));
+        assert!(!open(" ", "x#ask/Ab12", "no"));
         std::fs::remove_dir_all(&n).unwrap();
     }
 
