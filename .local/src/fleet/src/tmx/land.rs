@@ -455,12 +455,13 @@ fn focus_terminal(pid: &str) {
     }
 }
 
-/// The file `@<path>` names under this checkout's .local.
+/// The tmux tool `@<path>` names under this checkout's .local.
 fn shipped(word: &str) -> Option<String> {
     shipped_in(&crate::front::local().ok()?, word)
 }
 
-/// The file `@<path>` names under `local`: a relative path, no `..`, that exists.
+/// The file `@<path>` names under `local`: one of its tmux tools (`src/tmux/...`), a relative path
+/// with no `..`, a regular file and no symlink, so a worker's request runs nothing else here.
 fn shipped_in(local: &std::path::Path, word: &str) -> Option<String> {
     let rel = word.strip_prefix('@')?;
     let path = std::path::Path::new(rel);
@@ -468,7 +469,8 @@ fn shipped_in(local: &std::path::Path, word: &str) -> Option<String> {
         .components()
         .all(|c| matches!(c, std::path::Component::Normal(_)));
     let full = local.join(path);
-    (plain && !rel.is_empty() && full.is_file()).then(|| full.display().to_string())
+    let file = std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_file());
+    (plain && path.starts_with("src/tmux") && file).then(|| full.display().to_string())
 }
 
 /// popup <cmd> [arg...]: run it in a popup on the terminal typed in last and focus it, so a desktop
@@ -731,16 +733,22 @@ mod tests {
         assert!(!r(&["popup", "sh", "pick"]));
         assert!(!r(&["popup", "@../../etc/passwd"]));
         let d = crate::test_util::Scratch::new("shp");
-        std::fs::create_dir_all(d.0.join("src")).unwrap();
-        std::fs::write(d.0.join("src/a.sh"), "").unwrap();
-        let full = d.0.join("src/a.sh").display().to_string();
-        assert_eq!(shipped_in(&d.0, "@src/a.sh"), Some(full));
+        std::fs::create_dir_all(d.0.join("src/tmux")).unwrap();
+        std::fs::create_dir_all(d.0.join("bin")).unwrap();
+        std::fs::write(d.0.join("src/tmux/a.sh"), "").unwrap();
+        std::fs::write(d.0.join("bin/x"), "").unwrap();
+        std::os::unix::fs::symlink(d.0.join("bin/x"), d.0.join("src/tmux/l")).unwrap();
+        let full = d.0.join("src/tmux/a.sh").display().to_string();
+        assert_eq!(shipped_in(&d.0, "@src/tmux/a.sh"), Some(full));
         for bad in [
-            "@src/../src/a.sh",
+            "@src/tmux/../tmux/a.sh",
             "@/etc/passwd",
             "@",
-            "src/a.sh",
-            "@src/b.sh",
+            "src/tmux/a.sh",
+            "@src/tmux/b.sh",
+            "@bin/x",
+            "@src/tmux/l",
+            "@src/tmux",
         ] {
             assert_eq!(shipped_in(&d.0, bad), None, "{bad}");
         }

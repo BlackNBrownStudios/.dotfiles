@@ -138,7 +138,9 @@ fn closed() -> Vec<Closed> {
         .flatten()
         .flatten()
     {
-        if !e.file_name().to_string_lossy().contains("__") {
+        // A dot name is a record being written (files::replace's temp), not one yet.
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !name.contains("__") {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(e.path()) else {
@@ -324,6 +326,12 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("hub__old"), format!("1\thub\told\t{home}\n")).unwrap();
+        // files::replace's temp of a record mid-write.
+        std::fs::write(
+            dir.join(".hub__tmp.1.0"),
+            format!("996400\thub\ttmp\t{home}\n"),
+        )
+        .unwrap();
         s.on("has-session -t =open", 0, "", "")
             .on("has-session", 1, "", "");
         let rows = closed();
