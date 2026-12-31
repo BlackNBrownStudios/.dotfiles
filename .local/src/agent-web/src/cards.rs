@@ -375,8 +375,6 @@ struct Sources {
     feed: Src<Arc<Result<Feed, String>>>,
     home: Src<Arc<Home>>,
     releases: Src<Arc<Releases>>,
-    /// Each Flow stage's count, what the Flow tab's rail draws (`tasks::counts`).
-    counts: Src<std::collections::BTreeMap<String, u64>>,
     trader: Src<Arc<Vec<Source>>>,
     /// The flow snapshot's write time, which `pipeline::read` reads in the draw.
     pipeline: Option<SystemTime>,
@@ -399,7 +397,6 @@ struct Key {
     feed: Id<Result<Feed, String>>,
     home: Id<Home>,
     releases: Id<Releases>,
-    counts: Src<std::collections::BTreeMap<String, u64>>,
     trader: Id<Vec<Source>>,
     pipeline: Option<SystemTime>,
     merged: Option<Vec<String>>,
@@ -423,7 +420,6 @@ impl Sources {
             feed: id(&self.feed),
             home: id(&self.home),
             releases: id(&self.releases),
-            counts: self.counts.clone(),
             trader: id(&self.trader),
             pipeline: self.pipeline,
             merged: self.merged.clone(),
@@ -431,24 +427,23 @@ impl Sources {
     }
 
     /// The Flow card's rail, as the Flow tab builds it (`tasks::rail`): reading until the queue
-    /// and the stage counts are in; the inbox and Board counts are the kept board feed's.
+    /// is in; the inbox and Board counts are the kept board feed's.
     fn rail(
         &self,
         queue: Option<&Result<hub_core::queue::Queue, String>>,
         pipeline: &Result<Option<hub_core::pipeline::Pipeline>, String>,
         now: i64,
     ) -> Option<hub_core::flow::Rail> {
-        let (q, counts) = (queue?, self.counts.as_ref()?);
+        let q = queue?;
         let feed = (self.feed.as_ref())
             .and_then(|r| r.as_ref().ok())
             .and_then(|f| f.as_ref().as_ref().ok());
-        Some(hub_core::flow::Rail::build_counted(
+        Some(hub_core::flow::Rail::build(
             q.as_ref().ok(),
             Some(pipeline),
             hub_core::flow::Board::of(feed),
             &hub_core::stage_switch::Stages::read(),
             now,
-            counts.as_ref().ok(),
         ))
     }
 
@@ -537,7 +532,7 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
         (infra, queue, flat(feed), flat(parts))
     });
     let rest = Box::pin(async {
-        let (verdict, sessions, alerts, costs, schedules, projects, providers, flow) = tokio::join!(
+        let (verdict, sessions, alerts, costs, schedules, projects, providers, trader) = tokio::join!(
             source(wait, "queue-verdict", crate::queue::kept_verdict()),
             source(wait, "session-table", async move {
                 s3.session_table.read(&s3).await
@@ -553,7 +548,7 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
             }),
             source(wait, "projects", crate::projects::kept()),
             source(wait, "providers", crate::infra::providers_read()),
-            flow_and_trader(at(s), wait),
+            trader(wait),
         );
         Sources {
             verdict,
@@ -564,8 +559,7 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
             costs: flat(costs),
             schedules: flat(schedules),
             projects: flat(projects),
-            counts: flow.0,
-            trader: flow.1,
+            trader,
             ..Sources::default()
         }
     });
@@ -624,26 +618,14 @@ async fn releases_of(
     flat(source(wait, "releases-card", RELEASES.get((), off(read))).await)
 }
 
-/// The Flow card's stage counts (`tasks::counts`) and the Trader card's accounts (`TRADER`).
-async fn flow_and_trader(
-    s: Shared,
-    wait: Option<Duration>,
-) -> (
-    Src<std::collections::BTreeMap<String, u64>>,
-    Src<Arc<Vec<Source>>>,
-) {
+/// The Trader card's accounts (`TRADER`).
+async fn trader(wait: Option<Duration>) -> Src<Arc<Vec<Source>>> {
     let now = hub_core::jobs::now();
     let trader = TRADER.get(
         (),
         off(move || hub_core::money::trader_today_from_prom(now)),
     );
-    let (counts, trader) = tokio::join!(
-        source(wait, "flow-counts", async move {
-            crate::tasks::counts(&s).await
-        }),
-        source(wait, "trader-card", trader),
-    );
-    (counts, flat(trader))
+    flat(source(wait, "trader-card", trader).await)
 }
 
 /// Home over the same reads: None (reading) while one is cold, failed with the first that failed.
