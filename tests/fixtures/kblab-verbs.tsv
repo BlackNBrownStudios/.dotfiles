@@ -103,6 +103,7 @@ item set	tool
 item show	tool
 item start	row
 item tag	tool
+item where	tool
 knowledge list	tool
 knowledge search	tool
 knowledge show	tool

@@ -14,7 +14,7 @@ use super::moveverbs::{fatal, kinds, Ends};
 use super::{
     add as addverb, cancelverbs, cli, glue, handoffprune, handverbs, humanwork, lists, moveverbs,
     planapproved, planrefresh, planstandard, plantick, reads, reopen, restore, returnverbs,
-    rowverbs, setlink, settleafter, setverbs, stats, tagverb, tallies,
+    rowverbs, setlink, settleafter, setverbs, stats, tagverb, tallies, whereis,
 };
 use crate::front::Verb;
 
@@ -31,6 +31,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("list", lists::list),
     ("next", lists::next),
     ("show", lists::show),
+    ("where", whereis::verb),
     ("dropped", lists::dropped),
     ("stats", stats::stats),
     ("mix", tallies::mix),

@@ -58,6 +58,10 @@ pub(super) fn take_held() -> Option<String> {
 /// AQ_EX_FINISHED: the slug's work already finished ok.
 pub(crate) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
 
+/// agent-queue add --plan's exit when every phase it names is already queued or filed: nothing was added, and
+/// what it printed is where each one is (whereis.rs).
+pub(crate) const EX_PLACED: i32 = 9; // mechanism: the exit contract agent-queue add's callers read
+
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
 pub(super) const FLAGS: [&str; 41] = [

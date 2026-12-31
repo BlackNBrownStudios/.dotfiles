@@ -28,6 +28,7 @@ A row is one open task from a sheet's open version, or from `## Focus` of a prof
 | `closed`, `prs` | a closed row's `done:` day and the `pr:` tokens of its marker |
 | `dup` | the id a dup close was folded into; null otherwise |
 | `prio_why` | the slug of its `#why/`; not in `tags` |
+| `unready` | on an open agent row the board door would refuse, one reason per rule it fails (`project_tasks::unready`, the door's own check); absent when ready. `kblab item where` reports it |
 | `fault` | true when `rank` ranks it as a fault (`src/rank.rs` `FAULT_WHYS`); `fleet-dispatch` reads it |
 | `priority` | `urgent`, `high`, `normal` or `low`. An untagged row reads `normal` with `untriaged: true`. An open epic's is its most urgent open row's; with none it is `empty`, ranked as `low` |
 | `automation` | false on every row and project of a profile with `automation = false` |

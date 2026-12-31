@@ -138,8 +138,9 @@ load 'common'
     {project: "level", owner: "agent", id: "lv-2", state: "open", tags: ["after/lv-1"], details: ["Phases 4 and 5 of the plan \($p): Fourth thing; Fifth thing."]},
     {project: "level", owner: "agent", id: "lv-3", state: "open", tags: ["after/lv-2"], details: ["Phase 6 of the plan \($p): Sixth thing."]}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 2
-  assert_failure
-  assert_output --partial "already queued or filed"
+  assert_failure 9
+  assert_output --partial "nothing was added: the phases of"
+  assert_output --partial "lv-2"
   [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
 }
 
@@ -216,8 +217,9 @@ load 'common'
   jq -n --arg d "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing." \
     '{rows: [{project: "level", profile: "bnb", owner: "agent", id: "lv-9", state: "open", tags: ["at/2099-12-23/0900"], details: [$d]}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --phase 2
-  assert_failure
-  assert_output --partial "named by --phase are already queued or filed: rows lv-9"
+  assert_failure 9
+  assert_output --partial "named by --phase are on the board or in the queue already"
+  assert_output --partial "on the board  lv-9"
   refute_output --partial "unbound variable"
 }
 
@@ -752,8 +754,8 @@ EOF
   assert_equal "$("$AQ" show my-plan-p6 --json | jq -r .hold)" "after gm-77"
   # Run again: every open phase is held now, so nothing is added.
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
-  assert_failure
-  assert_output --regexp "already queued or filed: by-hand gm-77 my-plan-p6 "
+  assert_failure 9
+  assert_output --partial "nothing was added: the phases of"
 }
 
 @test "add --plan: a canary replaying a phase's task holds no phase of the plan, and an item by hand still does" {
@@ -831,7 +833,7 @@ EOF
   AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P9
   assert_failure; assert_output --partial "has no open phase 9"
   AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P3
-  assert_failure; assert_output --partial "named by --phase are already queued or filed: split-p2 split-p3"
+  assert_failure 9; assert_output --partial "named by --phase are on the board or in the queue already"
   # P5 alone would wait on split-p4, which no item holds and --phase does not name: refused, nothing written.
   AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P5
   assert_failure; assert_output --partial "waits on split-p4, the item of an open phase no item holds"
@@ -929,7 +931,7 @@ EOF
   exec 9>&-
   run hook
   assert_success
-  assert_output --partial 'is in the queue'
+  assert_output --partial 'the chain of'
   run jq -c 'select(.outcome == "filed") | [.open, .rc]' "$LOG"
   assert_output '[2,0]'
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
@@ -1118,8 +1120,8 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   cp "$P" "$SANDBOX/after.md"
   sed -i 's/ <!-- row:lv-21 -->//' "$P"
   run "$AQ" add --plan "$P" --project level --priority normal
-  assert_failure
-  assert_output --partial "already queued or filed"
+  assert_failure 9
+  assert_output --partial "nothing was added"
   cmp "$P" "$SANDBOX/after.md"
 }
 

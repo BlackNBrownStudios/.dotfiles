@@ -37,7 +37,7 @@ pub(super) fn open_rows(block: &[String]) -> Vec<(String, Vec<String>)> {
 /// rule it fails, empty when it is ready. A story row is owned by its item, so it is ready whatever
 /// it says. An epic is held to its own rules instead ([`refuse_epic_on_board`], a session's epic
 /// goes to the human sheet).
-pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
+pub(crate) fn unready(line: &str, details: &[String]) -> Vec<String> {
     if is_epic_or_story(line, details) {
         return Vec::new();
     }

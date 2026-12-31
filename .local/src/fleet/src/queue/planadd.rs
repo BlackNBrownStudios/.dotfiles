@@ -303,6 +303,13 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     if !a.dry && !own_plan_names(s, &realpath_m(&planf)) {
         own_plan_pointer(s, &realpath_m(&planf), &picked);
     }
+    if !a.dry {
+        // what the add filed, where it is now and anything wrong with it; the add's exit stays its own
+        print!(
+            "{}",
+            super::whereis::of_plan(&story::Real, s, &planf).text()
+        );
+    }
     0
 }
 
