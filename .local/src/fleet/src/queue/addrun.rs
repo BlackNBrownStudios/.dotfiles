@@ -951,6 +951,13 @@ impl Add<'_> {
         (self.from, self.after, self.under_way, self.rows, self.gates) =
             (got.from, got.after, got.under_way, got.rows, got.gates);
         self.held_board = got.held_board;
+        if self.under_way {
+            if let Some(p) =
+                addsteps::land_priority(self.dir, self.f("--caller-item"), &self.priority)
+            {
+                self.priority = p;
+            }
+        }
         Ok(())
     }
 

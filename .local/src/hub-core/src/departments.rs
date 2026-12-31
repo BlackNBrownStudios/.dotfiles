@@ -456,6 +456,15 @@ pub struct Inputs<'a> {
     pub now: i64,
 }
 
+impl Inputs<'_> {
+    /// stages.md's Departments table and Requirements rows, both empty when it was not read.
+    fn tables(&self) -> (&[Department], &[Requirement]) {
+        self.requirements.as_ref().map_or((&[][..], &[][..]), |r| {
+            (&r.departments[..], &r.requirements[..])
+        })
+    }
+}
+
 /// Reads every store and builds the grid. URL probes run in parallel through `runner`'s curl.
 pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
     let registry = project_map::cached();
@@ -565,46 +574,16 @@ pub fn build(
     };
     out.says.extend(store_notes(inputs));
 
-    // The projects with department tabs, in the lab's own order: every typed one.
-    let products: Vec<(&str, &str, &str, String, String)> = cards
-        .iter()
-        .filter_map(|(profile, name, stage)| {
-            let key = reg.lookup(name).unwrap_or(name).to_string();
-            let kind = reg.kind(&key)?;
-            Some((profile.as_str(), name.as_str(), stage.as_str(), key, kind))
-        })
-        .collect();
-
-    // Each source is looked up once, however many products list it.
-    let mut found: BTreeMap<(String, String), Found> = BTreeMap::new();
-    for r in &rows {
-        found
-            .entry((r.kind.clone(), r.source.clone()))
-            .or_insert_with(|| look(paths, reg, inputs.ci.as_ref(), &r.kind, &r.source));
-    }
-
+    let products = typed(cards, reg);
+    let found = look_each(&rows, paths, reg, inputs.ci.as_ref());
     // The Legal evidence, then every URL it names probed once, in parallel.
     let legal: Vec<Vec<Pending>> = products
         .iter()
         .map(|(_, _, _, key, kind)| legal_checks(reg, key, kind))
         .collect();
-    let urls: BTreeSet<String> = legal
-        .iter()
-        .flatten()
-        .filter_map(|p| match p {
-            Pending::Probe { url, .. } => Some(url.clone()),
-            Pending::Done(_) => None,
-        })
-        .collect();
-    let codes = probe_all(&urls, probe);
-
+    let codes = probe_all(&probed_urls(&legal), probe);
     let numbers = inputs.numbers.as_ref().ok();
-    let (departments, reqs) = inputs
-        .requirements
-        .as_ref()
-        .map_or((&[][..], &[][..]), |r| {
-            (&r.departments[..], &r.requirements[..])
-        });
+    let (departments, reqs) = inputs.tables();
     out.departments = departments.to_vec();
     let ctx = Context {
         reg,
@@ -625,6 +604,50 @@ pub fn build(
     // Worst first; the lab's order within a state.
     out.products.sort_by_key(Product::worst);
     out
+}
+
+/// The projects with department tabs, in the lab's own order: every typed one, as
+/// (profile, name, stage, registry key, kind).
+fn typed<'a>(
+    cards: &'a [(String, String, String)],
+    reg: &Registry,
+) -> Vec<(&'a str, &'a str, &'a str, String, String)> {
+    cards
+        .iter()
+        .filter_map(|(profile, name, stage)| {
+            let key = reg.lookup(name).unwrap_or(name).to_string();
+            let kind = reg.kind(&key)?;
+            Some((profile.as_str(), name.as_str(), stage.as_str(), key, kind))
+        })
+        .collect()
+}
+
+/// Each catalog source looked up once, however many products list it.
+fn look_each(
+    rows: &[Source],
+    paths: &Paths,
+    reg: &Registry,
+    ci: Option<&CiState>,
+) -> BTreeMap<(String, String), Found> {
+    let mut found = BTreeMap::new();
+    for r in rows {
+        found
+            .entry((r.kind.clone(), r.source.clone()))
+            .or_insert_with(|| look(paths, reg, ci, &r.kind, &r.source));
+    }
+    found
+}
+
+/// Every URL the Legal evidence still has to probe, each once.
+fn probed_urls(legal: &[Vec<Pending>]) -> BTreeSet<String> {
+    legal
+        .iter()
+        .flatten()
+        .filter_map(|p| match p {
+            Pending::Probe { url, .. } => Some(url.clone()),
+            Pending::Done(_) => None,
+        })
+        .collect()
 }
 
 /// The notes for the stores that answered but cannot fill the grid.
