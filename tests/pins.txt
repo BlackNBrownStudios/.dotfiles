@@ -12,6 +12,10 @@
 # A <dir>/ key is every path under it. Why: #7458 changed agent-web page.js and kept two stale alerts.test.mjs regexes; its PR ran no node test, the merge queue did (ar-12194).
 .local/src/agent-web/static/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
 tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
+# The desktop bar's width reads config.desktop, config.base, layout.css and the theme templates; a chip or pad change edits none of its test files (ar-13013).
+.config/waybar/  integ/waybar_width.bats
+.local/src/theme/templates/waybar/  integ/waybar_width.bats
+tests/fixtures/waybar-widest.tsv  integ/waybar_width.bats integ/waybar_printer.bats
 # @notes is every unit and integ file with a real-notes case (tests/needs.sh notes). The shards run only the files a PR picks, so a crate the notes binary links and each file it embeds runs them; unit/ci_gate.bats holds that list to crate_embeds. Why: #7461 folded the notes job, which ran them on every PR, into the shards (ar-11786).
 .local/src/notes-cli/  @notes
 .local/src/agent-core/  @notes
