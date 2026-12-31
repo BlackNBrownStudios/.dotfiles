@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A fresh scratch dir per call, removed on drop. A process-wide count makes each path its own, so a
 /// helper that several parallel tests call with one `name` (bench::models `rt()`) never has its dir
-/// removed by another test's drop while it reads (PR #6057's red).
+/// removed by another test's drop while it reads.
 pub struct Scratch(pub PathBuf);
 
 impl Scratch {

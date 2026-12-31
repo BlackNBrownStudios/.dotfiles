@@ -9,7 +9,7 @@ pub(super) const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposal
 pub(super) const HOME_SECS: u64 = 30;
 /// `home::build` judges the fleet state in Home's parts against the clock, so parts kept long
 /// enough read as stopped while the timer runs: past this a request waits on a fresh read. With
-/// no page open the cards are the only reader, one `READ_EVERY` apart (ar-11316). Half the stale
+/// no page open the cards are the only reader, one `READ_EVERY` apart. Half the stale
 /// limit leaves the other half for the timer's period and a slow run.
 // mechanism: follows FLEET_STATE_STALE_SECS, no operator choice of its own
 pub(super) const HOME_MAX_AGE: Duration =
@@ -107,8 +107,8 @@ pub(super) async fn home_waiting(
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
-/// The Overview's vitals: `hub_core::vitals` over the cached infra read, which Home used to carry
-/// as its own section; a Prometheus that did not answer is a 502 the page says, never a blank.
+/// The Overview's vitals: `hub_core::vitals` over the cached infra read; a Prometheus that did
+/// not answer is a 502 the page says, never a blank.
 pub(super) async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     let infra = s.infra.infra().await;
     if !infra.ok {

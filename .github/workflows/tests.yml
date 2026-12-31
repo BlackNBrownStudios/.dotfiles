@@ -815,7 +815,7 @@ jobs:
       # would test a front that a node refuses.
       - name: The fronts match this checkout's bash
         run: |
-          for b in agent-queue agent-land claude-acct agent-ask fleet-bench fleet-dispatch fleet-sessions fleet-forge fleet-node fleet-shepherd; do
+          for b in agent-queue agent-land claude-acct agent-ask fleet-bench fleet-dispatch fleet-sessions fleet-forge skill-drift fleet-node fleet-shepherd; do
             tests/docker.sh --run ".local/src/target/release/$b" --version
           done
       # Debug, as the cases always ran them; agent-panel only with a ui tier. measured: notes cold 79 s on 1 core.
@@ -1022,10 +1022,11 @@ jobs:
 
   skills:
     name: skill lint (frontmatter + house rules)
-    needs: queue-guard
+    needs: [queue-guard, queue-bin]
     if: *queue-clear
     uses: ./.github/workflows/skill-lint.yml
     with:
+      fronts: artifact
       runs-on: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
 
   lint:

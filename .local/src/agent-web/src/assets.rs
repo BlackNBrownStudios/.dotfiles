@@ -579,8 +579,7 @@ mod tests {
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: Work keeps the rail, that table, the
         // inbox's waiting lines, the candidates, the intake and dispatch link panels and the
-        // intake trace under the intake panel; Stats the figures (P2 of
-        // we-ned-stats-on-composed-thunder.md).
+        // intake trace under the intake panel; Stats the figures.
         let tab = hub_core::layout::resolve("flow").expect("flow");
         let work = [
             "flow",
@@ -876,7 +875,7 @@ mod tests {
 
     #[test]
     fn the_mirrored_declarations_are_what_hub_core_writes() {
-        // docs/dashboards.md rule 8: hub_core::layout's tabs, retired names and moved sections,
+        // docs/dashboards.md rule 8: hub_core::layout's tabs, old names and moved sections,
         // and hub_core::links' address shapes, are written into app.js and ui.js by this test.
         // `AGENT_WEB_REGEN=1 cargo test the_mirrored_declarations` rewrites them; without it a
         // declaration that differs fails, so a change in hub-core is one command in the PR.

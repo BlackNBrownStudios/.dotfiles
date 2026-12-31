@@ -7,7 +7,7 @@
     "agent-web": {"writer": ".local/src/agent-web/src/push.rs", "holds": "the phones registered for widget push, shared so whichever machine holds the fleet lease pushes to them, made on use", "lazy": true},
     "agy": {"writers": [".local/src/fleet/src/agent_agy.rs", ".local/src/fleet/src/run/harness/agy.rs", ".local/src/fleet-dispatch/lib/hosts.sh"], "holds": "agy run logs and sandbox settings"},
     "anchors": {"writer": ".claude/skills/memory/project-index/regen-anchor.sh", "holds": "each project's front-door anchor page"},
-    "archive": {"writers": [".local/src/tmux/lib/worktree-archive.sh", "private:.local/bin/agentctl-worktree-gc"], "holds": "git bundles of reaped worktrees"},
+    "archive": {"writers": [".local/src/fleet/src/wt/archive.rs", "private:.local/bin/agentctl-worktree-gc"], "holds": "git bundles of reaped worktrees"},
     "ask-sweep": {"writer": ".local/src/fleet/src/ask/sweep.rs", "holds": "the ask sweep's per-board since cursors"},
     "asks": {"writers": [".local/src/fleet/src/ask/post.rs", ".local/src/fleet/src/store/set.rs"], "holds": "agent asks, one markdown file each, per project"},
     "audit": {"writer": ".local/src/agent-core/src/audit.rs", "holds": "the operator action audit log"},
@@ -28,7 +28,7 @@
     "intake": {"writers": [".local/src/notes-cli/src/gate.rs", ".local/src/notes-cli/src/config.rs"], "holds": "each host's daily intake cap ledger"},
     "lease-ready": {"writers": [".local/src/fleet/src/node/peers.rs"], "holds": "each host's lease-readiness record"},
     "lessons": {"writers": [".local/src/fleet/src/lessons/cli.rs", "private:.local/bin/agentctl-dream"], "holds": "each project's correction lessons"},
-    "machine-mode.env": {"writer": ".local/bin/machine-mode", "holds": "the machine mode (full, reserved, open)"},
+    "machine-mode.env": {"writer": ".local/src/fleet/src/machine_mode_cli/mod.rs", "holds": "the machine mode (full, reserved, open)"},
     "maintenance": {"writer": ".local/src/fleet/src/session_snapshot.rs", "holds": "the reboot maintenance marker, made on use", "lazy": true},
     "model-lane": {"writer": "private:.claude/skills/ops/model-lane/model-lane", "holds": "model-lane run, demotion and void logs"},
     "outbound": {"writer": ".local/src/hub-core/src/outbound.rs", "holds": "marketing post ledgers, one JSONL a month, kept after mkt was deleted (ar-11906); the hub only reads them"},
@@ -47,7 +47,7 @@
     "research": {"writers": [".local/bin/research-pick", "skill:deep-research", "skill:deep-research-code"], "holds": "research reports and the nightly picks"},
     "reviews": {"writer": ".local/bin/review-findings", "holds": "the code-review findings log"},
     "sessions": {"writers": [".local/src/fleet/src/wind_down/mod.rs", ".local/src/fleet/src/session_registry/mod.rs", ".local/src/fleet/src/usage/backfill.rs"], "holds": "the session registry and wind-down notes"},
-    "settings": {"writers": [".local/src/agent-core/src/settings/ops.rs", ".claude/hooks/hooklib.py"], "holds": "setting overrides, their history and the report-mode hook lines"},
+    "settings": {"writers": [".local/src/agent-core/src/settings/write.rs", ".claude/hooks/hooklib.py"], "holds": "setting overrides, their history and the report-mode hook lines"},
     "shepherd": {"writers": [".local/src/fleet/src/shepherd/marks.rs", ".local/src/fleet/src/shepherd/ledger.rs", ".githooks/post-checkout"], "holds": "the shepherd ledger, logs, labels and rundowns"},
     "spin-down": {"writers": [".local/src/fleet/src/wind_down/mod.rs"], "holds": "this machine's spin-down requests, fired markers and fire.log"},
     "telemetry": {"writers": ["private:.local/bin/agentctl-worktree-gc", "private:.local/bin/agentctl-log-rotate"], "holds": "worktree-gc logs"},
@@ -55,6 +55,6 @@
     "unit-exits": {"writer": ".local/bin/agent-web-exit", "holds": "each start and stop of a watched user unit with its cause, one JSONL a unit, synced so any machine reads the lease holder's", "lazy": true},
     "watch-requests": {"writer": "private:.local/src/watch-companion-loop/lease.sh", "holds": "a peer's Sentinel verb request and the holder's answer, one .req and .res per id", "lazy": true},
     "watches": {"writers": ["private:.local/bin/watch-companion-loop", "private:.local/src/watch-companion-loop/pause.sh", "skill:sentinel", "skill:night-shift"], "holds": "Sentinel watch manifests"},
-    "wt": {"writer": ".local/src/tmux/lib/worktree-done.sh", "holds": "the worktree done and reap log"}
+    "wt": {"writer": ".local/src/fleet/src/wt/done.rs", "holds": "the worktree done and reap log"}
   }
 }

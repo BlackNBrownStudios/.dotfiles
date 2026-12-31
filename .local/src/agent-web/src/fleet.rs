@@ -33,7 +33,7 @@ const READ_EVERY: Duration = Duration::from_secs(45);
 
 /// The one kept `judge-eval --all --json`, which Runners and a judge's runner page read. A failed run is not kept, so the next request runs it again. It is kept across a restart
 /// too (`warm::kept`): cold, Runners waited the whole 35 s run and never drew within the deploy
-/// check's 20 s (plan why-are-load-times-jiggly-breeze, P7d).
+/// check's 20 s.
 pub struct Cache(EventCache<Result<String, String>, READ_FOR_SECS>);
 
 impl Cache {
@@ -93,7 +93,7 @@ pub struct RunnerQuery {
 }
 
 /// How long a runners read waits on a judge-eval with nothing kept (a start whose kept copy was
-/// missing or past `kept::MAX_AGE`: 12 to 35 s on cachyos, 18.9 s on Runners' first open, ar-8373).
+/// missing or past `kept::MAX_AGE`: 12 to 35 s on cachyos, 18.9 s on Runners' first open).
 /// Past it the files draw with the judges still reading, and the read goes on to fill the cache.
 const COLD_WAIT: Duration = Duration::from_secs(2); // mechanism: a page answers in about this
 
@@ -103,7 +103,7 @@ const STILL_READING: &str =
 
 /// The last cold judge-eval that failed after its request gave up. The next request that gives
 /// up shows it, never "still reading" forever, and no `ready` is sent for a failure, so a judge-eval
-/// that fails slowly is not re-asked by the page in a loop (review of ar-8373).
+/// that fails slowly is not re-asked by the page in a loop.
 static LATE_FAIL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// judge-eval's answer from the kept one, waited on cold at most `COLD_WAIT`; a cold read that
