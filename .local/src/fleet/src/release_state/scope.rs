@@ -13,25 +13,18 @@ pub fn registry() -> Registry {
         .expect("an empty registry parses")
 }
 
-/// The registry for a pass that acts (release-cut, wave-roll): None when `map_path()` is absent or
-/// not valid JSON, after saying so on stderr and, outside a dry run, recording the runner's STALLED
-/// outcome with that cause. Read as empty, every project looked unmapped: release-cut failed each one
-/// as "no GitHub origin" and wave-roll backfilled a sheet off a registry with no parents
-/// (2026-12-31, ar-11373).
-pub fn registry_or_stall(lane: &str, dry: bool) -> Option<Registry> {
+/// The registry for a pass that acts (release-cut, wave-roll), or why it cannot be read: absent or
+/// not valid JSON at `map_path()`. Each caller stops on the Err and publishes it as its own STALLED.
+/// Read as empty, every project looked unmapped: release-cut failed each one as "no GitHub origin"
+/// and wave-roll backfilled a sheet off a registry with no parents (2026-12-31, ar-11373).
+pub fn registry_required() -> Result<Registry, String> {
     let path = project_map::map_path();
-    if let Some(r) = Registry::from_path(&path) {
-        return Some(r);
-    }
-    let why = format!(
-        "the project registry {} is absent or not valid JSON; nothing done",
-        path.display()
-    );
-    eprintln!("{lane}: {why}");
-    if !dry {
-        crate::proof::runner_outcome("STALLED", &why);
-    }
-    None
+    Registry::from_path(&path).ok_or_else(|| {
+        format!(
+            "the project registry {} is absent or not valid JSON; nothing done",
+            path.display()
+        )
+    })
 }
 
 /// The release-cut lane's registry: `$RELEASE_CUT_CONF`, else `~/.config/release-cut/projects.json`.
