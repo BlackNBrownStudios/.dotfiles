@@ -43,6 +43,8 @@ An action only the human can do is a row on the human sheet, and a choice is an 
 | `security-click` | a phone sign-in prompt whose device, place or time does not match the sign-in the agent started | `store-console` Gates |
 | `fleet-lease-pin` | move the fleet lease: `fleet-lease pin <host>`, or `fleet-failover-drill`, which pins it away and back (the human's word, 2026-12-15, row ar-9816) | `cmd_pin` in `.local/bin/fleet-lease` and `.local/bin/fleet-failover-drill` refuse any session `settings_agent_session` names |
 
+Waking or powering on a host the inventory marks `offline_by_design` (home-config `ansible/inventory.yml`) is never asked of the human (the human, 2026-12-31), and `kblab ask add` refuses it. Leave the host out; it takes the change when it is next up. Why: a laptop kept for travel sleeps for weeks, and each merge asked for it again.
+
 A playtest and a phone, screen or gamepad check are never asked of the human (the human, 2026-12-22, row ar-9410). An agent runs them on an emulator, a virtual gamepad, scripted clients or a fleet machine, and writes down what that could not show. Why: they sat on the human's sheet as `physical` rows nobody would do.
 
 A row moves between the tables only on the human's word, in a PR to this file that names it. A tool that refuses an agent an action in the first table is a fault: fix it or file it (`kblab board add <board> --owner agent`), and never hand the action to the human instead.

@@ -530,26 +530,19 @@ fn tier(slug: &str) -> String {
 /// earlier pass makes the start fail: that recheck covers this one.
 fn recheck(watches: &str) {
     let stamp = sys::dir().join("adopt-prs").to_string_lossy().into_owned();
-    let path = format!(
-        "--setenv=PATH={}",
-        std::env::var("PATH").unwrap_or_default()
+    let words = sys::unit_words(
+        "fleet-dispatch-adopt-recheck",
+        &[],
+        &[
+            "bash",
+            "-c",
+            r#"for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2""#,
+            "_",
+            watches,
+            &stamp,
+        ],
     );
-    let words = [
-        "systemd-run",
-        "--user",
-        "--unit=fleet-dispatch-adopt-recheck",
-        "--collect",
-        "--quiet",
-        "--property=WorkingDirectory=/",
-        &path,
-        "--",
-        "bash",
-        "-c",
-        r#"for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2""#,
-        "_",
-        watches,
-        &stamp,
-    ];
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     if !run(&words, &Opt::silent()).ok() {
         logline(&format!("adopt-prs: the recheck of {watches} did not start (its unit still running, or no user systemd), so the next probe reads them"));
     }

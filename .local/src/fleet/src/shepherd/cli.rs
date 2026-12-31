@@ -3,7 +3,7 @@
 //! `skip`, `log`, `sweep-cancel`, `ghost-runs` and `say` act only for the pass that holds the
 //! lease (`holds`), and exit with its code otherwise.
 
-use super::{check, due, ghost, infra, ledger, pass, routes, say, stats, Ctx};
+use super::{check, checkout, due, ghost, infra, ledger, pass, routes, say, stats, Ctx};
 
 /// The help `fleet-shepherd --help` prints.
 const HELP: &str = include_str!("usage.txt");
@@ -22,6 +22,7 @@ pub fn main(args: &[String]) -> i32 {
         "passes" => return stats::passes_verb(words),
         "budget" => return stats::budget_verb(words),
         "infra" => return infra::infra_op(),
+        "post-checkout" => return checkout::post_checkout(words),
         _ => {}
     }
     let ctx = match Ctx::load() {
