@@ -50,7 +50,10 @@ fn a_ref_splits_into_its_repo_and_number() {
     assert!(!is_repo_ref("o#1/r"));
     assert_eq!(ref_repo_name("o/r#12"), Some("r"));
     assert_eq!(ref_repo_name("o/r#x"), None);
-    assert_eq!(ref_repo_name("o/a/b#1"), None);
+    // An adopted ref keeps its host (ar-12883); past that, or with an empty part, it is no repo ref.
+    assert_eq!(ref_repo_name("h/o/r#1"), Some("r"));
+    assert_eq!(ref_repo_name("h/o/a/b#1"), None);
+    assert_eq!(ref_repo_name("o//r#1"), None);
 }
 
 #[test]
