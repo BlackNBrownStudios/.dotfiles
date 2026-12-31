@@ -150,15 +150,15 @@ function soon() {
   obx.timer = setTimeout(sync, OUTBOX_SAVE_IDLE_MS);
 }
 
+// The save's state: how many lines wait as a tile (when it last sent under it), then how a line
+// sends as one sentence (ui.md rule 8: a figure is a tile, a line one plain sentence).
 function statusText() {
   if (obx.err) return errPanel(obx.err, { tag: "span" });
   const v = obx.view;
   if (!v) return `<span class="muted">Reading the outbox...</span>`;
-  const parts = [`${v.doc.waiting} waiting`];
-  if (obx.savedAt) parts.push(`sent ${clock(obx.savedAt)}`);
-  if (obx.held) parts.push("the line you are on sends on Enter or Send");
-  parts.push("the sweep files lines 30s after you stop typing");
-  return `<span class="muted">${esc(parts.join("; "))}.</span>`;
+  const sent = obx.savedAt ? `sent ${esc(clock(obx.savedAt))}` : "";
+  const how = (obx.held ? "The line you are on sends on Enter or Send; the" : "The") + " sweep files lines 30s after you stop typing.";
+  return `<div class="kb-tiles roomy">${tile(TILE_WORD.waiting, esc(String(v.doc.waiting)), "var(--c-other)", sent)}</div><div class="cline">${esc(how)}</div>`;
 }
 
 // What intake did with the lines today (`hub_core::outbox::Step`, GET /api/outbox/handled): the
@@ -223,7 +223,7 @@ function build() {
   obx.built = true;
   $("outbox").innerHTML =
     pageHead("outbox", "Outbox", null, `<button type="button" class="btn primary" id="o-send">Send</button>`) +
-    `<div class="cline muted" id="o-said"></div>` +
+    `<div id="o-said"></div>` +
     `<textarea id="o-doc" spellcheck="true" placeholder="One ask per line, tags anywhere on it."></textarea>` +
     `<div class="cline muted">Every waiting line, with its triage: <a class="wl" href="${hrefTo("section", "flow/inbox")}">Flow, inbox</a></div>` +
     `<div id="o-tags"></div><div id="o-handled"></div>`;
