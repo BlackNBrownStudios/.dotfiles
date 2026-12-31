@@ -43,13 +43,19 @@ pub fn read_back(file: &std::path::Path) -> Option<String> {
         .ok()
 }
 
-/// [`read_back`] for a state file the fleet owns and writes every pass: an unreadable one is renamed
-/// to the hidden `.<name>.unreadable-<epoch>` beside it, its bytes kept for a look, and reads as
-/// empty, so the caller starts it afresh. Left in place, it would hold the caller's guard off on
-/// every later pass. None, the file left as it is, only when it cannot be moved either.
+/// [`read_back`] for a state file the fleet owns and writes every pass: one whose bytes are bad (not
+/// UTF-8) is renamed to the hidden `.<name>.unreadable-<epoch>` beside it, its bytes kept for a look,
+/// and reads as empty, so the caller starts it afresh. Left in place, it would hold the caller's guard
+/// off on every later pass. Any other failure (EMFILE, EACCES, EIO, a directory) can pass with the
+/// next pass, and the file may hold good state, so it is left as it is and reads None, as is a bad
+/// file that cannot be moved.
 pub fn read_or_set_aside(file: &std::path::Path) -> Option<String> {
     let e = match agent_core::files::read_or_empty(file) {
         Ok(text) => return Some(text),
+        Err(e) if e.kind() != std::io::ErrorKind::InvalidData => {
+            eprintln!("{}: unreadable ({e}), left as it is", file.display());
+            return None;
+        }
         Err(e) => e,
     };
     let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -115,5 +121,21 @@ mod tests {
         let name = kept[0].file_name().to_string_lossy().into_owned();
         assert!(name.starts_with(".f.tsv.unreadable-"), "{name}");
         assert_eq!(std::fs::read(kept[0].path()).unwrap(), b"a\xff\n");
+    }
+
+    #[test]
+    fn a_state_file_that_fails_for_another_reason_is_left_in_place() {
+        let s = Scratch::new("store-set-aside-other");
+        let d = s.0.join("d");
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("keep"), "a\n").unwrap();
+        assert_eq!(
+            read_or_set_aside(&d),
+            None,
+            "no InvalidData, so no set-aside"
+        );
+        assert!(d.join("keep").is_file(), "and it stays where it was");
+        let kept: Vec<_> = std::fs::read_dir(&s.0).unwrap().flatten().collect();
+        assert_eq!(kept.len(), 1, "nothing moved beside it");
     }
 }
