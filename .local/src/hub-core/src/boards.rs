@@ -120,8 +120,8 @@ pub fn state_with(
     dialogs(&mut state, agent_core::session::jsonl_path);
     // One read of the open asks, split by whether the human parked them (`parked_until` is filled
     // only while parked): a pending ask and a parked one are two lists of one snapshot, so no ask
-    // falls between them as a park expires. The read is in process and cannot fail, so the pass's
-    // own failed read of the asks, which these replace, is no longer one the board shows.
+    // falls between them as a park expires. The read is in process and cannot fail, so the board
+    // shows no failed read of the asks.
     let (parked, pending): (Vec<Ask>, Vec<Ask>) = ask_list(r, AskSet::Open)
         .into_iter()
         .partition(|a| !a.parked_until.is_empty());
@@ -154,7 +154,7 @@ const PLAN_WAITING: &str = "plan awaiting approval";
 /// at a dialog is NEEDS the moment it opens, so every reader of this document agrees with the
 /// tmux status line. Only an open dialog makes a row NEEDS here: an ask held by a queue item is
 /// handed over and stays the pass's call, and so does a row whose every ask the human parked (agent-core
-/// skips a parked ask, ar-7872). A row with no live agent keeps what the pass said, which
+/// skips a parked ask). A row with no live agent keeps what the pass said, which
 /// is every worker host's. A partial read applies to the agents it saw.
 fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
     if !gaps.is_empty() {

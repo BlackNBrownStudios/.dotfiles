@@ -102,6 +102,29 @@ pub const TILES: &[(&str, &str)] = &[
     ("kinds", "KINDS"),
     // Runners' sentinel watches that tripped.
     ("tripped", "TRIPPED"),
+    // An opened project: its releases, checks and alerts states, merges today, the chain's
+    // counts, the next stage's gate and the release cadence.
+    ("releases", "RELEASES"),
+    ("checks", "CHECKS"),
+    ("alerts", "ALERTS"),
+    ("merged_today", "MERGED TODAY"),
+    ("ideas", "IDEAS"),
+    ("briefs", "BRIEFS"),
+    ("plans", "PLANS"),
+    ("epics", "EPICS"),
+    ("rows", "ROWS"),
+    ("landed", "LANDED"),
+    ("verified", "VERIFIED"),
+    ("next_stage", "NEXT STAGE"),
+    ("cadence", "CADENCE"),
+    ("measured", "MEASURED"),
+    ("due", "DUE"),
+    // A sprint's page: its counts (`open` above, or carried once it is cut).
+    ("committed", "COMMITTED"),
+    ("delivered", "DELIVERED"),
+    ("carried", "CARRIED"),
+    ("dropped", "DROPPED"),
+    ("interrupts", "INTERRUPTS"),
 ];
 
 /// The label of the [`TILES`] entry `key`. A key that is not there is a typo in the caller, so
