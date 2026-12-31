@@ -4,9 +4,10 @@
 //! With main red, every queue head fails in turn and each failure cancels and rebuilds the entries
 //! behind it (2026-12-17: two red mains made all 17 failed queue runs of the day). A test reads red
 //! when it failed on the queue runs of two different PRs built on one base sha, and clears when a
-//! later run on the base branch (a queue run, a push or the schedule) passed it, or ran its file
-//! with no failure and no result of that name: the fix renamed, deleted or skipped it, so no run can
-//! ever pass it (2026-12-30: #7767 renamed the test it fixed, and the old name held every PR). Any
+//! later run on the base branch (a queue run, a push or the schedule) passed it, or when
+//! two later runs ran its file in its tier with no failure and no result of that name: the fix
+//! renamed, deleted or skipped it, so no run can ever pass it (2026-12-30: #7767 renamed the test it
+//! fixed, and the old name held every PR). Two, as for a red: one run may have cut the test short. Any
 //! later run, not only one on a newer base: the fix PR's own queue run sits on the red base, and
 //! nothing else enqueues meanwhile; the schedule's full suite, every three hours, passes a test no queue run
 //! picks. A queue entry is built on the group ahead of it, so the entries a broken head takes
@@ -33,6 +34,8 @@ pub struct Red {
     /// The test file's name, without the shard's path (`fleet_bench_kpi.bats`).
     pub file: String,
     pub test: String,
+    /// The tiers it failed in: two tiers may each hold a file of one name.
+    pub tiers: BTreeSet<String>,
     /// The base sha its failures were built on.
     pub base: String,
     /// The PRs whose queue runs failed it there, ascending.
@@ -120,6 +123,12 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
             from: prs.values().map(|s| s.0).min().unwrap_or(0),
             at: prs.values().map(|s| s.1).max().unwrap_or(0),
             prs: prs.into_keys().collect(),
+            tiers: rows
+                .iter()
+                .filter(|r| r.started >= since && r.result == "failed" && on_base(r, base))
+                .filter(|r| test_of(r) == (file.clone(), name.clone()))
+                .map(|r| r.tier.clone())
+                .collect(),
             file,
             test: name,
             base: sha,
@@ -132,12 +141,15 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
     out
 }
 
-/// Whether a run on `base` started after the red's last failure shows it over: it passed the test, or
-/// it ran the test's file with no failure. The ledger keeps no skipped case, so a clean run without a
-/// row of the test means the test was renamed, deleted or skipped.
+/// Later runs of the red's file, clean and without the test, that show it renamed, deleted or skipped.
+const GONE_RUNS: usize = 2; // mechanism: the two runs a red takes, not a tuning knob
+
+/// Whether runs on `base` started after the red's last failure show it over: one passed the test, or
+/// `GONE_RUNS` ran the file in the red's tier with no failure. The ledger keeps no skipped or cut
+/// case, so a clean run without a row of the test means it is gone, or that run lost it.
 fn cleared(rows: &[Row], red: &Red, base: &str) -> bool {
-    // each later run of the file: whether all of it passed
-    let mut clean: BTreeMap<(u64, u32), bool> = BTreeMap::new();
+    // each later run of the file in that tier: whether all of it passed
+    let mut clean: BTreeMap<u64, bool> = BTreeMap::new();
     for r in rows {
         if r.started <= red.at || !on_base(r, base) {
             continue;
@@ -150,9 +162,11 @@ fn cleared(rows: &[Row], red: &Red, base: &str) -> bool {
         if passed && name == red.test {
             return true;
         }
-        *clean.entry((r.run, r.attempt)).or_insert(true) &= passed;
+        if red.tiers.contains(&r.tier) {
+            *clean.entry(r.run).or_insert(true) &= passed;
+        }
     }
-    clean.into_values().any(|c| c)
+    clean.into_values().filter(|&c| c).count() >= GONE_RUNS
 }
 
 fn stem(file: &str) -> String {
@@ -307,36 +321,38 @@ mod tests {
     }
 
     #[test]
-    fn a_later_clean_run_of_the_file_without_the_test_clears_a_renamed_one() {
-        let file = "fleet_bench_kpi.bats";
-        let red = [
-            kpi(6060, BASE, 100, file, "failed"),
-            kpi(5930, BASE, 200, file, "failed"),
-        ];
+    fn two_later_clean_runs_of_the_file_without_the_test_clear_a_renamed_one() {
+        let file = "notes_find.bats";
+        let row = |pr, t, name: &str, result: &str, tier: &str| Row {
+            tier: tier.into(),
+            ..queue(pr, NEWER, t, file, name, result)
+        };
+        let red = [100, 200].map(|t| Row {
+            tier: "ui".into(),
+            ..queue(t as u64, BASE, t, file, KPI, "failed")
+        });
         let with = |more: &[Row]| reds(&[&red[..], more].concat(), "main", 0).len();
-        let renamed = |t, result| queue(6070, NEWER, t, file, "kpi: its new name", result);
+        let new = |t, result| row(6070, t, "its new name", result, "ui");
+        let clean = [new(300, "passed"), new(400, "passed")];
+        assert_eq!(with(&clean), 0, "the fix renamed the test");
+        assert_eq!(with(&clean[..1]), 1, "one run may have cut the test short");
+        let early = [new(150, "passed"), new(300, "passed")];
+        assert_eq!(with(&early), 1, "an earlier run says nothing");
+        let bad = [new(300, "passed"), new(400, "failed")];
+        assert_eq!(with(&bad), 1, "the file still fails");
+        let still = row(6070, 400, KPI, "failed", "ui");
         assert_eq!(
-            with(&[renamed(300, "passed")]),
-            0,
-            "the fix renamed the test"
-        );
-        assert_eq!(
-            with(&[renamed(150, "passed")]),
-            1,
-            "an earlier run says nothing"
-        );
-        assert_eq!(with(&[renamed(300, "failed")]), 1, "the file still fails");
-        let still = kpi(6070, NEWER, 300, file, "failed");
-        assert_eq!(
-            with(&[renamed(300, "passed"), still]),
+            with(&[&clean[..], &[still]].concat()),
             1,
             "the test is still there and red"
         );
-        let other = queue(6070, NEWER, 300, "other.bats", "x", "passed");
-        assert_eq!(with(&[other]), 1, "a run that never ran the file");
-        let mut pr_run = renamed(300, "passed");
-        pr_run.event = "pull_request".into();
-        assert_eq!(with(&[pr_run]), 1, "a PR's own run is not main");
+        let twin = [300, 400].map(|t| row(6070, t, "x", "passed", "integ"));
+        assert_eq!(with(&twin), 1, "another tier's file of the same name");
+        let pr_runs = clean.clone().map(|r| Row {
+            event: "pull_request".into(),
+            ..r
+        });
+        assert_eq!(with(&pr_runs), 1, "a PR's own run is not main");
     }
 
     #[test]
@@ -426,6 +442,7 @@ mod tests {
             1
         );
         let named = Red {
+            tiers: BTreeSet::new(),
             file: "pick_part3.bats".into(),
             test: "rust-inputs.txt lists every outside path a crate reads".into(),
             base: BASE.into(),
