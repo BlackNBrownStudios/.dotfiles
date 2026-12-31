@@ -1362,6 +1362,21 @@ fn a_merge_ask_on_a_security_row_needs_you_and_an_ordinary_one_waits_a_day() {
     assert!(held.score.as_ref().unwrap().security);
     assert!(!held.pages(), "a security row adds no page");
     assert_eq!(h.decisions[0].queue_item.as_deref(), Some("plain"));
+    // The item adds nothing to what an ask holds, so an unlevelled merge ask whose item has a
+    // queued dependent pages no more than before.
+    let mut st2 = st.clone();
+    st2["asks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("judge_level");
+    let mut after = item("next", State::Queued, None);
+    after.deps = Some("ssh".into());
+    let mut q2 = q.clone();
+    q2.items.push(after);
+    let h = build(Some(&st2), Some(&q2), None, None, NOW);
+    let unlevelled = h.needs.iter().find(|n| n.id == "70JCeI").unwrap();
+    assert_eq!(unlevelled.holds(), "");
+    assert!(!unlevelled.pages());
     // live-exposure is the other security reason.
     let mut q = q;
     q.items[1].item_text = "fix(net): close plain #why/live-exposure #urgent".into();

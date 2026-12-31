@@ -171,24 +171,25 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
                 .worked
                 .insert(format!("{}:{task}", str_of(a, "project")));
         }
-        // Its queue item: the live owner's, else the one its `task` names, else the one whose
-        // `merge_ask:` names it (dispatch's merge approval has no owner or task), else the queued
-        // one it holds (`held_item`), so an ask whose owner died still stands for it: one
-        // decision, one row.
+        // Its queue item: the live owner's, else the one its `task` names, else the queued one it
+        // holds (`held_item`), so an ask whose owner died still stands for it: one decision, one row.
         let by_task = ctx.items.iter().copied().find(|i| i.slug == task);
         claimed.work(by_task);
         let ask_id = str_of(a, "id");
         let item = ctx
             .item_of(session)
             .or(by_task)
-            .or_else(|| {
-                let by_merge = |i: &&Item| {
-                    i.state != State::Done && !ask_id.is_empty() && i.merge_ask() == Some(ask_id)
-                };
-                ctx.items.iter().copied().find(by_merge)
-            })
             .or_else(|| held_item(&ctx.items, a, &claimed.asked));
-        claimed.asked.extend(item.map(|i| i.slug.clone()));
+        // Dispatch's merge approval has no owner or task: the item whose `merge_ask:` names it is
+        // its item for the row's link and its security fix, but not for `holds`, so it pages no
+        // more than before (ar-13025).
+        let merged = item.or_else(|| {
+            let by_merge = |i: &&Item| {
+                i.state == State::Review && !ask_id.is_empty() && i.merge_ask() == Some(ask_id)
+            };
+            ctx.items.iter().copied().find(by_merge)
+        });
+        claimed.asked.extend(merged.map(|i| i.slug.clone()));
         let mut score = Score::new(
             !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
             target.is_some(),
@@ -205,8 +206,8 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             .get(&ask_id.to_lowercase())
             .copied()
             .unwrap_or(0);
-        score.security = item.is_some_and(Item::works_security_row);
-        out.extend(has_decision(a).then(|| ask_need(a, item, target, since, score)));
+        score.security = merged.is_some_and(Item::works_security_row);
+        out.extend(has_decision(a).then(|| ask_need(a, merged, target, since, score)));
     }
     out
 }
