@@ -13,8 +13,8 @@
 //! the selected row still reads on fzf's selection bar.
 
 use super::{kblab, slug, who_of};
-use crate::json::Value;
 use crate::panel::Palette;
+use fleet_base::json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 
@@ -42,20 +42,20 @@ fn flat(v: &Value, key: &str) -> String {
 /// waits; a worker's from the state document, a pass behind. `answered` is the one just
 /// answered, whose status file can trail its pane by a moment.
 pub fn prompts(answered: &str) -> Vec<Prompt> {
-    let now = crate::clock::now() as f64;
+    let now = fleet_base::clock::now() as f64;
     let mut out = Vec::new();
     let mut cmd = Command::new("agent-panel");
     cmd.args(["list", "--json"]).stderr(Stdio::null());
-    let (_, text) = crate::code_and_out(&mut cmd);
+    let (_, text) = fleet_base::code_and_out(&mut cmd);
     let mut rows: Vec<(Value, bool)> = Vec::new();
-    for v in crate::json::values(&text) {
+    for v in fleet_base::json::values(&text) {
         match v {
             Value::Arr(items) => rows.extend(items.into_iter().map(|i| (i, true))),
             v => rows.push((v, true)),
         }
     }
     if let Ok(doc) = std::fs::read_to_string(super::state_file()) {
-        if let Some(d) = crate::json::parse(&doc) {
+        if let Some(d) = fleet_base::json::parse(&doc) {
             rows.extend(d.at("sessions").items().iter().cloned().map(|s| (s, false)));
         }
     }
@@ -90,18 +90,6 @@ pub fn prompts(answered: &str) -> Vec<Prompt> {
         });
     }
     out
-}
-
-/// `<d>` seconds as the age column reads it: minutes, hours, then days.
-pub fn span(d: i64) -> String {
-    let d = d.max(0);
-    if d < 3600 {
-        format!("{}m", d / 60)
-    } else if d < 86_400 {
-        format!("{}h", d / 3600)
-    } else {
-        format!("{}d", d / 86_400)
-    }
 }
 
 /// What the row builder reads besides the lists: the clock, this tmux session, the live sessions
@@ -158,7 +146,7 @@ fn prompt_row(p: &Prompt, cx: &Ctx) -> Row {
         id: format!("@{}", p.target),
         who,
         mode: 2,
-        age: span(cx.now - e),
+        age: agent_core::fmt::age(cx.now - e),
         question,
         under: p.topic.clone(),
     }
@@ -167,9 +155,9 @@ fn prompt_row(p: &Prompt, cx: &Ctx) -> Row {
 /// An ask's row: here, live or dead by its session, parked until its back date, or answered and
 /// on its way or failed.
 fn ask_row(line: &str, cx: &Ctx) -> Row {
-    let f = |i: usize| crate::field(line, i - 1);
+    let f = |i: usize| fleet_base::field(line, i - 1);
     let (session, sid) = (f(13), f(16));
-    let created = crate::clock::epoch_of(f(12));
+    let created = fleet_base::clock::epoch_of(f(12));
     let mut mode = if sid.is_empty() {
         1
     } else {
@@ -192,15 +180,15 @@ fn ask_row(line: &str, cx: &Ctx) -> Row {
         id: f(1).to_string(),
         who: who_of(f(2), session),
         mode,
-        age: created.map_or(String::new(), |e| span(cx.now - e)),
+        age: created.map_or(String::new(), |e| agent_core::fmt::age(cx.now - e)),
         question: f(6).to_string(),
         under: String::new(),
     };
-    if let Some(back) = crate::clock::epoch_of(f(27)).filter(|_| !f(27).is_empty()) {
+    if let Some(back) = fleet_base::clock::epoch_of(f(27)).filter(|_| !f(27).is_empty()) {
         mode = 3;
         row.group = 5;
         row.key = back;
-        row.age = span(back - cx.now);
+        row.age = agent_core::fmt::age(back - cx.now);
     }
     // What the judge would do rather than defer ($17 judge, $25 the armed deadline), then the
     // session title: a deferral and an unjudged ask carry no mark, the card says which.
@@ -330,7 +318,7 @@ pub fn ctx(list: &str) -> Ctx {
         let mut cmd = Command::new("tmux");
         cmd.args(["display-message", "-p", "#{session_name}"])
             .stderr(Stdio::null());
-        crate::code_and_out(&mut cmd)
+        fleet_base::code_and_out(&mut cmd)
             .1
             .trim_end_matches('\n')
             .to_string()
@@ -338,7 +326,7 @@ pub fn ctx(list: &str) -> Ctx {
         String::new()
     };
     let live = kblab_lines(&["ask", "live"], "").map(|l| l.into_iter().collect());
-    let sids: BTreeSet<&str> = list.lines().map(|l| crate::field(l, 15)).collect();
+    let sids: BTreeSet<&str> = list.lines().map(|l| fleet_base::field(l, 15)).collect();
     let input: String = sids.iter().map(|s| format!("{s}\n")).collect();
     let titles = kblab_lines(&["ask", "titles"], &input)
         .unwrap_or_default()
@@ -349,7 +337,7 @@ pub fn ctx(list: &str) -> Ctx {
         })
         .collect();
     Ctx {
-        now: crate::clock::now(),
+        now: fleet_base::clock::now(),
         here,
         live,
         titles,
@@ -363,7 +351,7 @@ fn kblab_lines(args: &[&str], input: &str) -> Option<Vec<String>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
         return None;
     };
     let stdin = child.stdin.take();
@@ -388,7 +376,7 @@ fn kblab_lines(args: &[&str], input: &str) -> Option<Vec<String>> {
 pub fn build(answered: &str, c: &Palette) -> String {
     let mut cmd = kblab();
     cmd.args(["ask", "list", "--all", "--open", "--undelivered"]);
-    let (_, list) = crate::code_and_out(&mut cmd);
+    let (_, list) = fleet_base::code_and_out(&mut cmd);
     let prompts = prompts(answered);
     if list.trim().is_empty() && prompts.is_empty() {
         return String::new();
@@ -520,11 +508,12 @@ mod tests {
     }
 
     #[test]
-    fn span_reads_minutes_hours_days() {
-        assert_eq!(span(-5), "0m");
-        assert_eq!(span(59 * 60), "59m");
-        assert_eq!(span(2 * 3600), "2h");
-        assert_eq!(span(3 * 86_400), "3d");
+    fn the_age_column_reads_minutes_hours_days() {
+        assert_eq!(agent_core::fmt::age(-5), "0m");
+        assert_eq!(agent_core::fmt::age(59 * 60), "59m");
+        assert_eq!(agent_core::fmt::age(2 * 3600), "2h");
+        assert_eq!(agent_core::fmt::age(30 * 3600), "30h");
+        assert_eq!(agent_core::fmt::age(3 * 86_400), "3d");
     }
 
     #[test]

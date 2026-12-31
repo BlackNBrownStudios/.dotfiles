@@ -54,15 +54,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use super::{hold, items, storyprio};
-use crate::call::Call;
-use crate::clock;
-use crate::json::{self, Value};
 use agent_core::priority;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 /// The header keys the class window reads: class_of's (tags, from, project, type) and started.
 pub(super) const CLASS_HEADS: [&str; 5] = ["tags", "from", "project", "type", "started"];
@@ -116,7 +115,7 @@ fn age_of(c: &Call) -> Result<Age, String> {
     let step = s
         .parse::<i64>()
         .ok()
-        .filter(|_| crate::ere::digits(s))
+        .filter(|_| fleet_base::ere::digits(s))
         .ok_or_else(|| format!("item-list: --age-step must be whole minutes: {s}"))?;
     let now = match c.flag("--age-now").filter(|s| !s.is_empty()) {
         None => clock::now(),
@@ -211,7 +210,7 @@ pub(crate) fn str_or_empty<'a>(it: &'a Value, k: &str) -> Result<&'a str, String
 }
 
 /// jq's `$` at a test's end: the end, or just before a final newline.
-fn strip_nl(s: &str) -> &str {
+pub(crate) fn strip_nl(s: &str) -> &str {
     s.strip_suffix('\n').unwrap_or(s)
 }
 
@@ -291,7 +290,7 @@ fn placed(it: &Value) -> Result<bool, String> {
         v => v.text(),
     };
     let p = strip_nl(&pos);
-    Ok(crate::ere::digits(p))
+    Ok(fleet_base::ere::digits(p))
 }
 
 /// ORDER's `bucket`: the key an item sorts by before its queued time.
@@ -590,7 +589,7 @@ fn count_line(v: &str) -> bool {
             let Some((name, n)) = rest.split_once("\":") else {
                 return false;
             };
-            !name.is_empty() && !name.contains('"') && crate::ere::digits(n)
+            !name.is_empty() && !name.contains('"') && fleet_base::ere::digits(n)
         })
 }
 
@@ -768,20 +767,10 @@ fn write_cache(
     if keep.is_empty() || fs::create_dir_all(cd).is_err() {
         return;
     }
-    for (n, (d, key)) in keep.iter().enumerate() {
+    for (d, key) in keep {
         let v = counts_value(fresh.get(d).unwrap_or(&Counts::new())).to_json();
-        let tmp = format!("{cd}/.{d}.{}-{n}", std::process::id());
-        let wrote = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .and_then(|mut f| f.write_all(format!("{key}\n{cfg_text}\n{v}\n").as_bytes()));
-        if wrote
-            .and_then(|()| fs::rename(&tmp, format!("{cd}/{d}")))
-            .is_err()
-        {
-            let _ = fs::remove_file(&tmp);
-        }
+        let _ =
+            agent_core::files::replace(&Path::new(cd).join(d), format!("{key}\n{cfg_text}\n{v}\n"));
     }
 }
 

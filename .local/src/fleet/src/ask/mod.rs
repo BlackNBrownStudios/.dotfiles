@@ -6,7 +6,6 @@
 //! bash in a shared `.local` file is run as a program through `sys::shared`, so it keeps one home.
 
 pub mod answer;
-pub mod batch_plans;
 pub mod board;
 pub mod check;
 pub mod cli;
@@ -28,12 +27,14 @@ pub mod post;
 pub mod relay;
 pub mod reopen;
 pub mod reply;
+pub mod resume;
 pub mod route;
 pub mod rowclose;
 pub mod scope;
 pub mod session;
 pub mod settle;
 pub mod state;
+pub mod sweep;
 pub mod sys;
 pub mod trace;
 pub mod unroute;

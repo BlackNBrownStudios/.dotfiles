@@ -4,12 +4,12 @@
 //! agent_land_merge_queue.bats cases, which ran the agent-land binary with an agent-queue stub and AGENT_LAND_CLOCK.
 
 use super::super::handoff::HANDED_OFF;
-use super::super::tests::{scripted, HANDED, HANDOFF, PR_MERGE, REFUSED, TOP};
+use super::super::tests::{scripted, HANDED, HANDOFF, PR_MERGE, REFUSED};
 use super::super::Land;
 use crate::land::gate::Stop;
 use crate::land::queue::waits::HEAD;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 use std::time::{Duration, Instant};
 
 const PR_VIEW: &str = "agent-land-store pr-view";
@@ -17,40 +17,30 @@ const PARTIAL: &str = "agent-queue set ship partial=yes";
 const RED: &str =
     "#42 left main's merge queue unmerged (failed status checks; run 9, failed: bats (3))";
 
-/// A landing's world: the held script, the handoffs store, and a checkout top with no landing wrapper.
+/// A landing's world: the held script and the handoffs store.
 struct World {
     s: Script,
     store: Scratch,
-    _top: Scratch,
 }
 
 /// A queue base whose pr-merge op answers each of OPS (exit, stderr) in order, the last repeating, in a session whose
 /// own item is SESSION.
 fn world(session: &str, ops: &[(i32, &str)]) -> World {
-    let (s, store, top) = (
-        Script::new(),
-        Scratch::new("queue-handoff-store"),
-        Scratch::new("queue-handoff-top"),
-    );
+    let (s, store) = (Script::new(), Scratch::new("queue-handoff-store"));
     for (rc, err) in ops {
         s.on(PR_MERGE, *rc, "", err);
     }
-    s.ok(PR_VIEW, "MERGED")
-        .ok(TOP, &top.0.display().to_string());
+    s.ok(PR_VIEW, "MERGED");
     s.env("AGENT_STORE_DIR", &store.0.display().to_string())
         .env("AGENT_QUEUE_ITEM", session);
-    World {
-        s,
-        store,
-        _top: top,
-    }
+    World { s, store }
 }
 
 /// Item ship's landing of o/r#42 at HEAD on a queue base, run as `agent-land 42 --item ship`, HANDOFF_AFTER 4, that
 /// has waited 5 s by the merge: past it in the queue wait, as the bats clock file read from the red-main step on.
 fn landing(s: &Script, partial: bool) -> Land {
     let mut l = scripted(s, "queue yes");
-    l.argv = crate::call::strs(&["42", "--item", "ship"]);
+    l.argv = fleet_base::call::strs(&["42", "--item", "ship"]);
     (l.c.item, l.c.pr_ref, l.c.head) = ("ship".into(), "o/r#42".into(), HEAD.into());
     l.c.method = "--squash".into();
     l.c.partial = partial;

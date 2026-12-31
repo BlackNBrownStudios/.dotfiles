@@ -83,6 +83,8 @@ main:not(.open) #detail > .bar { display: none; }
 #convo > * { content-visibility: auto; contain-intrinsic-size: auto 56px; }
 /* The newest turns always lay out, so a scroll to the bottom lands on the bottom, not on estimates. */
 #convo > :nth-last-child(-n+8) { content-visibility: visible; }
+/* A task page's transcript fold (task.js): the session page's width, scrolled in its fold. */
+.tkconvo { max-width: 860px; max-height: 70vh; overflow-y: auto; }
 .ev { margin: 0 0 var(--sp-3); word-break: break-word; overflow-wrap: anywhere; }
 .ev.user { white-space: pre-wrap; background: var(--user); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-card) var(--radius-card) 4px var(--radius-card); margin-left: min(15%, calc(20 * var(--sp-1))); }
 .steps { margin: 0 0 var(--sp-3); padding-left: var(--sp-3); }
@@ -401,6 +403,7 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
   dialog.tqsheet:not([open]) > :is(.kb-dlg-h, .kb-dlg-foot), .tqf > .thd { display: none; }
 }
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.kb-tiles.roomy + .cline { margin-top: var(--sp-2); }
 .kb-tiles.stats { margin-bottom: var(--sp-2); }
 .kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
@@ -476,6 +479,9 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
 /* No floor of its own: a strip keeps its bars' minimum, so 64 cores never run over the percent. */
 .tbl .mp > .cores { flex: 1 1 auto; width: auto; }
 .tbl .mp > span:last-child { flex: none; }
+/* A metered fact on a phone card (TAKEN BY's share) stays on the facts' one line, after its label, its bar short. */
+.kb-rowcard:not(.tx) > [data-role=glance] .mp { display: inline-flex; vertical-align: middle; }
+.kb-rowcard:not(.tx) > [data-role=glance] .mp > .meter { flex: none; width: 3em; min-width: 0; }
 .cores { display: flex; gap: var(--sp-half); width: 100%; height: 16px; }
 .cores i { display: flex; align-items: flex-end; flex: 1 1 0; min-width: 2px; max-width: 12px; height: 100%; background: var(--line); border-radius: 1px; overflow: hidden; }
 .cores b { display: block; width: 100%; }

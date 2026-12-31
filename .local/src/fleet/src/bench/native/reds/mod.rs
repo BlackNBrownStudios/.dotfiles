@@ -15,18 +15,18 @@
 //! - `alerts-held --watches DIR --now T [--keep]`: the check(alert) row keys a triage pass may not close yet,
 //!   a lone `*` for all of them (settle.rs); exits 1 when it cannot tell.
 //! - `watch-cleared --watch N --now T`: exits 0 when the row of watch N may close this pass, 1 when it stays (settle.rs).
-//! - `watch-keys STATE`, `triage-alerts`, `alert-trip KEY`, `runner-verdicts STATE_DIR` and
+//! - `watch-keys STATE`, `runner-verdicts STATE_DIR` and
 //!   `failed-units` (exits 1 when systemctl cannot list them).
 //! - `ci-moved`: the moved-repo map of the PR ledger.
 
 pub(super) mod gather;
 mod hold;
-pub(super) mod live;
+pub(crate) mod live;
 mod settle;
 
 use super::io;
 use crate::bench::routes;
-use crate::call::Call;
+use fleet_base::call::Call;
 use std::path::PathBuf;
 
 pub use gather::{landed_verb, reds_verb, skills_verb};
@@ -42,7 +42,7 @@ pub(super) fn state() -> PathBuf {
     PathBuf::from(set("TRIAGE_WATCH_STATE"))
 }
 
-const OPS: [&str; 16] = [
+const OPS: [&str; 14] = [
     "triage-rows",
     "log-lines",
     "log-rows",
@@ -52,10 +52,8 @@ const OPS: [&str; 16] = [
     "hold-reds",
     "reds-live",
     "watch-keys",
-    "triage-alerts",
     "alerts-held",
     "watch-cleared",
-    "alert-trip",
     "runner-verdicts",
     "failed-units",
     "ci-moved",
@@ -130,21 +128,15 @@ fn run_live(c: &Call) -> Result<i32, String> {
             let state = c.word(0, "a watch state")?;
             shown(&live::watch_reds()?.keys(state))
         }
-        "triage-alerts" => shown(&live::alerts()),
         "alerts-held" => shown(&settle::alerts_held(
-            crate::call::need(c, "--watches")?,
-            crate::call::whole(c, "--now")?,
+            fleet_base::call::need(c, "--watches")?,
+            fleet_base::call::whole(c, "--now")?,
             c.flag("--keep").is_some(),
         )?),
         "watch-cleared" => settle::watch_cleared_op(
-            crate::call::need(c, "--watch")?,
-            crate::call::whole(c, "--now")?,
+            fleet_base::call::need(c, "--watch")?,
+            fleet_base::call::whole(c, "--now")?,
         )?,
-        "alert-trip" => shown(
-            &live::alert_trip(c.word(0, "a row key")?)
-                .map(|t| format!("{t}\n"))
-                .unwrap_or_default(),
-        ),
         "runner-verdicts" => shown(&live::runner_verdicts(std::path::Path::new(
             c.word(0, "a state dir")?,
         ))),
@@ -154,16 +146,16 @@ fn run_live(c: &Call) -> Result<i32, String> {
 
 /// The ops over the red queue items, the cleanup holds and the PR ledger's moved repos.
 fn run_reds(c: &Call) -> Result<i32, String> {
-    let now = || crate::call::whole::<i64>(c, "--now");
+    let now = || fleet_base::call::whole::<i64>(c, "--now");
     let lines = |v: Vec<String>| v.into_iter().map(|l| l + "\n").collect::<String>();
     Ok(match c.op.as_str() {
         "red-items" => printed(live::red_cmd(now()?)),
         "reds-queue" => match gather::queue_items(&super::ops::cache(c)?, now()?) {
-            Ok(items) => shown(&(crate::json::Value::Arr(items).to_json() + "\n")),
+            Ok(items) => shown(&(fleet_base::json::Value::Arr(items).to_json() + "\n")),
             Err(_) => 1,
         },
         "hold-reds" => {
-            let items = crate::json::parse(&c.stdin_text()?)
+            let items = fleet_base::json::parse(&c.stdin_text()?)
                 .ok_or("hold-reds: the queue items are no JSON array")?;
             let (records, unread) =
                 hold::reds(now()?, &items, watch().as_ref(), &hold::Ledger::read());
@@ -174,7 +166,7 @@ fn run_reds(c: &Call) -> Result<i32, String> {
             let holds: Vec<_> = c
                 .stdin_text()?
                 .lines()
-                .filter_map(crate::json::parse)
+                .filter_map(fleet_base::json::parse)
                 .collect();
             shown(&lines(live::reds_live(now()?, &holds, watch().as_ref())))
         }

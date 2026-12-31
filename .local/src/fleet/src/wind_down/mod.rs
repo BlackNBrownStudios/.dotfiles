@@ -2,12 +2,13 @@
 //!
 //!   wind-down arm [--session]   record a spin-down request for THIS window, at
 //!                               <spin-down>/<session-id>.request (<project>.request with no id); the
-//!                               Stop hook (95-wind-down.sh) fires it after the Stop pipeline. --session
+//!                               Stop hook (`sessions stop`, [`stop_fire`]) fires it last. --session
 //!                               widens the close to the tmux session, unless a world manifest declares
 //!                               it (tmux-close). A Claude background session (`claude daemon`) has no
 //!                               window: arm records its job (scope=bg), and fire runs `claude stop`.
-//!   wind-down fire <sentinel>   the executor the Stop hook runs: saves the scrollback, then schedules
-//!                               a detached close so the hook exits before the window dies
+//!   wind-down fire <sentinel>   the executor the Stop hook's step runs in process: saves the
+//!                               scrollback, then schedules a detached close so the hook exits
+//!                               before the window dies
 //!   wind-down close --server S --pane %N --sid ID
 //!                               the same teardown for a session told to close that did not
 //!                               (fleet-shepherd close_refused): the sentinel is written as .fired
@@ -55,13 +56,53 @@ fn with_spin(f: impl FnOnce(PathBuf) -> i32) -> i32 {
     }
 }
 
+/// The Stop hook's wind-down step: fire this session's armed teardown (`<sid>.request`, or
+/// `<project>.request` with no id), unless the Stop's checks failed, which defers it to the next
+/// clean Stop. The sentinel becomes `.fired` first, so a second Stop does not fire it again; fire
+/// saves the scrollback and schedules a detached close, so the hook exits before the window dies.
+pub(crate) fn stop_fire(sid: &str, project: &str, failed: bool) {
+    if let Ok(spin) = agent_core::store_write_dir!("spin-down") {
+        fire_in(&spin, sid, project, failed);
+    }
+}
+
+/// [`stop_fire`] in the spin-down store at `spin`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves the armed sentinel to .fired, so a second Stop does not fire it again"
+)]
+fn fire_in(spin: &Path, sid: &str, project: &str, failed: bool) {
+    let stale = |n: &str| n.ends_with(".request") || n.ends_with(".fired");
+    crate::stop_hook::prune(spin, stale, crate::stop_hook::DAY);
+    let sentinel = spin.join(format!(
+        "{}.request",
+        if sid.is_empty() { project } else { sid }
+    ));
+    if !sentinel.is_file() {
+        return;
+    }
+    if failed {
+        eprintln!(
+            "wind-down deferred: stop-hook checks failing - will spin down on the next clean Stop."
+        );
+        return;
+    }
+    let tmp = agent_core::files::temp_beside(&sentinel);
+    if fs::copy(&sentinel, &tmp).is_err() {
+        return;
+    }
+    let _ = fs::rename(&sentinel, sentinel.with_extension("fired"));
+    fire::fire(spin, &tmp.to_string_lossy(), &mut false);
+    let _ = fs::remove_file(tmp);
+}
+
 /// A Claude session id: 8-4-4-4-12 hex.
 fn is_session_id(s: &str) -> bool {
     crate::shepherd::marks::session_id(s) && !s.bytes().any(|c| c.is_ascii_uppercase())
 }
 
 /// The project a path belongs to, as the Stop hook resolves it.
-fn project() -> String {
+pub(crate) fn project() -> String {
     let dir = crate::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
         std::env::current_dir()
             .map(|d| d.to_string_lossy().into_owned())
@@ -72,7 +113,7 @@ fn project() -> String {
 
 /// The tmux argv as `<tm...> <args...>`, its stderr dropped; stdout trimmed of its newline.
 fn tmux(tm: &[String], args: &[&str]) -> Option<String> {
-    let o = crate::output(Command::new(&tm[0]).args(&tm[1..]).args(args)).ok()?;
+    let o = fleet_base::output(Command::new(&tm[0]).args(&tm[1..]).args(args)).ok()?;
     o.status.success().then(|| {
         String::from_utf8_lossy(&o.stdout)
             .trim_end_matches('\n')
@@ -90,7 +131,10 @@ fn worktree_of(dir: &str) -> String {
         &["git".into(), "-C".into(), dir.into()],
         &["rev-parse", "--show-toplevel"],
     );
-    let root = crate::var_or("WT_ROOT", &format!("{}/.worktrees", crate::var("HOME")));
+    let root = crate::var_or(
+        "WT_ROOT",
+        &format!("{}/.worktrees", fleet_base::var("HOME")),
+    );
     match top {
         Some(t) if !root.is_empty() && t.starts_with(&format!("{root}/")) => t,
         _ => String::new(),
@@ -145,7 +189,7 @@ fn write_sentinel(
 /// Write the sentinel; false, said on stderr, when it could not be written: armed means written.
 fn write_lines(path: &Path, lines: &[(&str, &str)]) -> bool {
     let mut body: String = lines.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
-    body.push_str(&format!("ts={}\n", crate::clock::now()));
+    body.push_str(&format!("ts={}\n", fleet_base::clock::now()));
     let r = fs::write(path, body);
     if let Err(e) = &r {
         eprintln!("wind-down: cannot write {}: {e}", path.display());
@@ -167,10 +211,10 @@ fn arm(args: &[String]) -> i32 {
         if let Some(job) = own_bg_job() {
             return arm_bg(&spin, scope, &job);
         }
-        if crate::var("TMUX").is_empty() {
+        if fleet_base::var("TMUX").is_empty() {
             eprintln!("wind-down: not inside tmux - nothing to spin down. (Note still written; no kill armed.)");
             if let Some(dir) = crate::env_set("CLAUDE_JOB_DIR") {
-                let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+                let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
                 eprintln!("wind-down: CLAUDE_JOB_DIR={dir} is set, but its state.json does not name session '{sid}'.");
             }
             return 1;
@@ -186,7 +230,7 @@ fn arm(args: &[String]) -> i32 {
         let _ = fs::create_dir_all(&spin);
         // Keyed by session id alone: a shared <project>.request let one session's Stop consume
         // another's; the project name is the fallback for callers with no id.
-        let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+        let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
         let key = if sid.is_empty() {
             project()
         } else {
@@ -216,8 +260,8 @@ fn arm(args: &[String]) -> i32 {
 /// counts only when the job's state names this session: a claude started inside a background
 /// session inherits its JOB_DIR and must never stop its parent. KIND is not read (ar-4749).
 fn own_bg_job() -> Option<String> {
-    let sid = crate::var("CLAUDE_CODE_SESSION_ID");
-    let dir = crate::var("CLAUDE_JOB_DIR");
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
+    let dir = fleet_base::var("CLAUDE_JOB_DIR");
     let dir = dir.trim_end_matches('/');
     let job = dir.rsplit('/').next().unwrap_or_default();
     let short = job.len() == 8 && job.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
@@ -225,7 +269,10 @@ fn own_bg_job() -> Option<String> {
         return None;
     }
     let state = fs::read_to_string(format!("{dir}/state.json")).ok()?;
-    let named = crate::json::parse(&state)?.get("sessionId")?.as_str()? == sid;
+    let named = fleet_base::json::parse(&state)?
+        .get("sessionId")?
+        .as_str()?
+        == sid;
     named.then(|| job.to_string())
 }
 
@@ -237,7 +284,7 @@ fn arm_bg(spin: &Path, scope: &str, job: &str) -> i32 {
         return 1;
     }
     let _ = fs::create_dir_all(spin);
-    let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
     let sentinel = spin.join(format!("{sid}.request"));
     let cwd = std::env::current_dir()
         .map(|d| d.to_string_lossy().into_owned())
@@ -321,7 +368,7 @@ fn note(draft: &str) -> i32 {
     let _ = fs::create_dir_all(&dir);
     let note = dir.join(format!(
         "{}-wind-down.md",
-        crate::clock::local_day(crate::clock::now())
+        fleet_base::clock::local_day(fleet_base::clock::now())
     ));
     // Two sessions winding down at once each add a whole block, never interleaved lines.
     let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&note) else {
@@ -350,13 +397,13 @@ fn disarm() -> i32 {
     } else {
         crate::stdin()
     };
-    let from_payload = crate::json::parse(&payload)
+    let from_payload = fleet_base::json::parse(&payload)
         .and_then(|v| {
             v.get("session_id")
                 .and_then(|s| s.as_str().map(str::to_string))
         })
         .filter(|s| !s.is_empty());
-    let sid = from_payload.unwrap_or_else(|| crate::var("CLAUDE_CODE_SESSION_ID"));
+    let sid = from_payload.unwrap_or_else(|| fleet_base::var("CLAUDE_CODE_SESSION_ID"));
     if !is_session_id(&sid) {
         return 0;
     }

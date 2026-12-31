@@ -48,7 +48,7 @@ mod show;
 
 use std::path::PathBuf;
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 const UNATTRIBUTED: &str = "unattributed";
 /// hub-core fleet_cost::STALE_SECS; the fleet-budget runner writes every 30 minutes.
@@ -78,12 +78,12 @@ pub(super) struct Now {
 
 impl Now {
     fn from_env() -> Result<Now, String> {
-        match crate::var("BUDGET_NOW") {
+        match fleet_base::var("BUDGET_NOW") {
             s if s.is_empty() => {
                 let epoch = agent_core::now();
                 Ok(Now {
                     epoch,
-                    off: crate::clock::gmtoff(epoch),
+                    off: fleet_base::clock::gmtoff(epoch),
                 })
             }
             s => Now::at(&s).ok_or_else(|| {
@@ -93,10 +93,10 @@ impl Now {
     }
 
     fn at(s: &str) -> Option<Now> {
-        let epoch = crate::clock::iso_epoch(s)?;
+        let epoch = fleet_base::clock::iso_epoch(s)?;
         let zone = s.trim().get(19..).unwrap_or("");
         let off = match zone {
-            "" => crate::clock::gmtoff(epoch),
+            "" => fleet_base::clock::gmtoff(epoch),
             "Z" => 0,
             z => {
                 let digits: String = z[1..].chars().filter(|c| *c != ':').collect();
@@ -168,7 +168,7 @@ impl Now {
 
 /// (year, month, day) of a day number.
 fn civil(n: i64) -> (i64, i64, i64) {
-    let s = crate::clock::day_of(n);
+    let s = fleet_base::clock::day_of(n);
     let p = |r: std::ops::Range<usize>| s[r].parse().unwrap_or(0);
     (p(0..4), p(5..7), p(8..10))
 }
@@ -179,7 +179,7 @@ fn month_len(y: i64, m: i64) -> i64 {
 
 /// Where `check` reads the budget and `--json` carries unread_since from.
 fn budget_json() -> PathBuf {
-    match crate::var("BUDGET_JSON") {
+    match fleet_base::var("BUDGET_JSON") {
         s if s.is_empty() => agent_core::store::path("budget").join("budget.json"),
         s => PathBuf::from(s),
     }
@@ -187,7 +187,7 @@ fn budget_json() -> PathBuf {
 
 /// Where `--write` keeps it: the same file, resolved as the store's writer.
 fn write_path() -> Result<PathBuf, String> {
-    match crate::var("BUDGET_JSON") {
+    match fleet_base::var("BUDGET_JSON") {
         s if s.is_empty() => agent_core::store_write_dir!("budget")
             .map(|d| d.join("budget.json"))
             .map_err(|e| format!("agent-usage budget: {e:#}")),
@@ -196,8 +196,8 @@ fn write_path() -> Result<PathBuf, String> {
 }
 
 fn ledger_path() -> PathBuf {
-    match crate::var("BUDGET_LEDGER") {
-        s if s.is_empty() => PathBuf::from(crate::var("HOME")).join(".config/agentctl/budget"),
+    match fleet_base::var("BUDGET_LEDGER") {
+        s if s.is_empty() => PathBuf::from(fleet_base::var("HOME")).join(".config/agentctl/budget"),
         s => PathBuf::from(s),
     }
 }
@@ -231,7 +231,7 @@ fn payer_keys() -> impl Fn(&str) -> String {
 
 /// A repository's project, through the project-map name index; an unknown repo is its bare name.
 fn project_names() -> impl Fn(&str) -> String {
-    let path = match crate::var("PROJECT_MAP") {
+    let path = match fleet_base::var("PROJECT_MAP") {
         s if s.is_empty() => project_map::map_path(),
         s => PathBuf::from(s),
     };
@@ -359,7 +359,10 @@ pub fn run(args: &[String]) -> i32 {
         Err(why) => {
             eprintln!("{BUDGET_USAGE}\nagent-usage budget: error: {why}");
             if runner {
-                outcome("FAILED", &format!("agent-usage budget: error: {why}"));
+                crate::proof::runner_outcome(
+                    "FAILED",
+                    &format!("agent-usage budget: error: {why}"),
+                );
             }
             return 2;
         }
@@ -383,14 +386,14 @@ pub fn run(args: &[String]) -> i32 {
                 } else {
                     out.trim_end()
                 };
-                outcome("WORKED", words);
+                crate::proof::runner_outcome("WORKED", words);
             }
             super::put(&out)
         }
         Err(e) => {
             eprintln!("{e}");
             if runner {
-                outcome("FAILED", &e);
+                crate::proof::runner_outcome("FAILED", &e);
             }
             1
         }
@@ -425,14 +428,6 @@ fn render(d: &Value, o: &Opts) -> Result<String, String> {
         ),
         (false, None) => show::text(d),
     })
-}
-
-/// The runner's verdict, under agentctl only ($AGENTCTL_NAME set).
-fn outcome(verdict: &str, words: &str) {
-    let env = crate::proof::Env::from_env();
-    if !env.name.is_empty() {
-        crate::proof::outcome(&env, &env.name, verdict, words, &[]);
-    }
 }
 
 #[cfg(test)]

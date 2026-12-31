@@ -257,15 +257,16 @@ impl Row for SessionRow {
     /// The Sessions palette paints a NEEDS badge red (agent-web `bucketColor`), so its tile does
     /// too; a stalled row is amber and an ended one green, each on the narrowest chip `in_state`
     /// puts it under. A running row has no hue.
-    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
         use crate::vocab::Level;
-        match self.bucket.as_str() {
-            "NEEDS" => Some(("needs you", Level::Bad)),
-            "STALLED" => Some(("stalled", Level::Warn)),
-            _ if self.earlier => Some(("ended 7d", Level::Ok)),
-            _ if self.done => Some(("ended today", Level::Ok)),
-            _ => None,
-        }
+        let (word, level) = match self.bucket.as_str() {
+            "NEEDS" => ("needs you", Level::Bad),
+            "STALLED" => ("stalled", Level::Warn),
+            _ if self.earlier => ("ended 7d", Level::Ok),
+            _ if self.done => ("ended today", Level::Ok),
+            _ => return None,
+        };
+        (chip == word).then_some(level)
     }
 }
 
@@ -424,7 +425,8 @@ pub fn feed_from(
     let ended = ended
         .map_err(|e| errors.push(format!("session outcomes: {e}")))
         .unwrap_or_default();
-    let (cost, skipped) = costs(registry);
+    let (cost, skipped, unread) = costs(registry);
+    errors.extend(unread.iter().map(|e| format!("session registry: {e}")));
     if skipped > 0 {
         errors.push(format!(
             "sessions.jsonl: {skipped} unreadable line(s) skipped"
@@ -1153,8 +1155,7 @@ mod tests {
                 .find(|c| c.state == name)
                 .map(|c| c.tone)
         };
-        // The chip reads its rows' tone, with no override on the table.
-        assert!(<SessionRow as Row>::TONES.is_empty());
+        // The chip reads its rows' tone.
         assert_eq!(
             tone("needs you"),
             Some(Some(crate::vocab::Level::Bad)),

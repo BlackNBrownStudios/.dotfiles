@@ -47,21 +47,19 @@ fn idle_min(idle: &str) -> Result<i64, i32> {
     })
 }
 
-/// The directory the pass pane starts in: FLEET_SHEPHERD_CWD, else the dotfiles checkout.
+/// The directory the pass pane starts in: the dotfiles checkout.
 fn pass_cwd() -> PathBuf {
-    env_set("FLEET_SHEPHERD_CWD")
-        .or_else(|| env_set("DOTFILES"))
-        .map_or_else(
-            || agent_core::session::home().join(".dotfiles"),
-            PathBuf::from,
-        )
+    env_set("DOTFILES").map_or_else(
+        || agent_core::session::home().join(".dotfiles"),
+        PathBuf::from,
+    )
 }
 
 impl Ctx {
     /// The context, or the exit code once it has said why: 1 for a setting it cannot read (as
     /// `agent-core settings require`), 2 for a number that is not one.
     pub fn load() -> Result<Ctx, i32> {
-        let local = crate::front::local().map_err(|e| ledger::die(&e))?;
+        let local = fleet_base::checkout::local().map_err(|e| ledger::die(&e))?;
         let bin = local.join("bin");
         let (debounce, idle) = settings()?;
         let idle_close_min = idle_min(&idle)?;
@@ -88,7 +86,6 @@ impl Ctx {
             needs_nudge_min: w("FLEET_SHEPHERD_NEEDS_NUDGE_MIN")?,
             limit_idle: w("FLEET_SHEPHERD_LIMIT_IDLE")?,
             landing_wait_min: w("FLEET_SHEPHERD_LANDING_WAIT_MIN")?,
-            critical_min: w("FLEET_SHEPHERD_CRITICAL_MIN")?,
             ghost_age_h: w("FLEET_SHEPHERD_GHOST_AGE_H")?,
             parked_dir: agent_core::store::env_dir("CLAUDE_ACCT_PARKED_DIR", "parked"),
             debounce_min,

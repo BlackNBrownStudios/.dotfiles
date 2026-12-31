@@ -19,7 +19,7 @@ use hub_core::proposals::{self, Proposal};
 use hub_core::queue::{Candidate, Candidates, Queue};
 use hub_core::releases::{App as ReleaseApp, Changelog, Releases};
 use hub_core::schedules::{Schedule, Schedules};
-use hub_core::session_actions::{self as actions, Action, Runner, Snapshot};
+use hub_core::session_actions::{self as actions, Runner, Snapshot};
 use hub_core::tasks::Feed;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -142,7 +142,7 @@ impl Tab {
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. Tasks and
+    /// off: agent-web keeps it, and `hub --tab daily` still opens it. Tasks and
     /// Scorecard are left off too (`hub_core::layout::OFF_BAR`).
     pub const SHOWN: [Tab; 13] = [
         Tab::Overview,
@@ -288,7 +288,8 @@ pub struct BoardFiles {
     pub releases: PathBuf,
     /// schedules-sync's run ledger behind Infra's CI runs and Releases' Release runs count.
     pub builds: builds::Paths,
-    /// The Flow tab's Candidates: the snapshot each real `fleet-dispatch run` writes.
+    /// The Flow tab's Candidates: this machine's path to the snapshot each real `fleet-dispatch run`
+    /// writes on the lease holder, read there (`hub_core::dispatch_snapshot::read`).
     pub candidates: PathBuf,
     /// Sentinel's state directory: a watch tripping or clearing rewrites its `.state` file.
     pub watches: PathBuf,
@@ -1156,7 +1157,7 @@ pub fn is_queue_file(dir: &Path, p: &Path) -> bool {
 /// agentctl's job dirs, where each run writes its `run` marker. Each is watched flat, never the
 /// tree: a job keeps its own files below its dir (an opencode lane its whole sandbox, temp dirs
 /// and all), and a recursive watch took one inotify watch per dir in it, 196k on razer, until
-/// systemd could not watch a path unit (ar-8903).
+/// systemd could not watch a path unit.
 pub fn job_dirs(agentctl: &Path) -> Vec<PathBuf> {
     agent_core::paths::subdirs(agentctl)
 }
@@ -1206,15 +1207,16 @@ fn edit_in_tmux(sheet: &str, line: usize) -> Result<String, String> {
         .ok()
         .filter(|e| !e.trim().is_empty() && !e.contains(char::is_whitespace))
         .unwrap_or_else(|| "nvim".into());
-    let ok = std::process::Command::new("tmux")
-        .args(["new-window", "-n", "sheet", "--", &editor])
-        .arg(format!("+{}", line.max(1)))
-        .arg(sheet)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    let ok = fleet_base::status(
+        std::process::Command::new("tmux")
+            .args(["new-window", "-n", "sheet", "--", &editor])
+            .arg(format!("+{}", line.max(1)))
+            .arg(sheet)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    )
+    .is_ok_and(|s| s.success());
     if ok {
         Ok(format!("opened {sheet}:{line}"))
     } else {
@@ -1226,12 +1228,13 @@ fn edit_in_tmux(sheet: &str, line: usize) -> Result<String, String> {
 
 /// Open a URL in the desktop's browser, detached: the board never waits on it.
 fn open(url: &str) {
-    let _ = std::process::Command::new("xdg-open")
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    let _ = fleet_base::spawn(
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
 }
 
 /// An audit line for a change made from this terminal, under the local user (`hub_core::audit`).

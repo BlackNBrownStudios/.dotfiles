@@ -15,11 +15,11 @@ use super::sys::{self, TOOL};
 use super::{key_text, launch, ready};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say, Call};
 use crate::core_cli::telemetry::{self, Sourced};
 use crate::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
-use crate::json::{self, Value};
 use agent_core::conf::shell_quote as q;
+use fleet_base::call::{emit, need, say, Call};
+use fleet_base::json::{self, Value};
 
 /// A start's launch line and what its caller records of it.
 #[derive(Default)]
@@ -95,7 +95,7 @@ fn token_env(dir: &str) -> String {
 /// claude-telemetry.sh's environment, the one home of a Claude start's export env and of the tools it
 /// drops, sourced once for a start; None, said, where it is missing or fails.
 fn sourced() -> Option<Sourced> {
-    let home = std::path::PathBuf::from(crate::var("HOME"));
+    let home = std::path::PathBuf::from(fleet_base::var("HOME"));
     telemetry::sourced(&home)
         .map_err(|why| say(TOOL, &format!("{why}, so this start drops no tools, exports no telemetry and keeps the tmux server's Claude session vars")))
         .ok()
@@ -128,7 +128,7 @@ fn dropped_tools(it: &Value, tel: Option<&Sourced>) -> String {
 fn drop_flag(list: &str, task: &str) -> String {
     let any = task.to_lowercase();
     let asked = any.contains("ultracode") || any.contains("/loop");
-    if list.is_empty() || asked || list.split(',').any(|t| crate::ere::has_word(task, t)) {
+    if list.is_empty() || asked || list.split(',').any(|t| fleet_base::ere::has_word(task, t)) {
         return String::new();
     }
     format!(" --disallowedTools {list}")
@@ -312,7 +312,7 @@ pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Laun
     }
     // The human's own conversation (a reboot restore, a scratch send) keeps the hand window it had.
     if is_humans(it, resume) && sbx_flags.is_empty() {
-        let local = crate::front::local().map_err(said)?;
+        let local = fleet_base::checkout::local().map_err(said)?;
         let file = crate::acct::launch::hand_settings(&local);
         cmd += &format!(" --settings {}", q(&file.to_string_lossy()));
     }

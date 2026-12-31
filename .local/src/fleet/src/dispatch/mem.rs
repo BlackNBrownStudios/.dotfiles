@@ -4,9 +4,9 @@
 
 use super::hosts::mem_figure;
 use crate::ask::sys::{run, Opt};
-use crate::clock;
 use crate::hosts::{lease_held, lease_tool};
 use agent_core::fmt::noun;
+use fleet_base::clock;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -176,15 +176,9 @@ fn section(
 /// 'agent-*.scope' -p Id,ActiveEnterTimestamp --timestamp=unix`, blank-line-separated blocks); a
 /// unit with no timestamp is left out.
 fn scope_starts(show: &str) -> HashMap<String, i64> {
-    show.split("\n\n")
-        .filter_map(|block| {
-            let get = |k: &str| super::load::show_field(block, k);
-            let at = get("ActiveEnterTimestamp")
-                .strip_prefix('@')?
-                .parse()
-                .ok()?;
-            Some((get("Id").to_string(), at)).filter(|(id, _)| !id.is_empty())
-        })
+    fleet_base::systemd::show_by_id(show)
+        .into_iter()
+        .filter_map(|(id, p)| Some((id, p.epoch("ActiveEnterTimestamp")?)))
         .collect()
 }
 
@@ -472,7 +466,7 @@ pub(crate) fn cpu_slots(load: f64, cores: f64, booked: f64, unseen: f64, k: &Kno
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn knobs() -> Knobs {
         Knobs {

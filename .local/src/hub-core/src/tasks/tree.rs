@@ -2,13 +2,17 @@
 //! its project's tree (epic, story, subtask) for the `tree` chip, all from the rows' `parent`
 //! links and `of/<id>` tags.
 
-use super::{row_title, Children, Feed, Row};
+use super::{row_title, Children, Feed, Row, Under};
 use crate::display::Shown;
 
 /// How many `parent` links a row's place in the tree follows: the tree is three levels deep
 /// (notes doctor checks it), so this only ends a cycle of `#of/` links.
 // mechanism: a cycle guard past the tree's depth, no operator choice
 const TREE_LINKS: usize = 8;
+
+/// The reason dispatch's record gives a row it holds back while open rows hang under it
+/// (`agent_core::board_count::says`).
+const SPLIT: &str = "child";
 
 impl Feed {
     /// Give every row its [`row_title`] (plan files under `home`), each row
@@ -73,6 +77,33 @@ impl Feed {
         self.tree_order();
     }
 
+    /// Give each split row, one dispatch holds back as `child` (open rows hang under it), its
+    /// `split`: the open rows under it by an `of/<id>` tag in its profile, each with what it waits
+    /// on, else where it is (`bk-315 waiting on your answer: wf0AXZ; bk-316 started`), so a request
+    /// whose work moved to its children says where that work is.
+    pub fn split_waits(&mut self) {
+        let mut under: std::collections::HashMap<(String, String), Vec<Under>> =
+            std::collections::HashMap::new();
+        for r in self.rows.iter().filter(|r| r.state != "done") {
+            let Some(id) = r.id.as_deref() else { continue };
+            let row = Under {
+                id: id.to_string(),
+                state: r.state_word().to_string(),
+                waits: r.group.clone().filter(|_| r.in_group().is_some()),
+            };
+            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
+                let key = (r.profile.clone(), e.to_lowercase());
+                under.entry(key).or_default().push(row.clone());
+            }
+        }
+        for r in &mut self.rows {
+            let split = r.group.as_ref().is_some_and(|g| g.reason == SPLIT);
+            let key = (r.id.as_deref().filter(|_| split))
+                .map(|id| (r.profile.clone(), id.to_lowercase()));
+            r.under = key.and_then(|k| under.remove(&k)).unwrap_or_default();
+        }
+    }
+
     /// Give every row its `depth` and `tree` key: per project, the epics' trees first in sheet
     /// order, each row under its parent by the `parent` link (`#of/`), siblings in sheet order
     /// (section, then rank), then the loose rows, each with the rows under it. A parent in another
@@ -84,7 +115,7 @@ impl Feed {
             format!("{section:02}{rank:020}")
         };
         // A closed epic leaves the epics section but keeps its type, and its open rows its tree.
-        let epic = |r: &Row| r.is_epic() || r.r#type.as_deref() == Some("epic");
+        let epic = |r: &Row| r.is_epic() || agent_core::rows::is_epic(r.r#type.as_deref());
         let at = |r: &Row| -> Option<Key> {
             Some((
                 r.profile.clone(),

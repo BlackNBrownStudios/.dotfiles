@@ -129,6 +129,12 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_failure 2
   assert_called 'agent-queue move wf-1 queued --cause blocked --if running'
   assert_equal "$(asks)" 0
+  # A review stacked on an open PR moves to a scoped worker like any other item (ar-12597).
+  : >"$NOTES_FIXTURE/calls.log"
+  AQ_AFTER=ar-1 run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_failure 2
+  assert_called 'agent-queue move wf-1 queued --cause blocked --if running'
+  assert_equal "$(asks)" 0
   # A move that fails puts the tags back and files the ask.
   : >"$NOTES_FIXTURE/calls.log"
   SID=sid-2 AQ_MOVE_FAIL=1 run --separate-stderr wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
@@ -137,7 +143,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_called 'agent-queue set wf-1 tags=tier3'
   assert_equal "$(asks)" 1
   # Negative controls, each filing the ask (joining the one above) and touching no item: an item already
-  # tagged, one not running, a red or stacked item (dispatch keeps those here), an attended session, a
+  # tagged, one not running, a red item (dispatch keeps it here), an attended session, a
   # derived blocker from words that name no gh scope, a snapshot with no ghwf worker, no item at all.
   : >"$NOTES_FIXTURE/calls.log"
   SID=sid-3 AQ_TAGS=needs:workflow-scope run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
@@ -145,8 +151,6 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   SID=sid-4 AQ_SHOW=queued run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
   SID=sid-5 AQ_TAGS=red run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
-  assert_success
-  SID=sid-6 AQ_AFTER=ar-1 run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
   CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=sid-7 AGENT_QUEUE_ITEM=wf-1 run "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
@@ -468,7 +472,7 @@ FAKE
 loop_ask() {
   env -u CLAUDE_CODE_SESSION_ID TRIAGE_ASK_CMD="$AGENT_ASK" KPI_BOARD=demo \
     TRIAGE_SPENT_FILE="$BATS_TEST_TMPDIR/$1/spent" TRIAGE_HELD_FILE="$BATS_TEST_TMPDIR/$1/held" \
-    bash -c '. "$1"; scratch_open loop-ask || exit 1; triage_spent_ask c1 "check(watch): gate-budget tripped since" "ar-1 o/r#5, ar-2 o/r#6" "[]" "" ar-2 "the bound counts idle hours" 2' _ "$REPO_ROOT/.local/bin/fleet-triage"
+    bash -c '. "$1"; scratch_open loop-ask || exit 1; bench_store triage-spent-ask --cause c1 --key "check(watch): gate-budget tripped since" --slugs "ar-1 o/r#5, ar-2 o/r#6" --final ar-2 --found "the bound counts idle hours" --closes 2 <<<"[]"' _ "$REPO_ROOT/.local/src/fleet-triage/fleet-triage"
 }
 
 # 2026-12-22 (ar-11439): dotfiles-gate-budget was asked as sOxfME on one machine and as aJA7Kr on another while

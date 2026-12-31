@@ -1,8 +1,8 @@
 //! `list`, `live`, `rows` and `show`: the registry and the running sessions as tables.
 
 use super::reg::{self, chars, marker, Live};
-use super::Env;
-use crate::json::{self, Value};
+use super::{file, Env};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -36,7 +36,7 @@ fn tostring(v: &Value) -> String {
 /// The session ids of the queue items credited to `project` (their `project`, as project_credit
 /// sets it), read `CREDIT_DAYS` back.
 fn credited(project: &str) -> BTreeSet<String> {
-    let (_, out) = crate::code_and_out(
+    let (_, out) = fleet_base::code_and_out(
         std::process::Command::new("agent-queue")
             .args([
                 "list",
@@ -72,7 +72,7 @@ fn scope(env: &Env, key: &str) -> Vec<Value> {
             .and_then(|r| r.tracker(key)?.get("repo")?.as_str().map(str::to_string))
             .unwrap_or_default()
     };
-    let own = env.root.join(key).join("sessions.jsonl");
+    let own = file::of(&env.root, key);
     let own_empty = std::fs::metadata(&own).map_or(true, |m| m.len() == 0);
     if !repo.is_empty() && repo != key && own_empty {
         let ids = credited(key);
@@ -112,9 +112,9 @@ fn num(s: &str) -> i64 {
 
 /// The terminal's width: `$COLUMNS`, else `tput cols`, else 100, never under 60.
 fn term_width() -> usize {
-    let mut w = crate::var("COLUMNS");
+    let mut w = fleet_base::var("COLUMNS");
     if w.is_empty() {
-        w = crate::code_and_out(
+        w = fleet_base::code_and_out(
             std::process::Command::new("tput")
                 .arg("cols")
                 .stderr(std::process::Stdio::null()),

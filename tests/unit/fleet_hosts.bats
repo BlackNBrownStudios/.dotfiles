@@ -9,6 +9,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  export FLEET_HOST=workstation   # no roster host: on the real hp-victus its tests ran here, not over ssh
   export FLEET_INVENTORY="$SANDBOX/inventory.yml"
   cat > "$FLEET_INVENTORY" <<'EOF'
 all:
@@ -54,7 +55,7 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
 @test "the roster is the inventory group, with group, host and all.vars merged and ansible_host from another group" {
   run fleet_hosts
   assert_success
-  assert_line --index 0 "{\"name\":\"razer-laptop\",\"dest\":\"kb@192.0.2.26\",\"port\":22,\"place\":false,\"repos\":[\"$HOME/.dotfiles\",\"/abs/game\",\"$HOME/big\"],\"first\":[],\"harnesses\":[],\"agent_cpus\":\"\",\"local\":false}"
+  assert_line --index 0 "{\"name\":\"razer-laptop\",\"dest\":\"kb@192.0.2.26\",\"port\":22,\"place\":false,\"repos\":[\"$HOME/.dotfiles\",\"/abs/game\",\"$HOME/big\"],\"harnesses\":[],\"agent_cpus\":\"\",\"local\":false}"
   assert_equal "$(fleet_host hp-victus | jq -r '"\(.dest) \(.port) \(.place)"')" 'kb@192.0.2.30 2222 true'
   run fleet_host laptop
   assert_failure
@@ -64,13 +65,6 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
   sed -i 's/^          fleet_place: true$/&\n          ansible_host: i-0123456789abcdef0\n          fleet_ssh_host: hp-victus.tail.example/' "$FLEET_INVENTORY"
   assert_equal "$(fleet_host hp-victus | jq -r .dest)" 'kb@hp-victus.tail.example'
   assert_equal "$(fleet_host razer-laptop | jq -r .dest)" 'kb@192.0.2.26'
-}
-
-@test "a worker's fleet_first is the item classes it takes ahead of the dispatcher; a single class is a one-item list" {
-  sed -i 's/^          fleet_place: true$/&\n          fleet_first: [trainee]/' "$FLEET_INVENTORY"
-  sed -i 's/^          fleet_max_live: 2 .*$/&\n          fleet_first: trainee/' "$FLEET_INVENTORY"
-  assert_equal "$(fleet_host hp-victus | jq -c .first)" '["trainee"]'
-  assert_equal "$(fleet_host razer-laptop | jq -c .first)" '["trainee"]'
 }
 
 @test "a worker's fleet_harnesses is the headless harnesses it runs besides claude; a single one is a one-item list" {
@@ -142,14 +136,14 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
   assert_output hp-victus
 }
 
-@test "fleet_host_run on this machine runs here, not over ssh: stdin closed, ~/.local/bin first, no queue identity past agent-queue" {
+@test "fleet_host_run on this machine runs here, not over ssh: stdin closed, ~/.local/bin first, no queue item for a command that names no queue tool" {
   export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   mkdir -p "$HOME/.local/bin"
   printf '#!/bin/sh\necho "aq $CLAUDE_CODE_SESSION_ID $AGENT_QUEUE_ITEM"\n' > "$HOME/.local/bin/agent-queue"
   chmod +x "$HOME/.local/bin/agent-queue"
   run fleet_host_run razer-laptop sh -c 'cat; printf "[%s][%s] %s" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}" "${PATH%%:*}"; exit 4' <<<'kept?'
   assert_failure 4
-  assert_output "[][] $HOME/.local/bin"
+  assert_output "[caller-session][] $HOME/.local/bin"
   run fleet_host_run razer-laptop agent-queue
   assert_success
   assert_output 'aq caller-session caller-item'
@@ -185,7 +179,7 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
 
 @test "an interactive call never gets the deadline, and a call with none set runs ssh bare" {
   stub_bin timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
-  FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach
+  FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach </dev/null   # the stub reads stdin to its end
   assert_success
   run fleet_host_run hp-victus true
   assert_success
@@ -226,12 +220,70 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
   done
 }
 
-@test "a worker command other than agent-queue gets no queue identity, so a tmux server it boots keeps none" {
+@test "agent-queue or kblab behind another first word keeps the caller's session, on a worker and here (ar-11225)" {
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
+  mkdir -p "$HOME/.local/bin"
+  local tool host
+  for tool in agent-queue kblab; do
+    printf '#!/bin/sh\necho "[$CLAUDE_CODE_SESSION_ID][$AGENT_QUEUE_ITEM] $*"\n' > "$HOME/.local/bin/$tool"
+    chmod +x "$HOME/.local/bin/$tool"
+  done
+  for host in hp-victus razer-laptop; do   # over ssh (host_ssh.rs ssh_argv), then this machine (here_argv)
+    run fleet_host_run "$host" kblab item drop x
+    assert_output '[caller-session][caller-item] item drop x'
+    run fleet_host_run "$host" X=1 agent-queue drop x
+    assert_output '[caller-session][caller-item] drop x'
+    run fleet_host_run "$host" env X=1 "$HOME/.local/bin/kblab" item drop x
+    assert_output '[caller-session][caller-item] item drop x'
+    run fleet_host_run "$host" timeout 20 agent-queue drop x
+    assert_output '[caller-session][caller-item] drop x'
+    run fleet_host_run "$host" bash -c 'cd / && agent-queue drop "$1"' _ x
+    assert_output '[caller-session][caller-item] drop x'
+    run fleet_host_run "$host" 'X=1; agent-queue drop x'
+    assert_output '[caller-session][caller-item] drop x'
+    # NEGATIVE CONTROL: a longer name that holds one is another program, and gets no item.
+    run fleet_host_run "$host" sh -c 'echo "[${CLAUDE_CODE_SESSION_ID:-}][${AGENT_QUEUE_ITEM:-}]"' dotfiles-agent-queue-x kblab-menu
+    assert_output '[caller-session][]'
+  done
+}
+
+@test "a worker command that names no queue tool gets the caller's session but never its item" {
   stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
   export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}"'
   assert_success
-  assert_output "[][]"
+  assert_output "[caller-session][]"
+}
+
+@test "an agent's script file, bash -s on stdin and agent-land reach agent-queue unnamed and record the agent, on a worker and here (ar-11256)" {
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
+  local aq="$REPO_ROOT/.local/bin/agent-queue" host slug
+  # No word of any call below names agent-queue or kblab: each reaches it from inside.
+  printf '#!/bin/sh\nexec "%s" add --running --project game --slug "$1" "Probe $1"\n' "$aq" > "$SANDBOX/probe.sh"
+  printf '#!/bin/sh\nexec "%s" add --running --project game --slug "$2" "Probe $2"\n' "$aq" > "$SANDBOX/bin/agent-land"
+  chmod +x "$SANDBOX/bin/agent-land"
+  for host in hp-victus razer-laptop; do   # over ssh (host_ssh.rs ssh_argv), then this machine (here_argv)
+    run fleet_host_run "$host" sh "$SANDBOX/probe.sh" "file-$host"
+    assert_success
+    printf '"%s" add --running --project game --slug "stdin-%s" "Probe stdin"\n' "$aq" "$host" > "$SANDBOX/stdin.sh"
+    FLEET_SSH_STDIN=1 run fleet_host_run "$host" bash -s < "$SANDBOX/stdin.sh"
+    assert_success
+    run fleet_host_run "$host" agent-land 7 "land-$host"
+    assert_success
+    for slug in "file-$host" "stdin-$host" "land-$host"; do
+      run "$aq" show "$slug"
+      assert_success
+      assert_line 'from: session'
+    done
+  done
+  # NEGATIVE CONTROL: the same call from a caller with no session records the human.
+  unset CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM
+  run fleet_host_run hp-victus sh "$SANDBOX/probe.sh" file-none
+  assert_success
+  run "$aq" show file-none
+  refute_line 'from: session'
 }
 
 @test "remote running queue records belong to the caller with either identity variable" {
@@ -364,6 +416,10 @@ EOF
   assert_success
   assert_output 'game-agent-3'
   assert_called "exec env 'WT_NEW_CMD=claude --model opus' 'wt' 'new' '--detach' '-c' '/abs/game' '--server' 'lab'  <<none"
+  # A worker cuts a stacked validate item from the PR head too, so the pin rides the ssh call (ar-11821).
+  WT_NEW_CMD= run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus --base abc -c /abs/game
+  assert_success
+  assert_called "exec env 'WT_NEW_CMD=' 'wt' 'new' '--detach' '-c' '/abs/game' '--base' 'abc'  <<none"
   echo 255 > "$NOTES_FIXTURE/ssh.rc"
   run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
   assert_failure
@@ -466,8 +522,6 @@ wp_main'"
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
-  # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local o="$SANDBOX/origin.git" w="$HOME/.worktrees/r-agent-1" gitc=(git -c user.email=t@t -c user.name=t)
   git init -q --bare "$o"
@@ -517,8 +571,6 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
-  # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local i
   for i in 1 2 3 4 5 6; do printf '{"target":"lab/s%s:1","cwd":"%s/s%s"}\n' "$i" "$SANDBOX" "$i"; done > "$SANDBOX/panel.jsonl"
@@ -545,24 +597,24 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 }
 
 @test "wp_wait reads a row's live processes where the session runs: its checkout's and its claude's, alone or shared, and the newest gate log (ar-7461)" {
-  # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its gate-and-land.sh ran: no process check read a worker.
+  # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its local gate ran: no process check read a worker.
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local w="$HOME/.worktrees/r-agent-1" gate snap="$SANDBOX/snap"
   mkdir -p "$w/Logs" "$SANDBOX/away"
   git -C "$w" init -q
   # The gate says it runs through a fifo, so the test reads it after its exec, with no delay or poll.
-  printf 'echo up > "$READY"\nsleep 30\n' > "$w/gate-and-land.sh"
+  printf 'echo up > "$READY"\nsleep 30\n' > "$w/suite.sh"
   mkfifo "$SANDBOX/ready"
   touch -d '-3 min' "$w/Logs/gate.txt"
-  (cd "$w" && READY="$SANDBOX/ready" exec -a x bash gate-and-land.sh 12) >/dev/null 2>&1 3>&- &
+  (cd "$w" && READY="$SANDBOX/ready" exec -a x bash suite.sh 12) >/dev/null 2>&1 3>&- &
   gate=$!
   assert_equal "$(timeout 10 cat "$SANDBOX/ready")" up
   proc_snapshot "$snap"
   local me='{"target":"lab/a:1","cwd":"'"$w"'"}'
   run wp_wait "$w" 0 lab/a:1 "$me" "$snap"
   assert_success
-  assert_equal "$(jq -c '[.alone, .log_min, (.procs[] | select(.[0] == '"$gate"') | .[2])]' <<<"$output")" '[true,3,"x gate-and-land.sh 12 "]'
+  assert_equal "$(jq -c '[.alone, .log_min, (.procs[] | select(.[0] == '"$gate"') | .[2])]' <<<"$output")" '[true,3,"x suite.sh 12 "]'
   assert_equal "$(jq -r '.procs[] | select(.[0] == '"$gate"') | .[1] | type' <<<"$output")" number
   # its claude's child counts from any directory; a checkout another row shares, or none, is not alone
   run wp_wait "$SANDBOX/away" "$BASHPID" lab/a:1 "$me" "$snap"
@@ -577,8 +629,6 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 @test "wp_git reads a clone whose only remote is forgejo as it reads origin (ar-11283)" {
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local w="$SANDBOX/r" g=(git -C "$SANDBOX/r" -c user.email=t@t -c user.name=t)
@@ -600,8 +650,6 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 @test "wp_git in a submodule: a pin behind origin/master that the superproject pins counts ahead 0 (ar-2445)" {
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   load '../helpers/submodule'

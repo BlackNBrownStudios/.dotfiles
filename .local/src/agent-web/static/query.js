@@ -221,6 +221,8 @@ function queryStale(pred) {
 // shipped count, which these caches do not move.
 const TASK_CACHES = ["queue", "inbox", "queue-candidates", "board"];
 const FLOW_CACHES = [...TASK_CACHES, "queue-verdict"];
+// The review and active stages' on-a-PR rows also read the PR store (tasks.rs `reads_prs`).
+const PR_STAGE_CACHES = [...TASK_CACHES, "pr-store"];
 // The server caches (cache.rs names, the SSE `ready` event's `of`) each read's answer is made from:
 // a cache that landed a refresh marks only the keys made from it stale.
 const QUERY_READY = {
@@ -233,6 +235,8 @@ const QUERY_READY = {
   "/api/projects": ["projects"],
   "/api/board": ["queue", "board", "board-stats"],
   "/api/tasks": TASK_CACHES,
+  "/api/tasks/review": PR_STAGE_CACHES,
+  "/api/tasks/active": PR_STAGE_CACHES,
   "/api/alerts": ["alerts", "infra"],
   "/api/costs": ["costs"],
   "/api/schedules": ["schedules", "alerts", "infra"],
@@ -279,10 +283,11 @@ const QUERY_READY = {
   "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],
-  "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "flow-counts", "home"],
+  "/api/opening": ["providers", "infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "home"],
   "/api/home/waiting": ["home", "infra", "queue", "queue-stats", "board"],
   "/api/agents": ["agents"],
   "/api/queue/history": ["item-history"],
+  "/api/task/page": ["task-page"],
 };
 // A stage's list (`/api/tasks/<stage>`, Flow's tables) is the task list narrowed, made from its caches.
 const queryMadeOf = (k) => QUERY_READY[k] || (k.startsWith("/api/tasks/") ? QUERY_READY["/api/tasks"] : []);

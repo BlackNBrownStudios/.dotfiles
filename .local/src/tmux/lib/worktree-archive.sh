@@ -71,7 +71,7 @@ cmd_archive() {
   main=$(main_checkout "$path") || { panel_fail "kept $name: cannot resolve its repo"; return 2; }
   repo=$(panel_session_name "$main")
   lock=$(wt_archive_lock "$repo")
-  wt_lock "$lock" || { panel_fail "kept $name: another archive or revive of $repo is running"; return 2; }
+  agent-core wt lock "$lock" || { panel_fail "kept $name: another archive or revive of $repo is running"; return 2; }
   wt_archive_refs_clear "$main"
   wt_archive_tree "$path" "$main" "$repo"
   rc=$?
@@ -160,7 +160,7 @@ wt_archive_tree() {
   # lock was refused above, and wt's own hold comes off here.
   git -C "$main" worktree unlock "$path" 2>/dev/null || :
   out=$(git -C "$main" worktree remove --force "$path" 2>&1) ||
-    { wt_hold "$path"; panel_fail "kept $name (bundle kept at $file): git worktree remove refused: $out"; return 2; }
+    { agent-core wt hold "$path"; panel_fail "kept $name (bundle kept at $file): git worktree remove refused: $out"; return 2; }
   [ -z "$branch" ] || git -C "$main" branch -D "$branch" >/dev/null 2>&1 || :
   printf 'archived %s to %s\n' "$name" "$file"
 }
@@ -185,7 +185,7 @@ cmd_bundle_state() {
   [ -n "$ref" ] || { printf 'unknown\tnot a wt archive\n'; return 2; }
   case "$ref" in "$WT_ARCHIVE_REFS"/branch/*) branch=${ref#"$WT_ARCHIVE_REFS"/branch/} ;; esac
   lock=$(wt_archive_lock "$repo")
-  wt_lock "$lock" || { printf 'unknown\tan archive or revive of %s is running\n' "$repo"; return 2; }
+  agent-core wt lock "$lock" || { printf 'unknown\tan archive or revive of %s is running\n' "$repo"; return 2; }
   wt_archive_refs_clear "$main"
   if git -C "$main" fetch -q "$file" "+$ref:$ref" 2>/dev/null &&
     head=$(git -C "$main" rev-parse --verify "$ref^" 2>/dev/null); then
@@ -239,11 +239,11 @@ wt_revive_bundle() {
   case "$ref" in "$WT_ARCHIVE_REFS"/branch/*) branch=${ref#"$WT_ARCHIVE_REFS"/branch/} ;; esac
   lock="$WT_LOCK_DIR/new-$repo.lock"
   alock=$(wt_archive_lock "$repo")
-  wt_lock "$lock" || panel_die "already preparing a worktree for $repo"
-  wt_lock "$alock" || { rm -f "$lock"; panel_die "an archive or revive of $repo is running"; }
+  agent-core wt lock "$lock" || panel_die "already preparing a worktree for $repo"
+  agent-core wt lock "$alock" || { rm -f "$lock"; panel_die "an archive or revive of $repo is running"; }
   # shellcheck disable=SC2064 # expand now: these are local, and gone by the time EXIT fires
   trap "wt_archive_refs_clear $(printf '%q' "$main"); rm -f $(printf '%q %q' "$lock" "$alock")" EXIT
-  ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
+  ! agent-core wt slot-claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
   wt_archive_refs_clear "$main"
   git -C "$main" fetch -q "$file" "+$ref:$ref" || panel_die "cannot fetch from $file"
   snap=$(git -C "$main" rev-parse --verify "$ref^{commit}") && base=$(git -C "$main" rev-parse --verify "$snap^") ||
@@ -261,7 +261,7 @@ wt_revive_bundle() {
   host_creds git -C "$path" restore --source="$snap" --worktree -- . || panel_warn "could not put back the uncommitted work; it is commit $snap"
   touch -- "$file"
   agent-core wt heal-submodule-urls "$path"
-  wt_hold "$path"
+  agent-core wt hold "$path"
   printf 'revived %s from %s on %s\n' "$name" "$file" "${branch:-a detached HEAD}"
 }
 # Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

@@ -106,10 +106,7 @@ impl Land {
             ("sup", sup),
             ("review", c.review.clone()),
             ("itemplan", c.of("plan")),
-            (
-                "dups",
-                crate::var_or("AGENT_LAND_DUPS_REPOS", tree::DUPS_REPOS),
-            ),
+            ("dups", tree::DUPS_REPOS.to_string()),
             ("pending", k.pending_poll.to_string()),
             ("firsttries", k.first_run_tries.to_string()),
             ("queued", k.queued_poll.to_string()),
@@ -121,7 +118,7 @@ impl Land {
             ("ovfetch", ov.fetch_timeout),
             ("queuepoll", k.queue_poll.to_string()),
             ("redwait", k.red_main_wait.to_string()),
-            ("tempfail", crate::EX_TEMPFAIL.to_string()),
+            ("tempfail", fleet_base::EX_TEMPFAIL.to_string()),
             ("method", c.method.clone()),
             ("admin", (if self.admin { " --admin" } else { "" }).into()),
             ("mtries", MIRROR_TRIES.to_string()),
@@ -254,11 +251,11 @@ mod tests {
 
     #[test]
     fn a_dry_run_says_every_step_in_order_and_runs_none() {
-        let c = crate::test_util::calls::Script::new();
+        let c = fleet_base::test_util::calls::Script::new();
         c.ok("store json-watch", "");
         let mut l = super::super::tests::scripted(&c, "");
         l.c.item = "ship".into();
-        l.c.it = crate::json::parse(r#"{"row":"dotfiles:ship it"}"#).unwrap();
+        l.c.it = fleet_base::json::parse(r#"{"row":"dotfiles:ship it"}"#).unwrap();
         l.set_row();
         (l.c.plan, l.c.phase) = ("/x/p.md".into(), "6. agent-land".into());
         let out = l.dry_lines().unwrap();
@@ -299,7 +296,7 @@ mod tests {
         // the one call is the watch read, which writes nothing
         assert_eq!(c.log(), ["agent-queue store json-watch"]);
         // an item with a plan: says the loose gate, unless the landing is --partial
-        l.c.it = crate::json::parse(r#"{"row":"dotfiles:ship it","plan":"/x/p.md"}"#).unwrap();
+        l.c.it = fleet_base::json::parse(r#"{"row":"dotfiles:ship it","plan":"/x/p.md"}"#).unwrap();
         let out = l.dry_lines().unwrap();
         assert!(
             out.iter()

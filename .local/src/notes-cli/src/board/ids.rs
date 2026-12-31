@@ -122,13 +122,8 @@ pub(super) fn rows_by_id(
 /// an id the open board may not list: a row aimed at a later release, or one closed into
 /// another (`dup`), which the caller follows to the row that owns the work now.
 pub fn print_ids(ids: &[String]) -> Result<i32> {
-    #[derive(serde::Serialize)]
-    struct IdFeed {
-        today: String,
-        rows: Vec<FeedRow>,
-    }
     let today = Local::now().date_naive();
-    let feed = IdFeed {
+    let feed = agent_core::board_feed::IdFeed {
         today: today.format("%Y-%m-%d").to_string(),
         rows: id_rows::rows_with_ids(ids, today)?,
     };
@@ -247,7 +242,7 @@ fn project_part(
         );
         let closed = if done_days.is_none() { &done } else { &sheet };
         let closed_of = (closed.iter().chain(&rolled))
-            .filter(|r| r.r#type.as_deref() != Some("epic"))
+            .filter(|r| !agent_core::rows::is_epic(r.r#type.as_deref()))
             .flat_map(|r| r.tags.iter().filter_map(|t| t.strip_prefix("of/")))
             .map(str::to_lowercase)
             .collect();

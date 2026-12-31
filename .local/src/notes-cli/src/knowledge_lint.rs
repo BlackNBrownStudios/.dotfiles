@@ -21,7 +21,7 @@ use crate::knowledge_registry::{self as registry, Registry};
 use crate::knowledge_retired::{self as retired, List};
 use agent_core::paths::expand_home;
 use anyhow::Result;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 
 /// Two titles whose words overlap by at least this share are near-duplicates.
@@ -111,55 +111,85 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
         report.articles += 1;
         let rel = format!("{}.md", config::wikilink(&p.root, &f));
         let content = fs::read_to_string(&f).unwrap_or_default();
-        let fm = frontmatter(&content);
         let domain = reg.as_ref().and_then(|r| r.find(&p.knowledge, &f));
         for (class, line) in file_classes(&f, &rel, &content, domain.is_none()) {
             report.class(class).push(line);
         }
-        let missing: Vec<&str> = match &fm {
-            None => vec!["frontmatter"],
-            Some(fm) => REQUIRED
-                .iter()
-                .copied()
-                .filter(|k| fm.get(*k).is_none_or(|v| v.is_empty() || v == "[]"))
-                .collect(),
-        };
-        if !missing.is_empty() {
-            report
-                .class("no_frontmatter")
-                .push(format!("{rel}: missing {}", missing.join(", ")));
-        }
-        if let Some(tags) = fm.as_ref().and_then(|fm| fm.get("tags")) {
-            for t in list_tags(tags).into_iter().filter(|t| !vocab.contains(t)) {
-                report.class("unknown_tag").push(format!("{rel}: `{t}`"));
-            }
-        }
+        frontmatter_findings(&rel, &content, &vocab, &mut report);
         let title = title_of(&f, &content);
         if let Some(d) = domain {
-            if let Some(why) = kind_violation(d, &title, &content, &core) {
-                let class = if d.kind() == registry::Kind::Core {
-                    "core_no_canonical"
-                } else {
-                    "project_restates_core"
-                };
-                report.class(class).push(format!("{rel}: {why}"));
-            }
+            kind_finding(&rel, &title, &content, d, &core, &mut report);
         }
-        for h in gone.stale(&content) {
-            let class = match h.retired.kind {
-                retired::Kind::Host => "retired_host",
-                retired::Kind::Command => "retired_command",
-            };
-            report.class(class).push(format!(
-                "{rel}:{}: `{}` {}",
-                h.line, h.retired.name, h.retired.why
-            ));
-        }
+        retired_findings(&rel, &content, gone, &mut report);
         titles.push((rel, title_words(&title)));
     }
 
     doc_classes(p, reg.as_ref(), &mut report);
+    near_duplicates(&titles, &mut report);
 
+    let broken = broken_links(p, project_map::cached().as_deref())?;
+    report.class("broken_link").extend(broken);
+    Ok(report)
+}
+
+/// Files a page's missing required frontmatter keys and tags outside the vocabulary.
+fn frontmatter_findings(rel: &str, content: &str, vocab: &HashSet<String>, report: &mut Report) {
+    let fm = frontmatter(content);
+    let missing: Vec<&str> = match &fm {
+        None => vec!["frontmatter"],
+        Some(fm) => REQUIRED
+            .iter()
+            .copied()
+            .filter(|k| fm.get(*k).is_none_or(|v| v.is_empty() || v == "[]"))
+            .collect(),
+    };
+    if !missing.is_empty() {
+        report
+            .class("no_frontmatter")
+            .push(format!("{rel}: missing {}", missing.join(", ")));
+    }
+    if let Some(tags) = fm.as_ref().and_then(|fm| fm.get("tags")) {
+        for t in list_tags(tags).into_iter().filter(|t| !vocab.contains(t)) {
+            report.class("unknown_tag").push(format!("{rel}: `{t}`"));
+        }
+    }
+}
+
+/// Files a page that breaks its domain's kind rule.
+fn kind_finding(
+    rel: &str,
+    title: &str,
+    content: &str,
+    d: &registry::Domain,
+    core: &HashSet<String>,
+    report: &mut Report,
+) {
+    if let Some(why) = kind_violation(d, title, content, core) {
+        let class = if d.kind() == registry::Kind::Core {
+            "core_no_canonical"
+        } else {
+            "project_restates_core"
+        };
+        report.class(class).push(format!("{rel}: {why}"));
+    }
+}
+
+/// Files each retired host or command a page still names.
+fn retired_findings(rel: &str, content: &str, gone: &List, report: &mut Report) {
+    for h in gone.stale(content) {
+        let class = match h.retired.kind {
+            retired::Kind::Host => "retired_host",
+            retired::Kind::Command => "retired_command",
+        };
+        report.class(class).push(format!(
+            "{rel}:{}: `{}` {}",
+            h.line, h.retired.name, h.retired.why
+        ));
+    }
+}
+
+/// Files each pair of page titles that share enough words to read as one topic.
+fn near_duplicates(titles: &[(String, BTreeSet<String>)], report: &mut Report) {
     for (i, (a, wa)) in titles.iter().enumerate() {
         for (b, wb) in &titles[i + 1..] {
             if wa.len() < 2 || wb.len() < 2 {
@@ -174,10 +204,6 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
             }
         }
     }
-
-    let broken = broken_links(p, project_map::cached().as_deref())?;
-    report.class("broken_link").extend(broken);
-    Ok(report)
 }
 
 /// The words of `text` trimmed of the quoting and punctuation around a path or page name.
@@ -543,21 +569,7 @@ mod tests {
             write(&checkout, f, "# doc\n");
         }
         let git = |args: &[&str]| {
-            // A pre-commit hook exports these; left set, they aim git at the real repo.
-            let ok = std::process::Command::new("git")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .arg("-C")
-                .arg(&checkout)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&checkout, args);
         };
         git(&["init", "-q"]);
         git(&["add", "."]);

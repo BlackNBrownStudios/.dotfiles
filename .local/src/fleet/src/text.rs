@@ -1,8 +1,9 @@
 //! Shell idioms the ported bash read by, one copy for every tool: `$(cat f)`, the `none` an empty
 //! list prints, `grep -F` in bytes ([`find`]), a shell text read without its comments
-//! ([`uncomment`]), `[[:space:]]` ([`blank`]), a name byte ([`ident`]), awk's records, a lab
-//! page's stage tag ([`head_tag`]) and `echo` to a reader that may close early ([`say`]).
+//! ([`uncomment`]), a name byte ([`ident`]), awk's records, a lab page's stage tag ([`head_tag`])
+//! and `echo` to a reader that may close early ([`say`]).
 
+use fleet_base::clock::c_space;
 use std::io::Write;
 use std::path::Path;
 
@@ -68,7 +69,7 @@ pub fn uncomment(text: &[u8]) -> Vec<u8> {
 
 /// The code part of one line, or None for a whole comment line.
 fn code_of(line: &[u8]) -> Option<&[u8]> {
-    if line.iter().find(|b| !blank(**b)) == Some(&b'#') {
+    if line.iter().find(|b| !c_space(**b)) == Some(&b'#') {
         return None;
     }
     let mut quote = 0u8;
@@ -87,7 +88,7 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
             }
         } else if c == b'"' || c == b'\'' {
             quote = c;
-        } else if c == b'#' && i > 0 && blank(line[i - 1]) {
+        } else if c == b'#' && i > 0 && c_space(line[i - 1]) {
             return Some(&line[..i]);
         }
         i += 1;
@@ -95,9 +96,19 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
     Some(line)
 }
 
+/// The first N bytes of S (a sha's short form, bash's `${s:0:N}`), all of S when shorter.
+pub fn prefix(s: &str, n: usize) -> &str {
+    s.get(..n).unwrap_or(s)
+}
+
+/// S without one leading C, bash's `${s#C}`: a version without its `v`, a tag without its `#`.
+pub fn unprefix(s: &str, c: char) -> &str {
+    s.strip_prefix(c).unwrap_or(s)
+}
+
 /// `blank` on a char: awk's `[[:space:]]`, jq's `\s`.
 pub fn is_space(c: char) -> bool {
-    c.is_ascii() && blank(c as u8)
+    c.is_ascii() && c_space(c as u8)
 }
 
 /// `text` on stdout as the verb goes, so a later exit keeps what was said; a reader that closed early
@@ -107,24 +118,12 @@ pub fn say(text: impl AsRef<[u8]>) {
     let _ = out.write_all(text.as_ref()).and_then(|()| out.flush());
 }
 
-/// POSIX `[[:space:]]` in the C locale: space, tab, newline, vertical tab, form feed, carriage return.
-pub fn blank(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 /// `[A-Za-z0-9_]`: a byte a shell or C name goes on with.
 pub fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// The string, or `-` for an empty one.
-pub fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
-    }
-}
+pub use agent_core::fmt::dash;
 
 /// What follows the first `/`: a branch without its remote, a tmux target without its server.
 pub fn after_slash(s: &str) -> &str {
@@ -152,6 +151,15 @@ pub fn records(text: &str) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefix_and_unprefix_cut_as_bash_did() {
+        assert_eq!(prefix("1234567890abcdef", 10), "1234567890");
+        assert_eq!(prefix("abc", 10), "abc");
+        assert_eq!(unprefix("v1.2.0", 'v'), "1.2.0");
+        assert_eq!(unprefix("1.2.0", 'v'), "1.2.0");
+        assert_eq!(unprefix("#urgent", '#'), "urgent");
+    }
 
     #[test]
     fn or_none_and_cat_read_as_the_shell_did() {

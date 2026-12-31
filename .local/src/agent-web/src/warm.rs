@@ -123,6 +123,8 @@ pub(crate) async fn rest(s: Shared) {
     );
     step!(s, "inbox", s.inbox.gathered());
     step!(s, "feed", feed::kept(&s, None));
+    // Flow's review and active stages wait on it when cold: the PR store read, 4 s (2026-12-30).
+    step!(s, "pr-store", tasks::kept_prs());
     step!(s, "epics", epics::chains());
     step!(s, "stages", stages::current());
     step!(s, "jobs", s.jobs.get(jobs::JobsQuery::default()));
@@ -150,9 +152,8 @@ pub(crate) async fn rest(s: Shared) {
 mod tests {
     use super::*;
 
-    /// Every read whose cold open waited seconds is kept across a restart: P6 of the load-times
-    /// plan found Costs at 18 s, Worklog at 16 s and Settings at 7 s after each landing, and
-    /// ar-8373 Coverage at 5.4 s.
+    /// Every read whose cold open waited seconds is kept across a restart: Costs took 18 s,
+    /// Worklog 16 s, Settings 7 s and Coverage 5.4 s after each landing.
     #[test]
     fn the_slow_reads_are_kept_across_a_restart() {
         let dir = std::env::temp_dir().join(format!("agent-web-kept-list-{}", std::process::id()));

@@ -700,7 +700,7 @@ async fn a_body_past_the_audit_limit_is_refused() {
 
 #[test]
 fn a_write_body_with_a_field_the_route_does_not_take_is_refused() {
-    // A mistyped field used to fall back to its default and run anyway.
+    // A mistyped field is refused, not run with its default.
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","txet":"hi"}"#).is_err());
     // What the pages send still parses (static/app.js, waiting.js, home.js).
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","key":"Escape"}"#).is_ok());
@@ -1046,8 +1046,8 @@ mod phone_routes {
 
     #[tokio::test]
     async fn a_session_action_has_one_write_path_the_action_table() {
-        // The old second path always sent a blank account, which every row but move refused
-        // ("park takes no param 'account'"), and confirmed for the page whatever the row asks.
+        // A second write path would send a blank account, which every row but move refuses
+        // ("park takes no param 'account'"), and would confirm for the page whatever the row asks.
         let (app, cookie) = app(None, "ok");
         let own = [("cookie", cookie.as_str()), ("origin", BASE)];
         for a in hub_core::session_actions::Action::ALL {
@@ -1334,11 +1334,11 @@ mod hosts {
         )
         .await
         .2;
-        // The Overview's one tab is the switcher's marked link, so its button is not listed twice.
+        // The site switcher names Overview; its opening page has a Home button.
         assert!(front.contains(
             r#"<a class="kb-site" href="https://kblab.example" aria-current="true">Overview</a>"#
         ));
-        assert!(front.contains(r#"id="tab-kblab" hidden>"#));
+        assert!(front.contains(r#"id="tab-kblab">Home</button>"#));
     }
 
     #[tokio::test]
@@ -1461,6 +1461,7 @@ mod action_audit;
 mod handoff;
 mod health;
 mod kept_probe;
+mod opening;
 mod refusals;
 mod viewers;
 mod warm_list;

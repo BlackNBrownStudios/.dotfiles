@@ -68,7 +68,7 @@ make_placeholder_tree() {
 @test "a recycle removes srt placeholders, so the next session starts on a clean status" {
   make_placeholder_tree
   WT_SRT_MASKS=$MASKS
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   run git -C "$WT" status --porcelain --untracked-files=all
   assert_output ''

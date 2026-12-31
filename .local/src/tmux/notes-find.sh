@@ -20,7 +20,6 @@
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 
-NOTES_BIN="${NOTES_BIN:-notes}"
 NOTES_FIND_LIMIT=50
 NOTES_FIND_VAULT="${NOTES_FIND_VAULT:-$HOME/.notes/}"
 
@@ -30,7 +29,7 @@ NOTES_FIND_VAULT="${NOTES_FIND_VAULT:-$HOME/.notes/}"
 cmd_rows() {
   local q="${1:-}"
   [[ -z "${q// /}" ]] && return 0
-  "$NOTES_BIN" find -n "$NOTES_FIND_LIMIT" -- "$q" 2>/dev/null |
+  notes find -n "$NOTES_FIND_LIMIT" -- "$q" 2>/dev/null |
     awk -F'\t' -v vault="$NOTES_FIND_VAULT" -v b="$C_BOLD" -v d="$C_DIM" -v o="$C_OFF" '
       NF >= 5 {
         dir = $1
@@ -54,7 +53,7 @@ cmd_preview() {
 # --- Picker -------------------------------------------------------------------
 cmd_pick() {
   panel_need fzf
-  panel_need "$NOTES_BIN"
+  panel_need notes
 
   panel_fzf_opts
   panel_fzf_table

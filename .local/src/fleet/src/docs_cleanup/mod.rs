@@ -8,7 +8,8 @@
 //!
 //! Deterministic: no model runs here. It writes tonight's baseline to the inbox ([`counts`]: skill
 //! drift over the skills and the global docs, restated instructions, the size of every lessons
-//! file and its open correction chains, the knowledge lint; [`stock`] scans the repos' copy stock),
+//! file and its open correction chains, the knowledge lint; [`stock`] scans the repos' copy stock
+//! and lists their docs over a cap, whose pass takes the largest),
 //! and for each area with drift and no pass already open it files one pass that runs the
 //! docs-cleanup skill on that area of the baseline, under the slug `docs-cleanup-pass-<area>`
 //! ([`areas`]). Only the board fills the queue (QUEUE.md "Admission"), so each pass is a board row
@@ -29,6 +30,7 @@ mod bench;
 mod counts;
 mod stock;
 
+use fleet_base::stdout_of;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,12 +87,12 @@ pub fn run(args: &[String]) -> i32 {
 
 impl Night {
     fn new(dry: bool) -> Result<Night, String> {
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         let inbox = crate::env_set("AGENTCTL_INBOX")
             .map(PathBuf::from)
             .unwrap_or_else(|| Path::new(&home).join(".local/state/agentctl/docs-cleanup"));
         let now = agent_core::now();
-        let stamp = crate::clock::local_day(now).replace('-', "");
+        let stamp = fleet_base::clock::local_day(now).replace('-', "");
         let dir = inbox.join(&stamp);
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         Ok(Night {
@@ -99,7 +101,7 @@ impl Night {
             inbox,
             dir,
             stamp,
-            here: crate::front::local()?.join("bin"),
+            here: fleet_base::checkout::local()?.join("bin"),
             starved_s: STARVED_NIGHTS * 86_400,
             now,
         })
@@ -180,21 +182,13 @@ fn to_files(cmd: &mut Command, out: &Path, err: Option<&Path>) -> i32 {
         },
     };
     cmd.stdin(Stdio::null()).stdout(o).stderr(e);
-    crate::status(cmd).map_or(127, crate::rc_of)
-}
-
-/// A command's stdout as `$(cmd 2>/dev/null)` reads it: trailing newlines dropped, and None when it
-/// exits non-zero or cannot start.
-fn stdout_of(cmd: &mut Command) -> Option<String> {
-    cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    let (rc, out) = crate::code_and_out(cmd);
-    (rc == 0).then(|| out.trim_end_matches('\n').to_string())
+    fleet_base::status(cmd).map_or(127, crate::rc_of)
 }
 
 /// `jq -e .` on a file: it holds JSON whose value is not null or false.
-fn json_file(p: &Path) -> Option<crate::json::Value> {
-    use crate::json::Value;
-    match crate::json::parse(&std::fs::read_to_string(p).ok()?)? {
+fn json_file(p: &Path) -> Option<fleet_base::json::Value> {
+    use fleet_base::json::Value;
+    match fleet_base::json::parse(&std::fs::read_to_string(p).ok()?)? {
         Value::Null | Value::Bool(false) => None,
         v => Some(v),
     }
@@ -203,8 +197,11 @@ fn json_file(p: &Path) -> Option<crate::json::Value> {
 /// `jq -r '.k // empty'` on a JSON text: the value as text, empty when it is missing, null or
 /// false, or the text is not JSON.
 fn json_field(text: &str, k: &str) -> String {
-    use crate::json::Value;
-    match crate::json::parse(text).as_ref().and_then(|v| v.get(k)) {
+    use fleet_base::json::Value;
+    match fleet_base::json::parse(text)
+        .as_ref()
+        .and_then(|v| v.get(k))
+    {
         None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
         Some(v) => v.text(),
     }

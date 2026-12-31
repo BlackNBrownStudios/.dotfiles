@@ -3,10 +3,12 @@
 # (.local/bin/agent-queue -> ../src/target/release/agent-queue, the fleet crate's front). Stow
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
-# ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
-# build) borrow them (crate_borrow).
+# ready checks them. tests/fail-before.sh borrows them from the base's own build (crate_borrow; `wt new`
+# borrows from the main checkout with its Rust twin, deploy::stow::crate_borrow).
 # crate_target is the one bash home of the link's shape (shape-grow reads it at a ref, in Python: RUST_FRONT).
 # Sourcing it has no side effects; the installer, which runs before the stow, sources it from the checkout.
+# crate_target, is_crate_link, crate_link_builds and bin_crate are the bootstrap twin of fleet's deploy/stow.rs, the
+# one copy every built tool uses; deploy/tests.rs (the_bootstrap_crate_links_answer_as_stow_rs_does) holds them equal.
 
 # crate_target <link text> -> succeeds when a .local/bin link's text points into a crate's release build, in
 # whichever dir under .local its target/ sits. A pull runs the script from before the merge, so it must know a
@@ -137,17 +139,43 @@ bin_build_dir() {
   if m=$(bin_crate "$1" "$3"); then printf '%s\n' "$1/$m"; else printf '%s\n' "$2"; fi
 }
 
-# bin_path <checkout> <source dir, relative> <bin> -> the binary a build of <bin> in <source dir> leaves: in
-# the workspace's one target for a member, in the crate's own for one outside it (timebox)
-bin_path() {
-  if ws_member "$1" "${2##*/}"; then
-    printf '%s\n' "$1/.local/src/target/release/$3"
-  else
-    printf '%s\n' "$1/$2/target/release/$3"
-  fi
+# bin_path <checkout> <source dir, relative> <bin> -> the binary a build of <bin> in <source dir> leaves: every
+# crate is a workspace member (timebox joined, ar-12375), so the workspace's one target
+bin_path() { printf '%s\n' "$1/.local/src/target/release/$3"; }
+
+# rust_paths <checkout> <rev> -> every tracked path a crate is built from at <rev>, one a line: each crate dir, and the
+# outside inputs tests/rust-inputs.txt lists (integ/tree_scans.bats keeps it whole); fails when <rev> has no such list.
+# The workspace root is no crate dir: it holds every bash tool and doc too, and that list names its manifest and lock.
+rust_paths() {
+  local inputs
+  inputs=$(git -C "$1" show "$2:tests/rust-inputs.txt" 2>/dev/null) || return 1
+  git -C "$1" ls-tree -r --name-only "$2" -- .local/src/ | sed -n 's|^\(\.local/src/.*\)/Cargo\.toml$|\1|p'
+  awk '!/^#/ && NF > 1 && $2 !~ /^tests\// { sub(/\/$/, "", $2); print $2 }' <<<"$inputs"
 }
 
-# ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
-# Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
-ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }
+# build_paths <checkout> <rev> -> the files that say how <rev>'s deploy build is made, one a line: the paths main-bins.yml
+# runs on in a pull request (none before that workflow).
+build_paths() {
+  git -C "$1" show "$2:.github/workflows/main-bins.yml" 2>/dev/null |
+    sed -n '/^  pull_request:/,/^[a-z]/ { s|/\*\*$||; s|^      - ||p; }' || :
+}
+
+# deploy_key <checkout> <rev> -> the name of the deploy build of <rev> for this kind of machine (main-bins.yml's
+# artifact is deploy-bin-<key>): a hash of the OS and architecture and the git id of every file the build reads, and of
+# those that say how it is built, so two commits with the same Rust share one build. Fails with rust_paths.
+deploy_key() {
+  local p list paths=()
+  list=$(rust_paths "$1" "$2" && build_paths "$1" "$2") || return 1
+  while IFS= read -r p; do [ -z "$p" ] || paths+=("$p"); done <<<"$list"
+  { uname -sm; git -C "$1" ls-tree -r "$2" -- "${paths[@]}"; } | git hash-object --stdin
+}
+
+# deploy_runs <owner/repo> <key> -> "<run id> <commit>" of each run holding deploy-bin-<key>, newest first. Only a run of
+# the repo's main or its merge queue: any pull request's, a fork's too, can upload an artifact by this name. A queue run
+# can still be of a commit that never reached main, so a caller checks the commit. Fails as gh does.
+deploy_runs() {
+  timeout 60 gh api "repos/$1/actions/artifacts?name=deploy-bin-$2&per_page=30" --jq '.artifacts[]
+    | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)
+    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"'
+}
 # Rust or bash: Bash: bootstrap, the installer sources it before the stow, and autopull and dotfiles-deploy use it to build and link the crate fronts that do not exist yet | carried by: stays | system: dispatch

@@ -5,7 +5,7 @@
 //! lookup over the same index, and `tests/fixtures/project-names.tsv` is read by a test of each,
 //! so the two cannot diverge. The index order and lookup rule: `docs/operations/release-state.md`,
 //! "Project identity".
-// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
 
 use serde_json::{Map, Value};
@@ -373,6 +373,16 @@ impl Registry {
     /// than `default`), not another spelling of one. The same test as `project_known`.
     pub fn known(&self, name: &str) -> bool {
         self.index.get(&name.to_lowercase()).map(String::as_str) == Some(name)
+    }
+
+    /// The checkout paths the `paths` section registers, as written.
+    pub fn checkout_paths(&self) -> Vec<String> {
+        self.raw
+            .get("paths")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|m| m.keys().cloned())
+            .collect()
     }
 
     /// The project keys the `paths` section names, sorted and unique.
@@ -1433,7 +1443,7 @@ mod tests {
     }
 
     /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name` (a wrapper of
-    /// `agent-core project for-path` since P177), built as real git trees and answered by
+    /// `agent-core project for-path`), built as real git trees and answered by
     /// `project_for_path`. The worktree root goes in as an argument, so no test mutates the
     /// process environment.
     #[test]
@@ -1479,7 +1489,7 @@ mod tests {
             let got = reg.project_under(p, wt.to_str().unwrap());
             assert_eq!(got, *want, "project_for_path on {p}");
         }
-        // negative control: the basename rule this replaces in agent-panel names a worktree by
+        // negative control: the basename rule names a worktree by
         // its own directory, which is the drift (`platform-agent-9` read `platform`).
         assert_ne!(
             bare_name(repos.join("mono-wt-junk").to_str().unwrap()),

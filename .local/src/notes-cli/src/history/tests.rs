@@ -11,49 +11,16 @@ fn repo(tag: &str) -> PathBuf {
 }
 
 fn run_git(root: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{args:?}: {out:?}");
+    agent_core::git_fixture::git(root, args);
 }
 
 /// Commit the whole tree as `host` would, at `at` (an RFC 3339 time).
 fn sync(root: &Path, host: &str, at: &str) {
     run_git(root, &["add", "-A"]);
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args([
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            &format!("{host} store-sync now"),
-        ])
-        .env("GIT_AUTHOR_DATE", at)
-        .env("GIT_COMMITTER_DATE", at)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
+    let msg = format!("{host} store-sync now");
+    let mut c =
+        agent_core::git_fixture::command(root, &["commit", "-q", "--allow-empty", "-m", &msg]);
+    agent_core::git_fixture::run(c.env("GIT_AUTHOR_DATE", at).env("GIT_COMMITTER_DATE", at));
 }
 
 fn write(path: &Path, body: &str) {
@@ -134,6 +101,10 @@ fn the_sheets_history_gives_each_stage_once_and_ignores_another_row() {
 }
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: the queue item from queued/ to running/, as a start moves it"
+)]
 fn the_stores_history_follows_the_rows_items_through_the_queue_dirs() {
     let store = repo("queue");
     let q = store.join("queue");

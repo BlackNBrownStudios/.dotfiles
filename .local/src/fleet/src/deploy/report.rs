@@ -4,7 +4,7 @@
 use super::classify::State;
 use super::same_content;
 use agent_core::paths::tilde;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const HELP: &str = include_str!("help/dotfiles-deploy.txt");
 
@@ -23,7 +23,7 @@ const LEGEND: &str = "
              lives there first, or use --only.
   STALE   -> --apply (and --missing) removes the dangling link, once its checkout is settled.
   MISLINKED -> a link row's path (.stow-local-links) links elsewhere; --apply (and --missing)
-             points it at the row's source.
+             points it at the row's source; a shared ~/.claude entry re-shares the account homes.
   RUNTIME -> --apply moves the directory out of the checkout to where its link stood.
   UNBUILT -> `dotfiles-autopull --now ~/.dotfiles` builds it; a build that fails is reported in
              ~/.cache/dotfiles-autopull/autopull.log. --apply builds nothing. One no crate
@@ -91,6 +91,18 @@ fn parse(args: &[String]) -> Result<Args, i32> {
 
 /// dotfiles-deploy: exit 0 clean (or converged), 1 work to do (or did not converge), 2 refused.
 pub fn cli(args: &[String]) -> i32 {
+    // The two rules bash callers share with the repair, as verbs: before the work-machine refusal,
+    // since theme-switch links on a work Mac too.
+    match args.first().map(String::as_str) {
+        Some("link") => return link_verb(&args[1..]),
+        Some("stop-gone") => {
+            for p in &args[1..] {
+                super::repair::stop_gone_unit(p, "");
+            }
+            return 0;
+        }
+        _ => {}
+    }
     let a = match parse(args) {
         Ok(a) => a,
         Err(rc) => return rc,
@@ -119,6 +131,20 @@ pub fn cli(args: &[String]) -> i32 {
     i32::from(!s.findings.is_empty())
 }
 
+/// `link <link> <src>`: replace <link> with the relative link stow writes to <src> (stow::link);
+/// 1 with a line when the text cannot be worked out or the link not written, 2 on a usage error.
+fn link_verb(args: &[String]) -> i32 {
+    let [link, src] = args else {
+        eprintln!("dotfiles-deploy: usage: dotfiles-deploy link <link> <source>");
+        return 2;
+    };
+    if super::stow::link(link, src) {
+        return 0;
+    }
+    eprintln!("dotfiles-deploy: could not link {link} to {src}");
+    1
+}
+
 /// --apply: repair every finding, then re-check; 0 when it converged.
 fn apply(s: &mut State) -> i32 {
     let n = s.manifest.len();
@@ -133,7 +159,10 @@ fn apply(s: &mut State) -> i32 {
     println!("dotfiles-deploy: repairing {} path(s)", s.findings.len());
     print!("{}", diffs(s));
     println!();
-    s.apply_all();
+    if let Some(old) = s.apply_all() {
+        s.failed += reshare(&s.pub_dir);
+        wake(&old);
+    }
     s.classify();
     if s.findings.is_empty() && s.failed == 0 {
         if s.only_missing {
@@ -154,6 +183,35 @@ fn apply(s: &mut State) -> i32 {
     );
     eprint!("{}", text(s));
     1
+}
+
+/// Every account home links one hop to the file `~/.claude/<entry>` resolved to when it was
+/// shared, so a repair that moved one re-shares them in the same pass (`claude-acct link`'s
+/// share step), or their sessions run on the old file: the fleet settings without its guards.
+fn reshare(pub_dir: &str) -> usize {
+    let c = crate::acct::accounts::Ctx::new(&Path::new(pub_dir).join(".local"));
+    match crate::acct::link::share_all(&c) {
+        0 => {
+            println!("  shared    ~/.claude again with every account home (claude-acct link)");
+            0
+        }
+        n => {
+            eprintln!("  FAIL  {n} account home entr(ies) not re-shared with ~/.claude (claude-acct link)");
+            n
+        }
+    }
+}
+
+/// After the links moved (main's and every account home's), each file they resolved to before is
+/// rewritten with its own bytes, so a running session that watches it re-reads its settings
+/// through the moved link (`acct::link::wake_watchers`, ar-12459). Never a failure: the links are
+/// right either way, and a session that stays on the old file is fixed by its next start.
+fn wake(old: &[PathBuf]) {
+    for f in old {
+        if crate::acct::link::wake_watchers(f) {
+            println!("  woke      the sessions watching {}", f.display());
+        }
+    }
 }
 
 /// The diff of each MIRROR copy whose content differs, DIFF_CAP lines each.
@@ -180,7 +238,7 @@ fn diffs(s: &State) -> String {
             &f.phys,
         ])
         .stderr(std::process::Stdio::null());
-        let body = crate::output(&mut cmd)
+        let body = fleet_base::output(&mut cmd)
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
         for l in body.lines().take(DIFF_CAP) {
@@ -227,7 +285,7 @@ pub fn text(s: &State) -> String {
 
 /// The --json report: `{"deploy_paths":N,"findings":[...]}`.
 pub fn json(s: &State) -> String {
-    use crate::json::quote;
+    use fleet_base::json::quote;
     let rows: Vec<String> = s
         .findings
         .iter()

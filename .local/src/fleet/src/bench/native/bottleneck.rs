@@ -2,8 +2,6 @@
 //! fleet-waiting and pool-wait watches run. This gathers the reads; scorecard.rs shapes the rows and
 //! the trip lines.
 //!
-//! - `store bottleneck-section --now T`: the scorecard's Bottlenecks section.
-//!
 //! A pool's job-hours are the full queue waits of the jobs of completed runs created in the last 24h
 //! whatever the window, from the runner exporter's job records (github_job_queue_seconds_sum, the list
 //! fleet-bench throughput's quantiles come from). A run created earlier or still going is not in it, so
@@ -21,9 +19,8 @@ use super::io;
 use super::{conf, throughput_run};
 use crate::bench::scorecard::{self, Bottleneck, STALLED, WAITING};
 use crate::bench::{board, progress, sample, vals, watch};
-use crate::call::{whole, Call};
-use crate::json::{self, Value};
 use agent_core::prom::{self, HOSTED, W};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -163,7 +160,7 @@ fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
         format!("runners.{}", crate::hosts::short_name()),
     ];
     let held = holds.iter().find_map(|r| {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(prog)
                 .args(args)
                 .args([r.as_str(), "--no-caller"])
@@ -284,8 +281,4 @@ pub(super) fn verb(args: &[String]) -> i32 {
             2
         }
     }
-}
-
-pub(super) fn op(c: &Call) -> Option<i32> {
-    (c.op == "bottleneck-section").then(|| print(whole(c, "--now").and_then(section)))
 }

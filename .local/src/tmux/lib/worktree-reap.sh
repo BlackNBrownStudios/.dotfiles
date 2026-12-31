@@ -8,9 +8,9 @@ wt_land() {
   local path="$1" name
   [ -d "$path" ] || panel_die "no such worktree: $path"
   name="$(basename "$path")"
-  wt_to_agent_world "$name"
-  wt_ensure_session "$name" "$path" || panel_die "could not create session $name"
-  wt_focus "$name"
+  WT_SERVER=$(agent-core wt agent-world "$name" || printf %s "$WT_SERVER")
+  agent-core wt ensure-session "$name" "$path" || panel_die "could not create session $name"
+  agent-core wt focus "$name"
 }
 
 # wt_settle <path> -- after the kill and before the reap: let the killed session's processes
@@ -39,9 +39,9 @@ wt_reap() {
   local a=("$@") path rc=0
   [ "${a[0]:-}" != --after-kill ] || a=("${a[@]:1}")
   path="$(realpath "${a[0]:-$PWD}" 2>/dev/null)" || panel_die "no such path: ${a[0]:-$PWD}"
-  wt_slot_take "${path##*/}" || panel_fail "kept ${path##*/}: a wt new is preparing it" || return 1
+  agent-core wt slot-take "${path##*/}" || panel_fail "kept ${path##*/}: a wt new is preparing it" || return 1
   cmd_reap "$@" || rc=$?
-  wt_slot_drop "${path##*/}"
+  agent-core wt slot-drop "${path##*/}"
   return "$rc"
 }
 
@@ -80,7 +80,7 @@ cmd_reap() {
   # already counts edits, untracked files and unpushed commits inside submodules, so a tree it
   # calls clean is safe to remove with --force; the count is taken again right before.
   #
-  # The policy passed above, so wt_hold's lock comes off here, and a refusal puts it back: the
+  # The policy passed above, so the hold's lock comes off here, and a refusal puts it back: the
   # tree is staying. A tree that never had one fails the unlock harmlessly. Another tool's lock
   # stays on even if it appeared after the policy check, so git refuses the removal below.
   local out dirty
@@ -96,7 +96,7 @@ cmd_reap() {
       ;;
     esac
     if [ -n "$out" ]; then
-      wt_hold "$path"
+      agent-core wt hold "$path"
       panel_fail "git worktree remove refused $path: $out" || return 1
     fi
   fi
@@ -128,7 +128,7 @@ wt_repo_of_name() {
     [ -n "$main" ] || continue
     repo=$(panel_session_name "$main")
     case "$1" in "$repo"-?*) [ "${#repo}" -le "$len" ] || { best="$main" len=${#repo}; } ;; esac
-  done < <(wt_scan_repos)
+  done < <(agent-core wt scan-repos)
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
@@ -172,10 +172,10 @@ cmd_revive() {
   main=$(wt_repo_of_name "$name") || panel_die "no repo cuts worktrees named like $name"
   repo=$(panel_session_name "$main")
   wt_repo_lock "$repo"
-  ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
+  ! agent-core wt slot-claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
   remote=$(agent-core wt trunk-remote "$main") || panel_die "cannot tell which remote $main lands on"
   cause=$(host_creds repo_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
-  # A registration that outlived its directory (`rm -rf` past wt_hold) would make git refuse the
+  # A registration that outlived its directory (`rm -rf` past the hold) would make git refuse the
   # add: wt's own hold comes off and prune drops it. Another tool's lock stays, and the add fails.
   local held
   held=$(git -C "$main" worktree list --porcelain 2>/dev/null | awk -v w="worktree $path" \
@@ -198,7 +198,7 @@ cmd_revive() {
     host_creds git -C "$main" worktree add --quiet "$path" -b "$branch" "$base" >&2 || panel_die "git worktree add failed: $path"
   fi
   agent-core wt heal-submodule-urls "$path"
-  wt_hold "$path"
+  agent-core wt hold "$path"
   printf 'revived %s on %s\n' "$name" "$branch"
 }
 # Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

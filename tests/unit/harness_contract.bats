@@ -177,14 +177,14 @@ ready_map() {
 
 # fixture_map -> a map with one harness of each reader kept, to doctor in the negative controls.
 fixture_map() {
-  jq -n '{capabilities: {code_review: {why: "w"}, unity_gate: {stack: "unity", why: "w"}}, harnesses: {
+  jq -n '{capabilities: {code_review: {why: "w"}}, harnesses: {
     codex: {launcher: "codex", capabilities: [], end_classifier: "codex", resume: true, reports: {end_reason: true, tokens: true, cost: true, hard_errors: true, tests: true, effort: true},
             prices: {"gpt-6.1-sol": {input: 2, cached_input: 0.1, output: 10}}},
     "opencode-go": {launcher: "opencode", capabilities: [], end_classifier: "opencode", resume: false, reports: {end_reason: true, tokens: true, cost: true, hard_errors: false, tests: false, effort: false},
           why_not: {resume: "r", hard_errors: "h", tests: "t", effort: "f"}},
-    "lazer-reserve": {launcher: "claude-lazer", capabilities: ["code_review", "unity_gate"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
+    "lazer-reserve": {launcher: "claude-lazer", capabilities: ["code_review"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
                      why_not: {resume: "r", cost: "c"}},
-    "claude-lazer": {capabilities: ["code_review", "unity_gate"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
+    "claude-lazer": {capabilities: ["code_review"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
                      why_not: {resume: "r", cost: "c"}},
     agy: {launcher: "agy", capabilities: [], end_classifier: "agy", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
           why_not: {resume: "r", cost: "c"}}}}' > "$SANDBOX/harnesses.json"
@@ -307,9 +307,14 @@ fixture_map() {
 
 UC="$BATS_TEST_DIRNAME/../fixtures/harness-contract/use-cases.json"
 
-# has_test <file> <name> -> 0 when the bats file (repo-relative) holds a test of exactly that name that does not
-# skip unconditionally (a test that always skips proves nothing).
+# has_test <file> <name> -> 0 when the file (repo-relative) holds a test of exactly that name that does not skip
+# unconditionally (a test that always skips proves nothing): a bats @test, or in a .rs file a #[test] fn with no
+# #[ignore] between the two.
 has_test() {
+  if [[ "$1" == *.rs ]]; then
+    awk -v want="fn $2() {" '/^#\[test\]$/ {t=1; i=0; next} t && /^#\[ignore/ {i=1; next} t && $0 == want {ok=!i; exit} {t=0} END {exit !ok}' "$REPO_ROOT/$1" 2>/dev/null
+    return
+  fi
   grep -qxF "@test \"$2\" {" "$REPO_ROOT/$1" 2>/dev/null || return 1
   ! awk -v want="@test \"$2\" {" '$0 == want {f=1; next} f && /^}/ {exit} f && /^[[:space:]]+skip( |$)/ {bad=1} END {exit !bad}' "$REPO_ROOT/$1"
 }
@@ -488,4 +493,14 @@ modes_map() {
   assert_failure
   REPO_ROOT="$SANDBOX" run has_test s.bats "skips on a condition"
   assert_success
+}
+
+@test "negative control: a Rust proof counts only as a #[test] fn of that exact name with no #[ignore]" {
+  printf '#[test]\nfn proves_it() {\n}\n\n#[test]\n#[ignore]\nfn ignored() {\n}\n\nfn helper() {\n}\n' > "$SANDBOX/t.rs"
+  REPO_ROOT="$SANDBOX" run has_test t.rs proves_it
+  assert_success
+  for name in ignored helper proves; do
+    REPO_ROOT="$SANDBOX" run has_test t.rs "$name"
+    assert_failure
+  done
 }

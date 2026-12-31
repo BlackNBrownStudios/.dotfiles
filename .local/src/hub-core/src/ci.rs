@@ -206,8 +206,8 @@ pub struct Day {
     pub failed_branch: u32,
     pub cancelled: u32,
     /// `cancelled` of `runs` (here `runs` counts the cancels), to four places like `hub ci pass`,
-    /// shown beside `pass`, which leaves a cancel out: None with no run. The hourly series has no
-    /// startup failure, so a day's `bad` is `failure` and `timed_out` only.
+    /// shown beside `pass`, which leaves a cancel out: None with no run. A day's `bad` is what
+    /// `agent_core::ci::failed` calls a failure.
     pub cancelled_share: Option<f64>,
     pub local: u32,
     pub local_pass: Option<f64>,
@@ -237,7 +237,7 @@ pub fn day(infra: &Infra, midnight: i64) -> Day {
     let ok = sum(&ci, &conc("success"));
     let bad_of = |scope: Option<&str>| {
         sum(&ci, &|s| {
-            matches!(s.label("conclusion"), "failure" | "timed_out")
+            agent_core::ci::failed(s.label("conclusion"))
                 && scope.is_none_or(|sc| s.label("scope") == sc)
         })
     };
@@ -809,6 +809,24 @@ fn machine_busy(infra: &Infra) -> u32 {
 pub fn glance(infra: &Infra) -> Glance {
     let v = infra.cc_values();
     let mut g = Glance::begin(infra, &v);
+    glance_pools(infra, &mut g);
+    glance_counts(infra, &mut g);
+    g.pending = waiting_pods(infra);
+    glance_machines(infra, &mut g);
+    g.runs = runs(infra);
+    g.drain = drain(infra);
+    g.idle = idle(infra);
+    (g.waiting, g.waiting_more) = waiting_runs(infra, &infra.ci.rows);
+    g.next = infra.ci.queue.iter().take(NEXT).cloned().collect();
+    glance_runners(infra, &mut g);
+    g.long = long_runs(infra);
+    g.unity = unity(infra);
+    g.hosted = hosted(infra);
+    g.word();
+    g
+}
+
+fn glance_pools(infra: &Infra, g: &mut Glance) {
     for s in infra.get("cc") {
         if s.label("__name__") == "cc:component_status" && s.label("domain") == "ci" {
             g.parts.push(Part {
@@ -842,6 +860,9 @@ pub fn glance(infra: &Infra) -> Glance {
         (!n.is_empty()).then(|| n.iter().sum::<f64>() as u32)
     };
     (g.done_1h, g.done_5h) = (window(|p| p.done_1h), window(|p| p.done_5h));
+}
+
+fn glance_counts(infra: &Infra, g: &mut Glance) {
     // One running count: the kinds' own, so the head can never differ from the table under it.
     // A kind that cannot read its jobs (pods running and no `job_kind` read) leaves the machine
     // rows' own count, beside the local gates, so the head never reads 0 over rows that show jobs.
@@ -862,8 +883,9 @@ pub fn glance(infra: &Infra) -> Glance {
     g.pass = pass_in(|p| p.done, |p| p.pass);
     g.pass_1h = pass_in(|p| p.done_1h, |p| p.pass_1h);
     g.pass_5h = pass_in(|p| p.done_5h, |p| p.pass_5h);
-    g.pending = waiting_pods(infra);
-    let alias = infra.aliases();
+}
+
+fn glance_machines(infra: &Infra, g: &mut Glance) {
     let mut work = work_by_host(infra.ci.rows.iter().chain(&starting(infra)));
     let mut ci_nodes: BTreeMap<String, Booked> = BTreeMap::new();
     // Busy cores and cores over the CI nodes; None once one has no reading.
@@ -904,15 +926,14 @@ pub fn glance(infra: &Infra) -> Glance {
         .zip(cores)
         .filter(|(_, n)| !ci_nodes.is_empty() && *n > 0.0)
         .map(|(used, cores)| Cpu { used, cores });
-    unread_rows(infra, &mut g);
+    unread_rows(infra, g);
     if g.units.is_none() {
         g.cpu = None;
     }
-    g.runs = runs(infra);
-    g.drain = drain(infra);
-    g.idle = idle(infra);
-    (g.waiting, g.waiting_more) = waiting_runs(infra, &infra.ci.rows);
-    g.next = infra.ci.queue.iter().take(NEXT).cloned().collect();
+}
+
+fn glance_runners(infra: &Infra, g: &mut Glance) {
+    let alias = infra.aliases();
     let mut down: BTreeMap<(String, String), u32> = BTreeMap::new();
     for s in &infra.down {
         *down
@@ -935,11 +956,6 @@ pub fn glance(infra: &Infra) -> Glance {
     } else {
         Level::Ok
     };
-    g.long = long_runs(infra);
-    g.unity = unity(infra);
-    g.hosted = hosted(infra);
-    g.word();
-    g
 }
 
 /// The busy runs past `LONG_RUN_SECS`, the longest first.
@@ -1265,13 +1281,44 @@ fn job_name(s: &Series) -> String {
 
 pub fn build(infra: &Infra) -> Ci {
     let all = runners(infra);
+    let mut ci = Ci::default();
+    let (mut hosts, mut rows) = runner_rows(infra, &all);
+    local_gate_rows(infra, &mut hosts, &mut rows);
+    // Busy hosts first, then by name; on a host the longest job first.
+    let busy_on = |h: &str| {
+        rows.iter()
+            .filter(|r| r.host == h && r.state == "busy")
+            .count()
+    };
+    let host_rank: HashMap<String, usize> = hosts.iter().map(|h| (h.clone(), busy_on(h))).collect();
+    rows.sort_by(|a, b| {
+        host_rank[&b.host]
+            .cmp(&host_rank[&a.host])
+            .then_with(|| a.host.cmp(&b.host))
+            .then_with(|| a.pool.cmp(&b.pool))
+            .then_with(|| b.ran.cmp(&a.ran))
+            .then_with(|| a.slot.cmp(&b.slot))
+    });
+    for (b, s) in slots_by_host(infra).into_values() {
+        ci.busy += b;
+        ci.slots += s;
+    }
+    ci.hosts = hosts.len() as u32;
+    ci.rows = rows;
+    ci.queue = queue(infra, &all);
+    ci.queued = ci.queue.iter().map(|q| q.n).sum();
+    ci.oldest = ci.queue.iter().map(|q| q.wait).max().unwrap_or(0);
+    ci.red = Shown::notes(ci.red_lines());
+    ci.day = day(infra, crate::text::local_day_start(infra.at as i64));
+    ci
+}
+
+fn runner_rows(infra: &Infra, all: &[Runner]) -> (BTreeSet<String>, Vec<Slot>) {
     let sets = pools(infra);
     let usual = usual(infra);
-    let alias = infra.aliases();
-    let mut ci = Ci::default();
     let mut hosts: BTreeSet<String> = BTreeSet::new();
     let mut rows: Vec<Slot> = vec![];
-    for r in &all {
+    for r in all {
         let s = r.s;
         let host = r.host.clone();
         hosts.insert(host.clone());
@@ -1307,6 +1354,11 @@ pub fn build(infra: &Infra) -> Ci {
                 .unwrap_or_default(),
         });
     }
+    (hosts, rows)
+}
+
+fn local_gate_rows(infra: &Infra, hosts: &mut BTreeSet<String>, rows: &mut Vec<Slot>) {
+    let alias = infra.aliases();
     // A machine that is not a runner runs its gates locally: one busy row each, no slot number.
     for g in infra.get("gates") {
         let host = crate::infra::host(&alias, g.label("host"));
@@ -1339,33 +1391,6 @@ pub fn build(infra: &Infra) -> Ci {
             ..Default::default()
         });
     }
-    // Busy hosts first, then by name; on a host the longest job first.
-    let busy_on = |h: &str| {
-        rows.iter()
-            .filter(|r| r.host == h && r.state == "busy")
-            .count()
-    };
-    let host_rank: HashMap<String, usize> = hosts.iter().map(|h| (h.clone(), busy_on(h))).collect();
-    rows.sort_by(|a, b| {
-        host_rank[&b.host]
-            .cmp(&host_rank[&a.host])
-            .then_with(|| a.host.cmp(&b.host))
-            .then_with(|| a.pool.cmp(&b.pool))
-            .then_with(|| b.ran.cmp(&a.ran))
-            .then_with(|| a.slot.cmp(&b.slot))
-    });
-    for (b, s) in slots_by_host(infra).into_values() {
-        ci.busy += b;
-        ci.slots += s;
-    }
-    ci.hosts = hosts.len() as u32;
-    ci.rows = rows;
-    ci.queue = queue(infra, &all);
-    ci.queued = ci.queue.iter().map(|q| q.n).sum();
-    ci.oldest = ci.queue.iter().map(|q| q.wait).max().unwrap_or(0);
-    ci.red = Shown::notes(ci.red_lines());
-    ci.day = day(infra, crate::text::local_day_start(infra.at as i64));
-    ci
 }
 
 /// The run a job belongs to: its URL up to `/job/`, else its pull request or branch.

@@ -1,9 +1,9 @@
 //! The Forgejo client: which hosts a token may go to, which remote a checkout lands on, and the API
 //! reads and writes, through curl with the token on its stdin. The one copy of these rules: the
 //! fleet crate's `fleet-forge` bin is the CLI over it, and `.local/lib/origin-repo.sh` and
-//! `.local/lib/forge-pr.sh` call that bin (`fleet_forge`) for every function this replaced
+//! `.local/lib/forge-pr.sh` call that bin (`fleet_forge`) for their forge functions
 //! (so_forgejo_hosts, so_forge_remote, forge_canonical, so_forgejo_auth, so_forgejo_get, the PR,
-//! statuses and checks reads). The seams are the env names the bash read: SO_FORGEJO_HOSTS,
+//! statuses and checks reads). The seams are the env names the bash tools set: SO_FORGEJO_HOSTS,
 //! AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL, SO_RBW, SO_FORGEJO_ENTRY, SO_FORGEJO_GATE_WAIT and SO_FORGEJO_GATE_TRIES.
 //! A token the caller already read (SO_FORGEJO_TOKEN in bash) comes on fleet-forge's stdin.
 
@@ -17,6 +17,10 @@ pub fn is_sha(s: &str) -> bool {
 
 /// Forgejo's MAX_RESPONSE_ITEMS caps every list page at 50, whatever `limit` asks for.
 pub const PAGE: usize = 50; // mechanism: the server's page cap, not a choice
+
+/// An open PR nobody touched for this many days is old: `day-log show` counts it instead of
+/// listing it, and the hubs' Day says how many there are.
+pub const OPEN_DAYS: i64 = 7; // mechanism: display only
 
 /// `owner/repo#N`, the form every PR record, tag and flag carries: owner and repo each a forge name
 /// (ASCII letters, digits, `_`, `.`, `-`), N digits. The one test of it; five drifted copies in the

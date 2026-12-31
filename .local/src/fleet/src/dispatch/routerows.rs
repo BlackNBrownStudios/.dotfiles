@@ -27,10 +27,10 @@
 use super::op::Ops;
 use super::promote::{self, Rules};
 use super::sheet::{self, Page, Sheets};
-use super::{adopt, key_text, movedgates, sys, verbs};
+use super::{adopt, feed, key_text, movedgates, sys, verbs};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, say};
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const OPS: &Ops = &[("route-rows", &["--file", "--dry-run"], 0, |c| {
@@ -92,7 +92,7 @@ const MOVES: &[&str] = &["shape", "sheet", "gate", "ungate", "link", "settle"];
 
 /// Take each move of the row-state `report`; 1 only when the board or the record does not read.
 fn route_rows(report: &str, file: &str, dry: bool) -> i32 {
-    let Some(board) = sys::board(&[]) else {
+    let Some(board) = feed::read_feed().and_then(|t| json::parse(&t)) else {
         say(sys::TOOL, "route: notes board --json failed");
         return 1;
     };

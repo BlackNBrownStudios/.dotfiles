@@ -137,7 +137,7 @@ park_lapsed() {
 }
 
 # run_label <agent> -> the agent's run type, capitalised, for a line of the log ("Codex").
-run_label() { local t; t=$(run_type_of_harness "$(harness_profiled "$1" || echo "$1")" 2>/dev/null) && printf '%s\n' "${t^}"; }
+run_label() { local t; t=$(dispatch_store run-type-of --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" -- "$1" 2>/dev/null) && printf '%s\n' "${t^}"; }
 
 # process_gone <slug> <agent> <started> -- exit 0 when the item's run type is watched by its process (liveness
 # `process`: codex), started past DISPATCH_REAP_GRACE ago, and its run is no longer live (process_run_live). The tmux
@@ -515,7 +515,7 @@ settle_item() {
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (brief.rs pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (start.rs lost_line), and a session it names that wakes with its host is told to stop
-    # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts a pick never sends the item back to (pick.rs, ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
+    # (stop_hook/git_check.rs). An OOM kill adds the host to `oom:`, the hosts a pick never sends the item back to (pick.rs, ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [ "$st" = running ] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
       reap_move "$1" queued --cause lost --if "$st" >/dev/null || return 0
@@ -594,7 +594,7 @@ settle_item() {
     [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit"; return 0; }
     if [ "$why" = provider ] && settle_provider "$1" "$2"; then return 0; fi
     if after=$(agent-queue after-open "$1" 2>/dev/null) &&
-      agent-queue return "$1" --why "session $2 ended before $after, which it waits after, closed: its row waits on it" >/dev/null 2>&1; then
+      agent-queue return "$1" --class wait --why "session $2 ended before $after, which it waits after, closed: its row waits on it" >/dev/null 2>&1; then
       logline "reaped $2: session gone, queue item $1 returned to its board row: it waits after $after"; echo "returned queue item $1 ($2 ended; it waits after $after)"; return 0
     fi
     ! paused_requeue "$1" "$2" "$why" || return 0; takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
@@ -607,7 +607,7 @@ settle_item() {
 # paused_requeue <slug> <session> <why> -> rc 0 when the item ended with no reason of its own (no why, so `stopped`)
 # while the fleet is paused: the pause stopped it, so it went back to queued/ with its branch and tries as they were,
 # and no hand start relaunches it (restart_human_item). A failed close counted the human's pause as a failed try (ar-11644).
-paused_requeue() { local p REAP_PAUSED=1; [ "${3:-stopped}" = stopped ] && p=$(fleet_paused) || return 1; requeue_blocked "$1" "$2" "the fleet is paused (${p#held: })"; return 0; }
+paused_requeue() { local p REAP_PAUSED=1; [ "${3:-stopped}" = stopped ] && p=$(fleet_paused) || return 1; end+=(--cause paused); requeue_blocked "$1" "$2" "the fleet is paused (${p#held: })"; return 0; }
 
 # fleet_paused -> rc 0 while the fleet is paused on purpose, the hold line on stdout: a runners hold (runners_held, the
 # one agentctl@.service skips oneshot starts on) or the dispatch stage's (stage_held). A runners check that failed is no pause.
@@ -794,7 +794,7 @@ reap_once() {
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
     # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
     # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting
-    # for its batch review) keeps its replay: settle_item would close it.
+    # on its review) keeps its replay: settle_item would close it.
     elif [ "$live" = 1 ] || { [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(reap_item "$slug" | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; }; then gone=1
     elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1

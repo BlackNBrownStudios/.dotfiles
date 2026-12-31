@@ -1,7 +1,7 @@
 //! Join the four counted readers into the nightly token-usage record.
 
 use super::allocation::{self, rounded, usage};
-use crate::{clock, json::Value};
+use fleet_base::{clock, json::Value};
 use std::path::Path;
 
 const CUTS: [&str; 5] = [
@@ -374,10 +374,8 @@ pub(super) fn run(day: &str, dir: &Path) -> i32 {
     let (s, e) = (clock::local_is(start), clock::local_is(end));
     let out = assemble(day, &s, &e, &read_sources(&s, &e, end - start));
     let path = dir.join(format!("{day}.json"));
-    let tmp = path.with_extension("json.tmp");
     let wrote = std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(&tmp, format!("{}\n", out.to_pretty())))
-        .and_then(|()| std::fs::rename(&tmp, &path));
+        .and_then(|()| agent_core::files::replace(&path, format!("{}\n", out.to_pretty())));
     if let Err(e) = wrote {
         eprintln!("agent-usage tokens: {}: {e}", path.display());
         return 1;
@@ -453,7 +451,12 @@ pub(super) fn line_of(s: &Value) -> String {
         ),
         format!("start median {}", human(s.at("start_context_median"))),
         pr.map_or_else(
-            || format!("{} merged PRs", crate::json::num(s.at("merged_prs").f())),
+            || {
+                format!(
+                    "{} merged PRs",
+                    fleet_base::json::num(s.at("merged_prs").f())
+                )
+            },
             |n| {
                 format!(
                     "${}/merged PR ({})",
@@ -464,7 +467,7 @@ pub(super) fn line_of(s: &Value) -> String {
         ),
         format!(
             "{} long runs without compaction",
-            crate::json::num(s.at("long_runs").at("long").f())
+            fleet_base::json::num(s.at("long_runs").at("long").f())
         ),
     ];
     if !errors.is_empty() {
@@ -476,7 +479,7 @@ pub(super) fn line_of(s: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     #[test]
     fn missing_recall_never_turns_unknown_totals_into_zero() {

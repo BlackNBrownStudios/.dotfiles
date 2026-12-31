@@ -8,9 +8,10 @@
 //!   (lib/end-reasons.sh, passed as `--unrated`: a cause outside the model, landed_by_other's PR included);
 //! - `landed` for a close ok with a `pr:` (agent-land's merge); `failed` for a failed close;
 //! - for any other close ok, `unrated` for a `verify` item (a proof whatever its kind, as fleet-dispatch
-//!   starts it) and an item from an ask (`ask:<id>`), a merge train's runner (`auto:train`) or a session
-//!   (`session`): each ends in an answer carried out, a merge or a proof, not a PR of its own, while its
-//!   title carries the kind of the work, so it is read by its `from:` as a canary is (ar-9063);
+//!   starts it) and an item from an ask (`ask:<id>`), the retired merge train runner (`auto:train`,
+//!   kept so a re-stamp keeps its done items unrated) or a session (`session`): each ends in an
+//!   answer carried out, a merge or a proof, not a PR of its own, while its title carries the kind
+//!   of the work, so it is read by its `from:` as a canary is (ar-9063);
 //! - else `no-pr` when its kind ends in a PR (kinds.json `exit`, `--kinds`, by the item's `type`; a kind it
 //!   does not name ends in one), `unrated` when it ends in a report, a doc or a proof, so a clean check is
 //!   no miss;
@@ -32,10 +33,10 @@
 use super::cli::{take_exclusive, whole, EX_IOERR};
 use super::items::header_last;
 use super::store;
-use crate::call::Call;
-use crate::clock;
-use crate::json::{self, Value};
 use crate::store::set::write_header;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -187,7 +188,7 @@ fn op_backfill(c: &Call, r: &Rule) -> Result<i32, String> {
         n += 1;
         if dry {
             let said = if want.is_empty() { "no outcome" } else { want };
-            crate::call::emit(format!("{slug}: {said}"));
+            fleet_base::call::emit(format!("{slug}: {said}"));
         } else {
             todo.push(f.into_owned());
         }
@@ -205,7 +206,7 @@ fn op_backfill(c: &Call, r: &Rule) -> Result<i32, String> {
         }
     }
     let did = if dry { "would stamp" } else { "stamped" };
-    crate::call::emit(format!(
+    fleet_base::call::emit(format!(
         "{did} {n} of {} done items since {since}",
         files.len()
     ));
@@ -224,7 +225,7 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn rule() -> Rule {
         Rule {

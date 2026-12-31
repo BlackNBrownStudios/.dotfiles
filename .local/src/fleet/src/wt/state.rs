@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 pub const GC_STATES: [&str; 5] = ["landed", "husk", "claimed", "held", "not-a-worktree"];
 
 /// The panel name wt's bash warns under (panel-lib.sh's PANEL_NAME for worktree.sh).
-const PANEL: &str = "worktree";
+pub(crate) const PANEL: &str = "worktree";
 
 /// The server `$TMUX` points at, by name (`default` outside tmux).
 pub fn current_server() -> String {
@@ -33,7 +33,7 @@ fn wt_server() -> Option<String> {
 }
 
 /// A tmux command on `server`, or on wt's own (`WT_SERVER`, else `$TMUX`'s) when None.
-fn tmux(server: Option<&str>) -> Command {
+pub(crate) fn tmux(server: Option<&str>) -> Command {
     let mut c = Command::new("tmux");
     if let Some(s) = server.map(str::to_string).or_else(wt_server) {
         c.args(["-L", &s]);
@@ -56,7 +56,7 @@ fn other_servers() -> Vec<String> {
 fn tmux_out(server: Option<&str>, args: &[&str]) -> String {
     let mut c = tmux(server);
     c.args(args);
-    crate::output(&mut c)
+    fleet_base::output(&mut c)
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -82,7 +82,7 @@ fn has_session(server: Option<&str>, name: &str) -> bool {
     let mut c = tmux(server);
     c.args(["has-session", "-t", &format!("={name}")])
         .stdout(Stdio::null());
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// The server a live session named `name` is on, None when there is none.
@@ -160,25 +160,13 @@ pub fn await_exit(pids: &[String]) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
 }
 
 /// Ask the orphans in `path` to exit, once [`reap_reason`] has passed. False, with a warning, when
 /// one is still there afterwards, so the tree is kept and says why.
 pub fn end_orphans(path: &str) -> bool {
-    let pids = orphans_inside(path);
-    if pids.is_empty() {
-        return true;
-    }
-    let mut c = Command::new("kill");
-    c.arg("-TERM")
-        .args(&pids)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
-    await_exit(&pids);
-    if orphans_inside(path).is_empty() {
+    if try_end_orphans(path) {
         return true;
     }
     let name = Path::new(path)
@@ -190,6 +178,24 @@ pub fn end_orphans(path: &str) -> bool {
         &format!("kept {name}: an orphan daemon outlived SIGTERM"),
     );
     false
+}
+
+/// [`end_orphans`] without the warning: false when an orphan outlived SIGTERM. `wt orphans` names
+/// the failure in its own line.
+pub(crate) fn try_end_orphans(path: &str) -> bool {
+    let pids = orphans_inside(path);
+    if pids.is_empty() {
+        return true;
+    }
+    let mut c = Command::new("kill");
+    c.arg("-TERM")
+        .args(&pids)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _ = fleet_base::status(&mut c);
+    await_exit(&pids);
+    orphans_inside(path).is_empty()
 }
 
 /// Clear what dead runs left in `path`, once reap or recycle has judged it free: its orphan
@@ -287,22 +293,6 @@ pub(crate) fn upstream(path: &str) -> Option<String> {
     .filter(|u| !u.is_empty())
 }
 
-/// A `wt new` other than this one is preparing slot `name`: its claim link (in `WT_LOCK_DIR`) names
-/// a live pid that is not the wt run asking (`WT_SELF_PID`, worktree.sh's `$$`).
-fn slot_claimed(name: &str) -> bool {
-    let dir = crate::env_set("WT_LOCK_DIR").unwrap_or_else(|| {
-        crate::env_set("XDG_STATE_HOME")
-            .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")))
-            + "/wt"
-    });
-    let Ok(pid) = fs::read_link(Path::new(&dir).join(format!("slot-{name}.claim"))) else {
-        return false;
-    };
-    let pid = pid.to_string_lossy();
-    crate::env_set("WT_SELF_PID").as_deref() != Some(&*pid)
-        && agent_core::live::pid_alive(Path::new("/proc"), &pid, None)
-}
-
 /// What is running in `path`, None when nobody is in it. Split from [`reap_reason`] so `gc` can
 /// tell a tree held for work someone is still doing from one whose owner is gone.
 pub fn occupied_reason(path: &str) -> Option<String> {
@@ -319,7 +309,7 @@ pub fn occupied_reason(path: &str) -> Option<String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if slot_claimed(&slot) {
+    if super::slots::slot_claimed(&slot) {
         return Some("a wt new is preparing it".into());
     }
     if pane_inside(path) {
@@ -382,14 +372,14 @@ pub fn idle_prompt(path: &str) -> Option<(String, Vec<String>)> {
         "-F",
         "#{pane_id}|#{pane_dead}|#{pane_pid}|#{session_attached}|#{window_activity}|#{session_last_attached}|#{pane_current_command}",
     ]);
-    let out = crate::output(&mut c).ok().filter(|o| o.status.success())?;
+    let out = fleet_base::output(&mut c)
+        .ok()
+        .filter(|o| o.status.success())?;
     let rows = String::from_utf8_lossy(&out.stdout).into_owned();
     if rows.trim().is_empty() {
         return None;
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = fleet_base::clock::now();
     let parked = agent_core::parked::root();
     let mut pids = Vec::new();
     for row in rows.lines() {
@@ -437,7 +427,7 @@ fn has_child(pid: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(&mut c).map_or(true, |s| s.success())
+    fleet_base::status(&mut c).map_or(true, |s| s.success())
 }
 
 /// The reason of a git lock on linked worktree `path` that is not wt's own hold; None when it has no
@@ -529,7 +519,7 @@ mod tests {
 
     #[test]
     fn a_park_counts_only_for_its_own_pane() {
-        let tmp = crate::test_util::Scratch::new("wt-parked");
+        let tmp = fleet_base::test_util::Scratch::new("wt-parked");
         let root = tmp.0.as_path();
         fs::write(root.join("s"), "pane=%3\nacct=a\n").unwrap();
         fs::write(root.join("t:%5"), "pane=%5\n").unwrap();

@@ -63,6 +63,8 @@ const ENVS: [&str; 6] = ["prod", "release", "beta", "alpha", "internal", "previe
 
 pub use crate::vocab::Level;
 
+pub mod build;
+mod channels;
 pub mod page;
 
 /// One side of a channel: the version pinned there or the version running there.
@@ -524,6 +526,18 @@ pub fn check_badge(read: &Result<HashMap<String, Badge>, String>, app: &str) -> 
 }
 
 impl Releases {
+    /// `17 apps: 1 floating, 8 ok, 4 released, 4 unreleased`, or not read with no snapshot: the
+    /// Home card's counted line.
+    pub fn says(&self) -> String {
+        let words = || self.apps.iter().map(|a| a.status.as_str());
+        match self.apps.len() {
+            0 if self.at == 0 => NOT_READ.into(),
+            0 => "no apps".into(),
+            1 => format!("1 app: {}", counts(words())),
+            n => format!("{n} apps: {}", counts(words())),
+        }
+    }
+
     /// Each app's CHECKS cell from [`crate::app_status::badges`]: its banner, `no check` for an
     /// app without one, and `not read` on every row (with the reason in `errors`) when the read
     /// failed. Safe to call again on a newer read.
@@ -841,8 +855,6 @@ pub struct Releases {
     pub at: i64,
     /// The tab's question, from `hub_core::layout`.
     pub question: Shown,
-    /// `17 apps: 1 floating, 8 ok, 4 released, 4 unreleased`.
-    pub summary: Shown,
     /// `9 channels not read: steam GetAppBetas failed (6), ...`; empty when every one was read.
     pub gaps: Shown,
     /// Every app's [`Coverage`] summed: `coverage: prev 40/40, deployed 20/30, ...`.
@@ -894,7 +906,9 @@ impl Releases {
     }
 }
 
-/// `release-state show --json`: the collector's raw facts, before any join.
+/// `release-state show --json`: the collector's raw facts, before any join. A page that draws
+/// releases and build runs reads it once ([`snapshot`]) and hands it to both ([`from`],
+/// [`crate::builds::Join`]).
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Snapshot {
@@ -1042,104 +1056,16 @@ fn app(
     stage: Option<&StageFacts>,
     since: i64,
 ) -> App {
-    channels.sort_by(|a, b| {
-        let key = |r: &Release| (r.unread(), r.level, rank(&r.status));
-        (env_rank(&a.channel), key(a), &a.id).cmp(&(env_rank(&b.channel), key(b), &b.id))
-    });
-    // Only a channel that was read speaks for what is live: an unread one's pin is not.
-    let value = Release::version;
-    let head = channels.iter().find(|r| !r.unread() && value(r).is_some());
-    let live_text = head.map_or_else(
-        || {
-            (if channels.iter().all(Release::unread) {
-                NOT_READ
-            } else {
-                "not recorded"
-            })
-            .into()
-        },
-        |h| {
-            // Every distinct version read in the headline env, so a web and an api that differ
-            // both show.
-            let mut vs: Vec<String> = vec![];
-            for v in channels
-                .iter()
-                .filter(|r| r.channel == h.channel && !r.unread())
-                .filter_map(value)
-            {
-                if !vs.contains(&v) {
-                    vs.push(v);
-                }
-            }
-            let vs = said(&vs);
-            if h.implicit {
-                vs
-            } else {
-                format!("{vs} {}", h.channel)
-            }
-        },
-    );
-    let lead_env = head
-        .or(channels.first())
-        .map(|r| r.channel.clone())
-        .unwrap_or_default();
-    // The headline env leads; the rest keep env order behind it.
-    channels.sort_by_key(|r| r.channel != lead_env);
-    let lead = channels.iter().filter(|r| r.channel == lead_env).count();
+    let (live_text, lead) = channels::order(&mut channels);
     let read: Vec<&Release> = channels.iter().filter(|r| !r.unread()).collect();
-    let status = read
-        .iter()
-        .map(|r| r.status.as_str())
-        .min_by_key(|s| rank(s))
-        .unwrap_or(UNREAD)
-        .to_string();
-    // A tripped watch or failed deploy on an unread channel still says; nothing read is at
-    // least amber.
-    let says = channels
-        .iter()
-        .map(Release::says_for_app)
-        .min()
-        .unwrap_or_default();
-    let level = if read.is_empty() {
-        says.min(Level::Warn)
-    } else {
-        says
-    };
+    let (status, level) = channels::status_of(&read, &channels);
     let unread = channels.len() - read.len();
-    let last = channels
-        .iter()
-        .filter(|r| r.deploys.error.is_none())
-        .filter_map(|r| r.deploys.last.as_ref().map(|d| (d.at, r)))
-        .max_by_key(|(at, _)| *at)
-        .map(|(_, r)| r);
-    // The sort keeps an env's channels together, so each run of one env is one entry.
+    let last = channels::last_deployed(&channels);
     let history = history(project, graph, line, &channels);
-    let others: Vec<String> = channels[lead..]
-        .chunk_by(|a, b| a.channel == b.channel)
-        .map(|env| {
-            let words = counts(env.iter().map(|x| x.status.as_str()));
-            format!("{} {words}", env[0].channel)
-        })
-        .collect();
+    let others = channels::others_text(&channels[lead..]);
     let (stage, stage_text, stage_level) = staged(stage);
     let coverage = Coverage::of(&channels, &history, since);
-    let undeployed = counts(
-        channels
-            .iter()
-            .filter(|r| !r.implicit && r.deploys.last.is_none())
-            .map(|r| {
-                if r.deploys.error.is_some() {
-                    NOT_READ
-                } else {
-                    r.no_deploy()
-                }
-            }),
-    );
-    let undeployed = if undeployed.is_empty() {
-        String::new()
-    } else {
-        format!(" ({undeployed})")
-    };
+    let undeployed = channels::undeployed_text(&channels);
     let no_deploy = no_deploy_word(&channels);
     let no_release = no_release(line);
     let waiting_text = line.map(Line::waiting_text).unwrap_or_default();
@@ -1154,7 +1080,7 @@ fn app(
         unread,
         last_deploy_text: last.map_or(Shown::note(no_deploy), |r| r.last_deploy_text.clone()),
         deploy_level: last.map_or(Level::Ok, |r| r.deploy_level),
-        others_text: Shown::note(&others.join("; ")),
+        others_text: Shown::note(&others),
         lead,
         released_text: released_text(kind, &history, &[], no_release, &waiting_text),
         waiting_text: Shown::note(&waiting_text),
@@ -1245,8 +1171,8 @@ fn gaps(rows: &[Release]) -> String {
     )
 }
 
-/// `4 ok, 1 released, 2 not read`, worst first, each word with its count and none with no rows.
-fn counts<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
+/// Each status word as the tab says it, with its count and level, worst first; none with no rows.
+pub fn tally<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, usize, Level)> {
     let mut n: Vec<(&str, usize)> = vec![];
     for w in words {
         match n.iter_mut().find(|(s, _)| *s == w) {
@@ -1255,21 +1181,18 @@ fn counts<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
         }
     }
     n.sort_by_key(|(s, _)| rank(s));
-    n.iter()
-        .map(|(s, c)| format!("{c} {}", shown(s)))
-        .collect::<Vec<_>>()
-        .join(", ")
+    n.into_iter()
+        .map(|(s, c)| (shown(s), c, word_level(s)))
+        .collect()
 }
 
-fn says(apps: &[App]) -> String {
-    match apps.len() {
-        0 => "no apps".into(),
-        1 => format!("1 app: {}", counts(apps.iter().map(|a| a.status.as_str()))),
-        n => format!(
-            "{n} apps: {}",
-            counts(apps.iter().map(|a| a.status.as_str()))
-        ),
-    }
+/// `4 ok, 1 released, 2 not read`: the [`tally`] as one line.
+fn counts<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
+    tally(words)
+        .iter()
+        .map(|(s, c, _)| format!("{c} {s}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Every channel's and every project's raw facts, unjoined: what the release graph reads.
@@ -1293,12 +1216,18 @@ fn show(runner: &dyn Runner, project: Option<&str>) -> Result<Snapshot, String> 
 /// release's PRs to their rows; none leaves the ROWS cell `-`. Each app's build runs are the
 /// builds read's rows, put on with [`Releases::with_builds`].
 pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
+    from(&snapshot(runner), items)
+}
+
+/// [`read`] over a snapshot already read, so a page that also joins its build runs to it asks
+/// `release-state` once.
+pub fn from(snapshot: &Result<Snapshot, String>, items: &[Item]) -> Releases {
     let question = layout::resolve("releases")
         .map(|t| Shown::sub(t.question))
         .unwrap_or_default();
-    match show(runner, None) {
+    match snapshot {
         Ok(s) => {
-            let rows = settle(s.rows);
+            let rows = settle(s.rows.clone());
             let registry = project_map::cached();
             let none = HashMap::new();
             let graph = Graph::new(Inputs {
@@ -1324,11 +1253,10 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
                 total.add(&a.coverage);
             }
             let coverage = Shown::note(&total.text(s.links.since, ""));
-            let versions = s.links.versions;
+            let versions = s.links.versions.clone();
             Releases {
                 at: s.generated_epoch,
                 question,
-                summary: Shown::sub(&says(&apps)),
                 gaps: Shown::note(&gaps(&rows)),
                 coverage,
                 apps,
@@ -1337,14 +1265,14 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
                 versions,
                 errors: Shown::notes(
                     s.stages_error
+                        .as_ref()
                         .map(|e| format!("release-state stages: {}", e.full())),
                 ),
             }
         }
         Err(e) => Releases {
             question,
-            summary: Shown::sub(NOT_READ),
-            errors: vec![Shown::note(&e)],
+            errors: vec![Shown::note(e)],
             ..Default::default()
         },
     }

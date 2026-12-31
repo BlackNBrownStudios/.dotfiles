@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn named_is_strict_so_an_unknown_word_keeps_the_inner_tab_shown() {
         let infra = layout::resolve("infra").unwrap();
-        // `ci` is the Runners head's section, so the old CI inner tab's word opens Runners.
+        // `ci` is the Runners head's section, so the word `ci` opens Runners.
         assert_eq!(named(infra, "ci"), Some("runners"));
         assert_eq!(named(infra, " Pools "), Some("machines"));
         assert_eq!(named(infra, "jobs"), Some("jobs"));

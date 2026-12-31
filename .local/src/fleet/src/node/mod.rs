@@ -57,8 +57,8 @@ pub(crate) struct Ctx {
 
 impl Ctx {
     fn new() -> Result<Ctx, String> {
-        let local = crate::front::local()?;
-        let home = std::env::var("HOME").unwrap_or_default();
+        let local = fleet_base::checkout::local()?;
+        let home = agent_core::paths::home_or_empty_string();
         let dotfiles = local.parent().map(PathBuf::from).unwrap_or_default();
         Ok(Ctx {
             me: crate::hosts::this_host(),
@@ -135,7 +135,7 @@ pub(crate) fn digits(s: &str) -> Option<u64> {
 
 /// `date -d @t '+%m-%d %H:%M'`, local time.
 pub(crate) fn md_hm(t: i64) -> String {
-    let m = crate::clock::local_minute(t);
+    let m = fleet_base::clock::local_minute(t);
     [&m[5..10], &m[11..16]].join(" ")
 }
 
@@ -221,7 +221,7 @@ fn install(c: &Ctx, rest: &[&str]) -> i32 {
         .to_string();
     let mut cmd = std::process::Command::new("bash");
     cmd.arg(&script).args(rest);
-    crate::status(&mut cmd).map_or(127, crate::rc_of)
+    fleet_base::status(&mut cmd).map_or(127, crate::rc_of)
 }
 
 /// `ready [claude|tools]`; words after the first are ignored, as the bash did.

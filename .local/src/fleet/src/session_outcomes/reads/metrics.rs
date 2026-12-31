@@ -7,7 +7,7 @@
 //! - `entrypoint`: the first one a record carries; "sdk-cli" is a headless `claude -p`.
 //! - `corrections.lessons_written`: the rule is "after ANY correction, update lessons". Most land as
 //!   `cat >>` through Bash, not an edit tool, so both count.
-//! - `plan_gate`: ExitPlanMode calls, and how many of them plan-standard.sh denied; the human rejecting a
+//! - `plan_gate`: ExitPlanMode calls, and how many of them agent-queue plan-standard denied; the human rejecting a
 //!   plan is `hard_errors.denied`.
 //! - `guards`: each hook denial by the hook's name. A hook whose reason starts with `<name>: ` is counted
 //!   and one that does not is invisible.
@@ -25,9 +25,9 @@
 use super::{claims_value, subagents, subagents_dir};
 use crate::ask::sys::{run, Opt};
 use crate::claude_end::is_api_error;
-use crate::ere::Ere;
-use crate::json::{self, count, head, Value};
 use agent_core::transcript::{is_edit_tool, prs::session_prs, Commands};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, count, head, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
