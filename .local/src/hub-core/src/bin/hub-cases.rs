@@ -724,16 +724,7 @@ mod tests {
         "runtime":{"repo":"dotfiles"},"plain":{"github":"acme/plain"}}}"#;
 
     fn git(dir: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(["-c", "user.email=t@t", "-c", "user.name=t", "-C"])
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .expect("git runs")
-            .status
-            .success();
-        assert!(ok, "git {args:?} in {}", dir.display());
+        agent_core::git_fixture::git(dir, args);
     }
 
     #[test]
