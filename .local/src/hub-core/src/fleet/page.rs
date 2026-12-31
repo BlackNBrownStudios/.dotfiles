@@ -5,11 +5,13 @@
 
 use std::collections::HashMap;
 
-use agent_core::fmt::{dur_secs, pct, tokens, usd_opt};
+use agent_core::fmt::{dash, dur_secs, pct, tokens, usd_opt};
 
 use super::runner::{Extras, Runner, Totals, PAGE_ROWS, RUN_DAYS};
 use super::who::Who;
-use super::{AskVerdict, Call, Dispatch, Eval, Fleet, Judge, Outcome, Registry, Score};
+use super::{
+    AskVerdict, Call, Calls, Dispatch, Eval, Fleet, Judge, Outcome, Registry, Score, Verdict,
+};
 use crate::display::Shown;
 use crate::jobs::{self, Job, State};
 use crate::links::{Kind, Link};
@@ -87,17 +89,9 @@ impl RunnerOpts {
     }
 }
 
-/// List `name`'s place in `RUNNER_TABLES`.
-fn at(name: &str) -> usize {
-    RUNNER_TABLES
-        .iter()
-        .position(|(n, _)| *n == name)
-        .unwrap_or_default()
-}
-
 /// List `name`'s rows under its view, cut to the page its keys ask for when the surface pages.
 fn view<'r, R: table::Row>(rows: &'r [R], name: &str, o: &RunnerOpts) -> (Vec<&'r R>, Summary) {
-    let i = at(name);
+    let i = table::place(&RUNNER_TABLES, name);
     let (mut shown, mut t) = o.views[i].summary(rows);
     if let Some(pages) = &o.pages {
         table::page(&mut shown, &mut t, pages[i], o.per);
@@ -111,7 +105,7 @@ fn list(name: &str, t: Table, none: Option<Part>) -> Option<Part> {
     if t.view.as_ref().is_some_and(|v| v.total == 0) {
         return none;
     }
-    let i = at(name);
+    let i = table::place(&RUNNER_TABLES, name);
     Some(Part::table(Table {
         pre: RUNNER_TABLES[i].1,
         id: IDS[i],
@@ -125,14 +119,6 @@ fn said(s: &Shown, tone: Tone) -> Cell {
     Cell {
         tip: (s.text() != s.full()).then(|| Shown::note_kept(s.full())),
         ..Cell::tone(s.text(), tone)
-    }
-}
-
-fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
     }
 }
 
@@ -170,7 +156,7 @@ fn sub(text: &str) -> Vec<Run> {
 }
 
 /// A head with its name, count, tone and line.
-fn head(name: &str, count: Option<String>, tone: Tone, says: Option<&str>) -> Option<Head> {
+fn counted_head(name: &str, count: Option<String>, tone: Tone, says: Option<&str>) -> Option<Head> {
     Some(Head {
         count,
         ..Head::new(name, tone, says)
@@ -206,7 +192,7 @@ pub fn runners_page(f: &Fleet, view: &View, now: i64) -> Vec<Section> {
         pre: RUNNERS_PRE,
         id: RUNNERS_ID,
         hint: RUNNERS_HINT,
-        head: head(
+        head: counted_head(
             "Runners",
             Some(t.count()),
             Tone::Plain,
@@ -306,6 +292,28 @@ fn summary(r: &Runner, now: i64) -> Section {
         if verbs { RUNNER_CTL } else { RELOAD_CTL },
         &r.runner,
     )));
+    parts.push(summary_tiles(r, now));
+    if let Some(d) = r.status.get("detail").filter(|d| !d.is_empty()) {
+        parts.push(Part::labelled("status:", d, Tone::Plain));
+    }
+    Section {
+        id: "runner",
+        head: counted_head(
+            &r.runner,
+            None,
+            Tone::Plain,
+            Some(if r.lane.is_empty() {
+                "no lane"
+            } else {
+                &r.lane
+            }),
+        ),
+        parts,
+    }
+}
+
+/// Its state, next run, 14 days of runs and 24h of calls as tiles.
+fn summary_tiles(r: &Runner, now: i64) -> Part {
     let state = match r.state.as_str() {
         "running" => (
             "b-working",
@@ -335,7 +343,7 @@ fn summary(r: &Runner, now: i64) -> Section {
         None => format!("{} errors", day.errors),
         Some(c) => format!("{} errors, {}", day.errors, usd_opt(Some(c))),
     };
-    parts.push(Part::Tiles {
+    Part::Tiles {
         tiles: vec![
             tile("state", &r.state, state.0, sub(&state_sub)),
             tile(
@@ -356,23 +364,6 @@ fn summary(r: &Runner, now: i64) -> Section {
                 sub(&errors),
             ),
         ],
-    });
-    if let Some(d) = r.status.get("detail").filter(|d| !d.is_empty()) {
-        parts.push(Part::labelled("status:", d, Tone::Plain));
-    }
-    Section {
-        id: "runner",
-        head: head(
-            &r.runner,
-            None,
-            Tone::Plain,
-            Some(if r.lane.is_empty() {
-                "no lane"
-            } else {
-                &r.lane
-            }),
-        ),
-        parts,
     }
 }
 
@@ -380,22 +371,7 @@ fn summary(r: &Runner, now: i64) -> Section {
 /// each row keyed by its job (`jobs::page::key`) so the web opens its log.
 fn runs(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
     let mut parts = vec![Part::Keys { keys: RUN_LOG_KEYS }];
-    let days: Vec<Run> = r
-        .days
-        .iter()
-        .filter(|x| x.runs > 0)
-        .map(|x| {
-            Run::new(
-                &format!("{} {}/{}", x.day, x.runs, x.failed),
-                if x.failed > 0 { Tone::Bad } else { Tone::Dim },
-            )
-        })
-        .collect();
-    if !days.is_empty() {
-        let mut runs = vec![Run::new("runs/failed by day:", Tone::Dim)];
-        runs.extend(days);
-        parts.push(Part::Line { runs });
-    }
+    parts.extend(day_line(r));
     let (shown, t) = view(&r.runs, "runs", o);
     let rows = shown
         .iter()
@@ -434,7 +410,7 @@ fn runs(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
     ));
     Section {
         id: "runs",
-        head: head(
+        head: counted_head(
             "Runs",
             Some(r.runs_total.to_string()),
             Tone::warn_if(r.failed_total > 0, Tone::Plain),
@@ -442,6 +418,26 @@ fn runs(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
         ),
         parts,
     }
+}
+
+/// Runs and failures by day, for each day with a run.
+fn day_line(r: &Runner) -> Option<Part> {
+    let days: Vec<Run> = r
+        .days
+        .iter()
+        .filter(|x| x.runs > 0)
+        .map(|x| {
+            Run::new(
+                &format!("{} {}/{}", x.day, x.runs, x.failed),
+                if x.failed > 0 { Tone::Bad } else { Tone::Dim },
+            )
+        })
+        .collect();
+    (!days.is_empty()).then(|| {
+        let mut runs = vec![Run::new("runs/failed by day:", Tone::Dim)];
+        runs.extend(days);
+        Part::Line { runs }
+    })
 }
 
 /// A run's result as its pill: a run still going or waiting says so, a passed one is green and a
@@ -484,32 +480,35 @@ fn ok_tone(ok: Option<bool>) -> Tone {
     }
 }
 
-/// Its status file's keys (`updated` and `next` as clocks), then its activity log, newest first.
-fn status(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
-    let mut parts = vec![];
+/// Its status file's keys, `updated` and `next` as clocks.
+fn status_keys(r: &Runner, now: i64) -> Part {
     if r.status.is_empty() {
-        parts.push(Part::line("No status file.", Tone::Dim));
-    } else {
-        let rows = r
-            .status
-            .iter()
-            .map(|(k, v)| {
-                let v = match (k.as_str(), v.parse::<i64>()) {
-                    ("updated" | "next", Ok(t)) => clock(t, now),
-                    _ => v.clone(),
-                };
-                Row::of(vec![Cell::new(k), Cell::new(&v)])
-            })
-            .collect();
-        parts.push(Part::table(Table {
-            cols: vec![
-                Col::new("key", "key", false, 0).lead(),
-                Col::new("value", "value", false, 0).flex(20),
-            ],
-            rows,
-            ..Table::default()
-        }));
+        return Part::line("No status file.", Tone::Dim);
     }
+    let rows = r
+        .status
+        .iter()
+        .map(|(k, v)| {
+            let v = match (k.as_str(), v.parse::<i64>()) {
+                ("updated" | "next", Ok(t)) => clock(t, now),
+                _ => v.clone(),
+            };
+            Row::of(vec![Cell::new(k), Cell::new(&v)])
+        })
+        .collect();
+    Part::table(Table {
+        cols: vec![
+            Col::new("key", "key", false, 0).lead(),
+            Col::new("value", "value", false, 0).flex(20),
+        ],
+        rows,
+        ..Table::default()
+    })
+}
+
+/// Its status file's keys, then its activity log, newest first.
+fn status(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
+    let mut parts = vec![status_keys(r, now)];
     let (shown, t) = view(&r.activity, "activity", o);
     let rows = shown
         .iter()
@@ -538,7 +537,7 @@ fn status(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
     ));
     Section {
         id: "status",
-        head: head(
+        head: counted_head(
             "Status and activity",
             None,
             Tone::Plain,
@@ -612,7 +611,7 @@ fn calls(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
     ));
     Section {
         id: "calls",
-        head: head(
+        head: counted_head(
             "Calls",
             None,
             Tone::warn_if(c.day.errors > 0, Tone::Plain),
@@ -652,17 +651,7 @@ fn call_row(x: &Call, now: i64) -> Row {
 /// effect, trigger and 24h of calls, the newest call's trace, and a judge's per-rule eval.
 fn registry(g: &Registry, o: &RunnerOpts, now: i64) -> Section {
     let c = &g.calls;
-    let prompt = if g.prompt_path.is_empty() {
-        "-".to_string()
-    } else {
-        let sha = if c.prompt_sha.is_empty() {
-            g.eval.as_ref().map_or("", |e| e.prompt_sha.as_str())
-        } else {
-            &c.prompt_sha
-        };
-        let base = g.prompt_path.rsplit('/').next().unwrap_or("");
-        format!("{base} {sha}")
-    };
+    let prompt = prompt_of(g);
     let mut parts = vec![Part::Line {
         runs: vec![
             Run::new(
@@ -691,14 +680,42 @@ fn registry(g: &Registry, o: &RunnerOpts, now: i64) -> Section {
         ),
         Tone::Dim,
     ));
-    parts.push(Part::Line {
+    parts.push(calls_line(g.trigger.full(), c));
+    parts.extend(c.recent.first().map(|x| last_call(x, now)));
+    if let Some(e) = &g.eval {
+        parts.push(Part::Fold {
+            fold: Fold::web("rules"),
+            name: Shown::note_kept("Per rule, under its current prompt"),
+            parts: rules(e, o).into_iter().collect(),
+        });
+    }
+    Section {
+        id: "registry",
+        head: counted_head("Registry", None, Tone::Plain, None),
+        parts,
+    }
+}
+
+/// The prompt's file name and its sha (the calls', else judge-eval's), or `-` with none.
+fn prompt_of(g: &Registry) -> String {
+    if g.prompt_path.is_empty() {
+        return "-".to_string();
+    }
+    let sha = if g.calls.prompt_sha.is_empty() {
+        g.eval.as_ref().map_or("", |e| e.prompt_sha.as_str())
+    } else {
+        &g.calls.prompt_sha
+    };
+    let base = g.prompt_path.rsplit('/').next().unwrap_or("");
+    format!("{base} {sha}")
+}
+
+/// Its trigger and 24h of calls: count, errors (red when any), cost, tokens and p95.
+fn calls_line(trigger: &str, c: &Calls) -> Part {
+    Part::Line {
         runs: vec![
             Run::new(
-                &format!(
-                    "trigger {} | 24h: {} calls,",
-                    dash(g.trigger.full()),
-                    c.n_24h
-                ),
+                &format!("trigger {} | 24h: {} calls,", dash(trigger), c.n_24h),
                 Tone::Plain,
             ),
             Run::new(
@@ -719,35 +736,25 @@ fn registry(g: &Registry, o: &RunnerOpts, now: i64) -> Section {
                 Tone::Plain,
             ),
         ],
-    });
-    if let Some(x) = c.recent.first() {
-        let tone = if x.ok { Tone::Dim } else { Tone::Bad };
-        let said = format!(
-            "last call {} {} {}",
-            clock(x.at, now),
-            secs(Some(x.ms)),
-            if x.ok { "ok" } else { "error" }
-        );
-        let trace = if x.link.is_empty() {
-            Run::new(&x.id, Tone::Dim)
-        } else {
-            Run::link(&x.link, x.link.clone())
-        };
-        parts.push(Part::Line {
-            runs: vec![Run::new(&said, tone), trace],
-        });
     }
-    if let Some(e) = &g.eval {
-        parts.push(Part::Fold {
-            fold: Fold::web("rules"),
-            name: Shown::note_kept("Per rule, under its current prompt"),
-            parts: rules(e, o).into_iter().collect(),
-        });
-    }
-    Section {
-        id: "registry",
-        head: head("Registry", None, Tone::Plain, None),
-        parts,
+}
+
+/// The newest call: when, how long, ok or error (red), and its trace.
+fn last_call(x: &Call, now: i64) -> Part {
+    let tone = if x.ok { Tone::Dim } else { Tone::Bad };
+    let said = format!(
+        "last call {} {} {}",
+        clock(x.at, now),
+        secs(Some(x.ms)),
+        if x.ok { "ok" } else { "error" }
+    );
+    let trace = if x.link.is_empty() {
+        Run::new(&x.id, Tone::Dim)
+    } else {
+        Run::link(&x.link, x.link.clone())
+    };
+    Part::Line {
+        runs: vec![Run::new(&said, tone), trace],
     }
 }
 
@@ -824,40 +831,17 @@ fn extras(x: &Extras, o: &RunnerOpts, now: i64) -> Option<Section> {
             counts_7d,
             steps,
             partial,
-        } => {
-            let floor = if *partial { "+" } else { "" };
-            let tiles = counts_7d
-                .iter()
-                .map(|(k, n)| Tile {
-                    label: Shown::name(k),
-                    value: Shown::note_kept(&n.to_string()),
-                    hue: "c1",
-                    sub: sub(&format!("in 7d{floor}")),
-                    ..Tile::default()
-                })
-                .collect::<Vec<_>>();
-            let mut parts = vec![];
-            if !tiles.is_empty() {
-                parts.push(Part::Tiles { tiles });
-            }
-            parts.extend(steps_parts(steps, o, now));
-            ("intake", "Intake", None, Tone::Plain, parts)
-        }
+        } => (
+            "intake",
+            "Intake",
+            None,
+            Tone::Plain,
+            ingest_parts(counts_7d, steps, *partial, o, now),
+        ),
         // Every watch with what it checks, where and what to do is Alerts' Watches; here only the
         // count and the way there; `tripped` is hub-core's (runner::tripped).
         Extras::SentinelWatches { watches, tripped } => {
-            let mut parts = vec![];
-            if *tripped > 0 {
-                parts.push(Part::Line {
-                    runs: vec![Run {
-                        tone: Tone::Warn,
-                        ..Run::link(
-                            &format!("{tripped} tripped"),
-                            Link::to(Kind::Section, "alerts/watches").href(),
-                        )
-                    }],
-                });
-            }
+            let parts = tripped_line(*tripped).into_iter().collect();
             (
                 "watches",
                 "Watches",
@@ -869,8 +853,48 @@ fn extras(x: &Extras, o: &RunnerOpts, now: i64) -> Option<Section> {
     };
     Some(Section {
         id,
-        head: head(name, count, tone, None),
+        head: counted_head(name, count, tone, None),
         parts,
+    })
+}
+
+/// Intake's 7 days by step as tiles (a floor, `+`, when the read was partial), then its steps.
+fn ingest_parts(
+    counts_7d: &std::collections::BTreeMap<String, u32>,
+    steps: &[Step],
+    partial: bool,
+    o: &RunnerOpts,
+    now: i64,
+) -> Vec<Part> {
+    let floor = if partial { "+" } else { "" };
+    let tiles = counts_7d
+        .iter()
+        .map(|(k, n)| Tile {
+            label: Shown::name(k),
+            value: Shown::note_kept(&n.to_string()),
+            hue: "c1",
+            sub: sub(&format!("in 7d{floor}")),
+            ..Tile::default()
+        })
+        .collect::<Vec<_>>();
+    let mut parts = vec![];
+    if !tiles.is_empty() {
+        parts.push(Part::Tiles { tiles });
+    }
+    parts.extend(steps_parts(steps, o, now));
+    parts
+}
+
+/// `N tripped`, linking to Alerts' Watches, when any watch tripped.
+fn tripped_line(tripped: usize) -> Option<Part> {
+    (tripped > 0).then(|| Part::Line {
+        runs: vec![Run {
+            tone: Tone::Warn,
+            ..Run::link(
+                &format!("{tripped} tripped"),
+                Link::to(Kind::Section, "alerts/watches").href(),
+            )
+        }],
     })
 }
 
@@ -887,6 +911,35 @@ fn verdict_hue(v: &str) -> &'static str {
 /// The dispatch judge's day and week by verdict, the sessions it started and reaped and the
 /// queue items it filled, then the verdicts the reader kept, newest first.
 fn dispatch_parts(d: &Dispatch, now: i64) -> Vec<Part> {
+    let tiles = dispatch_tiles(d);
+    let mut parts = vec![Part::Tiles { tiles }];
+    let total = d.table.as_ref().map_or(d.recent.len(), |t| t.total);
+    if d.recent.is_empty() {
+        parts.push(Part::line("No verdicts yet.", Tone::Dim));
+        return parts;
+    }
+    let rows = d.recent.iter().map(|v| dispatch_row(v, now)).collect();
+    parts.push(Part::table(Table {
+        cols: vec![
+            Col::new("when", "when", true, 0),
+            Col::new("project", "project", false, 1).capped(20),
+            Col::new("owner", "owner", false, 5),
+            Col::new("row", "row", false, 2).capped(50),
+            Col::new("verdict", "verdict", false, 0).pill(),
+            Col::new("tier", "tier", true, 3),
+            Col::new("defined", "defined", false, 4),
+            Col::new("reason", "reason", false, 6).flex(20),
+        ],
+        rows,
+        more: older(total.saturating_sub(d.recent.len())),
+        ..Table::default()
+    }));
+    parts
+}
+
+/// The day by verdict (the week under it), then the sessions started and reaped and the queue
+/// items filled in 24h.
+fn dispatch_tiles(d: &Dispatch) -> Vec<Tile> {
     let floor = if d.partial { "+" } else { "" };
     let mut kinds: Vec<&String> = d.counts_7d.keys().chain(d.counts_24h.keys()).collect();
     kinds.sort();
@@ -912,54 +965,31 @@ fn dispatch_parts(d: &Dispatch, now: i64) -> Vec<Part> {
         let n = d.log_24h.get(verb).unwrap_or(&0).to_string();
         tiles.push(tile(verb, &n, hue, sub(what)));
     }
-    let mut parts = vec![Part::Tiles { tiles }];
-    let total = d.table.as_ref().map_or(d.recent.len(), |t| t.total);
-    if d.recent.is_empty() {
-        parts.push(Part::line("No verdicts yet.", Tone::Dim));
-        return parts;
-    }
-    let rows = d
-        .recent
-        .iter()
-        .map(|v| {
-            let tone = match v.verdict.as_str() {
-                "dispatch" => Tone::Ok,
-                "failed" | "error" => Tone::Bad,
-                "skip" => Tone::Dim,
-                _ => Tone::Warn,
-            };
-            Row::of(vec![
-                Cell::new(&clock(v.ts, now)),
-                Cell::new(&v.project),
-                Cell::new(dash(&v.owner)),
-                Cell::new(&v.key),
-                Cell::tone(&v.verdict, tone),
-                Cell::new(&v.tier.map_or("-".into(), |t| format!("{t}"))),
-                Cell::new(match v.clear {
-                    None => "-",
-                    Some(true) => "yes",
-                    Some(false) => "no",
-                }),
-                said(&v.reason, Tone::Dim),
-            ])
-        })
-        .collect();
-    parts.push(Part::table(Table {
-        cols: vec![
-            Col::new("when", "when", true, 0),
-            Col::new("project", "project", false, 1).capped(20),
-            Col::new("owner", "owner", false, 5),
-            Col::new("row", "row", false, 2).capped(50),
-            Col::new("verdict", "verdict", false, 0).pill(),
-            Col::new("tier", "tier", true, 3),
-            Col::new("defined", "defined", false, 4),
-            Col::new("reason", "reason", false, 6).flex(20),
-        ],
-        rows,
-        more: older(total.saturating_sub(d.recent.len())),
-        ..Table::default()
-    }));
-    parts
+    tiles
+}
+
+/// One verdict: when, project, owner, row, verdict (its pill), tier, defined and why.
+fn dispatch_row(v: &Verdict, now: i64) -> Row {
+    let tone = match v.verdict.as_str() {
+        "dispatch" => Tone::Ok,
+        "failed" | "error" => Tone::Bad,
+        "skip" => Tone::Dim,
+        _ => Tone::Warn,
+    };
+    Row::of(vec![
+        Cell::new(&clock(v.ts, now)),
+        Cell::new(&v.project),
+        Cell::new(dash(&v.owner)),
+        Cell::new(&v.key),
+        Cell::tone(&v.verdict, tone),
+        Cell::new(&v.tier.map_or("-".into(), |t| format!("{t}"))),
+        Cell::new(match v.clear {
+            None => "-",
+            Some(true) => "yes",
+            Some(false) => "no",
+        }),
+        said(&v.reason, Tone::Dim),
+    ])
 }
 
 /// judge-eval's numbers under the answer judge's current prompt (nothing is recounted here), its
@@ -1154,38 +1184,7 @@ fn why(x: &AskVerdict) -> String {
 fn steps_parts(steps: &[Step], o: &RunnerOpts, now: i64) -> Vec<Part> {
     let (shown, t) = view(steps, "steps", o);
     let (total, kept) = (t.total, shown.len());
-    let rows = shown
-        .iter()
-        .map(|s| {
-            let to = if s.to.is_empty() || s.to == s.from {
-                String::new()
-            } else {
-                format!(" -> {}", s.to)
-            };
-            let row = s
-                .row
-                .as_ref()
-                .filter(|r| r.full() != s.text.full())
-                .map(|r| Run::new(&format!("=> {}", r.text()), Tone::Dim));
-            let warm = matches!(s.verb.as_str(), "left" | "refused");
-            Row::of(vec![
-                Cell::new(&super::ts(&s.ts).map_or("-".into(), |x| clock(x, now))),
-                Cell {
-                    more: s.id.iter().map(|id| Run::new(id, Tone::Dim)).collect(),
-                    ..Cell::tone(&s.verb, Tone::warn_if(warm, Tone::Plain))
-                },
-                Cell::tone(&format!("{}{to}", s.from), Tone::Dim),
-                Cell {
-                    more: row.into_iter().collect(),
-                    ..said(&s.text, Tone::Plain)
-                },
-                s.why
-                    .as_ref()
-                    .map_or_else(|| Cell::new(""), |w| said(w, Tone::Dim)),
-                Cell::tone(dash(&s.by), Tone::Dim),
-            ])
-        })
-        .collect();
+    let rows = shown.iter().map(|s| step_row(s, now)).collect();
     let Some(table) = list(
         "steps",
         Table {
@@ -1221,6 +1220,38 @@ fn steps_parts(steps: &[Step], o: &RunnerOpts, now: i64) -> Vec<Part> {
         });
     }
     out
+}
+
+/// One intake step: when, its action (amber when left or refused) and id, from and to, the line
+/// and the row it became, why, and its writer.
+fn step_row(s: &Step, now: i64) -> Row {
+    let to = if s.to.is_empty() || s.to == s.from {
+        String::new()
+    } else {
+        format!(" -> {}", s.to)
+    };
+    let row = s
+        .row
+        .as_ref()
+        .filter(|r| r.full() != s.text.full())
+        .map(|r| Run::new(&format!("=> {}", r.text()), Tone::Dim));
+    let warm = matches!(s.verb.as_str(), "left" | "refused");
+    Row::of(vec![
+        Cell::new(&super::ts(&s.ts).map_or("-".into(), |x| clock(x, now))),
+        Cell {
+            more: s.id.iter().map(|id| Run::new(id, Tone::Dim)).collect(),
+            ..Cell::tone(&s.verb, Tone::warn_if(warm, Tone::Plain))
+        },
+        Cell::tone(&format!("{}{to}", s.from), Tone::Dim),
+        Cell {
+            more: row.into_iter().collect(),
+            ..said(&s.text, Tone::Plain)
+        },
+        s.why
+            .as_ref()
+            .map_or_else(|| Cell::new(""), |w| said(w, Tone::Dim)),
+        Cell::tone(dash(&s.by), Tone::Dim),
+    ])
 }
 
 /// Its conf, a line a setting, then, folded, its instructions (`judge-eval prompts <name>` as it
@@ -1268,7 +1299,7 @@ fn conf(r: &Runner) -> Section {
     }
     Section {
         id: "conf",
-        head: head(
+        head: counted_head(
             "Conf",
             None,
             Tone::Plain,

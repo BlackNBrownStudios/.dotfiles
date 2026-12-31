@@ -117,14 +117,7 @@ pub fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// The string, or `-` for an empty one.
-pub fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
-    }
-}
+pub use agent_core::fmt::dash;
 
 /// What follows the first `/`: a branch without its remote, a tmux target without its server.
 pub fn after_slash(s: &str) -> &str {

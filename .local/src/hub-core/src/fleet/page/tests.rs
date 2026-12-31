@@ -36,6 +36,30 @@ fn fleet() -> Fleet {
     }
 }
 
+/// The answer judge's cells: one live, one still pending.
+fn judge_cells() -> Vec<super::super::Cell> {
+    vec![
+        super::super::Cell {
+            kind: "ship_deploy".into(),
+            level: "repo".into(),
+            verdicts: 4,
+            scored: 3,
+            pending: 1,
+            precision: Some(66.7),
+            precision_lo: Some(20.8),
+            precision_hi: Some(93.9),
+            live: true,
+            audited: 3,
+            level_raised_pct: Some(25.0),
+        },
+        super::super::Cell {
+            verdicts: 2,
+            pending: 2,
+            ..Default::default()
+        },
+    ]
+}
+
 fn judge() -> Judge {
     Judge {
         agree: 3,
@@ -79,27 +103,94 @@ fn judge() -> Judge {
                 ..Default::default()
             },
         ],
-        cells: vec![
-            super::super::Cell {
-                kind: "ship_deploy".into(),
-                level: "repo".into(),
-                verdicts: 4,
-                scored: 3,
-                pending: 1,
-                precision: Some(66.7),
-                precision_lo: Some(20.8),
-                precision_hi: Some(93.9),
-                live: true,
-                audited: 3,
-                level_raised_pct: Some(25.0),
-            },
-            super::super::Cell {
-                verdicts: 2,
-                pending: 2,
-                ..Default::default()
-            },
-        ],
+        cells: judge_cells(),
         ..Default::default()
+    }
+}
+
+/// dream's registry: 24h of calls and a per-rule eval.
+fn dream_registry() -> Registry {
+    Registry {
+        kind: "oneshot".into(),
+        trigger: Shown::sub("*-*-* 03:00:00"),
+        role: "curate".into(),
+        caps: Shown::note("write yes, task no, bash yes, mcp none"),
+        model: "claude-opus-5-5".into(),
+        prompt_path: "/home/k/.config/dream/prompt.md".into(),
+        calls: Calls {
+            n_24h: 14,
+            errors_24h: 1,
+            cost_24h: Some(0.12),
+            tokens_24h: 864_905,
+            p95_ms: Some(7_100),
+            prompt_sha: "3fa1c2d".into(),
+            recent: vec![Call {
+                id: "c1".into(),
+                at: NOW - 60,
+                ms: 3_200,
+                ok: true,
+                link: "https://lf/project/P/sessions/s1".into(),
+                ..Default::default()
+            }],
+        },
+        eval: Some(Eval {
+            prompt_sha: "3fa1c2d".into(),
+            rules: vec![Score {
+                judge_rule: "ship_deploy".into(),
+                verdicts: 9,
+                scored: 6,
+                precision: Some(100.0),
+                live: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// dream's calls in both windows, the week a floor.
+fn page_calls() -> PageCalls {
+    PageCalls {
+        day: Totals {
+            calls: 14,
+            errors: 1,
+            tokens: 864_905,
+            cost: Some(0.12),
+            p50_ms: Some(3_200),
+        },
+        week: Totals {
+            calls: 90,
+            errors: 2,
+            tokens: 5_000_000,
+            cost: Some(0.8),
+            p50_ms: Some(3_000),
+        },
+        partial: true,
+        recent: vec![],
+    }
+}
+
+/// The dispatch judge's verdicts, as dream's extras block.
+fn dispatch_extras() -> Extras {
+    Extras::DispatchVerdicts {
+        dispatch: Box::new(Dispatch {
+            recent: vec![Verdict {
+                project: "dotfiles".into(),
+                key: "fix the flaky bats test".into(),
+                verdict: "dispatch".into(),
+                reason: Shown::note("clear and small"),
+                tier: Some(3.0),
+                clear: Some(true),
+                ts: NOW - 120,
+                ..Default::default()
+            }],
+            counts_24h: [("dispatch".to_string(), 2)].into(),
+            counts_7d: [("dispatch".to_string(), 9), ("skip".to_string(), 4)].into(),
+            partial: true,
+            log_24h: [("started".to_string(), 2), ("reaped".to_string(), 1)].into(),
+            table: None,
+        }),
     }
 }
 
@@ -121,43 +212,7 @@ fn runner() -> Runner {
         enabled: true,
         state: "idle".into(),
         next: Some(NOW + 3_600),
-        registry: Registry {
-            kind: "oneshot".into(),
-            trigger: Shown::sub("*-*-* 03:00:00"),
-            role: "curate".into(),
-            caps: Shown::note("write yes, task no, bash yes, mcp none"),
-            model: "claude-opus-5-5".into(),
-            prompt_path: "/home/k/.config/dream/prompt.md".into(),
-            calls: Calls {
-                n_24h: 14,
-                errors_24h: 1,
-                cost_24h: Some(0.12),
-                tokens_24h: 864_905,
-                p95_ms: Some(7_100),
-                prompt_sha: "3fa1c2d".into(),
-                recent: vec![Call {
-                    id: "c1".into(),
-                    at: NOW - 60,
-                    ms: 3_200,
-                    ok: true,
-                    link: "https://lf/project/P/sessions/s1".into(),
-                    ..Default::default()
-                }],
-            },
-            eval: Some(Eval {
-                prompt_sha: "3fa1c2d".into(),
-                rules: vec![Score {
-                    judge_rule: "ship_deploy".into(),
-                    verdicts: 9,
-                    scored: 6,
-                    precision: Some(100.0),
-                    live: true,
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }),
-            ..Default::default()
-        },
+        registry: dream_registry(),
         conf: vec![ConfLine {
             key: "DETAIL".into(),
             setting: "dispatch-verdicts".into(),
@@ -184,43 +239,8 @@ fn runner() -> Runner {
             runs: 2,
             failed: 1,
         }],
-        calls: PageCalls {
-            day: Totals {
-                calls: 14,
-                errors: 1,
-                tokens: 864_905,
-                cost: Some(0.12),
-                p50_ms: Some(3_200),
-            },
-            week: Totals {
-                calls: 90,
-                errors: 2,
-                tokens: 5_000_000,
-                cost: Some(0.8),
-                p50_ms: Some(3_000),
-            },
-            partial: true,
-            recent: vec![],
-        },
-        extras: Extras::DispatchVerdicts {
-            dispatch: Box::new(Dispatch {
-                recent: vec![Verdict {
-                    project: "dotfiles".into(),
-                    key: "fix the flaky bats test".into(),
-                    verdict: "dispatch".into(),
-                    reason: Shown::note("clear and small"),
-                    tier: Some(3.0),
-                    clear: Some(true),
-                    ts: NOW - 120,
-                    ..Default::default()
-                }],
-                counts_24h: [("dispatch".to_string(), 2)].into(),
-                counts_7d: [("dispatch".to_string(), 9), ("skip".to_string(), 4)].into(),
-                partial: true,
-                log_24h: [("started".to_string(), 2), ("reaped".to_string(), 1)].into(),
-                table: None,
-            }),
-        },
+        calls: page_calls(),
+        extras: dispatch_extras(),
         ..Default::default()
     }
 }
