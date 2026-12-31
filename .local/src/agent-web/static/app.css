@@ -83,6 +83,8 @@ main:not(.open) #detail > .bar { display: none; }
 #convo > * { content-visibility: auto; contain-intrinsic-size: auto 56px; }
 /* The newest turns always lay out, so a scroll to the bottom lands on the bottom, not on estimates. */
 #convo > :nth-last-child(-n+8) { content-visibility: visible; }
+/* A task page's transcript fold (task.js): the session page's width, scrolled in its fold. */
+.tkconvo { max-width: 860px; max-height: 70vh; overflow-y: auto; }
 .ev { margin: 0 0 var(--sp-3); word-break: break-word; overflow-wrap: anywhere; }
 .ev.user { white-space: pre-wrap; background: var(--user); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-card) var(--radius-card) 4px var(--radius-card); margin-left: min(15%, calc(20 * var(--sp-1))); }
 .steps { margin: 0 0 var(--sp-3); padding-left: var(--sp-3); }

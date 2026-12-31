@@ -437,21 +437,6 @@ fn the_ci_machines_table_rows_each_ci_machine_fullest_first() {
         })
         .expect("CI machines");
     assert_eq!(t.rows.len(), 1, "mac-mini carries no CI");
-    // A phone card per machine (ar-12713): the machine, its state, then units taken, real and jobs.
-    let roles: Vec<(&str, &str)> = t.cols.iter().map(|c| (c.key, c.role)).collect();
-    assert_eq!(
-        roles,
-        [
-            ("machine", "lead"),
-            ("state", "status"),
-            ("units", ""),
-            ("taken", "glance"),
-            ("real", "glance"),
-            ("mem", ""),
-            ("jobs", "glance"),
-            ("running", "")
-        ]
-    );
     let c: Vec<&str> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();
     assert_eq!(c[0], "razer");
     assert_eq!(c[2], "16");

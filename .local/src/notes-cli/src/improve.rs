@@ -7,7 +7,8 @@
 //! `ideas.md` is the person's own file: this writer targets `improvements.md` only
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
 //! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
-//! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file.
+//! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file, and
+//! past [`CAP`] lines a write closes the oldest one not tagged `#want/human` the same way ([`evict`]).
 
 use crate::admission;
 use crate::config::Profile;
@@ -469,6 +470,7 @@ fn save(
         ev.why = ingest::set(why);
         ingest::record(p, &ev);
         log.info("improve", &format!("{project}: kept in {IMPROVEMENTS}"));
+        evict(p, log, project, &dir.join(IMPROVEMENTS))?;
     }
     println!(
         "{} {project}: {text}",
@@ -576,6 +578,22 @@ fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> R
             return Ok(1);
         }
     };
+    let words = remove_line(p, log, project, &path, &have, i, &proof)?;
+    println!("closed {project}: {words} ({proof})");
+    Ok(0)
+}
+
+/// Remove line `i` of `have` from `path` and log `improvement-closed` with `proof` (already
+/// checked); the caller holds the improvements lock. Returns the line's words, stamp dropped.
+fn remove_line(
+    p: &Profile,
+    log: &Logger,
+    project: &str,
+    path: &Path,
+    have: &str,
+    i: usize,
+    proof: &str,
+) -> Result<String> {
     let mut kept = String::new();
     let mut closed = "";
     for (n, l) in have.split_inclusive('\n').enumerate() {
@@ -585,21 +603,57 @@ fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> R
             kept.push_str(l);
         }
     }
-    md::write_atomic(&path, &kept)?;
+    md::write_atomic(path, &kept)?;
     let words = strip_stamp(closed.strip_prefix("- ").unwrap_or(closed)).to_string();
     let mut ev = Event::new("improvement-closed", "", project, &words);
     // Only a pr or commit proof names a delivery; a row or note stays in `why`.
     if proof.starts_with("pr:") || proof.starts_with("commit:") {
-        ev = ev.proof(&proof);
+        ev = ev.proof(proof);
     }
-    ev.why = Some(proof.clone());
+    ev.why = Some(proof.to_string());
     ingest::record(p, &ev);
     log.info(
         "improve",
         &format!("{project}: closed a line of {IMPROVEMENTS} ({proof})"),
     );
-    println!("closed {project}: {words} ({proof})");
-    Ok(0)
+    Ok(words)
+}
+
+/// The most `- ` lines one project's `improvements.md` keeps, so the list stays readable (the
+/// human's answer to ask EEjIa8: a cap, no age limit).
+// limit(size): bounds one file a person reads; no work waits on it
+const CAP: usize = 100;
+/// The tag of a line the human wants kept: the cap never closes one.
+const KEEP_TAG: &str = "#want/human";
+/// The proof an eviction is logged with.
+const EVICTED: &str = "note:evicted at cap";
+
+/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`]
+/// through [`remove_line`]. Lines are appended in order, so the first is the oldest and the last
+/// is the one just written, which is never evicted: when every older line is kept, the file stays
+/// over the cap. The caller holds the improvements lock.
+fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
+    loop {
+        let have =
+            fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let lines: Vec<(usize, &str)> = have
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.starts_with("- "))
+            .collect();
+        if lines.len() <= CAP {
+            return Ok(());
+        }
+        // The last line is the one just written: it is never its own eviction.
+        let Some(&(i, _)) = lines[..lines.len() - 1].iter().find(|(_, l)| {
+            !l.split_whitespace()
+                .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
+        }) else {
+            return Ok(());
+        };
+        let words = remove_line(p, log, project, path, &have, i, EVICTED)?;
+        println!("closed {project}: {words} ({EVICTED})");
+    }
 }
 
 #[cfg(test)]
@@ -1115,6 +1169,58 @@ mod tests {
             check_proof("pr: owner/repo#12").as_deref(),
             Ok("pr:owner/repo#12")
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_101st_line_closes_the_oldest_line_but_a_human_want() {
+        let (root, p, log) = project("cap");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        let want = "keep this one #want/human";
+        assert_eq!(save(&p, &log, "demo", None, want, None).unwrap(), 0);
+        for n in 1..=CAP {
+            assert_eq!(
+                save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
+                0
+            );
+        }
+        let got = fs::read_to_string(&f).unwrap();
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
+        assert!(got.contains(&format!("- {want} (")), "{got}");
+        assert!(
+            !got.contains("- nicety 1 (") && got.contains("- nicety 2 ("),
+            "{got}"
+        );
+        assert!(got.contains(&format!("- nicety {CAP} (")), "{got}");
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        let closed: Vec<&str> = rec
+            .lines()
+            .filter(|l| l.contains("\"action\":\"improvement-closed\""))
+            .collect();
+        assert_eq!(closed.len(), 1, "{rec}");
+        assert!(
+            closed[0].contains("\"why\":\"note:evicted at cap\"")
+                && closed[0].contains("\"text\":\"nicety 1\""),
+            "{}",
+            closed[0]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
+        let (root, p, log) = project("cap-wants");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        for n in 1..=CAP {
+            let want = format!("want {n} #want/human");
+            assert_eq!(save(&p, &log, "demo", None, &want, None).unwrap(), 0);
+        }
+        assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
+        let got = fs::read_to_string(&f).unwrap();
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP + 1);
+        assert!(got.contains("- a nicety ("), "{got}");
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        assert!(!rec.contains("improvement-closed"), "{rec}");
         let _ = fs::remove_dir_all(&root);
     }
 
