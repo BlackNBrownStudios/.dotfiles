@@ -78,7 +78,7 @@ pub fn main(args: &[String]) -> i32 {
             return 0;
         };
         let (id, project, cmd, answer) = fields(line);
-        return run_resume(&env, dry, &id, &project, &cmd, &answer);
+        return run_resume(&env, dry, &id, &project, &brief(&id, &cmd, &answer));
     }
     resume_all(&env, dry, &list)
 }
@@ -117,7 +117,7 @@ fn resume_all(env: &Env, dry: bool, list: &str) -> i32 {
         if id.is_empty() {
             continue;
         }
-        match run_resume(env, dry, &id, &project, &cmd, &answer) {
+        match run_resume(env, dry, &id, &project, &brief(&id, &cmd, &answer)) {
             0 => n += 1,
             EX_TEMPFAIL => {}
             _ => failed = 1,
@@ -141,9 +141,10 @@ fn fields(line: &str) -> (String, String, String, String) {
 /// judge's or a session's). The resume was written before the answer, usually for the recommended
 /// option, so without the answer a `skip` still ran the recommended steps (ask sHDfkW). The answer goes after the resume, never before, so
 /// a resume that is a slash command still starts with its command, and on the same line, since the
-/// prompt and the queue brief are read as one line.
+/// prompt and the queue brief are read as one line. A `run:` resume is handed the ask id and reads
+/// its own answer, so it is left as written.
 fn brief(id: &str, resume: &str, answer: &str) -> String {
-    if answer.is_empty() {
+    if answer.is_empty() || resume.starts_with("run:") {
         return resume.to_string();
     }
     format!(
@@ -161,7 +162,7 @@ fn line_field(text: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str, answer: &str) -> i32 {
+fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let mut cmd = cmd.to_string();
     let mut start = false;
@@ -194,10 +195,6 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str, answer: 
     };
     if off {
         return EX_TEMPFAIL;
-    }
-    // A `run:` command is handed the ask id and reads its own answer; a model resume is told it.
-    if shell.is_none() {
-        cmd = brief(id, &cmd, answer);
     }
     let mut slug = format!("{TOOL}-{id}");
     if dry {
@@ -824,6 +821,7 @@ mod tests {
         assert!(b.contains("Ask sHDfkW was answered: skip."), "{b}");
         // NEGATIVE CONTROL: no answer leaves the resume as written
         assert_eq!(brief("a1", "/drive s25", ""), "/drive s25");
+        assert_eq!(brief("a1", "run: x", "skip"), "run: x");
     }
 
     #[test]
