@@ -163,7 +163,7 @@ pub(super) fn reap_tree(path: &str, after_kill: bool) -> Result<String, String> 
     // A husk or a clone under the root has no worktree for git to remove, and the work and occupied
     // reasons above have just proved nothing is only there and nobody is in it.
     if let Some(what) = super::clone::whole_dir(path) {
-        std::fs::remove_dir_all(path).map_err(|_| format!("could not remove {path}"))?;
+        super::clone::remove(path)?;
         return Ok(format!("reaped {name} ({what})"));
     }
     let main = main_checkout(path)

@@ -946,6 +946,8 @@ root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
   git -C "$WT_ROOT/clone" checkout --quiet -b feat
   git -C "$WT_ROOT/clone" commit --quiet --allow-empty -m work
   git -C "$WT_ROOT/clone" push --quiet origin feat
+  # A tag on a tree reaches no commit, so it holds none.
+  git -C "$WT_ROOT/clone" tag tree-tag 'HEAD^{tree}'
   run wt gc --tsv
   assert_success
   assert_line --regexp $'^landed\treaped\tclone\t'
@@ -953,10 +955,12 @@ root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
   [ -f "$MAIN/file.txt" ]
 }
 
-@test "gc holds a clone with an edit, a stash, an unpushed branch, a detached commit, a tag, a worktree, a submodule or an ignored .env, and names why" {
+@test "gc holds a clone with an edit, a stash, an unpushed branch, a detached commit, a tag, a worktree, a submodule, an ignored .env or an ignored repo, and names why" {
   make_repo
   local c
-  for c in edit stash branch detached tag linked sub env; do root_clone "$c"; done
+  for c in edit stash branch detached tag linked sub env nested; do root_clone "$c"; done
+  printf 'vendor/\n' > "$WT_ROOT/nested/.git/info/exclude"
+  git init --quiet "$WT_ROOT/nested/vendor/lib"
   printf 'x\n' > "$WT_ROOT/edit/file.txt"
   printf 'x\n' > "$WT_ROOT/stash/file.txt"
   git -C "$WT_ROOT/stash" stash --quiet
@@ -982,7 +986,8 @@ root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
   assert_line --regexp $'^held\tkept\tsub\t[^\t]+\ta clone: it holds submodule repos'
   assert_line --regexp $'^held\tkept\tlinked\t[^\t]+\ta clone: a worktree lives off it'
   assert_line --regexp $'^held\tkept\tenv\t[^\t]+\ta clone: it has an ignored secrets/.env'
-  for c in edit stash branch detached tag linked sub env; do [ -d "$WT_ROOT/$c" ] || fail "gc removed $c"; done
+  assert_line --regexp $'^held\tkept\tnested\t[^\t]+\ta clone: it has an ignored vendor/lib/.git'
+  for c in edit stash branch detached tag linked sub env nested; do [ -d "$WT_ROOT/$c" ] || fail "gc removed $c"; done
 }
 
 @test "gc closes no session for a clone: one of its name is the main checkout's (idle a day, its panes elsewhere)" {
@@ -999,7 +1004,7 @@ root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
   root_clone repo
   run wt done "$WT_ROOT/repo"
   assert_failure
-  assert_output --partial 'a clone is not one'
+  assert_output --partial 'is a clone, not a worktree'
   grep -qx repo "$NOTES_FIXTURE/tmux.sessions.lab" || fail "done closed the main checkout's session"
 }
 
@@ -1009,7 +1014,7 @@ root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
   git -C "$WT_ROOT/clone" remote set-url origin "$SANDBOX/no-such-origin.git"
   run wt gc --tsv
   assert_success
-  assert_line --regexp $'^held\tkept\tclone\t[^\t]+\ta clone: not fetched this run'
+  assert_line --regexp $'^held\tkept\tclone\t[^\t]+\ta clone: its fetch failed'
   [ -d "$WT_ROOT/clone" ]
 }
 

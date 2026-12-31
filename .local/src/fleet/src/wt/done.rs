@@ -46,8 +46,16 @@ fn run_done(args: &[&str]) -> Result<Option<String>, String> {
     // A main checkout and a clone stop here too: done closes the session by name, and a clone's name
     // is its repo's session.
     let path = git(&path, &["rev-parse", "--show-toplevel"])
-        .filter(|p| agent_core::forge::remote::is_linked_checkout(p))
-        .ok_or_else(|| format!("not inside a git worktree: {target} (a main checkout or a clone is not one; wt reap removes a landed clone)"))?;
+        .ok_or_else(|| format!("not inside a git worktree: {target}"))?;
+    if !agent_core::forge::remote::is_linked_checkout(&path) {
+        return Err(if super::clone::is_root_clone(&path) {
+            format!(
+                "{target} is a clone, not a worktree: wt reap removes it once its work has landed"
+            )
+        } else {
+            format!("not inside a linked worktree: {target}")
+        });
+    }
     let name = name_of(&path);
     if let Work::Held(r) | Work::NotATree(r) = work_reason_fetched(&path) {
         return Err(format!("kept {name}: {r}"));
