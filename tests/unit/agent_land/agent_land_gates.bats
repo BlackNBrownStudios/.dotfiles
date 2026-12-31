@@ -379,9 +379,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_line 'question: Merge o/r#42, which changes the protected file repo-scale-sets.yaml?'
   assert_line 'kind: approval'
   assert_output --partial '-slots: 46 ; +slots: 19'
-  # The ask is the item's merge ask at the head it showed, so dispatch lands a yes with no session (ar-12395).
-  assert_equal "$(agent-queue show cap --json | jq -r .merge_ask)" "$(basename "$ask" .md) 0123456789abcdef"
-
+  assert_equal "$(agent-queue show cap --json | jq -r .merge_ask)" "$(basename "$ask" .md) 0123456789abcdef" # dispatch lands its yes (ar-12395)
   run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial "ask $(basename "$ask" .md) is waiting on them"
