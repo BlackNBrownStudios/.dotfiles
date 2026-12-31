@@ -103,7 +103,7 @@ fn a_gate_on_a_row_that_does_not_exist_is_wrong() {
     let dead = |ids: Vec<String>| {
         ids.into_iter()
             .map(|id| {
-                let why = format!("no such row {id}");
+                let why = format!("no such row {}", id.trim_start_matches("after/"));
                 (id, (State::Dead, why))
             })
             .collect()
@@ -130,6 +130,19 @@ fn a_pending_gate_is_what_the_row_waits_for_and_no_fault() {
     let r = run(&s, Some(&b), &["ar-5"], &pending);
     assert!(!r.bad(), "{}", r.text());
     assert_eq!(r.tasks[0].note, "waits on ar-4 (open)");
+}
+
+#[test]
+fn a_cleared_gate_of_any_kind_holds_nothing() {
+    let s = Scratch::new("whereis-cleared");
+    let b = board(vec![row(
+        "ar-5",
+        &["pr/o/r/12", "at/2026-01-01T00:00"],
+        vec![],
+    )]);
+    let r = run(&s, Some(&b), &["ar-5"], &no_gates);
+    assert!(!r.bad(), "{}", r.text());
+    assert_eq!(r.tasks[0].note, "dispatch takes it next");
 }
 
 #[test]

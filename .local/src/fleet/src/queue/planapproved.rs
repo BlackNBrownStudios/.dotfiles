@@ -10,7 +10,6 @@ use super::addrun::EX_PLACED;
 use super::planfile;
 use super::planstandard::{hook_out, plan_project};
 use super::story::{Notes, Real};
-use super::whereis;
 use crate::plans;
 use crate::store::caller::Caller;
 use fleet_base::json::{self, Value};
@@ -22,6 +21,7 @@ use std::time::Instant;
 
 const CHAIN_LOCK_TRIES: &str = "2"; // mechanism: two tries of two 10 s lock waits, 40 s, under CHAIN_ADD_TIMEOUT
 const CHAIN_ADD_TIMEOUT: &str = "60"; // mechanism: the add's hard bound, half the hook's 120 s timeout in settings.json
+const CHAIN_WHERE_TIMEOUT: &str = "30"; // mechanism: the report's bound; with the add's 60 and both 5 s kills, under 120 s
 
 /// One approval: the plan, where it is logged and who approved it.
 pub struct Approval<'a> {
@@ -41,7 +41,7 @@ pub struct Approval<'a> {
     pub place: &'a dyn Fn(&str) -> Option<Placed>,
 }
 
-/// What [`whereis`] said of a plan: whether anything is wrong, and its lines.
+/// What `agent-queue where` said of a plan: whether anything is wrong, and its lines.
 pub type Placed = (bool, String);
 
 /// What a chain add gave back: its exit, its output, its seconds, and whether a signal reached the hook.
@@ -117,11 +117,27 @@ fn plan_path(v: &Value) -> Option<String> {
     Path::new(p).is_file().then(|| p.to_string())
 }
 
-/// The where report on plan `p`, as the add just left it.
+/// The where report on plan `p` as the add just left it (`agent-queue where`, exit 1 when something is
+/// wrong), bounded so add and report together stay under the hook's timeout; none past its bound.
 fn place_of(p: &str) -> Option<Placed> {
-    let s = super::reads::setting().ok()?;
-    let r = whereis::of_plan(&Real, &s, p);
-    Some((r.bad(), r.text()))
+    let exe = own_exe();
+    let o = fleet_base::output(
+        Command::new("timeout")
+            .args(["-k", "5", CHAIN_WHERE_TIMEOUT, &exe, "where", p])
+            .stdin(std::process::Stdio::null()),
+    )
+    .ok()?;
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    match o.status.code() {
+        Some(0) => Some((false, text)),
+        Some(1) if !text.is_empty() => Some((true, text)),
+        _ => None,
+    }
+}
+
+/// This agent-queue binary, so the hook's add and report run the build that holds the hook.
+fn own_exe() -> String {
+    fleet_base::checkout::own_exe().map_or("agent-queue".into(), |p| p.display().to_string())
 }
 
 /// `agent-queue add` bounded well under the hook's 120 s timeout (ar-9990), a signal recorded so the
@@ -129,8 +145,7 @@ fn place_of(p: &str) -> Option<Placed> {
 fn run_add(words: &[&str]) -> Added {
     use std::os::unix::process::ExitStatusExt;
     signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
-    let exe =
-        fleet_base::checkout::own_exe().map_or("agent-queue".into(), |p| p.display().to_string());
+    let exe = own_exe();
     let t0 = Instant::now();
     let out = fleet_base::output(
         Command::new("timeout")

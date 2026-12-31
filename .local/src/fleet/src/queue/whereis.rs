@@ -27,7 +27,7 @@ use std::path::Path;
 
 const USAGE: &str = "usage: agent-queue where [<plan.md>|<row id>|<slug>]...";
 
-/// The rows' gate states, `after/<id>` by id: [`gate::Engine::row_states`] in the verb, a table in tests.
+/// The state and why of each gate tag, by tag: the gate engine in the verb, a table in tests.
 pub(super) type Gates<'a> = &'a dyn Fn(Vec<String>) -> Vec<(String, (State, String))>;
 
 /// One task's line and what is wrong with it.
@@ -415,12 +415,11 @@ fn line_faults(r: &Value, it: &Row, epic: Option<&str>) -> Vec<String> {
         let got = if got.is_empty() { "none" } else { got };
         w.push(format!("its size is {got}, the plan line says {want}"));
     }
-    if let Some(e) = epic {
-        let got = r.str_at("parent");
-        if got != e {
-            let got = if got.is_empty() { "none" } else { got };
-            w.push(format!("its epic is {got}, the plan names {e}"));
-        }
+    // A row with no epic is no fault: the add leaves #of/ off when the epic is not on its board
+    // (storyfile::epic_tag), and nothing can put it there.
+    let got = r.str_at("parent");
+    if let Some(e) = epic.filter(|e| !got.is_empty() && got != *e) {
+        w.push(format!("its epic is {got}, the plan names {e}"));
     }
     w
 }
@@ -480,26 +479,25 @@ pub(super) fn report(w: &World, targets: &[String], inbox: Vec<Task>, gates: Gat
         w.target(a, &mut out);
     }
     out.tasks.extend(inbox);
-    let ids: Vec<String> = out
+    let tags: Vec<String> = out
         .tasks
         .iter()
-        .flat_map(|t| t.gates.iter().filter_map(|g| g.strip_prefix("after/")))
-        .map(str::to_string)
+        .flat_map(|t| t.gates.iter().cloned())
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let states: HashMap<String, (State, String)> = if ids.is_empty() {
+    let states: HashMap<String, (State, String)> = if tags.is_empty() {
         HashMap::new()
     } else {
-        gates(ids).into_iter().collect()
+        gates(tags).into_iter().collect()
     };
     for t in &mut out.tasks {
         let mut waits = Vec::new();
         for g in std::mem::take(&mut t.gates) {
-            let (st, why) = match g.strip_prefix("after/").and_then(|id| states.get(id)) {
-                Some(s) => s.clone(),
-                None => (State::Pending, String::new()),
-            };
+            let (st, why) = states
+                .get(&g)
+                .cloned()
+                .unwrap_or((State::Pending, String::new()));
             match gate::wait_clause(&g, st.word(), &why) {
                 Some(c) if st == State::Dead => t.wrong.push(c),
                 Some(c) => waits.push(c),
@@ -524,18 +522,24 @@ pub(super) fn of_plan(n: &dyn Notes, s: &Setting, planf: &str) -> Report {
 }
 
 fn live(n: &dyn Notes, s: &Setting, targets: &[String], inbox: Vec<Task>) -> Report {
-    let board = story::board_of_plans(n);
+    let board = story::board_of_where(n);
     let w = World::new(board.as_ref(), &s.dir);
     let world = super::add::call("add-run", &super::add::world_args(s), vec![])
         .and_then(|c| super::cli::hold_world(&c));
-    let gates = |ids: Vec<String>| match &world {
-        Ok(gw) => gate::Engine::row_states(gw, ids),
-        Err(e) => ids
+    let gates = |tags: Vec<String>| match &world {
+        Ok(gw) => {
+            let mut e = gate::Engine::new(gw);
+            e.prepare(&tags);
+            tags.into_iter()
+                .filter_map(|t| e.line(&t).map(|l| (t, (l.state, l.why))))
+                .collect()
+        }
+        Err(err) => tags
             .into_iter()
-            .map(|id| {
+            .map(|t| {
                 (
-                    id,
-                    (State::Pending, format!("its gate could not be read: {e}")),
+                    t,
+                    (State::Pending, format!("its gate could not be read: {err}")),
                 )
             })
             .collect(),
