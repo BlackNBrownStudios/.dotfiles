@@ -54,7 +54,7 @@ pub(super) fn sync(p: &Paths, auto: bool, s: &mut Said) {
         Ok(d) => d,
         Err(e) => return s.fail(format!("rules: no stage dir ({e})")),
     };
-    staged(p, &bin, &stage, s);
+    staged(p, &bin, &stage, Here::of(p, auto), s);
     let _ = std::fs::remove_dir_all(&stage);
 }
 
@@ -97,7 +97,7 @@ fn ran(cmd: &mut Command, s: &mut Said) -> bool {
     }
 }
 
-fn staged(p: &Paths, bin: &Path, stage: &Path, s: &mut Said) {
+fn staged(p: &Paths, bin: &Path, stage: &Path, here: Here, s: &mut Said) {
     if let Err(e) = stage_copy(&p.rulesync_root, stage) {
         return s.fail(format!(
             "rules: could not stage {}: {e}",
@@ -142,7 +142,7 @@ fn staged(p: &Paths, bin: &Path, stage: &Path, s: &mut Said) {
             ));
         }
     }
-    write(p, stage, s);
+    write(p, stage, here, s);
 }
 
 /// One write, its error a failed line.
@@ -156,13 +156,33 @@ fn put(path: &Path, body: impl AsRef<[u8]>, s: &mut Said) -> bool {
     }
 }
 
-fn write(p: &Paths, stage: &Path, s: &mut Said) {
+/// The tools whose files a run writes: all of them on a hand run; on the autopull run, only one
+/// whose home is here, so a host with Codex alone grows no `~/.gemini` or opencode dir.
+#[derive(Clone, Copy)]
+struct Here {
+    codex: bool,
+    gemini: bool,
+    opencode: bool,
+}
+
+impl Here {
+    fn of(p: &Paths, auto: bool) -> Here {
+        let at = |h: &Path| !auto || h.is_dir();
+        Here {
+            codex: at(&p.codex_home),
+            gemini: at(&p.gemini_home),
+            opencode: at(&p.opencode_home),
+        }
+    }
+}
+
+fn write(p: &Paths, stage: &Path, here: Here, s: &mut Said) {
     // Gemini is optional: rulesync 11.x emits nothing for geminicli, and a merge against an absent
     // stage would write an empty mcpServers over the live one.
     let gemini_rules = stage.join("GEMINI.md");
     let gemini_mcp = stage.join(".gemini/settings.json");
     let gemini = (gemini_rules.is_file(), gemini_mcp.is_file());
-    if gemini != (true, true) {
+    if here.gemini && gemini != (true, true) {
         s.err(format!(
             "note: rulesync emitted no Gemini output; leaving {} untouched",
             p.gemini_home.display()
@@ -170,33 +190,52 @@ fn write(p: &Paths, stage: &Path, s: &mut Said) {
     }
     let agents = std::fs::read(stage.join("AGENTS.md")).unwrap_or_default();
     // Claude's CLAUDE.md is a stow link and its MCP servers live in each repo's .mcp.json: never here.
-    put(&p.codex_home.join("AGENTS.md"), &agents, s);
-    if gemini.0 {
-        put(
-            &p.gemini_home.join("GEMINI.md"),
-            std::fs::read(&gemini_rules).unwrap_or_default(),
-            s,
-        );
+    if here.codex {
+        put(&p.codex_home.join("AGENTS.md"), &agents, s);
+        codex_config(p, stage, s);
     }
-    put(&p.opencode_home.join("AGENTS.md"), &agents, s);
-    let denies = agy(p, &agents, s);
-    codex_config(p, stage, s);
-    if gemini.1 {
-        if let Err(e) = gemini_settings(&p.gemini_home.join("settings.json"), &gemini_mcp) {
+    let denies = if here.gemini {
+        gemini_and_agy(p, stage, &agents, gemini, s)
+    } else {
+        String::new()
+    };
+    if here.opencode {
+        put(&p.opencode_home.join("AGENTS.md"), &agents, s);
+        let json = p.opencode_home.join("opencode.json");
+        if let Err(e) = opencode_mcp(&json, &stage.join("opencode.jsonc")) {
             s.fail(e);
         }
     }
+    summary(p, here, gemini.0 || gemini.1, &denies, s);
+    if here.opencode {
+        opencode_dirty(p, s);
+    }
+}
+
+/// Gemini's rules and settings (each only when rulesync emitted it), then agy's files; agy's deny
+/// count, or "not written".
+fn gemini_and_agy(
+    p: &Paths,
+    stage: &Path,
+    agents: &[u8],
+    gemini: (bool, bool),
+    s: &mut Said,
+) -> String {
+    if gemini.0 {
+        let rules = std::fs::read(stage.join("GEMINI.md")).unwrap_or_default();
+        put(&p.gemini_home.join("GEMINI.md"), rules, s);
+    }
+    if gemini.1 {
+        let mcp = stage.join(".gemini/settings.json");
+        if let Err(e) = gemini_settings(&p.gemini_home.join("settings.json"), &mcp) {
+            s.fail(e);
+        }
+    }
+    let denies = agy(p, agents, s);
     if let Err(e) = agy_mcp(&p.agy_mcp, &stage.join(".rulesync/mcp.json"), s) {
         s.fail(e);
     }
-    if let Err(e) = opencode_mcp(
-        &p.opencode_home.join("opencode.json"),
-        &stage.join("opencode.jsonc"),
-    ) {
-        s.fail(e);
-    }
-    summary(p, gemini.0 || gemini.1, &denies, s);
-    opencode_dirty(p, s);
+    denies
 }
 
 /// agy's always-on rule, its skills path and its denies; the deny count, or "not written".
@@ -221,27 +260,42 @@ fn agy(p: &Paths, agents: &[u8], s: &mut Said) -> String {
     }
 }
 
-/// The closing lines: every file the run wrote.
-fn summary(p: &Paths, gemini: bool, denies: &str, s: &mut Said) {
+/// The closing lines: every file the run wrote, a tool with no home here named as skipped.
+fn summary(p: &Paths, here: Here, gemini: bool, denies: &str, s: &mut Said) {
     let (c, g, o) = (
         p.codex_home.display(),
         p.gemini_home.display(),
         p.opencode_home.display(),
     );
+    let skipped = |s: &mut Said, tool: &str, home: &dyn std::fmt::Display| {
+        s.out(format!("  {tool}: skipped (no {home} on this host)"));
+    };
     s.out("Synced shared AI rules and MCP config (Claude owned by stow, not this sync)");
-    s.out(format!("  Codex:  {c}/AGENTS.md and {c}/config.toml"));
-    if gemini {
+    if here.codex {
+        s.out(format!("  Codex:  {c}/AGENTS.md and {c}/config.toml"));
+    } else {
+        skipped(s, "Codex", &c);
+    }
+    if !here.gemini {
+        skipped(s, "Gemini and agy", &g);
+    } else if gemini {
         s.out(format!("  Gemini: {g}/GEMINI.md and {g}/settings.json"));
     } else {
         s.out("  Gemini: skipped (rulesync target 'geminicli' emitted nothing)");
     }
-    s.out(format!(
-        "  agy:    {a}/rules/fleet.md, {a}/skills.json, {} and {} ({denies} deny rules)",
-        p.agy_mcp.display(),
-        p.agy_settings.display(),
-        a = p.gemini_home.join("config").display()
-    ));
-    s.out(format!("  OpenCode: {o}/AGENTS.md and {o}/opencode.json"));
+    if here.gemini {
+        s.out(format!(
+            "  agy:    {a}/rules/fleet.md, {a}/skills.json, {} and {} ({denies} deny rules)",
+            p.agy_mcp.display(),
+            p.agy_settings.display(),
+            a = p.gemini_home.join("config").display()
+        ));
+    }
+    if here.opencode {
+        s.out(format!("  OpenCode: {o}/AGENTS.md and {o}/opencode.json"));
+    } else {
+        skipped(s, "OpenCode", &o);
+    }
 }
 
 /// OpenCode's AGENTS.md is a tracked file in the private checkout too, so a stale rulesync source

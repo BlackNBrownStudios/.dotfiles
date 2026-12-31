@@ -565,6 +565,15 @@ fn an_empty_staged_overview_fails_before_anything_is_written() {
     assert!(!h.p("home/.codex/AGENTS.md").exists());
 }
 
+#[test]
+fn the_page_quotes_the_first_failure_and_not_an_earlier_note() {
+    let mut s = Said::default();
+    s.err("note: rulesync emitted no Gemini output");
+    s.fail("could not write x: denied");
+    s.fail("a later failure");
+    assert_eq!(s.first_err(), "could not write x: denied");
+}
+
 // -- codex: skills, hooks, rules
 
 fn skills(h: &Home) {
@@ -898,10 +907,13 @@ fn the_fingerprint_moves_with_an_input_and_if_changed_runs_once_per_change() {
     h.write("rulesync/.rulesync/rules/overview.md", "# changed\n");
     assert_ne!(a, fingerprint(&p));
     let stamp = h.p("cache/ai-sync.stamp");
-    // No opencode home here: the autopull run leaves that part out.
+    // Only Codex has a home here: the autopull run writes no other tool's files, nor its home.
     let said = if_changed(&p, &stamp).expect("a first run syncs");
     assert!(!said.failed, "{}", text(&said));
-    assert!(!h.p("home/.opencode/agents").exists());
+    assert!(h.p("home/.codex/AGENTS.md").is_file());
+    assert!(!h.p("home/.opencode").exists());
+    assert!(!h.p("home/.gemini").exists());
+    assert!(text(&said).contains("OpenCode: skipped (no "));
     assert!(if_changed(&p, &stamp).is_none());
     h.deny(&["Bash(sudo *)"]);
     assert!(if_changed(&p, &stamp).is_some());

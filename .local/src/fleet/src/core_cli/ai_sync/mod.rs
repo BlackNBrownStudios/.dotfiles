@@ -84,6 +84,9 @@ pub(crate) struct Said {
     /// Each line, `true` for one the old scripts wrote to stderr.
     pub(crate) lines: Vec<(bool, String)>,
     pub(crate) failed: bool,
+    /// The line of the first [`Said::fail`], which a page quotes: a command's output and a note
+    /// are stderr lines too, and can come first.
+    first_fail: Option<String>,
 }
 
 impl Said {
@@ -97,16 +100,15 @@ impl Said {
 
     /// A stderr line that fails the run.
     fn fail(&mut self, line: impl Into<String>) {
+        let line = line.into();
+        self.first_fail.get_or_insert_with(|| line.clone());
         self.err(line);
         self.failed = true;
     }
 
-    /// The first line that says what failed, for a one-line page.
+    /// The line that says what failed, for a one-line page.
     pub(crate) fn first_err(&self) -> &str {
-        self.lines
-            .iter()
-            .find(|(e, _)| *e)
-            .map_or("", |(_, l)| l.as_str())
+        self.first_fail.as_deref().unwrap_or("")
     }
 }
 
