@@ -32,7 +32,8 @@ human<->agent loop, and the piece that was missing.
   ask-resume --all         drain every resumable ask, any project
   ask-resume --dry-run     print what would run, run nothing
 
-Without this, an answer is only a field on disk: an agent posts a gate, you answer";
+Without this, an answer is only a field on disk: an agent posts a gate, you answer
+`approve`, and nothing turns that answer back into an action.";
 /// The turns a model resume runs for.
 const MAX_TURNS: &str = "60"; // limit(fact): the bash's own cap on a resume run
 /// The hidden verb the detached model run re-enters this binary with.
@@ -161,6 +162,9 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
                 eprintln!("{TOOL}: {id}: its start target has ended and no queued item holds its row; the answer's release starts the row's next item, so nothing runs");
                 return 0;
             }
+            // The bash read an unreadable queue as an ended target and dropped the answer with exit 0;
+            // this leaves the ask resumable, and each `--all` pass (agent-hold release, the runner)
+            // tries it once, so a queue that stays down costs one failed start a pass, never a loop.
             Live::Unread => {
                 eprintln!("{TOOL}: {id}: the queue could not be read for its start target; ask-resume --all retries it");
                 return 1;
@@ -197,7 +201,7 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     let dir = crate::proof::Env::from_env().state_dir.join(TOOL);
     let _ = std::fs::create_dir_all(&dir);
     let log = dir.join(format!("{project}.log"));
-    let words = detach_words(shell, start, id, &cmd, &slug, &sid);
+    let words = detach_words(shell, start, id, &cmd, &slug, &sid, q);
     let rc = detach(&words, &log);
     if cmd.starts_with("run:") {
         0
@@ -234,6 +238,7 @@ fn detach_words(
     cmd: &str,
     slug: &str,
     sid: &str,
+    q: &str,
 ) -> Vec<String> {
     let mut words = detacher();
 
@@ -270,6 +275,7 @@ fn detach_words(
                 MAX_TURNS.into(),
                 slug.to_string(),
                 sid.to_string(),
+                q.to_string(),
             ]);
         }
     }
@@ -608,18 +614,12 @@ fn exit_of(s: std::io::Result<std::process::ExitStatus>) -> i32 {
 
 /// The detached model run: `agentctl-run` on the prompt, then the item closed by how it ended (review
 /// with a PR, done ok or failed without one); an item no longer running is left as the run left it.
-/// Args: prompt, max turns, item, session id. Exits with agentctl-run's exit.
+/// Args: prompt, max turns, item, session id, queue command. Exits with agentctl-run's exit.
+/// The ask is already marked resumed, so nothing here may fail before agentctl-run starts: the
+/// queue command comes from the parent, which loaded the settings, never a second load.
 fn close_out(args: &[String]) -> i32 {
     let a = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();
-    let (prompt, turns, item, sid) = (a(0), a(1), a(2), a(3));
-    let env = match Env::load(&[]) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("{TOOL}: {item} is left open: {e}");
-            return 1;
-        }
-    };
-    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
+    let (prompt, turns, item, sid, q) = (a(0), a(1), a(2), a(3), a(4));
     let mut c = Command::new("agentctl-run");
     c.args(["--agent", TOOL, "-p", prompt, "--max-turns", turns]);
     if !sid.is_empty() {
@@ -793,5 +793,20 @@ mod tests {
             ("a1".into(), "p".into(), "run: x".into())
         );
         assert_eq!(line_field("id: 1\ntask:  ar-2\ntask: no", "task"), "ar-2");
+    }
+
+    #[test]
+    fn a_model_resume_hands_close_out_the_queue_command() {
+        // close-out runs after the ask is marked resumed; a settings load of its own could fail
+        // there and drop the answer, so the parent passes what it needs as the last argument.
+        let words = detach_words(None, false, "Ab1", "do it", "ask-resume-Ab1", "sid-1", "aq");
+        let at = words.iter().position(|w| w == CLOSE_VERB).unwrap();
+        assert_eq!(
+            words[at + 1..],
+            ["do it", MAX_TURNS, "ask-resume-Ab1", "sid-1", "aq"].map(String::from)
+        );
+        // NEGATIVE CONTROL: a run: command carries no close-out and no queue command
+        let run = detach_words(Some("x".into()), false, "Ab1", "run: x", "s", "", "aq");
+        assert!(!run.iter().any(|w| w == CLOSE_VERB || w == "aq"));
     }
 }

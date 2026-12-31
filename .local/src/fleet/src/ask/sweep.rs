@@ -380,7 +380,7 @@ impl Sweep {
     /// The model's reply, run in an empty directory with the prompt on stdin (a board's open rows
     /// outgrow the kernel's 128 KiB cap on one argument), or None after saying why it gave none.
     fn ask_model(&mut self, board: &str, prompt: &str) -> Option<String> {
-        let Some(wd) = scratch_dir() else {
+        let Some(wd) = Scratch::new() else {
             let m = format!("{board}: no scratch dir for the model call");
             self.fail(&m, &m);
             return None;
@@ -394,11 +394,11 @@ impl Sweep {
             &Opt {
                 stdin: Some(&input),
                 quiet: true,
-                cwd: Some(&wd),
+                cwd: Some(&wd.0),
                 ..Opt::default()
             },
         );
-        let _ = fs::remove_dir_all(&wd);
+        drop(wd);
         match got.code {
             0 => {}
             EX_BUDGET => {
@@ -875,12 +875,25 @@ fn merge_marks(old: &str, new: &[(&str, &str)], floor: &str) -> String {
     t.iter().map(|(f, ts)| format!("{f}\t{ts}\n")).collect()
 }
 
-/// A fresh empty directory for the model call, under TMPDIR.
-fn scratch_dir() -> Option<PathBuf> {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!("ask-sweep-{}-{n}", std::process::id()));
-    fs::create_dir(&d).ok().map(|()| d)
+/// A fresh empty directory for the model call under TMPDIR, removed when dropped, so a panic or an
+/// early return leaves none behind. One a reused pid left is cleared first: the model must run in
+/// an empty directory, and create_dir fails on one that exists.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Option<Scratch> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("ask-sweep-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir(&d).ok().map(|()| Scratch(d))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 #[cfg(test)]

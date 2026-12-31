@@ -326,8 +326,7 @@ pub(super) fn covers(ctx: &Ctx, args: &[String]) -> Run {
         // gate: none
         Some(a) => return Err(die(2, format!("agent-hold covers: unknown argument {a}"))),
     };
-    let mut files = String::new();
-    let _ = std::io::stdin().read_to_string(&mut files);
+    let files = stdin_paths(std::io::stdin().lock());
     let files = files.trim_end_matches('\n');
     if files.is_empty() {
         return Ok(0);
@@ -372,6 +371,15 @@ pub(super) fn covers(ctx: &Ctx, args: &[String]) -> Run {
     Ok(rc)
 }
 
+/// The changed paths `covers` reads, as `cat` passes them: a byte that is not UTF-8 reads as a
+/// replacement character, so an odd name still meets a whole-repo or directory scope and the gate
+/// never reads it as no paths.
+fn stdin_paths(mut r: impl std::io::Read) -> String {
+    let mut raw = Vec::new();
+    let _ = r.read_to_end(&mut raw);
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
 pub(super) fn show(ctx: &Ctx, args: &[String]) -> Run {
     let resource = args.first().map_or("", String::as_str);
     need_resource(resource)?;
@@ -383,5 +391,19 @@ pub(super) fn show(ctx: &Ctx, args: &[String]) -> Run {
         }
         // gate: none
         Err(_) => Err(die(1, format!("agent-hold: {resource} is not held"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stdin_paths_keeps_a_path_that_is_not_utf8() {
+        // A non-UTF-8 name once read as no paths, so covers exited 0: the gate failed open.
+        let got = stdin_paths(&b"src/\xffbad.rs\nREADME.md\n"[..]);
+        assert_eq!(got, "src/\u{fffd}bad.rs\nREADME.md\n");
+        // NEGATIVE CONTROL: empty input is still no paths
+        assert_eq!(stdin_paths(&b""[..]), "");
     }
 }

@@ -37,10 +37,16 @@ fn members(name: &str) -> Vec<String> {
     let text = conf()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .unwrap_or_default();
+    members_in(&text, name)
+}
+
+/// The resources on every `name:` line of `text`, in order (the bash's `sed -n "s/^name: *//p"`).
+fn members_in(text: &str, name: &str) -> Vec<String> {
     text.lines()
-        .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
-        .map(|m| m.split_whitespace().map(str::to_string).collect())
-        .unwrap_or_default()
+        .filter_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
+        .flat_map(str::split_whitespace)
+        .map(str::to_string)
+        .collect()
 }
 
 /// The group a `set|release|show <name>` call names, if it names one.
@@ -290,6 +296,17 @@ mod tests {
 
     fn w(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn members_in_reads_every_line_of_the_group() {
+        let conf = "# fleet: not a line\nfleet: dispatch runners\nland: land\nfleet: promote\n";
+        assert_eq!(
+            members_in(conf, "fleet"),
+            w(&["dispatch", "runners", "promote"])
+        );
+        // NEGATIVE CONTROL: a name that is no group has no members
+        assert!(members_in(conf, "nope").is_empty());
     }
 
     #[test]
