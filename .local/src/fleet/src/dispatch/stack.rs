@@ -81,8 +81,10 @@ pub(super) struct Base {
 /// repo than `cwd`: the head is a commit of the PR's repo, and a validate item lands the PR from its
 /// worktree. None for an item that is not stacked. Exit 1, and the item stays queued, when the head
 /// cannot be read, and 2 when no checkout here holds that PR's repo, which a run pass holds before a
-/// start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was
-/// cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
+/// start (own_checkout_why), or when a worker (`host`) would start a stack on another repo's PR, whose
+/// checkout is a path here (route.rs stacked_elsewhere). A worker's `wt new --base` cuts from the head
+/// read here. Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was cut in its
+/// project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 pub(super) fn stack_base(
     slug: &str,
     project: &str,
@@ -94,15 +96,16 @@ pub(super) fn stack_base(
     if on.is_empty() {
         return Ok(None);
     }
-    if !host.is_empty() {
-        return Err((2, format!("{slug} is stacked on an open PR, which only a worktree here builds on; start it without --host")));
-    }
     let (author, pr) = on.split_once('=').unwrap_or((&on, &on));
     let stacked = format!("{slug} is stacked on {author}'s open PR {pr}");
     let Some(dir) = stack_dir(pr, project, cwd) else {
         let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
         return Err((2, format!("{stacked}, and this machine has no checkout of {repo} to cut its worktree in; it stays queued")));
     };
+    let moved = matches!((repo_key(&dir), repo_key(cwd)), (Some(a), Some(b)) if a != b);
+    if moved && !host.is_empty() {
+        return Err((2, format!("{stacked}, whose checkout {dir} is another repo than {cwd}; start it here, without --host")));
+    }
     let head = sys::forge_pr(&["view", pr, &dir, "headRefOid", ".headRefOid"], true);
     let sha = head.out.trim_end_matches('\n').to_string();
     if !head.ok() || sha.is_empty() {
@@ -112,7 +115,6 @@ pub(super) fn stack_base(
         ));
     }
     let cut = format!("{stacked}, so its worktree is cut from {:.12}", sha);
-    let moved = matches!((repo_key(&dir), repo_key(cwd)), (Some(a), Some(b)) if a != b);
     let (why, cwd) = if moved {
         (format!("{cut} in {dir}, that PR's repo"), dir)
     } else {
@@ -241,12 +243,9 @@ mod tests {
     }
 
     #[test]
-    fn a_stacked_item_never_starts_on_a_worker_and_an_unstacked_one_has_no_base() {
-        let it = json::parse(r#"{"stacked_on":"auth-1=o/r#7"}"#).unwrap();
-        let (rc, why) = stack_base("v", "p", &it, "/x", "razer").err().unwrap();
-        assert_eq!(rc, 2);
-        assert!(why.contains("start it without --host"), "{why}");
+    fn an_unstacked_item_has_no_base_here_or_on_a_worker() {
         let it = json::parse("{}").unwrap();
+        assert!(matches!(stack_base("v", "p", &it, "/x", ""), Ok(None)));
         assert!(matches!(stack_base("v", "p", &it, "/x", "razer"), Ok(None)));
     }
 

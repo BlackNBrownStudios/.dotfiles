@@ -34,8 +34,9 @@ use std::path::Path;
 /// What a `local` machine's share loses, so it ranks below every other.
 const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 
-/// Whether a checkout holds a PR's repo: the PR, the item's project and the checkout.
-type HoldsPr = Box<dyn Fn(&str, &str, &str) -> bool>;
+/// stack.rs `stack_dir` over the PR, the item's project and the checkout: the checkout of the PR's
+/// repo (empty: that checkout itself), None when no checkout here holds it.
+type StackDir = Box<dyn Fn(&str, &str, &str) -> Option<String>>;
 
 /// Everything a placement reads.
 pub(super) struct Placer {
@@ -51,8 +52,8 @@ pub(super) struct Placer {
     lanes: Box<dyn Fn(&str) -> Value>,
     /// Whether this machine's gh token holds the workflow scope.
     scope: Box<dyn Fn() -> bool>,
-    /// Whether this machine holds a checkout an open PR's worktree can be cut from.
-    holds_pr: HoldsPr,
+    /// Where this machine holds the checkout an open PR's worktree is cut from.
+    stack_dir: StackDir,
 }
 
 /// Why a machine (empty: this one) cannot push the item's change: it is tagged needs:workflow-scope
@@ -132,7 +133,7 @@ impl Placer {
             lanes: Box::new(lanes()),
             lease: Lease::load(),
             scope: Box::new(worker::workflow_scope_held),
-            holds_pr: Box::new(|pr, project, dir| stack_dir(pr, project, dir).is_some()),
+            stack_dir: Box::new(stack_dir),
             router,
             pass: Pass::load(),
             t,
@@ -160,9 +161,9 @@ impl Placer {
 
     /// The harness a start of the item runs, which a worker must run; none when only this machine
     /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok or
-    /// trainee-batch tag, a stack on an open PR (only a worktree here builds on it), a thread it
+    /// trainee-batch tag, a stack on an open PR of another repo (stacked_elsewhere), a thread it
     /// resumes here, or an item tied to a lease that this machine holds or no machine is known to.
-    /// A heavy item and a plan item go to a worker too.
+    /// A heavy item, a plan item and a stack on a PR of its own repo go to a worker too.
     pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
@@ -172,7 +173,7 @@ impl Placer {
         // A red stays here, unless another machine holds the lease it needs: its session found it
         // cannot fix the red here, and nowhere else may start it (ar-4554).
         if !tied && has_tag(it, "red")
-            || !key_text(it, "stacked_on").is_empty()
+            || self.stacked_elsewhere()
             || has_tag(it, "cloud-ok")
             || has_tag(it, "trainee-batch")
         {
@@ -194,7 +195,20 @@ impl Placer {
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     pub(super) fn own_checkout_why(&self) -> Option<String> {
-        checkout_why(&self.it, &self.dir, &*self.holds_pr)
+        checkout_why(&self.it, &self.dir, &*self.stack_dir)
+    }
+
+    /// Whether the item is stacked on an open PR whose repo is not the checkout its project maps:
+    /// its worktree is cut in that repo's checkout here (stack.rs), which a worker's roster need not
+    /// list, so it starts here alone. A stack on a PR of its own repo goes to a worker like any item:
+    /// the worker's `wt new --base` fetches and cuts from the PR head. Why: every validate item was
+    /// held here, and with this machine's memory room at 0 they waited 1 to 2 hours while workers
+    /// started normal items (ar-11821).
+    pub(super) fn stacked_elsewhere(&self) -> bool {
+        let pr = stacked_pr(&self.it);
+        !pr.is_empty()
+            && !matches!((self.stack_dir)(&pr, &project(&self.it), &self.dir),
+                Some(d) if d.is_empty() || d == self.dir)
     }
 
     pub(super) fn workflow_scope_why(&self, host: &str) -> Option<String> {
@@ -487,12 +501,20 @@ fn runnable(queue: Vec<Value>) -> Vec<Value> {
     queue.into_iter().filter(open).collect()
 }
 
-/// own_checkout_why for item `it` whose project maps checkout `dir`; `holds_pr` says whether a
+/// The PR of the item's `stacked_on` (`<item>=<pr>`), empty when it is not stacked.
+fn stacked_pr(it: &Value) -> String {
+    let on = key_text(it, "stacked_on");
+    on.split_once('=')
+        .map_or(on.as_str(), |(_, r)| r)
+        .to_string()
+}
+
+/// own_checkout_why for item `it` whose project maps checkout `dir`; `stack_dir` says where a
 /// checkout here holds the open PR the item is stacked on.
 fn checkout_why(
     it: &Value,
     dir: &str,
-    holds_pr: &dyn Fn(&str, &str, &str) -> bool,
+    stack_dir: &dyn Fn(&str, &str, &str) -> Option<String>,
 ) -> Option<String> {
     if dir.is_empty() {
         return None;
@@ -500,12 +522,11 @@ fn checkout_why(
     if !Path::new(dir).is_dir() {
         return Some(format!("this machine has no checkout of {dir}"));
     }
-    let on = key_text(it, "stacked_on");
-    let pr = on.split_once('=').map_or(on.as_str(), |(_, r)| r);
-    if pr.is_empty() || holds_pr(pr, &project(it), dir) {
+    let pr = stacked_pr(it);
+    if pr.is_empty() || stack_dir(&pr, &project(it), dir).is_some() {
         return None;
     }
-    let (repo, n) = sys::split_ref(pr);
+    let (repo, n) = sys::split_ref(&pr);
     Some(format!(
         "this machine has no checkout of {repo}, whose open PR #{n} it is stacked on"
     ))
@@ -515,9 +536,7 @@ fn checkout_why(
 /// alone (no route table): what the `checkout` gate held it on, for the starved page.
 pub(super) fn here_checkout_why(it: &Value, map: &Value) -> Option<String> {
     let dir = super::trainee_gate::repo_path(map, &project(it));
-    checkout_why(it, &dir, &|pr, project, dir| {
-        stack_dir(pr, project, dir).is_some()
-    })
+    checkout_why(it, &dir, &stack_dir)
 }
 
 fn project(it: &Value) -> String {
@@ -604,7 +623,7 @@ pub(super) mod tests {
             cached: Value::Null,
             lanes: Box::new(|_| Value::Null),
             scope: Box::new(|| true),
-            holds_pr: Box::new(|_, _, _| true),
+            stack_dir: Box::new(|_, _, _| Some(String::new())),
         }
     }
 
@@ -635,7 +654,6 @@ pub(super) mod tests {
             r#"{"tags":"red"}"#,
             r#"{"tags":"cloud-ok"}"#,
             r#"{"tags":"trainee-batch"}"#,
-            r#"{"stacked_on":"x=o/r#1"}"#,
             r#"{"title":"kubectl get pods"}"#,
             r#"{"tags":"needs:cluster"}"#,
         ] {
@@ -652,6 +670,21 @@ pub(super) mod tests {
         let mut p = placer("{}");
         p.cached = cands(&[("codex", "sol", 0.0)]);
         assert_eq!(p.host_agent(), Some("codex".into()));
+    }
+
+    #[test]
+    fn a_stack_on_a_pr_of_its_own_repo_goes_to_a_worker_and_one_of_another_repo_stays_here() {
+        let stacked = |at: Option<&'static str>| {
+            let mut p = placer(r#"{"stacked_on":"x=o/r#1"}"#);
+            p.stack_dir = Box::new(move |_, _, _| at.map(String::from));
+            p.host_agent()
+        };
+        // Its own checkout holds the PR, as `cwd` or as the dir the map names for it (ar-11821).
+        assert_eq!(stacked(Some("")), Some("claude".into()));
+        assert_eq!(stacked(Some("/r/dot")), Some("claude".into()));
+        // NEGATIVE CONTROL: another repo's checkout, or none here, keeps it on this machine.
+        assert_eq!(stacked(Some("/r/other")), None);
+        assert_eq!(stacked(None), None);
     }
 
     #[test]
@@ -720,7 +753,7 @@ pub(super) mod tests {
         let mut p = placer(r#"{"stacked_on":"ar-1=o/other#49"}"#);
         p.dir = env!("CARGO_MANIFEST_DIR").into();
         assert_eq!(p.own_checkout_why(), None);
-        p.holds_pr = Box::new(|pr, _, _| pr != "o/other#49");
+        p.stack_dir = Box::new(|pr, _, _| (pr != "o/other#49").then(String::new));
         assert_eq!(
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of o/other, whose open PR #49 it is stacked on"
@@ -896,12 +929,15 @@ pub(super) mod tests {
         assert_eq!(fits(&plain, 99, "2"), free + 2);
         assert_eq!(fits(&plain, 3, "2"), 3);
         assert_eq!(fits(&plain, 0, "2"), 0);
-        // A stacked item starts here alone, so a worker's free unit is no start for it (ar-4935).
-        let stacked = vec![item(r#","stacked_on":"o/r#1""#); 4];
-        assert_eq!(fits(&stacked, 99, "0"), 0);
-        assert_eq!(fits(&stacked, 99, "1"), 1);
+        // An item that starts here alone gets no start from a worker's free unit (ar-4935).
+        let here = vec![item(r#","tags":"cloud-ok""#); 4];
+        assert_eq!(fits(&here, 99, "0"), 0);
+        assert_eq!(fits(&here, 99, "1"), 1);
+        // A stack on a PR of its own repo takes a worker's unit like any item (ar-11821).
+        let stacked = vec![item(r#","stacked_on":"o/r#1""#); free as usize + 4];
+        assert_eq!(fits(&stacked, 99, "0"), free);
         // A heavy item takes two units.
-        let heavy = vec![item(r#","weight":"heavy","stacked_on":"o/r#1""#); 4];
+        let heavy = vec![item(r#","weight":"heavy","tags":"cloud-ok""#); 4];
         assert_eq!(fits(&heavy, 99, "3"), 1);
     }
 
