@@ -1,6 +1,7 @@
 "use strict";
-// The Home tab, the front page: what needs you, what changed since last night, what analysis
-// proposes, what runs and the spend. The work chain and its stall line are Flow's rail.
+// The Home tab, Work's opening page (opening.js openingHtml): the nine figures, then what needs you
+// as its lead, Work's cards, then Decide, Parked, what changed since last night and what analysis
+// proposes. The work chain and its stall line are Flow's rail.
 // The list, the session counts and the spend are hub_core::home (/api/home), the same join the hub TUI's Home tab
 // draws; this file only lays them out. Needs you is the shared table (table.js, the view in the
 // URL); a row opens its record under it, an ask or an open dialog waiting.js's answer card, so it
@@ -103,17 +104,19 @@ function takeHome(p, path) {
   if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; if ((d.decisions ?? []).some((n) => needKey(n) === k)) { hst.unfold = true; askst.open.decide = true; } } else hst.gone = want; hst.want = null; }
 }
 
-// Home's three reads, all at once: the list, Since last night (the slowest) and the Parked fold
-// (waiting.js pkd). Each draws as it lands, and the last good answer of each stays up under a
-// failed re-read. The browser keeps them, so Home opened again draws at once. The parked list is
-// read here and nowhere else: no other tab draws it. The headline cards are the Overview's alone.
+// Home's four reads, all at once: the list, Since last night (the slowest), the Parked fold
+// (waiting.js pkd) and Work's opening (the figures and cards, opening.js). Each draws as it lands,
+// and the last good answer of each stays up under a failed re-read. The browser keeps them, so Home
+// opened again draws at once. The parked list is read here and nowhere else: no other tab draws it.
 // The keys every Home event and tick reads again. The parked list is not one: only an asks event
-// (or a resync) changes it, and each read of it runs agent-ask on the server.
+// (or a resync) changes it, and each read of it runs agent-ask on the server. The opening re-reads
+// on the tick, as the other sites' do; its sources' own events mark it stale (query.js QUERY_READY).
 const HOME_KEYS = ["/api/home", "/api/briefing"];
 const homeQ = queryTab("home", {
-  reads: () => [homePath(), "/api/briefing", pkd.path()],
+  reads: () => [homePath(), "/api/briefing", pkd.path(), openingPath("work")],
   got(p, path) {
     if (p.key === PARKED_API) { if (p.path === path || p.errPath === path) pkd.take(p); return; }
+    if (p.key === "/api/opening") { openingTake("work", p); return; }
     // What this browser kept for another search is not this view's list.
     if (p.kept && p.path !== path) return;
     if (p.kept) hst.kept[p.key] = p.at; else delete hst.kept[p.key];
@@ -123,7 +126,7 @@ const homeQ = queryTab("home", {
   draw: () => renderHome(),
   // sessions and asks too: Needs you reads who is waiting live.
   kinds: { watch: HOME_KEYS, queue: HOME_KEYS, proposals: HOME_KEYS, sessions: HOME_KEYS, asks: [...HOME_KEYS, PARKED_API] },
-  every: HOME_KEYS,
+  every: [...HOME_KEYS, "/api/opening"],
   ms: HOME_REFRESH_MS,
 });
 // Every Home read again (after a write).
@@ -298,13 +301,13 @@ async function queueFix(name) {
   renderHome();
 }
 
-// Home's page as hub_core::home_view describes it, drawn by page.js. Needs you leads, its head in the
-// first phone screen (tests/agent-web/phone/render.mjs); a red Since last night leads the sections
-// after it (dashboards rule 4). Decide (the day's decisions: they wait on you, but not now) is shut
-// until opened; Parked is waiting.js's.
-function drawHome() {
-  const el = $("home"), h = hst.data, head = pageHead("", "Home");
-  if (!h) { paint(el, head + (hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>'), askst.open); return; }
+// Work's lead and tail around its cards, as hub_core::home_view describes them, drawn by page.js.
+// Needs you leads, its head in the first phone screen (tests/agent-web/phone/render.mjs); a red
+// Since last night follows it, before the cards (dashboards rule 4). Decide (the day's decisions:
+// they wait on you, but not now) is shut until opened; Parked is waiting.js's.
+function homeParts() {
+  const h = hst.data;
+  if (!h) return [hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>', ""];
   homeTables(h);
   const kept = Object.values(hst.kept);
   const warn = (e) => (e ? `<div class="cline warn">${esc(e)}</div>` : "");
@@ -316,9 +319,10 @@ function drawHome() {
   const decide = d ? cfold("decide", `Decide <span class="muted">${esc(d.head.count)}</span>`, `<div data-need-rows>${viewRows(opened(d.parts[0]), needUnder)}</div>`, askst.open) : "";
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
   const own = homeTable("home-prop") && VIEW_TABS.get("home-prop");
-  paint(el, head + errs + draw(sec("errors")) + gone + draw(sec("needs")) + (red ? night : "") + decide + parkedSection() + (red ? "" : night) +
-    draw(sec("proposals"), own ? own.html() : "") + warn(hst.prop.err), askst.open);
+  return [errs + draw(sec("errors")) + gone + draw(sec("needs")) + (red ? night : ""),
+    decide + parkedSection() + (red ? "" : night) + draw(sec("proposals"), own ? own.html() : "") + warn(hst.prop.err)];
 }
+const drawWorkHome = () => paint($("home"), openingHtml("work", ...homeParts()), askst.open);
 // Session events re-render this often; keep a reply that is being typed, and a table's search
 // or dropdown in use, around which only that table's rows and chips repaint.
 // The table without focus repaints whole, so a search in one never leaves the other stale.
@@ -326,7 +330,7 @@ const renderHome = () => {
   const tables = [...["home-need", "home-str", "home-prop"].filter(homeTable).map((id) => VIEW_TABS.get(id)).filter(Boolean), pkd];
   const busy = tables.find((t) => t.repaint());
   if (busy) { for (const t of tables) if (t !== busy) t.redraw(); return; }
-  keepTyping("#home .kb-card", drawHome);
+  keepTyping("#home .kb-card", drawWorkHome);
   // paint copies each fold's DOM state into the map before it swaps the html, so a fold a link
   // opened is marked open again once that paint is over.
   if (hst.unfold) { askst.open.decide = true; hst.unfold = false; }

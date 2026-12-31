@@ -111,16 +111,20 @@ pub fn own_validate(c: &Ctx) -> Option<String> {
 /// The newest filed of ALL whose name starts with PREFIX and that reviews OURS; a bare PR number (pr_ref has no repo)
 /// matches by number.
 fn filed_for(all: &[Value], prefix: &str, ours: &str) -> String {
-    let bare = !ours.is_empty() && ours.bytes().all(|b| b.is_ascii_digit());
-    let matches = |it: &&Value| {
-        let pr = text(it, "review_pr").to_lowercase();
-        text(it, "slug").starts_with(prefix)
-            && (pr == ours || bare && pr.ends_with(&format!("#{ours}")))
-    };
+    let matches =
+        |it: &&Value| text(it, "slug").starts_with(prefix) && reviews(&text(it, "review_pr"), ours);
     all.iter()
         .filter(matches)
         .max_by_key(|it| text(it, "queued"))
         .map_or_else(String::new, |it| text(it, "slug"))
+}
+
+/// The PR a validate item records, REVIEW_PR, is OURS (lowercase); a bare PR number (pr_ref has no repo) matches by
+/// number.
+pub fn reviews(review_pr: &str, ours: &str) -> bool {
+    let pr = review_pr.to_lowercase();
+    let bare = !ours.is_empty() && ours.bytes().all(|b| b.is_ascii_digit());
+    pr == ours || bare && pr.ends_with(&format!("#{ours}"))
 }
 
 /// The head that would merge is SHA, or adds to it nothing but merges of the base that leave SHA's diff as it was

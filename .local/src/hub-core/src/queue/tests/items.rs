@@ -374,7 +374,7 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
         "agent-queue list --json --cached --state all --since 2026-10-30"
     );
     assert!(list_since(&fake, "all", "--state").is_err());
-    // Sizes are joined only in a process that draws them (join_sizes, ar-7707).
+    // Sizes are joined only in a process that draws them (join_sizes).
     assert_eq!(
         list_argv(true, &["--state", "all"]),
         [

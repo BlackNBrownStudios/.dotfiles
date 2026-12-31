@@ -329,7 +329,7 @@ fn an_ask_finds_its_session_by_claude_session_never_by_name() {
 
 #[test]
 fn a_session_whose_every_ask_is_parked_is_not_a_needs_you_row() {
-    // The human parked its ask, so agent-ask lists it nowhere and the row waits on the human's later step (ar-7872).
+    // The human parked its ask, so agent-ask lists it nowhere and the row waits on the human's later step.
     let mut st = state();
     st["asks"] = json!([]);
     st["sessions"][0]["parked_asks"] = json!(1);
@@ -1201,7 +1201,7 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
         e.len() == 1 && e[0].full().starts_with("fleet state stopped reporting at "),
         "{e:?}"
     );
-    // a read still on its way is reading, never "no fleet state yet" (ar-919)
+    // a read still on its way is reading, never "no fleet state yet"
     let errs = build(None, None, None, None, NOW).errors;
     assert!(errs.iter().any(|e| e == "fleet state: reading"), "{errs:?}");
     assert!(
@@ -1215,7 +1215,7 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
 }
 
 /// Needs you lists only what cannot wait: an ask the judge levelled below critical goes to
-/// `decisions` (the briefing's daily batch), never into Needs you or its count (ar-4072).
+/// `decisions` (the briefing's daily batch), never into Needs you or its count.
 #[test]
 fn a_levelled_ask_is_a_decision_not_a_need() {
     let mut st = state();
@@ -1245,8 +1245,7 @@ fn a_levelled_ask_is_a_decision_not_a_need() {
 }
 
 /// A levelled ask that blocks an epic idle past the bar holds work: it leaves the daily batch,
-/// pages once with the epic and its idle hours, and a levelled ask holding nothing stays a decision
-/// (ar-11606).
+/// pages once with the epic and its idle hours, and a levelled ask holding nothing stays a decision.
 #[test]
 fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
     let mut st = state();
@@ -1268,7 +1267,7 @@ fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
 
 /// A levelled ask that an agent board row not started waits on holds work: it counts in Needs you
 /// and says how many rows, but pages no more than before. A levelled ask with no row, or whose
-/// row is started (no group), stays a decision (ar-12598).
+/// row is started (no group), stays a decision.
 #[test]
 fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
     use agent_core::board_count::{RowGroup, ON_HUMAN};

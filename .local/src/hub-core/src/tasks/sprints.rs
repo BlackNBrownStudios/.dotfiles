@@ -47,7 +47,7 @@ impl crate::table::Row for SprintRow {
     const COLUMNS: &'static [&'static str] = &[
         "project", "version", "started", "cut", "left", "done", "finish", "build",
     ];
-    /// Open and queued split the windows a project's Sprint tab used to draw as two tables.
+    /// Open and queued split a project's Sprint windows into two lists.
     const STATES: &'static [&'static str] = &["all", "open", "queued", "late"];
     const FACETS: &'static [&'static str] = &["project", "build"];
     const HIDE_EMPTY: bool = true;

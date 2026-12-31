@@ -29,7 +29,7 @@ fn outage(s: &Script) -> Land {
         "fleet-dispatch item-tier",
         " check land",
         " scopes",
-        "forge-pr ",
+        "agent-core forge ",
         "git merge-base",
         "git diff ",
         "git ls-tree --full-tree",
@@ -77,7 +77,7 @@ fn an_outage_landing_waits_on_no_check_runs_the_pick_on_a_worker_and_notes_the_b
     let log = s.log();
     assert_eq!(s.count("pr checks") + s.count("git push"), 0, "{log:?}");
     assert_eq!(
-        s.count("forge-pr fetch"),
+        s.count("agent-core forge fetch"),
         2,
         "before the gate and after the run: {log:?}"
     );
