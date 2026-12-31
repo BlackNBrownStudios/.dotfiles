@@ -47,9 +47,14 @@ test("every tab draws a pageHead", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
   const names = JSON.parse(/^const TAB_NAMES = (\[.*\]);$/m.exec(src("app.js"))[1]);
   assert.ok(names.length > 10, "app.js TAB_NAMES was read");
+  const shared = vm.createContext({
+    SITE_HOME: JSON.parse(/^const SITE_HOME = (\{.*\});$/m.exec(src("app.js"))[1]),
+    TABS: {}, tblTab: () => ({}), queryTab: () => ({}),
+  });
+  vm.runInContext(src("opening.js"), shared);
   const bad = [];
   for (const tab of names) {
-    const reg = files.filter((f) => new RegExp(`^TABS\\.${tab} = `, "m").test(src(f)));
+    const reg = files.filter((f) => new RegExp(`^TABS\\.${tab} = `, "m").test(src(f)) || f === "opening.js" && Object.hasOwn(shared.TABS, tab));
     if (reg.length !== 1) { bad.push(`${tab}: registered in ${reg.length} files`); continue; }
     const f = HEAD_IN[tab] ? HEAD_IN[tab][0] : reg[0];
     if (!/\bpageHead\(/.test(src(f))) bad.push(`${tab}: ${f} draws no pageHead`);

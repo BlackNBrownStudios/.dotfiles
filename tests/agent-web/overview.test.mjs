@@ -1,8 +1,8 @@
-// Unit tests for the Overview tab (.local/src/agent-web/static/overview.js), run by `node --test`
+// Unit tests for the Overview tab (.local/src/agent-web/static/opening.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
 // browser loads them; only the DOM is a stub. The read itself is hub_core::vitals, tested in Rust;
-// this checks how /api/vitals', /api/overview's and /api/directory's answers are drawn and that the tab reads only while it shows.
-// The Agents and Ops roots are gone: the vitals lead the Overview's Agents section.
+// this checks how /api/vitals', /api/opening's and /api/directory's answers are drawn and that the tab reads only while it shows.
+// Agents keeps the same vitals before its cards; Overview keeps every site and the Directory.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -16,11 +16,13 @@ const el = () => new Proxy({}, {
   set: (t, k, v) => { t[k] = v; return true; },
 });
 const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
-const doc = { getElementById: (id) => (id === "kblab" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
+const boxes = {kblab: box, agents: Object.assign(el(), {innerHTML: "", scrollTop: 0, querySelectorAll: () => []}), ops: Object.assign(el(), {innerHTML: "", scrollTop: 0, querySelectorAll: () => []})};
+const doc = { getElementById: (id) => (boxes[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
 const reads = [];
 let vitalsNow = null;
 let secsNow = null;
 let dirNow = null;
+const STRIP = ["Health", "Providers", "Needs you", "Inbox", "Projects", "Up next", "Running", "CI", "Done today"].map((label, i) => ({label: {text: label}, value: {text: String(i)}, sub: [], hue: "c-other", tone: i === 0 ? "bad" : "ok", href: "#" + (i === 0 ? "infra" : "flow")}));
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -30,10 +32,10 @@ const ctx = vm.createContext({
   clearInterval() {},
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : path.startsWith("/api/directory") ? dirNow : {}) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path.startsWith("/api/opening") ? { strip: STRIP, sections: secsNow } : path.startsWith("/api/directory") ? dirNow : {}) }; },
 });
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "cards.js", "overview.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "cards.js", "opening.js", "page.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx);
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
@@ -76,10 +78,10 @@ const draw = async (d, secs = sections(), dir = dirAnswer([])) => {
 };
 test("the Overview is Work, Agents and Ops, each heading opening its first tab and each card its tab", async () => {
   const h = await draw(answer(vitals()));
-  assert.ok(reads.includes("/api/overview") && reads.includes("/api/vitals"), reads.join(" "));
+  assert.ok(reads.includes("/api/opening?site=kblab") && reads.includes("/api/vitals"), reads.join(" "));
   assert.doesNotMatch(h, /Work -&gt;<\/a>/, "no strip: the switcher and the headings open each site");
-  assert.match(h, /<a class="seclink" href="#flow"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/, "Agents opens on Flow");
-  assert.match(h, /<a class="seclink" href="#alerts"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "Ops opens on Alerts; a red card marks its section");
+  assert.match(h, /<a class="seclink" href="#agents"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/, "Agents opens on Home");
+  assert.match(h, /<a class="seclink" href="#ops"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "Ops opens on Home; a red card marks its section");
   assert.match(h, /<a class="kt" href="#sessions"/);
   assert.match(h, /<a class="kt" href="#infra"/);
   assert.match(h, /<a class="seclink" href="#home"><h2 class="sec warn" id="sec-work">Work<\/h2><\/a>/);
@@ -150,10 +152,10 @@ test("a section with no card says no data, never an empty grid", async () => {
 
 test("a failed read says so, keeps the last sections, and an unanswered one says it is reading", async () => {
   await draw(answer(vitals()));
-  run("ovst.secsErr = 'boom'; drawOverview()");
+  run('openingStates.kblab.pageErr = "boom"; drawOpening("kblab")');
   assert.match(box.innerHTML, /boom, showing the last read/);
   assert.match(box.innerHTML, /sec-agents/);
-  run("ovst.secs = null; ovst.secsErr = null; drawOverview()");
+  run('openingStates.kblab.page = null; openingStates.kblab.pageErr = null; drawOpening("kblab")');
   assert.match(box.innerHTML, /Reading\.\.\./);
 });
 
@@ -164,11 +166,11 @@ test("a card not read marks its section amber, never as healthy as a green one",
 
 test("a failed vitals read says so under Agents, and the vitals show with the sections unread", async () => {
   await draw(answer(vitals()));
-  run("ovst.data = null; ovst.err = 'prometheus: timeout'; drawOverview()");
+  run('openingStates.kblab.data = null; openingStates.kblab.err = "prometheus: timeout"; drawOpening("kblab")');
   assert.match(box.innerHTML, /id="sec-agents">.*<div class="cline warn" id="sec-vitals">vitals: prometheus: timeout<\/div>/);
-  run("ovst.err = null; drawOverview()");
+  run('openingStates.kblab.err = null; drawOpening("kblab")');
   assert.match(box.innerHTML, /<div class="cline muted" id="sec-vitals">vitals: reading\.\.\.<\/div>/);
-  run(`ovst.data = ${JSON.stringify(answer(vitals()))}; ovst.secs = null; ovst.secsErr = 'boom'; drawOverview()`);
+  run(`openingStates.kblab.data = ${JSON.stringify(answer(vitals()))}; openingStates.kblab.page = null; openingStates.kblab.pageErr = 'boom'; drawOpening("kblab")`);
   assert.match(box.innerHTML, /id="sec-vitals".*boom/, "the vitals stay up when the sections fail");
 });
 
@@ -206,9 +208,50 @@ test("a hub-core site with no host in the list is named as not read", async () =
 
 test("a failed Directory read says why and keeps the last list", async () => {
   await draw(answer(vitals()), sections(), directory());
-  run("dirT.err = 'This agent-web has no site list set, so there is no Directory.'; drawOverview()");
+  run('dirT.err = "This agent-web has no site list set, so there is no Directory."; drawOpening("kblab")');
   assert.match(box.innerHTML, /no site list set, so there is no Directory\., showing the last read/);
   assert.match(box.innerHTML, /Jellyfin/);
-  run("dirT.data = null; drawOverview()");
+  run('dirT.data = null; drawOpening("kblab")');
   assert.doesNotMatch(box.innerHTML, /Jellyfin|showing the last read/);
+});
+
+for (const site of ["kblab", "agents", "ops"]) test(`${site} Home leads with nine linked figures from the opening answer`, async () => {
+  vitalsNow = answer(vitals()); secsNow = sections().filter((s) => site === "kblab" || s.site === site); dirNow = dirAnswer([]); reads.length = 0;
+  run(`st.tab = "${site}"; queryStale(() => true)`);
+  await run(`TABS.${site}.show()`);
+  const h = boxes[site].innerHTML;
+  assert.match(h, /Home/);
+  assert.equal(h.includes('id="sec-directory"'), site === "kblab");
+  assert.equal(h.includes('id="sec-vitals"'), site !== "ops");
+  assert.ok(h.indexOf('class="kb-tiles kb-opening"') < h.indexOf('class="kgrid"'));
+  if (site === "agents") assert.ok(h.indexOf('id="sec-vitals"') < h.indexOf('class="kgrid"'));
+  assert.equal((h.match(/class="kb-tile"/g) || []).length, 9);
+  assert.match(h, /data-tone="bad"/);
+  assert.match(h, /href="#infra"/);
+  assert.deepEqual([...h.matchAll(/class="tl">([^<]*)/g)].map((m) => m[1]), STRIP.map((t) => t.label.text));
+  assert.ok(reads.includes(`/api/opening?site=${site}`));
+  assert.equal(reads.some((p) => p.startsWith("/api/directory")), site === "kblab");
+  assert.equal(reads.includes("/api/vitals"), site !== "ops");
+});
+
+
+test("a Providers ready event refreshes the cold opening figure", async () => {
+  STRIP[1].value.text = "-";
+  vitalsNow = answer(vitals()); secsNow = sections().filter((s) => s.site === "ops");
+  run('st.tab = "ops"; queryStale(() => true)');
+  await run('TABS.ops.show()');
+  assert.equal(run('openingStates.ops.page.strip[1].value.text'), "-");
+  STRIP[1].value.text = "2";
+  reads.length = 0;
+  run('queryReady("providers")');
+  await settled(); await settled();
+  assert.ok(reads.includes("/api/opening?site=ops"), reads.join(" "));
+  assert.equal(run('openingStates.ops.page.strip[1].value.text'), "2");
+});
+
+
+test("a failed opening read keeps only that site's previous page", () => {
+  run('openingStates.agents.page = null; openingTake("agents", {key: "/api/opening", path: "/api/opening?site=ops", errPath: "/api/opening?site=agents", data: {strip: [], sections: [{site: "ops", cards: []}]}, err: "failed"})');
+  assert.equal(run('openingStates.agents.page'), null);
+  assert.equal(run('openingStates.agents.pageErr'), "failed");
 });

@@ -18,15 +18,15 @@
 # branch (in a submodule, off both its default branch and the superproject's pin), ahead_paths the
 # files ahead, and head_at is HEAD's committer epoch (superseded_here in fleet-sessions reads both).
 #
-# wp_base needs merge_proof_ref (agent-merge-proof.sh) and name_remote, and wp_git needs main_checkout
-# (both origin-repo.sh) defined first: fleet_host_panel sends all three texts.
+# wp_base needs name_remote, and wp_git needs main_checkout
+# (both origin-repo.sh) defined first: fleet_host_panel sends their texts.
 
 # wp_base <dir> -> the default branch of the remote that names <dir>'s repo (name_remote), as a ref name
-# (merge_proof_ref); nothing when it has none. Thinner than fleet-sessions' default_base, which needs gh
+# (`agent-core merge-proof ref`, on the worker); nothing when it has none. Thinner than fleet-sessions' default_base, which needs gh
 # and this machine's cache: a clone with both an origin and a Forgejo remote reads origin, so a repo
 # whose canonical remote is not origin (a Forgejo mirror) can read more files ahead there.
 wp_base() {
-  MERGE_PROOF_REMOTE="$(name_remote "$1")" merge_proof_ref "$1" && echo
+  MERGE_PROOF_REMOTE="$(name_remote "$1")" agent-core merge-proof ref "$1" && echo
 }
 
 # wp_git <dir> <edited files> -> the row's `git` object. `based` says HEAD shares history with the base,

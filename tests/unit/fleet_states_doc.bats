@@ -419,11 +419,11 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' '  test("^[+-]#(urgent|size/[sml]|plan)$")' > "$t/words"
   printf '%s\n' '    .map_or(Val::None, |s| at(&["xs", "s", "m", "l", "xl"], s)),' > "$t/sizes.rs"
   printf '%s\n' '  (if ($c | startswith("[Request interrupted by user")) then .interrupts += 1 else . end)' > "$t/interrupts"
-  run check_owner_copies "$DOC" "$REPO_ROOT/.local/lib/agent-merge-proof.sh" "$t/branch" "$t/prefix" "$t/compact.py" "$t/single.py" "$t/capture" "$t/words" "$t/sizes.rs" "$t/interrupts"
+  run check_owner_copies "$DOC" "$REPO_ROOT/.local/src/agent-core/src/merge_proof.rs" "$t/branch" "$t/prefix" "$t/compact.py" "$t/single.py" "$t/capture" "$t/words" "$t/sizes.rs" "$t/interrupts"
   assert_failure
   for f in branch prefix compact.py single.py capture words sizes.rs; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/interrupts"
-  refute_output --partial "agent-merge-proof.sh"
+  refute_output --partial "merge_proof.rs"
 }
 
 @test "negative controls for the landed predicate and the agentctl state dir: an ok-with-a-PR test and a read of the retired state name are found; the outcome stamp and the one-name default are not" {
