@@ -574,6 +574,10 @@ pub struct Col {
     /// A wrapping cell the web cuts at two lines, whole on hover; the terminal caps it (`cap`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub clamp: bool,
+    /// How a phone card draws the column (`lead`, `status`, `glance`; empty waits for a tap), from the table's one
+    /// `PhoneTable` (`PhoneTable::roled`), so the web's card renderer reads it as it does a Summary column's `role`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub role: &'static str,
 }
 
 impl Col {
