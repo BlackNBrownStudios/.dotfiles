@@ -325,7 +325,13 @@ mod tests {
 
     #[test]
     fn only_blobs_over_the_limit_are_left_out_with_their_size_in_mb() {
-        let ls = "100644 blob aa 209715200\tbig/file.bin\0100644 blob bb       10\tsmall\0040000 tree cc       -\tdir\0";
+        let ls = [
+            "100644 blob aa 209715200\tbig/file.bin",
+            "100644 blob bb       10\tsmall",
+            "040000 tree cc       -\tdir",
+            "",
+        ]
+        .join("\0");
         let big = over(ls, GITHUB_MAX_FILE_BYTES);
         assert_eq!(big, [(209_715_200, "big/file.bin".to_string())]);
         assert_eq!(left_out(&big), "big/file.bin (200 MB)\n");
