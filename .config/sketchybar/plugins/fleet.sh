@@ -31,10 +31,13 @@ while [ -L "$src" ]; do
     case "$link" in /*) src="$link" ;; *) src="$(dirname "$src")/$link" ;; esac
 done
 here="$(cd -P "$(dirname "$src")" && pwd)"
-# Each read sets its name, empty at the end of the output, so a missing hub-figure reads
-# as an unreachable API below.
-{ IFS= read -r GATUS_BASE; IFS= read -r STALE_AFTER; IFS= read -r PULSE_ROSTER; } \
-    < <("$here/../../../.local/bin/hub-figure" fleet_pulse 2>/dev/null)
+# A Mac that never built the fleet crate has a dangling link: say so, not "API down".
+fig="$here/../../../.local/bin/hub-figure"
+if [ ! -x "$fig" ]; then
+    sketchybar --set "$NAME" icon.color=0xfff38ba8 label="hub?"
+    exit 0
+fi
+{ IFS= read -r GATUS_BASE; IFS= read -r STALE_AFTER; IFS= read -r PULSE_ROSTER; } < <("$fig" fleet_pulse 2>/dev/null)
 
 # Theme-INDEPENDENT semantic colors (0xAARRGGBB), same intent as meeting_watch.sh:
 # fleet health is an alert, not decoration, so it must not follow the pastel theme.
