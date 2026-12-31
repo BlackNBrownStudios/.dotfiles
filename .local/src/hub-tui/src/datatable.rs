@@ -7,7 +7,7 @@
 //! table's too: one cursor that moves, stays in range and goes to the top when the view changes.
 
 use hub_core::links::Link;
-use hub_core::table::{Dir, Row, View};
+use hub_core::table::{Chip, Dir, Row, View};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -69,14 +69,20 @@ impl DataTable {
 
     /// One key, for an `R` table: what it did. A changed view puts the selection at the top.
     pub fn key<R: Row>(&mut self, code: KeyCode) -> Took {
-        let took = self.take::<R>(code);
+        self.key_over(code, &R::STATES[1.min(R::STATES.len())..], R::COLUMNS)
+    }
+
+    /// [`DataTable::key`] for a table whose chips and sorted columns are not one `Row`'s: `f`
+    /// steps `chips` (the first, every row, left out), `s` steps `cols`.
+    pub fn key_over(&mut self, code: KeyCode, chips: &[&str], cols: &[&str]) -> Took {
+        let took = self.take(code, chips, cols);
         if took == Took::View {
             self.sel = 0;
         }
         took
     }
 
-    fn take<R: Row>(&mut self, code: KeyCode) -> Took {
+    fn take(&mut self, code: KeyCode, chips: &[&str], cols: &[&str]) -> Took {
         if let Some(t) = self.typing.as_mut() {
             match code {
                 KeyCode::Enter => self.view.q = self.typing.take().unwrap_or_default(),
@@ -102,8 +108,8 @@ impl DataTable {
                 self.typing = Some(self.view.q.clone());
                 return Took::Typing;
             }
-            KeyCode::Char('f') => self.view.cycle_state::<R>(),
-            KeyCode::Char('s') => self.view.cycle_sort::<R>(),
+            KeyCode::Char('f') => self.view.cycle_state_over(chips),
+            KeyCode::Char('s') => self.view.cycle_sort_over(cols),
             KeyCode::Char('S') => self.view.flip(),
             KeyCode::Char('x') => self.clear(),
             _ => return Took::No,
@@ -205,7 +211,12 @@ impl DataTable {
 
     /// The sort column's index in `R::COLUMNS` and its mark, for `fit::Table::mark`.
     pub fn mark<R: Row>(&self) -> Option<(usize, &'static str)> {
-        let i = R::COLUMNS.iter().position(|c| *c == self.view.sort)?;
+        self.mark_over(R::COLUMNS)
+    }
+
+    /// [`DataTable::mark`] over `cols`, a table's own sortable columns.
+    pub fn mark_over(&self, cols: &[&str]) -> Option<(usize, &'static str)> {
+        let i = cols.iter().position(|c| *c == self.view.sort)?;
         Some((i, dir_mark(self.view.dir)))
     }
 
@@ -220,7 +231,12 @@ impl DataTable {
     /// What the table's state words mean (`Row::LEGEND`, `hub_core::table::legend`), dim lines
     /// for under its chips, wrapped between words to `w` (0: one line); none for a table without.
     pub fn legend<R: Row>(p: Palette, w: usize) -> Vec<Line<'static>> {
-        let Some(text) = hub_core::table::legend::<R>() else {
+        Self::legend_lines(hub_core::table::legend::<R>(), p, w)
+    }
+
+    /// [`DataTable::legend`] of a legend's text (`hub_core::table::legend_of`).
+    pub fn legend_lines(text: Option<String>, p: Palette, w: usize) -> Vec<Line<'static>> {
+        let Some(text) = text else {
             return vec![];
         };
         let words: Vec<&str> = text.split(' ').collect();
@@ -233,13 +249,15 @@ impl DataTable {
     /// The state chips with their counts in their hue (`Chip::tone`), the one in force in the
     /// head style.
     pub fn chips<R: Row>(&self, rows: &[R], p: Palette) -> Vec<Span<'static>> {
+        self.chips_of(&self.view.states(rows), p)
+    }
+
+    /// [`DataTable::chips`] of chips counted elsewhere (`hub_core::flow::items::kept`); the first
+    /// is on with no chip picked or when it is the one picked.
+    pub fn chips_of(&self, chips: &[Chip], p: Palette) -> Vec<Span<'static>> {
         let mut out = vec![];
-        for (i, c) in self.view.states(rows).iter().enumerate() {
-            let on = if i == 0 {
-                self.view.state.is_empty()
-            } else {
-                self.view.state == c.state
-            };
+        for (i, c) in chips.iter().enumerate() {
+            let on = (i == 0 && self.view.state.is_empty()) || self.view.state == c.state;
             let text = format!("{}{} {}", if i == 0 { "" } else { "  " }, c.state, c.n);
             let hue = c
                 .tone
@@ -255,13 +273,18 @@ impl DataTable {
     /// The query, or the draft being typed, and the sort: a table whose chips can fill the line
     /// draws these on their own, so what is typed is never clipped.
     pub fn asked<R: Row>(&self, p: Palette) -> Vec<Span<'static>> {
+        self.asked_over(R::COLUMNS, p)
+    }
+
+    /// [`DataTable::asked`] for a table that sorts by `cols`.
+    pub fn asked_over(&self, cols: &[&str], p: Palette) -> Vec<Span<'static>> {
         let mut out = vec![];
         if let Some(t) = &self.typing {
             out.push(Span::styled(format!(" | /{t}_"), p.head()));
         } else if !self.view.q.is_empty() {
             out.push(Span::raw(format!(" | /{}", self.view.q)));
         }
-        if let Some((_, m)) = self.mark::<R>() {
+        if let Some((_, m)) = self.mark_over(cols) {
             out.push(Span::raw(format!(" | sort {}{m}", self.view.sort)));
         }
         out

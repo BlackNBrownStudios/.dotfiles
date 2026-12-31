@@ -355,7 +355,7 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
 
 /// An item row's queue facts, joined on the item's slug: its start place, its minutes in state
 /// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
-/// The words are `QueueRow`'s cells, so the two never say it differently.
+/// The words are `QueueRow`'s own, so the two never say it differently.
 pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
     let by: HashMap<&str, &crate::queue::QueueRow> =
         queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
@@ -375,12 +375,11 @@ pub fn queue_row(q: &crate::queue::QueueRow) -> Row {
 }
 
 fn put_queue(r: &mut Row, q: &crate::queue::QueueRow) {
-    use crate::table::Row as _;
     r.order = q.start.map(|n| n as u64);
     r.r#in = q.timing.in_state;
     r.run = q.timing.run;
-    r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
-    r.ci = q.val("ci").shown();
+    r.hold = q.hold().map(|h| Shown::note(&h));
+    r.ci = q.ci();
     r.stuck = q.stuck().then(|| q.state_word().to_string());
     r.stuck_why = q
         .stuck()

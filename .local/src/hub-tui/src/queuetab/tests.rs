@@ -352,13 +352,14 @@ fn f_cycles_the_state_chip_and_the_sort_keys_reorder() {
         assert_eq!(slugs(&v, &q), slugs_in, "{chip}");
         assert_eq!(v.table.sel, 0, "a changed view starts at the top");
     }
-    // s sorts by the next column, S flips it: by `in` the longest-waiting row goes last.
+    // s sorts by the next column, S flips it: by `in` the longest-waiting row goes first.
     press(&mut v, &q, &[], 's');
-    assert_eq!(v.table.view.sort, "#");
+    assert_eq!(v.table.view.sort, "order");
+    press(&mut v, &q, &[], 'S');
     assert_eq!(
         slugs(&v, &q)[0],
         "next-up",
-        "by # the item that starts next comes first"
+        "by order flipped the item that starts next comes first"
     );
     press(&mut v, &q, &[], 'x');
     assert!(v.table.is_default());
@@ -470,7 +471,7 @@ fn slash_searches_with_a_project_token_and_enter_applies_it() {
         "{s}"
     );
     assert!(!s.contains("Pick a side"), "{s}");
-    // A word searches the slug and tags too: `night` finds night-sweep by its tag.
+    // A bare word searches the row's text, its slug among it: `night` finds night-sweep.
     v.table.view.q = "night".into();
     assert_eq!(slugs(&v, &q), ["night-sweep"]);
     // Esc clears the view; with it clear Esc is the app's.

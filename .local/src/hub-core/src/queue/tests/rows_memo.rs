@@ -1,4 +1,20 @@
 use super::*;
+use crate::flow::items::{kept, on_chip, CHIPS};
+use crate::table::{Dir, View};
+
+/// The slugs the Flow tab's table keeps under query `q`, chip `chip` and sort `sort` descending
+/// (`flow::items::kept`), in its order.
+fn flow(rows: &[QueueRow], q: &str, chip: &str, sort: &str) -> Vec<String> {
+    let view = View {
+        q: q.into(),
+        state: chip.into(),
+        sort: sort.into(),
+        dir: Dir::Desc,
+    };
+    (kept(rows, &view).rows.iter())
+        .map(|(r, _)| r.item.slug.clone())
+        .collect()
+}
 
 #[test]
 fn timing_reads_each_stage_from_the_stamps_at_an_injected_now() {
@@ -120,33 +136,13 @@ fn stats_reads_recent_and_an_older_agent_queue_without_it() {
 }
 
 #[test]
-fn a_row_with_its_own_session_shows_the_window_and_its_ci_and_links_the_session() {
-    use crate::table::{Row, Val};
+fn a_row_with_its_own_session_shows_its_ci_and_one_without_shows_none() {
     let q = stuck_queue();
     let rows = q.rows(at("2026-11-06T12:00:00Z"));
     let row = |slug: &str| rows.iter().find(|r| r.item.slug == slug).unwrap();
-    assert_eq!(row("ok").val("session"), Val::Text("x-agent-3".into()));
-    assert_eq!(row("ok").val("ci"), Val::Text("fail".into()));
-    assert_eq!(
-        row("ok").link("session"),
-        Some(Link::to(Kind::Session, "ok".to_string()))
-    );
-    // NEGATIVE CONTROL: a row the fleet state has no session for shows and links none.
-    assert_eq!(row("gone").val("session"), Val::None);
-    assert_eq!(row("gone").val("ci"), Val::None);
-    assert_eq!(row("gone").link("session"), None);
-    // NEGATIVE CONTROL: an own session with no window name shows a dash and links nothing.
-    let mut blank = stuck_queue();
-    blank
-        .sessions
-        .as_mut()
-        .unwrap()
-        .get_mut("ok")
-        .unwrap()
-        .target = String::new();
-    let rows = blank.rows(at("2026-11-06T12:00:00Z"));
-    let ok = rows.iter().find(|r| r.item.slug == "ok").unwrap();
-    assert_eq!((ok.val("session"), ok.link("session")), (Val::None, None));
+    assert_eq!(row("ok").ci().as_deref(), Some("fail"));
+    // NEGATIVE CONTROL: a row the fleet state has no session for has no CI word.
+    assert_eq!(row("gone").ci(), None);
 }
 
 #[test]
@@ -154,11 +150,7 @@ fn the_stuck_chip_keeps_the_stuck_runs_and_prs_and_nothing_else() {
     let q = stuck_queue();
     let rows = q.rows(at("2026-11-06T12:00:00Z"));
     let slugs = |s: &str| -> Vec<String> {
-        let mut v: Vec<String> = crate::table::View::new::<QueueRow>("", s, "", "")
-            .apply(&rows)
-            .iter()
-            .map(|r| r.item.slug.clone())
-            .collect();
+        let mut v = flow(&rows, "", s, "");
         v.sort();
         v
     };
@@ -204,15 +196,18 @@ fn only_an_item_that_can_start_reads_as_ready_and_the_count_is_its_list() {
     let q = mixed_queue();
     let rows = q.rows(at("2026-12-29T12:00:00Z"));
     let of = |chip: &str| -> Vec<&str> {
-        (rows
-            .iter()
-            .filter(|r| crate::table::Row::in_state(*r, chip)))
-        .map(|r| r.item.slug.as_str())
-        .collect()
+        (rows.iter().filter(|r| on_chip(r, chip)))
+            .map(|r| r.item.slug.as_str())
+            .collect()
     };
     assert_eq!(of("ready"), ["plain", "answered"]);
     assert_eq!(of("held"), ["asked", "dated", "red"]);
     assert_eq!(of("needs you"), ["asked"], "an answered ask needs nobody");
+    assert_eq!(
+        flow(&rows, "dated", "all", ""),
+        ["dated"],
+        "a bare slug names its item"
+    );
     assert_eq!(q.queued_counts(), Some(Queued { ready: 2, held: 3 }));
     let unread = Queue {
         errors: vec![Shown::note(LIST_FAILED)],
@@ -285,8 +280,7 @@ fn the_state_cell_says_a_run_is_stalled_or_sessionless_and_a_pr_is_handed_back()
         Some("PR #7 red after 2 fix-ci tries")
     );
     // The running chip still finds every running row, whatever its cell says.
-    use crate::table::Row;
-    assert_eq!(rows.iter().filter(|r| r.in_state("running")).count(), 4);
+    assert_eq!(rows.iter().filter(|r| on_chip(r, "running")).count(), 4);
 }
 
 /// Every row of the case table fleet-dispatch's fix_human_escalated reads too
@@ -389,42 +383,32 @@ fn the_hold_cell_says_what_every_held_or_review_row_waits_on() {
 
 #[test]
 fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
-    use crate::table::View;
     let q = table();
     let rows = q.rows(at("2026-11-06T12:00:00Z"));
-    let slugs = |v: View| {
-        v.apply(&rows)
-            .iter()
-            .map(|r| r.item.slug.as_str())
-            .collect::<Vec<_>>()
-    };
     assert_eq!(
-        slugs(View::new::<QueueRow>(
-            "project:dotfiles kind:fix",
-            "",
-            "",
-            ""
-        )),
+        flow(&rows, "project:dotfiles type:fix", "", ""),
         ["d", "a"],
         "what needs the human comes first"
     );
     assert_eq!(
-        slugs(View::new::<QueueRow>("-acct:k1 hub", "all", "", "")),
+        flow(&rows, "-account:k1 hub", "all", ""),
         ["c"],
         "a bare word finds the task"
     );
     assert_eq!(
-        slugs(View::new::<QueueRow>("", "", "run", "")),
+        flow(&rows, "", "", "run"),
         ["d", "a", "b"],
         "run sorts biggest first (a tie keeps the table order), none last; done is a chip away"
     );
-    assert_eq!(
-        slugs(View::new::<QueueRow>("", "all", "run", "")),
-        ["d", "c", "a", "b"]
-    );
-    assert_eq!(slugs(View::new::<QueueRow>("", "ready", "", "")), ["b"]);
-    let states = View::new::<QueueRow>("project:dotfiles", "", "", "").states(&rows);
-    let chips: Vec<(&str, usize)> = states.iter().map(|c| (&*c.state, c.n)).collect();
+    assert_eq!(flow(&rows, "", "all", "run"), ["d", "c", "a", "b"]);
+    assert_eq!(flow(&rows, "", "ready", ""), ["b"]);
+    let view = View {
+        q: "project:dotfiles".into(),
+        ..View::default()
+    };
+    let chips: Vec<(&str, usize)> = (kept(&rows, &view).chips.iter())
+        .map(|c| (&*c.state, c.n))
+        .collect();
     assert_eq!(
         chips,
         [
@@ -440,13 +424,11 @@ fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
             ("all", 3)
         ]
     );
-    // Kind is a search key, not a dropdown: it still narrows, and the done feat is a chip away.
-    let fixes = View::new::<QueueRow>("project:dotfiles kind:fix", "", "", "").apply(&rows);
-    assert_eq!(fixes.len(), 2);
+    // Type is a search key, not a dropdown: it still narrows, and the done feat is a chip away.
+    assert_eq!(flow(&rows, "project:dotfiles type:fix", "", "").len(), 2);
 }
 #[test]
 fn the_table_opens_in_exceptions_first_order() {
-    use crate::table::View;
     let q = Queue {
         items: parse(concat!(
             r#"{"slug":"old","state":"done","finished":"2026-11-05T10:00:00Z","task":"t"}"#,
@@ -466,13 +448,8 @@ fn the_table_opens_in_exceptions_first_order() {
         ..Queue::default()
     };
     let rows = q.rows(at("2026-11-06T12:00:00Z"));
-    let order: Vec<&str> = View::new::<QueueRow>("", "all", "", "")
-        .apply(&rows)
-        .iter()
-        .map(|r| r.item.slug.as_str())
-        .collect();
     assert_eq!(
-        order,
+        flow(&rows, "", "all", ""),
         ["need", "long", "short", "q1", "q2", "new", "old"],
         "needs you, longest run, queued as agent-queue ordered them, newest done"
     );
@@ -480,7 +457,7 @@ fn the_table_opens_in_exceptions_first_order() {
 
 #[test]
 fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
-    use crate::table::{Row, Val, View};
+    use crate::table::{Row as _, Val};
     let q = Queue {
         items: parse(concat!(
             // Held on another item: urgent and listed first, and still no place in the start order.
@@ -499,7 +476,7 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
     let rows = q.rows(at("2026-11-06T12:00:00Z"));
     let get = |slug: &str, col: &str| {
         let r = rows.iter().find(|r| r.item.slug == slug).unwrap();
-        match r.val(col) {
+        match crate::tasks::queue_row(r).val(col) {
             Val::Text(t) => t,
             Val::Num(n) => n.to_string(),
             Val::None => "-".into(),
@@ -511,18 +488,13 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
         .filter(|(_, n)| n.is_some())
         .collect();
     assert_eq!(starts, [("first", Some(1)), ("second", Some(2))]);
-    assert_eq!(get("after", "state"), "held");
-    assert_eq!(get("run", "#"), "-");
-    let by_hash: Vec<&str> = View::new::<QueueRow>("", "", "#", "")
-        .apply(&rows)
-        .iter()
-        .take(2)
-        .map(|r| r.item.slug.as_str())
-        .collect();
+    let after = rows.iter().find(|r| r.item.slug == "after").unwrap();
+    assert_eq!(after.state_word(), "held");
+    assert_eq!(get("run", "order"), "-");
     assert_eq!(
-        by_hash,
-        ["first", "second"],
-        "the first click on # reads what starts next"
+        flow(&rows, "", "", "order")[..2],
+        ["second", "first"],
+        "the start order sorts as a number, the rows outside it last"
     );
     let holds: Vec<String> = ["ask", "after", "first"]
         .iter()
@@ -533,38 +505,28 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
         ["ask pHqQtl", "after first", "-"],
         "a held item says what holds it, a ready one waits on nothing"
     );
-    assert_eq!(get("first", "from"), "board");
-    assert_eq!(get("ask", "from"), "item");
-    assert_eq!(get("first", "row"), "apo-120");
+    assert_eq!(get("first", "source"), "board");
+    assert_eq!(get("ask", "source"), "item");
+    assert_eq!(get("first", "id"), "apo-120");
     assert_eq!(get("first", "title"), "base UI screens");
-    let first = rows.iter().find(|r| r.item.slug == "first").unwrap();
-    assert_eq!(first.link("row"), Some(Link::to(Kind::Row, "apo-120")));
-    let by_prio: Vec<&str> = View::new::<QueueRow>("", "", "priority", "")
-        .apply(&rows)
-        .iter()
-        .map(|r| r.item.priority.as_str())
-        .collect();
-    assert_eq!(by_prio.first(), Some(&"urgent"));
-    assert_eq!(by_prio.last(), Some(&"low"));
-    let slugs = |q: &str, s: &str| -> Vec<String> {
-        View::new::<QueueRow>(q, s, "", "")
-            .apply(&rows)
-            .iter()
-            .map(|r| r.item.slug.clone())
-            .collect()
-    };
-    assert_eq!(slugs("hold:ask", ""), ["ask"]);
-    assert_eq!(slugs("from:board priority:urgent", ""), ["first"]);
-    assert_eq!(slugs("", "ready"), ["first", "second"]);
-    assert_eq!(slugs("", "held"), ["ask", "after"]);
+    let by_prio = flow(&rows, "", "all", "priority");
     assert_eq!(
-        slugs("pHqQtl", ""),
-        ["ask"],
-        "a bare word finds the ask by its id"
+        by_prio.first().map(String::as_str),
+        Some("run"),
+        "urgent first"
     );
-    let facets = View::default().facets(&rows);
-    let keys: Vec<&str> = facets.iter().map(|f| &*f.key).collect();
-    assert_eq!(keys, ["project", "priority"], "the rest are search keys");
+    assert_eq!(
+        by_prio.last().map(String::as_str),
+        Some("second"),
+        "low last"
+    );
+    assert_eq!(flow(&rows, "hold:ask", "", ""), ["ask"]);
+    assert_eq!(
+        flow(&rows, "source:board priority:urgent", "", ""),
+        ["first"]
+    );
+    assert_eq!(flow(&rows, "", "ready", ""), ["first", "second"]);
+    assert_eq!(flow(&rows, "", "held", ""), ["ask", "after"]);
 }
 
 #[test]
@@ -580,7 +542,7 @@ fn an_old_section_id_opens_its_state_chip() {
     assert_eq!(section_chip("done"), Some("done"));
     assert_eq!(section_chip("table"), None, "a live section is no alias");
     for (_, chip) in SECTION_ALIASES {
-        assert!(<QueueRow as crate::table::Row>::STATES.contains(&chip));
+        assert!(CHIPS.contains(&chip));
     }
 }
 #[test]
@@ -608,7 +570,6 @@ fn the_timeline_lists_each_stamp_with_minutes_since_the_one_before() {
 
 #[test]
 fn a_cancelled_chip_lists_cancels_and_the_state_hover_says_who_and_why() {
-    use crate::table::{Row, View};
     let q = Queue {
         items: parse(concat!(
             r#"{"slug":"a","state":"done","status":"cancelled","cancelled_by":"9fd0d2fd","cancel_why":"dead chain","finished":"2026-11-12T10:00:00Z","task":"t"}"#,
@@ -622,20 +583,13 @@ fn a_cancelled_chip_lists_cancels_and_the_state_hover_says_who_and_why() {
         ..Default::default()
     };
     let rows = q.rows(chrono::Utc::now());
-    let slugs = |v: View| -> Vec<String> {
-        v.summary(&rows)
-            .0
-            .iter()
-            .map(|r| r.item.slug.clone())
-            .collect()
-    };
     assert_eq!(
-        slugs(View::new::<QueueRow>("", "cancelled", "", "")),
+        flow(&rows, "", "cancelled", ""),
         ["b", "a"],
         "newest first, and only the cancelled"
     );
     assert_eq!(
-        slugs(View::new::<QueueRow>("", "done", "", "")).len(),
+        flow(&rows, "", "done", "").len(),
         0,
         "the done chip is done today, and these finished on 11-12"
     );
@@ -660,7 +614,7 @@ fn a_cancelled_chip_lists_cancels_and_the_state_hover_says_who_and_why() {
         .unwrap()
         .item
         .cancelled());
-    assert!(<QueueRow as Row>::STATES.contains(&"cancelled"));
+    assert!(CHIPS.contains(&"cancelled"));
 }
 
 #[test]

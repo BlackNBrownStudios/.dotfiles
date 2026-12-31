@@ -637,7 +637,8 @@ impl crate::table::Row for Row {
                 .any(|r| !r.sheet.is_empty() && r.on_agent_board() && r.group.is_none())
     }
 
-    /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
+    /// A bare word searches where the row lives, its whole line, so `#tag` still finds it, and
+    /// the slug of the item working it, so a slug names its item at any stage.
     fn text(&self) -> String {
         let project = self.project.as_deref().unwrap_or_default();
         let line = if self.raw_line.is_empty() {
@@ -645,7 +646,8 @@ impl crate::table::Row for Row {
         } else {
             &self.raw_line
         };
-        format!("{}/{project}\n{line}", self.profile).to_lowercase()
+        let slug = self.queue_item.as_deref().unwrap_or_default();
+        format!("{}/{project}\n{line}\n{slug}", self.profile).to_lowercase()
     }
 
     /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.

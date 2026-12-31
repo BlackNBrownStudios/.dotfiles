@@ -579,7 +579,12 @@ pub fn legend_pairs(l: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub fn legend<R: Row>() -> Option<String> {
-    let parts: Vec<String> = R::LEGEND.iter().map(|(w, m)| format!("{w}: {m}")).collect();
+    legend_of(R::LEGEND)
+}
+
+/// [`legend`] of a table whose words are not a `Row`'s (the hub TUI's Flow chips).
+pub fn legend_of(l: &[(&str, &str)]) -> Option<String> {
+    let parts: Vec<String> = l.iter().map(|(w, m)| format!("{w}: {m}")).collect();
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
@@ -869,7 +874,12 @@ impl View {
             "{} hides empty chips: use cycle_shown",
             R::COLUMNS[0]
         );
-        self.state = next_of(&R::STATES[1.min(R::STATES.len())..], &self.state);
+        self.cycle_state_over(&R::STATES[1.min(R::STATES.len())..]);
+    }
+
+    /// [`View::cycle_state`] over `chips`, the first (every row) left out.
+    pub fn cycle_state_over(&mut self, chips: &[&str]) {
+        self.state = next_of(chips, &self.state);
     }
 
     /// `f` over the chips `states` draws for these rows, so a hidden empty chip is never stepped on.
@@ -881,7 +891,12 @@ impl View {
 
     /// The TUI's `s`: sort by the next column, descending, back to the table's order after the last.
     pub fn cycle_sort<R: Row>(&mut self) {
-        self.sort = next_of(R::COLUMNS, &self.sort);
+        self.cycle_sort_over(R::COLUMNS);
+    }
+
+    /// [`View::cycle_sort`] over `cols`, for a table that draws some of its rows' columns.
+    pub fn cycle_sort_over(&mut self, cols: &[&str]) {
+        self.sort = next_of(cols, &self.sort);
         self.dir = Dir::Desc;
     }
 
