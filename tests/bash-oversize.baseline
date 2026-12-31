@@ -99,7 +99,6 @@
 .local/src/store-sync/twins.sh
 .local/src/tmux/lib/worktree-archive.sh
 .local/src/tmux/lib/worktree-done.sh
-.local/src/tmux/lib/worktree-new.sh
 .local/src/tmux/lib/worktree-orphans.sh
 .local/src/tmux/lib/worktree-reap.sh
 .local/src/tmux/panel-lib.sh
