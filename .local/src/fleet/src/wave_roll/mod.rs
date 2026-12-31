@@ -66,11 +66,14 @@ pub fn cli(args: &[String]) -> i32 {
     let home = fleet_base::var("HOME");
     let inbox = agent_core::paths::home_state_dir("AGENTCTL_INBOX", "agentctl/wave-roll");
     let _ = std::fs::create_dir_all(&inbox);
+    let Some(reg) = scope::registry_or_stall("wave-roll", dry) else {
+        return 1;
+    };
     let mut p = Pass {
         dry,
         roll_bin: crate::var_or("WAVE_ROLL_BIN", &format!("{home}/.local/bin/notes-roll")),
         inbox,
-        reg: scope::registry(),
+        reg,
         fetched_repos: HashSet::new(),
         fetched: 0,
         fetch_failed: 0,

@@ -115,7 +115,10 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("release-cut: no config at {conf}");
         return 1;
     };
-    let mut c = Cut::new(dry);
+    let Some(reg) = scope::registry_or_stall("release-cut", dry) else {
+        return 1;
+    };
+    let mut c = Cut::new(dry, reg);
     match c.pass(&json::parse(&text).unwrap_or_default(), &one) {
         Ok(()) => c.finish(),
         Err(rc) => rc,
@@ -123,7 +126,7 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 impl Cut {
-    fn new(dry: bool) -> Cut {
+    fn new(dry: bool, reg: Registry) -> Cut {
         use agent_core::paths::{env_path, home_state};
         Cut {
             dry,
@@ -135,7 +138,7 @@ impl Cut {
                 &fleet_base::clock::local_minute(fleet_base::clock::now()),
             ),
             start: Instant::now(),
-            reg: scope::registry(),
+            reg,
             board: Value::Null,
             stats: Value::Null,
             dispatched: 0,
