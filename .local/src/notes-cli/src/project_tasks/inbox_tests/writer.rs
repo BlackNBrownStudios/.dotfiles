@@ -999,7 +999,7 @@ fn a_session_line_carrying_a_human_want_files_past_the_gate_as_that_want() {
     );
     let file_as = |pick: &str, row: &str| {
         let pick = Pick::new(pick, false).unwrap();
-        file(&v.p, &v.log, "scratch", &pick, &rows(&[row])).unwrap()
+        file(&v.p, &v.log, "scratch", &pick, &briefed_rows(&[row])).unwrap()
     };
     let lobby = "fix(ui): the lobby timer skips a second #normal #why/fault #size/s";
     assert_eq!(file_as("lobby timer", lobby), 0);
