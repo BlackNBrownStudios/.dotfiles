@@ -369,32 +369,46 @@ fn parse_defaults(text: &str, mut known: Vec<(String, String)>) -> Vec<(String, 
     out
 }
 
-/// The `agent-queue ask-holds` read: the items held behind an ask, and whether the read worked.
+/// The `agent-queue ask-holds` read: the items held behind an ask, the items carrying one as their merge
+/// ask, and whether the read worked.
 /// An empty read must not show every queue-held ask as free, so a closer with no human acts only
 /// when `read` is true.
 pub struct Queue {
     pub read: bool,
     /// `(slug, ask id, releasing options)` each.
     pub holds: Vec<(String, String, String)>,
+    /// `(slug, ask id)` each: an item that records the ask as its `merge_ask`, so it carries the answer
+    /// (dispatch reads the approve from the ask) without being held on it.
+    pub carries: Vec<(String, String)>,
 }
 
 impl Queue {
     fn load(queue_cmd: &str) -> Queue {
         let r = run(&with(queue_cmd, &["ask-holds"]), &Opt::quiet());
-        let holds = r
-            .out
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| {
-                let mut c = l.splitn(3, '\t');
-                let mut next = || c.next().unwrap_or("").to_string();
-                (next(), next(), next())
-            })
-            .collect();
+        let (mut holds, mut carries) = (Vec::new(), Vec::new());
+        for l in r.out.lines().filter(|l| !l.is_empty()) {
+            let mut c = l.splitn(4, '\t');
+            let mut next = || c.next().unwrap_or("").to_string();
+            let (slug, ask, opts, kind) = (next(), next(), next(), next());
+            if kind == "merge_ask" {
+                carries.push((slug, ask));
+            } else {
+                holds.push((slug, ask, opts));
+            }
+        }
         Queue {
             read: r.ok(),
             holds,
+            carries,
         }
+    }
+
+    /// The item that carries ask `id`'s answer as its merge ask, if one does.
+    pub fn carrier(&self, id: &str) -> Option<&str> {
+        self.carries
+            .iter()
+            .find(|(_, a)| a == id)
+            .map(|(slug, _)| slug.as_str())
     }
 
     /// Whether an active queue item is held behind ask `id`.
@@ -569,9 +583,13 @@ mod tests {
         let q = Queue::load(&logging_stub(
             &s.0,
             0,
-            "fix-menu\tK1\tyes|go\nship\tK1\t\nother\tK12\tok\n",
+            "fix-menu\tK1\tyes|go\nship\tK1\t\nother\tK12\tok\nreview\tM1\t\tmerge_ask\n",
         ));
         assert!(q.read);
+        // A merge ask's item carries it and is not held on it.
+        assert_eq!(q.carrier("M1"), Some("review"));
+        assert!(!q.waits("M1") && q.carrier("K1").is_none());
+        assert_eq!(q.holds.len(), 3);
         assert!(q.waits("K1") && q.waits("K12"));
         assert!(!q.waits("K") && !q.waits("fix-menu"));
         assert_eq!(q.holds[1], ("ship".into(), "K1".into(), String::new()));

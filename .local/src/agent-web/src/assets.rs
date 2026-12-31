@@ -1222,7 +1222,7 @@ mod tests {
     fn settings_js_loads_before_the_flow_panels_that_read_its_prefixes() {
         // intake.js and dispatch.js read GATES_PRE and CONTROLS_PRE, declared in settings.js, at
         // load: either one listed first throws and drops its whole panel. dispatch.js reuses
-        // intake.js's section drawing, gate switch and registry control.
+        // intake.js's section drawing and gate switch.
         let at = |s: &str| {
             INDEX
                 .find(&format!("/static/{s}?"))

@@ -361,8 +361,13 @@ fn described<T>(
         None => ("reading...".to_string(), p.dim()),
         Some(Err(e)) => (e.clone(), p.warn()),
         Some(Ok(page)) => {
-            let (d, mut out) = (Draw::plain(p, w), vec![]);
-            for s in sections(page, &HashMap::new()) {
+            let mut out = vec![];
+            let d = Draw {
+                fold: usize::MAX,
+                ..Draw::plain(p, w)
+            };
+            let q = HashMap::from([(page::EVERY.to_string(), String::new())]);
+            for s in sections(page, &q) {
                 d.section(&s, &mut out);
             }
             return out;

@@ -1,8 +1,6 @@
 //! `fleet-bench rules`: the register's rows measured against this machine, and what is wrong with them.
 //! `--new` and `--changed` are gate_rows.rs and rules_changed.rs, `--gates` is rules_gates.rs.
-//!
-//! - `store rules [--json]`: the plain and `--json` reads, which the scorecard's rules lines read; the
-//!   verb's own plain and `--json` reads are kept answers (kept_run.rs).
+//! The verb's plain and `--json` reads are kept answers (kept_run.rs).
 //!
 //! The rule register: one JSON row per rule, its kind, the number it rests on, a confidence and a
 //! revisit trigger (~/.local/src/docs/standards.md, the last rule). A row with `measure` re-measures
@@ -40,7 +38,6 @@
 
 use super::{conf, gate_rows, io, rules_changed, rules_gates};
 use crate::bench::{board, rules, rules_source};
-use crate::call::Call;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::Value;
@@ -373,15 +370,6 @@ pub(super) fn verb(args: &[String]) -> i32 {
             2
         }
     }
-}
-
-pub(super) fn op(c: &Call) -> Option<i32> {
-    (c.op == "rules").then(|| {
-        read(match c.flag("--json") {
-            Some(_) => "--json",
-            None => "",
-        })
-    })
 }
 
 #[cfg(test)]

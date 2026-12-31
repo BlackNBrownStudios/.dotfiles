@@ -771,7 +771,7 @@ blocker_and_nice() {
   run notes log --trace '#plan/pause-menu'
   assert_success
   assert_output --partial "$eid"
-  # --json with nothing matched is an empty stream and exit 0, the read plan_epic_verdicts takes as none;
+  # --json with nothing matched is an empty stream and exit 0, the read plan-epic-verdicts takes as none;
   # the text form still fails, for a human
   run notes log --trace '#plan/never-proposed' --json
   assert_success

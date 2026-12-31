@@ -114,6 +114,7 @@ key driver
 key due
 key due_at
 key due_on
+key dup # the row id a dup-closed row folded into (tasks.rs)
 key effect_mode
 key ended
 key ended_at

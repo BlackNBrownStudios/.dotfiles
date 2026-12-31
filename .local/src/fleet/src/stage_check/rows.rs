@@ -12,7 +12,7 @@ pub(super) struct Row {
     pub state: String,
     /// The title as `notes row parse` reads it.
     pub title: String,
-    /// The row's owner (`row_tags::owner`), as `notes board --json` reads it.
+    /// The row's owner (`agent_core::rows::owner`), as `notes board --json` reads it.
     pub lane: String,
     pub id: String,
     /// `todo`, `doing` (`[/]`) or `done`.
@@ -276,7 +276,7 @@ pub(super) fn sheet_rows(file_lab: &str) -> R<Vec<Row>> {
             };
             Row {
                 title,
-                lane: crate::row_tags::owner(&r.text, lane),
+                lane: agent_core::rows::owner(&r.text, lane).to_string(),
                 was,
                 ..r.row
             }

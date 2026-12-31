@@ -34,8 +34,8 @@ stamp() { printf '@%s' "$((NOW - $1))"; }
 # streak <name> <n> - proof_report's count of bad passes in a row
 streak() { printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/bad_streak"; }
 # liveness_run - the probe's second pass in a row: every fault line pages from its second pass
-# (LIVENESS_FAULT_STREAK), so a test of the fault line itself runs one pass, ages its count past
-# LIVENESS_PASS_GAP_S, and asserts on the next. The one-pass cases below call the probe directly.
+# (FAULT_STREAK in .local/src/fleet/src/agentctl/liveness.rs), so a test of the fault line itself runs one pass, ages its count past
+# PASS_GAP_S, and asserts on the next. The one-pass cases below call the probe directly.
 liveness_run() {
   "$AGENTCTL_BIN" liveness >/dev/null 2>&1 || :
   age_faults
@@ -118,7 +118,7 @@ outcome() {
 
 # ar-11646: project-index skipped every start from 2026-12-23 to 12-28 under a runners hold, and liveness read
 # each skip as the hold working.
-@test "every start skipped for LIVENESS_SKIP_AGE_S is a fault: its own line, or one fleet line under a runners hold" {
+@test "every start skipped for SKIP_AGE_S is a fault: its own line, or one fleet line under a runners hold" {
   runner beta 'SCHEDULE=daily'
   local r
   for r in alpha beta; do
@@ -460,7 +460,7 @@ notes_stub() {
   refute_output --partial 'alpha:'
 }
 
-@test "on the lease holder with the runners holds free, LIVENESS_SKIP_STREAK skipped starts in a row are a fault; fewer, the hold or another holder are not" {
+@test "on the lease holder with the runners holds free, SKIP_STREAK skipped starts in a row are a fault; fewer, the hold or another holder are not" {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   show agentctl@alpha.service Result exec-condition
   outcome alpha WORKED 90000
@@ -577,7 +577,7 @@ notes_stub() {
   assert_success
 }
 
-@test "a second liveness run within LIVENESS_PASS_GAP_S is the same pass, and a different fault restarts the count" {
+@test "a second liveness run within PASS_GAP_S is the same pass, and a different fault restarts the count" {
   runner beta 'SCHEDULE=hourly'
   show agentctl-alpha.timer ActiveState inactive
   run "$AGENTCTL_BIN" liveness
@@ -619,7 +619,7 @@ notes_stub() {
   assert_line --partial 'alpha: timer not armed'
 }
 
-@test "a count older than LIVENESS_PASS_STALE_S is no longer in a row: the first pass after a long gap is a first" {
+@test "a count older than PASS_STALE_S is no longer in a row: the first pass after a long gap is a first" {
   runner beta 'SCHEDULE=hourly'
   show agentctl-alpha.timer ActiveState inactive
   run "$AGENTCTL_BIN" liveness

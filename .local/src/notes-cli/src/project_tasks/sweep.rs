@@ -664,6 +664,17 @@ pub(super) fn refuse_row_edit(old: &str, new: &str) -> Result<()> {
     crate::reasons::refuse_bad(old, new)
 }
 
+/// The sheet `name` and the first line `pick` finds on it, as a verb that edits it will find it.
+pub(super) fn picked_row(p: &Profile, name: &str, pick: &Pick) -> Result<Option<(String, String)>> {
+    let Some((_, content)) = sheet_and_content(p, name)? else {
+        return Ok(None);
+    };
+    let keep = |l: &str| Some(l.to_string());
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    let found = md::edit_first_in_section(&content, from, |l| pick.hits(l), keep);
+    Ok(found.map(|(_, line)| (content, line)))
+}
+
 /// Refuse `writer` an edit of the first open row `pick` matches when `rewrite` would change the
 /// row's priority or its `#vX.Y.Z` aim and the open sprint holds the row
 /// ([`crate::window::refuse_held`]): a reprioritize or a move, made by `tag` or new words.
@@ -674,12 +685,7 @@ pub(super) fn refuse_rewrite(
     writer: &Writer,
     rewrite: impl Fn(&str) -> String,
 ) -> Result<()> {
-    let Some((_, content)) = sheet_and_content(p, name)? else {
-        return Ok(());
-    };
-    let keep = |l: &str| Some(l.to_string());
-    let from = sheet::section_of(&content, |l| pick.hits(l));
-    let Some((_, line)) = md::edit_first_in_section(&content, from, |l| pick.hits(l), keep) else {
+    let Some((content, line)) = picked_row(p, name, pick)? else {
         return Ok(());
     };
     let after = md::one_priority(&rewrite(&line));

@@ -667,7 +667,7 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
         ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES"),
         (
             "[Changes]",
-            &["CHANGES", "show: [stage changes]"],
+            &["CHANGES (", "show: [stage changes]"],
             "ACTIONS",
         ),
     ];
@@ -1319,6 +1319,7 @@ fn work_read_in_line_draws_its_rows() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
     a.runner = Arc::new(Done);
+    a.files.daylog = "/nonexistent".into();
     a.read_work_now();
     let s = screen(&mut a, 160, 60);
     assert!(
