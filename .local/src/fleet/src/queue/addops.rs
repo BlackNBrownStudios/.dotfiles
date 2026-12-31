@@ -8,7 +8,7 @@
 use super::addcheck::{self, Checks};
 use super::admitops::v;
 use super::cli::{read_shared, QueueCall, EX_NO};
-use super::{hold, owners};
+use super::{hold, owners, story};
 use crate::machine::Machine;
 use fleet_base::call::Call;
 use fleet_base::clock;
@@ -115,11 +115,11 @@ pub(super) fn model(agent: &str, sid: &str) -> String {
         .unwrap_or_default()
 }
 
-/// reopened over the real notes log.
-pub(super) fn reopened(row: &str, finished: &str, profile: &str) -> i32 {
-    addcheck::reopened(row, finished, profile, clock::now(), |args| {
-        hold::run("notes", args, &[])
-    })
+/// reopened over the row as `notes board --json --id` prints it: every profile's, open or closed.
+pub(super) fn reopened(row: &str, finished: &str) -> i32 {
+    let key = row.rsplit(':').next().unwrap_or(row);
+    let feed = story::board_feed(&story::Real, key).and_then(|out| fleet_base::json::parse(&out));
+    addcheck::reopened(feed.as_ref(), row, finished)
 }
 
 /// `owner-check`: the owner checks the values name, the queue read once; a refusal on stderr.
