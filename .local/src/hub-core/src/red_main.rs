@@ -4,15 +4,15 @@
 //! With main red, every queue head fails in turn and each failure cancels and rebuilds the entries
 //! behind it (2026-12-17: two red mains made all 17 failed queue runs of the day). A test reads red
 //! when it failed on the queue runs of two different PRs built on one base sha, and clears when a
-//! later run on the base branch (a queue run, a push or the schedule) passed it, or when
-//! two later runs ran its file in its tier with no failure and no result of that name: the fix
-//! renamed, deleted or skipped it, so no run can ever pass it (2026-12-30: #7767 renamed the test it
-//! fixed, and the old name held every PR). Two, as for a red: one run may have cut the test short. Any
+//! later run on the base branch (a queue run, a push or the schedule) passed it, or when two later
+//! runs ran its file in its tier with no failure and no result of that name: the fix renamed,
+//! deleted or skipped it, so no run can ever pass it (2026-12-30: #7767 renamed the test it fixed,
+//! and the old name held every PR). Two, as for a red: one run may have cut the test short. Any
 //! later run, not only one on a newer base: the fix PR's own queue run sits on the red base, and
-//! nothing else enqueues meanwhile; the schedule's full suite, every three hours, passes a test no queue run
-//! picks. A queue entry is built on the group ahead of it, so the entries a broken head takes
-//! down each have their own base: two PRs on one base are two heads, each built on main itself
-//! (the ledger of 2026-12-17). A red the ledger never sees cleared ends with the window.
+//! nothing else enqueues meanwhile; the schedule's full suite, every three hours, passes a test no
+//! queue run picks. A queue entry is built on the group ahead of it, so the entries a broken head
+//! takes down each have their own base: two PRs on one base are two heads, each built on main
+//! itself (the ledger of 2026-12-17). A red the ledger never sees cleared ends with the window.
 //!
 //! A PR is the fix and is not held when it changes the red test's file or its subject (`fixes`), or
 //! when its own pull_request run passed the test after the red began: that run tested the PR on a
@@ -145,11 +145,13 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
 const GONE_RUNS: usize = 2; // mechanism: the two runs a red takes, not a tuning knob
 
 /// Whether runs on `base` started after the red's last failure show it over: one passed the test, or
-/// `GONE_RUNS` ran the file in the red's tier with no failure. The ledger keeps no skipped or cut
-/// case, so a clean run without a row of the test means it is gone, or that run lost it.
+/// `GONE_RUNS` ran the file in the red's tier with no failure, all of them after the test last failed
+/// on any base. The ledger keeps no skipped or cut case, so a clean run without a row of the test
+/// means it is gone, or that run lost it.
 fn cleared(rows: &[Row], red: &Red, base: &str) -> bool {
-    // each later run of the file in that tier: whether all of it passed
-    let mut clean: BTreeMap<u64, bool> = BTreeMap::new();
+    // each later run of the file in that tier: its start, and whether all of it passed
+    let mut runs: BTreeMap<u64, (i64, bool)> = BTreeMap::new();
+    let mut failed_at = red.at;
     for r in rows {
         if r.started <= red.at || !on_base(r, base) {
             continue;
@@ -159,14 +161,18 @@ fn cleared(rows: &[Row], red: &Red, base: &str) -> bool {
             continue;
         }
         let passed = r.result == "passed";
-        if passed && name == red.test {
-            return true;
+        if name == red.test {
+            if passed {
+                return true;
+            }
+            failed_at = failed_at.max(r.started);
         }
         if red.tiers.contains(&r.tier) {
-            *clean.entry(r.run).or_insert(true) &= passed;
+            runs.entry(r.run).or_insert((r.started, true)).1 &= passed;
         }
     }
-    clean.into_values().filter(|&c| c).count() >= GONE_RUNS
+    let gone = |&(at, clean): &(i64, bool)| clean && at > failed_at;
+    runs.into_values().filter(gone).count() >= GONE_RUNS
 }
 
 fn stem(file: &str) -> String {
@@ -340,11 +346,17 @@ mod tests {
         assert_eq!(with(&early), 1, "an earlier run says nothing");
         let bad = [new(300, "passed"), new(400, "failed")];
         assert_eq!(with(&bad), 1, "the file still fails");
-        let still = row(6070, 400, KPI, "failed", "ui");
+        let still = [row(6070, 500, KPI, "failed", "ui")];
         assert_eq!(
-            with(&[&clean[..], &[still]].concat()),
+            with(&[&clean[..], &still].concat()),
             1,
-            "the test is still there and red"
+            "a later run shows the test is still there and red"
+        );
+        let after = [new(600, "passed"), new(700, "passed")];
+        assert_eq!(
+            with(&[&still[..], &after].concat()),
+            0,
+            "two clean runs after that failure"
         );
         let twin = [300, 400].map(|t| row(6070, t, "x", "passed", "integ"));
         assert_eq!(with(&twin), 1, "another tier's file of the same name");
