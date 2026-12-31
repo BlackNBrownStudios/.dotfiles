@@ -3,9 +3,9 @@
 //! shipped (`sha`) and whose payload may carry the store's build number (`build`).
 
 use super::{txt, Run};
-use crate::json::{self, str_or_null, text, Value};
 use crate::release_state::scope;
 use agent_core::forge::remote;
+use fleet_base::json::{self, str_or_null, text, Value};
 
 /// How many deployments a row keeps: what the opened row lists, and how far back prev can look.
 const DEPLOY_HISTORY: &str = "10";
@@ -65,7 +65,7 @@ pub fn deploys(run: &Run, proj: &str, t: &Value) -> Value {
         .arg("-f")
         .arg(format!("env={}", t.at("id").text()))
         .args(["-F", &format!("n={DEPLOY_HISTORY}")]);
-    let (code, out) = crate::code_and_out(&mut c);
+    let (code, out) = fleet_base::code_and_out(&mut c);
     if code != 0 {
         return none(&slug, "gh api failed");
     }
@@ -178,8 +178,8 @@ fn entry(n: &Value) -> Option<Value> {
     let at = alt(n.dig(&["latestStatus", "createdAt"]).clone(), || {
         n.at("createdAt").clone()
     });
-    let at = crate::clock::jq_epoch(at.as_str()?)?;
-    let recorded = crate::clock::jq_epoch(n.at("createdAt").as_str()?)?;
+    let at = fleet_base::clock::jq_epoch(at.as_str()?)?;
+    let recorded = fleet_base::clock::jq_epoch(n.at("createdAt").as_str()?)?;
     Some(Value::obj(vec![
         ("version", version),
         ("state", Value::Str(st)),

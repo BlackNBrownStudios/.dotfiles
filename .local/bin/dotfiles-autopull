@@ -144,6 +144,8 @@ AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/served.sh"   # served_first, after_turn
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-named.sh"   # --build: installer_tools, staged_round, build_named
+# shellcheck source=../src/dotfiles-autopull/lib/stuck.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/stuck.sh"   # pass_pull: pull, and count a checkout it left (hc-2523)
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
 # A merge fetched while a pass holds the lock waits up to LOCK_SECS for it, then up to BUILD_SECS for its own
 # pass's staged builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web and hub-core, built
@@ -397,7 +399,7 @@ sync_tree() {
 # member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel out rc left deadline how key new crates pkgs='' synced='' i=0 again=0 once='' moved='' todo=()
+  local rev crate bins member b rel skip out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=()
   BUILT='' CI_TOOK=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
@@ -423,14 +425,11 @@ build_at() {
       CUT=1
       continue
     fi
-    [ -n "$synced" ] || { sync_tree "$rev" && synced=1; } || {
-      announce "~: the build tree could not be set to ${rev:0:8}, nothing rebuilt; report in ${LOG/#"$HOME"/\~}"
-      return 0
-    }
-    # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
-    [ -f "$BUILD_TREE/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(build_crate "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$key" "$bins" "${member:+$pkgs}")
+    out='' skip=''
+    build_in_tree "$1" "$2" "$rel" "$bins" "$member"
     rc=$?
+    [ "$skip" != crate ] || continue
+    [ "$skip" != round ] || return 0
     if [ "$rc" -eq 0 ]; then
       new=''
       for b in $bins; do new+="$crate/target/release/$b"$'\n'; done
@@ -441,10 +440,8 @@ build_at() {
       [ "$rc" -eq 124 ] || how="spent, $(build_slot_why "$rc")"
       announce "~: build budget of ${BUILD_SECS}s $how, $bins not rebuilt"
       CUT=1
-    elif [ "$2" = staged ] && build_oom "$rc" "$out"; then
-      log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
-      announce "~: the build of $bins was killed for memory (exit $rc), not rebuilt; report in ${LOG/#"$HOME"/\~}"
-      CUT=1
+    elif build_oom "$rc" "$out"; then
+      build_killed "$2" "$rc" "$out" "$rev $rel $bins"
     elif [ "$rc" -ge 75 ] && [ "$rc" -le 77 ]; then
       announce "~: $(round_end_why "$rc" "$bins")"
       [ "$rc" -ne 77 ] || YIELDED=1
@@ -455,6 +452,55 @@ build_at() {
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi
   done </dev/null
+}
+
+# build_killed staged|after <rc> <output> "<rev> <rel> <bins>" -> one line for a build a kill ended (build_oom). A kill
+# says nothing of the sources, so it is never a failure at <rev> ($BUILD_TREE/failed): an after build of agent-web TERM'd
+# with no give-way mark was logged as a failed build (workstation 2026-12-30, ar-12646). A staged one sets CUT; --build
+# still counts an after one as not built (named_failed).
+build_killed() {
+  local bins=${4#* * } how='killed for memory' next=''
+  log_report "cargo build --release ($bins at ${4:0:8})" "$2" "$3"
+  [ "$2" -ne 143 ] || how='stopped by a TERM from outside autopull'
+  if [ "$1" = staged ]; then CUT=1; else
+    next=', and the next after round builds it'
+    [ -z "${DOTFILES_AUTOPULL_FAILED_OUT:-}" ] || printf '%s\n' "$4" >>"$DOTFILES_AUTOPULL_FAILED_OUT"
+  fi
+  announce "~: the build of $bins was $how (exit $2), not rebuilt$next; report in ${LOG/#"$HOME"/\~}"
+}
+
+# build_in_tree <ref> <class> <rel> <bins> <member> -> build_crate's rc for build_at's crate in the build tree at build_at's rev, its
+# output in build_at's out; skip=crate when nothing is built (a crate the rev does not track, a hand-built tool in an untracked
+# dir, or a moved after head's failed or CI build: after_slot), skip=round when the build tree could not be set (announced, the
+# round ends). An after build holds its build_slot turn from after_slot to its end here, so it builds the head of the moment
+# it got that turn (ar-12618).
+build_in_tree() {
+  local rc=0
+  [ "$2" != after ] || after_slot "$1" "$BUILD_TREE/src/${5:-$3}" "$BUILD_TREE/target/$3" "$3" "$4" || rc=$?
+  if [ "$rc" -ne 0 ] || [ -n "$skip" ]; then
+    :
+  elif [ -z "$synced" ] && ! { sync_tree "$rev" 7>&- && synced=1; }; then
+    announce "~: the build tree could not be set to ${rev:0:8}, nothing rebuilt; report in ${LOG/#"$HOME"/\~}"
+    skip=round
+  elif [ ! -f "$BUILD_TREE/src/$3/Cargo.toml" ]; then
+    log "$3 is not tracked at ${rev:0:8}, $4 not rebuilt"
+    skip=crate
+  else
+    out=$(build_crate "$BUILD_TREE/src/${5:-$3}" "$BUILD_TREE/target/$3" "$2" "$deadline" "$key" "$4" "${5:+$pkgs}")
+    rc=$?
+  fi
+  build_slot_end
+  return "$rc"
+}
+
+# crate_built <dir> <target dir> <key> <bins> -> 0 when <bins> are already built in <target dir> at <key>; else 1 with
+# CRATE_NEED set to BUILD_LIGHT_MB when built-key matches (a binary is missing) or BUILD_NEED_MB when it does not.
+crate_built() {
+  local bin
+  CRATE_NEED=$BUILD_NEED_MB
+  [ "$(cat "$(built_key "$1" "$2")" 2>/dev/null)" = "$3 $4" ] || return 1
+  CRATE_NEED=$BUILD_LIGHT_MB
+  for bin in $4; do [ -f "$2/release/$bin" ] || return 1; done
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
@@ -468,7 +514,7 @@ build_key() {
 
 # build_crate <dir> <target dir> staged|after <deadline> <key> <bins> [pkgs] -> cargo build --release of each named binary
 # (`--bin`, space-separated) in <dir>, a member or a crate of its own, with `-p` for each of [pkgs] (build_at's why), so a staged build compiles no after tool; its output on
-# stdout, once it has its turn and the slice has room (build_slot). A build whose last success was
+# stdout, once it has its turn and the slice has room (build_slot; an after build's turn is taken before this call, after_slot). A build whose last success was
 # of the same <bins> at <key> (build_key; its built-key file, one per <dir>, since members share a target dir) has
 # nothing to compile: with its binaries in the target it returns at once, taking no turn and running no cargo, else it asks
 # only for BUILD_LIGHT_MB. Why: a docs merge waited out the 900s budget on the slot an after build held (ctl-hel1,
@@ -476,25 +522,21 @@ build_key() {
 # its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
 # that gave way returns 77.
 build_crate() {
-  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin pkg rc args=() t0=$SECONDS
+  # shellcheck disable=SC2155 # built_key only prints
+  local left=$AFTER_SECS built=$(built_key "$1" "$2") CRATE_NEED='' bin pkg rc args=() t0=$SECONDS
   cd "$1" || return 1
-  if [ "$(cat "$built" 2>/dev/null)" = "$5 $6" ]; then
-    for bin in $6; do [ -f "$2/release/$bin" ] || break; done
-    [ -f "$2/release/$bin" ] && return 0
-  else
-    need=$BUILD_NEED_MB
+  crate_built "$1" "$2" "$5" "$6" && return 0
+  if [ "$3" = staged ]; then
     # The mark first, then the stop: an after build that writes its pid after this read sees the mark (staged_waits).
-    [ "$3" != staged ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
+    [ "$CRATE_NEED" != "$BUILD_NEED_MB" ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
+    build_slot "$(($4 - $(date +%s)))" "$CRATE_NEED"
+    rc=$?
+    rm -f "$STAGED_WAIT"
+    [ "$rc" -eq 0 ] || return "$rc"
+    [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for its turn to build"
+    left=$(($4 - $(date +%s)))
+    [ "$left" -gt 0 ] || return 75
   fi
-  [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  # An after build goes next once the deploy has built (build_admit).
-  build_slot "$left" "$need" "$([ "$3" != after ] || echo next)"
-  rc=$?
-  [ "$3" != staged ] || rm -f "$STAGED_WAIT"
-  [ "$rc" -eq 0 ] || return "$rc"
-  [ "$3" != staged ] || [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for its turn to build"
-  [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  [ "$left" -gt 0 ] || return 75
   rm -f "$built"
   for pkg in ${7:-}; do args+=(-p "$pkg"); done
   for bin in $6; do args+=(--bin "$bin"); done
@@ -597,9 +639,9 @@ install_built() {
 attach_rust() {
   local BUILT=''
   BUILD_DEADLINE=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
-  # A pass that gave way or held the checkout leaves the staged build tree to the next pass: building HEAD here would
-  # set it back to the old head, and cargo would rebuild what the move touches twice.
-  if gave_way || held_checkout; then return 0; fi
+  # A pass that gave way or held the checkout (its budget, or CI's open run: ci_waited) leaves the staged build tree to the
+  # next pass: building HEAD here would set it back to the old head, and cargo would rebuild what the move touches twice.
+  if gave_way || held_checkout || ci_waited; then return 0; fi
   build_at HEAD staged
   install_built
   restart_built < <(rust_targets HEAD staged)
@@ -1138,9 +1180,8 @@ if [ "${1:-}" = --now ]; then
     fetched=() lines=()
     for r in "${order[@]}"; do
       fetched+=("$(date +%s%N)")
-      line=$(pull "$r" 6>&-)
+      pass_pull "$r"
       lines+=("$line")
-      [[ "$line" != *": fast-forwarded "* ]] || PASS_MOVED=1
       # Another checkout speaks only when it moved or could not.
       if [ "$r" = "$repo" ]; then echo "$line"; else printf '%s\n' "$line" | grep -v ' already current at [0-9a-f]*$' || :; fi
     done
@@ -1170,8 +1211,7 @@ echo "$now" >"$STAMP"
 
 for repo in "${REPOS[@]}"; do
   [ -d "$repo/.git" ] || continue
-  line=$(pull "$repo" 6>&-)
-  [[ "$line" != *": fast-forwarded "* ]] || PASS_MOVED=1
+  pass_pull "$repo"
   # Only speak in the foreground: backgrounded from .zshrc it stays silent.
   if [[ -t 1 && "$line" == *": fast-forwarded "* ]]; then echo "$line"; fi
 done

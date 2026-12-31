@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_util::Scratch;
+use fleet_base::test_util::Scratch;
 
 #[test]
 fn a_line_lands_in_the_month_it_was_updated_under_its_project() {

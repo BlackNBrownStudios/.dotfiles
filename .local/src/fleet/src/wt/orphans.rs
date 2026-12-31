@@ -78,7 +78,7 @@ fn live_panes() -> Vec<(String, String)> {
         ])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-        let text = crate::output(&mut c)
+        let text = fleet_base::output(&mut c)
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
         for l in text.lines() {
@@ -100,7 +100,7 @@ fn pane_scopes() -> Vec<(String, String, String, String)> {
         .args(PANE_SCOPES)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(o) = crate::output(&mut c) else {
+    let Ok(o) = fleet_base::output(&mut c) else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -248,7 +248,7 @@ fn signal(sig: &str, pids: &[String]) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
 }
 
 /// A Unity daemon whose editor is gone, in every project the running binaries name. Returns whether one

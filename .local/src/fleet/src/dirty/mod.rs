@@ -17,7 +17,7 @@ pub(crate) fn git_bytes(repo: &str, args: &[&str], env: &[(&str, &str)]) -> Opti
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let o = crate::output(&mut c).ok()?;
+    let o = fleet_base::output(&mut c).ok()?;
     o.status.success().then_some(o.stdout)
 }
 

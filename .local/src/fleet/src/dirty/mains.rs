@@ -103,7 +103,7 @@ fn sample(lines: &[String]) -> String {
 
 /// The checkout paths of the map, sorted: the keys of its `paths`.
 fn map_paths(map: &str) -> Option<Vec<String>> {
-    let v = crate::json::parse(&fs::read_to_string(map).ok()?)?;
+    let v = fleet_base::json::parse(&fs::read_to_string(map).ok()?)?;
     let mut keys: Vec<String> = match v.get("paths") {
         Some(p) if !p.is_null() => p.entries().iter().map(|(k, _)| k.clone()).collect(),
         _ => Vec::new(),

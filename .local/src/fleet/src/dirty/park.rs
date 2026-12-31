@@ -102,7 +102,7 @@ fn stashes(repo: &str, rest: &[&str]) -> Outcome {
         let subject = f.next().unwrap_or("");
         let r = format!(
             "refs/parked/stash/{}-{}",
-            crate::clock::local_day(ct),
+            fleet_base::clock::local_day(ct),
             &sha[..7.min(sha.len())]
         );
         if !git_ok(repo, &["update-ref", &r, sha], &[]) {
@@ -136,7 +136,7 @@ struct ScratchIndex(PathBuf);
 
 impl ScratchIndex {
     fn new() -> Self {
-        let n = crate::clock::nanos();
+        let n = fleet_base::clock::nanos();
         Self(std::env::temp_dir().join(format!("dirty-park-{}-{n}.index", std::process::id())))
     }
 }
@@ -198,7 +198,7 @@ fn paths(repo: &str, paths: &[&str]) -> Outcome {
         .ok_or("cannot write the commit")?;
     let r = format!(
         "refs/parked/tree/{}-{}",
-        crate::clock::today(),
+        fleet_base::clock::today(),
         &commit[..7.min(commit.len())]
     );
     if !git_ok(repo, &["update-ref", &r, &commit], &[]) {

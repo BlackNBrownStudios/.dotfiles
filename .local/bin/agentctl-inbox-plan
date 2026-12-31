@@ -19,16 +19,16 @@
 # info" is also dropped from the Inbox, unless a shaping session takes it or an open row waits on it
 # (line_refused). A line a paused board does not take waits in the Inbox, with no model call, until that board reopens (gate_kept).
 # `--kick` starts this runner's unit, without waiting, when a line waits and its budget has room for
-# the call; the inbox sweep calls it after each sweep. How it all fits: notes-cli README, "Intake".
+# the call; the inbox sweep calls it after each sweep. How it all fits: notes-cli docs/intake.md.
 #
-# --backfill briefs instead (notes-cli README, "The brief"): it takes the open agent rows the board
+# --backfill briefs instead (notes-cli docs/board.md, "The brief"): it takes the open agent rows the board
 # feed marks `unbriefed`, those aimed at a later release included (no #plan row, which predates
 # planning upstream), board by board, and writes only the brief's missing keys, never the row's words,
 # size, split or parent. --max bounds this hand run's model calls (default none). A row the
 # model cannot brief from its words, details and code is refused as "needs info", never given an
 # invented check, and later passes skip it until its words or detail lines change. A doing row is
 # left alone: the session working it owns its brief. A hand run in a window the human opened
-# (README, "Proving the intake runners"): it reports no outcome for the runner, and a needs-info
+# (notes-cli docs/intake.md, "Proving the runners"): it reports no outcome for the runner, and a needs-info
 # refusal does not fail it.
 #
 # A line the person wrote (no #from/) is a want: its row gets #requested. One they typed #plan on with
@@ -63,9 +63,11 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 
 DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; IMPROVED=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
-GATE_RC=6       # `ptask file` and `add`: the board's intake (QUEUE.md "Admission") did not take the row
-
-INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, mostly the door's "not ready for the agent board" (e.g. #size/l)
+# The notes exits this branches on. GATE_RC: `ptask file` and `add`, the board's intake (QUEUE.md "Admission") did not
+# take the row. INBOXED_RC: `ptask file` and `ptask add`, the row stays in the Inbox, mostly the door's "not ready for the
+# agent board" (e.g. #size/l). NO_LINE_RC: `ptask file` and the `inbox` verbs, no Inbox line matches, so the line left
+# the Inbox (filed, dropped, edited) while the model planned it.
+GATE_RC=6; INBOXED_RC=4; NO_LINE_RC=5
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
 # shellcheck source=../lib/scratch.sh
@@ -148,7 +150,7 @@ refused() {
 # (notes inbox-triage --blocked-by): dropped, its gated row would start again with the blocker unowned. Counts
 # DECLINED and returns 3; returns 1, nothing recorded, when the drop fails, so the next pass tries again.
 line_refused() {
-  local why="$2" from raw text requested to
+  local why="$2" from raw text requested to rc
   from="$(jq -r .from <<<"$1")"; raw="$(jq -r .raw <<<"$1")"; text="$(jq -r .text <<<"$1")"
   requested="$(jq -r .requested <<<"$1")"
   if [ "$requested" != true ] && [ "${3:-}" = l ] && ! shaped "$text"; then
@@ -159,10 +161,10 @@ line_refused() {
       text="$to"
     fi
   fi
-  if [ "$requested" != true ] && [ "$DRY" != 1 ] && ! shaped "$text" && ! notes inbox-triage --blocked-by "$text" <<<"$BOARD" >/dev/null \
-    && ! notes ptask "$from" --exact inbox drop --why "refused: $why" -- "$raw" >/dev/null; then
-    say "$from: refused, but not dropped from the Inbox; the next pass tries again: $text"
-    FAILED=$((FAILED + 1)); return 1
+  if [ "$requested" != true ] && [ "$DRY" != 1 ] && ! shaped "$text" && ! notes inbox-triage --blocked-by "$text" <<<"$BOARD" >/dev/null; then
+    notes ptask "$from" --exact inbox drop --why "refused: $why" -- "$raw" >/dev/null; rc=$?
+    [ "$rc" != "$NO_LINE_RC" ] || { say "$from: left the Inbox while it was planned, not refused: $text"; return 0; }
+    [ "$rc" = 0 ] || { say "$from: refused, but not dropped from the Inbox; the next pass tries again: $text"; FAILED=$((FAILED + 1)); return 1; }
   fi
   refused "$from" "$why" "$text"
   DECLINED=$((DECLINED + 1)); return 3
@@ -253,8 +255,8 @@ split_refused() {
   refused "$(jq -r .from <<<"$1")" "$SPLIT_FAULT" "$(jq -r .text <<<"$1")"; return 1
 }
 
-# plan_brief <row json> <answer json>: the brief's detail lines into the caller's dets (README "The
-# brief"), or return 1 with BRIEF_FAULT set: the model's own refusal ("needs info", which goes to
+# plan_brief <row json> <answer json>: the brief's detail lines into the caller's dets (notes-cli
+# docs/board.md, "The brief"), or return 1 with BRIEF_FAULT set: the model's own refusal ("needs info", which goes to
 # the drop review, never an invented check), no goal, or no check. A backfill writes only the keys
 # the row lacks (edit --detail appends, so a key it has would be written twice).
 plan_brief() {
@@ -444,6 +446,8 @@ file_planned() {
   err="$(<"$errf")"; rm -f -- "$errf"
   [ "$rc" != "$INBOXED_RC" ] || { door_refused "$row" "$err" "$size"; return; }
   [ "$rc" != "$GATE_RC" ] || { gate_kept "$row" "$err" "$size"; return; }
+  # Gone while planned is not a broken plan: nothing to record or refuse (ar-12303).
+  [ "$rc" != "$NO_LINE_RC" ] || { say "$from: left the Inbox while it was planned, not filed: $text"; return 0; }
   [ "$rc" = 0 ] || { refused "$from" "$(tail -n 1 <<<"${err:-not filed}" | clean 160)" "$text"; return 1; }
   # A written row's marker, or the open row a twin joined: then the work is already on the board.
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"

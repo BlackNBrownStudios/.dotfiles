@@ -3,11 +3,11 @@
 use std::process::Command;
 
 use super::{Gate, Land};
-use crate::json::{self, Value};
 use crate::land::body;
 use crate::land::gate::ctx::{cut, git_ok, last, run, word};
 use crate::land::gate::{die, fail};
 use crate::land::plumb::lastline;
+use fleet_base::json::{self, Value};
 
 /// The keys of an item that hold PR refs.
 const REF_KEYS: [&str; 3] = ["pr", "open_pr", "closing_pr"];
@@ -80,7 +80,7 @@ impl Land {
     pub(super) fn read_item(&self) -> Result<Value, String> {
         let item = &self.c.item;
         let show = self.c.aq(&["show", item, "--json"]);
-        if show.rc == crate::EX_TEMPFAIL {
+        if show.rc == fleet_base::EX_TEMPFAIL {
             return Err("the queue is locked by another writer: nothing merged, re-run".into());
         }
         let it = json::parse(show.out.trim()).filter(|_| show.rc == 0);
@@ -218,7 +218,7 @@ impl Land {
         };
         // gate: al-own-item
         match rc {
-            crate::EX_TEMPFAIL => die("the queue is locked by another writer: nothing touched, re-run"),
+            fleet_base::EX_TEMPFAIL => die("the queue is locked by another writer: nothing touched, re-run"),
             0 => die(format!("#{pr} ({pr_ref}) is not {item}'s work, taken from {from}: its body names its item, {named}. Pass --item {named} for the item #{pr} is the work of, or --item {item} if it is this item's")),
             _ => die(format!("#{pr} ({pr_ref}) may be a side fix, not {item}'s work, taken from {from}: its body has no \"Item: {item}\" line and {item} does not record it. If it is {item}'s work, add that line to the body or pass --item {item}; else give it its own item (agent-queue add --running --project <p> \"<type(area): title>\") and pass --item <that slug>")),
         }
@@ -282,7 +282,7 @@ impl Land {
             // gate: none
             Err(e) => return die(format!("--supersedes {sup}: {api} pr view {pr}: {e}")),
         };
-        let stamp = |s: &str| crate::clock::epoch_of(s);
+        let stamp = |s: &str| fleet_base::clock::epoch_of(s);
         let (Some(opened), Some(merged)) = (stamp(old.str_at("createdAt")), stamp(&merged)) else {
             // gate: none
             return die(format!(
@@ -349,7 +349,7 @@ impl Land {
     /// no repo in pr_ref. The nightly outcomes pass credits each session with the PRs it landed from these pairs;
     /// `sessions:` alone cannot say which one did (ar-2779).
     pub(super) fn landed_by(&self) -> Option<String> {
-        let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+        let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
         if sid.is_empty() || split_ref(&self.c.pr_ref).is_none() {
             return None;
         }
@@ -644,7 +644,7 @@ impl Land {
             .call(&["attribute", &self.c.item])
             .stdin(&format!("{files}\n"))
             .run();
-        crate::signals::stop_if_caught();
+        fleet_base::signals::stop_if_caught();
         let out = format!("{}{}", r.out, r.err)
             .trim_end_matches('\n')
             .to_string();
@@ -713,7 +713,7 @@ mod tests {
     #[test]
     fn a_forgejo_body_edit_that_fails_stops_at_item_line_naming_its_error() {
         let proxy = "forgejo.example: the proxy in front of Forgejo refused pulls/42 4 times with a plain-text 403 \"Forbidden\", not Forgejo's";
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.on("pr-edit-body", 1, "", &format!("{proxy}\n"));
         let mut l = super::super::tests::scripted(&s, "");
         (l.c.fj, l.c.item, l.c.body) = (
@@ -727,7 +727,7 @@ mod tests {
         );
         assert_eq!(l.c.body, "Fix it.");
         // NEGATIVE CONTROL: an edit that goes through stamps the body
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.ok("pr-edit-body", "");
         assert_eq!(l.stamp_item(), Ok(()));
         assert!(has_item(&l.c.body, "ship"), "{}", l.c.body);

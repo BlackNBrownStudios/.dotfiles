@@ -460,8 +460,8 @@ pub fn human_holds(dir: &Path, now: i64) -> Vec<Hold> {
             let a = Ask::read(&e.path())?;
             let until = a.get("until");
             let over = !until.is_empty()
-                && crate::clock::stamp_epoch(until)
-                    .or_else(|| crate::clock::epoch_of(until))
+                && fleet_base::clock::stamp_epoch(until)
+                    .or_else(|| fleet_base::clock::epoch_of(until))
                     .is_none_or(|u| now >= u);
             (a.get("by") == "human" && a.get("kind") == "resource" && !over).then(|| Hold {
                 resource: e.file_name().to_string_lossy().into_owned(),
@@ -931,7 +931,7 @@ mod tests {
 
     #[test]
     fn only_a_human_resource_hold_stands_against_a_resume() {
-        use crate::test_util::{write, Scratch};
+        use fleet_base::test_util::{write, Scratch};
         let s = Scratch::new("human-holds");
         let put = |name: &str, kind: &str, by: &str, extra: &str| {
             write(

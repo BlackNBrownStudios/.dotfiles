@@ -538,25 +538,26 @@ pub fn read_file(path: &Path) -> Result<Vec<Row>, String> {
         .collect())
 }
 
-/// Writes `text` gzipped to `path` whole or not at all.
+/// Writes `text` gzipped to `path` whole or not at all, through [`agent_core::files::replace`].
+/// The input is fed from its own thread, so gzip never blocks on a full stdout pipe while this writes.
 fn gzip_to(path: &Path, text: &str) -> Result<(), String> {
-    let mut part = path.file_name().unwrap_or_default().to_os_string();
-    part.push(".part");
-    let part = path.with_file_name(part);
-    let file = std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
     let mut child = Command::new("gzip")
         .arg("-c")
         .stdin(Stdio::piped())
-        .stdout(file)
+        .stdout(Stdio::piped())
         .spawn()
         .map_err(|e| format!("gzip: {e}"))?;
-    let wrote = child.stdin.take().map(|mut i| i.write_all(text.as_bytes()));
-    let status = child.wait().map_err(|e| format!("gzip: {e}"))?;
-    if !status.success() || !matches!(wrote, Some(Ok(()))) {
-        let _ = std::fs::remove_file(&part);
+    let mut stdin = child.stdin.take().ok_or("gzip: no stdin")?;
+    let (wrote, out) = std::thread::scope(|s| {
+        let feed = s.spawn(move || stdin.write_all(text.as_bytes()));
+        let out = child.wait_with_output();
+        (feed.join(), out)
+    });
+    let out = out.map_err(|e| format!("gzip: {e}"))?;
+    if !out.status.success() || !matches!(wrote, Ok(Ok(()))) {
         return Err(format!("gzip of {} failed", path.display()));
     }
-    std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))
+    agent_core::files::replace(path, out.stdout).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn write_rows(root: &Path, run: &PickRun, rows: &[Row]) -> Result<(), String> {
@@ -607,7 +608,8 @@ fn write_mark(root: &Path, run: &PickRun, mark: &str, why: &str) -> Result<(), S
     let d = repo_dir(root, &run.repo);
     std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
     let p = d.join(format!("{}.{mark}", stem(run)));
-    std::fs::write(&p, format!("{}\n", cell(why))).map_err(|e| format!("{}: {e}", p.display()))
+    agent_core::files::replace(&p, format!("{}\n", cell(why)))
+        .map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// What one ingest pass reads.
