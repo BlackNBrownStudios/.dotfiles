@@ -445,8 +445,6 @@ fn alarm_row(text: &str) -> bool {
 /// A verify gap shelved leaves its epic landed with its verify spent (ar-6520). CI, test, build,
 /// deploy and marketing work never is ([`crate::gate::human_only`]).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
-    // An agent's CI, test, build, deploy or marketing work is refused at the board whatever it
-    // names (gate::kind_refusal), so it is never board work: this list keeps it.
     if crate::gate::human_only(None, text).is_some() {
         return Ok(None);
     }
