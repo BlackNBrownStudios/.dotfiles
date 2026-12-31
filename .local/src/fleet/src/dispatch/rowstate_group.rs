@@ -5,7 +5,9 @@
 
 use std::collections::HashMap;
 
-use agent_core::board_count::{group_of, DEAD_GATE, NEXT, QUEUED, STARTED};
+use agent_core::board_count::{
+    group_of, DEAD_GATE, MACHINE, MACHINE_STUCK, NEXT, ON_HUMAN, QUEUED, STARTED,
+};
 
 /// What stands between a row and its start.
 #[derive(Default)]
@@ -24,13 +26,13 @@ pub(super) struct Facts<'a> {
     pub(super) ahead: Option<&'a str>,
     /// The item that changes a file its work changes.
     pub(super) file: Option<&'a str>,
-    /// Machine asks and whether each has exceeded the measured wait.
+    /// The pending machine waits by ask id, and whether each is late (`Ask::check_late`).
     pub(super) machine_waits: Option<&'a HashMap<String, bool>>,
     /// What a clear gate would leave in the way, as a reason key and what it names.
     pub(super) besides: Option<(&'static str, &'a str)>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Group {
     pub(super) group: &'static str,
     /// Empty on a row worked now or that can start.
@@ -71,27 +73,41 @@ fn named<'a>(prefix: &str, tag: &'a str) -> Option<&'a str> {
     }
 }
 
-/// The first of KINDS among `tags`, with every tag of that kind.
+/// The first of KINDS among `tags`, with every tag of that kind. Asks that are all machine waits
+/// come after what only a person clears, so a check never hides a secret or a hold beside it.
 fn gate<'a>(
     tags: impl Iterator<Item = &'a str> + Clone,
     machines: Option<&HashMap<String, bool>>,
 ) -> Option<Group> {
-    KINDS.iter().find_map(|(prefix, reason)| {
-        let on: Vec<&str> = tags.clone().filter_map(|t| named(prefix, t)).collect();
-        if on.is_empty() {
-            return None;
-        }
-        let states: Option<Vec<bool>> = on
-            .iter()
-            .map(|id| machines?.get(&id.to_lowercase()).copied())
-            .collect();
-        let reason = match (*reason, states) {
-            ("ask", Some(states)) if states.iter().any(|stuck| *stuck) => "machine-stuck",
-            ("ask", Some(_)) => "machine",
-            _ => reason,
+    let on = |prefix: &str| -> Vec<&'a str> {
+        let tags = tags.clone();
+        tags.filter_map(|t| named(prefix, t)).collect()
+    };
+    let asks = on("ask/");
+    let late: Option<Vec<bool>> = asks
+        .iter()
+        .map(|id| machines?.get(&id.to_lowercase()).copied())
+        .collect();
+    let machine = late.filter(|l| !l.is_empty()).map(|l| {
+        let reason = if l.contains(&true) {
+            MACHINE_STUCK
+        } else {
+            MACHINE
         };
-        Some(waits(reason, on.join(", ")))
-    })
+        waits(reason, asks.join(", "))
+    });
+    let first = |persons: bool| {
+        KINDS
+            .iter()
+            .filter(|(_, reason)| (group_of(reason) == ON_HUMAN) == persons)
+            .filter(|(prefix, _)| *prefix != "ask/" || machine.is_none())
+            .map(|(prefix, reason)| (*reason, on(*prefix)))
+            .find(|(_, on)| !on.is_empty())
+            .map(|(reason, on)| waits(reason, on.join(", ")))
+    };
+    first(true)
+        .or_else(|| machine.clone())
+        .or_else(|| first(false))
 }
 
 pub(super) fn of(f: &Facts) -> Group {
@@ -103,7 +119,7 @@ pub(super) fn of(f: &Facts) -> Group {
     match f.state {
         "started" if f.queued => {
             return gate(f.open.iter().map(|(t, _)| *t), f.machine_waits)
-                .filter(|g| matches!(g.reason, "machine" | "machine-stuck"))
+                .filter(|g| matches!(g.reason, MACHINE | MACHINE_STUCK))
                 .unwrap_or_else(|| plain(NEXT, QUEUED));
         }
         // a story row's work is an item in the queue already
@@ -149,7 +165,7 @@ pub(super) fn held(open: Vec<(&str, bool)>, off: bool, machines: &HashMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::board_count::{ON_HUMAN, PLANNED, SCHEDULED, STUCK};
+    use agent_core::board_count::{PLANNED, SCHEDULED, STUCK};
 
     type Said = (&'static str, &'static str, String);
 
@@ -187,6 +203,19 @@ mod tests {
         assert_eq!(
             read(&["ask/build", "ask/pi"]),
             is(ON_HUMAN, "ask", "build, pi")
+        );
+        // what only a person clears beside a check is still theirs, and comes before it
+        assert_eq!(
+            read(&["ask/build", "rbw/folder/name"]),
+            is(ON_HUMAN, "secret", "folder/name")
+        );
+        assert_eq!(
+            read(&["ask/old", "hold/human-x"]),
+            is(ON_HUMAN, "held", "x")
+        );
+        assert_eq!(
+            read(&["ask/build", "after/gm-1"]),
+            is(PLANNED, "machine", "build")
         );
         let held = held(vec![("ask/build", false)], false, &machines);
         assert_eq!((held.group, held.reason), (PLANNED, "machine"));

@@ -50,41 +50,20 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
     facts.judged = judged()?;
     facts.asked = asked(&facts.gates)?;
     facts.capabilities = capabilities()?;
-    facts.machine_waits = machine_waits(&agent_core::asks::root(), clock::now());
+    facts.machine_waits = machine_waits(&agent_core::asks::root());
     let value = Contract::new(&facts, &r.board).report();
     let over = over(&value);
     Ok(Report { value, over })
 }
 
-/// Completed machine waits supply the p99; no history means no measured stuck threshold.
-fn machine_waits(root: &std::path::Path, now: i64) -> HashMap<String, bool> {
+/// The pending machine waits by ask id, and whether the due pass marked each late.
+fn machine_waits(root: &std::path::Path) -> HashMap<String, bool> {
     use agent_core::asks::{files, Ask};
-    let asks: Vec<Ask> = files(root, Scope::All)
+    files(root, Scope::All)
         .iter()
         .filter_map(|p| Ask::read(p))
-        .filter(Ask::machine_wait)
-        .collect();
-    let mut elapsed: Vec<i64> = asks
-        .iter()
-        .filter_map(|a| {
-            if a.get("status") != "answered" || a.get("judge_rule") != "check" {
-                return None;
-            }
-            let start = clock::iso_epoch(a.get("created"))?;
-            let end = clock::iso_epoch(a.get("answered_at"))?;
-            (end >= start).then_some(end - start)
-        })
-        .collect();
-    elapsed.sort_unstable();
-    let p99 = agent_core::percentile(&elapsed, 99).copied();
-    asks.iter()
-        .filter(|a| a.get("status") == "pending")
-        .map(|a| {
-            let overdue = clock::iso_epoch(a.get("created"))
-                .zip(p99)
-                .is_some_and(|(start, limit)| now - start > limit);
-            (a.get("id").to_lowercase(), overdue)
-        })
+        .filter(|a| a.get("status") == "pending" && a.machine_wait())
+        .map(|a| (a.get("id").to_lowercase(), a.check_late()))
         .collect()
 }
 
@@ -285,45 +264,6 @@ fn capabilities() -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn machine_waits_use_completed_check_p99_and_no_guessed_threshold() {
-        let scratch = fleet_base::test_util::Scratch::new("machine-waits");
-        let root = &scratch.0;
-        let dir = root.join("demo");
-        std::fs::create_dir_all(&dir).unwrap();
-        let write = |id: &str, extra: &str| {
-            std::fs::write(dir.join(format!("{id}.md")), format!(
-                "id: {id}\nkind: gate\ncheck: true\nhost: worker\ncreated: 2026-12-31T00:00:00-0800\n{extra}"
-            )).unwrap();
-        };
-        let start = clock::iso_epoch("2026-12-31T00:00:00-0800").unwrap();
-        write("Build", "status: pending\n");
-        assert_eq!(
-            machine_waits(root, start + 10000).get("build"),
-            Some(&false)
-        );
-        write(
-            "past",
-            "status: answered\njudge_rule: check\nanswered_at: 2026-12-31T00:01:00-0800\n",
-        );
-        write(
-            "human",
-            "status: answered\njudge_rule: knowledge\nanswered_at: 2026-12-31T23:00:00-0800\n",
-        );
-        write(
-            "pi",
-            "status: pending\njudge_type: human_physical_action\njudge_rule: knowledge\n",
-        );
-        assert_eq!(
-            machine_waits(root, start + 60),
-            HashMap::from([("build".into(), false)])
-        );
-        assert_eq!(
-            machine_waits(root, start + 61),
-            HashMap::from([("build".into(), true)])
-        );
-    }
 
     fn one(text: &str) -> Value {
         json::parse(text).unwrap()

@@ -402,6 +402,15 @@ FAKE
   assert_line 'status: pending'
   assert_line "check: test -f '$ok'"
   assert_line 'host: ws'
+  # An item held on another option than the check would give: the ask says so, for as long as it is true.
+  printf 'h2-p1\t%s\tleave\n' "$id" > "$SANDBOX/holds"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'check_left: its answer would not release every item held on it'
+  printf 'h2-p1\t%s\tfixed\n' "$id" > "$SANDBOX/holds"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  refute_line --partial 'check_left:'
   touch "$ok"
   "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"

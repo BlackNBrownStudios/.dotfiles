@@ -72,7 +72,7 @@ pub(super) struct Facts {
     pub(super) gates: Gates,
     /// The words of the open asks.
     pub(super) asked: HashSet<String>,
-    /// Machine wait ask id -> whether its elapsed wait exceeds completed waits' p99.
+    /// The pending machine waits by ask id, and whether each is late (`Ask::check_late`).
     pub(super) machine_waits: HashMap<String, bool>,
     /// Why a #plan row waits.
     pub(super) plan_wait: String,

@@ -129,23 +129,28 @@ impl Ask {
             .then_some((row, opt))
     }
 
-    /// A check can settle this wait without a person's act or decision. A check on a
-    /// physical action only observes its completion; it does not do the action.
+    /// Its check will answer this ask, so it asks no person: a question or gate with a check, that
+    /// the judge did not send to the human, that is no physical act or credential (a check on one
+    /// only observes it), and that the settle does not refuse (`check_left:`, agent-ask check.rs).
     pub fn machine_wait(&self) -> bool {
         matches!(self.get("kind"), "question" | "gate")
             && !self.get("check").is_empty()
             && !self.get("host").is_empty()
             && self.get("audit_of").is_empty()
             && self.get("set").replace('|', "").is_empty()
+            && self.get("judge") != "human"
             && self.get("judge_human_only") != "true"
             && !matches!(
                 self.get("judge_type"),
                 "human_physical_action" | "credential_or_account"
             )
-            && !matches!(
-                self.get("judge_rule"),
-                "knowledge" | "taste" | "external" | "gate"
-            )
+            && self.get("check_left").is_empty()
+    }
+
+    /// A machine wait that has outlasted the p99 of the settled ones (`check_late:`, written by the
+    /// due pass): its check may never pass, so it is stuck on the board and back with the human.
+    pub fn check_late(&self) -> bool {
+        self.machine_wait() && self.get("check_late") == "true"
     }
 
     /// The answer delivery runs: a human's given beside the judge's or a hold's
@@ -460,9 +465,10 @@ mod tests {
             "judge_human_only: true\n",
             "audit_of: older\n",
             "set: capacity=4\n",
-            "judge_rule: gate\n",
-            "judge_rule: taste\n",
-            "judge_rule: external\n",
+            "judge: human\njudge_rule: gate\n",
+            "judge: human\njudge_rule: ci-capacity\n",
+            "judge: human\njudge_rule: unclear-ask\n",
+            "check_left: its answer releases no item\n",
         ] {
             assert!(
                 !Ask::parse(&format!("{base}{extra}")).machine_wait(),

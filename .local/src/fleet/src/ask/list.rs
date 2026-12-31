@@ -107,7 +107,7 @@ pub fn row(ask: &Ask, f: &Filter, now: u64) -> Option<String> {
         .iter()
         .map(|k| {
             if *k == "machine_wait" {
-                if ask.machine_wait() {
+                if ask.machine_wait() && !ask.check_late() {
                     "true"
                 } else {
                     "false"
@@ -192,6 +192,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hands.split('\t').nth(34), Some("false"));
+        let late = row(&ask(&format!("{text}check_late: true\n")), &f, NOW).unwrap();
+        assert_eq!(late.split('\t').nth(34), Some("false"));
     }
 
     /// fleet-bench, the hub and agent-web cut by number, so a column never moves.

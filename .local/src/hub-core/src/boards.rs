@@ -149,6 +149,13 @@ fn unreadable(state: &mut Value, source: &str) {
 const AT_PROMPT: &str = "waiting on a prompt or permission";
 const PLAN_WAITING: &str = "plan awaiting approval";
 
+/// Whether session row `s` has a dialog open: the one `dialogs` read, or the reason that names one
+/// when its transcript could not be read here (a worker host's).
+pub(crate) fn at_dialog(s: &Value) -> bool {
+    s["dialog"].as_str().is_some_and(|d| !d.is_empty())
+        || matches!(s["reason"].as_str(), Some(AT_PROMPT | PLAN_WAITING))
+}
+
 /// Who waits on the human now, over the document's answer from a pass ago: a live agent that has
 /// neither a dialog open nor a pending ask stops being NEEDS the moment it is answered, and one
 /// at a dialog is NEEDS the moment it opens, so every reader of this document agrees with the

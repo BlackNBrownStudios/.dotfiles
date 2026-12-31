@@ -285,6 +285,12 @@ fn a_machine_check_lists_no_need_or_page_but_a_physical_check_does() {
     assert!(!h.needs.iter().any(|n| n.id == "a1"));
     assert!(!h.needs.iter().any(|n| n.kind == Kind::Session));
     assert!(!h.decisions.iter().any(|n| n.id == "a1"));
+    // a permission prompt in the same session is still the human's
+    let mut at = st.clone();
+    at["sessions"][0]["bucket"] = json!("NEEDS");
+    at["sessions"][0]["dialog"] = json!("tool");
+    let at = build(Some(&at), None, None, None, NOW);
+    assert!(at.needs.iter().any(|n| n.kind == Kind::Session));
     let cfg = crate::pager::config(include_str!(
         "../../../../../.config/comms-lint/channels.toml"
     ))

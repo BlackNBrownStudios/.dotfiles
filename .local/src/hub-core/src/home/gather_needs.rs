@@ -158,7 +158,9 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             .find(|s| !owner.is_empty() && str_of(s, "session_id") == owner);
         let target = row.map(|s| str_of(s, "target").to_string());
         let session = row.map_or("", |s| tmux_name(str_of(s, "target")));
-        if !session.is_empty() {
+        // a machine's wait lists no row, so it never stands for a dialog open in its session
+        let hides_dialog = a["machine_wait"] == true && row.is_some_and(|s| boards::at_dialog(s));
+        if !session.is_empty() && !hides_dialog {
             claimed.shown.insert(session.to_string());
         }
         let since = a["created"].as_i64();
