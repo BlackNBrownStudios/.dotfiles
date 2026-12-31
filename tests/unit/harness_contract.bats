@@ -177,14 +177,14 @@ ready_map() {
 
 # fixture_map -> a map with one harness of each reader kept, to doctor in the negative controls.
 fixture_map() {
-  jq -n '{capabilities: {code_review: {why: "w"}, unity_gate: {stack: "unity", why: "w"}}, harnesses: {
+  jq -n '{capabilities: {code_review: {why: "w"}}, harnesses: {
     codex: {launcher: "codex", capabilities: [], end_classifier: "codex", resume: true, reports: {end_reason: true, tokens: true, cost: true, hard_errors: true, tests: true, effort: true},
             prices: {"gpt-6.1-sol": {input: 2, cached_input: 0.1, output: 10}}},
     "opencode-go": {launcher: "opencode", capabilities: [], end_classifier: "opencode", resume: false, reports: {end_reason: true, tokens: true, cost: true, hard_errors: false, tests: false, effort: false},
           why_not: {resume: "r", hard_errors: "h", tests: "t", effort: "f"}},
-    "lazer-reserve": {launcher: "claude-lazer", capabilities: ["code_review", "unity_gate"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
+    "lazer-reserve": {launcher: "claude-lazer", capabilities: ["code_review"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
                      why_not: {resume: "r", cost: "c"}},
-    "claude-lazer": {capabilities: ["code_review", "unity_gate"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
+    "claude-lazer": {capabilities: ["code_review"], end_classifier: "claude", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
                      why_not: {resume: "r", cost: "c"}},
     agy: {launcher: "agy", capabilities: [], end_classifier: "agy", resume: false, reports: {end_reason: true, tokens: true, cost: false, hard_errors: true, tests: true, effort: true},
           why_not: {resume: "r", cost: "c"}}}}' > "$SANDBOX/harnesses.json"

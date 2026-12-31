@@ -5,7 +5,7 @@ use super::gates::{gates, promote};
 use super::ingest::{flow, Reg};
 use super::steps::{events, steps_now, Reads, Step};
 use super::{inbox, max_of, min_since, num, or_null, st};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 

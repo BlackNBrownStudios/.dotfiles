@@ -183,10 +183,10 @@ fn section(s: &Section, p: Palette, w: usize) -> Vec<Line<'static>> {
 
 fn archive(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
-    if !v.moved.is_empty() {
+    if v.moved > 0 {
         out.push(Line::raw(""));
         out.push(clip_line(
-            Line::styled(v.moved.full().to_string(), p.warn()),
+            Line::styled(format!("{} unread moved to archive", v.moved), p.warn()),
             w,
         ));
     }

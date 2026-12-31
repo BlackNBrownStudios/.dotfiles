@@ -20,12 +20,12 @@ mod week;
 
 pub use verbs::cli;
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::process::{Command, Stdio};
 
 /// A guard, so a hung read fails its section instead of stalling the nightly.
 /// An hour is far past the slowest read, a busy repo's ci-failures, once its rate-limit wait is out.
-const CALL_TIMEOUT_S: i64 = 3600 + ci::GH_WAIT_S; // mechanism: the read's own hour, plus the wait it may make
+const CALL_TIMEOUT_S: i64 = 3600 + crate::GH_WAIT_S; // mechanism: the read's own hour, plus the wait it may make
 
 // --- the reads every section shares ------------------------------------------
 
@@ -72,7 +72,7 @@ impl Ran {
 
 /// Run `argv` to its end under the guard, with `input` on its stdin.
 fn run(argv: &[String], input: &[u8]) -> Result<Ran, String> {
-    let mut child = crate::spawn(
+    let mut child = fleet_base::spawn(
         Command::new("timeout")
             .arg(CALL_TIMEOUT_S.to_string())
             .args(argv)
@@ -168,7 +168,7 @@ fn epoch(stamp: &str) -> Option<f64> {
         }
         None => (0.0, rest),
     };
-    Some(crate::clock::iso_epoch(&format!("{civil}{zone}"))? as f64 + part)
+    Some(fleet_base::clock::iso_epoch(&format!("{civil}{zone}"))? as f64 + part)
 }
 
 /// The epoch of `clock` (`HH:MM`) local time on the day `days` after `day` (`YYYY-MM-DD`): mktime
@@ -176,10 +176,10 @@ fn epoch(stamp: &str) -> Option<f64> {
 /// hour day.
 fn local(day: &str, days: i64, clock: &str) -> Result<i64, String> {
     let bad = || format!("'{day}' is not a day YYYY-MM-DD");
-    crate::clock::day_num(day).ok_or_else(bad)?;
+    fleet_base::clock::day_num(day).ok_or_else(bad)?;
     let of_month: i64 = day[8..].parse().map_err(|_| bad())?;
     // The day before the 1st is day 00, which mktime reads as the last of the month before.
-    crate::clock::local_epoch(&format!("{}{:02} {clock}", &day[..8], of_month + days))
+    fleet_base::clock::local_epoch(&format!("{}{:02} {clock}", &day[..8], of_month + days))
         .ok_or_else(bad)
 }
 

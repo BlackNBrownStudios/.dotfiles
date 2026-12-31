@@ -7,10 +7,10 @@
 //! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
 use crate::queue::moveverbs::Ends;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -126,7 +126,7 @@ pub fn agy_runs() -> String {
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (fleet-dispatch sets the same).
 pub fn run_types() -> String {
     crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("../.config/fleet-dispatch/run-types.json"))
             .unwrap_or_default()
             .display()
@@ -136,7 +136,7 @@ pub fn run_types() -> String {
 
 /// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
 pub(crate) fn end_lists() -> Result<Ends, String> {
-    let p = crate::front::local()?.join("lib/end-reasons.conf");
+    let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
     std::fs::read_to_string(&p)
         .map(|t| Ends::parse(&t))
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
@@ -265,7 +265,7 @@ pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
 
 /// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
 pub fn board(ids: &[String]) -> Option<Value> {
-    json::parse(&Commands.board(ids)?)
+    json::parse(&Commands.board(&crate::planlinks::by_id(ids))?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
@@ -328,9 +328,9 @@ pub fn map_path() -> PathBuf {
 }
 
 /// The project map (project-map.json), null when unreadable.
-pub(crate) fn project_map() -> crate::json::Value {
+pub(crate) fn project_map() -> fleet_base::json::Value {
     let text = std::fs::read_to_string(map_path()).unwrap_or_default();
-    crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+    fleet_base::json::parse(&text).unwrap_or(fleet_base::json::Value::Null)
 }
 
 /// The project's checkout (project_repo_path), None when the map names none.
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn a_start_path_is_the_environment_else_its_default() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("LANE_CACHE", "/c/lanes")
             .env("ITEM_SKIPS", "")
             .env("FLEET_DISPATCH_STATE", "/st")

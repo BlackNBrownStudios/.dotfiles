@@ -4,7 +4,7 @@
 //! warnings this returns.
 
 use super::route::NUM_RE;
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 
 /// One row of the sources file as the usage loop reads it; every field is text, empty when unset.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -238,6 +238,25 @@ mod tests {
             [
                 "claude-acct: /c/sources: beam: unknown option 'color=red'",
                 "claude-acct: /c/sources: beam is listed twice; the later line is skipped",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gateway_rpd_must_be_a_whole_number_over_0_and_alert_knows_only_off() {
+        let text = "free litellm-key /k rpd=0\nfree2 litellm-key /k rpd=1.5 alert=maybe\n";
+        let (rows, warn) = parse(text, &conf(&[]));
+        assert_eq!((rows[0].rpd.as_str(), rows[1].rpd.as_str()), ("", ""));
+        assert_eq!(
+            rows[1].alert, "on",
+            "an unknown alert value is never read as off"
+        );
+        assert_eq!(
+            warn,
+            [
+                "claude-acct: /c/sources: free: rpd is not a whole number over 0",
+                "claude-acct: /c/sources: free2: unknown option 'alert=maybe'",
+                "claude-acct: /c/sources: free2: rpd is not a whole number over 0",
             ]
         );
     }

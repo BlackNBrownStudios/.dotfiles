@@ -34,6 +34,9 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          past FLEET_SHEPHERD_CHECK_WAIT seconds (a check and a run never sample at once). Each due line is followed by
                          the skill and section that answer it (the routing table). A fleet-lead pass runs it first
                          and ends the turn on 1, so a quiet pass costs one call
+  fleet-shepherd close   the closing samples of `check` (budget parks, close_sample, takeover_sample) over the state document as it stands, with no
+                         refresh and no due lines: fleet-state.service starts it after each tick (fleet-shepherd-close.service), so a finished
+                         session whose item went back to the queue closes within a minute, not at the next 15-minute check. Stands down (exit 0) when a run or check holds the run lock
   fleet-shepherd route "<due line>"
                          the skill and section that answer the line, tab separated, from the routing
                          table .config/fleet-lead/functions.tsv

@@ -27,14 +27,14 @@
 //!   FILE] (--wait SECS --count | --reds BOUND)`: with `--count` the ready_unstarted_h line, keeping
 //!   the sightings in `DIR/chain.ready.tsv` under their lock; with `--reds` the RED lines of the ready
 //!   rows past BOUND hours (bench/ready.rs). `--state` is fleet-dispatch's row-state.json, `--room`
-//!   its room.jsonl (the last line is read), `--candidates` its candidates.jsonl; a source with no
+//!   its room.jsonl (its newest read, ready.rs last_room), `--candidates` its candidates.jsonl; a source with no
 //!   flag or no readable file is one that could not be read.
 
 use super::{flags_only, need, print, stdin_values, text_of, whole, Fail};
 use crate::bench::pipeline::holds;
 use crate::bench::{board, chain, notes, orphans, ready};
-use crate::call::Call;
-use crate::json;
+use fleet_base::call::Call;
+use fleet_base::json;
 use std::path::Path;
 
 /// The chain ops (orphans.rs, notes.rs, pipeline/holds.rs); false for an op that is none of them.
@@ -282,13 +282,13 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
     let value = |f: &str| text(f).and_then(|t| json::parse(t.trim()));
     let orphans = text("--orphans");
     let landed = text("--landed").unwrap_or_default();
-    let (held_note, loose) = crate::bench::native::plan_notes(c);
+    let (unqueued, loose) = crate::bench::native::plan_notes(c);
     let n = notes::Notes {
         orphans: orphans.as_deref(),
         behind: c.flag("--behind").unwrap_or(""),
         oldest: value("--oldest"),
         links: value("--links"),
-        plans_old: &held_note,
+        plans_unqueued: &unqueued,
         landed: &landed,
         loose,
         prio: value("--prio"),

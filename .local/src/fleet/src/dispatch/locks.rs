@@ -15,12 +15,12 @@
 use super::holding::{closed_prs, pending_asks, Marks};
 use super::op::{lines, Ops};
 use super::sys;
-use crate::call::{need, say, Call};
-use crate::clock;
-use crate::ere::{word_char, Ere};
-use crate::json::{self, Value};
 use crate::queue::order::{starts_before, Age};
 use crate::queue::{add::queue_dir, lists, owners};
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock;
+use fleet_base::ere::{word_char, Ere};
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ fn changes_none(it: &Value) -> bool {
 /// The number that leads `s`, when a `-` ends it.
 fn lead_number(s: &str) -> Option<&str> {
     let (n, _) = s.split_once('-')?;
-    crate::ere::digits(n).then_some(n)
+    fleet_base::ere::digits(n).then_some(n)
 }
 
 /// The keys of an item one merge left (agent-land's `after-deploy-<N>-...` and
@@ -169,7 +169,7 @@ fn gate_form(p: &str) -> bool {
         return day.get(..10).is_some_and(clock::day_shape);
     }
     let parts: Vec<&str> = p.split('/').collect();
-    matches!(parts[..], ["pr", _, _, n] if crate::ere::digits(n))
+    matches!(parts[..], ["pr", _, _, n] if fleet_base::ere::digits(n))
 }
 
 /// The repo paths the item's task and title name (a phase's brief carries its line), sorted: all the files a queued item
@@ -267,11 +267,7 @@ impl Lists {
             }
         }
         if let Some(text) = list {
-            let mut part = f.as_os_str().to_owned();
-            part.push(format!(".{}", std::process::id()));
-            if std::fs::write(&part, text).is_ok() {
-                let _ = std::fs::rename(&part, f);
-            }
+            let _ = agent_core::files::replace(f, text);
         } else if let Ok(kept) = std::fs::File::options().create(true).append(true).open(f) {
             let _ = kept.set_modified(std::time::SystemTime::now());
         }
@@ -977,7 +973,7 @@ mod tests {
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)
             .env("GIT_COMMITTER_DATE", at);
-        let o = crate::output(&mut cmd).unwrap();
+        let o = fleet_base::output(&mut cmd).unwrap();
         assert!(o.status.success(), "git {args:?}");
     }
 

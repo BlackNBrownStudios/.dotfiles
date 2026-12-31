@@ -19,7 +19,7 @@ use hub_core::proposals::{self, Proposal};
 use hub_core::queue::{Candidate, Candidates, Queue};
 use hub_core::releases::{App as ReleaseApp, Changelog, Releases};
 use hub_core::schedules::{Schedule, Schedules};
-use hub_core::session_actions::{self as actions, Action, Runner, Snapshot};
+use hub_core::session_actions::{self as actions, Runner, Snapshot};
 use hub_core::tasks::Feed;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -288,7 +288,8 @@ pub struct BoardFiles {
     pub releases: PathBuf,
     /// schedules-sync's run ledger behind Infra's CI runs and Releases' Release runs count.
     pub builds: builds::Paths,
-    /// The Flow tab's Candidates: the snapshot each real `fleet-dispatch run` writes.
+    /// The Flow tab's Candidates: this machine's path to the snapshot each real `fleet-dispatch run`
+    /// writes on the lease holder, read there (`hub_core::dispatch_snapshot::read`).
     pub candidates: PathBuf,
     /// Sentinel's state directory: a watch tripping or clearing rewrites its `.state` file.
     pub watches: PathBuf,

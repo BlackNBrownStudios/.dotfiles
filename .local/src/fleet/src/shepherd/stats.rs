@@ -9,7 +9,7 @@ use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::env_set;
-use crate::json::{count as num, str_or_null, Value};
+use fleet_base::json::{count as num, str_or_null, Value};
 use std::path::{Path, PathBuf};
 
 /// Minutes a due line may wait for its pass before the shepherd reads as stuck.
@@ -19,11 +19,10 @@ const STUCK_MIN: i64 = 60; // mechanism: the watch shepherd-stuck trips past an 
 /// infra, a tripped watch), a STALLED row (past fleet-sessions' stall threshold already) and a
 /// usage-limit stop. A line the last pass left unhandled is as urgent as the line itself: on
 /// 2026-11-09 any leftover skipped the debounce, which started 59 passes a day. An answered ask has
-/// no line: ask-resume hands the answer to its session. A critical: line is urgent too: its #high
-/// row has already waited FLEET_SHEPHERD_CRITICAL_MIN (ar-3761). A pace: machine reads HOLD line is
-/// urgent too: an overloaded machine (fleet-assess HOLD) with no hold set should not wait the
+/// no line: ask-resume hands the answer to its session. A pace: machine reads HOLD line is urgent
+/// too: an overloaded machine (fleet-assess HOLD) with no hold set should not wait the
 /// debounce for a pass to set one (ar-3285). FLEET_SHEPHERD_URGENT_RE overrides it.
-pub const URGENT_RE: &str = "^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|critical:|pace: machine reads HOLD)";
+pub const URGENT_RE: &str = "^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|pace: machine reads HOLD)";
 
 /// FLEET_SHEPHERD_URGENT_RE when set, else [`URGENT_RE`].
 pub fn urgent_re() -> String {
@@ -94,7 +93,7 @@ impl Reader {
     /// registry cannot be read, so the session is unseen, not gone.
     fn entry(&self, id: &str) -> std::io::Result<Option<Value>> {
         let row = agent_core::live::rows()?.into_iter().find(|r| r.sid == id);
-        Ok(row.map(|r| crate::json::parse(&sys::slurp(&r.file)).unwrap_or(Value::Null)))
+        Ok(row.map(|r| fleet_base::json::parse(&sys::slurp(&r.file)).unwrap_or(Value::Null)))
     }
 
     /// The pass session's claude status (idle, busy, shell, waiting), `gone` when no live claude
@@ -264,13 +263,13 @@ impl Reader {
         Ok(if late {
             let when = match start {
                 None => "the ledger".to_string(),
-                Some(s) => format!("{}m", crate::json::num(((now - s) / 60.0).floor())),
+                Some(s) => format!("{}m", fleet_base::json::num(((now - s) / 60.0).floor())),
             };
             Some(format!("{due} due and no pass started in {when}"))
         } else if streak >= 2.0 {
             Some(format!(
                 "an unhandled due line at {} checks in a row",
-                crate::json::num(streak)
+                fleet_base::json::num(streak)
             ))
         } else {
             None
@@ -280,7 +279,7 @@ impl Reader {
     /// Whether a due line has waited past STUCK_MIN for its pass ([`waited`]). DEBOUNCE_MIN is read
     /// only when a line the debounce can hold is due, so nothing else needs a setting.
     fn late(&self, rows: &[(f64, &str)], now: f64, start: f64) -> Result<bool, String> {
-        let urgent = crate::ere::Ere::new(&urgent_re());
+        let urgent = fleet_base::ere::Ere::new(&urgent_re());
         let debounce = if rows.iter().all(|(_, l)| urgent.is_match(l)) {
             0
         } else {
@@ -295,7 +294,7 @@ impl Reader {
         let s = self.stats()?;
         if s.at("stuck") != &Value::Bool(true) {
             let last = match s.at("last_pass_age_s").as_f64() {
-                Some(a) => format!("{}m ago", crate::json::num((a / 60.0).floor())),
+                Some(a) => format!("{}m ago", fleet_base::json::num((a / 60.0).floor())),
                 None => "none on record".into(),
             };
             return Ok((
@@ -313,7 +312,7 @@ impl Reader {
                 "pass now: {} {}, {}m: {}\n",
                 head8(id),
                 show(s.at("pass_status")),
-                crate::json::num((age / 60.0).floor()),
+                fleet_base::json::num((age / 60.0).floor()),
                 show(s.at("attach"))
             );
         }
@@ -394,7 +393,7 @@ fn waited(
     rows: &[(f64, &str)],
     now: f64,
     start: f64,
-    urgent: &crate::ere::Ere,
+    urgent: &fleet_base::ere::Ere,
     debounce: i64,
 ) -> f64 {
     rows.iter()
@@ -407,13 +406,13 @@ fn waited(
 
 /// `date -u '+%F %H:%M'` of `t`.
 fn f_hm(t: i64) -> String {
-    let s = crate::clock::utc_iso(t);
+    let s = fleet_base::clock::utc_iso(t);
     format!("{} {}", &s[..10], &s[11..16])
 }
 
 /// `date -u '+%m-%d %H:%M'` of `t`.
 fn md_hm(t: i64) -> String {
-    let s = crate::clock::utc_iso(t);
+    let s = fleet_base::clock::utc_iso(t);
     format!("{} {}", &s[5..10], &s[11..16])
 }
 
@@ -425,7 +424,7 @@ fn tsv_epoch(s: &str) -> Option<i64> {
     } else {
         time.to_string()
     };
-    crate::clock::from_utc_iso(&format!("{day}T{time}Z")).ok()
+    fleet_base::clock::from_utc_iso(&format!("{day}T{time}Z")).ok()
 }
 
 /// awk's number of a field: its leading number after blanks, 0 when it has none.
@@ -599,7 +598,7 @@ mod tests {
 
     #[test]
     fn log_verbs_keep_the_last_day_and_wrap_the_year() {
-        let now = crate::clock::from_utc_iso("2027-01-01T00:30:00Z").unwrap();
+        let now = fleet_base::clock::from_utc_iso("2027-01-01T00:30:00Z").unwrap();
         let log = "- 00:10 UTC 01-01: nudged a\n\
                    - 23:50 UTC 12-31: takeover-failed: b\n\
                    - 00:20 UTC 12-31: skipped old\n\
@@ -611,7 +610,7 @@ mod tests {
 
     #[test]
     fn a_line_waits_from_its_first_due_not_the_last_pass() {
-        let re = crate::ere::Ere::new(URGENT_RE);
+        let re = fleet_base::ere::Ere::new(URGENT_RE);
         let (start, now, stuck) = (0.0, 70.0 * 60.0, 60.0 * 60.0);
         // the last pass 70m ago, a watch line first due 50s ago, under one tick before the run
         // that starts its pass: 0 minutes waited, so STUCK_MIN 60 trips no shepherd-stuck
@@ -632,7 +631,7 @@ mod tests {
 
     #[test]
     fn the_urgent_default_matches_its_lines() {
-        let re = crate::ere::Ere::new(URGENT_RE);
+        let re = fleet_base::ere::Ere::new(URGENT_RE);
         assert!(re.is_match("unhandled: watch: x tripped (high)"));
         assert!(re.is_match("nightly red: y"));
         assert!(!re.is_match("held: z"));

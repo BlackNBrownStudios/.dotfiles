@@ -75,7 +75,7 @@ pub fn gate(c: &Ctx) -> Gate {
     }
     if !scopes
         .lines()
-        .any(|l| crate::field(l, 1).eq_ignore_ascii_case(&name))
+        .any(|l| fleet_base::field(l, 1).eq_ignore_ascii_case(&name))
     {
         return Ok(());
     }
@@ -236,30 +236,9 @@ pub fn pair_held(c: &Ctx, what: &str, why: &str) -> Gate {
     stands(c, &res, &line, &format!("{what} failed"), why)
 }
 
-/// The hold resource that keeps Rust compiles off this host (`agent-hold set rust-builds`).
-pub fn builds() -> String {
-    crate::var_or("AGENT_LAND_BUILD_HOLD", "rust-builds")
-}
-
-/// A build here is the only way on (WHAT: what was not built, WHY: why no CI build fits): while the build hold stands
-/// for the item, or with no item at all, it refuses as `pair_held` does and starts nothing. Why: under the hold the
-/// overlay gate still ran cargo for the landed tree on the workstation (ar-12467).
-pub fn builds_held(c: &Ctx, what: &str, why: &str) -> Gate {
-    let res = builds();
-    let line = if c.item.is_empty() {
-        check(c, &res, &[])
-    } else {
-        held(c, &res, &[])
-    };
-    let Some(line) = line else {
-        return Ok(());
-    };
-    stands(c, &res, &line, what, why)
-}
-
 /// LINE says hold RES stands, so WHAT (WHY in parentheses) cannot pass on a re-run: the item's own session goes behind
 /// it (exit 6), any other landing, or one whose requeue failed, is refused with the re-run and requeue lines: Ok would
-/// read as no hold, and `builds_held`'s caller would then start the build the hold forbids.
+/// read as no hold.
 fn stands(c: &Ctx, res: &str, line: &str, what: &str, why: &str) -> Gate {
     let why = crate::text::paren(why);
     if c.own_run() {

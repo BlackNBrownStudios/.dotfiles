@@ -50,14 +50,12 @@ pub struct Paths {
 
 impl Paths {
     /// The stores' homes, each movable by the env its writer reads (`AGENTCTL_INBOX` for the
-    /// project-index runner, `DISPATCH_KINDS` for fleet-dispatch).
+    /// project-index runner; kinds.json where fleet-dispatch reads it, `fleet::kinds::path`).
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
         Paths {
             stages: agent_core::paths::home_state_dir("AGENTCTL_INBOX", "agentctl/project-index")
                 .join("stages.json"),
-            kinds: agent_core::paths::env_path("DISPATCH_KINDS")
-                .unwrap_or_else(|| home.join(".config/fleet-dispatch/kinds.json")),
+            kinds: fleet_tools::kinds::path(),
         }
     }
 }
@@ -158,11 +156,6 @@ impl Row for Project {
             "project-stage-check could not run; the opened row says why",
         ),
     ];
-    const TONES: &'static [(&'static str, Level)] = &[
-        (FAILING, Level::Bad),
-        (MET, Level::Ok),
-        (NOT_READ, Level::Bad),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -193,6 +186,14 @@ impl Row for Project {
 
     fn link(&self, col: &str) -> Option<Link> {
         (col == "project").then(|| Link::to(Kind::Project, self.key()))
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        match chip {
+            FAILING | NOT_READ => Some(Level::Bad),
+            MET => Some(Level::Ok),
+            _ => None,
+        }
     }
 }
 
@@ -430,9 +431,18 @@ fn build(
     now: DateTime<Local>,
 ) -> Ladder {
     let mut out = Ladder::default();
+    let (snap, snap_state) = read_snapshot(snap, now);
+    out.ladder = snap.ladder.clone();
+    filer_line(&mut out, &snap, &snap_state, now);
+    project_rows(&mut out, snap, &snap_state);
+    requirement_rows(&mut out, reqs, now);
+    kinds_line(&mut out, kinds);
+    out
+}
 
-    // Projects and the filer line.
-    let (snap, snap_state) = match snap {
+/// The snapshot and how fresh it is: a missing file is a filer that has not run.
+fn read_snapshot(snap: std::io::Result<String>, now: DateTime<Local>) -> (Snapshot, State) {
+    match snap {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Snapshot::default(), State::Never),
         Err(e) => (
             Snapshot::default(),
@@ -454,10 +464,14 @@ fn build(
                 (s, state)
             }
         },
-    };
-    out.ladder = snap.ladder.clone();
-    let what = "nightly stage pass";
-    match &snap_state {
+    }
+}
+
+const FILER: &str = "nightly stage pass";
+
+/// The Filer line: when the pass last ran and what it did, or that it stopped.
+fn filer_line(out: &mut Ladder, snap: &Snapshot, snap_state: &State, now: DateTime<Local>) {
+    match snap_state {
         State::Live => {
             let f = &snap.file;
             let at = DateTime::parse_from_rfc3339(&snap.generated_at)
@@ -477,29 +491,35 @@ fn build(
         }
         // The rows of a stale snapshot still show, under a filer line that says it stopped.
         s => {
-            out.filer_says = Shown::note(&s.sentence(what));
+            out.filer_says = Shown::note(&s.sentence(FILER));
             out.filer_level = s.level();
         }
     }
-    if !matches!(snap_state, State::Never | State::NotRead(_)) {
-        let mut rows: Vec<Project> = snap
-            .projects
-            .into_iter()
-            .map(|p| p.worded(&out.ladder))
-            .collect();
-        rows.sort_by(|a, b| {
-            a.order()
-                .cmp(&b.order())
-                .then(b.stage_rank.cmp(&a.stage_rank))
-                .then(a.project.cmp(&b.project))
-        });
-        out.failing = rows.iter().filter(|p| p.state != MET).count();
-        out.projects = rows;
-    } else {
-        out.projects_says = Shown::note(&snap_state.sentence(what));
-    }
+}
 
-    // Requirements and the gate line.
+/// The project rows, worst first, and the failing count; a snapshot never read says why instead.
+fn project_rows(out: &mut Ladder, snap: Snapshot, snap_state: &State) {
+    if matches!(snap_state, State::Never | State::NotRead(_)) {
+        out.projects_says = Shown::note(&snap_state.sentence(FILER));
+        return;
+    }
+    let mut rows: Vec<Project> = snap
+        .projects
+        .into_iter()
+        .map(|p| p.worded(&out.ladder))
+        .collect();
+    rows.sort_by(|a, b| {
+        a.order()
+            .cmp(&b.order())
+            .then(b.stage_rank.cmp(&a.stage_rank))
+            .then(a.project.cmp(&b.project))
+    });
+    out.failing = rows.iter().filter(|p| p.state != MET).count();
+    out.projects = rows;
+}
+
+/// The requirements and the Gate line.
+fn requirement_rows(out: &mut Ladder, reqs: Result<Reqs, String>, now: DateTime<Local>) {
     match reqs {
         Ok(r) => {
             out.gate_says = Shown::note(&gate(r.enforced_from.as_deref(), now.date_naive()));
@@ -525,23 +545,20 @@ fn build(
             out.requirements_says = Shown::note(&s.sentence("the requirements"));
         }
     }
+}
 
-    // Kinds.
+/// The Kinds line: the kinds on and off.
+fn kinds_line(out: &mut Ladder, kinds: Result<(Vec<String>, Vec<String>), String>) {
+    let listed = |ks: Vec<String>| -> String {
+        if ks.is_empty() {
+            "none".into()
+        } else {
+            ks.join(" ")
+        }
+    };
     match kinds {
         Ok((on, off)) => {
-            out.kinds_says = Shown::note(&format!(
-                "on {}; off {}",
-                if on.is_empty() {
-                    "none".into()
-                } else {
-                    on.join(" ")
-                },
-                if off.is_empty() {
-                    "none".into()
-                } else {
-                    off.join(" ")
-                }
-            ));
+            out.kinds_says = Shown::note(&format!("on {}; off {}", listed(on), listed(off)));
         }
         Err(e) => {
             let s = State::NotRead(e);
@@ -549,7 +566,6 @@ fn build(
             out.kinds_level = s.level();
         }
     }
-    out
 }
 
 /// The gate line from stages.md's `Enforced from:` date.

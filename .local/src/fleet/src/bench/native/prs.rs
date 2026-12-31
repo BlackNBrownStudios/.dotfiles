@@ -15,9 +15,9 @@ use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, prs, prs_view};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue::board as qboard;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::time::Instant;
 
 const USAGE: &str =
@@ -41,8 +41,8 @@ const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
 /// store reads them (schedules_sync/prs.py pr_row); enqueued is when its merge queue entry was made (null out of the
 /// queue); commit is the last commit's date, which idle is measured from (updated
 /// moves on a comment, a label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR,
-/// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (lane.rs reads the
-/// Landing lane and each check's newest run from them).
+/// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (rollup.rs reads each
+/// check's newest run from them).
 const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, head: .headRefOid, title, draft: .isDraft,
       items: [(.body // "") | scan("(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\\s*$") | .[0]],
       created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, enqueued: .mergeQueueEntry.enqueuedAt, url,
@@ -233,7 +233,7 @@ fn unowned(refs: &str, repo: &str, base: &str, prs: &Value) -> Vec<Value> {
             ("repo", Value::Str(repo.into())),
             ("branch", Value::Str(b.into())),
             ("sha", Value::Str(sha.into())),
-            ("commit", Value::Str(crate::clock::utc_z(t))),
+            ("commit", Value::Str(fleet_base::clock::utc_z(t))),
             ("kind", Value::Str(kind.into())),
         ]));
     }
@@ -342,7 +342,7 @@ const RETURNED_KEYS: &str =
     "slug state status end_reason pr open_pr pr_owner tags merge_ask row profile";
 
 /// The items returned to a board row that is still open, finished within the PR window (`window_d`;
-/// an older PR is aged whatever owns it): each still owns its PR (`prs::returned`, ar-12038). A row
+/// an older PR is aged whatever owns it): each still owns its PR (`queue::returned`, ar-12038). A row
 /// closed or dropped since will never reopen its item, so that item owns nothing and its PR strands. A
 /// done queue or a board that cannot be read fails the answer, as the live queue does: read as no
 /// owner, their PRs would go to adopt-prs.
@@ -358,7 +358,7 @@ fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, 
     let at = |i: &Value, k: &str| i.at(k).as_str().unwrap_or("").to_owned();
     let mut back: Vec<Value> = board::values_in(&done, "the done queue items")?
         .into_iter()
-        .filter(|i| prs::returned(i) && at(i, "row").contains(':'))
+        .filter(|i| crate::queue::returned::returned(i) && at(i, "row").contains(':'))
         .collect();
     let mut open: Vec<String> = Vec::new();
     let mut profiles: Vec<String> = back.iter().map(|i| at(i, "profile")).collect();

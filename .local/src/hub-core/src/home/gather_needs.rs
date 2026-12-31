@@ -24,6 +24,27 @@ pub(super) struct Ctx<'a> {
     sessions: Vec<&'a Value>,
     phases: HashMap<String, boards::Phases>,
     items: Vec<&'a Item>,
+    /// The agent board rows not started that wait on each ask, by ask id (`rows_by_ask`).
+    ask_rows: HashMap<String, u64>,
+}
+
+/// How many agent board rows wait on each ask, by its id lowercased, since the feed lowercases a
+/// row's tags and an ask id is mixed case (`fleet/src/ask/board.rs` `gates_of`). Dispatch puts a
+/// row behind `#ask/<id>` in the human group with reason `ask` and the ask ids in `on`,
+/// comma-joined; a started row has no such group, so these are the rows an answer would let start
+/// (ar-12598).
+pub(super) fn rows_by_ask(board: Option<&Feed>) -> HashMap<String, u64> {
+    let mut out = HashMap::new();
+    let groups = board
+        .map_or(&[][..], |f| f.rows.as_slice())
+        .iter()
+        .filter_map(|r| r.group.as_ref());
+    for g in groups.filter(|g| g.reason == "ask") {
+        for id in g.on.split(", ").filter(|id| !id.is_empty()) {
+            *out.entry(id.to_lowercase()).or_insert(0) += 1;
+        }
+    }
+    out
 }
 
 /// What the rows read so far already stand for, so one decision is one row: the tmux names of the
@@ -53,8 +74,8 @@ impl Claimed {
 }
 
 impl<'a> Ctx<'a> {
-    /// The state's clock and rows with the queue's items.
-    pub(super) fn new(state: &'a Value, items: Vec<&'a Item>) -> Ctx<'a> {
+    /// The state's clock and rows with the queue's items and the board's rows per ask.
+    pub(super) fn new(state: &'a Value, items: Vec<&'a Item>, board: Option<&Feed>) -> Ctx<'a> {
         Ctx {
             now: state["generated_epoch"].as_i64(),
             sessions: state["sessions"]
@@ -63,6 +84,7 @@ impl<'a> Ctx<'a> {
                 .unwrap_or_default(),
             phases: boards::phases(state),
             items,
+            ask_rows: rows_by_ask(board),
         }
     }
 
@@ -169,6 +191,8 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
         if let Some(h) = idle.find(|h| str_of(h, "ask") == str_of(a, "id")) {
             score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
         }
+        let id = str_of(a, "id").to_lowercase();
+        score.rows = ctx.ask_rows.get(&id).copied().unwrap_or(0);
         out.extend(has_decision(a).then(|| ask_need(a, item, target, since, score)));
     }
     out

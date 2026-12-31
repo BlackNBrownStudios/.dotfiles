@@ -105,10 +105,12 @@ struct Entry {
     rejected: bool,
 }
 
-/// path -> row. A missing ledger is an empty one; a row without the fourth field is not rejected.
-fn read(p: &Profile) -> BTreeMap<String, Entry> {
-    let raw = fs::read_to_string(ledger_file(p)).unwrap_or_default();
-    raw.lines()
+/// path -> row. Only a missing ledger is an empty one: [`record`] writes the map back whole, so one
+/// read as empty would lose every row. A row without the fourth field is not rejected.
+fn read(p: &Profile) -> Result<BTreeMap<String, Entry>> {
+    let raw = md::read_or_empty(&ledger_file(p))?;
+    Ok(raw
+        .lines()
         .filter_map(|l| {
             let mut f = l.split('\t');
             Some((
@@ -120,7 +122,7 @@ fn read(p: &Profile) -> BTreeMap<String, Entry> {
                 },
             ))
         })
-        .collect()
+        .collect())
 }
 
 /// The ledger's fourth field on a row the model rejected.
@@ -129,7 +131,7 @@ const REJECTED: &str = "rejected";
 /// Record that `date`'s run read each row; a path already there is replaced. Writes only on change:
 /// a doc read again at the same hash and verdict keeps its first date.
 pub fn record(p: &Profile, rows: &[Row], date: &str) -> Result<()> {
-    let mut ledger = read(p);
+    let mut ledger = read(p)?;
     let before = ledger.clone();
     for (path, sha, rejected) in rows {
         let same = ledger
@@ -181,7 +183,7 @@ fn pending_on(p: &Profile, limit: usize, today: NaiveDate) -> Result<Vec<PathBuf
         return Ok(Vec::new());
     }
     let facts = Facts::load(&reg, project_map::cached().as_deref());
-    let ledger = read(p);
+    let ledger = read(p)?;
     let mut due: Vec<(bool, SystemTime, String, PathBuf)> = Vec::new();
     for doc in docs {
         let routed = route(&reg, &facts, &doc).and_then(registry::kind);
@@ -514,8 +516,8 @@ mod tests {
             fs::read_to_string(ledger_file(&p)).unwrap(),
             ".repos/h/a.md\ts1\t2026-11-21\trejected\n.repos/h/old.md\ts0\t2026-11-20\n"
         );
-        assert!(!read(&p)[".repos/h/old.md"].rejected);
-        assert!(read(&p)[".repos/h/a.md"].rejected);
+        assert!(!read(&p).unwrap()[".repos/h/old.md"].rejected);
+        assert!(read(&p).unwrap()[".repos/h/a.md"].rejected);
         // The same hash read and rejected again keeps the first date and writes nothing.
         let stamp = fs::metadata(ledger_file(&p)).unwrap().modified().unwrap();
         record(

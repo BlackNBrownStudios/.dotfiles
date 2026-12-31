@@ -23,6 +23,7 @@ use crate::vitals::{self, Vitals};
 
 mod page;
 pub use page::page;
+pub(crate) use page::{BOTTLENECKS, QUEUE};
 
 pub const BOTTLENECK_ARGV: [&str; 3] = ["fleet-bench", "bottleneck", "--json"];
 pub const QUEUE_ARGV: [&str; 3] = ["fleet-bench", "queue", "--json"];
@@ -172,8 +173,8 @@ struct Stats {
 /// `agent-queue stats` over `days`: fleet-bench's line for it, the active counts by state name,
 /// the projects most done first.
 pub fn queue(raw: &str, days: i64) -> Result<Queue, String> {
-    let v = fleet_tools::json::parse(raw).ok_or("unreadable JSON")?;
-    let line = fleet_tools::bench::queue::line(&v, &fleet_tools::json::Value::Num(days as f64))?;
+    let v = fleet_base::json::parse(raw).ok_or("unreadable JSON")?;
+    let line = fleet_tools::bench::queue::line(&v, &fleet_base::json::Value::Num(days as f64))?;
     let s: Stats = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let active = s
         .active

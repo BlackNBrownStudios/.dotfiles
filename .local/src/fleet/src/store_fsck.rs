@@ -16,7 +16,7 @@
 //! there but cannot be read fails too. Reading guide: docs/operations/boot-cause.md.
 
 use crate::deploy::home;
-use crate::json;
+use fleet_base::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -115,11 +115,8 @@ fn remember(repo: &str, ok: bool) {
         let _ = std::fs::remove_file(&file);
         return;
     }
-    let tmp = file.with_extension("tmp");
     let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    if std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, &file);
-    }
+    let _ = agent_core::files::replace(&file, body);
 }
 
 /// The empty object files under `objects`: a loose object (`objects/xx/...`) or a pack or its index.
@@ -165,7 +162,7 @@ fn check(repo: &str) -> Option<String> {
         "--path-format=absolute",
         "--git-common-dir",
     ]);
-    let out = match crate::output(&mut cmd) {
+    let out = match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => o,
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr).into_owned();
@@ -196,7 +193,7 @@ fn check(repo: &str) -> Option<String> {
         "--no-reflogs",
         "--no-progress",
     ]);
-    let out = match crate::output(&mut cmd) {
+    let out = match fleet_base::output(&mut cmd) {
         Ok(out) => out,
         Err(e) => return Some(format!("{repo}: git fsck could not run: {e}")),
     };
@@ -253,12 +250,12 @@ fn previous_clean(record: &str, boot_id: &str) -> bool {
 
 fn boot() -> i32 {
     // boot-cause-record.service ran first (After=).
-    let record = crate::front::local()
+    let record = fleet_base::checkout::local()
         .ok()
         .and_then(|l| {
             let mut cmd = Command::new(l.join("bin/boot-cause"));
             cmd.args(["last", "--json"]);
-            crate::output(&mut cmd).ok()
+            fleet_base::output(&mut cmd).ok()
         })
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();

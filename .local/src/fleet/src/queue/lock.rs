@@ -7,9 +7,9 @@
 //! flock belongs to the open file description, so the lock outlives this process exactly as it
 //! outlived util-linux `flock -w N 8` before it.
 
-use crate::clock;
-use crate::json::quote;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::clock;
+use fleet_base::json::quote;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
@@ -172,6 +172,7 @@ pub fn miss_line(t: &Taker, mode: Mode, stage: Stage, skip: &[u32]) -> String {
 }
 
 /// Append one line to the miss log, first moving a log past MISS_LOG_MAX to `.1`.
+#[allow(clippy::disallowed_methods, reason = "rotates the miss log to .1")]
 pub fn append_miss(log: &Path, line: &str) -> std::io::Result<()> {
     if fs::metadata(log).is_ok_and(|m| m.is_file() && m.len() >= MISS_LOG_MAX) {
         let mut old = log.as_os_str().to_owned();
@@ -185,8 +186,8 @@ pub fn append_miss(log: &Path, line: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
-    use crate::test_util::Scratch;
+    use fleet_base::json;
+    use fleet_base::test_util::Scratch;
 
     const TABLE: &str = "1: FLOCK  ADVISORY  WRITE 4242 00:24:77 0 EOF\n\
         1: -> FLOCK  ADVISORY  READ 4343 00:24:77 0 EOF\n\
