@@ -338,6 +338,7 @@ required-features = ["front"]
 [[bin]]
 name = "fleet-checks"
 path = "src/bin/fleet-checks.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "repo-layout-check"
