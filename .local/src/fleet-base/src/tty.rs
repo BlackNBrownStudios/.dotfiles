@@ -21,12 +21,7 @@ pub fn yes(question: &str) -> bool {
 }
 
 /// `yes` on a given terminal: TTY is the fd whose unread input is dropped, INPUT reads it and OUT shows the prompt.
-fn yes_at(
-    question: &str,
-    tty: impl AsFd,
-    input: &mut impl BufRead,
-    out: &mut impl Write,
-) -> bool {
+fn yes_at(question: &str, tty: impl AsFd, input: &mut impl BufRead, out: &mut impl Write) -> bool {
     // SAFETY: tcflush(3) takes an fd the borrow keeps open and a constant; on a pipe or file it fails with ENOTTY,
     // and there is no typed-ahead input to drop.
     unsafe { tcflush(tty.as_fd().as_raw_fd(), TCIFLUSH) };
