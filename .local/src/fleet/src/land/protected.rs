@@ -6,6 +6,7 @@
 //!   the changed paths from git (a big PR's list is past an argument's limit and the GitHub API's
 //!   3000 files). The line saying who approved, or that none is protected, with exit 0, else why
 //!   nothing merges: exit 3 when it is the human's turn, 1 when the gate could not run.
+//!
 //! `consented` answers the same way for the overlay gate's ask to land a public PR before the private half it needs
 //! (`gate::writes::pair_gate`).
 
