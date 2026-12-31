@@ -41,7 +41,7 @@ use super::cli::{find_item, EX_TEMPFAIL};
 use super::hold::{body, has_word, head};
 use super::story::{self, last_line, Extra};
 use super::writers;
-use crate::board_keys::{key_watch, owned_route, WATCH_KEY_ERE};
+use crate::board_keys::{is_error_key, key_watch, owned_route, WATCH_KEY_ERE};
 use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
@@ -227,7 +227,7 @@ fn watch_gate(
     let mut said = taken_watches(&tags, &own, pr, p, causes);
     if has_word(&tags, "adopt") {
         for w in adopt_watches().into_iter().filter(|w| *w != own) {
-            said.push(match probe(p, "recheck", &w, "") {
+            said.push(match probe(p, "recheck", &w, "", false) {
                 (0, out) => Said::Out(format!("{out} (this adopted PR's watch)")),
                 (_, out) => Said::Err(format!(
                     "agent-land: {out} (this adopted PR's watch, left to triage)"
@@ -241,7 +241,7 @@ fn watch_gate(
     if let Some(route) = route_owned(p, &own) {
         // Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
         if !pr.is_empty() {
-            let (rc, out) = probe(p, "resolve", &own, pr);
+            let (rc, out) = probe(p, "resolve", &own, pr, false);
             if rc != 0 {
                 said.push(Said::Err(format!(
                     "agent-land: the fix watermark for {own}: {out}"
@@ -258,6 +258,7 @@ fn watch_gate(
         if pr.is_empty() { "recheck" } else { "resolve" },
         &own,
         pr,
+        json_errored(item),
     ) {
         (0, out) => {
             said.push(Said::Out(out));
@@ -288,7 +289,7 @@ fn taken_watches(tags: &str, own: &str, pr: &str, p: &dyn Progs, causes: &Causes
         .iter()
         .filter_map(|h| cause_key(&list, h).and_then(|k| key_watch(&ere, k)))
         .filter(|w| !w.is_empty() && w != own)
-        .map(|w| match probe(p, verb, &w, pr) {
+        .map(|w| match probe(p, verb, &w, pr, false) {
             (0, out) => Said::Out(format!("{out} (a red this item took over)")),
             (_, out) => Said::Err(format!(
                 "agent-land: {out} (a red this item took over, left to triage)"
@@ -547,7 +548,7 @@ fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
         ));
         return 0;
     }
-    let (rc, out) = probe(p, "recheck", &w, "");
+    let (rc, out) = probe(p, "recheck", &w, "", errored(&i.title));
     if rc == EX_TEMPFAIL {
         said.push(format!("agent-queue: {out}"));
         return EX_TEMPFAIL;
@@ -557,12 +558,6 @@ fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
             said.push(format!("agent-queue: {out}"));
         }
         return 0;
-    }
-    if errored(&i.title) {
-        if let Some(st) = recheck_state(&out, &w).filter(|s| s.starts_with("TRIP")) {
-            said.push(format!("agent-queue: watch {w} reads again ({st}), so its errored-since red is gone; the trip is a row of its own"));
-            return 0;
-        }
     }
     let slug = i.slug;
     said.push(format!("agent-queue: {slug} is a red item for watch {w}, and done ok would say that red is gone: {out}. Land its fix with agent-land <N>, which resolves the watch with the PR and closes the item once it reads OK; a PR that fixed one KPI of a many-KPI watch leaves the item in review (agent-queue move {slug} review) until the watch reads OK"));
@@ -614,7 +609,7 @@ fn item_watch(tags: &str, title: &str) -> Option<String> {
 /// errored: whether a red item's title is a watch's ERROR row (routes::watch_error_title), `check(watch): <w> errored
 /// since <day>`: its probe could not run, and a probe that runs again clears it, whatever it reads.
 fn errored(title: &str) -> bool {
-    crate::bench::routes::is_error_key(title)
+    is_error_key(title)
 }
 
 /// json_errored: errored of a queue item's JSON title, for watch_close_held.
@@ -622,10 +617,13 @@ pub(crate) fn json_errored(item: &Value) -> bool {
     errored(&json_red(item).1)
 }
 
-/// The state a recheck refusal (probe) ends with, the loop's `<w> <state>` line, else none.
-fn recheck_state<'a>(out: &'a str, w: &str) -> Option<&'a str> {
-    let mut f = out.rsplit_once(": ")?.1.split_whitespace();
-    (f.next()? == w).then(|| f.next()).flatten()
+/// The state the loop's recheck (which resolve ends with) printed for `w` in `out`, its last `<w> <state>` line
+/// (`printf '%-28s %s'`), else none.
+fn loop_state<'a>(out: &'a str, w: &str) -> Option<&'a str> {
+    out.lines().rev().find_map(|l| {
+        let mut f = l.split_whitespace();
+        (f.next() == Some(w)).then(|| f.next()).flatten()
+    })
 }
 
 /// json_watch: item_watch of a queue item's JSON: its tags, and its title or else its task's first line.
@@ -782,8 +780,9 @@ fn quarantine(p: &dyn Progs, w: &str) -> Option<(String, String)> {
 
 /// watch_probe: `watch-companion-loop <verb> <w> [--pr <pr>]` read as one line: 0 OK, not known here, no loop on
 /// PATH or quarantined under an owner; 75 the loop's lock was busy; 1 it still trips or the call failed. A `pr`
-/// (agent-land's resolve) goes to the loop, which records its merge as the fix watermark.
-fn probe(p: &dyn Progs, verb: &str, w: &str, pr: &str) -> (i32, String) {
+/// (agent-land's resolve) goes to the loop, which records its merge as the fix watermark. For an `errored` item a TRIP
+/// reads 0 too: its red is the probe failing to run, and the trip is a row of its own (ar-11580, ar-12843).
+fn probe(p: &dyn Progs, verb: &str, w: &str, pr: &str, errored: bool) -> (i32, String) {
     if !p.on_path("watch-companion-loop") {
         return (
             0,
@@ -806,6 +805,10 @@ fn probe(p: &dyn Progs, verb: &str, w: &str, pr: &str) -> (i32, String) {
         EX_TEMPFAIL => (
             EX_TEMPFAIL,
             format!("watch-companion-loop {verb} {w} could not take the lock (exit 75); re-run"),
+        ),
+        1 if errored && loop_state(&out, w).is_some_and(|st| st.starts_with("TRIP")) => (
+            0,
+            format!("watch: {w} reads again (TRIP on {verb}), so its errored-since red is gone; the trip is a row of its own"),
         ),
         _ => {
             let trips = rc == 1 && (out.contains("TRIP") || out.contains("ERROR"));
@@ -912,7 +915,7 @@ mod tests {
         let (rc, said) = check(&red("red watch", ERRORED), &trip, &no_file());
         assert_eq!(rc, 0, "{said:?}");
         assert!(
-            said[0].contains("watch pr-blocked reads again (TRIP)"),
+            said[0].contains("watch: pr-blocked reads again (TRIP on recheck)"),
             "{said:?}"
         );
         let error = fake(
@@ -1231,6 +1234,10 @@ mod tests {
         let plain = item(r#"{"tags":"fix","title":"check(watch): queue-starved tripped"}"#);
         assert_eq!(json_watch(&plain), None);
         assert_eq!(json_watch(&item("{}")), None);
+        // json_errored, which reap's and the stop note's watch_close_held read: the ERROR row's title only
+        let err =
+            item(r#"{"tags":"red watch","task":"check(watch): qa errored since 2026-12-31"}"#);
+        assert!(json_errored(&err) && !json_errored(&titled));
     }
 
     #[test]
@@ -1257,7 +1264,7 @@ mod tests {
             &[("resolve gw-errors --pr o/r#5", 0, "")],
         );
         assert_eq!(
-            probe(&p, "resolve", "gw-errors", "o/r#5"),
+            probe(&p, "resolve", "gw-errors", "o/r#5", false),
             (0, "watch: gw-errors OK".to_string())
         );
         assert_eq!(
@@ -1265,7 +1272,7 @@ mod tests {
             ["watch-companion-loop resolve gw-errors --pr o/r#5"]
         );
         let bare = fake(&["watch-companion-loop"], &[("recheck gw-errors", 0, "")]);
-        probe(&bare, "recheck", "gw-errors", "");
+        probe(&bare, "recheck", "gw-errors", "", false);
         assert_eq!(
             bare.calls.borrow().as_slice(),
             ["watch-companion-loop recheck gw-errors"]
@@ -1318,6 +1325,21 @@ mod tests {
             why.as_deref(),
             Some("watch gw-errors did not read OK on resolve (exit 1): TRIP: 5xx 12")
         );
+        // An errored item lands once resolve's recheck reads the probe again, a TRIP included; an ERROR refuses.
+        let errored = "check(watch): gw-errors errored since 2026-12-31";
+        let resolved = "watch-companion-loop: o/r#42 recorded\ngw-errors                    TRIP";
+        let reads = fake(&["watch-companion-loop"], &[("resolve", 1, resolved)]);
+        let (why, said) = gate("red", errored, "o/r#42", &reads);
+        assert_eq!(why, None, "{said:?}");
+        assert!(
+            matches!(&said[..], [Said::Out(o)] if o.contains("reads again (TRIP on resolve)")),
+            "{said:?}"
+        );
+        let still = fake(
+            &["watch-companion-loop"],
+            &[("resolve", 1, "gw-errors   ERROR")],
+        );
+        assert!(gate("red", errored, "o/r#42", &still).0.is_some());
         // NEGATIVE CONTROL: an item that is no red watch item probes nothing.
         let none = fake(&["watch-companion-loop"], &[]);
         assert_eq!(gate("fix", WATCH, "o/r#42", &none), (None, vec![]));
