@@ -38,17 +38,7 @@ pub(crate) fn file(
     // First, before a row is routed to the outbox, whose sweep would refuse it after the writer left.
     crate::split_phase::refuse_row_text(typed)?;
     let (text, row_details) = row_line(typed, details)?;
-    if decision::routes_to_ask(lane, writer, text) {
-        bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
-    }
-    // The human sheet's one door, before the row is routed to the outbox, whose triage would
-    // refuse it after the writer left. An untyped line waits in the sheet's Inbox, where triage
-    // files it through the same door.
-    if lane == Lane::Human && projects::is_typed(text) {
-        if let Some(why) = human_door(writer, text, &row_details)? {
-            bail!("{why}");
-        }
-    }
+    refuse_off_the_human_sheet(lane, writer, text, &row_details)?;
     let want = want_arg.map(projects::want_channel).transpose()?;
     let proj_dir = projects::project_dir(p, name)?;
     let to = to_arg.map(parse_to).transpose()?;
@@ -86,6 +76,27 @@ pub(crate) fn file(
         return Ok(3);
     }
     propose(p, log, &d, writer, systems, inbox)
+}
+
+/// The human sheet's one door, before the row is routed to the outbox, whose triage would refuse
+/// it after the writer left: a choice is an ask (posted before the lock, so refused here), and any
+/// other typed human-lane row passes [`human_door`]. An untyped line waits in the sheet's Inbox,
+/// where triage files it through the same door.
+fn refuse_off_the_human_sheet(
+    lane: Lane,
+    writer: &Writer,
+    text: &str,
+    details: &[String],
+) -> Result<()> {
+    if decision::routes_to_ask(lane, writer, text) {
+        bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
+    }
+    if lane == Lane::Human && projects::is_typed(text) {
+        if let Some(why) = human_door(writer, text, details)? {
+            bail!("{why}");
+        }
+    }
+    Ok(())
 }
 
 /// The row line of `typed` and the details it files with: a stamped row's text is its first line
