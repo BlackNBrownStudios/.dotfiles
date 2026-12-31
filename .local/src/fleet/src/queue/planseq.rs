@@ -19,14 +19,29 @@ pub fn declares_sequence(text: &str) -> bool {
         .any(|s| s.find(SEQUENCE_PHRASE).is_some_and(|i| !negated(&s[..i])))
 }
 
-/// Whether a negation governs the phrase that follows `head`: one in the phrase's own comma clause
-/// ("we do not require that each phase ..."), not one in an earlier clause ("Do not batch the work,
-/// each phase ...") or after the phrase ("..., not in parallel").
+/// Where a clause ends: a negation before one of these belongs to an earlier clause.
+const CLAUSE_BREAKS: [&str; 9] = [
+    ",", "\n", "(", ")", " - ", " so ", " and ", " but ", " then ",
+];
+
+/// How many words before the phrase a negation may sit and still govern it ("not the case that").
+const NEGATION_REACH: usize = 4;
+
+/// Whether a negation governs the phrase that follows `head`: one among the last few words of the
+/// phrase's own clause ("we do not require that each phase ..."), not one in an earlier clause ("Do
+/// not batch the work - each phase ...", a bullet above) or after the phrase ("..., not in parallel").
 fn negated(head: &str) -> bool {
-    let clause = head.rsplit(',').next().unwrap_or(head);
-    clause
+    let from = CLAUSE_BREAKS
+        .iter()
+        .filter_map(|b| head.rfind(b).map(|i| i + b.len()))
+        .max()
+        .unwrap_or(0);
+    head[from..]
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
-        .any(|w| matches!(w, "not" | "never" | "no" | "nor") || w.ends_with("n't"))
+        .filter(|w| !w.is_empty())
+        .rev()
+        .take(NEGATION_REACH)
+        .any(|w| matches!(w, "not" | "never") || w.ends_with("n't"))
 }
 
 /// A lowercased Approach without its `Rejected:` values, cut by position as planrules::labelled
@@ -238,5 +253,17 @@ mod tests {
         assert!(!declares_sequence(&a(
             "It isn't needed that each phase lands before the next."
         )));
+        assert!(!declares_sequence(&a(
+            "It is not the case that each phase lands before the next."
+        )));
+        for s in [
+            "We never overlap work so each phase lands before the next one starts.",
+            "There is no slack, so each phase lands before the next.",
+            "Do not batch the work - each phase lands before the next one starts.",
+            "(not in parallel) each phase lands before the next.",
+            "- Never run phases in parallel\n- each phase lands before the next",
+        ] {
+            assert!(declares_sequence(&a(s)), "{s}");
+        }
     }
 }
