@@ -881,6 +881,27 @@ fn an_epic_new_whose_overlap_rows_are_another_projects_is_checked_on_that_board(
 }
 
 #[test]
+fn an_overlap_id_filed_under_another_code_is_read_by_the_board_it_sits_on() {
+    // ot-7 was filed on other but sits on labbed's sheet now (ar-5278 on home-config): labbed's
+    // shortlist holds it, and naming it keeps the plan on labbed, never on the session's board.
+    let sim = r#"[{"id":"lb-2","percent":35,"text":"z","kind":"row","owner":"agent"},{"id":"ot-7","percent":30,"text":"plan p serves ot-7: y","kind":"plan","owner":"human"}]"#;
+    let feed = r#"{"rows":[{"id":"lb-2","project":"labbed"},{"id":"ot-7","project":"labbed"}]}"#;
+    let tools = fake(sim, SYS);
+    let run = move |a: &[&str]| match a {
+        ["notes", "board", ..] => Some(feed.to_string()),
+        _ => tools(a),
+    };
+    let plan = proposal(LOBBY, "lb-2 a ci story, ot-7 a recovery plan.");
+    let h = H::new();
+    assert_eq!(h.gate("other", &plan, &run), "");
+    // With no feed the code still reads it: other, so the plan is checked there and denied.
+    has(
+        &h.gate("other", &plan, &fake(sim, SYS)),
+        &["no system of other"],
+    );
+}
+
+#[test]
 fn an_open_phase_naming_another_boards_project_is_denied_one_plan_per_board() {
     let h = H::new();
     let gate = |phs: &str| {
