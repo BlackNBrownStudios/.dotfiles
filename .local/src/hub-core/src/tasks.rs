@@ -361,6 +361,16 @@ impl Row {
         self.owner.as_deref().unwrap_or_default()
     }
 
+    /// The key the task's page (`links::Kind::Row`, `task_page::read`) opens it by: the row's
+    /// id, else the slug of the queue item that works it; an empty value counts as none. None for
+    /// a row with neither.
+    pub fn task_key(&self) -> Option<&str> {
+        fn set(v: &Option<String>) -> Option<&str> {
+            v.as_deref().filter(|s| !s.is_empty())
+        }
+        set(&self.id).or_else(|| set(&self.queue_item))
+    }
+
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board, one that cannot start
     /// yet included, unless its project is off.
@@ -447,10 +457,9 @@ impl Row {
     /// queue item's slug, else an inbox line's own (`<project or outbox>:<raw line>`, so one line
     /// waiting in two inboxes is two tasks).
     pub fn key(&self) -> String {
-        match (self.id.as_deref(), self.queue_item.as_deref()) {
-            (Some(id), _) if !id.is_empty() => id.to_string(),
-            (_, Some(item)) => item.to_string(),
-            _ => format!(
+        match self.task_key() {
+            Some(key) => key.to_string(),
+            None => format!(
                 "{}:{}",
                 self.project.as_deref().unwrap_or("outbox"),
                 self.raw_line
@@ -658,10 +667,12 @@ impl crate::table::Row for Row {
         .to_lowercase()
     }
 
-    /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.
+    /// The id cell opens the task's page, the epic cell the epic's; an epic's rows cell opens the
+    /// rows under it.
     fn link(&self, col: &str) -> Option<crate::links::Link> {
         use crate::links::{Kind, Link};
         match col {
+            "id" => self.task_key().map(|k| Link::to(Kind::Row, k)),
             "epic" => self.parent.as_deref().map(|e| Link::to(Kind::Row, e)),
             "rows" => self
                 .children
@@ -1473,6 +1484,8 @@ mod active_tests;
 mod board_tests;
 #[cfg(test)]
 mod lane_tests;
+#[cfg(test)]
+mod link_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]

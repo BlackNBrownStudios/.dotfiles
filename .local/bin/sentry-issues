@@ -17,8 +17,8 @@ set -uo pipefail
 
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
-# shellcheck source=../lib/store-auth.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
+# shellcheck source=../lib/store-apps.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"   # store_fetch, store_creds
 # shellcheck source=../lib/fmt.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc
 # shellcheck source=../lib/prom-textfile.sh
@@ -137,12 +137,11 @@ SLUGS="$(slugs)" || die "could not read the Sentry projects from $(project_map_f
 # One token for the run; a locked vault or a missing entry is the error of every slug.
 TOKEN="" WHY=""
 if [ -n "$SLUGS" ]; then
-  if store_rbw_ready; then
-    TOKEN="$(rbw_read "$RBW_SENTRY" | tr -d '[:space:]')"
-    [ -n "$TOKEN" ] || WHY="no rbw entry $RBW_SENTRY"
-  else
-    WHY="$STORE_WHY"
-  fi
+  store_creds key "$RBW_SENTRY"
+  TOKEN="$(cred .key.value | tr -d '[:space:]')"
+  [ -n "$TOKEN" ] || WHY="$(cred_why key)"
+  [ -n "$TOKEN" ] || [ -n "$WHY" ] || WHY="no rbw entry $RBW_SENTRY"
+  CREDS=""
 fi
 
 i=0

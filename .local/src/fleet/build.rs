@@ -87,6 +87,7 @@ const PROJECT_NAME: [(&str, &str); 1] = [("RELEASE_NOTES_SINCE", "RELEASE_NOTES_
 const CPU_TEMP: [(&str, &str); 1] = [("FLEET_HOT_TCTL", "HOT_TCTL")];
 
 fn main() {
+    // set-by: cargo, for a build script
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
     bash_vals(&crate_dir.join("../../lib/pr-ci.sh"), &PR_CI);
@@ -95,6 +96,7 @@ fn main() {
         &PROJECT_NAME,
     );
     bash_vals(&crate_dir.join("../../lib/cpu-temp.sh"), &CPU_TEMP);
+    // set-by: cargo, when the front feature is on
     if std::env::var_os("CARGO_FEATURE_FRONT").is_some() {
         front_hashes(&crate_dir);
     }

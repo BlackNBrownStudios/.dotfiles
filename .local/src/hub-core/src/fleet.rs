@@ -25,6 +25,7 @@ use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use agent_core::conf::{assignments, kv, langfuse_sessions, secret};
+use agent_core::settings::{self, Settings};
 
 use crate::costs::DAY;
 use crate::display::{read, Shown};
@@ -54,6 +55,8 @@ const RECENT_CALLS: usize = 5;
 pub struct Paths {
     /// agentctl's runner configs, one `<name>.conf` each (agentctl's `CONFIG_DIR`).
     pub agents: PathBuf,
+    /// The settings layer whose override turns a runner on or off over its conf.
+    pub settings: settings::Paths,
     pub jobs: jobs::Paths,
     pub dispatch: PathBuf,
     /// agentctl's role files, `<role>.role` each.
@@ -76,6 +79,7 @@ impl Paths {
         let jobs = jobs::Paths::from_env();
         Paths {
             agents: home.join(".config/agentctl/agents"),
+            settings: layer(),
             roles: home.join(".config/agentctl/roles"),
             calls: std::env::var_os("AGENTCTL_CALLS")
                 .filter(|v| !v.is_empty())
@@ -560,7 +564,7 @@ pub fn judge_prompts(paths: &Paths, lane: &str) -> (String, Vec<String>) {
 pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
     let at = jobs::now();
     let mut errors = vec![];
-    let (confs, e) = read_confs(&paths.agents, &paths.jobs.agentctl);
+    let (confs, e) = read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
     errors.extend(e.into_iter().map(|e| format!("workers: {e}")));
     let (runs, e) = jobs::agentctl_runs(&paths.jobs, at - WEEK);
     errors.extend(e.into_iter().map(|e| format!("workers: {e}")));
@@ -739,15 +743,15 @@ impl Conf {
     }
 }
 
-/// One runner's conf, for the keys the tab shows.
-pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
+/// One runner's conf, for the keys the tab shows. `on` is the settings layer's answer
+/// (`Settings::runner_on`), never the conf's ENABLED line, which an override outranks.
+pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path, on: bool) -> Conf {
     let kv = kv(
         text,
         &[
             "LANE",
             "DESCRIPTION",
             "SCHEDULE",
-            "ENABLED",
             "INBOX",
             "KIND",
             "ROLE",
@@ -768,7 +772,7 @@ pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
         lane: get("LANE"),
         description: Shown::note(&get("DESCRIPTION")),
         schedule: get("SCHEDULE"),
-        enabled: get("ENABLED") != "no",
+        enabled: on,
         inbox: kv
             .get("INBOX")
             .filter(|v| !v.is_empty())
@@ -942,8 +946,13 @@ pub(crate) fn calls_of(
         .collect()
 }
 
-pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
+pub(crate) fn read_confs(
+    dir: &Path,
+    state: &Path,
+    layer: &settings::Paths,
+) -> (Vec<Conf>, Vec<String>) {
     let home = agent_core::paths::home_or_empty_string();
+    let layer = Settings::load_or_empty(layer.clone());
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) => return (vec![], vec![format!("{}: {e}", dir.display())]),
@@ -959,11 +968,34 @@ pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
             continue;
         };
         match std::fs::read_to_string(&p) {
-            Ok(t) => out.push(parse_conf(name, &t, &home, state)),
+            Ok(t) => out.push(parse_conf(
+                name,
+                &t,
+                &home,
+                state,
+                layer.runner_on(name, &p),
+            )),
             Err(e) => errors.push(format!("{}: {e}", p.display())),
         }
     }
     (out, errors)
+}
+
+/// The settings layer this machine reads.
+pub(crate) fn layer() -> settings::Paths {
+    settings::Paths::from_env(&settings::checkout(
+        &agent_core::session::home().join(".local"),
+    ))
+}
+
+/// Runner `name`'s conf.
+fn conf_path(paths: &Paths, name: &str) -> PathBuf {
+    paths.agents.join(format!("{name}.conf"))
+}
+
+/// Whether runner `name` is on.
+fn is_on(paths: &Paths, name: &str) -> bool {
+    Settings::load_or_empty(paths.settings.clone()).runner_on(name, &conf_path(paths, name))
 }
 
 /// One activity.log line, `[<iso time>] outcome=<WORD> <detail>` (agent-proof.sh).

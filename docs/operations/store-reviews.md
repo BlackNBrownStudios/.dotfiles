@@ -24,7 +24,7 @@ The apps are each product's store targets in `project-map.json` (`trackers.<p>.t
 
 Each store is read newest first, page by page, until a page reaches past the 7 days, at most 5 pages an app; a week that needs more is that app's error, never a short count. The stores are read side by side and each store's apps one after another, so a run holds at most one call open per provider. Play counts only reviews with text, so its numbers run lower than Steam's for the same product; Play's API gives no star-only ratings.
 
-Credentials are release-state's read-only app keys `release_state_play` and `release_state_asc` (`docs/operations/release-state.md`, Store credentials), read only while rbw is unlocked. Reviews are app information, so the sales keys are not used.
+Credentials are release-state's read-only app keys `release_state_play` and `release_state_asc` (`docs/operations/release-state.md`, Store credentials), read through `release-state creds --app` only while rbw is unlocked. Reviews are app information, so the sales keys are not used.
 
 | Series | Labels | Meaning |
 |---|---|---|
@@ -48,7 +48,7 @@ The products are the `project-map.json` trackers that carry a `sentry` list, the
 
 A slug the org has no project for answers 404 and is `listed: false`: it adds nothing, so its cell reads "off", never 0. When every slug answers 404 the org or the token is wrong (Sentry words both the same way), so each slug carries that error and `sentry_issues_up` is 0. `first_event` is whether the project ever received an event. A project that exists with `first_event: false` is a game whose build has no DSN yet: set it in `Assets/Playground/Resources/CrashReports/crash-reports.json` of unity-core-playground (`docs/operations/crash-reports.md` there). On 2026-11-15 all four DSNs there (`playground`, `apociseum`, `shapecity`, `dodginballs`) were empty. A web or API product sets its DSN in the app's environment, which this exporter cannot read.
 
-The credential is the rbw entry `sentry_read_only`: a Sentry token with only `project:read` and `event:read`, the whole entry password. It is read only while rbw is unlocked, and reaches curl on stdin, never argv. Sentry publishes no number for these endpoints: each has its own per-second cap and a concurrent cap, answered in `X-Sentry-Rate-Limit-*` headers (read 2026-11-15, docs.sentry.io/api/ratelimits). A run makes 3 to 6 calls a slug; a 429 or 5xx is retried by `store_fetch` after its `Retry-After`, else a doubling wait.
+The credential is the rbw entry `sentry_read_only`: a Sentry token with only `project:read` and `event:read`, the whole entry password. It is read through `release-state creds` only while rbw is unlocked, and reaches curl on stdin, never argv. Sentry publishes no number for these endpoints: each has its own per-second cap and a concurrent cap, answered in `X-Sentry-Rate-Limit-*` headers (read 2026-11-15, docs.sentry.io/api/ratelimits). A run makes 3 to 6 calls a slug; a 429 or 5xx is retried by `store_fetch` after its `Retry-After`, else a doubling wait.
 
 | Series | Labels | Meaning |
 |---|---|---|

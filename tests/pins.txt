@@ -12,6 +12,38 @@
 # A <dir>/ key is every path under it. Why: #7458 changed agent-web page.js and kept two stale alerts.test.mjs regexes; its PR ran no node test, the merge queue did (ar-12194).
 .local/src/agent-web/static/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
 tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
+# @notes is every unit and integ file with a real-notes case (tests/needs.sh notes). The shards run only the files a PR picks, so a crate the notes binary links and each file it embeds runs them; unit/ci_gate.bats holds that list to crate_embeds. Why: #7461 folded the notes job, which ran them on every PR, into the shards (ar-11786).
+.local/src/notes-cli/  @notes
+.local/src/agent-core/  @notes
+.local/src/project-map/  @notes
+.local/src/fleet/  @notes
+.local/src/fleet-base/  @notes
+.local/src/Cargo.toml  @notes
+.config/agent-panel/  @notes
+.config/agent-stores/  @notes
+.config/comms-lint/  @notes
+.config/inbox-triage/rules/  @notes
+.config/machine-mode/  @notes
+.config/priority/  @notes
+.config/shared-hooks/project-name.sh  @notes
+.local/lib/agent-proof.sh  @notes
+.local/lib/board-keys.sh  @notes
+.local/lib/chain-kpis.conf  @notes
+.local/lib/cpu-temp.sh  @notes
+.local/lib/end-reasons.conf  @notes
+.local/lib/exit-codes.sh  @notes
+.local/lib/human-ask.sh  @notes
+.local/lib/judge.sh  @notes
+.local/lib/pr-ci.sh  @notes
+.local/src/tmux/panel-palette.sh  @notes
+tests/fixtures/admission/admission.json  @notes
+tests/fixtures/agent-board.tsv  @notes
+tests/fixtures/at-gates.tsv  @notes
+tests/fixtures/factory/factory/factory.json  @notes
+tests/fixtures/fix-human-stamp.tsv  @notes
+tests/fixtures/human-merges-pr.tsv  @notes
+tests/fixtures/time-use-commands.tsv  @notes
+tests/fixtures/typed-prompts.tsv  @notes
 # Why: a dotfiles-autopull change ran none of its integ files on its PR, only in the merge queue (ar-12621); dotfiles_drift runs its --flight-secs.
 .local/src/dotfiles-autopull/  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_stuck.bats
 tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_stuck.bats
