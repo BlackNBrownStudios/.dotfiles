@@ -931,10 +931,6 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line $'settle\tgame\tgs-1\tstarted with no live queue item'
   assert_line $'settle\tgame\tgs-2\tstarted with no live queue item'
   refute_output --partial 'route: settled'
-  # the settle move is the entry's route-settle (passentry.rs, pass.rs route_settle): reap's sweeps, run here
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" route-settle game:gs-1 game:gs-2
-  assert_success
-  refute_output --partial 'a reap holds '
   # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
   mkdir -p "$FLEET_DISPATCH_DIR"
   exec {held}>"$FLEET_DISPATCH_DIR/.reap"; flock -n "$held"
@@ -945,6 +941,11 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line --partial 'a reap holds '
   assert_line --partial ' game:gs-1 game:gs-2'
   refute_output --partial 'route: settled'
+  # with .reap free, route itself runs the settle move (entry.rs route_settle_verb, in process): reap's sweeps, here
+  run cmd_route
+  assert_success
+  refute_output --partial 'a reap holds '
+  assert_line --partial 'route: settled '
   # NEGATIVE CONTROL: an open row with no live item is no settle; a started row a live item names is owned.
   run moves_of gm-1
   assert_output 'gm-1 ready true -'

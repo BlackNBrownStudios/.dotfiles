@@ -429,25 +429,9 @@ fn outbox_copy(board: &Value, slug: &str, me: &str, prof: &str) -> Vec<String> {
 }
 
 /// The started rows no live item names go by reap's own rules once now, not at the next pass's reap
-/// (ar-8999): the bash entry's `route-settle` (settle.sh), which reap's sweeps still are.
+/// (ar-8999): the entry's `route-settle` (entry.rs), in this process, whose reap sweeps it runs.
 fn settle(rows: &[String]) {
-    let Ok(entry) = verbs::bash_entry() else {
-        say(
-            sys::TOOL,
-            "route: no bash entry, so the next reap settles the started rows",
-        );
-        return;
-    };
-    let entry = entry.to_string_lossy();
-    let mut w = vec![entry.as_ref(), "route-settle"];
-    w.extend(rows.iter().map(String::as_str));
-    run(
-        &w,
-        &Opt {
-            err_out: true,
-            ..Opt::default()
-        },
-    );
+    super::entry::route_settle_verb(rows);
 }
 
 /// The task of a row's shaping item: the session splits the row into agent rows each S or M with a
