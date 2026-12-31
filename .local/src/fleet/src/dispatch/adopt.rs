@@ -93,8 +93,14 @@ pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
 /// lease_guard: this machine holds the fleet lease; else the line to say and fleet-lease's rc (1 another machine
 /// holds it, 2 this machine cannot tell).
 pub(super) fn lease_held(verb: &str) -> Result<(), (String, i32)> {
+    lease_check(verb, "held")
+}
+
+/// `fleet-lease <sub>` for `verb`: `held` only reads the lease, `fleet-dispatch` takes it when it is free (the
+/// gate every singleton unit has: a run pass or a kick).
+pub(super) fn lease_check(verb: &str, sub: &str) -> Result<(), (String, i32)> {
     let lease = run(
-        &["fleet-lease", "held"],
+        &["fleet-lease", sub],
         &Opt {
             capture_err: true,
             ..Opt::default()

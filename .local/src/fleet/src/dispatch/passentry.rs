@@ -1,99 +1,18 @@
-//! The entry's pass verbs, native (P238c of the switch-over, P295): fleet-dispatch's head runs its lease and forge
-//! checks, then hands `run`, `kick`, `fill`, `headroom` and `trainee-pool` to these ops with the
-//! settings it set (lib/core.sh `pass_store`). `entry-run` is lib/core.sh main's run arm: cmd_run, then the tail
-//! under the pass's lock (exits_pass, the adopt, the judge, the snapshots). A TERM the unit's RuntimeMaxSec sends
-//! ends the pass at its next step mark and records how far it got (pass_stopped). P239 builds the Pass itself.
-//!
-//! Ops:
-//!   entry-run-args -- <words>     run_args: rc 0 runs, 3 asked for --help, 2 an unknown flag (said); main prints usage.
-//!   entry-run <settings> -- <words>        a pass and main's tail.
-//!   entry-kick <settings>                  cmd_kick and its room line.
-//!   entry-fill <settings> -- <words>       cmd_fill.
-//!   entry-headroom <settings> --kept-min M -- <words>   the headroom readout (headroom.rs headroom).
-//!   entry-trainee-pool <settings> -- <words>  what the trainee floor draws from (trainee_pool.rs).
-//!
-//! <settings> are the reap's (reaploop.rs SETTINGS) and the rest of the head's: --state-file (FLEET_STATE_FILE),
-//! --level, --headroom, --starved-min, --lane-cache, --lane-ttl, --ask-fresh-h, --cluster-projects, and the row
-//! state's (switch.rs RowEnv): --row-state, --row-state-prev, --row-state-fail, --unowned-log, --gates,
-//! --plan-rules, --human-rules.
+//! The entry's pass verbs, native (P239b of the switch-over, P295): `run`, `kick`, `headroom` and `trainee-pool`
+//! after the head's lease and forge checks (entry.rs), each over the Pass the head's settings built. `run` is
+//! lib/core.sh main's run arm: cmd_run, then the tail under the pass's lock (exits_pass, the adopt, the judge, the
+//! snapshots). A TERM the unit's RuntimeMaxSec sends ends the pass at its next step mark and records how far it got
+//! (pass_stopped). `fill` is restorepull.rs cmd_fill, which entry.rs calls itself.
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
-use super::op::{flags, Ops};
 use super::pass::{self, mark, pass_steps_end, room_flush, said};
-use super::restorepull::{self, words};
-use super::switch::{Pass, RowEnv};
-use super::{kickcycle, kickpace, kickwake, reaploop, sys};
-use crate::call::{say, Call};
+use super::restorepull;
+use super::switch::Pass;
+use super::{kickcycle, kickpace, kickwake, sys};
+use crate::call::say;
 use crate::json::{self, Value};
 use crate::signals;
-
-const ENTRY_FLAGS: &[&str] = flags!(
-    reaploop::SETTINGS,
-    &[
-        "--state-file",
-        "--level",
-        "--headroom",
-        "--starved-min",
-        "--lane-cache",
-        "--lane-ttl",
-        "--ask-fresh-h",
-        "--cluster-projects",
-        "--row-state",
-        "--row-state-prev",
-        "--row-state-fail",
-        "--unowned-log",
-        "--gates",
-        "--plan-rules",
-        "--human-rules",
-    ],
-);
-const HEADROOM_FLAGS: &[&str] = flags!(ENTRY_FLAGS, &["--kept-min"]);
-
-pub(crate) const OPS: &Ops = &[
-    ("entry-run-args", &[], usize::MAX, |c| {
-        // Help answers 3, never 1: a failed op (an Err, a missing binary) exits 1, which must not read as --help.
-        pass::run_args(&mut Pass::default(), &words(c)).map(|rc| if rc == 1 { 3 } else { rc })
-    }),
-    ("entry-run", ENTRY_FLAGS, usize::MAX, run_op),
-    ("entry-kick", ENTRY_FLAGS, 0, kick_op),
-    ("entry-fill", ENTRY_FLAGS, usize::MAX, |c| {
-        restorepull::cmd_fill(&mut entry_pass(c)?, &words(c))
-    }),
-    ("entry-headroom", HEADROOM_FLAGS, usize::MAX, headroom_op),
-    (
-        "entry-trainee-pool",
-        ENTRY_FLAGS,
-        usize::MAX,
-        trainee_pool_op,
-    ),
-];
-
-/// The pass the head's settings give: the reap's, the pace's and the row state's.
-fn entry_pass(c: &Call) -> Result<Pass, String> {
-    let mut pass = reaploop::pass_of(c)?;
-    let flag = |f| c.flag(f).unwrap_or_default().to_string();
-    let p = &mut pass.pace;
-    p.run_types = flag("--run-types");
-    p.state_file = flag("--state-file");
-    p.level = flag("--level");
-    p.headroom = flag("--headroom");
-    p.starved_min = flag("--starved-min");
-    p.lane_cache = flag("--lane-cache");
-    p.lane_ttl = flag("--lane-ttl");
-    p.ask_fresh_h = flag("--ask-fresh-h");
-    p.cluster_projects = flag("--cluster-projects");
-    pass.row_env = RowEnv {
-        row_state: flag("--row-state"),
-        prev: flag("--row-state-prev"),
-        fail: flag("--row-state-fail"),
-        unowned_log: flag("--unowned-log"),
-        gates: flag("--gates"),
-        plan_rules: flag("--plan-rules"),
-        human_rules: flag("--human-rules"),
-    };
-    Ok(pass)
-}
 
 /// `f` under a TERM catch: its rc, or 128 + the signal when one ended it at a step edge (`stopped` runs then, as
 /// the bash's stop work did). A panic that is no stop is passed on.
@@ -120,24 +39,21 @@ fn guarded(
 
 /// lib/core.sh main's run arm: the pass (cmd_run), then, on a real pass under its lock, the tail: the outside and
 /// held marks, the exits, the adopt, the judge, the headroom and the snapshots; its steps line at the end.
-fn run_op(c: &Call) -> Result<i32, String> {
-    let mut pass = entry_pass(c)?;
-    let rest: Vec<String> = c.words.clone();
+pub(super) fn run(mut pass: Pass, rest: &[&str]) -> i32 {
     // The judge a pass runs never waits on a running one (the bash's `local JUDGE_NOWAIT=1`).
     std::env::set_var("JUDGE_NOWAIT", "1");
-    Ok(guarded(
+    guarded(
         &mut pass,
-        |pass| run_pass(pass, &rest),
+        |pass| run_pass(pass, rest),
         |pass, rc| {
             said(pass::pass_stopped(pass, rc));
         },
-    ))
+    )
 }
 
-fn run_pass(pass: &mut Pass, rest: &[String]) -> i32 {
+fn run_pass(pass: &mut Pass, rest: &[&str]) -> i32 {
     pass::pass_begin(pass);
-    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
-    let rc = said(pass::cmd_run(pass, &rest));
+    let rc = said(pass::cmd_run(pass, rest));
     let rc = said(kickcycle::start_failed_end(pass, &rc.to_string()));
     said(room_flush(pass, rc));
     if matches!(
@@ -243,9 +159,8 @@ fn watch_tripped(watches: &str, dir: &std::path::Path, stamp: &std::path::Path) 
 }
 
 /// lib/core.sh main's kick arm: cmd_kick, then its room line; a stopped kick owes what fit (room_flush 143).
-fn kick_op(c: &Call) -> Result<i32, String> {
-    let mut pass = entry_pass(c)?;
-    Ok(guarded(
+pub(super) fn kick(mut pass: Pass) -> i32 {
+    guarded(
         &mut pass,
         |pass| {
             let rc = said(kickwake::cmd_kick(pass));
@@ -255,15 +170,13 @@ fn kick_op(c: &Call) -> Result<i32, String> {
         |pass, _| {
             said(room_flush(pass, 143));
         },
-    ))
+    )
 }
 
 /// lib/core.sh main's headroom arm: `headroom --kept-min M -- <words>` over the pass's settings.
-fn headroom_op(c: &Call) -> Result<i32, String> {
-    let mut pass = entry_pass(c)?;
-    let kept = c.flag("--kept-min").unwrap_or_default().to_string();
-    let mut args = vec!["--kept-min", kept.as_str(), "--"];
-    args.extend(words(c));
+pub(super) fn headroom(mut pass: Pass, kept_min: &str, words: &[&str]) -> Result<i32, String> {
+    let mut args = vec!["--kept-min", kept_min, "--"];
+    args.extend(words);
     let ran = kickpace::headroom_ran(&mut pass, "headroom", &args)?;
     crate::call::put(&ran.out);
     Ok(ran.rc)
@@ -273,8 +186,7 @@ fn headroom_op(c: &Call) -> Result<i32, String> {
 /// many each refusal turns away, and per source its slots and each harness's next row (`store trainee-pool`). The
 /// floor's gates go in: floor_gate's on the trainee's own resources (no trainee: lane shuts it), why each harness
 /// is passed over (no lane sandbox, or `store ladder-open`), and each source a route holds.
-fn trainee_pool_op(c: &Call) -> Result<i32, String> {
-    let mut pass = entry_pass(c)?;
+pub(super) fn trainee_pool(mut pass: Pass, words: &[&str]) -> Result<i32, String> {
     kickcycle::trainee_load(&mut pass)?;
     let conf_text = crate::env_set("TRAINEE_CONF").unwrap_or_else(|| "{}".into());
     let conf = json::parse(&conf_text).unwrap_or(Value::Null);
@@ -318,7 +230,7 @@ fn trainee_pool_op(c: &Call) -> Result<i32, String> {
         pass_json.as_str(),
         "--",
     ];
-    args.extend(words(c));
+    args.extend(words);
     let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
     let r = restorepull::store(&args, &input, &[("TRIAGE_ROUTES", &routes)]);
     crate::call::put(&r.out);

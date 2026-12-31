@@ -101,7 +101,7 @@ pub fn verb(args: &[String]) -> i32 {
 
 /// A new private directory of this run's, as fleet_ssh_bound's `mktemp -d` makes one: a name another
 /// user cannot guess, and never one already there. A run killed by a signal leaves it in TMPDIR.
-fn wedged_dir() -> Option<String> {
+pub(super) fn wedged_dir() -> Option<String> {
     let random = RandomState::new().build_hasher().finish();
     let dir = std::env::temp_dir().join(format!("fleet-ssh-wedged.{random:016x}"));
     fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;

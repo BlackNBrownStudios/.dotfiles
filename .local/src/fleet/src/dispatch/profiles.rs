@@ -1,4 +1,4 @@
-//! The run-type profiles as fleet-dispatch's bash asks them (lib/core.sh run_types_ok, lib/settle.sh
+//! The run-type profiles as fleet-dispatch's bash asks them (lib/settle.sh
 //! run_label). The rules are crate::runtypes's; these ops only print them.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):

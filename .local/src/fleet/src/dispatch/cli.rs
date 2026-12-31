@@ -69,7 +69,6 @@ const TABLES: &[&Ops] = &[
     super::reapepics::OPS,
     super::reap::OPS,
     super::reaploop::OPS,
-    super::passentry::OPS,
     super::inboxplan::OPS,
     super::askhome::OPS,
     super::stuck::OPS,

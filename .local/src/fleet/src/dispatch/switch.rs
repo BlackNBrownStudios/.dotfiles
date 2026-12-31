@@ -47,7 +47,7 @@ pub struct Pass {
     pub gates_loaded: bool,
     /// HARNESSES: the harness map, a harness's launcher read from it (harness_launcher).
     pub harnesses: String,
-    /// DISPATCH_RUN_TYPES, read when it passed its check (run_types_ok); None reads no run's witness.
+    /// DISPATCH_RUN_TYPES, read when it passed its check (entry.rs reap_pass); None reads no run's witness.
     pub profiles: Option<RunTypes>,
     /// DISPATCH_PROC: where a run's process environment is read (process_run_live).
     pub proc_dir: PathBuf,

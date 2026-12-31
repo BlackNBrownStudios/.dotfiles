@@ -179,15 +179,6 @@ rows() {
 # every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && !n++ { print substr($0, length($1) + 2) }'; }
 
-# run_types_ok -> rc 0 while DISPATCH_RUN_TYPES passes its check (fleet src/runtypes/check.rs), said once per change of the file
-run_types_ok() {
-  local sig="$DISPATCH_RUN_TYPES $(stat -c '%y %s' "$DISPATCH_RUN_TYPES" 2>/dev/null)"   # stat cannot fail the local
-  [ "${_RUN_TYPES_OK:-}" = "$sig" ] && return 0
-  [ "${_RUN_TYPES_BAD:-}" != "$sig" ] || return 1
-  dispatch_store run-types-check --run-types "$DISPATCH_RUN_TYPES" || { _RUN_TYPES_BAD=$sig; return 1; }
-  _RUN_TYPES_OK=$sig
-}
-
 # harness_source <harness> -> the source its runs spend, its `source` in the map (a row of claude-acct's
 # sources file; claude-acct is the one reader of how much that source has left).
 harness_source() { jq -r --arg h "$1" '.harnesses[$h].source // empty' "$HARNESSES" 2>/dev/null; }
@@ -234,9 +225,8 @@ pass_queue() {
 # it makes is not kept, so a caller in the pass's own shell runs pass_queue first.
 queued_items() { pass_queue || return 1; [ -z "$NEXT_QUEUED" ] || printf '%s\n' "$NEXT_QUEUED"; }
 
-# lease_guard <verb> -- rc 0 on the machine that holds the fleet lease. A run pass or a kick goes through the
-# gate every singleton unit has (fleet-lease fleet-dispatch), which takes the lease when it is free;
-# a verb run by hand only reads it (fleet-lease held), so a hand start never moves the lease.
+# lease_guard <verb> -- rc 0 on the machine that holds the fleet lease: a start only reads it (fleet-lease held), so a hand start never moves the lease.
+# (run and kick take it, in the front: src/dispatch/entry.rs lease_gate.)
 # Elsewhere <verb> does nothing, not even publish a pass outcome, and says why, with fleet-lease's
 # rc: 1 another machine holds it, 2 this machine cannot tell (no remote answered, no holder known,
 # or its store is no peer clone).
@@ -326,24 +316,6 @@ runnable_read() {
   dispatch_store pass-queue --want "$1" ${2:+--sizes 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"
 }
 
-# pass_store <op> [args] -- an entry pass op (fleet src/dispatch/passentry.rs) with the settings this head set: the
-# reap's, the pace's and the row state's. The roster goes in its environment (with_roster), as the reap's does.
-pass_store() {
-  local prof=''
-  fleet_hosts >/dev/null; run_types_ok && prof=ok
-  (walk_env; export PROJECT_MAP_FILE
-   with_roster dispatch_store "$1" --profiles "$prof" --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" \
-     --proc "$DISPATCH_PROC" --parked "$PARKED_DIR" --panes "$PANES" --grace "$DISPATCH_REAP_GRACE" \
-     --confirm "$DISPATCH_REAP_CONFIRM" --me "${FLEET_HOST:-}" --scratch "${SCRATCH:-}" --max "$MAX_LOAD" \
-     --settle-min "$WAKE_SETTLE_MIN" --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" \
-     --cpus "$DISPATCH_CPUS_ALLOWED" --samples "$DISPATCH_CPU_SAMPLES" --ingest "$NOTES_INGEST" \
-     --state-file "$FLEET_STATE_FILE" --level "${LEVEL:-}" --headroom "$HEADROOM" --starved-min "${DISPATCH_STARVED_MIN:-}" \
-     --lane-cache "$LANE_CACHE" --lane-ttl "${LANE_FALLBACK_TTL:-}" --ask-fresh-h "${DISPATCH_ASK_FRESH_H:-}" \
-     --cluster-projects "${DISPATCH_CLUSTER_PROJECTS:-}" --row-state "$ROW_STATE" --row-state-prev "$ROW_STATE_PREV" \
-     --row-state-fail "$ROW_STATE_FAIL" --unowned-log "$UNOWNED_LOG" --gates "$DISPATCH_GATES" \
-     --plan-rules "${DISPATCH_PLAN_RULES:-}" --human-rules "$DISPATCH_HUMAN_RULES" "${@:2}" </dev/null)
-}
-
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
@@ -355,22 +327,15 @@ main() {
   # Dispatch is a singleton: on any machine but the fleet lease's holder the verbs that start and
   # reap sessions stand down before they read anything.
   case "${1:-}" in
-    run) dispatch_store entry-run-args -- "${@:2}" || { local rc=$?; [ "$rc" = 3 ] && { usage; return 0; }; [ "$rc" = 2 ] && usage 19 >&2; return "$rc"; }; lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
-    kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    start | fill) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    start) lease_guard "$1" && forge_ready || return 1 ;; starved | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
-    run) shift; pass_store entry-run -- "$@" ;;   # cmd_run and main's tail (passentry.rs run_op)
-    kick) pass_store entry-kick ;;   # cmd_kick and its room line; a stopped kick owes what fit (passentry.rs kick_op)
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
-    fill) shift; pass_store entry-fill -- "$@" ;;
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     start) shift; start_session "$@" ;;
-    headroom) shift; pass_store entry-headroom --kept-min "$DISPATCH_KEPT_MIN" -- "$@" ;;
-    trainee-pool) shift; pass_store entry-trainee-pool -- "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;

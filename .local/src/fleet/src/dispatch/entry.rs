@@ -4,11 +4,12 @@
 //! [`head`] is the bash entry's head for a verb that dispatches: the conf and tier-3 checks (exit 78) and the
 //! defaults it exported for the ops it runs (`dispatch_conf_load`, `load_tier3_policy`, row-facts.sh `walk_env`).
 //! The verbs moved off the bash so far (P239a) run here after it: `reap` (lib/settle.sh cmd_reap), `pull-after`,
-//! `restore` and `route-settle`. The stubs below are the bash verbs still to come (P239b, P239c).
+//! `restore` and `route-settle`; P239b adds `run`, `kick`, `fill`, `headroom` and `trainee-pool`, which build their
+//! [`Pass`] from the head's settings ([`entry_pass`]). The stubs below are the bash verbs still to come (P239c).
 
-use super::adopt::{forge_ready, lease_held};
-use super::switch::{stub, Pass};
-use super::{hop, pass, restorepull, sys};
+use super::adopt::{forge_ready, lease_check, lease_held};
+use super::switch::{stub, Pass, RowEnv};
+use super::{hop, pass, passentry, restorepull, sys};
 use crate::call::say;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::runtypes::{check::check, RunTypes};
@@ -51,10 +52,16 @@ const REGISTRIES: &[(&str, &str)] = &[
 /// workers, walk facts), not the harness.
 const TIER_CEILING: &str = "2"; // mechanism: the human's ruling, not a tuning
 
-/// What the head read that a verb's pass needs: MAX_LOAD scaled by the machine level, and WAKE_SETTLE_MIN.
+/// DISPATCH_HUMAN_RULES's default: the policy rules whose skip puts an agent row on the decision sheet when the judge
+/// names a capabilities.md key, else reads shaping (skip_move).
+const HUMAN_RULES: &str = "needs-person money prod-write compliance personal design";
+
+/// What the head read that a verb's pass needs: MAX_LOAD scaled by the machine level, WAKE_SETTLE_MIN and the conf's
+/// DISPATCH_PLAN_RULES.
 pub(super) struct Head {
     max_load: String,
     wake_settle_min: String,
+    plan_rules: String,
 }
 
 /// `k` set for this process and its children when the environment has none: a value already there wins (the
@@ -101,6 +108,7 @@ pub(super) fn head() -> Result<Head, String> {
     }
     let max_load = conf.max_load()?;
     tier3()?;
+    default_env("DISPATCH_HUMAN_RULES", HUMAN_RULES);
     default_env("LAB_STAGES", crate::stage_check::ladder_text());
     set_var("VERDICTS", sys::dir().join("verdicts.jsonl"));
     set_var("UNATTENDED_TIER_CEILING", TIER_CEILING);
@@ -111,6 +119,7 @@ pub(super) fn head() -> Result<Head, String> {
     Ok(Head {
         max_load,
         wake_settle_min,
+        plan_rules: conf.get("DISPATCH_PLAN_RULES").unwrap_or_default(),
     })
 }
 
@@ -273,6 +282,247 @@ pub fn route_settle_verb(args: &[String]) -> i32 {
         &format!(" {}", args.join(" ")),
     ))
 }
+
+/// The scratch dir of this command and the ssh-wedged-host dir of its worker calls, each removed when the command
+/// ends however it does (a TERM ends a pass at a step edge, so this drops); the scratch dir a SIGKILL left is swept
+/// by the next command (lib/scratch.sh's rule).
+struct Guards {
+    scratch: PathBuf,
+    wedged: Option<String>,
+}
+
+impl Guards {
+    const PREFIX: &'static str = "fleet-dispatch.";
+
+    fn open() -> Guards {
+        let tmp = PathBuf::from(crate::var_or("TMPDIR", "/tmp"));
+        for e in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let gone = name
+                .strip_prefix(Self::PREFIX)
+                .and_then(|pid| pid.parse::<u32>().ok())
+                .is_some_and(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+            if gone {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        let scratch = tmp.join(format!("{}{}", Self::PREFIX, std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        // No scratch made: each read runs live, as the bash entry's `SCRATCH=''` did.
+        let made = std::fs::create_dir_all(&scratch).is_ok();
+        Guards {
+            scratch: if made { scratch } else { PathBuf::new() },
+            wedged: None,
+        }
+    }
+
+    /// fleet_ssh_bound: every worker call of this process and its children ends by FLEET_SSH_DEADLINE (each unless
+    /// the caller set it), so a wedged worker reads as one that did not answer instead of holding the pass.
+    fn bound_ssh(&mut self) {
+        default_env(
+            "FLEET_SSH_DEADLINE",
+            (crate::dispatch_constants::WORKER_PULL_SECS + 30).to_string(),
+        );
+        if crate::env_set("FLEET_SSH_WEDGED_DIR").is_none() {
+            self.wedged = super::record::wedged_dir();
+            if let Some(d) = &self.wedged {
+                set_var("FLEET_SSH_WEDGED_DIR", d);
+            }
+        }
+    }
+}
+
+impl Drop for Guards {
+    fn drop(&mut self) {
+        if !self.scratch.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.scratch);
+        }
+        if let Some(d) = &self.wedged {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}
+
+/// The pass a pass verb works on: the reap's, the pace's and the row state's, each setting the head set or its
+/// default (the old bash entry globals).
+fn entry_pass(head: &Head, guards: &Guards) -> Result<Pass, String> {
+    let mut pass = reap_pass(head)?;
+    let konst = |k: &str| crate::dispatch_constants::output(Some(k));
+    let state = sys::state();
+    let dir = sys::dir().display().to_string();
+    let p = &mut pass.pace;
+    p.scratch = guards.scratch.display().to_string();
+    p.state_file = agent_core::paths::state_dir("FLEET_STATE_FILE", "fleet/state.json")
+        .display()
+        .to_string();
+    p.level = agent_core::machine_mode::level();
+    p.headroom = format!("{dir}/headroom.json");
+    p.starved_min = konst("DISPATCH_STARVED_MIN")?;
+    p.lane_cache = format!("{dir}/lane-cache");
+    p.lane_ttl = konst("LANE_FALLBACK_TTL")?;
+    p.ask_fresh_h = konst("DISPATCH_ASK_FRESH_H")?;
+    p.cluster_projects = konst("DISPATCH_CLUSTER_PROJECTS")?;
+    let row_state = format!("{state}/row-state.json");
+    pass.row_env = RowEnv {
+        prev: format!("{state}/row-state.prev.json"),
+        fail: format!("{state}/row-state.fail.json"),
+        row_state,
+        unowned_log: format!("{dir}/unowned.jsonl"),
+        gates: sys::or_home("DISPATCH_GATES", ".config/fleet-dispatch/gates.tsv"),
+        plan_rules: head.plan_rules.clone(),
+        human_rules: crate::env_set("DISPATCH_HUMAN_RULES").unwrap_or_default(),
+    };
+    Ok(pass)
+}
+
+/// lease_guard then forge_ready, for a verb that starts sessions: `take` the lease (a run pass or a kick does) or
+/// only read it. Err is the rc main returned: a lease held elsewhere is no fault on a take (0), a lease no remote
+/// can answer is (1).
+fn lease_gate(verb: &str, take: bool) -> Result<(), i32> {
+    let sub = if take { "fleet-dispatch" } else { "held" };
+    if let Err((said, rc)) = lease_check(verb, sub) {
+        say(sys::TOOL, &said);
+        return Err(if take { i32::from(rc == 2) } else { 1 });
+    }
+    if let Err((said, _)) = forge_ready(verb) {
+        say(sys::TOOL, &said);
+        return Err(1);
+    }
+    Ok(())
+}
+
+/// The pass of `head` for a verb, or the rc after saying why not.
+fn pass_or_say(head: &Head, guards: &Guards) -> Result<Pass, i32> {
+    entry_pass(head, guards).map_err(|e| {
+        say(sys::TOOL, &e);
+        1
+    })
+}
+
+/// A verb's own failure said, its rc.
+fn failed(r: Result<i32, String>) -> i32 {
+    r.unwrap_or_else(|e| {
+        say(sys::TOOL, &e);
+        1
+    })
+}
+
+/// The bash entry's usage (its header, until P239c moves it): all of it for `--help`, the first lines on stderr
+/// with rc 2 for a bad call.
+fn usage(bad: bool) -> i32 {
+    let Ok(entry) = super::verbs::bash_entry() else {
+        return if bad { 2 } else { 0 };
+    };
+    let flag = if bad { "" } else { "--help" };
+    let rc = std::process::Command::new(entry)
+        .arg(flag)
+        .status()
+        .ok()
+        .and_then(|s| s.code());
+    if bad {
+        2
+    } else {
+        rc.unwrap_or(1)
+    }
+}
+
+/// `fleet-dispatch run [--dry-run]`: one pass (passentry.rs run). Its flags are read before the lease, so `--help`
+/// answers on any machine; a lease held by another machine is no fault (rc 0).
+pub fn run_verb(args: &[String]) -> i32 {
+    let head = match head() {
+        Ok(h) => h,
+        Err(e) => return refused(&e),
+    };
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match pass::run_args(&mut Pass::default(), &words) {
+        Ok(0) => {}
+        Ok(1) => return usage(false),
+        Ok(_) => return usage(true),
+        Err(e) => {
+            say(sys::TOOL, &e);
+            return 1;
+        }
+    }
+    let mut guards = Guards::open();
+    guards.bound_ssh();
+    if let Err(rc) = lease_gate("run", true) {
+        return rc;
+    }
+    match pass_or_say(&head, &guards) {
+        Ok(pass) => passentry::run(pass, &words),
+        Err(rc) => rc,
+    }
+}
+
+/// `fleet-dispatch kick`: the fast path an event runs (passentry.rs kick).
+pub fn kick_verb(_args: &[String]) -> i32 {
+    let head = match head() {
+        Ok(h) => h,
+        Err(e) => return refused(&e),
+    };
+    let mut guards = Guards::open();
+    guards.bound_ssh();
+    if let Err(rc) = lease_gate("kick", true) {
+        return rc;
+    }
+    match pass_or_say(&head, &guards) {
+        Ok(pass) => passentry::kick(pass),
+        Err(rc) => rc,
+    }
+}
+
+/// `fleet-dispatch fill [--dry-run] [--json] [--wake]` (restorepull.rs cmd_fill), on the lease holder alone.
+pub fn fill_verb(args: &[String]) -> i32 {
+    let head = match head() {
+        Ok(h) => h,
+        Err(e) => return refused(&e),
+    };
+    let guards = Guards::open();
+    if let Err(rc) = lease_gate("fill", false) {
+        return rc;
+    }
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match pass_or_say(&head, &guards) {
+        Ok(mut pass) => failed(restorepull::cmd_fill(&mut pass, &words)),
+        Err(rc) => rc,
+    }
+}
+
+/// `fleet-dispatch headroom [--json] [--live]`: answered on the lease holder, one hop away elsewhere (hop.rs).
+pub fn headroom_verb(args: &[String]) -> i32 {
+    let head = match head() {
+        Ok(h) => h,
+        Err(e) => return refused(&e),
+    };
+    if !hop::reads_here() {
+        return hop::holder_hop("headroom", args);
+    }
+    let guards = Guards::open();
+    let kept = crate::env_set("DISPATCH_KEPT_MIN").unwrap_or_else(|| PASS_STALE_MIN.to_string());
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match pass_or_say(&head, &guards) {
+        Ok(pass) => failed(passentry::headroom(pass, &kept, &words)),
+        Err(rc) => rc,
+    }
+}
+
+/// `fleet-dispatch trainee-pool [--json]`: what the trainee floor draws from (passentry.rs trainee_pool).
+pub fn trainee_pool_verb(args: &[String]) -> i32 {
+    let head = match head() {
+        Ok(h) => h,
+        Err(e) => return refused(&e),
+    };
+    let guards = Guards::open();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match pass_or_say(&head, &guards) {
+        Ok(pass) => failed(passentry::trainee_pool(pass, &words)),
+        Err(rc) => rc,
+    }
+}
+
+/// How old a pass's headroom may be and still answer (kept_read): three passes of the dispatch timer, so one missed
+/// pass is no gap. DISPATCH_KEPT_MIN overrides it; 0 reads now.
+const PASS_STALE_MIN: u32 = 45; // mechanism: three passes of the dispatch timer
 
 stub! {
 /// lib/row-facts.sh:81 `cmd_candidates`, a verb the bash entry runs.

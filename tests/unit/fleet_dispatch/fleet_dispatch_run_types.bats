@@ -15,7 +15,7 @@ profile_file() {
   export DISPATCH_RUN_TYPES="$BATS_TEST_TMPDIR/rt.json"
 }
 
-# run_types_check -- the profile check on DISPATCH_RUN_TYPES, as fleet-dispatch's run_types_ok calls it
+# run_types_check -- the profile check on DISPATCH_RUN_TYPES, as the entry's reap pass calls it (entry.rs reap_pass)
 run_types_check() { "$REPO_ROOT/.local/bin/fleet-dispatch" store run-types-check --run-types "$DISPATCH_RUN_TYPES"; }
 # run_type_of <agent> -- the run type that watches the agent, as the reap's run_label (fleet src/dispatch/settle.rs) asks it
 run_type_of() { "$REPO_ROOT/.local/bin/fleet-dispatch" store run-type-of --run-types "$DISPATCH_RUN_TYPES" --harnesses "${HARNESSES:-/nonexistent}" -- "$1"; }
@@ -229,15 +229,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run liveness gotrain; assert_output process
 }
 
-@test "liveness: a bad profile file leaves a run with no witness, said on stderr, never a guess" {
-  profile_file '.run_types.codex.process_match = ""'
-  # the reap is then given no --profiles (cmd_reap), and with none no witness reads a run gone (settle.rs
-  # a_process_witness_reads_only_a_process_run_type_past_its_grace)
-  run run_types_ok
-  assert_failure
-  assert_output --partial "process liveness needs a process_match"
-}
-
 @test "profiles: process_match and ready_probe each fail the check on their own faults (negative controls)" {
   real_file
   profile_file '.run_types.codex.process_match = ""'
@@ -264,12 +255,8 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_types_check; assert_failure; assert_output --partial "codex: process_match is not an extended regex"
 }
 
-@test "a profile file that fails its check: said once, a process run reads live, and the ready probe says why (ar-3937 review)" {
+@test "a profile file that fails its check: the ready probe says why (ar-3937 review)" {
   profile_file '.run_types.codex.process_match = ""'
-  run_types_ok 2>"$BATS_TEST_TMPDIR/err1" || true
-  run_types_ok 2>"$BATS_TEST_TMPDIR/err2" || true
-  [ -s "$BATS_TEST_TMPDIR/err1" ]
-  [ ! -s "$BATS_TEST_TMPDIR/err2" ]
   # harness-ready loads the profiles itself: a file it cannot load leaves no probe to run, and it says so
   harness_ready
   profile_file 'del(.run_types)'
