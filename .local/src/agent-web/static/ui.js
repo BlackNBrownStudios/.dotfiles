@@ -433,10 +433,11 @@ const pfold = (k, summary, inner, head = false) =>
   fold(`pfold${head ? " hfold" : ""}`, summary, inner, { attrs: ` data-pf="${esc(k)}"`, open: pfoldOpen(k) });
 // Crossing the width: every drawn fold, on every tab, takes the state for the new side.
 const pfoldFit = () => document.querySelectorAll("details.pfold").forEach((d) => { d.open = pfoldOpen(d.dataset.pf); });
-// The facts (text) that have a value, as a name/value grid for a fold.
+// The facts that have a value, as a name/value grid for a fold: text, or `{ html }` a page drew
+// (a record's link).
 function facts(rows) {
   const r = rows.filter(([, v]) => v);
-  return r.length ? `<dl>${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
+  return r.length ? `<dl>${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v.html ?? esc(v)}</dd>`).join("")}</dl>` : "";
 }
 // A session's estimate from its plan phases (fleet-bench through fleet-sessions): "ETA 14:30",
 // or "overdue 2h" (how long its open phase has run) when fleet-sessions' verdict `p.overdue` is set:

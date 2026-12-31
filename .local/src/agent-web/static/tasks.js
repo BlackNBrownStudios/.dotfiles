@@ -31,11 +31,11 @@ function tasksHead(d) {
 
 // An opened row: what the stage knows of it, then its stage's actions on its item. item-reopen
 // is left out: only Flow knows a close failed, which is when it applies.
-function tasksOpen(r) {
+function tasksOpen(r, L) {
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`, "owner " + esc(r.owner), esc(r.stage),
     r.since ? "since " + esc(r.since) : "", r.started ? "started " + esc(r.started) : "",
-    r.id ? `<code>${esc(r.id)}</code>` : "", r.item ? `item <code>${esc(r.item)}</code>` : "",
+    r.id ? `<code>${tblLink(L.id, r.id)}</code>` : "", r.item ? `item <code>${tblLink(hrefTo("row", r.item), r.item)}</code>` : "",
     r.pr ? "PR " + esc(r.pr) : "", r.account ? "account " + esc(r.account) : "",
   ].filter(Boolean).join(", ");
   const tags = [r.version, r.tier && "tier " + r.tier, r.size && "size " + r.size, ...(r.tags || []).map((t) => `#${t}`)]
@@ -54,9 +54,9 @@ function tasksRow(r, i, t) {
   const line = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(r.key)}">` +
     `<td>${tkDash(r.type)}</td><td>${tkDash(r.area)}</td><td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div></td>` +
     `<td class="bepic">${epic}</td><td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td><td class="bwhen">${tkDash(r.when)}</td>` +
-    `<td>${tkDash(r.project)}</td><td>${tkDash(r.owner)}</td><td><code>${tkDash(r.id)}</code></td>` +
+    `<td>${tkDash(r.project)}</td><td>${tkDash(r.owner)}</td><td><code>${tblLink(L.id, r.id)}</code></td>` +
     `<td><b>${esc(r.stage)}</b></td><td>${tkDash(r.source)}</td><td>${tkDash(r.worker)}</td></tr>`;
-  return open ? line + `<tr class="bopen"><td colspan="${TASKS_SPAN}">${tasksOpen(r)}</td></tr>` : line;
+  return open ? line + `<tr class="bopen"><td colspan="${TASKS_SPAN}">${tasksOpen(r, L)}</td></tr>` : line;
 }
 
 function tasksBody(t) {

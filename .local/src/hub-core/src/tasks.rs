@@ -358,6 +358,12 @@ impl Row {
         self.owner.as_deref().unwrap_or_default()
     }
 
+    /// The key the task's page (`links::Kind::Row`, `task_page::read`) opens it by: the row's
+    /// id, else the slug of the queue item that works it. None for a row with neither.
+    pub fn task_key(&self) -> Option<&str> {
+        self.id.as_deref().or(self.queue_item.as_deref())
+    }
+
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board, one that cannot start
     /// yet included, unless its project is off.
@@ -648,10 +654,12 @@ impl crate::table::Row for Row {
         format!("{}/{project}\n{line}", self.profile).to_lowercase()
     }
 
-    /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.
+    /// The id cell opens the task's page, the epic cell the epic's; an epic's rows cell opens the
+    /// rows under it.
     fn link(&self, col: &str) -> Option<crate::links::Link> {
         use crate::links::{Kind, Link};
         match col {
+            "id" => self.task_key().map(|k| Link::to(Kind::Row, k)),
             "epic" => self.parent.as_deref().map(|e| Link::to(Kind::Row, e)),
             "rows" => self
                 .children

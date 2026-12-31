@@ -711,6 +711,35 @@ fn a_row_under_an_epic_carries_its_title_and_links_it() {
     );
 }
 
+// The id cell opens the task's page: by the row's id, else by the slug of the item that works
+// it (an item with no row); a row with neither links nothing.
+#[test]
+fn the_id_opens_the_task_page_by_its_key() {
+    use crate::table::Row as _;
+    let row = Row {
+        id: Some("ar-6518".into()),
+        queue_item: Some("ar-6518-p1".into()),
+        ..Row::default()
+    };
+    let item = Row {
+        queue_item: Some("hand-fix".into()),
+        ..Row::default()
+    };
+    assert_eq!(
+        row.link("id").map(|l| l.href()),
+        Some("#projects/rows/ar-6518".to_string())
+    );
+    assert_eq!(
+        item.link("id").map(|l| l.href()),
+        Some("#projects/rows/hand-fix".to_string())
+    );
+    assert!(Row::default().link("id").is_none());
+    assert!(
+        row.link("title").is_none(),
+        "the title opens the row in place"
+    );
+}
+
 // The done sheet is a window, so a long-running epic's closed rows mostly sit outside it:
 // the count reads the feed's `closed_of`, and falls back to the window for an older notes.
 #[test]

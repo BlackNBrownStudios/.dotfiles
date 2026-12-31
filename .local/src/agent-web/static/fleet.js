@@ -225,10 +225,10 @@ const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => td("", sta
 const STEP_COLS = { when: ["when", "n"], action: ["action"], project: ["from -> to"], line: ["line"], why: ["why"], by: ["by"] };
 const STEP_CELLS = {
   when: (t) => td("n", when(t.ts)),
-  action: (t) => td("", `${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}`),
+  action: (t) => td("", `${esc(t.action)}${t.id ? ` ${tblLink(hrefTo("row", t.id), t.id, "muted")}` : ""}`),
   project: (t) => td("muted", `${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}`),
   by: (t) => td("muted", esc(t.by || "-")),
-  line: (t) => td("wrap", `${cut(shownFull(t.text))}${t.row && shownFull(t.row) !== shownFull(t.text) ? `<div class="muted">=&gt; ${cut(shownFull(t.row))}</div>` : ""}`),
+  line: (t) => td("wrap", `${cut(shownFull(t.text))}${t.row && shownFull(t.row) !== shownFull(t.text) ? `<div class="muted">=&gt; ${t.id ? `<a class="tl" href="${esc(hrefTo("row", t.id))}">${cut(shownFull(t.row))}</a>` : cut(shownFull(t.row))}</div>` : ""}`),
   why: (t) => td("wrap muted", cut(shownFull(t.why))),
 };
 const stepAttrs = (t) => (t.action === "left" || t.action === "refused" ? ' class="warn"' : "");

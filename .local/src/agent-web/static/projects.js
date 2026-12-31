@@ -112,7 +112,7 @@ const dShown = () => st.tab === "projects" && (pst.open ? pst.inner === "deliver
 const dQ = tblReads(dst, { tab: "projects-deliv", kinds: ["watch", "queue"] });
 
 const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "/" + r.project)}" data-epic="${esc(r.id)}" data-sys="${esc(r.system)}">` +
-  `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${esc(shownFull(r.title))}</td><td>${pDash(r.system)}</td>` +
+  `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${r.id ? tblLink(hrefTo("row", r.id), shownFull(r.title)) : esc(shownFull(r.title))}</td><td>${pDash(r.system)}</td>` +
   `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(shownFull(r.brief_says))}</td>` +
   `<td class="n" title="plan phases ticked of all">${pDash(shownFull(r.plan_says))}</td>` +
   `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(shownFull(r.done_says))}</td>` +
@@ -510,7 +510,7 @@ function pKnowledge(pg) {
   const asks = withQuery(hrefTo("tab", "home"), new URLSearchParams({ nq: `kind:ask project:${s.project}` }));
   html += secHead("p-space-work", "Open asks and queue", s.asks.length + s.queue.length) +
     `<div class="kb-card">${s.asks.length ? `<a href="${esc(asks)}">${s.asks.length} open ask${s.asks.length === 1 ? "" : "s"} on Home's Needs you</a>` : `<div class="muted">No open asks.</div>`}</div>` +
-    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${esc(i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
+    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${tblLink(hrefTo("row", i.slug), i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
   return html + errPanels(s.errors);
 }
 
