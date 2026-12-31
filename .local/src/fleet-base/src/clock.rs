@@ -36,7 +36,7 @@ pub fn nanos() -> u128 {
 
 /// jq's `now`: seconds since the epoch with their fraction, for a port of a jq that compares against it.
 pub fn now_f64() -> f64 {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "fixtures"))]
     if let Some(t) = crate::test_util::calls::tick() {
         return t as f64;
     }
@@ -161,6 +161,11 @@ fn local_ymd(t: i64) -> [i64; 3] {
 pub fn next_midnight(t: i64) -> Option<i64> {
     let [y, m, d] = local_ymd(t);
     civil_epoch([y, m, d + 1], [0; 3])
+}
+
+/// POSIX `[[:space:]]` in the C locale (C's isspace): space, tab, newline, vertical tab, form feed, carriage return.
+pub fn c_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
 /// Seconds since the epoch of an ISO time a queue header holds (`started:`): `YYYY-MM-DDTHH:MM:SS`
@@ -435,7 +440,7 @@ pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     let b = s.as_bytes();
     let mut at = 0;
     let mut num = |max: usize, lo: i64, hi: i64, then: u8| -> Option<i64> {
-        while b.get(at).copied().is_some_and(crate::text::blank) {
+        while b.get(at).copied().is_some_and(c_space) {
             at += 1;
         }
         let start = at;

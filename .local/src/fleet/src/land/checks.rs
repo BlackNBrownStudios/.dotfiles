@@ -31,8 +31,8 @@ use std::time::Instant;
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_out, pause, reaped, Pr, PR_FLAGS};
-use crate::call::{emit, strs, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, strs, Call};
+use fleet_base::json::{self, Value};
 
 /// The ops this module answers, each with the words it takes (gh takes any number).
 pub(super) const OPS: [(&str, usize); 4] = [
@@ -103,7 +103,7 @@ impl Watch for Live<'_> {
             .args(["gh", "pr", "checks", &self.pr.n]);
         cmd.args(self.pr.r()).stdin(Stdio::null());
         reaped(&mut cmd, self.pr);
-        match crate::output(&mut cmd) {
+        match fleet_base::output(&mut cmd) {
             Ok(o) => (
                 o.status.code().unwrap_or(NO_ANSWER),
                 format!(
@@ -144,7 +144,7 @@ fn watch_live(c: &Call, pr: &Pr) -> Result<i32, String> {
         .map_err(|_| format!("{}: POLL is a whole number", c.op))?;
     let mut live = Live {
         pr,
-        clock: crate::var("AGENT_LAND_CLOCK"),
+        clock: fleet_base::var("AGENT_LAND_CLOCK"),
         t0: Instant::now(),
     };
     let (rc, out) = watch(&mut live, secs, poll);
@@ -382,7 +382,7 @@ mod tests {
     /// was an agent_land_outage.bats case.
     #[test]
     fn a_reopen_that_fails_after_the_close_names_the_command_that_reopens_the_pr() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.ok("gh pr close 42", "");
         s.on(
             "gh pr reopen 42",

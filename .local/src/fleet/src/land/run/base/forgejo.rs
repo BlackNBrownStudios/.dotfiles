@@ -7,7 +7,7 @@ use super::super::tests::{scripted, FJ_CHECKS as READ, HEAD};
 use super::super::{Gate, Land, Stop, EX_CONFLICT};
 use super::catchup::{ABORT, BEHIND, LOOSE, PUSH};
 use super::Up;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const GREEN: &str =
     r#"[{"state":"SUCCESS","name":"checks / test","context":"checks / test","detailsUrl":""}]"#;

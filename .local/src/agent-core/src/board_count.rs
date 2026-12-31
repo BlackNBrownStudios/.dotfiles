@@ -1,7 +1,7 @@
 //! The agent board's one count: every open row, those held in a sheet's `## Waiting` included, split
 //! into the [`GROUPS`]. fleet-dispatch decides the group of a row and its reason (its
-//! `rowstate_group.rs`) and writes both to `row-state.json` on every pass; [`Record::read`] reads that,
-//! notes-cli joins it to the board feed's rows and counts them with [`count`], and every surface draws
+//! `rowstate_group.rs`) and writes both to `row-state.json` on every pass, on the fleet lease holder
+//! alone; notes-cli reads the holder's copy ([`Record::read`] there, [`Record::parse`] elsewhere), joins it to the board feed's rows and counts them with [`count`], and every surface draws
 //! the result. The words a reason is shown in are [`says`], here once.
 
 use serde::{Deserialize, Serialize};
@@ -138,6 +138,10 @@ pub fn record_file() -> PathBuf {
     crate::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch").join("row-state.json")
 }
 
+fn unread(e: String) -> String {
+    format!("dispatch's row record was not read: {e}")
+}
+
 /// One row of the record: the board row it is, and its group.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -161,20 +165,25 @@ impl Record {
     /// The record at `path`, or why it cannot be shown: missing, unreadable, from a dispatch of
     /// another build, or past [`STALE_SECS`].
     pub fn read(path: &Path, now: i64) -> Result<Record, String> {
+        let meta = std::fs::metadata(path).map_err(|e| unread(e.to_string()))?;
+        let written = meta.modified().map_err(|e| unread(e.to_string()))?;
+        let text = std::fs::read_to_string(path).map_err(|e| unread(e.to_string()))?;
+        let written =
+            (written.duration_since(std::time::UNIX_EPOCH)).map_or(0, |d| d.as_secs() as i64);
+        Record::parse(&text, written, now)
+    }
+
+    /// The record in `text`, a `row-state.json` written at `written` (unix seconds), wherever it was
+    /// read: this machine's file, or the fleet lease holder's.
+    pub fn parse(text: &str, written: i64, now: i64) -> Result<Record, String> {
         #[derive(Deserialize)]
         struct File {
             rows: Vec<Entry>,
             waiting: Vec<Entry>,
         }
-        let unread = |e: String| format!("dispatch's row record was not read: {e}");
-        let meta = std::fs::metadata(path).map_err(|e| unread(e.to_string()))?;
-        let written = meta.modified().map_err(|e| unread(e.to_string()))?;
-        let text = std::fs::read_to_string(path).map_err(|e| unread(e.to_string()))?;
-        let file: File = serde_json::from_str(&text).map_err(|e| unread(e.to_string()))?;
+        let file: File = serde_json::from_str(text).map_err(|e| unread(e.to_string()))?;
         Record {
-            as_of: written
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64),
+            as_of: written,
             rows: [file.rows, file.waiting].concat(),
         }
         .fresh(now)

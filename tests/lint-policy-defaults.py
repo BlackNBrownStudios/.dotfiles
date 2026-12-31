@@ -7,8 +7,8 @@
 A policy-shaped default is a shell `${NAME:-<number>}` or `${NAME:=<number>}`, or a Rust
 `const NAME: <int or float type> = ...`, in a tracked file under .local/bin, .local/lib or .local/src (no
 FILE: all of them). Out of scope: .md files, a link whose target is a scanned file, a .rs file under a
-tests/ directory, named tests.rs or *_tests.rs (a test mod in its own file), or past a `#[cfg(test)]`
-that opens a `mod` (a test sets the numbers its cases need; no
+tests/ directory, named tests.rs or *_tests.rs (a test mod in its own file), or from the line that heads
+its inline test module (.local/lib/rust_tests.py; a test sets the numbers its cases need, no
 operator tunes them), and every other shape (a Duration const, a Python or TOML default). Each one is
 covered when it is:
 
@@ -69,6 +69,9 @@ import sys
 
 from ratchet_git import ratchet_git
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
+from rust_tests import heads_test_module  # noqa: E402
+
 SCOPE = (".local/bin", ".local/lib", ".local/src")
 SHELL_DEFAULT = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):[-=][0-9]+(?:\.[0-9]+)?\}")
 RUST_CONST = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+([A-Z_][A-Z0-9_]*)\s*:\s*(?:[iu](?:8|16|32|64|128|size)|f32|f64)\s*=")
@@ -85,7 +88,6 @@ LIMIT_CLASSES = GATE_CLASSES + ("size",)
 LIMIT_MARKER = re.compile(r"(?:#|//)\s*limit\((?:" + "|".join(LIMIT_CLASSES) + r")\):\s*\S")
 LIMIT_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*[0-9][0-9_]*(?:\.[0-9]+)?(?![\w.])")
 GATES = ".config/fleet-dispatch/gates.tsv"
-RUST_TESTS = re.compile(r"^\s*#\[cfg\(test\)\]")
 # The start-path rule's files: fleet-dispatch, the ssh layer under it, and wt, which a start runs on a worker.
 START_PATH = ("/.local/src/fleet-dispatch/", "/.local/lib/fleet-hosts.sh", "/.local/src/tmux/worktree.sh", "/.local/src/tmux/lib/worktree-")
 TIME_NAME = re.compile(r"SECS|_S$|TIMEOUT|DEADLINE|WAIT")
@@ -149,17 +151,6 @@ def has_row(rows, name, path):
     return False
 
 
-def opens_test_mod(lines, i):
-    """Whether lines[i] is a #[cfg(test)] whose item, past any other attributes, is a mod."""
-    if not RUST_TESTS.match(lines[i]):
-        return False
-    for line in lines[i + 1:]:
-        line = line.strip()
-        if line and not line.startswith("#["):
-            return line.startswith(("mod ", "pub mod ", "pub(crate) mod "))
-    return False
-
-
 # The per-file scans below are cached by (path, text): the base pass reads each file the change left alone as the work
 # tree has it, and the whole-tree setter pass re-reads the scanned files, so only a changed file is scanned twice (ar-12203).
 @functools.cache
@@ -180,7 +171,7 @@ def _hits(path, text):
     above = []  # the comment lines right above: one on the general rule, the whole block on the start path
     for n, line in enumerate(lines, 1):
         if rust:
-            if opens_test_mod(lines, n - 1):
+            if heads_test_module(lines, n - 1):
                 return
             m = RUST_CONST.match(line)
             found, alias = ([m.group(1)] if m else []), None
@@ -229,7 +220,7 @@ def _switch_reads(path, text):
     lines = text.splitlines()
     above = ""
     for n, line in enumerate(lines, 1):
-        if rust and opens_test_mod(lines, n - 1):
+        if rust and heads_test_module(lines, n - 1):
             return
         for name in line_reads(path, line):
             yield name, n, bool(SET_BY.search(line) or SET_BY.search(above))

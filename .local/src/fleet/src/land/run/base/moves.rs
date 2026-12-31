@@ -9,7 +9,7 @@ use super::catchup::{
     behind, files, land, landing, own_lines_move, recorded, repo, LOOSE, MB, MERGE, PUSH, TRIAL,
 };
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 /// One file both sides change, with the head's hunks HEAD and the base's BASE (`git diff -U0` lines).
 fn hunks(s: &Script, file: &str, head: &str, base: &str) {

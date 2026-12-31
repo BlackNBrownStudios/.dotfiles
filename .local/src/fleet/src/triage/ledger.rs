@@ -5,7 +5,7 @@
 //! subject has a verdict after it: identity is the subject, never a row's title. The verdict compares
 //! values, never the status, so an edit to kpi-thresholds cannot turn a flat result into a pass.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::PathBuf;
 

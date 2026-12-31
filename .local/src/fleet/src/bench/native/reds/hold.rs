@@ -8,8 +8,8 @@
 use super::super::{conf, io};
 use super::live;
 use crate::bench::{holds, triage};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
