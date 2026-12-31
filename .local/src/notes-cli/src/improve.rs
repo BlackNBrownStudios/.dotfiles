@@ -1389,6 +1389,81 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// ar-12977, seen live: a file already several lines over the cap drains them all on its next
+    /// write (43 in one go), so every board-work line among them reaches the outbox, not one.
+    #[test]
+    fn a_file_over_the_cap_sends_every_board_work_line_it_drains_to_the_outbox() {
+        let (root, p, log) = project("cap-over");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        let security = "the api key is printed in the deploy output";
+        let broken = "saving a note fails and loses data";
+        let niceties = [
+            "a nicer empty state",
+            "tidy the help text wording",
+            "a softer border",
+            "a wider sidebar",
+        ];
+        let oldest = [
+            security,
+            niceties[0],
+            broken,
+            niceties[1],
+            niceties[2],
+            niceties[3],
+        ];
+        let mut file = String::from("# demo - improvements\n\n");
+        for text in oldest {
+            file.push_str(&format!("- {text} (2026-12-01)\n"));
+        }
+        // CAP - 1 kept lines on top: the file holds CAP + 5 before the write, CAP + 6 after it.
+        for n in 1..CAP {
+            file.push_str(&format!("- filler {n} (2026-12-02)\n"));
+        }
+        fs::write(&f, file).unwrap();
+        assert_eq!(
+            save(&p, &log, "demo", None, "one more nicety", None).unwrap(),
+            0
+        );
+        let got = fs::read_to_string(&f).unwrap();
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
+        for gone in oldest {
+            assert!(!got.contains(gone), "{gone}: {got}");
+        }
+        assert!(
+            got.contains("- filler 1 (") && got.contains("- one more nicety ("),
+            "{got}"
+        );
+        let outbox = crate::outbox::read(&p).unwrap();
+        for work in [security, broken] {
+            let sent: Vec<&str> = outbox.lines().filter(|l| l.contains(work)).collect();
+            assert_eq!(sent.len(), 1, "{work}: {outbox}");
+            assert!(
+                sent[0].starts_with("- [ ] #agent #p:demo #from/"),
+                "{}",
+                sent[0]
+            );
+        }
+        for nicety in niceties {
+            assert!(!outbox.contains(nicety), "a nicety goes nowhere: {outbox}");
+        }
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        let closed: Vec<&str> = rec
+            .lines()
+            .filter(|l| l.contains("\"action\":\"improvement-closed\""))
+            .collect();
+        assert_eq!(closed.len(), oldest.len(), "{rec}");
+        let sent = closed
+            .iter()
+            .filter(|l| l.contains("note:to the outbox at cap"))
+            .count();
+        let evicted = closed
+            .iter()
+            .filter(|l| l.contains("\"why\":\"note:evicted at cap\""))
+            .count();
+        assert_eq!((sent, evicted), (2, niceties.len()), "{rec}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
         let (root, p, log) = project("cap-wants");
