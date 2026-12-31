@@ -1041,12 +1041,11 @@ paths_to_commit() {
 # 0 merged; 2 a conflict (any non-zero merge-tree exit merge_settle does not settle: unrelated histories too), its
 # first files in CONFLICT_FILES; 3 the working tree or the settle refused it, the cause in MERGE_ERR.
 merge_ref() {
-  local ref="$1" msg="$2" tree trc err MERGED DROPPED SETTLE_ERR
+  local ref="$1" msg="$2" tree trc err MERGED DROPPED
   MERGE_ERR='' CONFLICT_FILES=''
   tree=$(g merge-tree --write-tree --name-only --no-messages HEAD "$ref" 2>/dev/null); trc=$?
   merge_settle "$ref" "$trc" "$tree" "$msg"
-  if [ -n "$SETTLE_ERR" ]; then
-    MERGE_ERR=$SETTLE_ERR
+  if [ -n "$MERGE_ERR" ]; then
     return 3
   elif [ -n "$MERGED" ]; then
     # HEAD is its first parent, so a fast-forward takes it; a write here on a path it changes
@@ -1056,9 +1055,6 @@ merge_ref() {
       return 3
     fi
     record_kept_closes "$ref" "$DROPPED"
-  elif [ "$trc" = 0 ]; then
-    MERGE_ERR="git commit-tree of the merged tree failed"
-    return 3
   else
     CONFLICT_FILES=$(printf '%s\n' "$tree" | awk 'NR>1 && NF && NR<=6' | tr '\n' ' ')
     [ "$trc" = 1 ] || CONFLICT_FILES="(git merge-tree exit $trc) "
