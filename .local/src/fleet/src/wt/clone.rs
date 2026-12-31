@@ -121,12 +121,13 @@ fn refs_held(path: &str) -> Option<String> {
     };
     let scan = Scan::from_env();
     // HEAD too: a detached one is on no branch.
-    refs.lines()
+    let mut local = refs
+        .lines()
         .filter(|r| !r.starts_with("refs/remotes/"))
-        .chain(["HEAD"])
-        .find(|r| {
-            let branch = r.strip_prefix("refs/heads/").unwrap_or("");
-            !repo::submodule_pushed(path, r) && !merged::in_merged_pr(path, branch, r, &scan)
-        })
-        .map(|r| format!("{r} is on no remote and in no merged PR"))
+        .chain(["HEAD"]);
+    let loose = local.find(|r| {
+        let branch = r.strip_prefix("refs/heads/").unwrap_or("");
+        !repo::submodule_pushed(path, r) && !merged::in_merged_pr(path, branch, r, &scan)
+    });
+    loose.map(|r| format!("{r} is on no remote and in no merged PR"))
 }
