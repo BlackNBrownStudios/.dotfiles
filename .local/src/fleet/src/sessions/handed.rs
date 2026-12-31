@@ -12,6 +12,7 @@ use super::pass::Pass;
 use crate::ere::{digits, Ere};
 use crate::json::{self, Value};
 use crate::links_rules::joined;
+use crate::queue::owners::Item;
 use agent_core::forge::remote;
 use std::collections::BTreeSet;
 
@@ -74,19 +75,31 @@ pub fn pr_repo(clone: &str, xr: &str) -> Option<String> {
 }
 
 /// The first item PR `n` of `repo` (owner/repo, lowercased) names in its body's `Item:` lines (the
-/// PR store's `items`) when none of them is `slug`, the session's moved-on item: the PR is that
-/// item's, and the session only pushed to its branch. None for a PR naming no item, or naming
-/// `slug`, or one the store cannot answer for. Why: P290, P231 and four more parts pushed to
+/// PR store's `items`) when none of them is `slug`, the session's moved-on item, nor any item of
+/// queue `q` this session ran (`me`, `sid`: a follow-up or re-filed item it worked): the PR is that
+/// item's, and the session only pushed to its branch. None for a PR naming no item, or one of
+/// this session's, or one the store cannot answer for. The named item may be closed: the PR's
+/// red and conflicts then surface on its author's session, never on a contributor's. Why: P290, P231 and four more parts pushed to
 /// port/dispatch-switch, closed their items no-pr, and read STALLED on #7589's CI and conflicts,
 /// which only its own item's session can act on (ar-12628).
-fn item_line_owner(p: &Pass, repo: &str, n: &str, slug: &str) -> Option<String> {
-    if !digits(n) || slug.is_empty() || slug == "-" {
+fn item_line_owner(p: &Pass, q: &str, h: &Handed, repo: &str, slug: &str) -> Option<String> {
+    if !digits(h.pr) || slug.is_empty() || slug == "-" {
         return None;
     }
     let rows = json::parse(&repo_prs(p, repo).ok()?)?;
-    let pr = rows.items().iter().find(|r| r.at("number").text() == n)?;
+    let pr = rows
+        .items()
+        .iter()
+        .find(|r| r.at("number").text() == h.pr)?;
     let items = json::texts(pr.at("items"));
-    if items.iter().any(|i| i == slug) {
+    let mine = |i: &String| {
+        i == slug
+            || json::stream(q).map_while(Result::ok).any(|(v, _)| {
+                v.at("slug").as_str() == Some(i.as_str())
+                    && Item::from_json(&v).of_session(h.me, h.sid)
+            })
+    };
+    if items.iter().any(mine) {
         return None;
     }
     items.into_iter().next()
@@ -275,7 +288,7 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
             .and_then(|repo| gated_row_owner(p.cache, p.gated_re, h.row, &repo, h.pr));
     }
     if owner.is_none() && open && h.rel == "moved" {
-        owner = pr_repo(h.clone, h.xr).and_then(|repo| item_line_owner(p, &repo, h.pr, own_slugs));
+        owner = pr_repo(h.clone, h.xr).and_then(|repo| item_line_owner(p, q, h, &repo, own_slugs));
     }
     match owner {
         Some(o) => {
@@ -524,6 +537,16 @@ mod tests {
         // the author's item is named, so the PR stays its own
         let author = "moved:ar-12240 moved on (done)";
         assert_eq!(of(author, "moved", "7589"), author);
+        // a PR naming another item this session ran (a re-filed follow-up) stays its own
+        let refiled = format!(
+            "{q}\n{}",
+            r#"{"slug":"ar-12333","state":"done","session":"lab:s1"}"#
+        );
+        let h = Handed {
+            pr: "7589",
+            ..stacked(moved, "moved")
+        };
+        assert_eq!(handed_item(&p, &refiled, &h), moved);
         // a PR naming no item, or a session whose item still runs here, keeps the PR
         assert_eq!(of(moved, "moved", "7600"), moved);
         assert_eq!(of("own:ar-12609", "own", "7589"), "own:ar-12609");
