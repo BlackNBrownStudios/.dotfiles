@@ -440,13 +440,14 @@ fn owned_args(fs: &str, c: &Close) -> Vec<String> {
 
 /// What an item owns, read before it moves: `session:` (<server>:<tmux session>; a value with no server names
 /// nothing to kill), `window:`, `host:` (a session on a fleet worker is closed there: here the same name is some
-/// other session), `origin:` and the state it was in.
+/// other session), `origin:`, `started:` and the state it was in.
 struct Owned {
     server: String,
     session: String,
     window: String,
     host: String,
     origin: String,
+    started: String,
     was: String,
 }
 
@@ -463,6 +464,7 @@ impl Owned {
             window: field("window"),
             host: field("host"),
             origin: field("origin"),
+            started: field("started"),
             was: store::state_of(&s.dir, &f.to_string_lossy()),
         }
     }
@@ -472,7 +474,8 @@ impl Owned {
     /// left its diff, so the session: it recorded is a past run's name, and the batch review that lands or rejects
     /// the row may be running in it (2026-12-15: dropping ar-9372 killed dotfiles-agent-69, the review, ar-9820).
     /// trainee: outlives a reject, which sets agent=claude (dispatch/trainee_verbs.rs `requeue`), so a claude run on such a row still owns
-    /// its session.
+    /// its session. Nothing another item started in since: dispatch reuses session names, so a later start that
+    /// records the same host and server:session runs there now (`later_owner`).
     fn close(&self, s: &Setting, dest: &Path) {
         let Owned {
             server,
@@ -481,6 +484,7 @@ impl Owned {
             host,
             origin,
             was,
+            ..
         } = self;
         let trainee_review = was == "review"
             && !store::field(dest, "trainee").is_empty()
@@ -494,6 +498,10 @@ impl Owned {
         let here = host.is_empty() || *host == this_host();
         if here && reads::own_session().as_deref() == Some(&format!("{server}:{session}")) {
             eprintln!("agent-queue: left {server}:{session} open: it is the caller's own session, which winds itself down");
+        } else if let Some(other) = self.later_owner(s, dest) {
+            // 2026-12-31: returning an item in review whose run had long ended killed lab:dotfiles-agent-13, by then
+            // another item's run (ar-12873).
+            eprintln!("agent-queue: left {server}:{session} open: {other}, started after this item, records it");
         } else if !window.is_empty() {
             if close_on(s, host, &["-L", server, "window", window], true) {
                 println!("closed window {window} of {session}");
@@ -509,6 +517,36 @@ impl Owned {
         } else {
             eprintln!("agent-queue: left {server}:{session} open: a hand-started item that recorded no window owns no session");
         }
+    }
+
+    /// The slug of an active item other than this one that started in the same place at or after this item's
+    /// start: the same host (none is this machine) and server:session, and, when both name a window, the same
+    /// window. An item with no `started:` claims nothing; this item with none started before every other. A tie
+    /// spares the session: leaving one open costs less than killing another item's run.
+    fn later_owner(&self, s: &Setting, dest: &Path) -> Option<String> {
+        let place = format!("{}:{}", self.server, self.session);
+        let host_of = |h: &str| {
+            if h.is_empty() {
+                this_host()
+            } else {
+                h.to_string()
+            }
+        };
+        let ours_host = host_of(&self.host);
+        let ours_at = clock::iso_epoch(&self.started).unwrap_or(i64::MIN);
+        store::ACTIVE
+            .iter()
+            .flat_map(|st| store::items_in(&s.dir.join(st)))
+            .filter(|f| f != dest)
+            .find(|f| {
+                let field = |k: &str| store::field(f, k);
+                let window = field("window");
+                field("session") == place
+                    && host_of(&field("host")) == ours_host
+                    && clock::iso_epoch(&field("started")).is_some_and(|at| at >= ours_at)
+                    && (self.window.is_empty() || window.is_empty() || window == self.window)
+            })
+            .map(|f| store::field(&f, "slug"))
     }
 }
 

@@ -346,6 +346,39 @@ load 'common'
   assert_output --partial "left lab:dotfiles-agent-4 open: it is the caller's own session"
 }
 
+# ar-12873: dispatch reuses session names, and returning an item in review whose run had long ended killed
+# lab:dotfiles-agent-13, by then another item's run (2026-12-31).
+@test "return closes a session only when no later-started item records the same host and server:session" {
+  stub_bin tmux-close-here 'echo "here $*" >> "$NOTES_FIXTURE/calls.log"'
+  export TMUX_CLOSE="$SANDBOX/bin/tmux-close-here"
+  "$AQ" add --project game --slug older "the run that ended" >/dev/null
+  "$AQ" add --project game --slug newer "the run there now" >/dev/null
+  "$AQ" move older running >/dev/null
+  "$AQ" move newer running >/dev/null
+  "$AQ" set older session=lab:game-agent-13 origin=run row=game:gm-1 started=2026-12-31T13:31:12Z >/dev/null
+  "$AQ" set newer session=lab:game-agent-13 origin=run row=game:gm-2 started=2026-12-31T14:07:07Z >/dev/null
+  "$AQ" move older review >/dev/null
+  run "$AQ" return older --why "back to its row"
+  assert_success
+  assert_output --partial "left lab:game-agent-13 open: newer, started after this item, records it"
+  assert_not_called 'here -L lab session game-agent-13'
+  run "$AQ" return newer --why "back to its row"
+  assert_success
+  assert_output --partial "killed session game-agent-13"
+  assert_called 'here -L lab session game-agent-13'
+  # negative control: a later item on another server's session of the same name does not spare it.
+  : > "$NOTES_FIXTURE/calls.log"
+  "$AQ" add --project game --slug first "first" >/dev/null
+  "$AQ" add --project game --slug elsewhere "on the hub server" >/dev/null
+  "$AQ" move first running >/dev/null
+  "$AQ" move elsewhere running >/dev/null
+  "$AQ" set first session=lab:game-agent-14 origin=run row=game:gm-3 started=2026-12-31T13:00:00Z >/dev/null
+  "$AQ" set elsewhere session=hub:game-agent-14 origin=run row=game:gm-4 started=2026-12-31T14:00:00Z >/dev/null
+  run "$AQ" return first --why "back to its row"
+  assert_success
+  assert_called 'here -L lab session game-agent-14'
+}
+
 @test "a session that takes or lands an item by hand records its account; a --sid claim and a queued add do not" {
   # the account is the accounts file's name for the config dir, never the dir's basename
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
