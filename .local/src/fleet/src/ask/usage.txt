@@ -122,6 +122,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       UserPromptSubmit hook): answered when the text picks an
                                       option (ask/reply.rs picked_option) or the ask has none, pending when
                                       it only names one, else cancelled
+  agent-ask settle-hook answered      the UserPromptSubmit hook: settle-session for the session in
+                                      the payload on stdin, skipping a prompt the transcript records
+                                      as scheduled; prints only the cancel notices, always exits 0
   agent-ask judge <id>                the answer judge: score a pending ask and record what it
                                       would answer (judge, judge_rule, judge_type, judge_reason,
                                       judge_evidence, judge_call), replacing any older verdict;
