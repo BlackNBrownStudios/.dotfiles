@@ -364,6 +364,18 @@ label = "ubuntu-*"'
   assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["o/game"]'
 }
 
+@test "PR store: a map with no Forgejo host reads no repo list, so a pass keeps the Forgejo entries and names none None/ (ar-12844)" {
+  fj_list o/fj
+  fj_page | fj_serve 1
+  "$SUBJECT"
+  assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["fj.test/o/fj"]'
+  jq 'del(.forges)' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+  run "$SUBJECT"
+  assert_output --partial 'no repo list: the feed lists Forgejo repos'
+  refute_output --partial 'left the list'
+  assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["fj.test/o/fj"]'
+}
+
 @test "ledger sync: a pass drops the entry and error of a repo no longer on the list, and never prunes a forge whose list is empty" {
   "$SUBJECT"
   jq '.repos["github:o/retired"] = {error: "HTTP 404"} | .repos["forgejo:o/fj"] = {synced_at: "2025-11-06T11:50:00Z"}' \
