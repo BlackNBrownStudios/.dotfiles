@@ -300,15 +300,13 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     // A session that works a phase of this plan and queues more of it is splitting its own phase, which it
     // still works: its plan stays its own. It is that when its item says so (own_plan_pointer) or its own
     // plan file names the queued plan's path, with or without --phase.
-    if !a.dry && !own_plan_names(s, &realpath_m(&planf)) {
-        own_plan_pointer(s, &realpath_m(&planf), &picked);
-    }
+    // A real add then prints where each phase it filed is and what is wrong with it.
     if !a.dry {
-        // what the add filed, where it is now and anything wrong with it; the add's exit stays its own
-        print!(
-            "{}",
-            super::whereis::of_plan(&story::Real, s, &planf).text()
-        );
+        if !own_plan_names(s, &realpath_m(&planf)) {
+            own_plan_pointer(s, &realpath_m(&planf), &picked);
+        }
+        let placed = super::whereis::of_plan(&story::Real, s, &planf);
+        print!("{}", placed.text());
     }
     0
 }

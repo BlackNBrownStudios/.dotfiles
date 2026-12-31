@@ -261,96 +261,51 @@ impl<'a> World<'a> {
 
     /// One task per open item of plan `planf`, each checked against its plan line.
     fn plan_tasks(&self, planf: &str, out: &mut Report) {
-        let groups = match planrun::items(planf) {
-            Ok(g) => g,
-            Err(_) => {
-                out.wrong
-                    .push(format!("{planf}: its phases could not be read"));
-                return;
-            }
+        let Some(v) = PlanView::read(planf, self.board) else {
+            out.wrong
+                .push(format!("{planf}: its phases could not be read"));
+            return;
         };
-        let marks: Vec<(String, String)> = plan::of_file(planf)
-            .into_iter()
-            .filter_map(|p| Some((plan::n_text(&p.n), p.row?)))
+        let ids: HashMap<String, Option<String>> = v
+            .groups
+            .iter()
+            .map(|it| (first_phase(it), v.row_of(self, it).0))
             .collect();
-        let found = self
-            .board
-            .map(|b| planscan::phase_rows(b, planf, ""))
-            .unwrap_or_default();
-        let epic = std::fs::read_to_string(planf)
-            .ok()
-            .and_then(|t| plans::epic_id(&t));
-        // Each group's row id, and the fault of a mark naming no row.
-        let row_of = |it: &Row| -> (Option<String>, Option<String>) {
-            let nums: Vec<&str> = it.phases.split_whitespace().collect();
-            if let Some((n, id)) = marks.iter().find(|(n, _)| nums.contains(&n.as_str())) {
-                if self.board.is_some() && !self.rows.contains_key(id) {
-                    return (
-                        None,
-                        Some(format!(
-                            "phase {n}'s line names row {id}, which no board holds"
-                        )),
-                    );
-                }
-                return (Some(id.clone()), None);
-            }
-            let id = found
-                .iter()
-                .find(|p| p.phases == it.phases)
-                .map(|p| p.id.clone());
-            (id, None)
-        };
-        let first = |it: &Row| {
-            it.phases
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        };
-        let ids: HashMap<String, Option<String>> =
-            groups.iter().map(|it| (first(it), row_of(it).0)).collect();
-        for it in &groups {
-            let (id, mark_fault) = row_of(it);
-            let item = self.items.iter().find(|i| {
-                (!i.plan.is_empty() && planscan::same_plan(&i.plan, planf) && i.phases == it.phases)
-                    || id.as_deref().is_some_and(|id| i.row == id)
-            });
-            let mut t = match &id {
-                Some(id) => self.row_task(id, item),
-                None => match item {
-                    Some(i) => self.item_task(i),
-                    None => Task {
-                        place: "not filed".into(),
-                        title: it.title.clone(),
-                        ..Task::default()
-                    },
-                },
-            };
-            if let Some(f) = mark_fault {
-                t.wrong.push(f);
-            } else if id.is_none() && item.is_none() && self.board.is_some() {
-                t.wrong.push(format!(
-                    "phase {} has no row and no item: agent-queue add --plan {planf} files it",
-                    it.phases
-                ));
-            }
-            let row = id.as_deref().and_then(|id| self.rows.get(id));
-            if let Some(r) = row.filter(|r| item.is_none() && r.str_at("state") == "open") {
-                t.wrong.extend(line_faults(r, it, epic.as_deref()));
-                for dep in it.dep.split(',').filter(|d| *d != "base" && !d.is_empty()) {
-                    let Some(Some(dep_id)) = ids.get(dep) else {
-                        continue;
-                    };
-                    let tag = format!("after/{dep_id}");
-                    if !r.at("tags").items().iter().any(|g| g.text() == tag) {
-                        t.wrong.push(format!(
-                            "its plan line waits on phase {dep}, but the row has no #{tag}"
-                        ));
-                    }
-                }
-            }
-            out.tasks.push(t);
+        for it in &v.groups {
+            out.tasks.push(self.phase_task(&v, it, &ids));
         }
+    }
+
+    /// The task of one phase group `it` of plan `v`, with what is wrong with it.
+    fn phase_task(&self, v: &PlanView, it: &Row, ids: &HashMap<String, Option<String>>) -> Task {
+        let (id, mark_fault) = v.row_of(self, it);
+        let item = self.items.iter().find(|i| {
+            (!i.plan.is_empty() && planscan::same_plan(&i.plan, v.planf) && i.phases == it.phases)
+                || id.as_deref().is_some_and(|id| i.row == id)
+        });
+        let mut t = match (&id, item) {
+            (Some(id), _) => self.row_task(id, item),
+            (None, Some(i)) => self.item_task(i),
+            (None, None) => Task {
+                place: "not filed".into(),
+                title: it.title.clone(),
+                ..Task::default()
+            },
+        };
+        if let Some(f) = mark_fault {
+            t.wrong.push(f);
+        } else if id.is_none() && item.is_none() && self.board.is_some() {
+            t.wrong.push(format!(
+                "phase {} has no row and no item: agent-queue add --plan {} files it",
+                it.phases, v.planf
+            ));
+        }
+        let row = id.as_deref().and_then(|id| self.rows.get(id));
+        if let Some(r) = row.filter(|r| item.is_none() && r.str_at("state") == "open") {
+            t.wrong.extend(line_faults(r, it, v.epic.as_deref()));
+            t.wrong.extend(after_faults(r, it, ids));
+        }
+        t
     }
 
     /// The task one argument names: a plan file, a row id or an item slug.
@@ -374,6 +329,76 @@ impl<'a> World<'a> {
                 .push(format!("{a} is no plan, board row or queue item")),
         }
     }
+}
+
+/// One plan file read once: its phase groups, the rows its lines name, the rows the board
+/// files under it, and its epic.
+struct PlanView<'p> {
+    planf: &'p str,
+    groups: Vec<Row>,
+    marks: Vec<(String, String)>,
+    found: Vec<planscan::PhaseRow>,
+    epic: Option<String>,
+}
+
+impl<'p> PlanView<'p> {
+    fn read(planf: &'p str, board: Option<&Value>) -> Option<Self> {
+        let groups = planrun::items(planf).ok()?;
+        let marks = plan::of_file(planf)
+            .into_iter()
+            .filter_map(|p| Some((plan::n_text(&p.n), p.row?)))
+            .collect();
+        let found = board
+            .map(|b| planscan::phase_rows(b, planf, ""))
+            .unwrap_or_default();
+        let epic = std::fs::read_to_string(planf)
+            .ok()
+            .and_then(|t| plans::epic_id(&t));
+        Some(Self {
+            planf,
+            groups,
+            marks,
+            found,
+            epic,
+        })
+    }
+
+    /// The row id of group `it`, and the fault of a plan line naming a row no board holds.
+    fn row_of(&self, w: &World, it: &Row) -> (Option<String>, Option<String>) {
+        let nums: Vec<&str> = it.phases.split_whitespace().collect();
+        if let Some((n, id)) = self.marks.iter().find(|(n, _)| nums.contains(&n.as_str())) {
+            if w.board.is_some() && !w.rows.contains_key(id) {
+                let fault = format!("phase {n}'s line names row {id}, which no board holds");
+                return (None, Some(fault));
+            }
+            return (Some(id.clone()), None);
+        }
+        let id = self.found.iter().find(|p| p.phases == it.phases);
+        (id.map(|p| p.id.clone()), None)
+    }
+}
+
+/// The first phase label of group `it`, the label a later line's `(after N)` names.
+fn first_phase(it: &Row) -> String {
+    it.phases
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Each phase open row `r`'s plan line waits on whose row it carries no `#after/` gate for.
+fn after_faults(r: &Value, it: &Row, ids: &HashMap<String, Option<String>>) -> Vec<String> {
+    let tags = r.at("tags").items();
+    it.dep
+        .split(',')
+        .filter(|d| *d != "base" && !d.is_empty())
+        .filter_map(|dep| {
+            let tag = format!("after/{}", ids.get(dep)?.as_ref()?);
+            (!tags.iter().any(|g| g.text() == tag))
+                .then(|| format!("its plan line waits on phase {dep}, but the row has no #{tag}"))
+        })
+        .collect()
 }
 
 /// What the row of plan item `it` says that its plan line does not: the goal, the size, the epic.

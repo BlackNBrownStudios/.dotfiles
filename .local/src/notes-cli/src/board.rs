@@ -972,7 +972,6 @@ fn feed_row(
     today: chrono::NaiveDate,
 ) -> FeedRow {
     let priority = md::priority_word(line);
-    let words: Vec<&str> = md::PRIORITIES.iter().map(|(w, _, _)| *w).collect();
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     let cased = md::find_hashtags_cased(head);
     let all: Vec<String> = cased.iter().map(|t| t.to_lowercase()).collect();
@@ -986,7 +985,7 @@ fn feed_row(
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
-        .filter(|(t, _)| !words.contains(&t.as_str()) && !is_field_tag(t))
+        .filter(|(t, _)| !md::is_priority(t) && !is_field_tag(t))
         .unzip();
     let rank = crate::rank::aimed(line, today, o.aim);
     FeedRow {
