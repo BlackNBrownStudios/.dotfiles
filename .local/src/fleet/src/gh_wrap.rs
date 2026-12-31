@@ -152,7 +152,7 @@ struct Me {
 impl Me {
     fn new() -> Me {
         Me {
-            path: crate::front::own_exe().ok(),
+            path: fleet_base::checkout::own_exe().ok(),
             bytes: std::cell::OnceCell::new(),
         }
     }
@@ -1036,7 +1036,7 @@ impl Gh {
         let Some(reset) = self.spent_reset.filter(|r| *r <= until) else {
             return;
         };
-        let Ok(me) = crate::front::own_exe() else {
+        let Ok(me) = fleet_base::checkout::own_exe() else {
             return;
         };
         let mut left = (reset - now()).max(0);

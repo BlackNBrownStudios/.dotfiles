@@ -561,7 +561,7 @@ impl Ctx {
     fn new(args: &[String]) -> Result<Ctx, i32> {
         let a = Args::parse(args)?;
         let home = fleet_base::var("HOME");
-        let checkout = crate::front::own_path()
+        let checkout = fleet_base::checkout::own_path()
             .ok()
             .and_then(|p| {
                 p.ancestors()

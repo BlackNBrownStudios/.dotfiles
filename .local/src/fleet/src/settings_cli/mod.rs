@@ -89,7 +89,7 @@ pub(crate) fn source_text(src: &str) -> String {
 impl Cx {
     fn new() -> Cx {
         // a conf path's root: this checkout, which also holds the registry's fixture promote changes
-        let repo = crate::front::local()
+        let repo = fleet_base::checkout::local()
             .map(|l| settings::checkout(&l))
             .unwrap_or_default();
         let paths = Paths::from_env(&repo);
