@@ -304,6 +304,7 @@ pub(crate) mod tests {
     use hub_core::display::Shown;
     use hub_core::outbound::Item;
     use hub_core::stages::Department;
+    use hub_core::table::Row;
     use hub_core::vocab::Level;
     use hub_core::vocab::NOT_YET;
 
