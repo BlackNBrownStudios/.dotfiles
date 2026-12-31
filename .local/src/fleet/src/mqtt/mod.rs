@@ -38,6 +38,8 @@ updated_epoch, duration_s (null while one runs) and outcome_code (0 ok, 1 warn, 
 none is recorded), and watch since_epoch.
 Triggers: agentctl after every status write (--runner), sentinel on a watch state change,
 agent-mqtt-publish.timer (--full, every 5 minutes) and agent-mqtt-bar.timer (--bar, every minute).
+A broker that cannot be reached exits 0 until it has been down past expire_after (15 minutes),
+then 1: the next run resends everything, so only an outage HA would show fails the unit.
 Broker comes from ~/.config/agent-mqtt.env (private overlay); with none set this is a no-op.";
 
 /// The hidden mode a detached slow reader runs in: `--land-read <secs> <read file> <cmd...>`.
@@ -57,6 +59,11 @@ const READER_TTL: i64 = 45; // mechanism: under the state timer's minute
 const LOCK_WAIT: u64 = 20; // mechanism: under the unit's TimeoutStartSec
 /// A --runner run's: two --runner runs back to back, well under agentctl's 5s hook budget (ar-8477).
 const RUNNER_LOCK_WAIT: u64 = 2; // mechanism: under agentctl's 5s budget
+/// The cache file of the current broker outage (broker_missed); a run that reaches the broker
+/// deletes it. A miss younger than EXPIRE_AFTER exits 0: the next tick republishes everything
+/// and HA has not yet lost a sensor, so only an outage HA would show turns the unit red. Two misses
+/// in 14 days on razer (2026-12-30 20:10, 12-31 13:46) each cleared on the next tick (ar-13053).
+const BROKER_DOWN: &str = "broker-down";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -990,7 +997,11 @@ impl Ctx {
             ])
             .args(["-q", "1", "-r", "-t", topic, "-m", payload])
             .stdin(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(if i == self.retries && !self.quiet {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            });
             fleet_base::status(&mut c).is_ok_and(|s| s.success())
         })
     }
@@ -1019,7 +1030,6 @@ impl Ctx {
             }
             reloaded = topic.ends_with("/config");
             if !self.publish(addr, &topic, &payload) {
-                self.say(&format!("publish failed ({}:{})", self.host, self.port));
                 return Err(());
             }
             let _ = fs::write(&f, &payload);
@@ -1080,8 +1090,7 @@ impl Ctx {
             return 0;
         };
         let Some(addr) = self.broker_addr() else {
-            self.say(&format!("cannot resolve broker {}", self.host));
-            return 1;
+            return self.broker_missed(&format!("cannot resolve broker {}", self.host));
         };
         let mut want = HashSet::new();
         let mut sent = 0;
@@ -1092,10 +1101,37 @@ impl Ctx {
             .and_then(|_| self.send_pending(&addr, &mut want, &mut sent))
             .is_err()
         {
-            return 1;
+            return self.broker_missed(&format!(
+                "publish failed ({}:{}; mosquitto_pub's error above, none for a timeout)",
+                self.host, self.port
+            ));
         }
+        let _ = fs::remove_file(self.cache.join(BROKER_DOWN));
         self.say(&format!("{}: {sent} message(s) sent", self.mode.word()));
         0
+    }
+
+    /// A run that could not reach the broker: 0 while the outage is younger than EXPIRE_AFTER, 1
+    /// once it is older. BROKER_DOWN holds the outage's first miss and its mtime is the last one; a
+    /// last miss older than EXPIRE_AFTER (the machine slept or was off) starts a new outage, so a
+    /// wake before the network is up does not read as hours of outage.
+    fn broker_missed(&self, why: &str) -> i32 {
+        let f = self.cache.join(BROKER_DOWN);
+        let now = clock::now();
+        let first = Some(&f)
+            .filter(|f| young(f, EXPIRE_AFTER))
+            .and_then(|f| cat(f).parse::<i64>().ok())
+            .unwrap_or(now);
+        let _ = fs::write(&f, first.to_string());
+        let down = now - first;
+        if down < EXPIRE_AFTER {
+            self.say(&format!(
+                "{why}; broker down {down}s, under {EXPIRE_AFTER}s, so the next run resends"
+            ));
+            return 0;
+        }
+        self.say(&format!("{why}; broker down {down}s, past {EXPIRE_AFTER}s"));
+        1
     }
 
     /// Deletions: an empty retained payload removes both the HA entity (config topic) and the
@@ -1121,7 +1157,6 @@ impl Ctx {
                 continue;
             }
             if !self.publish(addr, &topic, "") {
-                self.say(&format!("publish failed ({}:{})", self.host, self.port));
                 return Err(());
             }
             let _ = fs::remove_file(&f);

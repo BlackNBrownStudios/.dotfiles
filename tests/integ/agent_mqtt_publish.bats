@@ -374,11 +374,31 @@ age_reads() {
 
 @test "broker down: fails fast, and the next run retries what was not sent" {
   MQTT_STUB_FAIL=1 run "$PUB" --quiet
-  assert_failure
+  assert_success
   [ ! -s "$PUBLOG" ]
   run "$PUB" --quiet
   assert_success
   [ -n "$(payload agents/testhost/runner/alpha)" ]
+  [ ! -e "$HOME/.local/state/agent-mqtt/broker-down" ]
+}
+
+# ar-13053: one tick's broker blip turned the unit red; the next tick resends everything, and HA
+# only loses a sensor past EXPIRE_AFTER (900s), so the run fails only once the outage is that old.
+@test "broker down: a run fails only once the outage is older than EXPIRE_AFTER" {
+  MQTT_STUB_FAIL=1 run "$PUB"
+  assert_success
+  assert_output --partial "under 900s"
+  echo $(($(date +%s) - 901)) > "$HOME/.local/state/agent-mqtt/broker-down"
+  MQTT_STUB_FAIL=1 run "$PUB"
+  assert_failure
+  assert_output --partial "past 900s"
+}
+
+@test "broker down: a last miss older than EXPIRE_AFTER (the machine slept) starts a new outage" {
+  echo $(($(date +%s) - 86400)) > "$HOME/.local/state/agent-mqtt/broker-down"
+  touch -d '-1000 seconds' "$HOME/.local/state/agent-mqtt/broker-down"
+  MQTT_STUB_FAIL=1 run "$PUB" --quiet
+  assert_success
 }
 
 @test "broker miss: a message is retried and the run still succeeds, so one miss loses nothing" {
@@ -387,9 +407,9 @@ age_reads() {
   [ -n "$(payload agents/testhost/runner/alpha)" ]
 }
 
-@test "broker miss: retries are bounded, so a broker that stays down still fails the run" {
+@test "broker miss: retries are bounded, so a broker that stays down ends the run" {
   MQTT_STUB_MISSES=99 AGENT_MQTT_RETRIES=2 run "$PUB" --quiet
-  assert_failure
+  assert_success
   [ ! -s "$PUBLOG" ]
   [ "$(cat "$NOTES_FIXTURE/mqtt.calls")" = 3 ]
 }
@@ -421,10 +441,10 @@ age_reads() {
   [ "$(cat "$NOTES_FIXTURE/getent.calls")" = 2 ]
 }
 
-@test "broker lookup: a name that never resolves fails the run with nothing sent" {
+@test "broker lookup: a name that never resolves ends the run with nothing sent, an outage like a refused publish" {
   GETENT_STUB_MISSES=99 AGENT_MQTT_RETRIES=2 run "$PUB"
-  assert_failure
-  assert_output --partial "cannot resolve broker stub"
+  assert_success
+  assert_output --partial "cannot resolve broker stub; broker down 0s"
   [ ! -s "$PUBLOG" ]
   [ "$(cat "$NOTES_FIXTURE/getent.calls")" = 3 ]
 }
