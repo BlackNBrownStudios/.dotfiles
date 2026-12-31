@@ -34,26 +34,6 @@ pub struct Line {
     start: OnceCell<Start>,
 }
 
-/// The x.y.z of every version of KEY whose cuts mark (`<dir>/cuts/KEY@VER`: sha, time, resends,
-/// run id, state) records a passed owner-tagged cut: state `passed` (its ship row filed) or
-/// `tagged` (the owner's tag seen). A missing dir or mark is no record.
-fn passed_cores(dir: &Path, key: &str) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dir.join("cuts")) else {
-        return Vec::new();
-    };
-    let pre = format!("{key}@");
-    rd.flatten()
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            let ver = name.strip_prefix(&pre)?;
-            let text = std::fs::read_to_string(e.path()).ok()?;
-            let state = text.lines().next()?.split('\t').nth(4)?;
-            let c = core(ver);
-            (matches!(state, "passed" | "tagged") && !c.is_empty()).then_some(c)
-        })
-        .collect()
-}
-
 /// `_prov_core`: the x.y.z a version starts with, or "".
 pub fn core(v: &str) -> String {
     let v = tags::tag_version(v);
