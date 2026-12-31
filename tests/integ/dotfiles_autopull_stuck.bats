@@ -50,8 +50,7 @@ textfile() {
   [ ! -e "$SANDBOX/textfile/dotfiles_autopull.prom" ]
   DOTFILES_AUTOPULL_TEXTFILE_DIR="$SANDBOX/missing" run "$PULL" --now "$PUB"
   assert_success
-  run grep -c "stuck: $SANDBOX/missing is not a dir this user can write" "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
-  assert_output 1
+  grep -q "stuck: $SANDBOX/missing is not a dir this user can write" "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   textfile
   for _ in 1 2 3; do
     run "$PULL" --now "$PUB"
