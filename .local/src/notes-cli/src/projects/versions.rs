@@ -22,8 +22,9 @@ pub fn archive(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     if dest.exists() {
         bail!("'{name}' is already archived at {}", dest.display());
     }
+    let index = read_index(p)?; // before the move: an unreadable index stops it untouched
     fs::rename(&src, &dest)?;
-    move_lane(p, "Current", "Archived", name, &front_page(&dest))?;
+    move_lane(p, index, "Current", "Archived", name, &front_page(&dest))?;
     log.info("projects", &format!("archived {name}"));
     println!("archived {name} -> {}", dest.display());
     Ok(())
@@ -48,9 +49,10 @@ pub fn restore(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     if dest.exists() {
         bail!("'{name}' already exists in current/");
     }
+    let index = read_index(p)?; // before the move: an unreadable index stops it untouched
     fs::create_dir_all(cur_root)?;
     fs::rename(&src, &dest)?;
-    move_lane(p, "Archived", "Current", name, &front_page(&dest))?;
+    move_lane(p, index, "Archived", "Current", name, &front_page(&dest))?;
     log.info("projects", &format!("restored {name}"));
     println!("restored {name} -> {}", dest.display());
     Ok(())
@@ -82,7 +84,7 @@ pub fn move_to_profile(p: &Profile, log: &Logger, name: &str, dest: &str) -> Res
 
 /// A profile's project index and its text, None when it has none configured. A missing file
 /// reads as empty; one that does not read is the error, so no rewrite starts from nothing.
-fn read_index(p: &Profile) -> Result<Option<(PathBuf, String)>> {
+pub(super) fn read_index(p: &Profile) -> Result<Option<(PathBuf, String)>> {
     p.project_index
         .as_ref()
         .map(|idx| md::read_or_empty(idx).map(|c| (idx.clone(), c)))

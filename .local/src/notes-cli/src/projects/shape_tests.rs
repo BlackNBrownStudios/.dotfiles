@@ -1235,6 +1235,10 @@ fn new_stops_on_an_unreadable_index_and_leaves_it_as_it_was() {
         "{err:#}"
     );
     assert_eq!(fs::read(&index).unwrap(), bad);
+    assert!(
+        !s.p.projects.as_ref().unwrap().join("demo").exists(),
+        "no half-made project"
+    );
     // NEGATIVE CONTROL: a missing index still reads as empty and gets the new line.
     fs::remove_file(&index).unwrap();
     new_project(&s.p, &s.log, "other", &Overlays::default()).unwrap();

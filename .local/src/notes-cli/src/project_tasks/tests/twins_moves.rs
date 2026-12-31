@@ -263,15 +263,14 @@ fn a_keyed_add_is_a_near_twin_only_of_a_row_under_its_own_key() {
     );
 }
 
-// An id record that does not read is an error naming it, never rewritten from nothing, which
-// would lower the high-water and mint an id again.
+// An id record that does not read is left as it was, never rewritten from nothing, which would
+// lower the high-water and mint an id again; the sheet write before it stands.
 #[test]
-fn an_unreadable_id_record_is_an_error_and_stays_as_it_was() {
+fn an_unreadable_id_record_stays_as_it_was() {
     let dir = agent_core::scratch::Scratch::new("ptask-ids-bad");
     let bad = b"id:ar-41\n\xff\n";
     fs::write(dir.join(IDS), bad).unwrap();
-    let err = note_ids(&dir, &["- [ ] a <!-- id:ar-7 -->".to_string()]).unwrap_err();
-    assert!(format!("{err:#}").contains(IDS), "{err:#}");
+    note_ids(&dir, &["- [ ] a <!-- id:ar-99 -->".to_string()]).unwrap();
     assert_eq!(fs::read(dir.join(IDS)).unwrap(), bad);
 }
 

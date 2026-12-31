@@ -1385,8 +1385,15 @@ pub(super) fn note_ids(proj_dir: &Path, lines: &[String]) -> Result<()> {
             .and_then(|(c, n)| Some((c.to_string(), n.parse::<u64>().ok()?)))
     };
     let path = proj_dir.join(IDS);
-    // Unreadable is an error: a rewrite from nothing would lower the high-water and reuse ids.
-    let held = md::read_or_empty(&path)?;
+    // The sheet is already written, so an unreadable record is reported and left as it is:
+    // stopping here would half-file the row, and a rewrite from nothing would lower the mark.
+    let held = match md::read_or_empty(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("notes: id record not raised: {e:#}");
+            return Ok(());
+        }
+    };
     let mut top: std::collections::BTreeMap<String, u64> = held
         .lines()
         .filter_map(|l| l.trim().strip_prefix("id:").and_then(split))
