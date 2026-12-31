@@ -39,6 +39,22 @@ pub fn item_asks(i: &Value) -> Vec<String> {
     v
 }
 
+/// [`item_asks`] without the `merge_ask`: the asks that hold the item itself, not the approval to land it.
+pub fn item_asks_held(i: &Value) -> Vec<String> {
+    let merge = i
+        .str_at("merge_ask")
+        .split_whitespace()
+        .next()
+        .map(String::from);
+    let mut v = item_asks(i);
+    if let Some(m) = merge {
+        if let Some(at) = v.iter().rposition(|a| *a == m) {
+            v.remove(at);
+        }
+    }
+    v
+}
+
 /// The ask `id` (no `=option`) under `root`, or None for no such ask or an id no ask has.
 pub fn read(root: &Path, id: &str) -> Option<Ask> {
     if !is_id(id) {

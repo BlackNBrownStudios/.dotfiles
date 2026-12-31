@@ -643,7 +643,7 @@ impl<'a> Row<'a> {
                 islugs: dash(self.v("islugs")),
                 health: dash(self.v("mh")),
             };
-            let wait = landing::pr_wait(&self.qrow, &o, &k, &p.base());
+            let wait = landing::pr_wait(&self.qrow, &o, &k, &p.base(), Path::new(cfg.asks));
             self.set("wait_on", wait);
         }
         let wwait = self.v("wwait");
