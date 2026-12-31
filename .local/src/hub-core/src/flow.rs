@@ -1113,7 +1113,10 @@ impl Ctx<'_> {
             n.subs.extend(oldest_pr(q, at_time));
         }
         let part = match n.key.as_str() {
-            "queued" => q.queued_counts().map(|c| (c.held as u64, "held", false)),
+            // The held part off the same task list as the node's count, one per board row.
+            "queued" => (self.stage_counts.as_ref())
+                .and_then(|c| c.get("held"))
+                .map(|&h| (h, "held", false)),
             "running" => Some((q.stuck_running(at_time) as u64, "stuck", true)),
             _ => None,
         };
