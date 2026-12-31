@@ -236,7 +236,7 @@ alert_named() {
   run triage_named "$DOC" "$PRIV"
   assert_success
   grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/triage_files.rs" || { echo "triage_files::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
-  grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
+  grep -qF -- '--coverage' "$PUB/.local/src/fleet/src/triage/usage.txt" || { echo "fleet-triage triage has no --coverage"; return 1; }
   grep -qF 'format!("routes_unresolved={n}' "$PUB/.local/src/fleet/src/bench/native/chain_run.rs" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
 }
 

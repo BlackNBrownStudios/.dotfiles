@@ -712,7 +712,7 @@ def row_errors(doc):
     """--strict only: `row:`, when present, is one prefix lib/board-keys.sh watch_row_ok admits.
 
     That is a type and area `notes row parse` (the grammar's home) reads back, and not a check(...)
-    or fix(hold|logs|unit|runner) prefix that triage_retire closes on that kind's own signal.
+    or fix(hold|logs|unit|runner) prefix that the triage retire pass (src/triage/retire.rs) closes on that kind's own signal.
     fleet-triage files a refused value as a plain check(watch) row, so a typo costs the fix row,
     never a key no reader parses; this lint says so when writing.
     """

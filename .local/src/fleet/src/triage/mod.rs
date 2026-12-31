@@ -1,8 +1,8 @@
 //! fleet-triage's native verbs and the store ops its bash calls. `improve` names one KPI past its
 //! threshold at a time, with a check written first: improve [--json] | file <kpi> <text> | claim
 //! <kpi> <ar-N|item:slug> | list [--json]. `retro` gives each claim whose PR landed its verdict and
-//! keeps the lesson guard rows (retro_run.rs). The bash entry keeps triage until its phases port it;
-//! it files its rows through the ops here:
+//! keeps the lesson guard rows (retro_run.rs); `triage` is one pass over what is red (pass.rs, retire.rs).
+//! fleet-triage has no bash entry: `cli` is its main. Bash callers of fleet-bench's store call the ops here:
 //!
 //! - `board-upsert`: files the rows on stdin (upsert_run::run; TRIAGE_MEMBERS, board_members' lines,
 //!   in the environment) and prints what it did, one JSON object; exit 1 when the board cannot be read,
@@ -37,7 +37,9 @@ mod asks;
 mod family;
 mod improve;
 mod ledger;
+mod pass;
 mod promote_run;
+mod retire;
 mod retro;
 mod retro_run;
 #[cfg(test)]
@@ -49,6 +51,7 @@ mod upsert_run;
 #[cfg(test)]
 mod upsert_tests;
 
+pub use pass::cli;
 pub use retro_run::verb as retro;
 
 use crate::bench::native::{self, conf};

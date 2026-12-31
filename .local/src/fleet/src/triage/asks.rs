@@ -37,12 +37,12 @@ pub(super) struct Set {
     pub routes: routes::Ctx,
 }
 
-/// The command a triage setting names, split into words. Its default is the fleet-bench entry's
-/// exported line, not a crate default: the crate names no crate tool as a program (tests/lint-layers.py).
-pub(super) fn cmd(key: &str) -> Result<Vec<String>, String> {
-    let words = native::words(&conf::get(key));
+/// The command a triage setting names, split into words; `default` when the setting is unset.
+pub(super) fn cmd(key: &str, default: &str) -> Result<Vec<String>, String> {
+    let set = conf::get(key);
+    let words = native::words(if set.is_empty() { default } else { &set });
     if words.is_empty() {
-        return Err(format!("{key} is unset: the fleet-bench entry exports it"));
+        return Err(format!("{key} is unset"));
     }
     Ok(words)
 }
@@ -55,7 +55,7 @@ impl Set {
         let fix_days = conf::whole("TRIAGE_FIX_DAYS")?;
         Ok(Set {
             now: native::now(),
-            ask: cmd("TRIAGE_ASK_CMD")?,
+            ask: cmd("TRIAGE_ASK_CMD", "agent-ask")?,
             board: conf::get("KPI_BOARD"),
             spent: conf::get("TRIAGE_SPENT_FILE").into(),
             held: conf::get("TRIAGE_HELD_FILE").into(),

@@ -1,4 +1,4 @@
-//! The firing alerts whose rows a triage pass may not close yet (fleet-triage's triage_retire). An alert
+//! The firing alerts whose rows a triage pass may not close yet (fleet-triage's the triage retire pass (src/triage/retire.rs)). An alert
 //! that left the aggregate watch's list has recovered, or the series it is built on are gone and it says
 //! nothing: those alerts resolve minutes before the alert that reports the loss fires (ar-11297). So a row
 //! waits for READINGS readings in a row without its alert, and for readings that span TRIAGE_CLEAR_HOLD without
@@ -156,7 +156,7 @@ pub fn alerts_held(watches: &str, now: i64, keep: bool) -> Result<String, String
     Ok(keys.map_or("*\n".into(), |k| k.into_iter().map(|k| k + "\n").collect()))
 }
 
-/// Whether triage keeps the row of watch `n` open this pass (triage_retire), read from Sentinel's `<n>.state` and
+/// Whether triage keeps the row of watch `n` open this pass (the triage retire pass (src/triage/retire.rs)), read from Sentinel's `<n>.state` and
 /// `<n>.since`: a watch still red (TRIP, ERROR) with no readable since has no key to keep its row by, and one back
 /// at OK (its since the OK's start, stamp_since) stays until it has read OK for `clear` seconds, so a single clear
 /// pass no longer closes a row that reopens within the hour (ar-11671). An OK with no since, or any other state,

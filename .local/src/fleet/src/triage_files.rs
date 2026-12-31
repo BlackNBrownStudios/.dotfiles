@@ -116,7 +116,7 @@ pub const SETTINGS: [(&str, &str); 11] = [
     // needs its rule's `for:` to fire again. measured: 330 of home-config's 338 rules wait 70m or less (2026-12-22)
     ("TRIAGE_ALERT_BLIND_HOLD", "5400"),
     // seconds a cleared cause stays clear before triage closes its check(alert) or check(watch) row (settle.rs,
-    // triage_retire). measured: 69 of 169 machine-row reopens 12-16..12-23 came under 60m after the close (ar-11671)
+    // the triage retire pass (src/triage/retire.rs)). measured: 69 of 169 machine-row reopens 12-16..12-23 came under 60m after the close (ar-11671)
     ("TRIAGE_CLEAR_HOLD", "3600"),
     // the last readings of the alert watch (settle.rs)
     (
