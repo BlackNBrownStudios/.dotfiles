@@ -264,6 +264,7 @@ impl Lease {
             if !mark.exists() {
                 println!("fleet-lease: paged urgent: {holder} stopped renewing the pinned {name} lease (lapsed at {})", hm(exp));
             }
+            // lossy: a lost mark only re-prints the page line on the next run; the page itself went out.
             let _ = std::fs::write(&mark, "");
         } else if mark.exists() && (holder == me || exp > self.now() || !self.pinned()) {
             if agent_core::paths::executable(Path::new(&notify)) {

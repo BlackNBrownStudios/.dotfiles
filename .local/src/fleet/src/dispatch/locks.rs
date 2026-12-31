@@ -267,6 +267,7 @@ impl Lists {
             }
         }
         if let Some(text) = list {
+            // lossy: a kept list; one not written is listed again by the next read
             let _ = agent_core::files::replace(f, text);
         } else if let Ok(kept) = std::fs::File::options().create(true).append(true).open(f) {
             let _ = kept.set_modified(std::time::SystemTime::now());

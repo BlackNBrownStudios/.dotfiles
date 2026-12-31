@@ -209,8 +209,10 @@ impl Lease {
     }
 
     fn save(&self, h: &str, e: i64, r: &str) {
-        let _ = std::fs::create_dir_all(&self.sync)
-            .and_then(|()| agent_core::files::replace(&self.local(), format!("{h} {e} {r}\n")));
+        let f = self.local();
+        let r = std::fs::create_dir_all(&self.sync)
+            .and_then(|()| agent_core::files::replace(&f, format!("{h} {e} {r}\n")));
+        agent_core::files::report_write(&f, r);
     }
 
     /// The last lease this machine wrote or read says it holds it `secs` past now.
@@ -235,7 +237,8 @@ impl Lease {
     /// lapsed lease after a stalled renewer. A lease taken from another, or pinned here, starts one.
     fn tenure(&self, holder: &str, mine: bool, prev: &str) {
         if holder == self.me && !(mine && prev == self.me) {
-            let _ = std::fs::write(self.since(), format!("{}\n", self.now()));
+            let f = self.since();
+            agent_core::files::report_write(&f, std::fs::write(&f, format!("{}\n", self.now())));
         }
     }
 

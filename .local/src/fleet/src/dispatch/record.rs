@@ -14,7 +14,7 @@ use super::op::Ops;
 use super::sys::{logline, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::hosts;
-use agent_core::files::replace;
+use agent_core::files::{replace, report_write};
 use agent_core::paths;
 use fleet_base::call::{say, Call};
 use fleet_base::clock;
@@ -491,7 +491,7 @@ fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     }
     let at = at.out.trim_end_matches('\n');
     if !at.is_empty() {
-        let _ = fs::write(&cursor, format!("{at}\n"));
+        report_write(&cursor, fs::write(&cursor, format!("{at}\n")));
     }
     worker_wake(name, &lines);
 }
@@ -718,7 +718,7 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
     }
     let pairs = pending(&queue, &hosts);
     // Written before the launches, so a record killed mid-launch leaves them pending, not lost.
-    let _ = fs::write(&pfile, pairs.iter().map(Pair::line).collect::<String>());
+    keep_pending(&pfile, &pairs);
     if fs::write(&ofile, format!("{next}\n")).is_ok() {
         let _ = fs::remove_file(&rewound);
     }
@@ -732,13 +732,20 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
             .collect();
         starts.into_iter().map(|c| c.join().unwrap_or(1)).collect()
     });
-    let kept: String = pairs
+    let kept: Vec<Pair> = pairs
         .into_iter()
         .zip(codes)
         .filter_map(|(pair, rc)| retry(pair, rc))
-        .map(|p| p.line())
         .collect();
-    let _ = fs::write(&pfile, kept);
+    keep_pending(&pfile, &kept);
+}
+
+/// The pairs still to start, one line each, in the pending file; a failed write is said.
+fn keep_pending(pfile: &Path, pairs: &[Pair]) {
+    report_write(
+        pfile,
+        fs::write(pfile, pairs.iter().map(Pair::line).collect::<String>()),
+    );
 }
 
 /// The pair a start's exit leaves pending, said when it failed on a host that answered.

@@ -14,7 +14,7 @@ pub(crate) fn note(unit: &str, reason: &str) {
     if f.parent()
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
     {
-        let _ = std::fs::write(f, format!("{reason}\n"));
+        agent_core::files::report_write(&f, std::fs::write(&f, format!("{reason}\n")));
     }
 }
 

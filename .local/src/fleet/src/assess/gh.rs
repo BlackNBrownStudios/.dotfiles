@@ -156,6 +156,7 @@ pub(crate) fn wf_bucket(dir: &Path) -> Option<(i64, i64)> {
         header("x-ratelimit-reset").unwrap_or_default(),
     );
     let (rem, t) = (crate::count(&rem)?, crate::count(&t)?);
+    // lossy: a lost cache line only means the next run asks gh again.
     let _ = std::fs::create_dir_all(dir)
         .and_then(|()| agent_core::files::replace(&f, format!("{repo} {now} {rem} {t}\n")));
     Some((rem, t))
