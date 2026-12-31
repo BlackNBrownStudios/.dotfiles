@@ -348,7 +348,9 @@ sandbox_detach_env() {
 # The repo's own bash bins every sandbox gets on PATH (sandbox_stubs says why). A Rust front never goes here: cp
 # copies the whole binary into each test's sandbox, and settings as one filled every full-suite shard's 1 GB /tmp
 # (run 52781732424, #7554); sandbox_stubs lays a front out by sandbox_split_tool, one hard-linked copy a run.
-SANDBOX_REPO_BINS=(fleet-host-run fleet-host-panel)
+# forgejo-token: a front reads its token through the forgejo-token beside it (fleet src/forge.rs token_bin, <checkout>/.local/bin),
+# which in a sandbox is $SANDBOX/bin; without it agent-core forge's Forgejo reads read no token (ar-12353).
+SANDBOX_REPO_BINS=(fleet-host-run fleet-host-panel forgejo-token)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
