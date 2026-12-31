@@ -178,10 +178,10 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   git config user.email t@t && git config user.name t
   mkdir -p tests/unit/sub tests/integ
   cp "$BATS_TEST_DIRNAME/../pr-files.sh" tests/
-  # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run; lib/y.sh does not, so unit/quiet does not.
+  # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run but not its !unit/quiet; lib/y.sh does not, so unit/quiet does not.
   mkdir -p tests/unit/pinned lib web/sub
   printf '# why\nunit/broad.bats   # reads the tree\ninteg/tree.bats\n' >tests/broad.txt
-  printf '# why\nlib/x.sh  unit/pinned/ integ/pin.bats   # pins its calls\nlib/y.sh  unit/quiet.bats\nweb/  unit/web.bats\n' >tests/pins.txt
+  printf '# why\nlib/x.sh  unit/pinned/ integ/pin.bats !unit/quiet.bats   # pins its calls\nlib/y.sh  unit/quiet.bats\nweb/  unit/web.bats\n' >tests/pins.txt
   for s in unit/broad unit/sub/edited unit/gone unit/quiet unit/pinned/a unit/web integ/tree integ/pin; do echo 1 >"tests/$s.bats"; done
   echo 1 >lib/x.sh && echo 1 >lib/y.sh && echo 1 >web/sub/a.js
   git add -A && git commit -qm base
@@ -206,6 +206,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
     git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || bad+=" path:$path"
     [ -n "$rest" ] || bad+=" no-target:$path"
     for t in $rest; do
+      t=${t#!}
       case $t in
         */) [ -n "$(git ls-files -- "tests/${t}*.bats")" ] || bad+=" dir:$t" ;;
         *) [ -f "tests/$t" ] || bad+=" file:$t" ;;
@@ -215,9 +216,28 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   [ -z "$bad" ] || fail "stale pins:$bad"
 }
 
+# A dotfiles-autopull change ran none of its integ files on its pull request, only in the merge queue (ar-12621).
+@test "a pull request that changes dotfiles-autopull runs its integ files" {
+  local real=$BATS_TEST_DIRNAME/../.. auto='integ/dotfiles_autopull.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_units.bats' t
+  git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
+  git config user.email t@t && git config user.name t
+  mkdir -p tests/integ .local/bin .local/src/dotfiles-autopull/lib
+  cp "$real/tests/pr-files.sh" "$real/tests/pins.txt" tests/ && : >tests/broad.txt
+  for t in $auto integ/dotfiles_drift.bats; do echo 1 >"tests/$t"; done
+  echo 1 >.local/bin/dotfiles-autopull && echo 1 >.local/src/dotfiles-autopull/lib/served.sh
+  git add -A && git commit -qm base
+  echo 2 >.local/src/dotfiles-autopull/lib/served.sh && git commit -qam lib
+  run tests/pr-files.sh integ HEAD~1
+  assert_success
+  assert_output "$(printf '%s\n' $auto | sort)"
+  echo 2 >.local/bin/dotfiles-autopull && git commit -qam bin
+  run tests/pr-files.sh integ HEAD~1
+  assert_output "$(printf '%s\n' $auto integ/dotfiles_drift.bats | sort)"
+}
+
 # A new test that names a pinned path (sources a pinned lib, runs a pinned bin) and is not pinned to it would run
 # only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
-# path's basename as a word in its code is one of its targets. A test that reaches it only through a helper is listed by hand.
+# path's basename as a word in its code is one of its targets, or a `!` one that only stubs it. A test that reaches it only through a helper is listed by hand.
 @test "every fast-tier file that names a pinned path is pinned to it" {
   local path rest t f re missing=''
   cd "$BATS_TEST_DIRNAME/../.."
@@ -229,6 +249,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
     while read -r f; do
       [ -n "$f" ] || continue
       for t in $rest; do
+        t=${t#!}
         case "${f#tests/}" in "$t" | "$t"*) continue 2 ;; esac
       done
       missing+=" $path:$f"

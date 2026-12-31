@@ -30,8 +30,8 @@ mod view;
 pub use fetch::creds_env;
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::json::Value;
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 /// The usage error's exit code.
@@ -104,7 +104,7 @@ impl Sys {
     /// The project map, null when unreadable.
     fn project_map(&self) -> Value {
         let text = std::fs::read_to_string(&self.map).unwrap_or_default();
-        crate::json::parse(&text).unwrap_or(Value::Null)
+        fleet_base::json::parse(&text).unwrap_or(Value::Null)
     }
 }
 
@@ -153,14 +153,14 @@ pub fn is_repo_ref(s: &str) -> bool {
 
 /// One verb, as `agent-core forge WORDS` runs it. A test's held script answers the call as that
 /// command line (test_util::calls), so a caller's test scripts `agent-core forge <verb> ...`; with
-/// none held, or a [`Script::real`](crate::test_util::calls::Script::real) needle taking it, it
+/// none held, or a [`Script::real`](fleet_base::test_util::calls::Script::real) needle taking it, it
 /// runs here, its children scripted as any other.
 pub fn call(words: &[&str], sys: &Sys) -> Ran {
     #[cfg(test)]
     {
         let mut cmd = std::process::Command::new("agent-core");
         cmd.arg("forge").args(words);
-        if let Some(o) = crate::test_util::calls::ran(&mut cmd) {
+        if let Some(o) = fleet_base::test_util::calls::ran(&mut cmd) {
             return crate::ask::sys::ran_of(o);
         }
     }

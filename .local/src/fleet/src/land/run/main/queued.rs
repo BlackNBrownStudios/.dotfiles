@@ -7,7 +7,7 @@ use super::super::tests::{scripted, PR_MERGE};
 use super::super::Land;
 use crate::land::gate::Stop;
 use crate::land::queue::waits::HEAD;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const DEQUEUE: &str = "agent-land-store pr-dequeue";
 const DISARM: &str = "agent-land-store pr-disarm";

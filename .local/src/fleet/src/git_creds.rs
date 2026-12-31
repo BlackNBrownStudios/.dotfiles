@@ -28,14 +28,14 @@ pub fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// The config count the caller already set (`GIT_CONFIG_COUNT`), 0 for none.
 pub fn caller_count() -> usize {
-    crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0)
+    fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0)
 }
 
 /// The credential helper git runs under sh for a Forgejo host: forgejo-token of this checkout,
 /// rbw off. None when no bot token is on file (`FORGEJO_TOKEN_FILE`, else
 /// `~/.config/forgejo/token`) or this binary's checkout cannot be told.
 pub fn forgejo_helper() -> Option<String> {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let token = crate::var_or(
         "FORGEJO_TOKEN_FILE",
         &format!("{home}/.config/forgejo/token"),
@@ -43,7 +43,7 @@ pub fn forgejo_helper() -> Option<String> {
     if !std::fs::metadata(&token).is_ok_and(|m| m.len() > 0) {
         return None;
     }
-    let bin = crate::front::local()
+    let bin = fleet_base::checkout::local()
         .ok()?
         .join("bin/forgejo-token")
         .to_string_lossy()

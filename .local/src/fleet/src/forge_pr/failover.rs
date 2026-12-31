@@ -14,8 +14,8 @@
 
 use super::{failed, said, Sys};
 use crate::ask::sys::Ran;
-use crate::json::Value;
 use agent_core::forge::remote;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// One failover verb on the repo AT (a checkout, else a project the map's `paths` name).
@@ -49,7 +49,7 @@ fn checkout_of(sys: &Sys, at: &str) -> Result<String, String> {
         .iter()
         .find(|(_, v)| v.as_str() == Some(at))
         .map(|(k, _)| k);
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let dir = key
         .map(|k| {
             k.strip_prefix('~')
@@ -126,7 +126,8 @@ impl Repo {
         match how {
             "status" => match std::fs::read_to_string(&self.state) {
                 Ok(text) => {
-                    let since = crate::json::parse(&text).map(|v| v.str_at("since").to_string());
+                    let since =
+                        fleet_base::json::parse(&text).map(|v| v.str_at("since").to_string());
                     let since = since
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| "unknown".into());
@@ -142,9 +143,9 @@ impl Repo {
                 if !self.gh(sys, &["variable", "set", "FORGE_FAILOVER", "--body", "1"]) {
                     return Err(format!("could not set FORGE_FAILOVER on {slug}: GitHub is not usable, so landing there would stall"));
                 }
-                let now = crate::clock::now_f64() as i64;
+                let now = fleet_base::clock::now_f64() as i64;
                 let state = Value::obj(vec![
-                    ("since", Value::Str(crate::clock::utc_z(now))),
+                    ("since", Value::Str(fleet_base::clock::utc_z(now))),
                     ("github", Value::Str(slug.clone())),
                     ("github_remote", Value::Str(self.github.clone())),
                     ("forgejo_remote", Value::Str(self.forgejo.clone())),

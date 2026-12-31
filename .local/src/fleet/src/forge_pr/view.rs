@@ -2,8 +2,8 @@
 
 use super::{is_repo_ref, ref_forgejo, repo_remote, split_ref, Sys};
 use crate::ask::sys::Ran;
-use crate::json::Value;
 use agent_core::forge::api;
+use fleet_base::json::Value;
 
 /// view: JQ over the PR's FIELDS, as `gh pr view -q` prints it; 1 when its forge cannot be
 /// read, 3 when gh says the PR does not exist. The one forge rule for reading a recorded PR
@@ -58,20 +58,20 @@ fn forgejo(sys: &Sys, repo: &str, n: &str, fields: &str, jq: &str) -> Ran {
 fn forgejo_fields(repo: &str, n: &str, fields: &str) -> Option<Value> {
     let mut c = crate::forge::client_for(repo, "").ok()?;
     let (pr, _) = c.pr(repo, n).ok()?;
-    let mut v = crate::json::parse(&api::json_line(&pr).ok()?)?;
+    let mut v = fleet_base::json::parse(&api::json_line(&pr).ok()?)?;
     if named(fields, "statusCheckRollup") {
         let sha = v.str_at("headRefOid").to_string();
         let checks = api::checks(&c.statuses(repo, &sha).ok()?).ok()?;
         v.put(
             "statusCheckRollup",
-            crate::json::parse(&api::json_line(&checks).ok()?)?,
+            fleet_base::json::parse(&api::json_line(&checks).ok()?)?,
         );
     }
     if named(fields, "comments") {
         let comments = c.comments(repo, n).ok()?;
         v.put(
             "comments",
-            crate::json::parse(&api::json_line(&comments).ok()?)?,
+            fleet_base::json::parse(&api::json_line(&comments).ok()?)?,
         );
     }
     Some(v)

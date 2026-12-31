@@ -5,16 +5,16 @@
 //! values build.rs embeds; an empty one turns its rule off. A REPO may be gh's `{owner}/{repo}` with DIR
 //! the checkout.
 
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::lost_runner::failures;
 use crate::pr_ci::{Checks, Settings};
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// A pr-ci.sh setting: the environment's, else the embedded value.
 fn setting(name: &str, own: &str) -> String {
     #[cfg(test)]
-    if let Some(v) = crate::test_util::calls::var(name) {
+    if let Some(v) = fleet_base::test_util::calls::var(name) {
         return v;
     }
     std::env::var(name).unwrap_or_else(|_| own.to_string())
@@ -105,15 +105,15 @@ fn job_steps(repo: &str, id: &str, dir: Option<&Path>) -> Option<(usize, i64)> {
     if !r.ok() {
         return None;
     }
-    let job = crate::json::parse(&r.out)?;
+    let job = fleet_base::json::parse(&r.out)?;
     let steps = job.at("steps").items();
     let failed = steps
         .iter()
         .find(|s| matches!(s.str_at("conclusion"), "failure" | "cancelled"));
     let secs = failed.map_or(-1, |s| {
         match (
-            crate::clock::epoch(s.str_at("completed_at")),
-            crate::clock::epoch(s.str_at("started_at")),
+            fleet_base::clock::epoch(s.str_at("completed_at")),
+            fleet_base::clock::epoch(s.str_at("started_at")),
         ) {
             (Some(end), Some(start)) => end - start,
             _ => -1,

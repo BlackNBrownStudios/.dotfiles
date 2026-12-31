@@ -2,9 +2,9 @@
 
 use super::{failed, forgejo_repo, said, Sys};
 use crate::ask::sys::Ran;
-use crate::json::Value;
 use agent_core::forge::api;
 use agent_core::forge::PAGE;
+use fleet_base::json::Value;
 
 /// How many pages of a Forgejo pull list a read takes at most.
 const PAGES: usize = 10; // mechanism: home-config's whole list, read newest first (ar-9665)
@@ -50,7 +50,7 @@ fn forgejo_pulls(repo: &str, since: &str) -> Result<Vec<Value>, String> {
         // A full page reads on unless it reaches since (a PR with no readable updated_at never does).
         let oldest = got
             .iter()
-            .filter_map(|p| crate::clock::epoch(p.str_at("updated_at")))
+            .filter_map(|p| fleet_base::clock::epoch(p.str_at("updated_at")))
             .min()
             .unwrap_or(since);
         let more = got.len() >= PAGE && oldest >= since;
@@ -65,7 +65,7 @@ fn forgejo_pulls(repo: &str, since: &str) -> Result<Vec<Value>, String> {
 /// The items of a list the client read, as fleet's JSON.
 fn as_json(line: Result<String, api::Fail>) -> Result<Vec<Value>, String> {
     let line = line.map_err(|f| f.err)?;
-    Ok(crate::json::parse(&line)
+    Ok(fleet_base::json::parse(&line)
         .map(|v| v.items().to_vec())
         .unwrap_or_default())
 }
@@ -92,7 +92,7 @@ fn pick(all: &[Value], branch: &str, sha: &str) -> Value {
             ("repo", p.at("base").at("repo").at("full_name").clone()),
         ])
     });
-    Value::Arr(crate::json::sort_by(rows.collect(), |r| {
+    Value::Arr(fleet_base::json::sort_by(rows.collect(), |r| {
         r.at("number").clone()
     }))
 }
@@ -104,7 +104,7 @@ fn gh(sys: &Sys, checkout: &str, branch: &str) -> Ran {
         "gh", "pr", "list", "--head", branch, "--state", "all", "--json", fields,
     ];
     let r = sys.run_in(Some(std::path::Path::new(checkout)), &words, None, &[]);
-    let Some(list) = r.ok().then(|| crate::json::parse(&r.out)).flatten() else {
+    let Some(list) = r.ok().then(|| fleet_base::json::parse(&r.out)).flatten() else {
         return Ran::none(1);
     };
     let rows = list.items().iter().map(|p| {
@@ -121,6 +121,6 @@ fn gh(sys: &Sys, checkout: &str, branch: &str) -> Ran {
             ("repo", repo.map_or(Value::Null, |r| Value::Str(r.into()))),
         ])
     });
-    let sorted = crate::json::sort_by(rows.collect(), |r| r.at("number").clone());
+    let sorted = fleet_base::json::sort_by(rows.collect(), |r| r.at("number").clone());
     said(0, format!("{}\n", Value::Arr(sorted).to_json()))
 }

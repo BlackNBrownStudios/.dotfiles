@@ -10,8 +10,9 @@
 //!   skipped by every later call of the run (hp-victus, out of memory, kept the link up while its
 //!   command never returned, and held calls 2 to 50 min, 2026-12-10, ar-646)
 
-use crate::json::Value;
-use crate::{hosts, rc_of, status, var};
+use crate::{hosts, rc_of};
+use fleet_base::json::Value;
+use fleet_base::{status, var};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -221,7 +222,7 @@ fn spawn(argv: &[String], e: &Env) -> i32 {
 /// `cmd` with `text` on its stdin, closed once written: a command that exits before reading all of it
 /// still reports its own exit.
 fn fed(cmd: &mut Command, text: &str) -> std::io::Result<i32> {
-    let mut child = crate::spawn(cmd.stdin(Stdio::piped()))?;
+    let mut child = fleet_base::spawn(cmd.stdin(Stdio::piped()))?;
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, text.as_bytes());
     }
@@ -335,7 +336,7 @@ pub fn put(worker: &str, path: &str, stale: &[&str], text: &str, roster: &str) -
         feed: Some(text.into()),
         ..Env::from_env()
     };
-    run_in(worker, cmd, &e, Some(&crate::json::values(roster))) == 0
+    run_in(worker, cmd, &e, Some(&fleet_base::json::values(roster))) == 0
 }
 
 #[cfg(test)]

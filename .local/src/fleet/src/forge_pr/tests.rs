@@ -1,6 +1,6 @@
 use super::*;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 use std::os::unix::fs::PermissionsExt;
 
 /// A call over a project map that names no project and no forge, so every repo ref is GitHub's.
@@ -9,7 +9,7 @@ fn sys(s: &Scratch) -> Sys {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let st = crate::status(
+    let st = fleet_base::status(
         std::process::Command::new("git")
             .arg("-C")
             .arg(dir)

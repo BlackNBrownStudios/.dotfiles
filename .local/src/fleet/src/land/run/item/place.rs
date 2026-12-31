@@ -13,10 +13,10 @@ use super::super::place::unmapped;
 use super::super::tests::{checkout, failed, scripted, BODY, HEAD};
 use super::super::Land;
 use crate::git_creds::config_env;
-use crate::json::{self, Value};
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::json::{self, Value};
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 
 /// The read of the superseded PR (closed_pr), of when this one merged, and of this one's body (read_body).
 const SUP: &str = "state,headRefOid,body,createdAt";
@@ -445,7 +445,7 @@ fn every_git_of_a_landing_reads_the_superproject_only_after_the_callers_own_conf
 #[test]
 fn repo_takes_owner_slash_repo_only() {
     let s = Script::new();
-    let read = Args::read(&mut crate::call::strs(&[
+    let read = Args::read(&mut fleet_base::call::strs(&[
         "42", "--repo", "o", "--item", "ship",
     ]));
     let why = match read {

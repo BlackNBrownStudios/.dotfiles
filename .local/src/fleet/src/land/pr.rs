@@ -54,8 +54,8 @@ use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use crate::call::{emit, strs, whole, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, strs, whole, Call};
+use fleet_base::json::{self, Value};
 
 /// The landing flags every PR op takes.
 pub(super) const PR_FLAGS: [&str; 4] = ["--pr", "--repo", "--fj", "--pr-ref"];
@@ -174,16 +174,31 @@ pub(super) fn reaped_sys(sys: &mut crate::forge_pr::Sys, pr: &Pr) {
 
 /// The GH_REPO a reaped call sets: the PR's repo, unless one is set or the ref names none.
 fn gh_repo(pr: &Pr) -> Option<String> {
-    let held = !crate::var("GH_REPO").is_empty();
+    let held = !fleet_base::var("GH_REPO").is_empty();
     (pr.owner_repo().contains('/') && pr.pr_ref.contains('#') && !held)
         .then(|| pr.owner_repo().to_string())
+}
+
+/// CMD's output with INPUT on its stdin. A program that exits before it reads its input (gh on a 403)
+/// breaks the pipe: its own exit and stderr are the answer then, not the write's error.
+fn fed(cmd: &mut Command, input: &[u8]) -> std::io::Result<std::process::Output> {
+    let mut child = fleet_base::spawn(cmd.stdin(Stdio::piped()))?;
+    let wrote = child
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut w| w.write_all(input));
+    let out = child.wait_with_output()?;
+    match wrote {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e),
+        _ => Ok(out),
+    }
 }
 
 /// gh, its stdout on success (a warning on stderr is dropped), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
     #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer_in("gh", args, input) {
+    if let Some(r) = fleet_base::test_util::calls::answer_in("gh", args, input) {
         return match r.rc {
             0 => Ok(r.out.into_bytes()),
             _ => Err(GhFail {
@@ -196,13 +211,8 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     reaped(&mut cmd, pr);
     let out = match input {
-        None => crate::output(cmd.stdin(Stdio::null())),
-        Some(b) => crate::spawn(cmd.stdin(Stdio::piped())).and_then(|mut child| {
-            if let Some(mut w) = child.stdin.take() {
-                w.write_all(b)?;
-            }
-            child.wait_with_output()
-        }),
+        None => fleet_base::output(cmd.stdin(Stdio::null())),
+        Some(b) => fed(&mut cmd, b),
     };
     match out {
         Ok(o) if o.status.success() => Ok(o.stdout),
@@ -599,7 +609,7 @@ fn mirror_in(map: &Value, repo: &str) -> Option<String> {
 
 /// The project map the forge reads use: SO_PROJECT_MAP, else the stowed one.
 pub(super) fn so_map() -> String {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     crate::var_or(
         "SO_PROJECT_MAP",
         &format!("{home}/.config/shared-hooks/project-map.json"),
@@ -818,16 +828,16 @@ fn head_checks(pr: &Pr, sha: &str) -> i32 {
 /// suite reads the waits and moves AGENT_LAND_CLOCK without spending them. A signal the landing catches ends it.
 pub(super) fn pause(secs: u64) {
     #[cfg(test)]
-    if crate::test_util::calls::napped(secs) {
+    if fleet_base::test_util::calls::napped(secs) {
         return;
     }
-    match crate::var("AGENT_LAND_SLEEP") {
-        stand_in if stand_in.is_empty() => crate::signals::sleep(Duration::from_secs(secs)),
+    match fleet_base::var("AGENT_LAND_SLEEP") {
+        stand_in if stand_in.is_empty() => fleet_base::signals::sleep(Duration::from_secs(secs)),
         stand_in => {
-            let _ = crate::status(Command::new(stand_in).arg(secs.to_string()));
+            let _ = fleet_base::status(Command::new(stand_in).arg(secs.to_string()));
         }
     }
-    crate::signals::stop_if_caught();
+    fleet_base::signals::stop_if_caught();
 }
 
 /// mirror-sync REPO SHA BASE: wait for the tracker's mirror to hold the merge.
@@ -912,7 +922,7 @@ mod tests {
     /// good read's parse choked on (#5627's landing). The checks watch's `timeout gh` goes through the same `reaped`.
     #[test]
     fn gh_from_a_reaped_cwd_runs_from_root_with_the_prs_repo_unless_gh_repo_is_set_ar_9819() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         // with no -R the repo comes from the PR's ref, since / has no checkout for gh to read it from
         assert_eq!(
             placed(true, "o/r#42"),
@@ -925,6 +935,18 @@ mod tests {
         assert_eq!(placed(true, "42"), (Some("/".into()), None));
         // NEGATIVE CONTROL: a live cwd is left alone
         assert_eq!(placed(false, "o/r#42"), (None, None));
+    }
+
+    #[test]
+    fn a_program_that_exits_before_its_input_gives_its_own_error() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo 'HTTP 403' >&2; exit 1"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // More than a pipe holds, so the write always meets the closed end.
+        let out = fed(&mut cmd, &vec![b'x'; 4 << 20]).unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "HTTP 403\n");
     }
 
     #[test]

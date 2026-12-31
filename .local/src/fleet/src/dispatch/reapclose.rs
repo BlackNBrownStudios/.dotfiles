@@ -16,12 +16,12 @@ use super::startload::BUSY;
 use super::stats::REAP_BY;
 use super::stuck::reap_stuck;
 use super::sys::{self, forge_pr, logline, pr_dir};
-use crate::call::need;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
-use crate::ere::{Ere, Grep};
-use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};
+use fleet_base::call::need;
+use fleet_base::ere::{Ere, Grep};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[
@@ -168,7 +168,7 @@ pub(super) fn reap_close_ok(
             merge_ask_drop(it, &format!("queue item {slug} closed: {what}"));
             return (Shut::Closed, None);
         }
-        crate::EX_TEMPFAIL => {
+        fleet_base::EX_TEMPFAIL => {
             // A wait of 0 is the reap's closes after one already found the lock busy, which said so.
             if wait != "0" {
                 logline(&format!("reap: queue item {slug} left in {st} for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits {wait}s for)"));
@@ -412,14 +412,14 @@ pub(super) fn adopt_close_decision(
 fn close_comment(read: &Value, window: i64) -> Result<String, Unread> {
     let closed = match read.get("closedAt").filter(|v| v.truthy()) {
         None => return Ok(String::new()),
-        Some(v) => crate::clock::from_utc_iso(&v.text()).map_err(|_| Unread)?,
+        Some(v) => fleet_base::clock::from_utc_iso(&v.text()).map_err(|_| Unread)?,
     };
     let mut best: Option<(i64, String)> = None;
     for c in read.at("comments").items() {
         let Some(made) = c.get("createdAt").filter(|v| v.truthy()) else {
             continue;
         };
-        let d = closed - crate::clock::from_utc_iso(&made.text()).map_err(|_| Unread)?;
+        let d = closed - fleet_base::clock::from_utc_iso(&made.text()).map_err(|_| Unread)?;
         if (0..=window).contains(&d) && best.as_ref().is_none_or(|(b, _)| d < *b) {
             best = Some((d, key_text(c, "body")));
         }
@@ -478,8 +478,8 @@ fn answer_word(shown: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::calls::Script;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::{write, Scratch};
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
@@ -749,7 +749,7 @@ mod tests {
             )
         };
         let s = Script::new();
-        s.on("agent-queue move", crate::EX_TEMPFAIL, "", "");
+        s.on("agent-queue move", fleet_base::EX_TEMPFAIL, "", "");
         quiet(&s);
         let (shut, _) = close("30");
         assert!(matches!(shut, Shut::Busy));

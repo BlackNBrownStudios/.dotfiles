@@ -6,9 +6,9 @@
 use super::{conf, io};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, review};
-use crate::json::{self, Value};
 use crate::moved::NoMove;
-use crate::signals;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ fn days_arg(s: &str) -> Option<i64> {
 
 /// `name` in this checkout's `.local/bin`, else on PATH.
 pub(super) fn tool(name: &str) -> String {
-    crate::front::local()
+    fleet_base::checkout::local()
         .map(|l| l.join("bin").join(name).display().to_string())
         .unwrap_or_else(|_| name.to_string())
 }
@@ -248,7 +248,7 @@ fn forgejo(repo: &str) -> bool {
 /// and a refresh that fails says why and leaves that check to decide.
 fn merged_new(since: i64, cfg: &Value, moved: &Value) -> Result<String, String> {
     let ss = crate::schedules::program();
-    let iso = crate::clock::utc_z(since);
+    let iso = fleet_base::clock::utc_z(since);
     let mut repos: Vec<&str> = match cfg {
         Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
         _ => Vec::new(),

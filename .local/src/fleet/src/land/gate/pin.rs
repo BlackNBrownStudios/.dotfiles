@@ -151,7 +151,7 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn only_a_gitlink_the_head_sets_is_a_pin() {
@@ -208,7 +208,7 @@ mod tests {
 
     /// The pin gate on PR 42 against base main, run in the superproject's AT with origin/main at main; CLONE says the
     /// checkout is agent-land's own. A commit the checkout lacks is fetched from the submodule's remote.
-    fn pins_back(x: &crate::test_util::sub::Sub, at: &str, clone: bool) -> Gate {
+    fn pins_back(x: &fleet_base::test_util::sub::Sub, at: &str, clone: bool) -> Gate {
         x.at("", &["update-ref", "refs/remotes/origin/main", "main"]);
         let _c = x.script(at);
         gate(&Ctx {
@@ -230,7 +230,7 @@ mod tests {
     }
 
     /// The PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
-    fn stale_pin(x: &crate::test_util::sub::Sub) {
+    fn stale_pin(x: &fleet_base::test_util::sub::Sub) {
         x.at("", &["merge", "-q", "--no-edit", "main"]);
         x.at("", &["add", "sub"]);
         x.at("", &["commit", "-q", "-m", "stale pin"]);
@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_pr_that_moves_a_pin_back_or_aside_is_refused_naming_both_pins_8166() {
-        use crate::test_util::sub::Sub;
+        use fleet_base::test_util::sub::Sub;
         let x = Sub::new("pin-back");
         stale_pin(&x);
         let back = format!("sub pins {}, an ancestor of origin/main's {}; merged, the PR would undo submodule work main landed", cut(&x.c1), cut(&x.c2));
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_branch_behind_mains_pin_or_one_moving_it_forward_passes_8166() {
-        use crate::test_util::sub::{git, Sub};
+        use fleet_base::test_util::sub::{git, Sub};
         let x = Sub::new("pin-behind");
         assert_eq!(failed(pins_back(&x, "", false)), "");
         // forward past main's pin, to a commit the checkout has not fetched yet
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn a_moved_pin_with_no_checkout_to_compare_in_is_inited_only_in_agent_lands_own_clone_8499_11102(
     ) {
-        use crate::test_util::sub::Sub;
+        use fleet_base::test_util::sub::Sub;
         let unread = "its checkout cannot compare them (git submodule update --init -- sub)";
         // someone's checkout is left as it was
         let x = Sub::new("pin-deinit");
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_base_the_head_shares_no_history_with_stops_the_landing() {
-        use crate::test_util::sub::Sub;
+        use fleet_base::test_util::sub::Sub;
         let x = Sub::new("pin-lone");
         x.at("", &["checkout", "-q", "--orphan", "lone"]);
         x.at("", &["commit", "-q", "--allow-empty", "-m", "lone"]);

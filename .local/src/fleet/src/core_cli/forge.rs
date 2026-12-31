@@ -12,7 +12,7 @@ pub fn run(args: &[String]) -> i32 {
         if let Some((prog, rest)) = cmd.split_first() {
             let mut c = std::process::Command::new(prog);
             c.args(rest).envs(creds_env(&sys));
-            return match crate::spawn(&mut c).and_then(|mut ch| ch.wait()) {
+            return match fleet_base::spawn(&mut c).and_then(|mut ch| ch.wait()) {
                 Ok(st) => st.code().unwrap_or(1),
                 Err(e) => {
                     eprintln!("agent-core: forge creds: {prog}: {e}");

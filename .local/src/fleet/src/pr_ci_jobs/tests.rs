@@ -2,7 +2,7 @@
 //! steps cases, ported from unit/pr_ci.bats.
 
 use super::*;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const HOOK: &str =
     "Executing the custom container implementation failed. Please contact your self hosted runner administrator.";
@@ -22,7 +22,7 @@ fn job(
 }
 
 fn pr(checks: &[String]) -> Value {
-    crate::json::parse(&format!(
+    fleet_base::json::parse(&format!(
         r#"{{"statusCheckRollup":[{}]}}"#,
         checks.join(",")
     ))
@@ -416,6 +416,60 @@ fn a_job_whose_pod_exec_got_no_answer_is_a_cut_at_any_length() {
     );
 }
 
+/// ar-12680: run 52892898593 job 163750429854 (2026-12-31): the job container left its pod under the checkout-again
+/// step, so the step's script never started and no step of the job could run again. Its annotations are the real ones,
+/// three times over.
+#[test]
+fn a_job_whose_container_vanished_from_its_pod_is_a_rerunnable_cut() {
+    let gone = r#"Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("job")"#;
+    let p = pr(&[job(
+        "notes bats (real notes binary, triage)",
+        "FAILURE",
+        "7",
+        "16",
+        "2026-12-31T03:23:46Z",
+        "2026-12-31T03:23:57Z",
+    )]);
+    let with = |msgs: &[&str], env: Vec<(&'static str, &'static str)>| Gh {
+        jobs: vec![(
+            "16",
+            Some(steps_of(&[
+                "skipped", "failure", "skipped", "skipped", "skipped", "skipped", "failure",
+            ])),
+        )],
+        anns: vec![("16", Some(ann(msgs)))],
+        env,
+    };
+    assert_eq!(
+        with(&[HOOK, gone, HOOK, gone, HOOK, gone], vec![])
+            .stepped(&p)
+            .as_deref(),
+        Some("FAIL true 7")
+    );
+    // NEGATIVE CONTROL: with the reading off, the job reads as a code red.
+    assert_eq!(
+        with(
+            &[HOOK, gone, HOOK, gone, HOOK, gone],
+            vec![("PR_CI_EXEC_CUT", "")]
+        )
+        .stepped(&p)
+        .as_deref(),
+        Some("FAIL false 7")
+    );
+    // NEGATIVE CONTROL: another container, or a test's failure beside the cut, is the code's.
+    let sidecar = r#"Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("sidecar")"#;
+    assert_eq!(
+        with(&[HOOK, sidecar], vec![]).stepped(&p).as_deref(),
+        Some("FAIL false 7")
+    );
+    assert_eq!(
+        with(&[HOOK, gone, "not ok 3 a pane keeps its title"], vec![])
+            .stepped(&p)
+            .as_deref(),
+        Some("FAIL false 7")
+    );
+}
+
 /// ar-11188: a step cut at its own timeout-minutes in a short pool job ends on the hook's line alone too.
 #[test]
 fn a_hook_only_job_under_the_guard_whose_failed_step_ran_whole_minutes_is_a_cut() {
@@ -428,8 +482,8 @@ fn a_hook_only_job_under_the_guard_whose_failed_step_ran_whole_minutes_is_a_cut(
         "2026-12-22T10:02:15Z",
     )]);
     let stepjob = |secs: i64| {
-        let end = crate::clock::epoch("2026-12-22T10:00:10Z").unwrap() + secs;
-        let end = crate::clock::utc_z(end);
+        let end = fleet_base::clock::epoch("2026-12-22T10:00:10Z").unwrap() + secs;
+        let end = fleet_base::clock::utc_z(end);
         format!(
             r#"{{"conclusion":"failure","steps":[{{"name":"a","conclusion":"success","started_at":"2026-12-22T10:00:00Z","completed_at":"2026-12-22T10:00:10Z"}},{{"name":"registry save","conclusion":"failure","started_at":"2026-12-22T10:00:10Z","completed_at":"{end}"}}]}}"#
         )
@@ -469,7 +523,7 @@ fn a_hook_only_job_under_the_guard_whose_failed_step_ran_whole_minutes_is_a_cut(
 
 #[test]
 fn a_forgejo_job_and_a_status_pass_through_and_what_is_no_pr_fails_never_a_gh_read() {
-    let fj = crate::json::parse(r#"{"statusCheckRollup":[{"name":"test","context":"test","state":"FAILURE","conclusion":"FAILURE","detailsUrl":"https://git.example.test/o/r/actions/runs/7/jobs/0"}]}"#).unwrap();
+    let fj = fleet_base::json::parse(r#"{"statusCheckRollup":[{"name":"test","context":"test","state":"FAILURE","conclusion":"FAILURE","detailsUrl":"https://git.example.test/o/r/actions/runs/7/jobs/0"}]}"#).unwrap();
     let s = Script::new();
     assert_eq!(steps("o/r", None, &fj), Some(fj.clone()));
     assert_eq!(

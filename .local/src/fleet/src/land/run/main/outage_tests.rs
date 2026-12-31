@@ -5,7 +5,7 @@
 use super::super::tests::{scripted, HEAD};
 use crate::land::gate::Stop;
 use crate::land::run::Land;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const BASE: &str = "5eedbase5eedbase";
 const LINE: &str = "Outage-land: GitHub: Actions delayed (major), w1, 3 tests";
