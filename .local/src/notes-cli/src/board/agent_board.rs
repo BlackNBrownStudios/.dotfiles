@@ -269,12 +269,12 @@ mod tests {
         );
         let sorted = b.sorted.unwrap();
         assert_eq!(
-            sorted.next
-                + sorted.planned
-                + sorted.scheduled
-                + sorted.human
-                + sorted.stuck
-                + sorted.unsorted,
+            sorted
+                .groups()
+                .iter()
+                .filter(|(g, _)| !["started", "off"].contains(g))
+                .map(|(_, n)| n)
+                .sum::<usize>(),
             t.agent,
             "the open groups add up to the open rows, the waiting one among them"
         );
