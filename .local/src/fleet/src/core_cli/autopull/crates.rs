@@ -1,88 +1,16 @@
-//! The checkout's Cargo workspace and the links it tracks into its build, as the steps read them on
-//! disk or at a rev. The bash twin is `.local/lib/crate-links.sh`, which the pull and build (bootstrap)
-//! keep; this reads the same files by the same rules. The on-disk scan, [`crate_links`], lives in
-//! `deploy::stow` with the link's shape, where `wt prepare`'s borrow reads it too.
+//! Where a home link into a crate's build points once the one workspace moved it. The crate-link
+//! rules themselves (the links, the members, which member builds a bin) are `deploy/stow.rs`'s.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-pub(super) use crate::deploy::stow::crate_links;
-use crate::deploy::stow::{crate_target, link_path};
-
-/// [`crate_links`] for the links `rev` tracks, whatever is checked out (crate_links_at).
-pub(super) fn crate_links_at(checkout: &Path, rev: &str) -> Vec<(String, PathBuf)> {
-    let git = |args: &[&str]| {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(checkout).args(args);
-        super::quiet(&mut c)
-    };
-    let (ok, tree) = git(&["ls-tree", rev, "--", ".local/bin/"]);
-    if !ok {
-        return Vec::new();
-    }
-    tree.lines()
-        .filter_map(|row| {
-            let (meta, path) = row.split_once('\t')?;
-            let mut m = meta.split(' ');
-            if m.next()? != "120000" {
-                return None;
-            }
-            let sha = m.nth(1)?;
-            let (ok, t) = git(&["cat-file", "blob", sha]);
-            let name = path.rsplit('/').next()?;
-            (ok && crate_target(&t)).then(|| (name.to_string(), link_path(checkout, &t)))
-        })
-        .collect()
-}
-
-/// The workspace members `.local/src/Cargo.toml` lists, one quoted name a line.
-fn members(checkout: &Path) -> Vec<String> {
-    let text = std::fs::read_to_string(checkout.join(".local/src/Cargo.toml")).unwrap_or_default();
-    text.lines().filter_map(member_line).collect()
-}
-
-/// A members line, `    "fleet",`, as its name.
-fn member_line(line: &str) -> Option<String> {
-    let s = line.trim_start();
-    let s = s.strip_suffix(',').unwrap_or(s);
-    let name = s.strip_prefix('"')?.strip_suffix('"')?;
-    (!name.contains('"')).then(|| name.to_string())
-}
-
-/// Whether `.local/src/<name>` is a member the workspace lists (ws_member).
-pub(super) fn ws_member(checkout: &Path, name: &str) -> bool {
-    members(checkout).iter().any(|m| m == name)
-}
-
-/// Whether a crate manifest declares `[[bin]]` `bin`.
-fn declares_bin(manifest: &str, bin: &str) -> bool {
-    let want = format!("\"{bin}\"");
-    let mut in_bin = false;
-    manifest.lines().any(|l| {
-        if l.starts_with('[') {
-            in_bin = l == "[[bin]]";
-            return false;
-        }
-        let f: Vec<&str> = l.split_whitespace().collect();
-        in_bin && f.first() == Some(&"name") && f.get(2) == Some(&want.as_str())
-    })
-}
-
-/// The member dir (relative to the checkout) whose manifest declares `[[bin]]` `bin` (bin_crate).
-pub(super) fn bin_crate(checkout: &Path, bin: &str) -> Option<String> {
-    members(checkout).into_iter().find_map(|d| {
-        let m = std::fs::read_to_string(checkout.join(".local/src").join(&d).join("Cargo.toml"))
-            .ok()?;
-        declares_bin(&m, bin).then(|| format!(".local/src/{d}"))
-    })
-}
+use crate::deploy::stow::bin_crate;
 
 /// The path a home link's target builds at now (moved_target): a binary in a crate's own old target
 /// (a member's from before the one workspace, timebox's from before it joined, ar-12375) builds in the
 /// workspace's one target; one whose bin no member declares any more is nothing to build.
 pub(super) fn moved_target(public: &Path, t: &str) -> Option<String> {
     let bin = t.rsplit('/').next()?;
-    bin_crate(public, bin)?;
+    bin_crate(&public.to_string_lossy(), bin)?;
     Some(format!(
         "{}/.local/src/target/release/{bin}",
         public.display()
@@ -98,16 +26,6 @@ pub(super) fn in_member_target(public: &str, t: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn members_and_bins_read_as_the_bash_reads_them() {
-        assert_eq!(member_line("    \"fleet\","), Some("fleet".into()));
-        assert_eq!(member_line("\"hub-core\""), Some("hub-core".into()));
-        assert_eq!(member_line("members = ["), None);
-        let m = "[package]\nname = \"fleet\"\n\n[[bin]]\nname = \"q\"\n";
-        assert!(declares_bin(m, "q"));
-        assert!(!declares_bin(m, "fleet"), "the package name is no bin");
-    }
 
     #[test]
     fn a_member_target_is_one_under_the_checkouts_src() {

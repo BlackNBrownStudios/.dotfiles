@@ -2,7 +2,7 @@
 //! kept by [`crate::line_store`].
 
 use super::*;
-use crate::line_store::{self, dropped_hits, who};
+use crate::line_store::{self, dropped_hits};
 
 /// `inbox add <words> [--detail <line>]...`: the words as a new line at the end of `## Inbox`.
 pub fn inbox_add(
@@ -62,7 +62,7 @@ pub fn inbox_drop(p: &Profile, log: &Logger, name: &str, pick: &Pick, why: &str)
     let why = line_store::reason(why)?;
     let (path, content) = sheet_of(p, name)?;
     let n = picked_line(pick, &sheet::inbox_lines(&content))?;
-    let by = who();
+    let by = agent_core::caller::stamp();
     let stamp = line_store::stamp_today(&why, &by);
     let Some((out, line)) =
         n.and_then(|n| line_store::drop(&content, sheet::INBOX, |l| l.line == n, &stamp))

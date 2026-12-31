@@ -1,6 +1,7 @@
-//! The relative link stow writes (stow-link.sh) and the crate links of `.local/bin` (crate-links.sh).
+//! The relative link stow writes (stow-link.sh) and the crate links of `.local/bin` (crate-links.sh):
+//! the one home of the crate-link rules, which dotfiles-autopull and fleet-node read too.
 
-use super::{basename, dirname, is_link, link_text, phys_dir};
+use super::{basename, dirname, git, is_link, link_text, phys_dir};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -52,33 +53,6 @@ pub fn crate_target(text: &str) -> bool {
         && text
             .strip_prefix("../")
             .is_some_and(|r| r.contains("/target/release/"))
-}
-
-/// The built binary a crate link's text names under `checkout`.
-pub fn link_path(checkout: &Path, t: &str) -> PathBuf {
-    checkout.join(".local").join(t.trim_start_matches("../"))
-}
-
-/// "(name, built path)" per link the checkout has in `.local/bin` into a crate's build, built or
-/// not (crate-links.sh's crate_links), sorted by name.
-pub fn crate_links(checkout: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(rd) = std::fs::read_dir(checkout.join(".local/bin")) else {
-        return Vec::new();
-    };
-    let mut v: Vec<(String, PathBuf)> = rd
-        .filter_map(|e| {
-            let e = e.ok()?;
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                return None;
-            }
-            let t = std::fs::read_link(e.path()).ok()?;
-            let t = t.to_string_lossy();
-            crate_target(&t).then(|| (name, link_path(checkout, &t)))
-        })
-        .collect();
-    v.sort();
-    v
 }
 
 /// Give `to` a working build of each of its crate links (crate-links.sh's crate_borrow, whose twin
@@ -175,34 +149,93 @@ pub fn crate_link_builds(checkout: &str, path: &str) -> bool {
     .is_file()
 }
 
+/// The built binary a crate link's text names under `checkout`: `.local/<text without its ../>`.
+pub fn crate_link_path(checkout: &Path, text: &str) -> PathBuf {
+    checkout.join(".local").join(text.trim_start_matches("../"))
+}
+
+/// "(name, built path)" per link `checkout` has in `.local/bin` into a crate's build, built or not,
+/// sorted by name (crate_links; a glob, so no dot file).
+pub fn crate_links(checkout: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(checkout.join(".local/bin")) else {
+        return Vec::new();
+    };
+    let mut v: Vec<(String, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let t = link_text(e.path()).filter(|t| !name.starts_with('.') && crate_target(t))?;
+            Some((name, crate_link_path(checkout, &t)))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// [`crate_links`] for the links `rev` tracks, whatever is checked out (crate_links_at): autopull
+/// builds an incoming head's links before it moves the checkout.
+pub fn crate_links_at(checkout: &Path, rev: &str) -> Vec<(String, PathBuf)> {
+    let dir = checkout.to_string_lossy();
+    let Some(tree) = git(&dir, &["ls-tree", rev, "--", ".local/bin/"]) else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&tree)
+        .lines()
+        .filter_map(|row| {
+            let (meta, path) = row.split_once('\t')?;
+            let mut m = meta.split(' ');
+            if m.next()? != "120000" {
+                return None;
+            }
+            let t = git(&dir, &["cat-file", "blob", m.nth(1)?])?;
+            let t = String::from_utf8_lossy(&t);
+            let name = path.rsplit('/').next()?;
+            crate_target(&t).then(|| (name.to_string(), crate_link_path(checkout, &t)))
+        })
+        .collect()
+}
+
+/// The members `.local/src/Cargo.toml` lists, one quoted name a line (`    "fleet",`).
+pub fn members(checkout: &str) -> Vec<String> {
+    let ws =
+        std::fs::read_to_string(format!("{checkout}/.local/src/Cargo.toml")).unwrap_or_default();
+    ws.lines().filter_map(member_line).collect()
+}
+
+/// A members line, `    "fleet",`, as its name.
+fn member_line(line: &str) -> Option<String> {
+    let l = line.trim();
+    let l = l.strip_suffix(',').unwrap_or(l);
+    let name = l.strip_prefix('"')?.strip_suffix('"')?;
+    (!name.contains('"')).then(|| name.to_string())
+}
+
+/// Whether `.local/src/<name>` is a member the workspace lists (ws_member).
+pub fn ws_member(checkout: &str, name: &str) -> bool {
+    members(checkout).iter().any(|m| m == name)
+}
+
+/// Whether a crate manifest declares `[[bin]]` `bin` (the package name is no bin).
+fn declares_bin(manifest: &str, bin: &str) -> bool {
+    let want = format!("\"{bin}\"");
+    let mut in_bin = false;
+    manifest.lines().any(|l| {
+        if l.starts_with('[') {
+            in_bin = l == "[[bin]]";
+            return false;
+        }
+        let f: Vec<&str> = l.split_whitespace().collect();
+        in_bin && f.first() == Some(&"name") && f.get(2) == Some(&want.as_str())
+    })
+}
+
 /// The workspace member (`.local/src/<d>`) whose Cargo.toml has a `[[bin]]` named `bin`.
 pub fn bin_crate(checkout: &str, bin: &str) -> Option<String> {
-    let ws = std::fs::read_to_string(format!("{checkout}/.local/src/Cargo.toml")).ok()?;
-    let want = format!("\"{bin}\"");
-    ws.lines()
-        .filter_map(|l| {
-            let l = l.trim();
-            let l = l.strip_suffix(',').unwrap_or(l);
-            (l.len() >= 2
-                && l.starts_with('"')
-                && l.ends_with('"')
-                && !l[1..l.len() - 1].contains('"'))
-            .then(|| l[1..l.len() - 1].to_string())
-        })
+    members(checkout)
+        .into_iter()
         .find(|d| {
-            let Ok(toml) = std::fs::read_to_string(format!("{checkout}/.local/src/{d}/Cargo.toml"))
-            else {
-                return false;
-            };
-            let mut in_bin = false;
-            toml.lines().any(|l| {
-                if l.starts_with('[') {
-                    in_bin = l == "[[bin]]";
-                    return false;
-                }
-                let f: Vec<&str> = l.split_whitespace().collect();
-                in_bin && f.len() >= 3 && f[0] == "name" && f[2] == want
-            })
+            std::fs::read_to_string(format!("{checkout}/.local/src/{d}/Cargo.toml"))
+                .is_ok_and(|m| declares_bin(&m, bin))
         })
         .map(|d| format!(".local/src/{d}"))
 }
