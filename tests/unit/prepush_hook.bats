@@ -269,15 +269,15 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 # may have the rustup proxy only, or a listed but partial toolchain). A test never installs one.
 have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 
-# realrepo: the repo's real lint and rust tools over a one-crate fixture.
 # The tests/ files realrepo copies beside tests/lint*: what the lint helpers import or run, and the fixtures they read.
 REALREPO_TESTS=(cpus.sh ratchet_git.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain)
+# realrepo: the repo's real lint and rust tools over a one-crate fixture.
 realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  # every lint helper by its name, so a new one needs no edit here: #7876 added lint-linux-ffi.awk and the queue failed on it (ar-12806)
-  cp "$REPO"/tests/lint* "$W/tests/"
+  # every lint helper by its name, so a new one needs no edit here
+  cp -r "$REPO"/tests/lint* "$W/tests/"
   for f in "${REALREPO_TESTS[@]}"; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
@@ -356,28 +356,35 @@ realrepo() {
   [[ $(grep -c 'bad.bats:' <<<"$output") == 4 ]]
 }
 
-# A helper lint.sh runs that realrepo leaves out fails these cases only in the merge queue, where every file runs:
-# #7876's lint-linux-ffi.awk did (run 52938867569, ar-12806).
-@test "realrepo copies every tests/ file lint.sh runs" {
-  # uncopied <root>: the files under <root>/tests that <root>/tests/lint.sh names on a code line and realrepo leaves out
+# A file lint.sh runs that realrepo leaves out fails the realrepo cases only in the merge queue, where every file runs.
+# Read: tests/ paths on lint.sh's code lines (not comments or echo lines) and the modules a tests/lint*.py imports
+# from tests/; regular files only (a directory such as tests/vendor is one lint.sh excludes), and a data file a helper
+# opens by its own default path is not read.
+@test "realrepo copies every tests/ file lint.sh runs or a lint helper imports" {
+  # uncopied <root>: those files under <root>/tests that realrepo leaves out
   uncopied() {
     local f
     while read -r f; do
       [ -f "$1/$f" ] || continue
       case ${f#tests/} in lint*) continue ;; esac
       [[ " ${REALREPO_TESTS[*]} " == *" ${f#tests/} "* ]] || echo "$f"
-    done < <(grep -vE '^[[:space:]]*(#|echo )' "$1/tests/lint.sh" | grep -oE 'tests/[A-Za-z0-9_./-]+' | sed 's/[.]$//' | sort -u)
+    done < <({
+      grep -vE '^[[:space:]]*(#|echo )' "$1/tests/lint.sh" | grep -oE 'tests/[A-Za-z0-9_./-]+' | sed 's/[.]$//'
+      cat "$1"/tests/lint*.py 2>/dev/null | sed -nE 's/^(from ([A-Za-z0-9_]+) import|import ([A-Za-z0-9_]+)).*/tests\/\2\3.py/p'
+    } | sort -u)
   }
   run uncopied "$REPO"
   assert_success
   assert_output ''
-  # Negative control: a helper outside the glob and the list is named; one inside the glob, a comment and an echo are not.
+  # Negative control: a run helper and an imported module outside the glob and the list are named; a lint* file,
+  # a comment, an echo line and a stdlib import are not.
   local p="$BATS_TEST_TMPDIR/plant"
   mkdir -p "$p/tests"
-  : >"$p/tests/not-copied.sh"; : >"$p/tests/lint-new.awk"; : >"$p/tests/in-comment.sh"
+  : >"$p/tests/not-copied.sh"; : >"$p/tests/lint-new.awk"; : >"$p/tests/in-comment.sh"; : >"$p/tests/new_util.py"
   printf 'bash tests/not-copied.sh\nawk -f tests/lint-new.awk x\n# tests/in-comment.sh\necho "see tests/in-comment.sh"\n' >"$p/tests/lint.sh"
+  printf 'import os\nfrom new_util import x\n' >"$p/tests/lint-new.py"
   run uncopied "$p"
-  assert_output 'tests/not-copied.sh'
+  assert_output "$(printf 'tests/new_util.py\ntests/not-copied.sh')"
 }
 
 @test "lint.sh fails on a missing shellcheck only when it is required" {
