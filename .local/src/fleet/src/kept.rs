@@ -108,11 +108,8 @@ impl Call {
     /// Run it, its stdout kept and its stderr written to this process's as the verb goes, so a
     /// call cut short still leaves its lines in the journal: `$(cmd)`.
     pub fn run_shown(self) -> Ran {
-        self.ran(false, Stderr::Shown).unwrap_or_else(|e| {
-            let r = unstarted(e);
-            eprint!("{}", r.err);
-            r
-        })
+        self.ran(false, Stderr::Shown)
+            .unwrap_or_else(unstarted_shown)
     }
 
     /// Run it, its stderr kept and its stdout written to this process's as the verb goes: a wait that says where
@@ -195,11 +192,8 @@ impl Local<'_> {
 
     /// [`Call::run_shown`].
     pub fn run_shown(self) -> Ran {
-        self.ran(false, Stderr::Shown).unwrap_or_else(|e| {
-            let r = unstarted(e);
-            eprint!("{}", r.err);
-            r
-        })
+        self.ran(false, Stderr::Shown)
+            .unwrap_or_else(unstarted_shown)
     }
 
     /// [`Call::run_live`].
@@ -299,6 +293,13 @@ fn unstarted(e: io::Error) -> Ran {
         out: String::new(),
         err: format!("the call could not start: {e}\n"),
     }
+}
+
+/// [`unstarted`], its line also on this process's stderr, as a shown call's would be.
+fn unstarted_shown(e: io::Error) -> Ran {
+    let r = unstarted(e);
+    eprint!("{}", r.err);
+    r
 }
 
 /// The program a test put in the tool's place: `$FLEET_TOOL_STUBS/<name>`, the seam bats stubs answer

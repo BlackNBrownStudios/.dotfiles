@@ -29,7 +29,7 @@ use std::process::{Command, Stdio};
 use agent_core::forge::remote;
 
 use super::checks::TIMED_OUT;
-use super::cli::NO_ANSWER;
+use super::cli::{answer, NO_ANSWER};
 use super::gate::ctx::{git, run};
 use super::plumb::{lastline, push_why};
 use super::pr::{body_of, gh, gh_text, pr_args, Pr};
@@ -801,20 +801,6 @@ fn worker(c: &Call) -> Result<i32, String> {
             rc
         }
     })
-}
-
-/// An answer on stdout, or the line saying why not with exit 1.
-fn answer(got: Result<String, String>) -> i32 {
-    match got {
-        Ok(text) => {
-            emit(text);
-            0
-        }
-        Err(why) => {
-            emit(why);
-            NO_ANSWER
-        }
-    }
 }
 
 /// The open incidents, printed; exit 1 when none could be read.

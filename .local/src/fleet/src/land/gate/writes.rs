@@ -6,7 +6,7 @@
 use super::ctx::{told, Ctx};
 use super::facts::Of;
 use crate::kept::{self, Local, Ran};
-use crate::land::cli::NO_ANSWER;
+use crate::land::cli::answer;
 use crate::land::protected::{self, Ask};
 use crate::land::queue::{self, Merge};
 use crate::land::{checks, outage, pr, pr::Pr};
@@ -23,20 +23,6 @@ pub(super) fn line(of: Option<Of>, name: &str, flags: &[&str], words: &[&str]) -
     args.push("--");
     args.extend(words);
     fleet_base::call::strs(&args)
-}
-
-/// A printed answer, or its line on stdout with exit 1: what `told` reads back.
-fn said(got: Result<String, String>) -> i32 {
-    match got {
-        Ok(text) => {
-            emit(text);
-            0
-        }
-        Err(why) => {
-            emit(why);
-            NO_ANSWER
-        }
-    }
 }
 
 impl Ctx {
@@ -156,7 +142,7 @@ impl Ctx {
     pub fn queued_id(&self, base: &str) -> Result<String, String> {
         let pr = self.as_pr();
         let body = move || {
-            said(
+            answer(
                 queue::entry(&pr)
                     .map(|e| if e.queued { e.id } else { String::new() })
                     .map_err(|out| out.trim_end_matches('\n').to_string()),

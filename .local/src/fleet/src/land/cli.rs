@@ -10,10 +10,24 @@
 use super::outage;
 use super::protected;
 pub(super) use fleet_base::call::takes_words as words;
-use fleet_base::call::{front, Call};
+use fleet_base::call::{emit, front, Call};
 
 /// The op's answer is "no".
 pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller reads as "no"
+
+/// An answer on stdout, or the line saying why not with exit NO_ANSWER: what `gate::ctx::told` reads back.
+pub(super) fn answer(got: Result<String, String>) -> i32 {
+    match got {
+        Ok(text) => {
+            emit(text);
+            0
+        }
+        Err(why) => {
+            emit(why);
+            NO_ANSWER
+        }
+    }
+}
 
 /// The words OP takes when OPS, one module's ops with their words, holds it.
 fn arity(ops: &[(&str, usize)], op: &str) -> Option<usize> {
