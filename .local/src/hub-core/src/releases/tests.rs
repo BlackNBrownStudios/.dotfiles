@@ -794,7 +794,7 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
             {"tag": "v0.5.0-game7", "version": "0.5.0-game7", "at": 1793990000}]}}}"#;
     let fake = Fake(Ok(raw.into()));
     let join = || builds::Join {
-        snapshot: snapshot(&fake),
+        snapshot: super::snapshot(&fake),
         items: &[],
     };
     let b = builds::read(&paths, Some(join()), now.timestamp());
@@ -904,7 +904,7 @@ fn a_page_of_releases_and_runs_reads_release_state_once() {
           "releases": {"game": {"line": "build", "repo": "Acme/game", "tags": [
             {"tag": "v0.5.0-game7", "version": "0.5.0-game7", "at": 1793990000}]}}}"#;
     let count = Counted(Default::default(), raw.into());
-    let snap = snapshot(&count);
+    let snap = super::snapshot(&count);
     let mut r = from(&snap, &[]);
     let join = |snapshot| builds::Join {
         snapshot,
