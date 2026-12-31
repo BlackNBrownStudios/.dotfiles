@@ -26,7 +26,7 @@ pub(super) struct OwnReleases {
 
 /// The page's own reads. On a runner that runs on two threads (`Runner::shared`, agent-web's)
 /// they run side by side: one after the other they summed to 4 s on the lease holder at load 8,
-/// and past 20 s under load (ar-7993). Each group is one read, or two where the second needs the
+/// and past 20 s under load. Each group is one read, or two where the second needs the
 /// first's answer (the ladder then the next stage's check, release-state then the timeline).
 pub(super) fn own_reads(runner: &dyn Runner, name: &str, stage: &str, now: i64) -> Own {
     let Some(r) = runner.shared() else {

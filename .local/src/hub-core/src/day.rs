@@ -220,9 +220,9 @@ fn fleet_tiles(f: &serde_json::Map<String, Value>, now: i64) -> Part {
     Part::Tiles { tiles }
 }
 
-/// The fleet's session counts, `(label, figure)`: the Sessions card's figures (`fleet.sessions`,
-/// written since ar-4475), each "?" when it could not be read; a stored day from before has the
-/// bucket counts. Chat and other (ar-7104) show only in a record that has them: a day stored
+/// The fleet's session counts, `(label, figure)`: the Sessions card's figures (`fleet.sessions`),
+/// each "?" when it could not be read; an older stored day has the
+/// bucket counts. Chat and other show only in a record that has them: a day stored
 /// before they existed never read them, so it has no "?" for them either.
 fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
     if let Some(fig) = f.get("sessions").and_then(Value::as_object) {
