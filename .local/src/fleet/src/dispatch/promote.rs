@@ -1172,7 +1172,7 @@ mod tests {
     fn a_fill_refuses_a_pending_after_or_ask_and_start_now_passes_the_after_alone() {
         let pass = "\x1eafter/ar-2\x1fpending\x1fopen\x1f\x1fwaits on ar-2\n\
                     ask/K1/approve\x1fpending\x1fin review\x1f\x1fwaits on ask K1\n\
-                    ask/K2/approve\x1fclear\x1f\x1fask:K2=approve\x1f";
+                    ask/K2/approve\x1fclear\x1f\x1fask/K2/approve\x1f";
         let r = Row {
             project: "p".into(),
             key: "ar-1".into(),
@@ -1191,7 +1191,7 @@ mod tests {
         assert_eq!(now.off, ["after/ar-2"]);
         // NEGATIVE CONTROL: an answered ask clears, and its queue words go on the item
         let clear = gated("- [ ] x #ask/K2/approve", false).expect("a clear ask passes");
-        assert_eq!(clear.tags, ["ask:K2=approve"]);
+        assert_eq!(clear.tags, ["ask/K2/approve"]);
     }
 
     #[test]

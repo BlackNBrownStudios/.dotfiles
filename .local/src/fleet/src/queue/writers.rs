@@ -167,6 +167,11 @@ fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String
             _ => None,
         })
         .map_or(("", None), |(t, d)| (t, Some(d)));
+    let fix = if p.chain.is_empty() {
+        "pass --tags without it".to_string()
+    } else {
+        format!("set {} tags= without it first", p.slug)
+    };
     let (mut out, mut desk) = (Vec::new(), String::new());
     for t in p.tags.split_whitespace() {
         if t.starts_with("desk:") && t.len() > 5 {
@@ -174,15 +179,14 @@ fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String
             desk = format!("desk/{}", &t[5..]);
             continue;
         }
+        // A stored colon gate is refused, never dropped: dropped, the row would start ungated.
+        if let Some(why) = tags::retired_colon(t) {
+            return Err(format!("cannot {} {}: {why}; {fix}", p.verb, p.slug));
+        }
         if !tag_gate(w, e, p, t, attag)? {
             continue;
         }
         let Some(gb) = tags::row_gate(t, day.as_deref()) else {
-            let fix = if p.chain.is_empty() {
-                "pass --tags without it".to_string()
-            } else {
-                format!("set {} tags= without it first", p.slug)
-            };
             return Err(format!("cannot {} {}: its hold {t} has no board form (a hashtag is letters, digits and _ . / -); {fix}", p.verb, p.slug));
         };
         out.push(gb);
@@ -776,6 +780,31 @@ mod tests {
         let e = pending_gates(&w, &pending("x", "", "hold/a#b", "", "hold")).unwrap_err();
         assert_eq!(e, "cannot hold x: its hold hold/a#b has no board form (a hashtag is letters, digits and _ . / -); pass --tags without it");
         let e = pending_gates(&w, &pending("x", "", "hold/a#b", " y ", "return")).unwrap_err();
+        assert!(e.ends_with("; set x tags= without it first"), "{e}");
+    }
+
+    #[test]
+    fn a_stored_colon_gate_is_refused_and_never_dropped() {
+        let s = Scratch::new("pg-colon");
+        let w = held_world(&s);
+        for t in [
+            "ask:KxL6vp",
+            "pr:o/r#7",
+            "at:09:00",
+            "hold:busy",
+            "rbw:f/n",
+            "nightly:r",
+        ] {
+            let e = pending_gates(&w, &pending("x", "", t, "", "return")).unwrap_err();
+            assert!(
+                e.starts_with(&format!(
+                    "cannot return x: {t} is the retired colon spelling"
+                )),
+                "{e}"
+            );
+            assert!(e.ends_with("; pass --tags without it"), "{e}");
+        }
+        let e = pending_gates(&w, &pending("x", "", "ask:KxL6vp", " y ", "hold")).unwrap_err();
         assert!(e.ends_with("; set x tags= without it first"), "{e}");
     }
 

@@ -556,13 +556,13 @@ mod tests {
 {"tag":"hold/x","state":"clear","why":"","queue":"","row":"ar-9"}
 {"tag":"prio/high","state":"none","why":"","queue":""}
 {"tag":"","state":"clear","why":"","queue":""}
-{"tag":"ask/Ab","state":"dead","why":null,"queue":"ask:Ab","row":null}"#;
+{"tag":"ask/Ab","state":"dead","why":null,"queue":"ask/Ab","row":null}"#;
         assert_eq!(
             gate_lines(text),
             [
                 "after/ar-1\x1fpending\x1far-1 open\x1fafter:ar-1\x1fwaits on ar-1 open",
                 "hold/x@ar-9\x1fclear\x1f\x1f\x1f",
-                "ask/Ab\x1fdead\x1fnull\x1fask:Ab\x1fgate #ask/Ab never clears: null",
+                "ask/Ab\x1fdead\x1fnull\x1fask/Ab\x1fgate #ask/Ab never clears: null",
             ]
         );
         // NEGATIVE CONTROL: no lines, or a stream that breaks, records nothing past the break
