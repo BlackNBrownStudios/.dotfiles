@@ -1149,26 +1149,3 @@ fn tctl_marks_are_cpu_temps() {
             && lib.contains(&format!(": \"${{FLEET_CRIT_TCTL:={CRIT_TCTL}}}\""))
     );
 }
-
-#[test]
-fn tctl_reads_k10temp_first_else_the_hottest_zone() {
-    let d = scratch("tctl");
-    let put = |rel: &str, v: &str| {
-        std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
-        std::fs::write(d.join(rel), v).unwrap();
-    };
-    let (h, t) = (
-        d.join("hwmon").display().to_string(),
-        d.join("thermal").display().to_string(),
-    );
-    assert_eq!(read_tctl(&h, &t), "-");
-    put("thermal/thermal_zone0/temp", "-1\n");
-    put("thermal/thermal_zone1/temp", "61500\n");
-    put("thermal/thermal_zone2/temp", "48000\n");
-    put("hwmon/hwmon0/name", "nvme\n");
-    put("hwmon/hwmon0/temp1_input", "99000\n");
-    assert_eq!(read_tctl(&h, &t), "61.5");
-    put("hwmon/hwmon1/name", "k10temp\n");
-    put("hwmon/hwmon1/temp1_input", "87260\n");
-    assert_eq!(read_tctl(&h, &t), "87.3");
-}

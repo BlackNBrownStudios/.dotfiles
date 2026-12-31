@@ -3,7 +3,7 @@
 //! watch act on; the report around it names who to stop and how. Load is the primary signal. Tctl up to
 //! the boost ceiling is not: a Zen 4 part boosts until it reads 95 C, so 90s under one busy thread is by
 //! design. Past it, at FLEET_CRIT_TCTL, Tctl alone holds. The Tctl reader and its two marks are
-//! `.local/lib/cpu-temp.sh`'s, ported in [`tctl`].
+//! `.local/lib/cpu-temp.sh`'s, read in [`tctl`].
 
 mod fleet;
 mod gate;
@@ -155,59 +155,17 @@ fn beside(rel: &str) -> String {
     }
 }
 
-/// cpu-temp.sh's FLEET_HOT_TCTL and FLEET_CRIT_TCTL (the env wins, as the lib sets them) and its
-/// `read_tctl`, ported: the boot-cause and dispatch-probe copies stay bash, and `tctl_marks_are_cpu_temps`
-/// holds the marks to the lib's.
+/// cpu-temp.sh's FLEET_HOT_TCTL and FLEET_CRIT_TCTL (the env wins, as the lib sets them) and the
+/// one Tctl reader, boot-cause's; `tctl_marks_are_cpu_temps` holds the marks to the lib's.
 pub(crate) fn tctl() -> (String, String, String) {
-    let t = read_tctl(
-        &crate::var_or("CPU_TEMP_HWMON", "/sys/class/hwmon"),
-        &crate::var_or("CPU_TEMP_THERMAL", "/sys/class/thermal"),
-    );
     (
         crate::var_or("FLEET_HOT_TCTL", HOT_TCTL),
         crate::var_or("FLEET_CRIT_TCTL", CRIT_TCTL),
-        t,
+        crate::checks::boot_cause::tctl(),
     )
 }
 pub(super) const HOT_TCTL: &str = "95"; // mechanism: cpu-temp.sh's throttle point, this Zen part boosts to 95 C
 pub(super) const CRIT_TCTL: &str = "100"; // mechanism: cpu-temp.sh's critical mark, past the boost ceiling
-
-/// Tctl from the k10temp hwmon (AMD), else the hottest positive thermal zone, else "-", in C to one
-/// decimal, under the hwmon and thermal roots given.
-pub(super) fn read_tctl(hwmon: &str, thermal: &str) -> String {
-    let sorted = |root: &str, prefix: &str| -> Vec<std::path::PathBuf> {
-        let mut v: Vec<_> = std::fs::read_dir(root)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(prefix))
-            })
-            .collect();
-        v.sort();
-        v
-    };
-    let milli =
-        |p: std::path::PathBuf| crate::read_text(p).and_then(|t| t.trim_end().parse::<u64>().ok());
-    let c = |v: u64| format!("{:.1}", v as f64 / 1000.0);
-    for h in sorted(hwmon, "hwmon") {
-        if crate::read_text(h.join("name")).is_some_and(|n| n.trim_end() == "k10temp") {
-            if let Some(v) = milli(h.join("temp1_input")) {
-                return c(v);
-            }
-        }
-    }
-    let zones = sorted(thermal, "thermal_zone");
-    zones
-        .into_iter()
-        .filter_map(|z| milli(z.join("temp")))
-        .filter(|v| *v > 0)
-        .max()
-        .map_or("-".into(), c)
-}
 
 /// Field `i` (0-based, split on single blanks as `cut -d' '`) of a file's first line, else "0".
 fn load_field(i: usize) -> String {

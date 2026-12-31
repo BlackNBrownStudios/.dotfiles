@@ -11,14 +11,14 @@ setup() {
   # The front reads holds through the agent-hold beside it, $SANDBOX/bin here.
   sandbox_share_built "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
   # No sensor unless a test makes one: a hot CI runner must not flip the probe tests to a critical HOLD.
-  export CPU_TEMP_HWMON="$BATS_TEST_TMPDIR/hwmon" CPU_TEMP_THERMAL="$BATS_TEST_TMPDIR/thermal"
+  export BOOT_CAUSE_HWMON="$BATS_TEST_TMPDIR/hwmon" BOOT_CAUSE_THERMAL="$BATS_TEST_TMPDIR/thermal"
 }
 
-# hwmon_tctl <millidegrees> -- a k10temp hwmon under CPU_TEMP_HWMON reading that Tctl.
+# hwmon_tctl <millidegrees> -- a k10temp hwmon under BOOT_CAUSE_HWMON reading that Tctl.
 hwmon_tctl() {
-  mkdir -p "$CPU_TEMP_HWMON/hwmon0"
-  echo k10temp > "$CPU_TEMP_HWMON/hwmon0/name"
-  echo "$1" > "$CPU_TEMP_HWMON/hwmon0/temp1_input"
+  mkdir -p "$BOOT_CAUSE_HWMON/hwmon0"
+  echo k10temp > "$BOOT_CAUSE_HWMON/hwmon0/name"
+  echo "$1" > "$BOOT_CAUSE_HWMON/hwmon0/temp1_input"
 }
 
 @test "--watch-probe exits 1 on HOLD and 0 on OK" {
