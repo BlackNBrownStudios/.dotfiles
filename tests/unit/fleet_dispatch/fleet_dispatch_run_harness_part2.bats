@@ -259,7 +259,7 @@ load 'fleet_dispatch_run_harness_part2'
   mkdir -p "$FLEET_DISPATCH_DIR/.start"
   exec 9>"$FLEET_DISPATCH_DIR/.start/host-razer-laptop.lock"
   flock -n 9
-  DISPATCH_START_WAIT=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
+  DISPATCH_START_LOCK_WAIT=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
   exec 9>&-
   assert_failure
   assert_output --partial 'start: another hand start on razer-laptop held its lock for 0s; fix-menu stays queued'
