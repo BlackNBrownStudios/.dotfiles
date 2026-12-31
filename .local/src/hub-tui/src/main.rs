@@ -97,7 +97,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   ci      the CI runners board: one line per slot and queued job (hub_core::ci); --json gives it
           whole; --pool-match SECS gives fleet-bench the runners that fit the jobs waiting SECS
           or longer, as metric<TAB>label<TAB>value rows. Exits 1 when Prometheus failed
-  ci pass the one CI pass rate (hub_core::builds::verdict) of the run ledger's runs created in
+  ci pass the one CI pass rate (agent_core::ci::verdict) of the run ledger's runs created in
           [WHEN, WHEN) (epoch seconds or RFC 3339; default the last 24h), on one branch with
           --branch, as JSON keyed <forge>:<repo>: runs, green, pass (0..1), and the same per
           workflow. day-log reads it. Exits 1 when the ledger cannot be read

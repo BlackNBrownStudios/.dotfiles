@@ -45,7 +45,7 @@
 // tab with one reports it.
 // The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
 // one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
-// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night) is cards; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
+// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night, Infra's Space, Machines and Job kinds) is cards, each with a title and a state; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
@@ -64,6 +64,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FILTER_CONTROL_CSS, filterCheck } from "./filters.mjs";
 import { intakeCheck } from "./intake.mjs";
+import { OPENING_CONTROL_CSS, openingCheck } from "./opening.mjs";
 import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
@@ -102,6 +103,7 @@ const TABS = [
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
+  { tab: "infra", inner: "machines", name: "infra-machines", row: `#infra-main [data-tbl="m"] ${DATA_ROW}`, cards: ["#infra-main [data-tbl=\"sp\"] table", "#infra-main [data-tbl=\"m\"] table", "#infra-main [data-tbl=\"p\"] table"] },
   { tab: "infra", inner: "jobs", row: `#jobs tr[data-key]` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr[data-key]` },
@@ -417,9 +419,14 @@ function rowCards({ row: selector, cards, strip }) {
   }
   const first = [...document.querySelectorAll(selector)].find(shown);
   if (first && !first.matches(".kb-rowcard")) out.push("the first record is not a row card");
-  // A list the tab must draw as cards (`cards`: Home's Since last night) is a stamped table, so a return
-  // to hairline rows is caught and not just left out of the lists above.
-  for (const sel of cards) if (!document.querySelector(`${sel}.tphone tr[data-phone=row]`)) out.push(`${sel} is not drawn as row cards`);
+  // A list the tab must draw as cards (`cards`: Home's Since last night, Infra's Space, Machines and Job kinds) is a
+  // stamped table whose every card has a title and a state, so a return to hairline or flat rows is caught and not
+  // just left out of the lists above.
+  for (const sel of cards) {
+    const recs = [...document.querySelectorAll(`${sel}.tphone > * > tr[data-phone=row]`)];
+    if (!recs.length) out.push(`${sel} is not drawn as row cards`);
+    else if (recs.some((tr) => !tr.querySelector(":scope > [data-role=lead]") || !tr.querySelector(":scope > [data-role=status]"))) out.push(`${sel} has a card with no title or no state pill`);
+  }
   return out;
 }
 
@@ -1034,7 +1041,8 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, homeErrors, filterErrors, panelErrors, stripErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+  const [openingErrors, cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, homeErrors, filterErrors, panelErrors, stripErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+    noKit ? [] : slot(() => openingCheck((viewport, phone) => openPage(browser, page, viewport, phone), ORIGIN, out, control ? OPENING_CONTROL_CSS : null, [VIEWPORT, WIDE], WAIT_MS)),
     noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
@@ -1052,6 +1060,7 @@ async function main() {
   ]);
   await browser.close();
   const cardErrors = [...phoneCardErrors, ...deskCardErrors];
+  for (const e of openingErrors) console.log(`OPENING ${e}`);
   for (const e of cueErrors) console.log(`CUE ${e}`);
   for (const e of menuErrors) console.log(`MENU ${e}`);
   for (const e of navErrors) console.log(`NAV ${e}`);
@@ -1063,6 +1072,7 @@ async function main() {
   for (const e of railErrors) console.log(`RAIL ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
   for (const e of dialogErrors) console.log(`DIALOG ${e}`);
+  if (control && !openingErrors.some((e) => e.includes("0 opening figures shown"))) { console.log("FAIL: --control: the opening check missed the absent figures"); process.exit(1); }
   if (control && !panelErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the panel check did not report the uncapped table panel"); process.exit(1); }
   if (control && !stripErrors.some((e) => e.includes("rows, not one"))) { console.log("FAIL: --control: the strip check did not report wrapped state tiles"); process.exit(1); }
   if (control && !railErrors.some((e) => e.includes("onto more than one line"))) { console.log("FAIL: --control: the rail check did not report a count or name cut onto several lines"); process.exit(1); }
@@ -1083,6 +1093,7 @@ async function main() {
     return;
   }
   const fail = [];
+  if (!control && openingErrors.length) fail.push(`opening figures check, ${openingErrors.length} error(s)`);
   const rowCardErrors = results.flatMap((r) => r.cards.map((c) => `${r.tab} ${c}`));
   const uncarded = results.filter((r) => !r.cards.includes("the first record is not a row card")).map((r) => r.tab);
   if (!control) for (const e of rowCardErrors) console.log(`ROWCARD ${e}`);
