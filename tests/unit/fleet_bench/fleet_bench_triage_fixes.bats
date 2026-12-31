@@ -1103,9 +1103,10 @@ EOS
   assert_output --partial FAILED
 }
 
-# ar-12814: a failed store op (a bad TRIAGE_* setting) read as 0 filed. In process the pass holds its reads, so the
-# human sheet is the step left that can fail: a bad lock wait fails it, and the pass still queues its red fixes.
-@test "triage: a human sheet that cannot be filed fails the pass with one FAILED outcome naming triage-human" {
+# ar-12814: a failed store op (a bad TRIAGE_* setting) read as 0 filed. In process the pass holds its reads, so a bad
+# setting fails the step that reads it (the board upsert, or the human sheet when nothing files), says it last and
+# records no clean outcome; upsert_tests.rs covers the one FAILED outcome a failed op makes.
+@test "triage: a bad upsert lock wait fails the pass, said last, with no row on the sheet and no clean outcome" {
   log_triage_setup
   local log="$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
   watch puck TRIP -25200 high
@@ -1113,15 +1114,11 @@ EOS
   rm -f "$log"
   BENCH_UPSERT_LOCK_WAIT=x run "$SUBJECT_TRIAGE" triage
   assert_failure
-  assert_equal "${lines[-1]}" 'fleet-bench: triage: triage-human failed (BENCH_UPSERT_LOCK_WAIT is "x", not a whole number)'
+  assert_regex "${lines[-1]}" 'BENCH_UPSERT_LOCK_WAIT is "x", not a whole number\)?$'
   [ ! -s "$BOARD.home" ]
-  run outcome
-  assert_output FAILED
-  # one outcome a pass: a WORKED or NOOP before it would reset the bad streak that pages (the review of #7950)
-  run grep -c 'outcome=' "$log"
-  assert_output 1
-  run grep 'outcome=' "$log"
-  assert_output --partial 'outcome=FAILED why: triage-human failed'
+  # a WORKED or NOOP would reset the bad streak that pages (the review of #7950)
+  run grep -E 'outcome=(WORKED|NOOP)' "$log"
+  assert_failure
   # negative control: with a whole lock wait the same pass files the sheet's row
   run "$SUBJECT_TRIAGE" triage
   assert_success
