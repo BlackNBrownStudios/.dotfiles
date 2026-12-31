@@ -57,31 +57,7 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         return None;
     }
     let asks = root();
-    let first = key(e);
-    // the answer's resume item (ask-resume's `ask-resume-<id>`) still owes its gap while it is active
-    let resuming = |id: &str| {
-        sys::show(&format!("ask-resume-{}", id.to_lowercase())).is_some_and(|it| !closed(&it))
-    };
-    let (question, options, recommend, why, context, resume) = match prior(&asks, &first, &resuming)
-    {
-        Prior::None => {
-            let note = key_text(last, "note");
-            let (context, resume) = texts(e, &key_text(last, "slug"), &note);
-            let (rec, why) = recommend(&note, key_text(last, "status") == "ok");
-            let q = format!("{first} and no gap open: close it, refile its gaps, or drop it?");
-            (q, OPTIONS, rec, why, context, resume)
-        }
-        Prior::Carried(id, answer) => {
-            let again = again_key(e);
-            if asked(&asks, &again) {
-                return None;
-            }
-            let (context, resume) = again_texts(e, &id, &answer);
-            let q = format!("{again}: close it as it is or drop it?");
-            (q, AGAIN_OPTIONS, "", String::new(), context, resume)
-        }
-        Prior::Open => return None,
-    };
+    let (question, options, recommend, why, context, resume) = ask_of(e, last, &asks)?;
     let map = sys::map_path();
     let board = project_map::Registry::from_path(&map)
         .map(|reg| project_board(&reg, e.project).0)
@@ -118,6 +94,38 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         }
     }
 }
+
+/// What to ask about epic `e` whose last check `last` closed: its question, options, recommendation,
+/// why, context and resume ([`Prior`]), or None when its asks are spent or one is still owed.
+fn ask_of(e: &Epic, last: &Value, asks: &Path) -> Option<AskText> {
+    let first = key(e);
+    // the answer's resume item (ask-resume's `ask-resume-<id>`) still owes its gap while it is active
+    let resuming = |id: &str| {
+        sys::show(&format!("ask-resume-{}", id.to_lowercase())).is_some_and(|it| !closed(&it))
+    };
+    match prior(asks, &first, &resuming) {
+        Prior::None => {
+            let note = key_text(last, "note");
+            let (context, resume) = texts(e, &key_text(last, "slug"), &note);
+            let (rec, why) = recommend(&note, key_text(last, "status") == "ok");
+            let q = format!("{first} and no gap open: close it, refile its gaps, or drop it?");
+            Some((q, OPTIONS, rec, why, context, resume))
+        }
+        Prior::Carried(id, answer) => {
+            let again = again_key(e);
+            if asked(asks, &again) {
+                return None;
+            }
+            let (context, resume) = again_texts(e, &id, &answer);
+            let q = format!("{again}: close it as it is or drop it?");
+            Some((q, AGAIN_OPTIONS, "", String::new(), context, resume))
+        }
+        Prior::Open => None,
+    }
+}
+
+/// An ask's question, options, recommendation, why, context and resume.
+type AskText = (String, &'static str, &'static str, String, String, String);
 
 /// The last check closed: done, however it ended. A hand return counts: reconcile_epics re-queues a
 /// returned check while a try is left (epic_verify_slug), so one that reaches here has none left.
