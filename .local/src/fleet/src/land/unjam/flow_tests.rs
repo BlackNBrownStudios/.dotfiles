@@ -75,6 +75,8 @@ struct Repo {
     /// Each PR's own commits (one JSON object a line) and the files it changes, when not the plain default.
     commits: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, &'static str)>,
+    /// How many full runs passed on each PR's head, as the runs list's count reads.
+    full: Vec<(&'static str, &'static str)>,
     /// Each PR's queue entry reads in order: whether it is in the queue.
     queued: Vec<(&'static str, Vec<bool>)>,
     /// The place reads in order: who may bypass the ruleset, and the list of them.
@@ -96,6 +98,7 @@ impl Repo {
             prs: vec![("7", vec![Pr::of("7")]), ("8", vec![Pr::of("8")])],
             commits: vec![],
             files: vec![],
+            full: vec![],
             queued: vec![],
             place: FORCED.to_vec(),
             jobs: "",
@@ -128,6 +131,11 @@ impl Repo {
             s.ok(
                 &format!("pulls/{n}/files"),
                 files.map_or("docs/a.md", |(_, f)| *f),
+            );
+            let full = self.full.iter().find(|(m, _)| m == n);
+            s.ok(
+                &format!("tests.yml/runs?event=workflow_dispatch&status=success&head_sha=head{n}&"),
+                full.map_or("0", |(_, c)| *c),
             );
             let queued = self.queued.iter().find(|(m, _)| m == n);
             for q in queued.map_or(&vec![false], |(_, q)| q) {
@@ -436,6 +444,32 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
 }
 
 #[test]
+fn a_green_pr_that_changes_ci_stays_out_even_with_anyway_until_a_full_run_passed_on_its_head() {
+    let ci = |full| {
+        let mut r = Repo::new();
+        r.files = vec![("8", ".github/workflows/main-bins.yml")];
+        r.full = vec![("8", full)];
+        r
+    };
+    let s = ci("0").script();
+    assert_eq!(unjam(&["--anyway", "8"]), 1);
+    assert!(says(
+        &s,
+        "#8 pr 8: skipped, it changes CI (.github/workflows/main-bins.yml) and no full run passed on its head"
+    ));
+    assert!(steps(&s).is_empty());
+    drop(s);
+    let s = ci("1").script();
+    assert_eq!(unjam(&["8"]), 0);
+    assert_eq!(steps(&s), ["bypass on", "merge 8 sha=head8", "bypass off"]);
+    drop(s);
+    // An answer that is no count merges nothing.
+    let s = ci("").script();
+    assert_eq!(unjam(&["8"]), 1);
+    assert!(steps(&s).is_empty());
+}
+
+#[test]
 fn a_bypass_that_is_already_on_is_left_as_it_is_and_close_asks_before_it_removes_one_this_command_did_not_add(
 ) {
     let on = || {
@@ -517,6 +551,7 @@ fn a_head_that_moves_or_a_ci_change_whose_check_runs_again_after_it_was_shown_is
     };
     let mut r = Repo::new().pr("8", vec![Pr::of("8"), again]);
     r.files = vec![("8", "tests/run.sh")];
+    r.full = vec![("8", "1")];
     let s = r.script();
     assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
     assert!(said(&s, "#8 pr 8: ready"));

@@ -29,8 +29,10 @@ const ON: &str =
 const OFF: &str = r#"{"bypass_actors":[]}"#;
 const ADMIN_ROLE: f64 = 5.0; // mechanism: GitHub's id of the repository admin role, the actor in ON
 /// The most commits GitHub lists for a PR; a longer list is cut, so it does not say what the head merged in.
-/// What tests every PR: a red change here is never merged past its check.
+/// What tests every PR: a change here is never merged before the full suite passed on it.
 const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]; // mechanism: the repo layout
+/// The workflow whose run by hand is the full suite: a PR's own run of it tests a small fixed set.
+const SUITE: &str = "tests.yml"; // mechanism: the repo layout
 const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
 
@@ -464,6 +466,11 @@ impl Facts {
         let each = ".[] | .filename, (.previous_filename // empty)";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
         f.hold_ci(changes_ci(&ans));
+        if let (Some(what), false) = (&f.ci, f.ungated) {
+            if !full_run(at, &pr, &f.head)? {
+                f.never.push(format!("it changes CI ({what}) and no full run passed on its head, only the smaller set a PR runs: gh workflow run {SUITE} -R {} --ref <its branch>, and again once that is green", at.repo));
+            }
+        }
         Ok(f)
     }
 
@@ -553,8 +560,21 @@ fn passed(pr: &Value, name: &str) -> bool {
     })
 }
 
+/// Whether a full run of the suite, one started by hand, passed on HEAD.
+fn full_run(at: &Place, pr: &Pr, head: &str) -> Result<bool, String> {
+    let path = format!(
+        "repos/{}/actions/workflows/{SUITE}/runs?event=workflow_dispatch&status=success&head_sha={head}&per_page=1",
+        at.repo
+    );
+    let ans = gh_text(&strs(&["api", &path, "--jq", ".total_count"]), pr)?;
+    let n = ans.trim().parse::<u64>();
+    n.map(|n| n > 0)
+        .map_err(|_| "its full runs could not be counted".into())
+}
+
 /// The first of FILES, one path a line, that tests every other PR. Merging one red stops the queue for all of them
-/// (#7129, 2026-12-28), so its PR stays out until its required check passes, whatever the human says.
+/// (#7129, 2026-12-28), so its PR stays out until its required check passes, whatever the human says, and a full run
+/// too: #7656 was green on the set a PR runs and broke the queue's (2026-12-30).
 fn changes_ci(files: &str) -> Option<String> {
     let f = files
         .lines()
