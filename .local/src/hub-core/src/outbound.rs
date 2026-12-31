@@ -1,4 +1,4 @@
-//! The outbound ledger, kept after `mkt` was deleted (ar-11906): append-only events in
+//! The outbound ledger: append-only events in
 //! `~/.agent/outbound/<project>/<YYYY-MM>.jsonl`, folded by id into one item each. The Marketing tab lists them, and agent-web
 //! serves an ask's preview image only when it lies under this dir.
 
@@ -340,7 +340,7 @@ mod tests {
         );
     }
 
-    /// agent-web keeps Coverage, these items in it, across a restart (`warm::kept`, ar-8373).
+    /// agent-web keeps Coverage, these items in it, across a restart (`warm::kept`).
     #[test]
     fn the_items_read_back_from_a_kept_copy() {
         crate::assert_reads_back(&fold(&ledger()));

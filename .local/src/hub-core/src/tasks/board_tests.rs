@@ -222,7 +222,7 @@ fn a_row_in_waiting_is_in_open_when_an_agent_does_it_and_is_the_human_s_later_wh
     assert!(rows[1].held() && !rows[0].held());
 }
 
-// P8 (ar-12398): a split request says where its work went, as binks ar-3014 under bk-315 did.
+// A split request says where its work went, as `ar-3014` under `bk-315` does.
 #[test]
 fn a_split_row_names_each_open_row_under_it_and_what_that_waits_on() {
     let row = |id: &str, tags: &[&str], g: Row| Row {
