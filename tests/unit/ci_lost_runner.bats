@@ -4,7 +4,7 @@
 # answer are fixed: a reboot while the job ran (also behind a later one), a machine that stayed up, a boot
 # after the job ended (its machine down before the end, after it, or not read), a code red (the negative control: no line), a runner no series names, a missing
 # boot, an unnamed runner, an unread job, and Prometheus down. boots.last answers the last-boot query,
-# boots.first the first-boot-since-the-start one and boots.down the last minute the old boot was seen.
+# boots.first the first-boot-since-the-start one and boots.down the last scrape of the old boot.
 
 setup() {
   load '../vendor/bats-support/load'

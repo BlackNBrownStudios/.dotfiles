@@ -9,7 +9,7 @@
 //! is its pod's), else the host `github_runner_state` gives the runner; its boot is
 //! `node_boot_time_seconds`, by host or by node name. The first boot since the job started, when it
 //! came before the job ended, is the reboot that cut it; so is a later boot whose machine was last
-//! seen up (its old boot's last minute) before the job ended, since GitHub ends a lost job minutes
+//! seen up (its old boot's last scrape) before the job ended, since GitHub ends a lost job minutes
 //! after the runner goes quiet (ms-a2, 2026-12-30: down 20:14, job ended 20:23, booted 20:24 UTC, a
 //! house power cut; ar-12615). A last boot before the start says the machine stayed up and the
 //! runner went. `LOST_RUNNER_RE` is a POSIX ERE (no `\d`, `\s` or `(?i)`). `<owner/repo>` may be gh's `{owner}/{repo}`; a job id of `-`
@@ -129,7 +129,7 @@ fn machine(runner: &str) -> Option<String> {
     )
 }
 
-/// `machine`'s epoch in an answer of epochs (a boot, a last-seen minute): the latest of its
+/// `machine`'s epoch in an answer of epochs (a boot, a last scrape): the latest of its
 /// series, None for none.
 fn epoch_of(answer: &str, machine: &str) -> Option<i64> {
     let v = json::parse(answer)?;
@@ -210,10 +210,11 @@ fn verdict(head: &str, m: &str, boot: i64, [started, ended]: [&str; 2], now: i64
         ),
         // GitHub ends a lost job minutes after its runner goes quiet, so a boot after the end can
         // still be the reboot that cut it: what decides is when the machine went down, the last
-        // minute its old boot was seen.
+        // scrape of its old boot. `timestamp` takes the bare selector, since on an expression it
+        // gives the step time, which a lookback tail pushes past the real scrape.
         (Some(first), Some(end)) if first > end => {
             let q = format!(
-                "max by (host, nodename) (max_over_time(timestamp(({BOOT_SERIES}) < {first})[{}s:1m]))",
+                "max by (host, nodename) (max_over_time((timestamp(node_boot_time_seconds) and node_boot_time_seconds < {first})[{}s:1m]) * on (instance) group_left (host) cc:host_instance * on (instance) group_left (nodename) node_uname_info)",
                 now - start + 60
             );
             let down = prom::q(&q, None).ok().and_then(|a| epoch_of(&a, m));
@@ -226,8 +227,8 @@ fn verdict(head: &str, m: &str, boot: i64, [started, ended]: [&str; 2], now: i64
     }
 }
 
-/// The verdict on a machine that first booted after the job ended, from `down`, the last minute
-/// its old boot was seen: down before the end, the outage cut the job.
+/// The verdict on a machine that first booted after the job ended, from `down`, the last scrape
+/// of its old boot: down before the end, the outage cut the job.
 fn down_verdict(head: &str, m: &str, first: i64, down: Option<i64>, end: i64, now: i64) -> String {
     match down {
         Some(d) if d < end => format!(
