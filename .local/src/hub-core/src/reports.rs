@@ -189,8 +189,8 @@ pub struct View {
     pub date: String,
     pub tiles: Vec<Tile>,
     pub sections: Vec<Section>,
-    /// `2 unread moved to archive`: unread reports past the stream's week; empty with none.
-    pub moved: Shown,
+    /// How many unread reports left the stream's week for the archive: a tile on the web.
+    pub moved: usize,
     pub archive: Vec<Day>,
     /// Archive days past [`ARCHIVE_DAYS`], left out.
     pub older_days: usize,
@@ -356,11 +356,7 @@ pub fn build(all: &[Entry], today: &str) -> View {
             section("digests", "Digests", true, digests),
             section("captures", "Your notes", true, captures),
         ],
-        moved: if moved == 0 {
-            Shown::default()
-        } else {
-            Shown::note(&format!("{moved} unread moved to archive"))
-        },
+        moved,
         archive,
         older_days,
         unread,
@@ -546,7 +542,7 @@ mod tests {
         );
         assert_eq!(v.tiles[1].level, "warn");
         // An unread report past the week leaves the stream with a count line, never piles up.
-        assert_eq!(v.moved, "1 unread moved to archive");
+        assert_eq!(v.moved, 1);
         // A past day's digest is archived under its day, beside the reports that left the stream.
         assert_eq!(v.archive.len(), 2);
         assert_eq!(v.archive[0].date, "2026-11-23");
@@ -573,7 +569,7 @@ mod tests {
         let v = build(&rows, TODAY);
         assert_eq!(v.archive.len(), ARCHIVE_DAYS);
         assert_eq!(v.older_days, 3);
-        assert!(v.moved.is_empty());
+        assert_eq!(v.moved, 0);
     }
 
     #[test]

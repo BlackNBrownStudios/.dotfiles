@@ -1040,7 +1040,7 @@ const reportArchive = Array.from({ length: 7 }, (_, d) => {
   const date = dayOf(1440 * (d + 1));
   return [0, 1, 2].map((i) => reportRow(d * 3 + i, date, i ? "read" : "unread"));
 }).flat();
-const reports = { today: REPORT_TODAY, moved: shown("note", "2 unread moved to archive"), unread: 4 };
+const reports = { today: REPORT_TODAY, moved: 2, unread: 4 };
 const reportsToday = reportList([
   ...[0, 1].map((i) => reportRow(i, REPORT_TODAY, "needs you")),
   ...[2, 3, 4, 5, 6].map((i) => reportRow(i, REPORT_TODAY, i < 4 ? "unread" : "read")),
