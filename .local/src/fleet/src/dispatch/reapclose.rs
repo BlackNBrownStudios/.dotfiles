@@ -18,7 +18,7 @@ use super::stuck::reap_stuck;
 use super::sys::{self, forge_pr, logline, pr_dir};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::kept::Call;
-use crate::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};
+use crate::queue::redclose::{self, json_error_row, json_watch, sentinel_state, watch_close_held};
 use fleet_base::call::need;
 use fleet_base::ere::{Ere, Grep};
 use fleet_base::json::{self, Value};
@@ -228,7 +228,15 @@ fn held_for_watch(dir: &Path, slug: &str, it: &Value) -> bool {
     else {
         return false;
     };
-    json_watch(it).is_some_and(|w| watch_close_held(&redclose::Real, &sentinel_state(), &w, epoch))
+    json_watch(it).is_some_and(|w| {
+        watch_close_held(
+            &redclose::Real,
+            &sentinel_state(),
+            &w,
+            epoch,
+            json_error_row(it),
+        )
+    })
 }
 
 /// reap_red_causes: this pass's red causes list (`$DIR/red-causes`) when the item's close reads one, for its

@@ -252,7 +252,7 @@ fn watch_gate(
         )));
         return (None, said);
     }
-    let error_row = is_error_key(&json_red(item).1);
+    let error_row = json_error_row(item);
     match probe(
         p,
         if pr.is_empty() { "recheck" } else { "resolve" },
@@ -612,6 +612,12 @@ pub(crate) fn json_watch(item: &Value) -> Option<String> {
     item_watch(&tags, &title)
 }
 
+/// json_error_row: whether a queue item JSON is a watch's ERROR row (`check(watch): <w> errored since`), whose red is
+/// the probe failing to run, so a TRIP no longer holds its close (ar-12848).
+pub(crate) fn json_error_row(item: &Value) -> bool {
+    is_error_key(&json_red(item).1)
+}
+
 /// A queue item JSON's tags, and its title or else its task's first line: what item_watch reads.
 fn json_red(item: &Value) -> (String, String) {
     let tags = text(item, "tags");
@@ -643,14 +649,22 @@ pub(crate) fn sentinel_state() -> PathBuf {
 }
 
 /// watch_close_held: true while watch `w` would refuse its red item's close: its state reads TRIP or ERROR (a probe
-/// that errors refuses it too), from a run at or after `epoch` when one is given, and triage routes it to neither
+/// that errors refuses it too; for an `error_row` item, ERROR alone, as probe reads it), from a run at or after `epoch` when one is given, and triage routes it to neither
 /// `alert` nor `owned:` and no owner holds it in quarantine. A trip older than `epoch` is the one a fix already
 /// answered.
-pub(crate) fn watch_close_held(p: &dyn Progs, st: &Path, w: &str, epoch: &str) -> bool {
+pub(crate) fn watch_close_held(
+    p: &dyn Progs,
+    st: &Path,
+    w: &str,
+    epoch: &str,
+    error_row: bool,
+) -> bool {
     let read =
         |ext: &str| std::fs::read_to_string(st.join(format!("{w}.{ext}"))).unwrap_or_default();
-    if !matches!(read("state").trim_end_matches('\n'), "TRIP" | "ERROR") {
-        return false;
+    match read("state").trim_end_matches('\n') {
+        "ERROR" => {}
+        "TRIP" if !error_row => {}
+        _ => return false,
     }
     if !epoch.is_empty() {
         let num = |s: &str| {
@@ -1375,25 +1389,30 @@ mod tests {
     fn a_tripped_or_erroring_watch_holds_the_close_unless_routed_or_quarantined() {
         let none = fake(&[], &[]);
         let trip = state_dir("trip", "TRIP", None);
-        assert!(watch_close_held(&none, &trip, "qa", ""));
+        assert!(watch_close_held(&none, &trip, "qa", "", false));
         let error = state_dir("error", "ERROR", None);
-        assert!(watch_close_held(&none, &error, "qa", ""));
+        assert!(watch_close_held(&none, &error, "qa", "", false));
         let ok = state_dir("ok", "OK", None);
         let quiet = fake(&[], &[]);
-        assert!(!watch_close_held(&quiet, &ok, "qa", ""));
+        assert!(!watch_close_held(&quiet, &ok, "qa", "", false));
         assert!(quiet.calls.borrow().is_empty(), "an OK state costs no call");
-        assert!(!watch_close_held(&none, &trip, "other", ""));
+        assert!(!watch_close_held(&none, &trip, "other", "", false));
+        assert!(
+            !watch_close_held(&none, &trip, "qa", "", true),
+            "an error row's probe that runs and trips holds nothing"
+        );
+        assert!(watch_close_held(&none, &error, "qa", "", true));
         let routed = fake(&[], &[("--route", 0, "watch qa\talert")]);
-        assert!(!watch_close_held(&routed, &trip, "qa", ""));
+        assert!(!watch_close_held(&routed, &trip, "qa", "", false));
         let unrouted = fake(&[], &[("--route", 0, "watch qa\tqueue")]);
-        assert!(watch_close_held(&unrouted, &trip, "qa", ""));
+        assert!(watch_close_held(&unrouted, &trip, "qa", "", false));
         let held = fake(&[], &[("quarantined", 0, "qa\t2026-12-30\tagent-3\twhy")]);
-        assert!(!watch_close_held(&held, &trip, "qa", ""));
+        assert!(!watch_close_held(&held, &trip, "qa", "", false));
         let ownerless = fake(&[], &[("quarantined", 0, "qa\t2026-12-30\t-\twhy")]);
-        assert!(watch_close_held(&ownerless, &trip, "qa", ""));
+        assert!(watch_close_held(&ownerless, &trip, "qa", "", false));
         // A quarantine list the loop could not read holds nothing back: the close stays held.
         let unread = fake(&[], &[("quarantined", 1, "qa\t2026-12-30\tagent-3\twhy")]);
-        assert!(watch_close_held(&unread, &trip, "qa", ""));
+        assert!(watch_close_held(&unread, &trip, "qa", "", false));
         for d in [trip, error, ok] {
             std::fs::remove_dir_all(d).unwrap();
         }
@@ -1403,12 +1422,12 @@ mod tests {
     fn with_an_epoch_only_a_reading_at_or_after_it_holds() {
         let none = fake(&[], &[]);
         let d = state_dir("epoch", "TRIP", Some("200"));
-        assert!(watch_close_held(&none, &d, "qa", "200"));
-        assert!(watch_close_held(&none, &d, "qa", "150"));
-        assert!(!watch_close_held(&none, &d, "qa", "201"));
-        assert!(!watch_close_held(&none, &d, "qa", "x1"));
+        assert!(watch_close_held(&none, &d, "qa", "200", false));
+        assert!(watch_close_held(&none, &d, "qa", "150", false));
+        assert!(!watch_close_held(&none, &d, "qa", "201", false));
+        assert!(!watch_close_held(&none, &d, "qa", "x1", false));
         let unread = state_dir("unread", "TRIP", None);
-        assert!(!watch_close_held(&none, &unread, "qa", "1"));
+        assert!(!watch_close_held(&none, &unread, "qa", "1", false));
         for d in [d, unread] {
             std::fs::remove_dir_all(d).unwrap();
         }

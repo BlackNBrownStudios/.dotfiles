@@ -234,7 +234,7 @@ fn edited_with(
 }
 
 /// watch_wait_text: the blocker text `text` with each "its item <slug> is still open with every
-/// phase done or queued" reworded to "waits until watch <w> reads OK" when that item of the row's
+/// phase done or queued" reworded to "waits until watch <w> reads OK" ("runs again" for a watch's ERROR row) when that item of the row's
 /// own (`item_of` reads `own:<slug>,...`) is a red item for Sentinel watch `w` (its running JSON
 /// line in `items` with a PR) whose close the watch still holds (redclose::watch_close_held, the
 /// state under `st`). Its fix merged, so the item waits on the watch, not on the session.
@@ -266,11 +266,13 @@ pub(crate) fn watch_wait_text(
         else {
             continue;
         };
-        if !redclose::watch_close_held(progs, st, &w, "") {
+        let error_row = running.as_ref().is_some_and(redclose::json_error_row);
+        if !redclose::watch_close_held(progs, st, &w, "", error_row) {
             continue;
         }
+        let until = if error_row { "runs again" } else { "reads OK" };
         let waits =
-            format!("its item {s} waits until watch {w} reads OK, every phase done or queued");
+            format!("its item {s} waits until watch {w} {until}, every phase done or queued");
         text = text.replace(&held, &waits);
     }
     text
