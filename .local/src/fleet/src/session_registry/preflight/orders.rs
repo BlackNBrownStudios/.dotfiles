@@ -33,7 +33,7 @@ fn line(l: &str, now: i64) -> Option<String> {
     let rest = l.trim().strip_prefix("- until ")?;
     let (until, text) = rest.split_once('|').unwrap_or(("", rest));
     let (until, text) = (until.trim(), cut(text.trim()));
-    match crate::clock::stamp_epoch(until) {
+    match fleet_base::clock::stamp_epoch(until) {
         Some(end) if end <= now => None,
         Some(_) => Some(format!("until {until}: {text}")),
         None => Some(format!("(unreadable end time '{until}') {text}")),
