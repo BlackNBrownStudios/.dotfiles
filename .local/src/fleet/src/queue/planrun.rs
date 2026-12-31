@@ -971,13 +971,18 @@ impl<'a> Run<'a> {
     pub(super) fn run(&mut self) -> R<()> {
         self.load()?;
         self.scan()?;
-        self.narrow_rows()?;
-        self.landed()?;
-        // An add that stops part way has filed the phases before it: their lines name their rows too.
-        let queued = self.queue();
-        self.stamp();
+        self.narrow_rows();
+        let mut queued = self.landed();
+        if queued.is_ok() {
+            // An add that stops part way has filed the phases before it: their lines name their rows too.
+            queued = self.queue();
+            self.stamp();
+        }
+        // A split row's brief is rewritten last, so a waiter its gates missed is seen by the next add (ar-12634).
+        let keep = self.gate_split_waiters();
+        let narrowed = self.write_narrows(&keep);
         queued?;
-        self.gate_split_waiters();
+        narrowed?;
         self.start()
     }
 }

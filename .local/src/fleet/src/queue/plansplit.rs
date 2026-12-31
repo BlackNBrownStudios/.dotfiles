@@ -3,13 +3,14 @@
 //! filed for, so `add --plan` gates it on the rows of the other parts too; the plan's own phases need none,
 //! since their `(after ...)` words gate them. Open or running, the split row closes on its part alone. Why:
 //! ar-10849 (P239) was split into P239a-f while it ran; ar-12456, gated on it from outside the plan, was
-//! released when it closed on P239a and ran before P239f landed (ar-12634).
+//! released when it closed on P239a and ran before P239f landed (ar-12634). A split row keeps its old brief
+//! until each of its waiters is gated, so a later add still sees the split ([`Run::write_narrows`]).
 
 use super::plan::Label;
 use super::planhold::word_in;
 use super::planrun::Run;
 use crate::json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// One open phase group as the add filed it: its phases and its board row, none while it has no row yet.
 struct Part<'a> {
@@ -138,10 +139,14 @@ fn waiters(
 
 impl Run<'_> {
     /// add_plan_split_waiters: gate each open board row outside the plan that waits on a split row on the
-    /// rows of the parts it no longer holds ([`waiters`]). A gate that fails, or a part with no row yet, is
-    /// said with what to do by hand, never a failed add: the phases are filed.
-    pub(super) fn gate_split_waiters(&self) {
-        let Some(board) = &self.board else { return };
+    /// rows of the parts it no longer holds ([`waiters`]). The split rows a waiter is not wholly gated for
+    /// (a gate that failed, a part with no row yet) come back, so their briefs stay unsplit and the next add
+    /// finds them again: the narrowed brief is what tells a later add the row was split.
+    pub(super) fn gate_split_waiters(&self) -> HashSet<String> {
+        let mut keep = HashSet::new();
+        let Some(board) = &self.board else {
+            return keep;
+        };
         let parts: Vec<Part> = self
             .rows
             .iter()
@@ -159,9 +164,10 @@ impl Run<'_> {
             );
             if !w.rowless.is_empty() {
                 eprintln!(
-                    "agent-queue: {why} is not gated on phase(s) {}, which have no board row yet: gate it on each once it has one",
+                    "agent-queue: {why} is not gated on phase(s) {}, which have no board row yet",
                     w.rowless.join(" ")
                 );
+                keep.insert(w.split.clone());
             }
             if w.add.is_empty() {
                 continue;
@@ -181,8 +187,10 @@ impl Run<'_> {
                     "agent-queue: {why} is not gated on {}: {hint}",
                     w.add.join(" ")
                 );
+                keep.insert(w.split);
             }
         }
+        keep
     }
 }
 
