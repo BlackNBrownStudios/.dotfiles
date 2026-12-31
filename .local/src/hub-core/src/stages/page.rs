@@ -29,8 +29,47 @@ const STAGE_TAB: &str = "stage";
 /// Projects by stage under `view`, failing first.
 pub fn projects_page(l: &Ladder, view: &View) -> Section {
     let (shown, t) = view.summary(&l.projects);
+    let empty = if l.projects_says.is_empty() {
+        "No project is at dev or later."
+    } else {
+        l.projects_says.full()
+    };
+    Section {
+        id: "stages",
+        head: None,
+        parts: vec![
+            Part::Tiles { tiles: tiles(l) },
+            Part::labelled("Read from", doc_name(), Tone::Plain),
+            Part::table(Table {
+                pre: PROJECTS_PRE,
+                id: PROJECTS_ID,
+                hint: PROJECTS_HINT,
+                head: Some(Head {
+                    count: Some(t.count()),
+                    ..Head::new(
+                        "Projects by stage",
+                        if l.failing > 0 {
+                            Tone::Bad
+                        } else {
+                            Tone::Plain
+                        },
+                        None,
+                    )
+                }),
+                cols: project_cols(),
+                rows: shown.into_iter().map(project_row).collect(),
+                empty: Some(Shown::note_kept(empty)),
+                view: Some(t),
+                ..Table::default()
+            }),
+        ],
+    }
+}
+
+/// The gate, the filer (linking its schedule) and the kinds, each a state tile.
+fn tiles(l: &Ladder) -> Vec<Tile> {
     let filer = Link::to(Kind::Schedule, "project-index").href();
-    let tiles = vec![
+    vec![
         Tile::state(
             vocab::tile("gate"),
             l.gate_level.into(),
@@ -49,50 +88,20 @@ pub fn projects_page(l: &Ladder, view: &View) -> Section {
             l.kinds_says.full(),
             None,
         ),
-    ];
-    let empty = if l.projects_says.is_empty() {
-        "No project is at dev or later."
-    } else {
-        l.projects_says.full()
-    };
-    Section {
-        id: "stages",
-        head: None,
-        parts: vec![
-            Part::Tiles { tiles },
-            Part::labelled("Read from", doc_name(), Tone::Plain),
-            Part::table(Table {
-                pre: PROJECTS_PRE,
-                id: PROJECTS_ID,
-                hint: PROJECTS_HINT,
-                head: Some(Head {
-                    count: Some(t.count()),
-                    ..Head::new(
-                        "Projects by stage",
-                        if l.failing > 0 {
-                            Tone::Bad
-                        } else {
-                            Tone::Plain
-                        },
-                        None,
-                    )
-                }),
-                cols: vec![
-                    Col::new("project", "project", false, 0).capped(28),
-                    Col::new("type", "type", false, 6),
-                    Col::new("stage", "stage", false, 2),
-                    Col::new("next", "next", false, 4),
-                    Col::new("met", "met", true, 3),
-                    Col::new("failing", "failing", true, 1),
-                    Col::new("filed", "filed", true, 5),
-                ],
-                rows: shown.into_iter().map(project_row).collect(),
-                empty: Some(Shown::note_kept(empty)),
-                view: Some(t),
-                ..Table::default()
-            }),
-        ],
-    }
+    ]
+}
+
+/// Projects by stage's columns, the name kept longest on a narrow screen.
+fn project_cols() -> Vec<Col> {
+    vec![
+        Col::new("project", "project", false, 0).capped(28),
+        Col::new("type", "type", false, 6),
+        Col::new("stage", "stage", false, 2),
+        Col::new("next", "next", false, 4),
+        Col::new("met", "met", true, 3),
+        Col::new("failing", "failing", true, 1),
+        Col::new("filed", "filed", true, 5),
+    ]
 }
 
 /// A project: its name opens its Stage page, then its target stage's counts. A check that could

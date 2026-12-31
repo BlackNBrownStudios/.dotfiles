@@ -246,7 +246,13 @@ mod tests {
             "the cursor is on the first project: {}",
             t[at]
         );
-        // Coverage with the keys: the cursor moves under its head, past the Ladder's lines.
+    }
+
+    #[test]
+    fn coverage_with_the_keys_has_the_cursor_and_nothing_read_says_reading() {
+        let p = Palette::default();
+        let cov = crate::coveragetab::tests::coverage();
+        // The cursor moves under Coverage's head, past the Ladder's lines.
         let pv = ProjView {
             cfocus: true,
             ..Default::default()
