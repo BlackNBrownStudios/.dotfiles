@@ -503,7 +503,7 @@ fn session_recommend(p: &Post) -> Res<()> {
     if open {
         return Ok(());
     }
-    no("agent-ask post: no ask filed: it has options and no --recommend, so neither the judge nor the daily batch can settle it and the human answers it one reply at a time. Name the option you would pick with --recommend <option> --why \"<one sentence>\". Only a choice of the human's taste or a fact only they hold goes without one: --no-recommend taste|knowledge.", EX_BAD_CALL)
+    no("agent-ask post: no ask filed: it has options (a gate's default approve|hold counts) and no --recommend, so neither the judge nor the daily batch can settle it and the human answers it one reply at a time. Name the option you would pick with --recommend <option> --why \"<one sentence>\". Only a choice of the human's taste or a fact only they hold goes without one: --no-recommend taste|knowledge.", EX_BAD_CALL)
 }
 
 /// A session's approval names why it is the human's: a `capability: <key>` of its context that is
