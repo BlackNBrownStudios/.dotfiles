@@ -305,7 +305,7 @@ fn parity_checkout(d: &Path) -> String {
 /// built, ar-11863), so each rule must answer as the Rust does over one fixture.
 #[test]
 fn the_bootstrap_crate_links_answer_as_stow_rs_does() {
-    use super::stow::{crate_link_builds, crate_links, crate_links_at, is_crate_link};
+    use super::stow::{crate_link_builds, is_crate_link};
     let d = std::env::temp_dir().join(format!("deploy-parity-crate-{}", std::process::id()));
     let c = parity_checkout(&d);
     let lib = "crate-links.sh";
@@ -342,6 +342,17 @@ fn the_bootstrap_crate_links_answer_as_stow_rs_does() {
         let (ok, out) = bash_rule(lib, "bin_crate", &[&c, b]);
         assert_eq!(ok.then_some(out), bin_crate(&c, b), "bin_crate {b}");
     }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Parity: crate-links.sh's crate_links and crate_links_at list what stow.rs's do, the links on disk
+/// and the links a rev tracks once the checkout's own are gone.
+#[test]
+fn the_bootstrap_crate_link_lists_answer_as_stow_rs_does() {
+    use super::stow::{crate_links, crate_links_at};
+    let d = std::env::temp_dir().join(format!("deploy-parity-lists-{}", std::process::id()));
+    let c = parity_checkout(&d);
+    let lib = "crate-links.sh";
     let lines = |v: Vec<(String, std::path::PathBuf)>| {
         v.iter()
             .map(|(n, p)| format!("{n}\t{}", p.display()))
