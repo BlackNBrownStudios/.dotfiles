@@ -293,7 +293,7 @@ pub fn site_name(site: Option<&crate::sites::Site>) -> String {
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
-/// `aria-current` (web-kit README, Site switcher). Its name is the `layout::SITES` title, so the
+/// `aria-current` (web-kit CONTRACT.md, Site switcher). Its name is the `layout::SITES` title, so the
 /// front reads Overview, not the brand.
 fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
     let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
@@ -810,6 +810,11 @@ mod tests {
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
+            (
+                "triage.js",
+                "TRI_TRACE_DAYS",
+                hub_core::intake_trace::DAYS_MAX.to_string(),
+            ),
         ]
         .into_iter()
         .chain(layout_consts())

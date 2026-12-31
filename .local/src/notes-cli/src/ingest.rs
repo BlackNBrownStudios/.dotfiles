@@ -329,7 +329,8 @@ fn lines_to_import<'a>(
 pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String>)> {
     let path = path(p);
     let _one_writer = lock(&path)?;
-    let have_text = fs::read_to_string(&path).unwrap_or_default();
+    // Only a missing record is empty: an unreadable one read as empty takes every line again.
+    let have_text = agent_core::files::read_or_empty(&path)?;
     let have: std::collections::HashSet<&str> = have_text.lines().collect();
     let (take, newest) = lines_to_import(&have, input);
     if take.is_empty() {
@@ -412,10 +413,13 @@ fn catch_up_at(have: &str, take: &[&str]) -> Option<usize> {
 /// imported line older than its offset is still read. Written under the record's lock.
 fn rewound(path: &std::path::Path, at: usize) -> std::io::Result<()> {
     let mark = path.with_extension("rewound");
-    let was = fs::read_to_string(&mark)
-        .ok()
-        .and_then(|s| s.trim().parse::<usize>().ok());
-    let at = was.map_or(at, |w| w.min(at));
+    // A mark that does not read or parse is 0, the whole record re-read: kept as `at` it could raise a
+    // lower mark it hid and lose lines, and an error would leave it unhealed and stop every import.
+    let at = match agent_core::files::read_or_empty(&mark) {
+        Ok(s) if s.is_empty() => at,
+        Ok(s) => s.trim().parse::<usize>().map_or(0, |w| w.min(at)),
+        Err(_) => 0,
+    };
     crate::md::write_atomic(&mark, &format!("{at}\n")).map_err(std::io::Error::other)
 }
 
@@ -523,20 +527,56 @@ pub struct Reject {
     pub reject: &'static str,
 }
 
+/// The record's bytes: none when there is no record; any other failure is the error.
+fn record_bytes(p: &Profile) -> std::io::Result<Vec<u8>> {
+    match fs::read(path(p)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        r => r,
+    }
+}
+
+/// Each line of `bytes`, `Err` holding a line that is not UTF-8, so one bad byte costs its line
+/// and not the record.
+fn record_lines(bytes: &[u8]) -> impl Iterator<Item = Result<&str, std::borrow::Cow<'_, str>>> {
+    bytes
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| std::str::from_utf8(l).map_err(|_| String::from_utf8_lossy(l)))
+}
+
 /// The record's lines that `keep` picks, as events, and the ones that do not read.
 fn read(p: &Profile, keep: impl Fn(&str) -> bool) -> (Vec<Event>, Vec<Reject>) {
     let (mut events, mut rejects) = (vec![], vec![]);
-    let text = fs::read_to_string(path(p)).unwrap_or_default();
-    for l in text.lines().filter(|l| keep(l)) {
+    // A record that does not read is one reject `notes log` shows, and a line on stderr for the
+    // callers that keep only events: silence would read as a quiet record.
+    let bytes = record_bytes(p).unwrap_or_else(|e| {
+        let text = format!("{}: {e}", path(p).display());
+        eprintln!("notes: the record does not read: {text}");
+        rejects.push(Reject {
+            ts: String::new(),
+            text,
+            reject: "a record that does not read",
+        });
+        vec![]
+    });
+    for line in record_lines(&bytes) {
+        let (l, reject) = match &line {
+            Ok(l) => (*l, "a record line that does not read as an event"),
+            Err(l) => (l.as_ref(), "a record line that is not UTF-8"),
+        };
+        if !keep(l) {
+            continue;
+        }
+        // A line made UTF-8 by replacement is no event even when it parses as one.
         match serde_json::from_str::<Event>(l) {
-            Ok(e) => events.push(e),
-            Err(_) => rejects.push(Reject {
+            Ok(e) if line.is_ok() => events.push(e),
+            _ => rejects.push(Reject {
                 ts: events
                     .last()
                     .map(|e: &Event| e.ts.clone())
                     .unwrap_or_default(),
                 text: l.to_string(),
-                reject: "a record line that does not read as an event",
+                reject,
             }),
         }
     }
@@ -679,9 +719,11 @@ fn add_elsewhere(
     // `ts` is its writer's zone and the ledger picks it by its local day (`intake_ledger::others`).
     let one = chrono::Duration::days(1);
     let (lo, hi) = ((from - one).to_string(), (to + one).to_string());
-    let text = fs::read_to_string(path(p)).unwrap_or_default();
-    let held: std::collections::HashSet<&str> = text
-        .lines()
+    // The bytes `read` took: a line it could not take is in no event, so its ledger copy is added;
+    // a record that does not read gave no events, so every ledger line is new to them.
+    let bytes = record_bytes(p).unwrap_or_default();
+    let held: std::collections::HashSet<&str> = record_lines(&bytes)
+        .filter_map(Result::ok)
         .filter(|l| l.get(7..17).is_some_and(|d| d >= &lo[..] && d <= &hi[..]))
         .collect();
     let before = events.len();
@@ -838,6 +880,64 @@ pub fn row_words(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One byte that is not UTF-8 in the record: an import stops with the record as it was, since
+    /// read as empty it would add every line a second time; a reader skips that line, reports it
+    /// and reads the rest.
+    #[test]
+    fn a_bad_byte_in_the_record_stops_an_import_and_costs_a_reader_one_line() {
+        let dir = std::env::temp_dir().join(format!("ingest-bad-byte-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        let ev = Event::new("filed", "outbox", "nc", "a row");
+        record(&p, &ev);
+        let mut bad = format!("{{\"ts\":\"{}\",\"text\":\"caf", ev.ts).into_bytes();
+        bad.extend(b"\xe9\"}\n");
+        fs::OpenOptions::new()
+            .append(true)
+            .open(path(&p))
+            .unwrap()
+            .write_all(&bad)
+            .unwrap();
+        record(&p, &Event::new("filed", "outbox", "nc", "after it"));
+        let before = fs::read(path(&p)).unwrap();
+        let line = String::from_utf8_lossy(&before)
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        let err = import(&p, &format!("{line}\n")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(fs::read(path(&p)).unwrap(), before, "nothing added twice");
+        let (events, rejects) = read_since(&p, 1);
+        let texts: Vec<&str> = events.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["a row", "after it"]);
+        assert_eq!(rejects.len(), 1);
+        assert_eq!(rejects[0].reject, "a record line that is not UTF-8");
+        assert_eq!(rejects[0].ts, ev.ts, "dated by the event before it");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A rewind mark that does not read heals to 0, a whole re-read, and never stops the import.
+    #[test]
+    fn a_bad_rewind_mark_heals_to_zero() {
+        let dir = std::env::temp_dir().join(format!("ingest-bad-mark-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let record = dir.join("ingest.jsonl");
+        let mark = record.with_extension("rewound");
+        rewound(&record, 50).unwrap();
+        rewound(&record, 80).unwrap();
+        assert_eq!(
+            fs::read_to_string(&mark).unwrap(),
+            "50\n",
+            "the lowest kept"
+        );
+        fs::write(&mark, b"4\xff\n").unwrap();
+        rewound(&record, 50).unwrap();
+        assert_eq!(fs::read_to_string(&mark).unwrap(), "0\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn an_import_takes_every_line_it_lacks_row_writes_too_and_reports_the_newest_instant() {

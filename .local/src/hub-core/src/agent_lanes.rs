@@ -96,7 +96,6 @@ impl Row for Lane {
     const GLANCE: &'static [&'static str] = &["harness", "landed"];
     const LEGEND: &'static [(&'static str, &'static str)] =
         &[("work", "has done queue items in fleet-bench's window")];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[];
 
     fn val(&self, col: &str) -> Val {
         let n = |v: Option<u64>| Val::from(v.map(|n| n as f64));
