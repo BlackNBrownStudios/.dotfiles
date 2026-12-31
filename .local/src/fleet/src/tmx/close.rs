@@ -69,7 +69,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{calls::Script, write, Scratch};
+    use fleet_base::test_util::{calls::Script, write, Scratch};
 
     fn world(s: &Script, d: &Scratch) {
         s.env("TMUX_SERVERS_DIR", &d.0.display().to_string());

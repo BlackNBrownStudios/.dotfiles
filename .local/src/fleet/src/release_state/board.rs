@@ -5,7 +5,7 @@ use agent_core::fmt::plural;
 
 use super::facts;
 use super::verbs::CHANGELOG_LINES;
-use crate::json::{parse, Value};
+use fleet_base::json::{parse, Value};
 
 /// What a project's board says it shipped, newest first.
 pub(super) struct Shipped(Vec<Value>);

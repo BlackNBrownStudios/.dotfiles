@@ -7,8 +7,8 @@ use super::vals::round1;
 use super::watch;
 pub use crate::bench_store::findings::{kpi_limits, open, stale, Limits, DEFAULTS};
 use crate::bench_store::findings::{newest_each, num_of, vs_num};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
 
 /// jq's `tonumber` on a string: `None` where it fails (a space, a hex, a word other than inf or
@@ -431,8 +431,8 @@ fn pinned(p: &Pool) -> bool {
 fn pool_numbers(p: &Pool) -> Value {
     let mut n = Value::obj(vec![
         ("waiting", Value::Num(p.waiting)),
-        ("busy", crate::json::num_or_null(p.k.u)),
-        ("slots", crate::json::num_or_null(p.k.s)),
+        ("busy", fleet_base::json::num_or_null(p.k.u)),
+        ("slots", fleet_base::json::num_or_null(p.k.s)),
         ("oldest_s", Value::Num(p.wait)),
     ]);
     if p.ms.is_some() {
@@ -441,14 +441,14 @@ fn pool_numbers(p: &Pool) -> Value {
         } else {
             ("pool_busy", "pool_slots")
         };
-        n.put(bk, crate::json::num_or_null(p.own.u));
-        n.put(sk, crate::json::num_or_null(p.own.s));
+        n.put(bk, fleet_base::json::num_or_null(p.own.u));
+        n.put(sk, fleet_base::json::num_or_null(p.own.s));
         n.put("labels", p.want.clone().map_or(Value::Null, Value::Str));
-        n.put("runners", crate::json::num_or_null(p.mr));
+        n.put("runners", fleet_base::json::num_or_null(p.mr));
         if p.pod_backed() {
             n.put("sets", p.scale.sets.clone().map_or(Value::Null, Value::Str));
-            n.put("pods", crate::json::num_or_null(p.scale.pods));
-            n.put("pending", crate::json::num_or_null(p.scale.pending));
+            n.put("pods", fleet_base::json::num_or_null(p.scale.pods));
+            n.put("pending", fleet_base::json::num_or_null(p.scale.pending));
         }
     } else if p.unread {
         n.put("match_unread", Value::Num(1.0));
@@ -464,8 +464,8 @@ fn bind_why(p: &Pool, bind: &str, l: &Limits) -> String {
         "admission or labels bind, not capacity".to_string()
     } else if bind == "admission" {
         let (ms, mr) = (
-            crate::json::num_or_null(p.ms).text(),
-            crate::json::num_or_null(p.mr).text(),
+            fleet_base::json::num_or_null(p.ms).text(),
+            fleet_base::json::num_or_null(p.mr).text(),
         );
         format!("only {ms} of the {mr} runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand")
     } else if p.ms.is_none() && p.s.is_some_and(|s| s > 0.0) && p.k.under(l.pool_idle_share) {
@@ -1230,7 +1230,7 @@ mod tests {
 
     #[test]
     fn pending_tags_reads_an_unread_watch_pending_only_inside_its_window_on_a_young_state() {
-        use crate::test_util::{write, Scratch};
+        use fleet_base::test_util::{write, Scratch};
         let d = Scratch::new("pending-tags");
         let (w, st) = (d.0.join("watches"), d.0.join("state"));
         let (ws, ss) = (w.to_str().unwrap(), st.to_str().unwrap());

@@ -11,8 +11,8 @@
 use super::conf;
 use super::io::{self, Cache};
 use crate::bench::{board, vals};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 
 /// The window, as the other counted-now KPIs read theirs.

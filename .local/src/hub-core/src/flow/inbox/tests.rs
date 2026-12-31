@@ -14,6 +14,9 @@ fn waiting(from: &str, owner: Option<&str>) -> Line {
         hash: Some("kept-a".into()),
         says: Some(Shown::note("file on dotfiles")),
         off: false,
+        writer: None,
+        trace: None,
+        row: None,
     }
 }
 

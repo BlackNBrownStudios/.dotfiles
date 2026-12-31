@@ -56,9 +56,9 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error_and_a_missing_file_fails() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["sha"]), crate::EX_USAGE);
-        assert_eq!(code(&["fill", "f"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["sha"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["fill", "f"]), fleet_base::EX_USAGE);
         assert_eq!(code(&["sha", "/nonexistent/prompt.md"]), 1);
     }
 }

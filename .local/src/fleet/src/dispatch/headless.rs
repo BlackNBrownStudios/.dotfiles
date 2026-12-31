@@ -15,7 +15,7 @@ use super::op::{item, text_out, Ops};
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use super::validate::plan_land_args;
 use crate::ask::sys::{run, Opt};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 pub(crate) const OPS: &Ops = &[("headless-land", &["--held", "--remote"], 3, |c| {
     let held = Held {
@@ -246,7 +246,7 @@ fn plan_words(args: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{one_repo_ref, plan_words};
-    use crate::json::Value;
+    use fleet_base::json::Value;
 
     #[test]
     fn a_multi_ref_pr_is_not_one_repo_ref() {

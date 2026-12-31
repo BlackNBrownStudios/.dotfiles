@@ -1,6 +1,6 @@
 //! The Flow tab: agent-queue's items as one table (`hub_core::flow::items`, as agent-web draws it)
-//! on the shared data-table component, the Infra Jobs style, read through `hub_core::queue`, the same reader and the same `QueueRow` as
-//! agent-web's Flow tab. Its sections are `flow` (the pipeline line, `flowline`), `table` and `candidates`.
+//! on the shared data-table component, the Infra Jobs style, read through `hub_core::queue`, the same reader as agent-web's Flow tab,
+//! and each row is the task row agent-web's draws (`tasks::queue_row`), so a search or sort reads the same on both. Its sections are `flow` (the pipeline line, `flowline`), `table` and `candidates`.
 //! `/ f s S x` are the shared table's keys; j/k pick a row (a done one too), Enter opens its
 //! detail, where `l` marks each record it names in turn (`Item::links`: session, project, row,
 //! each PR and its CI runs) and Enter on a marked one opens it; `+`/`-` move an active item's
@@ -22,6 +22,7 @@ use hub_core::intake_review::{self, Review};
 use hub_core::item_history::History;
 use hub_core::links::Link;
 use hub_core::queue::{Candidate, Candidates, Item, Queue, QueueRow, State};
+use hub_core::table::legend_of;
 use hub_core::tasks::{self, given, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line, Span};
@@ -67,7 +68,7 @@ pub struct QueueView {
     /// Enter opens it. A refresh that puts another item under the selection drops the mark.
     pub link: Option<(String, usize)>,
     pub cands_open: bool,
-    /// The state words' meanings (`Row::LEGEND`) under the chips, shown while `?` holds them open.
+    /// The state words' meanings (`flow::items::LEGEND`) under the chips, shown while `?` holds them open.
     pub legend: bool,
     /// The step and problem picked on the pipeline line.
     pub line: LineView,
@@ -140,7 +141,7 @@ impl QueueView {
         self.table.clear();
         self.detail = false;
         let chip = hub_core::queue::section_chip(q).or_else(|| {
-            <QueueRow as hub_core::table::Row>::STATES
+            items::CHIPS
                 .iter()
                 .copied()
                 .find(|s| s.eq_ignore_ascii_case(q))
@@ -198,12 +199,18 @@ impl QueueView {
 
     /// The rows the table holds, from every row in the table's own order: every one the view
     /// keeps, one line each, so j/k reaches every row; `page` formats only those on screen.
-    fn drawn<'a>(&self, all: &[QueueRow<'a>]) -> Vec<QueueRow<'a>> {
-        self.table.view.apply(all).into_iter().copied().collect()
+    fn drawn<'a>(&self, all: &[QueueRow<'a>]) -> items::Kept<'a> {
+        items::kept(all, &self.table.view)
+    }
+
+    /// The shared table's keys over the queue's chips (`f`, past `active`) and columns (`s`).
+    fn table_key(&mut self, code: KeyCode) -> Took {
+        self.table.key_over(code, &items::CHIPS[1..], items::WHOLE)
     }
 
     pub fn shown<'a>(&self, q: &'a Queue, now: i64) -> Vec<QueueRow<'a>> {
-        self.drawn(&q.rows(at(now)))
+        let kept = self.drawn(&q.rows(at(now))).rows;
+        kept.into_iter().map(|(r, _)| r).collect()
     }
 
     pub fn selected<'a>(&self, q: &'a Queue, now: i64) -> Option<&'a Item> {
@@ -326,7 +333,7 @@ impl QueueView {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // `/ f s S x`, and every key while a query is being typed, are the shared table's.
         if !ctrl && (self.table.typing.is_some() || DataTable::owns(k.code)) {
-            if self.table.key::<QueueRow>(k.code) == Took::View {
+            if self.table_key(k.code) == Took::View {
                 (self.detail, self.link) = (false, None);
             }
             return Ask::Done;
@@ -636,9 +643,24 @@ fn detail(
 
 /// The table's lines (header first), one per drawn row: every column `flow::items` describes, those
 /// the picked chip needs least dropped first, fitted by the page drawer.
-fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let view = v.table.view.summary(rows).1;
-    Draw::plain(p, w).own_grid(&items::whole(rows, &v.table.view.state, view))
+fn table(
+    rows: &[(QueueRow, tasks::Row)],
+    v: &QueueView,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let t = items::whole(rows, &v.table.view.state, &v.table.view);
+    Draw::plain(p, w).own_grid(&t)
+}
+
+/// The line under the heading: the chips with their counts, the query and sort, and how many of
+/// the queue's rows the view keeps.
+fn status(v: &QueueView, drawn: &items::Kept, all: usize, p: Palette) -> Line<'static> {
+    let mut chips = v.table.chips_of(&drawn.chips, p);
+    chips.extend(v.table.asked_over(items::WHOLE, p));
+    let n = format!("    {} of {all}", drawn.rows.len());
+    chips.push(Span::styled(n, p.dim()));
+    Line::from(chips)
 }
 
 /// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's
@@ -693,15 +715,11 @@ pub fn page(
     out.push(clip_line(heading("AGENT QUEUE", String::new(), p), w));
     let menu_at = menu_or_status(&mut out, v, p, w);
     let all = q.rows(at(now));
-    let rows = v.drawn(&all);
-    let mut chips = v.table.status(&all, p);
-    chips.push(Span::styled(
-        format!("    {} of {}", rows.len(), all.len()),
-        p.dim(),
-    ));
-    out.push(clip_line(Line::from(chips), w));
+    let drawn = v.drawn(&all);
+    let rows: Vec<QueueRow> = drawn.rows.iter().map(|(r, _)| *r).collect();
+    out.push(clip_line(status(v, &drawn, all.len(), p), w));
     if v.legend {
-        out.extend(DataTable::legend::<QueueRow>(p, w));
+        out.extend(DataTable::legend_lines(legend_of(items::LEGEND), p, w));
     }
     let (more, cand_at) = candidates(rows.len(), v, cands, p, w);
     let mut at_line = None;
@@ -735,11 +753,9 @@ pub fn page(
                 (top..top + h).contains(&line) || i.abs_diff(v.table.sel) <= h + 2
             }
         };
-        let kept: Vec<QueueRow> = rows
-            .iter()
-            .enumerate()
+        let kept: Vec<(QueueRow, tasks::Row)> = (drawn.rows.iter().enumerate())
             .filter(|(i, _)| on_screen(*i))
-            .map(|(_, r)| *r)
+            .map(|(_, r)| r.clone())
             .collect();
         let mut fitted = table(&kept, v, p, w).into_iter();
         let mut t: Vec<Line<'static>> = fitted.next().into_iter().collect();

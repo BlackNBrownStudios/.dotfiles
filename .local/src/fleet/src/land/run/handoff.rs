@@ -28,7 +28,7 @@ fn cwd() -> String {
 /// The handoffs store's directory, made on use; its own refusal goes to stderr.
 fn store() -> Option<std::path::PathBuf> {
     #[cfg(test)]
-    if let Some(root) = crate::test_util::calls::var("AGENT_STORE_DIR") {
+    if let Some(root) = fleet_base::test_util::calls::var("AGENT_STORE_DIR") {
         return Some(std::path::Path::new(&root).join("handoffs"));
     }
     agent_core::store_write_dir!("handoffs")

@@ -18,7 +18,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// `local` is `<checkout>/.local` (`front::local`).
+    /// `local` is `<checkout>/.local` (`fleet_base::checkout::local`).
     pub fn new(local: &Path) -> Ctx {
         let home = PathBuf::from(env_set("HOME").unwrap_or_default());
         let config = env_set("XDG_CONFIG_HOME")
@@ -93,7 +93,7 @@ pub fn accounts_in(file: &Path, home: &Path) -> Vec<(String, String)> {
 /// The command's stdout less its trailing newlines, when it ran and exited 0. Its stdin is null;
 /// its stderr is the caller's to set.
 pub fn stdout_of(cmd: &mut std::process::Command) -> Option<String> {
-    let out = crate::output(cmd.stdin(std::process::Stdio::null())).ok()?;
+    let out = fleet_base::output(cmd.stdin(std::process::Stdio::null())).ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
     out.status
         .success()
@@ -115,7 +115,7 @@ pub fn write_new(path: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn ctx(root: &Path) -> Ctx {
         Ctx {

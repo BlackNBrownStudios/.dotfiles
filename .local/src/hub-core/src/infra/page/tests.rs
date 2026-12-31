@@ -407,6 +407,9 @@ fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
     };
     let keys: Vec<&str> = t.cols.iter().map(|c| c.name).collect();
     assert_eq!(keys, crate::jobpods::TAKEN_BY);
+    // A phone card per kind (ar-12713): the kind leads, its pods, units and share are its facts.
+    let roles: Vec<&str> = t.cols.iter().map(|c| c.role).collect();
+    assert_eq!(roles, ["lead", "glance", "", "glance", "glance"]);
     assert_eq!(t.rows[0].cells[4].meter.as_ref().map(|m| m.frac), Some(0.5));
     assert_eq!(t.rows[1].cells[0].tone, Tone::Dim);
     assert!(t.rows[1].cells[4].meter.is_none());

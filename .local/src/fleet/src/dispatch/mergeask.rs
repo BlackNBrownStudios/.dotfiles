@@ -15,11 +15,11 @@ use super::op::{item, Ops};
 use super::parked::Read;
 use super::stuck::{ask_post, board_of, posting};
 use super::sys::logline;
-use crate::call::need;
-use crate::json::Value;
 use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::row_tags::human_approves;
+use fleet_base::call::need;
+use fleet_base::json::Value;
 
 pub(crate) const OPS: &Ops = &[
     ("merge-ask-drop", &["--why"], 0, |c| {
@@ -198,7 +198,7 @@ pub(super) fn short(head: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     #[test]
     fn every_row_of_the_human_merges_pr_table() {
