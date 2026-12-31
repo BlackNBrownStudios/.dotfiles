@@ -99,6 +99,13 @@ print(yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"][-1]["run"])' "$
   assert_success
   run gate_verdict pull_request "$(jq "$fix"' | .["fail-before"].result = "success"' <<<"$pr")"
   assert_success
+  # A pull request with no changed Rust crate skips rust only when image.outputs.rust is false; off PR never.
+  run gate_verdict pull_request "$(jq '.image.outputs.rust = "false" | .rust.result = "skipped"' <<<"$pr")"
+  assert_success
+  run gate_verdict pull_request "$(jq '.image.outputs.rust = "true" | .rust.result = "skipped"' <<<"$pr")"
+  assert_failure
+  run gate_verdict merge_group "$(jq '.ui.result = "success" | .image.outputs.rust = "false" | .rust.result = "skipped"' <<<"$pr")"
+  assert_failure
   # Off a pull request the ui tier must have run, and the fronts' save on the schedule, but not in the
   # merge queue, whose hosted run cannot reach the registry.
   run gate_verdict schedule "$(jq '.["fail-before"].result = "skipped"' <<<"$all")"
@@ -278,12 +285,12 @@ EOF
   for ev in schedule workflow_dispatch; do
     run rust_parts "$WF" "$ev"
     assert_success
-    assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
+    assert_output 'all: CLIPPY_PER_CRATE=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   done
   # Negative controls: one serial part on a pull request (it would save too), no clippy in any part, and a save from a part are each seen.
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"all\"]'/" "$WF" >"$BATS_TEST_TMPDIR/serial.yml"
   run rust_parts "$BATS_TEST_TMPDIR/serial.yml" pull_request
-  assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
+  assert_output 'all: CLIPPY_PER_CRATE=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"tests\"]'/" "$WF" >"$BATS_TEST_TMPDIR/nolint.yml"
   run rust_parts "$BATS_TEST_TMPDIR/nolint.yml" pull_request
   assert_output 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'

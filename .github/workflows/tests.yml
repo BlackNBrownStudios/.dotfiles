@@ -268,6 +268,7 @@ jobs:
       fail-before-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.fix-image.outputs.ref || '' }}
       fail-before-base: ${{ steps.fix.outputs.base }}
       fail-before-base-cached: ${{ steps.core.outputs.cache-hit == 'true' && vars.CI_REGISTRY != '' && secrets.CI_REGISTRY_PASSWORD != '' }}
+      rust: ${{ steps.rust-scope.outputs.run }}
     # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
     # steps below and the ui matrix read it; the other three-hourly runs load tmux 3.8 only.
     env:
@@ -511,6 +512,27 @@ jobs:
           key: ${{ steps.core-key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # On a pull request, skip the rust job when no tracked crate, its rust-inputs.txt inputs,
+      # or a Rust CI harness file changed; fail open on any error. Off a pull request always run.
+      - name: Whether the rust job runs on this pull request
+        id: rust-scope
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "run=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if crates=$(git diff --name-only --no-renames HEAD^1 HEAD | tests/rust-changed.sh --deps); then
+            if [ -n "$crates" ]; then
+              echo "run=true" >>"$GITHUB_OUTPUT"
+              echo "rust scope: $(tr '\n' ' ' <<<"$crates")" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "run=false" >>"$GITHUB_OUTPUT"
+              echo "rust scope: no Rust crate or harness input changed; skipping rust job on pull request" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "::warning::tests/rust-changed.sh --deps failed; failing open to every crate"
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          fi
 
   # The bats tiers with no tmux. The job list is written here, never computed: a pull request runs three
   # jobs, tests/broad.txt, the bats files it edits and tests/pins.txt's files for the paths it changes, and the merge queue, the schedule and a manual run
@@ -799,7 +821,7 @@ jobs:
           idle='[]'
           [ "$GITHUB_EVENT_NAME" != pull_request ] || idle='["queue-bin-save", "ui"]'
           [ "$GITHUB_EVENT_NAME" != merge_group ] || idle='["queue-bin-save"]'
-          jq -e --argjson idle "$idle" '(if .image.outputs["fail-before"] == "true" then $idle else $idle + ["fail-before"] end) as $idle
+          jq -e --argjson idle "$idle" '($idle + (if .image.outputs["fail-before"] == "true" then [] else ["fail-before"] end) + (if env.GITHUB_EVENT_NAME == "pull_request" and .image.outputs["rust"] == "false" then ["rust"] else [] end)) as $idle
             | length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS"
 
   # On a pull request and in the merge queue it runs as two pods at once: `tests` (cargo test and the two
@@ -810,7 +832,7 @@ jobs:
   rust:
     name: rust crates (${{ matrix.part }})
     needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.image.outputs.rust != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -868,7 +890,16 @@ jobs:
         timeout-minutes: 2
         with: *rust-checkout
       - name: Every tracked crate
-        run: tests/rust-crates.sh >"$RUNNER_TEMP/crates"
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if crates=$(git diff --name-only --no-renames HEAD^1 HEAD | tests/rust-changed.sh --deps) && [ -n "$crates" ]; then
+              printf '%s\n' "$crates" >"$RUNNER_TEMP/crates"
+              echo "rust: scoped to $(wc -l <"$RUNNER_TEMP/crates") crate(s): $(tr '\n' ' ' <"$RUNNER_TEMP/crates")"
+              exit 0
+            fi
+            echo "::warning::rust crate scope failed or empty; failing open to every tracked crate"
+          fi
+          tests/rust-crates.sh >"$RUNNER_TEMP/crates"
       # The toolchain is the image's (tests/rust-toolchain), so a runner image bump cannot change
       # which clippy lints a run checks.
       - if: needs.image.outputs.full-image == ''
@@ -900,7 +931,7 @@ jobs:
       # tests/docker.sh passes its arguments into a `docker run` and not this environment.
       - name: Rust gate
         env:
-          SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || '' }}
+          SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || 'CLIPPY_PER_CRATE=1' }}
         run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"}
       # agent-web's tabs drawn at phone width from fixtures (tests/agent-web/phone/render.mjs): a lead
       # cell off screen, a pageerror, an "undefined" cell, a fixture table that no longer matches
@@ -910,6 +941,7 @@ jobs:
       - name: Phone render harness
         if: matrix.part != 'lint'
         run: |
+          grep -qxF .local/src/agent-web "$RUNNER_TEMP/crates" || { echo "phone render: .local/src/agent-web not in scoped crates, skipped"; exit 0; }
           mapfile -t crates <"$RUNNER_TEMP/crates"
           packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
           tests/docker.sh --run env GATE_PACKAGES="$packages" \
@@ -921,6 +953,7 @@ jobs:
         env:
           TILECAST_READ_TOKEN: ${{ secrets.TILECAST_READ_TOKEN }}
         run: |
+          grep -qxF .local/src/hub-core "$RUNNER_TEMP/crates" || { echo "tilecast schema: .local/src/hub-core not in scoped crates, skipped"; exit 0; }
           mapfile -t crates <"$RUNNER_TEMP/crates"
           packages=$(tests/rust.sh --packages .local/src/hub-core "${crates[@]}")
           tests/docker.sh --run env GATE_PACKAGES="$packages" tests/agent-web/tilecast-schema.sh
