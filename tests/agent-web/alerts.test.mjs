@@ -340,6 +340,9 @@ test("Sentinel's and the pager's controls draw where the page marks them, each a
   assert.match(h, /1 page waiting for ntfy<\/span><\/div><div class="set-row"><span class="abar" data-abar="alerts:flush"><button class="btn sm" data-abn="flush"/);
   assert.match(h, /Sentinel: spend/);
   assert.doesNotMatch(show(data()), /data-abar="alerts:flush"/, "nothing waiting, no Resend");
+  run('AB.msg["alerts:flush"] = { text: "Resend now: done.", out: "sent 1\\nsent 2" }');
+  assert.match(show(data()), /Resend now: done\.<\/div><pre class="joblog">sent 1\nsent 2<\/pre>/, "the emptied spool keeps the run's output with its line breaks");
+  run('delete AB.msg["alerts:flush"]');
 
   // Recheck asks nothing: one press posts it.
   show(page);
