@@ -327,14 +327,15 @@ impl Land {
     }
 
     /// The verdict of a watch that timed out, e.g. on a check run left IN_PROGRESS with a conclusion set
-    /// (unity-core-playground#3115): each check by its conclusion in the PR's rollup.
+    /// (unity-core-playground#3115), or whose only red was the review status: each check by its conclusion in the
+    /// PR's rollup.
     fn by_conclusion(&mut self) -> Gate<Read> {
         let rollup = loop {
             let got = self.rollup();
             if got.ok {
                 break got.out;
             }
-            self.reread("reading the checks after the watch timed out", &got.err)?;
+            self.reread("reading the rollup after the watch", &got.err)?;
         };
         let ci = Ci::of(&rollup);
         match ci.verdict {
@@ -366,7 +367,7 @@ impl Land {
             // gate: none
             _ => fail(
                 "checks",
-                "reading the checks after the watch timed out: the rollup gave no verdict",
+                "reading the rollup after the watch: it gave no verdict",
             ),
         }
     }
@@ -402,14 +403,40 @@ impl Land {
     }
 
     /// The verdict of a watch that ended non-zero with OUT. One that died on a 403, or a names read that failed, names
-    /// no red check: it stops as a read error, so nobody goes to fix CI that is green.
+    /// no red check: it stops as a read error, so nobody goes to fix CI that is green. A second agent's fail is a
+    /// review status gh lists as a red check, which the rollup's reading drops (`pr_ci`): with no other red the watch
+    /// is read by the rollup, so the validate gate rules on that fail, a body-only one included (ar-12647).
     fn after_red_watch(&mut self, out: &str) -> Gate<Read> {
-        let query =
-            r#"[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")"#;
+        let query = r#"[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name]"#;
         let got = self.pr_checks("name,bucket", query);
-        let failed = got.out;
+        let red = match json::parse(&got.out) {
+            Some(Value::Arr(l)) => l,
+            // a failed read with no list goes on to the read-error verdict below
+            _ if got.out.is_empty() || !got.ok => Vec::new(),
+            // gate: none
+            _ => {
+                return fail(
+                    "checks",
+                    format!(
+                        "reading the failed checks: not a name list: {}",
+                        lastline(&got.out)
+                    ),
+                )
+            }
+        };
+        let review = Settings::from_env().review;
+        let (reviews, failed): (Vec<&str>, Vec<&str>) = red
+            .iter()
+            .filter_map(Value::as_str)
+            .partition(|n| Some(*n) == review.as_deref());
         if !failed.is_empty() {
-            return self.failed_or_replaced(&failed);
+            return self.failed_or_replaced(&failed.join(", "));
+        }
+        if !reviews.is_empty() {
+            println!(
+                "checks: the only red is the review status, which is no check; reading the rollup"
+            );
+            return self.by_conclusion();
         }
         let read_err = if got.ok { "" } else { &got.err };
         if net_error(out) || net_error(read_err) {

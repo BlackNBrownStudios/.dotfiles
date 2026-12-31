@@ -339,7 +339,8 @@ fn a_merged_up_head_whose_own_checks_go_red_stops_at_checks_dotfiles_1504() {
     own_lines_move(&s);
     behind(&s, &["0", "1"]);
     s.ok(WATCH, "").on(WATCH, 1, "Checks\tfail\t1m\n", "");
-    s.ok(STALE_READ, "[]").ok("--json name,bucket -q", "Checks");
+    s.ok(STALE_READ, "[]")
+        .ok("--json name,bucket -q", r#"["Checks"]"#);
     green(&s);
     repo(&s);
     s.ok(NEWER_RUNS, "[]")
