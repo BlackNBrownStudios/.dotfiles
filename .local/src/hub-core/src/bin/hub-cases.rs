@@ -538,7 +538,7 @@ fn red_main_main(args: &[String]) -> ExitCode {
         if a.tip.is_empty() {
             Default::default()
         } else {
-            red_main::gone_since(&a.tip, sha)
+            red_main::gone_since(std::path::Path::new("."), &a.tip, sha)
         }
     };
     let held = red_main::held(&rows, &a.base, since, &changed, &a.head, &gone);

@@ -116,9 +116,11 @@ pub fn gone_files(name_status: &str) -> BTreeSet<String> {
 }
 
 /// The files the base `tip` (`origin/main`) deleted or renamed since `sha`, by git in the checkout
-/// hub-cases runs in; empty when git cannot say (a sha this clone lacks), so the red stays.
-pub fn gone_since(tip: &str, sha: &str) -> BTreeSet<String> {
+/// `dir`; empty when git cannot say (a sha this clone lacks), so the red stays.
+pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
     std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
         .args([
             "diff",
             "--name-status",
@@ -625,6 +627,50 @@ mod tests {
             1,
             "a PR's own run is not main"
         );
+    }
+
+    #[test]
+    fn gone_since_reads_the_deletes_and_renames_git_shows_since_a_sha() {
+        let dir = std::env::temp_dir().join(format!("red-main-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("t")).unwrap();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        for (f, text) in [
+            ("t/a.bats", "a\n"),
+            ("t/b.bats", "b b b b\n"),
+            ("t/c.bats", "c\n"),
+        ] {
+            std::fs::write(dir.join(f), text).unwrap();
+        }
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        let red_base = git(&["rev-parse", "HEAD"]);
+        git(&["rm", "-q", "t/a.bats"]);
+        git(&["mv", "t/b.bats", "t/renamed.bats"]);
+        std::fs::write(dir.join("t/c.bats"), "c changed\n").unwrap();
+        git(&["commit", "-qam", "two"]);
+        let want: BTreeSet<String> = ["a.bats", "b.bats"].map(String::from).into();
+        assert_eq!(gone_since(&dir, "HEAD", &red_base), want);
+        assert!(gone_since(&dir, "HEAD", "0123456789abcdef0123456789abcdef01234567").is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
