@@ -57,16 +57,26 @@ fn the_workers_are_the_roster_peers_that_are_not_local() {
     .filter_map(|l| json::parse(l))
     .collect();
     assert_eq!(
-        workers(&roster, "", "me"),
+        workers(&roster, "", "me").unwrap(),
         [("w1".to_string(), strs(&["/w1/a", "/w1/b"]))]
     );
     assert_eq!(
-        workers(&roster, " ws gone ", "me"),
-        [
-            ("ws".to_string(), strs(&["/ws"])),
-            ("gone".to_string(), vec![])
-        ]
+        workers(&roster, " w1 ", "me").unwrap(),
+        [("w1".to_string(), strs(&["/w1/a", "/w1/b"]))]
     );
+    for refused in ["ws", "me", "gone", "w1 ws"] {
+        let err = workers(&roster, refused, "me").unwrap_err();
+        assert!(err.contains("not a roster peer"), "{refused:?}: {err}");
+    }
+}
+
+#[test]
+fn the_quiet_override_only_lengthens_the_wait() {
+    assert_eq!(quiet_secs(""), QUIET_S);
+    assert_eq!(quiet_secs("0"), QUIET_S);
+    assert_eq!(quiet_secs("60"), QUIET_S);
+    assert_eq!(quiet_secs("junk"), QUIET_S);
+    assert_eq!(quiet_secs(" 7200 "), 7200);
 }
 
 #[test]
@@ -89,7 +99,7 @@ fn the_record_is_a_held_check_of_tests_yml_on_the_base() {
         pr_ref: "o/r#42".into(),
     };
     let [slug, tags, label, title, detail] = record(&pr, "main", "fedcba9876543210", "L", 0);
-    let at = crate::clock::local_minute(RECHECK_S);
+    let at = fleet_base::clock::local_minute(RECHECK_S);
     assert_eq!(slug, "outage-ci-42-r");
     assert_eq!(Some(tags), crate::queue::tags::time_gate(&at));
     assert_eq!(
@@ -127,7 +137,7 @@ fn a_repo_file_line_is_a_verb_its_env_and_words_and_anything_else_refuses() {
 
 /// git in `dir`, which must succeed: its stdout, trimmed.
 fn sh(dir: &Path, args: &[&str]) -> String {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -253,7 +263,7 @@ fn the_worker_tests_the_merge_of_the_head_into_the_base_in_a_worktree_it_removes
 // The gate's reads, the worker pick and the note over scripted calls (`test_util::calls`). These were
 // agent_land_outage_land.bats cases.
 
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 /// PR 42 of o/r on GitHub.
 fn pr42() -> Pr {

@@ -1266,6 +1266,64 @@ fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
     assert!(!h.decisions[0].pages());
 }
 
+/// A levelled ask that an agent board row not started waits on holds work: it counts in Needs you
+/// and says how many rows, but pages no more than before. A levelled ask with no row, or whose
+/// row is started (no group), stays a decision (ar-12598).
+#[test]
+fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
+    use agent_core::board_count::{RowGroup, ON_HUMAN};
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "Ab2", "project": "repo", "question": "Fleet level?", "kind": "question",
+         "judge_level": "fleet", "created": 1793894400},
+        {"id": "a4", "project": "repo", "question": "Other?", "kind": "question",
+         "judge_level": "fleet", "created": 1793894400},
+        {"id": "a5", "project": "repo", "question": "Started?", "kind": "question",
+         "judge_level": "fleet", "created": 1793894400},
+    ]);
+    let waiting = |id: &str, on: &str| Row {
+        id: Some(id.into()),
+        state: "open".into(),
+        group: Some(RowGroup {
+            group: ON_HUMAN.into(),
+            reason: "ask".into(),
+            on: on.into(),
+        }),
+        ..Row::default()
+    };
+    let started = Row {
+        id: Some("ar-3".into()),
+        state: "doing".into(),
+        ..Row::default()
+    };
+    let feed = Ok(Feed {
+        // One row on Ab2 alone, one on Ab2 and another ask, one on an ask that is not pending;
+        // the feed lowercases tags, so `on` names Ab2 as ab2.
+        rows: vec![
+            waiting("ar-1", "ab2"),
+            waiting("ar-2", "a9, ab2"),
+            waiting("ar-4", "ab22"),
+            started,
+        ],
+        ..Feed::default()
+    });
+    let h = build(Some(&st), None, Some(&feed), None, NOW);
+    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&h.decisions), ["a4", "a5"], "{:?}", ids(&h.decisions));
+    let held = h
+        .needs
+        .iter()
+        .find(|n| n.id == "Ab2")
+        .expect("Ab2 needs you");
+    assert_eq!(held.score.as_ref().unwrap().rows, 2);
+    assert_eq!(held.holds(), "2 rows");
+    assert_eq!(held.holds_line(), "holds 2 rows");
+    assert!(!held.pages(), "a held row adds no page");
+    // Negative control: with no board read, Ab2 is a decision again.
+    let h = build(Some(&st), None, None, None, NOW);
+    assert_eq!(ids(&h.decisions), ["Ab2", "a4", "a5"]);
+}
+
 #[test]
 fn the_human_only_kinds_come_from_kinds_json() {
     for kind in ["run", "decide", "check"] {

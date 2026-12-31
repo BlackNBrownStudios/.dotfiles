@@ -37,7 +37,7 @@ pub struct Rule {
 ///                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
 ///                 requeued or running in another session,
 ///                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
-///                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step (handed.rs handed_item), handed:row:<id> pr <n>
+///                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step, or the PR's Item: lines name items none of which is a moved-on session's own (handed.rs handed_item), handed:row:<id> pr <n>
 ///                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 ///                [<landing wait: "after: <item>" (its chain), the item's validate wait or "failed <validate slug>", "GitHub's merge queue",
 ///                 or "base red, owned by <item>" (landing.rs pr_wait), or ->]
@@ -48,6 +48,7 @@ pub struct Rule {
 ///                 wake-up (wakes.rs wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
 ///                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
 ///                [<asked: 1 when its last turn ended asking the human (the panel's asks_human: a question, a step for them, an open dialog), else 0 or ->]
+///                [<draft: 1 when the PR is a draft (the PR store's draft, gitfacts Pr), else 0 or empty>]
 ///   -> "<bucket> <reason>"
 /// ```
 ///
@@ -187,9 +188,12 @@ impl Facts {
     fn landers(&self) -> &str {
         self.or_dash(26)
     }
+    fn draft(&self) -> bool {
+        self.raw(28) == "1"
+    }
 
     /// These facts with position `n` set to `v` (a missing position in between reads empty).
-    fn with(&self, n: usize, v: &str) -> Facts {
+    pub(crate) fn with(&self, n: usize, v: &str) -> Facts {
         let mut a = self.0.clone();
         if a.len() < n {
             a.resize(n, String::new());
@@ -444,6 +448,9 @@ fn open_bucket(f: &Facts) -> String {
             after_first(s, " ")
         );
     }
+    if f.draft() && !matches!(f.ci(), "FAIL" | "NOSTART" | "PENDING") {
+        return draft_bucket(f);
+    }
     match f.ci() {
         "FAIL" => format!("STALLED PR #{pr} CI red"),
         "NOSTART" => {
@@ -451,7 +458,28 @@ fn open_bucket(f: &Facts) -> String {
         }
         "PENDING" => format!("WORKING PR #{pr} CI running"),
         "-" => format!("STALLED PR #{pr} open, CI unknown, not merged"),
+        "NONE" => format!("STALLED PR #{pr} open, no checks, not merged"),
         _ => format!("STALLED PR #{pr} green, not merged"),
+    }
+}
+
+/// An open draft PR whose CI is green or unknown: a draft is not for merging, so it is no
+/// "not merged" fact (ar-12451: the shepherd nudged sessions to merge drafts on shared branches).
+/// The session's other facts decide: dirty files, commits after the PR, else the plan's answer.
+/// A red draft keeps its CI red bucket.
+fn draft_bucket(f: &Facts) -> String {
+    let (pr, dirty, nm) = (f.pr(), f.dirty(), f.names());
+    if gt(dirty, 0) {
+        format!("STALLED {dirty} dirty file(s){nm} beside draft PR #{pr}")
+    } else if f.in_pr() != "1" {
+        format!("STALLED commits after draft PR #{pr}")
+    } else {
+        plan_bucket(
+            f,
+            &format!("draft PR #{pr} open, not for merging"),
+            false,
+            f.item(),
+        )
     }
 }
 
@@ -471,6 +499,11 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
     // Parked on purpose: its claude is gone, so a message would wake nothing.
     if st == "parked" {
         return "PARKED claude exited to save usage; claude-acct unpark resumes it".into();
+    }
+    // Its pane is gone and its window runs another session (facts::vacated_lines): a nudge or an
+    // unpark there would reach that session, so nothing is sent (ar-12715).
+    if st == "gone" {
+        return "PARKED its pane is gone and its window holds another session; nothing to nudge or unpark".into();
     }
     // A headless run's replay: its item, not this tree, carries the work.
     if st == "done" {
@@ -572,8 +605,8 @@ fn pr_owned_elsewhere(f: &Facts) -> bool {
         || (f.wait_on() == "-" && pr_left(item, pr, f.ci(), dirty, in_pr, job))
 }
 
-/// An open PR that conflicts with its base and is otherwise ready (its CI green, or unknown on a
-/// quiet session): the one test of the STALLED-conflict bucket (conflicts) and of its blocker (open_blockers).
+/// An open PR that conflicts with its base and is otherwise ready (its CI green, or none or unknown on a
+/// quiet session: a fresh PR reads NONE until its checks register): the one test of the STALLED-conflict bucket (conflicts) and of its blocker (open_blockers).
 fn conflict_ready(f: &Facts, rule: &Rule) -> bool {
     f.state() == "OPEN"
         && f.or_dash(16) == "yes"
@@ -699,7 +732,7 @@ pub fn settled_pr_blockers(pr: &str, state: &str, ci: &str, rule: &Rule) -> Stri
     let words = [
         "idle", "0", "0", "0", "30", "1", "0", "0", pr, state, ci, "1", "-", "1/1", "-",
     ];
-    work_blockers("", &Facts::new(&crate::call::strs(&words)), rule)
+    work_blockers("", &Facts::new(&fleet_base::call::strs(&words)), rule)
 }
 
 /// work_blockers' running answer: the reasons so far, whether the work counts as merged, whether
@@ -752,11 +785,11 @@ fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
     } else if pr_left(item, pr, f.ci(), dirty, in_pr, f.job()) {
         (w.merged, w.left) = (true, true);
     } else {
-        let ci = match f.ci() {
-            "" => "-",
-            c => c,
-        };
-        w.b.push(format!("PR #{pr} open, CI {ci}"));
+        w.b.push(match f.ci() {
+            "NONE" => format!("PR #{pr} open, no checks"),
+            "" => format!("PR #{pr} open, CI -"),
+            c => format!("PR #{pr} open, CI {c}"),
+        });
     }
 }
 
@@ -920,12 +953,30 @@ pub(crate) mod tests {
             session_bucket(&running, &r),
             "WORKING busy, conflicts with the default branch"
         );
-        // No checks: ready only once the session is idle past the threshold.
+        // No checks (ar-12510): ready once the session is idle, as unknown CI is; a busy one waits.
+        let busy_none = at(base, &[(11, "NONE")]);
+        assert_ne!(
+            session_bucket(&busy_none, &r),
+            "STALLED PR #9 conflicts with the default branch"
+        );
         let none = at(base, &[(1, "idle"), (5, "30"), (11, "NONE")]);
         assert_eq!(
             session_bucket(&none, &r),
             "STALLED PR #9 conflicts with the default branch"
         );
+        // Unknown CI: ready only once the session is idle past the threshold.
+        let unknown = at(base, &[(1, "idle"), (5, "30"), (11, "-")]);
+        assert_eq!(
+            session_bucket(&unknown, &r),
+            "STALLED PR #9 conflicts with the default branch"
+        );
+        // No checks and no conflict reads as no checks, never green; the blocker agrees on CI.
+        let clear = at(base, &[(1, "idle"), (5, "30"), (11, "NONE"), (16, "no")]);
+        assert_eq!(
+            session_bucket(&clear, &r),
+            "STALLED PR #9 open, no checks, not merged"
+        );
+        assert!(work_blockers("", &clear, &r).contains("PR #9 open, no checks"));
     }
 
     #[test]
@@ -1008,6 +1059,49 @@ pub(crate) mod tests {
         for (words, want) in table {
             assert_eq!(session_bucket(&f(words), &r), want, "{words}");
         }
+    }
+
+    /// ar-12451: a session on a shared branch whose PR is an open draft holding HEAD read STALLED
+    /// "green, not merged" (or "CI unknown"), and the shepherd nudged it to merge a draft.
+    #[test]
+    fn a_draft_pr_is_no_not_merged_fact_its_other_facts_decide() {
+        let r = rule();
+        for ci in ["PASS", "-", "NONE"] {
+            let base = format!("idle 0 0 0 30 1 0 0 9 OPEN {ci} 1");
+            let draft = |set: &[(usize, &str)]| {
+                let mut all = vec![(28, "1")];
+                all.extend_from_slice(set);
+                session_bucket(&at(&base, &all), &r)
+            };
+            assert_eq!(
+                draft(&[(14, "1/3"), (15, "P2")]),
+                "LANDED draft PR #9 open, not for merging, next phase: P2",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[]),
+                "CHAT draft PR #9 open, not for merging, no plan file, no queue item: the human's conversation",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[(7, "2"), (18, "a,b")]),
+                "STALLED 2 dirty file(s) (a,b) beside draft PR #9",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[(12, "0")]),
+                "STALLED commits after draft PR #9",
+                "{ci}"
+            );
+            // NEGATIVE CONTROL: the same PR ready for review keeps its not-merged fact.
+            let ready = session_bucket(&at(&base, &[(28, "0")]), &r);
+            assert!(ready.ends_with("not merged"), "{ci}: {ready}");
+        }
+        // A red draft keeps its CI red, and a running one its CI running.
+        let red = at("idle 0 0 0 30 1 0 0 9 OPEN FAIL 1", &[(28, "1")]);
+        assert_eq!(session_bucket(&red, &r), "STALLED PR #9 CI red");
+        let running = at("idle 0 0 0 30 1 0 0 9 OPEN PENDING 1", &[(28, "1")]);
+        assert_eq!(session_bucket(&running, &r), "WORKING PR #9 CI running");
     }
 
     #[test]

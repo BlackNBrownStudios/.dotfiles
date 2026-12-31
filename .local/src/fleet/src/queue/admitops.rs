@@ -4,8 +4,8 @@
 
 use super::admit::{self, Said};
 use super::cli::EX_NO;
-use crate::call::Call;
-use crate::clock;
+use fleet_base::call::Call;
+use fleet_base::clock;
 use std::path::{Path, PathBuf};
 
 /// A value flag the wrapper always passes; unset reads empty.
@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn the_log_writes_its_line() {
-        let s = crate::test_util::Scratch::new("admitops-log");
+        let s = fleet_base::test_util::Scratch::new("admitops-log");
         let log = s.0.join("q/admission.jsonl");
         let words = ["human", "p", "a", "-t", "board-only"];
         assert_eq!(admission_log(&log, words), Ok(0));

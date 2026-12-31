@@ -2,8 +2,8 @@
 //! table that lists its op, and the readers and printers an op body uses. Each module keeps its
 //! own `OPS` and the doc lines of its ops; cli.rs only lists the tables.
 
-use crate::call::{emit, need, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::json::{self, Value};
 
 /// An op's body: its exit code, or the refusal that is exit 64.
 pub(crate) type Op = fn(&Call) -> Result<i32, String>;

@@ -6,7 +6,7 @@
 
 mod draft;
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -70,7 +70,7 @@ impl Repo {
         let out = self.requests.join(&self.project).join("sent").join(format!(
             "{}-{}.md",
             base(&self.root),
-            crate::clock::local_stamp(crate::clock::now())
+            fleet_base::clock::local_stamp(fleet_base::clock::now())
         ));
         let brief = draft::brief(
             &self.root,
@@ -242,7 +242,7 @@ fn cmd_list(args: &[String]) -> R {
 
 /// Live sessions whose cwd is `root` or under it.
 fn panes_in(root: &str) -> Vec<Value> {
-    let (rc, out) = crate::code_and_out(Command::new("agent-panel").args(["list", "--json"]));
+    let (rc, out) = fleet_base::code_and_out(Command::new("agent-panel").args(["list", "--json"]));
     let under = format!("{root}/");
     let ours = |r: &Value| r.str_at("cwd") == root || r.str_at("cwd").starts_with(&under);
     if rc != 0 {
@@ -301,7 +301,7 @@ fn send_queue(o: &Pairs, repo: &Repo, n: usize) -> R {
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
-    let ran = crate::spawn(&mut cmd).and_then(|mut c| {
+    let ran = fleet_base::spawn(&mut cmd).and_then(|mut c| {
         if let Some(mut w) = c.stdin.take() {
             let _ = std::io::Write::write_all(&mut w, brief.as_bytes());
         }
@@ -349,7 +349,7 @@ fn send_pane(o: &Pairs, repo: &Repo, n: usize) -> R {
         "My notes from a pass over this repo ({n}): @{} - fold them into what we are doing.",
         sent.display()
     );
-    let rc = crate::status(Command::new("agent-panel").args(["send", "--pane", &pane, &line]))
+    let rc = fleet_base::status(Command::new("agent-panel").args(["send", "--pane", &pane, &line]))
         .map_or(127, crate::rc_of);
     match rc {
         0 => println!("sent {n} notes to {pane}"),

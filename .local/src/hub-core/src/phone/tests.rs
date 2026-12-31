@@ -360,14 +360,14 @@ fn disagree(
             if checks == "1" { "check" } else { "checks" }
         ),
     );
-    if let Some(c) = card("projects") {
+    if card("projects").is_some() {
         says(
             "projects",
             head("projects"),
             format!(
                 "Projects: {} in flight of {}",
                 part("projects", "In flight"),
-                c.big
+                part("projects", "Lab projects")
             ),
         );
     }

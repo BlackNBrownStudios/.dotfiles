@@ -42,7 +42,7 @@ pub fn resource_held(bin: &str, tags: &str, file: &str) -> Option<String> {
 mod tests {
     use super::super::tests::script;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn resource_held_names_the_first_hold_tag_in_force_and_passes_one_free_or_granted() {

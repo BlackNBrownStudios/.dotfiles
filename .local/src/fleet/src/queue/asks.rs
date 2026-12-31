@@ -3,8 +3,8 @@
 //! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
 //! is a pure function of the ask.
 
-use crate::json::Value;
 use agent_core::asks::{find, Ask};
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
@@ -220,7 +220,7 @@ pub fn dead(why: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn ask(status: &str, answer: Option<&str>, options: Option<&str>) -> String {
         let mut t = format!("---\nid: X1\nstatus: {status}\n");
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn item_asks_reads_the_field_then_each_tag_then_the_merge_ask() {
-        let i = crate::json::parse(
+        let i = fleet_base::json::parse(
             r#"{"ask":"a1","tags":"x ask/b2/yes ask/c3","merge_ask":"d4 1ef8"}"#,
         )
         .unwrap();

@@ -2,7 +2,7 @@
 //! any `ps` would show it.
 
 use crate::ask::sys::{run, Opt};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};

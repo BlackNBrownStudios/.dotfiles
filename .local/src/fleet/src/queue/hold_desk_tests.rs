@@ -3,7 +3,7 @@
 
 use super::hold::tests::{item, script, world};
 use super::hold::Eval;
-use crate::test_util::Scratch;
+use fleet_base::test_util::Scratch;
 use std::fs;
 
 #[test]

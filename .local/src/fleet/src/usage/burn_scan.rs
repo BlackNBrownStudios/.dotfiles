@@ -1,7 +1,7 @@
 //! Transcript counters shared by burn and fleet-cost, serialized as the peer scan's schema.
 use super::burn_lanes::LaneScan;
 use super::requests::{Parts, Requests};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -60,8 +60,8 @@ pub fn timestamp(s: &str) -> Option<f64> {
         return None;
     }
     let civil = format!("{}T{}", &civil[..10], &civil[11..]);
-    let check = crate::clock::iso_epoch(&format!("{civil}Z"))?;
-    if crate::clock::utc_iso(check)[..19] != civil || civil.starts_with("0000-") {
+    let check = fleet_base::clock::iso_epoch(&format!("{civil}Z"))?;
+    if fleet_base::clock::utc_iso(check)[..19] != civil || civil.starts_with("0000-") {
         return None;
     }
     let mut zone = normalized.get(19..)?;
@@ -85,7 +85,7 @@ pub fn timestamp(s: &str) -> Option<f64> {
             return None;
         }
     }
-    Some(crate::clock::iso_epoch(&format!("{civil}{zone}"))? as f64 + fraction)
+    Some(fleet_base::clock::iso_epoch(&format!("{civil}{zone}"))? as f64 + fraction)
 }
 fn epoch(v: &Value) -> Option<f64> {
     timestamp(v.as_str()?)
@@ -292,7 +292,7 @@ fn trigger(d: &Value) -> &'static str {
         "human"
     }
 }
-use crate::ere::word_char as word;
+use fleet_base::ere::word_char as word;
 fn boundary_words<'a>(s: &'a str, needle: &'a str) -> impl Iterator<Item = &'a str> {
     s.match_indices(needle).filter_map(move |(at, _)| {
         let before = s[..at].chars().next_back();
@@ -792,7 +792,7 @@ pub fn scan(root: &Path, start: f64, end: f64) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn classifier() -> Classifier {
         Classifier {
@@ -815,11 +815,11 @@ mod tests {
     }
     #[test]
     fn transcript_times_keep_local_dates_space_separators_and_fractional_seconds() {
-        let local = crate::clock::iso_epoch("2026-01-01T00:00:00").unwrap() as f64;
+        let local = fleet_base::clock::iso_epoch("2026-01-01T00:00:00").unwrap() as f64;
         assert_eq!(timestamp("2026-01-01"), Some(local));
         assert_eq!(timestamp("2026-01-01T00:00:00"), Some(local));
         assert_eq!(timestamp("2026-01-01 00:00:00.25"), Some(local + 0.25));
-        let utc = crate::clock::iso_epoch("2026-01-01T00:00:00Z").unwrap() as f64;
+        let utc = fleet_base::clock::iso_epoch("2026-01-01T00:00:00Z").unwrap() as f64;
         assert_eq!(timestamp("2026-01-01 00:00:00.25Z"), Some(utc + 0.25));
         assert_eq!(timestamp("2026-01-01T00:00:00,25+00:00"), Some(utc + 0.25));
         assert_eq!(
@@ -936,7 +936,7 @@ mod tests {
             "{\"type\":\"assistant\",\"timestamp\":\"2026-01-01T00:01:00Z\",\"message\":{\"id\":\"a\",\"model\":\"m\",\"usage\":{\"input_tokens\":10}}}\n",
             "{\"type\":\"assistant\",\"timestamp\":\"2026-01-01T01:02:00Z\",\"message\":{\"id\":\"b\",\"model\":\"m\",\"usage\":{\"input_tokens\":20}}}\n",
             "{\"type\":\"assistant\",\"timestamp\":\"2026-01-01T01:02:00Z\",\"message\":{\"id\":\"b\",\"model\":\"m\",\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"sleep 1\"}}]}}\n"));
-        let start = crate::clock::stamp_epoch("2026-01-01T01:00:00Z").unwrap() as f64;
+        let start = fleet_base::clock::stamp_epoch("2026-01-01T01:00:00Z").unwrap() as f64;
         let a = scan(&dir.0, start, start + 3600.0).unwrap();
         assert_eq!(a.at("session").at("s").at("turns").f(), 1.0);
         assert_eq!(a.at("wait_ctx").f(), 20.0);

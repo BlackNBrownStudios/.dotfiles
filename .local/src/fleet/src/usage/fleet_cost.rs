@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use super::burn_report::grouped;
 use super::burn_sources::{self as src, Item};
 use super::requests::rounded;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 const USAGE: &str = "fleet-cost [--days 1|--since T] [--before DATE] [--json]";
 const TOKEN_TYPES: [&str; 4] = ["input", "output", "cache_read", "cache_write"];
@@ -178,7 +178,7 @@ impl Prom {
                 let r = read(
                     false,
                     "min(prometheus_tsdb_lowest_timestamp_seconds)",
-                    crate::clock::now_f64(),
+                    fleet_base::clock::now_f64(),
                 )?;
                 let f = r
                     .first()
@@ -1173,7 +1173,7 @@ fn total_value(t: &Totals, rows: &[Row]) -> Value {
 
 /// The result's head: its window, when it was read, and the rates it priced at.
 fn header(start: f64, end: f64, rates: &Rates, tally: &Tally) -> Vec<(&'static str, Value)> {
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let rates_from = rates
         .carried
         .items
@@ -1186,11 +1186,14 @@ fn header(start: f64, end: f64, rates: &Rates, tally: &Tally) -> Vec<(&'static s
         (
             "window",
             Value::obj(vec![
-                ("start", json::text(&crate::clock::local_is(start as i64))),
-                ("end", json::text(&crate::clock::local_is(end as i64))),
+                (
+                    "start",
+                    json::text(&fleet_base::clock::local_is(start as i64)),
+                ),
+                ("end", json::text(&fleet_base::clock::local_is(end as i64))),
             ]),
         ),
-        ("as_of", json::text(&crate::clock::local_is(now))),
+        ("as_of", json::text(&fleet_base::clock::local_is(now))),
         ("as_of_epoch", Value::Num(now as f64)),
         ("rates", Value::Obj(rates.all.items.clone())),
         ("rates_from", Value::Obj(rates_from)),

@@ -5,9 +5,9 @@
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
 use super::tick::cell;
-use crate::json::{self, Value};
 use crate::text::dash;
 use agent_core::{fmt, whole};
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -675,7 +675,7 @@ pub fn json_rows(rows: &str, j: &Joins) -> (Vec<String>, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     /// A 71-cell row of quiet defaults; `set` puts cells by their 1-based `$n`.
     fn row(set: &[(usize, &str)]) -> String {

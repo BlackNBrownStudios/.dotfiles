@@ -31,7 +31,6 @@ use crate::text::{cap, headline, TITLE_MAX};
 pub mod pr_live;
 
 mod sessions;
-use sessions::session_name;
 
 mod memo;
 pub use memo::*;
