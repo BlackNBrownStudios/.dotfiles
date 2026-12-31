@@ -802,7 +802,7 @@ jobs:
           jq -e --argjson idle "$idle" '(if .image.outputs["fail-before"] == "true" then $idle else $idle + ["fail-before"] end) as $idle
             | length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS"
 
-  # On a pull request and in the merge queue it runs as two pods at once: `tests` (cargo test and the two
+  # On a pull request and in the merge queue it runs as two jobs at once: `tests` (cargo test and the two
   # steps that reuse its build) and `lint` (clippy of each member alone, and fmt). One target/ runs one
   # cargo at a time, so in one pod clippy waited for the tests, and the job's p90 of 12 min passed the
   # gate's 9.5 min budget (ar-10888). Main runs one part, `all`: only main saves the cargo cache, and
@@ -885,7 +885,8 @@ jobs:
       # (rust.sh passes --locked), tests/rust.sh (which packages share a cargo run, so the features the
       # dependencies build with; a change restores by the prefix) and tests/cargo-prune.sh (what a save keeps), and a fresh
       # checkout's mtimes make cargo rebuild this repo's own crates, so a cache never serves stale
-      # code. Only main saves it; a pull request restores main's. The notes-bin action restores the
+      # code. Only main saves it; a pull request's tests part restores main's, and a hosted part (lint, the merge
+      # queue) finds none, since main saves to the LAN registry while the pool is on. The notes-bin action restores the
       # same key and restore-keys (tests/unit/ci_cargo_cache.bats). A change to the prune means one cold main run, about 5 min.
       # A pool pod keeps it in the LAN registry, a hosted runner in the Actions cache (the action).
       - name: Restore cargo
