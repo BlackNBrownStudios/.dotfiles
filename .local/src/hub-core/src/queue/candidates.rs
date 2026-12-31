@@ -186,21 +186,24 @@ pub fn parse_candidates(jsonl: &str) -> Candidates {
 }
 
 /// The ranked candidates, from the snapshot each real `fleet-dispatch run` writes (`suggest
-/// --write`, at `boards::candidates_file`): a file read, never a live suggest, which reads every
-/// board (55s on 1,600 rows, 2026-11-09). Stamped with the file's age, since it is up to a pass old.
-pub fn candidates(path: &std::path::Path) -> Result<Candidates, String> {
-    let body = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => {
-            format!(
-                "no snapshot yet at {}, the next dispatch pass writes one",
-                path.display()
-            )
-        }
-        _ => format!("{}: {e}", path.display()),
-    })?;
-    let mut c = parse_candidates(&body);
-    c.written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    Ok(c)
+/// --write`) on the fleet lease holder, `local` being this machine's path to it
+/// (`boards::candidates_file`), read where it is current (`dispatch_snapshot::read`): a file read,
+/// never a live suggest, which reads every board (55s on 1,600 rows, 2026-11-09). Stamped with the
+/// file's age, since it is up to a pass old.
+pub fn candidates(run: &dyn Runner, local: &std::path::Path) -> Result<Candidates, String> {
+    crate::dispatch_snapshot::read(run, local).map(|b| candidates_of_body(&b))
+}
+
+/// `candidates` for a reader that runs only on the lease holder (agent-web), which reads the file
+/// at `path` here (`dispatch_snapshot::here`).
+pub fn candidates_here(path: &std::path::Path) -> Result<Candidates, String> {
+    crate::dispatch_snapshot::here(path).map(|b| candidates_of_body(&b))
+}
+
+fn candidates_of_body(b: &crate::dispatch_snapshot::Body) -> Candidates {
+    let mut c = parse_candidates(&b.raw);
+    c.written = b.written;
+    c
 }
 
 /// The snapshot file's mtime and inode, what a kept read of it is keyed by. fleet-dispatch
