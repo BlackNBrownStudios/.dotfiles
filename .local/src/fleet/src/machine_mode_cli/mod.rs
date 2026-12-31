@@ -304,9 +304,7 @@ impl Mm {
 
     /// Keep the state before a switch, with what the switch just wrote, for `undo`.
     fn record_undo(&self, before: &str) {
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
+        let at = fleet_base::clock::nanos();
         let mut lines = vec![format!("AT:{at}")];
         lines.extend(prefixed(before.trim_end_matches('\n'), "PREV:"));
         lines.extend(prefixed(&self.state_text(), "NOW:"));
