@@ -123,3 +123,15 @@
 .local/src/timebox     .local/src/Cargo.lock
 .local/src/timebox-core .local/src/Cargo.toml
 .local/src/timebox-core .local/src/Cargo.lock
+# The clippy bans each member lints under (ar-12729): the workspace clippy.toml for the crates on fleet-base, agent-core's for the rest.
+.local/src/agent-web    .local/src/clippy.toml
+.local/src/fleet        .local/src/clippy.toml
+.local/src/fleet-base   .local/src/clippy.toml
+.local/src/hub-core     .local/src/clippy.toml
+.local/src/hub-tui      .local/src/clippy.toml
+.local/src/kblab        .local/src/clippy.toml
+.local/src/notes-cli    .local/src/clippy.toml
+.local/src/agent-panel  .local/src/agent-core/clippy.toml
+.local/src/project-map  .local/src/agent-core/clippy.toml
+.local/src/timebox      .local/src/agent-core/clippy.toml
+.local/src/timebox-core .local/src/agent-core/clippy.toml

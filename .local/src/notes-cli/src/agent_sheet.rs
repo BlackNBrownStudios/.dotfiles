@@ -406,35 +406,34 @@ fn clear_path(p: &Path) {
 fn extract_object(dir: &str, id: &str, parent: &Path, tmp: &Path) -> std::io::Result<bool> {
     use std::process::{Command, Stdio};
     let git = |args: &[&str]| agent_core::forge::remote::git_cmd(dir, args);
-    let is_dir = git(&["cat-file", "-t", id])
-        .output()
+    let is_dir = fleet_base::output(&mut git(&["cat-file", "-t", id]))
         .is_ok_and(|o| o.stdout.starts_with(b"tree"));
     fs::create_dir_all(parent)?;
     if is_dir {
         fs::create_dir_all(tmp)?;
-        let mut archive = git(&["archive", "--format=tar", id])
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let tar = Command::new("tar")
-            .arg("-x")
-            .arg("-C")
-            .arg(tmp)
-            .stdin(
+        let mut archive =
+            fleet_base::spawn(git(&["archive", "--format=tar", id]).stdout(Stdio::piped()))?;
+        let tar = fleet_base::status(
+            Command::new("tar").arg("-x").arg("-C").arg(tmp).stdin(
                 archive
                     .stdout
                     .take()
                     .ok_or(std::io::ErrorKind::BrokenPipe)?,
-            )
-            .status()?;
+            ),
+        )?;
         Ok(archive.wait()?.success() && tar.success())
     } else {
-        let blob = git(&["cat-file", "blob", id]).output()?;
+        let blob = fleet_base::output(&mut git(&["cat-file", "blob", id]))?;
         fs::write(tmp, &blob.stdout)?;
         Ok(blob.status.success())
     }
 }
 
 /// Put `tmp` in place at `dest`, the old export parked at `old` until then. True when it moved.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: the old export aside and the extracted one (a file or a dir) in its place"
+)]
 fn swap_in(dest: &Path, tmp: &Path, old: &Path) -> bool {
     // The old export moves aside and is deleted only once the new one is in place, so a
     // failed swap puts it back rather than leaving no export at all.

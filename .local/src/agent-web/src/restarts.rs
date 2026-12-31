@@ -1,5 +1,5 @@
 //! `GET /healthz/restarts`: how often agent-web stopped and how many processes the kernel
-//! OOM-killed in its cgroup since this start, read with no key (ar-9579). The reader is
+//! OOM-killed in its cgroup since this start, read with no key. The reader is
 //! `hub_core::unit_exits`; this adds only this process's `up_secs`. Nothing in the body comes from
 //! a request.
 

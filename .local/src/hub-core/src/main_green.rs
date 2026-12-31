@@ -169,13 +169,14 @@ pub fn verdict(
 /// The rows of the ledger file at `path` when `keep` takes its first row, else none: a run's rows
 /// share its event and branch, and most files are pull request runs no one asked for.
 fn read_when(path: &Path, keep: impl Fn(&Row) -> bool) -> Result<Vec<Row>, String> {
-    let mut child = Command::new("gzip")
-        .arg("-dc")
-        .arg(path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("gzip: {e}"))?;
+    let mut child = fleet_base::spawn(
+        Command::new("gzip")
+            .arg("-dc")
+            .arg(path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|e| format!("gzip: {e}"))?;
     let mut out = BufReader::new(child.stdout.take().ok_or("gzip: no stdout")?);
     let mut rows = Vec::new();
     let mut line = Vec::new();
@@ -407,7 +408,9 @@ mod tests {
             .collect();
         let plain = repo.join("150-1.tsv");
         std::fs::write(&plain, text).unwrap();
-        assert!(Command::new("gzip").arg(&plain).status().unwrap().success());
+        assert!(fleet_base::status(Command::new("gzip").arg(&plain))
+            .unwrap()
+            .success());
         let ask = || ask(&dir, "o/r", "main", AT, &[FILE.to_string()], 200).unwrap();
         assert!(matches!(ask(), Verdict::Green(_)));
         std::fs::write(repo.join("140-1.none"), "no results artifact").unwrap();
@@ -471,7 +474,9 @@ mod tests {
         let text: String = rows.iter().map(|r| r.to_line() + "\n").collect();
         let plain = dir.join("99-1.tsv");
         std::fs::write(&plain, format!("# head\n{text}")).unwrap();
-        assert!(Command::new("gzip").arg(&plain).status().unwrap().success());
+        assert!(fleet_base::status(Command::new("gzip").arg(&plain))
+            .unwrap()
+            .success());
         let gz = dir.join("99-1.tsv.gz");
         assert_eq!(read_when(&gz, |_| true).unwrap().len(), 2);
         assert!(read_when(&gz, |_| false).unwrap().is_empty());

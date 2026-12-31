@@ -203,11 +203,7 @@ impl Land {
             .deadline
             .saturating_sub(self.secs())
             .min(self.k.watch_timeout);
-        let got = self.c.op_shown(
-            "pr-checks-watch",
-            &[],
-            &[&left.to_string(), &self.k.pending_poll.to_string()],
-        );
+        let got = self.c.checks_watch(left, self.k.pending_poll);
         let out = got.out.trim_end_matches('\n').to_string();
         let read = match got.rc {
             0 => return self.after_watch(w),

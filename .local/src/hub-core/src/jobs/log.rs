@@ -62,10 +62,8 @@ fn tail_file(path: &Path) -> Result<String, String> {
 }
 
 pub(crate) fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .output()
-        .map_err(|e| format!("{cmd}: {e}"))?;
+    let out =
+        fleet_base::output(Command::new(cmd).args(args)).map_err(|e| format!("{cmd}: {e}"))?;
     if !out.status.success() {
         return Err(format!(
             "{cmd}: {}",
