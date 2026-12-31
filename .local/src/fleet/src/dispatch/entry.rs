@@ -364,6 +364,8 @@ fn entry_pass(head: &Head, guards: &Guards) -> Result<Pass, String> {
     let dir = sys::dir().display().to_string();
     let p = &mut pass.pace;
     p.scratch = guards.scratch.display().to_string();
+    // SAFETY: the entry runs on one thread before any read starts; fill/promote/judge and the ladder read SCRATCH.
+    unsafe { std::env::set_var("SCRATCH", &p.scratch) };
     p.state_file = agent_core::paths::state_dir("FLEET_STATE_FILE", "fleet/state.json")
         .display()
         .to_string();

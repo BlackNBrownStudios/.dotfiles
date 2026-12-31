@@ -155,6 +155,7 @@ pub fn load_gates(pass: &mut Pass) -> Result<i32, String> {
                 super::sys::TOOL,
                 &format!("{fail}, so no board row starts this pass"),
             );
+            export_gates_failed(&fail);
             pass.gates_failed = fail;
             pass.gates_out.clear();
         }
@@ -171,11 +172,25 @@ pub fn load_gates(pass: &mut Pass) -> Result<i32, String> {
                     pass.gate_why.insert(t.to_string(), w.to_string());
                 }
             }
+            export_gates_failed("");
             pass.gates_failed.clear();
             pass.gates_out = format!("{}\x1e{}", g.scopes, g.lines.join("\n"));
         }
     }
     Ok(0)
+}
+
+/// GATES_FAILED in this process's env, as the bash exported it: the store walk and suggest children, the stalled read
+/// and take-approved read it there, so a failed gates read keeps every board row from starting. Empty clears it.
+pub(super) fn export_gates_failed(why: &str) {
+    // SAFETY: the pass runs on one thread when it loads the gates; no scoped read is live.
+    unsafe {
+        if why.is_empty() {
+            std::env::remove_var("GATES_FAILED");
+        } else {
+            std::env::set_var("GATES_FAILED", why);
+        }
+    }
 }
 
 /// lib/core.sh:110 `dispatch_event`: this runner's start, reap, requeue or rerun on the chain log. `rest` is
@@ -241,7 +256,19 @@ pub fn host_free(pass: &Pass, host: &str) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::row_id;
+    use super::{export_gates_failed, row_id};
+
+    #[test]
+    fn a_failed_gates_read_reaches_the_reads_that_check_the_env() {
+        export_gates_failed("gates unreadable");
+        assert_eq!(
+            crate::env_set("GATES_FAILED").as_deref(),
+            Some("gates unreadable")
+        );
+        // NEGATIVE CONTROL: a later good read clears it, so the next pass starts rows again
+        export_gates_failed("");
+        assert_eq!(crate::env_set("GATES_FAILED"), None);
+    }
 
     fn show(slug: &str) -> String {
         match slug {
