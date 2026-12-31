@@ -185,15 +185,23 @@ impl Me {
         {
             return true;
         }
-        let mine = self
-            .bytes
-            .get_or_init(|| self.path.as_ref().and_then(|m| std::fs::read(m).ok()));
-        match (mine, std::fs::metadata(&canon)) {
-            (Some(b), Ok(m)) if m.len() == b.len() as u64 => {
-                std::fs::read(&canon).is_ok_and(|o| &o == b)
-            }
-            _ => false,
+        self.same_bytes(&canon)
+    }
+
+    /// `other` holds this binary's bytes. Sizes come from metadata first: real_gh asks this of every
+    /// PATH candidate (/usr/bin/gh) on every call, and the front is ~17 MB, so its bytes are read
+    /// only on a size match.
+    fn same_bytes(&self, other: &Path) -> bool {
+        let Some(me) = self.path.as_deref() else {
+            return false;
+        };
+        match (std::fs::metadata(me), std::fs::metadata(other)) {
+            (Ok(a), Ok(b)) if a.len() == b.len() => {}
+            _ => return false,
         }
+        let mine = self.bytes.get_or_init(|| std::fs::read(me).ok());
+        mine.as_ref()
+            .is_some_and(|b| std::fs::read(other).is_ok_and(|o| &o == b))
     }
 
     fn refuse(&self, real: &str) {
@@ -1369,6 +1377,25 @@ mod tests {
         assert!(!is_read(&v("api graphql")));
         assert!(is_read(&v("api repos/a/b --method=get")));
         assert!(!is_read(&v("pr merge 5")));
+    }
+
+    #[test]
+    fn size_mismatch_reads_no_bytes() {
+        let d = std::env::temp_dir().join(format!("gh-wrap-same-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (me, short, twin) = (d.join("me"), d.join("short"), d.join("twin"));
+        std::fs::write(&me, b"wrapper-bytes").unwrap();
+        std::fs::write(&short, b"gh").unwrap();
+        std::fs::write(&twin, b"wrapper-bytes").unwrap();
+        let w = Me {
+            path: Some(me),
+            bytes: std::cell::OnceCell::new(),
+        };
+        assert!(!w.same_bytes(&short));
+        assert!(w.bytes.get().is_none(), "a size mismatch read this binary");
+        assert!(w.same_bytes(&twin));
+        assert!(w.bytes.get().is_some());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
