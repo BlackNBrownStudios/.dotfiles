@@ -223,7 +223,8 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
 
 /// The item a keeper's `keeps:` names, while that item is still returned to its board row (queue::owners
 /// returned); None for an item that keeps none, or once that item runs again (parked_twin then drops the
-/// keeper as its duplicate) or closed for good (the keeper is then a plain adopted PR). An item the queue
+/// keeper as its duplicate), closed for good, or once its board row closed and can never reopen it (the
+/// keeper is then a plain adopted PR, landed as any). An item the queue
 /// cannot show reads None: a keeper whose kept item vanished owns its PR as any adopted one.
 fn kept_returned(it: &Value) -> Option<String> {
     let k = key_text(it, "keeps");
@@ -231,7 +232,7 @@ fn kept_returned(it: &Value) -> Option<String> {
         return None;
     }
     sys::show(&k)
-        .filter(crate::queue::owners::returned)
+        .filter(crate::queue::returned::waits)
         .map(|_| k)
 }
 

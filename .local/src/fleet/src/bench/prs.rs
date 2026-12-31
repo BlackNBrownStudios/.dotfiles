@@ -8,10 +8,10 @@ use super::rollup;
 use super::vals::n;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
-use crate::queue::owners::returned;
+use crate::queue::returned::returned;
 use crate::queue::store::headline;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A PR's repo name as adopt-prs resolves it: `.ref | split("#")[0] | split("/") | last`; none
 /// where jq's is null.
@@ -143,6 +143,11 @@ fn owners(
     forgejo: &[String],
 ) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
+    let back: HashSet<&str> = items
+        .iter()
+        .filter(|i| returned(i))
+        .filter_map(|i| i.at("slug").as_str())
+        .collect();
     for i in items
         .iter()
         .filter(|i| i.at("state").as_str() != Some("done") || returned(i))
@@ -177,7 +182,7 @@ fn owners(
         if human_merges(i) {
             who.put("human_merges", Value::Bool(true));
         }
-        waits_on(i, &mut who);
+        waits_on(i, &back, &mut who);
         for r in refs {
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
@@ -200,11 +205,12 @@ fn human_merges(i: &Value) -> bool {
 /// (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`), the pending approval ask filed for a review
 /// item (native/prs.rs asked), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
 /// the returned item a keeper keeps the PR mergeable for (`keeps`, fleet-dispatch adopt.rs).
-fn waits_on(i: &Value, who: &mut Value) {
-    for k in ["merge_ask", "keeps"] {
-        if !crate::json::field(i, k).is_empty() {
-            who.put(k, i.at(k).clone());
-        }
+fn waits_on(i: &Value, back: &HashSet<&str>, who: &mut Value) {
+    if !crate::json::field(i, "merge_ask").is_empty() {
+        who.put("merge_ask", i.at("merge_ask").clone());
+    }
+    if back.contains(crate::json::field(i, "keeps")) {
+        who.put("keeps", i.at("keeps").clone());
     }
     for k in ["asked", "held"] {
         if let Value::Str(_) = i.at(k) {
@@ -649,8 +655,16 @@ mod tests {
         );
         // a keeper waits on the returned item it keeps, which lands the PR from its row (ar-12812)
         assert_eq!(
-            class(r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}"#),
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}
+{"slug":"ar-1","state":"done","status":"cancelled","end_reason":"returned","pr":"o/a#1","row":"x:1"}"#
+            ),
             Value::Str("none".into())
+        );
+        // but not once that item is no returned owner (its row closed, so returned_items left it out)
+        assert_eq!(
+            class(r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}"#),
+            Value::Str("stranded".into())
         );
     }
 

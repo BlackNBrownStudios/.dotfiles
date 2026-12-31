@@ -366,13 +366,20 @@ load 'fleet_dispatch_reap_pr'
 }
 
 # ar-12812: a keeper adopt-prs filed for an item returned to its row lands nothing while that item waits on its row's gate.
+# kept_returned_item -- back-1 returned to its open row game:kept-1, and fix-crash its keeper (keeps=back-1)
+kept_returned_item() {
+  row game agent kept-1 '- [ ] fix(game): kept work <!-- id:kept-1 -->'
+  AGENT_QUEUE_START=0 agent-queue add --project game --slug back-1 "fix(game): kept work" >/dev/null
+  agent-queue set back-1 row=game:kept-1 >/dev/null
+  agent-queue return back-1 --why 'waits on its gate' >/dev/null
+  agent-queue set fix-crash keeps=back-1 >/dev/null
+}
+
 @test "reap: a keeper's green PR stays parked for the item returned to its row, and its conflict goes to fix-ci, not a lander" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
-  AGENT_QUEUE_START=0 agent-queue add --project game --slug back-1 "fix(game): kept work" >/dev/null
-  agent-queue return back-1 --why 'waits on its gate' >/dev/null
-  agent-queue set fix-crash keeps=back-1 >/dev/null
+  kept_returned_item
   fix_ended "$h1" PASS
   run cmd_reap
   refute_output --partial 'land queue item fix-crash'
@@ -385,4 +392,18 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
   refute_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .fix_tries] | join("|")')" "queued|fix|1 $h1 conflict"
+}
+
+@test "reap: a keeper whose kept item's row closed lands its green PR as any adopted one" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  kept_returned_item
+  # the row closed, so back-1 can never reopen and land the PR: nobody would, and it would strand unseen
+  sed -i 's/^kept-1\t- \[ \]/kept-1\t- [x]/' "$NOTES_FIXTURE/rows.game.agent"
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  run grep -c "keeps PR o/game#12 green for back-1" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 0
 }

@@ -18,7 +18,7 @@
 //! (recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt). The pass runs it once
 //! a probe of one of them (adopt_due, lib/adopt.sh).
 //!
-//! A blocked PR whose owner is an item returned to its board row (queue::owners returned) gets a keeper:
+//! A blocked PR whose owner is an item returned to its board row (queue::returned) gets a keeper:
 //! a fix-ci item `<pr slug>-keep-<head>` stamped `keeps: <returned slug>`, which fixes the conflict or
 //! red on the PR's branch and parks in review. It never lands the PR: the returned item does, once its
 //! row's gate clears and the row's promote reopens it (own_parked_pr holds a green keeper, and drops it as
@@ -268,31 +268,19 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
     let Some(rf) = adopt_ref(&pr.full, &pr.url) else {
         return false;
     };
-    let picked = match pr.keeps {
-        Some(_) => keeper_owner(&pr.mergeable, &pr.checks),
-        None => owner_of(&pr.mergeable, &pr.checks),
-    };
-    let Some((owner, why)) = picked else {
+    let Some((owner, why, slug)) = pick(pr, &rf) else {
         return false;
     };
     let label = if owner == "fix" { "fix-ci" } else { owner };
     let class = &pr.class;
-    let (repo, n) = split_ref(&rf);
     let Some(project) = covered(cx, &rf, class) else {
         return false;
-    };
-    let slug = match &pr.keeps {
-        Some(_) => keeper_slug(repo, n, &pr.head),
-        None => pr_item_slug(repo, n),
     };
     if !item_state(&slug).is_empty() || !unowned(&rf, class) {
         return false;
     }
-    let kept = pr
-        .keeps
-        .as_deref()
-        .map_or(String::new(), |k| format!(" for {k}"));
     if cx.dry {
+        let kept = kept_text(pr.keeps.as_deref());
         println!("would adopt {rf} as {slug} ({label}{why}{kept})");
         return false;
     }
@@ -317,26 +305,31 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
         class,
         keeps: pr.keeps.as_deref(),
     };
-    if !stamp(cx, &it, &o) {
+    record(cx, &it, &o, &project, &head)
+}
+
+/// Stamps an adopted item, then logs it, files its chain event and prints it; false when the stamp failed.
+fn record(cx: &Ctx, it: &Value, o: &Own, project: &str, head: &str) -> bool {
+    if !stamp(cx, it, o) {
         return false;
     }
+    let (slug, rf, class) = (o.slug, o.rf, o.class);
+    let label = if o.owner == "fix" { "fix-ci" } else { o.owner };
+    let kept = kept_text(o.keeps);
     logline(&format!(
         "adopt-prs: queued {slug} to {label} {class} PR {rf}{kept}"
     ));
-    let key = row_key(&it);
+    let key = row_key(it);
     crate::queue::itemevent::chain_event(
         "dispatch",
         "requeued",
-        &project,
-        &match &pr.keeps {
-            Some(k) => format!("{class} PR of {k}, returned to its row: {label} try 1"),
-            None => format!("{class} PR with no item: {label} try 1"),
-        },
+        project,
+        &requeued_text(class, label, o.keeps),
         &[
-            ("--item", &slug),
+            ("--item", slug),
             ("--id", &key),
-            ("--pr", &rf),
-            ("--sha", &head),
+            ("--pr", rf),
+            ("--sha", head),
             ("--by", TOOL),
         ],
     );
@@ -591,6 +584,30 @@ pub fn pr_item_slug(repo: &str, n: &str) -> String {
     let cut = &s[..keep.min(s.len())];
     let cut = cut.strip_suffix('-').unwrap_or(cut);
     format!("{cut}-{}-{n}", hash6(repo))
+}
+
+/// What adopt-prs files for a PR: its owner, the try's suffix and the item's slug. A returned item's PR
+/// gets a keeper (fix-ci only, one per head); any other gets the PR's own item.
+fn pick(pr: &Pr, rf: &str) -> Option<(&'static str, &'static str, String)> {
+    let (repo, n) = split_ref(rf);
+    match pr.keeps {
+        Some(_) => keeper_owner(&pr.mergeable, &pr.checks)
+            .map(|(o, w)| (o, w, keeper_slug(repo, n, &pr.head))),
+        None => owner_of(&pr.mergeable, &pr.checks).map(|(o, w)| (o, w, pr_item_slug(repo, n))),
+    }
+}
+
+/// " for <item>" after a keeper's PR in adopt-prs' lines, nothing after any other.
+fn kept_text(keeps: Option<&str>) -> String {
+    keeps.map_or(String::new(), |k| format!(" for {k}"))
+}
+
+/// The chain event's text for an adopted PR.
+fn requeued_text(class: &str, label: &str, keeps: Option<&str>) -> String {
+    match keeps {
+        Some(k) => format!("{class} PR of {k}, returned to its row: {label} try 1"),
+        None => format!("{class} PR with no item: {label} try 1"),
+    }
 }
 
 /// A keeper's slug: the PR's own (pr_item_slug), which the returned item may hold, then `-keep-` and the
