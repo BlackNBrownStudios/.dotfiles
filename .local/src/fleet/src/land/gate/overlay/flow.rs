@@ -942,21 +942,14 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     let mut f = Fx::new("ov-ci-merged");
     core_head(&f);
     let public = f.public.clone();
-    g(&public, &["checkout", "-q", "main"]);
-    put(
-        &format!("{public}/.local/src/fleet/Cargo.toml"),
-        "[package]\n",
+    let base = main_takes(
+        &f,
+        &[
+            (".local/src/fleet/Cargo.toml", "[package]\n"),
+            ("other", "main moves\n"),
+        ],
     );
-    put(&format!("{public}/other"), "main moves\n");
-    g(&public, &["add", "-A"]);
-    g(&public, &["commit", "-qm", "main moves"]);
-    g(&public, &["push", "-q", "origin", "main"]);
-    g(&public, &["checkout", "-q", "pr-42"]);
-    g(&public, &["fetch", "-q", "origin"]);
-    let (base, head) = (
-        g(&public, &["rev-parse", "origin/main"]),
-        g(&public, &["rev-parse", "HEAD"]),
-    );
+    let head = g(&public, &["rev-parse", "HEAD"]);
     let fleet = g(&public, &["rev-parse", "origin/main:.local/src/fleet"]);
     let s = script();
     ci_run_on(&s, &base, "12", fleet);
@@ -977,18 +970,27 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
 /// The head adds `.local/src/fleet/head.rs` and main, moved on since, adds `main.rs` beside it, so the fleet tree of
 /// the tree that lands is neither side's (#7854 against a main that kept touching fleet, ar-12798). It returns the base
 /// tip, the head and the fleet ids of the base tip and the head.
+/// Public main, pushed from the PR's clone, takes each FILE with its body, as landings ahead of the PR do, and the clone
+/// is back on the PR with origin/main fetched. It returns the new base tip.
+fn main_takes(f: &Fx, files: &[(&str, &str)]) -> String {
+    let public = &f.public;
+    g(public, &["checkout", "-q", "main"]);
+    for (file, body) in files {
+        put(&format!("{public}/{file}"), body);
+    }
+    g(public, &["add", "-A"]);
+    g(public, &["commit", "-qm", "main moves"]);
+    g(public, &["push", "-q", "origin", "main"]);
+    g(public, &["checkout", "-q", "pr-42"]);
+    g(public, &["fetch", "-q", "origin"]);
+    g(public, &["rev-parse", "origin/main"])
+}
+
 fn both_touch_fleet(f: &Fx) -> (String, String, String, String) {
     core_head(f);
     let public = f.public.clone();
     f.head_has(".local/src/fleet/head.rs", "head\n");
-    g(&public, &["checkout", "-q", "main"]);
-    put(&format!("{public}/.local/src/fleet/main.rs"), "main\n");
-    g(&public, &["add", "-A"]);
-    g(&public, &["commit", "-qm", "main moves fleet"]);
-    g(&public, &["push", "-q", "origin", "main"]);
-    g(&public, &["checkout", "-q", "pr-42"]);
-    g(&public, &["fetch", "-q", "origin"]);
-    let base = g(&public, &["rev-parse", "origin/main"]);
+    let base = main_takes(f, &[(".local/src/fleet/main.rs", "main\n")]);
     let head = g(&public, &["rev-parse", "HEAD"]);
     let ids = |rev: &str| g(&public, &["rev-parse", &format!("{rev}:.local/src/fleet")]);
     (ids(&base), ids(&head), base, head)
@@ -1028,15 +1030,8 @@ fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() 
     // inputs.
     let mut f = Fx::new("ov-ci-stale-nobase");
     core_head(&f);
-    let public = f.public.clone();
-    g(&public, &["checkout", "-q", "main"]);
-    put(&format!("{public}/other"), "main moves\n");
-    g(&public, &["add", "-A"]);
-    g(&public, &["commit", "-qm", "main moves"]);
-    g(&public, &["push", "-q", "origin", "main"]);
-    g(&public, &["checkout", "-q", "pr-42"]);
-    g(&public, &["fetch", "-q", "origin"]);
-    let head = g(&public, &["rev-parse", "HEAD"]);
+    main_takes(&f, &[("other", "main moves\n")]);
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
     let s = script();
     ci_run_on(&s, &head, "11", "0".repeat(40));
     s.ok("actions/workflows/tests.yml", "");

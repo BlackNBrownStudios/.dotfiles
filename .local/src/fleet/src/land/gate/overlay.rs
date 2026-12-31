@@ -519,33 +519,35 @@ impl<'a> Trees<'a> {
         }
         let mut stand_in = None;
         for id in &ids {
-            let (core, built) = match self.fetched(id) {
-                Ok(got) => got,
-                Err(e) => {
+            match self.fit(rev, id) {
+                Ok(core) => return Ok(core),
+                Err((e, core)) => {
                     whys.push(format!("run {id}: {e}"));
-                    continue;
+                    if head_run.as_ref() == Some(id) {
+                        stand_in = core.map(|core| (id, core));
+                    }
                 }
-            };
-            if let Err(e) = same_inputs(&self.path("pub"), rev, &built) {
-                whys.push(format!("run {id}: {e}"));
-                if head_run.as_ref() == Some(id) {
-                    stand_in = Some((id, core));
-                }
-                continue;
             }
-            self.conf.say(format!(
-                "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
-                cut(rev)
-            ));
-            if rev == self.base {
-                self.base_fit.set(true);
-            }
-            return Ok(core);
         }
         match stand_in.filter(|_| self.behind(rev)) {
             Some((id, core)) => self.stand_in(rev, id, core),
             None => Err(whys.join("; ")),
         }
+    }
+
+    /// Run ID's agent-core when its fleet-bin.ids are REV's inputs; Err says why not, with the build when it fetched and
+    /// runs here but was built from other inputs (the head's may stand in, `behind`).
+    fn fit(&self, rev: &str, id: &str) -> Result<PathBuf, (String, Option<PathBuf>)> {
+        let (core, built) = self.fetched(id).map_err(|e| (e, None))?;
+        same_inputs(&self.path("pub"), rev, &built).map_err(|e| (e, Some(core.clone())))?;
+        self.conf.say(format!(
+            "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
+            cut(rev)
+        ));
+        if rev == self.base {
+            self.base_fit.set(true);
+        }
+        Ok(core)
     }
 
     /// Whether REV is the head merged with a base tip whose own CI build fit (`base_fit`), so the head's run may stand
