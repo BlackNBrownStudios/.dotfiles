@@ -181,6 +181,17 @@ fn counted_head(name: &str, count: Option<String>, tone: Tone, says: Option<&str
     })
 }
 
+/// What each kind means: reference text, which the web keeps shut under a fold and the terminal
+/// draws open; none when the legend is empty.
+fn legend_fold(legend: &[Shown]) -> Option<Part> {
+    let lines = Part::lines(legend.iter().map(Shown::full), Tone::Dim);
+    (!lines.is_empty()).then(|| Part::Fold {
+        fold: Fold::web("kinds"),
+        name: Shown::note_kept("What each kind means"),
+        parts: lines,
+    })
+}
+
 /// The Runners list under `view`: the reload, the read's errors, the lanes' legend, the leads
 /// nobody runs, then every runner with no timer of its own and the leads (`who::Who`); `now`
 /// tells each age.
@@ -188,16 +199,7 @@ pub fn runners_page(f: &Fleet, view: &View, now: i64) -> Vec<Section> {
     let (shown, t) = view.summary(&f.who);
     let mut parts = vec![Part::Ctl(Ctl::new(RELOAD_CTL, ""))];
     parts.extend(f.errors.iter().map(|e| Part::line(e.full(), Tone::Warn)));
-    // What each kind means is reference text: the web keeps it shut under a fold, the terminal
-    // draws it open.
-    let legend = Part::lines(f.legend.iter().map(|l| l.full()), Tone::Dim);
-    if !legend.is_empty() {
-        parts.push(Part::Fold {
-            fold: Fold::web("kinds"),
-            name: Shown::note_kept("What each kind means"),
-            parts: legend,
-        });
-    }
+    parts.extend(legend_fold(&f.legend));
     if !f.unled.is_empty() {
         parts.push(Part::Line {
             runs: vec![Run {
