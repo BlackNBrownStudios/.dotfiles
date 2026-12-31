@@ -595,9 +595,9 @@ install_built() {
 attach_rust() {
   local BUILT=''
   BUILD_DEADLINE=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
-  # A pass that gave way or held the checkout leaves the staged build tree to the next pass: building HEAD here would
-  # set it back to the old head, and cargo would rebuild what the move touches twice.
-  if gave_way || held_checkout; then return 0; fi
+  # A pass that gave way or held the checkout (its budget, or CI's open run: ci_waited) leaves the staged build tree to the
+  # next pass: building HEAD here would set it back to the old head, and cargo would rebuild what the move touches twice.
+  if gave_way || held_checkout || ci_waited; then return 0; fi
   build_at HEAD staged
   install_built
   restart_built < <(rust_targets HEAD staged)

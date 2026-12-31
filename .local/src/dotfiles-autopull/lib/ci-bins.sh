@@ -140,16 +140,24 @@ ci_running() {
 # ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing, or
 # CI is still building <up> (ci_running, so the pre-merge build ran no cargo), and CI's build of <up> is not here or lacks a staged tool, so the checkout stays on its old head: moved without it, that
 # front refuses the new bash (exit 3). Only a workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing when local files are in the way. No count of
-# passes gets past it; the next landing's or shell's pass asks again.
+# passes gets past it; the next landing's or shell's pass asks again. A machine that compiles records the hold in $CI_WAITED
+# (this pass's pid), so attach_rust runs no cargo on the old head while CI builds the new one.
+CI_WAITED="$CACHE_DIR/ci-waited"
 ci_waits() {
   local bins
   ! compiles_here || ci_serves || return 1
   bins=$(rust_crates "$4" staged | awk -F'\t' '$3 != "" { print $2 }')
   # shellcheck disable=SC2086 # bins is a list of names
   ! { ci_build "$4" && ci_has $bins; } || return 1
-  ! compiles_here || ci_running "$4" || return 1
+  if compiles_here; then
+    ci_running "$4" || return 1
+    echo "$$" >"$CI_WAITED" 2>/dev/null
+  fi
   announce "$1: $2 stays at ${3:0:8} until CI's build of ${4:0:8} can be installed ($CI_BINS_WHY)"
 }
+
+# ci_waited -> succeeds when this pass held the checkout for CI's open run (ci_waits on a machine that compiles).
+ci_waited() { [ "$(cat "$CI_WAITED" 2>/dev/null)" = "$$" ]; }
 
 # compiles_here -> false on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries
 # or keeps the ones on disk, and never runs cargo. A machine CI does not serve compiles whatever its machine.env says.
