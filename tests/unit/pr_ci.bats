@@ -278,6 +278,28 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3'
 }
 
+# ar-12680: run 52892898593 job 163750429854 (2026-12-31): the job container left its pod under the checkout-again step, so the
+# step's script never started and no step of the job could run again. Its annotations are the real ones, three times over.
+@test "pr_ci_steps: a job whose container vanished from its pod (container not found) is a rerunnable infra cut" {
+  local pr gone hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
+  gone='Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("job")'
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'notes bats (real notes binary, triage)' FAILURE 7 16 2026-12-31T03:23:46Z 2026-12-31T03:23:57Z)")
+  steps 16 skipped failure skipped skipped skipped skipped failure
+  ann 16 "$hook" "$gone" "$hook" "$gone" "$hook" "$gone"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 7'
+  # NEGATIVE CONTROL: with the reading off, the job reads as a code red
+  PR_CI_EXEC_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+  # NEGATIVE CONTROL: another container, or a test's failure beside the cut, is the code's
+  ann 16 "$hook" 'Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("sidecar")'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+  ann 16 "$hook" "$gone" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+}
+
 # ar-11188: a step with its own timeout-minutes cut in a short pool job ends with the hook's line alone too (the
 # ContainerHookManager wraps the timeout, no "has timed out" line), so the failed step's run of whole minutes is the cut.
 @test "pr_ci_steps: a hook-only job under the shard guard whose failed step ran its whole timeout is a cut" {
