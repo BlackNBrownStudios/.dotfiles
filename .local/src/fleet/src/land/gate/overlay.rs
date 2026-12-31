@@ -635,8 +635,15 @@ impl<'a> Trees<'a> {
     fn fetched(&self, id: &str) -> Result<(PathBuf, String), String> {
         let got = self.dir.join(format!("ci.{id}"));
         if !got.join("fleet-bin.ids").is_file() {
+            // gh stages the artifact as gh-artifact.*.zip in $TMPDIR and leaves it there (41 zips, 6.6G in the tmpfs
+            // /tmp, which failed agent-land on #8020 with ENOSPC, ar-13054), so its TMPDIR is this gate's own dir,
+            // removed after the download and, at any other end, with the gate's dir (`Drop`, `sweep`).
+            let tmp = self.dir.join(format!("tmp.{id}"));
             cibin::fetch(&self.conf.root, id, &got, &|into| {
-                gh(&[
+                std::fs::create_dir_all(&tmp)
+                    .map_err(|e| format!("making {} for its download: {e}", tmp.display()))?;
+                let into_dir = into.display().to_string();
+                let args = [
                     "run",
                     "download",
                     id,
@@ -645,9 +652,11 @@ impl<'a> Trees<'a> {
                     "-n",
                     "fleet-bin",
                     "-D",
-                    &into.display().to_string(),
-                ])
-                .map_err(|e| format!("downloading its fleet-bin: {e}"))?;
+                    &into_dir,
+                ];
+                let done = gh_in(Some(&tmp), &args);
+                let _ = std::fs::remove_dir_all(&tmp);
+                done.map_err(|e| format!("downloading its fleet-bin: {e}"))?;
                 kept_whole(into)
             })?;
         }
@@ -695,17 +704,27 @@ fn built_here(ids: &str) -> Result<(), String> {
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
 fn gh(args: &[&str]) -> Result<String, String> {
+    gh_in(None, args)
+}
+
+/// [`gh`] with its temp files in TMP when given, a dir the caller removes.
+fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
         return gh_said(r.rc, r.out, &r.err);
     }
-    let mut cmd = Command::new("timeout");
-    let (rc, out, err) = run(cmd
-        .arg(CI_TIMEOUT)
-        .arg("gh")
-        .args(args)
-        .stdin(std::process::Stdio::null()));
+    let (rc, out, err) = run(gh_cmd(tmp, args).stdin(std::process::Stdio::null()));
     gh_said(rc, out, &err)
+}
+
+/// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
+fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
+    let mut cmd = Command::new("timeout");
+    cmd.arg(CI_TIMEOUT).arg("gh").args(args);
+    if let Some(tmp) = tmp {
+        cmd.env("TMPDIR", tmp);
+    }
+    cmd
 }
 
 /// A gh call's stdout on exit 0, else why: the guard's cut (`timeout` exits 124 and gh prints nothing) is named as such,
@@ -1096,7 +1115,7 @@ mod tests {
         git(&all).unwrap()
     }
 
-    /// An origin, a clone of it on a PR branch that rewrites the file main has, and a forge-pr that fetches.
+    /// An origin and a clone of it on a PR branch that rewrites the file main has; the gate fetches in process.
     fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
         let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
@@ -1110,13 +1129,7 @@ mod tests {
         sh(&work, &["checkout", "-qb", "pr"]);
         std::fs::write(format!("{work}/f"), "b\n").unwrap();
         sh(&work, &["commit", "-qam", "pr"]);
-        let tool = format!("{top}/forge-pr");
-        agent_core::exec_stub::write_exec(
-            std::path::Path::new(&tool),
-            "#!/bin/sh\ngit -C \"$2\" fetch -q \"$4\" \"$5\"\n",
-        );
         let c = Ctx {
-            land_bin: top,
             remote: "origin".into(),
             base: "main".into(),
             head: sh(&work, &["rev-parse", "HEAD"]),
