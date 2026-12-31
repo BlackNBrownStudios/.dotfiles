@@ -154,7 +154,8 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     let body = hold::body(&f);
     // A phase session's own plan carries its later phases, which wind-down reads; whatever plan it queues,
     // that file stays its own (ar-12133: a phase session queuing an unrelated plan lost its phases).
-    if !store::field(&f, "plan").is_empty() || hold::phase_brief(&body).is_some() {
+    let phase_item = !store::field(&f, "plan").is_empty() && !store::field(&f, "phases").is_empty();
+    if phase_item || hold::phase_brief(&body).is_some() {
         return;
     }
     let started = store::field(&f, "started");
