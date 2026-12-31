@@ -76,18 +76,6 @@ fn own_plan_item(s: &add::Setting, plan: &str) -> bool {
     !p.is_empty() && realpath_m(&p) == realpath_m(plan)
 }
 
-/// The session's item works a phase of `plan`: its plan: field, else a phase brief in its task naming it.
-fn own_phase_session(s: &add::Setting, plan: &str) -> bool {
-    if own_plan_item(s, plan) {
-        return true;
-    }
-    let Some(f) = running_item(s) else {
-        return false;
-    };
-    let body = hold::body(&f);
-    hold::phase_brief(&body).is_some_and(|p| realpath_m(p) == realpath_m(plan))
-}
-
 /// The session's running item has an own plan file `~/.claude/plans/<item>.md` whose "Plan: <path>" or
 /// "Phase N of <path>" line names `plan`: it builds a phase of that plan though its item has no `plan:`
 /// field and no phase brief (ar-12109: a board-row brief "(P236)").
@@ -145,7 +133,7 @@ fn pointed_phase(phases: Vec<Value>, queued_phases: &[String]) -> Option<Value> 
 }
 
 /// A session that queued a plan at another path than its own leaves its own open phases behind, so it reads
-/// WORKING and never closes (ar-5445). Its file becomes a pointer at the queued plan and the text it had is
+/// WORKING and never closes (ar-5445); a plan phase's session is left alone, as it still works its phase. Its file becomes a pointer at the queued plan and the text it had is
 /// kept as `<file>.queued`. The stub names the first open phase this add queued: with `--phase` that is the
 /// first of `queued_phases`, not the plan's first open phase (ar-10606: P117 was queued and the stub read Phase 89).
 fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
@@ -164,6 +152,11 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
         return;
     };
     let body = hold::body(&f);
+    // A phase session's own plan carries its later phases, which wind-down reads; whatever plan it queues,
+    // that file stays its own (ar-12133: a phase session queuing an unrelated plan lost its phases).
+    if !store::field(&f, "plan").is_empty() || hold::phase_brief(&body).is_some() {
+        return;
+    }
     let started = store::field(&f, "started");
     if !body.contains(&base(plan)) && !(!started.is_empty() && newer_than(plan, &started)) {
         return;
@@ -304,12 +297,9 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
         return rc;
     }
     // A session that works a phase of this plan and queues more of it is splitting its own phase, which it
-    // still works: its plan stays its own. It is that when its item says so (a --phase add) or its own plan
-    // file names the queued plan's path, with or without --phase.
-    if !a.dry
-        && !(!picked.is_empty() && own_phase_session(s, &planf))
-        && !own_plan_names(s, &realpath_m(&planf))
-    {
+    // still works: its plan stays its own. It is that when its item says so (own_plan_pointer) or its own
+    // plan file names the queued plan's path, with or without --phase.
+    if !a.dry && !own_plan_names(s, &realpath_m(&planf)) {
         own_plan_pointer(s, &realpath_m(&planf), &picked);
     }
     0
