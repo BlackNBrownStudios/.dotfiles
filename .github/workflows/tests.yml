@@ -820,9 +820,10 @@ jobs:
     # label rust-4core, ar-9047), else GitHub-hosted (4 cores): the variable unset, the pool off, or no
     # image in the registry, which a fork's run never has. Never the pool: cargo sizes its jobs from the
     # pod's booking (tests/cpus.sh), and a pool pod books 1 core. ci_rust_runner.bats pins it.
-    runs-on: ${{ fromJSON(needs.image.outputs.rust-pod || '"ubuntu-24.04"') }}
+    # `lint` is always hosted: with two pods a run, PR runs waited up to 79 min for a pod of the set (2026-12-30, ar-12683).
+    runs-on: ${{ fromJSON(matrix.part != 'lint' && needs.image.outputs.rust-pod || '"ubuntu-24.04"') }}
     container:
-      image: ${{ needs.image.outputs.full-image }}
+      image: ${{ matrix.part != 'lint' && needs.image.outputs.full-image || '' }}
       credentials: *registry-login
       # For a docker runner, what tests/docker.sh gave its own `docker run`: the uid, an init that reaps,
       # /dev/shm, a memory /tmp (not HOME: the runner sets it to /github/home), and the CPU count. A job pod takes none of them (the k8s hook
@@ -830,7 +831,7 @@ jobs:
       options: --user 1001:1001 --init --shm-size 1g --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g -e CI_CPU_MILLI
     timeout-minutes: 20
     env:
-      TEST_IMAGE_KIND: full  # the toolchain plus the phone harness's chromium
+      TEST_IMAGE_KIND: ${{ matrix.part == 'lint' && 'rust' || 'full' }}  # the toolchain; full adds the phone harness's chromium
       # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from the pod's booking (tests/cpus.sh) in tests/docker.sh, as for every cargo run here,
       # and the cargo profile settings (no debuginfo, no incremental) from tests/cargo-ci.env, which the cargo cache key hashes
       DOCKER_NETWORK: bridge # every step here fetches: crates, the Tilecast checker (tests/docker.sh)
@@ -872,7 +873,7 @@ jobs:
         run: tests/rust-crates.sh >"$RUNNER_TEMP/crates"
       # The toolchain is the image's (tests/rust-toolchain), so a runner image bump cannot change
       # which clippy lints a run checks.
-      - if: needs.image.outputs.full-image == ''
+      - if: matrix.part == 'lint' || needs.image.outputs.full-image == ''
         uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
@@ -885,7 +886,8 @@ jobs:
       # (rust.sh passes --locked), tests/rust.sh (which packages share a cargo run, so the features the
       # dependencies build with; a change restores by the prefix) and tests/cargo-prune.sh (what a save keeps), and a fresh
       # checkout's mtimes make cargo rebuild this repo's own crates, so a cache never serves stale
-      # code. Only main saves it; a pull request restores main's. A change to the prune means one cold main run, about 5 min.
+      # code. Only main saves it; a pull request's tests part restores main's, and a hosted part (lint, the merge
+      # queue) finds none, since main saves to the LAN registry while the pool is on. A change to the prune means one cold main run, about 5 min.
       # A pool pod keeps it in the LAN registry, a hosted runner in the Actions cache (the action).
       - name: Restore cargo
         id: cargo
