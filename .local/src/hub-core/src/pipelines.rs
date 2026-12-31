@@ -63,7 +63,7 @@ pub struct Pipeline {
     pub last_id: Option<u64>,
     /// The last finished run's conclusion.
     pub last_result: String,
-    /// The pass rate (`builds::verdict`) of its finished runs; none when none counted.
+    /// The pass rate (`agent_core::ci::verdict`) of its finished runs; none when none counted.
     pub pass: Option<u32>,
     pub runs: usize,
     pub usual: Option<i64>,
@@ -602,7 +602,7 @@ fn one<'a>(
     row.running = t.running;
     row.pass = finished
         .iter()
-        .any(|r| builds::verdict(r.result.as_deref()).is_some())
+        .any(|r| agent_core::ci::verdict(r.result.as_deref()).is_some())
         .then_some(t.pass);
     let on_base = finished.iter().find(|r| r.branch == base);
     if let Some(r) = on_base.or(finished.first()) {
@@ -670,7 +670,7 @@ fn standing(
         .iter()
         .copied()
         .find(|r| r.branch == base && !r.setup_only);
-    let verdict = decided.map(|r| builds::verdict(r.result.as_deref()));
+    let verdict = decided.map(|r| agent_core::ci::verdict(r.result.as_deref()));
     if st.off {
         return ("off", "held from the night".to_string());
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# .local/lib/gone-units.sh stops a user timer or path unit whose file a pull deleted, and nothing else.
+# `dotfiles-deploy stop-gone` (fleet deploy/repair.rs) stops a user timer or path unit whose file a pull deleted, and nothing else.
 # The pull itself, hook and prune, and the start once a file is back (agent-core autopull), are in
 # tests/integ/dotfiles_autopull_units.bats.
 
@@ -8,7 +8,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  . "$REPO_ROOT/.local/lib/gone-units.sh"
+  DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+  GONE_UNITS_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gone-units"
   U=.config/systemd/user
 }
 
@@ -20,18 +21,18 @@ loaded() {
 
 @test "a timer and a path unit whose file is gone are stopped, and the line names each" {
   loaded a.timer && loaded b.path
-  run stop_gone_unit "$U/a.timer"
+  run "$DEPLOY" stop-gone "$U/a.timer"
   assert_success
   assert_output 'stopped a.timer, its unit file is gone'
   assert_called 'systemctl --user stop a.timer'
-  run stop_gone_unit "$U/b.path"
+  run "$DEPLOY" stop-gone "$U/b.path"
   assert_called 'systemctl --user stop b.path'
 }
 
 @test "a service, a wants link and a file outside the user units are left alone" {
   loaded a.service && loaded a.timer
   for p in "$U/a.service" "$U/timers.target.wants/a.timer" .local/bin/a.timer; do
-    run stop_gone_unit "$p"
+    run "$DEPLOY" stop-gone "$p"
     assert_success
     assert_output ''
   done
@@ -43,9 +44,9 @@ loaded() {
   mkdir -p "$HOME/$U"
   : >"$HOME/$U/a.timer"
   echo inactive >"$NOTES_FIXTURE/systemctl.show.b.timer.ActiveState"
-  run stop_gone_unit "$U/a.timer"
+  run "$DEPLOY" stop-gone "$U/a.timer"
   assert_success
-  run stop_gone_unit "$U/b.timer"
+  run "$DEPLOY" stop-gone "$U/b.timer"
   assert_success
   assert_not_called 'systemctl --user stop'
   assert [ ! -e "$GONE_UNITS_DIR" ]
@@ -53,9 +54,9 @@ loaded() {
 
 @test "a unit the manager never loaded, or loaded from another home, is left alone" {
   loaded b.timer /home/other/.config/systemd/user/b.timer
-  run stop_gone_unit "$U/a.timer"
+  run "$DEPLOY" stop-gone "$U/a.timer"
   assert_success
-  run stop_gone_unit "$U/b.timer"
+  run "$DEPLOY" stop-gone "$U/b.timer"
   assert_success
   assert_not_called 'systemctl --user stop'
 }
@@ -63,7 +64,7 @@ loaded() {
 @test "a failed stop is said with the command to run, and does not fail the caller" {
   loaded a.timer
   : >"$NOTES_FIXTURE/systemctl.fail.stop"
-  run stop_gone_unit "$U/a.timer"
+  run "$DEPLOY" stop-gone "$U/a.timer"
   assert_success
   assert_output 'a.timer lost its unit file and could not be stopped: systemctl --user stop a.timer'
 }

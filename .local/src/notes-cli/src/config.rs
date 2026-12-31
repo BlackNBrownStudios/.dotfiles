@@ -427,18 +427,9 @@ struct RawProfile {
     /// Dirs `notes find` searches. Optional: when empty, resolve() searches the whole vault.
     #[serde(default)]
     search_dirs: Vec<String>,
-    /// Other orgs this profile rolls up (`rollup = ["acmecorp"]`). Empty = own only. Read here
-    /// only as the fallback for `index-orgs`.
+    /// Other orgs this profile rolls up (`rollup = ["acmecorp"]`). Empty = own only.
     #[serde(default)]
     rollup: Vec<String>,
-    /// Orgs this profile's project INDEX rolls up. Unset falls back to `rollup`.
-    ///
-    /// Separate from `rollup` because the two answer different questions and one list
-    /// cannot answer both: the daily note wants every org whose work you might touch
-    /// today, while the index is a page about what you are building. A job belongs on the
-    /// first and not the second, and it keeps its own index either way.
-    #[serde(default, rename = "index-orgs")]
-    index_orgs: Vec<String>,
 }
 
 fn default_profile_name() -> String {
@@ -562,8 +553,6 @@ pub struct Profile {
     /// recurse forever on a config cycle (personal -> job -> personal). Consumers resolve
     /// each name lazily instead, and tolerate one that does not resolve.
     pub rollup: Vec<String>,
-    /// Orgs this profile's project index rolls up; falls back to `rollup` when unset.
-    pub index_orgs: Vec<String>,
     pub summaries: PathBuf,
     pub continuous: PathBuf,
     pub monthly: PathBuf,
@@ -718,7 +707,6 @@ fn builtin_default() -> RawConfig {
             tag_dirs: Vec::new(),
             search_dirs: Vec::new(),
             rollup: Vec::new(),
-            index_orgs: Vec::new(),
         },
     );
     RawConfig {
@@ -740,18 +728,31 @@ fn builtin_default() -> RawConfig {
 }
 
 fn load_raw() -> Result<(RawConfig, String)> {
-    for path in config_paths() {
-        if path.exists() {
-            let text = std::fs::read_to_string(&path)
-                .with_context(|| format!("reading config {}", path.display()))?;
-            let raw: RawConfig = toml::from_str(&text)
-                .with_context(|| format!("parsing config {}", path.display()))?;
-            let from_env = env_config().as_deref() == Some(path.as_path());
-            let src = path.display().to_string();
-            return with_shared(raw, src, from_env.then_some(path.as_path()));
-        }
+    let Some((path, text)) = first_config(&config_paths())? else {
+        return with_shared(builtin_default(), "built-in default".into(), None);
+    };
+    let raw: RawConfig =
+        toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))?;
+    let from_env = env_config().as_deref() == Some(path.as_path());
+    let src = path.display().to_string();
+    with_shared(raw, src, from_env.then_some(path.as_path()))
+}
+
+/// The first of `paths` there is a file at, and its text; none when there is no file at any. Only
+/// no file at all goes on to the next path: `exists()` is false for a link to a missing file and
+/// for one it may not stat, and either read as no config ran the built-in one unseen.
+fn first_config(paths: &[PathBuf]) -> Result<Option<(PathBuf, String)>> {
+    for path in paths {
+        let missing = |e: &std::io::Error| {
+            e.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err()
+        };
+        let text = match std::fs::read_to_string(path) {
+            Err(e) if missing(&e) => continue,
+            r => r.with_context(|| format!("reading config {}", path.display()))?,
+        };
+        return Ok(Some((path.clone(), text)));
     }
-    with_shared(builtin_default(), "built-in default".into(), None)
+    Ok(None)
 }
 
 /// The profile tables every machine shares. notes-bootstrap links `~/.config/notes/profiles.toml`
@@ -911,7 +912,6 @@ fn build_profile(raw: &RawConfig, rp: &RawProfile, name: String, source: String)
         backlog,
         schedule,
         rollup: rp.rollup.clone(),
-        index_orgs: rp.index_orgs.clone(),
         continuous: summaries.join("continuous"),
         monthly: summaries.join("monthly"),
         summaries,
@@ -1066,18 +1066,17 @@ fn listed_in<'a>(
 }
 
 /// Whether board automation may touch `profile` (see [`managed_profile_names`]). An unknown
-/// profile is managed, the default.
+/// profile is managed, the default; a config that does not read manages nothing, since its
+/// `automation = false` profiles cannot be told apart.
 pub fn automation(profile: &str) -> bool {
-    load_raw()
-        .ok()
-        .and_then(|(raw, _)| raw.profile.get(profile).map(|p| p.automation))
-        .unwrap_or(true)
+    load_raw().is_ok_and(|(raw, _)| raw.profile.get(profile).is_none_or(|p| p.automation))
 }
 
 /// Whether board automation may rewrite the file at `path`: false when it sits under the root
-/// of a profile with `automation = false`, so a write, a save or the nightly leaves it as is.
+/// of a profile with `automation = false`, so a write, a save or the nightly leaves it as is, and
+/// false when the config does not read ([`automation`]).
 pub fn managed_path(path: &Path) -> bool {
-    load_raw().map_or(true, |(raw, _)| managed_in(&raw, path))
+    load_raw().is_ok_and(|(raw, _)| managed_in(&raw, path))
 }
 
 fn managed_in(raw: &RawConfig, path: &Path) -> bool {
@@ -1218,7 +1217,6 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         watches: None,
         watches_state: r.join("state/watch-companion"),
         rollup: Vec::new(),
-        index_orgs: Vec::new(),
         summaries: r.join("journal/summaries"),
         continuous: r.join("journal/summaries/continuous"),
         monthly: r.join("journal/summaries/monthly"),
@@ -1278,17 +1276,6 @@ pub fn print(p: &Profile) {
             "(off)".to_string()
         } else {
             p.rollup.join(", ")
-        }
-    );
-    // Prints `(rollup)` rather than the fallback's contents, so the reader can tell a
-    // profile that CHOSE its index orgs from one that inherits them. The shell applies the
-    // fallback itself; a placeholder here would look like an org named `(rollup)`.
-    println!(
-        "index-orgs  {}",
-        if p.index_orgs.is_empty() {
-            "(rollup)".to_string()
-        } else {
-            p.index_orgs.join(", ")
         }
     );
     // Cross-org, so identical on every profile - printed here because the board is not the

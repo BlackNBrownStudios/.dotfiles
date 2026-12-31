@@ -299,7 +299,7 @@ fn outcome_promote(env: &Env, name: &str, exit: &Exit) {
 /// a kick for the next job once the status is written (ar-12166).
 fn stop(env: &Env, name: &str, exit: &Exit, kvs: &mut Vec<String>) -> bool {
     if exit.skipped() {
-        // a runners hold, a held stage or a lease held elsewhere: no fault, and not a run
+        // a runners hold or a lease held elsewhere: no fault, and not a run
         kvs.extend(liveness::skip_kvs(env, name));
     } else if exit.sigpipe() {
         kvs.push("state=error".into());

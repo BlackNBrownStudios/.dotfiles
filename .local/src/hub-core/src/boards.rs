@@ -20,8 +20,6 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-use agent_core::paths::env_path as env;
-
 /// `fleet-sessions`' state document, by the same variables it resolves.
 pub fn fleet_state() -> PathBuf {
     agent_core::vocab::fleet_state_file()
@@ -283,14 +281,19 @@ pub struct Ask {
 
 impl Ask {
     /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
-    /// approval is batched like any other kind (the judge scores its level and never answers it).
-    /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
-    /// and the needs pager pages them (`agent-ask batch`). Nor is one that takes something away
-    /// from other work, at any level: p11Rae waited 4 hours in the batch with no page.
+    /// approval is batched like any other kind (the judge scores its level and never answers it),
+    /// and so is one that takes something away (ar-12410): its `judge_human_only` keeps any wait
+    /// from answering it, and [`Ask::bulk_takes`] keeps Take all picks off it. An ask with no
+    /// level and a critical one are not, since nothing shows they can wait a day, and the needs
+    /// pager pages them (`agent-ask batch`).
     pub fn batchable(&self) -> bool {
-        self.audit_of.is_empty()
-            && self.judge_rule != "takes-away"
-            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+    }
+
+    /// Whether Take all picks (`agent-ask batch --take`, fleet `ask/due.rs batch_take`) answers it
+    /// with its pick: not an approval, nor one that takes something away, each answered by name.
+    pub fn bulk_takes(&self) -> bool {
+        self.kind != "approval" && self.judge_rule != "takes-away"
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
@@ -612,15 +615,9 @@ pub fn releases_dir() -> PathBuf {
     agent_core::store::env_dir("RELEASE_STATE_DIR", "releases")
 }
 
-/// `claude-acct gateway`'s snapshot (the Costs tab's Consumers): CLAUDE_ACCT_GATEWAY, else the
-/// file in claude-acct's cache dir, resolved as claude-acct resolves it.
+/// `claude-acct gateway`'s snapshot (the Costs tab's Consumers), where claude-acct writes it.
 pub fn gateway_snapshot() -> PathBuf {
-    env("CLAUDE_ACCT_GATEWAY").unwrap_or_else(|| {
-        env("CLAUDE_ACCT_CACHE")
-            .or_else(|| env("XDG_CACHE_HOME").map(|c| c.join("claude-acct")))
-            .unwrap_or_else(|| home().join(".cache/claude-acct"))
-            .join("gateway.json")
-    })
+    fleet_tools::acct::cli::gateway_snapshot(&home())
 }
 
 /// `agent-usage tokens snapshot`'s records, one `<YYYY-MM-DD>.json` per day (its `TOKENS_DIR`).

@@ -190,11 +190,11 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     match line {
         "pending" => {
             close_moot_ask(g, plan, "waits in inbox-triage");
-            eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); nothing filed", plans::epic_tag(plan));
+            eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); its chain is not queued", plans::epic_tag(plan));
             Err(EX_HELD)
         }
         "unknown" => {
-            eprintln!("agent-queue: {plan}: the verdict on its epic: new proposal could not be read (notes log --trace failed); nothing filed");
+            eprintln!("agent-queue: {plan}: the verdict on its epic: new proposal could not be read (notes log --trace failed); its chain is not queued");
             Err(EX_HELD)
         }
         "none" => unproposed(n, g, plan),

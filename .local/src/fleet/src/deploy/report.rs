@@ -91,6 +91,18 @@ fn parse(args: &[String]) -> Result<Args, i32> {
 
 /// dotfiles-deploy: exit 0 clean (or converged), 1 work to do (or did not converge), 2 refused.
 pub fn cli(args: &[String]) -> i32 {
+    // The two rules bash callers share with the repair, as verbs: before the work-machine refusal,
+    // since theme-switch links on a work Mac too.
+    match args.first().map(String::as_str) {
+        Some("link") => return link_verb(&args[1..]),
+        Some("stop-gone") => {
+            for p in &args[1..] {
+                super::repair::stop_gone_unit(p, "");
+            }
+            return 0;
+        }
+        _ => {}
+    }
     let a = match parse(args) {
         Ok(a) => a,
         Err(rc) => return rc,
@@ -117,6 +129,20 @@ pub fn cli(args: &[String]) -> i32 {
         Format::Text => print!("{}", text(&s)),
     }
     i32::from(!s.findings.is_empty())
+}
+
+/// `link <link> <src>`: replace <link> with the relative link stow writes to <src> (stow::link);
+/// 1 with a line when the text cannot be worked out or the link not written, 2 on a usage error.
+fn link_verb(args: &[String]) -> i32 {
+    let [link, src] = args else {
+        eprintln!("dotfiles-deploy: usage: dotfiles-deploy link <link> <source>");
+        return 2;
+    };
+    if super::stow::link(link, src) {
+        return 0;
+    }
+    eprintln!("dotfiles-deploy: could not link {link} to {src}");
+    1
 }
 
 /// --apply: repair every finding, then re-check; 0 when it converged.
