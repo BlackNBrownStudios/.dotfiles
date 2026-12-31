@@ -648,8 +648,8 @@ pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<
 }
 
 /// Add `block` to `dir/ideas.md`, the template header first when the file is new: at the end, or
-/// above the person's `## Doc notes` heading, whose bullets an agent folds into repo docs (README
-/// "Project files"). Nothing when the whole block is already there, so a retried move writes once.
+/// above the person's `## Doc notes` heading, whose bullets an agent folds into repo docs (notes-cli
+/// docs/projects.md, "The Docs list"). Nothing when the whole block is already there, so a retried move writes once.
 fn append_idea(dir: &std::path::Path, name: &str, block: &[String]) -> Result<std::path::PathBuf> {
     let path = dir.join("ideas.md");
     // Only a missing file is empty: an unreadable one must not get a second header.

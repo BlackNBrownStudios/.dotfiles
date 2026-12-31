@@ -104,7 +104,7 @@ test("the Runners inner tab lists no runs and no finished table: they are Runs a
   assert.ok(!h.includes("Recent runs"), "the runs are ci.js's");
   assert.doesNotMatch(h, /Finished 24h|Failed, last 24h/, "the finished table is Pipelines', the failed list Runs' red chip");
   assert.doesNotMatch(h, /releases\/builds/, "no link to the retired Releases Builds section");
-  assert.match(h, /<div id="sec-local"><div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/jobs[^"]*" data-tone="ok"><span class="tl">Local Unity<\/span><span class="tv">0<\/span>/, "none failed: a green 0 tile");
+  assert.match(h, /<div id="sec-local"><div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/jobs[^"]*" title="[^"]*" data-tone="ok"><span class="tl">Local Unity<\/span><span class="tv">0<\/span>/, "none failed: a green 0 tile");
 });
 
 test("Runners' head draws the served failed-24h tile as a link to Runs' red runs", () => {
@@ -120,7 +120,7 @@ test("Local Unity is hub_core's one tile linking to the Jobs view of its failure
   const local = { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: LOCAL_HREF };
   const base = { hosts: 0, slots: 0, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [] };
   const h = section({ ...base, local });
-  assert.match(h, /<div id="sec-local"><div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/jobs\?q=source%3Aunity%20result%3Afail" data-tone="bad"><span class="tl">Local Unity<\/span><span class="tv">3<\/span>/);
+  assert.match(h, /<div id="sec-local"><div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/jobs\?q=source%3Aunity%20result%3Afail" title="[^"]*" data-tone="bad"><span class="tl">Local Unity<\/span><span class="tv">3<\/span>/);
   assert.match(h, /failed in 24h/);
   assert.doesNotMatch(h, /id="sec-local">Local Unity|<div class="cline"><a class="bad"/, "no hand-drawn head or count line beside the tile");
   assert.doesNotMatch(h, /feat\/yard|<td class="bad">failure/, "no table of failed gates here: the ledger's rows are Jobs'");
@@ -259,7 +259,7 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
-  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="kb-tiles roomy"><a class="kb-tile" href="https:\/\/stspg.io\/x" data-tone="bad"><span class="tl">GitHub<\/span><span class="tv">incident<\/span><span class="ts1"><span class="muted">Actions down \(critical\)<\/span><\/span><\/a>/);
+  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="kb-tiles roomy"><a class="kb-tile" href="https:\/\/stspg.io\/x" title="Actions down \(critical\)" data-tone="bad"><span class="tl">GitHub<\/span><span class="tv">incident<\/span><span class="ts1"><span class="muted">Actions down \(critical\)<\/span><\/span><\/a>/);
   assert.match(main, /<td class="bad"><a href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td class="bad">incident<\/td><td class="wrap bad"><a href="https:\/\/stspg.io\/x"/);
   assert.match(main, /<td>ok<\/td><td class="wrap">-<\/td>/, "an ok provider is plain and a dash");
   ist.data = { ok: false, error: { role: "note", text: "no answer" }, providers: providers() };

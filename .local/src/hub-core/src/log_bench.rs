@@ -102,8 +102,6 @@ impl Row for BenchSession {
         ("stalled", "the session sat stalled for some of the day"),
         ("red", "a CI run of the session's PRs failed"),
     ];
-    const TONES: &'static [(&'static str, Level)] =
-        &[("stalled", Level::Warn), ("red", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -139,6 +137,11 @@ impl Row for BenchSession {
         ]
         .join("\n")
         .to_lowercase()
+    }
+
+    /// A stall and a CI red each need a look, amber both: `vocab::tone` alone would paint red red.
+    fn tone(&self, chip: &str) -> Option<Level> {
+        matches!(chip, "stalled" | "red").then_some(Level::Warn)
     }
 }
 
@@ -317,5 +320,18 @@ mod tests {
         ];
         assert_eq!(cells, want);
         assert_eq!(cells.len(), keys.len());
+    }
+
+    #[test]
+    fn a_session_both_stalled_and_red_is_amber_on_both_chips() {
+        // The row's hue is asked per chip, so a session under two chips gives each its own.
+        let ss = sessions(&rec());
+        let s = ss.iter().find(|s| s.in_state("red")).unwrap();
+        assert!(s.in_state("stalled"));
+        let chips = View::default().states(&ss);
+        let tone = |w: &str| chips.iter().find(|c| c.state == w).and_then(|c| c.tone);
+        assert_eq!(tone("stalled"), Some(Level::Warn));
+        assert_eq!(tone("red"), Some(Level::Warn), "not vocab's red");
+        assert_eq!(tone("merged"), None);
     }
 }
