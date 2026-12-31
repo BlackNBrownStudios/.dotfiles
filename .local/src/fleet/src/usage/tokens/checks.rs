@@ -1,6 +1,6 @@
 //! Snapshot health, drift bands and caller gateway errors.
 use super::{day_window, load, nonempty, snapshots, today, valid_day};
-use crate::{clock, json::Value};
+use fleet_base::{clock, json::Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -73,7 +73,7 @@ struct Settings {
 }
 impl Settings {
     fn read() -> Result<Self, String> {
-        let classes = crate::var("TOKENS_GATEWAY_TRIP");
+        let classes = fleet_base::var("TOKENS_GATEWAY_TRIP");
         let classes = if classes.is_empty() {
             "BadRequestError"
         } else {
@@ -98,7 +98,7 @@ impl Settings {
                 replies: env_int("TOKENS_REPLIES_MIN", 300)? as f64,
                 tasks: env_int("TOKENS_TASKS_MIN", 15)? as f64,
                 days: env_int("TOKENS_BASELINE_DAYS", 7)?.max(1) as usize,
-                from: crate::var("TOKENS_BASELINE_FROM"),
+                from: fleet_base::var("TOKENS_BASELINE_FROM"),
             },
         })
     }
@@ -161,7 +161,7 @@ fn langfuse_pair(prev: Option<&Value>, newest: &Value) -> Verdict {
 }
 /// The watch's fix time, when it is later than the start of `date`: that day still holds what the fix removed.
 fn fixed_after(date: &str) -> Option<i64> {
-    let since = crate::var("SENTINEL_SINCE");
+    let since = fleet_base::var("SENTINEL_SINCE");
     let since = agent_core::whole(since.trim()).and_then(|n| i64::try_from(n).ok())?;
     day_window(date)
         .is_some_and(|(start, _)| since > start)
@@ -245,7 +245,7 @@ fn gateway_verdict(label: &str, gw: &Value, settings: &Settings) -> Verdict {
         .iter()
         .map(|c| (c, number("probe_by_error", c)))
         .filter(|(_, n)| *n != 0.0)
-        .map(|(c, n)| format!("{c} x{}", crate::json::num(n)))
+        .map(|(c, n)| format!("{c} x{}", fleet_base::json::num(n)))
         .collect();
     let probes = if probes.is_empty() {
         String::new()
@@ -267,14 +267,14 @@ fn gateway_verdict(label: &str, gw: &Value, settings: &Settings) -> Verdict {
     let others = gw.at("errors").as_f64().unwrap_or(0.0) - hits.iter().map(|(_, n)| n).sum::<f64>();
     let hits = hits
         .iter()
-        .map(|(c, n)| format!("{c} x{}", crate::json::num(*n)))
+        .map(|(c, n)| format!("{c} x{}", fleet_base::json::num(*n)))
         .collect::<Vec<_>>()
         .join(", ");
     (
         1,
         format!(
             "{label}: gateway {hits} ({} other errors, not listed{probes})",
-            crate::json::num(others)
+            fleet_base::json::num(others)
         ),
     )
 }
@@ -329,7 +329,7 @@ fn drift_series(base: &[Value], newest: &Value, settings: &Settings) -> (Vec<Ser
         series.push(Series {
             label: format!("start-context median ({origin})"),
             now: Some(*now),
-            raw: crate::json::num(*now),
+            raw: fleet_base::json::num(*now),
             baseline: baseline
                 .iter()
                 .filter_map(|v| v.get(origin).copied())
@@ -354,7 +354,7 @@ fn drift_values(base: &[Value], newest: &Value, settings: &Settings) -> Verdict 
     if no_origins {
         said.push(format!(
             "start-context median: no origin with {} sessions",
-            crate::json::num(settings.origin_min)
+            fleet_base::json::num(settings.origin_min)
         ));
     }
     let mut out = Vec::new();
@@ -464,7 +464,7 @@ fn num(v: f64) -> String {
 mod tests {
     use super::*;
     fn value(s: &str) -> Value {
-        crate::json::parse(s).unwrap()
+        fleet_base::json::parse(s).unwrap()
     }
     fn settings() -> Settings {
         Settings {

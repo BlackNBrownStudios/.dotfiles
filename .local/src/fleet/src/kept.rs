@@ -51,7 +51,7 @@ impl Tool {
     pub fn call(self, args: &[&str]) -> Call {
         Call {
             tool: self,
-            args: crate::call::strs(args),
+            args: fleet_base::call::strs(args),
             env: Vec::new(),
             stdin: None,
         }
@@ -125,7 +125,7 @@ impl Call {
     /// LIVE: stdout is this process's own, and `Ran.out` is empty.
     fn ran(self, live: bool, to: Stderr) -> io::Result<Ran> {
         #[cfg(test)]
-        if let Some(r) = crate::test_util::calls::answer(self.tool.name, &self.args) {
+        if let Some(r) = fleet_base::test_util::calls::answer(self.tool.name, &self.args) {
             return Ok(scripted(r, live, to));
         }
         let stdin = match &self.stdin {
@@ -156,7 +156,7 @@ impl Call {
                 c.stdin(stdin)
                     .stdout(out.try_clone()?)
                     .stderr(err.try_clone()?);
-                let st = crate::status(&mut c)?;
+                let st = fleet_base::status(&mut c)?;
                 st.code()
                     .unwrap_or_else(|| 128 + st.signal().unwrap_or_default())
             }
@@ -180,7 +180,7 @@ impl Call {
 /// A scripted answer (`test_util::calls`) as the call would have left it: a live call's stdout and a shown call's
 /// stderr are written, a joined call's stderr follows its stdout.
 #[cfg(test)]
-fn scripted(r: crate::test_util::calls::Reply, live: bool, to: Stderr) -> Ran {
+fn scripted(r: fleet_base::test_util::calls::Reply, live: bool, to: Stderr) -> Ran {
     let mut out = r.out;
     if live {
         print!("{out}");
@@ -321,7 +321,7 @@ mod tests {
         eprintln!("own err");
         let mut c = Command::new("sh");
         c.args(["-c", "echo child; echo child err >&2; cat"]);
-        assert!(crate::status(&mut c).unwrap().success());
+        assert!(fleet_base::status(&mut c).unwrap().success());
         std::env::remove_var("KEPT_OWN");
         std::env::set_var("KEPT_NEW", "1");
         print!("no newline");
@@ -372,11 +372,11 @@ mod tests {
 
     #[test]
     fn a_call_is_kept_and_the_process_is_as_it_was() {
-        let mut c = Command::new(crate::front::own_exe().unwrap());
+        let mut c = Command::new(fleet_base::checkout::own_exe().unwrap());
         c.args(["--exact", "kept::tests::alone", "--ignored"])
             .args(["--nocapture", "--test-threads=1"])
             .env_remove("FLEET_TOOL_STUBS");
-        let o = crate::output(&mut c).unwrap();
+        let o = fleet_base::output(&mut c).unwrap();
         let (out, err) = (
             String::from_utf8_lossy(&o.stdout),
             String::from_utf8_lossy(&o.stderr),

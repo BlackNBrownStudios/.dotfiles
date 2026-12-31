@@ -8,7 +8,7 @@
 use super::io::{self, Cache, Temp};
 use super::{chain_run, conf, kept_run, kpi_run, reads, verbs};
 use crate::bench::{board, oldest_request, progress, prom, sample};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -265,7 +265,7 @@ fn session_rows(t: i64, cache: &Cache) -> Result<Vec<Value>, (i32, String)> {
     let Some((prog, args)) = argv.split_first() else {
         return Err(fail(1, "BENCH_SESSIONS_CMD is empty".into()));
     };
-    let out = crate::output(Command::new(prog).args(args).stdin(Stdio::null()))
+    let out = fleet_base::output(Command::new(prog).args(args).stdin(Stdio::null()))
         .map_err(|e| fail(1, format!("cannot run {prog}: {e}")))?;
     let err = String::from_utf8_lossy(&out.stderr);
     eprint!("{err}");
@@ -351,7 +351,7 @@ fn held(res: &str, slug: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::output(&mut check).is_ok_and(|o| o.status.code() == Some(1))
+    fleet_base::output(&mut check).is_ok_and(|o| o.status.code() == Some(1))
 }
 
 /// One pipeline read for the snapshot and the gauges, so the line and Grafana cannot disagree, then
@@ -379,7 +379,7 @@ fn publish_window(st: &Store, t: i64, cache: &Cache) {
             Value::obj(vec![("steps", Value::Arr(Vec::new()))])
         }
     };
-    let Some(dir) = crate::promtext::textfile_dir() else {
+    let Some(dir) = fleet_base::promtext::textfile_dir() else {
         return;
     };
     let dir = Path::new(&dir);
@@ -428,7 +428,7 @@ fn after_merge_prom(t: i64, cache: &Cache) -> Result<String, String> {
     let mut argv = io::words(&conf::get("BENCH_ALL_ITEMS_CMD"));
     argv.extend([
         "--since".to_string(),
-        crate::clock::day_of(since.div_euclid(86400)),
+        fleet_base::clock::day_of(since.div_euclid(86400)),
     ]);
     let (rc, text) = cache.read(&argv);
     if rc != 0 {
@@ -704,7 +704,7 @@ fn report(st: &Store) -> Result<String, String> {
 /// The JQ_LIB `median` of the numbers among `vs`, as jq prints it (`null` with none).
 fn median_text(vs: impl Iterator<Item = f64>) -> String {
     let vs: Vec<f64> = vs.collect();
-    crate::json::median_of(&vs).to_json()
+    fleet_base::json::median_of(&vs).to_json()
 }
 
 /// One accuracy line over `rows`, none with no rows: their count, median error and |error| and median
@@ -806,7 +806,7 @@ mod tests {
     use super::*;
 
     fn v(s: &str) -> Value {
-        crate::json::parse(s).unwrap()
+        fleet_base::json::parse(s).unwrap()
     }
 
     #[test]
@@ -848,7 +848,7 @@ mod tests {
     #[test]
     fn put_file_replaces_whole_with_mode_0644_and_leaves_no_temp() {
         use std::os::unix::fs::PermissionsExt;
-        let d = crate::test_util::Scratch::new("sample-put-file");
+        let d = fleet_base::test_util::Scratch::new("sample-put-file");
         let f = d.0.join("sub/out.prom");
         put_file(&f, "a\n").unwrap();
         put_file(&f, "b\n").unwrap();

@@ -8,13 +8,13 @@
 //! round-next --of SHELL --wake FILE --served MTIME PID...   block until a child of the shell SHELL has ended or FILE's mtime is not MTIME (as `stat -c %y` prints it, empty for no file), and print `wake` and each ended PID, one a line; nothing when SHELL itself ended (queue.sh round_next)
 
 use super::op::{text_out, Ops};
-use crate::call::{need, say, Call};
-#[cfg(target_os = "linux")]
-use crate::clock::local_iso;
+use fleet_base::call::{need, say, Call};
 #[cfg(target_os = "linux")]
 use crate::procs::ppid_of;
 #[cfg(target_os = "linux")]
-use crate::signals::{poll, PollFd};
+use fleet_base::clock::local_iso;
+#[cfg(target_os = "linux")]
+use fleet_base::signals::{poll, PollFd};
 #[cfg(target_os = "linux")]
 use std::ffi::{c_char, CString, OsStr};
 #[cfg(target_os = "linux")]
@@ -232,7 +232,7 @@ mod tests {
 
     /// A child of this process that ends when its stdin closes.
     fn child() -> Child {
-        crate::spawn(Command::new("cat").stdin(Stdio::piped())).unwrap()
+        fleet_base::spawn(Command::new("cat").stdin(Stdio::piped())).unwrap()
     }
     fn id(c: &Child) -> i32 {
         c.id() as i32
@@ -346,7 +346,7 @@ mod tests {
         let w = wake("stat");
         assert_eq!(mtime(&w), "");
         std::fs::write(&w, "x").unwrap();
-        let stat = crate::output(Command::new("stat").args(["-c", "%y"]).arg(&w)).unwrap();
+        let stat = fleet_base::output(Command::new("stat").args(["-c", "%y"]).arg(&w)).unwrap();
         assert_eq!(
             mtime(&w),
             String::from_utf8(stat.stdout).unwrap().trim_end()

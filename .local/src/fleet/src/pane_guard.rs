@@ -2,7 +2,7 @@
 //! `agent-panel send`'s alone, this only decides whether there is exactly one pane to type into.
 //! agent-voice and agent-request (`send --session`) read it.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// The one pane among `rows` (the `agent-panel list --json` rows that match one target; `where_`
 /// names that target for the human). Err `(why, candidates)` otherwise: none, several (each

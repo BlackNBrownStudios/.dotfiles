@@ -47,7 +47,7 @@ impl Env {
         let home = agent_core::session::home();
         let config = path_or("XDG_CONFIG_HOME", home.join(".config"));
         let lanes_file = path_or("AGENTCTL_LANES_FILE", config.join("agentctl/lanes.tsv"));
-        let repo = crate::front::local()
+        let repo = fleet_base::checkout::local()
             .map(|l| settings::checkout(&l))
             .unwrap_or_default();
         let paths = Paths::from_env(&repo);
@@ -116,8 +116,8 @@ impl Env {
 /// The lanes of a lanes.tsv: column 1 of each row not a comment whose column 4 is yes.
 fn lanes_of(text: &str) -> Vec<String> {
     text.lines()
-        .filter(|l| !l.starts_with('#') && crate::field(l, 3) == "yes")
-        .map(|l| crate::field(l, 0).to_string())
+        .filter(|l| !l.starts_with('#') && fleet_base::field(l, 3) == "yes")
+        .map(|l| fleet_base::field(l, 0).to_string())
         .collect()
 }
 

@@ -6,8 +6,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::{explain, input, named, prompt, record, replace, Held};
-use crate::json::{self, Value};
 use crate::run::{die, role::family_of, Call, Exit};
+use fleet_base::json::{self, Value};
 
 fn bin() -> String {
     crate::var_or("CODEX_BIN", "codex")
@@ -28,7 +28,7 @@ pub(super) fn sandbox(call: &Call, profile: &Value) -> Result<Held, String> {
     if let Some(why) = crate::sandbox::codex_refusal(profile) {
         eprintln!(
             "codex cannot hold lane sandbox '{}': {why}.",
-            crate::var("SANDBOX_PROFILE")
+            fleet_base::var("SANDBOX_PROFILE")
         );
         return Err(String::new());
     }
@@ -52,7 +52,7 @@ fn mcp_flags(file: &Path) -> Vec<String> {
         .and_then(|t| json::parse(&t))
         .unwrap_or(Value::Null);
     let servers = set.at("mcpServers");
-    let (_, listed) = crate::code_and_out(
+    let (_, listed) = fleet_base::code_and_out(
         Command::new(bin())
             .args(["mcp", "list", "--json"])
             .stderr(Stdio::null()),
@@ -175,12 +175,12 @@ fn flags(call: &Call, held: &Held, model: &str, schema: &str) -> Result<Vec<Stri
 }
 
 pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
-    let model = crate::var("ANTHROPIC_MODEL");
+    let model = fleet_base::var("ANTHROPIC_MODEL");
     if !model.is_empty() && family_of(&model) != "openai" {
         eprintln!("agentctl-run: model '{model}' is not a Codex model; set MODEL to an OpenAI id for HARNESS=codex.");
         return Ok(2);
     }
-    let schema = crate::var("AGENT_SCHEMA");
+    let schema = fleet_base::var("AGENT_SCHEMA");
     let flags = flags(call, held, &model, &schema)?;
     // Callers speak claude's dialect (-p "<prompt>"): the prompt goes in on stdin.
     let (text, rest) = prompt(&call.args);

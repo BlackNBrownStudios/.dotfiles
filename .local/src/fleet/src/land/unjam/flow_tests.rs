@@ -3,9 +3,9 @@
 //! agent-land binary over a gh stub on PATH for the same verdicts. Its Ctrl-C case stays there: it needs a real signal.
 
 use super::main;
-use crate::call::strs;
 use crate::pr_ci::Settings;
-use crate::test_util::calls::Script;
+use fleet_base::call::strs;
+use fleet_base::test_util::calls::Script;
 
 /// The human at their own terminal, an agent's session, and the human's own Claude session.
 const HUMAN: &str = r#"{"kind":"human"}"#;

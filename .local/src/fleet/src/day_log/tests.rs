@@ -1,9 +1,9 @@
 //! The gather's rules on hand-written input; tests/unit/day_log.bats runs the ops on stub sources.
 
 use super::{agents, board, ci, credits, epoch, filled, local, run_json, run_lines};
-use crate::call::strs;
-use crate::json::{self, Value};
 use agent_core::fmt::round_to;
+use fleet_base::call::strs;
+use fleet_base::json::{self, Value};
 
 fn v(text: &str) -> Value {
     json::parse(text).unwrap_or_else(|| panic!("not JSON: {text}"))
@@ -268,11 +268,11 @@ fn ask_ages_are_a_median_and_a_most_in_hours() {
 
 #[test]
 fn a_conf_is_read_as_the_shell_sources_it() {
-    let s = crate::test_util::Scratch::new("daylog-confs");
+    let s = fleet_base::test_util::Scratch::new("daylog-confs");
     let conf = "# EFFECT=1\n  CALLER='a b'\nEFFECT=\"x=y\" # was read\nEFFECT=none # wins\n";
-    crate::test_util::write(&s.0.join("r.conf"), conf);
-    crate::test_util::write(&s.0.join("e.conf"), "export CALLER=c\n");
-    crate::test_util::write(&s.0.join("notes.txt"), "EFFECT=x\n");
+    fleet_base::test_util::write(&s.0.join("r.conf"), conf);
+    fleet_base::test_util::write(&s.0.join("e.conf"), "export CALLER=c\n");
+    fleet_base::test_util::write(&s.0.join("notes.txt"), "EFFECT=x\n");
     let got = agents::confs(&s.0.to_string_lossy()).unwrap();
     let got: Vec<_> = got
         .iter()

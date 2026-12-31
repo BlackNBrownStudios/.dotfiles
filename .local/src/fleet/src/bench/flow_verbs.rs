@@ -4,15 +4,15 @@
 
 use super::native::{conf, time_arg};
 use super::{board, flow, progress, waits};
-use crate::clock;
-use crate::json::Value;
+use fleet_base::clock;
+use fleet_base::json::Value;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 const TOOL: &str = "fleet-bench";
 
 fn say(msg: &str) {
-    crate::call::say(TOOL, msg);
+    fleet_base::call::say(TOOL, msg);
 }
 
 /// BENCH_NOW, else the clock (core.sh now).
@@ -26,7 +26,7 @@ fn now() -> i64 {
 /// A BENCH_*_CMD's words with `args` after them: its stdout when it exits 0, stderr passing through.
 fn read(cmd: &str, args: &[&str]) -> Option<String> {
     let mut words = cmd.split_whitespace();
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(words.next()?)
             .args(words)
             .args(args)
