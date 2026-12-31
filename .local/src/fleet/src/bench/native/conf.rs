@@ -263,7 +263,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("RULES_CHANGED_BATCH", "50"),
     // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
     // (rules_gates.rs)
-    ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
+    ("GATE_TOOLS", ".local/src/fleet/src/propose.rs .local/src/fleet/src/hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
     // a pending ask older than this is stale
     ("ASK_STALE_DAYS", "14"),
     // the registry systems, each with the skill that names it

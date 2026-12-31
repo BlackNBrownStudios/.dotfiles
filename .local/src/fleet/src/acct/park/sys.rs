@@ -15,7 +15,7 @@ use crate::queue;
 use crate::store::text::cut;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, or_empty as field, Value};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -280,13 +280,6 @@ pub struct Reg {
     pub sid: String,
     pub status: String,
     pub cwd: String,
-}
-
-fn field(v: &Value, key: &str) -> String {
-    match v.get(key) {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
-        Some(x) => x.text(),
-    }
 }
 
 impl Reg {

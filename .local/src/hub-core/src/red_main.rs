@@ -118,20 +118,21 @@ pub fn gone_files(name_status: &str) -> BTreeSet<String> {
 /// The files the base `tip` (`origin/main`) deleted or renamed since `sha`, by git in the checkout
 /// `dir`; empty when git cannot say (a sha this clone lacks), so the red stays.
 pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
-    agent_core::forge::remote::git_cmd(
-        dir,
-        &[
-            "diff",
-            "--name-status",
-            "-M",
-            "--diff-filter=DR",
-            sha,
-            tip,
-            "--",
-        ],
+    fleet_base::output(
+        agent_core::forge::remote::git_cmd(
+            dir,
+            &[
+                "diff",
+                "--name-status",
+                "-M",
+                "--diff-filter=DR",
+                sha,
+                tip,
+                "--",
+            ],
+        )
+        .stderr(std::process::Stdio::null()),
     )
-    .stderr(std::process::Stdio::null())
-    .output()
     .ok()
     .filter(|o| o.status.success())
     .map(|o| gone_files(&String::from_utf8_lossy(&o.stdout)))
@@ -663,17 +664,18 @@ mod tests {
         let dir = cases::repo_dir(&root, "o/r");
         std::fs::create_dir_all(&dir).unwrap();
         let text = format!("{}\n", kpi(6060, BASE, 100, "a.bats", "failed").to_line());
-        let gz = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!("gzip -c > '{}'", dir.join("1-1.tsv.gz").display()))
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut c| {
-                use std::io::Write;
-                c.stdin.take().unwrap().write_all(text.as_bytes())?;
-                c.wait()
-            })
-            .unwrap();
+        let gz = fleet_base::spawn(
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("gzip -c > '{}'", dir.join("1-1.tsv.gz").display()))
+                .stdin(std::process::Stdio::piped()),
+        )
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(text.as_bytes())?;
+            c.wait()
+        })
+        .unwrap();
         assert!(gz.success());
         let rows = recent_rows(&root, "o/r", WINDOW_HOURS).unwrap();
         assert_eq!(rows.len(), 1);

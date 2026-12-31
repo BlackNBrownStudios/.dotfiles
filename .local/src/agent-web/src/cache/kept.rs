@@ -68,7 +68,7 @@ pub fn dir() -> PathBuf {
 fn build() -> &'static str {
     static BUILD: OnceLock<String> = OnceLock::new();
     BUILD.get_or_init(|| {
-        std::env::current_exe()
+        fleet_base::checkout::own_path()
             .and_then(std::fs::metadata)
             .and_then(|m| m.modified())
             .ok()
