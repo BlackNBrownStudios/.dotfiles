@@ -81,6 +81,7 @@ pub mod machine_page;
 pub mod machines;
 pub mod main_green;
 pub mod money;
+pub mod opening;
 pub mod outbound;
 pub mod outbox;
 pub mod outcomes;
