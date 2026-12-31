@@ -177,7 +177,7 @@ impl Checkout {
 
 /// What a name no registry entry knows reads as: its last path segment, one leading dot stripped,
 /// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`). `agent-core project` answers
-/// by this rule on a host with no registry; tests/unit/project_relations.bats holds the two
+/// by this rule on a host with no registry; .local/src/fleet/src/core_cli/project/tests.rs holds the two
 /// to one answer.
 pub fn bare_name(name: &str) -> String {
     let last = name.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
@@ -1098,7 +1098,7 @@ mod tests {
         assert!(r.repos("nothing-here").is_empty());
     }
 
-    /// The shared conformance fixture: tests/unit/project_names.bats reads the same rows
+    /// The shared conformance fixture: .local/src/fleet/src/core_cli/project/tests.rs reads the same rows
     /// through `agent-core project`.
     #[test]
     fn every_fixture_spelling_resolves_as_the_shell_lookup_does() {
@@ -1116,7 +1116,7 @@ mod tests {
         assert!(n >= 20, "the fixture lost its rows: {n}");
     }
 
-    /// The shared visibility fixture: tests/unit/project_visible.bats reads the same rows
+    /// The shared visibility fixture: .local/src/fleet/src/core_cli/project/tests.rs reads the same rows
     /// through `agent-core project`.
     #[test]
     fn every_visibility_row_matches_the_shell_rule() {
@@ -1150,7 +1150,7 @@ mod tests {
         assert!(n >= 20, "the fixture lost its rows: {n}");
     }
 
-    /// The shared relations fixture: tests/unit/project_relations.bats reads the same rows
+    /// The shared relations fixture: .local/src/fleet/src/core_cli/project/tests.rs reads the same rows
     /// through `agent-core project` (`-` is the empty
     /// argument or answer).
     #[test]
@@ -1396,7 +1396,7 @@ mod tests {
         Registry::from_path(&map).unwrap()
     }
 
-    /// Every case `agent-core project for-path` must answer, built as real git trees and answered by
+    /// Every case `agent-core project for-path` answers, built as real git trees and answered by
     /// `project_for_path`. The worktree root goes in as an argument, so no test mutates the
     /// process environment.
     #[test]

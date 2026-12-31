@@ -1,6 +1,6 @@
-//! What a project shipped and what owns its version number: the `release-version`,
-//! `version-owner` and `checkout-missing` verbs of `agent-core project`, which fleet-node calls,
-//! and the tags since the release notes began, which wave_roll reads.
+//! What a project shipped and what owns its version number: the
+//! `release-version`, `release-tags-since`, `version-owner` and `checkout-missing` verbs of
+//! `agent-core project`, which a shell (fleet-node) calls, and agentctl-wave-roll's reads of them.
 
 use super::{scope, tags};
 use fleet_base::json::Value;
@@ -33,7 +33,7 @@ pub fn shipped(reg: &Registry, proj: &str) -> String {
     }
 }
 
-/// `project_release_tags_since`: `v<version>` of each release tag (vX.Y.Z) of the project created on
+/// `v<version>` of each release tag (vX.Y.Z) of the project created on
 /// `RELEASE_NOTES_SINCE` or after, lowest first; none with no checkout here.
 pub fn tags_since(reg: &Registry, proj: &str) -> Vec<String> {
     let Some(s) = scope::tag_scope(reg, proj) else {

@@ -52,8 +52,6 @@
 .local/src/project-map/lib/scaffold.sh
 .local/src/release-state/release-state
 .local/src/store-sync/backup-pace.sh
-.local/src/store-sync/feed-pulled.sh
 .local/src/store-sync/fresh.sh
 .local/src/store-sync/join.sh
-.local/src/store-sync/renumber.sh
 .local/src/tmux/panel-lib.sh
