@@ -92,6 +92,7 @@ pub mod sms;
 pub mod stage_check;
 pub mod stage_hold;
 pub mod steps;
+pub mod stop_hook;
 pub mod stopped_line;
 pub mod store;
 pub mod store_fsck;
