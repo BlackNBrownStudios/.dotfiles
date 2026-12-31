@@ -946,10 +946,11 @@ tools_all() {
 
 @test "a watch that runs a tool this machine lacks is a need, unless it is lease: tools" {
   lease_ready_all
-  printf 'name: w\nprobe: command\nexpect_cmd: fleet-lease status\nexpect_exit: 0\ninterval: 5m\nexpiry: null\nseverity: high\n' >"$HOME/.agent/watches/w.yaml"
+  # A tool no crate builds: lease_ready_all stubs every crate link, and a missing one is a need of its own.
+  printf 'name: w\nprobe: command\nexpect_cmd: sentinel-manifest list\nexpect_exit: 0\ninterval: 5m\nexpiry: null\nseverity: high\n' >"$HOME/.agent/watches/w.yaml"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output --partial 'fleet-lease is not in ~/.local/bin, and the Sentinel watches w run it'
+  assert_output --partial 'sentinel-manifest is not in ~/.local/bin, and the Sentinel watches w run it'
   printf 'lease: tools\n' >>"$HOME/.agent/watches/w.yaml"
   run "$FLEET_NODE" ready
   assert_success
