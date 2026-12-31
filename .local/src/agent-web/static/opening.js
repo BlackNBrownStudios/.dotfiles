@@ -1,8 +1,9 @@
 "use strict";
-// The three opening pages share one drawer and the cards' own figures.
+// Every site opens on one page frame (openingHtml) over the cards' own figures. Overview, Agents and
+// Ops read and draw here; Work's Home reads in home.js, which hands this frame its lead and tail.
 const OPENING_REFRESH_MS = 60e3;
 const OPENING_SITES = Object.keys(SITE_HOME).filter((site) => site !== "work");
-const openingStates = Object.fromEntries(OPENING_SITES.map((site) => [site, { data: null, err: null, page: null, pageErr: null, open: {} }]));
+const openingStates = Object.fromEntries(Object.keys(SITE_HOME).map((site) => [site, { data: null, err: null, page: null, pageErr: null, open: {} }]));
 
 // Where a site opens: its host when there is a site list, else its first tab on this host.
 function siteHref(site) {
@@ -93,12 +94,19 @@ function sectionHtml(s, state, site) {
 const openingPath = (site) => "/api/opening?site=" + encodeURIComponent(site);
 const openingStrip = (tiles) => `<div class="kb-tiles kb-opening">${tiles.map((t) => tile(esc(shownFull(t.label)), esc(shownFull(t.value)), viewHue(t.hue), viewRuns(t.sub), t.href, PILL_LEVEL[t.tone])).join("")}</div>`;
 
-function drawOpening(site) {
+// One site's opening page, in the order every site keeps: the head, the nine figures, the site's
+// lead, its cards (red first, from the server), then what the site keeps under them.
+function openingHtml(site, lead = "", tail = "") {
   const state = openingStates[site], d = state.page;
   const err = state.pageErr ? errPanel(state.pageErr + (d ? ", showing the last read" : "")) : "";
   const body = d ? d.sections.map((s) => sectionHtml(s, state, site)).join("") : state.pageErr ? "" : '<div class="empty">Reading...</div>';
+  return pageHead("", "Home") + (d ? openingStrip(d.strip) : "") + lead + err + body + tail;
+}
+
+function drawOpening(site) {
+  const state = openingStates[site], d = state.page;
   const vitals = site === "agents" || site === "kblab" && (!d || !d.sections.some((s) => s.site === "agents")) ? vitalsLine(state) : "";
-  paint($(SITE_HOME[site]), pageHead("", "Home") + (d ? openingStrip(d.strip) : "") + vitals + err + body + (site === "kblab" ? directoryHtml() : ""), state.open);
+  paint($(SITE_HOME[site]), openingHtml(site, vitals, site === "kblab" ? directoryHtml() : ""), state.open);
 }
 const renderOpening = (site) => { if (site !== "kblab" || !dirT.repaint()) drawOpening(site); };
 
