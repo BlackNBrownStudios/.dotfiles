@@ -21,6 +21,11 @@
 //! carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
+//! The kind check ([`kind_refusal`]) comes first on both doors: an agent's CI, test, build, deploy
+//! or marketing row is refused whatever reason it gives (the human, 2026-12-31), passing only the
+//! person's want, a carried origin (a plan's phases, a story row), dispatch's verify row of a landed
+//! epic and shepherd's one row for a test red on several branches at once (`notes-gate-shared-red`).
+//!
 //! The per-project pause (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is a separate check ([`pause_refusal`]): a paused board takes no new agent row, gated
 //! or not, from any writer of new work. It passes, each by its `notes-pause-*` row: the person's own
@@ -104,6 +109,193 @@ fn refusal_in(
         "{project} {GATE_MARK} at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
         admitting.join("|")
     ))
+}
+
+/// The work an agent may not start on its own, whatever reason it gives (the human, 2026-12-31: "ci
+/// work should be blocked from getting in on the agent system"): each kind, the words that name it
+/// as a row's type or scope only (`build:`, `fix(deploy):`, where the bare word is too common: "the
+/// api key is printed in the deploy output" is a security fault), and the words or phrases that name
+/// it anywhere in its own words (`ci`, `flaky`, `demo build`).
+struct Kind {
+    name: &'static str,
+    heads: &'static [&'static str],
+    words: &'static [&'static str],
+}
+
+const KINDS: [Kind; 5] = [
+    Kind {
+        name: "CI",
+        heads: &["cd", "workflow", "workflows"],
+        words: &[
+            "ci",
+            "flaky",
+            "flake",
+            "flakes",
+            "flakiness",
+            "quarantine",
+            "quarantined",
+            "github actions",
+            "merge queue",
+        ],
+    },
+    Kind {
+        name: "test",
+        heads: &[],
+        words: &[
+            "test",
+            "tests",
+            "testing",
+            "untested",
+            "bats",
+            "coverage",
+            "e2e",
+            "playtest suite",
+        ],
+    },
+    Kind {
+        name: "build",
+        heads: &["build", "builds", "compile", "artifact", "artifacts"],
+        words: &[
+            "demo build",
+            "nightly build",
+            "release build",
+            "steam build",
+            "build time",
+            "build cache",
+            "build fails",
+            "build failure",
+            "compile time",
+        ],
+    },
+    Kind {
+        name: "deploy",
+        heads: &["deploy", "deploys", "deployment", "release", "rollout"],
+        words: &[
+            "redeploy",
+            "deploy step",
+            "deploy drift",
+            "deploy fails",
+            "deploy failure",
+        ],
+    },
+    Kind {
+        name: "marketing",
+        heads: &["mkt", "press", "social"],
+        words: &[
+            "marketing",
+            "trailer",
+            "newsletter",
+            "press kit",
+            "next fest",
+            "store page",
+            "social post",
+            "launch post",
+        ],
+    },
+];
+
+/// The board whose every row is marketing work.
+const MARKETING: &str = "marketing";
+
+/// The words shepherd's one row for a test red on several branches at once carries
+/// (fleet `shepherd/shared.rs` `file`: `fix(test): <test> red on several branches at once`). Change
+/// them only with that writer.
+const SHARED_RED: &str = "red on several branches at once";
+
+/// The kind of work an agent may not start on its own that `row` is ([`KINDS`]), or None. `project`
+/// is its board when known: every row of the marketing board is marketing work. A tag with a value
+/// is no word, so a `#why/` reason, a `#size/` or a `#p:` names nothing; a bare topic tag (`#ci`) is
+/// the row's own word, as `notes improve` reads it.
+pub(crate) fn human_only(project: Option<&str>, row: &str) -> Option<&'static str> {
+    if project == Some(MARKETING) {
+        return Some("marketing");
+    }
+    let text = row
+        .trim_start()
+        .trim_start_matches("- [ ]")
+        .to_ascii_lowercase();
+    let own: Vec<&str> = text
+        .split_whitespace()
+        .filter(|w| !(w.starts_with('#') && w.contains(['/', ':'])))
+        .collect();
+    // The `type(scope):` head, its scope split on `,` and `/`: `fix(ci,build):`.
+    let heads: Vec<&str> = own
+        .first()
+        .filter(|w| w.ends_with(':'))
+        .map(|w| {
+            w.trim_end_matches(':')
+                .trim_end_matches('!')
+                .split(|c: char| matches!(c, '(' | ')' | ',' | '/'))
+                .filter(|h| !h.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let words: Vec<&str> = own
+        .iter()
+        .flat_map(|w| w.split(|c: char| !c.is_ascii_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |phrase: &str| {
+        let p: Vec<&str> = phrase.split(' ').collect();
+        words.windows(p.len()).any(|w| w == p.as_slice())
+    };
+    KINDS
+        .iter()
+        .find(|k| {
+            k.heads.iter().any(|h| heads.contains(h))
+                || k.words.iter().any(|w| heads.contains(w) || has(w))
+        })
+        .map(|k| k.name)
+}
+
+/// Whether `row` is shepherd's one row for a test red on several branches at once ([`SHARED_RED`]):
+/// a `fix(test):` row naming that. Only its writer may claim it (`Writer::files_shared_red`, a line
+/// from shepherd alone on the triage door, [`shared_red_line`]).
+pub(crate) fn shared_red(row: &str) -> bool {
+    let text = row
+        .trim_start()
+        .trim_start_matches("- [ ]")
+        .trim_start()
+        .to_ascii_lowercase();
+    text.starts_with("fix(test): ") && text.contains(SHARED_RED)
+}
+
+/// Whether `row`, filed by inbox-triage from outbox `line`, is shepherd's shared-red row: every
+/// `#from/` of the line is `filer` (a joined twin from any other writer claims nothing), and the
+/// `notes-gate-shared-red` row is on.
+pub(crate) fn shared_red_line(line: &str, row: &str, filer: &str) -> bool {
+    let froms: Vec<String> = crate::md::find_hashtags(line)
+        .into_iter()
+        .filter_map(|t| t.strip_prefix("from/").map(str::to_lowercase))
+        .collect();
+    !froms.is_empty()
+        && froms.iter().all(|f| f == filer)
+        && admission::exempt(admission::GATE_SHARED_RED)
+        && shared_red(row)
+}
+
+/// Why an agent's `row` may not enter `project`'s board because it is CI, test, build, deploy or
+/// marketing work ([`human_only`]), or None. It comes before the evidence gate on both doors, and
+/// nothing that gate admits by (a critical reason, an epic, health work, a plan phase's pass) lifts
+/// it: only the person's `--want` on a human channel, here, and what a door lifts before it (a
+/// carried origin, dispatch's verify row of a landed epic, shepherd's shared-red row). It carries
+/// [`GATE_MARK`], so inbox-triage keeps the line as an improvement like any gate refusal.
+pub(crate) fn kind_refusal(project: &str, row: &str, want: Option<&str>) -> Option<String> {
+    if !crate::config::gated_in(&crate::config::intake_gated(), project) {
+        return None;
+    }
+    kind_refusal_in(admission::table(), project, row, want)
+}
+
+fn kind_refusal_in(t: &Table, project: &str, row: &str, want: Option<&str>) -> Option<String> {
+    if asked(t, admission::GATE_WANT, want) {
+        return None;
+    }
+    human_only(Some(project), row).map(|kind| {
+        format!(
+            "{project} {GATE_MARK} at urgent or high, and never as {kind} work: CI, test, build, deploy and marketing work reaches a board only as the person's ask, whatever reason a session gives (the human, 2026-12-31; the one exception is shepherd's row for a test red on 3 or more branches at once): pass the person's ask with --want human, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added"
+        )
+    })
 }
 
 /// The reasons whose `#why/` tag admits a row, while `notes-gate-why` is on: only critical work, a
@@ -330,6 +522,87 @@ mod tests {
             let why = refusal_in(&t, &list(), "scratch", row, None).expect(row);
             assert!(why.contains(GATE_MARK), "{why}");
         }
+    }
+
+    #[test]
+    fn each_kind_is_named_by_its_head_or_its_words_and_other_work_by_neither() {
+        for (row, kind) in [
+            ("- [ ] ci(lint): split the job #high", "CI"),
+            ("fix(workflows): the cron runs twice", "CI"),
+            ("fix(ui): the menu test is flaky", "CI"),
+            ("chore: quarantine the parser job", "CI"),
+            ("fix(ui): the merge queue drops a PR", "CI"),
+            ("test(parser): quoted heredoc lines", "test"),
+            ("fix(ui): no coverage for the pause menu", "test"),
+            ("fix(ui): the menu e2e times out", "test"),
+            ("fix(build): the linker runs out of memory", "build"),
+            ("perf(ui): cut the build time of the menu", "build"),
+            ("fix(api): the nightly build fails", "build"),
+            ("fix(deploy): the probe times out", "deploy"),
+            ("chore(release): sign the notes", "deploy"),
+            ("fix(api): the redeploy drops a pod", "deploy"),
+            ("feat(mkt): a store page banner", "marketing"),
+            ("feat(ui): a trailer for the lobby", "marketing"),
+            ("chore: draft the newsletter", "marketing"),
+            ("fix(ui): menu colours #ci", "CI"),
+        ] {
+            assert_eq!(human_only(None, row), Some(kind), "{row}");
+        }
+        assert_eq!(
+            human_only(Some("marketing"), "fix(ui): the menu"),
+            Some("marketing")
+        );
+        for row in [
+            "fix(ui): the build menu drops a click",
+            "fix(security): the api key is printed in the deploy output",
+            "feat(ui): a launch screen",
+            "fix(notes): the intake gate refuses a fault",
+            "fix(api): the export times out #size/s #why/runtime-fault",
+            "feat(ui): the latest score",
+        ] {
+            assert_eq!(human_only(None, row), None, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_kind_row_is_refused_whatever_its_reason_and_passes_as_the_persons_ask() {
+        let t = admission::fixture();
+        for row in [
+            "- [ ] fix(ci): the lint job is red on main #urgent #why/runtime-fault",
+            "- [ ] test(parser): a regression test #high #why/security",
+        ] {
+            let why = kind_refusal_in(&t, "scratch", row, None).expect(row);
+            assert!(
+                why.contains(GATE_MARK) && why.contains("notes improve scratch"),
+                "{why}"
+            );
+            assert_eq!(
+                kind_refusal_in(&t, "scratch", row, Some("human")),
+                None,
+                "{row}"
+            );
+        }
+        assert_eq!(
+            kind_refusal_in(
+                &t,
+                "scratch",
+                "- [ ] fix(ui): the menu logs twice #high",
+                None
+            ),
+            None
+        );
+        // With the want row gone from the table, no --want lifts it.
+        let bare = Table::default();
+        assert!(kind_refusal_in(&bare, "scratch", "fix(ci): x", Some("human")).is_some());
+    }
+
+    #[test]
+    fn shepherds_row_is_a_fix_test_row_naming_a_red_on_several_branches() {
+        assert!(shared_red(
+            "- [ ] fix(test): a.b red on several branches at once #high #size/s"
+        ));
+        assert!(!shared_red("fix(ci): a.b red on several branches at once"));
+        assert!(!shared_red("fix(test): a.b red on main"));
     }
 
     #[test]

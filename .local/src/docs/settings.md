@@ -131,7 +131,7 @@ Each stage of the work flow (the factory definition's `pipeline`, fixture `tests
 
 | Stage | Hold | What stops while it is held | What still passes |
 | --- | --- | --- | --- |
-| intake | none | No switch on Flow. A board's valve is its own `#intake/paused` (notes `gate.rs` `pause_refusal`), before it the evidence gate (`gate.rs` `refusal`; rules in the private `QUEUE.md`, intake gate) | on a paused board: the person's own words, a fault happening now, work already on the board |
+| intake | none | No switch on Flow. A board's valve is its own `#intake/paused` (notes `gate.rs` `pause_refusal`), before it the kind check (`gate.rs` `kind_refusal`: an agent's CI, test, build, deploy or marketing row) and the evidence gate (`gate.rs` `refusal`; rules in the private `QUEUE.md`, intake gate) | on a paused board: the person's own words, a fault happening now, work already on the board |
 | promote | `promote` | every automatic board -> queue move, each logged `promote held` | the human's own Start or promote (`promote.rs` `by_the_human`) |
 | dispatch | `dispatch` | starts only; the pass still promotes | a hand `fleet-dispatch start` |
 | land | `land` | `agent-land` merges nothing (a granted item still lands), and settle closes no row | nothing |

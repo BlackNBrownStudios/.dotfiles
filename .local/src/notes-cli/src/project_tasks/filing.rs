@@ -64,6 +64,11 @@ pub(crate) fn without_tags(text: &str, prefix: &str) -> String {
 /// reconcile_epics): the one writer whose verify row the gate admits ([`Writer::verifies_epic`]).
 const EPIC_VERIFIER: &str = "fleet-dispatch";
 
+/// The runner that files the one row for a test red on several branches at once
+/// (`AGENTCTL_NAME=shepherd`, its conf's NAME; fleet `shepherd/shared.rs`): the one writer whose
+/// CI or test row the gate admits ([`Writer::files_shared_red`]).
+pub(super) const SHARED_RED_FILER: &str = "shepherd";
+
 /// The triage runner: its new epics, like a self-filing writer's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
 
@@ -320,6 +325,16 @@ impl Writer {
             && crate::gate::verify_check(row)
     }
 
+    /// Whether `row` is shepherd's one row for a test red on several branches at once
+    /// ([`crate::gate::shared_red`]), which the gate and its kind check admit: only from that
+    /// runner's own shell ([`SHARED_RED_FILER`]), so no session can claim it by its title.
+    pub(super) fn files_shared_red(&self, row: &str) -> bool {
+        self.runner
+            && self.name.as_deref() == Some(SHARED_RED_FILER)
+            && admission::exempt(admission::GATE_SHARED_RED)
+            && crate::gate::shared_red(row)
+    }
+
     /// The `why` of this writer's `added` event: a row filed while triage was off.
     pub(super) fn added_why(&self) -> Option<String> {
         self.self_files().then(|| TRIAGE_OFF.into())
@@ -464,10 +479,14 @@ pub(super) fn intake_refusal(
     if lane != Lane::Agent {
         return Ok(None);
     }
-    let gate = if writer.gated() {
-        crate::gate::refusal(canon, row, want)?.filter(|_| {
-            !crate::gate::pass_admits(p, writer.from.as_deref(), row) && !writer.verifies_epic(row)
-        })
+    // The kind check first, which no pass lifts (gate::kind_refusal); dispatch's verify row and
+    // shepherd's shared-red row are their runners' alone and skip both.
+    let gate = if writer.gated() && !writer.verifies_epic(row) && !writer.files_shared_red(row) {
+        match crate::gate::kind_refusal(canon, row, want) {
+            Some(why) => Some(why),
+            None => crate::gate::refusal(canon, row, want)?
+                .filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row)),
+        }
     } else {
         None
     };
@@ -514,11 +533,19 @@ pub(super) fn followup_refusal(
     // improvement and leaves a paused board's line in the inbox (route.sh `file_routed`), so a split
     // with one unevidenced row is refused by the gate even on a paused board.
     for row in &rows {
+        if ungated || crate::gate::shared_red_line(&line.text, row, SHARED_RED_FILER) {
+            continue;
+        }
+        // CI, test, build, deploy or marketing work, in the row or in the session's own line, is
+        // refused whatever the gate below would admit: health work and a pass lift nothing here.
+        if let Some(why) = crate::gate::kind_refusal(&canon, row, how.want)
+            .or_else(|| crate::gate::kind_refusal(&canon, &line.text, how.want))
+        {
+            return Ok(Some(why));
+        }
         // A plan phase's pass and a verify pass's gap under its epic pass the gate
         // (gate::pass_admits); a paused board holds both.
-        if let Some(why) =
-            crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated && !health)
-        {
+        if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !health) {
             if !crate::gate::pass_admits(p, from.as_deref(), row) {
                 return Ok(Some(why));
             }

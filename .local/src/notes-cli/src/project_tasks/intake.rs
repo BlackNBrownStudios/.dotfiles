@@ -234,7 +234,8 @@ fn propose(
 }
 
 /// A `--board-only` row bound for the outbox that the intake gate refuses, judged as inbox-triage
-/// judges the line ([`crate::gate::refusal`], lifted by [`crate::gate::pass_admits`]): refused with
+/// judges the line ([`crate::gate::kind_refusal`], then [`crate::gate::refusal`] lifted by
+/// [`crate::gate::pass_admits`]): refused with
 /// [`crate::gate::EXIT_GATED`] and nothing written, so a red below the gate sends no outbox line
 /// (ar-12242: about 996 a day, none filed). A self-filing writer meets the gate in
 /// [`intake_refusal`] instead.
@@ -252,12 +253,24 @@ fn board_or_nothing(
         .proj_dir
         .file_name()
         .map_or(d.name.into(), |n| n.to_string_lossy());
-    let Some(why) = crate::gate::refusal(&canon, row, d.want)? else {
-        return Ok(None);
-    };
-    if crate::gate::pass_admits(p, writer.from.as_deref(), row) {
+    // The kind check first, as triage would meet the line (filing.rs followup_refusal): a carried
+    // origin and shepherd's shared-red row skip it, and no pass lifts it.
+    if writer.files_shared_red(row) {
         return Ok(None);
     }
+    let carried = writer.carried() && crate::admission::exempt(crate::admission::GATE_HAND_TOOL);
+    let why = match crate::gate::kind_refusal(&canon, row, d.want).filter(|_| !carried) {
+        Some(why) => why,
+        None => {
+            let Some(why) = crate::gate::refusal(&canon, row, d.want)? else {
+                return Ok(None);
+            };
+            if crate::gate::pass_admits(p, writer.from.as_deref(), row) {
+                return Ok(None);
+            }
+            why
+        }
+    };
     eprintln!("{why}; it is --board-only, so it was not sent to the outbox either");
     Ok(Some(crate::gate::EXIT_GATED))
 }

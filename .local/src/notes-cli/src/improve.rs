@@ -442,8 +442,14 @@ fn alarm_row(text: &str) -> bool {
 /// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
 /// (`gate::evidenced`; ar-9020), or a verify gap while `notes-gate-verify-gap` is
 /// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
-/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
+/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520). CI, test, build,
+/// deploy and marketing work never is ([`crate::gate::human_only`]).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
+    // An agent's CI, test, build, deploy or marketing work is refused at the board whatever it
+    // names (gate::kind_refusal), so it is never board work: this list keeps it.
+    if crate::gate::human_only(None, text).is_some() {
+        return Ok(None);
+    }
     if let Some(why) = admission::exempt(admission::GATE_HEALTH)
         .then(|| health_of(text))
         .flatten()
@@ -810,14 +816,10 @@ mod tests {
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
         for (text, kind) in [
             ("meet the prod stage standard", "stage"),
-            ("add a bats case for the parser", "test"),
-            ("coverage for the sweep", "test"),
-            ("CI takes 14 min on the nightly #c1124", "ci"),
             ("alerting fires 3x a day on a clean run", "alert"),
             ("sweep is slow, 40s a pass", "perf"),
             ("build performance dropped 30% on the nightly", "stem"),
             ("3 timeouts a day in the sweep", "stem"),
-            ("add tests for the parser", "plural"),
         ] {
             assert_eq!(
                 save(&p, &log, "demo", None, text, None).unwrap(),
@@ -846,7 +848,22 @@ mod tests {
                 "{text}"
             );
         }
-        assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 6);
+        // Test and CI work is health work, yet an agent's is refused at the board whatever it
+        // names (gate::kind_refusal, the human 2026-12-31), so this list keeps it.
+        for text in [
+            "add a bats case for the parser",
+            "coverage for the sweep",
+            "CI takes 14 min on the nightly #c1124",
+            "add tests for the parser",
+        ] {
+            assert!(health_of(text).is_some(), "{text}");
+            assert_eq!(
+                save(&p, &log, "demo", None, text, None).unwrap(),
+                0,
+                "{text}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 10);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1003,11 +1020,13 @@ mod tests {
             "check(alert): NodeLoadHigh raspberrypi firing #high #why/firing-alert",
             "check(watch): disk-free tripped since 12-08 #high #why/runtime-fault",
             "fix(notes): rename the sync flag #high #why/runtime-fault",
-            "fix(ci): main is red on the bats job #why/red-main",
             "fix(hub): the board is down #urgent #why/outage",
         ] {
             assert!(board_work(&p, text, None).unwrap().is_some(), "{text}");
         }
+        // CI work is no board work whatever its reason (gate::kind_refusal refuses it there).
+        let red = "fix(ci): main is red on the bats job #why/red-main";
+        assert_eq!(board_work(&p, red, None).unwrap(), None, "{red}");
         let plain = "fix(notes): rename the sync flag";
         let was = "fix(notes): rename the sync flag #high #why/runtime-fault #agent";
         assert!(
@@ -1329,7 +1348,7 @@ mod tests {
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
         assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
         // Written before the gate refused its kind: `save` would refuse it now.
-        let board = "add a bats case for the parser";
+        let board = "sweep is slow, 40s a pass";
         let have = fs::read_to_string(&f).unwrap();
         fs::write(
             &f,
