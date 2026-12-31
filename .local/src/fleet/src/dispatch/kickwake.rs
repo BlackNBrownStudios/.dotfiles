@@ -470,7 +470,7 @@ fn store_shown(args: &[&str]) {
 /// live sessions and room, then the starts of what is queued (run_queue). Only a clean end with no outcome is
 /// settled here, so the unit declares one and agentctl does not read the run as STALLED (ar-6548). Under the
 /// dispatch hold the green reap still runs: a green PR's land is finished work the hold leaves to run, and
-/// without the kick it waits 15 to 30 minutes for the timed reap (settle_tree.rs host_down, ar-13075).
+/// without the kick it waits 15 to 30 minutes for the timed reap (settle_tree.rs machine_down, ar-13075).
 fn kick_start(pass: &mut Pass) -> Result<i32, String> {
     if verbs::held("dispatch") {
         green_reap(pass)?;

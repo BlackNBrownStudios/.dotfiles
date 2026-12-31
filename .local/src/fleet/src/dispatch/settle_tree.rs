@@ -107,10 +107,11 @@ pub(super) fn live_validate(pass: &Pass, slug: &str, it: &Value) -> String {
 }
 
 /// lib/settle.sh `fleet_paused`: the hold line while the fleet is paused on purpose: a runners hold (the one agentctl@.service
-/// skips oneshot starts on) or the dispatch stage's. A runners check that failed is no pause.
+/// skips oneshot starts on) or the dispatch stage's. A runners check that failed is no pause. It stops starts; a headless
+/// land waits only for machine_down.
 pub(super) fn fleet_paused() -> Option<String> {
     runners_line("runners")
-        .or_else(host_down)
+        .or_else(machine_down)
         .or_else(|| held_line("dispatch"))
 }
 
@@ -124,16 +125,17 @@ fn runners_line(r: &str) -> Option<String> {
 /// session-snapshot's `down` before a reboot). A dispatch or fleet-wide runners hold stops new sessions, and a land is
 /// finished work, which still lands (docs/operations/deploy.md); under a dispatch hold 36 green PRs sat with no lander
 /// (ar-13075). The load gate still caps how many lands run.
-pub(super) fn host_down() -> Option<String> {
+pub(super) fn machine_down() -> Option<String> {
     runners_line(&format!("runners.{}", hosts::short_name()))
 }
 
 /// lib/adopt.sh `land_gate`: the headless start's gate, `(why held, a worker is open)`: none while this machine goes
-/// down (host_down) or under its own load, where each live land unit counts as a session start does. Under the load with
-/// a fleet worker open a lander placed there lands it now; the reap runs before pass_room's probe_hosts, so the workers are
-/// probed here, once a reap, only when the load holds.
+/// down (machine_down) or under its own load, where each live land unit counts as a session start does. Under the load with
+/// a fleet worker open a lander placed there lands it now, unless a start hold (fleet_paused) is on: that lander is a
+/// session start the hold refuses, so the PR waits for the load instead of spending a fix try on it. The reap runs before
+/// pass_room's probe_hosts, so the workers are probed here, once a reap, only when the load holds.
 pub(super) fn land_gate(pass: &mut Pass, it: &Value) -> (String, bool) {
-    if let Some(held) = host_down() {
+    if let Some(held) = machine_down() {
         return (held, false);
     }
     let why = machine_why(pass);
@@ -141,6 +143,7 @@ pub(super) fn land_gate(pass: &mut Pass, it: &Value) -> (String, bool) {
         return (why, false);
     }
     let remote = key_text(it, "merged").is_empty()
+        && fleet_paused().is_none()
         && (!pass.place.probe.is_empty() || probe_hosts(pass).is_ok_and(|rc| rc == 0))
         && remote_open(pass).is_ok_and(|rc| rc == 0);
     (why, remote)

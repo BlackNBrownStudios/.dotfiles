@@ -227,6 +227,13 @@ load 'fleet_dispatch_reap_pr'
   # One placed worker that takes a session, which the reap probes over ssh itself: its probe starts empty, as in a real pass.
   : > "$NOTES_FIXTURE/calls.log"
   worker '0.5 16 1 50'
+  # Under the dispatch hold that lander is a start the hold refuses: the PR waits for the load, no fix try spent (ar-13075).
+  stub agent-hold '[ "$2" = dispatch ] && { echo "held: dispatch since 2026-12-16T09:00 by human: load"; exit 1; }; exit 0'
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  stub agent-hold 'exit 0'
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   grep -q '^ssh .*kb@192.0.2.26 .*FLEET_PROBE_REPOS' "$NOTES_FIXTURE/calls.log" || fail "the reap did not probe the worker: $(cat "$NOTES_FIXTURE/calls.log")"
