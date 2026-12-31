@@ -310,6 +310,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   real_file
   run jq -e '.run_types.trainee.judged_by == "pr" and (.schema.judged_by | index("trainee-review") == null)' "$DISPATCH_RUN_TYPES"
   assert_success
-  run rg -n 'trainee-review|by_judge' "$REPO_ROOT/.local/src/fleet/src/runtypes" "$REPO_ROOT/.local/src/fleet/src/dispatch/trainee_verbs.rs" "$REPO_ROOT/.local/src/fleet/src/session_outcomes/index"
+  run grep -RnE 'trainee-review|by_judge' "$REPO_ROOT/.local/src/fleet/src/runtypes" "$REPO_ROOT/.local/src/fleet/src/dispatch/trainee_verbs.rs" "$REPO_ROOT/.local/src/fleet/src/session_outcomes/index"
   assert_failure 1
 }
