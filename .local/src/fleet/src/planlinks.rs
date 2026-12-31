@@ -469,8 +469,8 @@ fn failure(note: &str) -> Option<String> {
 /// The reason of a plan whose only owner is a filing record: reconcile_plans filed it once and will
 /// not again, and no task or row of it is left.
 /// reconcile_plans leaves it, so the reason names the two ways out.
-pub const FILED_ONCE: &str = "filed once, but no live task, row or session holds it now: \
-     queue its open phases (agent-queue add --plan) or mark them dropped (- [-])";
+pub const FILED_ONCE: &str =
+    "filed once, but no live task, row or session holds it now: queue its open phases (agent-queue add --plan) or mark them dropped (- [-])";
 
 /// The reason of a plan with no checklist whose session left nothing on record.
 pub const BARE: &str = "no Phases list, and its session ended with no task and no Results: \
