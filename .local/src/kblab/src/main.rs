@@ -15,6 +15,8 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
 #[cfg(test)]
+use fleet_base as _; // tests/*.rs run the binary through fleet_base::output
+#[cfg(test)]
 use fleet_tools as _; // examples/agent-core.rs
 use hub_core::action_table::{self, Args, Confirm, Ctx, Def};
 use hub_core::audit;
