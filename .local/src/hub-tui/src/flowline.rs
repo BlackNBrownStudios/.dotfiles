@@ -203,7 +203,7 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
 const INBOX_POINTER: &str = "  its lines and triage: the INBOX fold below (I opens it, a acts)";
 
 /// The open entry's figures, the description both hubs draw (`hub_core::flow::figures`), then what
-/// only the terminal has: the inbox's pointer to its fold and done's merges by hour.
+/// what the state lists under it (`figures::under`) and what only the terminal has: the inbox's pointer to its fold and done's merges by hour.
 fn detail(
     e: &Pick,
     v: &LineView,
@@ -216,6 +216,7 @@ fn detail(
     let draw = Draw::plain(p, w);
     out.extend(draw.parts_lines(&parts));
     let Pick::Node(n) = e else { return };
+    out.extend(draw.parts_lines(&hub_core::flow::figures::under(n)));
     if n.table
         .is_some_and(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
     {
@@ -440,6 +441,7 @@ mod tests {
             problems: vec![],
             moves: vec![],
             said: vec![],
+            merge_queue: None,
         }
     }
 

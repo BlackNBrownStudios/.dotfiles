@@ -115,7 +115,8 @@ fn tool_log(tp: &Path) -> String {
 /// all the same.
 fn verdict(ctx: &Ctx, id: &str, tp: Option<&Path>) -> String {
     let log = ctx.ledger.join(format!(".score-{id}"));
-    let _ = std::fs::write(&log, tp.map(tool_log).unwrap_or_default());
+    let calls = tp.map(tool_log).unwrap_or_default();
+    agent_core::files::report_write(&log, std::fs::write(&log, calls));
     let mark = ctx.ledger.join(format!(".proof-{id}"));
     let watch = Watch::restore(&mark).unwrap_or_else(|| Watch::new(&[ctx.ledger.join("log.md")]));
     let stall = "^tool:ExitPlanMode$|would you like me to proceed";

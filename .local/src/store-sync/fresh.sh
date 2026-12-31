@@ -94,4 +94,4 @@ fresh_item_changed() {
   done < <(g diff --no-renames --name-only "$1" "$2" -- queue 2>/dev/null)
   return 1
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: they hold the run's lock fds and call its sync in process, so they go with the entry's sync loop | carried by: outbox: store-sync's join, fresh, turn and backup-pace in Rust | system: dispatch

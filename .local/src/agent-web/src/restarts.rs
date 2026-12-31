@@ -13,9 +13,6 @@ use serde_json::Value;
 
 use crate::{bad, ApiResult, Shared};
 
-/// The unit whose record this reads: `agent-web-exit`'s `AGENT_WEB_UNIT` default.
-const UNIT: &str = "agent-web.service";
-
 /// Where the route reads: the record, `/proc/self/cgroup`, and the cgroup mount. A test points
 /// each at a fixture.
 pub struct Sources {
@@ -26,10 +23,9 @@ pub struct Sources {
 }
 
 impl Sources {
-    /// The live paths. `AGENT_WEB_EXITS` overrides the record's, as it does for its writer.
+    /// The live paths.
     pub fn load() -> Self {
-        let exits = agent_core::paths::env_path("AGENT_WEB_EXITS")
-            .unwrap_or_else(|| hub_core::unit_exits::record_path(UNIT));
+        let exits = hub_core::unit_exits::record_path(agent_core::caller::AGENT_WEB_UNIT);
         Self::at(exits, "/proc/self/cgroup".into(), "/sys/fs/cgroup".into())
     }
 

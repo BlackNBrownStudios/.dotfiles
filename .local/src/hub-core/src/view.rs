@@ -618,6 +618,14 @@ impl Col {
         Col { lead: true, ..self }
     }
 
+    /// Clamped to two lines on the web.
+    pub fn clamp(self) -> Col {
+        Col {
+            clamp: true,
+            ..self
+        }
+    }
+
     /// Takes the room the other columns leave, never under `least`.
     pub fn flex(self, least: usize) -> Col {
         Col {
@@ -628,10 +636,7 @@ impl Col {
 
     /// Wraps, cut at two lines on the web, never under `least`.
     pub fn clamped(self, least: usize) -> Col {
-        Col {
-            clamp: true,
-            ..self.flex(least)
-        }
+        self.flex(least).clamp()
     }
 }
 

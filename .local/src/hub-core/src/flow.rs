@@ -270,6 +270,10 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
+    /// The merge queue as read and the time it is aged at (`Rail::with_merge_queue`): "on a PR"'s
+    /// only. A hub draws it from `figures::under`, so it is never sent raw.
+    #[serde(skip)]
+    pub merge_queue: Option<(merge_queue::Queues, i64)>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -1081,6 +1085,7 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
+            merge_queue: None,
         }
     }
 
@@ -1429,6 +1434,7 @@ pub mod inbox;
 pub mod items;
 pub mod lanes;
 mod mark;
+pub mod merge_queue;
 pub mod stats;
 mod strip;
 pub use strip::{stats, StageRow};
