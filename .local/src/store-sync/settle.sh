@@ -3,11 +3,10 @@
 # conflicted merge by the lease and close rules and to have `rs settle-twins` drop the queue twins. It uses the entry's g,
 # log and rs (settle-lease and settle-closes: store_sync::settle).
 
-# merge_ready: 0 when the merge may start. The agent store's drivers (merge-ask, merge-hold, keep-ours) and
-# settle-twins are agent-core's, so a build that is missing or mid-rebuild refuses the merge with MERGE_ERR set, a
+# merge_ready: 0 when the merge may start. Every store's merge drivers, settle-lease, settle-closes and settle-twins
+# are agent-core's, so a build that is missing or mid-rebuild refuses the merge with MERGE_ERR set, a
 # refusal the next round retries: run anyway, each driver fails and git reads a real conflict, recorded and paged.
 merge_ready() {
-  [ "$STORE_NAME" = agent ] || return 0
   rs ready 2>/dev/null && return 0
   MERGE_ERR="agent-core store-sync cannot run (no build, or one mid-rebuild); not merged"
   log "ERROR: $MERGE_ERR"
