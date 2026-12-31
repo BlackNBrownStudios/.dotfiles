@@ -206,10 +206,11 @@ fn holds(pid: u32, target: &std::fs::Metadata) -> bool {
     })
 }
 
-/// reap_reset: clear what a reap caches once (REAP_PANEL, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST), so each reap
+/// reap_reset: clear what a reap caches once (REAP_PANEL, REAP_LOST, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST), so each reap
 /// reads the queue, panel and hosts as of now.
 pub fn reap_reset(pass: &mut Pass) {
     pass.reap_panel = None;
+    pass.reap_lost = None;
     pass.fresh_queue = None;
     pass.reap_watch_busy = None;
     pass.reap_host.clear();
