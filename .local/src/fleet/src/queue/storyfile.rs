@@ -8,6 +8,7 @@ use super::story::{
 use super::writers::row_shaped;
 use super::{hold, store};
 use crate::json::Value;
+use agent_core::md;
 use agent_core::priority;
 use project_map::Registry;
 use std::path::Path;
@@ -428,15 +429,8 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
             ..Extra::default()
         },
     );
-    let (_, ids) = t.n.call(
-        "",
-        &["row", "id"],
-        &Extra {
-            stdin: Some(&format!("{out}\n")),
-            ..Extra::default()
-        },
-    );
-    let id = ids.split('\n').next().unwrap_or_default();
+    let id = out.lines().find_map(md::row_id).unwrap_or_default();
+    let id = id.as_str();
     if f.overlap_out {
         if let Some(slug) = story_overlap(&out) {
             said.out.push(format!("overlaps\t{slug}"));
@@ -736,7 +730,7 @@ mod tests {
     fn a_filed_row_is_proposed_added_and_started() {
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
-            ("--owner agent add", 0, "row ar-9\nfiled"),
+            ("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->\nfiled"),
         ]);
         let said = file_story(
             &n,
@@ -764,7 +758,7 @@ mod tests {
         // Words that are not the body's first line keep the body whole as the brief.
         let n = Fake::new(&[
             ("propose", 0, "Short words"),
-            ("--owner agent add", 0, "row ar-9"),
+            ("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->"),
         ]);
         file_story(&n, &reg(), &free, &filing());
         assert!(n.saw("--detail=Fix the thing\nmore words --detail=item: fix-thing"));
@@ -784,7 +778,7 @@ mod tests {
             at,
             text
         ));
-        let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
+        let n = Fake::new(&[("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->")]);
         file_story(
             &n,
             &reg(),
@@ -801,7 +795,7 @@ mod tests {
     #[test]
     fn who_files_a_row_names_its_origin_and_a_want_names_the_channel() {
         let add = |f: &Filing| {
-            let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
+            let n = Fake::new(&[("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->")]);
             file_story(&n, &reg(), &free, f);
             n
         };
@@ -962,7 +956,7 @@ mod tests {
         let n = Fake::new(&[(
             "--owner agent add",
             0,
-            "row ar-9\noverlaps other-item (like ar-2)",
+            "- [ ] x <!-- id:ar-9 -->\noverlaps other-item (like ar-2)",
         )]);
         let f = Filing {
             overlap_out: true,
@@ -980,7 +974,7 @@ mod tests {
 
     #[test]
     fn an_open_twin_takes_the_interrupt_tag_and_no_plain_one() {
-        let twin = "row ar-5\nar-5: - [ ] same words";
+        let twin = "- [ ] x <!-- id:ar-5 -->\nar-5: - [ ] same words";
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
             ("--owner agent add", 3, twin),
@@ -998,7 +992,7 @@ mod tests {
 
     #[test]
     fn an_open_twin_is_started_gated_and_on_a_repeat_brought_up_to_date() {
-        let twin = "row ar-5\nar-5: - [ ] same words";
+        let twin = "- [ ] x <!-- id:ar-5 -->\nar-5: - [ ] same words";
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
             ("--owner agent add", 3, twin),
@@ -1052,10 +1046,14 @@ mod tests {
 
     #[test]
     fn a_twin_a_live_item_started_stays_as_it_is_and_one_that_refuses_its_gates_files_nothing() {
-        let twin = "row ar-5\nar-5: - [ ] same words";
+        let twin = "- [ ] x <!-- id:ar-5 -->\nar-5: - [ ] same words";
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
-            ("--owner agent add", 3, "row ar-5\nar-5: - [/] started"),
+            (
+                "--owner agent add",
+                3,
+                "- [ ] x <!-- id:ar-5 -->\nar-5: - [/] started",
+            ),
         ]);
         let f = Filing {
             repeat: true,
@@ -1087,7 +1085,7 @@ mod tests {
     fn a_held_add_on_a_waiting_gate_moves_its_row_into_waiting() {
         let add = |gates: &str, wait_rc: i32| {
             let n = Fake::new(&[
-                ("--owner agent add", 0, "row ar-9"),
+                ("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->"),
                 ("--owner agent wait", wait_rc, "no open row ar-9"),
             ]);
             let s = file_story(
@@ -1112,7 +1110,7 @@ mod tests {
         // NEGATIVE CONTROL: a gate that is no Waiting family, or a row that is started, stays on the board.
         let (n, _) = add("hold/x", 0);
         assert!(!n.saw("--owner agent wait"));
-        let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
+        let n = Fake::new(&[("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->")]);
         file_story(
             &n,
             &reg(),
@@ -1129,10 +1127,14 @@ mod tests {
     /// gates nothing and is no hold on that row.
     #[test]
     fn a_held_add_whose_twin_is_started_files_and_gates_nothing() {
-        let twin = "row ar-5\nar-5: - [ ] same words";
+        let twin = "- [ ] x <!-- id:ar-5 -->\nar-5: - [ ] same words";
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
-            ("--owner agent add", 3, "row ar-5\nar-5: - [/] started"),
+            (
+                "--owner agent add",
+                3,
+                "- [ ] x <!-- id:ar-5 -->\nar-5: - [/] started",
+            ),
         ]);
         let s = file_story(
             &n,
@@ -1182,7 +1184,7 @@ mod tests {
         assert!(!epic_tag(&n, "hc-44", "ar", "home", "ar"));
         assert!(!epic_tag(&n, "", "ar", "home", "ar"));
         let n = Fake::new(&[
-            ("--owner agent add", 0, "row ar-9"),
+            ("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->"),
             ("epics", 0, "id:hc-4 x"),
         ]);
         file_story(
@@ -1240,7 +1242,7 @@ mod tests {
         assert!(!n.saw("--owner agent start"));
         let n = Fake::new(&[
             ("board --json", 0, board),
-            ("--owner agent add", 0, "row ar-9"),
+            ("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->"),
         ]);
         let s = file_story(
             &n,
@@ -1284,7 +1286,7 @@ mod tests {
         let rules = [
             ("board --json --id ar-3", 0, one),
             ("board --json", 0, WAITING),
-            ("--owner agent add", 0, "row ar-9"),
+            ("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->"),
         ];
         let n = Fake::new(&rules);
         let f = Filing {

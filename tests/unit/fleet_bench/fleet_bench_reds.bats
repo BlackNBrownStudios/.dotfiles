@@ -192,38 +192,27 @@ load 'common'
   assert_equal "$(jq -c '.project' <<<"$output")" '""'
 }
 
-@test "reds: a red's area and name come from one notes row parse; a title it does not parse reads as itself, and a failed parse fails" {
+@test "reds: a red's area and name come from the row grammar; a title it does not parse reads as itself" {
   log_triage_setup
   red_item a running 'fix(watch): kitchen-puck, voice is down' -600 - - -
   red_item b running 'the kitchen puck is down' -600 - - -
   printf '{"slug":"c","state":"running","title":"fix(watch): two\\nlines","queued":null,"tags":"red"}\n' >> "$ITEMS"
   red_item d done 'fix(watch): , x' -7200 -3600 r#4 sha4
-  parses 'fix(watch): , x' fix watch ', x'
-  parses 'fix(watch): kitchen-puck, voice is down' fix watch 'kitchen-puck, voice is down'
-  parses 'fix(watch): two lines' fix watch 'two lines'
   run "$SUBJECT" reds --json
   assert_success
   run jq -rs 'map("\(.slug) \(.red)") | .[]' <<<"$output"
   assert_output "$(printf '%s\n' 'a watch kitchen-puck' 'b the kitchen puck is down' 'c watch two' 'd fix(watch): , x')"
-  assert_equal "$(grep -c '^row parse' "$NLOG")" 1
-  # NEGATIVE CONTROL: a notes that cannot parse is said, and the KPIs read ? rather than counting the reds untyped
-  printf '#!/usr/bin/env bash\n[ "$1" != row ] || exit 1\n' > "$SANDBOX/bin/notes"
-  run "$SUBJECT" reds
-  assert_failure
-  assert_output --partial 'reds: notes row parse failed'
-  refute_output --partial 'cannot read the queue'
-  run "$SUBJECT" ledger
-  assert_line 'reds_unfixed=?'
+  # NEGATIVE CONTROL: no notes is asked to parse a red's title
+  assert_equal "$(cat "$NLOG" 2>/dev/null | grep -c '^row parse')" 0
 }
 
-@test "reds: red titles past the 128 KB one argument can carry still parse, read as a file" {
+@test "reds: red titles past the 128 KB one argument can carry still parse" {
   log_triage_setup
   local pad i
   pad=$(printf 'x%.0s' {1..1000})
   for i in $(seq 1 140); do
     printf '{"slug":"s%s","state":"running","title":"fix(watch): w%s %s","queued":null,"tags":"red"}\n' "$i" "$i" "$pad"
   done >> "$ITEMS"
-  parses "fix(watch): w7 $pad" fix watch "w7 $pad"
   run "$SUBJECT" reds --json
   assert_success
   assert_equal "$(jq -rs 'map(select(.slug == "s7")) | .[0].red' <<<"$output")" 'watch w7'

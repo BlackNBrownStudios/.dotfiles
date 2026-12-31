@@ -115,7 +115,7 @@ DOC
 own() { sed -E '/^[ \t]*- \[.\] /{ /#owner\//!{ / <!--/s/ <!--/ #owner\/agent <!--/; / <!--/!s/$/ #owner\/agent/; }; }' <<<"$1"; }
 
 # board <lines>: the agent's rows on the project's sheet, owned (`own`), in place of the ones it had; the human's rows
-# stay. board_row <row> writes one row and its parse.
+# stay.
 board() {
   local keep
   keep=$(awk '/^- \[.\] / { skip = index($0, "#owner/agent") > 0 } /^[^ \t]/ && !/^- \[.\] / { skip = 0 } !skip' "$LAB/README.md")

@@ -47,7 +47,6 @@ mod knowledge_retired;
 mod lab_refresh;
 mod line_store;
 mod live_plans;
-mod md;
 mod meeting;
 mod outbox;
 mod outbox_cmd;
@@ -76,6 +75,7 @@ mod waiting;
 mod window;
 mod zettel;
 
+use agent_core::md;
 use agent_sheet::Lane;
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
@@ -324,7 +324,7 @@ enum Cmd {
         /// Tag to show hits for (leading `#` optional). Omit to list all tags.
         name: Option<String>,
         /// List only `task` tags (row state like `#high`, `#size/s`) or `topic` tags.
-        #[arg(long, value_enum, conflicts_with = "name")]
+        #[arg(long, conflicts_with = "name", value_parser = tag_kind_arg())]
         kind: Option<md::TagKind>,
     },
     /// Ranked lookup over the vault's knowledge: articles, zettels, refs, employment/ and lab/.
@@ -1396,6 +1396,12 @@ enum MeetingCmd {
         #[arg(required = true, num_args = 1..)]
         title: Vec<String>,
     },
+}
+
+/// `notes tags --kind`: one of [`md::TagKind::WORDS`], read by its `FromStr`.
+fn tag_kind_arg() -> impl clap::builder::TypedValueParser<Value = md::TagKind> {
+    clap::builder::PossibleValuesParser::new(md::TagKind::WORDS)
+        .try_map(|s| s.parse::<md::TagKind>())
 }
 
 fn read_stdin() -> Result<String> {

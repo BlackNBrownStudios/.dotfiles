@@ -324,13 +324,10 @@ impl Gate {
         project_why(self.harnesses.at(h), project, &self.harnesses_file).is_none()
     }
 
-    /// Parse the types of many row texts at once, so a pass over the board asks notes once.
+    /// Parse the types of many row texts at once, cached for the pass.
     pub(crate) fn know_kinds(&self, texts: &[&str]) {
-        let Some(kinds) = row_kinds(texts) else {
-            return;
-        };
         let mut c = self.cache();
-        for (t, k) in texts.iter().zip(kinds) {
+        for (t, k) in texts.iter().zip(row_kinds(texts)) {
             c.kinds.insert(t.to_string(), k);
         }
     }

@@ -651,7 +651,7 @@ pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
         .filter(|w| !w.starts_with('#'))
         .collect::<Vec<_>>()
         .join(" ");
-    let Some((ty, area, title)) = projects::row_prefix(&bare) else {
+    let Some((ty, area, title)) = crate::md::row_prefix(&bare) else {
         return (text.to_string(), None);
     };
     if title.chars().count() <= projects::TITLE_MAX {

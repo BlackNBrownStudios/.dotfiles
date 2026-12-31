@@ -1,5 +1,5 @@
 //! reds_json and its readers: one row per red queue item queued in the last REDS_DAYS, then per
-//! merged cleanup item, from what it gathers here (the queue, the titles' grammar, the routes, the
+//! merged cleanup item, from what it gathers here (the queue, the titles' grammar (`agent_core::md`), the routes, the
 //! quarantines, the holds, what is red now, the board rows that own a red, the PR ledger) and the
 //! math of src/bench/reds.rs. The `reds`, `skills` and `landed` verbs and the reds KPI lines read it.
 
@@ -25,17 +25,6 @@ pub fn queue_items(cache: &Cache, now: i64) -> Result<Vec<Value>, String> {
         (0, text) => board::values_in(&text, "the queue"),
         (rc, _) => Err(format!("exit {rc}")),
     }
-}
-
-/// `notes row parse`'s line for each title, in order; nothing for no title.
-fn parse_titles(titles: &[String]) -> Result<String, ()> {
-    if titles.is_empty() {
-        return Ok(String::new());
-    }
-    let input: String = titles.iter().map(|t| format!("{t}\n")).collect();
-    io::pipe(&["notes", "row", "parse"], input.as_bytes()).ok_or_else(|| {
-        io::say("reds: notes row parse failed (an old notes? notes-bootstrap --build-only)");
-    })
 }
 
 /// "<taken epoch> TAB <watch>" for each watch a live quarantine holds at `now` (open, and covering
@@ -178,7 +167,6 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
     })?;
     let items = Value::Arr(reds::red_cleanup(items).map_err(fail)?);
     let titles = reds::titles(&items).map_err(fail)?;
-    let parse = parse_titles(&titles)?;
     let routed = match routes::table_at(Some(&super::set("TRIAGE_ROUTES"))) {
         Ok(t) if !titles.is_empty() => routes::routed(&t, &titles.join("\n"), None),
         _ => String::new(),
@@ -214,7 +202,7 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
         live,
         watches: reds::watch_trips(&super::state()),
         holds: Value::Arr(holds),
-        parsed: reds::parsed(&titles, &parse).map_err(fail)?,
+        parsed: reds::parsed(&titles),
         alerted: reds::routed(&lines(&routed)),
         quarantined: reds::quarantined(&quarantined(now)),
         merged_at: reds::merged_at(&ledger, &moved),

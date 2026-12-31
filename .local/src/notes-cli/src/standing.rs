@@ -6,7 +6,7 @@
 //! without composing it. The vocabulary is `project-stage-check <name> --list --json`, the one
 //! list the triager also reads.
 
-use crate::{epics, md, projects};
+use crate::{epics, md};
 
 /// The command that prints a project's systems.
 pub(crate) const SYSTEMS_BIN: &str = "project-stage-check";
@@ -102,7 +102,7 @@ pub(crate) fn wants_link(text: &str) -> Option<String> {
     if epics::is_epic(&line) || epics::parent_of(&line).is_some() {
         return None;
     }
-    projects::row_type_area(&line).map(|(_, area)| area)
+    md::row_type_area(&line).map(|(_, area)| area)
 }
 
 /// The text of `system`'s standing epic row.
@@ -117,8 +117,8 @@ pub(crate) fn find(content: &str, system: &str) -> Option<String> {
         .lines()
         .filter(|l| md::is_open_task(l) && epics::is_epic(l))
         .find(|l| {
-            projects::row_type_area(l).is_some_and(|(_, a)| a == system)
-                && is_standing(system, &projects::row_title(l))
+            md::row_type_area(l).is_some_and(|(_, a)| a == system)
+                && is_standing(system, &md::row_title(l))
         })
         .and_then(md::row_id)
 }

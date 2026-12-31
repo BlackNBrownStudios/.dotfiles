@@ -14,7 +14,7 @@ chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 project-map = { path = "../project-map" }
-agent-core = { path = "../agent-core", features = ["cli"] }
+agent-core = { path = "../agent-core", features = ["cli", "md"] }
 # The one plan reader (fleet::plans), without the bash tools' fronts: live_plans asks it which plans are open.
 fleet = { path = "../fleet", default-features = false }
 toml = "0.8"

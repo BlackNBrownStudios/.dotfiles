@@ -9,7 +9,6 @@
 
 use super::closers::BoardRow;
 use super::ladder::{harness_flag, harness_map};
-use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
 use super::routing::last_thread;
@@ -17,16 +16,17 @@ use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
 use super::validate::{fj_pr_read, plan_land_args};
-use super::walkload::Kinds;
+use super::walkload::{Kinds, RowHead};
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::call::{need, say};
+use crate::call::need;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::Value;
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
+use agent_core::md;
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
@@ -738,22 +738,16 @@ impl Start<'_> {
     }
 
     /// Whether the item measures only, so it closes on a report, not a PR: a `measure` tag, or a headline
-    /// that opens with measure or re-measure after its type. The headline is read by `notes row parse`,
-    /// the one row grammar; a parse that fails says so, since the item is then briefed as a PR item with
-    /// no diff to merge (ar-793's re-measure, ar-1079).
+    /// that opens with measure or re-measure after its type. The headline is read by the row grammar
+    /// (`agent_core::md`) (ar-793's re-measure, ar-1079).
     fn measures(&self) -> bool {
         if self.tagged("measure") {
             return true;
         }
-        let head = format!("{}\n", first_line(self.it));
-        let r = sys::read(&["notes", "row", "parse"], Some(&head));
-        if !r.ok() {
-            say(sys::TOOL, &format!("item_brief {}: notes row parse failed, so a measure headline is briefed as a PR item", self.slug));
-        }
-        let line = r.out.lines().next().unwrap_or("");
-        let f: Vec<&str> = line.split('\t').collect();
-        f.get(3) == Some(&"1")
-            && Ere::new("^(re-?)?measure([^a-z0-9_]|$)").is_match(&f[2].to_lowercase())
+        let head = first_line(self.it);
+        md::row_type_area(&head).is_some()
+            && Ere::new("^(re-?)?measure([^a-z0-9_]|$)")
+                .is_match(&md::row_title(&head).to_lowercase())
     }
 
     fn tier3(&self) -> bool {
@@ -776,7 +770,7 @@ impl Start<'_> {
         let kinds = Kinds::load(Path::new(
             &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
         ))?;
-        let mut kind = kind_or(self.it, |text| row_head(text).kind);
+        let mut kind = kind_or(self.it, |text| RowHead::of(text).kind);
         let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();
         if entry.is_empty() {

@@ -1,6 +1,6 @@
 //! The board walk's loads that read outside the crate (P257 of the port plan): the gate states and
 //! scope holds (load_gates), the kind registry, and each row's
-//! kind from the grammar's one home, `notes row parse`, which row-holds and promote read. The
+//! kind from the grammar's one home, `agent_core::md`, which row-holds and promote read. The
 //! walk (candidates.rs) calls them in process, and what stays bash calls them through the ops below.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
@@ -9,8 +9,9 @@
 use super::op::{text_out, Ops};
 use super::rowfacts::gate_lines;
 use super::sys;
-use crate::call::{need, say};
+use crate::call::need;
 use crate::json::{self, Value};
+use agent_core::md;
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[("gates", &["--hold"], 0, |c| {
@@ -133,9 +134,9 @@ impl Kinds {
     }
 }
 
-/// Each text's type (row_heads), for a caller that parses many rows at once.
-pub fn row_kinds(texts: &[&str]) -> Option<Vec<String>> {
-    Some(row_heads(texts)?.into_iter().map(|h| h.kind).collect())
+/// Each text's type, `""` for none.
+pub fn row_kinds(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|t| RowHead::of(t).kind).collect()
 }
 
 /// A row's type and its area, each empty for none.
@@ -145,36 +146,16 @@ pub struct RowHead {
     pub area: String,
 }
 
-/// Each text's head from one `notes row parse` (a line in, a line out, the type its first field and
-/// the area its second; "-" is none), a newline in a text read as a space. None, said once, when the
-/// parse fails or answers short: the caller then knows no kind, and parses a row again when it reads
-/// its kind.
-pub fn row_heads(texts: &[&str]) -> Option<Vec<RowHead>> {
-    if texts.is_empty() {
-        return Some(Vec::new());
+impl RowHead {
+    /// The head of one row text as the row grammar (`agent_core::md`) reads it, a newline in it
+    /// read as a space.
+    pub fn of(text: &str) -> RowHead {
+        let (kind, area) = md::row_type_area(&text.replace('\n', " ")).unzip();
+        RowHead {
+            kind: kind.unwrap_or_default(),
+            area: area.unwrap_or_default(),
+        }
     }
-    let input: String = texts.iter().map(|t| t.replace('\n', " ") + "\n").collect();
-    let r = sys::read(&["notes", "row", "parse"], Some(&input));
-    let field = |f: Option<&str>| f.filter(|k| *k != "-").unwrap_or("").to_string();
-    let heads: Vec<RowHead> = r
-        .out
-        .split('\n')
-        .map(|l| {
-            let mut fields = l.split('\t');
-            RowHead {
-                kind: field(fields.next()),
-                area: field(fields.next()),
-            }
-        })
-        .collect();
-    if !r.ok() || r.out.is_empty() || heads.len() != texts.len() {
-        say(
-            sys::TOOL,
-            "notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)",
-        );
-        return None;
-    }
-    Some(heads)
 }
 
 #[cfg(test)]
@@ -225,7 +206,10 @@ mod tests {
     }
 
     #[test]
-    fn no_texts_parse_nothing_and_run_no_notes() {
-        assert_eq!(row_kinds(&[]), Some(Vec::new()));
+    fn no_texts_parse_nothing_and_a_row_reads_its_type_and_area() {
+        assert!(row_kinds(&[]).is_empty());
+        assert_eq!(row_kinds(&["fix(ui): a\nb", "no type here"]), ["fix", ""]);
+        let h = RowHead::of("- [ ] feat(fleet-bench): a row #high <!-- id:ar-1 -->");
+        assert_eq!((h.kind.as_str(), h.area.as_str()), ("feat", "fleet-bench"));
     }
 }

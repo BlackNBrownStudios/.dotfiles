@@ -41,7 +41,7 @@ pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
         return Vec::new();
     }
     let mut why = Vec::new();
-    if projects::row_type_area(line).is_none() {
+    if crate::md::row_type_area(line).is_none() {
         why.push("not `type(area): title`".to_string());
     }
     if projects::needs_brief(line, details) {

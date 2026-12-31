@@ -496,7 +496,7 @@ pub(crate) struct Progress {
     /// The weight of this version's rows filed in the last 28 days (`filed:` or `#cMMDD`):
     /// scope growth, read beside `closed_weight_28d` before trusting an ETA.
     pub filed_weight_28d: u32,
-    /// The same rows split by row type ([`ROW_TYPES`], or [`UNTYPED`]). Bugs are `fix`.
+    /// The same rows split by row type ([`md::ROW_TYPES`], or [`md::UNTYPED`]). Bugs are `fix`.
     pub by_kind: std::collections::BTreeMap<String, KindCount>,
     /// The rows counted above, one each; only `--roadmap --json` prints them, per release.
     #[serde(skip)]
@@ -580,7 +580,7 @@ pub(crate) struct LeafRow {
 
 impl LeafRow {
     pub(super) fn of(line: &str) -> LeafRow {
-        let RowParts { kind, area, title } = RowParts::of(line);
+        let md::RowParts { kind, area, title } = md::RowParts::of(line);
         LeafRow {
             id: md::row_id(line).unwrap_or_default(),
             kind,
@@ -616,9 +616,9 @@ pub(crate) struct KindCount {
     pub filed_28d: usize,
 }
 
-/// A row's `by_kind` key: its type, or [`UNTYPED`].
+/// A row's `by_kind` key: its type, or [`md::UNTYPED`].
 pub(super) fn row_kind(line: &str) -> String {
-    row_type_area(line).map_or_else(|| UNTYPED.to_string(), |(ty, _)| ty)
+    md::row_type_area(line).map_or_else(|| md::UNTYPED.to_string(), |(ty, _)| ty)
 }
 
 /// A row's weight: its `#size/<s>` tag ([`crate::epics::WEIGHTS`]); `None` when it has none,
