@@ -409,7 +409,7 @@ fn project_reasons(
         say(sys::TOOL, &e);
         "notes projects failed, so which projects dispatch lists is unknown"
     })?;
-    Ok(why.into_iter().collect())
+    Ok(why.into_iter().map(|(p, why, _)| (p, why)).collect())
 }
 
 /// Why a row the walk lists has not started.

@@ -6,10 +6,12 @@
 
 use crate::queue::planscan::realpath_m;
 use agent_core::cmd::stdout_of;
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// The all-zero entry a tree that lacks a path reads as, which git log --raw gives a deletion.
 const ABSENT: &str = "000000 0000000000000000000000000000000000000000";
@@ -59,13 +61,26 @@ fn text(dir: &str, args: &[&str]) -> String {
     out(dir, args).unwrap_or_default()
 }
 
+thread_local! {
+    /// A read in this thread's walk failed: a git that did not start, died, or exited non-zero
+    /// where it cannot by design, or a scratch file not written. `ahead_at` keeps no answer that
+    /// met one. A git that exits non-zero for an absent path (`rev-parse --verify`, `cat-file`)
+    /// reads as absent, as before.
+    static READ_FAILED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn read_failed() {
+    READ_FAILED.with(|f| f.set(true));
+}
+
+/// `c` exited 0; a command that did not start is also a failed read.
 fn ok(mut c: Command) -> bool {
-    fleet_base::status(
+    let s = fleet_base::status(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
+    );
+    s.inspect_err(|_| read_failed()).is_ok_and(|s| s.success())
 }
 
 /// `a` is an ancestor of `b` in `dir`, with no lazy fetch of a missing commit.
@@ -76,11 +91,19 @@ fn is_ancestor(dir: &str, a: &str, b: &str) -> bool {
     ok(c)
 }
 
-/// A command's raw stdout, whatever its exit (a pipe's left side).
+/// A command's raw stdout (a pipe's left side); a non-zero exit is a failed read.
 fn bytes(c: &mut Command) -> Vec<u8> {
-    fleet_base::output(c.stdin(Stdio::null()).stderr(Stdio::null()))
-        .map(|o| o.stdout)
-        .unwrap_or_default()
+    match fleet_base::output(c.stdin(Stdio::null()).stderr(Stdio::null())) {
+        Ok(o) if o.status.success() => o.stdout,
+        Ok(o) => {
+            read_failed();
+            o.stdout
+        }
+        Err(_) => {
+            read_failed();
+            Vec::new()
+        }
+    }
 }
 
 /// `input | git -C dir patch-id --stable`: "<patch id> <commit>" lines.
@@ -100,6 +123,7 @@ fn fed(mut c: Command, input: Vec<u8>) -> Vec<u8> {
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
     ) else {
+        read_failed();
         return Vec::new();
     };
     // Written on its own thread: git answers as it reads, so a long input would fill both pipes.
@@ -112,7 +136,9 @@ fn fed(mut c: Command, input: Vec<u8>) -> Vec<u8> {
     if let Some(mut o) = child.stdout.take() {
         let _ = o.read_to_end(&mut got);
     }
-    let _ = child.wait();
+    if !child.wait().is_ok_and(|s| s.success()) {
+        read_failed();
+    }
     if let Some(f) = feeder {
         let _ = f.join();
     }
@@ -141,28 +167,142 @@ fn lines(s: &str) -> impl Iterator<Item = &str> {
 /// agent-2 and agent-57 read STALLED after squash #1521 and #1580). None when HEAD and `base` share
 /// no history.
 pub fn ahead_paths(dir: &str, base: &str) -> Vec<String> {
-    let mbs = text(dir, &["merge-base", "--all", base, "HEAD"]);
+    ahead_paths_kept(&kept_dir(), dir, base)
+}
+
+/// mechanism: how long a kept `ahead_paths` answer is reused. The answer is a function of the two
+/// commits alone, so this only bounds a wrong one kept from a read git failed part way (those lean to
+/// "not landed"), and lets the dir be purged.
+const KEEP: Duration = Duration::from_secs(3600);
+
+/// Where `ahead_paths` keeps its answers, one file per HEAD and base commit pair.
+fn kept_dir() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| agent_core::session::home().join(".cache"), PathBuf::from)
+        .join("fleet/ahead-paths")
+}
+
+/// `ahead_paths`, its answer kept in `kept` by the commits HEAD and `base` resolve to. The answer is
+/// read from those two commits' history alone, which their ids fix, so it is reused until either moves
+/// (or KEEP passes). fleet-sessions read it for every session every minute: the patch-id walk behind it
+/// was over half of the tick's git CPU on the lease holder while neither commit had moved (hc-2466).
+/// An answer that read a submodule's checkout or met a failed read is not kept.
+fn ahead_paths_kept(kept: &Path, dir: &str, base: &str) -> Vec<String> {
+    let Some((head, tip)) = commits(dir, base) else {
+        return ahead_at(dir, "HEAD", base).0;
+    };
+    let file = kept.join(format!("{head}-{tip}"));
+    if let Some(text) = fresh(&file) {
+        return lines(&text).map(str::to_string).collect();
+    }
+    let (paths, keep) = ahead_at(dir, &head, &tip);
+    if keep {
+        let _ = keep_answer(kept, &file, &paths.join("\n"));
+    }
+    paths
+}
+
+/// The commit ids HEAD and `base` name in `dir`, read in one call; None unless both resolve.
+fn commits(dir: &str, base: &str) -> Option<(String, String)> {
+    let got = out(
+        dir,
+        &["rev-parse", "HEAD^{commit}", &format!("{base}^{{commit}}")],
+    )?;
+    let mut ids = got
+        .lines()
+        .filter(|l| l.len() >= 40 && l.bytes().all(|b| b.is_ascii_hexdigit()));
+    match (ids.next(), ids.next(), ids.next()) {
+        (Some(h), Some(b), None) => Some((h.to_string(), b.to_string())),
+        _ => None,
+    }
+}
+
+/// The kept answer in `file`, when it is younger than KEEP.
+fn fresh(file: &Path) -> Option<String> {
+    let age = std::fs::metadata(file)
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()?;
+    (age < KEEP)
+        .then(|| std::fs::read_to_string(file).ok())
+        .flatten()
+}
+
+/// `text` kept as `file` in `kept`, renamed into place whole so a reader never sees half of it. Once a
+/// KEEP, the answers older than KEEP go first, so the dir holds about one KEEP of HEAD and base moves.
+fn keep_answer(kept: &Path, file: &Path, text: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(kept)?;
+    let mark = kept.join(".purged");
+    if fresh(&mark).is_none() {
+        std::fs::write(&mark, "")?;
+        for e in std::fs::read_dir(kept)?.flatten() {
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age >= KEEP);
+            if old && e.file_name() != ".purged" {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    agent_core::files::replace(file, text)
+}
+
+/// A number no other call in this process returns.
+fn unique() -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// `ahead_paths` of `head` against `base`, and whether the answer may be kept: false when a read
+/// failed or a submodule's checkout was read, since either can answer otherwise for the same commits.
+fn ahead_at(dir: &str, head: &str, base: &str) -> (Vec<String>, bool) {
+    READ_FAILED.with(|f| f.set(false));
+    let Some(mbs) = out(dir, &["merge-base", "--all", base, head]) else {
+        return (Vec::new(), false);
+    };
     let mbs: Vec<&str> = lines(&mbs).collect();
     if mbs.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
-    let names = |from: &str| -> BTreeSet<String> {
-        lines(&text(dir, &["diff", "--name-only", from, "HEAD"]))
-            .map(str::to_string)
-            .collect()
+    let names = |from: &str| -> Option<BTreeSet<String>> {
+        Some(
+            lines(&out(dir, &["diff", "--name-only", from, head])?)
+                .map(str::to_string)
+                .collect(),
+        )
     };
-    let mut changed = names(base);
+    let Some(mut changed) = names(base) else {
+        return (Vec::new(), false);
+    };
     for mb in &mbs {
         if changed.is_empty() {
             break;
         }
-        let since = names(mb);
+        let Some(since) = names(mb) else {
+            return (changed.into_iter().collect(), false);
+        };
         changed.retain(|p| since.contains(p));
     }
     if changed.is_empty() {
-        return Vec::new();
+        return (Vec::new(), true);
     }
-    not_landed(dir, base, &mbs, changed.into_iter().collect())
+    let ps: Vec<String> = changed.into_iter().collect();
+    let Some(top) = out(dir, &["rev-parse", "--show-toplevel"]) else {
+        return (ps, false);
+    };
+    // A pin is read in the submodule's checkout, which a later pass may find otherwise.
+    let pins = tree_entries(&top, head, &ps)
+        .values()
+        .any(|e| e.starts_with("160000 "));
+    let left = not_landed(&top, head, base, &mbs, ps);
+    (left, !pins && !READ_FAILED.with(Cell::get))
 }
 
 /// `(mode, sha)` of each of `ps` in the tree of `rev`, by path.
@@ -200,11 +340,8 @@ fn sha(entry: Option<&String>) -> &str {
 /// Only the paths that differ from the base tip and every merge base get here, so the walk is
 /// bounded by them. A path git quotes (core.quotePath) matches no pathspec and still counts, as diff
 /// --name-only named it.
-fn not_landed(dir: &str, base: &str, mbs: &[&str], ps: Vec<String>) -> Vec<String> {
-    let Some(top) = out(dir, &["rev-parse", "--show-toplevel"]) else {
-        return ps;
-    };
-    let mut log = lgit(&top);
+fn not_landed(top: &str, head: &str, base: &str, mbs: &[&str], ps: Vec<String>) -> Vec<String> {
+    let mut log = lgit(top);
     log.args([
         "log",
         "--no-renames",
@@ -212,7 +349,7 @@ fn not_landed(dir: &str, base: &str, mbs: &[&str], ps: Vec<String>) -> Vec<Strin
         "--format=",
         "--raw",
         "--no-abbrev",
-        &format!("HEAD..{base}"),
+        &format!("{head}..{base}"),
         "--",
     ])
     .args(&ps);
@@ -227,11 +364,11 @@ fn not_landed(dir: &str, base: &str, mbs: &[&str], ps: Vec<String>) -> Vec<Strin
             Some(format!("{path}\t{} {}", f.get(1)?, f.get(3)?))
         })
         .collect();
-    let head = tree_entries(&top, "HEAD", &ps);
-    let tip = tree_entries(&top, base, &ps);
+    let at_head = tree_entries(top, head, &ps);
+    let tip = tree_entries(top, base, &ps);
     let mut reverted: HashSet<&str> = HashSet::new();
     for mb in mbs {
-        let at = tree_entries(&top, mb, &ps);
+        let at = tree_entries(top, mb, &ps);
         for p in &ps {
             if sha(tip.get(p)) == sha(at.get(p)) {
                 reverted.insert(p);
@@ -240,16 +377,16 @@ fn not_landed(dir: &str, base: &str, mbs: &[&str], ps: Vec<String>) -> Vec<Strin
     }
     let mut left = Vec::new();
     for p in &ps {
-        let h = head.get(p);
+        let h = at_head.get(p);
         let back = reverted.contains(p.as_str());
         if !back && seen.contains(&format!("{p}\t{}", h.map_or(ABSENT, String::as_str))) {
             continue;
         }
         let pin = h.is_some_and(|e| e.starts_with("160000 "));
-        if !back && pin && pin_moved_past(&top, base, mbs, p, sha(h)) {
+        if !back && pin && pin_moved_past(top, base, mbs, p, sha(h)) {
             continue;
         }
-        if !back && !pin && patch_landed(&top, base, mbs, p) {
+        if !back && !pin && patch_landed(top, head, base, mbs, p) {
             continue;
         }
         left.push(p.clone());
@@ -286,14 +423,14 @@ fn pin_moved_past(top: &str, base: &str, mbs: &[&str], p: &str, pin: &str) -> bo
 /// .local/bin/fleet-bench before squash #3895, ar-7881). Diffs have no context (-U0), so a base edit
 /// next to the branch's hunk still matches; a -U0 patch-id ignores where a hunk sits, so each match
 /// must also pass `patch_at`. The commit list is read whole before any decision.
-fn patch_landed(top: &str, base: &str, mbs: &[&str], p: &str) -> bool {
+fn patch_landed(top: &str, head: &str, base: &str, mbs: &[&str], p: &str) -> bool {
     let mut log = lgit(top);
     log.args(["log", "-p"]).args(DIFF0).args([
         "--first-parent",
         "--topo-order",
         "--diff-merges=first-parent",
         "--format=commit %H",
-        &format!("HEAD..{base}"),
+        &format!("{head}..{base}"),
         "--",
         p,
     ]);
@@ -307,18 +444,18 @@ fn patch_landed(top: &str, base: &str, mbs: &[&str], p: &str) -> bool {
         bytes(&mut c)
     };
     for mb in mbs {
-        let fwd = patch_id(top, diff(mb, "HEAD"));
+        let fwd = patch_id(top, diff(mb, head));
         if fwd.is_empty() {
             continue;
         }
-        let rev = patch_id(top, diff("HEAD", mb));
+        let rev = patch_id(top, diff(head, mb));
         // Newest first: a reversal met before a match means the base took the change back out.
         for l in lines(&ids) {
             let (id, c) = l.split_once(' ').unwrap_or((l, ""));
             if id == rev {
                 break;
             }
-            if id == fwd && patch_at(top, c, mb, p) {
+            if id == fwd && patch_at(top, head, c, mb, p) {
                 return true;
             }
         }
@@ -355,7 +492,10 @@ fn isolated(cwd: &Path) -> Command {
 fn hash_of(top: &str, file: &Path) -> String {
     let mut c = git(top);
     c.args(["hash-object", "--no-filters", "--"]).arg(file);
-    stdout_of(&mut c).unwrap_or_default()
+    stdout_of(&mut c).unwrap_or_else(|| {
+        read_failed();
+        String::new()
+    })
 }
 
 /// The branch's change to `p` (merge base `mb` to HEAD), put on `c`'s first parent, gives exactly
@@ -364,21 +504,22 @@ fn hash_of(top: &str, file: &Path) -> String {
 /// ways to put it, either one enough: a 3-way merge-file, which places a pure insertion the base has
 /// shifted, and the -U0 patch through git apply, which takes an edit next to one the base made
 /// (merge-file conflicts). Both run outside any repo and any config, in a scratch dir.
-fn patch_at(top: &str, c: &str, mb: &str, p: &str) -> bool {
-    let m_head = mode_at(top, "HEAD", p);
+fn patch_at(top: &str, head: &str, c: &str, mb: &str, p: &str) -> bool {
+    let m_head = mode_at(top, head, p);
     if mode_at(top, mb, p) != m_head && mode_at(top, c, p) != m_head {
         return false;
     }
     let want = text(top, &["rev-parse", "-q", "--verify", &format!("{c}:{p}")]);
     let Ok(d) = scratch_dir() else {
+        read_failed();
         return false;
     };
-    let landed = patch_at_in(top, c, mb, p, &want, &d);
+    let landed = patch_at_in(top, head, c, mb, p, &want, &d);
     let _ = std::fs::remove_dir_all(&d);
     landed
 }
 
-fn patch_at_in(top: &str, c: &str, mb: &str, p: &str, want: &str, d: &Path) -> bool {
+fn patch_at_in(top: &str, head: &str, c: &str, mb: &str, p: &str, want: &str, d: &Path) -> bool {
     let t = d.join("t");
     let target = t.join(p);
     if let Some(parent) = target.parent() {
@@ -395,17 +536,18 @@ fn patch_at_in(top: &str, c: &str, mb: &str, p: &str, want: &str, d: &Path) -> b
     let wrote = [
         (&fp, parent.unwrap_or_default()),
         (&fm, blob(mb).unwrap_or_default()),
-        (&fh, blob("HEAD").unwrap_or_default()),
+        (&fh, blob(head).unwrap_or_default()),
     ]
     .iter()
     .all(|(f, b)| std::fs::write(f, b).is_ok());
     if !wrote {
+        read_failed();
         return false;
     }
     if !want.is_empty() && merged_to(top, d, [&fp, &fm, &fh], want) {
         return true;
     }
-    applied_to(top, mb, p, want, d)
+    applied_to(top, head, mb, p, want, d)
 }
 
 /// The 3-way merge-file of the parent, merge base and HEAD sides in `d` hashes to `want`.
@@ -413,6 +555,7 @@ fn merged_to(top: &str, d: &Path, sides: [&PathBuf; 3], want: &str) -> bool {
     let mut m = isolated(d);
     m.args(["merge-file", "-p"]).args(sides);
     let Ok(o) = fleet_base::output(m.stdin(Stdio::null()).stderr(Stdio::null())) else {
+        read_failed();
         return false;
     };
     let merged = d.join("merged");
@@ -423,14 +566,13 @@ fn merged_to(top: &str, d: &Path, sides: [&PathBuf; 3], want: &str) -> bool {
 
 /// The branch's -U0 patch to `p`, applied by git apply to the parent's file under `d`/t, gives `want`
 /// (empty: the file is gone).
-fn applied_to(top: &str, mb: &str, p: &str, want: &str, d: &Path) -> bool {
+fn applied_to(top: &str, head: &str, mb: &str, p: &str, want: &str, d: &Path) -> bool {
     let (t, target) = (d.join("t"), d.join("t").join(p));
     let mut diff = lgit(top);
-    diff.arg("diff").args(DIFF0).args([mb, "HEAD", "--", p]);
-    let Ok(patch) = fleet_base::output(diff.stdin(Stdio::null()).stderr(Stdio::null())) else {
-        return false;
-    };
-    if !patch.status.success() || std::fs::write(d.join("patch"), &patch.stdout).is_err() {
+    diff.arg("diff").args(DIFF0).args([mb, head, "--", p]);
+    let patch = bytes(&mut diff);
+    if std::fs::write(d.join("patch"), &patch).is_err() {
+        read_failed();
         return false;
     }
     let mut apply = isolated(&t);
@@ -465,12 +607,10 @@ fn out_bytes(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
 /// A private empty dir under the temp dir.
 fn scratch_dir() -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let mut b = std::fs::DirBuilder::new();
     b.mode(0o700);
     loop {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let n = unique();
         let d = std::env::temp_dir().join(format!("checkout-work.{}.{n}", std::process::id()));
         match b.create(&d) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -781,4 +921,113 @@ fn holds_a_file(dir: &Path) -> Option<bool> {
         }
     }
     Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sessions::git::tests::sh;
+    use crate::test_util::Scratch;
+    use std::time::SystemTime;
+
+    /// A repo at `<s>/wt` on branch `feat` one commit ahead of `main` with `a`, while `main` moved on
+    /// with `b`: `a` is the branch's unlanded work.
+    fn branch_ahead(s: &Scratch) -> PathBuf {
+        let wt = s.0.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        sh(&wt, &["init", "-q", "-b", "main"]);
+        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        sh(&wt, &["checkout", "-q", "-b", "feat"]);
+        std::fs::write(wt.join("a"), "a\n").unwrap();
+        sh(&wt, &["add", "a"]);
+        sh(&wt, &["commit", "-q", "-m", "a"]);
+        sh(&wt, &["checkout", "-q", "main"]);
+        std::fs::write(wt.join("b"), "b\n").unwrap();
+        sh(&wt, &["add", "b"]);
+        sh(&wt, &["commit", "-q", "-m", "b"]);
+        sh(&wt, &["checkout", "-q", "feat"]);
+        wt
+    }
+
+    fn kept_files(kept: &Path) -> Vec<PathBuf> {
+        let Ok(d) = std::fs::read_dir(kept) else {
+            return Vec::new();
+        };
+        d.flatten()
+            .map(|e| e.path())
+            .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.'))
+            .collect()
+    }
+
+    #[test]
+    fn an_unmoved_head_and_base_reuse_the_kept_answer_and_a_moved_head_reads_again() {
+        let s = Scratch::new("ahead-kept");
+        let (wt, kept) = (branch_ahead(&s), s.0.join("kept"));
+        let dir = wt.to_str().unwrap();
+        assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["a"]);
+        let (head, tip) = commits(dir, "main").unwrap();
+        let file = kept.join(format!("{head}-{tip}"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "a");
+        // A planted answer is returned as is: the second read ran no git walk (hc-2466).
+        std::fs::write(&file, "planted").unwrap();
+        assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["planted"]);
+        // NEGATIVE CONTROL: a new HEAD is a new key, so the walk runs again and is kept anew.
+        std::fs::write(wt.join("c"), "c\n").unwrap();
+        sh(&wt, &["add", "c"]);
+        sh(&wt, &["commit", "-q", "-m", "c"]);
+        assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["a", "c"]);
+        assert_eq!(kept_files(&kept).len(), 2);
+    }
+
+    #[test]
+    fn a_kept_answer_past_keep_is_read_again() {
+        let s = Scratch::new("ahead-old");
+        let (wt, kept) = (branch_ahead(&s), s.0.join("kept"));
+        let dir = wt.to_str().unwrap();
+        ahead_paths_kept(&kept, dir, "main");
+        let (head, tip) = commits(dir, "main").unwrap();
+        let file = kept.join(format!("{head}-{tip}"));
+        std::fs::write(&file, "planted").unwrap();
+        let old = SystemTime::now() - KEEP - Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["a"]);
+    }
+
+    #[test]
+    fn a_failed_read_in_the_patch_walk_keeps_nothing() {
+        let s = Scratch::new("ahead-broken");
+        let (wt, kept) = (branch_ahead(&s), s.0.join("kept"));
+        // main adds its own `a`, so the walk reads main's blob in `log -p`; that blob is then lost.
+        sh(&wt, &["checkout", "-q", "main"]);
+        std::fs::write(wt.join("a"), "m\n").unwrap();
+        sh(&wt, &["add", "a"]);
+        sh(&wt, &["commit", "-q", "-m", "m"]);
+        sh(&wt, &["checkout", "-q", "feat"]);
+        let dir = wt.to_str().unwrap();
+        let blob = out(dir, &["rev-parse", "main:a"]).unwrap();
+        let gd = out(dir, &["rev-parse", "--absolute-git-dir"]).unwrap();
+        std::fs::remove_file(
+            Path::new(&gd)
+                .join("objects")
+                .join(&blob[..2])
+                .join(&blob[2..]),
+        )
+        .unwrap();
+        assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["a"]);
+        // The failed `log -p` read as "not landed" for this pass only: nothing kept (code review).
+        assert!(kept_files(&kept).is_empty());
+    }
+
+    #[test]
+    fn a_base_that_does_not_resolve_keeps_nothing() {
+        let s = Scratch::new("ahead-nobase");
+        let (wt, kept) = (branch_ahead(&s), s.0.join("kept"));
+        assert!(ahead_paths_kept(&kept, wt.to_str().unwrap(), "no-such-base").is_empty());
+        assert!(kept_files(&kept).is_empty());
+    }
 }
