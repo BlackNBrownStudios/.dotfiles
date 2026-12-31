@@ -46,7 +46,6 @@
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
 .local/bin/store-sync 854
-.local/lib/agent-merge-proof.sh 99
 .local/lib/agent-proof.sh 54
 .local/lib/agent-store.sh 56
 .local/lib/board-keys.sh 56
