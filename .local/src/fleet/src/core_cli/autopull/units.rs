@@ -134,7 +134,7 @@ fn never_started(show: &str) -> Vec<String> {
 /// timers.target.wants and a path unit by one in default.target.wants, but systemd starts a wanted
 /// unit only when its target starts, at boot: one linked after that stays inactive until the next boot
 /// (ctl-hel1's fleet-node-publish.timer, ar-10035; fleet-promote.path after #6298). The agent-store
-/// timers wait on ~/.agent/.sync/peer and fleet-pulse on its token (ar-10533), so a machine that gets
+/// timers wait on ~/.agent/.sync/peer and fleet-pulse on its check-in config (ar-10533), so a machine that gets
 /// them after boot is started here. A unit stopped on purpose had left inactive and stays stopped; a
 /// start whose condition still fails is skipped again, quietly. Only units named `*<suffix>`.
 pub(super) fn wanted(c: &Ctx, target: &str, suffix: &str) {

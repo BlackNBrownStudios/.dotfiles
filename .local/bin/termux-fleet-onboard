@@ -3,7 +3,7 @@
 # termux-fleet-onboard - put an Android phone on the fleet, from Termux, in one run.
 #
 # Tier A (light touch, NO Headwind MDM). Chains five opt-in pieces:
-#   1. fleet-pulse heartbeat  -> the phone shows on your gatus fleet board (Termux:Boot + cron)
+#   1. fleet-pulse check-in   -> the phone shows on your gatus fleet board (the workstation's enroll verb writes its config; cron runs curl)
 #   2. sshd over the tailnet   -> `ssh -p 8022 <phone>` from any fleet machine (key-based)
 #   3. notes-on-phone          -> the notes CLI + sync + widget (delegates to notes-bootstrap)
 #   4. terminal profile        -> theme + row-saving layout (delegates to termux-style)
@@ -13,17 +13,14 @@
 #   - Termux + Termux:Boot installed from the SAME source (F-Droid).
 #   - Tailscale installed and connected to your tailnet / headscale server.
 #
-# Host-generic: pass your fleet board URL via FLEET_GATUS (else it prompts). Run it
-# downloaded, not piped, so the prompts have a terminal:
+# Run it downloaded, not piped, so the prompts have a terminal:
 #   curl -fsSLO https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/bin/termux-fleet-onboard
-#   FLEET_GATUS=https://fleet.example.lan bash termux-fleet-onboard
+#   bash termux-fleet-onboard
 # (It also reads prompts from /dev/tty, so `curl ... | bash` still works.)
 set -euo pipefail
 
 RAW_BASE="${DOTFILES_RAW_BASE:-https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main}"
-GATUS="${FLEET_GATUS:-}"
 GROUP="${FLEET_GROUP:-android}"
-SRC_DIR="$HOME/.local/src/fleet-pulse"
 BIN_DIR="$HOME/.local/bin"
 
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -66,34 +63,12 @@ if ! curl --version >/dev/null 2>&1; then
 fi
 ok "packages ready"
 
-# --- identity + token ------------------------------------------------------
-if [ -z "$GATUS" ]; then
-    printf 'fleet board URL (e.g. https://fleet.example.lan): ' >&2
-    ask GATUS
-fi
-[ -n "${GATUS:-}" ] || die "no fleet board URL (set FLEET_GATUS or answer the prompt)"
-GATUS="${GATUS%/}"
-printf 'fleet name for this phone (kebab-case; must match the gatus-fleet config, e.g. ken-phone): ' >&2
-ask NAME
-[ -n "${NAME:-}" ] || die "no name given"
-ask_hidden TOKEN 'shared fleet token (input hidden): '
-[ -n "${TOKEN:-}" ] || die "no token given"
-
-# --- fetch fleet-pulse (enroll.sh fetches push.sh itself, but pre-place both) ---
-mkdir -p "$SRC_DIR" "$BIN_DIR"
-say "fetching fleet-pulse enroll.sh + push.sh"
-curl -fsSL -o "$SRC_DIR/enroll.sh" "$RAW_BASE/.local/src/fleet-pulse/enroll.sh" || die "could not fetch enroll.sh"
-curl -fsSL -o "$SRC_DIR/push.sh"   "$RAW_BASE/.local/src/fleet-pulse/push.sh"   || die "could not fetch push.sh"
-chmod +x "$SRC_DIR/enroll.sh" "$SRC_DIR/push.sh"
-ok "fleet-pulse scripts installed"
-
-# --- enroll heartbeat via a temp token file (never on the command line) -----
-TF="$(mktemp "${TMPDIR:-/data/data/com.termux/files/usr/tmp}/fleet-tok.XXXXXX")"
-chmod 600 "$TF"; printf '%s' "$TOKEN" > "$TF"
-trap 'rm -f "$TF"' EXIT INT TERM
-say "enrolling heartbeat (probe-first: nothing installs unless gatus knows ${GROUP}_${NAME})"
-"$SRC_DIR/enroll.sh" --name "$NAME" --group "$GROUP" --gatus "$GATUS" --token-file "$TF"
-rm -f "$TF"; trap - EXIT INT TERM
+# --- fleet check-in -----------------------------------------------------------
+# The phone runs no fleet binary: its check-in is `curl -K <config>` from cron, and the config is written
+# on the workstation, which holds the token and knows the gatus keys (it probes before it writes).
+say "fleet check-in: on the workstation run"
+printf '    agent-core fleet-pulse enroll --os termux --name <phone> --group %s --out phone-curl.conf\n' "$GROUP" >&2
+printf '  copy phone-curl.conf to ~/.config/fleet-pulse/curl.conf here (chmod 600), then paste the lines it printed.\n' >&2
 
 # --- optional: sshd over the tailnet ---------------------------------------
 printf '\nSet up SSH into this phone over the tailnet? [Y/n]: ' >&2
@@ -178,5 +153,5 @@ case "${LEASE_ANS:-N}" in
     *) say "skipping lease shortcuts" ;;
 esac
 
-printf '\n\033[32mDone.\033[0m This phone is on the fleet (%s). Termux:Boot keeps it wired across reboots.\n' "$GATUS"
+printf '\n\033[32mDone.\033[0m Termux:Boot keeps this phone wired across reboots.\n'
 # Rust or bash: Bash: bootstrap, first enrollment of a phone: it runs in Termux before the dotfiles clone or any Rust binary exists there | carried by: stays | system: dispatch
