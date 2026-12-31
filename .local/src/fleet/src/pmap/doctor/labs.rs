@@ -104,7 +104,7 @@ pub(super) fn stage_verdict(
     name: &str,
     stage: &str,
 ) -> bool {
-    let run = crate::output(
+    let run = fleet_base::output(
         Command::new(stage_check)
             .args([name, "--stage", stage])
             .env("LAB_STAGES", c.ladder.join(" "))

@@ -17,10 +17,10 @@
 //! exits 0, so a feed renders an empty section and never a failure.
 
 use super::{print_lines, usage};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::release_state::tags;
 use agent_core::forge::remote::{name_url, store_name, url_host, url_repo};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::Read;
 use std::process::{Command, Stdio};
 
@@ -85,7 +85,7 @@ fn open_prs(repo: &str, filt: &str, limit: usize) -> Vec<String> {
     let Some(url) = name_url(repo) else {
         return Vec::new();
     };
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(crate::schedules::program())
             .args(["prs", &store_of(&url), "--state", "open"])
             .stdin(Stdio::null())
@@ -144,7 +144,7 @@ mod tests {
             &["shipping-next", ".", "v1", "main", "", "x"],
             &["open-prs", ".", "", "4", "extra"],
         ] {
-            assert_eq!(code(bad), crate::EX_USAGE, "{bad:?}");
+            assert_eq!(code(bad), fleet_base::EX_USAGE, "{bad:?}");
         }
     }
 

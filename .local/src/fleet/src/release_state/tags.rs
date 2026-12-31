@@ -126,11 +126,6 @@ pub fn tag_version(tag: &str) -> &str {
     v.strip_prefix('v').unwrap_or(v)
 }
 
-/// `vX.Y.Z` exactly, the shape a release tag names.
-pub fn release(v: &str) -> bool {
-    Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
-}
-
 /// Whether a's version is b's or above, by GNU `sort -V` (the last line of the two
 /// sorted is a's), ties of the version order broken as sort breaks them, by the locale's collation.
 pub fn version_ge(a: &str, b: &str) -> bool {
@@ -546,7 +541,7 @@ pub fn tag_date(repo: &str, tag: &str) -> String {
 pub fn version_max<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     lines.into_iter().filter(|l| !l.is_empty()).max_by(|a, b| {
         let key = |l: &'a str| l.strip_prefix('v').unwrap_or(l);
-        sort_v(key(a), key(b)).then_with(|| crate::ere::collate(a, b))
+        sort_v(key(a), key(b)).then_with(|| fleet_base::ere::collate(a, b))
     })
 }
 
@@ -844,7 +839,7 @@ pub(super) mod tests {
 
     #[test]
     fn shipping_next_is_the_pr_subjects_on_the_remote_branch_since_the_tag() {
-        let s = crate::test_util::Scratch::new("shipping-next");
+        let s = fleet_base::test_util::Scratch::new("shipping-next");
         let (r, repo) = (&s.0, s.0.to_str().unwrap());
         let commit = |m: &str, path: &str| {
             let f = r.join(path);
@@ -895,7 +890,7 @@ pub(super) mod tests {
 
     #[test]
     fn tag_date_is_the_day_of_its_creatordate_and_a_missing_tag_has_none() {
-        let s = crate::test_util::Scratch::new("tag-date");
+        let s = fleet_base::test_util::Scratch::new("tag-date");
         let (r, repo) = (&s.0, s.0.to_str().unwrap());
         sh(r, None, &["init", "-q"]);
         sh(r, None, &["commit", "-q", "--allow-empty", "-m", "a"]);
@@ -972,7 +967,7 @@ pub(super) mod tests {
 
     #[test]
     fn tags_since_is_the_lines_tags_from_the_day_lowest_version_first() {
-        let s = crate::test_util::Scratch::new("tags-since");
+        let s = fleet_base::test_util::Scratch::new("tags-since");
         let repo = s.0.to_str().unwrap();
         // 2026-11-10, -11 and -12 at noon UTC
         let day = |d: u64| Some(1_794_268_800 + 43_200 + d * 86_400);
