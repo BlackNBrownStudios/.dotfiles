@@ -2,6 +2,7 @@
 # fleet-bootstrap [<checkout>]: the rescue for a host with no working Rust tools (a fresh install, or a bad
 # merge that broke the build). Pull, build the one binary the rest starts from, hand over to dotfiles-autopull,
 # which builds and links everything else. It rebuilds whatever is on disk, so a broken binary is replaced too.
+# It cannot source lib/dotfiles-repos.sh: the rescue works with nothing but itself.
 set -euo pipefail
 repo=${1:-$HOME/.dotfiles}
 [ -d "$repo/.local/src" ] || { echo "fleet-bootstrap: $repo is not a dotfiles checkout" >&2; exit 1; }
