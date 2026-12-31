@@ -1103,6 +1103,33 @@ EOS
   assert_output --partial FAILED
 }
 
+# ar-12814: a failed store op (a bad TRIAGE_* setting) read as 0 filed. In process the pass holds its reads, so the
+# human sheet is the step left that can fail: a bad lock wait fails it, and the pass still queues its red fixes.
+@test "triage: a human sheet that cannot be filed fails the pass with one FAILED outcome naming triage-human" {
+  log_triage_setup
+  local log="$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
+  watch puck TRIP -25200 high
+  route 'watch.: puck' human:home-config - 'check the puck'
+  rm -f "$log"
+  BENCH_UPSERT_LOCK_WAIT=x run "$SUBJECT_TRIAGE" triage
+  assert_failure
+  assert_equal "${lines[-1]}" 'fleet-bench: triage: triage-human failed (BENCH_UPSERT_LOCK_WAIT is "x", not a whole number)'
+  [ ! -s "$BOARD.home" ]
+  run outcome
+  assert_output FAILED
+  # one outcome a pass: a WORKED or NOOP before it would reset the bad streak that pages (the review of #7950)
+  run grep -c 'outcome=' "$log"
+  assert_output 1
+  run grep 'outcome=' "$log"
+  assert_output --partial 'outcome=FAILED why: triage-human failed'
+  # negative control: with a whole lock wait the same pass files the sheet's row
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 for the human'
+  run outcome
+  refute_output --partial FAILED
+}
+
 # ar-6158: the board's daily cap turns a check row away with exit 6, which is a held row, not a failed one.
 @test "triage: a check row the board's daily cap refuses is said and left for the next pass, no failure" {
   log_triage_setup

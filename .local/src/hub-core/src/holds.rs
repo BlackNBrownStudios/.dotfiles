@@ -3,11 +3,11 @@
 //! ones the human set). A standing hold is a resource hold, or any hold `by: human`, set
 //! `STANDING_SECS` ago or longer; a load hold (the shepherd lifts it) and a claim (it ends with its
 //! skill) never stand, and nor does a hold with an `until:`: it ends on its own, so it never waits
-//! on the human. A hold by: human with no until is one they set until released (ar-7723), so it
+//! on the human. A hold by: human with no until is one they set until released, so it
 //! stands only after `HUMAN_STANDING_SECS`, the week the plan names as its reminder. The rule is `agent-hold aged`'s, whose `hold-age` watch pages the same holds
-//! (ar-4645). A hold forgotten for days kept its resource from every session and nobody saw it.
-//! An action ask files a sheet row and no hold (ar-8573), so no hold is read against a row: an old
-//! `by: agent-ask` hold stands like any resource hold (ar-8574).
+//! too. A hold forgotten for days would keep its resource from every session unseen.
+//! An action ask files a sheet row and no hold, so no hold is read against a row: an old
+//! `by: agent-ask` hold stands like any resource hold.
 
 use std::path::{Path, PathBuf};
 
@@ -209,7 +209,7 @@ mod tests {
     fn a_resource_hold_is_standing_after_a_day_one_the_human_set_until_released_after_a_week() {
         assert!(hold("resource", "fleet-dispatch", 2 * 86400).standing(NOW));
         assert!(!hold("resource", "fleet-dispatch", 86399).standing(NOW));
-        // By: human with no until is set until released (ar-7723): its reminder is the week.
+        // By: human with no until is set until released: its reminder is the week.
         assert!(hold("load", HUMAN, 7 * 86400).standing(NOW));
         assert!(!hold("resource", HUMAN, 2 * 86400).standing(NOW));
         assert!(!hold("resource", HUMAN, 7 * 86400 - 1).standing(NOW));
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn an_agent_ask_hold_is_standing_like_any_resource_hold() {
-        // No sheet row is read against a hold (ar-8574): an old chore hold ages to red as a resource hold does.
+        // No sheet row is read against a hold: an old chore hold ages to red as a resource hold does.
         assert!(hold("resource", "agent-ask", 4 * 86400).standing(NOW));
         assert!(!hold("resource", "agent-ask", 3600).standing(NOW));
     }
