@@ -18,7 +18,9 @@ ExecStart=/bin/sh -c 'if %h/.local/bin/fleet-lease schedules-sync; then exec %h/
 ExecStartPost=-%h/.local/bin/hub-cases ingest
 # The flake score over that ledger (hub-cases score writes ~/.local/state/ci/flake.json). A reader of
 # flake.json older than 36 h reads it as stale (docs/operations/test-ledger.md).
-ExecStartPost=-%h/.local/bin/hub-cases score
+# --if-stale: a whole score reads and gunzips every ledger file (197 CPU-s a run on razer-laptop, 70% of this
+# unit's CPU, 2026-12-30), so it rescores at most hourly, or every 6 h when no ledger file or cause table moved.
+ExecStartPost=-%h/.local/bin/hub-cases score --if-stale
 StandardOutput=null
 StandardError=journal
 TimeoutStartSec=600

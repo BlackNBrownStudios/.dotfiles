@@ -30,7 +30,7 @@ pub struct Rule {
 ///                <dirty names: the first dirty paths, shown beside the count, or -> \
 ///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
 ///                 none open and every state known (a closed one was replaced or dropped), else
-///                 the merged PR its done queue item recorded (a landing train's), or -;
+///                 the merged PR its done queue item recorded, or -;
 ///                 a session in the main checkout lands from worktrees, so its branch never has
 ///                 a PR of its own>
 ///                <item: the queue item this session worked, by its sessions: or session:, as
@@ -39,9 +39,8 @@ pub struct Rule {
 ///                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
 ///                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step (handed.rs handed_item), handed:row:<id> pr <n>
 ///                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
-///                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
-///                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
-///                 that train (landing.rs train_lapse), the item's validate wait or "failed <validate slug>" (landing.rs pr_wait), or ->]
+///                [<landing wait: "after: <item>" (its chain), the item's validate wait or "failed <validate slug>", "GitHub's merge queue",
+///                 or "base red, owned by <item>" (landing.rs pr_wait), or ->]
 ///                [<cron: yes when a recurring cron the session scheduled is still live (wakes.rs wake_facts), or ->]
 ///                [<merged PRs: work_blockers' 23rd, - here>]
 ///                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
@@ -49,6 +48,7 @@ pub struct Rule {
 ///                 wake-up (wakes.rs wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
 ///                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
 ///                [<asked: 1 when its last turn ended asking the human (the panel's asks_human: a question, a step for them, an open dialog), else 0 or ->]
+///                [<draft: 1 when the PR is a draft (the PR store's draft, gitfacts Pr), else 0 or empty>]
 ///   -> "<bucket> <reason>"
 /// ```
 ///
@@ -187,6 +187,9 @@ impl Facts {
     }
     fn landers(&self) -> &str {
         self.or_dash(26)
+    }
+    fn draft(&self) -> bool {
+        self.raw(28) == "1"
     }
 
     /// These facts with position `n` set to `v` (a missing position in between reads empty).
@@ -431,9 +434,6 @@ fn open_bucket(f: &Facts) -> String {
         };
     }
     let wait = f.wait_on();
-    if let Some(t) = wait.strip_prefix("lapsed ") {
-        return format!("STALLED PR #{pr} rides {t} with nobody landing it: run its gate again");
-    }
     if let Some(v) = wait.strip_prefix("failed ") {
         return validate_failed_bucket(pr, v, item, dirty, in_pr);
     }
@@ -448,6 +448,9 @@ fn open_bucket(f: &Facts) -> String {
             after_first(s, " ")
         );
     }
+    if f.draft() && !matches!(f.ci(), "FAIL" | "NOSTART" | "PENDING") {
+        return draft_bucket(f);
+    }
     match f.ci() {
         "FAIL" => format!("STALLED PR #{pr} CI red"),
         "NOSTART" => {
@@ -456,6 +459,26 @@ fn open_bucket(f: &Facts) -> String {
         "PENDING" => format!("WORKING PR #{pr} CI running"),
         "-" => format!("STALLED PR #{pr} open, CI unknown, not merged"),
         _ => format!("STALLED PR #{pr} green, not merged"),
+    }
+}
+
+/// An open draft PR whose CI is green or unknown: a draft is not for merging, so it is no
+/// "not merged" fact (ar-12451: the shepherd nudged sessions to merge drafts on shared branches).
+/// The session's other facts decide: dirty files, commits after the PR, else the plan's answer.
+/// A red draft keeps its CI red bucket.
+fn draft_bucket(f: &Facts) -> String {
+    let (pr, dirty, nm) = (f.pr(), f.dirty(), f.names());
+    if gt(dirty, 0) {
+        format!("STALLED {dirty} dirty file(s){nm} beside draft PR #{pr}")
+    } else if f.in_pr() != "1" {
+        format!("STALLED commits after draft PR #{pr}")
+    } else {
+        plan_bucket(
+            f,
+            &format!("draft PR #{pr} open, not for merging"),
+            false,
+            f.item(),
+        )
     }
 }
 
@@ -617,7 +640,7 @@ fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     if !(lt(idle, stale) || matches!(job, "queue" | "marked")) {
         return Continue(format!(", detached {what} idle over {stale}m"));
     }
-    // A wait the facts name (CI running, a train, the landing queue) says more.
+    // A wait the facts name (CI running, GitHub's merge queue) says more.
     let facts = bucket_facts(f, rule);
     if facts.starts_with("WORKING") && !facts.starts_with("WORKING idle ") {
         return Break(format!("{facts}{cn}"));
@@ -630,7 +653,7 @@ fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     Break(format!("WORKING {what} running detached, {wakes}{cn}"))
 }
 
-/// A session in a background shell: WORKING while the shell is young or a landing-queue gate,
+/// A session in a background shell: WORKING while the shell is young or a queue gate,
 /// else the note that says why the shell is not the work.
 fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     let (idle, job, stale) = (f.idle(), f.job(), rule.stale_min);
@@ -648,7 +671,7 @@ fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
         // Only a gate, test, build, checkout, subagent or event wait is work worth 120m.
         ", background shell is not a gate or test".into()
     } else if lt(idle, stale) || matches!(job, "queue" | "marked") {
-        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346); marked: a
+        // queue: a live queue gate (agent-land) outlasts the threshold by design (ar-2346); marked: a
         // gate-test-run the session marked, which its own cap ends (ar-11860).
         return Break(format!("WORKING shell{cn}"));
     } else {
@@ -751,8 +774,6 @@ fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
         } else {
             w.b.push(format!("PR #{pr} failed validation ({v})"));
         }
-    } else if let Some(t) = wait.strip_prefix("lapsed ") {
-        w.b.push(format!("PR #{pr} open, {t} has nobody landing it"));
     } else if wait != "-" {
         w.b.push(format!("PR #{pr} open, waiting on {wait}"));
     } else if pr_left(item, pr, f.ci(), dirty, in_pr, f.job()) {
@@ -1016,6 +1037,49 @@ pub(crate) mod tests {
         }
     }
 
+    /// ar-12451: a session on a shared branch whose PR is an open draft holding HEAD read STALLED
+    /// "green, not merged" (or "CI unknown"), and the shepherd nudged it to merge a draft.
+    #[test]
+    fn a_draft_pr_is_no_not_merged_fact_its_other_facts_decide() {
+        let r = rule();
+        for ci in ["PASS", "-", "NONE"] {
+            let base = format!("idle 0 0 0 30 1 0 0 9 OPEN {ci} 1");
+            let draft = |set: &[(usize, &str)]| {
+                let mut all = vec![(28, "1")];
+                all.extend_from_slice(set);
+                session_bucket(&at(&base, &all), &r)
+            };
+            assert_eq!(
+                draft(&[(14, "1/3"), (15, "P2")]),
+                "LANDED draft PR #9 open, not for merging, next phase: P2",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[]),
+                "CHAT draft PR #9 open, not for merging, no plan file, no queue item: the human's conversation",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[(7, "2"), (18, "a,b")]),
+                "STALLED 2 dirty file(s) (a,b) beside draft PR #9",
+                "{ci}"
+            );
+            assert_eq!(
+                draft(&[(12, "0")]),
+                "STALLED commits after draft PR #9",
+                "{ci}"
+            );
+            // NEGATIVE CONTROL: the same PR ready for review keeps its not-merged fact.
+            let ready = session_bucket(&at(&base, &[(28, "0")]), &r);
+            assert!(ready.ends_with("not merged"), "{ci}: {ready}");
+        }
+        // A red draft keeps its CI red, and a running one its CI running.
+        let red = at("idle 0 0 0 30 1 0 0 9 OPEN FAIL 1", &[(28, "1")]);
+        assert_eq!(session_bucket(&red, &r), "STALLED PR #9 CI red");
+        let running = at("idle 0 0 0 30 1 0 0 9 OPEN PENDING 1", &[(28, "1")]);
+        assert_eq!(session_bucket(&running, &r), "WORKING PR #9 CI running");
+    }
+
     #[test]
     fn an_open_pr_handed_or_left_belongs_to_its_item() {
         let r = rule();
@@ -1094,10 +1158,9 @@ pub(crate) mod tests {
         let r = rule();
         let base = "idle 0 0 0 30 1 0 0 9 OPEN PASS 1";
         let w = |v: &str, item: &str| session_bucket(&at(base, &[(21, v), (20, item)]), &r);
-        assert_eq!(w("train #3", "-"), "WORKING PR #9 waiting on train #3");
         assert_eq!(
-            w("lapsed train #3", "-"),
-            "STALLED PR #9 rides train #3 with nobody landing it: run its gate again"
+            w("GitHub's merge queue", "-"),
+            "WORKING PR #9 waiting on GitHub's merge queue"
         );
         assert_eq!(
             w("failed v-1", "moved:s (requeued)"),

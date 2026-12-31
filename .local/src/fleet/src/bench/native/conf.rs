@@ -3,7 +3,6 @@
 //! own text; `the_defaults_are_the_bash_entrys` pins each, so a changed default fails in one place.
 //! A default that is one bare name of bench/own_reads.rs is a read made in this process, no program.
 
-use crate::planlinks;
 use std::path::{Path, PathBuf};
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
@@ -74,6 +73,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
+    ("BENCH_UPSERT_LOCK_WAIT", "120"),
     ("BENCH_STOPPED_CMD", "dispatch_stopped"),
     (
         "BENCH_SCORECARD_DIR",
@@ -144,7 +144,6 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
-    ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
 ];
 
 /// The settings the entry has no line for, as nothing in bash reads them.
@@ -336,6 +335,13 @@ pub fn headroom() -> String {
 pub fn passes() -> String {
     env_or("BENCH_PASSES", || {
         agentctl_state("fleet-dispatch/passes.jsonl")
+    })
+}
+
+/// The board upsert's lock: one filer reads the board and writes its rows at a time.
+pub fn upsert_lock() -> String {
+    env_or("BENCH_UPSERT_LOCK", || {
+        agentctl_state("fleet-bench/board-upsert.lock")
     })
 }
 
@@ -594,8 +600,10 @@ mod tests {
             );
         }
         let plans = &libs[3];
-        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
-        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
+        assert!(plans.contains(&format!(
+            "\nPLAN_QUIET_MIN={} ",
+            crate::planlinks::QUIET_MIN
+        )));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
         assert!(text.contains(&format!("\nDONE_KEYS_MODELS={DONE_KEYS_MODELS}\n")));
     }

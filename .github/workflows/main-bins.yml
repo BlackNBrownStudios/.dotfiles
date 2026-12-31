@@ -1,0 +1,132 @@
+name: deploy binaries
+# Every Rust tool a deploy installs, built at the release profile (tests/deploy-bins.sh) and uploaded as
+# deploy-bin-<deploy_key>, which dotfiles-autopull installs, so no machine compiles after a merge. It starts with the
+# merge queue's own tests, so the build is there about when main moves; the queue waits only for tests.yml, never for
+# this. The run on main covers a merge around the queue, and finds the queue run's build otherwise: the two share a
+# commit, so the group makes it wait. A pull request runs it only when it changes how the build is made: the paths below,
+# which deploy_key also reads from here for the key, so the two never differ.
+on:
+  merge_group:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/main-bins.yml
+      - .github/actions/test-image/**
+      - tests/Dockerfile
+      - tests/cargo-ci.env
+      - tests/deploy-bins.sh
+      - tests/docker.sh
+      - tests/rust-toolchain
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: main-bins-${{ github.sha }}
+
+# git aborts a checkout transfer silent for 20 s (why and the numbers: tests.yml's env, ar-10545).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
+  TEST_IMAGE_KIND: rust
+  DOCKER_NETWORK: bridge    # cargo fetches the crates
+
+jobs:
+  key:
+    name: deploy build key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      week: ${{ steps.key.outputs.week }}
+      have: ${{ steps.key.outputs.have }}
+    steps:
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 5
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.ttf
+            !*.jpeg
+            !*.jpg
+            !*.png
+            !*.woff2
+            !*.webp
+            !*.wav
+            !*.pb
+            /.local/src/**
+      # A build counts when its commit is this one or behind it, as a machine reads it (ci_fetch): a queue run of a pull
+      # request that was thrown out is of a commit no machine will have.
+      - name: Is this Rust built already
+        id: key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . .local/lib/crate-links.sh
+          key=$(deploy_key . HEAD) have=''
+          while read -r id sha; do
+            case $(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA?per_page=1" --jq .status) in
+              ahead | identical) have=$id; break ;;
+            esac
+          done < <(deploy_runs "$GITHUB_REPOSITORY" "$key")
+          { echo "key=$key"; echo "week=$(date -u +%G-W%V)"; echo "have=$have"; } >>"$GITHUB_OUTPUT"
+          if [ -n "$have" ]; then what="built by run $have"; else what='not built yet'; fi
+          echo "deploy-bin-$key: $what" | tee -a "$GITHUB_STEP_SUMMARY"
+  build:
+    name: deploy build (${{ matrix.half }})
+    needs: key
+    if: needs.key.outputs.have == ''
+    runs-on: ubuntu-24.04
+    # measured: 7 min 53 s for both halves in one job (run 52806637552, 2026-12-30)
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        half: [front, rest]
+    steps:
+      - *checkout
+      - uses: ./.github/actions/test-image
+        with:
+          week: ${{ needs.key.outputs.week }}
+      - name: Build
+        env:
+          HALF: ${{ matrix.half }}
+        run: tests/docker.sh --run tests/deploy-bins.sh build "$HALF" deploy-bin
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 5
+        with:
+          name: deploy-half-${{ matrix.half }}
+          path: deploy-bin
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+  # One artifact of both, so a machine never finds half a build.
+  publish:
+    name: deploy binaries
+    needs: [key, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - uses: ./.github/actions/artifact-download
+        timeout-minutes: 10   # both tries together: a composite step takes no per-step timeout
+        with:
+          pattern: deploy-half-*
+          path: deploy-bin
+          merge-multiple: true
+      - name: Every tool is there
+        run: tests/deploy-bins.sh check deploy-bin
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 5
+        with:
+          name: deploy-bin-${{ needs.key.outputs.key }}
+          path: deploy-bin
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

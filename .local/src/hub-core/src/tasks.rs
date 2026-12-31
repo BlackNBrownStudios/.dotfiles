@@ -26,7 +26,7 @@ pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
 use agent_core::board_count::{
-    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+    unstarted, GROUPS, NEXT, OFF_BOARD, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
 };
 
 pub use agent_core::board_count::RowGroup;
@@ -124,6 +124,17 @@ pub struct Row {
     pub closed: Option<String>,
     /// The PRs its marker names.
     pub prs: Vec<String>,
+    /// The id of the row a dup close folded it into, which owns the work now (`notes board
+    /// --json --id` and the feed send it on a closed row).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dup: Option<String>,
+    /// Its detail lines as written (`was: <words>`), which only a row's page reads.
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::display::read::notes_kept"
+    )]
+    pub details: Vec<Shown>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
     /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
@@ -349,12 +360,12 @@ impl Row {
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board, one that cannot start
-    /// yet included.
+    /// yet included, unless its project is off.
     /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
-            "agent" => self.on_agent_board(),
+            "agent" => self.on_agent_board() && !self.group.as_ref().is_some_and(RowGroup::is_off),
             _ => false,
         }
     }
@@ -396,7 +407,7 @@ impl Row {
     }
 
     /// Why an agent row has not started, None on one that is worked or waits on nothing.
-    fn waits_on(&self) -> Option<String> {
+    pub fn waits_on(&self) -> Option<String> {
         self.in_group()?;
         self.group
             .as_ref()
@@ -492,7 +503,7 @@ impl crate::table::Row for Row {
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
         "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED, "epics", TREE,
-        "done",
+        "done", OFF_BOARD,
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
@@ -511,7 +522,7 @@ impl crate::table::Row for Row {
         (SCHEDULED, "it starts by itself on that day"),
         (
             ON_HUMAN,
-            "only you move it: your answer, a secret, or a project you switched off",
+            "only you move it: your answer, a secret, a start, or a project not set up for agents",
         ),
         (STUCK, "nothing will move it until an agent repairs it"),
         (STARTED, "a session is on it, or its PR is open"),
@@ -521,6 +532,10 @@ impl crate::table::Row for Row {
             "every open task, yours and the agents', under its epic",
         ),
         ("done", "closed tasks, newest first"),
+        (
+            OFF_BOARD,
+            "its project is off or a draft: not on the board, back when the project is on",
+        ),
     ];
     const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
         (ON_HUMAN, crate::vocab::Level::Warn),
@@ -1421,6 +1436,8 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
 }
 
 mod action;
+mod by_id;
+pub use by_id::{row_by_id, rows_by_id};
 pub mod count;
 mod groups;
 pub use groups::entries;
