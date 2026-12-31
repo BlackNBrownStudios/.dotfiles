@@ -5,9 +5,9 @@
 
 use super::{die, Cx, Done, Stop};
 use crate::checkout_work::git;
-use crate::json::{self, Value};
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
 use agent_core::settings::{promote::edited, Settings};
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -141,7 +141,7 @@ fn plan(cx: &Cx, s: &Settings, key: &str) -> Result<Vec<(String, String, String)
 
 /// A git command run with its output shown, as bash's plain call; true when it exits 0.
 fn ok(cmd: &mut Command) -> bool {
-    crate::status(cmd).is_ok_and(|s| s.success())
+    fleet_base::status(cmd).is_ok_and(|s| s.success())
 }
 
 impl<'a> Promote<'a> {
@@ -176,7 +176,8 @@ impl<'a> Promote<'a> {
                 return die(format!("{key}'s default is in {file}, which is not there"));
             }
             let dir = f.parent().unwrap_or(Path::new("/"));
-            let (rc, top) = crate::code_and_out(git(dir).args(["rev-parse", "--show-toplevel"]));
+            let (rc, top) =
+                fleet_base::code_and_out(git(dir).args(["rev-parse", "--show-toplevel"]));
             let top = top.trim().to_string();
             if rc != 0 || top.is_empty() {
                 return die(format!("{file} is not in a git checkout, so there is no PR to cut: change its default there by hand, then settings end {key}"));
@@ -283,8 +284,8 @@ impl<'a> Promote<'a> {
 
     /// TOP's promote branch and worktree removed, so a retry starts clean; then the failure.
     fn undo<T>(&self, top: &Path, wt: &Path, msg: String) -> Result<T, Stop> {
-        let _ = crate::output(git(top).args(["worktree", "remove", "--force"]).arg(wt));
-        let _ = crate::output(git(top).args(["branch", "-D", &self.branch]));
+        let _ = fleet_base::output(git(top).args(["worktree", "remove", "--force"]).arg(wt));
+        let _ = fleet_base::output(git(top).args(["branch", "-D", &self.branch]));
         self.fail(msg)
     }
 
@@ -371,7 +372,7 @@ impl<'a> Promote<'a> {
 
 /// Open a PR with gh from the worktree `wt`: its URL, or Err when gh printed none.
 fn gh_pr(wt: &Path, title: &str, body: &str) -> Result<String, ()> {
-    let (rc, url) = crate::code_and_out(
+    let (rc, url) = fleet_base::code_and_out(
         Command::new("gh")
             .current_dir(wt)
             .args(["pr", "create", "--title", title, "--body", body]),

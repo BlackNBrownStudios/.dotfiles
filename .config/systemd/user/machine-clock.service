@@ -5,7 +5,6 @@ ConditionPathExists=%h/.local/src/target/release/machine-mode
 
 [Service]
 Type=oneshot
-Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=%h/.local/bin/machine-mode clock
 # Exit 75: a hand mode is held while the human is here; exit 1: the state file could not be written.
 # Both are retried every 15 minutes, as the old runner's tick did, until they clear or the next boundary

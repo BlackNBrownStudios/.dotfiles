@@ -55,8 +55,8 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::clock::now;
-use crate::ere::{Ere, Grep};
+use fleet_base::clock::now;
+use fleet_base::ere::{Ere, Grep};
 
 /// gh's stderr on a 5xx, on an empty or cut-off reply, or on a request that got no reply for a
 /// transient cause: Go's `Get "https://...": <cause>` (a timeout, a reset, a refused or dropped
@@ -133,12 +133,12 @@ fn contains(text: &[u8], what: &str) -> bool {
 /// Wait `s` seconds: the one sleep of gh and gh-run-wait. `GH_SLEEP` is a test's program run with them in its
 /// place, so a suite reads the waits without spending them (agent-land's `AGENT_LAND_SLEEP` is the same seam).
 pub(crate) fn pause(s: i64) {
-    match crate::var("GH_SLEEP") {
+    match fleet_base::var("GH_SLEEP") {
         stand_in if stand_in.is_empty() => {
             std::thread::sleep(std::time::Duration::from_secs(s.max(0) as u64))
         }
         stand_in => {
-            let _ = crate::status(Command::new(stand_in).arg(s.to_string()));
+            let _ = fleet_base::status(Command::new(stand_in).arg(s.to_string()));
         }
     }
 }
@@ -206,8 +206,8 @@ impl Me {
 
 /// The account's home from the passwd database, as `getent passwd $(id -un)` reads it.
 fn account_home() -> String {
-    let (_, user) = crate::code_and_out(Command::new("id").arg("-un").stderr(Stdio::null()));
-    let (_, row) = crate::code_and_out(
+    let (_, user) = fleet_base::code_and_out(Command::new("id").arg("-un").stderr(Stdio::null()));
+    let (_, row) = fleet_base::code_and_out(
         Command::new("getent")
             .args(["passwd", user.trim()])
             .stderr(Stdio::null()),
@@ -240,7 +240,7 @@ fn owner_of(r: &str) -> Option<String> {
 /// The owner of this directory's origin, when it is the only GitHub remote and no `gh repo
 /// set-default` names another: gh would pick a different repo otherwise.
 fn origin_owner() -> Option<String> {
-    let (rc, cfg) = crate::code_and_out(
+    let (rc, cfg) = fleet_base::code_and_out(
         Command::new("git")
             .args(["config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"])
             .stderr(Stdio::null()),
@@ -330,7 +330,7 @@ fn name_one(n: &mut Named, a: &str) -> bool {
 /// The call's flags after its verb, read as gh reads them; None for a host not github.com.
 fn named(args: &[String], skip: usize) -> Option<Named> {
     let mut n = Named {
-        repo: crate::var("GH_REPO"),
+        repo: fleet_base::var("GH_REPO"),
         ..Named::default()
     };
     let mut rest = args.iter().skip(skip);
@@ -438,7 +438,7 @@ fn prog_of(pid: u32) -> String {
             }
         }
         Err(_) => {
-            let (_, out) = crate::code_and_out(
+            let (_, out) = fleet_base::code_and_out(
                 Command::new("ps")
                     .args(["-o", "comm=", "-p", &pid.to_string()])
                     .stderr(Stdio::null()),
@@ -475,7 +475,7 @@ fn parent_of(pid: u32) -> Option<u32> {
             after.split_whitespace().nth(1)?.parse().ok()
         }
         Err(_) => {
-            let (_, out) = crate::code_and_out(
+            let (_, out) = fleet_base::code_and_out(
                 Command::new("ps")
                     .args(["-o", "ppid=", "-p", &pid.to_string()])
                     .stderr(Stdio::null()),
@@ -646,7 +646,7 @@ impl Gh {
         if !tok.is_empty() {
             c.env("GH_TOKEN", tok);
         }
-        let (rc, out) = crate::code_and_out(&mut c);
+        let (rc, out) = fleet_base::code_and_out(&mut c);
         (rc == 0).then(|| out.trim_end_matches('\n').to_string())
     }
 
@@ -665,7 +665,7 @@ impl Gh {
         } else {
             Stdio::inherit()
         });
-        match crate::output(&mut c) {
+        match fleet_base::output(&mut c) {
             Ok(o) => Ran {
                 rc: crate::rc_of(o.status),
                 out: cap_out.then_some(o.stdout),
@@ -712,7 +712,7 @@ impl Gh {
 
     fn try_log(&self, rc: i32) -> std::io::Result<()> {
         let dir = &self.calls_dir;
-        let f = dir.join(format!("{}.tsv", crate::clock::local_day(now())));
+        let f = dir.join(format!("{}.tsv", fleet_base::clock::local_day(now())));
         if !f.is_file() {
             std::fs::DirBuilder::new()
                 .recursive(true)
@@ -818,7 +818,7 @@ impl Gh {
         eprintln!(
             "gh: {rem} REST calls left, under the {reserve} kept for gates and merges; {} waits for the reset at {}",
             caller(),
-            crate::clock::local_clock(reset)
+            fleet_base::clock::local_clock(reset)
         );
         true
     }
@@ -881,7 +881,7 @@ impl Gh {
         if reset - t > self.k.rate_wait_cap_s {
             self.rate_why = format!(
                 "its budget is spent until {}, past the {}s GH_RATE_WAIT_CAP_S",
-                crate::clock::local_clock(reset),
+                fleet_base::clock::local_clock(reset),
                 self.k.rate_wait_cap_s
             );
             return false;
@@ -1029,7 +1029,7 @@ impl Gh {
     /// that time is past it. A batch job that reads for minutes loses its whole result to one exit 75
     /// (ar-11280: day-log's nightly).
     fn app_wait(&self) {
-        let until = crate::var("GH_APP_WAIT_UNTIL");
+        let until = fleet_base::var("GH_APP_WAIT_UNTIL");
         let Some(until) = crate::count(&until).filter(|_| until.len() <= 12) else {
             return;
         };
@@ -1070,9 +1070,9 @@ impl Gh {
         let when = match (&self.spent_pause, self.spent_reset) {
             (Some(_), Some(r)) => format!(
                 "is rate limited, backing off until {}",
-                crate::clock::local_clock_s(r)
+                fleet_base::clock::local_clock_s(r)
             ),
-            (None, Some(r)) => format!("is spent until {}", crate::clock::local_clock(r)),
+            (None, Some(r)) => format!("is spent until {}", fleet_base::clock::local_clock(r)),
             _ => "is rate limited".into(),
         };
         eprintln!(
@@ -1085,7 +1085,7 @@ impl Gh {
 
     /// An App token for `owner` from gh-app: on exit 2 (no install) the call stays the user's.
     fn mint(&mut self, owner: &str) {
-        let o = crate::output(
+        let o = fleet_base::output(
             Command::new("gh-app")
                 .args(["token", owner])
                 .stdin(Stdio::null())
@@ -1223,7 +1223,7 @@ pub fn main() -> i32 {
         eprintln!("gh: {real}: {e}");
         return 126;
     }
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     if sandboxed(&home) {
         return 3;
     }

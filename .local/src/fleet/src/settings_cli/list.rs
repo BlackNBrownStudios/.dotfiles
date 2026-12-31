@@ -2,7 +2,7 @@
 //! then the schedule of overrides; `--json` is the hub's read (`hub-core/src/settings.rs`).
 
 use super::{at, source_text, Cx, Done, Stop};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 const US: char = '\x1f';
 

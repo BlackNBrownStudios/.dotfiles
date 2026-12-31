@@ -11,20 +11,26 @@
 //! environment or makes one: the command-line tools, never hub-core's threads, whose reads are kept
 //! by queue/hub.rs.
 
-use std::ffi::{c_char, CStr, OsString};
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::Command;
 
 extern "C" {
     fn dup2(from: i32, to: i32) -> i32;
-    fn memfd_create(name: *const c_char, flags: u32) -> i32;
+}
+
+// memfd is Linux's: macOS has no such symbol, so an ungated declaration fails the crate's link there (hc-2515).
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
 }
 
 /// A program the verb runs does not inherit the file.
+#[cfg(target_os = "linux")]
 const MFD_CLOEXEC: u32 = 1; // mechanism: the kernel's flag bit, linux/memfd.h
 
 /// A tool of this crate: its program's name and the `main` its front runs.
@@ -43,7 +49,7 @@ impl Tool {
     pub fn call(self, args: &[&str]) -> Call {
         Call {
             tool: self,
-            args: crate::call::strs(args),
+            args: fleet_base::call::strs(args),
             env: Vec::new(),
             stdin: None,
         }
@@ -117,7 +123,7 @@ impl Call {
     /// LIVE: stdout is this process's own, and `Ran.out` is empty.
     fn ran(self, live: bool, to: Stderr) -> io::Result<Ran> {
         #[cfg(test)]
-        if let Some(r) = crate::test_util::calls::answer(self.tool.name, &self.args) {
+        if let Some(r) = fleet_base::test_util::calls::answer(self.tool.name, &self.args) {
             return Ok(scripted(r, live, to));
         }
         let stdin = match &self.stdin {
@@ -148,7 +154,7 @@ impl Call {
                 c.stdin(stdin)
                     .stdout(out.try_clone()?)
                     .stderr(err.try_clone()?);
-                let st = crate::status(&mut c)?;
+                let st = fleet_base::status(&mut c)?;
                 st.code()
                     .unwrap_or_else(|| 128 + st.signal().unwrap_or_default())
             }
@@ -172,7 +178,7 @@ impl Call {
 /// A scripted answer (`test_util::calls`) as the call would have left it: a live call's stdout and a shown call's
 /// stderr are written, a joined call's stderr follows its stdout.
 #[cfg(test)]
-fn scripted(r: crate::test_util::calls::Reply, live: bool, to: Stderr) -> Ran {
+fn scripted(r: fleet_base::test_util::calls::Reply, live: bool, to: Stderr) -> Ran {
     let mut out = r.out;
     if live {
         print!("{out}");
@@ -209,7 +215,10 @@ pub(crate) fn stub(name: &str) -> Option<PathBuf> {
 
 /// An open file in memory, only this process's to read. No directory has to exist or have room for
 /// it: a pass can outlive its TMPDIR, and a call that cannot start reads as a queue with no such item.
+#[cfg(target_os = "linux")]
 fn scratch() -> io::Result<File> {
+    use std::ffi::CStr;
+    use std::os::fd::FromRawFd;
     const NAME: &CStr = c"fleet-kept";
     // SAFETY: NAME is a C string for the whole program, and the call keeps no pointer to it.
     match unsafe { memfd_create(NAME.as_ptr(), MFD_CLOEXEC) } {
@@ -217,6 +226,26 @@ fn scratch() -> io::Result<File> {
         // SAFETY: the kernel just opened it for this call, so nothing else owns it.
         fd => Ok(unsafe { File::from_raw_fd(fd) }),
     }
+}
+
+/// Where there is no memfd (macOS): a file in the temp dir, unlinked as soon as it opens, so it is
+/// still only this process's and leaves nothing behind; here the temp dir must exist and have room.
+#[cfg(not(target_os = "linux"))]
+fn scratch() -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("fleet-kept.{}.{n}", std::process::id()));
+    // std opens it close-on-exec, as MFD_CLOEXEC does the memfd.
+    let f = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600) // mechanism: owner-only, so no other user opens it before the unlink
+        .open(&path)?;
+    std::fs::remove_file(&path)?;
+    Ok(f)
 }
 
 fn text(mut f: File) -> io::Result<String> {
@@ -293,7 +322,7 @@ mod tests {
         eprintln!("own err");
         let mut c = Command::new("sh");
         c.args(["-c", "echo child; echo child err >&2; cat"]);
-        assert!(crate::status(&mut c).unwrap().success());
+        assert!(fleet_base::status(&mut c).unwrap().success());
         std::env::remove_var("KEPT_OWN");
         std::env::set_var("KEPT_NEW", "1");
         print!("no newline");
@@ -344,11 +373,11 @@ mod tests {
 
     #[test]
     fn a_call_is_kept_and_the_process_is_as_it_was() {
-        let mut c = Command::new(crate::front::own_exe().unwrap());
+        let mut c = Command::new(fleet_base::checkout::own_exe().unwrap());
         c.args(["--exact", "kept::tests::alone", "--ignored"])
             .args(["--nocapture", "--test-threads=1"])
             .env_remove("FLEET_TOOL_STUBS");
-        let o = crate::output(&mut c).unwrap();
+        let o = fleet_base::output(&mut c).unwrap();
         let (out, err) = (
             String::from_utf8_lossy(&o.stdout),
             String::from_utf8_lossy(&o.stderr),

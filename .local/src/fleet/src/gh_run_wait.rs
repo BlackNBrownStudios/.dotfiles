@@ -46,7 +46,7 @@ fn die(code: i32, msg: &str) -> i32 {
 }
 
 /// A Forgejo run's own status is its result once it is done, so it reads as completed with it.
-fn fj_line(run: &crate::json::Value) -> String {
+fn fj_line(run: &fleet_base::json::Value) -> String {
     let status = run.at("status").text();
     let url = run.at("html_url").text();
     match status.as_str() {
@@ -56,7 +56,7 @@ fn fj_line(run: &crate::json::Value) -> String {
 }
 
 /// A run's id as a JSON number, for the check that a reply is for the run asked.
-fn is_run(v: &crate::json::Value, key: &str, id: f64) -> bool {
+fn is_run(v: &fleet_base::json::Value, key: &str, id: f64) -> bool {
     v.get(key).and_then(|n| n.as_f64()) == Some(id)
 }
 
@@ -81,22 +81,23 @@ impl Forgejo {
         let n: f64 = id.parse().ok()?;
         if self.mode != "id" {
             // a failed read is not "no such run"
-            let list =
-                crate::json::parse(&self.get(&format!("actions/runs?run_number={id}&limit=1"))?)?;
+            let list = fleet_base::json::parse(
+                &self.get(&format!("actions/runs?run_number={id}&limit=1"))?,
+            )?;
             let first = list.at("workflow_runs").items().first();
             if let Some(run) = first.filter(|r| is_run(r, "index_in_repo", n)) {
                 self.mode = "index";
                 return Some(fj_line(run));
             }
             // Only a list that answered, with no run of that number, can mean the number is an id.
-            if !matches!(list.at("workflow_runs"), crate::json::Value::Arr(_)) {
+            if !matches!(list.at("workflow_runs"), fleet_base::json::Value::Arr(_)) {
                 return None;
             }
         }
         if self.mode == "index" {
             return None;
         }
-        let run = crate::json::parse(&self.get(&format!("actions/runs/{id}"))?)?;
+        let run = fleet_base::json::parse(&self.get(&format!("actions/runs/{id}"))?)?;
         if !is_run(&run, "id", n) {
             return None;
         }
@@ -135,16 +136,16 @@ fn gh_read(id: &str, attempt: u64) -> Read {
     ])
     .stdin(Stdio::inherit())
     .stderr(Stdio::inherit());
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => Read::Line(String::from_utf8_lossy(&o.stdout).into_owned()),
-        Ok(o) if crate::rc_of(o.status) == crate::EX_TEMPFAIL => Read::Deferred,
+        Ok(o) if crate::rc_of(o.status) == fleet_base::EX_TEMPFAIL => Read::Deferred,
         _ => Read::Failed,
     }
 }
 
 /// The seconds the caller already spent, as bash took them from an exported SECONDS.
 fn seconds_before() -> u64 {
-    crate::var("SECONDS").parse().unwrap_or(0)
+    fleet_base::var("SECONDS").parse().unwrap_or(0)
 }
 
 /// The wait between reads, through gh's one sleep (its `GH_SLEEP` seam logs the cadence in a test). Why a
@@ -208,7 +209,7 @@ fn opts(argv: &[String]) -> Result<Opts, i32> {
 /// The Forgejo repo the run is read on, or None for GitHub: a HOST/OWNER/REPO on a listed Forgejo host is read
 /// there, any other GH_REPO is gh's, and with none the checkout's remote decides.
 fn forgejo_for(attempt: u64) -> Result<Option<Forgejo>, i32> {
-    let gh_repo = crate::var("GH_REPO");
+    let gh_repo = fleet_base::var("GH_REPO");
     let hosts = Hosts::from_env();
     let mut fj_repo = String::new();
     if gh_repo.matches('/').count() >= 2 {
@@ -344,7 +345,7 @@ pub fn main(argv: &[String]) -> i32 {
         let end = match read {
             Read::Line(out) => on_line(&o, &from, &mut seen, &out),
             Read::Deferred => Some(die(
-                crate::EX_TEMPFAIL,
+                fleet_base::EX_TEMPFAIL,
                 &format!("gh deferred the read of run {id} (exit 75, its message above)"),
             )),
             Read::Failed => on_failed(id, &mut seen),

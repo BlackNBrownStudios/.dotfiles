@@ -7,8 +7,8 @@ use std::process::{Command, Stdio};
 
 use super::statics::desc_bytes;
 use super::{basename, dirname, expand, fm_has, fm_value, lines, read, sort_u, Ctx, USE_KINDS};
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 
 /// The SKILL.md files one or two directories under `root` (`find -mindepth 2 -maxdepth 3`), no
 /// symlink followed, in the locale's order; none when `root` is not a directory or is a link.
@@ -58,7 +58,7 @@ impl Ctx {
         if bypass {
             kinds.push_str(",bypass,denied,prerow");
         }
-        let o = crate::output(
+        let o = fleet_base::output(
             Command::new(&self.recall)
                 .args([
                     "stats",
@@ -76,13 +76,13 @@ impl Ctx {
         let text = o
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
-        let Some(v) = crate::json::parse(&text) else {
+        let Some(v) = fleet_base::json::parse(&text) else {
             self.since.clear();
             self.covered.clear();
             return;
         };
-        self.since = crate::json::truthy_text(v.at("since"));
-        self.covered = crate::json::truthy_text(v.at("covered_from"));
+        self.since = fleet_base::json::truthy_text(v.at("since"));
+        self.covered = fleet_base::json::truthy_text(v.at("covered_from"));
         for (k, n) in v.at("skill_sessions").entries() {
             if !k.is_empty() && n.as_f64().is_some_and(|n| n > 0.0) {
                 self.used.insert(k.clone(), count(n));
@@ -132,7 +132,7 @@ impl Ctx {
 
     /// The settings file's `.skillOverrides`, `{}` when it has none; None when it does not parse.
     pub(super) fn overrides_of(&self) -> Option<Value> {
-        let v = crate::json::parse(&read(&self.settings)?)?;
+        let v = fleet_base::json::parse(&read(&self.settings)?)?;
         Some(match v.at("skillOverrides") {
             Value::Null | Value::Bool(false) => Value::Obj(Vec::new()),
             o => o.clone(),
@@ -153,7 +153,7 @@ impl Ctx {
 
     /// How many metadata.replaces rows each skill has (hand_methods.py, their one owner).
     pub(super) fn load_replaces(&mut self) {
-        let o = crate::output(
+        let o = fleet_base::output(
             Command::new("python3")
                 .arg(&self.hand_methods)
                 .arg("--list")
@@ -199,8 +199,8 @@ impl Ctx {
         if rev.is_empty() {
             return;
         }
-        let then = crate::clock::local_epoch(&format!("{rev} 00:00")).unwrap_or(0);
-        let age = (crate::clock::now() - then) / 86400;
+        let then = fleet_base::clock::local_epoch(&format!("{rev} 00:00")).unwrap_or(0);
+        let age = (fleet_base::clock::now() - then) / 86400;
         if age > self.stale_days {
             let d = format!("{age}d since last verified (limit {}d)", self.stale_days);
             self.add("STALE", skill, &rev, &d);
@@ -401,7 +401,7 @@ mod tests {
             .collect();
         let _ = fs::remove_dir_all(&d);
         let mut want = vec!["/b/SKILL.md".to_string(), "/ops/a/SKILL.md".to_string()];
-        want.sort_by(|a, b| crate::ere::collate(a, b));
+        want.sort_by(|a, b| fleet_base::ere::collate(a, b));
         assert_eq!(got, want);
     }
 }

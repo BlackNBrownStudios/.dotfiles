@@ -13,15 +13,15 @@
 //! mode stops dispatch: `agent-hold set dispatch` is the one full stop. The status shows a dispatch
 //! hold by anyone, and never sets or lifts one.
 
-use crate::json::Value;
 use agent_core::machine_mode as mm;
+use fleet_base::json::Value;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 const MODE_USAGE: &str = include_str!("usage.txt");
 
 /// The tick's exit when a hand mode holds while the human is here: machine-clock.service retries it.
-const HELD: i32 = crate::EX_TEMPFAIL; // mechanism: the status machine-clock.service restarts on
+const HELD: i32 = fleet_base::EX_TEMPFAIL; // mechanism: the status machine-clock.service restarts on
 /// The tick's exit when the hours cannot place now: the one status the unit does not retry.
 const NO_PART: i32 = 2; // mechanism: machine-clock.service's RestartPreventExitStatus
 
@@ -127,7 +127,7 @@ impl Mm {
     /// The hours row now (MACHINE_MODE_NOW, else the local clock) as part, window, mode, for.
     fn part(&self) -> Option<[&str; 4]> {
         let now = crate::env_set("MACHINE_MODE_NOW")
-            .unwrap_or_else(|| crate::clock::local_clock(crate::clock::now_f64() as i64));
+            .unwrap_or_else(|| fleet_base::clock::local_clock(fleet_base::clock::now_f64() as i64));
         let row = mm::clock_part(&self.hours, &now)?;
         let mut f = row.splitn(4, '|');
         Some([(); 4].map(|()| f.next().unwrap_or("")))
@@ -144,11 +144,11 @@ impl Mm {
 
     /// Who holds dispatch, empty when nobody does.
     fn dispatch_holder() -> String {
-        let (_, out) = crate::code_and_out(Command::new("agent-hold").arg("list"));
+        let (_, out) = fleet_base::code_and_out(Command::new("agent-hold").arg("list"));
         let held: Vec<&str> = out
             .lines()
-            .filter(|l| crate::field(l, 0) == "dispatch")
-            .map(|l| crate::field(l, 2))
+            .filter(|l| fleet_base::field(l, 0) == "dispatch")
+            .map(|l| fleet_base::field(l, 2))
             .collect();
         held.join("\n")
     }
@@ -342,14 +342,14 @@ impl Mm {
 
 /// True unless fleet-presence says away. Unreadable counts as here: the slower rate.
 fn human_here() -> bool {
-    let (_, out) = crate::code_and_out(Command::new("fleet-presence").stderr(Stdio::null()));
+    let (_, out) = fleet_base::code_and_out(Command::new("fleet-presence").stderr(Stdio::null()));
     !out.starts_with("away")
 }
 
 /// Tell the bar the mode changed; a desk that is not there changes nothing.
 fn signal() {
     let desk = agent_core::session::home().join(".local/bin/desk");
-    let _ = crate::status(
+    let _ = fleet_base::status(
         Command::new(desk)
             .args(["signal", "custom/machine-mode"])
             .stderr(Stdio::null()),

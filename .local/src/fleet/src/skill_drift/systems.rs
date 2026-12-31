@@ -8,8 +8,8 @@ use std::process::{Command, Stdio};
 use super::modes::strs;
 use super::statics::system_raw;
 use super::{basename, dirname, expand, lines, out, read, Ctx};
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 
 /// One row the systems report reads: a skill or a watch, the ids it names, and whether it is a pass.
 struct Row {
@@ -288,7 +288,7 @@ impl Ctx {
         if keys.is_empty() {
             return Some(skill_of);
         }
-        let o = crate::output(
+        let o = fleet_base::output(
             Command::new(&self.fleet_triage)
                 .arg("triage")
                 .arg("--route")

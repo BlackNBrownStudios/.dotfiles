@@ -1,7 +1,7 @@
 //! `settings history [KEY] [--json]`: every set, end and refused change, oldest first.
 
 use super::{at, Cx, Done, Stop};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
     let (mut key, mut as_json) = ("", false);

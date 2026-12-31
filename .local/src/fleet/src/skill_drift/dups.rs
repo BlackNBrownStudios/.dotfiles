@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::drive::dup_twin;
 use super::{out, readlink_e, readlink_m, Ctx};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 // Provisional, confidence low: revisit after two weeks of nightly counts (plan arch-instructions-one-home).
 const MIN_CHARS: usize = 90; // mechanism: the scorer's shape, ported unchanged from the Python
@@ -19,7 +19,7 @@ type Kinds = Vec<(String, i64, Vec<String>)>;
 
 fn load_kinds(path: &str) -> Result<Kinds, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let v = crate::json::parse(&text).ok_or("not JSON")?;
+    let v = fleet_base::json::parse(&text).ok_or("not JSON")?;
     let kinds = v.get("kinds").ok_or("KeyError: 'kinds'")?;
     let Value::Arr(ks) = kinds else {
         return Err("kinds is not a list".into());
@@ -163,7 +163,7 @@ impl Dups<'_> {
             return ("global".into(), r);
         }
         for (kind, rank, globs) in &self.kinds {
-            if globs.iter().any(|g| crate::ere::glob(g, path)) {
+            if globs.iter().any(|g| fleet_base::ere::glob(g, path)) {
                 return (kind.clone(), *rank);
             }
         }

@@ -10,8 +10,8 @@ use super::{
     basename, dirname, expand, git, is_repo_root, lines, out, out_raw, pad, read, sort_u, split4,
     Ctx, Mode,
 };
-use crate::ere;
-use crate::json::{self, Value};
+use fleet_base::ere;
+use fleet_base::json::{self, Value};
 
 /// A JSON array of the strings given.
 pub(super) fn strs<S: AsRef<str>>(v: &[S]) -> Value {

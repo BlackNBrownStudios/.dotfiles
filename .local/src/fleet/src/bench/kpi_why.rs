@@ -5,8 +5,8 @@
 //! broken probe.
 
 use super::kpi::Obj;
-use crate::json::put_key as put;
-use crate::json::Value;
+use fleet_base::json::put_key as put;
+use fleet_base::json::Value;
 
 /// A window's value, or why it has none.
 pub(super) type Read = Result<Value, String>;

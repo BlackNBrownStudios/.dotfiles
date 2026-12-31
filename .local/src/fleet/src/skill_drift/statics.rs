@@ -9,7 +9,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 use super::{
     basename, fm, fm_has, fm_value, lines, Ctx, CATEGORIES, DESC_MAX, HEADING, IGNORE, SKILL_MAX,
 };
-use crate::ere::{word_char, Ere};
+use fleet_base::ere::{word_char, Ere};
 
 /// The frontmatter as PyYAML read it: blank lines and one closing `---` cut from the end. Err with
 /// the parser's message, Ok(None) for a document that is not a mapping.
@@ -530,7 +530,7 @@ impl Ctx {
             .stdin(Stdio::null())
             .stdout(w)
             .stderr(w2);
-        let child = crate::spawn(&mut cmd);
+        let child = fleet_base::spawn(&mut cmd);
         // The writers live in `cmd` until it goes: drop it, or the read below never sees the end.
         drop(cmd);
         let mut b = Vec::new();

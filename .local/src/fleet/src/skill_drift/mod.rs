@@ -19,10 +19,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::deploy::{dirname, is_repo_root};
-use crate::ere::{self, Ere};
 use crate::out_line as out;
 use crate::read_text as read;
 use agent_core::names::basename;
+use fleet_base::ere::{self, Ere};
 
 /// A line holding this is skipped by every check that reads lines.
 const IGNORE: &str = "skill-drift: ignore";
@@ -388,7 +388,7 @@ fn sort_u(v: &mut Vec<String>) {
 
 /// `git -C dir <args>`: its stdout with the trailing newlines cut, or None when it fails.
 fn git(dir: &str, args: &[&str]) -> Option<String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -539,7 +539,7 @@ impl Args {
         if self.lint_dir.is_empty() {
             self.lint_dir = std::env::current_dir()
                 .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| crate::var("PWD"));
+                .unwrap_or_else(|_| fleet_base::var("PWD"));
         }
         // A typo here would run the wrong contract and report it clean.
         if self.profile != "full" && self.profile != "project" {
@@ -560,7 +560,7 @@ impl Args {
 impl Ctx {
     fn new(args: &[String]) -> Result<Ctx, i32> {
         let a = Args::parse(args)?;
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         let checkout = crate::front::own_path()
             .ok()
             .and_then(|p| {
@@ -597,7 +597,7 @@ impl Ctx {
                 "SKILL_LINT_BASELINE",
                 &format!("{}/tests/skill-lint.baseline", a.lint_dir),
             ),
-            drift_docs: crate::var("DRIFT_DOCS"),
+            drift_docs: fleet_base::var("DRIFT_DOCS"),
             home,
             checkout,
             mode: a.mode,
@@ -714,22 +714,22 @@ fn own_ids(path: &str) -> Option<Vec<String>> {
     if text.trim().is_empty() {
         return Some(Vec::new());
     }
-    let v = crate::json::parse(&text)?;
+    let v = fleet_base::json::parse(&text)?;
     let trackers = match &v {
-        crate::json::Value::Null => return Some(Vec::new()),
-        crate::json::Value::Obj(_) => v.get("trackers").cloned().unwrap_or_default(),
+        fleet_base::json::Value::Null => return Some(Vec::new()),
+        fleet_base::json::Value::Obj(_) => v.get("trackers").cloned().unwrap_or_default(),
         _ => return None,
     };
-    let list: Vec<crate::json::Value> = match trackers {
-        crate::json::Value::Arr(a) => a,
-        crate::json::Value::Obj(o) => o.into_iter().map(|(_, v)| v).collect(),
+    let list: Vec<fleet_base::json::Value> = match trackers {
+        fleet_base::json::Value::Arr(a) => a,
+        fleet_base::json::Value::Obj(o) => o.into_iter().map(|(_, v)| v).collect(),
         _ => Vec::new(),
     };
     let mut ids: Vec<String> = list
         .iter()
-        .filter(|t| matches!(t, crate::json::Value::Obj(_)))
+        .filter(|t| matches!(t, fleet_base::json::Value::Obj(_)))
         .filter_map(|t| t.get("systems"))
-        .filter(|s| matches!(s, crate::json::Value::Obj(_)))
+        .filter(|s| matches!(s, fleet_base::json::Value::Obj(_)))
         .flat_map(|s| s.entries().iter().map(|(k, _)| k.clone()))
         .collect();
     ids.sort();

@@ -18,8 +18,8 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use crate::clock::now;
 use agent_core::files::written_ago;
+use fleet_base::clock::now;
 
 const TOKEN_REUSE_S: i64 = 3000; // mechanism: a token lives 3600 s; leave 10 min for the call that takes it
 const INSTALLS_TTL_S: i64 = 3600; // mechanism: installs change by hand, rarely; an hour-old list costs one refused mint
@@ -75,7 +75,7 @@ fn expand(v: &str) -> String {
                     .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
                     .count();
             if end > start && (!braced || b.get(end) == Some(&b'}')) {
-                out.push_str(&crate::var(&v[start..end]));
+                out.push_str(&fleet_base::var(&v[start..end]));
                 i = end + usize::from(braced);
                 continue;
             }
@@ -183,7 +183,7 @@ impl App {
         cmd.args(["dgst", "-sha256", "-sign", &self.key, "-binary"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
-        let sig = crate::spawn(&mut cmd).ok().and_then(|mut c| {
+        let sig = fleet_base::spawn(&mut cmd).ok().and_then(|mut c| {
             let _ = c.stdin.take()?.write_all(signed.as_bytes());
             let o = c.wait_with_output().ok()?;
             (o.status.success() && !o.stdout.is_empty()).then_some(o.stdout)
@@ -203,7 +203,7 @@ impl App {
             .arg(format!("{}{path}", self.api))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
-        let mut c = crate::spawn(&mut cmd).ok()?;
+        let mut c = fleet_base::spawn(&mut cmd).ok()?;
         let config = format!("header = \"Authorization: {scheme} {cred}\"\n");
         let _ = c.stdin.take()?.write_all(config.as_bytes());
         let o = c.wait_with_output().ok()?;
@@ -227,8 +227,8 @@ impl App {
                     "Bearer",
                     &self.jwt()?,
                 )
-                .and_then(|b| crate::json::parse(&b))
-                .filter(|v| matches!(v, crate::json::Value::Arr(_)));
+                .and_then(|b| fleet_base::json::parse(&b))
+                .filter(|v| matches!(v, fleet_base::json::Value::Arr(_)));
             let Some(list) = listed else {
                 return Err(self.fail(format!("listing installations failed (App id {})", self.id)));
             };
@@ -295,7 +295,7 @@ impl App {
                     "minting a token for {owner} (installation {id}) failed"
                 ))
             })?;
-        let v = crate::json::parse(&reply).unwrap_or_default();
+        let v = fleet_base::json::parse(&reply).unwrap_or_default();
         let (sel, tok) = (v.at("repository_selection").text(), v.at("token").text());
         if tok.is_empty() || tok == "null" {
             return Err(self.fail(format!("GitHub returned no token for {owner}")));
@@ -332,7 +332,7 @@ impl App {
                 Ok(tok) => {
                     let left = self
                         .api("GET", "/rate_limit", "token", &tok)
-                        .and_then(|b| crate::json::parse(&b))
+                        .and_then(|b| fleet_base::json::parse(&b))
                         .map(|v| {
                             let core = v.at("resources").at("core");
                             format!(
@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn a_leading_or_after_var_non_ascii_char_does_not_panic() {
         assert_eq!(super::expand("\u{e9}/k"), "\u{e9}/k");
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         assert_eq!(super::expand("${HOME}\u{e9}"), format!("{home}\u{e9}"));
         assert_eq!(super::expand("$HOME\u{e9}"), format!("{home}\u{e9}"));
     }

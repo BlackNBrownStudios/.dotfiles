@@ -5,7 +5,7 @@
 //! [`agent_core::settings`] reads all three for every caller and writes the overrides file
 //! ([`agent_core::settings::write`]).
 //!
-//! KEY is namespaced, `<group>.<NAME>`. A time is anything [`crate::clock::epoch_of`] reads
+//! KEY is namespaced, `<group>.<NAME>`. A time is anything [`fleet_base::clock::epoch_of`] reads
 //! (`tomorrow 22:00`, `2026-11-24T22:00`, `@1795586400`). A set takes only a value of the
 //! setting's type inside its registry bounds. A window beats the standing override; when it ends,
 //! the standing one or the default is back with no timer. A standing override left past stale_days
@@ -75,7 +75,7 @@ pub(crate) struct Cx {
 
 /// A short local time, the one the fleet line prints: `Mon 07 13:00`.
 pub(crate) fn at(t: &str) -> String {
-    crate::clock::local_wd_hm(t.trim().parse::<f64>().map_or(0, |n| n as i64))
+    fleet_base::clock::local_wd_hm(t.trim().parse::<f64>().map_or(0, |n| n as i64))
 }
 
 /// A `source` answer as words: default, override, or window to its end.
@@ -133,7 +133,7 @@ impl Cx {
     /// session (kblab uses that runner too, and leaves its caller's session ids on), else hand.
     pub(crate) fn actor() -> String {
         let audited =
-            crate::var("AGENT_AUDITED") == std::os::unix::process::parent_id().to_string();
+            fleet_base::var("AGENT_AUDITED") == std::os::unix::process::parent_id().to_string();
         if audited && settings::agent_session().is_none() {
             "agent-web".into()
         } else {
@@ -188,7 +188,8 @@ impl Cx {
 
     /// A time argument as epoch seconds.
     fn epoch(t: &str) -> Result<i64, Stop> {
-        crate::clock::epoch_of(t).map_or_else(|| die(format!("cannot read the time '{t}'")), Ok)
+        fleet_base::clock::epoch_of(t)
+            .map_or_else(|| die(format!("cannot read the time '{t}'")), Ok)
     }
 
     fn get(&self, rest: &[&str]) -> Done {
@@ -374,7 +375,7 @@ impl Cx {
             if k.is_empty() || orphan(k) {
                 continue; // an orphan is listed below: promote has no default to fold it into
             }
-            println!("{k} {v}: standing since {} ({d} days, over {}); settings promote {k} folds it into its default, settings end {k} drops it", at(since), crate::json::num(max));
+            println!("{k} {v}: standing since {} ({d} days, over {}); settings promote {k} folds it into its default, settings end {k} drops it", at(since), fleet_base::json::num(max));
             rc = 1;
         }
         for l in orphans.lines() {

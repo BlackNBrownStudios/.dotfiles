@@ -12,7 +12,7 @@ use crate::bench_store::{
 pub(crate) use crate::bench_store::{findings::kpi_limits_at, stored};
 use crate::env_set;
 use crate::front::Verb;
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// The verbs the front runs natively.
@@ -84,14 +84,14 @@ fn findings_verb(args: &[String]) -> i32 {
             } else {
                 format!(" ({})", cost.text())
             };
-            let cell = |k: &str| crate::json::tsv_escape(&r.at(k).text());
+            let cell = |k: &str| fleet_base::json::tsv_escape(&r.at(k).text());
             println!(
                 "{:<8} {:<15} {:<24} {:<15} {}",
                 cell("decision_class"),
                 cell("rule"),
                 cell("scope"),
                 format!("since {}", flow::hm(r.at("episode"))),
-                cell("conclusion") + &crate::json::tsv_escape(&cost)
+                cell("conclusion") + &fleet_base::json::tsv_escape(&cost)
             );
         }
     }
@@ -162,7 +162,7 @@ fn health_rows(t: i64) -> Result<String, String> {
     let ask = |what: &str, extra: &[&str]| -> Result<String, String> {
         let mut words = cmd.split_whitespace();
         let mut c = std::process::Command::new(words.next().unwrap_or("sentinel-manifest"));
-        let out = crate::output(c.args(words).args(extra))
+        let out = fleet_base::output(c.args(words).args(extra))
             .map_err(|e| format!("health: cannot read the {what}: {e}"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);

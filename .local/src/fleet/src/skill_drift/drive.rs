@@ -47,7 +47,7 @@ fn find_l(dir: &str, depth: usize, glob: &str, out: &mut Vec<String>) {
         for e in rd.filter_map(|e| e.ok()) {
             let name = e.file_name().to_string_lossy().into_owned();
             let p = format!("{dir}/{name}");
-            if crate::ere::glob(glob, &name) {
+            if fleet_base::ere::glob(glob, &name) {
                 out.push(p.clone());
             }
             if left > 1 && Path::new(&p).is_dir() {
@@ -241,9 +241,9 @@ impl Ctx {
     /// a skill a rule sends sessions to.
     pub(super) fn routed(&self, s: &str) -> bool {
         let own = format!("{}/{s}/SKILL.md", self.skills);
-        let re = crate::ere::Ere::new(&format!(
+        let re = fleet_base::ere::Ere::new(&format!(
             "(^|[^[:alnum:]_-]){}([^[:alnum:]_-]|$)",
-            crate::ere::re_quote(s)
+            fleet_base::ere::re_quote(s)
         ));
         self.route_docs
             .iter()

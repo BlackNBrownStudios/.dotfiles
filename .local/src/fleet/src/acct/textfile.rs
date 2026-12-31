@@ -2,7 +2,7 @@
 //! account and metric, then the fleet sums. A null value is no line.
 
 use super::report::{is_null, reasons, room_ok, unread};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The label set every `claude_account_*` series carries: the account and its kind, and the
 /// Anthropic email, so usage history follows the account and not the folder name.

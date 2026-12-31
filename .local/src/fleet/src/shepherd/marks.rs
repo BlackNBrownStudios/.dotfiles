@@ -27,10 +27,10 @@
 //! last fact and watch.log is keyed by tmux window, so whether a nudge moved its session (judge-eval,
 //! judges.md) needs this. A `*.jsonl` in the store, so store-sync merges two machines' lines as a union.
 
-use crate::clock;
-use crate::json::{self, Value};
 use crate::read_text as read;
 use agent_core::files;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -49,7 +49,7 @@ pub fn keep_d() -> Result<i64, String> {
 pub(crate) fn keep_d_or_say() -> Option<i64> {
     keep_d()
         .map_err(|why| {
-            crate::call::say(
+            fleet_base::call::say(
                 "fleet-sessions",
                 &format!("{why}; no nudge entry or claim pruned"),
             )
@@ -540,7 +540,7 @@ impl Ledger<'_> {
         } else {
             cmd.args(["set-option", "-wq", "-t", &t, "@fleet_labels", &l]);
         }
-        let _ = crate::status(
+        let _ = fleet_base::status(
             cmd.stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
@@ -642,7 +642,7 @@ impl Live {
     /// The rows from `panel list --json` and the identity from the environment. A list that does
     /// not parse whole reads as none, as jq's `[inputs]` did.
     pub fn read(panel: &str) -> Live {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(panel)
                 .args(["list", "--json"])
                 .stdin(Stdio::null())
@@ -770,7 +770,7 @@ pub fn human_finding<'a>(sid: &str, fact: &'a str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     struct Fix {
         s: Scratch,

@@ -10,7 +10,7 @@ use super::{
     basename, dirname, expand, is_binary, lines, on_path, read, readlink_m, sort_u, Ctx, Mode,
     WordsState, COMMON, IGNORE, KNOB_RE, LINEREF_RE,
 };
-use crate::ere::{self, word_char, Ere};
+use fleet_base::ere::{self, word_char, Ere};
 
 /// The regular files under each root, as `grep -r` reads them: a root that is a file is itself, a
 /// directory is walked without following a symlink inside it (`follow`: following them, as `find
@@ -669,7 +669,7 @@ fn knob_finding(
 /// `git grep -nIP` of the retired-name pattern over `dir`'s tracked files, minus the exempt
 /// pathspecs; Err with the finding's detail when the scan did not run.
 fn names_grep(dir: &str, re: &str, exempt: &[String]) -> Result<String, String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("git")
             .arg("-C")
             .arg(dir)

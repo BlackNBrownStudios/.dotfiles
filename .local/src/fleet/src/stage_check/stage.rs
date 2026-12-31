@@ -3,7 +3,7 @@
 use super::docs::{depts_text, enforced_from, known_dept, rows};
 use super::judge::{line, Evidence, Extra};
 use super::{at_least, die, front_page, head_tag, ladder_text, Ctx, R};
-use crate::json::{count, str_or_null, text, Value};
+use fleet_base::json::{count, str_or_null, text, Value};
 
 /// One judged Requirements row.
 struct Res {
@@ -31,7 +31,7 @@ pub(super) fn stage(c: &mut Ctx) -> R<i32> {
     }
     let from = enforced_from(&c.stages_doc);
     let today = crate::env_set("STAGE_GATE_TODAY")
-        .unwrap_or_else(|| crate::clock::local_day(crate::clock::now_f64() as i64));
+        .unwrap_or_else(|| fleet_base::clock::local_day(fleet_base::clock::now_f64() as i64));
     let fails = res.iter().filter(|x| x.r == "FAIL").count();
     let blocks = fails > 0 && !from.is_empty() && today.as_str() >= from.as_str();
     let name = &c.a.name;

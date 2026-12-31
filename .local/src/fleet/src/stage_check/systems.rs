@@ -3,7 +3,7 @@
 use super::docs::{rows, split_comma};
 use super::judge::{line, Extra};
 use super::{die, Ctx, R};
-use crate::json::{count, str_or_null, text, tsv_escape, Value};
+use fleet_base::json::{count, str_or_null, text, tsv_escape, Value};
 
 /// One judged Criteria row.
 struct Res {
@@ -19,7 +19,7 @@ fn map_json() -> (String, Option<Value>) {
     let path = project_map::map_path().to_string_lossy().into_owned();
     let v = std::fs::read_to_string(&path)
         .ok()
-        .and_then(|t| crate::json::parse(&t));
+        .and_then(|t| fleet_base::json::parse(&t));
     (path, v)
 }
 

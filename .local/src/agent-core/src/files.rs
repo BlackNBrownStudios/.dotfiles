@@ -41,6 +41,16 @@ pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
         .write_all(text.as_ref())
 }
 
+/// The file's text, empty when there is no file. Any other failure, one byte that is not UTF-8
+/// included, is the error: a caller that took an unreadable file for an empty one would write
+/// over it or add its lines a second time.
+pub fn read_or_empty(p: &Path) -> std::io::Result<String> {
+    match fs::read_to_string(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        r => r,
+    }
+}
+
 /// `touch`: the file exists after it, created empty when missing, and its mtime is now.
 pub fn touch(p: &Path) -> bool {
     fs::OpenOptions::new()
@@ -172,6 +182,21 @@ pub fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<Fi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_or_empty_is_empty_only_for_a_missing_file() {
+        let dir = std::env::temp_dir().join(format!("read-or-empty-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read_or_empty(&dir.join("none")).unwrap(), "");
+        let f = dir.join("f");
+        fs::write(&f, "a\n").unwrap();
+        assert_eq!(read_or_empty(&f).unwrap(), "a\n");
+        fs::write(&f, b"a\n\xff\n").unwrap();
+        let bad = read_or_empty(&f).unwrap_err();
+        assert_eq!(bad.kind(), std::io::ErrorKind::InvalidData);
+        assert!(read_or_empty(&dir).is_err(), "a directory is no empty file");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn two_temps_beside_one_file_are_two_files() {
