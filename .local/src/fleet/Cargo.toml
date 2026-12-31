@@ -263,6 +263,11 @@ path = "src/bin/dirty-park.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "wt"
+path = "src/bin/wt.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "wind-down"
 path = "src/bin/wind-down.rs"
 required-features = ["front"]
