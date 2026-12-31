@@ -18,7 +18,7 @@ pub(super) fn role_note() -> String {
 }
 
 pub(super) fn scorecard_note() -> String {
-    r#"Harness is the one the item ran on (`.harness`, else `.agent`); Account is the account its own sessions ran on, from their outcome rows (`unrecorded` when none names one, as agy and opencode rows do). Each row is that harness's parity scorecard against claude's on the same columns: Ends counts the done items by `end_reason` (a clean close has none); Tokens and Errors per item are the means of the items whose own sessions' outcome rows record them (hard errors: API errors, denials and tool errors), with that n; Tested is the share of items whose own sessions ran a test, with its Wilson 95% interval."#.to_string()
+    r#"Harness is the one the item ran on (`.harness`, else `.agent`); Account is the account its own sessions spent the most tokens on, from their outcome rows (`unrecorded` when none names one, as agy and opencode rows do). Each row is that harness's parity scorecard against claude's on the same columns: Ends counts the done items by `end_reason` (a clean close has none); Tokens and Errors per item are the means of the items whose own sessions' outcome rows record them (hard errors: API errors, denials and tool errors), with that n; Tested is the share of items whose own sessions ran a test, with its Wilson 95% interval."#.to_string()
 }
 
 pub(super) fn lane_note() -> String {

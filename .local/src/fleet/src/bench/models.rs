@@ -396,14 +396,29 @@ impl<'a> Ctx<'a> {
         sys.or(logged).unwrap_or("_unscoped").to_string()
     }
 
-    /// The account the item's own sessions ran on, first named; `unrecorded` when none names one.
+    /// The account the item's own sessions spent the most tokens on (the first named on a tie), as
+    /// `spent_most` picks its model: an item moved to a second account by a limit is filed under the
+    /// one that did its work. `unrecorded` when no session names one.
     fn account(&self, h: &str, ids: &[&str]) -> String {
-        self.own(h, ids)
+        let mut by: Vec<(&str, f64)> = Vec::new();
+        for s in self.own(h, ids) {
+            let r = self.orow(s);
+            let Some(a) = r.at("account").as_str().filter(|a| !a.is_empty()) else {
+                continue;
+            };
+            let t = r.at("tokens_total").as_f64().unwrap_or(0.0);
+            match by.iter_mut().find(|(k, _)| *k == a) {
+                Some(e) => e.1 += t,
+                None => by.push((a, t)),
+            }
+        }
+        let best = by
             .iter()
-            .filter_map(|s| self.orow(s).at("account").as_str())
-            .find(|a| !a.is_empty())
-            .unwrap_or("unrecorded")
-            .to_string()
+            .fold(None, |b: Option<(&str, f64)>, &(a, t)| match b {
+                Some((_, bt)) if bt >= t => b,
+                _ => Some((a, t)),
+            });
+        best.map_or("unrecorded", |(a, _)| a).to_string()
     }
 
     fn annotate(&self, v: &'a Value) -> It<'a> {
