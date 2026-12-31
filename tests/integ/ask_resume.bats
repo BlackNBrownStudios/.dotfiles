@@ -265,11 +265,11 @@ SH
   run ask-resume "$id"
   assert_success
   run grep '^agent-queue add' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "/captain alpha go (The human answered ask $id: hold."
+  assert_output --partial "/captain alpha go (Ask $id was answered: hold."
   run grep '^agentctl-run' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "-p /captain alpha go (The human answered ask $id: hold."
+  assert_output --partial "-p /captain alpha go (Ask $id was answered: hold."
   # NEGATIVE CONTROL: the recommended option is not what the brief says was answered
-  refute_output --partial "answered ask $id: approve"
+  refute_output --partial "was answered: approve"
 }
 
 @test "under a systemd unit the resume leaves the unit's cgroup through a scope; outside one it does not" {
@@ -345,7 +345,7 @@ EOF
   local id; id="$(gate alpha)"
   "$AGENT_ASK" answer "$id" approve >/dev/null 2>&1
   run ask-resume --dry-run --all
-  assert_output --partial "would run: agentctl-run --agent ask-resume -p '/captain alpha go'"
+  assert_output --partial "would run: agentctl-run --agent ask-resume -p '/captain alpha go (Ask $id was answered: approve."
   run calls
   refute_output --partial 'agentctl-run'
   # and it is still queued, because nothing consumed it
@@ -422,7 +422,7 @@ EOF
   CLAUDE_CODE_SESSION_ID=answerer AGENT_QUEUE_SID=answerer AGENT_QUEUE_ITEM=answerer-item run ask-resume "$id"
   assert_success
   run grep '^agent-queue add' "$NOTES_FIXTURE/calls.log"
-  assert_output "agent-queue add --running --repeat --project alpha --from ask:$id --slug ask-resume-$id --title chore(asks): resume answered ask $id /captain alpha go (The human answered ask $id: approve. The text before this was written before that answer; where it assumes another option, act on this answer instead: \`agent-ask show $id\` has its options and notes.) | sid= item="
+  assert_output "agent-queue add --running --repeat --project alpha --from ask:$id --slug ask-resume-$id --title chore(asks): resume answered ask $id /captain alpha go (Ask $id was answered: approve. The text before this was written before that answer; where it assumes another option, act on this answer instead: \`agent-ask show $id\` has its options and notes.) | sid= item="
   run grep -F "agent-queue set $slug origin=ask" "$NOTES_FIXTURE/calls.log"
   assert_success
   # The session works under the item, and its exit closes the item it left running.

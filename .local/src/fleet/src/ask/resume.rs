@@ -137,9 +137,9 @@ fn fields(line: &str) -> (String, String, String, String) {
     (next(), next(), next(), next())
 }
 
-/// A model resume's prompt and item brief: the asker's resume, then the human's answer. The resume
-/// was written before the answer, usually for the recommended option, so without the answer a `skip`
-/// still ran the recommended steps (ask sHDfkW). The answer goes after the resume, never before, so
+/// A model resume's prompt and item brief: the asker's resume, then its answer (the human's, a
+/// judge's or a session's). The resume was written before the answer, usually for the recommended
+/// option, so without the answer a `skip` still ran the recommended steps (ask sHDfkW). The answer goes after the resume, never before, so
 /// a resume that is a slash command still starts with its command, and on the same line, since the
 /// prompt and the queue brief are read as one line.
 fn brief(id: &str, resume: &str, answer: &str) -> String {
@@ -147,7 +147,7 @@ fn brief(id: &str, resume: &str, answer: &str) -> String {
         return resume.to_string();
     }
     format!(
-        "{resume} (The human answered ask {id}: {answer}. The text before this was written before \
+        "{resume} (Ask {id} was answered: {answer}. The text before this was written before \
          that answer; where it assumes another option, act on this answer instead: `agent-ask show \
          {id}` has its options and notes.)"
     )
@@ -821,7 +821,7 @@ mod tests {
         let b = brief("sHDfkW", "/drive s25", "skip");
         assert!(b.starts_with("/drive s25 ("), "{b}");
         assert!(!b.contains('\n'), "{b}");
-        assert!(b.contains("The human answered ask sHDfkW: skip."), "{b}");
+        assert!(b.contains("Ask sHDfkW was answered: skip."), "{b}");
         // NEGATIVE CONTROL: no answer leaves the resume as written
         assert_eq!(brief("a1", "/drive s25", ""), "/drive s25");
     }
