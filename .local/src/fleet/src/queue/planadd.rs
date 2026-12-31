@@ -300,7 +300,6 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     // A session that works a phase of this plan and queues more of it is splitting its own phase, which it
     // still works: its plan stays its own. It is that when its item says so (own_plan_pointer) or its own
     // plan file names the queued plan's path, with or without --phase.
-    // A real add then prints where each phase it filed is and what is wrong with it.
     if !a.dry {
         if !own_plan_names(s, &realpath_m(&planf)) {
             own_plan_pointer(s, &realpath_m(&planf), &picked);
