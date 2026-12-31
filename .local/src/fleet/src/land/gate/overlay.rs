@@ -13,6 +13,7 @@ use super::ctx::{cut, git, run, Ctx};
 use super::{die, fail, hold, split, Gate};
 use crate::land::outage;
 use crate::land::plumb::{lastline, origin_owner, Forge};
+use fleet_base::json::{self, Value};
 
 /// The workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
 pub const WORKFLOW: &str = ".github/workflows/queue-doc.yml";
@@ -602,10 +603,11 @@ impl<'a> Trees<'a> {
     }
 
     /// A tests.yml run on the base branch, which builds its tip: the newest run on the branch at the tip that is not a
-    /// pull request's (those build a merge with main) while it is building or after it failed (one failed build is never
-    /// started again unread), else one the gate starts. Any event counts, so a schedule run or main-fronts.yml's dispatch
-    /// already building main's tip is named, never doubled (ar-12958 review); a merge_group run is never on main's tip
-    /// until it passed.
+    /// pull request's (those build a merge with main; `tip_run`), named whatever its state, else one the gate starts.
+    /// Any event counts, so a schedule run or main-fronts.yml's dispatch already building main's tip is named, never
+    /// doubled; a merge_group run is never on main's tip until it passed. A green one that still fits nothing (its
+    /// fleet-bin expired, another arch) is named with a rerun, never answered with another dispatch, so a re-run of
+    /// agent-land never starts a second suite on one tip (ar-12958 review).
     fn base_run(&self) -> String {
         let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
         let start = format!("gh workflow run tests.yml -R {repo} --ref {branch}");
@@ -613,15 +615,15 @@ impl<'a> Trees<'a> {
             "repos/{repo}/actions/workflows/tests.yml/runs?branch={branch}&head_sha={}&per_page=10",
             self.base
         );
-        let jq = r#"[.workflow_runs[] | select(.event != "pull_request")][0] // empty | "\(.id) \(.status) \(.conclusion // "")""#;
-        let newest = match gh(&["api", &runs, "--jq", jq]) {
-            Ok(out) => out,
+        let newest = match gh(&["api", &runs]).and_then(|out| tip_run(&out)) {
+            Ok(run) => run,
             Err(e) => return format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
         };
-        match newest.split_whitespace().collect::<Vec<_>>()[..] {
-            [id, status, ..] if status != "completed" => format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green"),
-            [id, _, conclusion] if conclusion != "success" => format!("tests.yml run {id} on {branch} built its tip {tip} and ended {conclusion}: fix it or `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
-            _ => match gh(&["api", "-X", "POST", &format!("repos/{repo}/actions/workflows/tests.yml/dispatches"), "-f", &format!("ref={branch}")]) {
+        match newest {
+            Some((id, status, _)) if status != "completed" => format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green"),
+            Some((id, _, conclusion)) if conclusion == "success" => format!("tests.yml run {id} on {branch} built its tip {tip} green but left no fleet-bin that fits: `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
+            Some((id, _, conclusion)) => format!("tests.yml run {id} on {branch} built its tip {tip} and ended {conclusion}: fix it or `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
+            None => match gh(&["api", "-X", "POST", &format!("repos/{repo}/actions/workflows/tests.yml/dispatches"), "-f", &format!("ref={branch}")]) {
                 Ok(_) => format!("the gate started tests.yml on {branch} (workflow_dispatch), which builds its tip {tip}: re-run agent-land once it is green (`gh run list -R {repo} -w tests.yml -b {branch}`)"),
                 Err(e) => format!("starting tests.yml on {branch} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
             },
@@ -677,6 +679,33 @@ fn gh(args: &[&str]) -> Result<String, String> {
     }
     let mut cmd = Command::new("timeout");
     super::ctx::out_or_why(cmd.arg(CI_TIMEOUT).arg("gh").args(args))
+}
+
+/// The newest run in OUT (the runs API's answer, newest first) that is not a pull request's, as (id, status,
+/// conclusion, "" while it has none); `None` when there is none.
+fn tip_run(out: &str) -> Result<Option<(String, String, String)>, String> {
+    let v = json::parse(out).ok_or("its answer is not JSON")?;
+    let runs = v
+        .get("workflow_runs")
+        .ok_or("its answer has no workflow_runs")?;
+    let field = |r: &Value, k: &str| {
+        r.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    Ok(runs
+        .items()
+        .iter()
+        .find(|r| field(r, "event") != "pull_request")
+        .map(|r| {
+            let id = r
+                .get("id")
+                .and_then(Value::as_f64)
+                .map(|n| format!("{n:.0}"))
+                .unwrap_or_default();
+            (id, field(r, "status"), field(r, "conclusion"))
+        }))
 }
 
 /// Whether IDS (`fleet-bin.sh ids`: the machine, which `fetched` checks, then "<input> <git id>" a line, the first the
