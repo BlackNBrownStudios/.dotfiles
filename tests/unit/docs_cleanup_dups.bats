@@ -362,7 +362,9 @@ STUB
   assert_output 0
   # With the list only in the runner conf, a helper fetch still carries it, so the helper needs no fleet-forge.
   unset SO_FORGEJO_HOSTS
-  printf 'SO_FORGEJO_HOSTS="forge.example"\n' >> "$AGENTCTL_CONF_DIR/nightly-measure.conf"
+  conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}" # where Hosts::from_env reads the runner conf
+  mkdir -p "$conf"
+  printf 'SO_FORGEJO_HOSTS="forge.example"\n' >> "$conf/nightly-measure.conf"
   rm -f "$HOME/git.env"
   DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
