@@ -58,11 +58,6 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
         "{values:?}"
     );
     assert!(
-        text.contains("fleet working 27 need you 8 stalled 0 ready ? chat 2 unity runs 3"),
-        "{text}"
-    );
-    assert!(text.contains("HOLD gpu since"), "{text}");
-    assert!(
         !text.contains("since ?") && !text.contains("gathered ?"),
         "the record's own stamps, whose offset has no colon, are read: {text}"
     );
@@ -83,6 +78,47 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
         "{tl}"
     );
     assert!(!tl.contains("2026-11-03 12:06"), "{tl}");
+}
+
+#[test]
+fn the_fleet_counts_and_holds_are_tiles_never_a_line_of_small_text() {
+    let p = page(&record());
+    let text = p.to_string();
+    let parts = p[0]["parts"].as_array().unwrap();
+    let fleet = parts
+        .iter()
+        .filter(|x| x["kind"] == "tiles")
+        .nth(1)
+        .expect("a second tile row: the fleet's");
+    let pairs: Vec<String> = fleet["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| format!("{} {}", t["label"]["text"], t["value"]["text"]).replace('"', ""))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            "working 27",
+            "need you 8",
+            "stalled 0",
+            "ready ?",
+            "chat 2",
+            "unity runs 3",
+            "gpu hold held"
+        ],
+        "{fleet}"
+    );
+    let hold = &fleet["tiles"][6];
+    assert_eq!(hold["tone"], "warn", "{hold}");
+    assert!(hold["sub"].to_string().contains("since"), "{hold}");
+    assert!(
+        parts
+            .iter()
+            .filter(|x| x["kind"] == "line")
+            .all(|l| !l.to_string().contains("working") && !l.to_string().contains("gpu")),
+        "{text}"
+    );
 }
 
 #[test]
