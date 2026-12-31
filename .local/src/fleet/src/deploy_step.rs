@@ -88,7 +88,7 @@ pub struct Job {
 fn head(line: &str) -> Option<(&str, &str, &str)> {
     let (tag, rest) = line.split_once(' ')?;
     let (repo, n) = tag.rsplit_once('#')?;
-    if repo.is_empty() || !crate::ere::digits(n) {
+    if repo.is_empty() || !fleet_base::ere::digits(n) {
         return None;
     }
     let (sha, rest) = rest.strip_prefix("(merge ")?.split_once(") ")?;
@@ -365,7 +365,7 @@ impl Run {
             .stdin(Stdio::null())
             .stdout(w1)
             .stderr(w2);
-        let child = crate::spawn(&mut c).map_err(|e| {
+        let child = fleet_base::spawn(&mut c).map_err(|e| {
             eprintln!("agentctl-deploy-step: {}: {e}", argv[0]);
             127
         })?;
@@ -390,7 +390,7 @@ impl Run {
 
     /// One command line in the checkout on the host, its output less its diff lines to stdout and the log; its exit.
     fn stream(&self, dir: &str, line: &str) -> i32 {
-        let wait = (crate::clock::now() + crate::GH_WAIT_S).to_string();
+        let wait = (fleet_base::clock::now() + crate::GH_WAIT_S).to_string();
         let (mut child, r) = match self.start(IN_DIR, &[dir, line, &wait]) {
             Ok(x) => x,
             Err(rc) => return rc,
@@ -449,13 +449,13 @@ fn slug_ok(s: &str) -> bool {
 
 /// The item's task, empty when it cannot be read.
 fn task_of(slug: &str) -> String {
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("agent-queue")
             .args(["show", slug, "--json"])
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     );
-    crate::json::parse(&out)
+    fleet_base::json::parse(&out)
         .filter(|_| rc == 0)
         .map(|v| v.str_at("task").to_string())
         .unwrap_or_default()

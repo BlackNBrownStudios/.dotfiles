@@ -67,7 +67,7 @@ pub(crate) fn load(name: &str) -> Result<Role, Exit> {
         }
     }
     let get = |k: &str| set.get(k).cloned().unwrap_or_default();
-    let or_env = |k: &str| set.get(k).cloned().unwrap_or_else(|| crate::var(k));
+    let or_env = |k: &str| set.get(k).cloned().unwrap_or_else(|| fleet_base::var(k));
     for k in ["ROLE_WRITE", "ROLE_TASK", "ROLE_BASH"] {
         if !matches!(get(k).as_str(), "yes" | "no") {
             return Err(die(format!(
@@ -149,7 +149,7 @@ impl Role {
         [
             self.model.clone(),
             model.into(),
-            crate::var("ANTHROPIC_MODEL"),
+            fleet_base::var("ANTHROPIC_MODEL"),
         ]
         .into_iter()
         .find(|m| !m.is_empty())
@@ -165,7 +165,7 @@ impl Role {
         let name = &self.name;
         let mut excl = self.family_exclude.clone();
         if excl == "author" {
-            let author = crate::var("AGENT_AUTHOR_FAMILY");
+            let author = fleet_base::var("AGENT_AUTHOR_FAMILY");
             if author.is_empty() {
                 return Err(die(format!("role '{name}' excludes the AUTHOR's model family, but $AGENT_AUTHOR_FAMILY\nis unset, so there is nothing to compare against. Refusing to run: an\nindependent review that cannot prove its independence is not one.\nSet AGENT_AUTHOR_FAMILY to the family (or model id) that produced the work.")));
             }

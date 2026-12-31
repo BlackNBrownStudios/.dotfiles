@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// A payload naming none of these is no file the guard reads: every Edit and Write runs it.
 const CHEAP: &[&str] = &[
@@ -110,7 +110,7 @@ fn repo_root(dir: &Path) -> bool {
         .arg(dir)
         .args(["rev-parse", "--show-toplevel"]);
     git.stdin(Stdio::null()).stderr(Stdio::null());
-    crate::output(&mut git)
+    fleet_base::output(&mut git)
         .ok()
         .filter(|o| o.status.success())
         .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim_end() == dir.to_string_lossy())
@@ -165,7 +165,7 @@ fn drift_bin() -> PathBuf {
         .map(|d| d.join("skill-drift"))
         .find(|f| agent_core::paths::executable(f))
         .or_else(|| {
-            crate::front::local()
+            fleet_base::checkout::local()
                 .ok()
                 .map(|l| l.join("bin/skill-drift"))
         })
@@ -245,7 +245,7 @@ fn warning(payload: &str) -> Option<String> {
         let mut cmd = Command::new(&drift);
         cmd.args(["--dups", "--file", &real_s, "--json"]);
         cmd.stdin(Stdio::null()).stderr(Stdio::null());
-        let got = crate::output(&mut cmd);
+        let got = fleet_base::output(&mut cmd);
         if let Ok(o) = got {
             let home = agent_core::session::home().to_string_lossy().into_owned();
             pairs = dups(&String::from_utf8_lossy(&o.stdout), &real_s, &home, &wrote);

@@ -18,7 +18,7 @@
 
 use super::{Line, Out, Pass};
 use crate::ingest::Event;
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
 
