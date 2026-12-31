@@ -667,14 +667,19 @@ fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<
     }
     let run = entry.first().map_or("", |r| r[0].as_str());
     let line = removed(q, &why, &who, run, &hand, &readerr, &jobs);
-    let rc = if why == "merge_conflict" {
+    let rc = removal_rc(&why, &readerr, &hand);
+    Some((rc, line))
+}
+
+/// The exit of a removal's verdict: a conflict is 3, a clean removal by hand 7, anything else the 1 of no answer.
+fn removal_rc(why: &str, readerr: &str, hand: &str) -> i32 {
+    if why == "merge_conflict" {
         CONFLICT
     } else if why == "manual" && readerr.is_empty() && !hand.is_empty() {
         HAND_REMOVED
     } else {
         NO_ANSWER
-    };
-    Some((rc, line))
+    }
 }
 
 /// Each run of the removed entry with failed jobs, as "run ID, failed: JOBS" joined by "; "; with none,
