@@ -22,7 +22,7 @@ pub(super) fn setting(k: &str, fallback: impl FnOnce() -> String) -> String {
 
 pub(super) fn state_dir() -> String {
     setting("FLEET_DISPATCH_STATE", || {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         format!("{home}/.local/state/agentctl/dispatch")
     })
 }
@@ -114,7 +114,7 @@ pub fn kit(_: &[String]) -> i32 {
         }
     }
     let lazer_key = setting("CLAUDE_LAZER_KEY", || {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         format!("{home}/.local/state/claude-lazer/key")
     });
     if on_path("claude-lazer") && std::fs::File::open(lazer_key).is_ok() {

@@ -1330,7 +1330,7 @@ fn mail_stats(comms: &std::path::Path) -> Option<Shown> {
 /// The inputs, with Home's from `home`, which runs beside the done list and the Prometheus read.
 fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)) -> Inputs {
     use crate::session_actions::System;
-    let home_dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home_dir = agent_core::paths::home_or_empty();
     let mut errors = vec![];
     let (state, queue, home, done, sources) = std::thread::scope(|s| {
         let sources = s.spawn(|| {

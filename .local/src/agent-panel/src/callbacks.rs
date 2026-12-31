@@ -38,10 +38,7 @@ pub(crate) fn write_rows(
     map_file: &Path,
     sort: sort::Sort,
 ) -> Result<Vec<render::Row>> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = agent_core::now_secs();
     let mut agents = dispatched::saved_view().filter(agents);
     agent::with_last_active(&mut agents);
     let agents = &agents[..];
@@ -278,10 +275,7 @@ pub fn run_preview(map_file: &Path, row: &str) -> Result<()> {
         return Ok(());
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = agent_core::now_secs();
     render::preview(&target, &lookup(map_file, &target), now);
     Ok(())
 }

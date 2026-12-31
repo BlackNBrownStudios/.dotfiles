@@ -43,10 +43,6 @@ pub const LANE_HOURS: i64 = 24;
 /// History charts span at most this many days; a record is about 130 KB.
 pub const HISTORY_MAX_DAYS: usize = 120;
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-}
-
 /// `fleet-sessions`' state document, by the same variables it resolves.
 pub fn fleet_state() -> PathBuf {
     agent_core::vocab::fleet_state_file()
@@ -269,7 +265,7 @@ pub fn releases_dir() -> PathBuf {
 
 /// `claude-acct gateway`'s snapshot (the Costs tab's Consumers), where claude-acct writes it.
 pub fn gateway_snapshot() -> PathBuf {
-    fleet_tools::acct::cli::gateway_snapshot(&home())
+    fleet_tools::acct::cli::gateway_snapshot(&agent_core::paths::home_or_empty())
 }
 
 /// `agent-usage tokens snapshot`'s records, one `<YYYY-MM-DD>.json` per day (its `TOKENS_DIR`).

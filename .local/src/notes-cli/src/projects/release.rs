@@ -686,13 +686,7 @@ fn write_frozen(frozen: &Path, append: bool, body: &str) -> Result<()> {
     // work and the next, and consumers scope "what happened this version" by it. Written
     // here rather than read from the file's mtime, because regenerating an old note's
     // summary rewrites the file and would drag the boundary forward.
-    let stamped = format!(
-        "{body}\n<!-- rolled: {} -->\n",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    );
+    let stamped = format!("{body}\n<!-- rolled: {} -->\n", agent_core::now_secs());
     let text = if append {
         let prior = fs::read_to_string(frozen)?;
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();

@@ -403,9 +403,7 @@ fn absolute(p: &Path) -> PathBuf {
 
 /// `date +%Y-%m-%dT%H:%M:%S.%N%:z`: the record's ts form.
 fn now_ts() -> String {
-    let d = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
+    let d = fleet_base::clock::since_epoch();
     let mut t = fleet_base::clock::local_is(d.as_secs() as i64);
     if t.len() >= 19 {
         t.insert_str(19, &format!(".{:09}", d.subsec_nanos()));
