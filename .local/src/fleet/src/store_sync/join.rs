@@ -11,7 +11,6 @@ use super::engine::{die, last_line, Run, R};
 use super::merge::Merged;
 
 const CARRY_REF: &str = "refs/store-sync/carry";
-/// A git add over a live store races its writers; this many tries.
 
 #[allow(
     clippy::disallowed_methods,
