@@ -320,8 +320,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     if text.is_empty() {
         bail!("nothing to add (provide the item's text)");
     }
-    crate::project_tasks::refuse_carried_origin(text)?;
-    crate::project_tasks::refuse_carried_want(text)?;
+    crate::project_tasks::refuse_carried_tags(text)?;
     crate::project_tasks::refuse_carried_cause(text)?;
     crate::split_phase::refuse_row_text(text)?;
     crate::projects::refuse_retired_tag("", text)?;

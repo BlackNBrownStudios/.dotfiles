@@ -32,8 +32,7 @@ pub(crate) fn file(
 ) -> Result<i32> {
     let typed = text.trim();
     let lane = writer.epic_lane(typed, lane);
-    refuse_carried_origin(typed)?;
-    refuse_carried_want(typed)?;
+    refuse_carried_tags(typed)?;
     refuse_carried_cause(typed)?;
     // First, before a row is routed to the outbox, whose sweep would refuse it after the writer left.
     crate::split_phase::refuse_row_text(typed)?;

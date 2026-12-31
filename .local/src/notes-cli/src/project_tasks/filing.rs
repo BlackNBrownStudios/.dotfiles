@@ -37,20 +37,14 @@ pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
         .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
 }
 
-/// Refuse a caller's `#origin/plan` or `#origin/agent-queue`: only [`inbox_followup`] writes the
-/// tag, for a writer it vouched, so no line a caller types (`ptask add`, `outbox add`) can forge
-/// the gate and pause skip a carried line gets when triage files it ([`followup_refusal`]).
-pub(crate) fn refuse_carried_origin(text: &str) -> Result<()> {
+/// Refuse a caller's `#origin/plan`, `#origin/agent-queue` or `#want/<channel>`: only
+/// [`inbox_followup`] writes them, `#origin/` for a writer it vouched and `#want/` from the writer's
+/// `--want`, so no line a caller types (`ptask add`, `outbox add`) can forge the gate and pause
+/// skip a carried line gets when triage files it ([`followup_refusal`], `gate::carried_want`).
+pub(crate) fn refuse_carried_tags(text: &str) -> Result<()> {
     if carried_origin(text).is_some() {
         bail!("#origin/ is the tag notes writes for a vouched writer's row, never a caller's, so nothing was added");
     }
-    Ok(())
-}
-
-/// Refuse a caller's `#want/<channel>`: only [`inbox_followup`] writes the tag, from the writer's
-/// `--want`, and triage files a line that carries one as the person's ask (`gate::carried_want`),
-/// so no typed line can forge the gate skip that `--want` names.
-pub(crate) fn refuse_carried_want(text: &str) -> Result<()> {
     if md::find_hashtags(text)
         .iter()
         .any(|t| t.starts_with("want/"))
@@ -842,6 +836,19 @@ pub(crate) struct Filing {
     pub how: How,
 }
 
+impl Filing {
+    /// This filing with the want `text` carries when it names none (`gate::carried_want`): an
+    /// automated writer's `--want human` rode on its outbox line, and filing it without the want
+    /// gated the person's ask into improvements.md (ar-12979).
+    fn with_line_want(&self, text: &str) -> Filing {
+        let want = self.want.or_else(|| crate::gate::carried_want(text));
+        Filing {
+            want,
+            ..self.clone()
+        }
+    }
+}
+
 /// The two ways an inbox line becomes board rows. A line that asks for none leaves by
 /// `ptask <name> inbox drop` ([`inbox_drop`]).
 #[derive(Clone)]
@@ -953,25 +960,11 @@ pub(super) fn file_via(
     let Some((src, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet, so no inbox");
     };
-    let at = picked_line(pick, &sheet::inbox_lines(&content))?;
-    let Some((rest, line)) = at.and_then(|n| sheet::take_inbox(&content, |l| l.line == n)) else {
+    let Some((rest, line)) = take_picked(pick, &content)? else {
         eprintln!("no inbox line matches '{pick}' in {name}");
         return Ok(EXIT_NO_LINE);
     };
-    // A line with no `--want` files with the want it carries (`gate::carried_want`): an automated
-    // writer's `--want human` rode on its outbox line, and dropping it here gated the person's ask
-    // into improvements.md (ar-12979).
-    let carried;
-    let how = match (how.want, crate::gate::carried_want(&line.text)) {
-        (None, Some(w)) => {
-            carried = Filing {
-                want: Some(w),
-                ..how.clone()
-            };
-            &carried
-        }
-        _ => how,
-    };
+    let how = &how.with_line_want(&line.text);
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
@@ -1003,6 +996,12 @@ pub(super) fn file_via(
     report_filing(p, name, how, &line, &dest, &filed);
     warn_filed(&filed);
     Ok(0)
+}
+
+/// The inbox line of `content` that `pick` names ([`picked_line`]), taken off it: (the rest, the line).
+fn take_picked(pick: &Pick, content: &str) -> Result<Option<(String, sheet::InboxLine)>> {
+    let at = picked_line(pick, &sheet::inbox_lines(content))?;
+    Ok(at.and_then(|n| sheet::take_inbox(content, |l| l.line == n)))
 }
 
 /// Whether `how` files the line as written: rows with no `--as` texts.
