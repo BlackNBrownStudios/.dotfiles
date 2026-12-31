@@ -94,6 +94,14 @@ pub const TILES: &[(&str, &str)] = &[
     // Queue's running and on-a-PR picks.
     ("all", "ALL"),
     ("stuck", "STUCK"),
+    // Reports' unread past the stream's week.
+    ("moved", "MOVED TO ARCHIVE"),
+    // Projects' Ladder: the stage gate, the filer and the kinds it files.
+    ("gate", "GATE"),
+    ("filer", "FILER"),
+    ("kinds", "KINDS"),
+    // Runners' sentinel watches that tripped.
+    ("tripped", "TRIPPED"),
 ];
 
 /// The label of the [`TILES`] entry `key`. A key that is not there is a typo in the caller, so

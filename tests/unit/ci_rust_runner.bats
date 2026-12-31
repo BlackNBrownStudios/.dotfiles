@@ -19,6 +19,15 @@ setup() {
   assert_line "rust $RUST_RUNNER"
   run off_pool "$WF"
   assert_output ''
+  # The lint part is hosted, so it has no job container and loads the image itself.
+  run grep -cxF "      image: \${{ matrix.part != 'lint' && needs.image.outputs.full-image || '' }}" "$WF"
+  assert_output 1
+  run grep -cxF "      - if: matrix.part == 'lint' || needs.image.outputs.full-image == ''" "$WF"
+  assert_output 1
+  # Negative control: the lint part back on the set is not the runner this file pins.
+  sed "s/fromJSON(matrix.part != 'lint' && needs.image/fromJSON(needs.image/" "$WF" >"$BATS_TEST_TMPDIR/lintpod.yml"
+  run off_pool "$BATS_TEST_TMPDIR/lintpod.yml"
+  assert_line 'rust'
   # Negative controls: the rust job back on the 1-core pool is not on the set, and one that falls back
   # to the pool with no image in the registry is named.
   sed '/^  rust:$/,/^  [a-z]/ s/^    runs-on: .*rust-pod.*$/    runs-on: *pool/' "$WF" >"$BATS_TEST_TMPDIR/back.yml"

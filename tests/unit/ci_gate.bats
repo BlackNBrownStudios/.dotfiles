@@ -558,7 +558,7 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust chosen' 'ui full')"
   # The fail-before kind is picked once, in the image job's fix step: editors, or rust when a changed file reads NOTES_BIN or needs the toolchain. The fail-before job and the base's seed take it from there.
   run grep -cF 'fixkind=editors' "$WF"
   assert_output 1
@@ -566,6 +566,9 @@ kinds() {
   assert_output 1
   run grep -cE "TEST_IMAGE_KIND: \\$\\{\\{ (needs\\.image\\.outputs\\.fail-before-kind|steps\\.fix\\.outputs\\.kind) \\}\\}" "$WF"
   assert_output 2
+  # The rust job's lint part needs the toolchain alone, its other parts the phone harness's chromium too.
+  run grep -cF "TEST_IMAGE_KIND: \${{ matrix.part == 'lint' && 'rust' || 'full' }}" "$WF"
+  assert_output 1
   # Each branch is a Dockerfile stage, so a typo cannot hide behind the "chosen" label.
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_output 2

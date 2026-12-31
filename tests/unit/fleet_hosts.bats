@@ -525,8 +525,6 @@ wp_main'"
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
-  # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local o="$SANDBOX/origin.git" w="$HOME/.worktrees/r-agent-1" gitc=(git -c user.email=t@t -c user.name=t)
   git init -q --bare "$o"
@@ -575,8 +573,6 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 @test "wp_main builds its rows in WP_ROW_SHARDS shards at once, in the panel's order (ar-8353)" {
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local i
@@ -637,8 +633,6 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
-  # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local w="$SANDBOX/r" g=(git -C "$SANDBOX/r" -c user.email=t@t -c user.name=t)
   git init -q --bare "$SANDBOX/fj.git"
@@ -659,8 +653,6 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 @test "wp_git in a submodule: a pin behind origin/master that the superproject pins counts ahead 0 (ar-2445)" {
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   load '../helpers/submodule'
