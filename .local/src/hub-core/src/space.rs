@@ -5,7 +5,7 @@
 //! cadence); this module adds what `notes` does not own, the project's open asks (agent-ask's
 //! store, read in process) and live queue items (`agent-queue`), and says the words. A source
 //! that fails is named in `errors` and the rest of the space still shows. Field list: notes-cli
-//! README, "The project page".
+//! docs/projects.md, "The JSON readers".
 
 use serde::{Deserialize, Deserializer, Serialize};
 

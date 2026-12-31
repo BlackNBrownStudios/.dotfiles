@@ -5,7 +5,7 @@
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
 //! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
-//! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
+//! `lane_runs` (crate::lane_runs) is the run-log fold, shared with fleet-dispatch's rollup.
 
 use super::board;
 use super::items::{canon, itemkey, landed as is_landed, prkeys, sids};

@@ -33,11 +33,7 @@ impl Pass {
             .filter(|r| field(r, "project") == p)
             .map(|r| key(field(r, "owner"), field(r, "raw")))
             .collect();
-        let read = std::fs::read_to_string(cache);
-        let text = read.or_else(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Ok(String::new()),
-            _ => Err(e),
-        })?;
+        let text = agent_core::files::read_or_empty(cache)?;
         let kept: Vec<Value> = text
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())

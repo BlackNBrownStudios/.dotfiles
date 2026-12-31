@@ -2,7 +2,7 @@
 //! for agent-web's Board tab and the hub TUI's. `notes` is the sheets' only writer, so this
 //! module never opens a sheet: it reads the feed through a `Runner` and writes with
 //! `notes ptask ... --exact`, which matches the row's raw line byte for byte and writes nothing
-//! when the row changed since the read (design: notes-cli README, "The task feed").
+//! when the row changed since the read (design: notes-cli docs/feed.md).
 
 use serde::{Deserialize, Serialize};
 
@@ -352,7 +352,7 @@ impl Row {
         (section_order(self.section_id.as_deref()), self.rank)
     }
 
-    /// Who does the row: its `#owner/` tag, else the human (notes-cli README, "The task row",
+    /// Who does the row: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task row",
     /// owner). The `mine` and `open` chips and the OWNER column read this.
     pub fn who(&self) -> &str {
         self.owner.as_deref().unwrap_or_default()
@@ -537,10 +537,6 @@ impl crate::table::Row for Row {
             "its project is off or a draft: not on the board, back when the project is on",
         ),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
-        (ON_HUMAN, crate::vocab::Level::Warn),
-        (STUCK, crate::vocab::Level::Warn),
-    ];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
         "source",
@@ -702,6 +698,10 @@ impl crate::table::Row for Row {
             "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }
+    }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        matches!(chip, ON_HUMAN | STUCK).then_some(crate::vocab::Level::Warn)
     }
 }
 
@@ -1445,8 +1445,8 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, candidate_row, finished, preset, queue_row, stage_counts, stage_of, with_queue, Sources,
-    ACTIVE, LABELS, PRESET_STAGES, SOURCED,
+    all, candidate_row, finished, preset, queue_counts, queue_row, stage_counts, stage_of,
+    with_queue, Sources, ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;
