@@ -81,8 +81,8 @@ pub(super) struct Base {
 /// repo than `cwd`: the head is a commit of the PR's repo, and a validate item lands the PR from its
 /// worktree. None for an item that is not stacked. Exit 1, and the item stays queued, when the head
 /// cannot be read, and 2 when no checkout here holds that PR's repo, which a run pass holds before a
-/// start (own_checkout_why), or when a worker (`host`) would start a stack on another repo's PR, whose
-/// checkout is a path here (route.rs stacked_elsewhere). A worker's `wt new --base` cuts from the head
+/// start (own_checkout_why), or when a worker (`host`) would start a stack this machine cannot prove is
+/// on a PR of `cwd`'s own repo (own_repo_stack, which placement reads too). A worker's `wt new --base` cuts from the head
 /// read here. Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was cut in its
 /// project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 pub(super) fn stack_base(
@@ -102,10 +102,10 @@ pub(super) fn stack_base(
         let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
         return Err((2, format!("{stacked}, and this machine has no checkout of {repo} to cut its worktree in; it stays queued")));
     };
-    let moved = matches!((repo_key(&dir), repo_key(cwd)), (Some(a), Some(b)) if a != b);
-    if moved && !host.is_empty() {
-        return Err((2, format!("{stacked}, whose checkout {dir} is another repo than {cwd}; start it here, without --host")));
+    if !host.is_empty() && !own_repo_stack(pr, project, cwd) {
+        return Err((2, format!("{stacked}, which this machine cannot prove is of {cwd}'s own repo; start it here, without --host")));
     }
+    let moved = matches!((repo_key(&dir), repo_key(cwd)), (Some(a), Some(b)) if a != b);
     let head = sys::forge_pr(&["view", pr, &dir, "headRefOid", ".headRefOid"], true);
     let sha = head.out.trim_end_matches('\n').to_string();
     if !head.ok() || sha.is_empty() {
@@ -138,6 +138,24 @@ pub(super) fn stack_dir(pr: &str, project: &str, cwd: &str) -> Option<String> {
     }
     let holds = repo_of(pr).is_none_or(|repo| holds_repo(&remote_urls(cwd), &repo));
     holds.then(String::new)
+}
+
+/// Whether open PR `pr` is provably of checkout `cwd`'s own repo, so a worker's clone of it can cut the
+/// PR head: the checkout stack_dir finds for it shares `cwd`'s git common dir, or it is `cwd` and a
+/// remote of `cwd` names the PR's repo. A `cwd` not on this machine, or with no remote URL, proves
+/// nothing, where stack_dir lets one stand in. The one test placement (route.rs stacked_elsewhere)
+/// and a start on a worker (stack_base) share, so the two cannot disagree (ar-11821).
+pub(super) fn own_repo_stack(pr: &str, project: &str, cwd: &str) -> bool {
+    match stack_dir(pr, project, cwd) {
+        None => false,
+        Some(d) if d.is_empty() => names_repo(&remote_urls(cwd), pr),
+        Some(d) => matches!((repo_key(&d), repo_key(cwd)), (Some(a), Some(b)) if a == b),
+    }
+}
+
+/// Whether a remote URL names the repo of full ref `pr`; no URL names none.
+fn names_repo(urls: &[String], pr: &str) -> bool {
+    !urls.is_empty() && repo_of(pr).is_some_and(|r| holds_repo(urls, &r))
 }
 
 /// The repo name, lowercase, of a full `<owner>/<repo>#<N>` ref; None for a shorter one.
@@ -240,6 +258,18 @@ mod tests {
         assert!(holds_repo(&urls, ".dotfiles"));
         assert!(!holds_repo(&urls, "dotfiles"));
         assert!(holds_repo(&[], "core-harness"));
+    }
+
+    #[test]
+    fn only_a_remote_naming_the_pr_s_repo_proves_a_stack_its_own() {
+        let urls = vec!["git@github.com:O/Game.git".to_string()];
+        assert!(names_repo(&urls, "o/game#7"));
+        // NEGATIVE CONTROL: another repo, a short ref, or no URL at all proves nothing (ar-11821).
+        assert!(!names_repo(&urls, "o/other#7"));
+        assert!(!names_repo(&urls, "game#7"));
+        assert!(!names_repo(&[], "o/game#7"));
+        // A checkout not on this machine is no proof, though stack_dir lets it hold the PR.
+        assert!(!own_repo_stack("o/game#7", "p", "/no/such/checkout"));
     }
 
     #[test]

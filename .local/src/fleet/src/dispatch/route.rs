@@ -21,7 +21,7 @@ use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
 use super::routing::{agent, Pass, Router};
-use super::stack::stack_dir;
+use super::stack::{own_repo_stack, stack_dir};
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
 use crate::call::{emit, say, Call};
@@ -34,9 +34,8 @@ use std::path::Path;
 /// What a `local` machine's share loses, so it ranks below every other.
 const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 
-/// stack.rs `stack_dir` over the PR, the item's project and the checkout: the checkout of the PR's
-/// repo (empty: that checkout itself), None when no checkout here holds it.
-type StackDir = Box<dyn Fn(&str, &str, &str) -> Option<String>>;
+/// Whether a checkout holds a PR's repo: the PR, the item's project and the checkout.
+type HoldsPr = Box<dyn Fn(&str, &str, &str) -> bool>;
 
 /// Everything a placement reads.
 pub(super) struct Placer {
@@ -52,8 +51,10 @@ pub(super) struct Placer {
     lanes: Box<dyn Fn(&str) -> Value>,
     /// Whether this machine's gh token holds the workflow scope.
     scope: Box<dyn Fn() -> bool>,
-    /// Where this machine holds the checkout an open PR's worktree is cut from.
-    stack_dir: StackDir,
+    /// Whether this machine holds a checkout an open PR's worktree can be cut from.
+    holds_pr: HoldsPr,
+    /// Whether the PR is provably of the checkout's own repo (stack.rs own_repo_stack).
+    own_repo: HoldsPr,
 }
 
 /// Why a machine (empty: this one) cannot push the item's change: it is tagged needs:workflow-scope
@@ -133,7 +134,8 @@ impl Placer {
             lanes: Box::new(lanes()),
             lease: Lease::load(),
             scope: Box::new(worker::workflow_scope_held),
-            stack_dir: Box::new(stack_dir),
+            holds_pr: Box::new(|pr, project, dir| stack_dir(pr, project, dir).is_some()),
+            own_repo: Box::new(own_repo_stack),
             router,
             pass: Pass::load(),
             t,
@@ -195,7 +197,7 @@ impl Placer {
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     pub(super) fn own_checkout_why(&self) -> Option<String> {
-        checkout_why(&self.it, &self.dir, &*self.stack_dir)
+        checkout_why(&self.it, &self.dir, &*self.holds_pr)
     }
 
     /// Whether the item is stacked on an open PR whose repo is not the checkout its project maps:
@@ -206,9 +208,7 @@ impl Placer {
     /// started normal items (ar-11821).
     pub(super) fn stacked_elsewhere(&self) -> bool {
         let pr = stacked_pr(&self.it);
-        !pr.is_empty()
-            && !matches!((self.stack_dir)(&pr, &project(&self.it), &self.dir),
-                Some(d) if d.is_empty() || d == self.dir)
+        !pr.is_empty() && !(self.own_repo)(&pr, &project(&self.it), &self.dir)
     }
 
     pub(super) fn workflow_scope_why(&self, host: &str) -> Option<String> {
@@ -509,12 +509,12 @@ fn stacked_pr(it: &Value) -> String {
         .to_string()
 }
 
-/// own_checkout_why for item `it` whose project maps checkout `dir`; `stack_dir` says where a
+/// own_checkout_why for item `it` whose project maps checkout `dir`; `holds_pr` says whether a
 /// checkout here holds the open PR the item is stacked on.
 fn checkout_why(
     it: &Value,
     dir: &str,
-    stack_dir: &dyn Fn(&str, &str, &str) -> Option<String>,
+    holds_pr: &dyn Fn(&str, &str, &str) -> bool,
 ) -> Option<String> {
     if dir.is_empty() {
         return None;
@@ -523,7 +523,7 @@ fn checkout_why(
         return Some(format!("this machine has no checkout of {dir}"));
     }
     let pr = stacked_pr(it);
-    if pr.is_empty() || stack_dir(&pr, &project(it), dir).is_some() {
+    if pr.is_empty() || holds_pr(&pr, &project(it), dir) {
         return None;
     }
     let (repo, n) = sys::split_ref(&pr);
@@ -536,7 +536,9 @@ fn checkout_why(
 /// alone (no route table): what the `checkout` gate held it on, for the starved page.
 pub(super) fn here_checkout_why(it: &Value, map: &Value) -> Option<String> {
     let dir = super::trainee_gate::repo_path(map, &project(it));
-    checkout_why(it, &dir, &stack_dir)
+    checkout_why(it, &dir, &|pr, project, dir| {
+        stack_dir(pr, project, dir).is_some()
+    })
 }
 
 fn project(it: &Value) -> String {
@@ -623,7 +625,8 @@ pub(super) mod tests {
             cached: Value::Null,
             lanes: Box::new(|_| Value::Null),
             scope: Box::new(|| true),
-            stack_dir: Box::new(|_, _, _| Some(String::new())),
+            holds_pr: Box::new(|_, _, _| true),
+            own_repo: Box::new(|_, _, _| true),
         }
     }
 
@@ -674,17 +677,18 @@ pub(super) mod tests {
 
     #[test]
     fn a_stack_on_a_pr_of_its_own_repo_goes_to_a_worker_and_one_of_another_repo_stays_here() {
-        let stacked = |at: Option<&'static str>| {
+        let stacked = |own: bool| {
             let mut p = placer(r#"{"stacked_on":"x=o/r#1"}"#);
-            p.stack_dir = Box::new(move |_, _, _| at.map(String::from));
+            p.own_repo = Box::new(move |pr, _, dir| {
+                assert_eq!((pr, dir), ("o/r#1", "/r/dot"));
+                own
+            });
             p.host_agent()
         };
-        // Its own checkout holds the PR, as `cwd` or as the dir the map names for it (ar-11821).
-        assert_eq!(stacked(Some("")), Some("claude".into()));
-        assert_eq!(stacked(Some("/r/dot")), Some("claude".into()));
-        // NEGATIVE CONTROL: another repo's checkout, or none here, keeps it on this machine.
-        assert_eq!(stacked(Some("/r/other")), None);
-        assert_eq!(stacked(None), None);
+        // Its own checkout provably holds the PR (ar-11821).
+        assert_eq!(stacked(true), Some("claude".into()));
+        // NEGATIVE CONTROL: another repo's PR, or one it cannot tell, keeps it on this machine.
+        assert_eq!(stacked(false), None);
     }
 
     #[test]
@@ -753,7 +757,7 @@ pub(super) mod tests {
         let mut p = placer(r#"{"stacked_on":"ar-1=o/other#49"}"#);
         p.dir = env!("CARGO_MANIFEST_DIR").into();
         assert_eq!(p.own_checkout_why(), None);
-        p.stack_dir = Box::new(|pr, _, _| (pr != "o/other#49").then(String::new));
+        p.holds_pr = Box::new(|pr, _, _| pr != "o/other#49");
         assert_eq!(
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of o/other, whose open PR #49 it is stacked on"
