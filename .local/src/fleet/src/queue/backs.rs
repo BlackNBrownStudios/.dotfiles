@@ -43,9 +43,9 @@ pub(super) fn requeue_pairs(
 }
 
 /// The class a requeue records (`requeue_cause:`): its --cause, else `deferred` behind an at: hold still ahead
-/// (deferred_cause) or an after: prerequisite still open (`after_open`, hold.rs first_open; ucp-5031 went back
-/// behind ucp-5030, ar-12957), else its --end, else `hand` for the human's own, else `unclassed`: no class, the
-/// counted defect (fleet-bench repeat_starts_unclassed).
+/// or an after: prerequisite still open (deferred_cause, the one test the lane outcome reads too), else its
+/// --end, else `hand` for the human's own, else `unclassed`: no class, the counted defect (fleet-bench
+/// repeat_starts_unclassed).
 fn requeue_class(
     m: &Move,
     f: &Path,
@@ -54,13 +54,10 @@ fn requeue_class(
     human: bool,
 ) -> String {
     // The move stamps queued: now, so an at: hold reads from now, as the lane outcome after the move reads it.
-    let tags = store::field(f, "tags");
-    let cause = deferred_cause(&m.to, &m.cause, &tags, now, now);
-    let after = store::field(f, "after");
+    let (tags, after) = (store::field(f, "tags"), store::field(f, "after"));
+    let cause = deferred_cause(&m.to, &m.cause, &tags, now, now, &after, after_open);
     let class = if !cause.is_empty() {
         cause
-    } else if !after.is_empty() && after_open(&after) {
-        "deferred"
     } else if !m.end.is_empty() {
         m.end.as_str()
     } else if human {
