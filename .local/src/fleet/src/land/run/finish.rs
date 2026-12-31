@@ -155,11 +155,7 @@ impl Land {
             "DOTFILES_AUTOPULL",
             &format!("{}/dotfiles-autopull", self.c.land_bin),
         );
-        let from = if self.cut_from.is_empty() {
-            "."
-        } else {
-            &self.cut_from
-        };
+        let from = self.cut_from().unwrap_or(".");
         let (_, out, _) = run(Command::new(tool).args(["--now", from, "--bg"]));
         for l in out.lines() {
             println!("live: {l}");
