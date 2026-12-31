@@ -712,8 +712,13 @@ impl<'a> Run<'a> {
         };
         let pepic = planfile::epic(self.n, &self.planf).unwrap_or_default();
         let heading = plans::heading(&plans::read(&self.planf).unwrap_or_default());
-        let rows = self.rows.clone();
-        for r in rows.iter().filter(|r| !self.epic_held || self.kept(r)) {
+        let rows: Vec<Row> = self
+            .rows
+            .iter()
+            .filter(|r| !self.epic_held || self.kept(r))
+            .cloned()
+            .collect();
+        for r in &rows {
             self.queue_row(r, &mut t, &pepic, heading.as_deref())?;
         }
         if self.epic_held {
