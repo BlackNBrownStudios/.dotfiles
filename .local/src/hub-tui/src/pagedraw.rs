@@ -276,6 +276,18 @@ impl Draw<'_> {
             }
             Part::Table(t) => self.table(t, out),
             Part::Chart(c) => self.chart(c, out),
+            // Kept as written: each line on its own, wrapped to the pane, never clipped.
+            Part::Pre { text } => {
+                for l in text.lines() {
+                    out.extend(crate::projtab::wrapped(
+                        "  ",
+                        l,
+                        ratatui::style::Style::default(),
+                        self.p,
+                        self.w,
+                    ));
+                }
+            }
             Part::Fold { fold, name, parts } => {
                 let (mark, keys) = self.fold_keys(Some(fold));
                 out.push(self.line(vec![

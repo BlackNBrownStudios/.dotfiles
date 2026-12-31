@@ -33,6 +33,7 @@ use crate::jobs::{self, Job, State};
 use crate::table::{Row, Summary, Val, View};
 
 mod lists;
+pub mod page;
 pub mod runner;
 pub mod who;
 

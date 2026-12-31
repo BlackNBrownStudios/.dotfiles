@@ -672,7 +672,7 @@ fn the_fleet_keys_query_the_table_and_esc_clears_them() {
     a.handle(ch('/'));
     a.handle(ch('z'));
     a.handle(key(KeyCode::Enter));
-    assert!(screen(&mut a, 160, 40).contains("No runner matches"));
+    assert!(screen(&mut a, 160, 40).contains("no row matches"));
     a.handle(key(KeyCode::Esc));
     assert!(a.fleet_table.is_default());
     assert!(screen(&mut a, 160, 40).contains("dream"));
@@ -711,7 +711,7 @@ fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
     let s = screen(&mut a, 160, 40);
     let bar = s.lines().next().unwrap();
     assert!(bar.contains("6 Sessions") && !bar.contains("Fleet"), "{s}");
-    assert!(s.contains("RUNNERS  3 of 3 rows"), "{s}");
+    assert!(s.contains("RUNNERS (3)"), "{s}");
     assert!(
         !s.contains("WHERE THE TOKENS GO"),
         "tokens are Costs' now\n{s}"

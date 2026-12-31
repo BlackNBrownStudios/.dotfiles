@@ -518,16 +518,12 @@ impl App {
             // Runners: the runners' table, or one runner's page, under the strip.
             "runners" => {
                 let (mut l, at) = match (&self.fleet_page, &self.fleet) {
-                    (Some(name), _) => (
-                        fleettab::runner_page(name, self.fleet_runner.as_ref(), self.p, now, w),
-                        vec![],
-                    ),
+                    (Some(name), _) => match &self.fleet_runner {
+                        None => self.reading(name),
+                        Some(r) => fleettab::runner(r.as_ref(), self.p, now, w),
+                    },
                     (None, None) => self.reading("the runners"),
-                    (None, Some(f)) => {
-                        let (l, sel) = fleettab::page(f, &self.fleet_table, self.p, now, w);
-                        let row = sel.map(|at| (crate::datatable::ROW, at));
-                        (l, [("fleet", 0)].into_iter().chain(row).collect())
-                    }
+                    (None, Some(f)) => fleettab::runners(f, &self.fleet_table, self.p, now, w),
                 };
                 // Every line the page names sits one lower, under the strip.
                 l.insert(0, self.sessions_strip(w));

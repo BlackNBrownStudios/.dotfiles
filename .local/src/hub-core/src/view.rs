@@ -164,6 +164,11 @@ pub enum Part {
     /// A dialog the page's head opens: fields posting one action-table row. The web draws it;
     /// the terminal has keys and draws none.
     Form(Box<Form>),
+    /// Text kept as its author wrote it, line breaks and spacing too (a runner's prompt files):
+    /// the web draws it preformatted, the terminal wraps each line to the pane.
+    Pre {
+        text: String,
+    },
 }
 
 /// A dialog and the action-table row (`action`) its fields are the params of, so the row checks
