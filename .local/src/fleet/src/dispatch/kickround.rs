@@ -8,7 +8,7 @@
 //! (`route_env`), as route_store handed both to a child: the op's own function, never a second copy.
 
 use super::kickcycle::{item_skip, kick_yields, start_item_prep, trainee_load};
-use super::kicklaunch::{launch_early, Launch};
+use super::kicklaunch::{abandon_early, launch_early, Launch};
 use super::kickpace::{acct_room, acct_rows, fill_own_row, gate, load_gateway_down, machine_why};
 use super::pass::{room_flush, settle};
 use super::reap::oom_ask;
@@ -558,6 +558,9 @@ pub fn round_picks(pass: &mut Pass) -> Result<i32, String> {
     pass.round.picks.clear();
     pass.round.early.clear();
     let rc = picks_loop(pass);
+    if rc.is_err() {
+        abandon_early(pass);
+    }
     pass.round.acct_pending = pending_acct; // CLAUDE_ACCT_PENDING is `local -x`: gone with the round
     pass.pace.start_pending = pending;
     pass.pace.pick_acct_rows = rows;

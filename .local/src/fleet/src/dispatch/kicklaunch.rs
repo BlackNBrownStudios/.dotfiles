@@ -370,7 +370,10 @@ pub(super) fn launch_early(pass: &mut Pass, i: usize) -> Result<(), String> {
     if !pass.round.picks[i].host.is_empty() {
         return Ok(());
     }
-    let untrusted = pass.run.started == 0 && !launch_trusted(pass);
+    fleet_base::signals::stop_if_caught(); // a step edge for a TERM, as launch_wave has
+                                           // Untrusted until a start has worked this pass: a worker pick placed later may sit on a host whose last
+                                           // launch failed, which launch_trusted reads once the whole round is placed.
+    let untrusted = pass.run.started == 0;
     if pass.round.early.len() >= wave_size(usize::MAX, untrusted, pass.round.fails, fail_run()) {
         return Ok(());
     }
@@ -388,6 +391,17 @@ pub(super) fn launch_early(pass: &mut Pass, i: usize) -> Result<(), String> {
     let launch = start_item_launch(pass, i, &dir, &input, &env, &today);
     pass.round.early.push(launch);
     Ok(())
+}
+
+/// A pick phase that ended in an error leaves its early launches running with no wave to finish them: wait
+/// them out and drop the round's scratch dir, so no child is left unreaped.
+pub(super) fn abandon_early(pass: &mut Pass) {
+    for mut l in pass.round.early.drain(..) {
+        l.reap();
+    }
+    if let Some(dir) = pass.round.early_dir.take() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// The round's live picks, the local ones first: a worker pick waits on the push (push_wait).
