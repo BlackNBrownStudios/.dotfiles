@@ -336,7 +336,6 @@ pub fn pick_stop(pass: &mut Pass) -> Result<(), String> {
         no_room: &pass.run.no_room,
         no_route: &no_route,
         started: r.n,
-        quiet: r.floor_quiet,
         full: r.pick_full,
         falls: r.held_falls_through,
     });
