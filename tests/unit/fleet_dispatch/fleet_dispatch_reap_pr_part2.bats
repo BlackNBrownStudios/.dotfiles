@@ -128,7 +128,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h2 fix"
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   promote_back
-  fix_ended "$h2" PASS; run cmd_reap
+  fix_ended "$h2" PASS; reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
   # its lander carries the stamp written out, so the hub reads its owners as this pass did
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h2 fix"
@@ -176,7 +176,7 @@ load 'fleet_dispatch_reap_pr'
   assert_line --index 0 '/fix-ci o/game#12'
   # green again and the lander ended without landing, twice: one ask its row waits on, no row filed, then quiet
   fix_ended "$h2" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 222222222222, try 2 of 2)'
   fix_ended "$h2" PASS
   run cmd_reap

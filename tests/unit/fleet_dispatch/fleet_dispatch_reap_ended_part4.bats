@@ -231,8 +231,8 @@ case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq
   refute_output --partial 'rerun queue item'
   assert_not_called 'gh run rerun'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '.rerun_tries // ""')" ''
-  # NEGATIVE CONTROL: the live read agrees with the prefetch, so the green PR gets its lander.
-  printf 'OPEN - %s PASS\nOPEN - %s PASS\n' "$h2" "$h2" > "$NOTES_FIXTURE/pr.seq"
+  # NEGATIVE CONTROL: the live read agrees with the prefetch, so the green PR gets its lander (two reaps, two reads each).
+  printf 'OPEN - %s PASS\n' "$h2" "$h2" "$h2" "$h2" > "$NOTES_FIXTURE/pr.seq"
   reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
 }
