@@ -24,6 +24,9 @@ pub(super) struct Gone {
     fns: Vec<String>,
 }
 
+/// Directories that hold tools rather than name one: a deleted file's tool is a directory below them.
+const ROOTS: [&str; 4] = ["src", "bin", "lib", "skills"];
+
 /// Directories whose `.md` files are fixtures or build output, not docs.
 const NOT_DOCS: [&str; 4] = ["fixtures", "target", "node_modules", "vendor"];
 
@@ -179,7 +182,8 @@ fn lost_files(public: &Path, private: &Path, paths: &[String]) -> Gate<Vec<Strin
 }
 
 /// The names a doc writes for the deleted file PATH: the path, its tail from its tool's directory (the nearest
-/// [`distinct`] one: `skill-drift/lib/run.sh`), and its file name when the stem is the tool's own coinage
+/// [`distinct`] one below the root, `skill-drift/lib/run.sh`; else the first below the root dirs, `harvest/rows.py`),
+/// and its file name when the stem is the tool's own coinage
 /// (`canary_return.py`, never `run.sh` or `mod.rs`, which other tools and other repos also have). A tail or a file name
 /// counts only when no file in LEFT, the files both trees still have, ends in it.
 fn names_of(path: &str, left: &[&str]) -> Vec<String> {
@@ -190,7 +194,17 @@ fn names_of(path: &str, left: &[&str]) -> Vec<String> {
     let mut out = vec![path.to_string()];
     let parts: Vec<&str> = path.split('/').collect();
     let file = parts[parts.len() - 1];
-    if let Some(i) = parts[..parts.len() - 1].iter().rposition(|d| distinct(d)) {
+    let dirs = &parts[..parts.len() - 1];
+    let root = dirs
+        .iter()
+        .take_while(|d| ROOTS.contains(d) || d.starts_with('.'))
+        .count();
+    let tool = dirs[root..]
+        .iter()
+        .rposition(|d| distinct(d))
+        .map(|i| root + i)
+        .or((root < dirs.len()).then_some(root));
+    if let Some(i) = tool {
         let tail = parts[i..].join("/");
         if tail != path && !taken(&tail) {
             out.push(tail);
@@ -345,14 +359,30 @@ mod tests {
         );
         assert_eq!(
             names_of(".local/src/x/canary_return.py", &left),
-            vec![".local/src/x/canary_return.py", "canary_return.py"]
+            vec![
+                ".local/src/x/canary_return.py",
+                "x/canary_return.py",
+                "canary_return.py"
+            ]
+        );
+        // Review of ar-12879: a plain tool dir still names its file.
+        assert_eq!(
+            names_of(".local/src/harvest/rows.py", &left),
+            vec![".local/src/harvest/rows.py", "harvest/rows.py"]
+        );
+        assert_eq!(
+            names_of(".local/bin/run.sh", &left),
+            vec![".local/bin/run.sh"]
         );
         assert_eq!(
             names_of(
                 ".local/src/x/lib/canary_return.py",
                 &[".config/y/canary_return.py"]
             ),
-            vec![".local/src/x/lib/canary_return.py"]
+            vec![
+                ".local/src/x/lib/canary_return.py",
+                "x/lib/canary_return.py"
+            ]
         );
         assert_eq!(
             names_of(
