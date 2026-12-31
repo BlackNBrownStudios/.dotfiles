@@ -305,9 +305,9 @@ function renderRunner(el) {
   const about = shownFull(r.description);
   if (about) h += `<div class="muted c1 wide" title="${esc(about)}">${esc(about)}</div>`;
   // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
-  const verbs = ["oneshot", "persistent"].includes(g.kind || "oneshot") ? ["runner-run", "runner-stop", "runner-restart"] : [];
+  const verbs = ["oneshot", "persistent"].includes(g.kind) ? ["runner-run", "runner-stop", "runner-restart"] : [];
   h += `<div class="ovbar">${actBar(`runner:${r.name}`, [...verbs, "runners-reload"], verbs.length ? { target: r.name } : {}, refreshRunner)}</div>`;
-  const state = r.state === "running" ? `since ${when(r.running_since)}` : r.enabled ? "" : "disabled in its conf";
+  const state = r.state === "running" ? `since ${when(r.running_since)}` : "";
   const detail = r.status.detail || "";
   h += `<div class="kb-tiles roomy">` +
     tile(TILE_WORD.state, esc(pillWord(r.state)), r.state === "running" ? "var(--b-working)" : r.state === "off" ? "var(--b-parked)" : "var(--c1)", state) +

@@ -8,7 +8,7 @@
 //! - when each came in and why it stayed: the chain event log, through `intake_trace`
 //! - kept answers: `notes inbox-triage --report --json`, worded by the triager (`says`)
 //! - inbox switches: `notes projects --switches`, a project at `inbox off` is left by every sweep
-//! - the runner: `inbox-triage` in `agentctl list --json`
+//! - the runner: `inbox-triage`'s switch (`fleet::switches`)
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -16,8 +16,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::display::{Notes, Shown};
-use crate::gateway::Conf;
-use crate::intake::{json, run, RUNNERS};
+use crate::intake::{json, run};
 use crate::intake_trace::{self, DAYS_MAX};
 use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
@@ -142,7 +141,7 @@ pub struct Inbox {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub lines: Vec<Line>,
-    /// The inbox-triage runner's live switch (`agentctl list --json`: the settings override over its
+    /// The inbox-triage runner's live switch (`fleet::switches`: the settings override over its
     /// conf), none when that could not be read.
     pub runner_on: Option<bool>,
     /// The projects a line may move to, the board's own.
@@ -287,6 +286,14 @@ fn board(
 }
 
 pub fn read(runner: &dyn Runner) -> Review {
+    read_with(
+        runner,
+        crate::fleet::switches(&crate::fleet::Paths::from_env(), RUNNER),
+    )
+}
+
+/// `read`, with the triager's switch given.
+fn read_with(runner: &dyn Runner, switches: Result<Vec<(String, bool)>, String>) -> Review {
     let mut r = Review::default();
     let off = run(runner, SWITCHES)
         .map(|o| inbox_off(&o))
@@ -305,8 +312,8 @@ pub fn read(runner: &dyn Runner) -> Review {
         Ok(kept) => join(&mut r.lines, kept),
         Err(e) => r.errors.note(&e),
     }
-    match run(runner, RUNNERS).and_then(|o| json::<Vec<Conf>>(RUNNERS, &o)) {
-        Ok(confs) => r.runner_on = confs.iter().find(|c| c.runner == RUNNER).map(|c| c.enabled),
+    match switches {
+        Ok(on) => r.runner_on = on.iter().find(|(n, _)| n == RUNNER).map(|(_, on)| *on),
         Err(e) => r.errors.note(&e),
     }
     r
@@ -405,16 +412,15 @@ mod tests {
             ("notes board --json", Ok(BOARD)),
             ("notes log --days 7 --json", Ok(LOG)),
             ("notes inbox-triage --report --json", report),
-            (
-                "agentctl list --json",
-                Ok(r#"[{"name":"dream","enabled":true},{"name":"inbox-triage","enabled":false}]"#),
-            ),
         ]
     }
 
     #[test]
     fn every_waiting_line_is_a_row_with_its_source_age_why_and_kept_answer() {
-        let r = read(&fake(&all_readers(Ok(KEPT))));
+        let r = read_with(
+            &fake(&all_readers(Ok(KEPT))),
+            Ok(vec![(RUNNER.into(), false)]),
+        );
         // agent-web keeps the review across a restart, so it reads back whole.
         crate::assert_reads_back(&r);
         assert_eq!(r.errors, Vec::<Shown>::new());
@@ -472,7 +478,10 @@ mod tests {
 
     #[test]
     fn a_project_line_names_the_sheet_its_drop_takes_it_from() {
-        let r = read(&fake(&all_readers(Ok(KEPT))));
+        let r = read_with(
+            &fake(&all_readers(Ok(KEPT))),
+            Ok(vec![(RUNNER.into(), false)]),
+        );
         assert_eq!(r.lines[3].profile, "home");
         let owners: Vec<Option<&str>> = r.lines.iter().map(|l| l.owner.as_deref()).collect();
         assert_eq!(
@@ -491,7 +500,10 @@ mod tests {
 
     #[test]
     fn each_switch_counts_its_own_profiles_lines_and_the_render_says_why_held() {
-        let r = read(&fake(&all_readers(Ok(KEPT))));
+        let r = read_with(
+            &fake(&all_readers(Ok(KEPT))),
+            Ok(vec![(RUNNER.into(), false)]),
+        );
         let held: Vec<Option<&str>> = r
             .lines
             .iter()
@@ -538,7 +550,10 @@ mod tests {
 
     #[test]
     fn a_report_that_cannot_be_read_says_why_and_the_lines_still_show() {
-        let r = read(&fake(&all_readers(Err("no such command"))));
+        let r = read_with(
+            &fake(&all_readers(Err("no such command"))),
+            Ok(vec![(RUNNER.into(), false)]),
+        );
         assert_eq!(r.errors, ["no such command"]);
         assert_eq!(r.lines.len(), 6);
         assert!(r.lines.iter().all(|l| l.hash.is_none()));
@@ -552,7 +567,7 @@ mod tests {
         let empty = head.trim_end().trim_end_matches(',').to_string() + "}";
         let mut readers = all_readers(Ok("[]"));
         readers[1].1 = Ok(&empty);
-        let r = read(&fake(&readers));
+        let r = read_with(&fake(&readers), Ok(vec![(RUNNER.into(), false)]));
         assert_eq!(r.errors, Vec::<Shown>::new());
         assert!(r.lines.is_empty());
         assert_eq!(

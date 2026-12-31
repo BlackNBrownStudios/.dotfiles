@@ -325,6 +325,12 @@ impl Settings {
         }
     }
 
+    /// `load`, else [`Settings::empty`] when the registry cannot be read: a runner's switch needs
+    /// no registry row, so its override still counts.
+    pub fn load_or_empty(paths: Paths) -> Settings {
+        Settings::load(paths.clone()).unwrap_or_else(|_| Settings::empty(paths))
+    }
+
     /// `load` at the paths the environment names, `repo` the caller's checkout.
     pub fn from_env(repo: &Path) -> Result<Settings, String> {
         Settings::load(Paths::from_env(repo))
@@ -662,6 +668,11 @@ impl Settings {
             Ok(_) => conf_switch(conf),
         }
     }
+
+    /// Whether runner ID is on. A malformed override is off, as agentctl-run refuses the call on one.
+    pub fn runner_on(&self, id: &str, conf: &Path) -> bool {
+        self.runner_enabled(id, conf) == "yes"
+    }
 }
 
 #[cfg(test)]
@@ -899,6 +910,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.runner_enabled("shepherd", &conf), "invalid");
+        assert!(!s.runner_on("shepherd", &conf));
     }
 
     #[test]

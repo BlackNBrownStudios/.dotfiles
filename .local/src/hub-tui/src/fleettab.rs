@@ -751,7 +751,7 @@ fn runner_summary(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'stati
 fn runner_state_line(r: &Runner, p: Palette, now: i64, w: usize) -> Line<'static> {
     let state = match r.running_since {
         Some(t) => format!("running since {}", clock(t, now)),
-        None if !r.enabled => "off, disabled in its conf".into(),
+        None if !r.enabled => "off".into(),
         None => r.state.clone(),
     };
     let next = r.next.map_or("-".into(), |t| clock(t, now));

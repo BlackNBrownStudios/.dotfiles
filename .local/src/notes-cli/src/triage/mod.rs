@@ -594,18 +594,10 @@ fn words(var: &str, default: &str) -> Vec<String> {
 /// Why a call that exited 75 was not made: "off" when the runner's switch
 /// (runner.inbox-triage.ENABLED, agentctl-run's refusal) is not yes, else "budget".
 fn stop_word() -> &'static str {
-    let dir = agent_core::paths::env_path("AGENTCTL_CONF_DIR")
-        .unwrap_or_else(|| agent_core::session::home().join(".config/agentctl/agents"));
-    let conf = dir.join(format!("{NAME}.conf"));
-    let o = run_cmd(
-        Command::new("agent-core")
-            .arg("settings")
-            .arg("runner-enabled")
-            .arg(NAME)
-            .arg(&conf),
-        None,
-    );
-    if o.out.trim() == "yes" {
+    use agent_core::settings::{checkout, Paths, Settings};
+    let paths = Paths::from_env(&checkout(&agent_core::session::home().join(".local")));
+    let conf = agent_core::conf::runner_dir().join(format!("{NAME}.conf"));
+    if Settings::load_or_empty(paths).runner_on(NAME, &conf) {
         "budget"
     } else {
         "off"

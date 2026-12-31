@@ -39,6 +39,7 @@ fn a_conf_names_the_extras_block_its_page_draws() {
         "DETAIL=dispatch-verdicts\n",
         "/home/k",
         Path::new("/st"),
+        true,
     );
     assert_eq!(c.extras_block, "dispatch-verdicts");
 }
@@ -50,11 +51,11 @@ fn a_conf_reads_its_keys_and_defaults_the_rest() {
             "# a comment\nNAME=brief\nLANE=observe\nDESCRIPTION='Morning briefing'\nSCHEDULE='*-*-* 06:45:00'\nINBOX=\"$HOME/.local/state/agentctl/brief\"\n",
             "/home/k",
             Path::new("/st"),
+        true,
         );
     assert_eq!(c.lane, "observe");
     assert_eq!(c.description, "Morning briefing");
     assert_eq!(c.schedule, "*-*-* 06:45:00");
-    assert!(c.enabled, "ENABLED defaults to yes");
     assert_eq!(
         c.inbox,
         PathBuf::from("/home/k/.local/state/agentctl/brief")
@@ -64,12 +65,15 @@ fn a_conf_reads_its_keys_and_defaults_the_rest() {
         !c.instructed(),
         "no SCORE or PROMPT: judge-eval lists no such lane"
     );
-    let lane = |text: &str| parse_conf("j", text, "/home/k", Path::new("/st"));
+    let lane = |text: &str| parse_conf("j", text, "/home/k", Path::new("/st"), true);
     assert!(lane("SCORE=ask-answers\n").instructed());
     let p = lane("PROMPT=\"$HOME/p.md\"\n");
     assert_eq!(p.prompt_path, "/home/k/p.md");
-    let off = parse_conf("x", "ENABLED=no\n", "/home/k", Path::new("/st"));
-    assert!(!off.enabled);
+    let off = parse_conf("x", "ENABLED=yes\n", "/home/k", Path::new("/st"), false);
+    assert!(
+        !off.enabled,
+        "the settings layer's answer, not the conf's line"
+    );
     assert_eq!(
         off.inbox,
         PathBuf::from("/st/x"),
@@ -482,6 +486,7 @@ fn a_conf_names_its_registry_and_its_role_names_what_it_takes_away() {
             "KIND=call\nROLE=observe\nMODEL=sonnet-5-5\nPROMPT=\"$HOME/p/policy.md\"\nEFFECT='writes a verdict'\n",
             "/home/k",
             Path::new("/st"),
+        true,
         );
     assert_eq!(
         (
@@ -722,10 +727,42 @@ fn a_conf_reads_its_tier_and_what_it_oversees() {
         "TIER=1\nOVERSEES=sessions\n",
         "/h",
         Path::new("/st"),
+        true,
     );
     assert_eq!((c.tier, c.oversees.as_str()), (1, "sessions"));
-    let c = parse_conf("dream", "KIND=oneshot\n", "/h", Path::new("/st"));
+    let c = parse_conf("dream", "KIND=oneshot\n", "/h", Path::new("/st"), true);
     assert_eq!((c.tier, c.oversees.as_str()), (2, ""));
+}
+
+#[test]
+fn an_override_turns_a_runner_off_over_its_conf() {
+    let dir = std::env::temp_dir().join(format!("hub-core-switches-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |n: &str, t: &str| std::fs::write(dir.join(n), t).unwrap();
+    put("inbox-triage.conf", "KIND=oneshot\nENABLED=yes\n");
+    put("inbox-size.conf", "KIND=oneshot\nENABLED=no\n");
+    put("dream.conf", "KIND=oneshot\n");
+    let mut paths = Paths::from_env();
+    paths.agents = dir.clone();
+    paths.settings = settings::Paths {
+        registry: dir.join("none.json"),
+        overrides: dir.join("overrides"),
+        repo: dir.clone(),
+        now: 10,
+    };
+    let on = |n: &str, on: bool| (n.to_string(), on);
+    // NEGATIVE CONTROL: with no override the conf's own line decides.
+    assert_eq!(
+        switches(&paths, "inbox-"),
+        Ok(vec![on("inbox-size", false), on("inbox-triage", true)])
+    );
+    put("overrides", "runner.inbox-triage.ENABLED|no|1||me\n");
+    assert_eq!(
+        switches(&paths, "inbox-"),
+        Ok(vec![on("inbox-size", false), on("inbox-triage", false)])
+    );
+    assert_eq!(switches(&paths, "dream"), Ok(vec![on("dream", true)]));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -735,6 +772,7 @@ fn a_conf_reads_its_caller() {
         "KIND=call\nCALLER=dream\n",
         "/h",
         Path::new("/st"),
+        true,
     );
     assert_eq!(c.caller, "dream");
     let w = workers(

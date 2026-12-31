@@ -423,7 +423,8 @@ fn runner_with(
         _ => format!("{}: {e}", path.display()),
     })?;
     let state = &paths.jobs.agentctl;
-    let c = parse_conf(name, &text, &home, state);
+    let on = Settings::load_or_empty(paths.settings.clone()).runner_on(name, &path);
+    let c = parse_conf(name, &text, &home, state, on);
     let keys = kv(&text, &["SENTINEL_WATCHES", "SENTINEL_STATE"], &home);
     let key = |k: &str| keys.get(k).cloned().unwrap_or_default();
     let detail = c.extras_block.clone();
@@ -891,6 +892,12 @@ mod tests {
         }
         let paths = Paths {
             agents: root.join("agents"),
+            settings: agent_core::settings::Paths {
+                registry: root.join("settings.json"),
+                overrides: root.join("overrides"),
+                repo: root.clone(),
+                now: 1,
+            },
             roles: root.join("roles"),
             calls: state.join("calls.jsonl"),
             jobs: jobs::Paths {

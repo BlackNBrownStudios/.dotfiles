@@ -1220,7 +1220,7 @@ pub fn runner_starts(
     }
     let mut errors = vec![];
     let listed = noted(list_timers(runner), "timers", &mut errors);
-    let (confs, e) = fleet::read_confs(&paths.agents, &paths.jobs.agentctl);
+    let (confs, e) = fleet::read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
     tagged(e, "agentctl", &mut errors);
     let confs = confs
         .into_iter()
@@ -1345,7 +1345,7 @@ pub fn read_with(
 
     let (listed, timer_rows, e) = timers;
     errors.extend(e);
-    let (confs, e) = fleet::read_confs(&paths.agents, &paths.jobs.agentctl);
+    let (confs, e) = fleet::read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
     tagged(e, "agentctl", &mut errors);
     let (runs, e) = jobs::agentctl_runs(&paths.jobs, at - WEEK);
     tagged(e, "agentctl", &mut errors);

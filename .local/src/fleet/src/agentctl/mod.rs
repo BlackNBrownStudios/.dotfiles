@@ -60,7 +60,7 @@ impl Env {
             lanes_file,
             skills_dir: path_or("AGENTCTL_SKILLS_DIR", home.join(".claude/skills")),
             commands_dir: path_or("AGENTCTL_COMMANDS_DIR", home.join(".claude/commands")),
-            settings: Settings::load(paths.clone()).unwrap_or_else(|_| Settings::empty(paths)),
+            settings: Settings::load_or_empty(paths),
         }
     }
 

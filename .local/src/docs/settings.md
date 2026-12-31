@@ -84,7 +84,7 @@ Hooks, guards and stop scripts have no settings rows: each always runs, and chan
 
 ## Readers
 
-One reader, `agent_core::settings` (`Settings::get`, `require`, `runner_enabled`, `check`): the fleet tools (claude-acct, fleet-shepherd, agent-ask, `agent-core wake`) read it in process, and the `agent-core settings` verbs serve it to shell (`agent-core settings get KEY`). A window beats the standing override, which beats the row's default.
+One reader, `agent_core::settings` (`Settings::get`, `require`, `runner_enabled`, `check`): the fleet tools (claude-acct, fleet-shepherd, agent-ask, `agent-core wake`), both hubs and `notes inbox-triage` read it in process, and the `agent-core settings` verbs serve it to shell (`agent-core settings get KEY`). A window beats the standing override, which beats the row's default.
 
 ## Runners
 
