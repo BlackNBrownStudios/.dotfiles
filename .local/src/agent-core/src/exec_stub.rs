@@ -32,13 +32,13 @@ pub fn write_exec(path: &Path, body: &str) {
     std::fs::write(path, script(body)).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     loop {
-        match fleet_base::status(
-            Command::new(path)
-                .env(PROBE, "1")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        ) {
+        match Command::new(path)
+            .env(PROBE, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+        {
             Err(e) if e.kind() == ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
             r => {
                 let status = r.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
