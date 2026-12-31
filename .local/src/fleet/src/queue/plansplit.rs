@@ -41,6 +41,46 @@ fn part_of(n: &str, w: &str, now: &str, narrowed: bool) -> bool {
     }
 }
 
+/// What a split row was filed for and its parts no longer leave it: the phases it lost (` and `-joined),
+/// the gates on the rows that carry them, and the parts that have no row yet.
+#[derive(Debug, Default)]
+struct Split {
+    from: String,
+    onto: Vec<String>,
+    rowless: Vec<String>,
+}
+
+/// The [`Split`] of row `id`, filed for `was` and holding `now`, none when no part of `was` went elsewhere.
+fn split_of(id: &str, was: &str, now: &str, parts: &[Part]) -> Option<Split> {
+    let narrowed = !now.is_empty() && now.split_whitespace().all(|n| word_in(was, n));
+    let (mut from, mut s) = (Vec::<&str>::new(), Split::default());
+    for p in parts {
+        for n in p.phases.split_whitespace() {
+            let Some(w) = was
+                .split_whitespace()
+                .find(|w| part_of(n, w, now, narrowed))
+            else {
+                continue;
+            };
+            match &p.row {
+                Some(row) if row == id => continue,
+                Some(row) => {
+                    let tag = format!("after/{row}");
+                    if !s.onto.contains(&tag) {
+                        s.onto.push(tag);
+                    }
+                }
+                None => s.rowless.push(n.to_string()),
+            }
+            if !from.contains(&w) {
+                from.push(w);
+            }
+        }
+    }
+    s.from = from.join(" and ");
+    (!s.onto.is_empty() || !s.rowless.is_empty()).then_some(s)
+}
+
 /// The open board rows outside the plan that wait on a row of `filed` (row id -> the phases it was filed
 /// for, where they differ from its lines), each with the gates on the other parts' rows it lacks. `held`
 /// (row id -> the phases its marked lines carry) holds every row of the plan, whose own words gate it.
@@ -52,42 +92,12 @@ fn waiters(
 ) -> Vec<Waiter> {
     let mut out = Vec::new();
     for (id, was) in filed.iter().collect::<BTreeMap<_, _>>() {
-        let now = held.get(id).map_or("", String::as_str);
-        let narrowed = !now.is_empty() && now.split_whitespace().all(|n| word_in(was, n));
-        let (mut from, mut onto, mut rowless) = (
-            Vec::<&str>::new(),
-            Vec::<String>::new(),
-            Vec::<String>::new(),
-        );
-        for p in parts {
-            for n in p.phases.split_whitespace() {
-                let Some(w) = was
-                    .split_whitespace()
-                    .find(|w| part_of(n, w, now, narrowed))
-                else {
-                    continue;
-                };
-                match &p.row {
-                    Some(row) if row == id => continue,
-                    Some(row) => {
-                        let tag = format!("after/{row}");
-                        if !onto.contains(&tag) {
-                            onto.push(tag);
-                        }
-                    }
-                    None => rowless.push(n.to_string()),
-                }
-                if !from.contains(&w) {
-                    from.push(w);
-                }
-            }
-        }
-        if onto.is_empty() && rowless.is_empty() {
+        let Some(s) = split_of(id, was, held.get(id).map_or("", String::as_str), parts) else {
             continue;
-        }
+        };
         let gate = format!("after/{}", id.to_ascii_lowercase());
         let ours = |w: &str| {
-            held.contains_key(w) || onto.iter().any(|t| t.strip_prefix("after/") == Some(w))
+            held.contains_key(w) || s.onto.iter().any(|t| t.strip_prefix("after/") == Some(w))
         };
         for r in board.at("rows").items() {
             let w = r.at("id").text();
@@ -105,20 +115,21 @@ fn waiters(
             {
                 continue;
             }
-            let add: Vec<String> = onto
+            let add: Vec<String> = s
+                .onto
                 .iter()
                 .filter(|t| !tags.contains(&t.to_ascii_lowercase()))
                 .cloned()
                 .collect();
-            if add.is_empty() && rowless.is_empty() {
+            if add.is_empty() && s.rowless.is_empty() {
                 continue;
             }
             out.push(Waiter {
                 id: w,
                 split: id.to_string(),
-                from: from.join(" and "),
+                from: s.from.clone(),
                 add,
-                rowless: rowless.clone(),
+                rowless: s.rowless.clone(),
             });
         }
     }
