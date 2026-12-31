@@ -218,7 +218,7 @@ enum Cmd {
     Board {
         /// Print every open row of every project as JSON instead of writing the board:
         /// every project sheet's open-version rows, across all profiles. READ-ONLY. The
-        /// feed the board UIs read; the row shape is in the README
+        /// feed the board UIs read; the row shape is in notes-cli docs/feed.md
         #[arg(long)]
         json: bool,
         /// With --json: the feed's `done` lists the rows closed in the last N days, the
@@ -357,7 +357,7 @@ enum Cmd {
         #[command(subcommand)]
         sub: Option<CommsCmd>,
     },
-    /// The row grammar `type(area): title` (README "The task row"), for scripts and prompts
+    /// The row grammar `type(area): title` (notes-cli docs/board.md, "The task row"), for scripts and prompts
     /// that would otherwise keep their own copy
     Row {
         #[command(subcommand)]

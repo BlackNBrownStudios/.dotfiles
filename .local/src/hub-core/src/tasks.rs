@@ -2,7 +2,7 @@
 //! for agent-web's Board tab and the hub TUI's. `notes` is the sheets' only writer, so this
 //! module never opens a sheet: it reads the feed through a `Runner` and writes with
 //! `notes ptask ... --exact`, which matches the row's raw line byte for byte and writes nothing
-//! when the row changed since the read (design: notes-cli README, "The task feed").
+//! when the row changed since the read (design: notes-cli docs/feed.md).
 
 use serde::{Deserialize, Serialize};
 
@@ -352,7 +352,7 @@ impl Row {
         (section_order(self.section_id.as_deref()), self.rank)
     }
 
-    /// Who does the row: its `#owner/` tag, else the human (notes-cli README, "The task row",
+    /// Who does the row: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task row",
     /// owner). The `mine` and `open` chips and the OWNER column read this.
     pub fn who(&self) -> &str {
         self.owner.as_deref().unwrap_or_default()

@@ -509,7 +509,7 @@ struct FeedRow {
     /// `notes inbox-triage --priority` gives it a real one. Never an epic, whose
     /// priority is derived ([`epic_ranked`]).
     untriaged: bool,
-    /// An open agent-board row with no brief (README "The brief"): no `goal:` plus `check:`
+    /// An open agent-board row with no brief (notes-cli docs/board.md, "The brief"): no `goal:` plus `check:`
     /// detail line, and not exempt ([`crate::projects::needs_brief`], doctor's `no brief`).
     /// False on every other lane and on a closed row.
     unbriefed: bool,

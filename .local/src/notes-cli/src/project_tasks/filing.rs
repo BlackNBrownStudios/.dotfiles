@@ -575,7 +575,7 @@ pub(super) fn filing_texts(
         })
         .collect();
     if let Some(bad) = texts.iter().find(|t| !projects::is_typed(t)) {
-        bail!("'{bad}' is not `type(area): title` (README \"The task row\"), so nothing was filed");
+        bail!("'{bad}' is not `type(area): title` (notes-cli docs/board.md, \"The task row\"), so nothing was filed");
     }
     Ok(texts)
 }

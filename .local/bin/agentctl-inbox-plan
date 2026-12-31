@@ -19,9 +19,9 @@
 # info" is also dropped from the Inbox, unless a shaping session takes it or an open row waits on it
 # (line_refused). A line a paused board does not take waits in the Inbox, with no model call, until that board reopens (gate_kept).
 # `--kick` starts this runner's unit, without waiting, when a line waits and its budget has room for
-# the call; the inbox sweep calls it after each sweep. How it all fits: notes-cli README, "Intake".
+# the call; the inbox sweep calls it after each sweep. How it all fits: notes-cli docs/intake.md.
 #
-# --backfill briefs instead (notes-cli README, "The brief"): it takes the open agent rows the board
+# --backfill briefs instead (notes-cli docs/board.md, "The brief"): it takes the open agent rows the board
 # feed marks `unbriefed`, those aimed at a later release included (no #plan row, which predates
 # planning upstream), board by board, and writes only the brief's missing keys, never the row's words,
 # size, split or parent. --max bounds this hand run's model calls (default none). A row the
