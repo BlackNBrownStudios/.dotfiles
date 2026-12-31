@@ -104,7 +104,7 @@ load 'fleet_dispatch_run_harness'
   assert_equal "$(jq -r .ci.trainee "$DISPATCH_KINDS")" false
   # Negative control: with no trainee field, perf is taken again, and check stays refused as human_only.
   jq 'del(.perf.trainee)' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"
-  DISPATCH_KINDS="$SANDBOX/kinds.json"
+  export DISPATCH_KINDS="$SANDBOX/kinds.json"
   run trainee_why "$(agent-queue show t-perf --json)" gotrain
   assert_success
   run trainee_why "$(agent-queue show t-check --json)" gotrain

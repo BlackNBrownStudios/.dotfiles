@@ -66,7 +66,7 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", owner: "human
 
 # conf_keys <file>: the DISPATCH_* keys a conf sets, sorted; code_keys: fleet-dispatch's DISPATCH_CONF_KEYS
 conf_keys() { sed -n 's/^\(DISPATCH_[A-Z0-9_]*\)=.*/\1/p' "$1" | sort; }
-code_keys() { sed -n '/^DISPATCH_CONF_KEYS=(/,/^)/p' "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" | grep -oE 'DISPATCH_[A-Z0-9_]+' | grep -vx DISPATCH_CONF_KEYS | sort; }
+code_keys() { sed -n '/^const CONF_KEYS: /,/^];/p' "$REPO_ROOT/.local/src/fleet/src/dispatch/entry.rs" | grep -oE 'DISPATCH_[A-Z0-9_]+' | sort; }
 
 # age_sightings <minutes> -- every row sprint-stalled has seen unowned was first seen that long ago.
 age_sightings() {

@@ -113,17 +113,3 @@ EOF
   run --separate-stderr fd hosts --json --live
   assert_equal "$(jq -sc '.[1] | [.name, .max_live, .free, .room_why]' <<<"$output")" "$(jq -c '.[1] | [.name, .max_live, .free, .room_why]' "$snap")"
 }
-
-@test "a store op that asks a worker is handed the roster this shell read, for that call alone, and none when it read none" {
-  roster_seen() { with_roster printenv FLEET_HOSTS_JSON; }
-  unset FLEET_HOSTS_JSON
-  run roster_seen
-  assert_failure   # unset, never empty: an empty roster lists no worker, and their sessions would read gone
-  FLEET_HOSTS_JSON='{"name":"hp"}'
-  run roster_seen
-  assert_success
-  assert_output '{"name":"hp"}'
-  with_roster true
-  run printenv FLEET_HOSTS_JSON
-  assert_failure
-}

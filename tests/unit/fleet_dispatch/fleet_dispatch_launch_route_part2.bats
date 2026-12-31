@@ -267,9 +267,9 @@ echo game-agent-1'
   row game agent 'game row' "- [ ] game row #low $T"
   ranked app agent 'app asked' "$(fk 3 0 0)"
   ranked game agent 'game row' "$(fk 3 2 1)"
-  run cmd_candidates
+  run cmd_suggest --json
   assert_success
-  run jq -sr "$RANK_JQ"'rank[] | "\(.key): \(.why)"' <<<"$output"
+  run jq -r '"\(.key): \(.why)"' <<<"$output"
   assert_line --index 0 --partial 'app asked: '
   assert_line --index 1 --partial 'game row: '
   refute_output --partial 'project'

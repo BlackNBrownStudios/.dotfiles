@@ -11,6 +11,7 @@ use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
 use crate::queue::moveverbs::Ends;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,7 +24,8 @@ pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is mis
 /// TMPDIR inside the unit's RuntimeDirectory, which systemd removes with the unit (ar-8416), and
 /// nothing a start was told (START_*): a new server hands its env to every later pane. The pass's
 /// ssh bound reaches only a `--host` call, whose ssh is the one a wedged worker hangs. Rust opens
-/// every file close-on-exec, so no lock descriptor of this process goes with it.
+/// every file close-on-exec, and every descriptor above stderr this process was handed (a caller's
+/// `exec 7>lock`) is marked close-on-exec in the child before it execs, so no lock goes with it.
 pub(crate) fn no_inherit(argv: &[&str]) -> Command {
     let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
@@ -59,8 +61,21 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
         }
         cmd.env_remove("RUNTIME_DIRECTORY");
     }
+    // SAFETY: close_range is one async-signal-safe syscall and the closure allocates nothing, as
+    // a pre_exec hook between fork and exec must.
+    unsafe {
+        cmd.pre_exec(|| {
+            close_range(3, u32::MAX, CLOSE_RANGE_CLOEXEC);
+            Ok(())
+        });
+    }
     cmd
 }
+
+extern "C" {
+    fn close_range(first: u32, last: u32, flags: i32) -> i32;
+}
+const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
 
 fn under_home(rel: &str) -> String {
     agent_core::session::home().join(rel).display().to_string()

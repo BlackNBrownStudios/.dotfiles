@@ -132,7 +132,7 @@ setup() {
 
 # KNOB reads the defaults from the scripts beside skill-drift (FLEET_HOLD_MEM_PCT: fleet-assess), so the test takes the
 # real default from the script rather than restating it.
-knob_default() { grep -rhoE "^[[:space:]]*: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/bin" | awk -F= 'NR == 1 {print $NF}'; }
+knob_default() { grep -hoE "^[[:space:]]*: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/bin/fleet-assess" | awk -F= 'NR == 1 {print $NF}'; }
 
 @test "KNOB: a number that is not the knob's effective value is reported, the right one is not" {
   def=$(knob_default FLEET_HOLD_MEM_PCT)

@@ -141,7 +141,7 @@ contract_board() {
   row game agent ga-2 "- [ ] fix(game): the jump polish $T <!-- id:ga-2 -->"
   row game agent ga-3 "- [ ] fix(game): the combat fix $T <!-- id:ga-3 -->"
   row game agent ga-4 "- [ ] fix(game): the jump sound $T <!-- id:ga-4 -->"
-  # ga-5 is #requested, which RANK_JQ ranks first, so it heads the jump area and the three rows behind it wait.
+  # ga-5 is #requested, which the rank puts first, so it heads the jump area and the three rows behind it wait.
   row game agent ga-5 "- [ ] fix(game): the jump height $T #requested <!-- id:ga-5 -->"
   # ga-6 and ga-7 are gated with no verdict to name an area: each is its own (area_key), never ahead of the other.
   row game agent ga-6 "- [ ] fix(game): a gated one $T #ask/a6 <!-- id:ga-6 -->"

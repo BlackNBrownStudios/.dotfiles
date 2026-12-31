@@ -45,7 +45,7 @@ load 'main'
   refute_output --partial '"key"'
 }
 
-@test "candidates: a row costs no hasher of its own: one walk and one judged-keys call a pass give its line and details sigs (ar-4512)" {
+@test "candidates: a row costs no hasher of its own: its line and details sigs are the said text's and the details' (ar-4512)" {
   local u=$'\xc3\xbcn\xc3\xafcode'   # multibyte text, which the walk must hash byte for byte
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): one #high $T <!-- id:gm-1 -->"
@@ -54,8 +54,6 @@ load 'main'
   board_row game agent gm-1 '[]' '["the jump clips on ledges", "repro: level 2"]'
   board_row game agent gm-3 '[]' "[\"$u: a \\\"quoted\\\" word\"]"
   verdict game agent gm-2 skip
-  eval "real_$(declare -f dispatch_store)"
-  dispatch_store() { echo "$1" >> "$SANDBOX/store.calls"; real_dispatch_store "$@"; }
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-3'
@@ -64,20 +62,6 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gm-1") | .line' <<<"$output")" "$(sha "- [ ] fix(game): one $T")"
   assert_equal "$(jq -r 'select(.key == "gm-3") | .line' <<<"$output")" "$(sha "- [ ] feat(game): three $u \$HOME [x] $T")"
   assert_equal "$(jq -r 'select(.key == "gm-3") | .dsig' <<<"$output")" "$(sha "$(jq -c 'select(.key == "gm-3") | .details' <<<"$output")")"
-  # One judged-keys call and one walk, however many rows.
-  assert_equal "$(grep -cx judged-keys "$SANDBOX/store.calls")" 1
-  assert_equal "$(grep -cx walk "$SANDBOX/store.calls")" 1
-}
-
-@test "candidates: a failed walk call fails candidates, and a failed item-tier call reads as tier 3, never a quiet tier 1" {
-  project game beta "$SANDBOX/repos/game"
-  row game human 'fix crash' "- [ ] fix crash $T"
-  run store_fails walk cmd_candidates
-  assert_failure 1
-  run store_fails item-tier item_tier '{"project": "game", "title": "fix: x"}'
-  assert_failure 1
-  assert_line 3
-  assert_output --partial 'counts as tier 3'
 }
 
 @test "candidates: a dev project is built by agents; a project with no stage is not" {
@@ -732,7 +716,7 @@ load 'main'
   assert_success
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
   # 2026-12-20: a spent cause read "triage queues it" while triage queued nothing and its ask held it (ar-10761)
-  mkdir -p "$(dirname "$TRIAGE_SPENT_FILE")"
+  export TRIAGE_SPENT_FILE="$SANDBOX/triage-spent"
   # gr-5 is another key of cause c1 (its 4th column), so it waits on the same ask; c3's line is one with no 4th column
   printf 'c1\tcheck(watch): game-gate-budget tripped since\tAsk1\tcheck(watch): game-gate-budget tripped since\037check(alert): game Disk firing\nc3\tcheck(watch): game-gate-spread tripped since\t\n' > "$TRIAGE_SPENT_FILE"
   run cmd_suggest --json

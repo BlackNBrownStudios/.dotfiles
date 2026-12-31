@@ -65,7 +65,7 @@ load 'main'
 
 @test "a sandboxed start passes the profile with every hard gate forced on, the git common dir writable, and no GitHub token" {
   sandbox_ready
-  DISPATCH_SANDBOX_PROFILE=lane
+  export DISPATCH_SANDBOX_PROFILE=lane
   agent-queue add --project game --slug closed "fix the menu"
   start_session --item closed >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
@@ -85,7 +85,7 @@ load 'main'
 @test "DISPATCH_SANDBOX_GH_TOKEN_FILE gives the pane the token by file: its value is never on the launch line" {
   sandbox_ready
   printf 'scoped-token\n' > "$SANDBOX/lane.token"
-  DISPATCH_SANDBOX_PROFILE=lane DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/lane.token"
+  export DISPATCH_SANDBOX_PROFILE=lane DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/lane.token"
   agent-queue add --project game --slug tok "fix the menu"
   start_session --item tok >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
@@ -95,7 +95,7 @@ load 'main'
   run sh -c "$(grep -om1 'GH_TOKEN=.* env -u GITHUB_TOKEN' "$NOTES_FIXTURE/cmds.log") printenv GH_TOKEN"
   assert_output scoped-token
   # An unreadable token file refuses the start.
-  DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/missing"
+  export DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/missing"
   agent-queue add --project game --slug tok2 "fix the footer"
   run start_session --item tok2
   assert_failure
@@ -106,13 +106,13 @@ load 'main'
 @test "a missing or malformed profile refuses the start: wt never runs and the item stays queued (negative control)" {
   sandbox_ready
   agent-queue add --project game --slug nope "fix the menu"
-  DISPATCH_SANDBOX_PROFILE=absent
+  export DISPATCH_SANDBOX_PROFILE=absent
   run start_session --item nope
   assert_failure
   assert_output --partial 'Refusing to run unsandboxed'
   assert_output --partial 'nothing started'
   printf '{"sandbox": {"filesystem": {"allowWrite": "~/.agent"}}}\n' > "$AGENTCTL_SANDBOX_DIR/bad.json"
-  DISPATCH_SANDBOX_PROFILE=bad
+  export DISPATCH_SANDBOX_PROFILE=bad
   run start_session --item nope
   assert_failure
   assert_output --partial 'not a valid profile'
@@ -125,7 +125,7 @@ load 'main'
   harness_ready
   sandbox_ready
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  DISPATCH_SANDBOX_PROFILE=lane
+  export DISPATCH_SANDBOX_PROFILE=lane
   agent-queue add --project game --slug cx "fix the menu"
   run start_session --item cx --harness codex --model sol
   assert_failure 2

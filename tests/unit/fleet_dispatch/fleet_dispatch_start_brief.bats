@@ -208,7 +208,7 @@ load 'common'
   sheet_asks
   # Verdicts that cannot be read are said and fail, never read as no held row (ar-10975); the next call asks.
   sed 's/^DISPATCH_FIX_TRIES=/DISPATCH_FIX_TRIE=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$SANDBOX/bad.conf"
-  DISPATCH_CONF="$SANDBOX/bad.conf" run dispatch_store failed-rows </dev/null
+  DISPATCH_CONF="$SANDBOX/bad.conf" run env -u DISPATCH_FIX_TRIES "$REPO_ROOT/.local/bin/fleet-dispatch" store failed-rows </dev/null
   assert_failure 1
   grep -q 'ask_failed_rows: the verdicts could not be read' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
   run dispatch_store failed-rows </dev/null

@@ -240,15 +240,6 @@ source "${BASH_SOURCE[0]%/*}/entry_env.bash"   # the entry's env and the binary'
 source "${BASH_SOURCE[0]%/*}/reap_steps.bash"   # the reap's steps one at a time, by their store ops
 source "${BASH_SOURCE[0]%/*}/ladder_ops.bash"   # the trainee ladder's store ops, as lib/trainee.sh called them
 
-# store_fails <op> <command>... -- the command with that one store op failing, every other op real. Call it under
-# `run`, whose subshell ends the fake.
-store_fails() {
-  FAIL_OP=$1; shift
-  eval "real_$(declare -f dispatch_store)"
-  dispatch_store() { [ "$1" != "$FAIL_OP" ] || return "${FAIL_RC:-1}"; real_dispatch_store "$@"; }
-  "$@"
-}
-
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
 '

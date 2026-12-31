@@ -40,7 +40,7 @@ fd_entry_env() {
 }
 
 # The store door (fleet src/dispatch/cli.rs): one op per call. The conf's tuning goes in its environment (walk_env), as
-# the head exports it for a verb; a case overrides an op by redefining dispatch_store over real_dispatch_store.
+# the head exports it for a verb.
 dispatch_store() { (walk_env; exec "$REPO_ROOT/.local/bin/fleet-dispatch" store "$@"); }
 walk_env() {
   export SUGGEST OFF_SAY GATES_FAILED VERDICTS DISPATCH_T3_OBSERVER UNATTENDED_TIER_CEILING DISPATCH_WORKERS \
@@ -104,7 +104,6 @@ record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$
 pass_order() { [ -z "$1" ] || dispatch_store pass-order --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$1"; }
 item_state() { if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2"; else agent-queue show "$1" --json | jq -r '.state // empty'; fi; }
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
-with_roster() { "$@"; }
 dispatch_event() { (SPLIT_BIN=$REPO_ROOT/.local/bin; . "$REPO_ROOT/.local/lib/chain-event.sh"; chain_event dispatch "$@" --by fleet-dispatch); }
 # The pass's store ops a case drives one at a time, each over the frame the deleted entry built for it: the gates, a
 # middle field, the idle pools (walk.rs, rowstate.rs, approved.rs, fill.rs, promote.rs read it).
@@ -165,3 +164,7 @@ gate() {
   local doc; doc=$("$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json) || return
   jq -r 'if .could_start == 0 and .held_kind != null then .held // empty else empty end' <<<"$doc"
 }
+# runnable_held -- the runnable rule's other half: the items it holds, each with why (pass-queue --want held).
+runnable_held() { dispatch_store pass-queue --want held --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"; }
+# lease_why <item json> [host] -- why only the lease holder may run the item, or nothing (lease.rs lease-why).
+lease_why() { route_store lease-why --host "${2:-}" <<<"$1"; }
