@@ -412,7 +412,7 @@ impl State {
         .to_json()
     }
 
-    /// The state `to_json` wrote; an empty text is a pass that wrote nothing (upsert_zero).
+    /// The state `to_json` wrote; an empty text is a pass that wrote nothing (triage_act sets it so).
     pub fn parse(text: &str) -> Result<State, String> {
         if text.trim().is_empty() {
             return Ok(State::default());

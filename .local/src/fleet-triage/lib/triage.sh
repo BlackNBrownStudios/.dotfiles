@@ -15,9 +15,6 @@ board_upsert() {
   return "$rc"
 }
 
-# upsert_zero: a pass that writes nothing reports no writes.
-upsert_zero() { UPSERT_STATE=; }
-
 # upsert_report <rows> [more] [part]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed, said last, since fleet-dispatch's triage_pass
 # names a failed triage by its last line (ar-5583).
@@ -313,7 +310,7 @@ cmd_triage() {
 # triage_act <dry> <causes> -> builds the pass's rows from triage_snap's reads, then lists them (dry),
 # prints their causes, or files, queues and retires them.
 triage_act() {
-  local dry=$1 causes=$2 rows keys filed q h gone did extra key route tags keep=keep
+  local dry=$1 causes=$2 rows keys filed q h gone did extra key route tags keep=keep failed= rc=0
   gone=$(grep -c . <<<"$TRIAGE_GONE")
   [ "$dry" = 1 ] && keep=''
   # A cause group's first row leads its board row (triage_group): a hold first, as it is its watch's trip with the
@@ -349,15 +346,18 @@ triage_act() {
     else report_outcome NOOP "no runner, unit, watch or log error at fault"; fi
     return 0
   fi
-  filed=$(triage_filed "$rows")
+  # A failed store op (a bad TRIAGE_* setting, say) fails the pass but not the steps after it, and is said last,
+  # after upsert_report, as fleet-dispatch's triage_pass reads it: never a pass that filed 0 (ar-12814).
+  filed=$(triage_filed "$rows") || failed+="${failed:+;} triage-filed failed (status $?)"
   # A held lock fails this pass's filing (upsert_report says so) but not the human sheet, twins or red fixes after it.
-  if [ -n "$filed" ]; then
-    board_upsert "$(triage_group "$filed")" || { [ $? = 2 ] || return 1; }
-  else upsert_zero; fi
-  h=$(triage_human "$rows")
+  UPSERT_STATE=  # wrote nothing until board_upsert does: upsert_report reports no writes
+  [ -z "$filed" ] || board_upsert "$(triage_group "$filed")" || { [ $? = 2 ] || return 1; }
+  h=$(triage_human "$rows") || failed+="${failed:+;} triage-human failed (status $?)"
   triage_twins "$rows" "$(cut -f1 <<<"$filed")"
-  q=$(triage_promote "$rows")
-  extra=$(printf '%s' "$([ "$q" -gt 0 ] && echo "$q queued as red fixes")${h:+$([ "$h" -gt 0 ] && echo " $h for the human")}${did:+ $did}" | sed 's/^ //')
-  upsert_report "$rows" "$extra"
+  q=$(triage_promote "$rows") || failed+="${failed:+;} triage-promote failed (status $?)"
+  extra=$(printf '%s' "$([ "${q:-0}" -gt 0 ] && echo "$q queued as red fixes")${h:+$([ "$h" -gt 0 ] && echo " $h for the human")}${did:+ $did}" | sed 's/^ //')
+  upsert_report "$rows" "$extra" || rc=$?
+  [ -n "$failed" ] || return "$rc"
+  say "triage:$failed"; report_outcome FAILED "${failed# }"; return 1
 }
 # Rust or bash: Rust, `src/triage/` beside improve | carried by: hamster P299 | system: telemetry
