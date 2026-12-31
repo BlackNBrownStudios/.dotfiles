@@ -250,9 +250,14 @@ mod tests {
         assert_eq!(n.count("edit"), 0);
         assert_eq!(pass(&n, &planf, &board, false).changed, 1);
         assert!(n.saw(&format!("--brief={}", item.task())), "{:?}", n.calls);
-        row.put("details", Value::Str(item.task()));
-        board.put("rows", Value::Arr(vec![row]));
-        assert_eq!(pass(&n, &planf, &board, false), Done::default());
+        for details in [
+            Value::Str(item.task()),
+            Value::Arr(item.task().lines().map(|l| Value::Str(l.into())).collect()),
+        ] {
+            row.put("details", details);
+            board.put("rows", Value::Arr(vec![row.clone()]));
+            assert_eq!(pass(&n, &planf, &board, false), Done::default());
+        }
         assert_eq!(n.count("edit"), 1);
     }
 

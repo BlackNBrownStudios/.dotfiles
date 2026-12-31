@@ -1086,7 +1086,13 @@ mod tests {
                 ("open", "P2 verify its rows (with 1)", 2.0),
             ],
         ] {
-            let r = first_row(&phases);
+            let mut r = first_row(&phases);
+            let instructions = " Read the plan's instructions.";
+            r.text.push_str(
+                &instructions.repeat(
+                    crate::dispatch_constants::DISPATCH_DETAIL_CHARS / instructions.len() + 1,
+                ),
+            );
             let task = r.task();
             let visible: String = task
                 .chars()

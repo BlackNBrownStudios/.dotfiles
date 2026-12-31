@@ -499,10 +499,10 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_success
   run grep -c -- '--owner agent propose -- one (P1)$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  # The brief is three lines (its phase line, goal: and check:, ar-10634), so the row's words follow the check: line.
-  run grep -c -- "--owner agent add --detail=Phase 1 of the plan $SANDBOX/lv.md: one\. " "$NOTES_FIXTURE/calls.log"
+  # The goal and check precede the phase instructions, which carry the row's words at the end.
+  run grep -c -- '--owner agent add --detail=goal: one (P1)' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  run grep -c -- "^check: .* -- feat(level): one (P1) #high #of/lv-3$" "$NOTES_FIXTURE/calls.log"
+  run grep -c -- "^Phase 1 of the plan $SANDBOX/lv.md: one\. .* -- feat(level): one (P1) #high #of/lv-3$" "$NOTES_FIXTURE/calls.log"
   assert_output 1
   [ "$(field "$(item queued lvp-p1)" row)" = level:lv-9 ]
 }
@@ -1185,8 +1185,8 @@ OUT
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --plan "$SANDBOX/orig.md" --project level --from auto:plans --priority low
   assert_success
-  # The phase brief is three lines (ar-10634), so the add's flags and words follow its check: line.
-  run grep -- '^check: ' "$NOTES_FIXTURE/calls.log"
+  # The add's flags and words follow the phase instructions, after the goal and check.
+  run grep -- '^Phase 1 of the plan ' "$NOTES_FIXTURE/calls.log"
   assert_output --partial " --detail=item: orig-p1 --origin plan -- "
   # A filer that does name one keeps it.
   assert_output --partial "one (P1, P) #low"
