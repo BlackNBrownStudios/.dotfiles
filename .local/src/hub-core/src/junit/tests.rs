@@ -280,11 +280,16 @@ fn failed_lists_each_failed_test_with_its_suite_tier_and_text_and_no_quarantined
     };
     let f = loaded.failed();
     assert_eq!(f.len(), 1, "{f:?}");
+    let (s0, c0) = f[0];
     assert_eq!(
-        (f[0].tier.as_str(), f[0].suite.as_str(), f[0].name.as_str()),
+        (s0.tier.as_str(), s0.suite.as_str(), c0.test.as_str()),
         ("unit", "a.bats", "fails here")
     );
-    assert!(f[0].message.contains("failed <here>"), "{}", f[0].message);
+    assert!(
+        c0.failure_log.contains("failed <here>"),
+        "{}",
+        c0.failure_log
+    );
     // negative control: a held failure is quarantined, not failed
     let mut s = suite("playmode", "A", &["failed"]);
     s.cases[0].fullname = "A.t0".into();

@@ -16,8 +16,8 @@
 //! hub-cases failed --repo OWNER/NAME --run ID --attempt N
 //! ```
 //!
-//! `failed` prints one attempt's failed tests as a JSON list (`junit::Failed`: tier, suite, name,
-//! fullname, message), read from its junit artifacts through `junit::load` behind the hub cache,
+//! `failed` prints one attempt's failed tests as a JSON list (tier, suite, name, fullname, message,
+//! from `junit::Loaded::failed`), read from its junit artifacts through `junit::load` behind the hub cache,
 //! with the repo's quarantine applied; a run with no junit prints `[]`. Exit 1 when the artifacts
 //! could not be fetched or a report could not be read, 2 on a bad argument. ci-failures.py (the
 //! ci-cleanup skill) names a failed job by its first case.
@@ -708,7 +708,15 @@ fn failed_main(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
     let ledger = builds::read(&builds::Paths::from_env(), None, hub_core::jobs::now());
-    let failed = hub_core::run_page::applied(&ledger, &repo, &loaded).failed();
+    let applied = hub_core::run_page::applied(&ledger, &repo, &loaded);
+    let failed: Vec<serde_json::Value> = applied
+        .failed()
+        .into_iter()
+        .map(|(s, c)| {
+            serde_json::json!({"tier": s.tier, "suite": s.suite, "name": c.test,
+                "fullname": c.fullname, "message": c.failure_log})
+        })
+        .collect();
     match serde_json::to_string(&failed) {
         Ok(doc) => {
             println!("{doc}");
