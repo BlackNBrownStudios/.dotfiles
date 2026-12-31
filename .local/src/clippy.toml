@@ -1,7 +1,10 @@
-# For this crate and for fleet, whose clippy.toml links here. Every program they run goes through
-# busy_retry (lib.rs), so an exec that races a reinstalled tool or a test's fresh stub (ETXTBSY) is
-# retried, not reported as a failure. A tool finds itself through checkout::own_exe, which still
-# works when a rebuild has replaced the running file.
+# For every crate in this workspace that sits on fleet-base: clippy reads the nearest clippy.toml up from a
+# crate's directory, so a member with none of its own gets this one. The crates under fleet-base
+# (agent-core, and those built on agent-core alone) link to agent-core/clippy.toml, the rename ban only,
+# since fleet_base's program runners are out of their reach (tests/unit/clippy_bans.bats keeps the split).
+# Every program they run goes through busy_retry (fleet-base lib.rs), so an exec that races a reinstalled
+# tool or a test's fresh stub (ETXTBSY) is retried, not reported as a failure. A tool finds itself through
+# checkout::own_exe, which still works when a rebuild has replaced the running file.
 # A raw call skipped it and flaked a test red on #6183 (ar-10332).
 # A file is written whole through agent_core::files::replace (or replace_mode, replace_private,
 # replace_stamped), the one temp-and-rename: hand-rolled ones shared a fixed `<file>.tmp` between

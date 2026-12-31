@@ -762,25 +762,24 @@ mod tests {
         // comms-standard rule 12: the page as sent passes the page channel's lint.
         // The repo's channels file, not the stowed one: CI has no ~/.config.
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let mut c = std::process::Command::new(repo.join(".local/bin/comms-lint"))
-            .env(
-                "COMMS_CHANNELS",
-                repo.join(".config/comms-lint/channels.toml"),
-            )
-            .args([
-                "--channel",
-                "page",
-                "--priority",
-                "high",
-                "--title",
-                TITLE,
-                "-",
-            ])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut lint = std::process::Command::new(repo.join(".local/bin/comms-lint"));
+        lint.env(
+            "COMMS_CHANNELS",
+            repo.join(".config/comms-lint/channels.toml"),
+        )
+        .args([
+            "--channel",
+            "page",
+            "--priority",
+            "high",
+            "--title",
+            TITLE,
+            "-",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+        let mut c = fleet_base::spawn(&mut lint).unwrap();
         use std::io::Write;
         c.stdin
             .take()
