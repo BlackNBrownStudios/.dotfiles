@@ -19,6 +19,9 @@ use std::collections::BTreeSet;
 /// `<owner/repo>#<n>`, `<repo>#<n>` or its `.../<owner/repo>/pull/<n>` URL. A row gated
 /// `pr/<owner>/<repo>/<n>` waits on that PR, so it owns nothing. agent-queue return --gate un-starts
 /// the row behind its gate, and a row that names the PR owns it until a run of it lands the PR.
+/// `item_prs` is the returned item's own `pr:`/`open_pr:`/`own_pr:` text: a return writes no PR into its row, so the
+/// item that held the PR is the other place that says the row now owns it (ar-12719: ar-12351 returned behind
+/// `pr/<base PR>` with #7806 open read keep).
 /// Why: agent-20 handed unity-core#1271 back to row db-527 behind a gate and read keep (ar-8167).
 pub fn gated_row_owner(
     cache: &str,
@@ -26,6 +29,7 @@ pub fn gated_row_owner(
     row: &str,
     repo: &str,
     n: &str,
+    item_prs: &str,
 ) -> Option<String> {
     let (project, id) = row.split_once(':')?;
     if !repo.contains('/') || !digits(n) {
@@ -49,7 +53,7 @@ pub fn gated_row_owner(
             && !tags.iter().map(|t| tag(&t)).any(|t| t == own_gate)
     })?;
     let text = format!(
-        "{}\n{}",
+        "{}\n{}\n{item_prs}",
         joined(r.at("text"), "\n"),
         joined(r.at("details"), "\n")
     );
@@ -248,8 +252,15 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
         _ => None,
     };
     if owner.is_none() && open && h.rel == "moved" && !h.row.is_empty() && h.row != "-" {
+        let slug = h.answer.split_once(':').map_or("", |(_, r)| r);
+        let slug = slug.split(' ').next().unwrap_or("");
+        let prs = ["pr", "open_pr", "own_pr"]
+            .iter()
+            .filter_map(|k| first_of(q, slug, |_| true, k))
+            .collect::<Vec<_>>()
+            .join(" ");
         owner = pr_repo(h.clone, h.xr)
-            .and_then(|repo| gated_row_owner(p.cache, p.gated_re, h.row, &repo, h.pr));
+            .and_then(|repo| gated_row_owner(p.cache, p.gated_re, h.row, &repo, h.pr, &prs));
     }
     match owner {
         Some(o) => {
@@ -287,7 +298,7 @@ mod tests {
                {"project":"p","id":"p-4","state":"open","tags":[],"text":"o/r.x#12"},
                {"project":"p","id":"p-5","state":"open","tags":["at/x"],"text":"o/rax#12 o/r.x#123"}"#,
         );
-        let own = |row| gated_row_owner(&c, RE, row, "o/r.x", "12");
+        let own = |row| gated_row_owner(&c, RE, row, "o/r.x", "12", "");
         assert_eq!(own("p:p-1").as_deref(), Some("row:p-1"));
         assert_eq!(
             own("p:p-2").as_deref(),
@@ -301,7 +312,25 @@ mod tests {
             None,
             "a dot is a dot, a longer number is another PR"
         );
-        assert_eq!(gated_row_owner(&c, RE, "p:p-1", "o/r.x", "x"), None);
+        assert_eq!(gated_row_owner(&c, RE, "p:p-1", "o/r.x", "x", ""), None);
+    }
+
+    /// ar-12719: a return writes no PR into its row (ar-12351, #7806 behind `pr/<base PR>`), so the returned
+    /// item's own `pr:` field names it.
+    #[test]
+    fn a_gated_row_owns_the_pr_its_returned_item_recorded_though_the_row_never_names_it() {
+        let s = Scratch::new("handed-gated-item-pr");
+        let c = board(
+            &s,
+            r#"{"project":"p","id":"p-1","state":"open","tags":["pr/O/R.x/7"],"text":"feat: stacked"},
+               {"project":"p","id":"p-2","state":"open","tags":["pr/O/R.x/12"],"text":"feat: stacked"}"#,
+        );
+        let prs = "O/R.x#12 O/R.x#13";
+        let own = |row, n, prs| gated_row_owner(&c, RE, row, "o/r.x", n, prs);
+        assert_eq!(own("p:p-1", "12", prs).as_deref(), Some("row:p-1"));
+        assert_eq!(own("p:p-1", "14", prs), None, "another PR");
+        assert_eq!(own("p:p-1", "1", "O/R.x#12"), None, "a shorter number");
+        assert_eq!(own("p:p-2", "12", prs), None, "gated on the PR itself");
     }
 
     /// ar-8167: a full name or a pull URL names the PR; a closed row owns nothing.
@@ -318,7 +347,7 @@ mod tests {
                 ),
             )
         };
-        let own = |c: &str| gated_row_owner(c, RE, "dodginballs:db-527", "o/c", "9");
+        let own = |c: &str| gated_row_owner(c, RE, "dodginballs:db-527", "o/c", "9", "");
         let c = row("land o/c#9", r#"["hold/gpu"]"#, "open");
         assert_eq!(own(&c).as_deref(), Some("row:db-527"));
         let c = row(
@@ -430,6 +459,25 @@ mod tests {
             me: "lab:s1",
             row: "-",
         }
+    }
+
+    /// ar-12719: the returned item is done, so no open item owns #6205; its row, gated on the base PR, does.
+    #[test]
+    fn a_returned_items_gated_row_owns_the_pr_the_item_recorded_end_to_end() {
+        let s = Scratch::new("handed-returned-row");
+        let cache = board(
+            &s,
+            r#"{"project":"p","id":"p-1","state":"open","tags":["pr/o/r/6000"],"text":"feat: stacked"}"#,
+        );
+        let q = r#"{"slug":"ar-1","state":"done","session":"lab:s1","own_pr":"o/r#6205"}"#;
+        let p = super::super::fills::tests::pass(&cache, "");
+        let h = Handed {
+            row: "p:p-1",
+            ..stacked("moved:ar-1 moved on (done)", "moved")
+        };
+        assert_eq!(handed_item(&p, q, &h), "handed:row:p-1 pr 6205");
+        let other = Handed { pr: "6206", ..h };
+        assert_eq!(handed_item(&p, q, &other), "moved:ar-1 moved on (done)");
     }
 
     fn handed_of(q: &str, answer: &str, rel: &str) -> String {
