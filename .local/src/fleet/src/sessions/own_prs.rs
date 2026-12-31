@@ -117,14 +117,13 @@ pub fn session_prs(p: &Pass, claims: &[Claim], hosts: &Hosts) -> Option<String> 
     Some(Value::Arr(joined.collect()).to_json())
 }
 
-/// `repo \t number \t ci \t head_oid` of the last OPEN PR of `prs` (session_prs JSON) in a repo
+/// `repo \t number \t ci \t head_oid \t draft` (1/0) of the last OPEN PR of `prs` (session_prs JSON) in a repo
 /// other than `dir`'s origin, or None: a session that works in one clone can open its PR from
 /// another (ar-349). A Forgejo PR (host/owner/repo) is skipped. Its CI and head are the store row's,
 /// which `prs --checks` joins from the run ledger: `gh pr view`'s statusCheckRollup lists no run
 /// GitHub holds as pending, and such a PR read PASS (ar-11308). A head the ledger holds no run of
 /// (NONE: a prs-only repo, whose runs nothing syncs) is CI unknown (`-`), never green, and a ledger
-/// that cannot answer blinds the row (need_ledger). Dispatched gates and landing holds are not in
-/// it: runs::open_pr_ci folds those in, for a repo with a checkout.
+/// that cannot answer blinds the row (need_ledger).
 pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
     let own = git::origin_repo(dir).to_lowercase();
     let parsed = json::parse(prs)?;
@@ -151,7 +150,13 @@ pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
             .unwrap_or("-")
     };
     need_ledger(p, &repo, cell("branch"));
-    Some(format!("{repo}\t{n}\t{}\t{}", cell("ci"), cell("head_sha")))
+    let draft = row.is_some_and(|r| r.at("draft") == &Value::Bool(true));
+    Some(format!(
+        "{repo}\t{n}\t{}\t{}\t{}",
+        cell("ci"),
+        cell("head_sha"),
+        u8::from(draft)
+    ))
 }
 
 /// `\bphases? <word> of ` in a task, case-blind: the item holds a phase of a plan.
@@ -260,12 +265,12 @@ fn own_item_refs(q: &str, own: &str) -> BTreeSet<String> {
 }
 
 /// Minutes a green PR out of the merge queue may sit untouched and still carry its item. A landing
-/// touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any
+/// touches its PR inside the hour (agent-land edits the body or merges it); 4h is past any
 /// live one.
 const GREEN_IDLE_MIN: i64 = 240; // mechanism: a bound past any live landing
 
 /// The comma list of the refs on `own`'s running items that are OPEN in the store with CI not red,
-/// or `-`: the PR rides another session's branch or a landing train, so its owner lands it and the
+/// or `-`: the PR rides another session's branch, so its owner lands it and the
 /// item's idle session has nothing to do (ar-3580). A red PR is nobody's landing. A green PR
 /// untouched for `GREEN_IDLE_MIN` and not in the merge queue carries nothing either: a lander touches
 /// its PR well inside that, so no one is landing it (2026-12-15: 17 green PRs sat 2 days).
@@ -782,6 +787,7 @@ case "$2" in
 o/three) echo '[{"number":2,"state":"OPEN","ci":"PASS","head_sha":"old"},{"number":3,"state":"OPEN","ci":"PENDING","head_sha":"abc123"}]' ;;
 o/four) echo '[{"number":4,"state":"OPEN","ci":"PASS","head_sha":"def456"}]' ;;
 o/five) echo '[{"number":5,"state":"OPEN","ci":"NONE","head_sha":"fed789"}]' ;;
+o/six) echo '[{"number":6,"state":"OPEN","ci":"PASS","head_sha":"aaa111","draft":true}]' ;;
 *) exit 1 ;; esac"#,
         );
         let c = s.0.to_string_lossy().into_owned();
@@ -790,21 +796,25 @@ o/five) echo '[{"number":5,"state":"OPEN","ci":"NONE","head_sha":"fed789"}]' ;;
         // o/one is this clone's own repo (GitHub names are case-blind), and o/two's PR is not open
         let prs = r#"[{"repo":"o/one","number":5,"state":"OPEN"},{"repo":"o/three","number":3,"state":"OPEN"},{"repo":"o/two","number":9,"state":"MERGED"}]"#;
         let held = sibling_pr(&p, &one, prs).unwrap();
-        assert_eq!(held, "o/three\t3\tPENDING\tabc123");
+        assert_eq!(held, "o/three\t3\tPENDING\tabc123\t0");
         assert_eq!(bucket_of(&held), "WORKING PR #3 CI running");
         // control: a green one is the STALLED row a held one read as (ar-11308)
         let green = r#"[{"repo":"o/four","number":4,"state":"OPEN"}]"#;
         let green = sibling_pr(&p, &one, green).unwrap();
-        assert_eq!(green, "o/four\t4\tPASS\tdef456");
+        assert_eq!(green, "o/four\t4\tPASS\tdef456\t0");
         assert_eq!(bucket_of(&green), "STALLED PR #4 green, not merged");
         // a head the ledger holds no run of is unknown, never green
         let none = r#"[{"repo":"o/five","number":5,"state":"OPEN"}]"#;
         let none = sibling_pr(&p, &one, none).unwrap();
-        assert_eq!(none, "o/five\t5\t-\tfed789");
+        assert_eq!(none, "o/five\t5\t-\tfed789\t0");
         assert_eq!(
             bucket_of(&none),
             "STALLED PR #5 open, CI unknown, not merged"
         );
+        // a draft carries its flag, so the row reads it as no merge fact (ar-12451)
+        let draft = r#"[{"repo":"o/six","number":6,"state":"OPEN"}]"#;
+        let draft = sibling_pr(&p, &one, draft).unwrap();
+        assert_eq!(draft, "o/six\t6\tPASS\taaa111\t1");
         let own = r#"[{"repo":"o/one","number":5,"state":"OPEN"}]"#;
         assert_eq!(sibling_pr(&p, &one, own), None);
         // the store's state decides what is open: a merged or closed PR is never adopted
@@ -837,7 +847,7 @@ echo '[{{"number":3,"state":"OPEN","branch":"feat/x","ci":"PASS","head_sha":"abc
             for _ in 0..2 {
                 assert_eq!(
                     sibling_pr(&p, &one, prs).as_deref(),
-                    Some("o/three\t3\tPASS\tabc123")
+                    Some("o/three\t3\tPASS\tabc123\t0")
                 );
             }
             let unread = std::fs::read_to_string(s.0.join("unreadable")).unwrap_or_default();

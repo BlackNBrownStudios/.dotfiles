@@ -1056,7 +1056,7 @@ enum PtaskCmd {
     /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
     /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
     /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
-    /// each must pass the ready check, and a paused board passes them (`notes-pause-split`)
+    /// each must pass the ready check, and a paused board passes them (`notes-continue`)
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,

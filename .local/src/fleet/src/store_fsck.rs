@@ -115,11 +115,8 @@ fn remember(repo: &str, ok: bool) {
         let _ = std::fs::remove_file(&file);
         return;
     }
-    let tmp = file.with_extension("tmp");
     let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    if std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, &file);
-    }
+    let _ = agent_core::files::replace(&file, body);
 }
 
 /// The empty object files under `objects`: a loose object (`objects/xx/...`) or a pack or its index.

@@ -8,9 +8,9 @@
 //! together, wake more than a fleet-pace GO batch inside the settle window. A hand unpark or start
 //! of one session is the human's and never draws on it (the repo CLAUDE.md "Hard limits on budgets").
 
+use crate::files;
 use crate::settings::Settings;
 use crate::whole;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Wakes per settle window, fleet-pace's GO batch.
@@ -121,24 +121,16 @@ impl Wake {
         let at = |e: std::io::Error| format!("wake ledger {}: {e}", self.ledger.display());
         let dir = self.ledger.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(dir).map_err(at)?;
-        let mut lock_path = self.ledger.clone().into_os_string();
-        lock_path.push(".lock");
-        let lock = std::fs::File::create(&lock_path).map_err(at)?;
-        lock.lock().map_err(at)?;
+        let _held = files::flock(&files::with_suffix(&self.ledger, ".lock")).map_err(at)?;
         if self.room_at(now, room_ok)? == 0 {
             return Ok(false);
         }
-        let mut tmp = self.ledger.clone().into_os_string();
-        tmp.push(".tmp");
         let mut text = self.window(now, settle).join("\n");
         if !text.is_empty() {
             text.push('\n');
         }
         text.push_str(&format!("{now}\t{who}\t{what}\n"));
-        std::fs::File::create(&tmp)
-            .and_then(|mut f| f.write_all(text.as_bytes()))
-            .and_then(|()| std::fs::rename(&tmp, &self.ledger))
-            .map_err(at)?;
+        files::replace(&self.ledger, text).map_err(at)?;
         Ok(true)
     }
 
