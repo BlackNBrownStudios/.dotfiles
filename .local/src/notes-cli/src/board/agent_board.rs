@@ -4,6 +4,8 @@
 use super::{totals_of, FeedProject, FeedRow, Totals};
 use agent_core::board_count::{count, place, record_file, unstarted, BoardCount, Counted, Record};
 use agent_core::board_feed::tiers;
+use fleet::holder_file::{Answer, Hop};
+use std::path::Path;
 
 impl FeedRow {
     /// Open, and its `#at/` gate is still ahead ([`crate::at_gate::feed_label`]): dispatch cannot
@@ -47,14 +49,45 @@ impl FeedRow {
     }
 }
 
-/// The feed's totals, its agent board sorted by the record dispatch last wrote on this machine.
+/// The feed's totals, its agent board sorted by the record dispatch last wrote on the fleet lease holder.
 pub(super) fn totals(rows: &mut [FeedRow], projects: &mut [FeedProject]) -> Totals {
-    let record = Record::read(&record_file(), chrono::Local::now().timestamp());
+    let holder = fleet::hosts::lease_holder("fleet").filter(|h| !h.is_empty());
+    let now = chrono::Local::now().timestamp();
+    let record = holders_record(
+        holder.as_deref(),
+        &record_file(),
+        now,
+        fleet::holder_file::read,
+    );
     let board = sort(rows, projects, record.as_ref());
     recount(rows, projects);
     Totals {
         board: Some(board),
         ..totals_of(rows, projects)
+    }
+}
+
+/// Dispatch's record as the fleet lease holder has it: `local` when this machine holds the lease or knows
+/// no `holder`, else the holder's own file, read by `hop`. Only the holder's passes write it, so another
+/// machine's copy is its last tenure's or none; read, it counted rows of a project that went off and
+/// printed a total the holder did not (2026-12-30, ar-12720). A failed hop leaves the groups out and
+/// says why, never this machine's copy.
+fn holders_record(
+    holder: Option<&str>,
+    local: &Path,
+    now: i64,
+    hop: impl FnOnce(&str, &Path) -> (Hop, Answer),
+) -> Result<Record, String> {
+    let Some(holder) = holder else {
+        return Record::read(local, now);
+    };
+    let (h, answer) = hop(holder, local);
+    let held = |why: String| format!("the fleet lease holder's row record was not read: {why}");
+    match answer {
+        Answer::Body(Some(written), text) => Record::parse(&text, written as i64, now),
+        Answer::Body(None, _) => Err(held(format!("{} gave no write time", h.source))),
+        Answer::Missing => Err(held(format!("{} has none yet", h.source))),
+        Answer::Failed(e) => Err(held(e)),
     }
 }
 
@@ -293,6 +326,90 @@ mod tests {
         // Negative control: no record to read is no count, never 0.
         let gone = sort(&mut rows, &mut projects, Err(&"not read".to_string()));
         assert_eq!((gone.open, gone.sorted), (5, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A machine off the lease printed 190 open, sorted null, beside the holder's 183 (2026-12-30): its
+    // row-state.json was the 12-12 one or none, and a project gone off since counted as open.
+    #[test]
+    fn a_machine_off_the_lease_counts_by_the_holders_record_whatever_its_own_copy() {
+        use fleet::holder_file::{hop, Answer};
+        let dir = sorted_sheet();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let now = 1_798_656_966;
+        let holders = r#"{"rows":[{"project":"demo","key":"dm-6","group":"off","reason":"off","on":""}],"waiting":[]}"#;
+        let stale = r#"{"rows":[{"project":"demo","key":"dm-6","group":"next","reason":"","on":""}],"waiting":[]}"#;
+        let local = dir.join("row-state.json");
+        let count = |record: Result<Record, String>| {
+            let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);
+            sort(&mut rows, &mut [proj], record.as_ref())
+        };
+        let from_holder = |_: &str, p: &std::path::Path| {
+            assert_eq!(p, local, "the holder's file at this machine's path");
+            (
+                hop("razer-laptop", p),
+                Answer::Body(Some(now as u64 - 60), holders.into()),
+            )
+        };
+        // The holder's own count, from its own file.
+        let on_holder = count(Record::parse(holders, now - 60, now));
+        assert_eq!(on_holder.sorted.as_ref().map(|s| s.off), Some(1));
+        // Off the lease, with no copy, then with a stale one that says otherwise: the holder's count.
+        let none = count(holders_record(
+            Some("razer-laptop"),
+            &local,
+            now,
+            from_holder,
+        ));
+        std::fs::write(&local, stale).unwrap();
+        let old = count(holders_record(
+            Some("razer-laptop"),
+            &local,
+            now + 86_400 * 18,
+            |h, p| {
+                let (hop, _) = from_holder(h, p);
+                (
+                    hop,
+                    Answer::Body(Some(now as u64 + 86_400 * 18 - 60), holders.into()),
+                )
+            },
+        ));
+        for (case, b) in [("missing", &none), ("stale", &old)] {
+            assert_eq!(
+                (b.open, &b.sorted.as_ref().map(|s| s.groups())),
+                (
+                    on_holder.open,
+                    &on_holder.sorted.as_ref().map(|s| s.groups())
+                ),
+                "{case}"
+            );
+        }
+        // Negative controls: the holder reads its own file; a failed hop is no count, never the local copy.
+        let written = std::fs::metadata(&local).unwrap().modified().unwrap();
+        let written = written
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let later = written + 86_400 * 18;
+        let here = holders_record(None, &local, later, |_, _| panic!("the holder never hops"));
+        assert!(
+            here.is_err_and(|e| e.contains("old")),
+            "this file is the holder's and it is stale"
+        );
+        let failed = holders_record(Some("razer-laptop"), &local, now, |_, p| {
+            let h = hop("razer-laptop", p);
+            let e = format!("{}: the read on the lease holder exited 255", h.source);
+            (h, Answer::Failed(e))
+        });
+        let e = failed.unwrap_err();
+        assert!(
+            e.contains("lease holder's row record") && e.contains("razer-laptop:"),
+            "{e}"
+        );
+        let missing = holders_record(Some("razer-laptop"), &local, now, |_, p| {
+            (hop("razer-laptop", p), Answer::Missing)
+        });
+        assert!(missing.unwrap_err().contains("has none yet"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
