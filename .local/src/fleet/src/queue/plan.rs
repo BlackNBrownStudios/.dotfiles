@@ -407,7 +407,7 @@ pub(super) fn before_semicolon(s: &str) -> &str {
 /// after_marker: the phase labels a line's `(after N[, M]; needs <result>)` names (`1b` too), none without
 /// one. A marker that gives no consumed result, names a shared file, or does not parse is an error:
 /// the wait must be a result the phase uses, never a file two phases edit (a merge to resolve).
-fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
+pub(super) fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     let b = p.name.as_bytes();
     let mut found = Vec::new();
     let mut i = 0;

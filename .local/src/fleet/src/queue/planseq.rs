@@ -2,7 +2,7 @@
 //! chain, each waiting on the open phase above it (ar-12691). plan::groups reads the chain as a line's
 //! `(after)`; the line's words stay as written, since they name it (plans::marked).
 
-use super::plan::{after_at, first, indep_at, n_label, with_at, Label, Phase};
+use super::plan::{after_at, after_marker, first, indep_at, n_label, with_at, Label, Phase};
 
 /// Whether the plan's `## Approach` says each phase lands before the next one starts, so a line
 /// with no marker is a chain link, not a parallel phase (ar-12691).
@@ -30,21 +30,32 @@ pub fn declares_sequence(text: &str) -> bool {
 }
 
 /// `list` for a plan that declares its phases sequential: each open numbered line with no
-/// `(with)`, `(independent)` or `(after)` marker waits on the open phase above it.
+/// `(with)`, `(independent)` or `(after)` marker waits on the open phase above it. A marked line
+/// whose marker names a phase below it stays off the chain, since the next line waiting on it would
+/// close a circle the plan never wrote.
 pub fn sequence(list: &mut [Phase]) {
     let mut prev: Option<Label> = None;
+    let mut above: Vec<Label> = Vec::new();
     for p in list.iter_mut() {
-        let Some(n) = n_label(&p.n).filter(|_| p.state == "open") else {
+        let label = n_label(&p.n);
+        let Some(n) = label.filter(|_| p.state == "open") else {
+            above.extend(label);
             continue;
         };
-        let marked = first(&p.name, with_at).is_some()
+        let with = first(&p.name, with_at).map(|(_, w)| w);
+        let marked = with.is_some()
             || first(&p.name, indep_at).is_some()
             || first(&p.name, after_at).is_some();
         p.chain = prev.filter(|_| !marked);
+        let names: Vec<Label> = with
+            .into_iter()
+            .chain(after_marker(p).unwrap_or_default())
+            .collect();
         // An (independent) line is off the chain: the next line waits on the phase before it.
-        if first(&p.name, indep_at).is_none() {
+        if first(&p.name, indep_at).is_none() && names.iter().all(|l| above.contains(l)) {
             prev = Some(n);
         }
+        above.push(n);
     }
 }
 
@@ -92,6 +103,19 @@ mod tests {
             got,
             vec![g("base", &[5]), g("5", &[6]), g("6", &[7]), g("base", &[8])]
         );
+    }
+
+    #[test]
+    fn a_line_waiting_on_a_phase_below_it_is_not_the_next_lines_link() {
+        let mut l = list(&[
+            ("open", "P1 a"),
+            ("open", "P2 b (after 3; needs y)"),
+            ("open", "P3 c"),
+        ]);
+        sequence(&mut l);
+        assert_eq!(l[1].chain, None);
+        assert_eq!(l[2].chain, Some(Label::num(1)));
+        assert!(groups(&l).is_ok());
     }
 
     #[test]
