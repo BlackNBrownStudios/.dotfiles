@@ -262,19 +262,11 @@ mod tests {
             "a row filed since the pass is unsorted, one behind a cancelled question is blocked"
         );
         let t = totals_of(&rows, &projects);
-        assert_eq!(
-            (t.agent, t.human),
-            (5, 1),
-            "a waiting human row is in no count"
-        );
+        assert_eq!((t.agent, t.human), (5, 1), "waiting human excluded");
         let sorted = b.sorted.unwrap();
+        let all: usize = sorted.groups().iter().map(|(_, n)| n).sum();
         assert_eq!(
-            sorted
-                .groups()
-                .iter()
-                .filter(|(g, _)| !["started", "off"].contains(g))
-                .map(|(_, n)| n)
-                .sum::<usize>(),
+            all - sorted.started - sorted.off,
             t.agent,
             "the open groups add up to the open rows, the waiting one among them"
         );
