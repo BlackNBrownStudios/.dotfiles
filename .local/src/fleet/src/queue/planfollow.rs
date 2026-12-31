@@ -197,9 +197,42 @@ pub(super) fn run(c: &Call) -> Result<i32, String> {
         ours: c.need("--ours")?,
         theirs: c.need("--theirs")?,
     };
-    let (rc, said) = follow(old, new, &rows, &c.words[2..]);
+    let named = match &c.words[2..] {
+        [] => match store_plans(old, new, rows.epics) {
+            Some(fs) => fs,
+            None => return Ok(2),
+        },
+        fs => fs.to_vec(),
+    };
+    let (rc, said) = follow(old, new, &rows, &named);
     said.into_iter().for_each(emit);
     Ok(rc)
+}
+
+/// The plans of the store that may mean this side's row: each named `<slug>.md` for a slug of `epics`,
+/// and each with a phase line marked for either id (one an earlier run already moved names the new
+/// one). None when this host has no plan store, which no retry mends.
+fn store_plans(old: &str, new: &str, epics: &str) -> Option<Vec<String>> {
+    let root = agent_core::store::path("plans");
+    let mut files = Vec::new();
+    agent_core::paths::walk(&root, &|n| n.ends_with(".md"), &mut files).ok()?;
+    let slugs: Vec<String> = epics
+        .split_whitespace()
+        .map(|s| format!("{s}.md"))
+        .collect();
+    let marks = [format!("<!-- row:{old} -->"), format!("<!-- row:{new} -->")];
+    let mut out: Vec<String> = files
+        .iter()
+        .filter(|f| {
+            f.file_name()
+                .is_some_and(|n| slugs.iter().any(|s| n.to_str() == Some(s)))
+                || std::fs::read_to_string(f).is_ok_and(|t| marks.iter().any(|m| t.contains(m)))
+        })
+        .map(|f| f.display().to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    Some(out)
 }
 
 #[cfg(test)]

@@ -202,7 +202,7 @@ pub(super) struct Move {
     pub(super) plan: String,
     /// No flag: the hand plan this close writes on its item, looked up before the lock (handplan::lookup).
     pub(super) hand_plan: Vec<(String, String)>,
-    /// No flag: the next run of the CronJob an alert item closes on (close_ok_unlocked), for close-stamp's --proves-run.
+    /// No flag: when the alert an alert item closes on can first read clear (close_ok_unlocked), for close-stamp's --proves-run.
     pub(super) proves_run: String,
     /// A start's gates, judged before the lock (judge_start).
     pub(super) judged: Option<Judged>,
@@ -1014,7 +1014,7 @@ pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32
 }
 
 /// A close ok's reads before the lock: the --if compare, the landed_by_other PR's merge (the forge), and
-/// red-close-check (a probe can take a while), then the CronJob run an alert's fix proves at (Prometheus; empty for
+/// red-close-check (a probe can take a while), then the time an alert's fix proves at (redclose.rs alert_run; empty for
 /// any other item, and nothing read for a move that is no close ok). Err is the verb's exit.
 fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
     if m.to != "done" || m.status != "ok" {
@@ -1041,7 +1041,7 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
         }
     }
     match redclose::run(&op_call(s, "red-close-check", owned(&["--slug", &m.slug]))?) {
-        Ok(0) => Ok(f.map_or(String::new(), |f| redclose::cron_run(&m.slug, &f))),
+        Ok(0) => Ok(f.map_or(String::new(), |f| redclose::alert_run(&m.slug, &f))),
         Ok(rc) => Err(rc),
         Err(e) => Err(die(e)),
     }

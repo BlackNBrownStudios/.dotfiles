@@ -367,9 +367,10 @@ const kvLine = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
 const labelCell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` class="${cls}"` : ""}>${v}</td>`;
 // A headline number with its label, coloured by --c.
 // A tile with an href is a link to that page; the href is passed raw and escaped here.
-const tile = (l, v, c, sub, href) => {
+// A tone (ok, warn, bad) hues it by verdict in place of c.
+const tile = (l, v, c, sub, href, tone) => {
   const [open, close] = href ? [`<a class="kb-tile" href="${esc(href)}"`, "</a>"] : ['<div class="kb-tile"', "</div>"];
-  return `${open} style="--c:${c}"><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
+  return `${open} ${tone ? `data-tone="${tone}"` : `style="--c:${c}"`}><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 
 // A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.

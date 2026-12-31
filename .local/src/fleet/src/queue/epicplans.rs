@@ -1,4 +1,4 @@
-//! epic_plans (the store op `epic-plans`, which plan-phases.sh's epic_plans calls, and `fleet-bench
+//! epic_plans (the store op `epic-plans`, and `fleet-bench
 //! fleet-bench epics, which reads it in process, native/epics_run.rs): one JSON object per plan whose `epic:` line names
 //! an epic, `{file, epic, phases}`, read from the colon-separated plan stores. fleet-bench epics and
 //! fleet-dispatch's take_epic both read an epic's plans here.

@@ -221,7 +221,7 @@ fn missed(r: &Value, o: &Origins, tz: &str) -> Option<(Value, Value)> {
     if *r.at("owner") == Value::Null
         || !open
         || *r.at("automation") == Value::Bool(false)
-        || r.at("type").as_str() == Some("epic")
+        || agent_core::rows::is_epic(r.at("type").as_str())
         || !untriaged
     {
         return None;

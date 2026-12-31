@@ -187,7 +187,6 @@ STUB
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {
   story_notes
   unset AGENT_CALLER_FAKE
-  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
   printf '# P\n\n## Phases\n\n- [x] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/proj-plan.md"
   local own="$HOME/.claude/plans/sess-1.md" canon
   canon="$(realpath "$SANDBOX/proj-plan.md")"

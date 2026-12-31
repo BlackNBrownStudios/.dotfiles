@@ -638,7 +638,7 @@ pub fn is_epic_row(n: &dyn Notes, project: &str, id: &str) -> bool {
             v.at("rows").items().iter().any(|r| {
                 r.at("project").as_str() == Some(project)
                     && r.at("id").as_str() == Some(id)
-                    && r.at("type").as_str() == Some("epic")
+                    && agent_core::rows::is_epic(r.at("type").as_str())
                     && matches!(r.at("state").as_str(), Some("open" | "doing"))
             })
         })

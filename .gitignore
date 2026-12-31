@@ -10,8 +10,6 @@ src/
 # swallow. Re-include every .local/src/<crate>/src tree; per-crate .gitignores
 # still keep build artifacts (target/) out.
 !.local/src/*/src/
-# Cargo workspaces (timebox, …) nest crate sources under crates/<crate>/src/.
-!.local/src/*/crates/*/src/
 
 # notes: the active profile selection is machine-local — each box copies
 # config.toml.example → config.toml and sets its own profile. Only the
@@ -154,6 +152,7 @@ Media/Music
 !.claude/skills/workstreams/rigor/
 !.claude/skills/workstreams/sprint/
 !.claude/skills/workstreams/stack-review/
+!.claude/skills/workstreams/to-lab/
 # Agents: allowlist the generic specialists (kb-* and release-coordinator are private).
 !.claude/agents/
 .claude/agents/*

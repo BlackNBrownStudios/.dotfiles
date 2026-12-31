@@ -111,6 +111,10 @@ load 'common'
   rm "$HOME/.local/state/agent-ask/demoted"
   id="$(live_post sid-e 'live again?')"
   run "$AGENT_ASK" show "$id"; assert_line 'answered_by: judge'
+  # A type in AGENT_ASK_NEVER_DEMOTE is live with its demote line still there (ar-12409).
+  printf 'ship_deploy@self\t2026-11-05T00:00:00+0000\tx\n' > "$HOME/.local/state/agent-ask/demoted"
+  id="$(AGENT_ASK_NEVER_DEMOTE=ship_deploy live_post sid-f 'never demoted?')"
+  run "$AGENT_ASK" show "$id"; assert_line 'answered_by: judge'
 }
 
 @test "live answers: a row answers its type at every level up to its own, never above it" {
@@ -442,6 +446,13 @@ live_answer_file() {
   for i in 2 3 4 5; do live_answer_file "$i" "$i" none; done
   sed -i '/^judge_override/d' "$d/L00006.md"
   "$AGENT_ASK" settle-session sid-9 answered "wait"
+  assert [ ! -e "$HOME/.local/state/agent-ask/demoted" ]
+  # at the 85% bar the window 2-6 (80%) demotes, but not a type in AGENT_ASK_NEVER_DEMOTE (ar-12409)
+  rm "$HOME/.local/state/agent-ask/demoted" 2>/dev/null || true
+  for i in 2 3 4 5; do live_answer_file "$i" "$i" kept; done
+  sed -i '/^judge_override/d' "$d/L00006.md"
+  AGENT_ASK_NEVER_DEMOTE=ship_deploy AGENT_ASK_DEMOTE_PRECISION=85 "$AGENT_ASK" settle-session sid-9 answered "wait"
+  run "$AGENT_ASK" show L00006; assert_line 'judge_override: wait'
   assert [ ! -e "$HOME/.local/state/agent-ask/demoted" ]
   # under the minimum nothing demotes, even at 0%: the window counts only these two
   rm "$d"/L0000[1-4].md "$d/L00007.md"

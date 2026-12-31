@@ -43,6 +43,7 @@ pub mod prefixes;
 pub mod priority;
 pub mod procmap;
 pub mod prom;
+pub mod rows;
 pub mod send;
 pub mod session;
 pub mod settings;
