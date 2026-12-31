@@ -148,6 +148,16 @@ fn comment_author(by: &str, tty: bool) -> Result<String, String> {
     }
 }
 
+/// A verb whose first argument is `-h` or `--help`: its usage printed to stdout, so it never reads stdin
+/// for a slug that is a flag. True when it printed.
+pub(super) fn help_asked(args: &[String], usage: &str) -> bool {
+    let asked = matches!(args.first().map(String::as_str), Some("-h" | "--help"));
+    if asked {
+        println!("{usage}");
+    }
+    asked
+}
+
 const COMMENT_USAGE: &str = "usage: agent-queue comment <slug> [--by <author>] [text...]";
 
 /// comment's call: its slug, --by and the words of its text.
@@ -203,8 +213,7 @@ fn with_comment(text: &str, line: &str) -> String {
 /// done item is refused: its run is over. A session's --by is refused; with no session or item, --by
 /// names the author, and only at a terminal (stderr a tty) is it `human` by default.
 pub fn comment(args: &[String]) -> i32 {
-    if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
-        println!("{COMMENT_USAGE}");
+    if help_asked(args, COMMENT_USAGE) {
         return 0;
     }
     let (slug, by, words) = match comment_args(args) {
@@ -320,8 +329,12 @@ fn registry(s: &Setting) -> Result<Registry, i32> {
 /// path, or a tie for the most, leaves `project:` as it is. agent-land runs it on a merge. Prints what it
 /// recorded, or nothing.
 pub fn attribute(args: &[String]) -> i32 {
+    const USAGE: &str = "usage: agent-queue attribute <slug> < changed-paths";
+    if help_asked(args, USAGE) {
+        return 0;
+    }
     let [slug] = args else {
-        return die("usage: agent-queue attribute <slug> < changed-paths");
+        return die(USAGE);
     };
     synced(|s| {
         if !s.map.is_file() {
@@ -479,6 +492,7 @@ mod tests {
     fn comment_help_prints_usage_without_reading_stdin() {
         for flag in ["--help", "-h"] {
             assert_eq!(comment(&[flag.to_string()]), 0);
+            assert_eq!(attribute(&[flag.to_string()]), 0);
         }
     }
 

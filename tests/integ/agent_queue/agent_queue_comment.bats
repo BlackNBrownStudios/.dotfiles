@@ -52,3 +52,10 @@ body() { sed '1,/^---$/d' "$1"; }
   run "$AQ" comment nowhere --by human "x"
   assert_failure
 }
+
+@test "comment, edit and attribute --help print their usage at once with stdin left open" {
+  for verb in comment edit attribute; do
+    run timeout 5 "$AQ" "$verb" --help < <(sleep 30)
+    assert_success; assert_output --partial "usage: agent-queue $verb"
+  done
+}
