@@ -22,9 +22,9 @@ use super::upsert::Row;
 use super::{family, upsert_run, WRITER};
 use crate::bench::native::reds::{self, live};
 use crate::bench::{routes, triage};
-use crate::call::say;
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::call::say;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -282,7 +282,7 @@ impl<'a> Reads<'a> {
 
 /// Closes row `id` as recovered; whether it did.
 fn close(board: &str, scope: &str, id: &str, key: &str, t: i64) -> bool {
-    let proof = format!("run:fleet-bench-triage-{}", crate::clock::local_day(t));
+    let proof = format!("run:fleet-bench-triage-{}", fleet_base::clock::local_day(t));
     let mut args = vec!["ptask", board];
     if !scope.is_empty() {
         args.extend(["--owner", scope]);

@@ -4,8 +4,7 @@
 //! keeps the lesson guard rows (retro_run.rs); `triage` is one pass over what is red (pass.rs, retire.rs).
 //! fleet-triage has no bash entry: `cli` is its main. Bash callers of fleet-bench's store call the ops here:
 //!
-//! - `board-upsert`: files the rows on stdin (upsert_run::run; TRIAGE_MEMBERS, board_members' lines,
-//!   in the environment) and prints what it did, one JSON object; exit 1 when the board cannot be read,
+//! - `board-upsert`: files the rows on stdin (upsert_run::run) and prints what it did, one JSON object; exit 1 when the board cannot be read,
 //!   2 when the upsert lock stays held (its why the one failed key).
 //! - `upsert-report --rows <rows> [--more <did>] [--part <note>]`: given that object on stdin, says
 //!   the pass's line (its count of rows due) and records its outcome; exit 1 when a write failed.
@@ -15,9 +14,7 @@
 //! - `upsert-rowless -- <kind> <raw> <key>`: says a tripped alarm with no row, given the object.
 //!
 //! A triage pass's causes, rows and red fixes (promote_run.rs; each takes its rows on stdin as
-//! routed_rows prints them, and the pass's TRIAGE_MEMBERS, UPSERT_STATE, TRIAGE_LOG_READ and
-//! BENCH_READ_CACHE in the environment; with TRIAGE_LOG_READ 1, the pass's log lines are read from
-//! the file TRIAGE_LOG_FILE names, fd 3 from triage_promote):
+//! routed_rows prints them, and the pass's UPSERT_STATE and BENCH_READ_CACHE in the environment):
 //!
 //! - `triage-filed`: the rows the agent board takes.
 //! - `triage-group`: one row per cause group, its members joined.

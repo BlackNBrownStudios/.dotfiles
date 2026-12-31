@@ -3,7 +3,7 @@
 //! (gather.rs). fleet-triage reads them through these store ops, each a one-line wrapper in
 //! fleet-bench's lib/core.sh:
 //!
-//! - `triage-rows`: triage_rows' runner, failed-unit and watch rows, less the units TRIAGE_GONE lists.
+//! - `triage-rows`: triage_rows' runner, failed-unit and watch rows, less the units `--gone` lists.
 //! - `log-lines [--read R]` and `log-rows [--read R]`: log_lines' lines and triage_log_rows' rows. With
 //!   `--read`, a triage pass's one read: R 1 is its lines on stdin, anything else an unread log.
 //! - `red-items --now T`: bench_red_items' items, one a line; exits 1 when unread.
@@ -123,8 +123,8 @@ fn shown(text: String) -> (i32, String) {
 fn run_live(c: &Call, input: Input) -> Result<(i32, String), String> {
     Ok(match c.op.as_str() {
         "triage-rows" => {
-            let gone = std::env::var("TRIAGE_GONE").unwrap_or_default();
-            shown(live::triage_rows(io::now(), &gone, watch().as_ref()))
+            let gone = c.flag("--gone").unwrap_or("");
+            shown(live::triage_rows(io::now(), gone, watch().as_ref()))
         }
         "log-lines" => printed(
             live::log_lines(io::now(), &snap(c, input)?)

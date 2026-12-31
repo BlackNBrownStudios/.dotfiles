@@ -52,7 +52,7 @@ const PROVES_KEYS: &str =
 
 /// One pass's settings and reads.
 pub(super) struct Pass {
-    set: Set,
+    pub(super) set: Set,
     items_cmd: Vec<String>,
     /// TRIAGE_NOTIFY_CMD and TRIAGE_PROMOTE_CMD, split.
     notify: Vec<String>,
@@ -63,46 +63,21 @@ pub(super) struct Pass {
     most: i64,
     longest: i64,
     backs_min: usize,
-    snap: live::Snap,
+    pub(super) snap: live::Snap,
     firing: OnceCell<Vec<String>>,
     /// The older trips' read: the epoch it reads from and its cause items.
     trip_read: RefCell<Option<(i64, Rc<Value>)>>,
 }
 
-/// The op front's log read: TRIAGE_LOG_READ unset is none (each read reads the log), 1 the lines on
-/// TRIAGE_LOG_FILE, anything else a read that failed.
-fn log_read() -> Result<live::Snap, String> {
-    Ok(match fleet_base::var("TRIAGE_LOG_READ").as_str() {
-        "" => None,
-        // The pass's one log read comes on a file (triage_promote's fd 3), never in the
-        // environment: a day of error lines can pass the 128 KB cap on one env string.
-        "1" => {
-            let path = fleet_base::var("TRIAGE_LOG_FILE");
-            if path.is_empty() {
-                return Err("TRIAGE_LOG_READ is 1 but TRIAGE_LOG_FILE is unset".into());
-            }
-            let bytes = std::fs::read(&path)
-                .map_err(|e| format!("cannot read the pass's log lines at {path}: {e}"))?;
-            Some(Some(
-                match String::from_utf8_lossy(&bytes).trim_end_matches('\n') {
-                    "" => String::new(),
-                    t => format!("{t}\n"),
-                },
-            ))
-        }
-        _ => Some(None),
-    })
-}
-
 impl Pass {
     /// The pass's settings, with `snap` its one log read, which the runner verdicts read: an
-    /// in-process pass hands the read it made, the op front `log_read`'s.
+    /// in-process pass hands the read it made, an op none.
     pub(super) fn read(snap: live::Snap) -> Result<Pass, String> {
         Ok(Pass {
             set: Set::read()?,
             items_cmd: native::words(&conf::get("TRIAGE_ITEMS_CMD")),
-            notify: asks::cmd("TRIAGE_NOTIFY_CMD")?,
-            promote: asks::cmd("TRIAGE_PROMOTE_CMD")?,
+            notify: asks::cmd("TRIAGE_NOTIFY_CMD", "agent-notify")?,
+            promote: asks::cmd("TRIAGE_PROMOTE_CMD", "fleet-dispatch promote")?,
             cache: Some(fleet_base::var("BENCH_READ_CACHE"))
                 .filter(|c| !c.is_empty())
                 .map(PathBuf::from),
@@ -117,7 +92,7 @@ impl Pass {
         })
     }
 
-    fn now(&self) -> i64 {
+    pub(super) fn now(&self) -> i64 {
         self.set.now
     }
 
@@ -134,16 +109,16 @@ impl Pass {
         }
     }
 
-    fn watch(&self, key: &str) -> Option<String> {
+    pub(super) fn watch(&self, key: &str) -> Option<String> {
         self.set.routes.key_watch(key)
     }
 
     /// triage_queues for a row.
-    fn queues(&self, key: &str, route: &str) -> bool {
+    pub(super) fn queues(&self, key: &str, route: &str) -> bool {
         family::queues(self.watch(key).is_some(), route)
     }
 
-    fn kind(&self, key: &str) -> &'static str {
+    pub(super) fn kind(&self, key: &str) -> &'static str {
         family::kind(self.watch(key).is_some(), key)
     }
 
@@ -277,7 +252,7 @@ impl Pass {
 /// passes --collect, so only a one-off job keeps its failed state, ar-6975). A failed scope is filed (ar-6516).
 /// Only the failed state systemd keeps is cleared; its owner reads the failure in the journal. A reset that
 /// fails is not printed, so triage_rows files it.
-fn reset_gone(dry: bool) -> String {
+pub(super) fn reset_gone(dry: bool) -> String {
     let systemctl = native::words(&conf::get("TRIAGE_SYSTEMCTL"));
     let mut out = String::new();
     for l in triage::units_gone(&live::failed_units().unwrap_or_default()).lines() {
@@ -304,7 +279,7 @@ fn reset_gone(dry: bool) -> String {
 /// alert route's cause whose recorded ask stands (ar-6100), an owned route's cause with an item closed ok this
 /// trip (that close owns the trip, ar-6326), nor a cause whose closed fix still waits on its proves_at
 /// (ar-10954). An unreadable queue reads as no ask and no close, so the row is filed.
-fn filed(p: &Pass, rows: &str) -> String {
+pub(super) fn filed(p: &Pass, rows: &str) -> String {
     let items: OnceCell<Option<Value>> = OnceCell::new();
     let mut standing: HashSet<String> = HashSet::new();
     let mut out = String::new();
@@ -401,7 +376,7 @@ fn notes_ok(args: &[&str]) -> bool {
 /// triage_twins: a row lives in exactly one lane, the one its route names, so once the new lane holds it the
 /// old lane's twin on KPI_BOARD is dropped: a human route's agent-board twin, then each filed key's sheet twin
 /// while the agent board holds that key open (ar-6265). Read every pass, so a twin a failed drop left is retried.
-fn twins(p: &Pass, rows: &str, filed: &str) {
+pub(super) fn twins(p: &Pass, rows: &str, filed: &str) {
     let board = &p.set.board;
     let Some(agent) = board_rows(board, false, false) else {
         return;
@@ -462,7 +437,7 @@ fn twins(p: &Pass, rows: &str, filed: &str) {
 /// triage_human: a human route's row on that sheet, filed with its key's cause under the upsert lock (two
 /// passes never both file a key), paged once the day it lands, keyed by the row so a watch that trips, clears
 /// and trips does not page again. A row that waits in the outbox (notes exit 4) still pages: the red needs them now.
-fn human(p: &Pass, rows: &str) -> Result<u32, String> {
+pub(super) fn human(p: &Pass, rows: &str) -> Result<u32, String> {
     if !rows.contains("\thuman:") {
         return Ok(0);
     }
@@ -630,7 +605,7 @@ struct Run<'a> {
 /// triage_promote: how many rows were queued as red fixes (see the module doc for the guards). A row its own
 /// fix item left started with no live item behind it is queued again with --restart (ar-4654), and a promote
 /// that refuses is said with its reason.
-fn promote(p: &Pass, rows: &str) -> u32 {
+pub(super) fn promote(p: &Pass, rows: &str, state: upsert::State, members: String) -> u32 {
     if !p.hold_free() {
         return 0;
     }
@@ -645,8 +620,8 @@ fn promote(p: &Pass, rows: &str) -> u32 {
         rows,
         items,
         board,
-        state: upsert::State::parse(&fleet_base::var("UPSERT_STATE")).unwrap_or_default(),
-        members: upsert_run::members_env(),
+        state,
+        members,
         spent: Vec::new(),
         owners: Vec::new(),
         seen: HashSet::new(),
@@ -960,10 +935,19 @@ fn spent_ask(c: &Call, input: Input) -> Result<String, String> {
 /// triage-backs: a cause's closes it came back after, `slug TAB fix TAB finished` each; 1 when the queue
 /// cannot be read.
 fn backs(c: &Call) -> Result<(i32, String), String> {
-    let p = Pass::read(None)?;
     let before: i64 = fleet_base::call::need(c, "--before")?
         .parse()
         .map_err(|_| "triage-backs: --before is no epoch")?;
+    backs_of(
+        fleet_base::call::need(c, "--cause")?,
+        before,
+        c.flag("--key").unwrap_or(""),
+    )
+}
+
+/// triage-backs with its arguments read: the exit code and the lines.
+pub(super) fn backs_of(cause: &str, before: i64, key: &str) -> Result<(i32, String), String> {
+    let p = Pass::read(None)?;
     let Ok(items) = p.items(None) else {
         say(
             WRITER,
@@ -974,15 +958,7 @@ fn backs(c: &Call) -> Result<(i32, String), String> {
         );
         return Ok((1, String::new()));
     };
-    let cause = fleet_base::call::need(c, "--cause")?;
-    let backs = family::backs(
-        &items,
-        cause,
-        c.flag("--key").unwrap_or(""),
-        None,
-        before,
-        p.now() - p.set.window,
-    );
+    let backs = family::backs(&items, cause, key, None, before, p.now() - p.set.window);
     Ok((
         0,
         backs
@@ -1034,7 +1010,7 @@ pub fn text(c: &Call, input: Input) -> Result<(i32, String), String> {
         "triage-reset-gone" => reset_gone(c.flag("--dry") == Some("1")),
         "triage-backs" => return backs(c),
         op => {
-            let p = Pass::read(log_read()?)?;
+            let p = Pass::read(None)?;
             let rows = input()?;
             let rows = strip_nl(&rows);
             match op {
@@ -1044,7 +1020,11 @@ pub fn text(c: &Call, input: Input) -> Result<(i32, String), String> {
                     twins(&p, rows, c.flag("--filed").unwrap_or(""));
                     String::new()
                 }
-                _ => format!("{}\n", promote(&p, rows)),
+                _ => {
+                    let state =
+                        upsert::State::parse(&fleet_base::var("UPSERT_STATE")).unwrap_or_default();
+                    format!("{}\n", promote(&p, rows, state, String::new()))
+                }
             }
         }
     };

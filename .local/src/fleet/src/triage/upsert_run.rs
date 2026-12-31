@@ -558,11 +558,6 @@ pub const OPS: [&str; 6] = [
     "upsert-rowless",
 ];
 
-/// The members bash read (TRIAGE_MEMBERS), which it hands over in the environment.
-pub(super) fn members_env() -> String {
-    fleet_base::var("TRIAGE_MEMBERS")
-}
-
 /// The op's exit code; `c.op` is one of OPS.
 pub fn op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
@@ -573,11 +568,7 @@ pub fn op(c: &Call) -> Result<i32, String> {
             Ok(0)
         }
         "key-rows" => {
-            fleet_base::call::put(&key_rows_of(
-                &c.stdin_text()?,
-                c.word(0, "a key")?,
-                &members_env(),
-            ));
+            fleet_base::call::put(&key_rows_of(&c.stdin_text()?, c.word(0, "a key")?, ""));
             Ok(0)
         }
         "board-members" => {
@@ -623,7 +614,7 @@ pub(super) fn upsert_rows(ctx: &Ctx, rows: &str) -> Result<State, (i32, Option<S
 /// board-upsert: the pass's state on stdout; 2 when the lock is held (that state's one failure),
 /// 1 when the board did not read.
 fn upsert_op(c: &Call) -> Result<i32, String> {
-    let ctx = Ctx::from_env(members_env())?;
+    let ctx = Ctx::from_env(String::new())?;
     match upsert_rows(&ctx, &c.stdin_text()?) {
         Ok(state) => {
             fleet_base::call::emit(state.to_json());

@@ -11,7 +11,7 @@ use fleet_base::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// The agentctl state dir, in agentctl's precedence (agent-proof.sh proof_state_dir).
+/// The agentctl state dir, in agentctl's precedence ($AGENTCTL_STATE_DIR, else ~/.local/state/agentctl).
 pub fn state_dir() -> PathBuf {
     crate::proof::Env::from_env().state_dir
 }
@@ -379,7 +379,7 @@ pub fn triage_rows(now: i64, gone: &str, reds: Option<&triage::WatchReds>) -> St
     out
 }
 
-/// A triage pass's one read (`--read`, TRIAGE_LOG_READ, and its kept lines on stdin): Some(lines)
+/// A triage pass's one read (`--read`, and its kept lines on stdin): Some(lines)
 /// to answer from, Some(None) when that read failed, None outside a pass.
 pub type Snap = Option<Option<String>>;
 

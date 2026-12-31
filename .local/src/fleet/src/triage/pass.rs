@@ -10,9 +10,9 @@ use super::upsert::State;
 use super::{family, upsert_run, WRITER};
 use crate::bench::native::reds::{self, live, Ledger};
 use crate::bench::native::{self, conf};
-use crate::call::{put, say};
-use crate::json::Value;
 use crate::triage_files::tab_read;
+use fleet_base::call::{put, say};
+use fleet_base::json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -95,7 +95,7 @@ fn backs(a: &[&str]) -> i32 {
     };
     let key = a.get(2).copied().unwrap_or("");
     match promote_run::backs_of(cause, before, key) {
-        Ok(0) => {}
+        Ok((0, lines)) => put(&lines),
         Ok(_) => return 1,
         Err(e) => {
             say(WRITER, &e);
@@ -134,7 +134,7 @@ fn coverage() -> i32 {
 /// the queue: a row dispatch starts between the two reads then shows its item, so family::in_hand never
 /// reads a just-started row as one no item holds.
 fn run(dry: bool, causes: bool) -> i32 {
-    let mut p = match Pass::with(None) {
+    let mut p = match Pass::read(None) {
         Ok(p) => p,
         Err(e) => {
             say(WRITER, &e);
@@ -455,7 +455,7 @@ fn file(p: &Pass, s: &Snap, rows: &str, did: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn snap_with(items: &str, holds: &[&str]) -> Snap {
         let mut s = Snap::new(0);
