@@ -217,7 +217,7 @@ pub fn close_locked(ctx: &Ctx) -> i32 {
     };
     match f.try_lock() {
         Ok(()) => close_samples(ctx),
-        Err(TryLockError::WouldBlock) => println!(
+        Err(TryLockError::WouldBlock) => eprintln!(
             "{}: a run or a check holds the run lock: it closes what is closable",
             ctx.name
         ),

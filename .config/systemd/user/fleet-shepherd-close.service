@@ -13,4 +13,7 @@ ExecStart=%h/.local/bin/fleet-shepherd close
 # Its lines went to null under fleet-state.service; faults still reach the journal.
 StandardOutput=null
 StandardError=journal
-TimeoutStartSec=300
+# A worker that keeps ssh up and never answers would hold the run lock (ar-646): bound each call as the tick does.
+Environment=FLEET_SSH_DEADLINE=50
+Environment=FLEET_SSH_WEDGED_DIR=%t/fleet-state/ssh-wedged
+TimeoutStartSec=120
