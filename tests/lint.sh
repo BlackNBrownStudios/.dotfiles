@@ -611,7 +611,7 @@ rule_linux_ffi() {
   elif lf_hits=$(git grep -lz 'extern "C"' -- '*.rs' ':!tests/vendor' | xargs -0 -r awk -f tests/lint-linux-ffi.awk) && [ -n "$lf_hits" ]; then
     echo "house-rules: FAILED - a Linux-only symbol is declared with no Linux cfg, so the crate cannot link on macOS:" >&2
     printf '%s\n' "$lf_hits" | sed 's/^/  /' >&2
-    echo '  Put #[cfg(target_os = "linux")] on its extern "C" block (or #![cfg(target_os = "linux")] on its module) and give macOS its own path. See tests/lint.sh rule 20.' >&2
+    echo '  Put #[cfg(target_os = "linux")] on its extern "C" block (or #![cfg(target_os = "linux")] on its module) and give macOS its own path. See tests/lint.sh rule 21.' >&2
     rc=1
   else
     echo "house-rules: every Linux-only extern symbol is behind a Linux cfg"
@@ -690,7 +690,7 @@ rule_built_copy() {
   fi
 }
 
-# RULE 20: the fleet's small helpers have one home each (epic ar-10964, P11): no raw epoch read of the system clock, no
+# RULE 21: the fleet's small helpers have one home each (epic ar-10964, P11): no raw epoch read of the system clock, no
 # second days_from_civil or stdout_of, and no $HOME read that falls back to empty outside the home module of each.
 # tests/lint-helpers.py holds the rule and its homes; its --self-test plants each copy and is the negative control.
 rule_helpers() {
@@ -701,7 +701,7 @@ rule_helpers() {
   elif ! hp_hits=$(tests/lint-helpers.py); then
     echo "house-rules: FAILED - a small helper is written again outside its home:" >&2
     printf '%s\n' "$hp_hits" | sed 's/^/  /' >&2
-    echo "  Call the home the line names (tests/lint-helpers.py lists them). See tests/lint.sh rule 20." >&2
+    echo "  Call the home the line names (tests/lint-helpers.py lists them). See tests/lint.sh rule 21." >&2
     rc=1
   else
     echo "house-rules: every small helper (clock read, days_from_civil, stdout_of, empty HOME) is read from its home"
