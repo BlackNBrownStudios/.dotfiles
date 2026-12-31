@@ -229,10 +229,11 @@ gate_run() {
 
   for c in "$@"; do
     # One crate per clippy, never the shared run's selection: this is where each member compiles, tests
-    # included, with only the features it declares, as in a pull request that picks it alone.
-    # --all-targets so tests and benches are linted too, not just the bin/lib.
+    # included, on its own. --all-features so code behind an opt-in feature (agent-core's md and cli) is
+    # linted here too; a dependent's clippy lints only its own code. --all-targets so tests and benches are
+    # linted too, not just the bin/lib.
     if [ "$CLIPPY" = 1 ]; then
-      cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --quiet -- -D warnings || rc=1
+      cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
     fi
     # --all on a member of the .local/src workspace would format every member, so only a root takes it.
     all=()
