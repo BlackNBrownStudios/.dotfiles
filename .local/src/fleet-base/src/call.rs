@@ -116,6 +116,10 @@ pub fn front(
     }
 }
 
+/// An op's stdin, read only by an op that takes one: a store front hands `Call::stdin_text`, an
+/// in-process caller the text it already holds.
+pub type Input<'a> = &'a dyn Fn() -> Result<String, String>;
+
 /// Prints TEXT as it is; a reader that closed the pipe is no failure.
 pub fn put(text: &str) {
     let _ = std::io::stdout().lock().write_all(text.as_bytes());

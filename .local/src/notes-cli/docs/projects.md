@@ -15,7 +15,7 @@ The one description of the lab. `~/.notes/lab/README.md`, the `lab-status` skill
 ~/.notes/employment/jobs/<job>/projects/{current,archived}/<name>/   a client profile
 ```
 
-- The projects dir comes from the profile (`notes config` prints it). The folder name is the project name and must be a key in `project-map.json` (`project-map-doctor` fails otherwise); `~/.agent/{plans,lessons,sessions,asks}/<name>` use the same name.
+- The projects dir comes from the profile (`notes config` prints it). The folder name is the project name and must be a key in `project-map.json` (`project-map doctor` fails otherwise); `~/.agent/{plans,lessons,sessions,asks}/<name>` use the same name.
 - A profile with `automation = false` is left out of every automated pass (sweep, write pass, doctor, migration, triage), and `board --json` and `projects --stats --json` mark its rows and projects `"automation": false`.
 - A stage never moves a folder: the stage is the hashtag on the sheet's `Version:` line. Only `projects --archive` moves a folder.
 - Each profile has a `projects/index.md`. lab-sync writes its `AUTO` overview; the CLI owns the `## Current` and `## Archived` lanes. A lane entry points at the project's `README.md`, relative to the profile root. Do not hand-edit either half.
@@ -83,7 +83,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 | I want to | Command |
 |---|---|
 | see projects | `notes projects`, `--archived`, `notes projects <name>` for its files |
-| add a project | `project-map add <name> --type game\|app\|infra --lab <profile>` (plus `--repo <key> --path <dir>` or `--repo-dir <abs>`): registry entry, folder, anchor, `project-map-doctor`. `--scaffold` first cuts the code from `.config/project-map/scaffold.json` and ends with `project-stage-check`. Land it with dotfiles-land |
+| add a project | `project-map add <name> --type game\|app\|infra --lab <profile>` (plus `--repo <key> --path <dir>` or `--repo-dir <abs>`): registry entry, folder, anchor, `project-map doctor`. `--scaffold` first cuts the code from `.config/project-map/scaffold.json` and ends with `project-stage-check`. Land it with dotfiles-land |
 | fill in a missing shape file | `notes --profile <p> projects --new <name>` |
 | check every project's shape | `notes doctor --projects` (missing files, required registry facts, loose root notes, a row open twice) |
 | set its stage | `projects --stage <name> --set draft\|dev\|alpha\|beta\|prod`; a move up runs `project-stage-check` first. `projects --stages` prints the ladder; `projects --front-page <dir>` the file the tags live on |

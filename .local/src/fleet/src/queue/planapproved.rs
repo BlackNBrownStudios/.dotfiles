@@ -7,7 +7,7 @@
 //! the session that just got its plan approved; each notice goes out as one JSON document at the end.
 
 use super::planfile;
-use super::planstandard::{hook_out, plan_project};
+use super::planstandard::{hook_out, plan_project, run};
 use super::story::{Notes, Real};
 use crate::plans;
 use crate::store::caller::Caller;
@@ -55,7 +55,7 @@ pub fn main(_args: &[String]) -> i32 {
     let reg = Registry::load();
     let project = reg
         .as_ref()
-        .and_then(|r| plan_project(&text, r))
+        .and_then(|r| plan_project(&text, r, &run))
         .unwrap_or_else(|| {
             let at = Some(cwd.clone())
                 .filter(|c| !c.is_empty())
@@ -167,7 +167,10 @@ impl Approval<'_> {
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = agent_core::files::append(&path, format!("{}\n", Value::obj(o).to_json()));
+        agent_core::files::report_write(
+            &path,
+            agent_core::files::append(&path, format!("{}\n", Value::obj(o).to_json())),
+        );
     }
 
     /// The chain log's line: outcome, open phases at approval, and the add's exit and seconds when it ran.

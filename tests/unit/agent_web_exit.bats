@@ -12,7 +12,7 @@ setup() {
   BIN="$REPO_ROOT/.local/bin/agent-web-exit"
   LOG="$HOME/.agent/unit-exits/agent-web.service.jsonl"
   REASON="$XDG_RUNTIME_DIR/unit-stop-reason/agent-web.service"
-  unset SERVICE_RESULT EXIT_CODE EXIT_STATUS AGENT_WEB_EXITS AGENT_WEB_UNIT UNIT_STOP_REASON_DIR
+  unset SERVICE_RESULT EXIT_CODE EXIT_STATUS UNIT_STOP_REASON_DIR
 }
 
 # last <jq filter> -> the filter applied to the record's last line

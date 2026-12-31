@@ -23,6 +23,8 @@ Covers a modifier you put in front of an ask or another skill (`/rigor <ask>`, `
 
 Use for "do it properly", "best practices", "no shortcuts". Autonomy without the extra care: `go`.
 
+A plan that already exists and needs checking before it starts: `vet`.
+
 ## Steps
 
 Do the four stages in order. End each one with its exit line in the reply. A stage you cannot exit is the thing to report.

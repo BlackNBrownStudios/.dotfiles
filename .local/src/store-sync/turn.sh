@@ -65,10 +65,10 @@ write_lock() {
   done
 }
 
-# write_unlock: let notes writers go again. Also on exit, before follow_merges' agent-queue rehome,
+# write_unlock: let notes writers go again. Also on exit, before follow-merges' agent-queue rehome,
 # which runs `notes ptask` and would wait on the ptask lock this run holds.
 write_unlock() {
   local i
   for i in "${!WRITE_LOCKS[@]}"; do eval "exec $((WRITE_LOCK_FD + i))>&-"; done
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: they hold the run's lock fds and call its sync in process, so they go with the entry's sync loop | carried by: outbox: store-sync's join, fresh, turn and backup-pace in Rust | system: dispatch
