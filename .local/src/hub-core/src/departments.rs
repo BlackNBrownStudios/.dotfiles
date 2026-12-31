@@ -356,11 +356,6 @@ impl Row for Product {
             "nothing of the product's own feeds it, and nothing is due",
         ),
     ];
-    const TONES: &'static [(&'static str, Level)] = &[
-        ("red", Level::Bad),
-        ("amber", Level::Warn),
-        ("ok", Level::Ok),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -397,6 +392,11 @@ impl Row for Product {
             )),
             _ => None,
         }
+    }
+
+    /// Amber needs a look; red and off read `vocab::tone`.
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "amber").then_some(Level::Warn)
     }
 }
 

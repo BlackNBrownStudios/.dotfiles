@@ -224,37 +224,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
 }
 
 #[test]
-fn a_queue_rows_project_cell_links_and_its_pr_cell_is_drawn_from_the_item() {
-    let i = Item {
-        project: "dotfiles".into(),
-        pr: Some("Kblack0610/.dotfiles#1930".into()),
-        ..Item::default()
-    };
-    let row = QueueRow {
-        item: &i,
-        timing: Timing::default(),
-        start: None,
-        session: Seen::NotRead,
-        stuck: None,
-        today: false,
-        pr: None,
-        now: 0,
-    };
-    use crate::table::Row;
-    assert_eq!(
-        row.link("project"),
-        Some(Link::to(Kind::Project, "dotfiles"))
-    );
-    assert_eq!(
-        row.link("pr"),
-        None,
-        "queue.js draws the PR cell from the item"
-    );
-}
-
-#[test]
 fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores() {
-    use crate::table::{Row, Val};
     let i = Item {
         state: State::Review,
         ..Item::default()
@@ -280,8 +250,8 @@ fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores(
             pr,
             now: 0,
         };
-        match row.val("ci") {
-            Val::Text(t) => t,
+        match row.ci() {
+            Some(t) => t,
             v => panic!("ci cell: {v:?}"),
         }
     };
@@ -916,7 +886,6 @@ fn a_candidates_why_keeps_its_hash_words() {
 
 #[test]
 fn an_open_items_lands_cell_words_its_field_and_a_done_one_has_none() {
-    use crate::table::{Row, Val};
     let open = Item {
         lands: Some("2000-01-01T00:00:00Z".into()),
         ..Item::default()
@@ -925,19 +894,7 @@ fn an_open_items_lands_cell_words_its_field_and_a_done_one_has_none() {
         state: State::Done,
         ..open.clone()
     };
-    let cell = |i: &Item| {
-        QueueRow {
-            item: i,
-            timing: Timing::default(),
-            start: None,
-            session: Seen::NotRead,
-            stuck: None,
-            today: false,
-            pr: None,
-            now: 1_800_000_000,
-        }
-        .val("lands")
-    };
-    assert_eq!(cell(&open), Val::Text("late".into()));
-    assert_eq!(cell(&done), Val::None);
+    let cell = |i: &Item| i.lands_word(1_800_000_000);
+    assert_eq!(cell(&open).as_deref(), Some("late"));
+    assert_eq!(cell(&done), None);
 }

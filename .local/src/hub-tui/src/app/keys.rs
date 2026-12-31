@@ -741,8 +741,8 @@ impl App {
         })
     }
 
-    /// Every card a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
-    /// read, then the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
+    /// The cards a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
+    /// read, with the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
     pub fn widget_cards(&self) -> Vec<hub_core::cards::Card> {
         let mut home = self.home_build();
         match &self.proposals {
@@ -754,7 +754,7 @@ impl App {
             hub_core::cards::main_red(&home),
         ];
         all.extend(self.grid_cards(&home, self.infra.as_ref()));
-        all
+        hub_core::cards::ordered(all)
     }
 
     /// On entering `t` and on `r`: what Home reads, and on the page that draws the cards every
