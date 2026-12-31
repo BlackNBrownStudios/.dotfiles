@@ -23,7 +23,7 @@ A source that could not be read has `error` and no `made`. The briefing shows it
 
 ## Store credentials
 
-Each store has its own read-only rbw entry, read only while the vault is unlocked (a locked vault is never unlocked; both sources say `rbw is locked`). These are separate from release-state's keys (`docs/operations/release-state.md`, Store credentials) and from the release keys the upload workflows use. The signing code is shared with release-state in `.local/lib/store-auth.sh`.
+Each store has its own read-only rbw entry, read only while the vault is unlocked (a locked vault is never unlocked; both sources say `rbw is locked`). These are separate from release-state's keys (`docs/operations/release-state.md`, Store credentials) and from the release keys the upload workflows use. The tools read them through `release-state creds`, which signs with release-state's own code (fleet `src/release_state/refresh/stores.rs`).
 
 | rbw entry (password field, one line) | Contents | Scope |
 |---|---|---|
@@ -77,7 +77,7 @@ A day is not read when either midnight has no reading, or its reading is older t
 | Steam `report did not parse` | A row lacks `net_sales_usd`, `gross_sales_usd` or `net_units_sold`, or is dated another day than the one asked. Steam changed its answer: fix the parser in `store-sales`, never default the field |
 | `store_sales_amount` missing for one product | The store did not read (`store_sales_up{store}` 0: see the rows above), or the product has no `trackers.<p>.targets[].live` entry for that store. A sale on an app no product lists is in `store_sales_unattributed` |
 | `kb_project_source_up{source="store-sales"}` 0 | A stale run (runner not armed) is fixed as the `kb_project_source_up` row of [store-reviews.md](store-reviews.md#troubleshooting) says. Otherwise no store read at all. One store down does not turn it: Play answers "no sales report" for an account with no paid sale, for good, so its products read "off" and `store_sales_up{store="play"}` is 0 |
-| Any store `HTTP 429` or `HTTP 5xx` | The store still refused after two retries (`STORE_RETRIES` in `.local/lib/store-auth.sh`, each after its Retry-After). The next run reads it again |
+| Any store `HTTP 429` or `HTTP 5xx` | The store still refused after two retries (`STORE_RETRIES` in `.local/lib/store-apps.sh`, each after its Retry-After). The next run reads it again |
 | Steam `HTTP 403` | The key is not a Financial API Group key, or the group's IP allow list does not hold this machine's address. Check the group's page in Steamworks |
 | Steam `more than 20 pages of sales` | The day's sales cursor did not stop. `STEAM_PAGES` in `store-sales` is the cap; raise it only when a real day is that long |
 | Trader `no data at <time>` | Prometheus had no series then: the trader's exporter or its scrape was down, or the series is newer than the day (they began 2026-11-12). Check `trader_db_up` and the trader-web pod |

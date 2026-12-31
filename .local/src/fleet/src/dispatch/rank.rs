@@ -1,11 +1,11 @@
 //! The candidate records and `rank_fields` of the board walk (P241 of the port plan): the object a
 //! walk emits for each open row, and the counted inputs (due, age, requested) and the `why` that
 //! names what ranked it. The walk (candidates.rs) builds each object from a row's record
-//! (open_row, t3_row), and picks.rs ranks rows with `rank_fields`, trainee_rows with `rank-fields`.
+//! (open_row, t3_row), and picks.rs ranks rows with `rank_fields`.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! rank-fields --today YYYY-MM-DD [--missing 1] < JSON lines
-//!                                        each row with due, due_in, age, req and why added; with --missing 1 only a row with no `why` (trainee_rows)
+//!                                        each row with due, due_in, age, req and why added; with --missing 1 only a row with no `why`
 //!
 //! A record's fields, in order:
 //!                                        open (ranked) `key US text US details-json US dsig US planned US plan US line US prio US priority US tier US worker US wrank US cleanup US sprint US uncommitted US nobody US kind US krank US fault US size US off US frank US gates US gwait US rdue US owner US signed`

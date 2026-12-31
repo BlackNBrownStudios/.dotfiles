@@ -1,5 +1,5 @@
 //! The shared run-mode reader (`DISPATCH_RUN_TYPES`, run-types.json): a harness's run type, end
-//! classifier and liveness witness, the mode an item is, the type a judge owns, and whether a mode
+//! classifier and liveness witness, the mode an item is, and whether a mode
 //! lists an end as outside the model. The schema's one check is [`check`]; fleet-dispatch's bash asks
 //! both through `fleet-dispatch store` (dispatch/profiles.rs), and a file these readers cannot use is
 //! refused here.
@@ -145,14 +145,6 @@ impl RunTypes {
         .unwrap_or_default()
     }
 
-    /// The first run type whose `judged_by` is `judge`.
-    pub fn by_judge(&self, judge: &str) -> Option<&str> {
-        let mut types = self.types.iter();
-        types
-            .find(|(_, t)| t.at("judged_by").as_str() == Some(judge))
-            .map(|(k, _)| k.as_str())
-    }
-
     /// Evaluate a named mode independently of profile ordering. The expression is profile data,
     /// so jq remains its interpreter; Rust owns lookup and every caller uses this reader.
     /// A missing mode fails when evaluated, preserving empty streams and empty selections.
@@ -182,16 +174,12 @@ impl RunTypes {
         );
         if !answer.ok() {
             return Err(format!(
-                "run-types: {mode} match failed (exit {})",
-                answer.code
+                "run-types: {}: {mode} match failed (exit {})",
+                self.file, answer.code
             ));
         }
         fleet_base::json::parse(answer.out.trim())
             .ok_or_else(|| "run-types: jq returned no JSON".into())
-    }
-
-    pub fn file(&self) -> &str {
-        &self.file
     }
 }
 
@@ -232,17 +220,6 @@ mod tests {
         assert_eq!(rt.process_match("claude", "claude"), None);
         assert_eq!(rt.liveness("nobody-h", ""), "none");
         assert_eq!(rt.process_match("nobody-h", ""), None);
-    }
-
-    #[test]
-    fn a_judge_names_its_run_type_and_one_no_profile_names_has_none() {
-        let judged = RT.replace(
-            r#""trainee":{"#,
-            r#""trainee":{"judged_by":"trainee-review","#,
-        );
-        let rt = RunTypes::parse("rt", &judged).unwrap();
-        assert_eq!(rt.by_judge("trainee-review"), Some("trainee"));
-        assert_eq!(rt.by_judge("other"), None);
     }
 
     #[test]
