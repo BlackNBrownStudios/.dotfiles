@@ -74,7 +74,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
     fail "the pace did not read the sample of 60 s ago: $output"
 }
 
-@test "the minute record keeps the CPU samples of the last five minutes for the load pace; a worker's keeps none" {
+@test "the minute record keeps the CPU samples of the last five minutes for the load pace, a worker's too" {
   local now; now=$(date +%s)
   printf '%s 0 0 0-3\n' $(( now - 400 )) $(( now - 200 )) $(( now - 100 )) > "$DISPATCH_CPU_SAMPLES"
   echo 'cpu  60 20 20 800 100 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
@@ -83,7 +83,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(head -n 1 "$DISPATCH_CPU_SAMPLES")" "$(( now - 200 )) 0 0 0-3"
   assert_equal "$(tail -n 1 "$DISPATCH_CPU_SAMPLES" | cut -d' ' -f2-)" '200 1000 0-3'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" record --here
-  assert_equal "$(wc -l < "$DISPATCH_CPU_SAMPLES")" 3
+  assert_equal "$(wc -l < "$DISPATCH_CPU_SAMPLES")" 4
 }
 
 # 2026-11-30 (ar-7003): agent work is pinned to a cpuset (20 of the workstation's 32 CPUs). The whole-machine
