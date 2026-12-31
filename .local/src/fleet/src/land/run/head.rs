@@ -19,6 +19,22 @@ impl Land {
         fail("head", format!("#{pr} is at {} now, not {}, the commit the human approved (--head): a push after their yes needs a new one, so nothing merged", cut(head), cut(pin)))
     }
 
+    /// This run's own merge-up of the base onto the approved head is no push after the human's yes: the pin moves to
+    /// the head it pushed, in the words a fresh run, a re-run or a handoff lands with too (record_args, handoff_cmd).
+    pub(super) fn carry_pin(&mut self) {
+        let pushed = self.here();
+        // An unread HEAD keeps the old pin, which refuses the merge-up: never an empty pin, which would pin nothing.
+        if self.c.approved_head.is_empty() || pushed.is_empty() {
+            return;
+        }
+        if let Some(at) = self.argv.iter().position(|w| w == "--head") {
+            if let Some(w) = self.argv.get_mut(at + 1) {
+                *w = pushed.clone();
+            }
+        }
+        self.c.approved_head = pushed.to_lowercase();
+    }
+
     /// The gates and the merge-up read this checkout's HEAD, so it must be the PR's head. A HEAD the head branch
     /// already has is a push the forge has not caught up with, read again until it has.
     // gate: al-own-head

@@ -525,6 +525,7 @@ impl Land {
         // HEAD to the PR's own head branch: a bare `git push` under push.default=simple refuses when the local branch
         // name differs from its upstream (PR #1252), and the upstream itself can be the base.
         self.push_head()?;
+        self.carry_pin();
         println!("fetch: merged {onto} ({behind} behind) into the head and pushed it");
         for line in subs {
             println!("{line}");

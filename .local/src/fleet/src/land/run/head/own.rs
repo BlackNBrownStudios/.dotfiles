@@ -159,7 +159,7 @@ fn an_open_pr_pushed_past_the_approved_head_stops_and_the_approved_one_goes_on()
     l.state = "MERGED".into();
     assert!(l.approved_head().is_ok(), "a merged PR has nothing to pin");
     l.state = "OPEN".into();
-    for pin in ["aaaaaaab", "aaaaaaaabbbbbbbb", ""] {
+    for pin in ["aaaaaaaabb", "aaaaaaaabbbbbbbb", ""] {
         l.c.approved_head = pin.into();
         assert!(l.approved_head().is_ok(), "{pin}");
     }
@@ -169,4 +169,28 @@ fn an_open_pr_pushed_past_the_approved_head_stops_and_the_approved_one_goes_on()
         l.approved_head().is_ok(),
         "the forge's case is not the pin's"
     );
+}
+
+/// A merge-up this run pushed moves the pin to the head it pushed, in the words a fresh run lands with, so the run's
+/// own push is never read as one after the human's yes (code review of ar-12395).
+#[test]
+fn a_pushed_merge_up_carries_the_pin_to_the_pushed_head() {
+    let s = Script::new();
+    let mut l = scripted(&s, "");
+    l.argv = ["42", "--head", "aaaaaaaabb", "--item", "cap"]
+        .map(String::from)
+        .to_vec();
+    l.c.approved_head = "aaaaaaaabb".into();
+    l.carry_pin();
+    let pushed = l.here();
+    assert_eq!(l.argv[2], pushed);
+    assert_eq!(l.c.approved_head, pushed.to_lowercase());
+    l.c.head = pushed.clone();
+    l.state = "OPEN".into();
+    assert!(l.approved_head().is_ok());
+    // No pin, nothing carried.
+    l.c.approved_head.clear();
+    l.argv = ["42"].map(String::from).to_vec();
+    l.carry_pin();
+    assert!(l.c.approved_head.is_empty() && l.argv == ["42"]);
 }
