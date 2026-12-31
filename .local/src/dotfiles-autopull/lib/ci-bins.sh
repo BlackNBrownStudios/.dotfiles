@@ -152,19 +152,21 @@ ci_running() {
 
 # ci_broke <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this pass's staged build of <up>
 # failed ($BUILD_TREE/failed, which build_at writes) and a main-bins.yml run of <up> itself, on main or its merge queue,
-# ended in failure with none of <up> a success: <up> builds nowhere, so the failure is the head's, not this host's, and
-# the checkout stays on its old head until a head that builds. Only where CI builds for this machine (ci_serves). Why:
+# ended in failure with none of <up> open or a success (an open one is ci_running's): <up> builds nowhere, so the failure is the head's, not this host's, and
+# the checkout stays on its old head until a head that builds. Only a workspace member's failure, and only where CI builds for this machine (ci_serves). Why:
 # razer's staged build of 3e154e60 failed on the compile error #8013 fixed, the checkout moved anyway, and store-sync's
 # new bash ran 19 minutes against the old agent-core, which lacked the merge drivers it called: git read each as a
 # conflict and git-sync-notes failed (ar-13044).
 ci_broke() {
   local broke slug run
-  broke=$(awk -v r="$4" '$1 == r { $1 = $2 = ""; sub(/^ +/, ""); print }' "$BUILD_TREE/failed" 2>/dev/null | paste -sd ' ' -)
+  # only a workspace member's: CI never builds a hand-made crate, so its failure here says nothing of the head
+  broke=$(awk -F'\t' -v r="$4" 'NR == FNR { if ($3 != "") m[$2] = 1; next } { s = $0; sub(/^[^ ]+ [^ ]+ /, "", s) } $0 ~ "^" r " " && s in m { print s }' \
+    <(rust_crates "$4" staged) "$BUILD_TREE/failed" 2>/dev/null | paste -sd ' ' -)
   [ -n "$broke" ] && ci_serves && slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || return 1
-  run=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?head_sha=$4&status=completed&per_page=30" --jq "[.workflow_runs[]
+  run=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?head_sha=$4&per_page=30" --jq "[.workflow_runs[]
     | select(.head_sha == \"$4\") | select(.head_repository.id == .repository.id)
     | select(.head_branch == \"main\" or (.head_branch | startswith(\"gh-readonly-queue/main/\")))]
-    | if any(.conclusion == \"success\") then empty else (map(select(.conclusion == \"failure\"))[0].id // empty) end" 2>/dev/null) || return 1
+    | if any(.status != \"completed\" or .conclusion == \"success\") then empty else (map(select(.conclusion == \"failure\"))[0].id // empty) end" 2>/dev/null) || return 1
   [[ "$run" =~ ^[0-9]+$ ]] || return 1
   announce "$1: ${4:0:8} does not build ($broke), here or on CI (CI's run $run failed to build it), so $2 stays at ${3:0:8} until a head that builds"
 }
