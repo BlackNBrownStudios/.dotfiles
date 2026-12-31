@@ -137,7 +137,7 @@ if _ct_home_answers; then
     # actually costing me" — stays unanswerable even with the metrics flowing.
     # `agentctl.runner` names which runner spent it (agentctl@.service sets AGENTCTL_NAME), so
     # Costs can show $ per runner. Dropped when unset, so nothing else carries one.
-    # `project` (the canonical name project-name.sh gives the directory Claude starts in, as
+    # `project` (the canonical name `agent-core project for-path` gives the directory Claude starts in, as
     # every hook names it) is added per launch by claude_telemetry_launch, which the .ai-rc
     # claude and cl wrappers call, and never exported here. This env is inherited by everything
     # the shell starts, a tmux server included, so a project resolved now would label a session
