@@ -1279,7 +1279,7 @@ fn step_row(s: &Step, now: i64) -> Row {
     Row::of(vec![
         Cell::new(&super::ts(&s.ts).map_or("-".into(), |x| clock(x, now))),
         Cell {
-            more: s.id.as_deref().map(&task).into_iter().collect(),
+            more: s.id.as_deref().map(task).into_iter().collect(),
             ..Cell::tone(&s.verb, Tone::warn_if(warm, Tone::Plain))
         },
         Cell::tone(&format!("{}{to}", s.from), Tone::Dim),
