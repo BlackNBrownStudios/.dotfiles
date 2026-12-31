@@ -24,8 +24,8 @@
 //!
 //! Every line waits for FAULT_STREAK passes in a row on the same runner (or fleet-level key) and fault
 //! (Streak); a pass without it clears the count. --peek prints every fault standing now, with no streak, and
-//! counts nothing: the hub and agent-web read it, so only the watch's passes count. A start a runners hold or
-//! its stage's hold skipped (Result=exec-condition) is the hold working, not a fault, while it is held and for
+//! counts nothing: the hub and agent-web read it, so only the watch's passes count. A start a runners hold
+//! skipped (Result=exec-condition) is the hold working, not a fault, while it is held and for
 //! HELD_SKIP_S after the skipped fire; past that the missed run is a fault. A hold's own age is the hold-age
 //! watch's page (agent-hold aged); the runs it held back for SKIP_AGE_S are liveness's. A singleton whose
 //! newest fire was skipped here while another machine held its lease is out of scope (lease_skipped): that
@@ -198,7 +198,7 @@ fn fail_filed(env: &Env, name: &str) -> bool {
     if mtime(&env.outcome_file(name)).is_none_or(|m| m > at) {
         return false;
     }
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("agent-queue")
             .args(["show", slug, "--json"])
             .stdin(Stdio::null())
@@ -207,7 +207,7 @@ fn fail_filed(env: &Env, name: &str) -> bool {
     if rc != 0 {
         return false;
     }
-    crate::json::parse(&out)
+    fleet_base::json::parse(&out)
         .is_some_and(|v| v.str_at("state") != "done" || v.str_at("status") == "ok")
 }
 
@@ -241,7 +241,7 @@ fn fail_handoff(env: &Env, name: &str, a: &Agent, now: i64, peek: bool) -> bool 
         .unwrap_or_else(|| "no activity.log line".into());
     let title = format!(
         "fix(runner): {name} FAILED on {} and nothing will run it again: rerun it or close the row #high #size/s",
-        crate::clock::local_day(at)
+        fleet_base::clock::local_day(at)
     );
     let detail = format!(
         "agentctl liveness handed this off after {}h; last run: {why}; state {}",
@@ -249,7 +249,7 @@ fn fail_handoff(env: &Env, name: &str, a: &Agent, now: i64, peek: bool) -> bool 
         env.state_dir.join(name).display()
     );
     let cause = format!("runner-failed:{name}");
-    let rc = crate::status(
+    let rc = fleet_base::status(
         Command::new("notes")
             .args(["ptask", HANDOFF_BOARD, "--owner", "agent", "add", &title])
             .args([
@@ -414,9 +414,7 @@ fn runner(st: &mut Streak, p: &mut Pass, n: &str) {
         }
     }
     let skipped = result(n) == "exec-condition"
-        && (p.stopped
-            || unit::stage_held(env, n).is_some()
-            || fire.fired.is_none_or(|f| st.now - f < HELD_SKIP_S));
+        && (p.stopped || fire.fired.is_none_or(|f| st.now - f < HELD_SKIP_S));
     if a.get("KIND") == "persistent" && auto == "yes" && !up {
         st.fault(
             n,
@@ -469,7 +467,7 @@ fn unrun(st: &mut Streak, n: &str, f: &Path, fired: i64) {
     if fired - ran > FIRE_SLACK_S {
         let line = format!(
             "{n}: timer fired {} but no run since (last run {} ago, result={})",
-            crate::clock::local_hm(fired),
+            fleet_base::clock::local_hm(fired),
             fmt_dur(st.now - ran),
             result(n)
         );
@@ -583,7 +581,7 @@ fn names_lease(conf: &str, l: &str) -> bool {
 /// The stop hook's state= and detail= for a start a start check skipped, one a line. Nothing for a skip
 /// because another machine holds the lane's lease: the status file is the last run here, and a fresh
 /// `updated` over it made that old content read as current on every machine off the holder (ar-7982). A
-/// skip this machine cannot explain (it holds the lane's lease, the runners holds and its stage are free,
+/// skip this machine cannot explain (it holds the lane's lease, the runners holds are free,
 /// the runner is on) adds to skip_streak, which liveness pages on; any other skip ends the streak. The
 /// first skip since the last start stamps skip_since, whatever skipped it but the lease or the runner's own
 /// switch; a start removes it. Liveness reads its age (ar-11646).
@@ -599,10 +597,6 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
     if let Hold::Held { name: hold, .. } = unit::runners_held(false) {
         let _ = std::fs::remove_file(&sf);
         return vec!["state=idle".into(), format!("detail=held: {hold}")];
-    }
-    if let Some(h) = unit::stage_held(env, name) {
-        let _ = std::fs::remove_file(&sf);
-        return vec!["state=idle".into(), format!("detail={h}")];
     }
     let (lrc, out) = unit::lease_held(&lease_of(env, name));
     let first = out.lines().next().unwrap_or_default();
@@ -704,9 +698,13 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
             continue;
         }
         let unit = unit::service(&n);
-        let ok =
-            crate::status(Command::new("systemctl").args(["--user", "start", "--no-block", &unit]))
-                .is_ok_and(|s| s.success());
+        let ok = fleet_base::status(Command::new("systemctl").args([
+            "--user",
+            "start",
+            "--no-block",
+            &unit,
+        ]))
+        .is_ok_and(|s| s.success());
         if ok {
             println!("catch-up: started {n}, its last start skipped by {d}");
             started += 1;

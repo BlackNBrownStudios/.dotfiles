@@ -9,9 +9,9 @@
 //! policy-sig                            the sig a verdict made now carries: the judge's policy and the capabilities doc's acts (the tests' fixture verdicts)
 
 use super::op::{item, Ops};
-use crate::call::{emit as emit_line, need};
-use crate::ere::collate;
-use crate::json::{self, Value};
+use fleet_base::call::{emit as emit_line, need};
+use fleet_base::ere::collate;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[

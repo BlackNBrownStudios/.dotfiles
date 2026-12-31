@@ -20,7 +20,7 @@ type Effect = Rc<dyn Fn(&[String])>;
 
 /// One scripted answer: the exit, stdout and stderr.
 #[derive(Clone)]
-pub(crate) struct Reply {
+pub struct Reply {
     pub rc: i32,
     pub out: String,
     pub err: String,
@@ -48,17 +48,18 @@ thread_local! {
 }
 
 /// The script this thread's calls answer from, until it drops.
-pub(crate) struct Script(());
+pub struct Script(());
 
 impl Script {
-    pub(crate) fn new() -> Script {
+    #[allow(clippy::new_without_default)] // new holds this thread's script: a side effect, not a default value
+    pub fn new() -> Script {
         HELD.with(|h| *h.borrow_mut() = Some(State::default()));
         Script(())
     }
 
     /// A call whose line holds NEEDLE exits RC with OUT and ERR. A second answer for the same NEEDLE answers the call
     /// after; the last one repeats. The first rule added whose needle matches answers, so a narrower needle goes first.
-    pub(crate) fn on(&self, needle: &str, rc: i32, out: &str, err: &str) -> &Script {
+    pub fn on(&self, needle: &str, rc: i32, out: &str, err: &str) -> &Script {
         self.add(
             needle,
             Reply {
@@ -71,7 +72,7 @@ impl Script {
     }
 
     /// A call whose line holds NEEDLE runs EFFECT with its args, then prints nothing and exits 0.
-    pub(crate) fn effect(&self, needle: &str, effect: impl Fn(&[String]) + 'static) -> &Script {
+    pub fn effect(&self, needle: &str, effect: impl Fn(&[String]) + 'static) -> &Script {
         self.add(
             needle,
             Reply {
@@ -99,12 +100,12 @@ impl Script {
     }
 
     /// A call whose line holds NEEDLE prints OUT and exits 0.
-    pub(crate) fn ok(&self, needle: &str, out: &str) -> &Script {
+    pub fn ok(&self, needle: &str, out: &str) -> &Script {
         self.on(needle, 0, out, "")
     }
 
     /// `crate::var(K)` reads V on this thread, "" being set and empty, until the script drops.
-    pub(crate) fn env(&self, k: &str, v: &str) -> &Script {
+    pub fn env(&self, k: &str, v: &str) -> &Script {
         HELD.with(|h| {
             let mut h = h.borrow_mut();
             let st = h.as_mut().expect("a held script");
@@ -115,7 +116,7 @@ impl Script {
 
     /// A call through `crate::output` whose line holds NEEDLE, and that no rule answers, runs for real (unlogged), in
     /// the script's dir ([`Script::dir`]) with its variables, so a test reads a scratch checkout with real git.
-    pub(crate) fn real(&self, needle: &str) -> &Script {
+    pub fn real(&self, needle: &str) -> &Script {
         HELD.with(|h| {
             h.borrow_mut()
                 .as_mut()
@@ -127,19 +128,19 @@ impl Script {
     }
 
     /// The calls [`Script::real`] runs start in DIR, as a bats `cd DIR` before `run` had it.
-    pub(crate) fn dir(&self, dir: &std::path::Path) -> &Script {
+    pub fn dir(&self, dir: &std::path::Path) -> &Script {
         HELD.with(|h| h.borrow_mut().as_mut().expect("a held script").dir = Some(dir.into()));
         self
     }
 
     /// `crate::clock::now_f64` reads SECS on this thread, then a second more at each read after, until the script drops.
-    pub(crate) fn clock(&self, secs: i64) -> &Script {
+    pub fn clock(&self, secs: i64) -> &Script {
         HELD.with(|h| h.borrow_mut().as_mut().expect("a held script").clock = Some(secs));
         self
     }
 
     /// Every call and wait so far, in order.
-    pub(crate) fn log(&self) -> Vec<String> {
+    pub fn log(&self) -> Vec<String> {
         HELD.with(|h| {
             h.borrow()
                 .as_ref()
@@ -149,12 +150,12 @@ impl Script {
     }
 
     /// How many logged lines hold NEEDLE.
-    pub(crate) fn count(&self, needle: &str) -> usize {
+    pub fn count(&self, needle: &str) -> usize {
         self.log().iter().filter(|l| l.contains(needle)).count()
     }
 
     /// Where the first logged line holding NEEDLE is and the last, for an order a test asserts; panics on none.
-    pub(crate) fn span(&self, needle: &str) -> (usize, usize) {
+    pub fn span(&self, needle: &str) -> (usize, usize) {
         let log = self.log();
         let mut hits = log.iter().enumerate().filter(|(_, l)| l.contains(needle));
         let first = hits.next().map(|(i, _)| i).expect(needle);
@@ -162,7 +163,7 @@ impl Script {
     }
 
     /// The lines printed so far (`said`), in order.
-    pub(crate) fn said(&self) -> Vec<String> {
+    pub fn said(&self) -> Vec<String> {
         let log = self.log();
         log.iter()
             .filter_map(|l| l.strip_prefix("> "))
@@ -171,7 +172,7 @@ impl Script {
     }
 
     /// The waits so far, as `sleep <secs>` lines.
-    pub(crate) fn sleeps(&self) -> Vec<String> {
+    pub fn sleeps(&self) -> Vec<String> {
         let log = self.log();
         log.into_iter()
             .filter(|l| l.starts_with("sleep "))
@@ -187,12 +188,12 @@ impl Drop for Script {
 
 /// The scripted answer to PROGRAM ARGS, None when this thread holds no script. A call no rule answers panics with
 /// its line, so a test sees every call it did not expect.
-pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
+pub fn answer(program: &str, args: &[String]) -> Option<Reply> {
     answer_in(program, args, None)
 }
 
 /// [`answer`] for a call fed INPUT on its stdin, logged after `<<< ` so a rule can tell two writes apart.
-pub(crate) fn answer_in(program: &str, args: &[String], input: Option<&[u8]>) -> Option<Reply> {
+pub fn answer_in(program: &str, args: &[String], input: Option<&[u8]>) -> Option<Reply> {
     let reply = pick(program, args, input)?;
     if let Some(effect) = &reply.effect {
         effect(args);
@@ -227,7 +228,7 @@ fn pick(program: &str, args: &[String], input: Option<&[u8]>) -> Option<Reply> {
 
 /// The scripted output of CMD, logged as `<file name> <args>`, None when this thread holds no script or when no rule
 /// answers CMD and a [`Script::real`] needle takes it, which places CMD to run for real.
-pub(crate) fn ran(cmd: &mut std::process::Command) -> Option<std::process::Output> {
+pub fn ran(cmd: &mut std::process::Command) -> Option<std::process::Output> {
     use std::os::unix::process::ExitStatusExt;
     let path = std::path::Path::new(cmd.get_program());
     let name = path
@@ -251,7 +252,7 @@ pub(crate) fn ran(cmd: &mut std::process::Command) -> Option<std::process::Outpu
 }
 
 /// Whether this thread's script takes LINE, a line the code under test prints, logged as `> <line>`.
-pub(crate) fn said(line: &str) -> bool {
+pub fn said(line: &str) -> bool {
     HELD.with(|h| {
         h.borrow_mut()
             .as_mut()
@@ -261,18 +262,18 @@ pub(crate) fn said(line: &str) -> bool {
 }
 
 /// Whether this thread holds a script.
-pub(crate) fn held() -> bool {
+pub fn held() -> bool {
     HELD.with(|h| h.borrow().is_some())
 }
 
 /// What this thread's script set K to, None when it holds no script or the script left K alone.
-pub(crate) fn var(k: &str) -> Option<String> {
+pub fn var(k: &str) -> Option<String> {
     HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
 }
 
 /// Whether this thread's script takes a move into DIR, logged as `cd <dir>`, in place of the process's: a test thread
 /// never moves the cwd every other test reads.
-pub(crate) fn entered(dir: &str) -> bool {
+pub fn entered(dir: &str) -> bool {
     HELD.with(|h| {
         h.borrow_mut()
             .as_mut()
@@ -282,7 +283,7 @@ pub(crate) fn entered(dir: &str) -> bool {
 }
 
 /// This thread's scripted clock, moved a second on, None when it holds no script or the script set no clock.
-pub(crate) fn tick() -> Option<i64> {
+pub fn tick() -> Option<i64> {
     HELD.with(|h| {
         let mut h = h.borrow_mut();
         let at = h.as_mut()?.clock.as_mut()?;
@@ -316,7 +317,7 @@ fn real(cmd: &mut std::process::Command, program: &str, args: &[String]) -> bool
 }
 
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
-pub(crate) fn napped(secs: u64) -> bool {
+pub fn napped(secs: u64) -> bool {
     HELD.with(|h| {
         h.borrow_mut()
             .as_mut()

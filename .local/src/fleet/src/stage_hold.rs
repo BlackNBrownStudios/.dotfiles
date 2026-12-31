@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 /// The factory definition's directory ([`agent_core::factory::dir`]), or a held script's `AGENT_FACTORY_DIR`.
 pub(crate) fn definition_dir() -> std::path::PathBuf {
     #[cfg(test)]
-    if let Some(held) = crate::test_util::calls::var("AGENT_FACTORY_DIR") {
+    if let Some(held) = fleet_base::test_util::calls::var("AGENT_FACTORY_DIR") {
         return held.into();
     }
     agent_core::factory::dir()
@@ -55,7 +55,7 @@ pub(crate) fn stage_held(
             definition_dir().display()
         ));
     };
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(bin)
             .args(["check", res])
             .args(flags)
@@ -91,7 +91,7 @@ fn hold_who(out: &str) -> &str {
 
 /// One property of a user unit, empty when systemd does not answer.
 fn unit_property(unit: &str, name: &str) -> String {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("systemctl")
             .args(["--user", "show", unit, "-p", name, "--value"])
             .stdin(Stdio::null())
