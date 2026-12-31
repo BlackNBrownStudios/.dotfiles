@@ -21,9 +21,9 @@
 //! past the fix (`increase(x[1h])` holds a pre-fix event an hour), so its close takes now plus that window, off the rule's
 //! expr in Prometheus's rules API, the expr Alertmanager's generatorURL carries (ar-12512).
 //!
-//! The helpers are the one home of the red item's watch reads: agent-land's watch gates and fleet-dispatch's reap call
-//! them as store ops (below), and fleet-sessions' watch_wait_text reads json_watch and watch_close_held
-//! (sessions/stops.rs).
+//! The helpers are the one home of the red item's watch reads: agent-land's watch gates call
+//! them as store ops (below); fleet-dispatch's reap (dispatch/reapclose.rs) and fleet-sessions' watch_wait_text
+//! (sessions/stops.rs) call watch_close_held and causes_file in process.
 //!
 //! Exit: 0 the close may go on (notes on stderr); 6 refused (why on stderr); 1 twin copies (said on stderr); 75 the watch loop
 //! could not take its lock (re-run); 64 a bad call.
@@ -33,10 +33,6 @@
 //!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, then the item's own watch (see
 //!   watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
 //! - `json-watch` -> the watch of a red item for a Sentinel watch, else nothing; exit 0.
-//! - `watch-close-held [--epoch <s>]` -> exit 0 while the item's watch holds its close (watch_close_held), else 1.
-//! - `red-causes-file --file <f>` -> for a red item with no watch, merge or proves_at, `<f>` (fleet-dispatch reap's
-//!   RED_CAUSES_FILE), the cause list written there once a pass; nothing for any other item. Exit 3 when the list
-//!   could not be read (`<f>` is left empty, so the pass's closes find no cause listed).
 //! - `adopt-watches` (no stdin) -> ADOPT_WATCHES, space-separated, for fleet-dispatch's adopt_due and adopt_recheck.
 
 use super::cli::{find_item, EX_TEMPFAIL};
@@ -44,19 +40,17 @@ use super::hold::{body, has_word, head};
 use super::story::{self, last_line, Extra};
 use super::writers;
 use crate::board_keys::{key_watch, owned_route, WATCH_KEY_ERE};
-use crate::call::Call;
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(crate) const OPS: [(&str, &[&str]); 6] = [
+pub(crate) const OPS: [(&str, &[&str]); 4] = [
     ("red-close-check", &["--slug", "--held"]),
     ("watch-gate", &["--pr"]),
     ("json-watch", &[]),
-    ("watch-close-held", &["--epoch"]),
-    ("red-causes-file", &["--file"]),
     ("adopt-watches", &[]),
 ];
 
@@ -139,51 +133,31 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
     }
     let p = &Real;
     if c.op == "adopt-watches" {
-        crate::call::emit(adopt_watches().join(" "));
+        fleet_base::call::emit(adopt_watches().join(" "));
         return Ok(0);
     }
-    let item =
-        crate::json::parse(&c.stdin_text()?).ok_or(format!("{}: stdin is no item JSON", c.op))?;
+    let item = fleet_base::json::parse(&c.stdin_text()?)
+        .ok_or(format!("{}: stdin is no item JSON", c.op))?;
     match c.op.as_str() {
         "watch-gate" => {
             let (refused, said) =
                 watch_gate(&item, c.flag("--pr").unwrap_or(""), p, &Causes::from_env());
             for l in said {
                 match l {
-                    Said::Out(l) => crate::call::emit(l),
+                    Said::Out(l) => fleet_base::call::emit(l),
                     Said::Err(l) => eprintln!("{l}"),
                 }
             }
             Ok(refused.map_or(0, |why| {
-                crate::call::emit(why);
+                fleet_base::call::emit(why);
                 1
             }))
         }
         "json-watch" => {
             if let Some(w) = json_watch(&item) {
-                crate::call::emit(w);
+                fleet_base::call::emit(w);
             }
             Ok(0)
-        }
-        "watch-close-held" => {
-            let epoch = c.flag("--epoch").unwrap_or("");
-            let held = json_watch(&item)
-                .is_some_and(|w| watch_close_held(p, &sentinel_state(), &w, epoch));
-            Ok(i32::from(!held))
-        }
-        "red-causes-file" => {
-            let f = Path::new(c.need("--file")?);
-            Ok(match causes_file(&item, f)? {
-                None => 0,
-                Some(read) => {
-                    crate::call::emit(f.to_string_lossy().as_bytes());
-                    if read {
-                        0
-                    } else {
-                        3
-                    }
-                }
-            })
         }
         op => Err(format!("store: no op {op}")),
     }
@@ -201,7 +175,7 @@ pub(crate) fn causes_file(item: &Value, f: &Path) -> Result<Option<bool>, String
     ))
 }
 
-/// red-causes-file's write: the cause list into `f` through `f.tmp`; false when it could not be read, `f` then empty.
+/// causes_file's write: the cause list into `f` through `f.tmp`; false when it could not be read, `f` then empty.
 fn red_causes_file(p: &dyn Progs, causes: &Causes, f: &Path) -> Result<bool, String> {
     let out = red_causes(p, causes);
     let text = out
@@ -209,7 +183,7 @@ fn red_causes_file(p: &dyn Progs, causes: &Causes, f: &Path) -> Result<bool, Str
         .filter(|o| !o.is_empty())
         .map(|o| format!("{o}\n"));
     agent_core::files::replace(f, text.unwrap_or_default())
-        .map_err(|e| format!("red-causes-file: {}: {e}", f.display()))?;
+        .map_err(|e| format!("red causes file {}: {e}", f.display()))?;
     Ok(out.is_some())
 }
 
@@ -432,7 +406,7 @@ fn alert_clears(
     };
     let doc = p
         .rules(alert)
-        .and_then(|out| crate::json::parse(&out))
+        .and_then(|out| fleet_base::json::parse(&out))
         .ok_or_else(|| format!("Prometheus could not be asked for {alert}'s rule: if it counts a range window, triage may queue its red again before that window ages out"))?;
     let w = rule_window(&doc, alert);
     Ok((w > 0).then(|| {
@@ -524,7 +498,7 @@ fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
     let query = format!("clamp_min(min(kube_cronjob_next_schedule_time{{cronjob=\"{cron}\"}}), time()) + (quantile(0.5, kube_job_status_completion_time{runs} - kube_job_status_start_time{runs}) or vector(0))");
     let doc = p
         .prom(&query)
-        .and_then(|out| crate::json::parse(&out))
+        .and_then(|out| fleet_base::json::parse(&out))
         .ok_or(job)?;
     let Value::Arr(series) = doc.at("data").at("result") else {
         return Err(job.into());
@@ -1164,9 +1138,9 @@ mod tests {
         let (rc, said) = check(&red("red cause:a cause:b", "t"), &p, &no_file());
         assert_eq!(rc, 0);
         assert_eq!(said, ["agent-queue: fix-w's cause a b not checked (fleet-triage triage --causes could not be read)"]);
-        let s = crate::test_util::Scratch::new("redclose-causes");
+        let s = fleet_base::test_util::Scratch::new("redclose-causes");
         let file = s.0.join("causes");
-        crate::test_util::write(&file, "red cause:a\tk\n");
+        fleet_base::test_util::write(&file, "red cause:a\tk\n");
         let from_file = Causes {
             file: file.to_string_lossy().into_owned(),
             secs: "60".into(),
@@ -1183,7 +1157,7 @@ mod tests {
 
     #[test]
     fn json_watch_reads_tags_and_the_title_or_the_tasks_first_line() {
-        let item = |j: &str| crate::json::parse(j).unwrap();
+        let item = |j: &str| fleet_base::json::parse(j).unwrap();
         let titled = item(r#"{"tags":"red watch","title":"check(watch): queue-starved tripped"}"#);
         assert_eq!(json_watch(&titled).as_deref(), Some("queue-starved"));
         let tasked = item(r#"{"tags":"red","task":"check(watch): gw-errors tripped\nmore"}"#);
@@ -1234,7 +1208,7 @@ mod tests {
 
     #[test]
     fn json_cause_needs_reads_a_bare_red_items_causes() {
-        let item = |j: &str| crate::json::parse(j).unwrap();
+        let item = |j: &str| fleet_base::json::parse(j).unwrap();
         let bare = item(r#"{"tags":"red cause:ab cause:cd","title":"runner down"}"#);
         assert_eq!(json_cause_needs(&bare), ["ab", "cd"]);
         let merged = item(r#"{"tags":"red cause:ab","title":"t","merged":"abc123"}"#);
@@ -1249,7 +1223,8 @@ mod tests {
     }
 
     fn gate(tags: &str, title: &str, pr: &str, p: &Fake) -> (Option<String>, Vec<Said>) {
-        let j = crate::json::parse(&format!(r#"{{"tags":"{tags}","title":"{title}"}}"#)).unwrap();
+        let j =
+            fleet_base::json::parse(&format!(r#"{{"tags":"{tags}","title":"{title}"}}"#)).unwrap();
         watch_gate(&j, pr, p, &no_file())
     }
 
@@ -1341,7 +1316,7 @@ mod tests {
 
     #[test]
     fn the_red_causes_file_is_written_once_and_empty_when_unread() {
-        let s = crate::test_util::Scratch::new("redclose-file");
+        let s = fleet_base::test_util::Scratch::new("redclose-file");
         let f = s.0.join("red-causes");
         let p = fake(&["fleet-triage"], &[("--causes", 0, "red cause:a\tk")]);
         assert!(red_causes_file(&p, &no_file(), &f).unwrap());

@@ -108,7 +108,11 @@ fn hold_kind(f: &Path) -> String {
 /// The hold has an until and that time has passed (an until no date reads has passed).
 fn expired(f: &Path) -> bool {
     let u = field(f, "until");
-    text::expired_at(&u, crate::clock::epoch_of(&u), crate::clock::now())
+    text::expired_at(
+        &u,
+        fleet_base::clock::epoch_of(&u),
+        fleet_base::clock::now(),
+    )
 }
 
 fn bad_resource(r: &str) -> Option<String> {
@@ -159,11 +163,11 @@ fn pwd_base() -> String {
 /// window through (ar-2836). Asked of $TMUX_PANE: with no -t, tmux answers for the window the
 /// client is looking at, not the caller's. Nothing outside a pane.
 fn tmux_names() -> Vec<String> {
-    let (tmux, pane) = (crate::var("TMUX"), crate::var("TMUX_PANE"));
+    let (tmux, pane) = (fleet_base::var("TMUX"), fleet_base::var("TMUX_PANE"));
     if tmux.is_empty() || pane.is_empty() {
         return Vec::new();
     }
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("tmux")
             .args([
                 "display-message",
@@ -203,7 +207,7 @@ fn tmux_names() -> Vec<String> {
 /// basename.
 fn callers() -> Vec<String> {
     let mut names = Vec::new();
-    let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
     if !sid.is_empty() {
         names.push(sid);
     }
@@ -237,7 +241,7 @@ fn owns_claim(f: &Path, names: &[String]) -> bool {
 
 /// A page through agent-notify, whose failure stops nothing.
 fn notify(args: &[&str]) {
-    let _ = crate::status(
+    let _ = fleet_base::status(
         Command::new("agent-notify")
             .args(args)
             .stdin(Stdio::null())

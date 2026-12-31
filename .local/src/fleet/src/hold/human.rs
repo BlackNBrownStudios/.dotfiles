@@ -27,7 +27,7 @@ fn quote_is_human(verb: &str, res: &str, group: &str, quote: &str, now: i64) -> 
         ));
     }
     let since = format!("@{}", now - HUMAN_QUOTE_SECS);
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(agent_ask())
             .args(["said", "--since", &since, quote])
             .stdin(Stdio::null()),
@@ -93,7 +93,7 @@ pub(super) fn human_word(
 /// last day, used once by its asker or relayer) and stamps it before the hold is written, so a write
 /// that fails after it leaves the ask spent (ar-12182). Its refusal reaches stderr; exit 1.
 pub(super) fn pause_ask(id: &str, res: &str) -> Result<(), i32> {
-    let st = crate::status(
+    let st = fleet_base::status(
         Command::new(agent_ask())
             .args(["paused", id, res])
             .stdin(Stdio::null())
@@ -120,7 +120,7 @@ pub(super) fn human_answer(
     f: &Path,
     names: &[String],
 ) -> Result<String, i32> {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(agent_ask())
             .args(["show", id])
             .stdin(Stdio::null())
@@ -147,7 +147,7 @@ pub(super) fn human_answer(
         }
     }
     let at = askf("answered_at");
-    let Some(t) = crate::clock::epoch_of(&at).filter(|_| !at.is_empty()) else {
+    let Some(t) = fleet_base::clock::epoch_of(&at).filter(|_| !at.is_empty()) else {
         return Err(die(
             1,
             format!("agent-hold {verb}: ask {id} has no readable answered_at"),
@@ -158,7 +158,7 @@ pub(super) fn human_answer(
     let s = if since.is_empty() {
         None
     } else {
-        crate::clock::epoch_of(&since)
+        fleet_base::clock::epoch_of(&since)
     };
     if t <= s.unwrap_or(0) {
         return Err(die(

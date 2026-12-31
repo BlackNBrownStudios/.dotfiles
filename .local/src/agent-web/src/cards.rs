@@ -4,7 +4,7 @@
 //! (`read`). The Tasks card maps the board Home itself keeps (`board::KEPT`), so the grid adds no
 //! `notes board` read.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::Json;
 use hub_core::cards::{self, Card};
 use hub_core::home::Home;
@@ -44,18 +44,17 @@ fn board(r: &Result<Arc<Result<Feed, String>>, String>) -> Result<&Feed, &str> {
     }
 }
 
-/// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), work's, the agents' and ops'
-/// headline cards from the same grid the widget takes, Main red included (it is an ops
-/// card there, not Needs you's rows). Each card's source is waited on at most `COLD_WAIT`, so a
-/// cold one (the server just started) holds no other card: it says reading, and its `ready` has
-/// the page read again once it lands.
-pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
-    let all = every(&s, Some(COLD_WAIT))
-        .await
-        .into_iter()
-        .map(Card::drawn)
-        .collect();
-    Json(cards::overview(all))
+/// One opening page over the same bounded reads as the widget's cards.
+pub async fn opening(
+    State(s): State<Shared>,
+    Query(q): Query<std::collections::BTreeMap<String, String>>,
+) -> Result<Json<hub_core::opening::Page>, axum::http::StatusCode> {
+    let site = q.get("site").map_or("kblab", String::as_str);
+    if hub_core::layout::site(site).is_none() || site == "work" {
+        return Err(axum::http::StatusCode::BAD_REQUEST);
+    }
+    let all = every(&s, Some(COLD_WAIT)).await;
+    Ok(Json(hub_core::opening::page(site, all)))
 }
 
 /// How long the Overview waits on one card's source. A kept read answers from memory in
@@ -73,7 +72,7 @@ const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page ans
 // mechanism: bounds how often a machine reader reruns every source, not an operator setting
 const READ_EVERY: i64 = 300;
 
-/// Every card, in `cards::ORDER`: Needs you and Main red, then the grid, and when it was read.
+/// Every card, in `cards::ORDER`, and when it was read.
 /// The widget takes all of it whole; the Overview takes it drawn (`Card::drawn`), each section
 /// its site's own (`cards::overview`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time, and a
@@ -365,6 +364,7 @@ fn id<T>(s: &Src<Arc<T>>) -> Id<T> {
 #[derive(Default)]
 struct Sources {
     infra: Src<Arc<InfraRead>>,
+    providers: Src<Arc<hub_core::providers::Providers>>,
     queue: Src<crate::queue::Reads>,
     verdict: Src<Arc<hub_core::queue_verdict::Verdict>>,
     sessions: Src<Arc<crate::sessions::Read>>,
@@ -375,8 +375,6 @@ struct Sources {
     feed: Src<Arc<Result<Feed, String>>>,
     home: Src<Arc<Home>>,
     releases: Src<Arc<Releases>>,
-    /// Each Flow stage's count, what the Flow tab's rail draws (`tasks::counts`).
-    counts: Src<std::collections::BTreeMap<String, u64>>,
     trader: Src<Arc<Vec<Source>>>,
     /// The flow snapshot's write time, which `pipeline::read` reads in the draw.
     pipeline: Option<SystemTime>,
@@ -388,6 +386,7 @@ struct Sources {
 #[derive(PartialEq)]
 struct Key {
     infra: Id<InfraRead>,
+    providers: Id<hub_core::providers::Providers>,
     queue: Option<Result<crate::queue::ReadsKey, String>>,
     verdict: Id<hub_core::queue_verdict::Verdict>,
     sessions: Id<crate::sessions::Read>,
@@ -398,7 +397,6 @@ struct Key {
     feed: Id<Result<Feed, String>>,
     home: Id<Home>,
     releases: Id<Releases>,
-    counts: Src<std::collections::BTreeMap<String, u64>>,
     trader: Id<Vec<Source>>,
     pipeline: Option<SystemTime>,
     merged: Option<Vec<String>>,
@@ -408,6 +406,7 @@ impl Sources {
     fn key(&self) -> Key {
         Key {
             infra: id(&self.infra),
+            providers: id(&self.providers),
             queue: self
                 .queue
                 .as_ref()
@@ -421,7 +420,6 @@ impl Sources {
             feed: id(&self.feed),
             home: id(&self.home),
             releases: id(&self.releases),
-            counts: self.counts.clone(),
             trader: id(&self.trader),
             pipeline: self.pipeline,
             merged: self.merged.clone(),
@@ -429,30 +427,29 @@ impl Sources {
     }
 
     /// The Flow card's rail, as the Flow tab builds it (`tasks::rail`): reading until the queue
-    /// and the stage counts are in; the inbox and Board counts are the kept board feed's.
+    /// is in; the inbox and Board counts are the kept board feed's.
     fn rail(
         &self,
         queue: Option<&Result<hub_core::queue::Queue, String>>,
         pipeline: &Result<Option<hub_core::pipeline::Pipeline>, String>,
         now: i64,
     ) -> Option<hub_core::flow::Rail> {
-        let (q, counts) = (queue?, self.counts.as_ref()?);
+        let q = queue?;
         let feed = (self.feed.as_ref())
             .and_then(|r| r.as_ref().ok())
             .and_then(|f| f.as_ref().as_ref().ok());
-        Some(hub_core::flow::Rail::build_counted(
+        Some(hub_core::flow::Rail::build(
             q.as_ref().ok(),
             Some(pipeline),
             hub_core::flow::Board::of(feed),
             &hub_core::stage_switch::Stages::read(),
             now,
-            counts.as_ref().ok(),
         ))
     }
 
-    /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The Sessions card's
-    /// Need you is the sessions Home's Needs you stands for (`Home::waiting_sessions`), so the two
-    /// cards come from one build and read one number (ar-8059).
+    /// Every source card: Needs you and Main red, then the grid (`cards::with_bar` puts them in
+    /// `cards::ORDER`). The Sessions card's Need you is the sessions Home's Needs you stands for
+    /// (`Home::waiting_sessions`), so the two cards come from one build and read one number (ar-8059).
     fn draw(&self) -> Vec<Card> {
         let mut queue = self
             .queue
@@ -495,6 +492,7 @@ impl Sources {
             now,
             pipeline: Some(&pipeline),
             alerts: kept(&self.alerts),
+            providers: kept(&self.providers),
             infra,
             fleet: Some(&fleet),
             costs: kept(&self.costs),
@@ -534,7 +532,7 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
         (infra, queue, flat(feed), flat(parts))
     });
     let rest = Box::pin(async {
-        let (verdict, sessions, alerts, costs, schedules, projects, flow) = tokio::join!(
+        let (verdict, sessions, alerts, costs, schedules, projects, providers, trader) = tokio::join!(
             source(wait, "queue-verdict", crate::queue::kept_verdict()),
             source(wait, "session-table", async move {
                 s3.session_table.read(&s3).await
@@ -549,18 +547,19 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
                 s5.schedules.read(&s5.alerts).await
             }),
             source(wait, "projects", crate::projects::kept()),
-            flow_and_trader(at(s), wait),
+            source(wait, "providers", crate::infra::providers_read()),
+            trader(wait),
         );
         Sources {
             verdict,
+            providers,
             sessions: flat(sessions),
             // The alerts join goes cold at every refresh of what it joins: the last one answers meanwhile.
             alerts: flat(or_last(alerts, s.alerts.latest())),
             costs: flat(costs),
             schedules: flat(schedules),
             projects: flat(projects),
-            counts: flow.0,
-            trader: flow.1,
+            trader,
             ..Sources::default()
         }
     });
@@ -619,26 +618,14 @@ async fn releases_of(
     flat(source(wait, "releases-card", RELEASES.get((), off(read))).await)
 }
 
-/// The Flow card's stage counts (`tasks::counts`) and the Trader card's accounts (`TRADER`).
-async fn flow_and_trader(
-    s: Shared,
-    wait: Option<Duration>,
-) -> (
-    Src<std::collections::BTreeMap<String, u64>>,
-    Src<Arc<Vec<Source>>>,
-) {
+/// The Trader card's accounts (`TRADER`).
+async fn trader(wait: Option<Duration>) -> Src<Arc<Vec<Source>>> {
     let now = hub_core::jobs::now();
     let trader = TRADER.get(
         (),
         off(move || hub_core::money::trader_today_from_prom(now)),
     );
-    let (counts, trader) = tokio::join!(
-        source(wait, "flow-counts", async move {
-            crate::tasks::counts(&s).await
-        }),
-        source(wait, "trader-card", trader),
-    );
-    (counts, flat(trader))
+    flat(source(wait, "trader-card", trader).await)
 }
 
 /// Home over the same reads: None (reading) while one is cold, failed with the first that failed.

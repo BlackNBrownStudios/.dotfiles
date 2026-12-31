@@ -1,6 +1,5 @@
 //! Shared persistence and reads below the fleet actors.
 
-pub mod accounts;
 pub mod caller;
 pub mod drop;
 pub mod set;
@@ -23,7 +22,7 @@ pub(crate) fn sync_after(dir: &std::path::Path) {
     if !shared(dir) {
         return;
     }
-    let _ = crate::status(
+    let _ = fleet_base::status(
         std::process::Command::new("store-sync")
             .args(["--now", "--bg"])
             .env("AGENT_STORE_HOOK", "1")

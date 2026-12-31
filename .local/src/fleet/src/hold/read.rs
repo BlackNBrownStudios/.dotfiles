@@ -223,7 +223,7 @@ pub(super) fn aged(ctx: &Ctx, args: &[String]) -> Run {
     }
     // A day count `test -ge` cannot read leaves every hold out, as it did in the bash.
     let (min, hmin) = (days.parse::<i64>().ok(), hdays.parse::<i64>().ok());
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let mut n = 0;
     for f in ctx.holds() {
         let (kind, by) = (hold_kind(&f), field(&f, "by"));
@@ -237,7 +237,7 @@ pub(super) fn aged(ctx: &Ctx, args: &[String]) -> Run {
         let s = if since.is_empty() {
             None
         } else {
-            crate::clock::epoch_of(&since)
+            fleet_base::clock::epoch_of(&since)
         };
         let age = (now - s.unwrap_or(0)) / 86_400;
         let floor = if by == "human" { hmin } else { min };

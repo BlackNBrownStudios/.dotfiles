@@ -40,7 +40,7 @@ fn hop_dir() -> PathBuf {
 /// (client tty, token) when the client that pressed the key was hopped here from another machine:
 /// its environment holds the TMX_HOP_TOKEN land gave it. Where /proc is missing a key acts here.
 fn hop_client() -> Option<(String, String)> {
-    if crate::var("TMUX").is_empty() {
+    if fleet_base::var("TMUX").is_empty() {
         return None;
     }
     let info = tm::here(&["display-message", "-p", "#{client_pid}\t#{client_tty}"])?;
@@ -171,7 +171,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{calls::Script, Scratch};
+    use fleet_base::test_util::{calls::Script, Scratch};
 
     #[test]
     fn a_hop_request_is_taken_once_and_a_bad_token_reads_nothing() {

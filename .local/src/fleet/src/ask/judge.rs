@@ -4,9 +4,9 @@
 use super::floor;
 use super::learn;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use crate::json;
 use crate::store::text::oneline;
 use agent_core::asks::Ask;
+use fleet_base::json;
 use std::path::{Path, PathBuf};
 
 /// The exit of a judge that did not run: its budget, or switched off (`agentctl-run`'s own).
@@ -487,8 +487,8 @@ struct Decided {
 }
 
 /// The call and the rule the verdict gives before the floor looks at it: an approval is never
-/// answered, only scored, under the gate rule, or under takes-away, which keeps it out of the
-/// daily batch so that it pages (`list::batched`).
+/// answered, only scored, under the gate rule, or under takes-away, which keeps its
+/// `judge_human_only` and keeps `batch --take` off it.
 fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
     let (rule, answer) = (v("rule"), v("answer"));
     if ask.get("kind") == "approval" {
@@ -807,7 +807,7 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
         fm_drop(file, &["judge", "judge_reason", "judged_at"]);
     }
     let id = env.ask(file).get("id").to_string();
-    let exe = crate::front::own_exe()
+    let exe = fleet_base::checkout::own_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");

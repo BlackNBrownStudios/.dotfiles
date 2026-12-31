@@ -31,7 +31,7 @@ fn human_release(
         return Err(die(1, format!("agent-hold release: the human set {resource} ({}), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'", field(f, "reason"))));
     }
     let quote = quote.unwrap_or("");
-    human_word(ctx, "release", resource, quote, crate::clock::now())?;
+    human_word(ctx, "release", resource, quote, fleet_base::clock::now())?;
     // The note is written before the audit cuts the line at 200 chars: a long reason cut the
     // human's words off, and a session set the hold again (ar-7393).
     Ok(Some(if ctx.in_session() {
@@ -118,7 +118,7 @@ fn restore_units(lowered: &str, say: &dyn Fn(String)) -> String {
     let mut failed: Vec<&str> = Vec::new();
     for unit in lowered.split([',', ' ', '\t']).filter(|u| !u.is_empty()) {
         // An empty CPUWeight= drops the runtime setting. A pane closed since has no scope left.
-        let restored = crate::status(&mut systemctl(&[
+        let restored = fleet_base::status(&mut systemctl(&[
             "set-property",
             "--runtime",
             unit,
@@ -129,7 +129,7 @@ fn restore_units(lowered: &str, say: &dyn Fn(String)) -> String {
             say(format!("restored: {unit}"));
             continue;
         }
-        let state = crate::output(
+        let state = fleet_base::output(
             systemctl(&["show", "-p", "LoadState", "--value", unit])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
@@ -196,7 +196,11 @@ fn end_hold(f: &Path, resource: &str, was: &str, note: &str) -> Option<String> {
         .filter(|t| super::text::field_of(t, "resource") == resource)
         .filter(|t| {
             let u = super::text::field_of(t, "until");
-            !super::text::expired_at(&u, crate::clock::epoch_of(&u), crate::clock::now())
+            !super::text::expired_at(
+                &u,
+                fleet_base::clock::epoch_of(&u),
+                fleet_base::clock::now(),
+            )
         });
     if let Some(text) = under {
         if super::write::replace(f, &text).is_ok() {

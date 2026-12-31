@@ -12,10 +12,10 @@ use super::picks::unsigned_rule;
 use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
 use super::suggest::Keys;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::links_rules::{started_owner, Started};
 use agent_core::board_count::DEAD_GATE;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A row's latest in-force verdict, when it holds the row.
@@ -61,6 +61,9 @@ pub(super) struct Facts {
     /// Why dispatch is off a project, or does not list it.
     pub(super) off: HashMap<String, String>,
     pub(super) unlisted: HashMap<String, String>,
+    /// The draft projects among them, and their rows dispatch may start: a stage rollup and the rows under it.
+    pub(super) drafts: HashSet<String>,
+    pub(super) rollup: HashSet<Id>,
     /// Every row suggest lists, verdicts aside.
     pub(super) candidates: HashMap<Id, Value>,
     /// The row that ranks ahead of this one in its free area, and that area.
@@ -260,7 +263,8 @@ impl<'a> Contract<'a> {
                 ("project", r.at("project").clone()),
                 ("key", r.at("id").clone()),
             ];
-            let group = group::held(gates);
+            let row = (json::field(r, "project").to_string(), id.to_string());
+            let group = group::held(gates, self.project_off(&row));
             out.extend(grouped(&group));
             if group.reason == DEAD_GATE {
                 out.extend(stuck_move(r, &open));
@@ -268,6 +272,13 @@ impl<'a> Contract<'a> {
             Value::obj(out)
         });
         Value::Arr(held.collect())
+    }
+
+    /// Whether no agent may start `id` until its project is on: switched off, or a draft, whose rollup rows
+    /// still start. One left out by a fault (no stage, repo or checkout) stays in view as the human's.
+    fn project_off(&self, id: &Id) -> bool {
+        let f = self.facts;
+        f.off.contains_key(&id.0) || (f.drafts.contains(&id.0) && !f.rollup.contains(id))
     }
 
     fn reads(&self, row: &Value) -> bool {
@@ -766,6 +777,7 @@ impl<'a> Row<'a> {
     fn group(&self, s: &State) -> Group {
         group::of(&group::Facts {
             state: s.state,
+            off: self.on.project_off(&self.id),
             queued: self.on.facts.queued.contains(&self.id),
             open: (self.open.iter())
                 .map(|g| (g.tag, g.dead && !g.lifts()))
@@ -805,10 +817,7 @@ impl<'a> Row<'a> {
     /// What would still keep the row from starting with its gates clear, for its group's reason.
     fn besides(&self, s: &State) -> Option<(&'static str, &'a str)> {
         let f = self.on.facts;
-        let project = &self.id.0;
-        if f.off.contains_key(project)
-            || (self.listed.is_none() && f.unlisted.contains_key(project))
-        {
+        if self.listed.is_none() && f.unlisted.contains_key(&self.id.0) {
             Some(("project", ""))
         } else if self.listed.is_none() {
             Some(("unlisted", ""))
@@ -995,7 +1004,7 @@ fn shown(row: &Value, s: &State) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::field;
+    use fleet_base::json::field;
 
     /// `key state live move` of each row, in the report's order.
     fn read(facts: &Facts, rows: &str) -> Vec<String> {
@@ -1118,7 +1127,7 @@ mod tests {
                 "gm-5 planned area gm-1",
                 "gm-6 stuck unlisted ",
                 "gm-7 human signoff ",
-                "of-1 human project ",
+                "of-1 off off ",
             ]
         );
     }
@@ -1196,6 +1205,68 @@ mod tests {
         );
         assert_eq!(report.at("rows").items().len(), 1);
         assert_eq!(report.at("board_unowned_rows").f(), 0.0);
+    }
+
+    /// They read planned and waiting on the human, so the board held 9 rows no agent could start (2026-12-30).
+    #[test]
+    fn a_row_of_an_off_or_draft_project_is_off_on_the_board_and_in_waiting_until_its_project_is_on()
+    {
+        let gates = [["after/gm-8", "pending", "waits"]];
+        let mut f = facts(&["gm-1"], &gates);
+        let on = |id: &str, project: &str| {
+            row(id, r#","tags":["after/gm-8"]"#).replace(r#""game""#, &format!(r#""{project}""#))
+        };
+        let (rows, waiting) = (
+            [
+                row("gm-1", ""),
+                on("of-1", "off"),
+                on("dr-1", "draft"),
+                row("ba-1", "").replace(r#""game""#, r#""bare""#),
+            ]
+            .join(","),
+            [
+                on("of-2", "off"),
+                on("dr-2", "draft"),
+                on("dr-3", "draft"),
+                on("gm-2", "game"),
+            ]
+            .join(","),
+        );
+        let board = json::parse(&format!(r#"{{"rows":[{rows}],"waiting":[{waiting}]}}"#)).unwrap();
+        let read = |f: &Facts| -> Vec<String> {
+            let report = Contract::new(f, &board).report();
+            let said = |r: &Value| ["key", "group"].map(|k| field(r, k)).join(" ");
+            let mut read: Vec<String> = ["rows", "waiting"]
+                .iter()
+                .flat_map(|part| report.at(part).items().iter().map(said).collect::<Vec<_>>())
+                .collect();
+            read.sort();
+            read
+        };
+        f.off.insert("off".into(), "switched off".into());
+        f.unlisted.insert("draft".into(), "it is a draft".into());
+        f.unlisted.insert("bare".into(), "no checkout".into());
+        f.drafts.insert("draft".into());
+        f.rollup.insert(("draft".into(), "dr-3".into()));
+        assert_eq!(
+            read(&f),
+            [
+                "ba-1 human",
+                "dr-1 off",
+                "dr-2 off",
+                "dr-3 planned",
+                "gm-1 next",
+                "gm-2 planned",
+                "of-1 off",
+                "of-2 off"
+            ]
+        );
+        f.off.clear();
+        f.drafts.clear();
+        assert!(
+            read(&f).iter().all(|r| !r.ends_with(" off")),
+            "back once on"
+        );
     }
 
     /// A stuck row stayed in Waiting unseen: only the human can say what its dead question guarded.

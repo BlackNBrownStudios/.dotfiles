@@ -775,7 +775,7 @@ fn add_deleted_dirs(r: &str, range: &str, mine: &mut HashSet<String>) -> bool {
 
 /// `%Y%m%dT%H%M%S` in the local zone, once a run: every backup of a run sits under one stamp.
 fn stamp() -> String {
-    crate::clock::local_stamp(crate::clock::now_f64() as i64).replacen('-', "T", 1)
+    fleet_base::clock::local_stamp(fleet_base::clock::now_f64() as i64).replacen('-', "T", 1)
 }
 
 fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {
@@ -993,9 +993,11 @@ mod tests {
             .map(|f| (f.status, f.path.clone()))
             .collect();
         assert_eq!(found, vec![("MISLINKED", path.clone())]);
-        assert!(
+        let core = repo.join(".claude/settings.json").canonicalize().unwrap();
+        assert_eq!(
             s.apply_all(),
-            "a moved settings.json asks for the account homes to re-share"
+            Some(vec![core]),
+            "a moved settings.json asks for the account homes to re-share and names the file it left"
         );
         assert_eq!(std::fs::read_to_string(&at).unwrap(), "fleet");
         assert_eq!(

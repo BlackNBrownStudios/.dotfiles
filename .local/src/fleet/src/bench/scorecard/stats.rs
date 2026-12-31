@@ -2,7 +2,7 @@
 //! the window or merging a PR since a time, its sample row beside its merged PRs' totals. window_stats is the store op window-stats.
 
 use crate::bench::vals::{self, entry_key};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// `map(.k // 0) | add`.
 fn add(rows: &[Value], k: &str) -> Value {

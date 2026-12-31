@@ -6,8 +6,8 @@
 //! answer was. Each record is one JSON line, `<dir>/<id>.json`, its id the first 12 hex digits of
 //! the sha256 of its key.
 
-use crate::clock::{epoch_of, now, now_f64, utc_z};
-use crate::json::{self, cmp, Value};
+use fleet_base::clock::{epoch_of, now, now_f64, utc_z};
+use fleet_base::json::{self, cmp, Value};
 use std::cmp::Ordering;
 use std::fs::File;
 use std::io::Read;
@@ -306,7 +306,7 @@ fn run_merged(argv: &[String]) -> (i32, String) {
         };
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..]).stdout(w2).stderr(w);
-        crate::spawn(&mut cmd)
+        fleet_base::spawn(&mut cmd)
         // cmd drops here, and with it this process's write ends, so the read below sees the end.
     };
     let mut child = match child {
@@ -423,7 +423,7 @@ impl Store {
             }
             return Ok(0);
         }
-        let id = crate::sha256::hex(a.key.as_bytes())[..12].to_string();
+        let id = fleet_base::sha256::hex(a.key.as_bytes())[..12].to_string();
         let expires = epoch_of(&format!("+{} days", self.ttl))
             .map(utc_z)
             .unwrap_or_default();
@@ -631,7 +631,7 @@ impl Store {
             .stderr(Stdio::piped());
         // post prints the card and an "end your turn on it" line for the asking session on stderr;
         // the caller (dream's add) is not that session, so only a failure's reason is shown.
-        let (ok, out, err) = match crate::output(&mut cmd) {
+        let (ok, out, err) = match fleet_base::output(&mut cmd) {
             Ok(o) => (
                 o.status.success(),
                 String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -744,7 +744,7 @@ impl Store {
         let ask_out = |verb: &str| -> Option<String> {
             let mut cmd = Command::new(&self.ask_cmd);
             cmd.arg(verb).arg(ask).stderr(Stdio::inherit());
-            crate::output(&mut cmd)
+            fleet_base::output(&mut cmd)
                 .ok()
                 .filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())

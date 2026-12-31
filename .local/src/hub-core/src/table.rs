@@ -136,9 +136,6 @@ pub trait Row {
     /// What a state word the rows show means, one `(word, meaning)` per state (`hub_core::vocab`):
     /// a line under the TUI chips, a tile's hover on the web (`Chip::means`). Empty draws none.
     const LEGEND: &'static [(&'static str, &'static str)] = &[];
-    /// A state word whose hue on this table differs from `vocab::tone`'s, one `(word, level)` each,
-    /// for a table whose rows carry no `tone` of their own.
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[];
     /// A chip that opens in a `rank` key's order, ascending, instead of the table's own: one
     /// `(chip, key)` each (Board's `tree`); the key need not be a column. A sort the human picks
     /// still wins.
@@ -160,10 +157,10 @@ pub trait Row {
     fn in_default(&self) -> bool {
         true
     }
-    /// The row's state hue and the chip that names its state (`held`, `needs you`): that chip
-    /// reads its rows' hue (`View::states`), and a chip that groups rows (all, a lane) its word's.
-    /// None leaves every chip to `TONES` and `vocab::tone`.
-    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+    /// The row's hue on `chip`, one of `STATES`, asked only of the rows under it: a chip takes
+    /// the worst its rows give (`View::states`), so a state chip (`held`, `needs you`) reads its
+    /// rows' hue. None leaves the chip to `vocab::tone` of its word.
+    fn tone(&self, _chip: &str) -> Option<crate::vocab::Level> {
         None
     }
     /// What a bare word searches: every text column unless the table says otherwise.
@@ -210,7 +207,6 @@ impl<T: Row> Row for &T {
     const GLANCE: &'static [&'static str] = T::GLANCE;
     const STATUS: &'static str = T::STATUS;
     const LEGEND: &'static [(&'static str, &'static str)] = T::LEGEND;
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = T::TONES;
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = T::CHIP_ORDER;
 
     fn val(&self, col: &str) -> Val {
@@ -225,8 +221,8 @@ impl<T: Row> Row for &T {
     fn in_default(&self) -> bool {
         (*self).in_default()
     }
-    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
-        (*self).tone()
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        (*self).tone(chip)
     }
     fn text(&self) -> String {
         (*self).text()
@@ -416,13 +412,9 @@ pub struct Chip {
     pub means: Option<crate::display::Shown>,
 }
 
-/// The worst hue of the rows whose state `chip` names; None when no row names it.
+/// The worst hue the rows give `chip`; None when none gives one.
 fn rows_tone<R: Row>(rows: &[&&R], chip: &str) -> Option<crate::vocab::Level> {
-    rows.iter()
-        .filter_map(|r| r.tone())
-        .filter(|(s, _)| s.eq_ignore_ascii_case(chip))
-        .map(|(_, l)| l)
-        .min()
+    rows.iter().filter_map(|r| r.tone(chip)).min()
 }
 
 /// A column header: whether it is the sort, and the sort a click on it gives.
@@ -579,7 +571,12 @@ pub fn legend_pairs(l: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub fn legend<R: Row>() -> Option<String> {
-    let parts: Vec<String> = R::LEGEND.iter().map(|(w, m)| format!("{w}: {m}")).collect();
+    legend_of(R::LEGEND)
+}
+
+/// [`legend`] of a table whose words are not a `Row`'s (the hub TUI's Flow chips).
+pub fn legend_of(l: &[(&str, &str)]) -> Option<String> {
+    let parts: Vec<String> = l.iter().map(|(w, m)| format!("{w}: {m}")).collect();
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
@@ -750,7 +747,7 @@ impl View {
                     state: Cow::Borrowed(*s),
                     n,
                     tone: if n > 0 {
-                        rows_tone(&under, s).or_else(|| crate::vocab::tone(R::TONES, s))
+                        rows_tone(&under, s).or_else(|| crate::vocab::tone(&[], s))
                     } else {
                         None
                     },
@@ -861,15 +858,11 @@ impl View {
         }
     }
 
-    /// The TUI's `f`: the next state chip, back to every row after the last. A table that hides
-    /// its empty chips steps with `cycle_shown`, which has the rows.
-    pub fn cycle_state<R: Row>(&mut self) {
-        debug_assert!(
-            !R::HIDE_EMPTY,
-            "{} hides empty chips: use cycle_shown",
-            R::COLUMNS[0]
-        );
-        self.state = next_of(&R::STATES[1.min(R::STATES.len())..], &self.state);
+    /// The TUI's `f`: the next of `chips` (a table's state chips, the first, every row, left
+    /// out), back to every row after the last. A table that hides its empty chips steps with
+    /// `cycle_shown`, which has the rows.
+    pub fn cycle_state(&mut self, chips: &[&str]) {
+        self.state = next_of(chips, &self.state);
     }
 
     /// `f` over the chips `states` draws for these rows, so a hidden empty chip is never stepped on.
@@ -879,9 +872,10 @@ impl View {
         self.state = next_of(&shown, &self.state);
     }
 
-    /// The TUI's `s`: sort by the next column, descending, back to the table's order after the last.
-    pub fn cycle_sort<R: Row>(&mut self) {
-        self.sort = next_of(R::COLUMNS, &self.sort);
+    /// The TUI's `s`: sort by the next of `cols`, descending, back to the table's order after the
+    /// last.
+    pub fn cycle_sort(&mut self, cols: &[&str]) {
+        self.sort = next_of(cols, &self.sort);
         self.dir = Dir::Desc;
     }
 
@@ -1233,20 +1227,20 @@ mod tests {
     #[test]
     fn the_tui_keys_cycle_and_come_back_to_the_start() {
         let mut v = View::default();
-        v.cycle_state::<T>();
+        v.cycle_state(&T::STATES[1..]);
         assert_eq!(v.state, "live");
-        v.cycle_state::<T>();
-        v.cycle_state::<T>();
+        v.cycle_state(&T::STATES[1..]);
+        v.cycle_state(&T::STATES[1..]);
         assert!(v.state.is_empty());
         v.flip();
         assert!(v.is_default(), "no sort, nothing to flip");
         for c in T::COLUMNS {
-            v.cycle_sort::<T>();
+            v.cycle_sort(T::COLUMNS);
             assert_eq!(v.sort, *c);
         }
         v.flip();
         assert_eq!(v.dir, Dir::Asc);
-        v.cycle_sort::<T>();
+        v.cycle_sort(T::COLUMNS);
         assert!(v.is_default());
     }
 

@@ -125,7 +125,7 @@ fn lower_unit(f: &Path, lowered: &mut String, unit: &str, what: &str) -> Result<
         format!("{lowered},{unit}")
     };
     fm_set(f, &[("lowered", lowered)])?;
-    let set = crate::status(Command::new("systemctl").args([
+    let set = fleet_base::status(Command::new("systemctl").args([
         "--user",
         "set-property",
         "--runtime",

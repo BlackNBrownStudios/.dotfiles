@@ -3,8 +3,8 @@
 //! bash readers'). A credential or token only ever reaches curl and openssl on stdin: never argv,
 //! never a file on disk. Formats: docs/operations/release-state.md, "Store credentials".
 
-use crate::json::{self, Value};
 use crate::release_state::tags;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -73,7 +73,7 @@ fn rbw_ready() -> Result<(), String> {
     }
     let mut c = tags::probe("rbw");
     c.arg("unlocked").stdout(Stdio::null());
-    match crate::status(&mut c) {
+    match fleet_base::status(&mut c) {
         Ok(s) if s.success() => Ok(()),
         _ => Err("rbw is locked".into()),
     }
@@ -83,7 +83,7 @@ fn rbw_ready() -> Result<(), String> {
 fn rbw_read(entry: &str) -> (bool, String) {
     let mut c = tags::probe("rbw");
     c.args(["get", entry]);
-    let (code, out) = crate::code_and_out(&mut c);
+    let (code, out) = fleet_base::code_and_out(&mut c);
     (code == 0, out.trim_end_matches('\n').to_string())
 }
 
@@ -110,7 +110,7 @@ fn google_token(name: &str, scope: &str) -> Result<String, String> {
     if email.is_empty() || pem.is_empty() {
         return Err(format!("rbw entry {name} is not a service account"));
     }
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let claims = Value::obj(vec![
         ("iss", Value::Str(email)),
         ("scope", json::text(scope)),
@@ -147,7 +147,7 @@ fn asc_jwt(name: &str) -> Result<String, String> {
     if kid.is_empty() || iss.is_empty() || pem.is_empty() {
         return Err(format!("rbw entry {name} needs key_id, issuer_id and p8"));
     }
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let header = Value::obj(vec![
         ("alg", json::text("ES256")),
         ("kid", Value::Str(kid)),
@@ -217,7 +217,7 @@ impl Drop for Scratch {
 
 /// Runs `c` with `input` on its stdin, written from a thread so a full pipe cannot stall it.
 fn feed(c: &mut Command, input: &str) -> Option<std::process::Output> {
-    let mut child = crate::spawn(c).ok()?;
+    let mut child = fleet_base::spawn(c).ok()?;
     let mut stdin = child.stdin.take()?;
     let input = input.to_string();
     let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));

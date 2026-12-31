@@ -2,6 +2,7 @@
 # A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
+load 'fleet_dispatch_refused'
 
 
 # 2026-11-21: trader tr-109 ran on razer-laptop with only the schedules-sync kubeconfig and failed Forbidden on freqtrade jobs (ar-5944).
@@ -261,6 +262,7 @@ case "$1" in log) echo run-9 ;; classify)
   # A max_tier that is no tier fails closed: a word, a quoted number, and false (no ceiling would be fail-open).
   for bad in '"low"' '"1"' false; do
     harness_set ".harnesses.nim.max_tier = $bad"
+    retry_open_asks
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
     assert_output --partial "queue item pin-nim has no source with room it may run on: nim: its max_tier in $DISPATCH_HARNESSES is not 1, 2 or 3"
   done

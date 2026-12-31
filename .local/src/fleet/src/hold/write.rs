@@ -6,7 +6,7 @@ use super::{
     audit, callers, default_by, die, expired, field, hold_kind, need_resource, notify, oneline,
     owns_claim, text, Ctx, Run, HOLD_UNTIL_MAX_SECS,
 };
-use crate::clock;
+use fleet_base::clock;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -398,7 +398,7 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
         f.is_file() && field(&f, "by") == by
     } else {
         by = oneline(&default_by());
-        let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+        let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
         if !sid.is_empty() {
             sidline = format!("sid: {}\n", oneline(&sid));
         }

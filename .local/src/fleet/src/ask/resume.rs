@@ -16,10 +16,10 @@
 //! build. A `run:` command stays `bash -c`, since it is shell text the asker wrote.
 
 use crate::ask::sys::{run, with, Env, Opt, Ran};
-use crate::ere::Ere;
-use crate::json::{self, or_empty as field, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, or_empty as field, Value};
 /// A model resume not run while the runner is off: it runs once the runner is on.
-use crate::EX_TEMPFAIL;
+use fleet_base::EX_TEMPFAIL;
 use std::fs::OpenOptions;
 use std::process::{Command, Stdio};
 
@@ -592,7 +592,7 @@ fn detach(words: &[String], log: &std::path::Path) -> i32 {
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
-    exit_of(crate::status(&mut c))
+    exit_of(fleet_base::status(&mut c))
 }
 
 /// A child's exit as a shell reports it: its code, 128 plus a signal, 127 when it could not start.
@@ -625,7 +625,7 @@ fn close_out(args: &[String]) -> i32 {
     if !sid.is_empty() {
         c.args(["--session-id", sid]);
     }
-    let rc = exit_of(crate::status(&mut c));
+    let rc = exit_of(fleet_base::status(&mut c));
     let it = aq(q, &["show", item, "--json"], &Opt::quiet()).out;
     let it = json::parse(it.trim()).unwrap_or_default();
     if it.get("state").map(Value::text).as_deref() != Some("running") {

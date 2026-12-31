@@ -16,10 +16,10 @@ use super::verbs::cache;
 use super::{chain_run, conf, reads};
 use crate::bench::pipeline::{holds, inbox, view};
 use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read};
-use crate::call::strs;
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::Path;
 
@@ -118,7 +118,7 @@ fn counted(keys: &str, counts: &str, limits: Value, t: i64) -> Value {
     };
     let mut out = kpi::Obj::new();
     for k in kpi::split(keys) {
-        crate::json::put_key(&mut out, k, g.graded(k, g.counted_row(k), t));
+        fleet_base::json::put_key(&mut out, k, g.graded(k, g.counted_row(k), t));
     }
     Value::Obj(out)
 }

@@ -1,6 +1,6 @@
 //! fleet-bench prs: a PR's rollup as the watches read it, each check by its newest run.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The rollup state with each check read by its newest run, or None to keep GitHub's. GitHub's rollup
 /// stays FAILURE when an older run of a workflow was cancelled by the newer one that passed: #6776 was
@@ -78,7 +78,7 @@ pub fn settle(p: &Value) -> Value {
 mod tests {
     use super::*;
     use crate::bench::prs::PrsIn;
-    use crate::json;
+    use fleet_base::json;
 
     const AT: i64 = 1_796_688_000;
 
@@ -98,8 +98,8 @@ mod tests {
         let out = super::super::prs::prs(AT, &r).unwrap();
         let class = |p: &Value| {
             (
-                crate::json::field(p, "ref").to_owned(),
-                crate::json::field(p, "class").to_owned(),
+                fleet_base::json::field(p, "ref").to_owned(),
+                fleet_base::json::field(p, "class").to_owned(),
             )
         };
         out.at("prs").items().iter().map(class).collect()
