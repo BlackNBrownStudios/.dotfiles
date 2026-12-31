@@ -259,8 +259,7 @@ fn every_old_hash_opens_its_new_home() {
 
 #[test]
 fn alerts_leads_ops_with_what_is_firing() {
-    // The ops host opens on its first tab: Alerts, then Infra (P4 of
-    // after-teh-kblab-refafotdc-cached-teacup.md, the Ops root gone).
+    // The ops host opens on its first tab: Alerts, then Infra; there is no Ops root.
     let at = |id: &str| TABS.iter().position(|t| t.id == id).unwrap();
     assert_eq!(at("alerts") + 1, at("infra"));
     assert_eq!(TABS[at("alerts") - 1].site, "agents");
@@ -290,7 +289,7 @@ fn alerts_leads_ops_with_what_is_firing() {
 
 #[test]
 fn the_sites_are_overview_work_agents_ops_one_subject_each() {
-    // One subject per site (P1 of i-want-to-fully-distributed-anchor.md): the overview of
+    // One subject per site: the overview of
     // everything, the human's own work, the agents, and ops, Alerts leading it.
     let tabs = |site| site_tabs(site).map(|t| t.id).collect::<Vec<_>>().join(" ");
     let sites: Vec<String> = SITES
@@ -587,7 +586,7 @@ fn every_projects_rows_are_the_tasks_table_and_the_boards_old_names_land_there()
         let (to, section) = moved("projects", sec).unwrap();
         assert_eq!((to.id, section), ("tasks", "table"), "{sec}");
     }
-    // Coverage was its own inner tab until 2026-12-18; its old links open the Ladder.
+    // Coverage has no inner tab of its own; its old links open the Ladder.
     assert_eq!(at(Some("coverage")), Some("ladder"));
     assert!(!OFF_BAR.contains(&"board"), "no Board tab to leave off");
 }
@@ -655,7 +654,7 @@ fn the_inner_tab_a_word_opens() {
 
 #[test]
 fn flow_opens_on_work_and_its_old_links_still_land_there() {
-    // Flow's figures went to Stats (P2 of we-ned-stats-on-composed-thunder.md); every old
+    // Flow's figures are on Stats; every old
     // section link still opens Work, where its panel is.
     let flow = resolve("flow").unwrap();
     let at = |n: Option<&str>| inner_tab(flow, n).map(|i| i.id);
@@ -763,7 +762,7 @@ fn vitals_head_the_overviews_agents_and_apps_are_releases_flags() {
 
 #[test]
 fn intakes_gates_are_flows_and_settings_has_no_intake() {
-    // The human, 2026-12-07: "dont need anything in settings for this LESS NOISE".
+    // Intake gates live on Flow; Settings carries nothing for them.
     let set = resolve("settings").unwrap();
     let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
     assert!(!ids.contains(&"intake"), "{ids:?}");
@@ -803,7 +802,7 @@ fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
             "{old}"
         );
     }
-    // the KPI bars are no settings (ar-11681): their old addresses open the vitals
+    // the KPI bars are no settings: their old addresses open the vitals
     for old in ["settings-kpi", "bars"] {
         assert_eq!(
             moved("settings", old).map(|(t, s)| (t.id, s)),
