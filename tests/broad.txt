@@ -8,5 +8,4 @@ unit/waybar_figures.bats   # the figure lint scans every waybar chip, tmux scrip
 unit/fleet_states_doc.bats # the Owners gate (fact-owners check) reads the whole tree: any new copy of an owned fact fails here
 unit/flow_doc.bats         # agent-web/docs/flow.md cites symbols across hub-core, agent-web and fleet-dispatch; a PR that renames or deletes one must see it
 unit/ci_bin_keys.bats      # reads every crate source for the files it embeds; no source names it, so #6703 merged one the notes key misses
-unit/ci_front_inputs.bats  # every path the fronts' crates build from is in fleet-bin.sh inputs: a new include in any crate breaks it (5 merge queue runs, 2026-12-29 and 30)
 unit/sandbox_isolation.bats # the sandbox clears every name the launchers export: a new one in any of their sources breaks it (5 merge queue runs on 2026-12-30)
