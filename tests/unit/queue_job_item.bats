@@ -44,6 +44,9 @@ job_running() {
   agent-queue set "$1" "started=$(date -u -d "-$2 seconds" +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
 }
 
+# reap_jobs_once -- the reap's job step over the active items (reaploop.rs reap_steps, jobs.rs reap_job)
+reap_jobs_once() { agent-queue list --json --state active | dispatch_store reap-jobs --grace "$DISPATCH_REAP_GRACE"; }
+
 @test "a job item with a past at: starts its runner through agentctl: no session, no worktree, no claude" {
   job_fixture
   job_add nightly "at:01:00"
@@ -157,7 +160,7 @@ job_running() {
     rm -f "$HOME/.local/state/agentctl/runs.jsonl"
     job_add "j-${w,,}"; job_running "j-${w,,}" 600
     job_run_line "$([ "$w" = NONE ] && echo '' || echo "$w")" "$(date -d '-300 seconds' +%s)"
-    reap_jobs
+    reap_jobs_once
     [ "$(agent-queue show "j-${w,,}" --json | jq -r '.state + " " + .status')" = "done $want" ] || fail "$w did not close $want"
   done
 }
@@ -167,10 +170,10 @@ job_running() {
   job_add old; job_running old 100
   echo active > "$NOTES_FIXTURE/unit.state"   # past the grace, so only a live unit keeps it until its run is written
   job_run_line FAILED "$(date -d '-900 seconds' +%s)"
-  reap_jobs
+  reap_jobs_once
   [ -n "$(qitem running old)" ] || fail "an earlier run closed the item"
   job_run_line WORKED "$(date -d '-50 seconds' +%s)"
-  reap_jobs
+  reap_jobs_once
   [ "$(agent-queue show old --json | jq -r '.state + " " + .status')" = "done ok" ]
   run agent-queue show old --json
   assert_output --partial "runner game-build ended WORKED"
@@ -180,13 +183,13 @@ job_running() {
   job_fixture
   job_add fresh; job_running fresh 10
   job_add lost; job_running lost 600
-  reap_jobs
+  reap_jobs_once
   [ -n "$(qitem running fresh)" ] || fail "a start inside the grace was closed"
   [ "$(agent-queue show lost --json | jq -r '.state + " " + .status')" = "done failed" ]
   # Negative control: a unit still running keeps the item, whatever its age.
   job_add live; job_running live 600
   echo active > "$NOTES_FIXTURE/unit.state"
-  reap_jobs
+  reap_jobs_once
   [ -n "$(qitem running live)" ] || fail "a live runner's item was closed"
 }
 
@@ -202,7 +205,7 @@ job_running() {
   printf '{"name":"game-build","invocation":"x","started":%s,"finished":%s,"result":"failed","exit":"1","outcome":"FAILED","out":[15,28],"err":[0,13]}\n' \
     "$(date -d '-300 seconds' +%s)" "$(date -d '-290 seconds' +%s)" >> "$d/runs.jsonl"
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
-  reap_jobs
+  reap_jobs_once
   assert_called "filed broke-fix for a session"
   [ "$(agent-queue show broke --json | jq -r '.state + " " + .status')" = "done failed" ]
   run agent-queue show broke-fix --json
@@ -215,7 +218,7 @@ job_running() {
   grep -qF 'at:' <<<"$(jq -r '.tags // ""' <<<"$output")" && fail "the job's at: hold carried over"
   # A second reap of the closed item files no second session.
   : > "$NOTES_FIXTURE/calls.log"
-  reap_jobs
+  reap_jobs_once
   assert_not_called "filed"
   # The run's finish time and its item are on file, so agentctl liveness leaves its FAILED to the item (ar-2940).
   local filed; filed=$(cat "$d/game-build/fail_filed")
@@ -229,7 +232,7 @@ job_running() {
   job_run_line FAILED "$(date -d '-300 seconds' +%s)"
   mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
-  reap_jobs
+  reap_jobs_once
   assert_called "filed owned-fix for a session"
   assert_called "systemctl --user reset-failed agentctl@game-build.service"
 }
@@ -242,7 +245,7 @@ job_running() {
   job_run_line FAILED "$(date -d '-100 seconds' +%s)"
   mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
-  reap_jobs
+  reap_jobs_once
   assert_called "filed first-fix for a session"
   [ -s "$(proof_state_dir)/game-build/fail_filed" ] || fail "the filing was not recorded, so this proves nothing"
   assert_not_called "reset-failed"
@@ -257,7 +260,7 @@ job_running() {
   mv "$SANDBOX/bin/agent-queue" "$real"   # the stub takes its path, so it would exec itself
   stub agent-queue '[ "$1" != add ] || exit 1; exec "'"$real"'" "$@"'
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
-  reap_jobs
+  reap_jobs_once
   assert_called "was refused; file it by hand"
   [ ! -e "$HOME/.local/state/agentctl/game-build/fail_filed" ] || fail "a refused filing was recorded as filed"
   assert_not_called "reset-failed"
@@ -269,7 +272,7 @@ job_running() {
   job_add gated; job_running gated 600
   legacy waiter "after: gated" --project game "runs once the deploy step is done"
   job_run_line FAILED "$(date -d '-300 seconds' +%s)"
-  reap_jobs
+  reap_jobs_once
   [ "$(agent-queue show gated --json | jq -r '.state + " " + .status')" = "done failed" ] || fail "the job did not close failed"
   [ "$(agent-queue show gated-fix --json | jq -r .state)" = queued ] || fail "no -fix was filed"
   run agent-queue show waiter --json
@@ -285,13 +288,13 @@ job_running() {
   echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
   job_add again; job_running again 600
   job_run_line FAILED "$(date -d '-300 seconds' +%s)"
-  reap_jobs
+  reap_jobs_once
   agent-queue move again-fix done --status ok --why "fixed" >/dev/null
   [ "$(agent-queue show again-fix --json | jq -r '.state + " " + .status')" = "done ok" ] || fail "the first session item did not close ok"
   rm -f "$HOME/.local/state/agentctl/runs.jsonl"
   job_add again; job_running again 600
   job_run_line FAILED "$(date -d '-200 seconds' +%s)"
-  reap_jobs
+  reap_jobs_once
   run agent-queue show again-fix --json
   assert_success
   [ "$(jq -r .state <<<"$output")" = queued ] || fail "the second failure has no session item: $output"
@@ -302,14 +305,14 @@ job_running() {
   job_add fine; job_running fine 600
   job_run_line WORKED "$(date -d '-300 seconds' +%s)"
   echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
-  reap_jobs
+  reap_jobs_once
   run agent-queue show fine-fix --json
   assert_failure
   sed -i '/^JOB_FAIL=/d' "$SANDBOX/agents/game-build.conf"
   rm -f "$HOME/.local/state/agentctl/runs.jsonl"
   job_add plain; job_running plain 600
   job_run_line FAILED "$(date -d '-300 seconds' +%s)"
-  reap_jobs
+  reap_jobs_once
   [ "$(agent-queue show plain --json | jq -r '.state + " " + .status')" = "done failed" ]
   run agent-queue show plain-fix --json
   assert_failure
@@ -363,7 +366,7 @@ job_running() {
   job_add nostart; job_running nostart 600
   agent-queue set nostart "started=" >/dev/null
   job_run_line FAILED "$(date -d 'today 00:00' +%s)"
-  reap_jobs
+  reap_jobs_once
   [ -n "$(qitem running nostart)" ] || fail "a job item with no started time was closed from midnight's ledger line"
 }
 

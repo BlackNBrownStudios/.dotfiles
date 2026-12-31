@@ -1015,17 +1015,4 @@ mod tests {
             .text()
             .starts_with("Monitor stopped reporting at "));
     }
-
-    /// One live read as the page's JSON, for a screenshot of the page through the phone harness's
-    /// routing (agent-web needs a signed-in session). `APP_STATUS_APP=binks APP_STATUS_OUT=f
-    /// cargo test app_status::tests::dump_live_page -- --ignored --exact`; it needs the board's
-    /// settings (CC_KUBE_CONTEXT, CC_VM_SERVICE) and the cluster.
-    #[test]
-    #[ignore]
-    fn dump_live_page() {
-        let app = std::env::var("APP_STATUS_APP").expect("APP_STATUS_APP is the app");
-        let out = std::env::var("APP_STATUS_OUT").expect("APP_STATUS_OUT is the output path");
-        let page = read(&crate::session_actions::System, &app, crate::jobs::now()).unwrap();
-        std::fs::write(out, serde_json::to_string(&page).unwrap()).unwrap();
-    }
 }

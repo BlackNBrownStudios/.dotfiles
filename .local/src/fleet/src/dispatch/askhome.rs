@@ -5,7 +5,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! ask-home --tag T --state S --why W SLUG   where the item on stdin went; exit 1 when neither took it (settle.sh ask_home)
 //! queue-on-ask --tags TAGS --tag T --state S SLUG   exit 0 once the item waits queued on the ask (asks.sh queue_on_ask)
-//! reap-ask-held --hours H --fields F   send each queued item a pending ask holds back to a row that can carry the wait now; a stuck one prints as closers::tell prints it, (stuck.rs reap_stuck); then withdraw each pending protected-file ask whose PR, read by F, broke (mergeask.rs consent_withdraw) (settle.sh reap_steps)
+//! reap-ask-held --hours H --fields F   send each queued item a pending ask holds back to a row that can carry the wait now; a stuck one prints as closers::tell prints it, (stuck.rs reap_stuck); then withdraw each pending protected-file ask whose PR, read by F, broke (mergeask.rs consent_withdraw) (reaploop.rs reap_steps)
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
@@ -153,7 +153,7 @@ fn holds_ask(tags: &str, ask: &str) -> bool {
 /// reap_ask_held: a queued item a pending ask holds goes back to its row once the row can carry the wait
 /// (its followers closed, say). An answered ask releases its item, and a cancelled one is a dead hold
 /// (settle-after).
-fn reap(hours: i64) {
+pub(super) fn reap(hours: i64) {
     for (slug, tag) in pending(&sys::queue_items(&QUEUED).unwrap_or_default()) {
         let Some(it) = sys::show(&slug).filter(row_carries) else {
             continue;

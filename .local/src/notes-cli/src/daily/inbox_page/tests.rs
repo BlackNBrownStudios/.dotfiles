@@ -269,7 +269,7 @@ fn the_triage_score_is_judge_evals_cell_for_the_pages_profile_or_none() {
     let p = crate::config::test_profile(&root.to_string_lossy());
     let stub = |name: &str, body: &str| {
         let f = root.join(name);
-        crate::exec_stub::write_exec(&f, &format!("#!/usr/bin/env bash\n{body}\n"));
+        agent_core::exec_stub::write_exec(&f, &format!("#!/usr/bin/env bash\n{body}\n"));
         f.to_string_lossy().into_owned()
     };
     let limit = std::time::Duration::from_secs(20);

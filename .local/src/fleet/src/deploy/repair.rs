@@ -416,7 +416,8 @@ pub fn stop_gone_unit(path: &str, indent: &str) {
     if fleet_base::status(&mut stop).is_ok_and(|s| s.success()) {
         let dir = crate::runtime_dir().join("gone-units");
         if fs::create_dir_all(&dir).is_ok() {
-            let _ = fs::write(dir.join(&unit), "");
+            let gone = dir.join(&unit);
+            agent_core::files::report_write(&gone, fs::write(&gone, ""));
         }
         println!("{indent}stopped {unit}, its unit file is gone");
     } else {

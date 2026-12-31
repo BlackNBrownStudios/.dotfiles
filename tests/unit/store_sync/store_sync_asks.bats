@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# store-sync, two hosts writing one ask (merge-ask.sh, merge-ask.awk): a settled side over a pending one, an answer over a
+# store-sync, two hosts writing one ask (store_sync::merge_ask): a settled side over a pending one, an answer over a
 # cancel, and a step run twice in one status, each settled by its stamp with no lost file.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 

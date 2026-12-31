@@ -6,11 +6,10 @@
 
 use std::io::Write;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agent_core::paths::state_dir;
 
@@ -430,17 +429,7 @@ pub fn srt_refusal() -> Option<String> {
 
 /// A private empty dir under the temp dir.
 fn temp_dir() -> std::io::Result<PathBuf> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let mut d = std::fs::DirBuilder::new();
-    d.mode(0o700);
-    loop {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("srt-start.{}.{n}", std::process::id()));
-        match d.create(&dir) {
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            r => return r.map(|()| dir),
-        }
-    }
+    agent_core::files::private_temp_dir("srt-start")
 }
 
 /// [`srt_refusal`], or srt failing to start `true` under the profile, its first line named. A tool
@@ -664,12 +653,13 @@ fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
 /// follows a symlink an earlier lane planted: this runs outside the sandbox, in a git dir a lane
 /// could write, so it writes no other name in it.
 fn self_commondir(common: &str) {
+    let path = Path::new(common).join("commondir");
     let made = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(Path::new(common).join("commondir"));
+        .open(&path);
     if let Ok(mut f) = made {
-        let _ = f.write_all(b".\n");
+        agent_core::files::report_write(&path, f.write_all(b".\n"));
     }
 }
 

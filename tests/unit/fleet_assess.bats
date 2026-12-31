@@ -10,14 +10,14 @@ setup() {
   source_untraced "$REPO_ROOT/.local/bin/fleet-assess"
   FLEET_GH_PROBE_TTL_S=0 # every test reads the stubbed bucket fresh; the cache tests set their own
   # No sensor unless a test makes one: a hot CI runner must not flip the probe tests to a critical HOLD.
-  export CPU_TEMP_HWMON="$BATS_TEST_TMPDIR/hwmon" CPU_TEMP_THERMAL="$BATS_TEST_TMPDIR/thermal"
+  export BOOT_CAUSE_HWMON="$BATS_TEST_TMPDIR/hwmon" BOOT_CAUSE_THERMAL="$BATS_TEST_TMPDIR/thermal"
 }
 
-# hwmon_tctl <millidegrees> -- a k10temp hwmon under CPU_TEMP_HWMON reading that Tctl.
+# hwmon_tctl <millidegrees> -- a k10temp hwmon under BOOT_CAUSE_HWMON reading that Tctl.
 hwmon_tctl() {
-  mkdir -p "$CPU_TEMP_HWMON/hwmon0"
-  echo k10temp > "$CPU_TEMP_HWMON/hwmon0/name"
-  echo "$1" > "$CPU_TEMP_HWMON/hwmon0/temp1_input"
+  mkdir -p "$BOOT_CAUSE_HWMON/hwmon0"
+  echo k10temp > "$BOOT_CAUSE_HWMON/hwmon0/name"
+  echo "$1" > "$BOOT_CAUSE_HWMON/hwmon0/temp1_input"
 }
 
 # v <load> <tctl> <mem%> <held> on a 24-core box -> the verdict word
@@ -357,7 +357,7 @@ textfile_fixture() {
   write_textfile "$OUT"
   run grep '^fleet_cpu_tctl_celsius' "$OUT/fleet_local.prom"
   assert_output 'fleet_cpu_tctl_celsius 101.2'
-  rm -r "$CPU_TEMP_HWMON"
+  rm -r "$BOOT_CAUSE_HWMON"
   write_textfile "$OUT"
   run grep -c '^fleet_cpu_tctl_celsius' "$OUT/fleet_local.prom"
   assert_output 0
