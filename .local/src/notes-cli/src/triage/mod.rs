@@ -137,7 +137,7 @@ pub(super) fn run_cmd(c: &mut Command, stdin: Option<&str>) -> Out {
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = c.spawn().and_then(|mut ch| {
+    let child = fleet_base::spawn(c).and_then(|mut ch| {
         if let Some(mut w) = ch.stdin.take() {
             let _ = w.write_all(stdin.unwrap_or("").as_bytes());
         }
@@ -325,7 +325,7 @@ impl Pass {
             max,
             env: fleet::proof::Env::from_env(),
             cmd: words("INBOX_TRIAGE_CMD", &format!("agentctl-run --agent {NAME}")),
-            exe: std::env::current_exe()?,
+            exe: fleet_base::checkout::own_exe()?,
             apply: a.verb.is_some(),
             only_hashes: a.only.clone(),
             ..Default::default()
@@ -454,7 +454,7 @@ impl Pass {
         1
     }
 
-    /// The pass's reason for a verdict that is not a clean one (`proof_why`), once each.
+    /// The pass's reason for a verdict that is not a clean one (a `why:` of the outcome line), once each.
     fn why(&mut self, msg: &str) {
         if !msg.is_empty() && !self.whys.iter().any(|w| w == msg) {
             self.whys.push(msg.to_string());
@@ -471,10 +471,7 @@ impl Pass {
     /// `notes board --json [flags]`, rows of a profile with `automation = false` dropped; None
     /// (the reason said and recorded) when the read fails.
     fn board(&mut self, flags: &[&str]) -> Option<Value> {
-        let out = Command::new(NOTES)
-            .args(["board", "--json"])
-            .args(flags)
-            .output();
+        let out = fleet_base::output(Command::new(NOTES).args(["board", "--json"]).args(flags));
         let why = match out {
             Ok(o) if o.status.success() => match serde_json::from_slice::<Value>(&o.stdout) {
                 Ok(v) => return Some(managed(v)),
@@ -513,12 +510,13 @@ impl Pass {
         }
         // The pass runs as a machine, so the chain event log names the runner, not a session:
         // judge-eval reads a tag by inbox-triage as the pass's, and fleet-bench finds the last pass by it.
-        let ok = Command::new(NOTES)
-            .args(&argv)
-            .env("AGENTCTL_NAME", NAME)
-            .stdout(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let ok = fleet_base::status(
+            Command::new(NOTES)
+                .args(&argv)
+                .env("AGENTCTL_NAME", NAME)
+                .stdout(Stdio::null()),
+        )
+        .is_ok_and(|s| s.success());
         if !ok {
             self.say(&format!("{p} ({lane}): refused: {}", args.join(" ")));
             self.why(&format!("{p} ({lane}): ptask refused an edit"));
@@ -531,11 +529,11 @@ impl Pass {
     fn report_item(&self, p: &str) {
         let item = format!("item={p}");
         let mut c = Command::new("agentctl");
-        let _ = c
-            .args(["report", "--name", NAME, &item])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            c.args(["report", "--name", NAME, &item])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
     }
 
     /// Walk `rows` (one project and lane, in order) in batches `budget::batch` sizes: a capped

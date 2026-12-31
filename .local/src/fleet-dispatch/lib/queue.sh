@@ -340,7 +340,7 @@ launch_trusted() {
 round_slot_hold() {
   local i a; local -a keep=()
   for i in "${todo[@]}"; do
-    if slot_full "${r_host[i]}" "$(project_repo_path "$(jq -r .project <<<"${r_it[i]}")")"; then
+    if slot_full "${r_host[i]}" "$(jq -r .cut_dir <<<"${r_it[i]}")"; then
       start_units "${r_it[i]}" "${r_host[i]}" 1; item_skip "${r_it[i]}" slot; room_pick_back
       taken=$((taken + 1)) slot_held=$((slot_held + 1))
       say "queue item ${r_slug[i]} waits for a free worktree slot${r_host[i]:+ on ${r_host[i]}}; it stays queued, as a launch this round found none"
@@ -695,7 +695,7 @@ start_item_done() {
     # the start found every worktree slot of its repo taken where it starts (startfresh.rs wt_failed, wt new's EX_TEMPFAIL): a wait for a
     # slot to free, not a failed launch. Counted as failures, 331 such starts 2026-12-11..13 ended rounds at fail_run (ar-9531).
     # The rest of the pass starts no more of that repo there (slot_full: pick_item, round_slot_hold).
-    slot_full_mark "$PLACE_HOST" "$(project_repo_path "$(jq -r .project <<<"$PICKED")")"
+    slot_full_mark "$PLACE_HOST" "$(jq -r .cut_dir <<<"$PICKED")"
     slot_held=$((slot_held + 1)); say "queue item $slug waits for a free worktree slot${PLACE_HOST:+ on $PLACE_HOST}; it stays queued, and this pass starts no more of its repo there"; return 4
   else
     PASS_GATE="a start failed"

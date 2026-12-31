@@ -69,10 +69,7 @@ fn with_ext(root: &Path, repo: &str, exts: &[&str]) -> Vec<PathBuf> {
 
 /// The rows of one ledger file.
 pub fn read_file(path: &Path) -> Result<Vec<Row>, String> {
-    let out = Command::new("gzip")
-        .arg("-dc")
-        .arg(path)
-        .output()
+    let out = fleet_base::output(Command::new("gzip").arg("-dc").arg(path))
         .map_err(|e| format!("gzip: {e}"))?;
     if !out.status.success() {
         return Err(format!(
@@ -90,12 +87,13 @@ pub fn read_file(path: &Path) -> Result<Vec<Row>, String> {
 /// Writes `text` gzipped to `path` whole or not at all, through [`agent_core::files::replace`].
 /// The input is fed from its own thread, so gzip never blocks on a full stdout pipe while this writes.
 fn gzip_to(path: &Path, text: &str) -> Result<(), String> {
-    let mut child = Command::new("gzip")
-        .arg("-c")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("gzip: {e}"))?;
+    let mut child = fleet_base::spawn(
+        Command::new("gzip")
+            .arg("-c")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped()),
+    )
+    .map_err(|e| format!("gzip: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("gzip: no stdin")?;
     let (wrote, out) = std::thread::scope(|s| {
         let feed = s.spawn(move || stdin.write_all(text.as_bytes()));

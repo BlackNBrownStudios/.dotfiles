@@ -283,6 +283,10 @@ mod tests {
         assert_eq!(ledger.unwrap().lines().count(), 1);
         // The agent store's sync: the writer's ledger dir lands beside this host's.
         std::fs::create_dir_all(&here.intake_ledger).unwrap();
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a real move: the writer's ledger dir beside this host's, as the store sync lands it"
+        )]
         std::fs::rename(
             super::dir(&writer).unwrap(),
             here.intake_ledger.join("writer-host"),
@@ -384,6 +388,10 @@ mod tests {
         // The agent store's sync: the triager's ledger dir lands beside this host's.
         std::fs::create_dir_all(&here.intake_ledger).unwrap();
         let theirs = here.intake_ledger.join("triage-host");
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a real move: the triager's ledger dir beside this host's, as the store sync lands it"
+        )]
         std::fs::rename(super::dir(&triager).unwrap(), &theirs).unwrap();
         // NEGATIVE CONTROL: this machine's record alone holds only the proposal (the bug: pending).
         let local: Vec<_> = ingest::all(&here)

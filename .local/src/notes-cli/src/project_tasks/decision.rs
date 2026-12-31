@@ -90,10 +90,7 @@ pub(super) fn post_decision(
 ) -> Result<i32> {
     let args = post_args(name, text, details)?;
     let (bin, lead) = runner.split_first().context("no ask command")?;
-    let out = Command::new(bin)
-        .args(lead)
-        .args(&args)
-        .output()
+    let out = fleet_base::output(Command::new(bin).args(lead).args(&args))
         .with_context(|| format!("cannot run `{bin} post` (is ~/.local/bin/agent-ask on PATH?)"))?;
     if !out.status.success() {
         bail!(
