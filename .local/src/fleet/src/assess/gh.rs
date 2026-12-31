@@ -156,10 +156,8 @@ pub(crate) fn wf_bucket(dir: &Path) -> Option<(i64, i64)> {
         header("x-ratelimit-reset").unwrap_or_default(),
     );
     let (rem, t) = (crate::count(&rem)?, crate::count(&t)?);
-    let tmp = dir.join(format!("actions-budget.{}", std::process::id()));
     let _ = std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(&tmp, format!("{repo} {now} {rem} {t}\n")))
-        .and_then(|()| std::fs::rename(&tmp, &f));
+        .and_then(|()| agent_core::files::replace(&f, format!("{repo} {now} {rem} {t}\n")));
     Some((rem, t))
 }
 

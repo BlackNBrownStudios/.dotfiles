@@ -209,10 +209,8 @@ impl Lease {
     }
 
     fn save(&self, h: &str, e: i64, r: &str) {
-        let tmp = self.local().with_extension("tmp");
         let _ = std::fs::create_dir_all(&self.sync)
-            .and_then(|()| std::fs::write(&tmp, format!("{h} {e} {r}\n")))
-            .and_then(|()| std::fs::rename(&tmp, self.local()));
+            .and_then(|()| agent_core::files::replace(&self.local(), format!("{h} {e} {r}\n")));
     }
 
     /// The last lease this machine wrote or read says it holds it `secs` past now.

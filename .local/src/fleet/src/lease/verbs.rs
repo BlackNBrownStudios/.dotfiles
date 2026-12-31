@@ -360,7 +360,12 @@ impl Lease {
         if n > max {
             let old = self.ldir.with_extension("git.old");
             let _ = std::fs::remove_dir_all(&old);
-            if std::fs::rename(&self.ldir, &old).is_ok() {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "moves the lease.git directory aside before its rm"
+            )]
+            let moved = std::fs::rename(&self.ldir, &old);
+            if moved.is_ok() {
                 let _ = std::fs::remove_dir_all(&old);
             }
         }

@@ -138,22 +138,14 @@ pub(crate) fn body(f: &Facts) -> String {
     o
 }
 
-/// Write `text` to DIR/fleet_local.prom through a temp file renamed over it, so a scrape never reads half.
+/// Write `text` to DIR/fleet_local.prom whole, so a scrape never reads half.
 pub(crate) fn write(dir: &Path, text: &str) -> i32 {
-    use std::os::unix::fs::PermissionsExt;
     if !dir.is_dir() {
         eprintln!("fleet-assess: {} is not a directory", dir.display());
         return 1;
     }
-    let tmp = dir.join(format!(".fleet_local.prom.{}", std::process::id()));
-    let done = std::fs::write(&tmp, text)
-        .and_then(|()| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)))
-        .and_then(|()| std::fs::rename(&tmp, dir.join("fleet_local.prom")));
-    if done.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return 1;
-    }
-    0
+    let file = dir.join("fleet_local.prom");
+    i32::from(agent_core::files::replace_mode(&file, text.as_bytes(), 0o644).is_err())
 }
 
 /// `--textfile [DIR]`: DIR, else the collector's directory; nothing on a machine with none.
