@@ -2,7 +2,7 @@
 // Sessions' Shepherd inner tab. The capacity header's shepherd part is `hub_core::capacity`'s;
 // this tab holds the full pass, what Binks owes (each line the last `fleet-shepherd check` handed to a pass: its role, how
 // long it has been due, and whether the last pass left it unhandled) and every rundown and chat
-// answer the shepherd kept (`fleet-shepherd log --rundown`, one file each in
+// rundown the shepherd kept (`fleet-shepherd log --rundown`, one file each in
 // ~/.agent/shepherd/rundowns), which Reports' Rundowns inner tab draws. The chat is the shepherd's own session:
 // opening it shows its transcript and a box that types into its pane, so an answer it gives there
 // is also kept as a rundown. The lines a pass skipped on purpose, with why, are the shepherd's
@@ -88,7 +88,7 @@ function rundownsHtml() {
   return head + (shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
     : d.rundowns.length ? `<div data-tbl="${RUNDOWNS_PRE}">` +
       d.rundowns.map(rundownCard).join("") + tblPager(d.rundowns_table) + `</div>`
-    : '<div class="empty">No rundowns kept yet. The shepherd writes one with <code>fleet-shepherd log --rundown</code> each time it sums up the fleet or answers you in its session.</div>');
+    : '<div class="empty">No rundowns kept yet. The shepherd writes one with <code>fleet-shepherd log --rundown</code> each time it sums up the fleet (chat answers go to <code>log --answer</code> and are not listed here).</div>');
 }
 // Each place reads only while it shows (rule 10), again on the shepherd's event; a link or Back
 // that moved the Rundowns page since the last read reads it again.
