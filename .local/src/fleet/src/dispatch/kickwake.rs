@@ -564,6 +564,7 @@ struct Kept {
     checkout_held: String,
     no_room: String,
     no_route: Vec<String>,
+    room: (String, String, Option<String>, String),
 }
 
 impl Kept {
@@ -582,6 +583,12 @@ impl Kept {
             checkout_held: std::mem::take(&mut r.checkout_held),
             no_room: std::mem::take(&mut r.no_room),
             no_route: std::mem::take(&mut r.no_route),
+            room: (
+                std::mem::take(&mut r.room_line),
+                std::mem::take(&mut r.room_picks),
+                r.room_base.take(),
+                std::mem::take(&mut r.room_held),
+            ),
         }
     }
 
@@ -599,6 +606,7 @@ impl Kept {
         r.checkout_held = self.checkout_held;
         r.no_room = self.no_room;
         r.no_route = self.no_route;
+        (r.room_line, r.room_picks, r.room_base, r.room_held) = self.room;
     }
 }
 
@@ -618,6 +626,9 @@ pub fn kick_serve(pass: &mut Pass, unfinished: &[Unfinished]) -> Result<i32, Str
     let round_of = pass.kick.round.clone();
     let kept = Kept::take(pass);
     let rc = serve(pass, unfinished, &round_of);
+    // The serve's room read is a line of its own, flushed as it returns: the round's line stays pending until its
+    // launches settle, so a pick the round's hold kept still comes off it (ar-12677).
+    let _ = super::pass::room_flush(pass, rc.as_ref().map_or(1, |n| *n));
     kept.put(pass);
     rc
 }
