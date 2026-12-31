@@ -23,7 +23,7 @@ pub struct HumanSaid {
     /// Their words: a typed prompt with its pasted and reminder blocks cut out, or one answer.
     pub text: String,
     /// What they were answering: the dialog's question, or the session's own text since their
-    /// last entry (and any dialog it asked); when there is none, what that last entry answered.
+    /// last entry (and any dialog it asked); right after another entry, what that one answered.
     pub shown: String,
 }
 
@@ -39,8 +39,9 @@ pub fn human_said_at(path: &Path, since: &str) -> Option<Vec<HumanSaid>> {
 fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
     let mut out = Vec::new();
     let mut shown: Vec<String> = Vec::new();
-    // What the last entry saw: a prompt sent right after another, with no text of the session's
-    // between them, answers that same text, not nothing (ar-12586).
+    // What the last entry saw, until the session's next entry: a prompt sent right after another
+    // (a paste, then "yes") answers that same text, not nothing; one after a turn of tool calls
+    // only answers nothing, so an old ask is never carried forward (ar-12586).
     let mut last_seen = String::new();
     for line in text.lines() {
         let assistant = line.contains("\"type\":\"assistant\"");
@@ -51,6 +52,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
         if assistant {
             if let Ok(v) = serde_json::from_str::<Value>(line) {
                 if own_turn(&v) {
+                    last_seen.clear();
                     shown.extend(shown_blocks(&v));
                 }
             }
@@ -298,13 +300,23 @@ mod tests {
                 1,
                 r#""type":"assistant","message":{"content":[{"type":"text","text":"Ask AbC123: merge it?"}]}"#,
             ),
-            at(2, r#""type":"user","message":{"content":"hold on"}"#),
+            // As seen on gOtGs2: a paste with no words of its own, then the yes.
+            at(
+                2,
+                r#""type":"user","message":{"content":"<pasted_content id=\"p\">the table</pasted_content>"}"#,
+            ),
             at(3, r#""type":"user","message":{"content":"yes AbC123"}"#),
             at(
                 4,
                 r#""type":"assistant","message":{"content":[{"type":"text","text":"Ask XyZ789: wait?"}]}"#,
             ),
             at(5, r#""type":"user","message":{"content":"no"}"#),
+            // A turn of tool calls only shows nothing new, and the old ask is not carried past it.
+            at(
+                6,
+                r#""type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}"#,
+            ),
+            at(7, r#""type":"user","message":{"content":"yes go ahead"}"#),
         ];
         let got = human_said(
             &lines.join("\n"),
@@ -315,9 +327,9 @@ mod tests {
                 .map(|h| (h.text.as_str(), h.shown.as_str()))
                 .collect::<Vec<_>>(),
             [
-                ("hold on", "Ask AbC123: merge it?"),
                 ("yes AbC123", "Ask AbC123: merge it?"),
-                ("no", "Ask XyZ789: wait?")
+                ("no", "Ask XyZ789: wait?"),
+                ("yes go ahead", "")
             ]
         );
         // The text shown before `since` still counts for the prompt after it.
