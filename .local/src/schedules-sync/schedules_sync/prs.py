@@ -268,10 +268,14 @@ def refresh_merge_queue(entry, forge, repo, name, last, t):
     """GitHub's merge queue on sync.json's `entry` (MERGE_QUEUE_KEYS), read after a good PR
     read while the store `last` holds an open PR. A failed or skipped read keeps the last answer, which `prs`
     trusts only until STALE, so one bad call does not flip a queued PR to STALLED; it never fails the PR sync."""
-    if forge != "github" or not any(r.get("state") == "OPEN" for r in last.values()):
+    if forge != "github":
         queue = None
     elif entry.get("error"):
         return
+    elif not any(r.get("state") == "OPEN" for r in last.values()):
+        # No open PR: a queue the store knows of is empty, with nothing to ask GitHub.
+        known = "merge_queue_at" in entry
+        queue = {"merge_queue_url": entry.get("merge_queue_url"), "merge_queue_entries": []} if known else None
     else:
         try:
             queue = merge_queue(repo)

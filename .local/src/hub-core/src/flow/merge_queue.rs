@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::{snapshot_age, Rail, STALE_SECS};
 use crate::display::Shown;
+use crate::reading::{NOT_READ, NO_DATA};
 use crate::view::{Cell, Col, Part, Row, Run, Table, Tone};
 
 /// The rail's state the queue is drawn under: on a PR.
@@ -68,11 +69,11 @@ impl Queues {
     pub fn parts(&self, now: i64) -> Vec<Part> {
         let repos = match &self.0 {
             Ok(r) if r.is_empty() => {
-                return vec![Part::labelled("Merge queue", "no read yet", Tone::Warn)]
+                return vec![Part::labelled("Merge queue", NO_DATA, Tone::Warn)]
             }
             Ok(r) => r,
             Err(e) => {
-                let why = format!("not read: {e}");
+                let why = format!("{NOT_READ}: {e}");
                 return vec![Part::labelled("Merge queue", &why, Tone::Bad)];
             }
         };
@@ -265,11 +266,11 @@ mod tests {
         assert_eq!(said(&repo("2025-11-06T10:00:00Z", TWO)).len(), 3);
         assert_eq!(
             said(&queues(r#"{"repos":{}}"#)),
-            ["Merge queue no read yet"]
+            [format!("Merge queue {NO_DATA}")]
         );
         for q in [queues("{"), Queues::of(Err("no such file".into()))] {
             let s = said(&q);
-            assert!(s.len() == 1 && s[0].starts_with("Merge queue not read: "));
+            assert!(s.len() == 1 && s[0].starts_with(&format!("Merge queue {NOT_READ}: ")));
         }
     }
 

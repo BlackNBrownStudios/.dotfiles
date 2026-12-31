@@ -137,6 +137,22 @@ label = "ubuntu-*"'
   assert_output 0
 }
 
+@test "PR store: once the last open PR closes, a known merge queue reads empty and fresh, never unread, and GitHub is not asked (#7957)" {
+  prs_page o/game "$(gh_pr 8 open null feat-a)"
+  echo '{"data":{"repository":{"mergeQueue":{"url":"https://github.com/o/game/queue/main","entries":{"nodes":[{"position":1,"state":"QUEUED","pullRequest":{"number":8}}]}}}}}' > "$GHD/graphql-o_game"
+  run "$SUBJECT"
+  assert_success
+  jq '.repos["o/game"].merge_queue_at = "2020-01-01T00:00:00Z"' "$PRS/sync.json" > "$PRS/sync.tmp" && mv "$PRS/sync.tmp" "$PRS/sync.json"
+  prs_page o/game "$(gh_pr 8 closed 2025-11-06T11:59:00Z feat-a)"
+  : > "$GHD/calls"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  run jq -c '.repos["o/game"] | [.merge_queue_url, .merge_queue_entries, .merge_queue_at > "2025"]' "$PRS/sync.json"
+  assert_output '["https://github.com/o/game/queue/main",[],true]'
+  run grep -c '^graphql' "$GHD/calls"
+  assert_output 0
+}
+
 @test "PR store: a revert names only the PRs right after its word or in its quoted title, not a ref later in the line (ar-2636)" {
   prs_page o/game "$(gh_pr 9 closed 2025-11-06T11:00:00Z restore 'chore: restore burst-3' $'Reverts #1509: burst-3 goes back. The volume from #1510 is unchanged.')" \
     "$(gh_pr 8 closed 2025-11-06T10:00:00Z revert-y 'Revert "feat: y (#6)"')" \
