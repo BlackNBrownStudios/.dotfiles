@@ -159,6 +159,16 @@ pub fn replace_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     replace_mode(file, bytes, 0o600)
 }
 
+/// The entry names directly in `dir`, unsorted; empty when it cannot be read.
+pub fn names(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect()
+}
+
 /// `test -s`: something is there and it is not empty.
 pub fn nonempty(p: &Path) -> bool {
     fs::metadata(p).is_ok_and(|m| m.len() > 0)

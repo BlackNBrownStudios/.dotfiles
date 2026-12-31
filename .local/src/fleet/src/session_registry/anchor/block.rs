@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use agent_core::files::names;
 use fleet_base::json::{self, Value};
 use project_map::Registry;
 
@@ -179,32 +180,28 @@ impl Facts {
         cards: &[Value],
         only: bool,
     ) -> String {
-        let name = p.str_at("project");
-        let profile = p.str_at("profile");
-        let stage = p.str_at("stage");
-        let ty = types
-            .iter()
-            .find(|(n, _)| n == name)
-            .map_or("", |(_, t)| t.as_str());
-        let tags: Vec<&str> = [profile, ty, stage]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect();
-        let mut r = format!("- **{name}** ({})", tags.join(", "));
-        let version = p.str_at("version");
-        if !version.is_empty() {
-            r += &format!(" {version}");
-        }
-        let says = cards
-            .iter()
-            .find(|c| c.str_at("name") == name && c.str_at("profile") == profile)
-            .map(|c| c.or("state_says", &Value::Null))
-            .filter(|v| v.truthy())
-            .map_or_else(|| "state not read".to_string(), Value::text);
         let agent = p.at("counts").or("agent", &Value::Num(0.0)).text();
-        r += &format!(": {says}, {agent} on the agent board");
+        let dir = agent_core::paths::tilde_in(&self.home, Path::new(p.at("lab").str_at("dir")));
+        let mut r = format!(
+            "{}: {}, {agent} on the agent board{}{}; `{dir}/`",
+            row_head(p, types),
+            state_says(p, cards),
+            self.status_part(p),
+            row_extras(p)
+        );
+        let head = p.at("status").str_at("headline");
+        if only && !head.is_empty() {
+            r += &format!("\n  - Status: {}", clip(head, 200));
+        }
+        r
+    }
+
+    /// `; status <date>` or `; no status`, flagged STALE when a beta or prod project's is missing or
+    /// older than [`STALE_DAYS`].
+    fn status_part(&self, p: &Value) -> String {
+        let stage = p.str_at("stage");
         let date = p.at("status").str_at("date");
-        r += &match date {
+        let mut r = match date {
             "" => "; no status".to_string(),
             d => format!("; status {d}"),
         };
@@ -213,33 +210,65 @@ impl Facts {
         if shipped && old {
             r += &format!(" (STALE, over {STALE_DAYS} days at {stage})");
         }
-        let cadence = p.at("cadence");
-        if !cadence.at("measured_days").is_null() {
-            r += &format!(
-                "; cuts every {}d against a {}d target",
-                cadence.at("measured_days").text(),
-                cadence.at("target_days").text()
-            );
-        }
-        let notes = p.at("knowledge").items().len();
-        if notes > 0 {
-            let plus = if notes >= 60 { "+" } else { "" };
-            r += &format!("; knowledge: {notes}{plus} notes");
-        }
-        let dir = p.at("lab").str_at("dir");
-        r += &format!(
-            "; `{}/`",
-            agent_core::paths::tilde_in(&self.home, Path::new(dir))
-        );
-        let head = p.at("status").str_at("headline");
-        if only && !head.is_empty() {
-            let shown = match head.chars().count() > 200 {
-                true => head.chars().take(197).collect::<String>() + "...",
-                false => head.to_string(),
-            };
-            r += &format!("\n  - Status: {shown}");
-        }
         r
+    }
+}
+
+/// `- **name** (profile, type, stage) version`, an empty part left out.
+fn row_head(p: &Value, types: &[(String, String)]) -> String {
+    let name = p.str_at("project");
+    let ty = types
+        .iter()
+        .find(|(n, _)| n == name)
+        .map_or("", |(_, t)| t.as_str());
+    let tags: Vec<&str> = [p.str_at("profile"), ty, p.str_at("stage")]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut r = format!("- **{name}** ({})", tags.join(", "));
+    let version = p.str_at("version");
+    if !version.is_empty() {
+        r += &format!(" {version}");
+    }
+    r
+}
+
+/// The hub card's `state_says` for this project (same name and profile), or `state not read`.
+fn state_says(p: &Value, cards: &[Value]) -> String {
+    cards
+        .iter()
+        .find(|c| {
+            c.str_at("name") == p.str_at("project") && c.str_at("profile") == p.str_at("profile")
+        })
+        .map(|c| c.or("state_says", &Value::Null))
+        .filter(|v| v.truthy())
+        .map_or_else(|| "state not read".to_string(), Value::text)
+}
+
+/// The measured cadence and the knowledge-note count, each only when there is one.
+fn row_extras(p: &Value) -> String {
+    let mut r = String::new();
+    let cadence = p.at("cadence");
+    if !cadence.at("measured_days").is_null() {
+        r += &format!(
+            "; cuts every {}d against a {}d target",
+            cadence.at("measured_days").text(),
+            cadence.at("target_days").text()
+        );
+    }
+    let notes = p.at("knowledge").items().len();
+    if notes > 0 {
+        let plus = if notes >= 60 { "+" } else { "" };
+        r += &format!("; knowledge: {notes}{plus} notes");
+    }
+    r
+}
+
+/// `text` cut to `max` characters, the last three of them `...` when it was longer.
+fn clip(text: &str, max: usize) -> String {
+    match text.chars().count() > max {
+        true => text.chars().take(max - 3).collect::<String>() + "...",
+        false => text.to_string(),
     }
 }
 
@@ -297,16 +326,6 @@ fn adrs(repo: &str) -> Option<(PathBuf, Vec<String>)> {
     v.sort_unstable_by(|a, b| b.cmp(a));
     v.truncate(3);
     Some((dir, v))
-}
-
-/// The file names directly in `dir`, empty when it cannot be read.
-fn names(dir: &Path) -> Vec<String> {
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect()
 }
 
 /// The lab facts: each lab project this key owns (itself, plus each project whose `repo` it is,
