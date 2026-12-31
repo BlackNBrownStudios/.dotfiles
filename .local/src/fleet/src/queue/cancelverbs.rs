@@ -498,7 +498,7 @@ impl Owned {
         let here = host.is_empty() || *host == this_host();
         if here && reads::own_session().as_deref() == Some(&format!("{server}:{session}")) {
             eprintln!("agent-queue: left {server}:{session} open: it is the caller's own session, which winds itself down");
-        } else if let Some(other) = self.later_owner(s, dest) {
+        } else if let Some(other) = self.later_owner(&s.dir, dest) {
             // 2026-12-31: returning an item in review whose run had long ended killed lab:dotfiles-agent-13, by then
             // another item's run (ar-12873).
             eprintln!("agent-queue: left {server}:{session} open: {other}, started after this item, records it");
@@ -523,7 +523,7 @@ impl Owned {
     /// start: the same host (none is this machine) and server:session, and, when both name a window, the same
     /// window. An item with no `started:` claims nothing; this item with none started before every other. A tie
     /// spares the session: leaving one open costs less than killing another item's run.
-    fn later_owner(&self, s: &Setting, dest: &Path) -> Option<String> {
+    fn later_owner(&self, dir: &Path, dest: &Path) -> Option<String> {
         let place = format!("{}:{}", self.server, self.session);
         let host_of = |h: &str| {
             if h.is_empty() {
@@ -536,7 +536,7 @@ impl Owned {
         let ours_at = clock::iso_epoch(&self.started).unwrap_or(i64::MIN);
         store::ACTIVE
             .iter()
-            .flat_map(|st| store::items_in(&s.dir.join(st)))
+            .flat_map(|st| store::items_in(&dir.join(st)))
             .filter(|f| f != dest)
             .find(|f| {
                 let field = |k: &str| store::field(f, k);
@@ -982,6 +982,54 @@ mod tests {
         // Another live item lists it: it was handed over.
         item(&w, "queued", "taker", "open_pr: O/r#5\n");
         assert!(!held("pr: o/r#5\nmerged: deadbeef\n"));
+    }
+
+    /// ar-12873: dispatch reuses session names, and returning an item in review whose run had long ended killed
+    /// lab:dotfiles-agent-13, by then another item's run (2026-12-31).
+    #[test]
+    fn a_session_a_later_started_item_records_is_not_this_items_to_close() {
+        let s = Scratch::new("cancel-later-owner");
+        let w = world(&s);
+        let at = |started: &str, window: &str| Owned {
+            server: "lab".into(),
+            session: "game-agent-13".into(),
+            window: window.into(),
+            host: "ws".into(),
+            origin: "run".into(),
+            started: started.into(),
+            was: "review".into(),
+        };
+        let older = at("2026-12-31T13:31:12Z", "");
+        let newer = at("2026-12-31T14:07:07Z", "");
+        let head = |started: &str| {
+            format!("session: lab:game-agent-13\norigin: run\nhost: ws\nstarted: {started}\n")
+        };
+        let older_f = item(&w, "review", "older", &head("2026-12-31T13:31:12Z"));
+        let newer_f = item(&w, "running", "newer", &head("2026-12-31T14:07:07Z"));
+        // Returning the older leaves the session to the newer; returning the newer closes it.
+        assert_eq!(
+            older.later_owner(&w.dir, Path::new(&older_f)).as_deref(),
+            Some("newer")
+        );
+        assert_eq!(newer.later_owner(&w.dir, Path::new(&newer_f)), None);
+        // A window of its own in a shared session stays this item's to close; one item file, rewritten.
+        let windowed = at("2026-12-31T13:31:12Z", "@3");
+        item(
+            &w,
+            "running",
+            "newer",
+            &format!("{}window: @4\n", head("2026-12-31T14:07:07Z")),
+        );
+        assert_eq!(windowed.later_owner(&w.dir, Path::new(&older_f)), None);
+        // Negative controls: another host, another server, or no start claims nothing.
+        for h in [
+            "session: lab:game-agent-13\nhost: razer\nstarted: 2026-12-31T14:07:07Z\n",
+            "session: hub:game-agent-13\nhost: ws\nstarted: 2026-12-31T14:07:07Z\n",
+            "session: lab:game-agent-13\nhost: ws\n",
+        ] {
+            item(&w, "running", "newer", h);
+            assert_eq!(older.later_owner(&w.dir, Path::new(&older_f)), None, "{h}");
+        }
     }
 
     #[test]
