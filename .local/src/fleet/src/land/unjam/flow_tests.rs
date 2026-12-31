@@ -23,6 +23,11 @@ const E502: &str = "gh: Server Error (HTTP 502)\n";
 /// the bypass opened, and the read after it closed.
 const FORCED: [(u32, &str); 5] = [(0, "[]"), (0, "[]"), (0, "[]"), (1, OURS), (0, "[]")];
 
+/// The suite's runs on a head: its own run, green, alone; then a full run by hand beside it, and beside a red one.
+const OWN: &str = r#"[{"event":"pull_request","conclusion":"success"}]"#;
+const FULL: &str = r#"[{"event":"workflow_dispatch","conclusion":"success"},{"event":"pull_request","conclusion":"success"}]"#;
+const OWN_RED: &str = r#"[{"event":"workflow_dispatch","conclusion":"success"},{"event":"pull_request","conclusion":"failure"}]"#;
+
 /// PR N as gh pr view answers it: open, green on the required gate and reviewed, unless EDIT changes it.
 #[derive(Clone)]
 struct Pr {
@@ -75,8 +80,8 @@ struct Repo {
     /// Each PR's own commits (one JSON object a line) and the files it changes, when not the plain default.
     commits: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, &'static str)>,
-    /// How many full runs passed on each PR's head, as the runs list's count reads.
-    full: Vec<(&'static str, &'static str)>,
+    /// The suite's runs on each PR's head, newest first, or "404" in a repo without it; else its own run alone, green.
+    runs: Vec<(&'static str, &'static str)>,
     /// Each PR's queue entry reads in order: whether it is in the queue.
     queued: Vec<(&'static str, Vec<bool>)>,
     /// The place reads in order: who may bypass the ruleset, and the list of them.
@@ -98,7 +103,7 @@ impl Repo {
             prs: vec![("7", vec![Pr::of("7")]), ("8", vec![Pr::of("8")])],
             commits: vec![],
             files: vec![],
-            full: vec![],
+            runs: vec![],
             queued: vec![],
             place: FORCED.to_vec(),
             jobs: "",
@@ -115,15 +120,18 @@ impl Repo {
         self
     }
 
-    /// The files PR N changes, and how many full runs passed on its head.
+    /// The files PR N changes, and the suite's runs on its head.
     fn changes(&self, s: &Script, n: &str) {
         let of = |rows: &[(&'static str, &'static str)], plain| {
             let row = rows.iter().find(|(m, _)| *m == n);
             row.map_or(plain, |(_, v)| *v)
         };
         s.ok(&format!("pulls/{n}/files"), of(&self.files, "docs/a.md"));
-        let runs = "tests.yml/runs?event=workflow_dispatch&status=success";
-        s.ok(&format!("{runs}&head_sha=head{n}&"), of(&self.full, "0"));
+        let runs = format!("workflows/tests.yml/runs?head_sha=head{n}&");
+        match of(&self.runs, OWN) {
+            "404" => s.on(&runs, 1, "", "gh: Not Found (HTTP 404)\n"),
+            list => s.ok(&runs, list),
+        };
     }
 
     fn script(&self) -> Script {
@@ -445,29 +453,58 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
     assert!(steps(&s).is_empty());
 }
 
+/// #8, green on its required check, changes CI and has RUNS of the suite on its head.
+fn ci_change(runs: &'static str) -> Script {
+    let mut r = Repo::new();
+    r.files = vec![("8", ".github/workflows/main-bins.yml")];
+    r.runs = vec![("8", runs)];
+    r.script()
+}
+
+const MERGED: [&str; 3] = ["bypass on", "merge 8 sha=head8", "bypass off"];
+
 #[test]
-fn a_green_pr_that_changes_ci_stays_out_even_with_anyway_until_a_full_run_passed_on_its_head() {
-    let ci = |full| {
-        let mut r = Repo::new();
-        r.files = vec![("8", ".github/workflows/main-bins.yml")];
-        r.full = vec![("8", full)];
-        r
-    };
-    let s = ci("0").script();
+fn a_green_pr_that_changes_ci_needs_a_full_run_on_its_head_or_anyway() {
+    {
+        let s = ci_change(OWN);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(says(
+            &s,
+            "#8 pr 8: skipped, it changes CI (.github/workflows/main-bins.yml) and no full run passed on its head"
+        ));
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = ci_change(OWN);
+        assert_eq!(unjam(&["--anyway", "8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    let s = ci_change(FULL);
+    assert_eq!(unjam(&["8"]), 0);
+    assert_eq!(steps(&s), MERGED);
+}
+
+/// The run by hand skips the secret scan, and its green `gate` is the one the PR's checks show.
+#[test]
+fn a_green_run_by_hand_never_stands_in_for_the_prs_own_red_run() {
+    let s = ci_change(OWN_RED);
     assert_eq!(unjam(&["--anyway", "8"]), 1);
     assert!(says(
         &s,
-        "#8 pr 8: skipped, it changes CI (.github/workflows/main-bins.yml) and no full run passed on its head"
+        "#8 pr 8: skipped, it changes CI (.github/workflows/main-bins.yml) and its own run of tests.yml has not passed"
     ));
     assert!(steps(&s).is_empty());
-    drop(s);
-    let s = ci("1").script();
-    assert_eq!(unjam(&["8"]), 0);
-    assert_eq!(steps(&s), ["bypass on", "merge 8 sha=head8", "bypass off"]);
-    drop(s);
-    // An answer that is no count merges nothing.
-    let s = ci("").script();
-    assert_eq!(unjam(&["8"]), 1);
+}
+
+#[test]
+fn a_repo_without_the_suite_asks_for_no_full_run_and_an_unread_list_merges_nothing() {
+    {
+        let s = ci_change("404");
+        assert_eq!(unjam(&["8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    let s = ci_change("");
+    assert_eq!(unjam(&["--anyway", "8"]), 1);
     assert!(steps(&s).is_empty());
 }
 
@@ -553,7 +590,6 @@ fn a_head_that_moves_or_a_ci_change_whose_check_runs_again_after_it_was_shown_is
     };
     let mut r = Repo::new().pr("8", vec![Pr::of("8"), again]);
     r.files = vec![("8", "tests/run.sh")];
-    r.full = vec![("8", "1")];
     let s = r.script();
     assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
     assert!(said(&s, "#8 pr 8: ready"));

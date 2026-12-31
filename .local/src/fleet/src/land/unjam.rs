@@ -29,7 +29,7 @@ const ON: &str =
 const OFF: &str = r#"{"bypass_actors":[]}"#;
 const ADMIN_ROLE: f64 = 5.0; // mechanism: GitHub's id of the repository admin role, the actor in ON
 /// The most commits GitHub lists for a PR; a longer list is cut, so it does not say what the head merged in.
-/// What tests every PR: a change here is never merged before the full suite passed on it.
+/// What tests every PR: a red change here is never merged past its check.
 const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]; // mechanism: the repo layout
 /// The workflow whose run by hand is the full suite: a PR's own run of it tests a small fixed set.
 const SUITE: &str = "tests.yml"; // mechanism: the repo layout
@@ -466,12 +466,26 @@ impl Facts {
         let each = ".[] | .filename, (.previous_filename // empty)";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
         f.hold_ci(changes_ci(&ans));
-        if let (Some(what), false) = (&f.ci, f.ungated) {
-            if !full_run(at, &pr, &f.head)? {
-                f.never.push(format!("it changes CI ({what}) and no full run passed on its head, only the smaller set a PR runs: gh workflow run {SUITE} -R {} --ref <its branch>, and again once that is green", at.repo));
-            }
-        }
+        f.hold_suite(at, &pr)?;
         Ok(f)
+    }
+
+    /// For a head that changes CI, what its runs of the suite lack. Its own run must have passed, read apart from the
+    /// checks: a run by hand reports under the same check names but skips the secret scan and a PR's other checks.
+    fn hold_suite(&mut self, at: &Place, pr: &Pr) -> Result<(), String> {
+        let Some(what) = self.ci.as_ref().filter(|_| !self.ungated) else {
+            return Ok(());
+        };
+        let Some((own, full)) = suite_runs(at, pr, &self.head)? else {
+            return Ok(());
+        };
+        if !own {
+            self.never.push(format!("it changes CI ({what}) and its own run of {SUITE} has not passed, whatever a run by hand says"));
+        }
+        if !full {
+            self.lacks.push(format!("it changes CI ({what}) and no full run passed on its head, only the smaller set a PR runs: gh workflow run {SUITE} -R {} --ref <its branch>, and again once that is green", at.repo));
+        }
+        Ok(())
     }
 
     /// Keep what the head changes in CI, and stop the PR for it while its required check has not passed. A check can be
@@ -560,21 +574,31 @@ fn passed(pr: &Value, name: &str) -> bool {
     })
 }
 
-/// Whether a full run of the suite, one started by hand, passed on HEAD.
-fn full_run(at: &Place, pr: &Pr, head: &str) -> Result<bool, String> {
+/// HEAD's runs of the suite: whether its own newest pull request run passed (true when it has none, so the required
+/// check alone speaks), and whether a full run, one started by hand, did. None in a repo with no such workflow.
+fn suite_runs(at: &Place, pr: &Pr, head: &str) -> Result<Option<(bool, bool)>, String> {
     let path = format!(
-        "repos/{}/actions/workflows/{SUITE}/runs?event=workflow_dispatch&status=success&head_sha={head}&per_page=1",
+        "repos/{}/actions/workflows/{SUITE}/runs?head_sha={head}&per_page=100",
         at.repo
     );
-    let ans = gh_text(&strs(&["api", &path, "--jq", ".total_count"]), pr)?;
-    let n = ans.trim().parse::<u64>();
-    n.map(|n| n > 0)
-        .map_err(|_| "its full runs could not be counted".into())
+    let each = "[.workflow_runs[] | {event, conclusion}]";
+    let ans = match gh_text(&strs(&["api", &path, "--jq", each]), pr) {
+        Err(e) if e.contains("HTTP 404") => return Ok(None),
+        r => r?,
+    };
+    let v = json::parse(&ans).ok_or("its runs of the suite could not be read")?;
+    let of = |event: &'static str| {
+        let runs = v.items().iter();
+        runs.filter(move |r| r.at("event").as_str() == Some(event))
+            .map(|r| r.at("conclusion").as_str() == Some("success"))
+    };
+    let own = of("pull_request").next().unwrap_or(true);
+    Ok(Some((own, of("workflow_dispatch").any(|ok| ok))))
 }
 
 /// The first of FILES, one path a line, that tests every other PR. Merging one red stops the queue for all of them
-/// (#7129, 2026-12-28), so its PR stays out until its required check passes, whatever the human says, and a full run
-/// too: #7656 was green on the set a PR runs and broke the queue's (2026-12-30).
+/// (#7129, 2026-12-28), so its PR stays out until its required check passes, whatever the human says. One with no
+/// full run needs --anyway: #7656 was green on the set a PR runs and broke the queue's (2026-12-30).
 fn changes_ci(files: &str) -> Option<String> {
     let f = files
         .lines()
