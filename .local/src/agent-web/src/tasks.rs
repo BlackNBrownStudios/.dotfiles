@@ -711,8 +711,7 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        let sorted =
-            json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
+        let sorted = json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0, "off": 0});
         assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
         assert_eq!(
             errors(json!({"sorted": {"working": 1}}))
@@ -1056,7 +1055,10 @@ mod tests {
             parts.into_iter().find(|p| p["kind"] == "table").unwrap()
         };
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog owner:agent -state:started");
+        assert_eq!(
+            b["preset"],
+            "stage:backlog owner:agent -state:started -state:off"
+        );
         assert!(
             table(&b)["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent board"

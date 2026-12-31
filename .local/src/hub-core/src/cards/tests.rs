@@ -6,6 +6,7 @@ mod board;
 mod ci_unread;
 mod flow_trader;
 mod need_you;
+mod providers;
 
 impl Card {
     /// Each part as (label, value), as a person reads them.
