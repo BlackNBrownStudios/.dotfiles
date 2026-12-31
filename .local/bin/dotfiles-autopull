@@ -439,10 +439,20 @@ build_at() {
       [ "$rc" -eq 124 ] || how="spent, $(build_slot_why "$rc")"
       announce "~: build budget of ${BUILD_SECS}s $how, $bins not rebuilt"
       CUT=1
-    elif [ "$2" = staged ] && build_oom "$rc" "$out"; then
+    elif build_oom "$rc" "$out"; then
+      # A kill says nothing of the sources, so it is never a failure at <rev> ($BUILD_TREE/failed): an after build of
+      # agent-web TERM'd with no give-way mark was logged as a failed build (workstation 2026-12-30, ar-12646).
+      # --build still counts it as not built (named_failed).
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
-      announce "~: the build of $bins was killed for memory (exit $rc), not rebuilt; report in ${LOG/#"$HOME"/\~}"
-      CUT=1
+      how='killed for memory'
+      [ "$rc" -ne 143 ] || how='stopped by a TERM from outside autopull'
+      if [ "$2" = staged ]; then
+        announce "~: the build of $bins was $how (exit $rc), not rebuilt; report in ${LOG/#"$HOME"/\~}"
+        CUT=1
+      else
+        [ -z "${DOTFILES_AUTOPULL_FAILED_OUT:-}" ] || printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$DOTFILES_AUTOPULL_FAILED_OUT"
+        announce "~: the build of $bins was $how (exit $rc), not rebuilt, and the next after round builds it; report in ${LOG/#"$HOME"/\~}"
+      fi
     elif [ "$rc" -ge 75 ] && [ "$rc" -le 77 ]; then
       announce "~: $(round_end_why "$rc" "$bins")"
       [ "$rc" -ne 77 ] || YIELDED=1
