@@ -64,8 +64,9 @@ triage_human() { bench_store triage-human <<<"$1"; }
 # triage_kind <key> -> " watch", " alert" or nothing: the kind tag a red is queued with.
 triage_kind() { bench_store triage-kind -- "$1"; }
 
-# triage_promote <rows> -> how many rows were queued as red fixes.
-triage_promote() { TRIAGE_MEMBERS="${TRIAGE_MEMBERS:-}" UPSERT_STATE="${UPSERT_STATE:-}" TRIAGE_LOG_READ="${TRIAGE_LOG_READ:-}" TRIAGE_LOG_LINES="${TRIAGE_LOG_LINES:-}" BENCH_READ_CACHE="${BENCH_READ_CACHE:-}" bench_store triage-promote <<<"$1"; }
+# triage_promote <rows> -> how many rows were queued as red fixes. The pass's log lines go on fd 3, not in
+# the environment, where a day of them can pass the 128 KB cap on one string and fail the exec.
+triage_promote() { TRIAGE_MEMBERS="${TRIAGE_MEMBERS:-}" UPSERT_STATE="${UPSERT_STATE:-}" TRIAGE_LOG_READ="${TRIAGE_LOG_READ:-}" TRIAGE_LOG_FILE=/dev/fd/3 BENCH_READ_CACHE="${BENCH_READ_CACHE:-}" bench_store triage-promote <<<"$1" 3<<<"${TRIAGE_LOG_LINES:-}"; }
 
 # triage_spent_write <spent> [routed rows]: records the pass's spent causes and its held asks.
 triage_spent_write() { bench_store triage-spent-write --spent "$1" <<<"${2:-}"; }

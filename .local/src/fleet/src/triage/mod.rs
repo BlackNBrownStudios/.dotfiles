@@ -21,7 +21,8 @@
 //!
 //! A triage pass's causes, rows and red fixes (promote_run.rs; each takes its rows on stdin as
 //! routed_rows prints them, and the pass's TRIAGE_MEMBERS, UPSERT_STATE, TRIAGE_LOG_READ and
-//! TRIAGE_LOG_LINES and BENCH_READ_CACHE in the environment):
+//! BENCH_READ_CACHE in the environment; with TRIAGE_LOG_READ 1, the pass's log lines are read from
+//! the file TRIAGE_LOG_FILE names, fd 3 from triage_promote):
 //!
 //! - `triage-filed`: the rows the agent board takes.
 //! - `triage-group`: one row per cause group, its members joined.

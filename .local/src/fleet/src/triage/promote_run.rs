@@ -73,12 +73,22 @@ impl Pass {
     fn read() -> Result<Pass, String> {
         let snap = match crate::var("TRIAGE_LOG_READ").as_str() {
             "" => None,
-            "1" => Some(Some(
-                match crate::var("TRIAGE_LOG_LINES").trim_end_matches('\n') {
-                    "" => String::new(),
-                    t => format!("{t}\n"),
-                },
-            )),
+            // The pass's one log read comes on a file (triage_promote's fd 3), never in the
+            // environment: a day of error lines can pass the 128 KB cap on one env string.
+            "1" => {
+                let path = crate::var("TRIAGE_LOG_FILE");
+                if path.is_empty() {
+                    return Err("TRIAGE_LOG_READ is 1 but TRIAGE_LOG_FILE is unset".into());
+                }
+                let bytes = std::fs::read(&path)
+                    .map_err(|e| format!("cannot read the pass's log lines at {path}: {e}"))?;
+                Some(Some(
+                    match String::from_utf8_lossy(&bytes).trim_end_matches('\n') {
+                        "" => String::new(),
+                        t => format!("{t}\n"),
+                    },
+                ))
+            }
             _ => Some(None),
         };
         Ok(Pass {
