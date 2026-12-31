@@ -476,7 +476,7 @@ bats_require_minimum_version 1.5.0
   assert_line 'board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict'
   refute_line 'board_orphan_started: game:g-5'
   # sightings that cannot be kept (the lock cannot open) are no reading in all three, and the table names no row
-  mkdir "$FLEET_BENCH_DIR/chain.orphans.lock"
+  rm -f "$FLEET_BENCH_DIR/chain.orphans.lock" && mkdir "$FLEET_BENCH_DIR/chain.orphans.lock"
   agree 'chain=null kpi=null ledger=?'
   run "$SUBJECT" chain
   refute_line 'board_orphan_started: game:g-5'
