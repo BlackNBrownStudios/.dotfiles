@@ -2,7 +2,7 @@
   "schema": {
     "kind": ["harness", "mode", "agent-run"],
     "liveness": ["panel", "process", "none"],
-    "judged_by": ["end_classifier", "fleet-bench", "trainee-review", "pr", "none"],
+    "judged_by": ["end_classifier", "fleet-bench", "pr", "none"],
     "end_classifier": ["claude", "codex", "opencode", "agy", "none"],
     "ready_probe_keys": ["tools", "cmd", "timeout", "sandboxed", "tools_missing", "no_answer", "failed", "models"],
     "fields": ["kind", "harnesses", "default", "item_match", "liveness", "process_match", "ready_probe", "judged_by", "end_classifier", "outside_ends"]
@@ -16,7 +16,7 @@
     "nim":          {"kind": "harness",   "harnesses": ["nim"],                           "default": false, "item_match": "",                                "liveness": "none", "process_match": "", "ready_probe": null, "judged_by": "end_classifier", "end_classifier": "opencode", "outside_ends": []},
     "agy":          {"kind": "harness",   "harnesses": ["agy", "agy-claude"],             "default": false, "item_match": "",                                "liveness": "none", "process_match": "", "ready_probe": {"tools": ["agent-agy"], "cmd": ["agy", "--output-format", "json", "-p", "/usage"], "timeout": 20, "sandboxed": true, "tools_missing": "agent-agy is not on PATH", "no_answer": "agy /usage did not answer in 20s: not signed in here? (agy, as the human)", "failed": "agy /usage failed here (rc {rc})", "models": {"cmd": ["agy", "models"], "unknown": "agy models does not list {models}, which {harness} maps in harnesses.json: agy retired it, so every start would be refused; map its current id"}}, "judged_by": "end_classifier", "end_classifier": "agy", "outside_ends": []},
     "canary":       {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.from // \"\") == \"canary\"",    "liveness": "none", "process_match": "", "ready_probe": null, "judged_by": "fleet-bench", "end_classifier": "none", "outside_ends": ["refused", "limit", "provider", "cut", "handoff", "timeout"]},
-    "trainee":      {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.trainee // \"\") != \"\"",      "liveness": "none", "process_match": "", "ready_probe": null, "judged_by": "trainee-review", "end_classifier": "none", "outside_ends": ["refused", "limit", "provider", "cut", "handoff", "timeout"]},
+    "trainee":      {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.trainee // \"\") != \"\"",      "liveness": "none", "process_match": "", "ready_probe": null, "judged_by": "pr", "end_classifier": "none", "outside_ends": ["refused", "limit", "provider", "cut", "handoff", "timeout"]},
     "raw":          {"kind": "agent-run", "harnesses": [],                                "default": false, "item_match": "",                                "liveness": "none", "process_match": "", "ready_probe": null, "judged_by": "none", "end_classifier": "none", "outside_ends": []}
   }
 }

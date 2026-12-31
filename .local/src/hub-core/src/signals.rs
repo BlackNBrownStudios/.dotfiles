@@ -203,7 +203,7 @@ pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
     }
 
     let day_start = crate::text::local_day_start(now);
-    let (confs, errors) = crate::fleet::read_confs(&p.confs, &p.agentctl);
+    let (confs, errors) = crate::fleet::read_confs(&p.confs, &p.agentctl, &crate::fleet::layer());
     let mut stops = vec![];
     for c in &confs {
         let Ok((log, _)) =

@@ -1,20 +1,15 @@
 use super::*;
+use agent_core::scratch::Scratch;
 
 /// A scratch vault holding two orgs laid out like the live one: `personal` rooted at the
 /// vault (`lab/projects/...`) and `bnb` rooted one level down (`lab/bnb/projects/...`), so
 /// their index links are relative to DIFFERENT roots, which is the case a move has to get
 /// right.
 struct Vault {
-    root: PathBuf,
+    root: Scratch,
     personal: Profile,
     bnb: Profile,
     log: Logger,
-}
-
-impl Drop for Vault {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
 }
 
 fn org(vault: &Path, name: &str, root: &Path) -> Profile {
@@ -32,12 +27,7 @@ fn org(vault: &Path, name: &str, root: &Path) -> Profile {
 }
 
 fn vault(tag: &str) -> Vault {
-    let root = std::env::temp_dir().join(format!(
-        "notes-move-{tag}-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = fs::remove_dir_all(&root);
+    let root = Scratch::new(&format!("notes-move-{tag}"));
     let personal = org(&root, "personal", &root);
     let bnb = org(&root, "bnb", &root.join("lab/bnb"));
     for p in [&personal, &bnb] {
