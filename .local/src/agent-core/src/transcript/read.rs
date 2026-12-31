@@ -38,20 +38,36 @@ pub(super) fn turn(l: &str) -> Option<Value> {
     })
 }
 
-/// Whole transcript text. Empty on any read error.
+/// Whole transcript text. Empty on any read error. A byte that is not UTF-8 becomes U+FFFD, so it
+/// spoils its own line (which then parses as no event) and no other.
 pub(super) fn read(path: &Path) -> String {
-    fs::read_to_string(path).unwrap_or_default()
+    fs::read(path).map_or_else(|_| String::new(), |b| lossy(path, b))
+}
+
+/// `bytes` as text, a bad byte replaced and reported once on stderr with the file's name.
+fn lossy(path: &Path, bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!(
+                "transcript: {}: a byte is not UTF-8, its line is skipped",
+                path.display()
+            );
+            String::from_utf8_lossy(e.as_bytes()).into_owned()
+        }
+    }
 }
 
 /// Each line of the transcript as `read(path).lines()` gives it, one at a time,
-/// so no more than the longest line is held. False when the file cannot be read or a line is not
-/// UTF-8, where `read` gives the empty text.
+/// so no more than the longest line is held. False when the file cannot be read; a line that is
+/// not UTF-8 is read with its bad byte replaced and reported, as `read` gives it.
 pub(super) fn each_line(path: &Path, mut f: impl FnMut(&str)) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
     };
     let mut r = BufReader::new(file);
     let mut buf = Vec::new();
+    let mut warned = false;
     loop {
         buf.clear();
         match r.read_until(b'\n', &mut buf) {
@@ -61,10 +77,19 @@ pub(super) fn each_line(path: &Path, mut f: impl FnMut(&str)) -> bool {
         }
         let line = buf.strip_suffix(b"\n").unwrap_or(&buf);
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let Ok(l) = std::str::from_utf8(line) else {
-            return false;
-        };
-        f(l);
+        match std::str::from_utf8(line) {
+            Ok(l) => f(l),
+            Err(_) => {
+                if !warned {
+                    eprintln!(
+                        "transcript: {}: a byte is not UTF-8, its line is skipped",
+                        path.display()
+                    );
+                    warned = true;
+                }
+                f(&String::from_utf8_lossy(line));
+            }
+        }
     }
 }
 
@@ -85,7 +110,7 @@ pub(super) fn read_tail(path: &Path, bytes: u64) -> String {
             .map_or(buf.len(), |i| i + 1);
         buf.drain(..cut);
     }
-    String::from_utf8(buf).unwrap_or_default()
+    lossy(path, buf)
 }
 
 /// An entry the session wrote itself: a main-thread assistant turn, not a subagent's.
@@ -170,4 +195,29 @@ pub fn iso_epoch(s: &str) -> Option<u64> {
     }
     let days = crate::days_from_civil(y, m, d);
     u64::try_from(days * 86_400 + hh * 3600 + mm * 60 + ss).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_byte_spoils_its_own_line_only() {
+        let dir = std::env::temp_dir().join(format!("transcript-read-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.jsonl");
+        let good = br#"{"type":"user","message":{"content":"hi"}}"#;
+        let mut b = good.to_vec();
+        b.extend_from_slice(b"\n{\"type\":\"assi\xffstant\"}\n");
+        b.extend_from_slice(good);
+        b.push(b'\n');
+        fs::write(&p, &b).unwrap();
+        assert_eq!(turns(&read(&p)).len(), 2);
+        let mut seen = Vec::new();
+        assert!(each_line(&p, |l| seen.push(l.to_string())));
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen.iter().filter_map(|l| turn(l)).count(), 2);
+        assert_eq!(turns(&read_tail(&p, 1 << 20)).len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
 }
