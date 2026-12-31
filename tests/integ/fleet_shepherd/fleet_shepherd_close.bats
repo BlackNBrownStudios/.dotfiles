@@ -652,6 +652,18 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
   grep -q 'its commits are not pushed' "$HOME/pages"
+  # A dirty tree whose footer counts a background shell is not paged: the next check reads it again (ar-13037),
+  # until it has been quiet three times TAKEOVER_MIN (60m) with the shell still running.
+  nudge_ago 120 5; rm -f "$HOME/pages"
+  shells="${IDLE/(shift+tab to cycle)/· 1 shell · ↓ to manage}"
+  doc "[$(trow 5 '{"dirty":1,"idle_min":100}')]"
+  STUB_PANE="$shells" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  [ ! -e "$HOME/pages" ]
+  doc "[$(trow 5 '{"dirty":1}')]"
+  STUB_PANE="$shells" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  grep -q 'its tree has uncommitted changes and its pane has shown a turn or background shells for 400m' "$HOME/pages"
 }
 
 # hrow <n> [extra json]: a STALLED headless opencode run (fleet-dispatch gateway.rs), never nudged, on pane %<n>
