@@ -110,17 +110,10 @@ origin_on_github() {
 }
 
 # store_name <host> <owner/repo> -> the PR store's key of a repo (`schedules-sync repos`): owner/repo on
-# GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: git-release.sh,
+# GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: agent-core git-release,
 # fleet-sessions and agent-land all build the key through it. A Forgejo host that is
 # an alias of the store's is mapped by agent-core forge::remote store_key, the caller's step.
 store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/%s\n' "${1,,}" "$2"; fi; }
-
-# origin_store_name <dir> -> store_name of <dir>'s origin remote; nothing and rc 1 with no origin.
-origin_store_name() {
-  local repo host
-  repo=$(origin_repo "$1") && host=$(origin_host "$1") || return 1
-  store_name "$host" "$repo"
-}
 
 # fleet_forge <verb> [args...] -- the Forgejo client, one copy of its rules: the fleet crate's
 # fleet-forge bin over agent-core's forge module (its verbs: .local/src/fleet/src/forge.rs). Every

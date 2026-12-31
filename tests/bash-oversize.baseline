@@ -37,7 +37,6 @@
 .local/lib/fleet-hosts.sh
 .local/lib/fleet-worker-panel.sh
 .local/lib/frontmatter.sh
-.local/lib/git-release.sh
 .local/lib/lab-feed.sh
 .local/lib/md-splice.sh
 .local/lib/mem0.sh

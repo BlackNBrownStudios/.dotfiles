@@ -14,6 +14,7 @@ mod conf;
 mod context_guard;
 mod factory;
 mod forge;
+mod git_release;
 mod hosts;
 mod judge;
 mod machine_mode;
@@ -39,7 +40,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -72,6 +73,7 @@ pub fn run(args: &[String]) -> i32 {
         "conf" => conf::run(rest),
         "context-guard" => context_guard::run(rest),
         "factory" => factory::run(rest),
+        "git-release" => git_release::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
