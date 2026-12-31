@@ -621,6 +621,7 @@ fn remove_line(
 
 /// The most `- ` lines one project's `improvements.md` keeps, so the list stays readable (the
 /// human's answer to ask EEjIa8: a cap, no age limit).
+// limit(size): bounds one file a person reads; no work waits on it
 const CAP: usize = 100;
 /// The tag of a line the human wants kept: the cap never closes one.
 const KEEP_TAG: &str = "#want/human";
