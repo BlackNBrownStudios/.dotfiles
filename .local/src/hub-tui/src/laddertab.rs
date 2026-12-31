@@ -30,8 +30,8 @@ const REQS_KEYS: &str = "t coverage  / query  f state  s/S sort  x clear";
 const COVERAGE_KEYS: &str = "Enter its page  t projects  / query  f state  s/S sort  x clear";
 
 /// What each part says before its first read.
-const READING_LADDER: &str = "  reading the nightly stage pass";
-const READING_COVERAGE: &str = "  reading the department stores";
+const READING_LADDER: &str = "Projects by stage  reading the nightly stage pass";
+const READING_COVERAGE: &str = "Coverage  reading the department stores";
 
 /// The keys of the Ladder: `t` moves them to the next table (Coverage's are `ckey`), the shared
 /// table keys and moves go to the one that has them, Enter opens a project's Stage page, Esc

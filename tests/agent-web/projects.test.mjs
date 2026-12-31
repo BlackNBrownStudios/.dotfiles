@@ -1105,7 +1105,7 @@ const coverage = () => ({ page: [{ id: "coverage", parts: [
   { ...vtable("c", "p-cv", "Coverage", COV_KEYS, [
     { key: "bnb/demo", cells: [{ v: "demo", href: "#projects/bnb%2Fdemo" }, { v: "game" }, { v: "beta" }, ...Array(6).fill({ v: "off", tone: "dim" }),
       { v: "red", tone: "bad", href: "#projects/bnb%2Fdemo%2Fdepartments%2Flegal" }, { v: "amber", tone: "warn" }, { v: "ok", tone: "ok" }] },
-  ], { tone: "bad" }), cols: COV_KEYS.map((key, i) => ({ key, name: key, ...(i > 2 ? { pill: true } : {}) })), head: { name: shown("title", "Coverage"), count: "1", tone: "bad", says: shown("note", "1 red cell  |  1 amber cell  |  6 off cells") } },
+  ], { tone: "bad" }), cols: COV_KEYS.map((key, i) => ({ key, name: key, ...(i > 2 ? { pill: true } : {}) })), head: { name: shown("title", "Coverage"), count: "1", tone: "bad", says: shown("note", "1 red cell | 1 amber cell | 6 off cells") } },
 ] }] });
 
 test("Coverage, under the Ladder's tables, is hub-core's grid: a cell its department's word linked to that tab, a row opening the product", async () => {
@@ -1117,7 +1117,7 @@ test("Coverage, under the Ladder's tables, is hub-core's grid: a cell its depart
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while the Ladder shows");
   assert.match(cov, /Coverage <span class="n">1<\/span>/, "a section head under the Ladder's page head, not a page head of its own");
-  assert.match(cov, /1 red cell  \|  1 amber cell  \|  6 off cells/);
+  assert.match(cov, /1 red cell \| 1 amber cell \| 6 off cells/);
   assert.match(cov, /<tr class="click" data-key="bnb\/demo"><td><a href="#projects\/bnb%2Fdemo">demo<\/a><\/td>/);
   assert.match(cov, /<a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a>/, "a department cell is its state pill, linked to its tab");
   assert.doesNotMatch(box("p-strip").innerHTML, /data-itab="coverage"/, "no inner tab of its own: one home, the Ladder");

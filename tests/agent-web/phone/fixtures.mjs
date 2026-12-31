@@ -429,7 +429,7 @@ const DEPTS = ["product", "engineering", "ops", "design", "analytics", "marketin
 const CELLS = [["red", "bad"], ["amber", "warn"], ["off", "dim"], ["ok", "ok"]];
 const COV_COLS = [["project", "project"], ["type", "type"], ["stage", "stage", { named: true }], ...DEPTS.map((d) => [d, d, { pill: true, ...(d === "legal" || d === "money" ? { named: true } : {}) }])];
 const coverage = { page: [{ id: "coverage", parts: [
-  { kind: "table", pre: "c", id: "p-cv", hint: "search, or type:game stage:beta", head: fhead("Coverage", 4, "bad", "2 red cells  |  14 off cells"),
+  { kind: "table", pre: "c", id: "p-cv", hint: "search, or type:game stage:beta", head: fhead("Coverage", 4, "bad", "2 red cells | 14 off cells"),
     view: { ...table(4, COV_COLS.map(([k]) => k), ["all", "red", "amber", "off", "ok"], { type: ["game", "app"] }), legend: shown("note", "red: a required department has a gap; amber: a gap before it is due; off: no source yet") },
     cols: fcols(COV_COLS),
     rows: rows(4, (i) => {

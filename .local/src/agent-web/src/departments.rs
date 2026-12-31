@@ -158,7 +158,7 @@ mod tests {
         let t = |q: &CoverageQuery| grid(&c, q)["page"][0]["parts"][0].clone();
         let all = t(&CoverageQuery::default());
         assert_eq!(all["rows"].as_array().unwrap().len(), 2);
-        assert_eq!(all["head"]["says"]["text"], "1 red cell  |  9 off cells");
+        assert_eq!(all["head"]["says"]["text"], "1 red cell | 9 off cells");
         let legal = Product::COLUMNS.iter().position(|c| *c == "legal").unwrap();
         assert_eq!(all["rows"][0]["cells"][legal]["v"], "red");
         assert_eq!(all["rows"][0]["cells"][legal]["tone"], "bad");

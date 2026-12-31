@@ -9,7 +9,6 @@
 
 use hub_core::departments::{Cell as DCell, Coverage, Dept, Product};
 use hub_core::reading;
-use hub_core::table::Row;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};

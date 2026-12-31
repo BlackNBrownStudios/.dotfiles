@@ -437,7 +437,7 @@ impl Coverage {
             parts.push(cells(self.amber, "amber"));
         }
         parts.push(cells(self.off, "off"));
-        parts.join("  |  ")
+        parts.join(" | ")
     }
 }
 

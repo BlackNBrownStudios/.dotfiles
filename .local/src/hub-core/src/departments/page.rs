@@ -33,7 +33,7 @@ pub fn coverage_page(c: &Coverage, view: &View) -> Section {
         Col::new("stage", "stage", false, 3).named(),
     ];
     for (d, drop) in Product::COLUMNS[3..].iter().zip(DEPT_DROP) {
-        let col = Col::new(*d, *d, false, drop).pill();
+        let col = Col::new(d, d, false, drop).pill();
         cols.push(if NAMED.contains(d) { col.named() } else { col });
     }
     parts.push(Part::table(Table {
@@ -132,7 +132,7 @@ mod tests {
         );
         assert_eq!(
             h.says.as_ref().map(Shown::full),
-            Some("1 red cell  |  7 off cells")
+            Some("1 red cell | 7 off cells")
         );
         // Rule 8: the grid draws every column Product sorts and filters, in its order.
         let keys: Vec<&str> = t.cols.iter().map(|c| c.key).collect();
