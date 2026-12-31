@@ -677,7 +677,7 @@ fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
     if store::field(f, "started").is_empty() {
         write(f, &[pair("started", now)], &[])?;
     }
-    phases_resolve(s, &f.to_string_lossy(), !env("AQ_RESOLVE_QUIET").is_empty())?;
+    phases_resolve(s, &f.to_string_lossy(), false)?;
     match start_holds(&store::field(f, "tags")) {
         Some((desk, tags)) if tags.is_empty() => write(
             f,

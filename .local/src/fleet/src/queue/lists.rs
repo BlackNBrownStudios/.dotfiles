@@ -830,10 +830,7 @@ fn resolve_phases(
     };
     let wrote = match cli::find_item(ch, dir, slug, false, None)? {
         Ok(Some(f)) => {
-            let mut more = vec![f.to_string_lossy().into_owned(), "--held".into()];
-            if std::env::var("AQ_RESOLVE_QUIET").is_ok_and(|v| !v.is_empty()) {
-                more.push("--quiet".into());
-            }
+            let more = vec![f.to_string_lossy().into_owned(), "--held".into()];
             phaseresolve::run(&add::call("phases-resolve", world, more)?)? == 0
         }
         _ => false,
