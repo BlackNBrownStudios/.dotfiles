@@ -121,7 +121,7 @@ pub(in crate::release_state) fn creds(args: &[String]) -> i32 {
             got.unwrap_or_else(|why| Value::obj(vec![("why", Value::Str(why))])),
         );
     }
-    crate::call::emit(out.to_json());
+    fleet_base::call::emit(out.to_json());
     0
 }
 
