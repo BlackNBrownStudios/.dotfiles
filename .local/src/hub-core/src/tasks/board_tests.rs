@@ -1,4 +1,7 @@
 use super::*;
+use agent_core::board_count::{
+    GROUPS, NEXT, OFF_BOARD, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+};
 
 /// A line of the shared fixture as the feed carries it.
 fn fixture_row(owner: &str, state: &str, ty: &str, gate: &str) -> Row {
