@@ -511,7 +511,7 @@ impl Plan {
         1
     }
 
-    /// A reason for a verdict that is not a clean one (`proof_why`), once each.
+    /// A reason for a verdict that is not a clean one (a `why:` of the outcome line), once each.
     fn why(&mut self, msg: &str) {
         if !msg.is_empty() && !self.whys.iter().any(|w| w == msg) {
             self.whys.push(msg.to_string());

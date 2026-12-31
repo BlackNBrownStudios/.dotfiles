@@ -760,7 +760,7 @@ mod tests {
         let s = Scratch::new("facts-tops");
         let (repo, inner) = (s.0.join("store"), s.0.join("store/sub"));
         fs::create_dir_all(&inner).unwrap();
-        fleet_base::status(Command::new("git").args(["init", "-q"]).arg(&repo)).unwrap();
+        agent_core::git_fixture::git(&repo, &["init", "-q"]);
         let r = repo.to_str().unwrap().to_string();
         assert_eq!(store_tops(&[r.clone(), String::new()]), format!(":{r}:"));
         assert_eq!(

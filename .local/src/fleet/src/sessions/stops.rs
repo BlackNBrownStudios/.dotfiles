@@ -259,14 +259,14 @@ pub(crate) fn watch_wait_text(
                 && pr.truthy()
                 && pr.as_str() != Some("")
         });
-        let Some(w) = running
+        let Some((w, item)) = running
             .as_ref()
-            .and_then(redclose::json_watch)
-            .filter(|w| !w.is_empty())
+            .and_then(|v| redclose::json_watch(v).map(|w| (w, v)))
+            .filter(|(w, _)| !w.is_empty())
         else {
             continue;
         };
-        if !redclose::watch_close_held(progs, st, &w, "") {
+        if !redclose::watch_close_held(progs, st, &w, redclose::json_errored(item), "") {
             continue;
         }
         let waits =
@@ -280,7 +280,7 @@ pub(crate) fn watch_wait_text(
 mod tests {
     use super::*;
     use crate::claude_end::End;
-    use std::process::Command;
+    use agent_core::git_fixture::git;
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("stops-{name}-{}", std::process::id()));
@@ -549,9 +549,7 @@ mod tests {
     /// `git init` of `dir`, its toplevel as git prints it.
     fn git_init(dir: &Path) -> String {
         std::fs::create_dir_all(dir).unwrap();
-        let ok = fleet_base::status(Command::new("git").args(["init", "-q"]).arg(dir))
-            .is_ok_and(|s| s.success());
-        assert!(ok, "git init {}", dir.display());
+        git(dir, &["init", "-q"]);
         crate::sessions::waits::top_of(&dir.to_string_lossy()).unwrap()
     }
 
@@ -698,28 +696,6 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    /// git in `dir` as a test user, file-protocol submodules allowed.
-    fn sh(dir: &Path, args: &[&str]) {
-        let ok = fleet_base::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args([
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "protocol.file.allow=always",
-                ])
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null()),
-        )
-        .is_ok_and(|s| s.success());
-        assert!(ok, "git {args:?} in {}", dir.display());
-    }
-
     /// A worktree under a scratch `$HOME/.worktrees` (dirty_paths reads such a tree as a worktree)
     /// whose submodule pin another writer staged and whose `tracked` file is edited, and a lib dir
     /// whose panel lib sources the real one under that HOME without touching this process's HOME: (lib, tree,
@@ -734,28 +710,36 @@ mod tests {
             home.join(".worktrees/other"),
         );
         std::fs::create_dir_all(home.join(".worktrees")).unwrap();
-        sh(&s.0, &["init", "-q", sub.to_str().unwrap()]);
-        sh(&sub, &["commit", "-q", "--allow-empty", "-m", "one"]);
-        sh(&s.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
-        sh(
+        git(&s.0, &["init", "-q", sub.to_str().unwrap()]);
+        git(&sub, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&s.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        git(
             &s.0,
             &["clone", "-q", bare.to_str().unwrap(), d.to_str().unwrap()],
         );
-        sh(
+        git(
             &d,
-            &["submodule", "add", "-q", sub.to_str().unwrap(), "module"],
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                sub.to_str().unwrap(),
+                "module",
+            ],
         );
         std::fs::write(d.join("tracked"), "original\n").unwrap();
-        sh(&d, &["add", "tracked"]);
-        sh(&d, &["commit", "-qm", "init"]);
-        sh(&d, &["push", "-q", "origin", "HEAD:main"]);
-        sh(&d, &["fetch", "-q", "origin"]);
+        git(&d, &["add", "tracked"]);
+        git(&d, &["commit", "-qm", "init"]);
+        git(&d, &["push", "-q", "origin", "HEAD:main"]);
+        git(&d, &["fetch", "-q", "origin"]);
         // Another writer stages a pin bump.
-        sh(&sub, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        git(&sub, &["commit", "-q", "--allow-empty", "-m", "two"]);
         let module = d.join("module");
-        sh(&module, &["fetch", "-q", "origin"]);
-        sh(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
-        sh(&d, &["add", "module"]);
+        git(&module, &["fetch", "-q", "origin"]);
+        git(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
+        git(&d, &["add", "module"]);
         std::fs::write(d.join("tracked"), "x\n").unwrap();
         (home.join(".worktrees"), d, module)
     }
@@ -791,7 +775,7 @@ mod tests {
         let out = edited(&tracked);
         let beside = format!("unlanded work in {ds}: 1 dirty file(s) (tracked)");
         assert!(out.contains(&beside), "{out}");
-        sh(&d, &["checkout", "-q", "tracked"]);
+        git(&d, &["checkout", "-q", "tracked"]);
         assert_eq!(edited(&tracked), "", "the pin alone holds nothing");
         let out = edited(&format!("{tracked}\n{ds}/module/inside"));
         let inside = format!("unlanded work in {ds}: 1 dirty file(s) (module)");
