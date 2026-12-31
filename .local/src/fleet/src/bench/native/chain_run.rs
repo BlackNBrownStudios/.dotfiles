@@ -567,10 +567,6 @@ fn tz_now() -> String {
 /// prio_default=?.
 pub(super) fn prio_defaults(cache: &Cache, form: &str) -> (i32, String) {
     let (_, board) = cache.read(&io::words(&conf::get("BENCH_BOARD_CMD")));
-    let gap = std::env::var("PRIO_PASS_GAP")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "3600".into());
     io::store(
         &strs(&[
             "prio-defaults",
@@ -579,7 +575,7 @@ pub(super) fn prio_defaults(cache: &Cache, form: &str) -> (i32, String) {
             "--ingest",
             &reads::ingest_path(cache).display().to_string(),
             "--gap",
-            &gap,
+            "3600",
             "--sample",
             &conf::get("PRIO_SAMPLE"),
             "--tz",
