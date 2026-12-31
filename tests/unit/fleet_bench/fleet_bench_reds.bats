@@ -18,9 +18,6 @@ load 'common'
   red_item h done 'fix: not a red' -7200 -3600 r#9 sha9 ok 'night'
   red_item i done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 - - cancelled   # handed to its owner while the watch is still red
   red_item j done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#10 sha10 cancelled   # a merge outranks the cancel: its red still reads
-  for w in fine back stuck; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
-  for w in other gone; do parses "check(watch): $w tripped since 2026-11-01" check watch "$w tripped since 2026-11-01"; done
-  parses 'fix(runner): beta is FAILED: x' fix runner 'beta is FAILED: x'
   run "$SUBJECT" reds --json
   assert_success
   run jq -rs 'map("\(.slug) \(.red) \(.outcome) \(.fix_min)") | .[]' <<<"$output"
@@ -47,7 +44,6 @@ load 'common'
   red_item b done 'check(watch): loop tripped since 2026-11-01, expected: loop' -50000 -40000 r#2 sha2
   red_item c done 'check(watch): loop tripped since 2026-11-01, expected: loop' -7200 -3600 r#3 sha3
   red_item d done 'check(watch): once tripped since 2026-11-01, expected: once' -7200 -3600 r#4 sha4
-  for w in loop once; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
   run "$SUBJECT" reds --json
   assert_success
   run jq -rs 'map("\(.slug) \(.outcome)") | .[]' <<<"$output"
@@ -63,7 +59,6 @@ load 'common'
   red_item e done 'check(watch): pend tripped since 2026-11-01, expected: pend' -90000 -86400 r#5 - failed
   red_item f done 'check(watch): pend tripped since 2026-11-01, expected: pend' -50000 -40000 r#6 - failed
   red_item g queued 'check(watch): pend tripped since 2026-11-01, expected: pend' -3600 - - -
-  parses 'check(watch): pend tripped since 2026-11-01, expected: pend' check watch 'pend tripped since 2026-11-01, expected: pend'
   run "$SUBJECT" reds
   assert_line 'looping (queued again after 2 or more closes): watch loop 3'
 }
@@ -75,7 +70,6 @@ load 'common'
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
   watch stuck TRIP -90000 normal
   red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
-  parses 'check(watch): stuck tripped since 2026-11-01, expected: stuck' check watch 'stuck tripped since 2026-11-01, expected: stuck'
   # the row as triage files it, a writer's leading tag on it (board_key_rows cuts it)
   printf 'board.md\t6\t%s\t- [ ] %s <!-- %s -->\n' '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' \
     '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' "$(caused 'check(watch): stuck tripped since' ar-77)" >> "$BOARD"
@@ -114,7 +108,6 @@ load 'common'
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
   printf '%s\n' reds_unfixed_max=0 >> "$KPI_THRESHOLDS"
   red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
-  parses 'check(watch): stuck tripped since 2026-11-01, expected: stuck' check watch 'stuck tripped since 2026-11-01, expected: stuck'
   owner() { "$SUBJECT" reds --json | jq -r '"\(.outcome) \(.owner)"'; }
   probe() { rm -f "$FLEET_BENCH_DIR"/chain.*.counts; run "$SUBJECT" chain --check --kpi reds_unfixed; }
   # the pass runs at the fixture's T0, so its record is stamped then, not at the wall clock
@@ -161,9 +154,6 @@ load 'common'
   red_item e running 'fix(runner): beta is FAILED: x' -600 - - -
   red_item q queued 'fix(runner): gamma is FAILED: x' -60 - - -
   jq -c 'if .slug == "e" then . + {session: "lab:dotfiles-agent-7"} else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
-  parses "check(watch): fine tripped since 2026-11-01, expected: fine" check watch "fine tripped since 2026-11-01, expected: fine"
-  parses 'fix(runner): beta is FAILED: x' fix runner 'beta is FAILED: x'
-  parses 'fix(runner): gamma is FAILED: x' fix runner 'gamma is FAILED: x'
   # Five merged fixes, 10 to 90 minutes: the nearest-rank p90 is 90
   run "$SUBJECT" reds --json
   assert_success
@@ -180,7 +170,6 @@ load 'common'
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
   watch fine OK -100 normal
   red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1
-  parses 'check(watch): fine tripped since 2026-11-01, expected: fine' check watch 'fine tripped since 2026-11-01, expected: fine'
   jq -c '. + {project: "home-config"}' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
   run "$SUBJECT" reds --json
   assert_success
@@ -247,7 +236,6 @@ load 'common'
       '{slug: ({kept: "a", waits: "b", stuck: "c"}[$w]), state: "done", title: "check(watch): \($w) tripped since 2026-11-01, expected: \($w)",
         queued: $q, finished: $f, pr: "r#\($w)", merged: "sha-\($w)", status: "ok", tags: "red cause:\($w)", outcome: "landed"}' >> "$ITEMS"
   done
-  for w in kept waits stuck; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
   run "$SUBJECT" reds --json
   assert_success
   run jq -rs 'map("\(.slug) \(.outcome)") | .[]' <<<"$output"
