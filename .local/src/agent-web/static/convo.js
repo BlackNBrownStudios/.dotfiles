@@ -51,11 +51,16 @@ function textHtml(e) {
 
 // One page of events as HTML. Results are remembered before any row draws, so a call and its
 // result on the same page draw paired. A result whose call is already on screen marks that row.
-function convoHtml(events) {
+// Keep events' tool inputs and results for their opened steps (convoStep).
+function convoKeep(events) {
   for (const e of events) {
     if (e.kind === "tool_use" && e.id) cv.inputs.set(e.id, shownFull(e.text));
     if (e.kind === "tool_result" && e.id) cv.results.set(e.id, { text: shownFull(e.text), error: !!e.error });
   }
+}
+
+function convoHtml(events) {
+  convoKeep(events);
   const out = [];
   let rows = [], names = [], err = false;
   const flush = () => {

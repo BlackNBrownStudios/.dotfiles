@@ -9,9 +9,8 @@
 //! version note still has a page. Transcripts, screens and job logs are not read here: a surface
 //! loads them when the reader opens one (docs/dashboards.md rule 10).
 //!
-//! Nothing here reads but [`read`]. No surface draws it yet: until plan
-//! why-cant-i-cliiick-lucky-kurzweil P2 adds the page, the address opens the Tasks table
-//! searched to the row's id.
+//! Nothing here reads but [`read`]. agent-web serves it at `/api/task/page` and its task.js
+//! draws it; the hub TUI opens the Tasks table searched to the row's id instead.
 
 use serde::Serialize;
 
