@@ -486,6 +486,7 @@ pub fn tree_fold(key: &str) -> String {
             .map(|k| format!("{k}\n"))
             .collect()
     };
+    // lossy: picker scratch; a fold not kept only leaves the row as it was
     let _ = agent_core::files::replace(&f, body);
     format!(
         "reload:{} tree-rows\n",
@@ -526,7 +527,9 @@ pub fn pick() -> i32 {
         return die("no temp dir");
     }
     let rows = all_rows();
+    // lossy: picker scratch, gone with the picker; a row not kept is not shown
     let _ = std::fs::write(dir.join("rows"), &rows);
+    // lossy: as above; no file reads as nothing open
     let _ = std::fs::write(dir.join("open"), "");
     if rows.is_empty() {
         let _ = std::fs::remove_dir_all(&dir);

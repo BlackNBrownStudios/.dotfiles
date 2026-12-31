@@ -121,7 +121,7 @@ fn remember(repo: &str, ok: bool) {
         return;
     }
     let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    let _ = agent_core::files::replace(&file, body);
+    agent_core::files::report_write(&file, agent_core::files::replace(&file, body));
 }
 
 /// The empty object files under `objects`: a loose object (`objects/xx/...`) or a pack or its index.

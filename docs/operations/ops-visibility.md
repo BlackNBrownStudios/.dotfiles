@@ -35,12 +35,12 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | Pool page parts | `hub-core/src/pool_page.rs:57`, `:96`, `:143` | `infra/pools` | `tui/pooltab.rs` | `web/infra.js:545` | both |
 | CI machines table: units, taken, real, mem, jobs, running | `hub-core/src/jobpods.rs:164-171`, `:252`; `hub-core/src/infra/page/ci.rs` `machines_table` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Machine slots and busy slots | `hub-core/src/machines.rs:69`, `:71` | `infra/ci` | `tui/pagedraw.rs` (CI machines only) | `web/page.js` (CI machines only) | both |
-| Runners head (`Glance.head`) | `hub-core/src/ci.rs:629-694`; `hub-core/src/infra/page/ci.rs` `ci_head` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
+| Runners head (`Glance.head`) | `hub-core/src/ci/glance.rs:83-149`; `hub-core/src/infra/page/ci.rs` `ci_head` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Failed in 24h | `hub-core/src/builds.rs:340`; `hub-core/src/infra/page/ci.rs` `parts` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Runners table: host, slot, state, pool, ran, usual, job, ref | `hub-core/src/ci.rs:71`; `hub-core/src/infra/page/ci.rs` `runners_table` | `infra/ci` | `tui/pagedraw.rs` (the `e` fold) | `web/page.js` (a fold, shut) | both |
-| CI day tiles (runs, pass, failed, cancelled, local) | `hub-core/src/ci.rs:201` | `infra/ci` | - | `web/infra.js:239`, `:257` | web only |
-| Waiting jobs: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:115-152`; `hub-core/src/ci/rows.rs:89` | `infra/waiting` | `tui/infratables.rs:672`, `:685` | `web/infra.js:185-197`, `:279` | both |
-| Waiting STARTS column | `hub-core/src/ci.rs:115-152` | `infra/waiting` | `tui/infratables.rs:680` | - (`QUEUED_CELLS.starts`, `web/infra.js:195`, is never drawn) | TUI only |
+| CI day tiles (runs, pass, failed, cancelled, local) | `hub-core/src/ci/day.rs:9` | `infra/ci` | - | `web/infra.js:239`, `:257` | web only |
+| Waiting jobs: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:115-154`; `hub-core/src/ci/rows.rs:89` | `infra/waiting` | `tui/infratables.rs:672`, `:685` | `web/infra.js:185-197`, `:279` | both |
+| Waiting STARTS column | `hub-core/src/ci.rs:115-154` | `infra/waiting` | `tui/infratables.rs:680` | - (`QUEUED_CELLS.starts`, `web/infra.js:195`, is never drawn) | TUI only |
 | Local Unity gate failures | `hub-core/src/infra/page.rs` | `infra/local` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Run row: started, state, repo, workflow, class, branch, took, owner, usual, p90, ETA, tag | `hub-core/src/builds.rs:100`, `:154`, `:159` | `infra/runs` | `tui/builds.rs:607` | `web/ci.js:48` | both |
 | 30-day run counts line | `hub-core/src/builds.rs:334`, `:362` | `infra/runs` | `tui/builds.rs:70` | - | TUI only |

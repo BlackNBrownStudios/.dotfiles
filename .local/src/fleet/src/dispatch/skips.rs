@@ -78,7 +78,10 @@ fn put(path: &Path, slug: &str, gate: Option<&str>, now: i64) {
     let Some(text) = crate::store::read_or_set_aside(path) else {
         return;
     };
-    let _ = agent_core::files::replace(path, kept(&text, slug, gate, now));
+    agent_core::files::report_write(
+        path,
+        agent_core::files::replace(path, kept(&text, slug, gate, now)),
+    );
 }
 
 #[cfg(test)]
