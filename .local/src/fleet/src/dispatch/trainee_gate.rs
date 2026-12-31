@@ -5,7 +5,6 @@
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
 //! trainee-why [--harness H]            why no trainee takes the item on stdin, with H none on that harness, or no ladder slot open on it
 
-use super::ladder::{harness_map, project_why};
 use super::op::{answer, item, Ops};
 use super::source_gate::Sources;
 use super::sys;
@@ -247,8 +246,6 @@ struct Cache {
 pub(crate) struct Gate {
     /// lanes.yaml's `trainee:` block (`model-lane trainee`).
     pub conf: Value,
-    pub(crate) harnesses: Value,
-    harnesses_file: String,
     pub(super) kinds: Kinds,
     kinds_text: Option<String>,
     /// DISPATCH_TRAINEE_REPOS, the checkouts a trainee may work in (`listed`).
@@ -283,7 +280,6 @@ impl Gate {
             .filter(|v| matches!(v, Value::Obj(_)))
             .unwrap_or(Value::Obj(Vec::new()));
         let kinds_file = crate::env_set("DISPATCH_KINDS").unwrap_or_default();
-        let harnesses_file = sys::harnesses();
         let projects = sys::project_map();
         // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
         let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
@@ -297,8 +293,6 @@ impl Gate {
             .collect();
         Ok(Gate {
             conf,
-            harnesses: harness_map(&harnesses_file).at("harnesses").clone(),
-            harnesses_file,
             kinds: Kinds::load(std::path::Path::new(&kinds_file))?,
             kinds_text: read_kinds(&kinds_file),
             repos: sys::trainee_repos(),
@@ -316,11 +310,6 @@ impl Gate {
 
     pub(crate) fn repo_path(&self, project: &str) -> String {
         repo_path(&self.projects, project)
-    }
-
-    /// Whether harness `h` may run a row of `project` (`ladder::project_why`).
-    pub(crate) fn harness_takes(&self, h: &str, project: &str) -> bool {
-        project_why(self.harnesses.at(h), project, &self.harnesses_file).is_none()
     }
 
     /// Parse the types of many row texts at once, so a pass over the board asks notes once.
@@ -623,8 +612,6 @@ impl Gate {
     pub(super) fn of_kinds(kinds: &str) -> Gate {
         Gate {
             conf: Value::Null,
-            harnesses: Value::Null,
-            harnesses_file: String::new(),
             kinds: Kinds::parse(kinds).unwrap(),
             kinds_text: Some(kinds.into()),
             repos: String::new(),
