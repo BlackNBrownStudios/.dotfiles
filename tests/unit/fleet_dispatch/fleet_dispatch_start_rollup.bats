@@ -426,6 +426,26 @@ lane_event() {
   assert_output --partial 'runs end on failed (3 since'
 }
 
+# ar-12808: a close that states its reason (--why) is the closer's own blocker, no shared harness cause.
+@test "rollup: three items closed failed with a stated reason file no fix(runs) row; the same three with no reason do" {
+  rollup_setup
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug st-$i "stated $i" >/dev/null
+    agent-queue move st-$i done --status failed --why "the gate stayed red" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
+  assert_success
+  refute_output --partial 'runs end on failed'
+  # NEGATIVE CONTROL: three closes with no reason given are a cause.
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug nr-$i "no reason $i" >/dev/null
+    agent-queue move nr-$i done --status failed >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+}
+
 @test "rollup: a model-lane demote or retire files one row on its first night, joins the open row after, and a promote after it files none" {
   rollup_setup
   lane_event opus demoted fix/m claude:sonnet 1
