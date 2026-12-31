@@ -172,16 +172,20 @@ fn cause(tags: &str) -> Value {
 /// 2026-12-31 the 7 such alert requeues came 0.5 to 0.8 h after the fix, the next alert one 19 h.
 const ALERT_SETTLE_S: f64 = 3600.0;
 
-/// What a red's title says is red, the same on every trip: an alert with its host or workload, a log
-/// error with its signature, else `label` (a watch, runner or unit by name). Never the `cause:` tag,
-/// which a watch gets anew on each trip (ar-13085).
-fn instance<'a>(title: &'a str, label: &'a str) -> &'a str {
-    if title.starts_with("check(alert): ") {
-        return title.split(" firing").next().unwrap_or(title);
+/// What a red's title says is red, the same on every trip: an alert with its host or workload (and
+/// its kind, when alertmanager-fleet's key holds one), a log error with its signature, else `label` (a
+/// watch, runner or unit by name). Never the `cause:` tag, which a watch gets anew on each trip
+/// (ar-13085). A hand-worded alert title (`<name> <id>: why`) names the same instance as its key.
+fn instance(title: &str, label: &str) -> String {
+    if let Some(rest) = title.strip_prefix("check(alert): ") {
+        let w: Vec<&str> = rest.split_whitespace().take(4).collect();
+        let words = if w.get(3) == Some(&"firing") { 3 } else { 2 };
+        let key = w[..words.min(w.len())].join(" ");
+        return format!("alert {}", key.trim_end_matches(':'));
     }
     match title.strip_prefix("fix(logs): ") {
-        Some(rest) => rest.split(':').next().unwrap_or(rest),
-        None => label,
+        Some(rest) => format!("logs {}", rest.split(':').next().unwrap_or(rest)),
+        None => label.to_string(),
     }
 }
 
@@ -332,7 +336,7 @@ fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     kv.push(("row".into(), rowid(item)?));
     kv.push(("project".into(), item.or("project", &s("")).clone()));
     kv.push(("red".into(), s(&label)));
-    kv.push(("instance".into(), s(instance(&flat, &label))));
+    kv.push(("instance".into(), s(&instance(&flat, &label))));
     kv.push(("cause".into(), cause));
     kv.extend(pick(
         item,
@@ -417,7 +421,7 @@ fn came_back(reds: &mut [Value]) -> R<()> {
 /// within ALERT_SETTLE_S of it and closed with no fix of its own.
 fn settling(i: &Value, later: &[usize], reds: &[Value]) -> R<bool> {
     let settled = ep0(i, "finished")? + ALERT_SETTLE_S;
-    let mut all = i.at("instance").text().starts_with("check(alert): ");
+    let mut all = i.at("instance").text().starts_with("alert ");
     for j in later.iter().map(|n| &reds[*n]) {
         let empty = [s("cleared"), s("cancelled")].contains(j.at("outcome"));
         all = all && empty && ep0(j, "queued")? <= settled;
@@ -635,7 +639,7 @@ fn words(rows: &[&Value]) -> String {
     parts.join(", ")
 }
 
-/// The reds queued again after `backs` or more of their items closed ok (no cancelled, no-fix or
+/// The reds, an alert by its name on any host as triage's family is, queued again after `backs` or more of their items closed ok (no cancelled, no-fix or
 /// unmerged-PR close), each with its item count, most items first: `red n`.
 fn loops(fixes: &[&Value], backs: f64) -> R<Vec<String>> {
     let mut by: Vec<&Value> = fixes.to_vec();
@@ -1103,7 +1107,28 @@ not json
             ["fixed", "fixed", "came back", "fixed", "fixed", "fixed"]
         );
         assert_eq!(got[0].at("red"), got[1].at("red"));
-        assert_eq!(got[0].at("instance"), &s("check(alert): Mem frigate"));
+        assert_eq!(got[0].at("instance"), &s("alert Mem frigate"));
+    }
+
+    // the last three are titles the queue held: two worded by hand, and one whose key has no subject
+    #[test]
+    fn an_alerts_instance_is_its_name_subject_and_kind_however_its_title_goes_on() {
+        for (title, want) in [
+            ("Mem frigate firing since 2026-12-30", "Mem frigate"),
+            ("Down ns/web Deployment firing", "Down ns/web Deployment"),
+            (
+                "CronFailed analysis: preempted by league-61",
+                "CronFailed analysis",
+            ),
+            (
+                "Mismatch trader-web still fires after",
+                "Mismatch trader-web",
+            ),
+            ("CiJobQueued - firing, tripped since x", "CiJobQueued -"),
+        ] {
+            let got = instance(&format!("check(alert): {title}"), "alert label");
+            assert_eq!(got, format!("alert {want}"));
+        }
     }
 
     #[test]
