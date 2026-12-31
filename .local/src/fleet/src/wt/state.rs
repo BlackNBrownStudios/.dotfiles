@@ -373,9 +373,7 @@ pub fn idle_prompt(path: &str) -> Option<(String, Vec<String>)> {
     if rows.trim().is_empty() {
         return None;
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = fleet_base::clock::now();
     let parked = agent_core::parked::root();
     let mut pids = Vec::new();
     for row in rows.lines() {

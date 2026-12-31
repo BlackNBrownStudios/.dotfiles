@@ -123,20 +123,7 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
-    /// A fresh directory for one test, removed when the guard drops (pass or fail).
-    struct Scratch(PathBuf);
-    impl Scratch {
-        fn new(name: &str) -> Scratch {
-            let d = std::env::temp_dir().join(format!("hub-tab-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&d);
-            Scratch(d)
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use agent_core::scratch::Scratch;
 
     #[test]
     fn with_no_hub_running_a_request_waits_in_the_file_and_is_taken_once() {

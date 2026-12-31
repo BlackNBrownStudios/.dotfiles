@@ -50,6 +50,8 @@ pub mod priority;
 pub mod procmap;
 pub mod prom;
 pub mod rows;
+#[cfg(any(test, feature = "scratch"))]
+pub mod scratch;
 pub mod send;
 pub mod session;
 pub mod settings;

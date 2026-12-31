@@ -39,7 +39,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   assert_output --partial 'runnable: agent-queue list failed'
 }
 
-@test "head_skip, headroom and trainee-pool say a failed queue read, never an empty queue" {
+@test "head_skip and headroom say a failed queue read, never an empty queue" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   queue_wrap 1
@@ -50,9 +50,6 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live --json
   assert_failure
   assert_output --partial "headroom: the queue's runnable items could not be read"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
-  assert_failure
-  assert_output --partial "trainee pool: the queue's runnable items could not be read"
 }
 
 @test "head_skip: a hold stamp it cannot write is no failed queue read" {
@@ -76,17 +73,6 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
   [ -n "$(qitem running fix-menu)" ] || fail "fix-menu did not start once the queue read worked"
-}
-
-@test "trainee floor: a queue read that fails ends the pass FAILED, never a floor with no queued row to take" {
-  trainee_ready
-  run_room 6
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
-  queue_wrap 1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial "trainee floor: the queue's runnable items could not be read"
-  refute_output --partial 'no queued or board row is one it takes'
-  assert_equal "$(outcome)" FAILED
 }
 
 @test "runnable: a pass's active snapshot (ACTIVE_SNAP) is read as the active items, not as a closed descriptor" {

@@ -25,11 +25,7 @@ pub fn now() -> i64 {
         .ok()
         .filter(|v| !v.is_empty())
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64)
-        })
+        .unwrap_or_else(fleet_base::clock::now)
 }
 
 pub(super) use crate::bench::routes::say;

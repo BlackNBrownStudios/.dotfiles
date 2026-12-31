@@ -16,10 +16,6 @@ use crate::session_actions::Runner;
 /// Transitions sent to the Sessions tab: about a day of a busy fleet, sync lines included.
 pub const WATCH_LOG_LINES: usize = 1500;
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-}
-
 /// `fleet-sessions`' state document, by the same variables it resolves.
 pub fn fleet_state() -> PathBuf {
     agent_core::vocab::fleet_state_file()
@@ -617,7 +613,7 @@ pub fn releases_dir() -> PathBuf {
 
 /// `claude-acct gateway`'s snapshot (the Costs tab's Consumers), where claude-acct writes it.
 pub fn gateway_snapshot() -> PathBuf {
-    fleet_tools::acct::cli::gateway_snapshot(&home())
+    fleet_tools::acct::cli::gateway_snapshot(&agent_core::paths::home_or_empty())
 }
 
 /// `agent-usage tokens snapshot`'s records, one `<YYYY-MM-DD>.json` per day (its `TOKENS_DIR`).
@@ -1457,7 +1453,7 @@ pub fn due(dir: &Path) -> Due {
 #[cfg(test)]
 mod test_asks;
 #[cfg(test)]
-pub(crate) use test_asks::TestAsks;
+pub(crate) use test_asks::test_asks;
 
 #[cfg(test)]
 mod tests;

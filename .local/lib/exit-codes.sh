@@ -12,8 +12,8 @@
 #                    caller halves its next batch
 #   EX_CONFIG    78  the tool's own configuration is missing or wrong, so it stops rather than guess
 #
-# Sourced by agentctl-inbox-plan (EX_BUDGET), fleet-dispatch (EX_BUDGET) and priority.sh; Rust reads
-# it through agent_core::shlib (calls.rs and notes inbox-triage: EX_CAPPED).
+# Sourced by fleet-dispatch (EX_BUDGET) and priority.sh; Rust reads it through agent_core::shlib
+# (calls.rs and notes inbox-triage: EX_CAPPED).
 
 EX_TEMPFAIL=75
 # shellcheck disable=SC2034 # read by the scripts that source this

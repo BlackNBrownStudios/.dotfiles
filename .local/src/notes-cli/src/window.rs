@@ -533,25 +533,56 @@ fn lock(
     let cut = begin + chrono::Duration::minutes(minutes.into());
     let cap = sprint_capacity(dir, minutes);
     let open = open_ids(dir);
-    let urgent = |l: &str| md::task_priority(l) == Some("#urgent");
     let (_, agent) = lanes(dir, cur, ix);
     let agent: Vec<String> = agent
         .into_iter()
         .filter(|l| !waiting(l, today, cut, &open, landed))
         .collect();
-    let class = |l: &str| {
-        if urgent(l) {
-            0
-        } else if md::is_in_progress(l) {
-            1
-        } else if ix.blocks_release(l, cur) {
-            2
-        } else if crate::rank::of(l, today).called_for() {
-            3
-        } else {
-            4
-        }
-    };
+    let (committed, pinned_left_out) = commit_rows(agent, cap, cur, today, ix);
+    anyhow::ensure!(
+        !committed.is_empty(),
+        "no row fits a sprint of capacity {cap} by {}; kept the earlier snapshot",
+        cut.format("%Y-%m-%d %H:%M")
+    );
+    let (body, rows) = locked_section(&committed, begin, cut, now, start);
+    write_section(dir, project, cur, &body)?;
+    Ok(Locked {
+        version: cur,
+        rows,
+        capacity: cap,
+        replaced,
+        pinned_left_out,
+        start: begin,
+        cut,
+    })
+}
+
+/// A row's place in the sprint's fill order: urgent, in progress, blocks the release, called
+/// for, then the rest.
+fn fill_class(l: &str, cur: V, today: NaiveDate, ix: &Index) -> u8 {
+    if md::task_priority(l) == Some("#urgent") {
+        0
+    } else if md::is_in_progress(l) {
+        1
+    } else if ix.blocks_release(l, cur) {
+        2
+    } else if crate::rank::of(l, today).called_for() {
+        3
+    } else {
+        4
+    }
+}
+
+/// The rows of `agent` that fit `cap` in fill order, and how many urgent or in-progress rows
+/// did not fit.
+fn commit_rows(
+    agent: Vec<String>,
+    cap: u32,
+    cur: V,
+    today: NaiveDate,
+    ix: &Index,
+) -> (Vec<String>, usize) {
+    let class = |l: &str| fill_class(l, cur, today, ix);
     let mut order: Vec<usize> = (0..agent.len()).collect();
     order.sort_by_key(|&i| (class(&agent[i]), projects::size_weight(&agent[i])));
     let mut room = cap;
@@ -574,16 +605,23 @@ fn lock(
         .filter(|&(_, t)| t)
         .map(|(l, _)| l)
         .collect();
-    anyhow::ensure!(
-        !committed.is_empty(),
-        "no row fits a sprint of capacity {cap} by {}; kept the earlier snapshot",
-        cut.format("%Y-%m-%d %H:%M")
-    );
+    (committed, pinned_left_out)
+}
+
+/// The locked sprint section for `committed` and its row count, stamped with its cut, lock time
+/// and explicit start.
+fn locked_section(
+    committed: &[String],
+    begin: chrono::NaiveDateTime,
+    cut: chrono::NaiveDateTime,
+    now: chrono::NaiveDateTime,
+    start: Option<chrono::NaiveDateTime>,
+) -> (String, usize) {
     let c = cut.format(CUT_FORMAT).to_string();
     let at = now.format(CUT_FORMAT).to_string();
     let from = start.map(|s| s.format(CUT_FORMAT).to_string());
-    let (body, rows) = section(
-        &committed,
+    section(
+        committed,
         begin.date(),
         Some(cut.date()),
         [
@@ -591,17 +629,7 @@ fn lock(
             ("locked", Some(&at)),
             ("start", from.as_deref()),
         ],
-    );
-    write_section(dir, project, cur, &body)?;
-    Ok(Locked {
-        version: cur,
-        rows,
-        capacity: cap,
-        replaced,
-        pinned_left_out,
-        start: begin,
-        cut,
-    })
+    )
 }
 
 /// Rewrite version `v`'s sprint head line with `f`, every other line of its note as it is.
