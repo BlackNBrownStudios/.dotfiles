@@ -523,8 +523,6 @@ impl Settle<'_> {
         q: &str,
     ) -> Result<String, String> {
         asktool::post(&asktool::Post {
-            root: &self.w.asks,
-            map: &self.s.map,
             project: &store::field(file, "project"),
             profile: &store::field(file, "profile"),
             kind: "gate",
@@ -533,10 +531,8 @@ impl Settle<'_> {
             why: &format!("nothing else decides it: {why}"),
             context: ctx,
             resume: &format!("run: agent-queue settle-after {slug}"),
-            task: "",
-            blocker: "",
-            agent: "",
             question: q,
+            ..asktool::Post::to(&self.w.asks, &self.s.map)
         })
     }
 
