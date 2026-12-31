@@ -52,12 +52,14 @@ pub(super) fn clone_path(s: &str) -> bool {
         && !s.contains(char::is_whitespace)
 }
 
-/// DIR's entries, sorted; none when it is not a directory.
+/// DIR's entries but dot entries, sorted, as a shell `*` glob lists them; none when it is not a
+/// directory. Why: `~/.agent/outcomes/.langfuse` and a notes root's `.obsidian` are no projects.
 pub(super) fn dir_entries(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .map(|e| e.path())
         .collect();
     v.sort();
