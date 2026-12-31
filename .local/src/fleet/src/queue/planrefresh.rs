@@ -109,12 +109,10 @@ fn plans_named(board: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// One plan against the board as it reads now.
-fn one(n: &dyn Notes, planf: &str, dry: bool) -> R<Done> {
-    let items = planrun::items(planf)?;
-    let board = story::board_of_plans(n)
-        .ok_or_else(|| die("the board could not be read (nothing was changed)"))?;
-    Ok(refresh(n, &board, planf, &items, &HashSet::new(), dry))
+/// The whole board, or the refusal.
+fn board_now(n: &dyn Notes) -> R<Value> {
+    story::board_of_plans(n)
+        .ok_or_else(|| die("the board could not be read (nothing more was changed)"))
 }
 
 fn run(n: &dyn Notes, args: &[String]) -> R<i32> {
@@ -127,23 +125,30 @@ fn run(n: &dyn Notes, args: &[String]) -> R<i32> {
             _ => return Err(die(USAGE)),
         }
     }
-    let plans = match (file, all) {
-        (Some(f), false) if Path::new(f).is_file() => BTreeSet::from([planscan::realpath_m(f)]),
-        (Some(f), false) => return Err(die(format!("plan-refresh {f}: no such file"))),
-        (None, true) => plans_named(
-            &story::board_of_plans(n)
-                .ok_or_else(|| die("the board could not be read (nothing was changed)"))?,
-        ),
+    let first = match (file, all) {
+        (Some(f), false) if !Path::new(f).is_file() => {
+            return Err(die(format!("plan-refresh {f}: no such file")))
+        }
+        (Some(_), false) | (None, true) => board_now(n)?,
         _ => return Err(die(USAGE)),
     };
+    let plans = file.map_or_else(
+        || plans_named(&first),
+        |f| BTreeSet::from([planscan::realpath_m(f)]),
+    );
     let mut sum = Done::default();
+    let mut board = first;
     for p in &plans {
-        match one(n, p, dry) {
-            Ok(d) => {
-                sum.changed += d.changed;
-                sum.failed += d.failed;
-            }
-            Err(_) => sum.failed += 1, // its why is said
+        let Ok(items) = planrun::items(p) else {
+            sum.failed += 1; // its why is said
+            continue;
+        };
+        let d = refresh(n, &board, p, &items, &HashSet::new(), dry);
+        sum.changed += d.changed;
+        sum.failed += d.failed;
+        // An edit replaces a row's whole details, so the next plan's come from a read taken after this one's.
+        if !dry && d != Done::default() {
+            board = board_now(n)?;
         }
     }
     println!(
