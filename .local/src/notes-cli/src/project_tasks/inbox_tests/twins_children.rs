@@ -1166,7 +1166,7 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
 // a dup target took the dropped row's work, so neither closes with its last child.
 fn stub_queue(v: &Vault, script: &str) {
     let bin = v.root.join("agent-queue");
-    crate::exec_stub::write_exec(&bin, script);
+    agent_core::exec_stub::write_exec(&bin, script);
     super::super::QUEUE.with(|q| *q.borrow_mut() = bin.to_string_lossy().into_owned());
 }
 

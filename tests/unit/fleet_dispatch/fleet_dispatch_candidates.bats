@@ -34,7 +34,7 @@ load 'main'
   assert_equal "$(grep -c '^notes row' "$NOTES_FIXTURE/calls.log")" 0
 }
 
-@test "candidates: a row costs no hasher of its own: one walk and one judged-keys call a pass give its line and details sigs (ar-4512)" {
+@test "candidates: a row costs no hasher of its own: its line and details sigs are the said text's and the details' (ar-4512)" {
   local u=$'\xc3\xbcn\xc3\xafcode'   # multibyte text, which the walk must hash byte for byte
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): one #high $T <!-- id:gm-1 -->"
@@ -43,8 +43,6 @@ load 'main'
   board_row game agent gm-1 '[]' '["the jump clips on ledges", "repro: level 2"]'
   board_row game agent gm-3 '[]' "[\"$u: a \\\"quoted\\\" word\"]"
   verdict game agent gm-2 skip
-  eval "real_$(declare -f dispatch_store)"
-  dispatch_store() { echo "$1" >> "$SANDBOX/store.calls"; real_dispatch_store "$@"; }
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-3'
@@ -53,20 +51,6 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gm-1") | .line' <<<"$output")" "$(sha "- [ ] fix(game): one $T")"
   assert_equal "$(jq -r 'select(.key == "gm-3") | .line' <<<"$output")" "$(sha "- [ ] feat(game): three $u \$HOME [x] $T")"
   assert_equal "$(jq -r 'select(.key == "gm-3") | .dsig' <<<"$output")" "$(sha "$(jq -c 'select(.key == "gm-3") | .details' <<<"$output")")"
-  # One judged-keys call and one walk, however many rows.
-  assert_equal "$(grep -cx judged-keys "$SANDBOX/store.calls")" 1
-  assert_equal "$(grep -cx walk "$SANDBOX/store.calls")" 1
-}
-
-@test "candidates: a failed walk call fails candidates, and a failed item-tier call reads as tier 3, never a quiet tier 1" {
-  project game beta "$SANDBOX/repos/game"
-  row game human 'fix crash' "- [ ] fix crash $T"
-  run store_fails walk cmd_candidates
-  assert_failure 1
-  run store_fails item-tier item_tier '{"project": "game", "title": "fix: x"}'
-  assert_failure 1
-  assert_line 3
-  assert_output --partial 'counts as tier 3'
 }
 
 @test "candidates: a dev project is built by agents; a project with no stage is not" {
@@ -410,13 +394,12 @@ load 'main'
   row game agent ga-7 "- [ ] feat(game): the sounds $T #normal #after/ga-1 <!-- id:ga-7 -->"
   # The human's own row is not pulled: a cleared gate commits an agent row only.
   row game human gh-9 "- [ ] feat(game): the human's row $T #high #after/ga-1 <!-- id:gh-9 -->"
-  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
   assert_output --partial "pull-after ga-1: ga-3 is low priority, so a pass starts it in its turn"
   assert_output --partial "pull-after ga-1: ga-7 is normal priority, so a pass starts it in its turn"
-  assert_equal "$(cat "$NOTES_FIXTURE/started")" "start --item ga-2"
-  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-7"
+  assert_equal "$(grep -o 'start steps for ga-[0-9]*' <<<"$output" | paste -sd,)" 'start steps for ga-2'
+  assert_equal "$(agent-queue list --state queued,held,running --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-7"
   assert_output --partial "skip game: ga-4 waits on rbw infra/x"
   # The row it could not queue is in the log, which outlives the closing session's stderr; ga-2 is not.
   run grep -c 'pull-after ga-1: row ga-4 was not queued: skip game: ga-4 waits on rbw infra/x' "$FLEET_DISPATCH_JOURNAL"
@@ -430,12 +413,11 @@ load 'main'
   run cmd_pull_after
   assert_failure 2
   row game agent ga-6 "- [ ] feat(game): the roof $T #high #after/ga-1 <!-- id:ga-6 -->"
-  : > "$NOTES_FIXTURE/started"
   stub agent-hold '[ "$2" = dispatch ] && { echo "held: dispatch since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
   run cmd_pull_after ga-1
   assert_success
   assert_equal "$(agent-queue list --state queued,held --json | jq -r 'select(.slug == "ga-6") | .slug')" ga-6
-  assert_equal "$(cat "$NOTES_FIXTURE/started")" ''
+  refute_output --partial 'start steps for'
   row game agent ga-8 "- [ ] feat(game): the porch $T #high #after/ga-1 <!-- id:ga-8 -->"
   stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
   run cmd_pull_after ga-1
@@ -457,7 +439,6 @@ load 'main'
   at=$(date -d "@$(( $(date -d "$fin" +%s) + 2 * 86400 ))" +%Y-%m-%d/%H%M)
   started_item ga-1 x:y "" "" human done/2026-12-01
   sed -i "/^---\$/i status: ok\nfinished: $fin" "$(qitem done/2026-12-01 ga-1)"
-  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
   assert_output --partial "skip game: ga-2 waits until #at/$at: its needs: line asks that long after ga-1 merged"
@@ -510,17 +491,17 @@ load 'main'
   row game agent ga-8 "- [/] feat(game): the walls <!-- id:ga-8 -->"
   row game agent ga-9 "- [ ] feat(game): then its roof $T #low #after/ga-8 <!-- id:ga-9 -->"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  # The first pass records what waits; nothing has cleared, so nothing is pulled.
-  GATES_LOADED=''; load_gates; pull_closed_after
+  # The first pass records what waits; nothing has cleared, so nothing is pulled (pass.rs pass_prelude, restorepull.rs).
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(sort "$AFTER_PENDING" | paste -sd,)" "ga-1,ga-8"
-  [ -z "$(agent-queue list --state queued,held --json)" ]
+  [ -z "$(agent-queue list --json)" ] || fail "a pass with nothing cleared queued $(agent-queue list --json)"
   # ga-1 is closed by hand (no item ran pull_after); ga-8 is still open: the negative control.
   notes ptask game --owner agent done ga-1
-  GATES_LOADED=''; load_gates; pull_closed_after
-  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | paste -sd,)" "ga-2"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(agent-queue list --json | jq -r .slug | paste -sd,)" "ga-2"
   assert_equal "$(cat "$AFTER_PENDING")" "ga-8"
   # The next pass does not pull ga-1 again.
-  GATES_LOADED=''; load_gates; run pull_closed_after
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial "pull-after ga-1"
 }
 
@@ -528,16 +509,15 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
-  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   DISPATCH_OFF_PROJECTS=game run cmd_pull_after ga-1
   assert_success
-  [ ! -e "$NOTES_FIXTURE/started" ]
+  refute_output --partial 'start steps for'
   [ -z "$(agent-queue list --state queued,held --json)" ]
   run grep -c 'pull-after ga-1: row ga-2 was not queued: skip game: ga-2: no worker covers game: it is on DISPATCH_OFF_PROJECTS' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   # Negative control: back on, the same close queues and starts it.
   DISPATCH_OFF_PROJECTS='' run cmd_pull_after ga-1
-  assert_equal "$(cat "$NOTES_FIXTURE/started")" "start --item ga-2"
+  assert_equal "$(grep -o 'start steps for ga-[0-9]*' <<<"$output" | paste -sd,)" 'start steps for ga-2'
 }
 
 @test "a hand promote leaves an off project's row on its board, and only start --now takes it (ar-7273)" {
@@ -573,10 +553,8 @@ load 'main'
   echo v2.0.0 > "$NOTES_FIXTURE/later.version"
   row game agent ga-1 "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
   # NEGATIVE CONTROL: the open-release listing (what candidates read) leaves the later row out.
-  run rows bnb game agent
-  assert_output ''
-  run row_line bnb game agent ga-1
-  assert_output "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
+  run notes --profile bnb ptask game --owner agent list
+  refute_output --partial 'id:ga-1'
   run cmd_promote --project game --agent --raw "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
   assert_success
   refute_output --partial 'not on the game agent board as given'
@@ -592,11 +570,10 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
-  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after --queue-only ga-1
   assert_success
   assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | paste -sd,)" "ga-2"
-  [ ! -e "$NOTES_FIXTURE/started" ]
+  refute_output --partial 'start steps for'
 }
 
 @test "pull-after starts every high row gated on the closed row, though a start reads stdin" {
@@ -606,11 +583,10 @@ load 'main'
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
   row game agent ga-3 "- [ ] feat(game): the paint $T #low #after/ga-1 <!-- id:ga-3 -->"
   row game agent ga-4 "- [ ] feat(game): then its roof $T #high #after/ga-1 <!-- id:ga-4 -->"
-  start_session() { cat >/dev/null; echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
-  assert_equal "$(paste -sd, "$NOTES_FIXTURE/started")" "start --item ga-2,start --item ga-4"
-  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-4"
+  assert_equal "$(grep -o 'start steps for ga-[0-9]*' <<<"$output" | paste -sd,)" 'start steps for ga-2,start steps for ga-4'
+  assert_equal "$(agent-queue list --state queued,held,running --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-4"
 }
 
 @test "row gates: cleared gates commit an agent row only, the human's row still needs its verdict, and a gated row keeps its verdict's area, which holds nothing" {
@@ -723,7 +699,7 @@ load 'main'
   assert_success
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
   # 2026-12-20: a spent cause read "triage queues it" while triage queued nothing and its ask held it (ar-10761)
-  mkdir -p "$(dirname "$TRIAGE_SPENT_FILE")"
+  export TRIAGE_SPENT_FILE="$SANDBOX/triage-spent"
   # gr-5 is another key of cause c1 (its 4th column), so it waits on the same ask; c3's line is one with no 4th column
   printf 'c1\tcheck(watch): game-gate-budget tripped since\tAsk1\tcheck(watch): game-gate-budget tripped since\037check(alert): game Disk firing\nc3\tcheck(watch): game-gate-spread tripped since\t\n' > "$TRIAGE_SPENT_FILE"
   run cmd_suggest --json

@@ -147,7 +147,7 @@ EOF
 @test "judge: the prompt lists each capabilities.md key with its act, so a key means that act (ar-7495)" {
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
   printf '%s\n' '## The human'"'"'s' '| Key | Action | Why |' '|---|---|---|' '| `store-credential` | make a store upload key | store-console |' '## Other' '| `not-a-key` | x | y |' > "$SANDBOX/caps.md"
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
   c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", owner: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
   run judge "$(c a)"
   grep -qxF '## Human-only acts (capabilities.md)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
@@ -158,7 +158,7 @@ EOF
   run grep -B1 -xF '## Answer' "$NOTES_FIXTURE/prompt"
   assert_output $'\n## Answer'
   # NEGATIVE CONTROL: with no readable doc the prompt carries no acts block, and the rows still go
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
   run judge "$(c a)"
   run grep -c 'Human-only acts' "$NOTES_FIXTURE/prompt"
   assert_output 0
@@ -323,7 +323,7 @@ judge_n() {
   # latest_verdicts agrees: a held row reads failed, an expired one reads nothing, a re-judged one its new verdict
   assert_equal "$(latest_verdicts | jq -r '"\(.key)=\(.verdict)"' | paste -sd' ')" 'b=dispatch c=failed e=failed f=failed'
   # DISPATCH_FIX_TRIES=1 is the old rule: one failure holds
-  DISPATCH_FIX_TRIES=1
+  export DISPATCH_FIX_TRIES=1
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }' | paste -sd' ')" 'a b c e f'
 }
 

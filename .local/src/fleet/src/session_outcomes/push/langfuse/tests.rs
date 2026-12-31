@@ -1,7 +1,6 @@
 use super::*;
 use fleet_base::json;
-use fleet_base::test_util::{write, Scratch};
-use std::os::unix::fs::PermissionsExt;
+use fleet_base::test_util::Scratch;
 
 fn v(text: &str) -> Value {
     json::parse(text).unwrap()
@@ -12,7 +11,7 @@ fn v(text: &str) -> Value {
 fn client(dir: &Path, answer: &str) -> Client {
     let curl = dir.join("curl");
     let posted = dir.join("posted").display().to_string();
-    write(
+    agent_core::exec_stub::write_exec(
         &curl,
         &format!(
             r#"#!/usr/bin/env bash
@@ -26,7 +25,6 @@ printf '%s\n' "$body" >>'{posted}'
 "#
         ),
     );
-    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
     Client::new(
         curl.display().to_string(),
         "http://langfuse.test".into(),

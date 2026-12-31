@@ -1387,3 +1387,5 @@ mod tests;
 mod weigh_tests;
 #[cfg(test)]
 mod windows_tests;
+#[cfg(test)]
+mod wire_tests;

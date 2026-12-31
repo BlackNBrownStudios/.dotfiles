@@ -531,7 +531,7 @@ fn patch_at_in(top: &str, head: &str, c: &str, mb: &str, p: &str, want: &str, d:
     // simply absent.
     let parent = blob(&format!("{c}^"));
     if let Some(b) = &parent {
-        let _ = std::fs::write(&target, b);
+        agent_core::files::report_write(&target, std::fs::write(&target, b));
     }
     let (fp, fm, fh) = (d.join("parent"), d.join("mb"), d.join("head"));
     let wrote = [
@@ -793,7 +793,8 @@ fn base_unignored(dir: &str, base: &str, recs: Vec<String>) -> Vec<String> {
         let at = t.join(&*p);
         let blob = out_bytes(dir, &["cat-file", "blob", &format!("{base}:{p}")]);
         if let (Some(parent), Some(blob)) = (at.parent(), blob) {
-            let _ = std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&at, blob));
+            let wrote = std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&at, blob));
+            agent_core::files::report_write(&at, wrote);
         }
     }
     let mut check = Command::new("git");

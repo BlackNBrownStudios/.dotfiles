@@ -169,6 +169,7 @@ fn kept(dir: Option<&str>, slug: &str, harness: &str, floor: &str) -> Option<Opt
 fn keep(dir: Option<&str>, slug: &str, harness: &str, floor: &str, v: &Option<Value>) {
     if let Some(dir) = dir {
         let text = v.as_ref().map(Value::to_json).unwrap_or_default();
+        // lossy: a round's kept answer; a later pick without it classifies again
         let _ = std::fs::write(kept_file(dir, slug, harness, floor), text);
     }
 }

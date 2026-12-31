@@ -22,9 +22,11 @@ libc = { version = "0.2", optional = true }
 cli = ["dep:chrono", "dep:libc"]
 # The board row and task-line grammar (`md`): notes-cli writes rows with it, fleet reads them in process.
 md = ["dep:chrono"]
-# The sample dialog panes (`dialog::fixtures`) and the stage registry fixture (`stages::fixture`) and the throwaway git repo helper (`git_fixture`), for a dependent crate's tests.
-fixtures = ["scratch", "git_fixture"]
+# The sample dialog panes (`dialog::fixtures`) and the stage registry fixture (`stages::fixture`), the throwaway git repo helper (`git_fixture`) and the fake program writer (`exec_stub`), for a dependent crate's tests.
+fixtures = ["scratch", "git_fixture", "exec_stub"]
 # The one test temp dir (`scratch::Scratch`) alone, without `fixtures`' fake caller: fleet-base's `fixtures` takes it for fleet's tests.
 scratch = []
 # The throwaway git repo helper (`git_fixture`) alone, likewise without the fake caller: fleet-base's `fixtures` takes it for fleet's tests.
 git_fixture = []
+# The fake program writer (`exec_stub::write_exec`) alone, likewise: fleet-base's `fixtures` takes it for fleet's tests.
+exec_stub = []
