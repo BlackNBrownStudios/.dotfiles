@@ -4,7 +4,8 @@
 //! (ar-10273). While a red reads that the PR's changed files do not fix (they name the test file or its subject) and the
 //! PR's own pull_request run has not passed since the red began (hub-cases --head), the land does not enqueue: the entry
 //! reads the ledger again once a QUEUE_POLL, up to RED_MAIN_WAIT s, then exits EX_TEMPFAIL naming each red test. A later
-//! pass of the test on that base or a newer one clears it. No hub-cases, an unreadable ledger or unreadable files on the
+//! pass of the test on that base or a newer one clears it, or, once `<remote>/<base>` deleted or renamed its file, a
+//! later run of its tier with no file of that name (--tip). No hub-cases, an unreadable ledger or unreadable files on the
 //! first read hold nothing (a worker machine has no ledger): a line says so and the land goes on. An unread ledger is
 //! never a green main, though: a read killed by a signal stops the land with EX_TEMPFAIL, and a read that fails after
 //! an earlier one said red keeps the red (ar-12648: a SIGTERM to hub-cases mid-wait enqueued a PR on a red main).
@@ -62,6 +63,8 @@ fn read(c: &Ctx, again: bool, left: u64, poll: u64, changed: &str) -> Gate {
     if !c.cross {
         cmd.args(["--head", &c.head_ref]);
     }
+    // git in this checkout names the test files the base deleted or renamed since a red began.
+    cmd.args(["--tip", &c.onto()]);
     let (rc, out, err) = piped(cmd.args(["--files", "-"]), &format!("{changed}\n"));
     match rc {
         0 => {
@@ -139,6 +142,7 @@ mod tests {
             repo: "o/r".into(),
             base: "main".into(),
             head_ref: "pr-42".into(),
+            remote: "origin".into(),
             ..Ctx::default()
         }
     }
@@ -192,7 +196,7 @@ mod tests {
         assert_eq!(read(&ctx(), true, 600, 30, "docs/x.md"), Ok(()));
         assert_eq!(
             s.log()[0],
-            "hub-cases red-main --repo o/r --base main --head pr-42 --files -"
+            "hub-cases red-main --repo o/r --base main --head pr-42 --tip origin/main --files -"
         );
     }
 }

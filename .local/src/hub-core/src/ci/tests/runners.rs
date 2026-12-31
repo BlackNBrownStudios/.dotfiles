@@ -509,9 +509,10 @@ fn each_ci_node_reads_what_its_job_pods_book_and_the_slots_jobs_share_the_rows()
     let u = g.units.as_ref().unwrap();
     assert_eq!((format!("{:.2}", u.taken), u.total), ("4.38".into(), 64.0));
     // Real use sums each CI node's busy cores beside what its pods take.
+    let [_, taken, free, real] = u.figures();
     assert_eq!(
-        u.line,
-        "taken 4.4 of 64 (7%), free 59.6, real use 9.6 (15%)"
+        [taken, free, real].map(|(_, v, s)| format!("{v} {s}")),
+        ["4.4 7%", "59.6 93%", "9.6 15%"]
     );
     assert_eq!(
         g.pending_line().as_deref(),

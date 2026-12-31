@@ -11,7 +11,7 @@ use crate::settings_live::{HoldRow, Live};
 use crate::settings_page::{Item, Page, Tally};
 use crate::settings_rows::SettingRow;
 use crate::table::Summary;
-use crate::view::{Cell, Col, Ctl, Head, Part, Row, Run, Section, Table, Tone};
+use crate::view::{Cell, Col, Ctl, Head, Part, Row, Run, Section, Table, Tile, Tone};
 
 pub const FLEET_ID: &str = "set-fleet";
 pub const FLEET_PRE: &str = "f";
@@ -30,32 +30,45 @@ const WHERE_SET: &str =
     "Set or end a value in agent-web's Settings, or with `settings set KEY` and `settings end KEY`.";
 const WHERE_SWITCHED: &str = "Change these in agent-web's Settings, or with agent-hold (runners stops every runner) and machine-mode.";
 
-/// What is set off its default, and what needs the operator.
+/// What is set off its default, and what needs the operator: a tile each, the stale and the
+/// unreadable only when there are some.
 fn tally(t: &Tally) -> Part {
-    let mut head = format!(
-        "{} settings, {} off default, {} windows",
-        t.total, t.overridden, t.windows
-    );
+    let plain = |label: &str, value: String| Tile {
+        label: Shown::name(label),
+        value: Shown::name(&value),
+        hue: "c-other",
+        ..Tile::default()
+    };
+    let mut windows = plain("Windows", t.windows.to_string());
     if !t.next_end_text.is_empty() {
-        head.push_str(&format!(", next ends {}", t.next_end_text.full()));
+        windows.sub = vec![Run::new(
+            &format!("next ends {}", t.next_end_text.full()),
+            Tone::Dim,
+        )];
     }
-    let mut runs = vec![Run::new(&format!("{head}."), Tone::Plain)];
+    let mut tiles = vec![
+        plain("Settings", t.total.to_string()),
+        plain("Off default", t.overridden.to_string()),
+        windows,
+    ];
     if t.stale > 0 {
         let days = t
             .stale_days
-            .map_or(String::new(), |d| format!(" older than {d} days"));
-        runs.push(Run::new(
-            &format!("{} stale{days}: promote or end each.", t.stale),
-            Tone::Warn,
-        ));
+            .map_or(String::new(), |d| format!("older than {d} days: "));
+        tiles.push(Tile {
+            tone: Tone::Warn,
+            sub: vec![Run::new(&format!("{days}promote or end each"), Tone::Dim)],
+            ..plain("Stale", t.stale.to_string())
+        });
     }
     if t.unreadable > 0 {
-        runs.push(Run::new(
-            &format!("{} unreadable: a bad row stops its readers.", t.unreadable),
-            Tone::Bad,
-        ));
+        tiles.push(Tile {
+            tone: Tone::Bad,
+            sub: vec![Run::new("a bad row stops its readers", Tone::Dim)],
+            ..plain("Unreadable", t.unreadable.to_string())
+        });
     }
-    Part::Line { runs }
+    Part::Tiles { tiles }
 }
 
 /// A reader's level word as a value's tone: ok is plain.
