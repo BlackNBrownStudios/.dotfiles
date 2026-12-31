@@ -49,7 +49,7 @@ pub fn cli(args: &[String]) -> i32 {
         a.get(i)
             .copied()
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| fail(&format!("{}: {what} missing", get(0))))
+            .ok_or_else(|| panel::fail("projects-finder", &format!("{}: {what} missing", get(0))))
     };
     let r = (|| -> Result<i32, i32> {
         Ok(match get(0) {
@@ -87,21 +87,22 @@ pub fn cli(args: &[String]) -> i32 {
                 crate::out(USAGE);
                 0
             }
-            v => fail(&format!("unknown verb: {v} (try --help)")),
+            v => panel::fail(
+                "projects-finder",
+                &format!("unknown verb: {v} (try --help)"),
+            ),
         })
     })();
     r.unwrap_or_else(|rc| rc)
 }
 
-fn fail(msg: &str) -> i32 {
-    panel::warn("projects-finder", msg);
-    1
-}
-
 /// The first of `cmds` not on PATH, said.
 fn need_all(cmds: &[&str]) -> Result<(), i32> {
     match cmds.iter().find(|c| crate::which(c).is_none()) {
-        Some(c) => Err(fail(&format!("{c} is not on PATH"))),
+        Some(c) => Err(panel::fail(
+            "projects-finder",
+            &format!("{c} is not on PATH"),
+        )),
         None => Ok(()),
     }
 }
@@ -453,7 +454,7 @@ fn pick() -> i32 {
     let q = panel::me(PANEL);
     let layout = match panel::layout_args(PANEL, "side", &format!("{q} --layout")) {
         Ok(l) => l,
-        Err(e) => return fail(&e),
+        Err(e) => return panel::fail("projects-finder", &e),
     };
     let mut cmd = Command::new("fzf");
     cmd.args(&panel::FZF_BASE[..5])
@@ -471,7 +472,7 @@ fn pick() -> i32 {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
-        return fail("fzf would not start");
+        return panel::fail("projects-finder", "fzf would not start");
     };
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, list(false).as_bytes());

@@ -90,7 +90,7 @@ pub fn run(args: &[String]) -> i32 {
             crate::out(USAGE);
             0
         }
-        [v, ..] => fail(&format!("unknown verb: {v} (try --help)")),
+        [v, ..] => panel::fail(PANEL, &format!("unknown verb: {v} (try --help)")),
     }
 }
 
@@ -101,20 +101,15 @@ fn print_lines(lines: Vec<String>) -> i32 {
     0
 }
 
-fn fail(msg: &str) -> i32 {
-    panel::warn(PANEL, msg);
-    1
-}
-
 /// The picker: enter lands in the row's session.
 fn pick() -> i32 {
     if crate::which("fzf").is_none() {
-        return fail("fzf is not on PATH");
+        return panel::fail(PANEL, "fzf is not on PATH");
     }
     let me = panel::me(PANEL);
     let layout = match panel::layout_args(PANEL, "stacked", &format!("{me} layout-next")) {
         Ok(l) => l,
-        Err(e) => return fail(&e),
+        Err(e) => return panel::fail(PANEL, &e),
     };
     let mut args: Vec<String> = panel::FZF_BASE.iter().map(|s| s.to_string()).collect();
     args.extend([
@@ -130,7 +125,7 @@ fn pick() -> i32 {
     let mut fzf = Command::new("fzf");
     fzf.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped());
     let Ok(mut child) = fleet_base::spawn(&mut fzf) else {
-        return fail("fzf would not start");
+        return panel::fail(PANEL, "fzf would not start");
     };
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, (rows::list().join("\n") + "\n").as_bytes());
@@ -148,14 +143,14 @@ fn pick() -> i32 {
 /// Land in the session of the tree at `path`, on the agent world when it lives there.
 fn land(path: &str) -> i32 {
     if !std::path::Path::new(path).is_dir() {
-        return fail(&format!("no such worktree: {path}"));
+        return panel::fail(PANEL, &format!("no such worktree: {path}"));
     }
     let name = agent_core::paths::base_name(std::path::Path::new(path));
     if let Some(world) = pane::agent_world(&name) {
         std::env::set_var("WT_SERVER", world);
     }
     if !new::ensure_session(&name, path) {
-        return fail(&format!("could not create session {name}"));
+        return panel::fail(PANEL, &format!("could not create session {name}"));
     }
     pane::focus(&name)
 }

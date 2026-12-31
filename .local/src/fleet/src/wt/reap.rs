@@ -340,50 +340,68 @@ fn revive_tree(path: &str, branch: &str) -> Result<String, String> {
         return Err(format!("{name} is taken: a wt new is preparing it"));
     }
     let remote = repo::trunk_remote(&main);
-    let r =
-        fleet_base::output(creds(&["repo_fetch", &main, "0", &remote]).stderr(Stdio::inherit()));
-    if !r.as_ref().is_ok_and(|o| o.status.success()) {
-        warn(&format!(
-            "fetch failed{}; reviving off the local refs",
-            cause(r)
-        ));
-    }
-    if lock_of(&main, &path).is_some_and(|r| state::is_wt_hold(&r)) {
-        let _ = super::git_ok(&main, &["worktree", "unlock", &path]);
-    }
-    let _ = super::git_ok(&main, &["worktree", "prune"]);
+    refresh(&main, &path, &remote);
     let def = repo::default_branch(&main)
         .ok_or_else(|| format!("cannot resolve the default branch of {main}"))?;
     if branch == def {
         branch.clear();
     }
     std::fs::create_dir_all(&root).map_err(|_| format!("cannot create {root}"))?;
-    let has = |r: &str| super::git_ok(&main, &["show-ref", "--verify", "--quiet", r]);
-    if !branch.is_empty() && has(&format!("refs/heads/{branch}")) {
-        add_tree(&main, &path, &[&path, &branch])?;
-    } else if let Some(r) = [remote.as_str(), "origin"]
-        .into_iter()
-        .find(|r| !branch.is_empty() && has(&format!("refs/remotes/{r}/{branch}")))
-    {
-        add_tree(
-            &main,
-            &path,
-            &[&path, "-b", &branch, &format!("{r}/{branch}")],
-        )?;
-    } else {
-        let base = repo::base_ref(&main, &def)
-            .ok_or_else(|| format!("no {def} in {main} to branch from"))?;
-        let n = name.strip_prefix(&format!("{repo}-")).unwrap_or(&name);
-        branch = repo::branch_name(
-            &main,
-            n.strip_prefix("agent-").unwrap_or(n),
-            &repo::stamp_now(),
-        );
-        add_tree(&main, &path, &[&path, "-b", &branch, &base])?;
-    }
+    let branch = revive_add(&main, &path, &branch, &remote, &def)?;
     repo::heal_submodule_urls(&path);
     hold(&path);
     Ok(format!("revived {name} on {branch}"))
+}
+
+/// Fetch the trunk remote (a failure only warns), and clear wt's own lock and stale entries off `path`.
+fn refresh(main: &str, path: &str, remote: &str) {
+    let r = fleet_base::output(creds(&["repo_fetch", main, "0", remote]).stderr(Stdio::inherit()));
+    if !r.as_ref().is_ok_and(|o| o.status.success()) {
+        warn(&format!(
+            "fetch failed{}; reviving off the local refs",
+            cause(r)
+        ));
+    }
+    if lock_of(main, path).is_some_and(|r| state::is_wt_hold(&r)) {
+        let _ = super::git_ok(main, &["worktree", "unlock", path]);
+    }
+    let _ = super::git_ok(main, &["worktree", "prune"]);
+}
+
+/// Add the tree at `path` on `branch` (local, else from a remote), or on a fresh branch off `def`'s
+/// base when it has none. The branch it checked out.
+fn revive_add(
+    main: &str,
+    path: &str,
+    branch: &str,
+    remote: &str,
+    def: &str,
+) -> Result<String, String> {
+    let has = |r: &str| super::git_ok(main, &["show-ref", "--verify", "--quiet", r]);
+    if !branch.is_empty() && has(&format!("refs/heads/{branch}")) {
+        add_tree(main, path, &[path, branch])?;
+        return Ok(branch.to_string());
+    }
+    let far = [remote, "origin"]
+        .into_iter()
+        .find(|r| !branch.is_empty() && has(&format!("refs/remotes/{r}/{branch}")));
+    if let Some(r) = far {
+        add_tree(main, path, &[path, "-b", branch, &format!("{r}/{branch}")])?;
+        return Ok(branch.to_string());
+    }
+    let base =
+        repo::base_ref(main, def).ok_or_else(|| format!("no {def} in {main} to branch from"))?;
+    let name = name_of(path);
+    let n = name
+        .strip_prefix(&format!("{}-", state::session_name(main)))
+        .unwrap_or(&name);
+    let fresh = repo::branch_name(
+        main,
+        n.strip_prefix("agent-").unwrap_or(n),
+        &repo::stamp_now(),
+    );
+    add_tree(main, path, &[path, "-b", &fresh, &base])?;
+    Ok(fresh)
 }
 
 /// The reason of the git lock `main` records on its worktree `path`, None when it has none.

@@ -70,6 +70,23 @@ pub fn archive(args: &[&str]) -> i32 {
 }
 
 fn archive_arg(arg: &str) -> Result<String, Fail> {
+    let path = archive_target(arg)?;
+    let name = name_of(&path);
+    let kept = |rc: i32, why: String| (rc, format!("kept {name}: {why}"));
+    archive_refusal(&path).map_or(Ok(()), |(rc, why)| Err(kept(rc, why)))?;
+    let main = main_checkout(&path)
+        .map(|m| m.display().to_string())
+        .ok_or_else(|| kept(2, "cannot resolve its repo".into()))?;
+    let repo = state::session_name(&main);
+    let _lock = archive_lock(&repo)
+        .ok_or_else(|| kept(2, format!("another archive or revive of {repo} is running")))?;
+    refs_clear(&main);
+    let _clear = Cleared(&main);
+    archive_tree(&path, &main, &repo)
+}
+
+/// The tree `arg` names (a bare slot name is read under the root), resolved; an error when it is none.
+fn archive_target(arg: &str) -> Result<String, Fail> {
     let root = rows::root();
     let bare = !arg.contains('/') && arg != "." && arg != "..";
     let arg = if bare && Path::new(&format!("{root}/{arg}")).exists() {
@@ -81,8 +98,8 @@ fn archive_arg(arg: &str) -> Result<String, Fail> {
         return Err((1, format!("not a worktree: {arg} is a symlink")));
     }
     let path = realpath(&arg).ok_or_else(|| (2, format!("no such path: {arg}")))?;
-    let name = name_of(&path);
     if !Path::new(&path).is_dir() {
+        let name = name_of(&path);
         // A slot missing from a root that is there is final (rc 1); a missing root proves nothing.
         let dir = if bare && !arg.contains('/') {
             root
@@ -100,41 +117,37 @@ fn archive_arg(arg: &str) -> Result<String, Fail> {
         }
         return Err((1, format!("nothing to archive: no tree at {path}")));
     }
-    let kept = |rc: i32, why: String| (rc, format!("kept {name}: {why}"));
-    match work_reason_fetched(&path) {
-        Work::Safe => return Err(kept(1, "its work has landed, so wt reap removes it".into())),
-        Work::NotATree(r) => return Err(kept(2, r)),
+    Ok(path)
+}
+
+/// Why `path` must not be archived (rc and reason), None when it may.
+fn archive_refusal(path: &str) -> Option<Fail> {
+    match work_reason_fetched(path) {
+        Work::Safe => return Some((1, "its work has landed, so wt reap removes it".into())),
+        Work::NotATree(r) => return Some((2, r)),
         Work::Held(_) => {}
     }
-    if let Some(occ) = state::occupied_reason(&path) {
-        return Err(kept(1, occ));
+    if let Some(occ) = state::occupied_reason(path) {
+        return Some((1, occ));
     }
-    if let Some(out) = repo::submodule_worktrees(&path) {
-        return Err(kept(1, format!("a submodule worktree lives off it: {out}")));
+    if let Some(out) = repo::submodule_worktrees(path) {
+        return Some((1, format!("a submodule worktree lives off it: {out}")));
     }
     // A bundle of the superproject holds none of a submodule's own commits or edits.
-    for (_, sub) in repo::submodule_list(&path) {
+    for (_, sub) in repo::submodule_list(path) {
         let dir = format!("{path}/{sub}");
         if !Path::new(&dir).join(".git").exists() {
             continue;
         }
         let clean = git(&dir, &["status", "--porcelain"]).is_some_and(|s| s.is_empty());
         if !clean || !repo::submodule_pushed(&dir, "HEAD") {
-            return Err(kept(
+            return Some((
                 1,
                 format!("submodule {sub} holds work its bundle would not save"),
             ));
         }
     }
-    let main = main_checkout(&path)
-        .map(|m| m.display().to_string())
-        .ok_or_else(|| kept(2, "cannot resolve its repo".into()))?;
-    let repo = state::session_name(&main);
-    let _lock = archive_lock(&repo)
-        .ok_or_else(|| kept(2, format!("another archive or revive of {repo} is running")))?;
-    refs_clear(&main);
-    let _clear = Cleared(&main);
-    archive_tree(&path, &main, &repo)
+    None
 }
 
 /// The gitlinks in `tree` that are no submodule: a nested repo whose work the bundle would not save.
@@ -227,44 +240,69 @@ fn git_both(dir: &str, args: &[&str]) -> Result<String, String> {
 
 fn archive_tree(path: &str, main: &str, repo: &str) -> Result<String, Fail> {
     let name = name_of(path);
-    let kept = |rc: i32, why: String| (rc, format!("kept {name}: {why}"));
+    let kept = |(rc, why): Fail| (rc, format!("kept {name}: {why}"));
     let branch = git(path, &["branch", "--show-current"]).unwrap_or_default();
-    let head = git(path, &["rev-parse", "HEAD"]).ok_or_else(|| kept(2, "no HEAD".into()))?;
     let r#ref = if branch.is_empty() {
         format!("{REFS}/detached")
     } else {
         format!("{REFS}/branch/{branch}")
     };
+    snapshot_commit(path, main, &r#ref, &name).map_err(kept)?;
+    let file = bundle_file(repo, &name).map_err(kept)?;
+    write_bundle(main, &file, &r#ref, repo).map_err(kept)?;
+    let _ = git_ok(main, &["worktree", "unlock", path]);
+    if let Err(out) = git_both(main, &["worktree", "remove", "--force", path]) {
+        hold(path);
+        return Err((
+            2,
+            format!("kept {name} (bundle kept at {file}): git worktree remove refused: {out}"),
+        ));
+    }
+    if !branch.is_empty() {
+        let _ = git_ok(main, &["branch", "-D", &branch]);
+    }
+    Ok(format!("archived {name} to {file}"))
+}
+
+/// Commit `path`'s uncommitted work on its HEAD and point `ref` (in `main`) at it.
+fn snapshot_commit(path: &str, main: &str, r#ref: &str, name: &str) -> Result<(), Fail> {
+    let head = git(path, &["rev-parse", "HEAD"]).ok_or((2, "no HEAD".to_string()))?;
     let tree = snapshot_tree(path).map_err(|out| {
         let out = if out.is_empty() {
             out
         } else {
             format!(": {out}")
         };
-        kept(2, format!("could not snapshot its uncommitted work{out}"))
+        (2, format!("could not snapshot its uncommitted work{out}"))
     })?;
     let nested = unsaved_gitlinks(path, &tree)
-        .ok_or_else(|| kept(2, "cannot list the repos nested in it".into()))?;
+        .ok_or((2, "cannot list the repos nested in it".to_string()))?;
     if !nested.is_empty() {
-        return Err(kept(1, format!(
+        return Err((1, format!(
             "nested git repo {} is no submodule, so its bundle would not save it; push and remove it, or make it a submodule",
             nested.join(", ")
         )));
     }
     let msg = format!("wt archive: {name}, uncommitted work included");
     git(path, &["commit-tree", &tree, "-p", &head, "-m", &msg])
-        .filter(|snap| git_ok(main, &["update-ref", &r#ref, snap]))
-        .ok_or_else(|| kept(2, "could not commit its uncommitted work".into()))?;
+        .filter(|snap| git_ok(main, &["update-ref", r#ref, snap]))
+        .map(|_| ())
+        .ok_or((2, "could not commit its uncommitted work".to_string()))
+}
+
+/// Where `name`'s bundle goes: `<WT_ARCHIVE_DIR or the archive store>/<repo>/<name>@<stamp>.bundle`,
+/// its directory made, refused when a git repo there would commit it.
+fn bundle_file(repo: &str, name: &str) -> Result<String, Fail> {
     let dir = match crate::env_set("WT_ARCHIVE_DIR") {
         Some(d) => d,
         None => agent_core::store_write_dir!("archive")
             .map(|d| d.join("worktrees").display().to_string())
-            .map_err(|_| kept(2, "no archive store".into()))?,
+            .map_err(|_| (2, "no archive store".to_string()))?,
     };
     let made = std::fs::create_dir_all(format!("{dir}/{repo}")).is_ok()
         && std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).is_ok();
     if !made {
-        return Err(kept(2, format!("cannot create {dir}/{repo}")));
+        return Err((2, format!("cannot create {dir}/{repo}")));
     }
     let stamp: String = fleet_base::clock::utc_z(agent_core::now())
         .chars()
@@ -278,43 +316,32 @@ fn archive_tree(path: &str, main: &str, repo: &str) -> Result<String, Fail> {
             .stderr(Stdio::null()),
     );
     if ignored.is_ok_and(|s| s.code() == Some(1)) {
-        return Err(kept(2, format!(
+        return Err((2, format!(
             "the git repo at {dir} does not ignore {file}, so it would commit the bundle; ignore archive/worktrees/**/*.bundle there"
         )));
     }
+    Ok(file)
+}
+
+/// Bundle `ref` less what the remotes hold into `file` and verify it; the file is removed on failure.
+fn write_bundle(main: &str, file: &str, r#ref: &str, repo: &str) -> Result<(), Fail> {
     let made = git_both(
         main,
-        &["bundle", "create", &file, &r#ref, "--not", "--remotes"],
+        &["bundle", "create", file, r#ref, "--not", "--remotes"],
     )
-    .and_then(|_| git_both(main, &["bundle", "verify", &file]));
+    .and_then(|_| git_both(main, &["bundle", "verify", file]));
     if let Err(out) = made {
-        let _ = std::fs::remove_file(&file);
-        return Err(kept(
-            2,
-            format!(
-                "its bundle did not verify: {}",
-                out.lines().last().unwrap_or("")
-            ),
-        ));
+        let _ = std::fs::remove_file(file);
+        let last = out.lines().last().unwrap_or("");
+        return Err((2, format!("its bundle did not verify: {last}")));
     }
-    if !bundle_rooted(&file, main) {
-        let _ = std::fs::remove_file(&file);
-        return Err(kept(1, format!(
+    if !bundle_rooted(file, main) {
+        let _ = std::fs::remove_file(file);
+        return Err((1, format!(
             "its HEAD shares no history with any remote of {repo}, so its bundle would carry a whole foreign history; push its branch to save that work"
         )));
     }
-    let _ = git_ok(main, &["worktree", "unlock", path]);
-    if let Err(out) = git_both(main, &["worktree", "remove", "--force", path]) {
-        hold(path);
-        return Err((
-            2,
-            format!("kept {name} (bundle kept at {file}): git worktree remove refused: {out}"),
-        ));
-    }
-    if !branch.is_empty() {
-        let _ = git_ok(main, &["branch", "-D", &branch]);
-    }
-    Ok(format!("archived {name} to {file}"))
+    Ok(())
 }
 
 /// The bundle at `file` needs only what a remote of `main` has: its header (up to the first blank
@@ -463,43 +490,8 @@ pub(super) fn revive_bundle(file: &str) -> Result<String, String> {
     .ok_or_else(|| format!("{file} holds no archive commit"))?;
     let root = rows::root();
     std::fs::create_dir_all(&root).map_err(|_| format!("cannot create {root}"))?;
-    if branch.is_empty() {
-        add_tree(&main, &path, &["--detach", &path, &base])?;
-    } else if git_ok(
-        &main,
-        &[
-            "show-ref",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ],
-    ) {
-        if git(&main, &["rev-parse", &format!("refs/heads/{branch}")]).as_deref()
-            != Some(base.as_str())
-        {
-            return Err(format!(
-                "branch {branch} exists here at another commit; revive it by hand from {file}"
-            ));
-        }
-        add_tree(&main, &path, &[&path, &branch])?;
-    } else {
-        add_tree(&main, &path, &["-b", &branch, &path, &base])?;
-    }
-    let source = format!("--source={snap}");
-    if !ok(to_stderr(&mut creds(&[
-        "git",
-        "-C",
-        &path,
-        "restore",
-        &source,
-        "--worktree",
-        "--",
-        ".",
-    ]))) {
-        warn(&format!(
-            "could not put back the uncommitted work; it is commit {snap}"
-        ));
-    }
+    check_out(&main, &path, &branch, &base, file)?;
+    put_back(&path, &snap);
     if let Ok(f) = std::fs::File::options().write(true).open(file) {
         let _ = f.set_modified(std::time::SystemTime::now());
     }
@@ -511,4 +503,42 @@ pub(super) fn revive_bundle(file: &str) -> Result<String, String> {
         branch
     };
     Ok(format!("revived {name} from {file} on {on}"))
+}
+
+/// Add the tree at `path` on `branch` at `base` (detached when no branch), refusing a branch that
+/// already points elsewhere.
+fn check_out(main: &str, path: &str, branch: &str, base: &str, file: &str) -> Result<(), String> {
+    if branch.is_empty() {
+        return add_tree(main, path, &["--detach", path, base]);
+    }
+    let local = format!("refs/heads/{branch}");
+    if !git_ok(main, &["show-ref", "--verify", "--quiet", &local]) {
+        return add_tree(main, path, &["-b", branch, path, base]);
+    }
+    if git(main, &["rev-parse", &local]).as_deref() != Some(base) {
+        return Err(format!(
+            "branch {branch} exists here at another commit; revive it by hand from {file}"
+        ));
+    }
+    add_tree(main, path, &[path, branch])
+}
+
+/// Restore the archive commit `snap`'s files into the tree, warning when git refuses.
+fn put_back(path: &str, snap: &str) {
+    let source = format!("--source={snap}");
+    let args = [
+        "git",
+        "-C",
+        path,
+        "restore",
+        &source,
+        "--worktree",
+        "--",
+        ".",
+    ];
+    if !ok(to_stderr(&mut creds(&args))) {
+        warn(&format!(
+            "could not put back the uncommitted work; it is commit {snap}"
+        ));
+    }
 }

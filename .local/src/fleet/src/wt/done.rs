@@ -292,7 +292,7 @@ fn gc_idle(path: &str, reason: &str, dry: bool) -> Option<(String, String, Strin
 
 /// `gc [<repo>] [-n] [--tsv]`.
 pub fn gc(args: &[&str]) -> i32 {
-    let (mut dry, mut tsv, mut repo) = (false, false, String::new());
+    let (mut dry, mut tsv, mut repo) = (false, false, "");
     for a in args {
         match *a {
             "-n" | "--dry-run" => dry = true,
@@ -301,127 +301,42 @@ pub fn gc(args: &[&str]) -> i32 {
                 warn(&format!("gc: unknown flag: {f}"));
                 return 1;
             }
-            r => repo = r.to_string(),
+            r => repo = r,
         }
     }
-    let p = crate::panel::palette();
-    let cands: Vec<String> = if repo.is_empty() {
-        all_trees()
-    } else {
-        if !Path::new(&repo).is_dir() {
-            warn(&format!("not a directory: {repo}"));
+    let (repo, cands) = match gc_targets(repo) {
+        Ok(t) => t,
+        Err(m) => {
+            warn(&m);
             return 1;
         }
-        let Some(m) = main_checkout(&repo) else {
-            warn(&format!("not inside a git repository: {repo}"));
-            return 1;
-        };
-        repo = m.display().to_string();
-        rows::worktrees_of(&repo)
-            .into_iter()
-            .map(|(path, _)| path)
-            .collect()
     };
     if cands.is_empty() {
-        if !repo.is_empty() {
-            for l in prune_branches(&repo, dry) {
-                eprintln!("{}: {l}", name_of(&repo));
-            }
-        }
-        let inr = if repo.is_empty() {
-            String::new()
-        } else {
-            format!(" in {repo}")
-        };
-        let hint = format!("{}  no worktrees to consider{inr}{}", p.dim, p.off);
-        if tsv {
-            eprintln!("{hint}");
-        } else {
-            println!("{hint}");
-        }
+        gc_none(&repo, dry, tsv);
         return 0;
     }
-    let mut fetched: Vec<String> = Vec::new();
-    for path in &cands {
+    let fetched = mains_of(cands.iter().filter(|path| {
         let pp = Path::new(path);
-        if pp.is_symlink() || !pp.join(".git").is_file() {
-            continue;
-        }
-        if let Some(m) = main_checkout(path).map(|m| m.display().to_string()) {
-            if !fetched.contains(&m) {
-                fetched.push(m);
-            }
-        }
-    }
+        !pp.is_symlink() && pp.join(".git").is_file()
+    }));
     fetch_pruned(&fetched);
     let Some(_scan) = ScanFile::open(&fetched) else {
         warn("no scan file for the head pass");
         return 1;
     };
-    let (mut reaped, mut skipped) = (0, 0);
-    let mut states: Vec<&'static str> = Vec::new();
-    let mut mains: Vec<String> = Vec::new();
-    for path in &cands {
-        let (mut st, mut reason) = state::state(path);
-        let mut st_owned = st.to_string();
-        if st != "not-a-worktree" {
-            if let Some(m) = main_checkout(path).map(|m| m.display().to_string()) {
-                if !mains.contains(&m) {
-                    mains.push(m);
-                }
-            }
-        }
-        let (mut action, mut hue) = ("kept".to_string(), p.inp);
-        if st == "claimed" {
-            if let Some((s, a, r)) = gc_idle(path, &reason, dry) {
-                st_owned = s;
-                action = a;
-                reason = r;
-                st = state::GC_STATES
-                    .iter()
-                    .find(|w| **w == st_owned)
-                    .copied()
-                    .unwrap_or("claimed");
-            }
-        }
-        match st_owned.as_str() {
-            "landed" | "husk" => {
-                let ends = state::orphans_inside(path).join(",");
-                if dry {
-                    (action, hue) = ("would reap".into(), p.sel);
-                    reaped += 1;
-                } else {
-                    match reap_tree(path, false) {
-                        Ok(_) => {
-                            (action, hue) = ("reaped".into(), p.sel);
-                            reaped += 1;
-                        }
-                        Err(m) => reason = m,
-                    }
-                }
-                if !ends.is_empty() {
-                    let sep = if reason.is_empty() { "" } else { " " };
-                    reason = format!("{reason}{sep}(orphan daemon {ends})");
-                }
-            }
-            "not-a-worktree" => {
-                action = "skipped".into();
-                skipped += 1;
-            }
-            _ => {}
-        }
-        states.push(st);
-        let name = name_of(path);
-        if tsv {
-            println!("{st_owned}\t{action}\t{name}\t{path}\t{reason}");
-        } else {
-            println!(
-                "{hue}{action:<10}{}  {name:<28} {st_owned:<14} {}{reason}{}",
-                p.off, p.dim, p.off
-            );
-        }
-    }
-    let pruned: Vec<String> = mains
+    let rows: Vec<GcRow> = cands
+        .iter()
+        .map(|path| {
+            let r = gc_row(path, dry);
+            print_row(path, &r, tsv);
+            r
+        })
+        .collect();
+    let live = cands
+        .iter()
+        .zip(&rows)
+        .filter(|(_, r)| r.st != "not-a-worktree");
+    let pruned: Vec<String> = mains_of(live.map(|(path, _)| path))
         .iter()
         .flat_map(|m| {
             prune_branches(m, dry)
@@ -430,30 +345,143 @@ pub fn gc(args: &[&str]) -> i32 {
         })
         .collect();
     if tsv {
-        for l in &pruned {
-            eprintln!("{l}");
-        }
-        return 0;
+        pruned.iter().for_each(|l| eprintln!("{l}"));
+    } else {
+        gc_summary(&rows, &pruned, dry);
     }
+    0
+}
+
+/// gc's trees: every tree under the root, or one repo's (its main checkout and its trees).
+fn gc_targets(repo: &str) -> Result<(String, Vec<String>), String> {
+    if repo.is_empty() {
+        return Ok((String::new(), all_trees()));
+    }
+    if !Path::new(repo).is_dir() {
+        return Err(format!("not a directory: {repo}"));
+    }
+    let m = main_checkout(repo).ok_or(format!("not inside a git repository: {repo}"))?;
+    let m = m.display().to_string();
+    let trees = rows::worktrees_of(&m)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    Ok((m, trees))
+}
+
+/// No tree to consider: prune the repo's branches all the same and say so.
+fn gc_none(repo: &str, dry: bool, tsv: bool) {
+    let p = crate::panel::palette();
+    let mut inr = String::new();
+    if !repo.is_empty() {
+        for l in prune_branches(repo, dry) {
+            eprintln!("{}: {l}", name_of(repo));
+        }
+        inr = format!(" in {repo}");
+    }
+    let hint = format!("{}  no worktrees to consider{inr}{}", p.dim, p.off);
+    if tsv {
+        eprintln!("{hint}");
+    } else {
+        println!("{hint}");
+    }
+}
+
+/// The main checkouts of `paths`, each once, in first-seen order.
+fn mains_of<'a>(paths: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in paths.filter_map(|path| main_checkout(path)) {
+        let m = m.display().to_string();
+        if !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// One tree's gc verdict.
+struct GcRow {
+    st: String,
+    action: String,
+    reason: String,
+    reaped: bool,
+}
+
+/// Judge one tree, close an idle prompt in it, and reap it when it is landed or a husk.
+fn gc_row(path: &str, dry: bool) -> GcRow {
+    let (st, reason) = state::state(path);
+    let mut r = GcRow {
+        st: st.into(),
+        action: "kept".into(),
+        reason,
+        reaped: false,
+    };
+    if st == "claimed" {
+        if let Some((s, a, why)) = gc_idle(path, &r.reason, dry) {
+            (r.st, r.action, r.reason) = (s, a, why);
+        }
+    }
+    match r.st.as_str() {
+        "landed" | "husk" => {
+            let ends = state::orphans_inside(path).join(",");
+            if dry {
+                (r.action, r.reaped) = ("would reap".into(), true);
+            } else {
+                match reap_tree(path, false) {
+                    Ok(_) => (r.action, r.reaped) = ("reaped".into(), true),
+                    Err(m) => r.reason = m,
+                }
+            }
+            if !ends.is_empty() {
+                let sep = if r.reason.is_empty() { "" } else { " " };
+                r.reason = format!("{}{sep}(orphan daemon {ends})", r.reason);
+            }
+        }
+        "not-a-worktree" => r.action = "skipped".into(),
+        _ => {}
+    }
+    r
+}
+
+fn print_row(path: &str, r: &GcRow, tsv: bool) {
+    let name = name_of(path);
+    let GcRow {
+        st, action, reason, ..
+    } = r;
+    if tsv {
+        println!("{st}\t{action}\t{name}\t{path}\t{reason}");
+        return;
+    }
+    let p = crate::panel::palette();
+    let hue = if r.reaped { p.sel } else { p.inp };
+    println!(
+        "{hue}{action:<10}{}  {name:<28} {st:<14} {}{reason}{}",
+        p.off, p.dim, p.off
+    );
+}
+
+/// The pretty listing's tail: the pruned branches and the count by state.
+fn gc_summary(rows: &[GcRow], pruned: &[String], dry: bool) {
     if !pruned.is_empty() {
         println!("\nbranches:\n{}", pruned.join("\n"));
     }
+    let reaped = rows.iter().filter(|r| r.reaped).count();
+    let skipped = rows.iter().filter(|r| r.st == "not-a-worktree").count();
     let by: Vec<String> = state::GC_STATES
         .iter()
-        .map(|w| format!("{w} {}", states.iter().filter(|s| *s == w).count()))
+        .map(|w| format!("{w} {}", rows.iter().filter(|r| r.st == *w).count()))
         .collect();
+    let tail = if dry {
+        " (dry run, nothing removed)"
+    } else {
+        ""
+    };
     println!(
-        "\n{reaped} of {} reapable, {} kept, {skipped} skipped; {}{}",
-        cands.len(),
-        cands.len() - reaped - skipped,
-        by.join(", "),
-        if dry {
-            " (dry run, nothing removed)"
-        } else {
-            ""
-        }
+        "\n{reaped} of {} reapable, {} kept, {skipped} skipped; {}{tail}",
+        rows.len(),
+        rows.len() - reaped - skipped,
+        by.join(", ")
     );
-    0
 }
 
 /// The head pass's scan file (`WT_SCAN_FILE`), warmed with the fetched mains and removed on drop.
