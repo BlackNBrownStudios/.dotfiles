@@ -25,13 +25,6 @@ PATTERN = set(" *<>{}$[]?|%=")
 SKIP = ("CHANGELOG.md", "tests/vendor/")
 
 
-def run_git(root, *args, stdin=None):
-    r = subprocess.run(["git", "-C", root, *args], input=stdin, capture_output=True, text=True)
-    if r.returncode not in (0, 1):
-        sys.exit(f"lint-doc-paths: git {' '.join(args)} failed: {r.stderr.strip()}")
-    return r.stdout
-
-
 def named_paths(doc, text):
     """(line, path) for each code span in text that names a repo path, resolved from the root."""
     for n, line in enumerate(text.split("\n"), 1):
@@ -50,7 +43,8 @@ def named_paths(doc, text):
 
 
 def gone_paths(root):
-    files = [f for f in run_git(root, "ls-files", "-z").split("\0") if f]
+    listed = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+    files = [f for f in listed.split("\0") if f]
     live = set(files)
     for f in files:
         while "/" in f:
@@ -69,7 +63,11 @@ def gone_paths(root):
         return []
     # A directory pattern (`target/`) matches only with the slash, so each path is asked both ways.
     asked = "".join(f"{p}\n{p}/\n" for _, _, p in hits)
-    ignored = {p.rstrip("/") for p in run_git(root, "check-ignore", "--no-index", "--stdin", stdin=asked).split("\n") if p}
+    # check-ignore exits 1 when it ignores none of them, 128 when it fails.
+    r = subprocess.run(["git", "-C", root, "check-ignore", "--no-index", "--stdin"], input=asked, capture_output=True, text=True)
+    if r.returncode > 1:
+        sys.exit(f"lint-doc-paths: git check-ignore failed: {r.stderr.strip()}")
+    ignored = {p.rstrip("/") for p in r.stdout.split("\n") if p}
     return [h for h in hits if h[2] not in ignored]
 
 
@@ -102,7 +100,7 @@ def planted_check():
 def main():
     if sys.argv[1:] == ["--self-test"]:
         return planted_check()
-    root = run_git(".", "rev-parse", "--show-toplevel").strip()
+    root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
     hits = gone_paths(root)
     if not hits:
         return 0
