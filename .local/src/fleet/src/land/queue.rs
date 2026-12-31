@@ -639,23 +639,24 @@ fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<
     if !entry.is_empty() {
         // A removal by hand is no red only when no run of the entry is red.
         if why == "manual" {
-            let mut clean = Vec::new();
+            // A run that could not be read hides no red one after it: a red anywhere wins.
+            let (mut clean, mut unread, mut red) = (Vec::new(), String::new(), false);
             for [run, status, concl] in &entry {
                 match by_hand(w, run, status, concl) {
                     Hand::NoRed(line) => clean.push(line),
                     Hand::Red => {
-                        clean.clear();
+                        red = true;
                         break;
                     }
                     Hand::Again => return None,
-                    Hand::Unread(line) => {
-                        readerr = line;
-                        break;
-                    }
+                    Hand::Unread(line) if unread.is_empty() => unread = line,
+                    Hand::Unread(_) => {}
                 }
             }
-            if readerr.is_empty() {
+            if !red && unread.is_empty() {
                 hand = clean.join("; ");
+            } else if !red {
+                readerr = unread;
             }
         }
         if hand.is_empty() && readerr.is_empty() {
@@ -673,11 +674,21 @@ fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<
 }
 
 /// Each run of the removed entry with failed jobs, as "run ID, failed: JOBS" joined by "; "; with none,
-/// the runs read and "failed: none listed". A passed run has no failed job, so it is not read.
+/// the entry's runs and "failed: none listed". Only the runs that ended failure or timed_out are read
+/// when there are any: the queue cancels an entry's other runs as it drops it, and their cancelled jobs
+/// are no red. With none, every run that did not pass is read (a cancelled run can hold a failed job).
 fn red_runs(w: &mut impl World, entry: &[[String; 3]]) -> String {
+    let red_end = |c: &str| c == "failure" || c == "timed_out";
+    let any_red = entry.iter().any(|r| red_end(r[2].as_str()));
     let red: Vec<String> = entry
         .iter()
-        .filter(|[_, _, concl]| concl != "success")
+        .filter(|[_, _, concl]| {
+            if any_red {
+                red_end(concl.as_str())
+            } else {
+                concl != "success"
+            }
+        })
         .filter_map(|[run, _, _]| {
             let failed = w.jobs(run, FAILED_JOBS).unwrap_or_default();
             (!failed.is_empty()).then(|| format!("run {run}, failed: {failed}"))
@@ -1184,6 +1195,33 @@ mod tests {
             line.contains("(manual; run 52863758831, failed: shell tests): fix the red"),
             "{line}"
         );
+        // a green run whose jobs read failed hides no red run after it
+        let mut f = fake(vec![ok(&man), ok(&man)]);
+        f.runs.push_back(ok(ENTRY));
+        f.jobs
+            .push_back(err("HTTP 403: Resource not accessible by integration"));
+        f.jobs.push_back(ok("shell tests"));
+        let line = run_wait(&mut f).1;
+        assert!(
+            line.contains("(manual; run 52863758831, failed: shell tests): fix the red"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn the_runs_the_queue_cancelled_as_it_dropped_the_entry_are_not_named_beside_its_red() {
+        let r = answer(&removed_by(r#""failed_checks""#, ""));
+        let mut f = fake(vec![ok(&r), ok(&r)]);
+        f.runs.push_back(ok(
+            &ENTRY.replace(r#""conclusion":"success""#, r#""conclusion":"cancelled""#)
+        ));
+        f.jobs.push_back(ok("shell tests"));
+        let line = run_wait(&mut f).1;
+        assert!(
+            line.contains("(failed_checks; run 52863758831, failed: shell tests)"),
+            "{line}"
+        );
+        assert_eq!(f.viewed, ["52863758831"]);
     }
 
     #[test]
