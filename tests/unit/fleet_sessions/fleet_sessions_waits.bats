@@ -461,7 +461,7 @@ load 'common'
   "${g[@]}" remote set-url forgejo https://fj.example/o/r.git
   rm "$LEDGER_DIR/prs.tsv"
   printf 'feat/x\t9\tOPEN\tPENDING\t%s\t-\n' "$("${g[@]}" rev-parse HEAD)" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
-  # the poll and its class are a line of the golden agent-core's cargo test holds time_use.rs to under the shipped conf
+  # the poll and its class are a line of the golden agent-core's cargo test holds time_use/classes.rs to under the shipped conf
   IFS=$'\t' read -r job poll < <(grep -F 'commits/d81ce70b/status' "$REPO_ROOT/tests/fixtures/time-use-commands.tsv")
   [[ "$poll" == 'for i in '* ]] || fail "the golden has no commit status poll: $poll"
   assert_equal "$job" gate
