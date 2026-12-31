@@ -946,7 +946,10 @@ fn one_fleet_reads_one_needs_count_from_the_holder_and_from_a_worker() {
         }
         v
     };
-    let doc = |a: Vec<Value>, b: Vec<Value>| json!({ "sessions": [a, b].concat() });
+    let doc = |a: Vec<Value>, b: Vec<Value>| {
+        let sessions = [a, b].concat();
+        json!({ "sessions": sessions })
+    };
     let agent = |t: String, status: &str, ask: Option<&str>| Agent {
         status: status.into(),
         glyph: if status == "waiting" { '!' } else { '-' },
