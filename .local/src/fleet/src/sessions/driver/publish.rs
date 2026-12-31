@@ -338,9 +338,9 @@ fn reached(roster: &[Value], doc: &Value, me: &str) -> Vec<String> {
 }
 
 /// Seconds a worker has to mark its windows: the publish holds the document's lock, so a tmux that
-/// hangs there must not hold it past `write.rs`'s waiters. mechanism: a bound under that lock wait. measured: max 51 ms over 20 runs on 128
+/// hangs there must not hold it past `write.rs`'s waiters. measured: max 51 ms over 20 runs on 128
 /// windows, and 115 ms of ssh, 2026-12-31.
-const MARK_SECS: u64 = 10;
+const MARK_SECS: u64 = 10; // mechanism: a bound under that lock wait
 
 /// Every worker this pass reached gets the whole document as its own state.json, over the one ssh
 /// path (host_ssh::put): its rows lose their `<host>@` prefix and host, the holder's rows
