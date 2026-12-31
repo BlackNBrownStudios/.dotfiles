@@ -731,15 +731,7 @@ fn short_sha(s: &str) -> String {
     fleet_base::sha256::hex(s.as_bytes())[..8].to_string()
 }
 
-/// The words between a watch's name and the day in its ERROR row's title (watch_error_title).
-pub const WATCH_ERROR: &str = "errored since";
-
-/// Whether a row key or title is a watch's ERROR row (watch_error_title).
-pub fn is_error_key(key: &str) -> bool {
-    key.strip_prefix("check(watch): ")
-        .and_then(|r| r.split_once(' '))
-        .is_some_and(|(_, rest)| rest.starts_with(WATCH_ERROR))
-}
+pub use crate::board_keys::{is_error_key, WATCH_ERROR};
 
 /// watch_key: a title's key, `check(watch): <watch> tripped since` without the day; a row title is
 /// its own key.

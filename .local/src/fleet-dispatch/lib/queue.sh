@@ -74,7 +74,7 @@ run_queue() {
 start_items() {
   local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 live_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
   # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as
-  # NO_ROUTE is the pass's and holds an earlier start_items' (the trainee floor's) too.
+  # NO_ROUTE is the pass's and holds an earlier start_items' too.
   local -a r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   claude_only_skip
@@ -95,12 +95,11 @@ start_items() {
     [ -z "${KICK_SERVING:-}" ] || return 0
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
-  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ]; then
+  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ]; then
     why="${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"; room_held=$why; settle BLOCKED "$why"
   fi
   # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, live_held, start_item_done):
-  # the work moved or waits, nothing failed. room_pick_back took each off the read's picks, so room_flush caps it to 0 naming this,
-  # on a trainee or batch floor too, which settles nothing here.
+  # the work moved or waits, nothing failed. room_pick_back took each off the read's picks, so room_flush caps it to 0 naming this.
   if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ]; then
     local other=$(( taken - late_held - slot_held - live_held )) why=''; [ "$live_held" -eq 0 ] || why="$live_held queue item(s) this pass picked are still live in a run of their own"
     [ "$late_held" -eq 0 ] || why+="${why:+, and }$late_held queue item(s) this pass picked wait on a hold set after the pick"
@@ -108,14 +107,14 @@ start_items() {
     if [ -z "$why" ]; then why="another start took the $taken queue item(s) this pass picked"
     elif [ "$other" -gt 0 ]; then why+=", and another start took $other"; fi
     # A full slot pool is a fault for wt gc to clear, so it is BLOCKED (amber) as pick_stop settles a pick it holds, never a green NOOP.
-    room_held=$why; [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ] || return 0   # room_flush names it; a floor's pass settles on its own
+    room_held=$why   # room_flush names it
     if [ "$slot_held" -eq 0 ]; then settle NOOP "$why"; else held_settle "$why"; fi
   fi
   [ "$n" -gt 0 ] && [ -n "$items" ] || return 0
   # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
-  # Not on a floor, which takes only its own. Not in a kick's serve
-  # (kick_serve), whose room counted its round's launches whole: the round's own read says what is left.
-  [ "${FLOOR_QUIET:-0}" = 0 ] && [ -z "${KICK_SERVING:-}" ] || return 0
+  # Not in a kick's serve (kick_serve), whose room counted its round's launches whole: the round's own
+  # read says what is left.
+  [ -z "${KICK_SERVING:-}" ] || return 0
   why=$(gate)
   [ -z "$why" ] || return 0
   local limit="run units"
@@ -131,10 +130,10 @@ claude_only_of() { route_store claude-only-items --cache "$LANE_CACHE" --ttl "$L
 # claude_only_skip -- start_items' items less those claude alone may run (claude_only_of) while no Claude account has room (acct_room rc 1), each held
 # as "room" (item_skip) with one say line and one NO_ROUTE entry for them all. Routed, each was refused the same way, about 3 s an item through
 # pick_item and start_item_prep, so a kick round over about 100 ran 47 min (ar-8640). Read once a call: an account a close frees mid-call takes them at
-# the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache is the day's, so the first round of a day
+# the next pass or kick round. Not in a dry run, which routes nothing. The cache is the day's, so the first round of a day
 # routes each item once more, as it asks model-lane again.
 claude_only_skip() {
-  [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
+  [ "$DRY" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's own mark
   local drop k it pl e left rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
   local -a keep=()
   drop=$(claude_only_of "$items")
@@ -222,7 +221,7 @@ no_route_list() { printf '%s\n' "${NO_ROUTE[@]}" | dispatch_store no-route-list;
 pick_stop() {
   local act why
   IFS=$'\x1f' read -r act why < <(printf '%s\n' "${NO_ROUTE[@]}" | dispatch_store pick-stop --why "$PICK_WHY" --started "$n" \
-    --unrouted "${unrouted:-0}" --no-room "${NO_ROOM:-}" --quiet "${FLOOR_QUIET:-0}" --full "$PICK_FULL" --falls "${HELD_FALLS_THROUGH:-0}")
+    --unrouted "${unrouted:-0}" --no-room "${NO_ROOM:-}" --full "$PICK_FULL" --falls "${HELD_FALLS_THROUGH:-0}")
   room_held=${why:-$PICK_WHY}; case $act in   # what held the room read's picks (room_flush)
     say) say "$why" ;;
     noop) settle NOOP "$why" ;;
@@ -255,9 +254,9 @@ held_settle() {
 # lines: a session there that closes its item before then conflicts, as before ar-3439, so the window is the
 # round's slowest launch past its own (a launch is 15 to 60 s; a session takes minutes to close). Why waves in one
 # round, not a round a wave: a 9-start pass ran two rounds, and the second's push and pull cost 62 s of its 398 s
-# (razer 2026-12-14, ar-9668).
+# (razer 2026-12-14, ar-9668). The before push runs beside the local launches; a worker pick waits on it (ar-12689).
 start_round_run() {
-  local d i a rc stop=0 h post='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
+  local d i a rc stop=0 h post='' push_pid='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
   local -a pids rcs pre=() todo
   local -A pull=() left=() rs=() w_bad=()   # w_bad: launch_note's, a host whose launch failed this round
   if ! d=$(scratch_mktemp -d); then
@@ -266,26 +265,25 @@ start_round_run() {
     return 1
   fi
   for i in "${!r_it[@]}"; do [ -z "${r_host[i]}" ] || pre+=("${r_slug[i]}"); done
-  [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it"
+  [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || { round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it" & push_pid=$!; }
   round_mark push_before
-  todo=("${!r_it[@]}")
+  for a in '' 1; do for i in "${!r_it[@]}"; do [ "${r_host[i]:+1}" != "$a" ] || todo+=("$i"); done; done   # local picks first
   while [ "${#todo[@]}" -gt 0 ]; do
     wave=${#todo[@]}
     if { [ "${STARTED:-0}" -eq 0 ] && ! launch_trusted; } || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
-      [ "$wave" -le $(( fail_run - fails )) ] || wave=$(( fail_run - fails ))
-      [ "$wave" -ge 1 ] || wave=1
+      wave=$(( fail_run - fails < 1 ? 1 : (fail_run - fails < wave ? fail_run - fails : wave) ))
     fi
     for i in "${todo[@]:0:wave}"; do
+      [ -z "${r_host[i]}" ] || [ -z "$push_pid" ] || wait "$push_pid" 2>/dev/null   # a worker pick waits for the push
       start_item_launch "$i" "$d" &
       left[$!]=$i
     done
     round_wait
     round_mark launches
     for i in "${todo[@]:0:wave}"; do
-      rc=${rcs[i]}
       cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
-      start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
-      [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
+      start_round_one "$i" "${rcs[i]}" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
+      [ "${rcs[i]}" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
     done
     round_mark finish
     todo=("${todo[@]:wave}")
@@ -300,6 +298,7 @@ start_round_run() {
     for a in r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced; do unset "${a}[$i]"; done
   done
   pids=()
+  [ -z "$push_pid" ] || wait "$push_pid" 2>/dev/null   # the before push alone: a bare wait would reap a serving round's outer launches
   [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" "its worker's pull below reads each one"
   round_mark push_after
   for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" "$d/pull.$h" & pids+=("$!"); done
@@ -529,14 +528,14 @@ start_failed_end() {
 # and PICK_FULL is 1 when units alone held them all. The pick is the store op pick-item (fleet src/dispatch/pick.rs,
 # which says what holds an item and in what order); this shell reads what it reads from the pass's own state first:
 # the account room (acct_room, for the route of each item's harness), this machine's row, and its pace (SELF_PACE,
-# machine_why) when there are fleet workers to go to or on the trainee floor, the trainee lane and the cluster
+# machine_why) when there are fleet workers to go to, the trainee lane and the cluster
 # (load_gateway_down). Each held item gets its item_skip record (and a dry pass's "waits" line), and one OOM-killed here that no worker takes asks the human once (oom_ask, ar-11286).
 pick_item() {
   local SELF_PACE='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 PLACE_ITEM='' PICK_ITEMS=$1 workers rec it kind cause why f=() n
   workers=$(probed_workers)
   [ -z "$workers" ] && [ -z "${HOST_KIT[$FLEET_HOST]+x}" ] || acct_room || ACCT_RC=$?
   [ -n "${HOST_ROOM[$FLEET_HOST]+x}" ] || fill_own_row
-  [ -z "$workers" ] && [ "${TRAINEE_PASS:-0}" = 0 ] || SELF_PACE=$(machine_why)
+  [ -z "$workers" ] || SELF_PACE=$(machine_why)
   trainee_load; load_gateway_down   # here, not in the op's subshell, so the pass reads each once
   while IFS= read -r -d '' rec; do
     case $rec in
@@ -548,8 +547,7 @@ pick_item() {
       pick)
         for n in 1 2 3 4 5 6; do IFS= read -r -d '' rec && f+=("$rec"); done ;;
     esac
-  done < <(place_store pick-item --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" \
-    --floor "${TRAINEE_PASS:-0}${BATCH_PASS:-0}")
+  done < <(place_store pick-item --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H")
   [ "${#f[@]}" = 6 ] || f=(1 '' '' 'held: store pick-item failed, so no item can be picked' 0 '')   # fail closed: no whole pick record, no start
   PICKED=${f[1]} PLACE_HOST=${f[2]} PICK_WHY=${f[3]} PICK_FULL=${f[4]} PICK_RESERVED=${f[5]}
   return "${f[0]}"
@@ -595,9 +593,7 @@ start_item_prep() {
   # old, never an earlier pick's. ACCT_WHY names the closest account and why its verdict refuses, as in gate. ACCT_ROWS
   # is local, so a later gate reads afresh after this start.
   acct_room || ACCT_RC=$?
-  # A trainee floor start spends no account: an account it cannot read holds it only when claude-acct
-  # gave no answer at all, as then no source's room can be read either.
-  if [ "$ACCT_RC" = 2 ] && { [ "${TRAINEE_PASS:-0}" = 0 ] || [ -z "$ACCT_ROWS" ]; }; then
+  if [ "$ACCT_RC" = 2 ]; then
     settle BLOCKED "queue item $slug waits: account usage unreadable ($ACCT_WHY)"; item_skip "$it" usage; return 3
   fi
   # Today's verdict for an item no source could take, or no machine could place, skips it without asking model-lane
@@ -607,8 +603,7 @@ start_item_prep() {
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || PLACE_HOST=${r_host[i]} route_place "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
-    # The trainee floor's route reads only the floor's harness, so it leaves the flag as it is.
-    [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || route_store lane-cache "$slug" "$(( rrc == 2 ))" <<<"$cached"   # mechanism: the trainee floor's own mark
+    [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || route_store lane-cache "$slug" "$(( rrc == 2 ))" <<<"$cached"
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude "$(( room - n - START_PENDING - 1 ))" <<<"$pool")
     # A broken router is not a fact about the item: the next pass asks again.
@@ -632,10 +627,7 @@ start_item_prep() {
 prep_floor() {
   local it="$1"
   if [ "$harness" = claude ]; then
-    if [ "${BATCH_PASS:-0}" = 1 ]; then
-      floor=" on the trainee floor: a batch review of the waiting trainee diffs"
-      [ -z "$(jq -r '.pr_owner // ""' <<<"$it")" ] || floor=" on the trainee floor: the $(jq -r .pr_owner <<<"$it") session of a trainee's PR"
-    elif human_floor_open; then
+    if human_floor_open; then
       floor=" on the human floor, past the weekly pace: $([ "$(dispatch_store run-now-label <<<"$it")" = urgent ] && echo "urgent from the human" || echo "the human's ask")"
       [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || floor=" on the human floor, past the weekly pace: a ready phase of a plan the human approved"
     elif short_floor_open && [ "$ACCT_PAST_PACE" = 1 ]; then
@@ -644,11 +636,9 @@ prep_floor() {
   else
     if item_pinned "$it"; then floor=" on $harness ($ROUTE_MODEL), the harness it is pinned to"
     elif [ -n "$(harness_sandbox "$harness")" ] && direct_why "$it" "$harness" "$ROUTE_MODEL" "$verdict" >/dev/null; then floor=" on $harness ($ROUTE_MODEL), a direct run (model-lane promoted it for the class) it lands on CI with no review"
-    elif [ -n "$(harness_sandbox "$harness")" ]; then floor=" on $harness ($ROUTE_MODEL), a trainee run (lanes.yaml trainee:) a batch review lands or sends back"
+    elif [ -n "$(harness_sandbox "$harness")" ]; then floor=" on $harness ($ROUTE_MODEL), a trainee run (lanes.yaml trainee:) whose PR is reviewed before it lands"
     else floor=" on $harness ($ROUTE_MODEL), routed by model-lane"; fi
     [ "$ACCT_RC" = 0 ] || floor="$floor while $ACCT_WHY"
-    if [ "${TRAINEE_PASS:-0}" = 1 ]; then floor="$floor, on the trainee floor (lanes.yaml trainee:, a free slot)"; fi
-    if [ "${BATCH_PASS:-0}" = 1 ]; then floor="$floor, on the trainee floor: a batch review of the waiting trainee diffs"; fi
   fi
 }
 
@@ -685,9 +675,9 @@ start_item_done() {
     # The route is recorded beside the `agent:` the start set, so a requeued item routes again.
     [ "$harness" = claude ] || item_pinned "$PICKED" || agent-queue set "$slug" "routed=$harness" >/dev/null ||
       say "could not record routed=$harness on queue item $slug"
-    # A floor start: the claude chain above reached a floor branch (floor is set only there), or a trainee floor pass.
+    # A floor start: the claude chain above reached a floor branch (floor is set only there).
     PASS_STARTED=1 PASS_FLOOR=0 PASS_PACED=${r_paced[i]}
-    { [ "$harness" = claude ] && [ -n "$floor" ]; } || [ "${TRAINEE_PASS:-0}" = 1 ] || [ "${BATCH_PASS:-0}" = 1 ] && PASS_FLOOR=1
+    [ "$harness" != claude ] || [ -z "$floor" ] || PASS_FLOOR=1
     settle WORKED "started queue item $slug${PLACE_HOST:+ on $PLACE_HOST}$floor"
   elif [ "$(item_state "$slug")" != queued ]; then
     say "queue item $slug was started by another start"; return 4

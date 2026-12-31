@@ -477,6 +477,39 @@ fn a_runner_with_no_runs_says_no_run_in_14_days_not_an_error() {
 }
 
 #[test]
+fn a_runner_whose_conf_names_no_kind_has_no_run_or_stop() {
+    let ctl = |kind: &str| {
+        let r = Runner {
+            registry: Registry {
+                kind: kind.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let page = page(&r);
+        let found = parts(&page).iter().find_map(|p| match p {
+            Part::Ctl(c) => Some(c.ctl.to_string()),
+            _ => None,
+        });
+        found.unwrap()
+    };
+    assert_eq!(ctl(""), RELOAD_CTL);
+    assert_eq!(ctl("oneshot"), RUNNER_CTL);
+}
+
+#[test]
+fn an_off_runner_does_not_blame_its_conf() {
+    // The settings override turns a runner off too, whatever its conf says.
+    let r = Runner {
+        runner: "dream".into(),
+        state: "off".into(),
+        ..Default::default()
+    };
+    let s = text(&r);
+    assert!(s.contains("off") && !s.contains("in its conf"), "{s}");
+}
+
+#[test]
 fn a_lanes_instructions_come_last_kept_as_written() {
     assert!(!text(&runner()).contains("Instructions"));
     let r = Runner {
@@ -684,4 +717,35 @@ fn every_table_with_no_view_has_a_lead_so_a_phone_draws_it_as_cards() {
             t.id
         );
     }
+}
+
+#[test]
+fn an_intake_steps_id_and_the_row_it_became_open_the_task_page() {
+    let filed = Step {
+        verb: "filed".into(),
+        text: Shown::note("fix the thing"),
+        id: Some("ar-9".into()),
+        row: Some(Shown::name("fix the thing on the hub")),
+        ..Default::default()
+    };
+    let r = step_row(&filed, NOW);
+    let href = |run: &Run| run.href.clone();
+    assert_eq!(
+        href(&r.cells[1].more[0]).as_deref(),
+        Some("#projects/rows/ar-9")
+    );
+    assert_eq!(
+        href(&r.cells[3].more[0]).as_deref(),
+        Some("#projects/rows/ar-9")
+    );
+    let left = Step {
+        verb: "left".into(),
+        text: Shown::note("a line"),
+        row: Some(Shown::name("a row")),
+        ..Default::default()
+    };
+    assert!(
+        step_row(&left, NOW).cells[3].more[0].href.is_none(),
+        "no id links nothing"
+    );
 }

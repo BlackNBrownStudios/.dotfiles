@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # store-reviews: each product's store reviews, read from its project-map store targets. rbw and
-# curl are the store stubs (helpers/store.bash), the client .local/lib/store-auth.sh; this file
+# curl are the store stubs (helpers/store.bash), the client .local/lib/store-apps.sh with its credentials from `release-state creds`; this file
 # routes each review URL to its reply.
 
 setup() {

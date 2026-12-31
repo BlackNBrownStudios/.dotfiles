@@ -120,7 +120,7 @@ fn table(rows: &[&Row], view: Option<Summary>, cands: Result<&Candidates, &str>)
     }
 }
 
-/// A row's cells: its rank, project, id and title, how it would start (`Candidate::start_label`'s
+/// A row's cells: its rank, project, id and title (both opening the task's page), how it would start (`Candidate::start_label`'s
 /// words: auto in green, held in amber) carrying its board verbs, why, and each block (red on an
 /// urgent row).
 fn cells(r: &Row) -> Vec<Cell> {
@@ -134,6 +134,8 @@ fn cells(r: &Row) -> Vec<Cell> {
         Tone::Plain
     };
     let project = r.project.clone().unwrap_or_default();
+    // The key and task cells open the task's page.
+    let task = r.task_key().map(|k| Link::to(Kind::Row, k).href());
     let board = BoardAt {
         profile: r.profile.clone(),
         project: project.clone(),
@@ -154,8 +156,14 @@ fn cells(r: &Row) -> Vec<Cell> {
             href: (!project.is_empty()).then(|| Link::to(Kind::Project, &project).href()),
             ..Cell::new(&project)
         },
-        Cell::new(r.id.as_deref().unwrap_or("")),
-        Cell::new(r.title.full()),
+        Cell {
+            href: task.clone(),
+            ..Cell::new(r.id.as_deref().unwrap_or(""))
+        },
+        Cell {
+            href: task,
+            ..Cell::new(r.title.full())
+        },
         Cell {
             ctl: Some(Ctl {
                 board: Some(board),
@@ -186,5 +194,21 @@ mod tests {
         for c in table(&[], None, Err("unread")).cols {
             assert!(Row::COLUMNS.contains(&c.key), "{}", c.key);
         }
+    }
+
+    /// The key and task cells open the task's page; the other cells keep their own links.
+    #[test]
+    fn the_key_and_task_open_the_task_page() {
+        let r = Row {
+            id: Some("ar-6518".into()),
+            ..Row::default()
+        };
+        let c = cells(&r);
+        let page = Some("#projects/rows/ar-6518");
+        assert_eq!((c[2].href.as_deref(), c[3].href.as_deref()), (page, page));
+        assert!(
+            cells(&Row::default())[2].href.is_none(),
+            "a row with no key links nothing"
+        );
     }
 }

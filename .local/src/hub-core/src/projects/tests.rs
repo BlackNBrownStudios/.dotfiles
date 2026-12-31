@@ -1012,7 +1012,7 @@ fn the_summary_says_the_window_or_that_there_is_none() {
     );
     c.last_window = Some(LastWindow {
         version: "v0.0.0".into(),
-        line: Shown::note("delivered 3 of 4"),
+        line: "delivered 3 of 4".into(),
     });
     assert_eq!(
         summary(&c)[0],
@@ -1037,7 +1037,7 @@ fn the_summary_cuts_a_long_last_cut() {
         version: Some("v0.0.1".into()),
         last_window: Some(LastWindow {
             version: "v0.0.0".into(),
-            line: Shown::note("delivered 3 of 4 rows and the rest moved to the next window by hand after the review of the cut"),
+            line: "delivered 3 of 4 rows and the rest moved to the next window by hand after the review of the cut".into(),
         }),
         progress: prog(276, 314, 239),
         ..Card::default()

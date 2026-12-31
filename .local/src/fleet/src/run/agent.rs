@@ -132,7 +132,7 @@ pub(crate) fn enabled_check(name: &str) -> Result<(), Exit> {
     let paths = Paths::from_env(&checkout(
         &fleet_base::checkout::local().unwrap_or_default(),
     ));
-    let s = Settings::load(paths.clone()).unwrap_or_else(|_| Settings::empty(paths));
+    let s = Settings::load_or_empty(paths);
     let on = s.runner_enabled(name, &conf);
     let why = match on.as_str() {
         "no" => format!("{name} is off (runner.{name}.ENABLED=no); not calling. agentctl enable {name} turns it on"),

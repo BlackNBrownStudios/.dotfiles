@@ -542,7 +542,7 @@ fn the_pull_cut_names_the_timed_out_test_and_build_steps_and_no_checkout() {
     assert!(pull.ok());
     for line in [
         "The action 'Fast tier shard' has timed out after 10 minutes.",
-        "The action 'Notes bats (plan)' has timed out after 12 minutes.",
+        "The action 'Build notes and agent-panel' has timed out after 12 minutes.",
         "The action has timed out.",
     ] {
         assert!(pull.is_match(line), "{line}");

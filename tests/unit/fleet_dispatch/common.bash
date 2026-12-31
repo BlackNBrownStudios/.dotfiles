@@ -1262,7 +1262,7 @@ harness_sandboxed() {
 trainee_item() {
   trainee_repo "$SANDBOX/repos/game"
   sonnet_lane
-  export TRAINEE_LANE="{\"candidates\":[{\"harness\":\"$2\",\"model\":\"$3\"}],\"sizes\":[\"s\"],\"reviewer\":\"opus\",\"reviewer_model\":\"opus\"}"
+  export TRAINEE_LANE="{\"candidates\":[{\"harness\":\"$2\",\"model\":\"$3\"}],\"sizes\":[\"s\"]}"
   agent-queue set "$1" tags=tier1 size=s >/dev/null
 }
 
@@ -1352,11 +1352,11 @@ EOF
   stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
 }
 
-# worker <load cores ready mem% [conflict [notes]]> [place] [first] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
+# worker <load cores ready mem% [conflict [notes]]> [place] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer); ssh.wedge, a dest the run marks wedged after the probe answers.
-# first is its fleet_first, a YAML list such as "[trainee]"; harnesses its fleet_harnesses, such as "[ocfree]";
+# harnesses is its fleet_harnesses, a YAML list such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
 # WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
 # the 1 GiB guess); mem_slots <n> writes one with room for n; "" is an older worker with no mem verb.
@@ -1382,13 +1382,12 @@ all:
       hosts:
         razer-laptop:
           ${WORKER_AGENT_CPUS:+agent_cpus: $WORKER_AGENT_CPUS}
-          fleet_first: ${3:-[]}
-          fleet_harnesses: ${4:-[]}
+          fleet_harnesses: ${3:-[]}
           fleet_repos:
             - dest: "$SANDBOX/repos/game"
               repo: game
 EOF
-  printf '%s\n' "${5-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
+  printf '%s\n' "${4-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
   { tr ' ' '\n' <<<"$1"; echo mem; printf '%s\n' "${WORKER_MEM-mem 67108864 62914560 - - - 0}"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 [ ! -e "$NOTES_FIXTURE/ssh.rc" ] || { [ -e "$NOTES_FIXTURE/ssh.up" ] && [[ " $* " == *" $(cat "$NOTES_FIXTURE/ssh.up") "* ]]; } || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
@@ -1469,7 +1468,7 @@ trainee_ready() {
   harness_sandboxed gotrain
   trainee_repo "$SANDBOX/repos/game"
   srcs go:ok:0.1 codex:ok:5
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"]}'
 }
 
 # provider_hold_why <source> -- why the source takes no start (the provider-holds verb, under the map HARNESSES names); fails for none.

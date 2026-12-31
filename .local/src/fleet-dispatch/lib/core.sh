@@ -364,7 +364,7 @@ item_board_row() {
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
 # pass_queue -- the pass's one checked read of the runnable queue (next_items --sizes) into NEXT_QUEUED, read again only
-# once the queue changed under it: a start, a top-up, a promote or a filed trainee batch each unsets NEXT_QUEUED. rc 1 on a failed read,
+# once the queue changed under it: a start, a top-up or a promote each unsets NEXT_QUEUED. rc 1 on a failed read,
 # runnable's error on stderr and NEXT_QUEUED unset, so no caller reads a failed read as an empty queue.
 pass_queue() {
   [ -z "${NEXT_QUEUED+x}" ] || return 0
@@ -526,7 +526,6 @@ main() {
     start) shift; start_session "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; headroom_store headroom --kept-min "$DISPATCH_KEPT_MIN" -- "$@" ;;
-    trainee-pool) shift; cmd_trainee_pool "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;

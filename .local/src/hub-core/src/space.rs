@@ -287,7 +287,7 @@ mod tests {
     fn the_page_joins_only_this_projects_asks_and_queue_items() {
         let queue = r#"{"slug":"a-1","state":"running","project":"garden"}
 {"slug":"a-2","state":"queued","project":"other"}"#;
-        let store = crate::boards::TestAsks::new(
+        let store = crate::boards::test_asks(
             "space",
             "G1\tgarden\t\tpending\tquestion\tDig?\nO1\tother\t\tpending\tquestion\tSow?",
         );

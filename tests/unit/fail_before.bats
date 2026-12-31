@@ -387,8 +387,8 @@ print(" ".join(sorted(j for j, v in jobs.items() if "queue-bin-base" in (v.get("
   assert_output fail-before=true
   # The step reads the pull request's API, so it runs on that event alone, and fail-before on exactly its
   # answer: the gate passes that job's skip only when image did not ask for it, so any other skip
-  # condition would fail the gate. It waits on queue-bin's success only when it downloads fleet-bin, not on
-  # the fleet-bin-base path (ar-10176), and needs queue-bin-base, whose skip or failure leaves the base's
+  # condition would fail the gate. It waits on queue-bin's success when it downloads fleet-bin or, for a
+  # notes-flagged fix, test-bin, not on the fleet-bin-base path (ar-10176), and needs queue-bin-base, whose skip or failure leaves the base's
   # links dangling, which its verdict names.
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
@@ -396,7 +396,7 @@ print([s["if"] for s in jobs["image"]["steps"] if s.get("id") == "fix"][0])
 print(jobs["fail-before"]["if"])
 print(*sorted(jobs["fail-before"]["needs"]))' "$SRC/../.github/workflows/tests.yml"
   assert_line -n 0 "github.event_name == 'pull_request'"
-  assert_line -n 1 "\${{ !cancelled() && needs.image.result == 'success' && (needs.queue-bin.result == 'success' || needs.image.outputs.fail-before-base == 'true') && needs.image.outputs.fail-before == 'true' }}"
+  assert_line -n 1 "\${{ !cancelled() && needs.image.result == 'success' && (needs.queue-bin.result == 'success' || (needs.image.outputs.fail-before-base == 'true' && needs.image.outputs.fail-before-notes != 'true')) && needs.image.outputs.fail-before == 'true' }}"
   assert_line -n 2 'image queue-bin queue-bin-base'
 }
 
