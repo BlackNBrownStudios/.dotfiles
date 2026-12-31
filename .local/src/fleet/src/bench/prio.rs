@@ -18,8 +18,8 @@
 //! tags over minutes, so a row filed after its first tag was never asked.
 
 use super::events::row_source;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 /// The record lines origins reads; any other line cannot change it.

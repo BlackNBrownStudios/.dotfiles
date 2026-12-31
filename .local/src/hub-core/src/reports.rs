@@ -12,7 +12,6 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{self, Val};
-use crate::vocab::Level;
 use agent_core::fmt::counted;
 
 /// The archive days listed before the rest fold into "+N older days": the layout's fold.
@@ -125,7 +124,6 @@ impl table::Row for Row {
         ("digest", "a generated file, such as the briefing"),
         ("capture", "a note of your own, pasted or dictated"),
     ];
-    const TONES: &'static [(&'static str, Level)] = &[("needs you", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {

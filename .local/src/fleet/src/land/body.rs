@@ -448,7 +448,7 @@ pub fn steps(body: &str) -> Vec<String> {
 pub fn past_holds(body: &str, now: i64) -> Vec<String> {
     let past = |s: &String| {
         let (at, rest) = s.split_once('\x1f')?;
-        let when = crate::clock::local_epoch(at.strip_prefix("at:")?)?;
+        let when = fleet_base::clock::local_epoch(at.strip_prefix("at:")?)?;
         let step = rest.split_once('\x1f').map_or(rest, |(_, step)| step);
         (when <= now).then(|| format!("{at} {step}"))
     };
@@ -599,7 +599,7 @@ fn calls_watch(step: &str, watch: &str) -> bool {
 fn runs(step: &str, first: &str) -> bool {
     const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $2 in */*) exit 0 ;; esac && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
     let mut ask = Command::new("bash");
-    crate::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
+    fleet_base::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
         .is_ok_and(|o| o.status.success())
 }
 
@@ -918,7 +918,7 @@ mod tests {
     fn a_dated_hold_at_or_before_now_is_past_and_a_clock_hold_never_is() {
         let body = "After deploy: at:2026-12-23T04:30 fleet-bench models\nAfter deploy: at:2026-12-29T01:00 later\n\
                     After deploy: at:2026-12-28 today\nAfter deploy: at:04:30 nightly\nAfter deploy: plain\n";
-        let now = crate::clock::local_epoch("2026-12-28T12:00").unwrap();
+        let now = fleet_base::clock::local_epoch("2026-12-28T12:00").unwrap();
         assert_eq!(
             past_holds(body, now),
             [
@@ -926,7 +926,7 @@ mod tests {
                 "at:2026-12-28T00:00 today"
             ]
         );
-        let at = crate::clock::local_epoch("2026-12-29T01:00").unwrap();
+        let at = fleet_base::clock::local_epoch("2026-12-29T01:00").unwrap();
         assert_eq!(past_holds(body, at).len(), 3);
         assert_eq!(past_holds(body, at - 1).len(), 2);
     }

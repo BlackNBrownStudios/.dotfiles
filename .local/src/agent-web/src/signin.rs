@@ -481,14 +481,29 @@ pub(crate) async fn login_key(
     start_session(&s, &here, user, Some("key"), next)
 }
 
-pub(crate) async fn logout(State(s): State<Shared>, headers: HeaderMap) -> Response {
-    if let Some(id) = auth::cookie(cookie_header(&headers), auth::SESSION_COOKIE) {
-        s.sessions.revoke(id);
+pub(crate) async fn logout(
+    State(s): State<Shared>,
+    Extension(here): Extension<Here>,
+    headers: HeaderMap,
+) -> Response {
+    let saved = match auth::cookie(cookie_header(&headers), auth::SESSION_COOKIE) {
+        Some(id) => s.sessions.revoke(id),
+        None => Ok(()),
+    };
+    let clear = auth::clear_cookie(auth::SESSION_COOKIE);
+    if let Err(e) = saved {
+        eprintln!("agent-web: could not save the sign-out: {e:#}");
+        let msg = "Signed out here, but the sign-out was not saved: the session may work again after a restart.";
+        let mut r = denied(&s, &here, StatusCode::INTERNAL_SERVER_ERROR, msg, "/");
+        if let Ok(v) = clear.parse() {
+            r.headers_mut().insert(header::SET_COOKIE, v);
+        }
+        return r;
     }
     (
         StatusCode::SEE_OTHER,
         [
-            (header::SET_COOKIE, auth::clear_cookie(auth::SESSION_COOKIE)),
+            (header::SET_COOKIE, clear),
             (header::LOCATION, "/".to_string()),
         ],
     )

@@ -5,8 +5,8 @@
 //! file to it (`fleet_dispatch_run_types.bats`). Each fault is one line; none is a file a reader may use.
 
 use crate::ask::sys::{run, Opt};
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 
 /// The fields whose value must be one the schema lists under the same key.
 const ENUMS: [&str; 4] = ["kind", "liveness", "judged_by", "end_classifier"];
@@ -18,7 +18,7 @@ pub fn check(file: &str) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(file) else {
         return vec![format!("no profile file at {file}")];
     };
-    let Some(doc) = crate::json::parse(&text) else {
+    let Some(doc) = fleet_base::json::parse(&text) else {
         return vec![format!("{file} is not valid JSON")];
     };
     faults(&doc)
@@ -285,7 +285,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../../.config/fleet-dispatch/run-types.json"
         );
-        crate::json::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
+        fleet_base::json::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
     }
 
     fn with(edit: impl FnOnce(&mut Value)) -> Vec<String> {

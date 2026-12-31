@@ -9,7 +9,7 @@ load 'common'
 # An at: hours away returns as well (hc-2407, ar-12064). NEGATIVE CONTROLS: an item with no row a machine filer
 # files again when due (a hand add with none gets one filed, ar-12084), a red item, and one whose row another live
 # item shares stay queued.
-@test "reap: a queued item held on an at: goes back to its board row, however near; an item with a PR or one another item filed returns too; no row or red keeps it (ar-10197, ar-12145)" {
+@test "reap: a queued item held on an at: goes back to its board row, however near; an item with a PR, one another item filed or a red returns too; no row or a validate keeps it (ar-10197, ar-12145, ar-12801)" {
   project game beta "$SANDBOX/repos/game"
   # q <slug> <row id or -> [tags]
   q() {
@@ -25,6 +25,7 @@ load 'common'
   q owned gm-4 "at:$far"
   agent-queue set owned open_pr=o/game#4 >/dev/null
   q redi gm-5 "red at:$far"
+  q vali gm-8 "validate at:$far"
   q step gm-6 "at:$far"
   agent-queue set step from=item:later >/dev/null
   # return un-starts the row with no owner check, so a row another live item works stays (an ask-resume item on its asker's row).
@@ -37,9 +38,9 @@ load 'common'
   grep -q "reap: held item later returned to its board row (held until $far)" "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the at: return"
   grep -q "tag --add at/.* gm-2" "$NOTES_FIXTURE/calls.log" || fail "the at: row was not gated #at/"
   # by their absence first: the fail-before check reads a missing done file as a missing piece
-  for s in later soon owned step; do [ -z "$(qitem queued "$s")" ] || fail "$s stayed in the queue"; done
-  for s in later soon owned step; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
-  for s in norow redi shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  for s in later soon owned step redi; do [ -z "$(qitem queued "$s")" ] || fail "$s stayed in the queue"; done
+  for s in later soon owned step redi; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
+  for s in norow vali shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }
 
 

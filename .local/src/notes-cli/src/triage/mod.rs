@@ -5,7 +5,7 @@
 //! `--report`, `--change` and `apply` review the answers a `--dry-run` kept (intake.rs).
 //! Every write is a `notes` verb of this binary, under the runner's name, so the chain event log
 //! names the pass; the model call is `INBOX_TRIAGE_CMD` (agentctl-run) over a rendered template.
-//! How it all fits: notes-cli README, "Intake".
+//! How it all fits: notes-cli docs/intake.md.
 
 mod cache;
 mod intake;
@@ -397,7 +397,7 @@ impl Pass {
         }
         let mut verdict = if count > 0 { "WORKED" } else { "NOOP" };
         let mut summary = summary.to_string();
-        if rc == fleet::EX_TEMPFAIL {
+        if rc == fleet_base::EX_TEMPFAIL {
             if stop_word() == "off" {
                 if count == 0 {
                     self.say("the pass made no call: runner.inbox-triage.ENABLED is not yes");
@@ -440,7 +440,7 @@ impl Pass {
     fn verdict(&self, failed: bool) -> i32 {
         match (failed, self.budget_stop) {
             (true, _) => 1,
-            (_, stop) => i32::from(stop) * fleet::EX_TEMPFAIL,
+            (_, stop) => i32::from(stop) * fleet_base::EX_TEMPFAIL,
         }
     }
 
@@ -561,7 +561,7 @@ impl Pass {
             if r == capped() && size > 1 {
                 continue;
             }
-            if r == fleet::EX_TEMPFAIL {
+            if r == fleet_base::EX_TEMPFAIL {
                 return (failed, true);
             }
             failed |= r != 0;

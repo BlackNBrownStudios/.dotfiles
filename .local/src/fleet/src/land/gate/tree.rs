@@ -4,10 +4,10 @@ use std::process::{Command, Stdio};
 
 use super::ctx::{cut, git, git_for, git_ok, piped, run, text, word, Ctx};
 use super::{fail, item, Gate};
-use crate::json::{self, Value};
 use crate::land::body;
 use crate::land::plumb::lastline;
 use agent_core::sheet_rows;
+use fleet_base::json::{self, Value};
 
 /// shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A repo whose CI
 /// runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config: copies) gets its
@@ -109,7 +109,7 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
             ),
         );
     }
-    let past = body::past_holds(&c.body, crate::clock::now());
+    let past = body::past_holds(&c.body, fleet_base::clock::now());
     if !past.is_empty() {
         // gate: al-deploy-cmd-gate
         return fail(
@@ -329,7 +329,7 @@ fn on_base(onto: &str, rev: &str) -> Gate<bool> {
 mod tests {
     use super::*;
     use crate::land::gate::Stop;
-    use crate::test_util::calls::Script;
+    use fleet_base::test_util::calls::Script;
 
     /// ar-12004: a prose After deploy: line went in as a session item that took a slot; the gate refuses it before the
     /// checks, naming the word, and lets command lines, a fenced line and a placeholder through.

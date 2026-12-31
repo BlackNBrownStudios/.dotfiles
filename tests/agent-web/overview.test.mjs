@@ -22,7 +22,7 @@ const reads = [];
 let vitalsNow = null;
 let secsNow = null;
 let dirNow = null;
-const STRIP = ["Health", "Providers", "Needs you", "Inbox", "Projects", "Up next", "Running", "CI", "Done today"].map((label, i) => ({label: {text: label}, value: {text: String(i)}, sub: [], hue: "c-other", tone: i === 0 ? "bad" : "ok", href: "#" + (i === 0 ? "infra" : "flow")}));
+const STRIP = ["Health", "Providers", "Inbox", "Needs you", "Projects", "Up next", "Running", "CI", "Done today"].map((label, i) => ({label: {text: label}, value: {text: String(i)}, sub: [], hue: "c-other", tone: i === 0 ? "bad" : "ok", href: "#" + (i === 0 ? "infra" : "flow")}));
 const ctx = vm.createContext({
   console,
   document: doc,
