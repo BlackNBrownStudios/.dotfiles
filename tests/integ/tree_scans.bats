@@ -128,33 +128,42 @@ setup() {
 # (docs/architecture.md "Rust or bash" holds the rule; ar-8548, ar-10973, ar-10692). The verdict
 # lives in the file, so a port that deletes a file deletes its verdict and edits no shared doc.
 # It also prints each file of any size whose verdict is not `Bash: not agent system`, unless
-# <root>/tests/bash-allowed.list, the shrink-only list of today's agent-system bash, names it or it
-# is one of BASH_KEEP (ar-12984). The list holds paths, no counts: that a listed file does not grow is
-# tests/lint-port-ratchet.py rule 6, against the base, so a merge on main moves no queued PR's bar (ar-12511).
-# BASH_KEEP: the two files epic ar-8003 keeps as bash (plan harmonic-moth); its P16 caps their total.
-BASH_KEEP=(.local/bin/fleet-bootstrap .local/bin/work-deploy)
+# <root>/tests/bash-allowed.list, the shrink-only list of today's agent-system bash, names it; each listed
+# path with no tracked file (drop its line, or a new file could take the freed path); and BASH_BOOT, the
+# first-stage script plan harmonic-moth P2 adds, over BASH_BOOT_MAX code lines (ar-12984). The list holds
+# paths, no counts: that a listed file does not grow is tests/lint-port-ratchet.py rule 6, against the base,
+# so a merge on main moves no queued PR's bar (ar-12511).
+BASH_BOOT=.local/bin/fleet-bootstrap BASH_BOOT_MAX=40
 rust_or_bash_gaps() {
-  local root=$1 f n listed
+  local root=$1 f n listed tracked
   listed=$(grep -v '^#' "$root/tests/bash-allowed.list" 2>/dev/null | awk 'NF { print $1 }' || true)
-  listed+=$'\n'$(printf '%s\n' "${BASH_KEEP[@]}")
   # Symlinks (mode 120000) point at a file listed under its own path; a submodule (160000, gungan)
   # has its own repo.
-  git -C "$root" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
-    .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
-    while read -r f; do
-      # A tracked file the checkout left out (CI's sparse fonts) has no text to scan.
-      [ -f "$root/$f" ] || continue
-      [[ "$f" == *.sh ]] || grep -qE '^#!.*[/ ](ba)?sh( |$)' <<<"$(head -n 1 "$root/$f" | tr -d '\0')" || continue
-      echo "file:$f"
-      n=$(grep -c '^# Rust or bash: ' "$root/$f")
-      if [ "$n" = 0 ]; then echo "no verdict line: $f"
-      elif [ "$n" -gt 1 ]; then echo "$n verdict lines: $f"
-      elif ! grep -qE '^# Rust or bash: (Rust|Bash)[,:] .+ \| carried by: .+ \| system: [a-z-]+$' "$root/$f"; then
-        echo "malformed verdict line (Rust|Bash ... | carried by: ... | system: ...): $f"
-      elif ! grep -qE '^# Rust or bash: Bash: not agent system' "$root/$f" && ! grep -qxF -- "$f" <<<"$listed"; then
-        echo "agent-system bash not on tests/bash-allowed.list: $f"
-      fi
-    done
+  tracked=$(git -C "$root" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
+    .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }')
+  while read -r f; do
+    [ -n "$f" ] || continue
+    # A tracked file the checkout left out (CI's sparse fonts) has no text to scan.
+    [ -f "$root/$f" ] || continue
+    [[ "$f" == *.sh ]] || grep -qE '^#!.*[/ ](ba)?sh( |$)' <<<"$(head -n 1 "$root/$f" | tr -d '\0')" || continue
+    echo "file:$f"
+    n=$(grep -c '^# Rust or bash: ' "$root/$f")
+    if [ "$n" = 0 ]; then echo "no verdict line: $f"
+    elif [ "$n" -gt 1 ]; then echo "$n verdict lines: $f"
+    elif ! grep -qE '^# Rust or bash: (Rust|Bash)[,:] .+ \| carried by: .+ \| system: [a-z-]+$' "$root/$f"; then
+      echo "malformed verdict line (Rust|Bash ... | carried by: ... | system: ...): $f"
+    elif grep -qE '^# Rust or bash: Bash: not agent system' "$root/$f"; then :
+    elif [ "$f" = "$BASH_BOOT" ]; then
+      n=$(grep -cvE '^[[:space:]]*(#|$)' "$root/$f" || true)
+      [ "$n" -le "$BASH_BOOT_MAX" ] || echo "bash of $n code lines, over $BASH_BOOT_MAX for the first stage: $f"
+    elif ! grep -qxF -- "$f" <<<"$listed"; then
+      echo "agent-system bash not on tests/bash-allowed.list: $f"
+    fi
+  done <<<"$tracked"
+  while read -r f; do
+    [ -n "$f" ] || continue
+    grep -qxF -- "$f" <<<"$tracked" || echo "listed in tests/bash-allowed.list but no tracked file, drop its line: $f"
+  done <<<"$listed"
 }
 
 @test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
@@ -197,27 +206,35 @@ rust_or_bash_gaps() {
 }
 
 # The negative control: agent-system bash of one code line that the list does not name fails, whatever its
-# verdict says, and so does bootstrap; a tool outside the agent system, a listed file and a BASH_KEEP file pass,
-# however long, and a listed path that is gone leaves nothing to fix (ar-12984).
+# verdict says, and so does bootstrap; a tool outside the agent system and a listed file pass, however long;
+# a listed path with no file fails (a new file could take it); the first stage passes at its cap and fails
+# one line over (ar-12984).
 @test "the Rust or bash check fails agent-system bash of any size that is not on the list (ar-12984)" {
-  local fix="$BATS_TEST_TMPDIR/repo" d=.local/src/t/lib end='| carried by: stays | system: dispatch' f41
+  local fix="$BATS_TEST_TMPDIR/repo" d=.local/src/t/lib end='| carried by: stays | system: dispatch' f40 f41
   mkdir -p "$fix/$d" "$fix/tests" "$fix/.local/bin"
-  f41=$(printf 'x=%s\n' {1..41})
+  f40=$(printf 'x=%s\n' {1..40}) f41=$(printf 'x=%s\n' {1..41})
   printf '%s\n' 'x=1' "# Rust or bash: Bash: glue $end" >"$fix/$d/one.sh"
   printf '%s\n' 'x=1' "# Rust or bash: Rust, a later phase $end" >"$fix/$d/owed.sh"
   printf '%s\n' 'x=1' "# Rust or bash: Bash: bootstrap, runs before any binary $end" >"$fix/$d/boot.sh"
   printf '%s\n' "$f41" "# Rust or bash: Bash: not agent system (desktop) $end" >"$fix/$d/mine.sh"
   printf '%s\n' "$f41" "# Rust or bash: Bash: glue $end" >"$fix/$d/listed.sh"
-  printf '%s\n' '#!/usr/bin/env bash' "$f41" "# Rust or bash: Bash: bootstrap, first stage $end" >"$fix/.local/bin/fleet-bootstrap"
+  printf '%s\n' '#!/usr/bin/env bash' "$f40" '# a comment' '' "# Rust or bash: Bash: bootstrap, first stage $end" >"$fix/.local/bin/fleet-bootstrap"
   printf '%s\n' '# a comment' "$d/listed.sh" "$d/gone.sh" >"$fix/tests/bash-allowed.list"
   git -C "$fix" init -q -b main
   git -C "$fix" add -A
   run rust_or_bash_gaps "$fix"
   assert_success
+  assert_output --partial "file:.local/bin/fleet-bootstrap"
   assert_equal "$(grep -v '^file:' <<<"$output")" "agent-system bash not on tests/bash-allowed.list: $d/boot.sh
 agent-system bash not on tests/bash-allowed.list: $d/one.sh
-agent-system bash not on tests/bash-allowed.list: $d/owed.sh"
-  assert_output --partial "file:.local/bin/fleet-bootstrap"
+agent-system bash not on tests/bash-allowed.list: $d/owed.sh
+listed in tests/bash-allowed.list but no tracked file, drop its line: $d/gone.sh"
+  printf '%s\n' '#!/usr/bin/env bash' "$f41" "# Rust or bash: Bash: bootstrap, first stage $end" >"$fix/.local/bin/fleet-bootstrap"
+  printf '%s\n' "$d/listed.sh" >"$fix/tests/bash-allowed.list"
+  git -C "$fix" rm -qf "$d/one.sh" "$d/owed.sh" "$d/boot.sh"
+  run rust_or_bash_gaps "$fix"
+  assert_success
+  assert_equal "$(grep -v '^file:' <<<"$output")" "bash of 41 code lines, over 40 for the first stage: .local/bin/fleet-bootstrap"
 }
 
 # The list holds one path a line and no count (ar-12511): a count pinned there is a bar a merge on main can lower
