@@ -1106,27 +1106,8 @@ pub fn join(
         .ok();
     let fixes = fixes.map_err(|e| errors.push(e)).ok();
     let open = fixes.as_ref().map(|r| r.open.as_slice());
-
-    let mut firing = sentinel_rows(watches.as_deref(), open, now);
-    if infra_ok {
-        red_rows(infra, &mut firing, open, now);
-    }
-    match &infra.alertmanager {
-        Some(Ok(list)) => firing.extend(am_rows(list)),
-        Some(Err(e)) => errors.push(format!("alertmanager: {e}")),
-        None => {}
-    }
-    if let Err(e) = add_holds(&mut firing, holds, open, now) {
-        errors.push(format!("holds: {e}"));
-    }
-    firing.sort_by_cached_key(order);
-    firing.iter_mut().for_each(Alert::settle);
-
-    let mut history = ledger_rows(notify, now, &mut errors);
-    history.sort_by_key(|a| std::cmp::Reverse(a.at));
-    let history_older = history.len().saturating_sub(FOLD_ROWS);
-    history.truncate(FOLD_ROWS);
-
+    let firing = firing_rows(infra, watches.as_deref(), open, holds, now, &mut errors);
+    let (history, history_older) = history_rows(notify, now, &mut errors);
     let watches = watches.unwrap_or_default();
     let counts = Counts {
         history: history.len(),
@@ -1149,6 +1130,46 @@ pub fn join(
         errors: Shown::notes(errors),
         sessions: infra.sessions.clone(),
     }
+}
+
+/// Every firing row, from the sentinel watches, the red series, Alertmanager and the holds,
+/// in display order; a source that did not answer becomes an error.
+fn firing_rows(
+    infra: &Infra,
+    watches: Option<&[Watch]>,
+    open: Option<&[Red]>,
+    holds: Result<Vec<Hold>, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> Vec<Alert> {
+    let mut firing = sentinel_rows(watches, open, now);
+    if infra.ok {
+        red_rows(infra, &mut firing, open, now);
+    }
+    match &infra.alertmanager {
+        Some(Ok(list)) => firing.extend(am_rows(list)),
+        Some(Err(e)) => errors.push(format!("alertmanager: {e}")),
+        None => {}
+    }
+    if let Err(e) = add_holds(&mut firing, holds, open, now) {
+        errors.push(format!("holds: {e}"));
+    }
+    firing.sort_by_cached_key(order);
+    firing.iter_mut().for_each(Alert::settle);
+    firing
+}
+
+/// The notify ledger's rows, newest first, folded to `FOLD_ROWS`, with the count folded away.
+fn history_rows(
+    notify: Result<String, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> (Vec<Action>, usize) {
+    let mut history = ledger_rows(notify, now, errors);
+    history.sort_by_key(|a| std::cmp::Reverse(a.at));
+    let older = history.len().saturating_sub(FOLD_ROWS);
+    history.truncate(FOLD_ROWS);
+    (history, older)
 }
 
 /// Each inner tab's count needing a look, for its label.
