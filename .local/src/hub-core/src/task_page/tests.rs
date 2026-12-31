@@ -308,3 +308,23 @@ fn a_batch_items_cost_says_it_is_shared() {
         "$3.00 over 1 items, 0 sessions, 1 shared with other rows"
     );
 }
+
+#[test]
+fn the_page_carries_the_exact_write_target_and_the_boards_allowed_actions() {
+    for state in ["open", "doing", "done"] {
+        let mut value = open_row();
+        value["state"] = json!(state);
+        let page = read(&tools(value.clone()), "ar-7", NOW);
+        let row: Row = serde_json::from_value(value).unwrap();
+        assert_eq!(page.row.as_ref(), Some(&row));
+        assert_eq!(page.actions, row.actions());
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(wire["row"]["raw"], "x");
+        assert_eq!(wire["row"]["profile"], "p");
+        assert_eq!(wire["row"]["project"], "agent-runtime");
+        assert_eq!(wire["row"]["owner"], "agent");
+    }
+    let page = read(&tools(open_row()), "ar-404", NOW);
+    assert!(page.row.is_none());
+    assert!(page.actions.is_empty());
+}
