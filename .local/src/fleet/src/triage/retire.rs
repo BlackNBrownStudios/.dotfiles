@@ -182,6 +182,141 @@ fn runner_cleared(name: &str, verdicts: &str) -> bool {
     })
 }
 
+/// What a pass read that decides whether a row's red is gone.
+struct Reads<'a> {
+    live: HashSet<String>,
+    all_held: bool,
+    recent: Option<HashSet<String>>,
+    units_read: bool,
+    verdicts: String,
+    slugs: HashSet<&'a str>,
+}
+
+impl<'a> Reads<'a> {
+    fn new(c: &Ctx, s: &'a Snap, keys: String, held: &str) -> Reads<'a> {
+        let recur = crate::bench::native::conf::whole("BENCH_GUARD_RECUR")
+            .unwrap_or(0)
+            .max(0) as usize;
+        let recent = c.log.map(|lines| {
+            let kept = triage::logs(lines.as_bytes(), recur).recent(recur);
+            String::from_utf8_lossy(&kept)
+                .lines()
+                .map(str::to_string)
+                .collect()
+        });
+        let all_held = held.trim_end_matches('\n') == "*";
+        let mut keys = keys;
+        // with every alert held, a cause group's alert members are held too, whatever leads its row
+        if all_held {
+            for (_, k) in s.members.lines().filter_map(|l| l.split_once('\t')) {
+                if k.starts_with("check(alert): ") {
+                    keys.push_str(&format!("\n{k}"));
+                }
+            }
+        }
+        let sd = live::state_dir();
+        Reads {
+            live: format!("{}\n{keys}\n{held}\n", c.keys)
+                .to_lowercase()
+                .lines()
+                .map(str::to_string)
+                .collect(),
+            all_held,
+            recent,
+            units_read: live::failed_units().is_some(),
+            verdicts: if sd.as_os_str().is_empty() {
+                String::new()
+            } else {
+                live::runner_verdicts(&sd)
+            },
+            slugs: s.items.items().iter().map(|i| i.str_at("slug")).collect(),
+        }
+    }
+
+    /// Whether the kind-specific read says `key`'s fault is still there, or cannot be told this pass.
+    fn kind_holds(&self, s: &Snap, key: &str, raw: &str) -> bool {
+        if let Some(name) = key.strip_prefix("fix(logs): ") {
+            let runner = name.split(' ').next().unwrap_or("");
+            let Some(recent) = &self.recent else {
+                return true;
+            };
+            if !recent.contains(&format!("runner {runner}")) || recent.contains(key) {
+                return true;
+            }
+        }
+        if key.starts_with("fix(unit): ") && !self.units_read {
+            return true;
+        }
+        // unset means no red read this pass, so no check(red) row retires
+        if key.starts_with("check(red): ") && !s.red_read {
+            return true;
+        }
+        if let Some(name) = key
+            .strip_prefix("fix(runner): ")
+            .and_then(|rest| rest.split_once(' '))
+            .filter(|(n, after)| !n.is_empty() && after.starts_with("is"))
+            .map(|(n, _)| n)
+        {
+            if !runner_cleared(name, &self.verdicts) {
+                return true;
+            }
+        }
+        if key.starts_with("fix(hold): ") {
+            if !s.holds_read {
+                return true;
+            }
+            if key.starts_with("fix(hold): ci-") {
+                let merge = Ere::new(r"after cleanup merges? ([^ ]+) \(");
+                let named = merge
+                    .captures(raw)
+                    .and_then(|g| g.get(1).copied().flatten())
+                    .map(|(a, b)| &raw[a..b]);
+                if !named.is_some_and(|n| self.slugs.contains(n)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// Closes row `id` as recovered; whether it did.
+fn close(board: &str, scope: &str, id: &str, key: &str, t: i64) -> bool {
+    let proof = format!("run:fleet-bench-triage-{}", crate::clock::local_day(t));
+    let mut args = vec!["ptask", board];
+    if !scope.is_empty() {
+        args.extend(["--owner", scope]);
+    }
+    args.extend(["done", id, "--proof", proof.as_str()]);
+    let (rc, _, err) = upsert_run::call(&args, None);
+    eprint!("{err}");
+    if rc != 0 {
+        say(WRITER, &format!("retire: could not close {key}"));
+    }
+    rc == 0
+}
+
+/// The row's own key when it is one of this writer's, and a kind that closes on recovery.
+fn own_key(c: &Ctx, r: &Row) -> Option<String> {
+    // a cause is a key's only when it reads back as itself: another fleet-bench cause of the same shape is not
+    let key = Some(&r.origin)
+        .filter(|o| *o == WRITER)
+        .and_then(|_| reds::cause_key(&r.cause))
+        .filter(|k| crate::board_keys::key_cause(k).as_deref() == Some(r.cause.as_str()))?;
+    r.id()?;
+    // only these kinds close on recovery; a lesson row is retro's (src/triage/retro_run.rs retire)
+    const KINDS: [&str; 7] = [
+        "check(watch): ",
+        "check(alert): ",
+        "fix(hold): ",
+        "fix(logs): ",
+        "fix(unit): ",
+        "fix(runner): ",
+        "check(red): ",
+    ];
+    (KINDS.iter().any(|k| key.starts_with(k)) || c.routes.key_watch(&key).is_some()).then_some(key)
+}
+
 /// The row ids a key's recovery closes, and how many it closed (or would, dry).
 pub(super) fn retire(c: &Ctx, s: &Snap) -> u32 {
     if !Path::new(c.watch_state).is_dir() {
@@ -198,18 +333,7 @@ pub(super) fn retire(c: &Ctx, s: &Snap) -> u32 {
         return 0;
     }
     let t = s.t;
-    let recur = crate::bench::native::conf::whole("BENCH_GUARD_RECUR")
-        .unwrap_or(0)
-        .max(0) as usize;
-    let recent: Option<HashSet<String>> = c.log.map(|lines| {
-        let kept = triage::logs(lines.as_bytes(), recur).recent(recur);
-        String::from_utf8_lossy(&kept)
-            .lines()
-            .map(str::to_string)
-            .collect()
-    });
-    let units_read = live::failed_units().is_some();
-    let mut keys = match watch_keys(&s.watch) {
+    let keys = match watch_keys(&s.watch) {
         Ok(k) => k,
         Err(e) => {
             say(WRITER, &e);
@@ -217,125 +341,37 @@ pub(super) fn retire(c: &Ctx, s: &Snap) -> u32 {
         }
     };
     let held = reds::alerts_held(&c.routes.watches, t, !c.dry).unwrap_or_else(|_| "*".to_string());
-    let all_held = held.trim_end_matches('\n') == "*";
-    // with every alert held, a cause group's alert members are held too, whatever leads its row
-    if all_held {
-        for (_, k) in s.members.lines().filter_map(|l| l.split_once('\t')) {
-            if k.starts_with("check(alert): ") {
-                keys.push_str(&format!("\n{k}"));
-            }
-        }
-    }
-    let live: HashSet<String> = format!("{}\n{keys}\n{held}\n", c.keys)
-        .to_lowercase()
-        .lines()
-        .map(str::to_string)
-        .collect();
-    let slugs: HashSet<&str> = s.items.items().iter().map(|i| i.str_at("slug")).collect();
-    let sd = live::state_dir();
-    let verdicts = if sd.as_os_str().is_empty() {
-        String::new()
-    } else {
-        live::runner_verdicts(&sd)
-    };
-    let merge = Ere::new(r"after cleanup merges? ([^ ]+) \(");
+    let rd = Reads::new(c, s, keys, &held);
     let mut retired = 0;
     for (scope, r) in &s.board {
-        // a cause is a key's only when it reads back as itself: another fleet-bench cause of the same shape is not
-        let Some(key) = Some(&r.origin)
-            .filter(|o| *o == WRITER)
-            .and_then(|_| reds::cause_key(&r.cause))
-            .filter(|k| crate::board_keys::key_cause(k).as_deref() == Some(r.cause.as_str()))
-        else {
+        let Some(key) = own_key(c, r) else {
             continue;
         };
         let Some(id) = r.id() else { continue };
-        // only these kinds close on recovery; a lesson row is retro's (src/triage/retro_run.rs retire)
-        let kinds = [
-            "check(watch): ",
-            "check(alert): ",
-            "fix(hold): ",
-            "fix(logs): ",
-            "fix(unit): ",
-            "fix(runner): ",
-            "check(red): ",
-        ];
         let watch = c.routes.key_watch(&key);
-        if !kinds.iter().any(|k| key.starts_with(k)) && watch.is_none() {
-            continue;
-        }
         let scope = if scope == "-" { "" } else { scope.as_str() };
-        if live.contains(&key) || group_live(s, id, &live) {
+        if rd.live.contains(&key) || group_live(s, id, &rd.live) {
             continue;
         }
         // a watch row stays while red with no since, or until its watch reads OK past TRIAGE_CLEAR_HOLD
-        if let Some(n) = &watch {
-            if reds::watch_cleared_op(n, t) != Ok(0) {
-                continue;
-            }
+        if watch.is_some_and(|n| reds::watch_cleared_op(&n, t) != Ok(0)) {
+            continue;
         }
         // A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
         let raw = r.raw.as_str();
         let open = raw.starts_with("- [ ]")
             || (!scope.is_empty() && raw.starts_with("- [/]") && !family::in_hand(&s.items, raw));
-        if !open || (key.starts_with("check(alert): ") && all_held) {
-            continue;
-        }
-        if let Some(name) = key.strip_prefix("fix(logs): ") {
-            let runner = name.split(' ').next().unwrap_or("");
-            let Some(recent) = &recent else { continue };
-            if !recent.contains(&format!("runner {runner}")) || recent.contains(&key) {
-                continue;
-            }
-        }
-        if key.starts_with("fix(unit): ") && !units_read {
-            continue;
-        }
-        // unset means no red read this pass, so no check(red) row retires
-        if key.starts_with("check(red): ") && !s.red_read {
-            continue;
-        }
-        if let Some(name) = key
-            .strip_prefix("fix(runner): ")
-            .and_then(|rest| rest.split_once(' '))
-            .filter(|(n, after)| !n.is_empty() && after.starts_with("is"))
-            .map(|(n, _)| n)
+        if !open
+            || (key.starts_with("check(alert): ") && rd.all_held)
+            || rd.kind_holds(s, &key, raw)
         {
-            if !runner_cleared(name, &verdicts) {
-                continue;
-            }
-        }
-        if key.starts_with("fix(hold): ") {
-            if !s.holds_read {
-                continue;
-            }
-            if key.starts_with("fix(hold): ci-") {
-                let named = merge
-                    .captures(raw)
-                    .and_then(|g| g.get(1).copied().flatten())
-                    .map(|(a, b)| &raw[a..b]);
-                if !named.is_some_and(|n| slugs.contains(n)) {
-                    continue;
-                }
-            }
+            continue;
         }
         if c.dry {
             println!("retire: {key}");
             retired += 1;
-            continue;
-        }
-        let proof = format!("run:fleet-bench-triage-{}", crate::clock::local_day(t));
-        let mut args = vec!["ptask", c.board];
-        if !scope.is_empty() {
-            args.extend(["--owner", scope]);
-        }
-        args.extend(["done", id, "--proof", proof.as_str()]);
-        let (rc, _, err) = upsert_run::call(&args, None);
-        eprint!("{err}");
-        if rc == 0 {
+        } else if close(c.board, scope, id, &key, t) {
             retired += 1;
-        } else {
-            say(WRITER, &format!("retire: could not close {key}"));
         }
     }
     retired
