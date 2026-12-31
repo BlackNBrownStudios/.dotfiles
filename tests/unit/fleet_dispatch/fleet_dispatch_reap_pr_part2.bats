@@ -192,7 +192,7 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 333333333333, try 1 of 2)'
   fix_ended 4444444444444444444444444444444444444444 PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 444444444444, try 1 of 2)'
 }
 
