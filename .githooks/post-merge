@@ -35,8 +35,6 @@ set -euo pipefail
 
 # shellcheck source=../.local/lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "$0")")/../.local/lib/dotfiles-repos.sh"
-# shellcheck source=../.local/lib/gone-units.sh
-. "$(dirname "$(readlink -f "$0")")/../.local/lib/gone-units.sh"
 # Only the main checkout is stowed, so only a merge there acts; Git runs a hook at the toplevel,
 # so $PWD is it.
 [ "$PWD" -ef "$PUB" ] || exit 0
@@ -47,14 +45,17 @@ set -euo pipefail
 # so this fires on every pull. macOS has no systemctl, and a shell with no user manager (ssh without
 # linger) has nothing to reload.
 # environment.d is read on the same reload, so an edit to the manager's PATH reaches the next unit run.
-# A timer or path unit the merge deleted is stopped first, or the reload fails it (gone-units.sh); a
-# renamed one is a deletion of its old name, hence --no-renames.
+# A timer or path unit the merge deleted is stopped first, or the reload fails it (`dotfiles-deploy stop-gone`,
+# the checkout's own front, or $DOTFILES_DEPLOY as dotfiles-autopull reads it); a renamed one is a deletion
+# of its old name, hence --no-renames. A front that does not run is said, and the reload goes on.
 SYSTEMD_USER=".config/systemd/user"
 if ! git diff --quiet ORIG_HEAD HEAD -- "$SYSTEMD_USER" .config/environment.d 2>/dev/null \
   && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
-  while IFS= read -r gone; do
-    stop_gone_unit "$gone"
-  done < <(git diff --no-renames --diff-filter=D --name-only ORIG_HEAD HEAD -- "$SYSTEMD_USER")
+  mapfile -t gone < <(git diff --no-renames --diff-filter=D --name-only ORIG_HEAD HEAD -- "$SYSTEMD_USER")
+  if [ "${#gone[@]}" -gt 0 ]; then
+    "${DOTFILES_DEPLOY:-$PUB/.local/bin/dotfiles-deploy}" stop-gone "${gone[@]}" \
+      || echo "post-merge: dotfiles-deploy stop-gone failed; a deleted timer may read failed after the reload" >&2
+  fi
   echo "post-merge: $SYSTEMD_USER or .config/environment.d changed, reloading systemd --user"
   systemctl --user daemon-reload || echo "post-merge: daemon-reload failed; run it by hand" >&2
 fi
@@ -76,6 +77,19 @@ if ! git diff --quiet ORIG_HEAD HEAD -- "$SKETCHYBAR" 2>/dev/null \
   && command -v sketchybar >/dev/null && sketchybar --query bar >/dev/null 2>&1; then
   echo "post-merge: $SKETCHYBAR changed, reloading sketchybar"
   sketchybar --reload || echo "post-merge: sketchybar reload failed; run it by hand" >&2
+fi
+
+# Hyprland reloads as the pull writes a config file, before dotfiles-autopull links a file the pull
+# added, so a `require` of a new module fails, takes the binds of the file asking for it down, and is
+# not retried. So the new file is linked here and the config loaded once more. No Hyprland, no reload.
+HYPR=".config/hypr"
+if [ -n "$(git diff --no-renames --diff-filter=A --name-only ORIG_HEAD HEAD -- "$HYPR" 2>/dev/null)" ] \
+  && command -v hyprctl >/dev/null && hyprctl --instance 0 version >/dev/null 2>&1; then
+  echo "post-merge: $HYPR gained a file, linking it and reloading Hyprland"
+  # The deploy also fails for a path that has nothing to do with Hyprland, so the reload does not wait on it.
+  env -u GIT_DIR .local/bin/dotfiles-deploy --apply --missing >/dev/null \
+    || echo "post-merge: dotfiles-deploy --apply --missing failed; run it by hand" >&2
+  hyprctl --instance 0 reload >/dev/null || echo "post-merge: hyprctl reload failed; run it by hand" >&2
 fi
 
 # Codex reads a rendered copy of its hooks, not the stowed file, so a pulled hooks.json never reached it

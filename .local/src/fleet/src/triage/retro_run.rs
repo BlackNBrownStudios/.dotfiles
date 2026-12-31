@@ -7,7 +7,7 @@ use super::retro::{self, Effect, Guard};
 use super::{add, claim_write, closes, ledger, notes, run, upsert_run, WRITER};
 use crate::bench::native::{self, conf};
 use crate::bench::sources_read;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 fn effect() -> Result<Effect, String> {
     let flat = conf::get("BENCH_EFFECT_FLAT");
@@ -24,7 +24,7 @@ fn effect() -> Result<Effect, String> {
 /// The queue's done items from `from`, one value each; none after saying so when they do not read.
 fn done_items(from: i64) -> Vec<Value> {
     let mut argv = native::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
-    argv.extend(["--since".into(), crate::clock::local_day(from)]);
+    argv.extend(["--since".into(), fleet_base::clock::local_day(from)]);
     let (rc, text) = sources_read::read_cached(None, &argv);
     match (rc == 0).then(|| json::slurp(&text, "the done items")) {
         Some(Ok(vs)) => vs
@@ -35,7 +35,7 @@ fn done_items(from: i64) -> Vec<Value> {
             })
             .collect(),
         _ => {
-            crate::call::say(WRITER, "retro: the queue's done items are unreadable, so a row close's PR keeps its bare number");
+            fleet_base::call::say(WRITER, "retro: the queue's done items are unreadable, so a row close's PR keeps its bare number");
             Vec::new()
         }
     }
@@ -50,14 +50,14 @@ fn check(e: &Effect) -> Result<Result<String, String>, String> {
         return Ok(Err("no live improvement claim".into()));
     }
     let log = closes(&claims).map_err(|why| {
-        crate::call::say(WRITER, &format!("retro: {why}"));
+        fleet_base::call::say(WRITER, &format!("retro: {why}"));
         "notes log unreadable"
     })?;
     let k = native::kpi_now(e.now).ok_or("kpi unreadable")?;
     let items = done_items(retro::items_from(&claims, e.now));
     let days = conf::get("BENCH_EFFECT_DAYS");
     let verdicts = retro::verdicts(&claims, &log, &items, &k, e).map_err(|why| {
-        crate::call::say(WRITER, &format!("retro: {why}"));
+        fleet_base::call::say(WRITER, &format!("retro: {why}"));
         "notes log unreadable"
     })?;
     for v in &verdicts {
@@ -85,7 +85,7 @@ fn check(e: &Effect) -> Result<Result<String, String>, String> {
         ledger::append(v)?;
         if let Some(id) = id {
             if let Err(why) = claim_write(&id, &retro::cause_claim(v)) {
-                crate::call::say(WRITER, &format!("retro: {why}"));
+                fleet_base::call::say(WRITER, &format!("retro: {why}"));
             }
         }
     }
@@ -139,14 +139,14 @@ fn retire(guards: &[Guard], part: bool, e: &Effect) {
             .filter_map(|g| crate::board_keys::key_cause(&g.key))
             .collect();
         if !retire_within("check.lesson:", &keep) {
-            crate::call::say(
+            fleet_base::call::say(
                 WRITER,
                 "retro: the cleared lesson rows were not all retired",
             );
         }
     }
     let (Some(k), Ok(lines)) = (native::kpi_now(e.now), ledger::read()) else {
-        crate::call::say(
+        fleet_base::call::say(
             WRITER,
             "retro: kpi or the effect ledger unreadable, so no kpi row retires",
         );
@@ -157,7 +157,7 @@ fn retire(guards: &[Guard], part: bool, e: &Effect) {
         .filter(|v| v.str_at("type") == "verdict" && v.str_at("verdict") == "regressed")
         .collect();
     if !retire_within("kpi:", &retro::kpi_keep(&regressed, &k, e.flat)) {
-        crate::call::say(WRITER, "retro: the cleared kpi rows were not all retired");
+        fleet_base::call::say(WRITER, "retro: the cleared kpi rows were not all retired");
     }
 }
 
@@ -169,7 +169,7 @@ fn file(guards: &[Guard], unread: bool, e: &Effect, line: &str, part: &str) -> i
     let ctx = match upsert_run::Ctx::from_env(String::new()) {
         Ok(c) => c,
         Err(why) => {
-            crate::call::say(WRITER, &format!("retro: {why}"));
+            fleet_base::call::say(WRITER, &format!("retro: {why}"));
             native::outcome("FAILED", &why);
             return 1;
         }
@@ -186,14 +186,14 @@ pub fn verb(_args: &[String]) -> i32 {
     let e = match effect() {
         Ok(e) => e,
         Err(why) => {
-            crate::call::say(WRITER, &format!("retro: {why}"));
+            fleet_base::call::say(WRITER, &format!("retro: {why}"));
             native::outcome("FAILED", &why);
             return 1;
         }
     };
     let (line, mut why) = match check(&e) {
         Ok(Ok(line)) => {
-            crate::call::say(WRITER, &line);
+            fleet_base::call::say(WRITER, &line);
             (line, Vec::new())
         }
         Ok(Err(why)) => (String::new(), vec![why]),
@@ -229,7 +229,7 @@ pub fn verb(_args: &[String]) -> i32 {
             native::outcome("WORKED", &words);
             return 0;
         }
-        crate::call::say(WRITER, &why.join(" "));
+        fleet_base::call::say(WRITER, &why.join(" "));
         native::outcome("NOOP", &why.join(";"));
         return 0;
     }

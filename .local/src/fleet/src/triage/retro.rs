@@ -3,7 +3,7 @@
 //! find-the-cause row stays open (retro_retire). retro_run.rs reads the stores and writes the rows.
 
 use crate::bench::kpi::moved;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// What a verdict compares: the clock, the days a close waits before its KPI is read
 /// (BENCH_EFFECT_DAYS) and the relative move inside which a KPI is flat (BENCH_EFFECT_FLAT).
@@ -76,7 +76,7 @@ fn last_close(
         })
         .map(|l| {
             let ts = l.str_at("ts");
-            let at = crate::clock::epoch(ts)
+            let at = fleet_base::clock::epoch(ts)
                 .ok_or_else(|| format!("a close's ts {ts:?} is not a time"))?;
             let pr = match slug {
                 Some(_) => json::truthy_or_null(l.at("pr")),
@@ -236,7 +236,7 @@ fn cell(v: &Value) -> String {
 /// Whether `v` is at least `min` in jq's order (a string is above every number).
 /// The first 8 hex digits of the text's sha1, the hash a guard key carries.
 fn hash8(text: &str) -> String {
-    crate::sha1::hex(text.as_bytes())[..8].to_string()
+    fleet_base::sha1::hex(text.as_bytes())[..8].to_string()
 }
 
 /// `#high` at twice the floor (jq's order, so a string count is past any floor), else `#low`.

@@ -6,7 +6,7 @@
 //! - `board-upsert` and the board ops beside it (upsert_run.rs OPS): fleet-triage (src/triage/mod.rs).
 
 use super::io::Cache;
-use crate::call::Call;
+use fleet_base::call::Call;
 
 /// The op's exit code, or None for an op that is not one of these.
 pub fn answer(c: &Call) -> Option<i32> {

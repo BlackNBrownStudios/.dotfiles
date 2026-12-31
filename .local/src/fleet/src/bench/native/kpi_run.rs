@@ -6,9 +6,9 @@
 use super::io::{self, Cache, Temp};
 use super::{chain_verbs, conf, kept_run, ledger_run, models_run, reads};
 use crate::bench::{kpi, prom, sources_read};
-use crate::call::strs;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 const USAGE: &str =
     "usage: fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]";
@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn pool_reads_names_a_classes_file_that_does_not_read() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("BENCH_CLASSES", "/nonexistent/classes.json");
         assert_eq!(pool_reads(0), "\"classes.json\"\n");
     }

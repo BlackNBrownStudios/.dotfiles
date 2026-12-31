@@ -1,5 +1,5 @@
 use super::retro::{self, Effect, Guard};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 const DAY: i64 = 86400;
 const NOW: i64 = 100 * DAY;
@@ -21,7 +21,7 @@ fn effect() -> Effect {
 }
 
 fn ago(days: i64) -> String {
-    crate::clock::utc_iso(NOW - days * DAY)
+    fleet_base::clock::utc_iso(NOW - days * DAY)
 }
 
 fn kpis() -> Value {

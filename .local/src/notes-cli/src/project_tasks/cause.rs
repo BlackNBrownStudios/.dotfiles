@@ -1,7 +1,7 @@
 //! A machine-filed row's cause: the stable key of the fault it is about, in the row's marker
 //! (`<!-- id:ar-142 cause:<id> origin:<writer> -->`), where no title edit reaches it. `ptask add
 //! --cause` stamps it, intake twins a row by it before its title, and `ptask retire` closes the
-//! rows of one writer whose cause left that writer's live set (README "The task row", cause).
+//! rows of one writer whose cause left that writer's live set (notes-cli docs/board.md, "The task row", cause).
 
 use super::*;
 use crate::admission;

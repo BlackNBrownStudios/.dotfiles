@@ -56,7 +56,7 @@ fn other_servers() -> Vec<String> {
 fn tmux_out(server: Option<&str>, args: &[&str]) -> String {
     let mut c = tmux(server);
     c.args(args);
-    crate::output(&mut c)
+    fleet_base::output(&mut c)
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -82,7 +82,7 @@ fn has_session(server: Option<&str>, name: &str) -> bool {
     let mut c = tmux(server);
     c.args(["has-session", "-t", &format!("={name}")])
         .stdout(Stdio::null());
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// The server a live session named `name` is on, None when there is none.
@@ -160,7 +160,7 @@ pub fn await_exit(pids: &[String]) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
 }
 
 /// Ask the orphans in `path` to exit, once [`reap_reason`] has passed. False, with a warning, when
@@ -176,7 +176,7 @@ pub fn end_orphans(path: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
     await_exit(&pids);
     if orphans_inside(path).is_empty() {
         return true;
@@ -366,7 +366,9 @@ pub fn idle_prompt(path: &str) -> Option<(String, Vec<String>)> {
         "-F",
         "#{pane_id}|#{pane_dead}|#{pane_pid}|#{session_attached}|#{window_activity}|#{session_last_attached}|#{pane_current_command}",
     ]);
-    let out = crate::output(&mut c).ok().filter(|o| o.status.success())?;
+    let out = fleet_base::output(&mut c)
+        .ok()
+        .filter(|o| o.status.success())?;
     let rows = String::from_utf8_lossy(&out.stdout).into_owned();
     if rows.trim().is_empty() {
         return None;
@@ -421,7 +423,7 @@ fn has_child(pid: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(&mut c).map_or(true, |s| s.success())
+    fleet_base::status(&mut c).map_or(true, |s| s.success())
 }
 
 /// The reason of a git lock on linked worktree `path` that is not wt's own hold; None when it has no
@@ -513,7 +515,7 @@ mod tests {
 
     #[test]
     fn a_park_counts_only_for_its_own_pane() {
-        let tmp = crate::test_util::Scratch::new("wt-parked");
+        let tmp = fleet_base::test_util::Scratch::new("wt-parked");
         let root = tmp.0.as_path();
         fs::write(root.join("s"), "pane=%3\nacct=a\n").unwrap();
         fs::write(root.join("t:%5"), "pane=%5\n").unwrap();

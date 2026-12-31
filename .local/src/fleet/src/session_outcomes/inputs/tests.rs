@@ -1,7 +1,7 @@
 use super::prs::Merged;
 use super::prs::{clones, index, mapped};
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 
 fn v(s: &str) -> Value {
     json::parse(s).unwrap_or_else(|| panic!("not JSON: {s}"))

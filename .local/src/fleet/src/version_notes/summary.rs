@@ -124,8 +124,8 @@ fn root_of(profile: &str, project: &str) -> Option<String> {
     let want = project.to_lowercase();
     projects(profile)
         .lines()
-        .find(|l| crate::field(l, 0).to_lowercase() == want)
-        .map(|l| crate::field(l, 1))
+        .find(|l| fleet_base::field(l, 0).to_lowercase() == want)
+        .map(|l| fleet_base::field(l, 1))
         .filter(|s| !s.is_empty())
         .map(dir_of)
 }
@@ -176,7 +176,7 @@ fn backfill_all(reg: &Registry, o: &Opts) -> bool {
             continue;
         }
         for row in projects(profile).lines() {
-            let name = crate::field(row, 0);
+            let name = fleet_base::field(row, 0);
             if !name.is_empty() {
                 ok &= backfill_project(reg, o, profile, name);
             }
@@ -265,7 +265,7 @@ fn summary_of(reply: &str) -> Option<String> {
 /// The reply of `<run> --agent <agent> -p` to `input` on stdin (past ARG_MAX, #264); None when it
 /// fails. Its stderr is the caller's.
 fn call_agent(run: &str, agent: &str, input: &str) -> Option<String> {
-    let mut child = crate::spawn(
+    let mut child = fleet_base::spawn(
         Command::new(run)
             .args(["--agent", agent, "-p"])
             .stdin(Stdio::piped())

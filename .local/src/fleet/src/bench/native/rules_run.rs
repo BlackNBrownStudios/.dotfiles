@@ -38,9 +38,9 @@
 
 use super::{conf, gate_rows, io, rules_changed, rules_gates};
 use crate::bench::{board, rules, rules_source};
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::Path;
@@ -147,7 +147,7 @@ impl Measures {
             },
             None => Stdio::null(),
         };
-        match crate::output(
+        match fleet_base::output(
             Command::new("timeout")
                 .args([&self.timeout, "bash", "-c", cmd])
                 .stdin(stdin),
@@ -375,7 +375,7 @@ pub(super) fn verb(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn an_enforcer_must_name_a_check_that_is_there() {
