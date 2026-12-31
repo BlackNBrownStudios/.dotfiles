@@ -382,7 +382,7 @@ pub fn members(feed: &Value) -> Vec<(String, String)> {
 
 /// What a board upsert did: board_upsert's UPSERT_* counts, the keys a live item or an open row
 /// holds, and the keys whose write failed.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub added: u32,
     pub edited: u32,

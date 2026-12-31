@@ -315,8 +315,8 @@ def head_texts(root, files, whole):
         full = os.path.join(root, path) if whole else path
         if path.endswith(".md"):
             continue
-        # A link is counted at its target when that is scanned too (.local/bin/fleet-triage is
-        # .local/src/fleet-triage/fleet-triage); one pointing elsewhere is read through.
+        # A link is counted at its target when that is scanned too (a split tool's .local/bin link is
+        # its .local/src/<tool>/<tool> entry); one pointing elsewhere is read through.
         if os.path.islink(full) and os.path.relpath(os.path.realpath(full), root) in tracked:
             continue
         try:

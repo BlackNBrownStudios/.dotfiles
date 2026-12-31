@@ -29,8 +29,14 @@ use crate::bench::routes;
 use crate::call::Call;
 use std::path::PathBuf;
 
-pub use gather::{landed_verb, reds_verb, skills_verb};
-pub use hold::{ci_moved, commit_paths, Ledger};
+pub use gather::{cause_key, landed_verb, reds_verb, skills_verb};
+pub use hold::{ci_moved, commit_paths, reds as hold_reds, Ledger};
+pub use settle::{alerts_held, watch_cleared_op};
+
+/// The queue items of the last REDS_DAYS, read once for a triage pass (`reds-queue`).
+pub fn queue(now: i64) -> Result<Vec<crate::json::Value>, String> {
+    gather::queue_items(&io::Cache::open()?, now)
+}
 
 /// A routes setting (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, ...) as this run's environment gives it.
 pub(super) fn set(name: &str) -> String {

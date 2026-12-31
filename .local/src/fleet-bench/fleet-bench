@@ -260,7 +260,7 @@ BENCH_BIN=$SPLIT_BIN
 # shellcheck source=../lib/origin-repo.sh
 . "$BENCH_BIN/../lib/origin-repo.sh"   # forge_canonical, for the matrix
 # shellcheck source=../lib/board-keys.sh
-. "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
+. "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys the triage retire pass (src/triage/retire.rs) closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
 . "$BENCH_BIN/../lib/triage-routes.sh"   # triage_queues, triage_queued_rows: whether a routed red is queued
 # shellcheck source=../lib/sentinel-watch.sh
@@ -296,7 +296,6 @@ TRIAGE_FIX_DAYS=7           # triage: the window a cause's fix items are counted
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to
 TRIAGE_CAUSE_BACKS=2        # triage: closes of a red's family it came back after in TRIAGE_FIX_DAYS make it a loop: one cause item, then spent with one ask; reds prints the loops
-: "${TRIAGE_ASK_CMD:=agent-ask}"   # triage: posts the one ask a spent cause gets, and cancels it once the cause leaves
 : "${TRIAGE_HELD_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held}"   # triage: the ask of each cause that left the spent set, cause TAB ask id TAB epoch it left, kept TRIAGE_FIX_DAYS
 TRIAGE_ASK_HOLD_SEC=86400   # triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel (ar-6233)
 : "${REDS_DAYS:=7}"                 # reds: days of red fixes the report and its KPIs read
@@ -305,9 +304,6 @@ REDS_ETA_SAMPLES=5          # reds: merged fixes in the window before a fix in h
 : "${TRIAGE_ITEMS_CMD:=queue_view --state all}"   # triage: given --since <date>
 : "${TRIAGE_RED_CMD:=bench_red_items}"    # triage: given the epoch, the cc:red_now items that stayed red
 : "${TRIAGE_RED_SINCE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since}"   # triage: when each cc:red_now item went red, item TAB first seen TAB gone (0 while listed), rewritten by each triage pass that files (not --dry-run) and read its reds
-: "${TRIAGE_NOTIFY_CMD:=agent-notify}"   # triage: pages a human route once, when its row lands
-: "${TRIAGE_PROMOTE_CMD:=fleet-dispatch promote}"   # triage: queue one board row as it stands
-export TRIAGE_ASK_CMD TRIAGE_NOTIFY_CMD TRIAGE_PROMOTE_CMD   # triage's Rust ops (fleet-bench store triage-*) run these three, and this entry is their one default
 TRIAGE_WATCH_AFTER=1800      # triage: seconds a watch must stay TRIP before it is a row and a red item: two dispatch passes, so its owner runs the hour it trips (human, 2026-11-10, ar-1531)
 TRIAGE_PROVES_MAX=86400     # triage: the latest a red fix's proves_at (agent-queue set) counts, after the item closed (ar-4215), TRIAGE_PROVES_DAYS when the close stamped its CronJob's next run beside it (proves_run, ar-10954); its cause is held TRIAGE_WATCH_AFTER past it
 TRIAGE_PROVES_DAYS=35       # triage, days back a closed fix still waiting on its CronJob's run is read, and the latest its proves_at counts: a monthly job's longest wait, with room for its run
@@ -365,7 +361,7 @@ def hm: if . == null then "-" else strflocaltime("%a %H:%M") end;
 def round1: . * 10 | round / 10;
 def ep: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) end;   # a queue or gh time
 def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
-def hold_key: "fix(hold): \(.name) went red";   # the hold rows of fleet-triage (lib/triage.sh); the native reds (src/bench/native/reds) build the same key
+def hold_key: "fix(hold): \(.name) went red";   # the hold rows of fleet-triage (src/triage/pass.rs); the native reds (src/bench/native/reds) build the same key
 # landed, rated: the stamped outcome of a done item (agent-queue, fleet src/queue/outcome.rs); rated is what a landed rate is over
 # landed, rated, sids and ep have a copy in src/bench/items.rs, which skills and landed read until models is ported.
 def landed: .outcome == "landed";

@@ -520,7 +520,12 @@ pub fn run(
 /// detail line of an open fleet-bench row, from one `notes board --json --id` read. Err when that
 /// read fails, so a caller keeps what it cannot read.
 fn members(rows: &str) -> Result<String, String> {
-    let ids: Vec<String> = upsert::key_lines(rows)
+    members_of(&upsert::key_lines(rows))
+}
+
+/// board_members of rows already read.
+pub(super) fn members_of(rows: &[Row]) -> Result<String, String> {
+    let ids: Vec<String> = rows
         .iter()
         .filter(|r| r.origin == WRITER)
         .filter_map(|r| r.id().map(str::to_string))

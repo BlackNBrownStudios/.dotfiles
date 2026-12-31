@@ -1,8 +1,8 @@
 //! fleet-triage's native verbs and the store ops its bash calls. `improve` names one KPI past its
 //! threshold at a time, with a check written first: improve [--json] | file <kpi> <text> | claim
 //! <kpi> <ar-N|item:slug> | list [--json]. `retro` gives each claim whose PR landed its verdict and
-//! keeps the lesson guard rows (retro_run.rs). The bash entry keeps triage until its phases port it;
-//! it files its rows through the ops here:
+//! keeps the lesson guard rows (retro_run.rs); `triage` is one pass over what is red (pass.rs, retire.rs).
+//! fleet-triage has no bash entry: `cli` is its main. Bash callers of fleet-bench's store call the ops here:
 //!
 //! - `board-upsert`: files the rows on stdin (upsert_run::run; TRIAGE_MEMBERS, board_members' lines,
 //!   in the environment) and prints what it did, one JSON object; exit 1 when the board cannot be read,
@@ -15,8 +15,8 @@
 //! - `upsert-rowless -- <kind> <raw> <key>`: says a tripped alarm with no row, given the object.
 //!
 //! A triage pass's causes, rows and red fixes (promote_run.rs; each takes its rows on stdin as
-//! routed_rows prints them, and the pass's TRIAGE_MEMBERS, UPSERT_STATE, TRIAGE_LOG_READ and
-//! TRIAGE_LOG_LINES and BENCH_READ_CACHE in the environment):
+//! routed_rows prints them, and the pass's TRIAGE_MEMBERS, UPSERT_STATE and BENCH_READ_CACHE in the
+//! environment):
 //!
 //! - `triage-filed`: the rows the agent board takes.
 //! - `triage-group`: one row per cause group, its members joined.
@@ -36,7 +36,9 @@ mod asks;
 mod family;
 mod improve;
 mod ledger;
+mod pass;
 mod promote_run;
+mod retire;
 mod retro;
 mod retro_run;
 #[cfg(test)]
@@ -48,6 +50,7 @@ mod upsert_run;
 #[cfg(test)]
 mod upsert_tests;
 
+pub use pass::cli;
 pub use retro_run::verb as retro;
 
 use crate::bench::native::{self, conf};
@@ -320,18 +323,20 @@ pub fn verb(args: &[String]) -> i32 {
 /// The op's exit code, or None for an op that is not one of these.
 /// The op's exit code, or None for an op that is not one of these.
 pub fn op(c: &Call) -> Option<i32> {
-    upsert_run::OPS.contains(&c.op.as_str()).then(|| {
-        upsert_run::op(c).unwrap_or_else(|e| {
-            eprintln!("fleet-bench: store: {e}");
-            1
-        })
-    })
-    .or_else(|| {
-        promote_run::OPS.contains(&c.op.as_str()).then(|| {
-            promote_run::op(c).unwrap_or_else(|e| {
+    upsert_run::OPS
+        .contains(&c.op.as_str())
+        .then(|| {
+            upsert_run::op(c).unwrap_or_else(|e| {
                 eprintln!("fleet-bench: store: {e}");
                 1
             })
         })
-    })
+        .or_else(|| {
+            promote_run::OPS.contains(&c.op.as_str()).then(|| {
+                promote_run::op(c).unwrap_or_else(|e| {
+                    eprintln!("fleet-bench: store: {e}");
+                    1
+                })
+            })
+        })
 }

@@ -10,7 +10,7 @@ use crate::{acct, queue};
 use agent_core::forge::pr_ref;
 
 /// A task's size and the dollars one queue item of it may spend before its session is parked: by
-/// row_size_set's one size, and an xl or unsized item gets the unsized budget, having none of its own.
+/// row_tags::size's one size, and an xl or unsized item gets the unsized budget, having none of its own.
 pub fn size_of(task: &str) -> (&'static str, u32) {
     match crate::row_tags::tag_of(task, "size")
         .to_ascii_lowercase()

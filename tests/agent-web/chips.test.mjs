@@ -23,7 +23,7 @@ const WAYBAR = ".config/waybar/";
 const TMUX = ".local/src/tmux/";
 const BINS = [".local/bin/agent-mqtt-publish", ".local/src/fleet-bench/fleet-bench"];
 // A split tool's entry is .local/src/<tool>/<tool>, which its .local/bin link (or its Rust front) runs; its functions live in its lib/ folder.
-const LIBS = [".local/src/fleet-bench/lib/", ".local/src/fleet-triage/lib/"];
+const LIBS = [".local/src/fleet-bench/lib/"];
 const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/README.md`;
 
 const SITE =
