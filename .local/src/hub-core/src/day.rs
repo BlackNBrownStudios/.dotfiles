@@ -90,15 +90,16 @@ fn weekday(date: &str) -> String {
         .map_or(date.to_string(), |d| d.format("%a %Y-%m-%d").to_string())
 }
 
-/// The tiles, the bench's headline, the fleet's counts and its holds.
+/// The tiles, the bench's headline, then the fleet's counts and its holds as tiles.
 fn figures(rec: &Value, now: i64) -> Vec<Part> {
     let mut out = vec![tiles(rec, now)];
+    // The bench's headline is a sentence, so it reads at body size, never as a caption.
     out.extend(Part::lines(
         [rec["bench"]["headline"].as_str().unwrap_or("")],
-        Tone::Dim,
+        Tone::Plain,
     ));
     if let Some(f) = rec["fleet"].as_object() {
-        out.extend(fleet_lines(f, now));
+        out.push(fleet_tiles(f, now));
     }
     out.push(Part::Keys {
         keys: "[ ] day   t today",
@@ -180,14 +181,21 @@ fn tiles(rec: &Value, now: i64) -> Part {
     }
 }
 
-/// The fleet's session counts and unity runs, then one warn line per resource hold.
-fn fleet_lines(f: &serde_json::Map<String, Value>, now: i64) -> Vec<Part> {
+/// The fleet's session counts and unity runs as one row of tiles, then a held tile per resource
+/// hold, why under it.
+fn fleet_tiles(f: &serde_json::Map<String, Value>, now: i64) -> Part {
     let runs = f.get("unity_runs").and_then(Value::as_i64).unwrap_or(0);
-    let counts = fleet_counts(f).join(" ");
-    let mut out = vec![Part::line(
-        &format!("fleet {counts} unity runs {runs}"),
-        Tone::Dim,
-    )];
+    let count = |label: &str, value: &str| Tile {
+        label: Shown::name(label),
+        value: Shown::note_kept(value),
+        hue: OTHER,
+        ..Tile::default()
+    };
+    let mut tiles: Vec<Tile> = fleet_counts(f)
+        .iter()
+        .map(|(label, value)| count(label, value))
+        .collect();
+    tiles.push(count("unity runs", &runs.to_string()));
     for h in f
         .get("holds")
         .and_then(Value::as_array)
@@ -195,27 +203,33 @@ fn fleet_lines(f: &serde_json::Map<String, Value>, now: i64) -> Vec<Part> {
         .flatten()
     {
         let since = h["since"].as_str().and_then(crate::fleet::ts);
-        let text = format!(
-            "HOLD {} since {} by {}",
-            h["resource"].as_str().unwrap_or(""),
+        let why = format!(
+            "since {} by {}",
             since.map_or("?".into(), |t| clock(t, now)),
             h["by"].as_str().unwrap_or("")
         );
-        out.push(Part::line(&text, Tone::Warn));
+        tiles.push(Tile {
+            label: Shown::name(&format!("{} hold", h["resource"].as_str().unwrap_or(""))),
+            value: Shown::name("held"),
+            hue: OTHER,
+            tone: Tone::Warn,
+            sub: vec![Run::new(&why, Tone::Dim)],
+            href: None,
+        });
     }
-    out
+    Part::Tiles { tiles }
 }
 
-/// The fleet line's session counts: the Sessions card's figures (`fleet.sessions`, written since
-/// ar-4475), each "?" when it could not be read; a stored day from before has the bucket counts.
-/// Chat and other (ar-7104) show only in a record that has them: a day stored before they existed
-/// never read them, so it has no "?" for them either.
-fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<String> {
+/// The fleet's session counts, `(label, figure)`: the Sessions card's figures (`fleet.sessions`,
+/// written since ar-4475), each "?" when it could not be read; a stored day from before has the
+/// bucket counts. Chat and other (ar-7104) show only in a record that has them: a day stored
+/// before they existed never read them, so it has no "?" for them either.
+fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
     if let Some(fig) = f.get("sessions").and_then(Value::as_object) {
         let shown = |(key, label): &(&str, &str)| match fig.get(*key) {
-            Some(Value::Number(n)) => Some(format!("{label} {n}")),
+            Some(Value::Number(n)) => Some((label.to_string(), n.to_string())),
             None if matches!(*key, "chat" | "other") => None,
-            _ => Some(format!("{label} ?")),
+            _ => Some((label.to_string(), "?".into())),
         };
         return [
             ("working", "working"),
@@ -239,7 +253,9 @@ fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<String> {
         })
         .unwrap_or_default();
     b.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(y.0)));
-    b.iter().map(|(k, v)| format!("{k} {v}")).collect()
+    b.iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// Merges per local hour, a column per hour of the day stacked by project (the busiest take the
