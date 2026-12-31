@@ -139,11 +139,22 @@ impl Drop for QueueFile {
     }
 }
 
-/// lib/row-facts.sh:119 `starved_run`: the starved probe (starved.rs, `store starved`) over the pass's facts: the
-/// runnable queue, the account room, the gate's words, the stage holds, the live counts, the free run units and
-/// the last start. rc 1 when something is starved.
-pub(super) fn starved(pass: &mut Pass, _words: &[&str]) -> Result<i32, String> {
-    load_gates(pass)?;
+/// The pass's facts the starved probe reads, each as its flag's text.
+struct StarvedFacts {
+    queue: String,
+    qrc: String,
+    room: String,
+    why: String,
+    held: &'static str,
+    promote: &'static str,
+    live: String,
+    free: String,
+    started: String,
+}
+
+/// The runnable queue (rc 1 when unread), the account room, the gate's words, the stage holds, the live counts,
+/// the free run units and the last start.
+fn starved_facts(pass: &mut Pass) -> StarvedFacts {
     let (queue, qrc) = match super::kickcycle::runnable(pass, false) {
         Ok(items) => (
             items
@@ -158,56 +169,46 @@ pub(super) fn starved(pass: &mut Pass, _words: &[&str]) -> Result<i32, String> {
             (String::new(), 1)
         }
     };
-    let room = kickpace::acct_room(pass);
+    let room = kickpace::acct_room(pass).to_string();
     let why = kickpace::gate(pass).unwrap_or_else(|e| {
         say(sys::TOOL, &e);
         String::new()
     });
     let flag = |b: bool| if b { "1" } else { "0" };
-    let held = flag(super::verbs::held("dispatch"));
-    let promote = flag(super::verbs::held("promote"));
     let live = kickpace::live_counts(pass).map_or_else(String::new, |v| v.to_json());
-    let free = free_units(&pass.pace.headroom);
     let (_, record) = super::snap::record(&pass.pace.scratch, &pass.pace.notes_ingest);
-    let started = super::pace::last_run_start(&json::values(&record))
-        .map_or_else(String::new, |e| e.to_string());
+    StarvedFacts {
+        queue,
+        qrc: qrc.to_string(),
+        room,
+        why,
+        held: flag(super::verbs::held("dispatch")),
+        promote: flag(super::verbs::held("promote")),
+        live,
+        free: free_units(&pass.pace.headroom),
+        started: super::pace::last_run_start(&json::values(&record))
+            .map_or_else(String::new, |e| e.to_string()),
+    }
+}
+
+/// lib/row-facts.sh:119 `starved_run`: the starved probe (starved.rs, `store starved`) over the pass's facts
+/// (starved_facts). rc 1 when something is starved.
+pub(super) fn starved(pass: &mut Pass, _words: &[&str]) -> Result<i32, String> {
+    load_gates(pass)?;
+    let f = starved_facts(pass);
     let store_root = agent_core::store::root().display().to_string();
     let queue_dir = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue")
         .display()
         .to_string();
-    let min = pass.pace.starved_min.clone();
-    let fresh = pass.pace.ask_fresh_h.clone();
-    let file = QueueFile::write(&pass.pace.scratch, &queue)?;
+    let (min, fresh) = (pass.pace.starved_min.clone(), pass.pace.ask_fresh_h.clone());
+    let file = QueueFile::write(&pass.pace.scratch, &f.queue)?;
     let file_s = file.0.display().to_string();
-    let (room_s, qrc_s) = (room.to_string(), qrc.to_string());
+    #[rustfmt::skip]
     let args = [
-        "starved",
-        "--min",
-        &min,
-        "--fresh-h",
-        &fresh,
-        "--queue-file",
-        &file_s,
-        "--queue-rc",
-        &qrc_s,
-        "--gate",
-        &why,
-        "--room",
-        &room_s,
-        "--live-counts",
-        &live,
-        "--free",
-        &free,
-        "--started",
-        &started,
-        "--promote-held",
-        promote,
-        "--held",
-        held,
-        "--store-root",
-        &store_root,
-        "--queue-dir",
-        &queue_dir,
+        "starved", "--min", &min, "--fresh-h", &fresh, "--queue-file", &file_s, "--queue-rc", &f.qrc,
+        "--gate", &f.why, "--room", &f.room, "--live-counts", &f.live, "--free", &f.free,
+        "--started", &f.started, "--promote-held", f.promote, "--held", f.held,
+        "--store-root", &store_root, "--queue-dir", &queue_dir,
     ];
     let today = walk_env(pass)?;
     let records = [

@@ -417,7 +417,7 @@ fn failed(r: Result<i32, String>) -> i32 {
 }
 
 /// fleet-dispatch's usage: each verb and what it answers.
-const USAGE: &str = include_str!("usage.txt");
+const DISPATCH_USAGE: &str = include_str!("usage.txt");
 
 /// The lines of the usage a bad call gets: the verbs a session runs most, the rest is `--help`'s.
 const USAGE_SHORT: usize = 19; // mechanism: where usage.txt's common verbs end
@@ -425,11 +425,11 @@ const USAGE_SHORT: usize = 19; // mechanism: where usage.txt's common verbs end
 /// The usage: all of it on stdout for `--help` (rc 0), its first lines on stderr with rc 2 for a bad call.
 pub(super) fn usage(bad: bool) -> i32 {
     if bad {
-        let short: Vec<&str> = USAGE.lines().take(USAGE_SHORT).collect();
+        let short: Vec<&str> = DISPATCH_USAGE.lines().take(USAGE_SHORT).collect();
         eprintln!("{}", short.join("\n"));
         2
     } else {
-        crate::call::put(USAGE);
+        crate::call::put(DISPATCH_USAGE);
         0
     }
 }
