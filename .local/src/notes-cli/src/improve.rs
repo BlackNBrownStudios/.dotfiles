@@ -7,7 +7,8 @@
 //! `ideas.md` is the person's own file: this writer targets `improvements.md` only
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
 //! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
-//! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file.
+//! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file, and
+//! past [`CAP`] lines a write closes the oldest one not tagged `#want/human` the same way ([`evict`]).
 
 use crate::admission;
 use crate::config::Profile;
@@ -135,6 +136,59 @@ fn after_deploy(text: &str) -> Option<&'static str> {
         .unwrap_or(&low)
         .starts_with("check(deploy):")
         .then_some("checks a merged change once it is live")
+}
+
+/// Why `text` asks to land a named pull request (`land PR #42`, `fix(x): land o/r#42 ...`), or
+/// `None`. An open PR with no live owner is owed work: kept in `improvements.md` it is read by
+/// nobody, and every PR behind it waits (2026-12-31: land-7829 went there and stranded #7731 and
+/// #7780; ar-12799). Only `land` as the first word after an optional `type(scope):`, followed by a
+/// PR reference, counts, so `land the branch` or prose about landing stays a nicety.
+fn land_pr(text: &str) -> Option<&'static str> {
+    let low = own_words(text);
+    let mut words = low
+        .strip_prefix("- [ ] ")
+        .unwrap_or(&low)
+        .split_whitespace();
+    let mut first = words.next()?;
+    // A conventional-commit type, scoped or not (`fix:`, `chore(ci):`).
+    if first.ends_with(':') {
+        first = words.next()?;
+    }
+    if first != "land" {
+        return None;
+    }
+    // Words that may stand between `land` and the reference: `land the open PR #42`.
+    const FILLER: [&str; 5] = ["the", "open", "green", "pr", "prs"];
+    let mut keyword = false;
+    for w in words {
+        let w = w.trim_matches(['(', ')', ',', '.', ':', ';']);
+        if FILLER.contains(&w) {
+            keyword |= w.starts_with("pr");
+            continue;
+        }
+        let pr = pr_ref(w) || (keyword && digits(w));
+        return pr.then_some("lands an open pull request");
+    }
+    None
+}
+
+/// Whether `w`, trailing punctuation aside, is all ASCII digits.
+fn digits(w: &str) -> bool {
+    let w = w.trim_end_matches([',', '.', ':', ';', ')']);
+    !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `w` names a pull request: `#42`, `repo#42`, `owner/repo#42` or a `/pull/42` URL.
+fn pr_ref(w: &str) -> bool {
+    if let Some((_, n)) = w.split_once("/pull/") {
+        return digits(n.split(['/', '#', '?']).next().unwrap_or(""));
+    }
+    w.rsplit_once('#').is_some_and(|(repo, n)| {
+        digits(n)
+            && repo
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    })
 }
 
 /// `text` lower-cased without its slug tags: a slug tag is bookkeeping, so `#plan/agent-stuck-fix`
@@ -266,11 +320,7 @@ fn append(dir: &Path, name: &str, file: &str, text: &str, day: &str) -> Result<b
     }
     let path = dir.join(file);
     // Only a missing file is empty: an unreadable one must not get a second header.
-    let have = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
+    let have = md::read_or_empty(&path)?;
     let line = format!("- {text}");
     if have
         .lines()
@@ -364,12 +414,12 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
     save(p, log, &a.project, a.why.as_deref(), &text, line)
 }
 
-/// Why `text` (a row or a line, its bookkeeping tags ignored) is health work ([`health`]) or a
-/// merged PR's after-deploy check ([`after_deploy`]), or `None`: what `--check` answers, and what
+/// Why `text` (a row or a line, its bookkeeping tags ignored) is health work ([`health`]), a
+/// merged PR's after-deploy check ([`after_deploy`]) or an open PR to land ([`land_pr`]), or `None`: what `--check` answers, and what
 /// the intake gate (`gate.rs`) admits onto a gated board.
 pub(crate) fn health_of(text: &str) -> Option<&'static str> {
     let text = one_line(text);
-    if let Some(why) = after_deploy(&text) {
+    if let Some(why) = after_deploy(&text).or_else(|| land_pr(&text)) {
         return Some(why);
     }
     if alarm_row(&text) {
@@ -469,6 +519,7 @@ fn save(
         ev.why = ingest::set(why);
         ingest::record(p, &ev);
         log.info("improve", &format!("{project}: kept in {IMPROVEMENTS}"));
+        evict(p, log, project, &dir.join(IMPROVEMENTS))?;
     }
     println!(
         "{} {project}: {text}",
@@ -564,11 +615,7 @@ fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> R
     let dir = projects::project_dir(p, project)?;
     let path = dir.join(IMPROVEMENTS);
     let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
-    let have = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
+    let have = md::read_or_empty(&path)?;
     let i = match pick_line(&have, &text) {
         Ok(i) => i,
         Err(why) => {
@@ -576,6 +623,22 @@ fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> R
             return Ok(1);
         }
     };
+    let words = remove_line(p, log, project, &path, &have, i, &proof)?;
+    println!("closed {project}: {words} ({proof})");
+    Ok(0)
+}
+
+/// Remove line `i` of `have` from `path` and log `improvement-closed` with `proof` (already
+/// checked); the caller holds the improvements lock. Returns the line's words, stamp dropped.
+fn remove_line(
+    p: &Profile,
+    log: &Logger,
+    project: &str,
+    path: &Path,
+    have: &str,
+    i: usize,
+    proof: &str,
+) -> Result<String> {
     let mut kept = String::new();
     let mut closed = "";
     for (n, l) in have.split_inclusive('\n').enumerate() {
@@ -585,21 +648,57 @@ fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> R
             kept.push_str(l);
         }
     }
-    md::write_atomic(&path, &kept)?;
+    md::write_atomic(path, &kept)?;
     let words = strip_stamp(closed.strip_prefix("- ").unwrap_or(closed)).to_string();
     let mut ev = Event::new("improvement-closed", "", project, &words);
     // Only a pr or commit proof names a delivery; a row or note stays in `why`.
     if proof.starts_with("pr:") || proof.starts_with("commit:") {
-        ev = ev.proof(&proof);
+        ev = ev.proof(proof);
     }
-    ev.why = Some(proof.clone());
+    ev.why = Some(proof.to_string());
     ingest::record(p, &ev);
     log.info(
         "improve",
         &format!("{project}: closed a line of {IMPROVEMENTS} ({proof})"),
     );
-    println!("closed {project}: {words} ({proof})");
-    Ok(0)
+    Ok(words)
+}
+
+/// The most `- ` lines one project's `improvements.md` keeps, so the list stays readable (the
+/// human's answer to ask EEjIa8: a cap, no age limit).
+// limit(size): bounds one file a person reads; no work waits on it
+const CAP: usize = 100;
+/// The tag of a line the human wants kept: the cap never closes one.
+const KEEP_TAG: &str = "#want/human";
+/// The proof an eviction is logged with.
+const EVICTED: &str = "note:evicted at cap";
+
+/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`]
+/// through [`remove_line`]. Lines are appended in order, so the first is the oldest and the last
+/// is the one just written, which is never evicted: when every older line is kept, the file stays
+/// over the cap. The caller holds the improvements lock.
+fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
+    loop {
+        let have =
+            fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let lines: Vec<(usize, &str)> = have
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.starts_with("- "))
+            .collect();
+        if lines.len() <= CAP {
+            return Ok(());
+        }
+        // The last line is the one just written: it is never its own eviction.
+        let Some(&(i, _)) = lines[..lines.len() - 1].iter().find(|(_, l)| {
+            !l.split_whitespace()
+                .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
+        }) else {
+            return Ok(());
+        };
+        let words = remove_line(p, log, project, path, &have, i, EVICTED)?;
+        println!("closed {project}: {words} ({EVICTED})");
+    }
 }
 
 #[cfg(test)]
@@ -951,6 +1050,64 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_lands_a_named_pr_is_board_work_and_other_land_lines_are_kept() {
+        for text in [
+            // land-7829 as its session wrote it (ar-12799), then the plain forms
+            "#agent #from/ar-12550 fix(agent-runtime): land BlackNBrownStudios/.dotfiles#7829 \
+             (ar-12678's fix: overlay gate refuses a #high #owner/agent",
+            "land PR #7829",
+            "chore(dotfiles): land pr 7829, it is green",
+            "- [ ] land #42: merge main first #normal #why/upkeep",
+            "land dotfiles#42",
+            "land https://github.com/o/r/pull/42",
+            "land PRs #41 and #42",
+            "fix: land #42",
+            "chore: land PR #42",
+            "land the PR #42",
+            "land the open PR #42",
+            "land (#42)",
+            "land https://github.com/o/r/pull/42#issuecomment-1",
+        ] {
+            assert_eq!(
+                health_of(text),
+                Some("lands an open pull request"),
+                "{text}"
+            );
+        }
+        // NEGATIVE CONTROLS: landing that names no PR, or a PR named past the first word.
+        for text in [
+            "land the committed branch forgejo-ops-worker-logs",
+            "chore(deploy): land the PRs the human approved: platform 1833",
+            "feat(ui): a landing page for #42",
+            "fix(land): the gate reads #42 wrong when main moves",
+            "land the page",
+            "land pr later",
+            "land the open branch 42",
+        ] {
+            assert_eq!(land_pr(&one_line(text)), None, "{text}");
+        }
+        // What inbox-triage's `notes improve` call does with the session's line: the land line is
+        // refused (exit 3, so triage files it as a row) and writes nothing; the branch is kept.
+        let (root, p, log) = project("land-pr");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        let land =
+            "#agent #from/ar-12550 fix(demo): land o/.dotfiles#7829, the gate fix #owner/agent";
+        assert_eq!(
+            save(&p, &log, "demo", None, land, None).unwrap(),
+            HEALTH_EXIT
+        );
+        assert!(!f.exists(), "a refused land line was written: {land}");
+        let branch = "#agent #from/ar-12552 chore(deploy): land the committed branch lobby-x";
+        assert_eq!(save(&p, &log, "demo", None, branch, None).unwrap(), 0);
+        let kept = fs::read_to_string(&f).unwrap();
+        assert!(
+            kept.contains("lobby-x") && !kept.contains("#7829"),
+            "{kept}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_second_line_appends_and_a_repeat_adds_nothing() {
         let (root, p, log) = project("repeat");
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
@@ -1115,6 +1272,58 @@ mod tests {
             check_proof("pr: owner/repo#12").as_deref(),
             Ok("pr:owner/repo#12")
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_101st_line_closes_the_oldest_line_but_a_human_want() {
+        let (root, p, log) = project("cap");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        let want = "keep this one #want/human";
+        assert_eq!(save(&p, &log, "demo", None, want, None).unwrap(), 0);
+        for n in 1..=CAP {
+            assert_eq!(
+                save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
+                0
+            );
+        }
+        let got = fs::read_to_string(&f).unwrap();
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
+        assert!(got.contains(&format!("- {want} (")), "{got}");
+        assert!(
+            !got.contains("- nicety 1 (") && got.contains("- nicety 2 ("),
+            "{got}"
+        );
+        assert!(got.contains(&format!("- nicety {CAP} (")), "{got}");
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        let closed: Vec<&str> = rec
+            .lines()
+            .filter(|l| l.contains("\"action\":\"improvement-closed\""))
+            .collect();
+        assert_eq!(closed.len(), 1, "{rec}");
+        assert!(
+            closed[0].contains("\"why\":\"note:evicted at cap\"")
+                && closed[0].contains("\"text\":\"nicety 1\""),
+            "{}",
+            closed[0]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
+        let (root, p, log) = project("cap-wants");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        for n in 1..=CAP {
+            let want = format!("want {n} #want/human");
+            assert_eq!(save(&p, &log, "demo", None, &want, None).unwrap(), 0);
+        }
+        assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
+        let got = fs::read_to_string(&f).unwrap();
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP + 1);
+        assert!(got.contains("- a nicety ("), "{got}");
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        assert!(!rec.contains("improvement-closed"), "{rec}");
         let _ = fs::remove_dir_all(&root);
     }
 

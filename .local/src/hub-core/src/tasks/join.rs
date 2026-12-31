@@ -92,6 +92,10 @@ fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
 
 fn put_item(r: &mut Row, i: &Item) {
     r.queue_item = Some(i.slug.clone());
+    if r.tags.is_empty() {
+        // An item with no board row keeps its tags on the item (`tags:night`), not on a line.
+        r.tags = i.tag_list().map(str::to_string).collect();
+    }
     r.session = i.session.clone().filter(|s| !s.is_empty());
     r.pr = i.pr.clone().filter(|s| !s.is_empty());
     r.started = i.started.clone().filter(|s| !s.is_empty());
@@ -353,9 +357,25 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
         .collect()
 }
 
+/// The rail's queue-state counts ([`stage_counts`]) over the queue's items alone: a queue stage's
+/// rows are its live items, one per board row (`by_row`), whether or not the feed carries the row,
+/// and an inbox line, a candidate or a done item moves none of them. So every surface that holds
+/// the queue (the bar's chain, the hub, agent-web) counts the list agent-web's Flow table shows
+/// (ar-12766).
+pub fn queue_counts(items: &[Item]) -> std::collections::BTreeMap<String, u64> {
+    let rows = all(&Sources {
+        feed: &Feed::default(),
+        items,
+        inbox: &[],
+        candidates: &[],
+        done_since: i64::MAX,
+    });
+    stage_counts(&rows, "")
+}
+
 /// An item row's queue facts, joined on the item's slug: its start place, its minutes in state
 /// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
-/// The words are `QueueRow`'s cells, so the two never say it differently.
+/// The words are `QueueRow`'s own, so the two never say it differently.
 pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
     let by: HashMap<&str, &crate::queue::QueueRow> =
         queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
@@ -375,12 +395,11 @@ pub fn queue_row(q: &crate::queue::QueueRow) -> Row {
 }
 
 fn put_queue(r: &mut Row, q: &crate::queue::QueueRow) {
-    use crate::table::Row as _;
     r.order = q.start.map(|n| n as u64);
     r.r#in = q.timing.in_state;
     r.run = q.timing.run;
-    r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
-    r.ci = q.val("ci").shown();
+    r.hold = q.hold().map(|h| Shown::note(&h));
+    r.ci = q.ci();
     r.stuck = q.stuck().then(|| q.state_word().to_string());
     r.stuck_why = q
         .stuck()
@@ -439,6 +458,9 @@ mod tests {
             hash: None,
             says: None,
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 

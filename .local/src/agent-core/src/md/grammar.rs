@@ -1,10 +1,10 @@
-//! The `type(area): title` grammar of a board row (notes README "The task row"): which types there
+//! The `type(area): title` grammar of a board row (notes-cli docs/board.md, "The task row"): which types there
 //! are, what an area is, and a row's type, area and title. `notes row parse` prints it; fleet reads it
 //! in process.
 
 use super::task_text;
 
-/// The work and human-only types a row title starts with (README "The task row"), and
+/// The work and human-only types a row title starts with (notes-cli docs/board.md, "The task row"), and
 /// THE list of row kinds: `--stats --json` counts by it and `fleet-dispatch`'s kinds.json is
 /// checked against it. A bug is a `fix` row; its severity is the row's priority tag.
 pub const ROW_TYPES: &[&str] = &[

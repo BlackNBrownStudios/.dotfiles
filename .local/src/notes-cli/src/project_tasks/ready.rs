@@ -1,6 +1,6 @@
 //! The one ready check at the door of an agent board (plan mighty-dawn P2, ar-7752). The QUEUE.md
 //! "Board contract" says what may sit on an agent board; a row waiting there for dispatch is ready:
-//! typed, with a brief (README "The brief"), sized S or M when sized, and no `#plan`. Every writer
+//! typed, with a brief (notes-cli docs/board.md, "The brief"), sized S or M when sized, and no `#plan`. Every writer
 //! that puts a row on an agent board asks [`unready`] first: `ptask add` and an outbox line filed
 //! while triage is off ([`intake::file`], which sends the row to the project's `## Inbox`),
 //! triage's `ptask file` (the line stays in the Inbox), and the verbs that move a filed row onto a
@@ -11,7 +11,8 @@
 use super::*;
 
 /// Why a row that [`projects::needs_brief`] counts may not wait on an agent board.
-const NO_BRIEF: &str = "no brief (a `goal:` and a `check:` detail line, README \"The brief\")";
+const NO_BRIEF: &str =
+    "no brief (a `goal:` and a `check:` detail line, notes-cli docs/board.md, \"The brief\")";
 
 /// The size bands too large to wait on the board ([`projects::size_name`]): a row this large is split into rows sized S or M first.
 const SPLIT_SIZES: [&str; 2] = ["l", "xl"];

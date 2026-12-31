@@ -6,9 +6,9 @@ use super::feed::candidates_drop;
 use super::promote::Row;
 use super::promote_tags::words_of;
 use super::sys;
-use crate::ere::Ere;
 use crate::queue::itemevent::chain_event;
 use agent_core::md;
+use fleet_base::ere::Ere;
 
 /// The PR a row titled "land or close stranded PR <owner>/<repo>#<N>" names; the title is the row grammar's
 /// (`agent_core::md`).

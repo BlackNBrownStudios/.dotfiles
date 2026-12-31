@@ -16,13 +16,13 @@ use super::rowfacts::sig;
 use super::verdicts::{self, Stamp};
 use super::{feed, key_text, suggest, sys, walk};
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
 use crate::dispatch_constants::{
     DISPATCH_TWIN_CHARS, DISPATCH_TWIN_DAYS, DISPATCH_TWIN_MIN, DISPATCH_TWIN_TOP,
 };
-use crate::json::{self, Value};
 use agent_core::md;
 use agent_core::sheet_rows::is_row_id;
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 // mechanism: a prompt's size, and every row is asked; no operator choice
 pub(super) const BATCH: usize = 40;
 // mechanism: agentctl-run's exit for a budget stop
-const EX_BUDGET: i32 = crate::EX_TEMPFAIL;
+const EX_BUDGET: i32 = fleet_base::EX_TEMPFAIL;
 /// The decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule
 /// skip may name besides the capabilities.md keys, unless DISPATCH_HUMAN_CLASSES sets its own.
 const HUMAN_CLASSES: &str = "knowledge external taste";
@@ -204,7 +204,7 @@ impl Judge {
 
     fn stamp<'a>(&'a self, cid: &'a str) -> Stamp<'a> {
         Stamp {
-            at: crate::clock::local_is(crate::clock::now()),
+            at: fleet_base::clock::local_is(fleet_base::clock::now()),
             policy: &self.psig,
             call: cid,
         }

@@ -2,7 +2,7 @@
 //! (tests/lint.sh rule 18): the triage settings, the route table (`TRIAGE_ROUTES`) and the files a
 //! triage pass rewrites. bench/routes.rs re-exports the table and the settings for its callers.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::path::Path;
 use std::time::SystemTime;
 

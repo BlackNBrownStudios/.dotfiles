@@ -14,13 +14,13 @@ use super::routing::Router;
 use super::{key_text, ladder, launch, ready, sys};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, Call};
-use crate::clock;
-use crate::json::Value;
 use crate::queue::planscan::{expand_home, realpath_m};
 use crate::sandbox;
 use agent_core::conf::shell_quote as q;
 use agent_core::forge::remote;
+use fleet_base::call::{need, Call};
+use fleet_base::clock;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// Whether the harness's runs go through the LiteLLM gateway; codex, claude-cloud and claude do not.
@@ -291,7 +291,7 @@ impl Start<'_> {
 
     fn lazer(&self) -> Result<Launch, i32> {
         let mode = claude_start::open_mode(&key_text(self.it, "mode"));
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         let key = launch::key_file(&self.router.sources.map, self.h, &home).unwrap_or_default();
         let sid = claude_start::new_sid(&self.slug)?;
         let cmd = format!(
@@ -328,7 +328,7 @@ impl Start<'_> {
     /// (other harnesses' sessions) and auth.json stay masked. No srt refuses the start.
     fn opencode(&self) -> Result<Launch, i32> {
         const PUBLIC: &str = "OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1";
-        let (h, sid) = (self.h, format!("ses_eval{}", crate::clock::nanos()));
+        let (h, sid) = (self.h, format!("ses_eval{}", fleet_base::clock::nanos()));
         let (slug, sbx) = (q(&self.slug), self.text("sandbox"));
         let cdir = expand_home(&self.text("config_dir"));
         let run_of = |cmd: &str| {
@@ -393,7 +393,7 @@ impl Start<'_> {
             let f = &self.router.sources.file;
             return Err(refuse(2, &format!("{h} runs agy, which runs only in a lane sandbox (sandbox: in {f}); nothing started")));
         }
-        let sid = format!("agy_{}", crate::clock::nanos());
+        let sid = format!("agy_{}", fleet_base::clock::nanos());
         let run = self.prep(&sid)?;
         let jail = Jail::new(&run, &sid);
         let log = q(&format!("{run}/{sid}.jsonl"));
@@ -593,7 +593,7 @@ pub(crate) const OPS: &Ops = &[("gateway-launch", LAUNCH_FLAGS, 0, gateway_launc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     const MAP: &str = r#"{"harnesses":{
         "go":{"launcher":"opencode","sandbox":"lane","timeout_min":120,"models":{"glm":"go/glm-5"}},

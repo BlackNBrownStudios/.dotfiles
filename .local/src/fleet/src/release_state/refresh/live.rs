@@ -4,9 +4,9 @@
 
 use super::stores::{self, Creds, ASC_API, PLAY_API};
 use super::txt;
-use crate::ere::Ere;
-use crate::json::{self, text, Value};
 use crate::release_state::tags;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, text, Value};
 
 /// How far back GetAppBuilds looks for the build a branch is on.
 const STEAM_BUILDS: usize = 50; // mechanism: the API read's page length, a branch's build is among the newest few, no operator choice
@@ -71,7 +71,7 @@ fn k8s(k: &Value) -> Value {
         "-o",
         &jp,
     ]);
-    let (code, out) = crate::code_and_out(&mut c);
+    let (code, out) = fleet_base::code_and_out(&mut c);
     let out = if code == 0 {
         out.trim_end_matches('\n')
     } else {
@@ -120,7 +120,7 @@ fn health(h: &Value) -> Value {
     };
     let mut c = tags::probe("curl");
     c.args(["-fsS", "--max-time", tags::PROBE_TIMEOUT, &url]);
-    let (code, body) = crate::code_and_out(&mut c);
+    let (code, body) = fleet_base::code_and_out(&mut c);
     if code != 0 {
         return failed(&url, "health request failed");
     }

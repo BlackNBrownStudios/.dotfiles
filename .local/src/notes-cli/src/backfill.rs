@@ -146,10 +146,9 @@ fn row_key(line: &str) -> String {
 /// Row key -> the first day a notes commit shows it checked on the project's sheet or board.
 /// Empty when the project is not in git.
 fn checked_days(dir: &Path) -> HashMap<String, NaiveDate> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
+    let log = agent_core::forge::remote::git(
+        &dir.to_string_lossy(),
+        &[
             "log",
             "-p",
             "-U0",
@@ -157,16 +156,12 @@ fn checked_days(dir: &Path) -> HashMap<String, NaiveDate> {
             "--reverse",
             "--format=@@T%at",
             "--",
-        ])
-        .args(["agent/README.md", "README.md", "tasks.md"])
-        .output();
-    let Ok(out) = out else {
-        return HashMap::new();
-    };
-    if !out.status.success() {
-        return HashMap::new();
-    }
-    parse_checked_days(&String::from_utf8_lossy(&out.stdout))
+            "agent/README.md",
+            "README.md",
+            "tasks.md",
+        ],
+    );
+    log.map_or_else(HashMap::new, |l| parse_checked_days(&l))
 }
 
 fn parse_checked_days(log: &str) -> HashMap<String, NaiveDate> {

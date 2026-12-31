@@ -9,7 +9,7 @@ mod rollup;
 
 use super::rows::{held, sheet_rows, title_of, twins, Row};
 use super::{die, front_page, head_tag, ladder_text, notes_quiet, notes_stages, Ctx, R};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::process::{Command, Stdio};
 
 /// The first word of an epic's title, `,` then `:` trimmed off its end: the stage it is for.
@@ -94,7 +94,7 @@ impl Filer<'_> {
 /// The open epics of the board, as `notes projects --stats --json` lists them.
 fn epics(board: &str) -> R<Vec<Value>> {
     let failed = || die("notes projects --stats --json failed");
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("notes")
             .args(["projects", "--stats", "--json"])
             .stdin(Stdio::null())
@@ -103,7 +103,7 @@ fn epics(board: &str) -> R<Vec<Value>> {
     if rc != 0 {
         return Err(failed());
     }
-    let all = crate::json::parse(&out).ok_or_else(failed)?;
+    let all = fleet_base::json::parse(&out).ok_or_else(failed)?;
     let want = board.to_lowercase();
     let items: Vec<&Value> = match &all {
         Value::Arr(a) => a.iter().collect(),
@@ -123,8 +123,8 @@ fn epics(board: &str) -> R<Vec<Value>> {
 
 /// This tool's own `--json` for the project, run again; Err with its exit code past 1.
 fn own_check(args: &[String]) -> R<Value> {
-    let exe = crate::front::own_exe().unwrap_or_else(|_| "project-stage-check".into());
-    let (rc, out) = crate::code_and_out(
+    let exe = fleet_base::checkout::own_exe().unwrap_or_else(|_| "project-stage-check".into());
+    let (rc, out) = fleet_base::code_and_out(
         Command::new(exe)
             .args(args)
             .stdin(Stdio::null())
@@ -133,7 +133,7 @@ fn own_check(args: &[String]) -> R<Value> {
     if rc > 1 {
         return Err(rc);
     }
-    crate::json::parse(&out).ok_or_else(|| die("the check's --json did not parse"))
+    fleet_base::json::parse(&out).ok_or_else(|| die("the check's --json did not parse"))
 }
 
 pub(super) fn file_gaps(c: &Ctx) -> R<i32> {
@@ -170,8 +170,8 @@ pub(super) fn file_gaps(c: &Ctx) -> R<i32> {
     }
     let json = c.a.json.then(|| {
         let mut out = f.check.clone();
-        out.put("filed_open", crate::json::count(f.fopen));
-        out.put("filed_closed", crate::json::count(f.fclosed));
+        out.put("filed_open", fleet_base::json::count(f.fopen));
+        out.put("filed_closed", fleet_base::json::count(f.fclosed));
         out.to_json()
     });
     f.say(&f.summary());
@@ -198,7 +198,7 @@ impl<'a> Filer<'a> {
             target: c.a.target.clone(),
             gaps: Vec::new(),
             passes: Vec::new(),
-            today: crate::clock::local_day(crate::clock::now_f64() as i64),
+            today: fleet_base::clock::local_day(fleet_base::clock::now_f64() as i64),
             to_err: c.a.json,
             ladder: String::new(),
             n: 0,
@@ -437,7 +437,7 @@ impl Filer<'_> {
             .find(|e| e.str_at("system") == g.target)
             .map(epic_id)
             .unwrap_or_default();
-        // No priority tag: `agentctl-inbox-triage --backlog --priority` judges the row by its cost.
+        // No priority tag: `notes inbox-triage --backlog --priority` judges the row by its cost.
         let of = if epic.is_empty() {
             String::new()
         } else {

@@ -2,7 +2,7 @@
 //! PR reads take (prs.rs), plus the cells over a session's own PRs. Each read is the jq the
 //! bash ran, so an item of a type jq would refuse fails the read as jq did.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// Every JSON value in `text`, or why one is not JSON.
 pub(super) fn values(text: &str) -> Result<Vec<Value>, String> {
@@ -184,7 +184,7 @@ pub fn prs_cell(text: &str) -> (Vec<String>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn read(s: &Scratch, ext: &str) -> String {
         std::fs::read_to_string(s.0.join(format!("k.{ext}"))).unwrap_or_else(|_| "absent".into())

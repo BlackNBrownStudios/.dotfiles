@@ -142,7 +142,9 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
 
     // The SCHEDULE: one pass surfaces both kinds of trigger into Focus — a `[date]` within
     // the lead window (consumed) and an `(every:…)` firing today (master line kept).
-    let sched_before = fs::read_to_string(&p.schedule).unwrap_or_default();
+    // Only a missing schedule is empty: an unreadable one read as empty is saved over below.
+    let sched_before = agent_core::files::read_or_empty(&p.schedule)
+        .with_context(|| format!("reading the schedule {}", p.schedule.display()))?;
     let (promoted, sched_pruned) = promote_schedule(&sched_before, today);
     let n_promoted = promoted.iter().filter(|l| !is_note(l)).count();
 
@@ -157,7 +159,8 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
 
     // The BACKLOG returns what sat there `MAX_DAYS`, at #low, so a someday list cannot bury a task.
     let _backlog_lock = p.lock(crate::backlog::LOCK)?;
-    let backlog_before = fs::read_to_string(&p.backlog).unwrap_or_default();
+    let backlog_before = agent_core::files::read_or_empty(&p.backlog)
+        .with_context(|| format!("reading the backlog {}", p.backlog.display()))?;
     let (returned, backlog_after) = crate::backlog::stale(&backlog_before, today);
     let n_returned = returned.iter().filter(|l| md::is_task(l)).count();
     focus_keep.extend(unseen(returned, &mut focus_keys));

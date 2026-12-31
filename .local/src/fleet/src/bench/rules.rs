@@ -4,8 +4,8 @@
 //! a row with no facts) fails the call.
 
 use super::R;
-use crate::ere::has_word;
-use crate::json::{self, Value};
+use fleet_base::ere::has_word;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 
 static EMPTY: Value = Value::Str(String::new());

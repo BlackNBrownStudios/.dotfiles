@@ -12,9 +12,9 @@ use super::source_gate::Sources;
 use super::sys;
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::kinds::{kind_ok, read_kinds};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -749,7 +749,7 @@ mod tests {
             git.args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(["-c", "commit.gpgsign=false"])
                 .args(a);
-            let ok = crate::status(&mut git).is_ok_and(|s| s.success());
+            let ok = fleet_base::status(&mut git).is_ok_and(|s| s.success());
             assert!(ok, "git {a:?}");
         }
         r

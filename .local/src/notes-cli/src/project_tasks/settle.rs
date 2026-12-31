@@ -808,7 +808,7 @@ fn was_rewrite(
         bail!("--was rewrites a row, so it needs --text \"<type(area): title>\"");
     };
     if !projects::is_typed(t) {
-        bail!("'{t}' is not `type(area): title` (README \"The task row\"), so nothing was edited");
+        bail!("'{t}' is not `type(area): title` (notes-cli docs/board.md, \"The task row\"), so nothing was edited");
     }
     let (t, full) = fit_title(t);
     let t = t.as_str();

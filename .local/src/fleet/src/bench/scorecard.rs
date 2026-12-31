@@ -5,7 +5,7 @@
 
 use super::kpi::tot;
 use super::vals::{add, round1, round2, s};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
