@@ -34,8 +34,8 @@ use super::op::{item, line, Ops};
 use super::prreds::{infra_rerun, pr_event, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
-use crate::call::{need, Call};
-use crate::json::Value;
+use fleet_base::call::{need, Call};
+use fleet_base::json::Value;
 use std::cell::RefCell;
 
 const FLAGS: &[&str] = &["--fields", "--snap", "--validating", "--held", "--remote"];

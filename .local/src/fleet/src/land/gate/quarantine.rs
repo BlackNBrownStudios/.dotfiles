@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 
 use super::ctx::{git, run, text, Ctx};
 use super::{fail, item, Gate};
-use crate::json::{self, Value};
 use crate::land::plumb::lastline;
+use fleet_base::json::{self, Value};
 
 /// The repo's quarantine reader and list (unity-core-playground), as schedules-sync's QUARANTINE_FILES names them.
 const READER: [&str; 2] = ["scripts/test", "quarantine.py"];

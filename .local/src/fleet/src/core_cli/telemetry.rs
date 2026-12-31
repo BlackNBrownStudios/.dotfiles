@@ -141,7 +141,9 @@ pub fn sourced(home: &Path) -> Result<Sourced, String> {
     let mut cmd = Command::new("bash");
     cmd.args(["-c", &source_script()]).env("HOME", home);
     cmd.stdin(Stdio::null()).stderr(Stdio::inherit());
-    let out = crate::output(&mut cmd).ok().filter(|o| o.status.success());
+    let out = fleet_base::output(&mut cmd)
+        .ok()
+        .filter(|o| o.status.success());
     let out = out.map_or_else(Vec::new, |o| o.stdout);
     let mut fields = out.split(|b| *b == 0);
     let lan = match fields.next() {

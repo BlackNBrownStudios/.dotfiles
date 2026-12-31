@@ -65,7 +65,7 @@ mod tests {
             &["show", "--jsn"],
             &["check", "x"],
         ] {
-            assert_eq!(code(a), crate::EX_USAGE, "{a:?}");
+            assert_eq!(code(a), fleet_base::EX_USAGE, "{a:?}");
         }
     }
 }

@@ -6,10 +6,10 @@
 use super::review::{epoch, number, split};
 use super::rollup;
 use super::vals::n;
-use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
 use crate::queue::returned::returned;
 use crate::queue::store::headline;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -99,7 +99,8 @@ fn live(i: &Value) -> bool {
 /// landed, and adopt-prs gave #6858 a second session whose push cancelled the rerun (ar-11358). An item
 /// in any other state has no session to work it, so it owns only the PRs it records.
 fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
-    let slug = Some(crate::json::field(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
+    let slug =
+        Some(fleet_base::json::field(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
     prs.iter()
         .filter(move |p| {
             slug.as_deref()
@@ -120,12 +121,12 @@ fn item_refs(i: &Value) -> Vec<String> {
     };
     let mut refs: Vec<String> = fields
         .iter()
-        .flat_map(|f| crate::json::field(i, f).split([' ', ',']))
+        .flat_map(|f| fleet_base::json::field(i, f).split([' ', ',']))
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
         .collect();
     let head = headline(i);
-    let waits = crate::json::field(i, "awaits").to_ascii_lowercase();
+    let waits = fleet_base::json::field(i, "awaits").to_ascii_lowercase();
     refs.extend(
         land_step_refs(&head, &head, "")
             .into_iter()
@@ -196,9 +197,9 @@ fn owners(
 /// restamp of pr_owner leaves), or a legal-pr or auth-pr item whatever its pr_owner, as fleet-dispatch's
 /// human_merges_pr (dispatch/mergeask.rs) reads it, so no watch asks an agent to land it.
 fn human_merges(i: &Value) -> bool {
-    crate::json::field(i, "pr_owner") == "human"
-        || !crate::json::field(i, "held_prs").trim().is_empty()
-        || crate::row_tags::human_approves(crate::json::field(i, "tags"))
+    fleet_base::json::field(i, "pr_owner") == "human"
+        || !fleet_base::json::field(i, "held_prs").trim().is_empty()
+        || crate::row_tags::human_approves(fleet_base::json::field(i, "tags"))
 }
 
 /// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
@@ -206,10 +207,10 @@ fn human_merges(i: &Value) -> bool {
 /// item (native/prs.rs asked), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
 /// the returned item a keeper keeps the PR mergeable for (`keeps`, fleet-dispatch adopt.rs).
 fn waits_on(i: &Value, back: &HashSet<&str>, who: &mut Value) {
-    if !crate::json::field(i, "merge_ask").is_empty() {
+    if !fleet_base::json::field(i, "merge_ask").is_empty() {
         who.put("merge_ask", i.at("merge_ask").clone());
     }
-    if back.contains(crate::json::field(i, "keeps")) {
+    if back.contains(fleet_base::json::field(i, "keeps")) {
         who.put("keeps", i.at("keeps").clone());
     }
     for k in ["asked", "held"] {

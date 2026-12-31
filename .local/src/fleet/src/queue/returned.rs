@@ -1,6 +1,6 @@
 //! Whether an item is one dispatch handed back to its board row.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// A done item dispatch handed back to its board row (cancelled, `end_reason: returned`): the row waits
 /// on its gate (an ask, a hold) and its promote reopens this item with its PR (addrun returned_work), so

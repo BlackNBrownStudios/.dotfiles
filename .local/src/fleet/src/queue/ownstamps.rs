@@ -52,7 +52,7 @@ pub(super) fn add_session(file: &Path, sid: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn an_own_claim_stamps_nothing_on_another_harness_or_a_header_that_has_both() {

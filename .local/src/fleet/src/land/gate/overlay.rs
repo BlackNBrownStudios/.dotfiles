@@ -57,13 +57,16 @@ pub struct Conf {
 
 impl Conf {
     pub fn from_env(c: &Ctx) -> Conf {
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         Conf {
             repo: crate::var_or("AGENT_LAND_OVERLAY_REPO", REPO),
             private: crate::var_or("AGENT_LAND_OVERLAY_PRIVATE", &c.priv_dir),
             dir: ".".into(),
             root: PathBuf::from(cache).join("agent-land"),
-            vendor: crate::var("AGENT_LAND_OVERLAY_VENDOR"),
+            vendor: fleet_base::var("AGENT_LAND_OVERLAY_VENDOR"),
             fetch_timeout: FETCH_TIMEOUT.into(),
             suite_timeout: SUITE_TIMEOUT.into(),
             search: Box::new(split::item_pr),
@@ -131,7 +134,7 @@ fn cases(suite: &str, tap: &str) -> Vec<String> {
             continue;
         }
         let detail = lines[i + 1..].iter().take_while(|d| d.starts_with('#'));
-        let digest = crate::sha256::hex(failure(detail.copied()).as_bytes());
+        let digest = fleet_base::sha256::hex(failure(detail.copied()).as_bytes());
         out.push(format!("{suite}: {case} [detail {}]", &digest[..8]));
     }
     out
@@ -209,7 +212,7 @@ fn sweep(root: &Path) {
             continue;
         };
         let pid = rest.strip_prefix('.').and_then(|p| p.parse().ok());
-        if !pid.is_some_and(crate::signals::running) {
+        if !pid.is_some_and(fleet_base::signals::running) {
             // What cannot be removed is tried again by the next gate.
             let _ = std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path()));
         }
@@ -646,7 +649,7 @@ impl<'a> Trees<'a> {
 /// `gh ARGS` under the guard, its stdout or why it failed.
 fn gh(args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("gh", &crate::call::strs(args)) {
+    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
         return if r.rc == 0 {
             Ok(r.out)
         } else {
@@ -987,9 +990,9 @@ mod tests {
     }
 
     /// An origin, a clone of it on a PR branch that rewrites the file main has, and a forge-pr that fetches.
-    fn waiting(name: &str) -> (crate::test_util::Scratch, String, Ctx) {
+    fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
         use std::os::unix::fs::PermissionsExt;
-        let s = crate::test_util::Scratch::new(name);
+        let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
         let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
         git(&["init", "-q", "--bare", "-b", "main", &origin]).unwrap();
@@ -1017,7 +1020,7 @@ mod tests {
     }
 
     /// Main takes another line for the file, pushed from a second clone, as a landing ahead of the PR does.
-    fn main_moves(s: &crate::test_util::Scratch) {
+    fn main_moves(s: &fleet_base::test_util::Scratch) {
         let top = s.0.to_string_lossy().to_string();
         let other = format!("{top}/other");
         git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();

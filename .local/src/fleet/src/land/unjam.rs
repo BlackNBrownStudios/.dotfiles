@@ -14,12 +14,12 @@ use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_required, gh_text, pause, Pr};
 use super::queue::{entry, mutate};
-use crate::call::strs;
-use crate::json::{self, Value};
 use crate::pr_ci::{Checks, Settings};
-use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
 use crate::store::caller::Caller;
-use crate::{clock, EX_USAGE};
+use fleet_base::call::strs;
+use fleet_base::json::{self, Value};
+use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
+use fleet_base::{clock, EX_USAGE};
 
 const USAGE: &str = "agent-land unjam [<pr>...] [--anyway <pr>]... [--repo <owner>/<repo>]\nagent-land unjam --close [--repo <owner>/<repo>]";
 
@@ -59,7 +59,7 @@ const PR_FIELDS: &str =
 /// One line on stdout. A terminal that is gone is no error: the bypass still has to close.
 fn out(line: impl AsRef<str>) {
     #[cfg(test)]
-    if crate::test_util::calls::said(line.as_ref()) {
+    if fleet_base::test_util::calls::said(line.as_ref()) {
         return;
     }
     let _ = writeln!(std::io::stdout(), "{}", line.as_ref());
@@ -67,7 +67,7 @@ fn out(line: impl AsRef<str>) {
 
 fn err(line: impl AsRef<str>) {
     #[cfg(test)]
-    if crate::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
+    if fleet_base::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
         return;
     }
     let _ = writeln!(std::io::stderr(), "agent-land: {}", line.as_ref());
@@ -796,7 +796,7 @@ impl Force<'_> {
 /// One y/N at the terminal; no answer is no.
 fn yes(question: &str) -> bool {
     #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("tty", &strs(&[question])) {
+    if let Some(r) = fleet_base::test_util::calls::answer("tty", &strs(&[question])) {
         return r.rc == 0 && matches!(r.out.trim(), "y" | "Y" | "yes");
     }
     let _ = write!(std::io::stdout(), "{question} [y/N] ");
@@ -824,7 +824,7 @@ fn shut(at: &Place) -> bool {
 /// too, so a handler set there would swallow the TERM that ends a hung run and `ending` would outlive the test.
 fn owns_signals() -> bool {
     #[cfg(test)]
-    if crate::test_util::calls::held() {
+    if fleet_base::test_util::calls::held() {
         return false;
     }
     true
