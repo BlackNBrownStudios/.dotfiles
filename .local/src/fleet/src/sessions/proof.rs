@@ -318,7 +318,8 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
         .into_iter()
         .filter(|v| {
             let slug = v.at("slug").as_str().unwrap_or("");
-            !own.contains(&format!(",{slug},"))
+            !slug.starts_with("validate-")
+                && !own.contains(&format!(",{slug},"))
                 && v.at("state")
                     .as_str()
                     .is_some_and(|s| crate::queue::store::ACTIVE.contains(&s))
@@ -584,12 +585,18 @@ mod tests {
             "\n",
             r#"{"slug":"old","state":"done","pr":"o/c#21"}"#,
             "\n",
+            r#"{"slug":"validate-s8-abc","state":"queued","pr":"o/c#22"}"#,
+            "\n",
         );
-        let t = r#"[{"repo":"o/c","number":7589},{"repo":"o/c","number":20},{"repo":"o/c","number":21}]"#;
-        assert_eq!(own_prs(q, "s8", t, "o/c"), [20, 21]);
+        let t = r#"[{"repo":"o/c","number":22},{"repo":"o/c","number":7589},{"repo":"o/c","number":20},{"repo":"o/c","number":21}]"#;
+        assert_eq!(
+            own_prs(q, "s8", t, "o/c"),
+            [20, 21, 22],
+            "a validate helper item holding a PR is no other session"
+        );
         assert_eq!(
             own_prs(q, "s8,s33", t, "o/c"),
-            [20, 21, 7589],
+            [20, 21, 22, 7589],
             "negative control: its own live item keeps it"
         );
     }
