@@ -215,6 +215,9 @@ pub fn trainee(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, St
 /// finished since `since`, by the end it ended on. A `mode: job` item `own_session` says filed its own
 /// session when it failed (its runner sets JOB_FAIL=session, jobs.rs fails_to_session) is left out: it ran
 /// a script with no model, and that session is its follow-up (ar-11268). A job with none still counts.
+/// An item that closed `status: failed` with a `note` (end `failed`) is its own verdict, a stated blocker
+/// or a check's red, not a harness fault: its reason is the note, so no shared cause groups it with
+/// other models' unrelated ones (ar-12808). One that failed with no note still counts.
 pub fn ends(
     items: &str,
     since: &str,
@@ -226,6 +229,7 @@ pub fn ends(
         let outcome = it.at("outcome").as_str().unwrap_or("");
         if !(outcome == "failed" || outcome == "no-pr")
             || (it.at("mode").as_str() == Some("job") && own_session(&it))
+            || (it.at("end_reason").as_str() == Some("failed") && it.at("note").truthy())
             || stamp(&it, "finished")?.as_str() < since
         {
             continue;
@@ -506,6 +510,8 @@ mod tests {
             "\n",
             r#"{"slug":"e","outcome":"failed","finished":"2026-12-02T03:00:00","mode":"job","run":"deploy-step x","end_reason":"failed"}"#,
             "\n",
+            r#"{"slug":"f","outcome":"failed","finished":"2026-12-02T04:00:00","end_reason":"failed","note":"Blocked before implementation"}"#,
+            "\n",
         );
         let deploy = |it: &Value| it.at("run").as_str() == Some("deploy-step x");
         let got = ends(items, "2026-12-01T00:00:00", &stamps("{}"), deploy).unwrap();
@@ -531,6 +537,8 @@ mod tests {
             && l.contains("b no-pr on no account")));
         // The failed job e filed its own session, so no row names it; a job that filed none still counts.
         assert!(!got.iter().any(|l| l.contains("end on failed")));
+        // f failed with a note of its own (a stated blocker): no row groups it under a harness cause.
+        assert!(!got.iter().any(|l| l.contains("f failed on")));
         let got = ends(items, "2026-12-01T00:00:00", &stamps("{}"), |_| false).unwrap();
         assert!(got
             .iter()
