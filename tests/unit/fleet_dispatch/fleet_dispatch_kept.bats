@@ -93,9 +93,11 @@ EOF
   assert_equal "$(grep -c '^ssh .*FLEET_PROBE_REPOS' "$NOTES_FIXTURE/calls.log")" 1
   run fd hosts --live
   assert_line --regexp $'^state\t.*\tholds the lease\t.*; has claude, codex, ghwf; runs ocfree; cannot run nim: no key; no checkout of '
-  # Negative control: off the fleet lease this machine is another holder's worker, so its own table has no row for it.
+  # Negative control: off the fleet lease this machine is another holder's worker, so --live asks the holder
+  # (entry.rs hosts_live_verb) and, with none known, lists no row of its own.
   FLEET_LEASE_STUB_RC=1 run --separate-stderr fd hosts --json --live
-  assert_equal "$(jq -sc 'map(.name)' <<<"$output")" '["razer-laptop"]'
+  assert_equal "$output" ''
+  [[ $stderr == *'no fleet lease holder known (fleet-lease status)'* ]] || fail "no holder said: $stderr"
 }
 
 @test "a pass stores the holder's probed row under its headroom figures, which the bar reads" {
