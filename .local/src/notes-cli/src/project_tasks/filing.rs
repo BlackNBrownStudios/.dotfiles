@@ -826,6 +826,9 @@ pub(crate) struct Filing {
     /// How the sweep decided it (`--why`), on the ingest event.
     pub why: Option<String>,
     pub how: How,
+    /// An automated writer files it, so a row for the human lane passes the human sheet's door
+    /// ([`refused_on_human_sheet`]).
+    pub gated: bool,
 }
 
 /// The two ways an inbox line becomes board rows. A line that asks for none leaves by
@@ -1113,6 +1116,9 @@ fn build_rows(
         return Ok(Step::Unready(format!(
             "not ready for the agent board: {row} ({why}), so it stays in the Inbox"
         )));
+    }
+    if let Some(why) = refused_on_human_sheet(how.gated, dest.lane, &line.raw, &block)? {
+        return Ok(Step::Unready(format!("{why}; it stays in the Inbox")));
     }
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {

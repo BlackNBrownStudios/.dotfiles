@@ -26,9 +26,10 @@ fn is_decision(text: &str) -> bool {
 }
 
 /// Whether this add is posted as an ask: a `decide(` row, on the human lane, from an automated
-/// writer ([`Writer::triages`]). The agent lane's `decide(` rows are board work, not a wait.
+/// writer, an intake runner relaying the person's words too (ar-13071: ucp-5058 got in that way).
+/// The agent lane's `decide(` rows are board work, not a wait.
 pub(super) fn routes_to_ask(lane: Lane, writer: &Writer, text: &str) -> bool {
-    lane == Lane::Human && writer.triages() && is_decision(text)
+    lane == Lane::Human && writer.automated && is_decision(text)
 }
 
 /// The value of the detail line `key: <value>`, if any line has it.
@@ -129,6 +130,54 @@ pub(crate) fn ask_if_decision(
         bail!("a decision is posted as an ask, which has no `--to` or `--want`; drop them, so nothing was posted");
     }
     post_decision(log, runner, name, text, &row_details).map(Some)
+}
+
+/// Triage's `ptask file` of an inbox line (`pick` on `name`'s sheet) as one `decide(` row (`row`,
+/// else the line as written) on the human lane, by an automated writer: the line is posted as an
+/// ask through `runner` for `project` (else `name`), then dropped from the Inbox under the ptask
+/// lock. Some(exit) once posted, None for any other filing, which goes on to [`file`] and the
+/// human sheet's door there. A routed ask's own row (`(agent-ask <id>;`) is never re-asked; the
+/// door keeps it in the Inbox. Runs before the lock, as [`ask_if_decision`] does.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn file_decision(
+    p: &Profile,
+    log: &Logger,
+    runner: &[&str],
+    name: &str,
+    pick: &Pick,
+    project: Option<&str>,
+    row: Option<&str>,
+    details: &[String],
+    lane: Lane,
+    writer: &Writer,
+) -> Result<Option<i32>> {
+    if lane != Lane::Human || !writer.automated {
+        return Ok(None);
+    }
+    let Some((_, content)) = sheet_and_content(p, name)? else {
+        return Ok(None);
+    };
+    let lines = sheet::inbox_lines(&content);
+    let Some(line) = picked_line(pick, &lines)?.and_then(|n| lines.iter().find(|l| l.line == n))
+    else {
+        return Ok(None);
+    };
+    let text = row.unwrap_or(&line.text);
+    if md::agent_tag(&line.text) || !is_decision(text) || line.raw.contains("(agent-ask ") {
+        return Ok(None);
+    }
+    let all: Vec<String> = line.details.iter().chain(details).cloned().collect();
+    let (text, row_details) = intake::row_line(text.trim(), &all)?;
+    post_decision(log, runner, project.unwrap_or(name), text, &row_details)?;
+    let _lock = p.lock(LOCK)?;
+    inbox_drop(
+        p,
+        log,
+        name,
+        &Pick::Exact(line.raw.clone()),
+        "posted as an ask: a choice is an ask, never a sheet row",
+    )
+    .map(Some)
 }
 
 #[cfg(test)]
@@ -354,5 +403,47 @@ mod tests {
         let args: Vec<&str> = args.lines().collect();
         assert_eq!(args[4], "a=first|b=second");
         assert_eq!(*args.last().unwrap(), "merge #4992 first or second?");
+    }
+
+    /// ucp-5058's shape (ar-13071): triage files the person's line as a `decide(` row, which is
+    /// posted as an ask and leaves the Inbox; no row reaches the sheet.
+    #[test]
+    fn triage_filing_a_line_as_a_choice_posts_an_ask_and_drops_the_line() {
+        let inbox = "- Decide if players get their own macros\n\
+                     - #agent macros for the agent\n\
+                     - run(x): merge 8013 (agent-ask o3x5as; close this row when done)\n";
+        let v = vault("decide-file", inbox, "");
+        let script = stub(&v.root, "asked: cd34", 0);
+        let script = script.to_string_lossy().to_string();
+        let agent = Writer::outbox_line(None, None);
+        let as_row = Some("decide(ucp): give players their own macros #size/m");
+        let file = |q: &str, w: &Writer| {
+            file_decision(
+                &v.p,
+                &v.log,
+                &["sh", &script],
+                "scratch",
+                &Pick::line(q, false).unwrap(),
+                None,
+                as_row,
+                &[],
+                Lane::Human,
+                w,
+            )
+            .unwrap()
+        };
+        // NEGATIVE CONTROLS: a person filing by hand, a line for the agent lane, and a routed
+        // ask's own row are no post; the door in `file` takes them.
+        assert_eq!(file("players get", &Writer::human()), None);
+        assert_eq!(file("macros for the agent", &agent), None);
+        assert_eq!(file("merge 8013", &agent), None);
+        assert!(!v.root.join("args").exists());
+        assert_eq!(file("players get", &agent), Some(0));
+        let args = fs::read_to_string(v.root.join("args")).unwrap();
+        assert_eq!(args.lines().last(), Some("give players their own macros?"));
+        let sheet = v.read();
+        let inbox = sheet.split("## Tasks").next().unwrap();
+        assert!(!inbox.contains("- Decide if players"), "{sheet}");
+        assert!(!sheet.contains("decide(ucp)"), "{sheet}");
     }
 }

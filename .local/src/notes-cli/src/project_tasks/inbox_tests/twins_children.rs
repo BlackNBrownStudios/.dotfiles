@@ -155,6 +155,7 @@ fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
         want: None,
         why: None,
         how: How::Dup(id.into()),
+        gated: false,
     };
     assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9")).is_err());
     assert_eq!(v.read(), before);

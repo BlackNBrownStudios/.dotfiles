@@ -252,7 +252,7 @@ fn cmd_ptask(
         }
     };
     // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
-    if let Some(rc) = crate::ptask_decision(log, &name, lane, owner, &sub)? {
+    if let Some(rc) = crate::ptask_decision(prof, log, &name, lane, owner, exact, &sub)? {
         return Ok(rc);
     }
     let _lock = write_lock(prof, &sub)?;
@@ -384,6 +384,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
                 details: detail,
             },
         },
+        gated: ctx.writer.automated,
     };
     project_tasks::file(ctx.prof, ctx.log, ctx.name, &inbox_pick(ctx, &query)?, &how)
 }

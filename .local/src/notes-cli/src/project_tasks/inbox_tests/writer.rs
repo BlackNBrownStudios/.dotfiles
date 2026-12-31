@@ -973,3 +973,41 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
         let _ = fs::remove_dir_all(r);
     }
 }
+
+/// ar-13071: a session's `ptask add` (and an outbox line, the same writer kind) of a human-lane row
+/// that is a choice or no keyed act is refused at the add, so nothing waits in the outbox or lands
+/// on the sheet; the intake runner relaying the person's words keeps its non-choice rows.
+#[test]
+fn a_sessions_human_row_that_is_no_act_reaches_neither_the_outbox_nor_the_sheet() {
+    let v = vault("human-door", "", "");
+    let add = |w: &Writer, text: &str| {
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Human,
+            w,
+            None,
+        )
+    };
+    let before = v.read();
+    for w in [
+        Writer::outbox_line(None, Some("ar-1")),
+        Writer::of(None, Some("c1".into()), None, None, &[], false),
+    ] {
+        for text in [
+            "decide(ui): rename the chip #size/s",
+            "fix(ui): the chip #high",
+        ] {
+            assert!(add(&w, text).is_err(), "{text}");
+        }
+    }
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    assert_eq!(v.read(), before);
+    // NEGATIVE CONTROL: the person's own row files.
+    assert_eq!(add(&Writer::human(), "fix(ui): the chip #high").unwrap(), 0);
+}

@@ -16,7 +16,8 @@ use super::*;
 /// Twin refusals (exit 3) come first; a self-filing writer's or triage's epic names a system, and
 /// a row like one a live queue item holds is reported as `overlaps <slug>`, never refused.
 /// One row type never reaches a sheet from those writers: a human-lane `decide(` row is an ask
-/// ([`decision`], ar-8192), posted by `ptask add` before the lock and refused here.
+/// ([`decision`], ar-8192), posted by `ptask add` before the lock and refused here; any other
+/// human-lane row passes the human sheet's door ([`human_door`]) first.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn file(
     p: &Profile,
@@ -39,6 +40,14 @@ pub(crate) fn file(
     let (text, row_details) = row_line(typed, details)?;
     if decision::routes_to_ask(lane, writer, text) {
         bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
+    }
+    // The human sheet's one door, before the row is routed to the outbox, whose triage would
+    // refuse it after the writer left. An untyped line waits in the sheet's Inbox, where triage
+    // files it through the same door.
+    if lane == Lane::Human && projects::is_typed(text) {
+        if let Some(why) = human_door(writer, text, &row_details)? {
+            bail!("{why}");
+        }
     }
     let want = want_arg.map(projects::want_channel).transpose()?;
     let proj_dir = projects::project_dir(p, name)?;
