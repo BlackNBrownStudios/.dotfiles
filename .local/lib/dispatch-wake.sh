@@ -14,7 +14,6 @@
 #   dispatch_wake_mtime <dir>          the .wake mtime a read notes and compares (stat %y)
 #   dispatch_wake_holder <why>         a close on a worker wakes the lease holder's kick now (agent-queue item_event)
 #   dispatch_wake_worker <worker> <ns> <why>   on the holder: wake for a worker's event once (worker_wake, the above)
-#   dispatch_release_wake <why>        a lifted hold: wake a kick, and a promote of the ready board rows
 #   dispatch_release_holder            a hold lifted off the lease holder: the holder pulls the release, which wakes it
 #   dispatch_worker_dir                where the holder keeps each worker's record cursor and woke mark
 #
@@ -50,14 +49,6 @@ dispatch_wake_green() {
   d=$(_dispatch_dir) || return 0
   : > "$d/.green" 2>/dev/null || true
   dispatch_wake "$1"
-}
-
-# dispatch_release_wake <why> -- a lifted hold starts back what it held: the kick starts queued items, and a touch
-# of the board flag starts `fleet-dispatch fill --wake` (fleet-promote.path), since a kick reads no board row.
-dispatch_release_wake() {
-  local f="${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}"
-  dispatch_wake "$1"
-  { mkdir -p "${f%/*}" && touch "$f"; } 2>/dev/null || true
 }
 
 # dispatch_wake_unread <dir> [id] -- rc 0 when <dir>/.wake moved after the read .wake-read notes, and with [id],
