@@ -347,7 +347,7 @@ fn write_bundle(main: &str, file: &str, r#ref: &str, repo: &str) -> Result<(), F
 /// The bundle at `file` needs only what a remote of `main` has: its header (up to the first blank
 /// line) names a prerequisite, or `main` has no remote refs at all.
 fn bundle_rooted(file: &str, main: &str) -> bool {
-    if git(main, &["for-each-ref", "--count=1", "refs/remotes/"]).map_or(true, |r| r.is_empty()) {
+    if git(main, &["for-each-ref", "--count=1", "refs/remotes/"]).is_none_or(|r| r.is_empty()) {
         return true;
     }
     let head = std::fs::read(file).unwrap_or_default();

@@ -3,7 +3,7 @@
 //! worktree-done.sh (P8, ar-11692).
 //!
 //! `done` cannot report after it kills its own terminal, so the deferred reap writes to the wt
-//! store's `done.log` (`WT_LOG`), as wind-down's fire does to its own.
+//! store's `done.log`, as wind-down's fire does to its own.
 
 use super::merged;
 use super::new::{in_tmux, local_tool};
@@ -62,14 +62,11 @@ fn run_done(args: &[&str]) -> Result<Option<String>, String> {
         let log = agent_core::store::path("spin-down").join("fire.log");
         return Ok(Some(format!("done: armed {name}; its session closes at the next clean Stop, then its worktree is reaped unless something still holds it (log: {})", log.display())));
     }
-    let log = match crate::env_set("WT_LOG") {
-        Some(l) => l,
-        None => agent_core::store_write_dir!("wt")
-            .map_err(|e| e.to_string())?
-            .join("done.log")
-            .display()
-            .to_string(),
-    };
+    let log = agent_core::store_write_dir!("wt")
+        .map_err(|e| e.to_string())?
+        .join("done.log")
+        .display()
+        .to_string();
     if let Some(dir) = Path::new(&log).parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -202,7 +199,7 @@ fn is_agent_branch(b: &str) -> bool {
     if digits == 0 {
         return false;
     }
-    let tail = rest[digits..].as_bytes();
+    let tail = &rest.as_bytes()[digits..];
     let num = |s: &[u8]| s.iter().all(u8::is_ascii_digit);
     tail.is_empty()
         || (tail.len() >= 14
