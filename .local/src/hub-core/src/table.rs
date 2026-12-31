@@ -136,9 +136,6 @@ pub trait Row {
     /// What a state word the rows show means, one `(word, meaning)` per state (`hub_core::vocab`):
     /// a line under the TUI chips, a tile's hover on the web (`Chip::means`). Empty draws none.
     const LEGEND: &'static [(&'static str, &'static str)] = &[];
-    /// A state word whose hue on this table differs from `vocab::tone`'s, one `(word, level)` each,
-    /// for a table whose rows carry no `tone` of their own.
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[];
     /// A chip that opens in a `rank` key's order, ascending, instead of the table's own: one
     /// `(chip, key)` each (Board's `tree`); the key need not be a column. A sort the human picks
     /// still wins.
@@ -160,10 +157,10 @@ pub trait Row {
     fn in_default(&self) -> bool {
         true
     }
-    /// The row's state hue and the chip that names its state (`held`, `needs you`): that chip
-    /// reads its rows' hue (`View::states`), and a chip that groups rows (all, a lane) its word's.
-    /// None leaves every chip to `TONES` and `vocab::tone`.
-    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+    /// The row's hue on `chip`, one of `STATES`, asked only of the rows under it: a chip takes
+    /// the worst its rows give (`View::states`), so a state chip (`held`, `needs you`) reads its
+    /// rows' hue. None leaves the chip to `vocab::tone` of its word.
+    fn tone(&self, _chip: &str) -> Option<crate::vocab::Level> {
         None
     }
     /// What a bare word searches: every text column unless the table says otherwise.
@@ -210,7 +207,6 @@ impl<T: Row> Row for &T {
     const GLANCE: &'static [&'static str] = T::GLANCE;
     const STATUS: &'static str = T::STATUS;
     const LEGEND: &'static [(&'static str, &'static str)] = T::LEGEND;
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = T::TONES;
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = T::CHIP_ORDER;
 
     fn val(&self, col: &str) -> Val {
@@ -225,8 +221,8 @@ impl<T: Row> Row for &T {
     fn in_default(&self) -> bool {
         (*self).in_default()
     }
-    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
-        (*self).tone()
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        (*self).tone(chip)
     }
     fn text(&self) -> String {
         (*self).text()
@@ -416,13 +412,9 @@ pub struct Chip {
     pub means: Option<crate::display::Shown>,
 }
 
-/// The worst hue of the rows whose state `chip` names; None when no row names it.
+/// The worst hue the rows give `chip`; None when none gives one.
 fn rows_tone<R: Row>(rows: &[&&R], chip: &str) -> Option<crate::vocab::Level> {
-    rows.iter()
-        .filter_map(|r| r.tone())
-        .filter(|(s, _)| s.eq_ignore_ascii_case(chip))
-        .map(|(_, l)| l)
-        .min()
+    rows.iter().filter_map(|r| r.tone(chip)).min()
 }
 
 /// A column header: whether it is the sort, and the sort a click on it gives.
@@ -759,7 +751,7 @@ impl View {
                     state: Cow::Borrowed(*s),
                     n,
                     tone: if n > 0 {
-                        rows_tone(&under, s).or_else(|| crate::vocab::tone(R::TONES, s))
+                        rows_tone(&under, s).or_else(|| crate::vocab::tone(&[], s))
                     } else {
                         None
                     },

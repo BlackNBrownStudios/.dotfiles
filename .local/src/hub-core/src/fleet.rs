@@ -310,10 +310,6 @@ impl Row for Verdict {
         ("skip", "the row was left for a later pass"),
         ("failed", "the judge's call failed"),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
-        ("dispatch", crate::vocab::Level::Ok),
-        ("skip", crate::vocab::Level::Neutral),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -333,6 +329,14 @@ impl Row for Verdict {
 
     fn in_state(&self, state: &str) -> bool {
         self.verdict == state
+    }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        match chip {
+            "dispatch" => Some(crate::vocab::Level::Ok),
+            "skip" => Some(crate::vocab::Level::Neutral),
+            _ => None,
+        }
     }
 }
 
@@ -502,8 +506,6 @@ impl Row for AskVerdict {
         ("passed", "it left the ask to you"),
         ("wrong", "your answer was not the judge's"),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[("wrong", crate::vocab::Level::Bad)];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| Val::Text(s.to_string());
@@ -528,6 +530,10 @@ impl Row for AskVerdict {
 
     fn in_state(&self, state: &str) -> bool {
         self.shown(state)
+    }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        (chip == "wrong").then_some(crate::vocab::Level::Bad)
     }
 }
 
