@@ -80,7 +80,7 @@ impl Land {
 
     /// The end of a landing whose PR is in its base's merge queue: GitHub merges it with no session, so none waits
     /// (a landing waited p50 973 s, p99 5263 s on it). Dispatch finishes the item: it records the
-    /// merge (merged_handoff, lib/settle.sh) or starts a fix session for a PR the queue drops (dispatch/parked.rs). The
+    /// merge (merged_handoff, dispatch/settle_tree.rs) or starts a fix session for a PR the queue drops (dispatch/parked.rs). The
     /// item's own session hands it off; any other landing parks a running item in review and leaves `headless_land:
     /// <head> <host> queue`, the stamp that says agent-land records this merge. A partial landing's merge must find
     /// `partial: yes`, else the reap closes an item with a PR still to land (ar-11411), and its session keeps the item: only

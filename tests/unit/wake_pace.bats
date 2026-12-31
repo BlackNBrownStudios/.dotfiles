@@ -68,17 +68,3 @@ setup() {
   touch "$BATS_TEST_TMPDIR/hot"
   run -1 agent-core wake take restore a
 }
-
-@test "fleet-dispatch's wake_take: once one take refuses, every later take of the process refuses with its words, unasked" {
-  local core="$REPO_ROOT/.local/src/fleet-dispatch/lib/core.sh"
-  touch "$BATS_TEST_TMPDIR/hot"
-  run bash -c 'SPLIT_BIN="$1/.local/bin" . "$2"; wake_take restore a; echo "rc=$? $WAKE_REFUSED"; WAKE_PACE_LEDGER=/dev/null/x; rm "$3"; wake_take restore b; echo "rc=$?"' _ "$REPO_ROOT" "$core" "$BATS_TEST_TMPDIR/hot"
-  assert_success
-  assert_line 'rc=1 waits for the wake budget'
-  assert_line 'rc=1'
-  touch "$BATS_TEST_TMPDIR/file"
-  run bash -c 'SPLIT_BIN="$1/.local/bin" . "$2"; WAKE_PACE_LEDGER="$3/file/wakes" wake_take restore a; echo "rc=$? $WAKE_REFUSED"' _ "$REPO_ROOT" "$core" "$BATS_TEST_TMPDIR"
-  assert_output --partial 'rc=1 waits: the wake budget is unreadable (agent-core wake take exit 2)'
-  run bash -c 'SPLIT_BIN="$1/.local/bin" . "$2"; PATH=/usr/bin:/bin; wake_take restore a; echo "rc=$? $WAKE_REFUSED"' _ "$REPO_ROOT" "$core"
-  assert_output --partial 'rc=1 waits: agent-core wake take exit 127'
-}

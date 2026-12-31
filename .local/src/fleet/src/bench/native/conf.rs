@@ -179,7 +179,7 @@ pub const FIXED: &[(&str, &str)] = &[
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
-/// (board-keys, triage-routes, main-state) or fleet-dispatch's: `KEY` and its default as written there.
+/// (board-keys, triage-routes, main-state): `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
     (
@@ -263,7 +263,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("RULES_CHANGED_BATCH", "50"),
     // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
     // (rules_gates.rs)
-    ("GATE_TOOLS", ".local/src/fleet/src/propose.rs .local/src/fleet/src/hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
+    ("GATE_TOOLS", ".local/src/fleet/src/propose.rs .local/src/fleet/src/hold .local/src/fleet/src/dispatch/entry.rs .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
     // a pending ask older than this is stale
     ("ASK_STALE_DAYS", "14"),
     // the registry systems, each with the skill that names it
@@ -604,7 +604,6 @@ mod tests {
             "../../lib/board-keys.sh",
             "../../lib/triage-routes.sh",
             "../../lib/main-state.sh",
-            "../fleet-dispatch/fleet-dispatch",
         ]
         .iter()
         .map(|f| std::fs::read_to_string(crate_dir.join(f)).unwrap())
@@ -617,11 +616,6 @@ mod tests {
                 "{key}: one lib line, with this default"
             );
         }
-        let plans = &libs[3];
-        assert!(plans.contains(&format!(
-            "\nPLAN_QUIET_MIN={} ",
-            crate::planlinks::QUIET_MIN
-        )));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
         assert!(text.contains(&format!("\nDONE_KEYS_MODELS={DONE_KEYS_MODELS}\n")));
     }

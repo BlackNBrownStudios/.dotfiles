@@ -261,7 +261,7 @@ impl Pass {
             Some((w, rest)) if w == "stage_free" => {
                 let flags: Vec<&str> = rest.iter().skip(1).map(String::as_str).collect();
                 crate::stage_hold::stage_line(
-                    &crate::stage_hold::hold_bin(),
+                    crate::stage_hold::HOLD_BIN,
                     rest.first().map_or("", String::as_str),
                     &flags,
                 )

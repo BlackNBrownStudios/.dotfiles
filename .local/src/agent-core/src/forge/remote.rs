@@ -201,6 +201,66 @@ pub enum NotForgejo {
     Unlisted = 2,
 }
 
+/// The forge a recorded PR names. Qualified refs keep their listed host; bare refs use an exact
+/// remote match, or the checkout's canonical forge when both or neither forge matches.
+pub fn ref_forge(
+    pr: &str,
+    dir: &str,
+    hosts: &Hosts,
+    state: &Path,
+    map: &Path,
+) -> Result<String, NotForgejo> {
+    let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
+    let parts: Vec<&str> = repo.split('/').collect();
+    if parts.len() == 3 {
+        return hosts
+            .listed(parts[0])
+            .then(|| repo.to_string())
+            .ok_or(NotForgejo::Unlisted);
+    }
+    if dir.is_empty() {
+        return map_forge(repo, map, hosts).ok_or(NotForgejo::GitHub);
+    }
+    if pr.contains('#') && parts.len() == 2 {
+        let urls = git(dir, &["config", "--get-regexp", "^remote\\..*\\.url$"]).unwrap_or_default();
+        let (mut fj, mut gh) = (None, false);
+        for line in urls.lines() {
+            let Some((_, url)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
+            if url_repo(url) != repo {
+                continue;
+            }
+            let host = url_host(url);
+            if !host.is_empty() && hosts.listed(&host) {
+                fj = Some(format!("{host}/{repo}"));
+            } else if !host.is_empty() && host_is_github(&host) {
+                gh = true;
+            }
+        }
+        match (fj, gh) {
+            (Some(fj), false) => return Ok(fj),
+            (None, true) => {
+                forge_remote(dir, hosts, state)?;
+                return Err(NotForgejo::GitHub);
+            }
+            _ => {}
+        }
+    }
+    forge_remote(dir, hosts, state).map(|(_, repo)| repo)
+}
+
+/// The listed forge of an exact tracker slug when this machine has no checkout.
+fn map_forge(repo: &str, map: &Path, hosts: &Hosts) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(map).ok()?).ok()?;
+    let host = v["forges"]["forgejo"].as_str()?;
+    let named = v["trackers"]
+        .as_object()?
+        .values()
+        .any(|t| t["forgejo"].as_str() == Some(repo));
+    (named && hosts.listed(host)).then(|| format!("{host}/{repo}"))
+}
+
 /// The forge `dir` lands on, the one rule agent-land and `project-map forges` share:
 /// `(remote, HOST/OWNER/REPO)` when it is Forgejo, by the mirror marker ([`canonical`], any remote
 /// on a listed host) or by a [`name_remote`] on a listed host.
@@ -409,6 +469,40 @@ pub fn checkout_store_key(dir: &str, hosts: &Hosts, state: &Path, map: &Path) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_qualified_pr_keeps_its_host_without_a_checkout_and_an_unknown_host_is_unread() {
+        let hosts = Hosts("git.example.test".into());
+        let none = Path::new("/no-checkout-or-map");
+        assert_eq!(
+            ref_forge("git.example.test/o/r#793", "", &hosts, none, none),
+            Ok("git.example.test/o/r".into())
+        );
+        assert_eq!(
+            ref_forge("other.example/o/r#793", "", &hosts, none, none),
+            Err(NotForgejo::Unlisted)
+        );
+    }
+
+    #[test]
+    fn a_bare_pr_without_a_checkout_uses_the_maps_exact_forge_slug() {
+        let s = crate::scratch::Scratch::new("pr-forge-map");
+        let map = s.0.join("map.json");
+        std::fs::write(
+            &map,
+            r#"{"forges":{"forgejo":"git.example.test"},"trackers":{"r":{"forgejo":"o/r"}}}"#,
+        )
+        .unwrap();
+        let hosts = Hosts("git.example.test".into());
+        assert_eq!(
+            ref_forge("o/r#793", "", &hosts, &s.0, &map),
+            Ok("git.example.test/o/r".into())
+        );
+        assert_eq!(
+            ref_forge("O/r#793", "", &hosts, &s.0, &map),
+            Err(NotForgejo::GitHub)
+        );
+    }
 
     fn answer(code: i32, out: &str, err: &str) -> std::io::Result<Output> {
         use std::os::unix::process::ExitStatusExt;
