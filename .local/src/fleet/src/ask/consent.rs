@@ -38,6 +38,15 @@ pub fn question(pr: &str, name: &str) -> String {
     }
 }
 
+/// The PR a question `question` wrote names; None for any other ask. The ask belongs to the change, not
+/// the item that posted it: a later lander of the same PR finds it by its words (stand_in).
+pub fn pr_of(question: &str) -> Option<&str> {
+    let (pr, _) = question
+        .strip_prefix("Merge ")?
+        .split_once(", which changes ")?;
+    (!pr.is_empty()).then_some(pr)
+}
+
 /// Where the human stands on a change.
 #[derive(Debug, PartialEq)]
 enum Stand {
@@ -456,6 +465,15 @@ mod tests {
     use super::*;
 
     const SLOTS: &str = ":100644 100644 aaa bbb M\ts\n\ndiff --git a/s b/s\nindex aaa..bbb 100644\n--- a/s\n+++ b/s\n@@ -1 +1 @@\n-slots: 46\n+slots: 19\n";
+
+    #[test]
+    fn pr_of_reads_the_pr_back_from_either_question_form() {
+        assert_eq!(pr_of(&question("o/r#7", "a.yaml")), Some("o/r#7"));
+        assert_eq!(pr_of(&question("o/r#7", &"x".repeat(400))), Some("o/r#7"));
+        // NEGATIVE CONTROL: another ask's question names no PR
+        assert_eq!(pr_of("Merge it?"), None);
+        assert_eq!(pr_of("Should o/r#7 land?"), None);
+    }
 
     #[test]
     fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {
