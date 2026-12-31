@@ -55,7 +55,7 @@ pub(crate) const OPS: &Ops = &[
 
 /// The item's pushed branch (`branch: <name>@<sha>`, push_item) split at its last `@`, None unless both
 /// halves are there.
-fn pushed(it: &Value) -> Option<(String, String)> {
+pub(super) fn pushed(it: &Value) -> Option<(String, String)> {
     let br = key_text(it, "branch");
     let (name, sha) = br.rsplit_once('@')?;
     (!name.is_empty() && !sha.is_empty()).then(|| (name.to_string(), sha.to_string()))

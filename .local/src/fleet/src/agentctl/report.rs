@@ -16,7 +16,6 @@
 use super::{liveness, read_trim, Env};
 use crate::proof;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -198,10 +197,9 @@ fn ledger_start(env: &Env, name: &str, invocation: &str) {
     let (out, err) = (offset(m.next(), out, out), offset(m.next(), err, err));
     if fs::create_dir_all(&d).is_ok() {
         let inv = Exit::or(invocation, "-");
-        let _ = fs::write(
-            d.join("run"),
-            format!("{} {inv} {out} {err}\n", fleet_base::clock::now()),
-        );
+        let run = d.join("run");
+        let body = format!("{} {inv} {out} {err}\n", fleet_base::clock::now());
+        agent_core::files::report_write(&run, fs::write(&run, body));
     }
 }
 
@@ -246,14 +244,10 @@ fn ledger_stop(env: &Env, name: &str, exit: &Exit) {
         clean(&exit.status),
         clean(&outcome),
     );
-    if let Ok(mut f) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(env.state_dir.join("runs.jsonl"))
-    {
-        let _ = f.write_all(line.as_bytes());
-    }
-    let _ = fs::write(d.join("log-mark"), format!("{eo} {ee}\n"));
+    let runs = env.state_dir.join("runs.jsonl");
+    agent_core::files::report_write(&runs, agent_core::files::append(&runs, line.as_bytes()));
+    let mark = d.join("log-mark");
+    agent_core::files::report_write(&mark, fs::write(&mark, format!("{eo} {ee}\n")));
     let _ = fs::remove_file(d.join("run"));
 }
 
@@ -263,7 +257,7 @@ fn outcome_seed(env: &Env, name: &str) {
     let f = env.outcome_file(name);
     if f.parent().is_some_and(|d| fs::create_dir_all(d).is_ok()) {
         proof::streak_carry(&proof::Env::from_env(), name);
-        let _ = fs::write(f, "PENDING");
+        agent_core::files::report_write(&f, fs::write(&f, "PENDING"));
     }
 }
 
@@ -333,7 +327,8 @@ fn stop_args(env: &Env, name: &str, exit: &Exit) -> bool {
     let freed = !exit.skipped() && args.exists();
     let _ = fs::remove_file(args);
     if !exit.invocation.is_empty() {
-        let _ = fs::write(env.state(name, "stopped"), format!("{}\n", exit.invocation));
+        let f = env.state(name, "stopped");
+        agent_core::files::report_write(&f, fs::write(&f, format!("{}\n", exit.invocation)));
     }
     freed
 }

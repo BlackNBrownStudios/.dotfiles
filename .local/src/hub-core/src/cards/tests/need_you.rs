@@ -1,5 +1,4 @@
-//! The Sessions card's Need you and the Needs you card's Sessions part: one number from one Home
-//! (ar-8059).
+//! The Sessions card's Need you and the Needs you card's Sessions part: one number from one Home.
 use super::*;
 
 #[test]

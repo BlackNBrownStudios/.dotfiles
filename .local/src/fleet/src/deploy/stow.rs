@@ -140,7 +140,7 @@ pub fn crate_link_builds(checkout: &str, path: &str) -> bool {
     };
     let root = t.find("/target/release/").map_or(t.as_str(), |i| &t[..i]);
     if root == "../src" {
-        return bin_crate(checkout, &basename(&t)).is_some();
+        return bin_crate(checkout, basename(&t)).is_some();
     }
     Path::new(&format!(
         "{checkout}/.local/{}/Cargo.toml",

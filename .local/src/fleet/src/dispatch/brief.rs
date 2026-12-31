@@ -22,6 +22,7 @@ use crate::ask::answer::approve_said;
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::land::validate::{fj_pr_read, plan_land_args};
+use crate::dispatch_conf::Conf;
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
 use fleet_base::call::{need, say};
@@ -67,6 +68,22 @@ fn at_head(head: &str) -> String {
 
 fn short(head: &str) -> String {
     head.chars().take(12).collect()
+}
+
+/// What the session-free landing at `head` said when it stopped (`land_stop: ended|unknown <head>[ <why>]`,
+/// headless.rs), as the lander's brief line: its reason is the work. None for another stop or head.
+fn land_stop_line(it: &Value, head: &str) -> Option<String> {
+    let v = key_text(it, "land_stop");
+    let mut w = v.splitn(3, ' ');
+    let (stop, at, why) = (w.next()?, w.next()?, w.next().unwrap_or(""));
+    if head.is_empty() || at != short(head) {
+        return None;
+    }
+    match stop {
+        "ended" => Some(format!("Its session-free landing (agent-land with no session) ran at {at} and stopped without landing it, saying: \"{why}\". Start from that: it is the work this session is for.")),
+        "unknown" => Some(format!("Its session-free landing (agent-land with no session) ran at {at} and stopped without landing it, leaving no line saying why: run agent-land as below and read what it says.")),
+        _ => None,
+    }
 }
 
 /// The first word of the tags that opens with `<name>:`, without it.
@@ -188,7 +205,10 @@ fn number(pr: &str) -> &str {
 /// `<flag><owner/repo>` for a ref that names its repo, else nothing.
 fn repo_flag(pr: &str, flag: &str) -> String {
     if sys::is_repo_ref(pr) {
-        format!("{flag}{}", sys::split_ref(pr).0)
+        format!(
+            "{flag}{}",
+            agent_core::forge::remote::url_repo(sys::split_ref(pr).0)
+        )
     } else {
         String::new()
     }
@@ -489,6 +509,7 @@ pub(super) fn item_brief(
         map: &map,
         tries,
         threads,
+        cleanup: Conf::load()?.need("DISPATCH_CLEANUP_PROJECTS")?,
     };
     Ok(s.brief()?.join("\n"))
 }
@@ -504,6 +525,8 @@ struct Start<'a> {
     tries: &'a str,
     /// Codex's sessions dir, where a resumable thread keeps its rollout.
     threads: &'a Path,
+    /// The conf's DISPATCH_CLEANUP_PROJECTS, which the item's tier reads.
+    cleanup: String,
 }
 
 impl Start<'_> {
@@ -706,6 +729,7 @@ impl Start<'_> {
         } else {
             format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).{moved}")
         }];
+        out.extend(land_stop_line(it, &t.head));
         if human_approves(&self.tags) {
             out.push(if let Some(id) = merge_approved(it, head) {
                 format!("This PR is the human's to approve, and they approved its merge at {} in ask {id}: land it as it stands; a change to it needs their approval again.", short(head))
@@ -747,8 +771,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
-        reads::item_tier(self.it, &cleanup) == 3
+        reads::item_tier(self.it, &self.cleanup) == 3
     }
 
     fn shape(&self) -> Result<Shape, String> {
@@ -990,6 +1013,7 @@ mod tests {
             map: &map,
             tries: "2",
             threads: Path::new("/nonexistent"),
+            cleanup: String::new(),
         };
         f(&s).join("\n")
     }
@@ -1048,6 +1072,30 @@ mod tests {
         assert!(!out.contains("the human's to approve"));
         let conflict = r#"{"slug":"s","pr":"7","land_tries":"2 abc conflict"}"#;
         assert!(said(conflict, "claude", |s| s.land()).contains("in conflict with its base at abc"));
+    }
+
+    #[test]
+    fn a_land_try_is_briefed_with_why_its_headless_landing_stopped() {
+        let it = |stop: &str| {
+            format!(
+                r#"{{"slug":"s","pr":"7","land_tries":"1 0123456789abcdef","land_stop":"{stop}"}}"#
+            )
+        };
+        let out = said(
+            &it("ended 0123456789ab merge queue: required check failed"),
+            "claude",
+            |s| s.land(),
+        );
+        assert!(out.contains("saying: \"merge queue: required check failed\". Start from that"));
+        let out = said(&it("unknown 0123456789ab"), "claude", |s| s.land());
+        assert!(out.contains("leaving no line saying why"));
+        // NEGATIVE CONTROLS: a stop at another head, or one started again headless, adds no line
+        for stop in ["ended fedcba987654 old", "start 0123456789ab"] {
+            assert!(
+                !said(&it(stop), "claude", |s| s.land()).contains("session-free landing"),
+                "{stop}"
+            );
+        }
     }
 
     #[test]

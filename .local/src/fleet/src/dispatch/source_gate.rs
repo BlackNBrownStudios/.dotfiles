@@ -44,7 +44,10 @@ fn shared(key: &str, read: impl FnOnce() -> Ran) -> Ran {
         ("err", &r.err),
         ("rc", &r.code.to_string()),
     ] {
-        let _ = std::fs::write(file(ext), t);
+        let f = file(ext);
+        if !agent_core::files::report_write(Path::new(&f), std::fs::write(&f, t)) {
+            break;
+        }
     }
     r
 }

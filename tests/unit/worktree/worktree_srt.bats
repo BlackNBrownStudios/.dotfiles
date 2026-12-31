@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# worktree.sh and srt placeholders: the empty files srt (sandbox-runtime) makes as bwrap mount
+# wt and srt placeholders: the empty files srt (sandbox-runtime) makes as bwrap mount
 # points and leaves behind when it dies uncleanly are not work, and reap and recycle remove them.
 # One of the tests/unit/worktree/*.bats files; the fixtures and setup they share are in common.bash beside it.
 
@@ -49,7 +49,7 @@ make_placeholder_tree() {
 @test "reap removes a tree that holds only srt placeholders" {
   make_placeholder_tree
   WT_SRT_MASKS=$MASKS
-  run cmd_reap "$WT"
+  run wt reap "$WT"
   assert_success
   assert_output --partial 'reaped repo-agent-1'
   [ ! -e "$WT" ]
@@ -59,7 +59,7 @@ make_placeholder_tree() {
   make_placeholder_tree
   printf 'export X=1\n' >"$WT/.profile"
   WT_SRT_MASKS=$MASKS
-  run cmd_reap "$WT"
+  run wt reap "$WT"
   assert_failure
   assert_output --partial 'dirty (1 uncommitted)'
   [ -s "$WT/.profile" ]

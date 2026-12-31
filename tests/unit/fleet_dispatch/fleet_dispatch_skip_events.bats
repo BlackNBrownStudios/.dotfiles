@@ -6,8 +6,6 @@
 
 load 'main'
 
-L=.local/src/fleet-dispatch/lib
-
 # skipped -- the skipped events this test wrote, one per line.
 skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null || true; }
 
@@ -15,10 +13,8 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   cd "$REPO_ROOT"
   local ids id
   ids=$( {
-    grep -oE 'kind=[a-z-]+(;|$)' "$L/queue.sh" | sed -E 's/kind=//; s/;$//'
-    grep -hE '(item|head)_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
-    grep -hoE 'item_skip "[^"]*" [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
-    grep -hoE 'head_skip [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
+    perl -0777 -ne 'print "$1\n" while /item_skip\(\s*pass,\s*[^,]+,\s*"([a-z-]+)"/g' .local/src/fleet/src/dispatch/*.rs
+    perl -0777 -ne 'print "$1\n" while /head_skip\(\s*pass,\s*"([a-z-]+)"/g' .local/src/fleet/src/dispatch/*.rs
     sed -n '/^pub fn gate_id/,/^}/p' .local/src/fleet/src/dispatch/pace.rs | grep -oE '"[a-z-]+"' | tr -d '"'
     sed -n '/^fn state_gate/,/^}/p' .local/src/fleet/src/dispatch/rowstate.rs | grep -oE '=> "[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
   } | sort -u)
@@ -27,9 +23,14 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   while read -r id; do
     awk -F'\t' -v g="$id" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" || fail "gate id $id is not in $DISPATCH_GATES"
   done <<<"$ids"
-  run skip_event game "an item" --item mine not-a-gate
-  assert_failure
-  assert_output --partial 'gate not-a-gate is not in'
+  # A gate the list lacks writes no event and says so (kickprep.rs item_skip): a pass held on `hold` with it gone.
+  cd "$SANDBOX"
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug mine --priority high "fix the game" >/dev/null
+  stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: dispatch since 2026-12-01T09:00:00Z by x: y"; exit 1'
+  awk -F'\t' '$1 != "hold"' "$DISPATCH_GATES" > "$SANDBOX/gates.tsv"
+  DISPATCH_GATES="$SANDBOX/gates.tsv" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial "skipped: gate hold is not in $SANDBOX/gates.tsv, no event for mine"
   [ -z "$(skipped)" ] || fail "an unknown gate wrote an event: $(skipped)"
 }
 

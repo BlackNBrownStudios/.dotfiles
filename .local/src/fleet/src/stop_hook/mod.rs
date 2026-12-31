@@ -94,6 +94,8 @@ impl Stop {
     /// A line in the log only.
     pub(crate) fn note(&mut self, line: &str) {
         if let Some(f) = self.log.as_mut() {
+            // lossy: a trace of this Stop; a line lost there changes no check, and stderr here
+            // reaches the session on a block
             let _ = writeln!(f, "{line}");
         }
     }

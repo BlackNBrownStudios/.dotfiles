@@ -131,4 +131,29 @@ pub mod routing;
 pub mod snap;
 pub mod source_gate;
 
+// The switch-over (P295, branch `port/dispatch-switch`): the parts of the last bash port and the base they share.
+mod boardreads;
+pub mod entry;
+pub mod kickcycle;
+pub mod kickhosts;
+pub mod kicklaunch;
+pub mod kickpace;
+pub mod kickprep;
+pub mod kickround;
+pub mod kickunpark;
+pub mod kickwake;
+pub mod pass;
+mod passentry;
+mod passreads;
+pub mod reap;
+mod reapepics;
+pub mod reaploop;
+mod reapplans;
+mod reconcile;
+pub mod restorepull;
+pub mod settle;
+mod settle_state;
+pub mod settle_tree;
+pub mod switch;
+
 use fleet_base::json::{key_text, shell_text};

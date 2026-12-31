@@ -102,6 +102,11 @@ impl Ctx {
             .rsplit_once('#')
             .map(|(r, _)| r)
             .filter(|r| r.contains('/'))
+            .map(|r| {
+                r.split_once('/')
+                    .filter(|(_, bare)| bare.contains('/'))
+                    .map_or(r, |(_, bare)| bare)
+            })
     }
 
     /// A key of the item's record, "" when unset.
@@ -185,7 +190,7 @@ impl Ctx {
     pub fn files_read(&self) -> Result<String, String> {
         let paths = self.files()?;
         if !self.scratch.is_empty() {
-            // A list that is not kept is read again (files_kept).
+            // lossy: a list that is not kept is read again (files_kept).
             let _ = std::fs::write(self.kept(), &paths);
         }
         Ok(paths)

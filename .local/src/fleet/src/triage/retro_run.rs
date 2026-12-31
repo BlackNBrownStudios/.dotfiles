@@ -178,7 +178,7 @@ fn file(guards: &[Guard], unread: bool, e: &Effect, line: &str, part: &str) -> i
         return 1;
     };
     retire(guards, unread, e);
-    upsert_run::report_rows(&state, &rows, line, part)
+    upsert_run::report_rows(&state, &rows, line, part, "")
 }
 
 /// The `retro` verb.

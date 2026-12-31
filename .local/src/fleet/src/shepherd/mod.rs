@@ -18,7 +18,7 @@ mod conf;
 pub(crate) use rows::kept;
 mod due;
 mod ghost;
-mod infra;
+pub(crate) mod infra;
 mod launch;
 mod ledger;
 pub mod marks;

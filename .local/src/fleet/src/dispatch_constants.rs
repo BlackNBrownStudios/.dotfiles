@@ -7,6 +7,11 @@
 pub const TOOL: &str = "fleet-dispatch";
 // mechanism: fixed grace before escalating stuck items or expiring budget parks.
 pub const DISPATCH_ORPHAN_HOURS: i64 = 72;
+
+// What one read of an item's PR asks for (`pr_ci line` prints its PR_STATE line of it).
+/// settle_item's note after `session <name>` for a run that ended with no PR and did not close its item (reapepics.rs verify_slug matches it).
+pub const REAP_DIED_NOTE: &str = " ended before it closed the item";
+pub const PR_STATE_JSON: &str = "state,mergeCommit,headRefOid,statusCheckRollup,mergeable";
 // mechanism: fixed grace before unstarting a row with no owning item.
 pub const DISPATCH_ORPHAN_ROW_HOURS: i64 = 24;
 // mechanism: fixed lifetime of a cached judge skip.
@@ -108,6 +113,17 @@ pub const SETTINGS: &[(&str, &str)] = &[
     // The critical Tctl (C) place.rs places nothing on a worker at. Its home is .local/lib/cpu-temp.sh,
     // which fleet-assess and boot-cause source; the test below holds this copy to it.
     ("FLEET_CRIT_TCTL", "100"),
+    // An adopt item's close that cites a decision (ERE, case-blind: the land brief's close reasons) closes it
+    // cancelled as done and drops its row (settle-closed, dispatch/reapclose.rs).
+    (
+        "DISPATCH_CLOSE_DECISION",
+        "superseded by #[0-9]+|on its base at [0-9a-f]{7,40}",
+    ),
+    // ERE, case-blind: the answers of a cited ask that decide a close (settle-closed).
+    ("DISPATCH_CLOSE_ANSWERS", "close|drop|cancel"),
+    // mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c
+    // posts it a second before).
+    ("DISPATCH_CLOSE_COMMENT_S", "300"),
 ];
 
 /// The setting `name` in force: the environment's value, else its default.
@@ -121,6 +137,8 @@ pub fn setting(name: &str) -> String {
 
 const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     (stringify!(DISPATCH_ORPHAN_HOURS), &DISPATCH_ORPHAN_HOURS),
+    (stringify!(PR_STATE_JSON), &PR_STATE_JSON),
+    (stringify!(REAP_DIED_NOTE), &REAP_DIED_NOTE),
     (
         stringify!(DISPATCH_ORPHAN_ROW_HOURS),
         &DISPATCH_ORPHAN_ROW_HOURS,
@@ -216,6 +234,46 @@ mod tests {
             .iter()
             .filter(|(k, _)| k.ends_with("_S") || k.ends_with("_TTL"))
             .all(|(_, v)| v.parse::<u64>().is_ok()));
+    }
+
+    /// A constant of EXPORTS is no setting: no loader puts it in the environment since the bash entry went
+    /// (P239c), so `setting` read it as "" and the pass asked model-lane `--floor ''` (P239d). Every
+    /// `setting` call in the crate, qualified or through a `use` of it, names a SETTINGS key.
+    #[test]
+    fn every_setting_call_names_a_setting() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    let call = if text.contains("use crate::dispatch_constants::setting;") {
+                        "setting(\""
+                    } else {
+                        "dispatch_constants::setting(\""
+                    };
+                    for part in text.split(call).skip(1) {
+                        let name = part.split('"').next().unwrap_or("").to_string();
+                        out.push((p.display().to_string(), name));
+                    }
+                }
+            }
+        }
+        let mut calls = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut calls,
+        );
+        assert!(!calls.is_empty());
+        let unknown: Vec<_> = calls
+            .iter()
+            .filter(|(_, n)| crate::table_default(SETTINGS, n).is_none())
+            .collect();
+        assert!(
+            unknown.is_empty(),
+            "setting() of a name SETTINGS lacks: {unknown:?}"
+        );
     }
 
     #[test]

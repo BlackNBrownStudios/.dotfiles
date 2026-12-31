@@ -249,8 +249,8 @@ fn tmux_server(tmux: &str) -> Option<String> {
     tmux.split(',').nth(1).map(str::to_string)
 }
 
-/// The project the working dir belongs to: project-map's `project_for_path`, the Rust twin of the
-/// shared hooks' `resolve_project_name`.
+/// The project the working dir belongs to: project-map's `project_for_path`, which
+/// `agent-core project for-path` answers for a shell.
 fn project_name() -> String {
     project_map::project_for_path(&logical_cwd().to_string_lossy())
 }
@@ -282,7 +282,7 @@ fn user_manager() -> bool {
 /// each scope's CPU and memory with its project and queue item, and agent-host-budget's agent-.scope
 /// drop-in holds it to the agent CPUs. In a tmux pane the description reads as tmux's own, "tmux
 /// child pane <pid> ... launched by process <server pid>", so `wt orphans` ends what the session
-/// left once the pane closes (`agent-core wt orphans` reads both pids by word position:
+/// left once the pane closes (`wt orphans` reads both pids by word position:
 /// keep the shape). A hand start outside tmux is the human's own terminal session: it stays in that
 /// terminal's scope, which agent-hold never lowers and the agent CPU cap never holds. With no user
 /// manager, or when the manager refuses the scope, the command runs unscoped, and says so. Either

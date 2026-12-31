@@ -25,13 +25,13 @@ tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_f
 .config/inbox-triage/rules/  @notes
 .config/machine-mode/  @notes
 .config/priority/  @notes
-.config/shared-hooks/project-name.sh  @notes
 .local/lib/agent-proof.sh  @notes
 .local/lib/board-keys.sh  @notes
 .local/lib/chain-kpis.conf  @notes
 .local/lib/cpu-temp.sh  @notes
 .local/lib/end-reasons.conf  @notes
 .local/lib/exit-codes.sh  @notes
+.local/lib/gh-budget.sh  @notes
 .local/lib/human-ask.sh  @notes
 .local/lib/judge.sh  @notes
 .local/lib/pr-ci.sh  @notes
@@ -54,3 +54,6 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
 # Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).
 .local/src/fleet/src/bench/native/ops.rs  unit/fleet_bench/fleet_bench_triage_rows.bats
+# Why: hub_kept_views_mod.bats reads the mod lines in app.rs and tests.rs; without a pin a PR that drops one goes green and only the merge queue fails it (ar-12471). The two ! files only name a fixture tests.rs.
+.local/src/hub-tui/src/app.rs  unit/hub_kept_views_mod.bats
+.local/src/hub-tui/src/app/tests.rs  unit/hub_kept_views_mod.bats !unit/lint_policy_defaults.bats !unit/shape_grow.bats
