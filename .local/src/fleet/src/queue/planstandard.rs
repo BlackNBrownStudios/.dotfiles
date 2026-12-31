@@ -238,19 +238,32 @@ pub fn plan_project(
     if ids.is_empty() {
         return None;
     }
-    let mut argv = vec!["notes", "board", "--json"];
+    let mut argv = vec!["timeout", SIMILAR_TIMEOUT, "notes", "board", "--json"];
     argv.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
     let feed = run(&argv)
         .and_then(|o| json::parse(&o))
         .unwrap_or(Value::Null);
+    // The feed lists every copy of an id (a dropped `moved:` row beside the live one): a live copy
+    // decides, else every copy, and only when they agree on one project.
     let on_board = |id: &str| {
-        feed.at("rows")
+        let copies: Vec<&Value> = feed
+            .at("rows")
             .items()
             .iter()
-            .find(|r| r.at("id").as_str() == Some(id))
-            .and_then(|r| r.at("project").as_str())
-            .filter(|p| !p.is_empty())
+            .filter(|r| r.at("id").as_str() == Some(id))
+            .collect();
+        let live: Vec<&Value> = copies
+            .iter()
+            .copied()
+            .filter(|r| matches!(r.at("state").as_str(), Some("open" | "doing")))
+            .collect();
+        let pick = if live.is_empty() { copies } else { live };
+        let ps: std::collections::BTreeSet<String> = pick
+            .iter()
+            .filter_map(|r| r.at("project").as_str().filter(|p| !p.is_empty()))
             .map(|p| reg.canonical(p))
+            .collect();
+        (ps.len() == 1).then(|| ps.into_iter().next().unwrap_or_default())
     };
     let by_code = |id: &str| {
         id.rsplit_once('-')
