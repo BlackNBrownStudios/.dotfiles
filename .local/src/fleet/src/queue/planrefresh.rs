@@ -27,9 +27,10 @@ pub(super) struct Done {
     pub failed: usize,
 }
 
-/// The goal line a plan add wrote among `lines`.
+/// The goal line a plan add wrote in the phase brief of a row's `lines`.
 fn goal_of(lines: &[String]) -> Option<&str> {
-    lines
+    let (_, brief) = planscan::split_taken(lines);
+    brief
         .iter()
         .flat_map(|l| l.lines())
         .find(|l| l.starts_with("goal: ") && plan::goal_check_line(l))
@@ -273,6 +274,42 @@ mod tests {
         assert_eq!(pass(&n, &planf, &board, false).changed, 1);
         assert!(n.saw("Phase 1b of the plan"), "{:?}", n.calls);
         assert!(!n.saw("12 functions"), "{:?}", n.calls);
+    }
+
+    #[test]
+    fn a_taken_row_keeps_its_own_words_above_the_mark() {
+        let s = Scratch::new("planrefresh-taken");
+        let (planf, board) = world(&s, LONG, "the 12 functions", "open");
+        let own = [
+            "Phase 13b of the plan /p/first.md: move it",
+            "goal: its first goal, merged as the plan lays out",
+            "goal: written by hand",
+        ];
+        let mark = planscan::taken_mark(&[]);
+        let taken = |b: &Value| {
+            let mut v: Vec<Value> = own.iter().map(|l| Value::Str(l.to_string())).collect();
+            v.push(Value::Str(mark.clone()));
+            v.extend(
+                b.at("rows").items()[0]
+                    .at("details")
+                    .items()
+                    .iter()
+                    .cloned(),
+            );
+            let was = b.at("rows").items()[0].at("details").to_json();
+            let json = b.to_json().replace(&was, &Value::Arr(v).to_json());
+            fleet_base::json::parse(&json).unwrap()
+        };
+        let n = Fake::new(&[("edit", 0, "")]);
+        assert_eq!(pass(&n, &planf, &taken(&board), false).changed, 1);
+        for l in own {
+            assert!(n.saw(l), "{l}: {:?}", n.calls);
+        }
+        assert!(n.saw(&format!("goal: {LONG}, merged as the plan lays out")));
+        assert!(!n.saw("goal: the 12 functions"), "{:?}", n.calls);
+        // NEGATIVE CONTROL: with its brief as the plan reads, the goal above the mark is no difference.
+        let (planf, board) = world(&s, LONG, LONG, "open");
+        assert_eq!(pass(&n, &planf, &taken(&board), false), Done::default());
     }
 
     #[test]

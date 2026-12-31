@@ -738,9 +738,11 @@ impl Run<'_> {
 /// A row's `details` with its brief line (one naming phases of plan file `p`) swapped for `brief`;
 /// none when no line names them. The row's goal: and check: lines that plan::goal_check wrote go
 /// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
-/// and then the brief's line of that key is left out.
+/// and then the brief's line of that key is left out. A taken row's own words, above its mark line, stay as
+/// they are (ar-12351: a rewrite dropped the goal it had before the plan took it).
 pub(super) fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
-    let lines = planscan::detail_lines(d);
+    let all = planscan::detail_lines(d);
+    let (own, lines) = planscan::split_taken(&all);
     let hand = |k: &str| {
         lines
             .iter()
@@ -759,8 +761,8 @@ pub(super) fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
         crate::planlinks::PHASE_SENTENCE
     ));
     let mut hit = false;
-    let mut out = Vec::new();
-    for l in &lines {
+    let mut out = own.to_vec();
+    for l in lines {
         if !hit && re.is_match(l) && l.contains(p) {
             out.push(kept.join("\n"));
             hit = true;
