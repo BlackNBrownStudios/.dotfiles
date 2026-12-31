@@ -3,7 +3,7 @@
 //! `blind_row<shard>` are the pass's marks (collect/), which the driver and tick read.
 
 use super::git::Base;
-use std::io::Write;
+use agent_core::files;
 use std::path::Path;
 
 /// Seconds a repo's default branch is reused across passes. It was one `gh repo view` per repo per
@@ -32,19 +32,14 @@ pub struct Pass<'a> {
 impl Pass<'_> {
     /// This pass could not read `what`, so the state document names it.
     pub fn unreadable(&self, what: &str) {
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(Path::new(self.cache).join("unreadable"))
-            .and_then(|mut f| writeln!(f, "{what}"));
+        let f = Path::new(self.cache).join("unreadable");
+        files::report_write(&f, files::append(&f, format!("{what}\n")));
     }
 
     /// The row being built read a failed source, so tick keeps its last cells (collect/row.rs build reads it).
     pub fn blind_row(&self) {
-        let _ = std::fs::write(
-            Path::new(self.cache).join(format!("blind_row{}", self.shard)),
-            "",
-        );
+        let f = Path::new(self.cache).join(format!("blind_row{}", self.shard));
+        files::report_write(&f, std::fs::write(&f, ""));
     }
 
     pub fn base(&self) -> Base<'_> {

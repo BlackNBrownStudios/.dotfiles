@@ -8,6 +8,7 @@
 use super::git::{self, pass_fill};
 use super::pass::Pass;
 use super::prs_store;
+use agent_core::files::report_write;
 use agent_core::forge::remote::{self, state_dir, Hosts};
 use fleet_base::json::{self, Value};
 use std::path::Path;
@@ -35,6 +36,7 @@ pub fn store_refresh(p: &Pass, key: &str) {
     let f = p.file(&format!("refreshed_{}", file_key(key)));
     let failed = p.file(&format!("refreshed_{}.failed", file_key(key)));
     if !f.exists() {
+        // lossy: a mark not written only asks the store to refresh once more this pass
         let _ = std::fs::write(&f, "");
         let out = fleet_base::output(
             Command::new(p.sync)
@@ -49,7 +51,7 @@ pub fn store_refresh(p: &Pass, key: &str) {
             Err(e) => (false, e.to_string()),
         };
         if !ok {
-            let _ = std::fs::write(&failed, "");
+            report_write(&failed, std::fs::write(&failed, ""));
             let last = said
                 .trim_end_matches('\n')
                 .rsplit('\n')
@@ -91,7 +93,11 @@ fn repo_prs_fill(sync: &str, key: &str, f: &Path) -> i32 {
         Ok(o) if o.status.code() == Some(3) => (3, String::new()),
         _ => (1, String::new()),
     };
-    let _ = std::fs::write(f, body);
+    // Rows that did not keep read as none, so a 0 that lost its rows is unreadable; a 3 or a 1
+    // kept nothing and stays what it was.
+    if !report_write(f, std::fs::write(f, body)) && rc == 0 {
+        return 1;
+    }
     rc
 }
 
@@ -117,8 +123,11 @@ pub fn prs_prefetch(p: &Pass) {
     };
     for (name, rows) in repos {
         let f = p.file(&format!("prsraw_{}", file_key(&name)));
-        let _ = std::fs::write(&f, format!("{}\n", rows.to_json()));
-        let _ = std::fs::write(p.file(&format!("prsraw_{}.rc", file_key(&name))), "0\n");
+        // The rc only beside rows that landed: a repo with none is left for repo_prs's own read.
+        if report_write(&f, std::fs::write(&f, format!("{}\n", rows.to_json()))) {
+            let rc = p.file(&format!("prsraw_{}.rc", file_key(&name)));
+            report_write(&rc, std::fs::write(&rc, "0\n"));
+        }
     }
 }
 
@@ -162,7 +171,8 @@ fn store_fill(p: &Pass, repo: &str, key: &str, dir: &str) -> String {
             || remote::canonical(dir, &state_dir())
             || !git::origin_on_github(dir));
     if !not_listed_ok {
-        let _ = std::fs::write(format!("{key}.failed"), "");
+        let failed = format!("{key}.failed");
+        report_write(Path::new(&failed), std::fs::write(&failed, ""));
         p.unreadable(&format!("PR store ({repo})"));
     }
     String::new()

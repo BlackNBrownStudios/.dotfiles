@@ -549,7 +549,7 @@ pub fn release(
         sort_agent_note(&dir, name, &agent_note, (t, next), f)?;
     }
     let (frozen_body, new_sheet) = rebuild_sheet(&content, cur, next);
-    let note = fs::read_to_string(&agent_note).unwrap_or_default();
+    let note = md::read_or_empty(&agent_note)?;
     let (rolled, note_rest) = take_section(&note, project_tasks::SHEET_DONE_ROWS);
     let (frozen_body, prs) = frozen_parts(frozen_body, (shipped, cur, next), &rolled, &carried);
     let frozen_body = crate::window::freeze(&dir, cur, &frozen_body, &prs, score.as_deref())?;

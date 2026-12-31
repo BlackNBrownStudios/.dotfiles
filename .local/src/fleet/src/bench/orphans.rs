@@ -255,6 +255,7 @@ fn stores_behind(probe: &str, cache: Option<&Path>) -> String {
         crate::bench::routes::say(&n);
     }
     if let Some(f) = kept {
+        // lossy: the pass's read cache; without it the next section runs the probe again
         let _ = fs::write(f, &behind);
     }
     behind
