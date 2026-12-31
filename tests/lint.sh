@@ -683,7 +683,7 @@ rule_built_copy() {
 # fleet runner runs (`["git", "-C", dir, ...]` under timeout or creds) is the runner's words, not a built command. The
 # planted lines are the controls.
 rule_raw_git() {
-  local rg_re='Command::new\([[:space:]]*"git"' rg_hits
+  local rg_re='Command::new\([[:space:]]*"git"' rg_hits rg_rc=0
   if ! grep -qE "$rg_re" <<<'    let mut c = std::process::Command::new("git");' ||
     ! grep -qE "$rg_re" <<<'        Command::new( "git").args(["status"])'; then
     echo "house-rules: FAILED - the raw-git match missed its planted line (tests/lint.sh rule 22 is broken)" >&2
@@ -691,8 +691,15 @@ rule_raw_git() {
   elif grep -E "$rg_re" <<<$'    let c = git_cmd(dir, &["status"]);\n    Command::new("gitleaks");\n    Command::new(git_bin)'; then
     echo "house-rules: FAILED - the raw-git match took a planted good line (tests/lint.sh rule 22 is broken)" >&2
     rc=1
-  elif rg_hits=$(git grep -nE "$rg_re" -- '*.rs' ':!.local/src/agent-core/src/forge/remote.rs' \
-    ':!.local/src/agent-core/src/git_fixture.rs' ':!.local/src/project-map/src/lib.rs'); then
+  fi
+  [ "$rc" -eq 0 ] || return
+  rg_hits=$(git grep -nE "$rg_re" -- '*.rs' ':!.local/src/agent-core/src/forge/remote.rs' \
+    ':!.local/src/agent-core/src/git_fixture.rs' ':!.local/src/project-map/src/lib.rs') || rg_rc=$?
+  # git grep exits 1 for no match; above that the scan itself failed, which is no pass.
+  if [ "$rg_rc" -gt 1 ]; then
+    echo "house-rules: FAILED - the raw-git scan did not run cleanly (git grep status $rg_rc)" >&2
+    rc=1
+  elif [ "$rg_rc" -eq 0 ]; then
     echo "house-rules: FAILED - Rust builds its own git command:" >&2
     printf '%s\n' "$rg_hits" | sed 's/^/  /' >&2
     echo "  Build it with agent_core::forge::remote::git_cmd (or call git, git_result or git_via); a test repo uses agent_core::git_fixture. See tests/lint.sh rule 22." >&2
