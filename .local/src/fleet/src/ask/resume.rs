@@ -50,7 +50,7 @@ pub fn main(args: &[String]) -> i32 {
         return close_out(&args[1..]);
     }
     // The tools this calls by name are the user's own first, as every runner sees them.
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", format!("{home}/.local/bin:{path}"));
 

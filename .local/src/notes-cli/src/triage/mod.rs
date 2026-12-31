@@ -454,7 +454,7 @@ impl Pass {
         1
     }
 
-    /// The pass's reason for a verdict that is not a clean one (`proof_why`), once each.
+    /// The pass's reason for a verdict that is not a clean one (a `why:` of the outcome line), once each.
     fn why(&mut self, msg: &str) {
         if !msg.is_empty() && !self.whys.iter().any(|w| w == msg) {
             self.whys.push(msg.to_string());
