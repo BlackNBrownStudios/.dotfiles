@@ -466,6 +466,9 @@ mod tests {
             hash: hash.map(Into::into),
             says: None,
             off,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 

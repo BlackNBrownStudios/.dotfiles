@@ -11,18 +11,16 @@ use super::route::Probe;
 use super::sources::Source;
 use super::textfile;
 use super::usage;
-use crate::call::emit;
 use crate::env_set;
-use crate::json::{self, Value};
-use crate::promtext;
 use agent_core::files::replace_mode;
 use agent_core::settings::{say, Settings};
+use fleet_base::call::emit;
+use fleet_base::json::{self, Value};
+use fleet_base::promtext;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const VERBS_HELP: &str = include_str!("usage.txt");
-const UNDERUSE_HOURS: f64 = 48.0; // mechanism: fixed near-reset window, no operator choice.
-const UNDERUSE_GAP_PCT: f64 = 25.0; // mechanism: fixed underuse margin, no operator choice.
 
 /// Seconds a cached usage answer or route verdict is kept, when CLAUDE_ACCT_TTL is unset.
 const TTL: i64 = 300; // mechanism: the cache lifetime a probe call is worth, no operator choice
@@ -161,9 +159,7 @@ impl Env {
                 .trim()
                 .parse()
                 .map_err(|_| fail(format!("CLAUDE_ACCT_NOW is not a whole number: {v}")))?,
-            None => std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64),
+            None => fleet_base::clock::now(),
         };
         let probe = Probe {
             cache: cache_dir(&home),
@@ -263,7 +259,7 @@ pub fn run(args: &[String]) -> i32 {
         eprint!("{VERBS_HELP}");
         return 1;
     }
-    let local = match crate::front::local() {
+    let local = match fleet_base::checkout::local() {
         Ok(l) => l,
         Err(e) => {
             eprintln!("claude-acct: {e}");
@@ -287,7 +283,7 @@ pub fn run(args: &[String]) -> i32 {
         "textfile" => textfile(&env, word),
         "gateway" => gateway(&env, rest),
         "room" => room(&env, rest),
-        "check" => check(&mut env, word, rest.get(1..).unwrap_or_default()),
+        "check" => check(&mut env, word),
         "models" => models(&env, rest),
         "usage-source" => usage_source(&env, word),
         _ => cost(&env),
@@ -306,7 +302,7 @@ fn rows_json(rows: Vec<Value>) -> String {
 
 /// What `status --json` prints, for a reader in this crate; None having said why on stderr.
 pub fn status_json() -> Option<String> {
-    let local = crate::front::local()
+    let local = fleet_base::checkout::local()
         .map_err(|e| eprintln!("claude-acct: {e}"))
         .ok()?;
     let env = Env::load(&local).ok()?;
@@ -353,7 +349,10 @@ fn textfile(env: &Env, given: &str) -> i32 {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        match crate::status(&mut lease).map(crate::rc_of).unwrap_or(127) {
+        match fleet_base::status(&mut lease)
+            .map(crate::rc_of)
+            .unwrap_or(127)
+        {
             0 => {}
             1 => return 0,
             rc => {
@@ -408,7 +407,7 @@ fn routing(home: &Path) -> (Value, String) {
                 .arg(&hc)
                 .args(["show", "@{upstream}:apps/litellm/config.yaml"])
                 .stderr(Stdio::null());
-            let y = super::accounts::stdout_of(&mut git).unwrap_or_default();
+            let y = super::accounts::stdout_utf8(&mut git).unwrap_or_default();
             (
                 format!("{} @{{upstream}}:apps/litellm/config.yaml", hc.display()),
                 y,
@@ -639,9 +638,9 @@ fn room_source(env: &Env, name: &str, args: &[String]) -> i32 {
     report::room_exit(&row)
 }
 
-/// `check usage|pace|underuse [source...]`: one line, exit 1 when it trips, 2 when it cannot
+/// `check usage|pace`: one line, exit 1 when it trips, 2 when it cannot
 /// judge. `check tokens` is launch.rs's.
-fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
+fn check(env: &mut Env, what: &str) -> i32 {
     let (msg, rc) = match what {
         "usage" => {
             // ttl 0: every account is read live, so a read that fails now trips even while an
@@ -660,20 +659,8 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
             };
             report::check_pace(&rows, env.probe.now)
         }
-        "underuse" => {
-            let Ok(rows) = env.rows(true, true, "") else {
-                return 2;
-            };
-            report::check_underuse(
-                &rows,
-                env.probe.now,
-                UNDERUSE_HOURS,
-                UNDERUSE_GAP_PCT,
-                names,
-            )
-        }
         _ => {
-            eprintln!("usage: claude-acct check usage|pace|underuse|tokens [source...]");
+            eprintln!("usage: claude-acct check usage|pace|tokens");
             return 2;
         }
     };

@@ -2,7 +2,7 @@
 //! for agent-web's Board tab and the hub TUI's. `notes` is the sheets' only writer, so this
 //! module never opens a sheet: it reads the feed through a `Runner` and writes with
 //! `notes ptask ... --exact`, which matches the row's raw line byte for byte and writes nothing
-//! when the row changed since the read (design: notes-cli README, "The task feed").
+//! when the row changed since the read (design: notes-cli docs/feed.md).
 
 use serde::{Deserialize, Serialize};
 
@@ -114,6 +114,9 @@ pub struct Row {
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
     /// None on a row that is not an epic.
     pub children: Option<Children>,
+    /// On a split row (dispatch's reason `child`), the open rows under it by `of/<id>`, which
+    /// [`Row::when`] words; set by [`Feed::split_waits`].
+    pub under: Vec<Under>,
     /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
     /// project's tree (`tree_order`); set by [`Feed::titles`].
     pub depth: usize,
@@ -352,10 +355,20 @@ impl Row {
         (section_order(self.section_id.as_deref()), self.rank)
     }
 
-    /// Who does the row: its `#owner/` tag, else the human (notes-cli README, "The task row",
+    /// Who does the row: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task row",
     /// owner). The `mine` and `open` chips and the OWNER column read this.
     pub fn who(&self) -> &str {
         self.owner.as_deref().unwrap_or_default()
+    }
+
+    /// The key the task's page (`links::Kind::Row`, `task_page::read`) opens it by: the row's
+    /// id, else the slug of the queue item that works it; an empty value counts as none. None for
+    /// a row with neither.
+    pub fn task_key(&self) -> Option<&str> {
+        fn set(v: &Option<String>) -> Option<&str> {
+            v.as_deref().filter(|s| !s.is_empty())
+        }
+        set(&self.id).or_else(|| set(&self.queue_item))
     }
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
@@ -406,13 +419,16 @@ impl Row {
         g.filter(|_| self.on_agent_board())
     }
 
-    /// Why an agent row has not started, None on one that is worked or waits on nothing.
+    /// Why an agent row has not started, None on one that is worked or waits on nothing; a split
+    /// row goes on with where its open rows are.
     pub fn waits_on(&self) -> Option<String> {
         self.in_group()?;
-        self.group
-            .as_ref()
-            .map(RowGroup::words)
-            .filter(|w| !w.is_empty())
+        let words = (self.group.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty())?;
+        if self.under.is_empty() {
+            return Some(words);
+        }
+        let under: Vec<String> = self.under.iter().map(Under::words).collect();
+        Some(format!("{words}: {}", under.join("; ")))
     }
 
     /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the
@@ -441,10 +457,9 @@ impl Row {
     /// queue item's slug, else an inbox line's own (`<project or outbox>:<raw line>`, so one line
     /// waiting in two inboxes is two tasks).
     pub fn key(&self) -> String {
-        match (self.id.as_deref(), self.queue_item.as_deref()) {
-            (Some(id), _) if !id.is_empty() => id.to_string(),
-            (_, Some(item)) => item.to_string(),
-            _ => format!(
+        match self.task_key() {
+            Some(key) => key.to_string(),
+            None => format!(
                 "{}:{}",
                 self.project.as_deref().unwrap_or("outbox"),
                 self.raw_line
@@ -536,10 +551,6 @@ impl crate::table::Row for Row {
             OFF_BOARD,
             "its project is off or a draft: not on the board, back when the project is on",
         ),
-    ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
-        (ON_HUMAN, crate::vocab::Level::Warn),
-        (STUCK, crate::vocab::Level::Warn),
     ];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
@@ -637,7 +648,9 @@ impl crate::table::Row for Row {
                 .any(|r| !r.sheet.is_empty() && r.on_agent_board() && r.group.is_none())
     }
 
-    /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
+    /// A bare word searches where the row lives, its whole line, so `#tag` still finds it, its
+    /// title and tags (a queue item's own, which no line holds), and the slug of the item working
+    /// it, so a slug names its item at any stage.
     fn text(&self) -> String {
         let project = self.project.as_deref().unwrap_or_default();
         let line = if self.raw_line.is_empty() {
@@ -645,13 +658,21 @@ impl crate::table::Row for Row {
         } else {
             &self.raw_line
         };
-        format!("{}/{project}\n{line}", self.profile).to_lowercase()
+        let slug = self.queue_item.as_deref().unwrap_or_default();
+        let (title, tags) = (self.title.full(), self.tags.join(" "));
+        format!(
+            "{}/{project}\n{line}\n{title}\n{tags}\n{slug}",
+            self.profile
+        )
+        .to_lowercase()
     }
 
-    /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.
+    /// The id cell opens the task's page, the epic cell the epic's; an epic's rows cell opens the
+    /// rows under it.
     fn link(&self, col: &str) -> Option<crate::links::Link> {
         use crate::links::{Kind, Link};
         match col {
+            "id" => self.task_key().map(|k| Link::to(Kind::Row, k)),
             "epic" => self.parent.as_deref().map(|e| Link::to(Kind::Row, e)),
             "rows" => self
                 .children
@@ -699,9 +720,15 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |v| Val::Text(release_order(v))),
             // Most open rows first under a descending sort, not the words' alphabet.
             "rows" => self.children.map_or(Val::None, |c| Val::Num(c.open as f64)),
+            // The first (descending) click reads what starts next: the lowest place first.
+            "order" => self.order.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }
+    }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        matches!(chip, ON_HUMAN | STUCK).then_some(crate::vocab::Level::Warn)
     }
 }
 
@@ -1016,6 +1043,7 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
         chrono::Utc::now().timestamp(),
     );
     f.titles(&crate::plans::home());
+    f.split_waits();
     for r in focus {
         match f.focus.iter_mut().find(|c| c.profile == r.profile) {
             Some(c) => c.open += 1,
@@ -1445,8 +1473,8 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, candidate_row, finished, preset, queue_row, stage_counts, stage_of, with_queue, Sources,
-    ACTIVE, LABELS, PRESET_STAGES, SOURCED,
+    all, candidate_row, finished, preset, queue_counts, queue_row, stage_counts, stage_of,
+    with_queue, Sources, ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;
@@ -1457,10 +1485,14 @@ mod board_tests;
 #[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
+mod link_tests;
+#[cfg(test)]
 mod parked_tests;
 #[cfg(test)]
 mod tagged_tests;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod under;
+pub use under::Under;
 pub mod waiting;

@@ -11,7 +11,7 @@
 //! answer must be the same whether that world is up, down or was never booted on this machine.
 //! Which world gets what, and how to add a repo: .config/tmux-servers/README.md.
 
-use crate::var;
+use fleet_base::var;
 use std::path::{Path, PathBuf};
 
 /// The manifests' folder: TMUX_SERVERS_DIR, else ~/.config/tmux-servers.
@@ -284,7 +284,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{calls::Script, write, Scratch};
+    use fleet_base::test_util::{calls::Script, write, Scratch};
 
     fn world(s: &Script, d: &Scratch) {
         s.env("TMUX_SERVERS_DIR", &d.0.display().to_string())

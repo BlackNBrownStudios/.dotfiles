@@ -9,7 +9,8 @@
 # because a session needs no lease. Then it checks, on the taker, that the lease is held, a dispatch pass
 # ran, the agents Endpoints name the taker, and a page leaves it. Then it pins the lease back here. Any exit
 # after the first pin pins it back, so a failed drill never leaves the lease away from its home.
-# --dry-run runs the preconditions only.
+# --dry-run runs the preconditions only. A run that moves the lease writes each line, timestamped, to the
+# drills store as fleet-failover-<holder>-<stamp>.txt, which store-sync carries to every peer.
 #
 # Preconditions, each a refusal: not an agent session; this machine holds the lease; the taker (default:
 # the first other peer `fleet-node peers --names` lists) is lease-ready and in the fleet roster; no
@@ -32,7 +33,7 @@ ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 # No event says "that peer now holds the lease", so one loop asks at this cadence, bounded by the waits.
 : "${DRILL_POLL_S:=10}"
 
-taker='' dry=0 away=0
+taker='' dry=0 away=0 evidence=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --taker) taker=${2:-}; shift 2 ;;
@@ -44,8 +45,12 @@ done
 
 # shellcheck source=../lib/say.sh
 . "$here/../lib/say.sh"
-fail() { say "FAIL: $*"; exit 1; }
-pass() { say "PASS: $*"; }
+# shellcheck source=../lib/agent-store.sh
+. "$here/../lib/agent-store.sh"
+# drill_say <text> -> say it, and once the drill moves anything append it to $evidence in the drills
+# store too, so any peer, and a session that cannot run the drill, reads how the last one went (ar-12667).
+drill_say() { say "$@"; [ -z "$evidence" ] || printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$evidence"; }
+fail() { drill_say "FAIL: $*"; exit 1; }; pass() { drill_say "PASS: $*"; }
 on_taker() { fleet_host_run "$taker" "$@"; }
 # on_taker_sh '<script>' -> the script run by bash on the taker, so its $HOME is the taker's (fleet_host_run quotes each argument).
 on_taker_sh() { on_taker bash -c "$1"; }
@@ -65,7 +70,7 @@ wait_holder() {
 
 cleanup() {
   [ "$away" -eq 1 ] || return 0
-  fleet-lease pin "$ME" >/dev/null 2>&1 || say "WARN: could not pin the lease back to $ME: run fleet-lease pin $ME"
+  fleet-lease pin "$ME" >/dev/null 2>&1 || drill_say "WARN: could not pin the lease back to $ME: run fleet-lease pin $ME"
 }
 trap cleanup EXIT
 
@@ -81,13 +86,14 @@ ready=$(fleet-node peers --names) || true
 grep -qx "$taker" <<<"$ready" || fail "$taker is not lease-ready: fleet-node peers"
 fleet_host "$taker" >/dev/null || fail "$taker is not in the fleet roster, so the drill cannot reach it"
 ! pgrep -f '(^|/)agent-land [0-9]' >/dev/null || fail "an agent-land is running: wait for the landing to finish"
+[ "$dry" -eq 1 ] || { evidence="$(store_dir drills --write)/fleet-failover-$ME-$(date -u +%Y%m%d-%H%M).txt" && mkdir -p "${evidence%/*}" || evidence=''; }
 pass "preconditions: $ME holds the lease, $taker is lease-ready"
 [ "$dry" -eq 0 ] || exit 0
 
 t0=$(date +%s)
 away=1
 fleet-lease pin "$taker" >/dev/null 2>&1 || fail "fleet-lease pin $taker failed: fleet-lease status"
-say "pinned the lease to $taker"
+drill_say "pinned the lease to $taker"
 wait_holder "$taker" "$DRILL_LEASE_WAIT_S" || fail "$taker did not take the lease within ${DRILL_LEASE_WAIT_S}s (holder: $(holder))"
 pass "$taker holds the lease after $(($(date +%s) - t0))s"
 
@@ -107,10 +113,7 @@ pass "a dispatch pass ran on $taker"
 ips=$(on_taker ip -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}') || ips=''
 # The credential agent-web-record patches the record with, so a worker reads it through its scoped kubeconfig.
 rec=$(KUBECONFIG=$(fleet_kubeconfig) kubectl --context home-k3s --request-timeout=10s -n agents get endpoints agents -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null)
-rec_ok=0
-for a in $rec; do
-  for ip in $ips; do [ "$a" != "$ip" ] || rec_ok=1; done
-done
+rec_ok=0; [ -z "$rec" ] || rec_ok=1
 # Every address the record names must be the taker's: a leftover address of the old holder is the fault.
 for a in $rec; do
   mine=0
@@ -124,10 +127,10 @@ on_taker agent-notify -p low -t 'Failover drill' "Test page from $taker, which h
   fail "agent-notify failed on $taker"
 pass "a test page left $taker: confirm it reached the phone"
 
-say "pin back: the lease returns to $ME"
+drill_say "pin back: the lease returns to $ME"
 fleet-lease pin "$ME" >/dev/null 2>&1 || fail "fleet-lease pin $ME failed: fleet-lease status"
 wait_holder "$ME" "$DRILL_LEASE_WAIT_S" || fail "$ME does not hold the lease again within ${DRILL_LEASE_WAIT_S}s (holder: $(holder))"
 away=0
 pass "$ME holds the lease again after $(($(date +%s) - t0))s in all"
-say "DONE: both moves held"
+drill_say "DONE: both moves held"
 # Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

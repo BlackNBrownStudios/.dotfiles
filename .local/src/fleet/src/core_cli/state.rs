@@ -17,7 +17,8 @@ use super::{print_lines, usage};
 
 /// The stale age, seconds; the complaint on `Err`.
 pub fn stale_secs() -> Result<i64, String> {
-    let local = crate::front::local().map_err(|e| format!("{STALE_KEY} cannot be read: {e}"))?;
+    let local =
+        fleet_base::checkout::local().map_err(|e| format!("{STALE_KEY} cannot be read: {e}"))?;
     fleet_state::stale_secs(&fleet_state::conf_path(&local))
 }
 
@@ -34,7 +35,7 @@ pub fn start_writer() -> Result<(), String> {
             )
         }
     };
-    match crate::status(&mut cmd) {
+    match fleet_base::status(&mut cmd) {
         Ok(s) if s.success() => Ok(()),
         _ => Err(what),
     }

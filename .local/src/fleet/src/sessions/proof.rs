@@ -5,11 +5,12 @@
 use super::git::{self, Base};
 use super::prs_store::{each, field, values};
 use crate::ancestry::adds_only_merges;
-use crate::ere::re_quote;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::plans;
+use fleet_base::ere::re_quote;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 
 /// The `## Phases` lines of the plan file (`plans::section_lines`), none for `-` or a file it
 /// cannot read.
@@ -274,6 +275,40 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     (live && vd != "fail" && head_covers(h, sha)).then(|| format!("{v}, a second agent's review"))
 }
 
+/// The first ask that holds the PR's item: an ask the item waits on (its `ask:` field or an ask gate
+/// tag; never `merge_ask`, whose answer is the approval to land) that is answered. Its answer is the
+/// human's word on a hold or a choice the session has not carried out, so a green PR is no one's to
+/// nudge to merge (ar-12811: #7677 sat green, held by answered ask eD0bNA until #6928, and was nudged
+/// twice). A live item only, and an answer given after its start; a pending ask reads NEEDS before any PR fact. `slugs` is the row's
+/// comma list of items, `ask_root` the asks store.
+pub fn ask_hold(q: &str, slugs: &str, ask_root: &Path) -> Option<String> {
+    if slugs.is_empty() || slugs == "-" {
+        return None;
+    }
+    let all = values(q).ok()?;
+    let set = format!(",{slugs},");
+    all.iter()
+        .filter(|rec| in_set(rec, &set).unwrap_or(false))
+        .filter(|rec| {
+            let st = rec.at("state").as_str().unwrap_or_default();
+            crate::queue::store::ACTIVE.contains(&st)
+        })
+        .find_map(|rec| {
+            // An answer that came before the item's start released it (a start gate) or was acted on:
+            // only one that arrived while the item ran is a hold it has not yet carried out.
+            let started =
+                fleet_base::clock::epoch_of(rec.at("started").as_str().unwrap_or_default());
+            crate::queue::asks::item_asks_held(rec)
+                .into_iter()
+                .find_map(|id| {
+                    let ask = crate::queue::asks::read(ask_root, &id)?;
+                    let at = fleet_base::clock::epoch_of(ask.get("answered_at"))?;
+                    (ask.get("status") == "answered" && at > started?)
+                        .then(|| format!("ask {id}, answered"))
+                })
+        })
+}
+
 /// The head's clone, None for none.
 fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
     Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
@@ -297,7 +332,9 @@ fn head_covers(h: &Head, sha: &str) -> bool {
 /// PRs of two sessions share commits, so a HEAD on the shared part is held by both, and only this
 /// says whose it is: pr_of_head reads a PR from these first (ar-10315: dotfiles-agent-20 at
 /// 52577d3b, under its own #6164 and agent-31's older #6145, read #6145's red and conflicts and
-/// was nudged for them).
+/// was nudged for them). A PR only the transcript names, and a live item of another session records,
+/// is that session's: a session that left a shared branch kept it by transcript and read it as work
+/// left here, so its close verdict stayed keep (ar-12712: agent-8 P239 on #7589, agent-33's).
 pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
     let (own, repo) = (format!(",{own},"), repo.to_lowercase());
     let mut refs: Vec<String> = Vec::new();
@@ -312,9 +349,29 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
             }
         }
     }
+    let live_elsewhere: Vec<String> = super::facts::values(q)
+        .into_iter()
+        .filter(|v| {
+            let slug = v.at("slug").as_str().unwrap_or("");
+            !slug.starts_with("validate-")
+                && !own.contains(&format!(",{slug},"))
+                && v.at("state")
+                    .as_str()
+                    .is_some_and(|s| crate::queue::store::ACTIVE.contains(&s))
+        })
+        .flat_map(|v| {
+            let both = format!("{} {}", v.at("open_pr").text(), v.at("pr").text());
+            both.split(' ').map(str::to_lowercase).collect::<Vec<_>>()
+        })
+        .collect();
     for v in super::facts::values(session_prs) {
         for p in v.items() {
-            refs.push(format!("{}#{}", p.at("repo").text(), p.at("number").text()));
+            let r = format!("{}#{}", p.at("repo").text(), p.at("number").text());
+            if refs.iter().any(|o| o.eq_ignore_ascii_case(&r))
+                || !live_elsewhere.contains(&r.to_lowercase())
+            {
+                refs.push(r);
+            }
         }
     }
     let mut out: Vec<u64> = refs
@@ -357,7 +414,7 @@ mod tests {
             Some("validate-a-abc, a second agent's review")
         );
     }
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results (#40)\n#41 after\n";
 
@@ -549,6 +606,33 @@ mod tests {
         assert!(
             own_prs(q, "s1", "[]", "").is_empty(),
             "no origin repo owns nothing"
+        );
+    }
+
+    /// ar-12712: a PR the transcript names and a live item of another session records is not this
+    /// session's; one its own item records, or no live item records, stays.
+    #[test]
+    fn own_prs_drops_a_transcript_pr_another_sessions_live_item_holds() {
+        let q = concat!(
+            r#"{"slug":"s8","state":"done","pr":"o/c#20"}"#,
+            "\n",
+            r#"{"slug":"s33","state":"running","open_pr":"O/C#7589"}"#,
+            "\n",
+            r#"{"slug":"old","state":"done","pr":"o/c#21"}"#,
+            "\n",
+            r#"{"slug":"validate-s8-abc","state":"queued","pr":"o/c#22"}"#,
+            "\n",
+        );
+        let t = r#"[{"repo":"o/c","number":22},{"repo":"o/c","number":7589},{"repo":"o/c","number":20},{"repo":"o/c","number":21}]"#;
+        assert_eq!(
+            own_prs(q, "s8", t, "o/c"),
+            [20, 21, 22],
+            "a validate helper item holding a PR is no other session"
+        );
+        assert_eq!(
+            own_prs(q, "s8,s33", t, "o/c"),
+            [20, 21, 22, 7589],
+            "negative control: its own live item keeps it"
         );
     }
 

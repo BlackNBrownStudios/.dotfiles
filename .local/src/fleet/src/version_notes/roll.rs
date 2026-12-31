@@ -11,11 +11,12 @@
 //! version (agentctl-wave-roll): the guard checks that tag is in the project's family, and notes
 //! names the frozen note from it. Exit: 0 rolled, 1 refused or the roll failed, 2 bad arguments.
 
-use crate::ere::{glob, Ere};
 use crate::release_state::facts::quiet;
+use crate::release_state::tags::release;
 use crate::release_state::{scope, tags, version};
 use crate::text::records;
 use agent_core::names::basename;
+use fleet_base::ere::glob;
 use project_map::Registry;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -80,11 +81,6 @@ pub fn run(args: &[String]) -> i32 {
             2
         }
     }
-}
-
-/// `vX.Y.Z` exactly, the shape a release tag names.
-fn release(v: &str) -> bool {
-    Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
 }
 
 /// A renumber freezes a version no tag will ever ship: what can be checked is that the sheet ran
@@ -260,7 +256,7 @@ impl Roll<'_> {
         let base = basename(frozen);
         println!("summarizing {base} ...");
         let _ = std::io::stdout().flush();
-        let summarized = crate::status(Command::new("notes-version-summary").args([
+        let summarized = fleet_base::status(Command::new("notes-version-summary").args([
             self.profile,
             self.name,
             frozen,
@@ -378,7 +374,7 @@ impl Roll<'_> {
         let block: String = names
             .iter()
             .map(|cn| {
-                let (_, out) = crate::code_and_out(
+                let (_, out) = fleet_base::code_and_out(
                     Command::new("agent-usage")
                         .args(["changelog", cn, "--since", &since])
                         .stdin(Stdio::null())
@@ -470,7 +466,7 @@ fn merges(repo: &str) -> Option<String> {
     if rc != 0 {
         return None;
     }
-    let rows = crate::json::parse(&out)?;
+    let rows = fleet_base::json::parse(&out)?;
     Some(
         rows.items()
             .iter()
@@ -508,7 +504,7 @@ fn merged(prog: &str, args: &[String], input: &str) -> (bool, String) {
         } else {
             Stdio::piped()
         });
-    let child = crate::spawn(&mut cmd);
+    let child = fleet_base::spawn(&mut cmd);
     // The command holds the pipe's write ends until dropped: the read below sees EOF only then.
     drop(cmd);
     let mut child = match child {
@@ -576,7 +572,7 @@ mod tests {
 
     #[test]
     fn the_window_starts_at_the_rolled_stamp_else_the_file_time() {
-        let s = crate::test_util::Scratch::new("rolled-at");
+        let s = fleet_base::test_util::Scratch::new("rolled-at");
         let note = s.0.join("v1.0.0.md");
         std::fs::write(
             &note,

@@ -13,7 +13,7 @@ const ARGS_PENDING_S: i64 = 60; // mechanism: how stale an unread argument file 
 
 /// `systemctl --user ARGS` with its output shown, and its exit code.
 fn systemctl(args: &[&str]) -> i32 {
-    crate::status(Command::new("systemctl").arg("--user").args(args))
+    fleet_base::status(Command::new("systemctl").arg("--user").args(args))
         .map_or(1, |s| s.code().unwrap_or(1))
 }
 
@@ -63,7 +63,7 @@ fn write_args(env: &Env, name: &str, args: &[String]) -> Result<(), String> {
         ));
     }
     let f = env.state(name, "args");
-    if f.exists() && crate::clock::now() - super::mtime(&f).unwrap_or(0) < ARGS_PENDING_S {
+    if f.exists() && fleet_base::clock::now() - super::mtime(&f).unwrap_or(0) < ARGS_PENDING_S {
         return Err(format!("{name} has a start's arguments not yet read (under {ARGS_PENDING_S}s old): a start with arguments waits for it"));
     }
     let text: String = args.iter().map(|a| format!("{a}\n")).collect();
@@ -126,13 +126,13 @@ pub(crate) fn restart(env: &Env, name: &str) -> i32 {
 
 /// The sibling `settings` tool of this checkout, the one writer of an override.
 fn settings_bin() -> Result<PathBuf, String> {
-    crate::front::local().map(|l| l.join("bin/settings"))
+    fleet_base::checkout::local().map(|l| l.join("bin/settings"))
 }
 
 /// Run `settings ARGS` quietly; Err with `fail` when it does not succeed.
 fn settings(args: &[&str], fail: &str) -> Result<(), String> {
     let bin = settings_bin()?;
-    let ok = crate::status(
+    let ok = fleet_base::status(
         Command::new(bin)
             .args(args)
             .stdout(std::process::Stdio::null()),
@@ -178,11 +178,54 @@ fn set_enabled(env: &Env, name: &str, want: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The `agent-hold list` line (`resource<TAB>since<TAB>by<TAB>reason`) of the first hold whose
+/// resource is NAME or whose reason names it as a word, the way a session's preflight scopes a hold
+/// by the names in it.
+fn hold_naming(list: &str, name: &str) -> Option<String> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    list.lines()
+        .find(|l| {
+            let mut f = l.split('\t');
+            let res = f.next().unwrap_or("");
+            let reason = f.nth(2).unwrap_or("");
+            res == name || reason.split(|c| !word(c)).any(|w| w == name)
+        })
+        .map(String::from)
+}
+
+/// Err while a hold names NAME: a session enabled inbox-triage over the human's `inbox` hold,
+/// which it started before (ar-12550), so enable reads the holds itself. A list that cannot be read
+/// stops no enable, as a broken agent-hold stops no start ([`unit::runners_held`]).
+fn enable_free(name: &str) -> Result<(), String> {
+    let (rc, out) = fleet_base::code_and_out(
+        Command::new(unit::hold_bin())
+            .arg("list")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
+    if rc != 0 {
+        eprintln!("agent-hold list failed (exit {rc}); enabling {name} without reading the holds");
+        return Ok(());
+    }
+    match hold_naming(&out, name) {
+        Some(l) => {
+            let res = l.split('\t').next().unwrap_or("");
+            Err(format!("{name} stays off: the {res} hold names it ({}); its setter releases it first (agent-hold release {res})", l.replace('\t', " ")))
+        }
+        None => Ok(()),
+    }
+}
+
 /// `enable NAME` / `disable NAME`: the switch, then a reload (whose errors fail neither); enable also
-/// starts a persistent runner.
+/// starts a persistent runner, and refuses while a hold names the runner.
 pub(crate) fn switch(name: &str, want: &str) -> i32 {
     let env = Env::from_env();
-    if let Err(e) = set_enabled(&env, name, want) {
+    let free = if want == "yes" {
+        enable_free(name)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = free.and_then(|()| set_enabled(&env, name, want)) {
         return die(&e);
     }
     let env = Env::from_env();
@@ -235,7 +278,7 @@ pub(crate) fn logs(env: &Env, args: &[String]) -> i32 {
         return die(&format!("cannot run tail: {}", cmd.exec()));
     }
     cmd.args(["-n", "50"]).args(&files);
-    crate::status(&mut cmd).map_or(1, |s| s.code().unwrap_or(1))
+    fleet_base::status(&mut cmd).map_or(1, |s| s.code().unwrap_or(1))
 }
 
 /// One `budget` row from the conf's budget keys and calls.jsonl; None for a name with no keys and no
@@ -295,7 +338,7 @@ pub(crate) fn budget(env: &Env, args: &[String]) -> i32 {
     let wrote = fs::create_dir_all(&dir).and_then(|()| {
         fs::write(
             dir.join("budget-raise"),
-            format!("{} {day} {hour}\n", crate::clock::today()),
+            format!("{} {day} {hour}\n", fleet_base::clock::today()),
         )
     });
     if let Err(e) = wrote {
@@ -305,4 +348,22 @@ pub(crate) fn budget(env: &Env, args: &[String]) -> i32 {
         println!("{r}");
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hold_naming;
+
+    #[test]
+    fn a_hold_names_a_runner_by_its_resource_or_a_word_of_its_reason() {
+        let list = "cpu\t2026-12-30T08:00:00-0800\tcoordinator\tload is high\n\
+                    inbox\t2026-12-30T08:14:56-0800\thuman\tInbox triage stays off; do not enable or restart inbox-triage\n";
+        assert!(hold_naming(list, "inbox-triage").is_some_and(|l| l.starts_with("inbox\t")));
+        assert!(hold_naming(list, "inbox").is_some());
+        // a part of a longer name, or a word of the since or by column, is not the runner
+        assert!(hold_naming(list, "inbox-tri").is_none());
+        assert!(hold_naming(list, "inbox-plan").is_none());
+        assert!(hold_naming(list, "coordinator").is_none());
+        assert!(hold_naming("", "inbox-triage").is_none());
+    }
 }

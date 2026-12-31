@@ -8,15 +8,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::session_actions::{argv, Runner};
 
-/// How long the hop to the holder may take before the read fails. measured: 0.13 to 0.22 s over
-/// six reads of a 154 KB candidates.jsonl from razer-laptop (2026-12-30), so 10 s is far past p99
-/// and only bounds a holder that answers the connect and then hangs.
-const HOP_SECS: &str = "10";
-
-/// The holder's shell: the file as a path under its own home (or absolute), its mtime in epoch
-/// seconds on the first line (GNU stat, else BSD), then the body. Exit 2: no file there.
-const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$f" ] || exit 2; stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" || exit 1; cat "$f""#;
-
 /// One snapshot's text, its write time and where it was read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
@@ -57,44 +48,24 @@ pub fn here(path: &Path) -> Result<Body, String> {
 
 /// `local`'s file on `holder`, one `fleet-host-run` call that prints its mtime and then its body.
 fn hop(run: &dyn Runner, holder: &str, local: &Path) -> Result<Body, String> {
-    let home = format!("{}/", agent_core::session::home().display());
-    let full = local.to_string_lossy();
-    let rel = full.strip_prefix(&home).unwrap_or(&full);
-    let shown = if rel.starts_with('/') {
-        rel.to_string()
-    } else {
-        format!("~/{rel}")
-    };
-    let source = format!("{holder}:{shown}");
-    let deadline = format!("FLEET_SSH_DEADLINE={HOP_SECS}");
-    let call = argv(&[
-        "env",
-        &deadline,
-        "fleet-host-run",
-        holder,
-        "sh",
-        "-c",
-        HOLDER_SH,
-        "dispatch-snapshot",
-        rel,
-    ]);
-    let (code, out) = run.output(&call).map_err(|e| format!("{source}: {e}"))?;
-    match code {
-        0 => {}
-        2 => return Err(missing(&source, std::io::ErrorKind::NotFound, &"not there")),
-        c => return Err(format!("{source}: the read on the lease holder exited {c}")),
+    use fleet_tools::holder_file::{answer, hop as file_hop, Answer};
+    let h = file_hop(holder, local);
+    let (code, out) = run
+        .output(&h.argv)
+        .map_err(|e| format!("{}: {e}", h.source))?;
+    match answer(&h, code, &out) {
+        Answer::Body(stamp, raw) => Ok(Body {
+            raw,
+            written: stamp.map(|s| UNIX_EPOCH + Duration::from_secs(s)),
+            source: h.source,
+        }),
+        Answer::Missing => Err(missing(
+            &h.source,
+            std::io::ErrorKind::NotFound,
+            &"not there",
+        )),
+        Answer::Failed(e) => Err(e),
     }
-    let (stamp, text) = out.split_once('\n').unwrap_or((out.as_str(), ""));
-    let written = stamp
-        .trim()
-        .parse::<u64>()
-        .ok()
-        .map(|s| UNIX_EPOCH + Duration::from_secs(s));
-    Ok(Body {
-        raw: text.to_string(),
-        written,
-        source,
-    })
 }
 
 /// The words for a snapshot that cannot be read: none yet, or why not.
