@@ -154,12 +154,15 @@ pub(crate) fn read_keyed(dir: &Path, line: &[String], argv: &[String]) -> (i32, 
     if !ok.exists() {
         let (code, text) = run(argv);
         rc = code;
-        let _ = fs::write(&out, &text);
+        let kept = agent_core::files::report_write(&out, fs::write(&out, &text));
+        if !kept {
+            return (rc, text);
+        }
         if rc == 0 {
-            let _ = fs::write(&ok, "");
+            agent_core::files::report_write(&ok, fs::write(&ok, ""));
             let _ = fs::remove_file(&rcf);
         } else {
-            let _ = fs::write(&rcf, format!("{rc}\n"));
+            agent_core::files::report_write(&rcf, fs::write(&rcf, format!("{rc}\n")));
         }
     }
     (rc, fs::read_to_string(&out).unwrap_or_default())

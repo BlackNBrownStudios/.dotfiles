@@ -16,6 +16,7 @@
 # uncommitted for an hour (ar-8782). A bulk pass that finds the lock busy leaves a request, and the
 # next --now sync through the lock takes it and commits every path; an all-paths commit clears it.
 sync_lock() {
+  mkdir -p "$SYNC_DIR"
   if [ "$mode" = now ]; then
     exec 8>"$SYNC_DIR/now-wait"
     flock -n 8 || exit 0
@@ -23,20 +24,18 @@ sync_lock() {
   exec 9>"$SYNC_DIR/lock"
   if ! flock -n 9; then
     local next="the next sync pushes this write"
-    [ "$mode" = all ] && { : > "$SYNC_DIR/bulk-want"; next="the first sync through it carries this pass's paths"; }
+    [ "$mode" = bulk ] && { : > "$SYNC_DIR/bulk-want"; next="the first sync through it carries this pass's paths"; }
     flock -w "$LOCK_WAIT_S" 9 || { log "SKIP: another sync held the lock past ${LOCK_WAIT_S}s; $next"; exit 0; }
   fi
   [ "$mode" = now ] && exec 8>&-
-  if [ "$mode" = now ] && [ -e "$SYNC_DIR/bulk-want" ]; then
-    log "BULK: a bulk pass asked for a turn (.sync/bulk-want); this --now sync commits every path"
-    mode=all paths=(.)
-  fi
+  [ "$mode" = now ] && [ -e "$SYNC_DIR/bulk-want" ] \
+    && { log "BULK: a bulk pass asked for a turn (.sync/bulk-want); this --now sync commits every path"; mode=bulk paths=(.); }
   return 0
 }
 
 # bulk_done: an all-paths commit landed, so a waiting bulk pass's request is answered. Called only
 # after the commit, so a sync that exits before it leaves the request for the next one.
-bulk_done() { [ "$mode" = all ] && rm -f "$SYNC_DIR/bulk-want"; return 0; }
+bulk_done() { [ "$mode" = bulk ] && rm -f "$SYNC_DIR/bulk-want"; return 0; }
 
 # write_lock: hold every notes-cli write lock that guards a vault file (WRITE_LOCKS, on fds 20 and up) while
 # sync_one commits and merges the notes store. A merge rewrites the outbox, the sheets, the backlog and
@@ -65,10 +64,10 @@ write_lock() {
   done
 }
 
-# write_unlock: let notes writers go again. Also on exit, before follow_merges' agent-queue rehome,
+# write_unlock: let notes writers go again. Also on exit, before follow-merges' agent-queue rehome,
 # which runs `notes ptask` and would wait on the ptask lock this run holds.
 write_unlock() {
   local i
   for i in "${!WRITE_LOCKS[@]}"; do eval "exec $((WRITE_LOCK_FD + i))>&-"; done
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: they hold the run's lock fds and call its sync in process, so they go with the entry's sync loop | carried by: outbox: store-sync's join, fresh, turn and backup-pace in Rust | system: dispatch

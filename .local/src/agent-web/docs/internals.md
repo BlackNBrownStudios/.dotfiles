@@ -8,8 +8,8 @@ A tab's server half is the route and its `src/` module, usually a thin wrapper o
 
 | Piece | Source |
 |---|---|
-| Overview, Agents and Ops openings | `/api/opening?site=<id>`, `hub_core::opening::page`, drawn by `static/opening.js`; the nine-number strip is `cards::strip`, the widget Bar's values |
-| Home | `/api/home` (`home.rs` `home_board`) is `hub_core::home::build` over `state.json`, agent-queue and Infra's Prometheus read; `static/home.js` |
+| Site openings (Overview, Work, Agents, Ops) | `/api/opening?site=<id>`, `hub_core::opening::page`, drawn by `static/opening.js`; the nine-number strip is `cards::strip`, the widget Bar's values |
+| Home | `/api/home` (`home.rs` `home_board`) is `hub_core::home::build` over `state.json`, agent-queue and Infra's Prometheus read; `static/home.js` draws it as Work's lead and tail in the opening frame (`opening.js` `openingHtml`) |
 | Asks and answer cards | Home's Needs you rows open an answer card (`static/waiting.js`) read from the end of the transcript (`transcript::pending_question`); answers go through the `ask-answer` action. Parked asks: `/api/asks/parked` (`boards::ask_list`) |
 | Daily | `/api/focus?t=<target>` (`src/focus.rs`), `hub_core::focus::read` over `notes show --json`; `static/focus.js` |
 | Daily's outbox | `/api/outbox` (`src/outbox.rs`), hub-core `outbox` over `notes outbox show --json`; `static/outbox.js`, its Intake panel `static/triage.js` |

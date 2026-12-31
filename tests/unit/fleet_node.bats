@@ -78,19 +78,20 @@ EOF
 # owners_all -> every need the owners name is met: each installer tool linked, a dead-man URL, no watch
 # naming a missing tool, and the memory floor at 1 MiB.
 owners_all() {
-  local name fronts
+  local name link linked=
   for name in $(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" | cut -d: -f1); do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
-  # The tracked links into the fleet crate's build, from its canonical front list.
-  fronts=$(bash "$REPO_ROOT/.github/actions/fleet-bin/fleet-bin.sh" fronts) || return 1
-  [ -n "$fronts" ] || return 1
-  for name in $fronts; do
-    name=${name##*/}
+  # Every tracked link into the Rust build, by the link's own name: one binary can answer to several (fleet-checks).
+  for link in "$REPO_ROOT"/.local/bin/*; do
+    case $(readlink "$link") in */src/target/release/*) ;; *) continue ;; esac
+    name=${link##*/}
+    linked=1
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
+  [ -n "$linked" ] || return 1
   export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1
   echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
   # A user slice with no cap and an empty kernel log: the runner's own slice and journal never decide a test.
@@ -945,10 +946,11 @@ tools_all() {
 
 @test "a watch that runs a tool this machine lacks is a need, unless it is lease: tools" {
   lease_ready_all
-  printf 'name: w\nprobe: command\nexpect_cmd: fleet-lease status\nexpect_exit: 0\ninterval: 5m\nexpiry: null\nseverity: high\n' >"$HOME/.agent/watches/w.yaml"
+  # A tool no crate builds: lease_ready_all stubs every crate link, and a missing one is a need of its own.
+  printf 'name: w\nprobe: command\nexpect_cmd: sentinel-manifest list\nexpect_exit: 0\ninterval: 5m\nexpiry: null\nseverity: high\n' >"$HOME/.agent/watches/w.yaml"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output --partial 'fleet-lease is not in ~/.local/bin, and the Sentinel watches w run it'
+  assert_output --partial 'sentinel-manifest is not in ~/.local/bin, and the Sentinel watches w run it'
   printf 'lease: tools\n' >>"$HOME/.agent/watches/w.yaml"
   run "$FLEET_NODE" ready
   assert_success

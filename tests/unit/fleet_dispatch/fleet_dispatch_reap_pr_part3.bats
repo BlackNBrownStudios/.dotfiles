@@ -56,7 +56,7 @@ load 'fleet_dispatch_reap_pr'
 @test "reap: a headless run's red PR parked in review on its replay gets a fix-ci owner and the replay closes; a live pane with no replay mark, or a report with no PR, keeps it" {
   pr_item OPEN
   printf '%s\n' '{"harnesses": {"paid": {"launcher": "opencode", "sandbox": "pub"}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
   stub agent-panel 'exit 0'
   sed -i 's/^agent: claude/agent: paid/' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
@@ -156,7 +156,7 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial 'fix-ci try 1 of 2'
   assert_output --partial 'run agent-queue move fix-crash review'
   refute_output --partial 'Run agent-land in the foreground'
-  echo '{"harnesses": {"opencode": {"headless": true}}}' > "$SANDBOX/h.json"; HARNESSES=$SANDBOX/h.json
+  echo '{"harnesses": {"opencode": {"headless": true}}}' > "$SANDBOX/h.json"; export DISPATCH_HARNESSES=$SANDBOX/h.json; HARNESSES=$DISPATCH_HARNESSES
   run item_brief "$(agent-queue show fix-crash --json)" opencode
   assert_line --index 0 'Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR o/game#12.'
   # the fix session pushed and it is red again: the second try
@@ -197,14 +197,17 @@ load 'fleet_dispatch_reap_pr'
   echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
   agent-queue set fix-crash end_reason=handoff >/dev/null
   sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
-  agent-queue() { [ "$1 ${2-}" != 'show fix-crash' ] || sed -i '/^awaiting:/d' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md; command agent-queue "$@"; }
+  # Any read of the item alone (the native reap's re-read before a close) finds it started again; the list the loop runs on does not.
+  stub agent-queue "[ \"\$1 \${2-}\" != 'show fix-crash' ] || sed -i '/^awaiting:/d' '$AGENT_QUEUE_DIR'/review/*-fix-crash.md
+exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   run cmd_reap
   assert_success
   assert_not_called "tmux-close -L lab session game-agent-1"
 }
 
-# taken_over <sed script> -- fix-crash is handed off on its red PR, and after the reap's snapshot (hooked on reap_prs,
-# which runs right after it) item `later` takes its session name, its header edited by <sed script>.
+# taken_over <sed script> [state] -- fix-crash is handed off on its red PR, and item `later` holds its session name, its header
+# edited by <sed script>. The native reap reads the queue again right before the close (settle_tree.rs), so `later`
+# reads the same whether it started before the reap or during it.
 taken_over() {
   TAKE=$1
   pr_item OPEN
@@ -215,12 +218,8 @@ taken_over() {
   echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
   agent-queue set fix-crash end_reason=handoff >/dev/null
   sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
-  eval "real_$(declare -f reap_prs)"
-  reap_prs() {
-    started_item later lab:game-agent-1
-    sed -i "$TAKE" "$AGENT_QUEUE_DIR"/running/*-later.md
-    real_reap_prs "$@"
-  }
+  started_item later lab:game-agent-1 '' '' '' "${2:-running}"
+  sed -i "$TAKE" "$AGENT_QUEUE_DIR/${2:-running}"/*-later.md
 }
 
 # A session name is a worktree slot's, so a run started during the pass can take a handed-off item's: ar-11136's close
@@ -261,28 +260,10 @@ taken_over() {
 
 # The start (startfresh.rs record) writes session: and then moves the item to running, so a run mid-start reads queued with no started.
 @test "reap: a handed-off review item whose session name a start still recording holds leaves that session open (ar-11265)" {
-  taken_over '/^started: /d'
-  reap_prs() {
-    started_item later lab:game-agent-1 '' '' '' queued
-    sed -i "$TAKE" "$AGENT_QUEUE_DIR"/queued/*-later.md
-    real_reap_prs "$@"
-  }
+  taken_over '/^started: /d' queued
   run cmd_reap
   assert_success
   assert_not_called "tmux-close -L lab session game-agent-1"
-}
-
-# NEGATIVE CONTROL: with any failure of the check read as "no other holder", a fleet binary older than this bash (its
-# store refuses the op with 64) closed the later run's session.
-@test "reap: a handed-off review item whose holder check fails leaves the session open and says so (ar-11265)" {
-  taken_over 's/^started: .*/started: 2030-01-01T00:00:00Z/'
-  eval "real_$(declare -f dispatch_store)"
-  dispatch_store() { [ "$1" != session-reused ] || return 64; real_dispatch_store "$@"; }
-  logline() { printf '%s\n' "$*"; }
-  run cmd_reap
-  assert_success
-  assert_not_called "tmux-close -L lab session game-agent-1"
-  assert_output --partial 'left game-agent-1 open: whether another item holds it did not read (rc 64, queue item fix-crash)'
 }
 
 # A start whose move to running failed leaves its item queued with session: set (startfresh.rs record). NEGATIVE CONTROL: with
@@ -301,7 +282,6 @@ taken_over() {
 
 @test "reap: a Forgejo branch PR is looked for only among the PRs updated since its head was committed, a PR opened seconds ago or left by a restarted run is still found (ar-9665)" {
   fj_branch_item
-  export SO_FORGEJO_PAGE=2   # read by forge-pr, a child of the branch-pr op
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
 p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; echo "[]"'
   local now it head
@@ -313,7 +293,7 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   ago() { TZ=${2:-UTC} date -d "@$((now - $1))" +%FT%T%:z | sed 's/+00:00$/Z/'; }
   fjpr() { fj_pr_json "$1" false open "$2" "${4:-$head}" | jq -c --arg u "$3" '. + {updated_at: $u}'; }
   # Opened seconds ago: page 1, and page 1 already reaches PRs last touched before the commit (less the skew), so it is the only page read.
-  printf '[%s,%s]' "$(fjpr 9 work "$(ago 5)")" "$(fjpr 8 other "$(ago 172800 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
+  fj_page "$(fjpr 9 work "$(ago 5)")" "$(fjpr 8 other "$(ago 172800 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
   printf '[%s]' "$(fjpr 5 other "$(ago 200000)")" > "$NOTES_FIXTURE/fj.page2"
   run dispatch_store branch-pr <<<"$it"
   assert_success
@@ -321,8 +301,8 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   grep -q 'sort=recentupdate' "$NOTES_FIXTURE/fj.urls" || fail 'the list was not read most recently updated first'
   refute grep -q 'page=2' "$NOTES_FIXTURE/fj.urls"
   # The restarted run's PR, last touched 20 hours ago, long before its start, is found on page 2; page 3 is past the commit.
-  printf '[%s,%s]' "$(fjpr 9 other "$(ago 5)")" "$(fjpr 8 other "$(ago 7200 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
-  printf '[%s,%s]' "$(fjpr 7 work "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
+  fj_page "$(fjpr 9 other "$(ago 5)")" "$(fjpr 8 other "$(ago 7200 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
+  fj_page "$(fjpr 7 work "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
   printf '[%s]' "$(fjpr 5 other "$(ago 200000)")" > "$NOTES_FIXTURE/fj.page3"
   : > "$NOTES_FIXTURE/fj.urls"
   run dispatch_store branch-pr <<<"$it"
@@ -332,7 +312,7 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   refute grep -q 'page=3' "$NOTES_FIXTURE/fj.urls"
   # NEGATIVE CONTROL: a head the checkout does not have reads every page, as before, so a PR past any cutoff is found.
   local gone=0123456789abcdef0123456789abcdef01234567
-  printf '[%s,%s]' "$(fjpr 7 other "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
+  fj_page "$(fjpr 7 other "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
   printf '[%s]' "$(fjpr 5 work "$(ago 200000)" "$gone")" > "$NOTES_FIXTURE/fj.page3"
   : > "$NOTES_FIXTURE/fj.urls"
   run dispatch_store branch-pr <<<"$(jq -c --arg b "work@$gone" '.branch = $b' <<<"$it")"

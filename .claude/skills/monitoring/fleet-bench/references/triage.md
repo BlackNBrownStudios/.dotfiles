@@ -23,7 +23,7 @@ Run by the Monday briefing. A claim whose row or item closed with a PR `BENCH_EF
 
 ## triage: one row per runtime fault
 
-Every `kblab dispatch run` pass runs `kblab triage run` (`.local/src/fleet-dispatch/lib/pass.sh`). `--dry-run` prints the rows and writes nothing; `--route <key>` prints a key's route; `--coverage` lists what no route resolves.
+Every `kblab dispatch run` pass runs `kblab triage run` (`.local/src/fleet/src/dispatch/pass.rs`). `--dry-run` prints the rows and writes nothing; `--route <key>` prints a key's route; `--coverage` lists what no route resolves.
 
 Rows it keeps, one per cause, refreshed in place under `BENCH_UPSERT_LOCK`:
 

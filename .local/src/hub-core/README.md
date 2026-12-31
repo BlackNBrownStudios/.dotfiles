@@ -34,7 +34,7 @@ Each module's first `//!` line says what it reads and for which part; this map g
 | Part | Modules |
 |---|---|
 | Overview | `vitals`, `money`, `sites` |
-| Home | `home`, `opening`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
+| Home | `home`, `home_view`, `opening`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `intake_dropped`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `changes`, `day`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `fleet_switch`, `flow`, `pipeline`, `dispatch_now`, `dispatch_snapshot`, `pass_health` |

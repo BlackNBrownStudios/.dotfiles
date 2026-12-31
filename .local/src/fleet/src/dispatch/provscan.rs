@@ -248,7 +248,12 @@ fn mtime(path: &str) -> Option<i64> {
 fn scan_op(c: &Call) -> Result<i32, String> {
     let file = c.word(0, "the ledger path")?;
     let paths = end_paths(c)?;
-    let me = c.flag("--me").unwrap_or("").to_string();
+    scan_ledger(file, &paths, c.flag("--me").unwrap_or(""))
+}
+
+/// lib/pass.sh:645 `provider_hold_scan`'s work, the op's and a pass's (pass.rs): scan the runs of the last hold
+/// window into the ledger at `file`, by the end records `paths` names, `me` this machine.
+pub(crate) fn scan_ledger(file: &str, paths: &sys::EndPaths, me: &str) -> Result<i32, String> {
     let map = harness_map(&paths.harnesses);
     let Some(win) = window(&map) else {
         return Ok(0);
@@ -259,8 +264,9 @@ fn scan_op(c: &Call) -> Result<i32, String> {
         .iter()
         .filter_map(|it| scanned(&map, it))
         .collect();
-    let ledger = std::fs::read_to_string(file).unwrap_or_default();
-    let end = |it: &Value| item_end(it, &paths, &me);
+    let ledger = crate::store::read_or_set_aside(std::path::Path::new(file))
+        .ok_or_else(|| format!("provider-hold-scan: {file}: unreadable, left as it is"))?;
+    let end = |it: &Value| item_end(it, paths, me);
     let out = scan(&ledger, &map, &items, now, (win, &mtime, &end));
     for line in &out.said {
         sys::logline(line);

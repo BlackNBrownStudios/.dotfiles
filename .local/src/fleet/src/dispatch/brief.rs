@@ -12,6 +12,7 @@ use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
+use super::reapclose::red_retried;
 use super::routing::last_thread;
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
@@ -21,6 +22,8 @@ use super::walkload::Kinds;
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
+use crate::dispatch_conf::Conf;
+use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
 use fleet_base::call::{need, say};
@@ -66,6 +69,22 @@ fn at_head(head: &str) -> String {
 
 fn short(head: &str) -> String {
     head.chars().take(12).collect()
+}
+
+/// What the session-free landing at `head` said when it stopped (`land_stop: ended|unknown <head>[ <why>]`,
+/// headless.rs), as the lander's brief line: its reason is the work. None for another stop or head.
+fn land_stop_line(it: &Value, head: &str) -> Option<String> {
+    let v = key_text(it, "land_stop");
+    let mut w = v.splitn(3, ' ');
+    let (stop, at, why) = (w.next()?, w.next()?, w.next().unwrap_or(""));
+    if head.is_empty() || at != short(head) {
+        return None;
+    }
+    match stop {
+        "ended" => Some(format!("Its session-free landing (agent-land with no session) ran at {at} and stopped without landing it, saying: \"{why}\". Start from that: it is the work this session is for.")),
+        "unknown" => Some(format!("Its session-free landing (agent-land with no session) ran at {at} and stopped without landing it, leaving no line saying why: run agent-land as below and read what it says.")),
+        _ => None,
+    }
 }
 
 /// The first word of the tags that opens with `<name>:`, without it.
@@ -162,7 +181,7 @@ enum Forge {
     /// `host/owner/repo`, on Forgejo: gh reads the GitHub mirror, whose same number is another PR (ar-6518).
     Forgejo(String),
     GitHub,
-    /// The forge could not be read, with forge-pr's exit: said, never read as GitHub.
+    /// The forge could not be read, with agent-core forge's exit: said, never read as GitHub.
     Unread(i32),
 }
 
@@ -184,7 +203,7 @@ impl Forge {
 }
 
 fn unread(rc: i32) -> String {
-    format!("which forge it is on could not be read here (pr_fj rc {rc}), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR")
+    format!("which forge it is on could not be read here (agent-core forge ref-forge rc {rc}), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR")
 }
 
 fn number(pr: &str) -> &str {
@@ -194,7 +213,10 @@ fn number(pr: &str) -> &str {
 /// `<flag><owner/repo>` for a ref that names its repo, else nothing.
 fn repo_flag(pr: &str, flag: &str) -> String {
     if sys::is_repo_ref(pr) {
-        format!("{flag}{}", sys::split_ref(pr).0)
+        format!(
+            "{flag}{}",
+            agent_core::forge::remote::url_repo(sys::split_ref(pr).0)
+        )
     } else {
         String::new()
     }
@@ -250,6 +272,9 @@ fn pr_line(it: &Value) -> Option<String> {
         pr
     };
     let pr = pr.split(' ').next().filter(|p| !p.is_empty())?;
+    if red_retried(it) {
+        return Some(format!("An earlier run of this item merged {pr} as its fix, and the red was still there {DISPATCH_ORPHAN_HOURS}h later, so that fix did not hold. Find what is still red (fix-red) and land a new PR for it with agent-land; {pr} is merged, so do not push to it."));
+    }
     if key_text(it, "partial") != "yes" {
         let now = now_head(it, pr).map_or(String::new(), |h| {
             format!(" Its head is at {} now.", short(&h))
@@ -495,6 +520,7 @@ pub(super) fn item_brief(
         map: &map,
         tries,
         threads,
+        cleanup: Conf::load()?.need("DISPATCH_CLEANUP_PROJECTS")?,
     };
     Ok(s.brief()?.join("\n"))
 }
@@ -510,6 +536,8 @@ struct Start<'a> {
     tries: &'a str,
     /// Codex's sessions dir, where a resumable thread keeps its rollout.
     threads: &'a Path,
+    /// The conf's DISPATCH_CLEANUP_PROJECTS, which the item's tier reads.
+    cleanup: String,
 }
 
 impl Start<'_> {
@@ -712,6 +740,7 @@ impl Start<'_> {
         } else {
             format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).{moved}")
         }];
+        out.extend(land_stop_line(it, &t.head));
         if human_approves(&self.tags) {
             out.push(if let Some(id) = merge_approved(it, head) {
                 format!("This PR is the human's to approve, and they approved its merge at {} in ask {id}: land it as it stands; a change to it needs their approval again.", short(head))
@@ -753,8 +782,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
-        reads::item_tier(self.it, &cleanup) == 3
+        reads::item_tier(self.it, &self.cleanup) == 3
     }
 
     fn shape(&self) -> Result<Shape, String> {
@@ -996,6 +1024,7 @@ mod tests {
             map: &map,
             tries: "2",
             threads: Path::new("/nonexistent"),
+            cleanup: String::new(),
         };
         f(&s).join("\n")
     }
@@ -1057,8 +1086,47 @@ mod tests {
     }
 
     #[test]
+    fn a_land_try_is_briefed_with_why_its_headless_landing_stopped() {
+        let it = |stop: &str| {
+            format!(
+                r#"{{"slug":"s","pr":"7","land_tries":"1 0123456789abcdef","land_stop":"{stop}"}}"#
+            )
+        };
+        let out = said(
+            &it("ended 0123456789ab merge queue: required check failed"),
+            "claude",
+            |s| s.land(),
+        );
+        assert!(out.contains("saying: \"merge queue: required check failed\". Start from that"));
+        let out = said(&it("unknown 0123456789ab"), "claude", |s| s.land());
+        assert!(out.contains("leaving no line saying why"));
+        // NEGATIVE CONTROLS: a stop at another head, or one started again headless, adds no line
+        for stop in ["ended fedcba987654 old", "start 0123456789ab"] {
+            assert!(
+                !said(&it(stop), "claude", |s| s.land()).contains("session-free landing"),
+                "{stop}"
+            );
+        }
+    }
+
+    #[test]
     fn a_pr_line_continues_an_open_pr_and_a_partial_finishes_the_part_left() {
         assert_eq!(pr_line(&v(r#"{"pr":null}"#)), None);
+        // A red item reap requeued because its merged fix did not clear the red (red_retry) makes a new PR.
+        let retry = pr_line(&v(
+            r#"{"pr":"o/r#7","merged":"abc","red_retry":"o/r#7 abc"}"#,
+        ))
+        .unwrap();
+        assert!(
+            retry.contains("merged o/r#7 as its fix") && retry.contains("land a new PR"),
+            "{retry}"
+        );
+        // NEGATIVE CONTROL: once a later run records its own PR, the retry stamp says nothing of it.
+        let old = pr_line(&v(
+            r#"{"pr":"o/r#9","merged":"abc","red_retry":"o/r#7 abc"}"#,
+        ))
+        .unwrap();
+        assert!(old.contains("already opened o/r#9"), "{old}");
         let open = pr_line(&v(r#"{"open_pr":"7"}"#)).unwrap();
         assert!(open.contains("already opened 7: check out its head branch (gh pr checkout 7)"));
         let part = v(r#"{"partial":"yes","pr":"7 8","landed_by":"s1=8"}"#);

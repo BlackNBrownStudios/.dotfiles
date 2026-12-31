@@ -59,7 +59,7 @@ pub(super) fn coord_watch(stop: &mut Stop) -> Verdict {
 
 /// `agent-queue show <item> --json --sid <sid>`: its exit code and the item.
 fn show(item: &str, sid: &str) -> (i32, Value) {
-    let mut c = Command::new(crate::var_or("AGENT_QUEUE_BIN", "agent-queue"));
+    let mut c = Command::new("agent-queue");
     c.args(["show", item, "--json", "--sid", sid]);
     match fleet_base::output(c.stdin(Stdio::null())) {
         Ok(o) => (
@@ -169,7 +169,7 @@ pub(super) fn self_close(stop: &mut Stop) -> Verdict {
         }
     };
     if by == "session" {
-        let mut c = Command::new(crate::var_or("AGENT_QUEUE_BIN", "agent-queue"));
+        let mut c = Command::new("agent-queue");
         c.args(["claim", &i, "--sid", &sid]);
         let _ = fleet_base::output(c.stdin(Stdio::null()));
     }
@@ -222,6 +222,8 @@ fn why_log(marks: &Path, sid: &str, item: &str, reason: &str) {
         return;
     }
     let line = format!("{}{entry}\n", fleet_base::clock::utc_z(agent_core::now()));
+    // lossy: a daily diagnostic of why a Stop could not self-close, which no check reads; stderr
+    // here reaches the session on a block
     let _ = agent_core::files::append(&log, line.as_bytes());
     prune(
         marks,

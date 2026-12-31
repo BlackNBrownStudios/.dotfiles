@@ -10,6 +10,7 @@
 mod budget;
 pub(crate) mod capacity;
 mod check;
+pub mod checkout;
 mod checks;
 pub mod cli;
 pub use budget::size_of;
@@ -18,7 +19,7 @@ mod conf;
 pub(crate) use rows::kept;
 mod due;
 mod ghost;
-mod infra;
+pub(crate) mod infra;
 mod launch;
 mod ledger;
 pub mod marks;

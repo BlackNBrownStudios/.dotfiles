@@ -32,7 +32,7 @@ pub const SNAPSHOT_STALE_SECS: i64 = 3600;
 
 /// How old a machine's probe (its row's `probed`) may be before the bar names its reason's age: one
 /// dispatch pass interval (fleet-dispatch.conf SCHEDULE `*:12/15`). A pass or a kick probes each
-/// worker, so a reason older than this is one no probe has re-read since (ar-7915).
+/// worker, so a reason older than this is one no probe has re-read since.
 // mechanism: the pass cadence the snapshot is written on, which SCHEDULE sets, not a choice here
 pub const PROBE_STALE_SECS: i64 = 900;
 

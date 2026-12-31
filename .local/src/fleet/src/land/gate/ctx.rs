@@ -103,6 +103,11 @@ impl Ctx {
             .rsplit_once('#')
             .map(|(r, _)| r)
             .filter(|r| r.contains('/'))
+            .map(|r| {
+                r.split_once('/')
+                    .filter(|(_, bare)| bare.contains('/'))
+                    .map_or(r, |(_, bare)| bare)
+            })
     }
 
     /// A key of the item's record, "" when unset.
@@ -173,7 +178,7 @@ impl Ctx {
     }
 
     /// The PR's changed paths, one a line, a rename's old path too; Err says why they cannot be read.
-    /// GitHub's reads a diff too big for GitHub from this checkout (forge-pr gh-files).
+    /// GitHub's reads a diff too big for GitHub from this checkout (agent-core forge gh-files).
     pub fn files(&self) -> Result<String, String> {
         if !self.fj.is_empty() {
             return self.fj_files();
@@ -186,7 +191,7 @@ impl Ctx {
     pub fn files_read(&self) -> Result<String, String> {
         let paths = self.files()?;
         if !self.scratch.is_empty() {
-            // A list that is not kept is read again (files_kept).
+            // lossy: a list that is not kept is read again (files_kept).
             let _ = std::fs::write(self.kept(), &paths);
         }
         Ok(paths)
@@ -204,19 +209,30 @@ impl Ctx {
         format!("{}/pr-files", self.scratch)
     }
 
-    /// `forge-pr <args>`, the forge libs as a program.
-    pub fn forge_cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(format!("{}/forge-pr", self.land_bin));
-        crate::land::pr::reaped(&mut cmd, &self.as_pr());
-        cmd.args(args).stdin(Stdio::null());
-        cmd
+    /// Where an `agent-core forge` call of this landing runs: over the project map, from `/` with the PR's repo in
+    /// GH_REPO once the worktree is reaped (land::pr::reaped).
+    pub fn forge_sys(&self) -> crate::forge_pr::Sys {
+        let mut sys = crate::forge_pr::Sys::over(crate::map_path());
+        crate::land::pr::reaped_sys(&mut sys, &self.as_pr());
+        sys
     }
 
-    /// [`Ctx::forge_cmd`]'s stdout, or why not, which those libs print there.
+    /// `agent-core forge <args>`, in process, its stdout less the trailing newline as a program's read
+    /// gave it: a `dir` answer is a path, and a view's sha or state is matched whole (a merge commit
+    /// read with its newline was no sha, so every earlier PR of a --partial item refused).
+    pub fn forge(&self, args: &[&str]) -> crate::ask::sys::Ran {
+        let r = crate::forge_pr::call(args, &self.forge_sys());
+        crate::ask::sys::Ran {
+            out: r.out.trim_end_matches('\n').to_string(),
+            ..r
+        }
+    }
+
+    /// [`Ctx::forge`]'s stdout, or why not, which the verbs print on stdout or stderr.
     pub fn forge_pr(&self, args: &[&str]) -> Result<String, String> {
-        match run(&mut self.forge_cmd(args)) {
-            (0, out, _) => Ok(out),
-            (_, out, err) => Err(lastline(if out.is_empty() { &err } else { &out }).to_string()),
+        match self.forge(args) {
+            r if r.code == 0 => Ok(r.out),
+            r => Err(lastline(if r.out.is_empty() { &r.err } else { &r.out }).to_string()),
         }
     }
 

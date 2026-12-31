@@ -14,8 +14,10 @@ fn the_feed_owner_is_the_rows_owner_tag_else_the_human() {
     );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    let got: Vec<(Option<&str>, Option<&str>)> =
-        rows.iter().map(|r| (r.owner, r.section)).collect();
+    let got: Vec<(Option<&str>, Option<&str>)> = rows
+        .iter()
+        .map(|r| (r.wire.owner.as_deref(), r.wire.section.as_deref()))
+        .collect();
     assert_eq!(
         got,
         [
@@ -26,7 +28,7 @@ fn the_feed_owner_is_the_rows_owner_tag_else_the_human() {
     );
     assert!(rows
         .iter()
-        .all(|r| !r.tags.iter().any(|t| t.starts_with("owner/"))));
+        .all(|r| !r.wire.tags.iter().any(|t| t.starts_with("owner/"))));
     // NEGATIVE CONTROL: the untagged and the human-tagged rows are not the agents' to count or brief.
     assert_eq!(proj.wire.agent_open, 1);
     assert!(rows[0].unbriefed && !rows[1].unbriefed && !rows[2].unbriefed);

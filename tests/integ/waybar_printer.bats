@@ -4,7 +4,7 @@
 # not file progress); a print still at 0s reads heat; a done print reads a check; an idle or silent
 # printer is off the bar but on the hover; Klipper not ready is amber; the A1 reads B while its port
 # accepts and nothing when not; with no address set the chip is hidden; in every state the text fits
-# 10 characters, so the chip cannot push the bar off a 1920px screen.
+# its row in tests/fixtures/waybar-widest.tsv, the widths waybar_width.bats sums against a 1920px screen.
 # curl is a stub serving fixtures, and the A1 port is a local listener.
 
 setup() {
@@ -162,10 +162,11 @@ Bambu A1: off, no answer at 127.0.0.1:1"
   assert_output --partial 'not as Moonraker'
 }
 
-@test "every state fits the bar: at most MAX_CHARS visible characters" {
-  # The status cluster already fills a 1920px bar; the first version of this chip read
-  # `Neptune 21%  A1 on` and pushed the right side over the workspaces (2026-11-17).
-  MAX_CHARS=10
+@test "every state fits the chip's row in the bar's width table" {
+  # The first version of this chip read `Neptune 21%  A1 on` and pushed the right side over the
+  # workspaces (2026-11-17). The whole bar is summed by waybar_width.bats; this holds the chip to its row.
+  MAX_CHARS="$(awk -F'\t' '$1 == "custom/printer" {print length($3)}' "$REPO_ROOT/tests/fixtures/waybar-widest.tsv")"
+  [ -n "$MAX_CHARS" ] || fail "no custom/printer row in tests/fixtures/waybar-widest.tsv"
   echo '{"result": {"estimated_time": 7200}}' > "$FX/meta.json"
   for st in "printing 1 3600" "printing 0 0" "paused 0.5 60" "error 0 0" "complete 1 60" "standby 0 0" notjson notready; do
     case $st in
