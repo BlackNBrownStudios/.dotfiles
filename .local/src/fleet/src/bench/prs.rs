@@ -599,24 +599,26 @@ mod tests {
         assert_eq!(p.at("owner").at("slug"), &Value::Str("q".into()));
     }
 
+    /// The class of green PR o/a#1, idle 48h at as_of (past idle_h), under these items.
+    fn green_class(items: &str) -> Value {
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let r = PrsIn {
+            prs: vals(pr),
+            items: vals(items),
+            branches: Vec::new(),
+            lim: one("{}"),
+            off: Vec::new(),
+            forgejo: Vec::new(),
+            mergeable: Vec::new(),
+        };
+        prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
+            .at("class")
+            .clone()
+    }
+
     #[test]
     fn a_review_item_strands_its_pr_unless_the_human_merges_it() {
-        // idle 48h at as_of, green: past idle_h
-        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
-        let class = |items: &str| {
-            let r = PrsIn {
-                prs: vals(pr),
-                items: vals(items),
-                branches: Vec::new(),
-                lim: one("{}"),
-                off: Vec::new(),
-                forgejo: Vec::new(),
-                mergeable: Vec::new(),
-            };
-            prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
-                .at("class")
-                .clone()
-        };
+        let class = green_class;
         assert_eq!(
             class(r#"{"slug":"i","state":"review","pr":"o/a#1"}"#),
             Value::Str("stranded".into())
@@ -653,9 +655,13 @@ mod tests {
             ),
             Value::Str("none".into())
         );
+    }
+
+    #[test]
+    fn a_keeper_waits_on_the_item_it_keeps_only_while_that_item_owns_the_pr() {
         // a keeper waits on the returned item it keeps, which lands the PR from its row (ar-12812)
         assert_eq!(
-            class(
+            green_class(
                 r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}
 {"slug":"ar-1","state":"done","status":"cancelled","end_reason":"returned","pr":"o/a#1","row":"x:1"}"#
             ),
@@ -663,7 +669,7 @@ mod tests {
         );
         // but not once that item is no returned owner (its row closed, so returned_items left it out)
         assert_eq!(
-            class(r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}"#),
+            green_class(r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}"#),
             Value::Str("stranded".into())
         );
     }
