@@ -5,9 +5,6 @@
 //! names one as its directory with a trailing slash, and that path goes in the clone's `info/exclude` so the add walks
 //! past it; one a past sync committed leaves the index (`rm --cached`), its files on disk untouched.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-
 use super::Ctx;
 
 /// Queue items and spin-down markers move while the add walks the tree, and git add aborts on one that vanished
@@ -15,101 +12,75 @@ use super::Ctx;
 /// failure that repeats is real (a lock, a full disk).
 const ADD_TRIES: usize = 3; // mechanism: a bound on retries of a race that clears on the next walk
 
-/// A gitlink's mode in `ls-files -s`.
-const GITLINK: &str = "160000";
-
 pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
     (verb == "stage").then(|| stage(ctx, args))
 }
 
-/// 0 when the paths are staged, 1 when the add failed ADD_TRIES times.
+/// 0 when the paths are staged (none left is staged), 1 when the add failed ADD_TRIES times.
 fn stage(ctx: &Ctx, paths: &[&str]) -> i32 {
     let nested = keep_out_nested(ctx, paths);
-    // A path that is itself a nested checkout is now ignored, and git add refuses an ignored path it is named.
-    let paths: Vec<&str> = paths
-        .iter()
-        .copied()
-        .filter(|p| !nested.contains(p.trim_end_matches('/')))
-        .collect();
-    if paths.is_empty() {
-        return 0;
-    }
-    let mut args = vec!["add", "-A", "--"];
-    args.extend(&paths);
-    let staged = (0..ADD_TRIES).any(|_| ctx.run(&args, None).is_some());
+    // A path that is itself a nested checkout is ignored now, and git add refuses an ignored path it is given.
+    let keep = |p: &&str| !nested.iter().any(|n| n == p.trim_end_matches('/'));
+    let left: Vec<&str> = paths.iter().copied().filter(keep).collect();
+    let args = [&["add", "-A", "--"][..], &left[..]].concat();
+    let staged = left.is_empty() || (0..ADD_TRIES).any(|_| ctx.run(&args, None).is_some());
     i32::from(!staged)
 }
 
-/// Each nested checkout under `paths`, untracked or committed as a gitlink, excluded and out of the index.
-fn keep_out_nested(ctx: &Ctx, paths: &[&str]) -> BTreeSet<String> {
-    let list = |head: &[&str]| {
-        let mut a = head.to_vec();
-        a.push("--");
-        a.extend(paths);
-        ctx.run(&a, None).unwrap_or_default()
+/// Each nested checkout under `paths`, untracked or committed as a gitlink, now in info/exclude and out of the index.
+fn keep_out_nested(ctx: &Ctx, paths: &[&str]) -> Vec<String> {
+    let ls = |head: &[&str]| {
+        ctx.run(&[head, &["--"][..], paths].concat(), None)
+            .unwrap_or_default()
     };
-    let mut nested: BTreeSet<String> =
-        untracked_checkouts(&list(&["ls-files", "-z", "-o", "--exclude-standard"]));
-    for p in gitlinks(&list(&["ls-files", "-z", "-s"])) {
-        if ctx.run(&["rm", "-q", "--cached", "--", p.as_str()], None).is_some() {
-            nested.insert(p);
-        }
-    }
-    if nested.is_empty() {
-        return nested;
-    }
-    let Some(ex) = ctx.text(
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "info/exclude",
-        ],
-        None,
-    ) else {
+    let mut nested = untracked_checkouts(&ls(&["ls-files", "-z", "-o", "--exclude-standard"]));
+    let rm = |p: &String| {
+        ctx.run(&["rm", "-q", "--cached", "--", p.as_str()], None)
+            .is_some()
+    };
+    nested.extend(
+        gitlinks(&ls(&["ls-files", "-z", "-s"]))
+            .into_iter()
+            .filter(rm),
+    );
+    let git_path = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "info/exclude",
+    ];
+    let Some(ex) = ctx.text(&git_path, None).filter(|_| !nested.is_empty()) else {
         return nested;
     };
-    let ex = PathBuf::from(ex);
-    let had = std::fs::read_to_string(&ex).unwrap_or_default();
-    let mut add = String::new();
+    let mut text = std::fs::read_to_string(&ex).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
     for p in &nested {
-        let line = format!("/{p}/");
-        if !had.lines().any(|l| l == line) {
-            add.push_str(&line);
-            add.push('\n');
-        }
         ctx.log(
             true,
             &format!(
                 "WARN: {p} is a nested git checkout; it stays out of the store (info/exclude)"
             ),
         );
+        let line = format!("/{p}/");
+        if !text.lines().any(|l| l == line) {
+            text.push_str(&line);
+            text.push('\n');
+        }
     }
-    let lead = if had.is_empty() || had.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    if let Some(dir) = ex.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let wrote = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&ex)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{lead}{add}").as_bytes()));
-    if let Err(e) = wrote {
-        ctx.log(
-            true,
-            &format!("WARN: could not write {}: {e}", ex.display()),
-        );
+    let dir = std::path::Path::new(&ex)
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all);
+    if let Err(e) = dir.and_then(|()| std::fs::write(&ex, text)) {
+        ctx.log(true, &format!("WARN: could not write {ex}: {e}"));
     }
     nested
 }
 
 /// The untracked nested checkouts in `ls-files -z -o` output: without `--directory` git lists every untracked file
-/// on its own, and only an embedded repository as its directory, with a trailing slash.
-fn untracked_checkouts(out: &[u8]) -> BTreeSet<String> {
+/// on its own, and an embedded repository only as its directory, with a trailing slash.
+fn untracked_checkouts(out: &[u8]) -> Vec<String> {
     records(out)
         .filter_map(|r| r.strip_suffix('/').map(str::to_string))
         .collect()
@@ -117,18 +88,13 @@ fn untracked_checkouts(out: &[u8]) -> BTreeSet<String> {
 
 /// The gitlink paths in `ls-files -z -s` output (`<mode> <object> <stage>\t<path>`).
 fn gitlinks(out: &[u8]) -> Vec<String> {
-    records(out)
-        .filter_map(|r| {
-            let (meta, path) = r.split_once('\t')?;
-            (meta.split(' ').next() == Some(GITLINK)).then(|| path.to_string())
-        })
-        .collect()
+    let path = |r: &str| Some(r.strip_prefix("160000 ")?.split_once('\t')?.1.to_string());
+    records(out).filter_map(path).collect()
 }
 
 fn records(out: &[u8]) -> impl Iterator<Item = &str> {
     out.split(|b| *b == 0)
-        .filter(|r| !r.is_empty())
-        .filter_map(|r| std::str::from_utf8(r).ok())
+        .filter_map(|r| std::str::from_utf8(r).ok().filter(|r| !r.is_empty()))
 }
 
 #[cfg(test)]
@@ -137,16 +103,15 @@ mod tests {
 
     #[test]
     fn untracked_checkouts_are_the_entries_with_a_trailing_slash() {
-        let out = b"plans/wt/\0queue/item.md\0b/dead/f\0";
         assert_eq!(
-            untracked_checkouts(out).into_iter().collect::<Vec<_>>(),
-            vec!["plans/wt".to_string()]
+            untracked_checkouts(b"plans/wt/\0queue/item.md\0b/dead/f\0"),
+            vec!["plans/wt"]
         );
     }
 
     #[test]
     fn gitlinks_are_the_mode_160000_entries() {
         let out = b"160000 92716f53589cacd8bb76f572b03be532b346143a 0\told/wt\0100644 45b983be36b73c0788dc9cbcb76cbb80fc7bb057 0\ttop\0";
-        assert_eq!(gitlinks(out), vec!["old/wt".to_string()]);
+        assert_eq!(gitlinks(out), vec!["old/wt"]);
     }
 }
