@@ -290,6 +290,30 @@ pub(super) fn unrecorded(now: i64, cache: &Cache) -> String {
     }
 }
 
+/// The cells `by` adds before Model, in [`models::DIMS`] order, each with the note it puts above
+/// the table when it has one.
+fn split_cols(by: &str, o: &mut String) -> String {
+    type Note = Option<fn() -> String>;
+    let dims: [(&str, &str, Note); 6] = [
+        ("class", "Class", Some(models_text::class_note)),
+        ("role", "Role", Some(models_text::role_note)),
+        ("lane", "Lane", Some(models_text::lane_note)),
+        ("harness", "Harness", None),
+        ("account", "Account", None),
+        ("factory", "Factory", Some(models_text::factory_note)),
+    ];
+    let mut cols = String::new();
+    for (dim, title, note) in dims {
+        if by.split(',').any(|d| d == dim) {
+            if let Some(n) = note {
+                o.push_str(&format!("{}\n\n", n()));
+            }
+            cols.push_str(&format!("{title} | "));
+        }
+    }
+    cols
+}
+
 /// The "## Models" section: its prose, then the table `models::table` renders from `j`.
 /// The second answer says whether the report could be read; the text says so either way.
 fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
@@ -303,30 +327,8 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
             return (o, false);
         }
     };
-    let mut cols = String::new();
+    let cols = split_cols(by, &mut o);
     let split = |w: &str| by.split(',').any(|d| d == w);
-    if split("class") {
-        o.push_str(&format!("{}\n\n", models_text::class_note()));
-        cols.push_str("Class | ");
-    }
-    if split("role") {
-        o.push_str(&format!("{}\n\n", models_text::role_note()));
-        cols.push_str("Role | ");
-    }
-    if split("lane") {
-        o.push_str(&format!("{}\n\n", models_text::lane_note()));
-        cols.push_str("Lane | ");
-    }
-    if split("harness") {
-        cols.push_str("Harness | ");
-    }
-    if split("account") {
-        cols.push_str("Account | ");
-    }
-    if split("factory") {
-        o.push_str(&format!("{}\n\n", models_text::factory_note()));
-        cols.push_str("Factory | ");
-    }
     let scorecard = if models::scorecard::split(by) {
         o.push_str(&format!("{}\n\n", models_text::scorecard_note()));
         " | Ends | Tokens per item | Errors per item | Tested"
