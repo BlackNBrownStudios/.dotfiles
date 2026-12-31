@@ -80,8 +80,11 @@ fn expand(v: &str) -> String {
                 continue;
             }
         }
-        // Up to the next `$`, as a slice: `$` is ASCII, so it is a char boundary.
-        let next = v[i + 1..].find('$').map_or(b.len(), |n| i + 1 + n);
+        // Up to the next `$` byte, as a slice: `$` is ASCII, so it and `i` are char boundaries.
+        let next = b[i + 1..]
+            .iter()
+            .position(|&c| c == b'$')
+            .map_or(b.len(), |n| i + 1 + n);
         out.push_str(&v[i..next]);
         i = next;
     }
@@ -396,5 +399,13 @@ mod tests {
             conf_value(text, "GH_APP_ID").as_deref(),
             Some("a$-\u{e9}\u{4e2d}")
         );
+    }
+
+    #[test]
+    fn a_leading_or_after_var_non_ascii_char_does_not_panic() {
+        assert_eq!(super::expand("\u{e9}/k"), "\u{e9}/k");
+        let home = crate::var("HOME");
+        assert_eq!(super::expand("${HOME}\u{e9}"), format!("{home}\u{e9}"));
+        assert_eq!(super::expand("$HOME\u{e9}"), format!("{home}\u{e9}"));
     }
 }
