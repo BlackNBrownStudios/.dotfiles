@@ -176,8 +176,9 @@ mod tests {
         )
     }
 
-    fn reds(jobs: &[String]) -> String {
-        code_red_jobs(&format!("[{}]", jobs.join(","))).unwrap()
+    fn reds(jobs: &[&String]) -> String {
+        let list: Vec<&str> = jobs.iter().map(|j| j.as_str()).collect();
+        code_red_jobs(&format!("[{}]", list.join(","))).unwrap()
     }
 
     #[test]
@@ -189,18 +190,15 @@ mod tests {
         );
         let cut = job("fast tier (unit 4/24)", "cancelled", "Run the shard");
         let lint_cut = job("lint", "cancelled", "Run lint");
-        assert_eq!(
-            reds(&[stall.clone(), cut.clone(), lint_cut.clone()]),
-            "fast tier (unit 4/24)"
-        );
+        assert_eq!(reds(&[&stall, &cut, &lint_cut]), "fast tier (unit 4/24)");
         // Negative control: with no stall, a cancelled shard is the queue's cut, not a red.
-        assert_eq!(reds(&[cut.clone(), lint_cut]), "");
+        assert_eq!(reds(&[&cut, &lint_cut]), "");
         // The stall alone never ran the code.
-        assert_eq!(reds(&[stall.clone()]), "");
+        assert_eq!(reds(&[&stall]), "");
         // A stall outside the fast tier sets off no fail-fast there, so a cancelled shard beside it is the queue's cut.
         let rust_stall = job("rust crates (tests)", "failure", "Run actions/checkout@v4");
-        assert_eq!(reds(&[rust_stall, cut.clone()]), "");
+        assert_eq!(reds(&[&rust_stall, &cut]), "");
         let red = job("fast tier (unit 5/24)", "failure", "Run the shard");
-        assert_eq!(reds(&[red, cut]), "fast tier (unit 5/24)");
+        assert_eq!(reds(&[&red, &cut]), "fast tier (unit 5/24)");
     }
 }
