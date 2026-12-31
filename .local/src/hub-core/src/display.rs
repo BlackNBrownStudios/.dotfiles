@@ -1151,8 +1151,8 @@ mod tests {
         out
     }
 
-    /// The guard's data: the field names that are keys. An `open` line, the old per-file allowance
-    /// for a raw field, is refused: every raw text field is a `Shown` now (ar-9600).
+    /// The guard's data: the field names that are keys. An `open` line, a per-file allowance
+    /// for a raw field, is refused: every raw text field is a `Shown`.
     fn parse_prose_list(list: &str) -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
         for l in list

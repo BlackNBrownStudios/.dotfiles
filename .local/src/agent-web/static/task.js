@@ -13,7 +13,7 @@ const taskId = () => pageId("projects", "rows");
 const taskPath = () => (taskId() ? "/api/task/page?k=" + encodeURIComponent(taskId()) : null);
 // open: the page's folds by key (paint keeps it); heavy: each opened heavy part's read by key,
 // { html } once read ({ html, events } for a transcript), { err } when it failed, { wait: true } while it reads.
-const tkst = { open: {}, heavy: {} };
+const tkst = { open: {}, heavy: {}, msg: "", bad: false };
 // How many of a session's newest transcript events the page reads; the whole conversation is its session page's.
 const TASK_TRANSCRIPT_EVENTS = 60;
 
@@ -25,10 +25,24 @@ const taskChip = (w) => `<span class="chip" style="--c:var(${TASK_STATE_HUE[w] |
 const taskParts = (d, title, label) => ((d.sections || []).find((s) => s.title === title)?.parts || []).filter((p) => p.label === label);
 const taskLink = (p) => (p.link ? `<a href="${esc(p.link)}"${p.link.startsWith("#") ? "" : ' target="_blank" rel="noopener"'}>${esc(shownFull(p.text))}</a>` : esc(shownFull(p.text)));
 
+// Board owns the dialogs and writes; this page supplies the exact row and its outcome line.
+function taskActions(d) {
+  if (!d.row) return "";
+  const labels = { start: "Start", done: "Done...", drop: "Drop...", reopen: "Reopen...", prio: "Priority..." };
+  return (d.actions || []).filter((a) => labels[a]).map((a) =>
+    `<button type="button" class="btn sm" data-task-action="${a}"${pendingAttrs(bPend(a, d.row))}>${labels[a]}</button>`).join("");
+}
+
+function taskSay(id, msg, bad = false) {
+  if (taskId() !== id) return;
+  tkst.msg = msg; tkst.bad = bad;
+  taskRender();
+}
+
 // Line one and line two, under the breadcrumb back to the list.
 function taskHead(d) {
   const pr = taskParts(d, "PRs, CI", "PR").find((p) => p.link);
-  const one = [`<b>${esc(d.id)}</b>`, esc(shownFull(d.title)), taskChip(d.state)];
+  const one = [`<b>${esc(d.id)}</b>`, taskChip(d.state)];
   if (d.since) one.push(`<span class="muted">since</span> ${esc(d.since)}`);
   if (d.eta) one.push(`<span class="muted">lands</span> ${esc(shownFull(d.eta))}`);
   if (pr) one.push(taskLink(pr));
@@ -37,7 +51,7 @@ function taskHead(d) {
     const p = taskParts(d, "Row", label)[0];
     if (p) two.push(`${esc(label.toLowerCase())} ${taskLink(p)}`);
   }
-  return `<div class="pghead">${one.join(" ")}</div><div class="cline">${two.join(" | ")}</div>`;
+  return pageHead("", shownFull(d.title), null, taskActions(d)) + `<div class="cline">${one.join(" ")}</div><div class="cline">${two.join(" | ")}</div>`;
 }
 
 // A heavy part's fold: shut until opened, then what its read gave.
@@ -60,7 +74,7 @@ function taskSection(s) {
 }
 
 function taskHtml(d) {
-  return taskHead(d) + errPanels(d.errors) + (d.sections || []).map(taskSection).join("");
+  return taskHead(d) + (tkst.msg ? `<div class="cline${tkst.bad ? " capwarn" : " muted"}" role="status">${esc(tkst.msg)}</div>` : "") + errPanels(d.errors) + (d.sections || []).map(taskSection).join("");
 }
 
 // The heavy reads, by a fold key's kind: each answers { html } for the fold or throws its why.
@@ -113,7 +127,7 @@ async function taskOpen(k) {
 
 // The page left: its folds and reads go, so coming back to the same task reads them fresh.
 function taskLeave() {
-  Object.assign(tkst, { open: {}, heavy: {} });
+  Object.assign(tkst, { open: {}, heavy: {}, msg: "", bad: false });
   taskShown = "";
 }
 
@@ -124,7 +138,7 @@ function taskRender() {
   const id = taskId(), el = $("p-task");
   if (!id || st.tab !== "projects") return;
   if (id !== taskShown) {
-    Object.assign(tkst, { open: {}, heavy: {} });
+    Object.assign(tkst, { open: {}, heavy: {}, msg: "", bad: false });
     taskShown = id;
   }
   const path = taskPath(), p = queryPeek(path);
@@ -149,6 +163,15 @@ $("p-task").addEventListener("toggle", (e) => {
   else delete tkst.heavy[k];
 }, true);
 $("p-task").addEventListener("click", (e) => {
+  const button = e.target.closest?.("[data-task-action]");
+  if (button) {
+    const id = taskId(), d = queryPeek(taskPath())?.data, verb = button.dataset.taskAction;
+    if (!d?.row || !(d.actions || []).includes(verb)) return;
+    const say = (msg, bad) => taskSay(id, msg, bad);
+    if (verb === "start") bRowWrite(button, { verb }, d.row, "Queued: it starts when you are away.", say);
+    else bFormOpen(verb === "prio" ? "priority" : verb, d.row, say);
+    return;
+  }
   const step = e.target.closest?.("[data-step]");
   if (!step) return;
   const events = tkst.heavy[step.closest("details")?.dataset?.k]?.events;
