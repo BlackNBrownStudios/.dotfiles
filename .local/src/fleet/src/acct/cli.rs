@@ -159,9 +159,7 @@ impl Env {
                 .trim()
                 .parse()
                 .map_err(|_| fail(format!("CLAUDE_ACCT_NOW is not a whole number: {v}")))?,
-            None => std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64),
+            None => fleet_base::clock::now(),
         };
         let probe = Probe {
             cache: cache_dir(&home),
@@ -409,7 +407,7 @@ fn routing(home: &Path) -> (Value, String) {
                 .arg(&hc)
                 .args(["show", "@{upstream}:apps/litellm/config.yaml"])
                 .stderr(Stdio::null());
-            let y = super::accounts::stdout_of(&mut git).unwrap_or_default();
+            let y = super::accounts::stdout_utf8(&mut git).unwrap_or_default();
             (
                 format!("{} @{{upstream}}:apps/litellm/config.yaml", hc.display()),
                 y,

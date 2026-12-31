@@ -416,7 +416,7 @@ fn runner_with(
     if !valid(name) {
         return Err(format!("{name:?} is not a runner name"));
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let text = conf_text(paths, name)?;
     let state = &paths.jobs.agentctl;
     let c = parse_conf(name, &text, &home, state, is_on(paths, name));

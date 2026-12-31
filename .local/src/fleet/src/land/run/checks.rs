@@ -61,7 +61,7 @@ impl Ci {
         })
     }
 
-    /// The reading of a Forgejo head's statuses, `pr-head-checks`' array.
+    /// The reading of a Forgejo head's statuses, `head_checks`' array.
     pub(super) fn of_statuses(statuses: &str) -> Ci {
         Ci::of(&format!("{{\"statusCheckRollup\":{}}}", statuses.trim()))
     }
@@ -152,7 +152,7 @@ impl Land {
     /// One read of a Forgejo head's statuses. Forgejo has no watch, and no event a script can await, so the head is read
     /// once a pending poll while a status is pending. A warning passes, each context by its newest run.
     fn fj_checks(&mut self) -> Gate<Read> {
-        let got = self.c.op_ran("pr-head-checks", &[], &[&self.here()]);
+        let got = self.c.head_checks_ran(&self.here());
         if got.rc != 0 {
             let why = format!("{}{}", got.out, got.err);
             if !net_error(why.trim_end()) {

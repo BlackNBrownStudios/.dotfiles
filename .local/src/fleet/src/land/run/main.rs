@@ -338,7 +338,7 @@ impl Land {
         let api = self.api();
         let read = self
             .c
-            .op("pr-view", &[], &[PR_FIELDS, PR_QUERY])
+            .view(PR_FIELDS, PR_QUERY)
             .or_else(|e| fail("fetch", format!("{api} pr view {}: {e}", self.c.pr)))?;
         let mut words = read.splitn(6, ' ').map(str::to_string);
         let mut next = || words.next().unwrap_or_default();
@@ -424,7 +424,7 @@ impl Land {
             _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;
-        match self.c.op("pr-view", &[], &["state", ".state"]) {
+        match self.c.view("state", ".state") {
             Ok(s) if s == "MERGED" => {}
             Ok(s) => {
                 return handoff::failed(&self.c, &format!("#{} reads {s}, not MERGED", self.c.pr))

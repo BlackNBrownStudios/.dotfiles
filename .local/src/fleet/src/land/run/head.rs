@@ -53,9 +53,7 @@ impl Land {
             if tried > 1 {
                 self.nap(self.k.poll);
             }
-            let got = self
-                .c
-                .op_ran("pr-view", &[], &["headRefOid", ".headRefOid"]);
+            let got = self.c.view_ran("headRefOid", ".headRefOid");
             let oid = got.out.trim();
             if got.rc == 0 && oid == here {
                 println!(
