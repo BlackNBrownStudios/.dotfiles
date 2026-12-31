@@ -1,4 +1,5 @@
 //! The web opening page: one strip over the cards' full values, then each site's drawn cards.
+//! A site's lead (Work's Needs you, Agents' vitals) is drawn by its own script between the two.
 
 use serde::Serialize;
 
@@ -11,6 +12,10 @@ pub struct Page {
     pub strip: Vec<Tile>,
     pub sections: Vec<cards::Section>,
 }
+
+/// The card a site's lead draws in full, so its own section leaves it out: Work's Needs you table
+/// is the Needs you card's breakdown, on the page that card opens.
+pub const LEAD_CARD: &[(&str, &str)] = &[("work", "needs")];
 
 /// Build the glance before `drawn` omits zero parts and caps card lists.
 pub fn page(site: &str, all: Vec<Card>) -> Page {
@@ -31,6 +36,9 @@ pub fn page(site: &str, all: Vec<Card>) -> Page {
     let mut sections = cards::overview(all.into_iter().map(Card::drawn).collect());
     if site != "kblab" {
         sections.retain(|s| s.site == site);
+        for s in &mut sections {
+            s.cards.retain(|c| !LEAD_CARD.contains(&(site, c.tab)));
+        }
     }
     Page { strip, sections }
 }
@@ -49,7 +57,7 @@ mod tests {
     fn every_opening_has_the_same_nine_figures_as_the_widget_bar() {
         let all = all();
         let bar = cards::bar(&all);
-        for site in ["kblab", "agents", "ops"] {
+        for site in ["kblab", "work", "agents", "ops"] {
             let p = page(site, all.clone());
             assert_eq!(p.strip.len(), 9);
             assert!(p.strip.iter().all(|t| t.href.is_some()));
@@ -76,11 +84,26 @@ mod tests {
             assert_eq!(actual.site, expected.site);
             assert_eq!(actual.cards.len(), expected.cards.len());
         }
-        for site in ["agents", "ops"] {
+        for site in ["work", "agents", "ops"] {
             let p = page(site, all.clone());
             assert_eq!(p.sections.len(), 1);
             assert_eq!(p.sections[0].site, site);
             assert!(!p.sections[0].cards.is_empty());
         }
+    }
+
+    #[test]
+    fn work_leaves_out_the_needs_card_its_lead_draws_and_the_overview_keeps_it() {
+        let all = all();
+        let tabs = |site| -> Vec<&str> {
+            page(site, all.clone())
+                .sections
+                .iter()
+                .filter(|s| s.site == "work")
+                .flat_map(|s| s.cards.iter().map(|c| c.tab))
+                .collect()
+        };
+        assert!(!tabs("work").contains(&"needs"), "{:?}", tabs("work"));
+        assert!(tabs("kblab").contains(&"needs"), "{:?}", tabs("kblab"));
     }
 }

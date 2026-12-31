@@ -138,7 +138,7 @@ impl Run {
 
     /// Clone origin's master into `new`, with the store's no-lease marker carried over.
     fn clone_into(&self, url: &str, new: &Path) -> R {
-        let mut c = super::remote::net("origin", &self.key, true);
+        let mut c = crate::store_remote::net("origin", &self.key, true);
         c.args(["clone", "-q", "--single-branch", "-b", "master", url])
             .arg(new);
         let (_, out) = super::engine::both(&mut c);

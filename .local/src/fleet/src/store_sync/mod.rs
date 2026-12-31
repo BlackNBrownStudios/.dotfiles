@@ -20,7 +20,6 @@ pub mod merge_ask;
 pub mod merge_hold;
 pub mod merge_item;
 pub mod merge_plan;
-pub mod remote;
 pub mod renumber;
 pub mod settle;
 mod setup;

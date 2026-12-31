@@ -5,6 +5,7 @@ use super::{digits, first_line, go, md_hm, ok, pq, uid, Ctx};
 use crate::deploy::is_repo_root;
 use fleet_base::json::{self, Value};
 use std::path::Path;
+use std::process::Stdio;
 
 /// The home-k3s calls the singleton lanes make, one of each kind, as "<can-i args>|<who makes it>".
 /// home-config grants them to the scoped account (apps/github-runner-exporter/fleet-read-rbac.yaml,
@@ -241,26 +242,17 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 }
 
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
-/// (store-remote.sh): a holder renews the lease and syncs through both.
+/// (store_remote.rs): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
-    let conf = crate::var_or(
-        "CONF",
-        &crate::var_or(
-            "STORE_SYNC_CONF",
-            &c.under_home(".config/agentctl/store.env"),
-        ),
-    );
-    let urls = crate::store_sync::remote::urls(Path::new(&conf));
+    let conf = crate::store_remote::conf_path(&c.home);
+    let urls = crate::store_remote::urls(&conf);
     let (primary, backup) = (urls.0.as_str(), urls.1.as_str());
     if primary.is_empty() && backup.is_empty() {
         return vec![format!(
             "no store remotes in {conf}: stow the private overlay"
         )];
     }
-    let key = crate::var_or(
-        "SSH_KEY",
-        &crate::var_or("STORE_SYNC_SSH_KEY", &c.under_home(".ssh/id_agent_sync")),
-    );
+    let key = crate::store_remote::key_path(&c.home);
     let mut v = Vec::new();
     for (name, url) in [("origin", primary), ("backup", backup)] {
         if url.is_empty() {
@@ -276,27 +268,14 @@ fn store_unreachable(c: &Ctx) -> Vec<String> {
     v
 }
 
-/// `git ls-remote <url> HEAD` the way store-sync's `net` runs it: origin over ssh with the store's deploy
-/// key when this machine has one, backup (https) through git's credential helper; bounded by ssh's connect
-/// timeout and git's low-speed limit. The shared ssh connection (ControlMaster) is store-sync's speedup
-/// and is left out: one call here.
+/// `git ls-remote <url> HEAD` the way store-sync's `net` runs it, with no shared connection: one call here.
 fn store_reach(remote: &str, url: &str, key: &str) -> bool {
-    let ssh = format!(
-        "core.sshCommand={}",
-        crate::store_sync::remote::ssh_cmd(remote, key, false)
-    );
-    let mut w = vec!["git"];
-    w.extend(crate::store_sync::remote::NO_DETACHED_EXPIRE);
-    w.extend([
-        "-c",
-        &ssh,
-        "-c",
-        "http.lowSpeedLimit=1",
-        "-c",
-        "http.lowSpeedTime=15",
-    ]);
-    w.extend(["ls-remote", url, "HEAD"]);
-    go(&w, 0, false, &[("GIT_TERMINAL_PROMPT", "0")]).code == 0
+    let mut g = crate::store_remote::net(remote, key, false);
+    g.args(["ls-remote", url, "HEAD"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    fleet_base::status(&mut g).is_ok_and(|s| s.success())
 }
 
 /// The kubeconfig a worker's lanes read: the scoped one when it exists, else the default.

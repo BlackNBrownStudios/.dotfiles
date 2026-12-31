@@ -6,7 +6,8 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{remote, Ctx};
+use super::Ctx;
+use crate::store_remote as remote;
 
 /// The die code, outside a sync's own 1 and 3.
 pub(super) const EX_DIE: i32 = 2; // mechanism: store-sync's die code, the exit its callers read

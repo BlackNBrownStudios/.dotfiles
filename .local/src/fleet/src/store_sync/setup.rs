@@ -94,7 +94,7 @@ impl Run {
         (self.primary, self.backup) = self
             .conf
             .as_deref()
-            .map(super::remote::urls)
+            .map(|c| crate::store_remote::urls(&c.to_string_lossy()))
             .unwrap_or_default();
     }
 
