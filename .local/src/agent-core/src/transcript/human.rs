@@ -23,7 +23,7 @@ pub struct HumanSaid {
     /// Their words: a typed prompt with its pasted and reminder blocks cut out, or one answer.
     pub text: String,
     /// What they were answering: the dialog's question, or the session's own text since their
-    /// last entry (and any dialog it asked).
+    /// last entry (and any dialog it asked); when there is none, what that last entry answered.
     pub shown: String,
 }
 
@@ -39,6 +39,9 @@ pub fn human_said_at(path: &Path, since: &str) -> Option<Vec<HumanSaid>> {
 fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
     let mut out = Vec::new();
     let mut shown: Vec<String> = Vec::new();
+    // What the last entry saw: a prompt sent right after another, with no text of the session's
+    // between them, answers that same text, not nothing (ar-12586).
+    let mut last_seen = String::new();
     for line in text.lines() {
         let assistant = line.contains("\"type\":\"assistant\"");
         let queued = if assistant { None } else { queued_prompt(line) };
@@ -73,7 +76,10 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
             .and_then(|v| v.get("timestamp").and_then(Value::as_str).map(String::from))
             .unwrap_or_default();
         let after = iso_epoch(&at).is_some_and(|t| t > since);
-        let seen = std::mem::take(&mut shown).join("\n");
+        if !shown.is_empty() {
+            last_seen = std::mem::take(&mut shown).join("\n");
+        }
+        let seen = &last_seen;
         if !after {
             continue;
         }
@@ -85,7 +91,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
                     at,
                     kind: "typed",
                     text: words.to_string(),
-                    shown: tail(&seen),
+                    shown: tail(seen),
                 });
             }
         } else {
@@ -283,6 +289,43 @@ mod tests {
             iso_epoch("2026-10-30T13:00:00Z").unwrap()
         )
         .is_empty());
+    }
+
+    #[test]
+    fn prompts_in_a_row_each_answer_the_text_shown_before_the_first() {
+        let lines = [
+            at(
+                1,
+                r#""type":"assistant","message":{"content":[{"type":"text","text":"Ask AbC123: merge it?"}]}"#,
+            ),
+            at(2, r#""type":"user","message":{"content":"hold on"}"#),
+            at(3, r#""type":"user","message":{"content":"yes AbC123"}"#),
+            at(
+                4,
+                r#""type":"assistant","message":{"content":[{"type":"text","text":"Ask XyZ789: wait?"}]}"#,
+            ),
+            at(5, r#""type":"user","message":{"content":"no"}"#),
+        ];
+        let got = human_said(
+            &lines.join("\n"),
+            iso_epoch("2026-10-30T11:00:00Z").unwrap(),
+        );
+        assert_eq!(
+            got.iter()
+                .map(|h| (h.text.as_str(), h.shown.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("hold on", "Ask AbC123: merge it?"),
+                ("yes AbC123", "Ask AbC123: merge it?"),
+                ("no", "Ask XyZ789: wait?")
+            ]
+        );
+        // The text shown before `since` still counts for the prompt after it.
+        let got = human_said(
+            &lines.join("\n"),
+            iso_epoch("2026-10-30T12:02:30Z").unwrap(),
+        );
+        assert_eq!(got[0].shown, "Ask AbC123: merge it?");
     }
 
     #[test]
