@@ -353,7 +353,7 @@ pub fn phases(state: &Value) -> std::collections::HashMap<String, Phases> {
 #[cfg(test)]
 mod test_asks;
 #[cfg(test)]
-pub(crate) use test_asks::TestAsks;
+pub(crate) use test_asks::test_asks;
 
 #[cfg(test)]
 mod tests;

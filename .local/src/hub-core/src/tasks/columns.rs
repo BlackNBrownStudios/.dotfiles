@@ -183,10 +183,12 @@ impl crate::table::Row for Row {
         .to_lowercase()
     }
 
-    /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.
+    /// The id cell opens the task's page, the epic cell the epic's; an epic's rows cell opens the
+    /// rows under it.
     fn link(&self, col: &str) -> Option<crate::links::Link> {
         use crate::links::{Kind, Link};
         match col {
+            "id" => self.task_key().map(|k| Link::to(Kind::Row, k)),
             "epic" => self.parent.as_deref().map(|e| Link::to(Kind::Row, e)),
             "rows" => self
                 .children

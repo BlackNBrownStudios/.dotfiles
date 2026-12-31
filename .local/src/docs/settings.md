@@ -67,7 +67,7 @@ Hooks, guards and stop scripts have no rows: each always runs, and a change is a
 
 ## Readers
 
-One reader, `agent_core::settings`: the fleet tools read it in process, and shell calls the `agent-core settings` verbs (`.local/src/fleet/src/core_cli/settings.rs`), so shell and Rust cannot read a key two ways. Nothing is cached, and without `agent-core` on PATH the call exits 127. The conf paths a script sets (`_SETTINGS_ENVS` of `agent-core settings shell`) are exported so the verb sees them.
+One reader, `agent_core::settings`: the fleet tools, both hubs and `notes inbox-triage` read it in process, and shell calls the `agent-core settings` verbs (`.local/src/fleet/src/core_cli/settings.rs`), so shell and Rust cannot read a key two ways. Nothing is cached, and without `agent-core` on PATH the call exits 127. The conf paths a script sets (`_SETTINGS_ENVS` of `agent-core settings shell`) are exported so the verb sees them.
 
 ## Runners
 

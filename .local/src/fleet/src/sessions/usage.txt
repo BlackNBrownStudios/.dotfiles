@@ -41,6 +41,3 @@ fleet-sessions - where is each live Claude session in its delivery, and does it 
                                     (default the last 24h): minutes and episodes per stage and
                                     reason, CI runs and reruns, PR open to merged, conflicts,
                                     phase ticks, per project (.local/lib/fleet-stages.py)
-  fleet-sessions empty-wakes       the Stop hook (stop-post.d/86-empty-wakes.cmd): a payload on stdin
-                                    whose session keeps waking on empty Monitor expiries is labelled
-                                    spinning and its turn end blocked with the step to take

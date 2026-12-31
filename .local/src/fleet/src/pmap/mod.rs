@@ -12,7 +12,7 @@
 //! `forge_remote`, the rule agent-land uses), that repo, whether it commits the GitHub mirror
 //! workflow, and every remote ([`forges`]).
 
-mod add;
+pub(crate) mod add;
 mod forges;
 mod scaffold;
 mod splice;

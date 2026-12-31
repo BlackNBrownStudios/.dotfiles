@@ -116,7 +116,7 @@ test("Handled today is the shared table: each step says what was done, left line
   });
   assert.match(h, /<tr class="warn"><td class="n muted">13:40<\/td><td>left<\/td>/, "a left step is the warm row");
   assert.match(h, /maybe tidy &lt;stuff&gt;<\/td><td class="muted">too vague<\/td>/);
-  assert.match(h, /14:01<\/td><td>filed<\/td><td><a class="tl" href="#projects\/dodginballs">dodginballs<\/a><\/td><td class="muted">db-51<\/td>/);
+  assert.match(h, /14:01<\/td><td>filed<\/td><td><a class="tl" href="#projects\/dodginballs">dodginballs<\/a><\/td><td class="muted"><a class="tl" href="#projects\/rows\/db-51">db-51<\/a><\/td>/);
   assert.match(run("handledBody(input)", { rows: [], table: { ...table, total: 0, shown: 0 } }), /Nothing handled yet today\./);
   assert.match(run("handledBody(input)", { rows: [], table: { ...table, total: 2, shown: 0, q: "zzz" } }), /No row on all matches &quot;zzz&quot;\./);
 });

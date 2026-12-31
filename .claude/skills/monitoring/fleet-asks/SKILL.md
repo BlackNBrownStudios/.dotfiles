@@ -79,7 +79,7 @@ A fact a command can prove settles a pending ask (ssh to the host works again, t
 
 ## The Stop check
 
-`.claude/hooks/stop-post.d/88-ask-filed.sh` fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. It has no off switch: a change to it is a PR.
+The Stop hook's ask-filed step (`.local/src/fleet/src/stop_hook/waits.rs`) fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. It has no off switch: a change to it is a PR.
 
 ## Do NOT
 
