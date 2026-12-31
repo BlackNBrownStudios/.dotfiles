@@ -134,7 +134,10 @@ mod tests {
 
     #[test]
     fn backup_never_carries_the_key() {
-        let key = crate::front::own_exe().unwrap().display().to_string();
+        let key = fleet_base::checkout::own_exe()
+            .unwrap()
+            .display()
+            .to_string();
         assert!(ssh_cmd("origin", &key, false).contains(" -i "));
         assert!(!ssh_cmd("backup", &key, false).contains(" -i "));
     }

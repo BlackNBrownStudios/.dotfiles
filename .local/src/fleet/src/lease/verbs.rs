@@ -800,7 +800,7 @@ fn pin_target(to: &str) -> Result<(), i32> {
 /// that wrote the pin, never another on PATH.
 fn renew_on(h: &str, me: &str) {
     let mut run = if h == me {
-        let exe = crate::front::own_exe();
+        let exe = fleet_base::checkout::own_exe();
         let mut c =
             Command::new(exe.map_or_else(|_| "fleet-lease".into(), |p| p.display().to_string()));
         c.arg("renew");

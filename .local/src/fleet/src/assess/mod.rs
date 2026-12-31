@@ -149,7 +149,7 @@ pub(crate) fn run_out(prog: &str, args: &[&str]) -> Option<String> {
 
 /// `<checkout>/.local/<rel>`, the copy beside this binary, else `rel`'s file name for PATH.
 fn beside(rel: &str) -> String {
-    match crate::front::local() {
+    match fleet_base::checkout::local() {
         Ok(l) => l.join(rel).display().to_string(),
         Err(_) => rel.rsplit('/').next().unwrap_or(rel).into(),
     }

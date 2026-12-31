@@ -316,7 +316,7 @@ impl Lease {
 
 /// A tool beside this one in the checkout's bin, else the one on PATH.
 fn sibling(tool: &str) -> String {
-    crate::front::local().map_or_else(
+    fleet_base::checkout::local().map_or_else(
         |_| tool.to_string(),
         |l| l.join("bin").join(tool).display().to_string(),
     )
