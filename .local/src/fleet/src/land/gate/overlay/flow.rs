@@ -48,8 +48,7 @@ fn put(path: &str, body: &str) {
 }
 
 fn exe(path: &str, body: &str) {
-    put(path, body);
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    agent_core::exec_stub::write_exec(Path::new(path), body);
 }
 
 /// `git -C DIR ARGS` as a test user, its stdout.

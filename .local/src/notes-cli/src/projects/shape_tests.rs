@@ -986,7 +986,7 @@ fn gated(tag: &str, code: i32) -> (Sandbox, PathBuf, String) {
     fs::write(&sheet, "# demo\nVersion: v0.1.0 #dev\n\n## Tasks\n").unwrap();
     let gate = s.root.join("gate");
     let calls = s.root.join("calls");
-    crate::exec_stub::write_exec(
+    agent_core::exec_stub::write_exec(
         &gate,
         &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\necho 'FAIL  draft  A brief'\nexit {code}\n",

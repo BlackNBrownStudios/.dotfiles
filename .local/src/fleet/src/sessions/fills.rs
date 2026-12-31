@@ -208,13 +208,10 @@ pub(crate) mod tests {
     pub(crate) fn sync(dir: &Path, body: &str) -> String {
         let f = dir.join("ss");
         let log = dir.join("calls");
-        std::fs::write(
+        agent_core::exec_stub::write_exec(
             &f,
-            format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", log.display()),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", log.display()),
+        );
         f.to_string_lossy().into_owned()
     }
 

@@ -1040,15 +1040,8 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    pub(in crate::queue) use crate::queue::writers::fixture::script;
     use fleet_base::test_util::{write, Scratch};
-    use std::os::unix::fs::PermissionsExt;
-
-    /// A program at `p` that runs `body` under sh.
-    pub(in crate::queue) fn script(p: &Path, body: &str) -> String {
-        write(p, &format!("#!/bin/sh\n{body}\n"));
-        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
-        p.display().to_string()
-    }
 
     pub(in crate::queue) fn world(s: &Scratch) -> World {
         let d = &s.0;

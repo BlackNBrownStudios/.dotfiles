@@ -1,7 +1,6 @@
-//! The one way a notes-cli test writes an executable stub: [`write_exec`]. The crate's unit tests
-//! include this file as `crate::exec_stub` (main.rs), and each integration test that writes a stub
-//! as `mod exec_stub` (`#[path = "support/exec_stub.rs"]`). `tests/exec_stub_lint.rs` fails any
-//! other file that sets an exec mode itself.
+//! The one way a test writes a fake program: [`write_exec`]. A crate's tests reach it through
+//! agent-core's `fixtures` feature; fleet's through fleet-base's `fixtures`, which takes `exec_stub`
+//! alone. tests/lint.sh rule 23 fails Rust test code that sets an exec mode itself.
 
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
@@ -22,11 +21,14 @@ pub fn script(body: &str) -> String {
     format!("{shebang}\n[ -z \"${PROBE}\" ] || exit 0\n{rest}")
 }
 
-/// Write the shell script `body` to `path` as [`script`], make it executable, and run it once with
+/// Write the shell script `body` to `path` as [`script`] (its directory made if missing), make it executable, and run it once with
 /// [`PROBE`] set until its exec stops failing with ETXTBSY: another test's fork holds the write fd
 /// until that child execs, an event no API reports, so the runs a test asserts on start after the
 /// last writer is gone.
 pub fn write_exec(path: &Path, body: &str) {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).unwrap();
+    }
     std::fs::write(path, script(body)).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     loop {

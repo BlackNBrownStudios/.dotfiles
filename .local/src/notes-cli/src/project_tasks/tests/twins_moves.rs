@@ -994,7 +994,7 @@ fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {
         "#!/bin/sh\necho \"$*\" > {}\necho \"i-1: row x\"\n",
         log.display()
     );
-    crate::exec_stub::write_exec(&bin, &script);
+    agent_core::exec_stub::write_exec(&bin, &script);
     rehome_items(
         bin.to_str().unwrap(),
         "ar-9",

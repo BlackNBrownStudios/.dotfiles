@@ -154,9 +154,7 @@ fn sh(dir: &Path, args: &[&str]) -> String {
 }
 
 fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    agent_core::exec_stub::write_exec(path, text);
 }
 
 /// An origin with main and refs/pull/42/head, a checkout of it on the "worker" (w1), and a

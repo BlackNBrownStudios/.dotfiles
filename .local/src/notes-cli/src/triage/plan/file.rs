@@ -612,7 +612,7 @@ mod tests {
         let stub = dir.join("notes");
         let calls = dir.join("calls");
         let body = format!("#!/bin/sh\necho \"$*\" >>'{}'\n[ \"$1\" = ptask ] && [ \"$4\" = file ] && {{ echo '{err}' >&2; exit {rc}; }}\nexit 0\n", calls.display());
-        crate::exec_stub::write_exec(&stub, &body);
+        agent_core::exec_stub::write_exec(&stub, &body);
         let p = Plan {
             notes: stub.display().to_string(),
             board: json!({"rows": []}),
