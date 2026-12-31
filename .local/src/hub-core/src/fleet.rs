@@ -574,14 +574,7 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         .filter_map(|c| Some((c.runner.clone(), read_held(&c.inbox)?)))
         .collect();
     let roles = read_roles(&paths.roles, &confs);
-    let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
-    let calls = match tail(&paths.calls, CALLS_TAIL) {
-        Ok((text, _)) => calls(&text, &lf, at),
-        Err(e) => {
-            errors.push(format!("calls: {e}"));
-            HashMap::new()
-        }
-    };
+    let calls = read_calls(paths, at, &mut errors);
     let (judge, evals, scores) = match judge_eval.and_then(|t| judges(&t)) {
         Ok(x) => x,
         Err(e) => {
@@ -593,49 +586,12 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         .iter()
         .map(|c| (c.runner.clone(), registry(c, &roles, &calls, &evals)))
         .collect();
-    // The file Costs' fleet figure reads, so a runner's dollars match there.
-    let spent = crate::fleet_cost::load(&paths.fleet_cost)
-        .inspect(|f| {
-            if f.stale(at) {
-                errors.push(format!(
-                    "cost 24h: stale, the figures are {}h old",
-                    (at - f.as_of_epoch) / 3600
-                ));
-            }
-        })
-        .map(|f| f.by_runner)
-        .unwrap_or_else(|e| {
-            errors.push(format!("cost 24h: {e}"));
-            Default::default()
-        });
+    let spent = spent_24h(paths, at, &mut errors);
     let mut workers = workers(confs, &runs, &activity, &timers, at);
     for w in &mut workers {
-        if let Some(c) = spent.get(&w.runner) {
-            w.cost_24h = c.priced();
-            w.cost_estimated = c.estimated >= 0.005;
-        }
-        // A runner no timer starts can name its own next try (inbox-triage's retry).
-        w.next = w
-            .next
-            .or_else(|| runner::status_next(&paths.jobs.agentctl, &w.runner));
-        w.registry = regs.get(&w.runner).cloned().unwrap_or_default();
-        w.score = scores.get(&w.runner).cloned();
-        if let Some((since, why)) = held.get(&w.runner) {
-            w.held_since = Some(*since);
-            w.held_why = Shown::note(why);
-        }
+        dress(w, paths, &spent, &regs, &scores, &held);
     }
-
-    let sessions = match std::fs::read_to_string(&paths.state) {
-        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-            errors.push(format!("sessions: {e}"));
-            serde_json::Value::Null
-        }),
-        Err(e) => {
-            errors.push(format!("sessions: {}: {e}", paths.state.display()));
-            serde_json::Value::Null
-        }
-    };
+    let sessions = read_sessions(paths, &mut errors);
     let who = who::build(&workers, &sessions, at);
     let unled = who::unled(&workers, &sessions);
     let mut legend = who::legend(&paths.lanes);
@@ -650,6 +606,80 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         legend,
         dispatch,
         judge,
+    }
+}
+
+/// Each runner's recent model calls from the tail of the calls log, with its Langfuse sessions.
+fn read_calls(paths: &Paths, at: i64, errors: &mut Vec<String>) -> HashMap<String, Calls> {
+    let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
+    match tail(&paths.calls, CALLS_TAIL) {
+        Ok((text, _)) => calls(&text, &lf, at),
+        Err(e) => {
+            errors.push(format!("calls: {e}"));
+            HashMap::new()
+        }
+    }
+}
+
+/// Each runner's last-24h cost from the file Costs' fleet figure reads, so a runner's dollars
+/// match there. A stale file still counts, with a note saying how old.
+fn spent_24h(
+    paths: &Paths,
+    at: i64,
+    errors: &mut Vec<String>,
+) -> BTreeMap<String, crate::fleet_cost::Cut> {
+    crate::fleet_cost::load(&paths.fleet_cost)
+        .inspect(|f| {
+            if f.stale(at) {
+                errors.push(format!(
+                    "cost 24h: stale, the figures are {}h old",
+                    (at - f.as_of_epoch) / 3600
+                ));
+            }
+        })
+        .map(|f| f.by_runner)
+        .unwrap_or_else(|e| {
+            errors.push(format!("cost 24h: {e}"));
+            Default::default()
+        })
+}
+
+/// A worker with its cost, next try, registry, judge score and hold.
+fn dress(
+    w: &mut Worker,
+    paths: &Paths,
+    spent: &BTreeMap<String, crate::fleet_cost::Cut>,
+    regs: &HashMap<String, Registry>,
+    scores: &HashMap<String, RunnerScore>,
+    held: &HashMap<String, (i64, String)>,
+) {
+    if let Some(c) = spent.get(&w.runner) {
+        w.cost_24h = c.priced();
+        w.cost_estimated = c.estimated >= 0.005;
+    }
+    // A runner no timer starts can name its own next try (inbox-triage's retry).
+    w.next = w
+        .next
+        .or_else(|| runner::status_next(&paths.jobs.agentctl, &w.runner));
+    w.registry = regs.get(&w.runner).cloned().unwrap_or_default();
+    w.score = scores.get(&w.runner).cloned();
+    if let Some((since, why)) = held.get(&w.runner) {
+        w.held_since = Some(*since);
+        w.held_why = Shown::note(why);
+    }
+}
+
+/// The sessions state file as JSON, or null with what went wrong.
+fn read_sessions(paths: &Paths, errors: &mut Vec<String>) -> serde_json::Value {
+    match std::fs::read_to_string(&paths.state) {
+        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
+            errors.push(format!("sessions: {e}"));
+            serde_json::Value::Null
+        }),
+        Err(e) => {
+            errors.push(format!("sessions: {}: {e}", paths.state.display()));
+            serde_json::Value::Null
+        }
     }
 }
 
