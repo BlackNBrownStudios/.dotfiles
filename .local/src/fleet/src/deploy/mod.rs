@@ -3,8 +3,8 @@
 //! names (P10); every message, exit code and environment variable they read is kept.
 //!
 //! The shared parts live here: the two checkouts and the skills dir (dotfiles-repos.sh), the machine
-//! role (machine-role.sh), stow's ignore rules, the relative link text stow writes (stow-link.sh)
-//! and the crate links of `.local/bin` (crate-links.sh). Those two bash libs stay for bootstrap, which runs
+//! role (machine-role.sh), stow's ignore rules, the relative link text stow writes (stow-link.sh, now the test oracle for it)
+//! and the crate links of `.local/bin` (crate-links.sh). The other bash libs stay for bootstrap, which runs
 //! before this front is built (fleet-bootstrap, the installer, dotfiles-autopull); every other bash caller
 //! calls a verb here (`dotfiles-deploy link`, `stop-gone`).
 

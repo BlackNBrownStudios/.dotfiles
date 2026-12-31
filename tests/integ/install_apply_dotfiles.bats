@@ -49,3 +49,12 @@ setup() {
   [ -L "$HOME/.local/src" ] || fail 'the folded parent was unfolded'
   [ -e "$PUB/.local/src/untracked" ] || fail 'a runtime entry moved out of the checkout'
 }
+
+@test "dotfiles-deploy not built and fleet-bootstrap failing: stow does not run, and bootstrap ran once" {
+  rm "$PUB/.local/bin/dotfiles-deploy"
+  printf '#!/bin/sh\necho bootstrap >>"%s/calls"\nexit 1\n' "$BATS_TEST_TMPDIR" >"$PUB/.local/bin/fleet-bootstrap"
+  chmod +x "$PUB/.local/bin/fleet-bootstrap"
+  run apply_dotfiles
+  assert_failure
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/calls")" 'bootstrap'
+}

@@ -813,13 +813,23 @@ setup_ssh_key() {
 # once the fleet crate is built, before that fleet-bootstrap builds it.
 link_submodules() {
     local sub only=()
-    [ -x ./.local/bin/dotfiles-deploy ] || ./.local/bin/fleet-bootstrap "$PWD" \
-        || log_warn "fleet-bootstrap failed; run it again once the build is fixed"
-    if [ -x ./.local/bin/dotfiles-deploy ]; then
-        for sub; do only+=(--only "$sub"); done
-        ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
-            || log_warn "a submodule is not one directory link (see the SKIP line above)"
+    bootstrap_fleet "$PWD" dotfiles-deploy
+    if [ ! -x ./.local/bin/dotfiles-deploy ]; then
+        log_warn "dotfiles-deploy is not built, so stow would lay the submodules out per file (ar-6981); not applying"
+        return 1
     fi
+    for sub; do only+=(--only "$sub"); done
+    ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
+        || log_warn "a submodule is not one directory link (see the SKIP line above)"
+}
+
+# bootstrap_fleet <checkout> <front>: when <front> is not built, run fleet-bootstrap once per install
+# (a failed build is not retried by the next caller). Not on a work machine: work-deploy owns its links.
+bootstrap_fleet() {
+    [ -x "$1/.local/bin/$2" ] || [ -n "${FLEET_BOOTSTRAP_TRIED:-}" ] && return 0
+    FLEET_BOOTSTRAP_TRIED=1
+    [ "$(machine-role 2>/dev/null)" != work ] || return 0
+    "$1/.local/bin/fleet-bootstrap" "$1" || log_warn "fleet-bootstrap failed; run it again once the build is fixed"
 }
 
 # Links every overlay path that resolves to nothing. Not built yet: dotfiles-autopull attaches
@@ -872,7 +882,7 @@ apply_dotfiles() {
                 subs+=("$sub")
             fi
         done < <(git config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
-        [ "${#subs[@]}" -eq 0 ] || link_submodules "${subs[@]}"
+        [ "${#subs[@]}" -eq 0 ] || link_submodules "${subs[@]}" || return 1
     fi
 
     # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
@@ -910,8 +920,8 @@ apply_dotfiles() {
 # exist - a public-only machine gets the public half and nothing dangles.
 deploy_skills() {
     local sd="$HOME/.dotfiles/.local/bin/skill-deploy"
-    [ -x "$sd" ] || "$HOME/.dotfiles/.local/bin/fleet-bootstrap" \
-        || { log_warn "fleet-bootstrap failed; run it again once the build is fixed"; return 0; }
+    bootstrap_fleet "$HOME/.dotfiles" skill-deploy
+    [ -x "$sd" ] || { log_warn "skill-deploy is not built; dotfiles-autopull links the skills once it is"; return 0; }
     # Non-fatal: a conflict must not abort an install.
     "$sd" --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
 }

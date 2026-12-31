@@ -57,5 +57,13 @@ autopull --now $R"
   assert_output --partial "install rustup"
   PATH="$STUBS" run "$BOOT" "$BATS_TEST_TMPDIR"
   assert_failure
-  assert_output --partial "not a git checkout"
+  assert_output --partial "not a dotfiles checkout"
+}
+
+@test "a tree with no .git skips the pull and still builds and hands over" {
+  rmdir "$R/.git"
+  PATH="$STUBS:$PATH" run "$BOOT"
+  assert_success
+  assert_equal "$(cat "$LOG")" "cargo build --release -p fleet --features front --bin agent-core
+autopull --now $R"
 }
