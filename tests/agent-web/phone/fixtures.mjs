@@ -570,6 +570,8 @@ const logBench = {
 // Alerts: the page hub_core::alerts::page describes, as agent-web's alerts.rs answers it; alerts.test.mjs
 // pins how alerts.js wires it. Firing's rows are a view of Alert, an Alertmanager rule in three places
 // one row with its count; each watch's name and quarantine cells carry its controls (`ctl`).
+// A state tile (hub_core::view::Tile::state): a system, its state word, why under it, its page.
+const vstate = (name, word, tone, why, href) => ({ label: shown("title", name), value: shown("title", word), hue: "c-other", tone, sub: why ? [run(why, "dim")] : [], ...(href ? { href } : {}) });
 const vctl = (ctl, target = "", more = {}) => ({ ctl, target, ...more });
 const vhead = (name, count, tone = "plain", says) => ({ name: shown("title", name), count: String(count), tone, ...(says ? { says: shown("note", says) } : {}), fold: { key: name.toLowerCase() } });
 const ALERT_COLS = ["sev", "what", "project", "system", "source", "since", "owner", "state"];
@@ -593,10 +595,14 @@ const alerts = {
   strip: { firing: 7, fixes: 1, watches: 3 },
   page: [
     { id: "health", head: vhead("Health", 2, "bad"), parts: [
-      { kind: "line", runs: [run("ntfy warn", "warn"), run("2 pages waiting", "dim")] },
-      { kind: "line", runs: [run("agents ok", "ok"), run("6 live", "dim")] },
-      { kind: "line", runs: [run("k3s red", "bad"), run("ci ok", "ok")] },
-      { kind: "line", runs: [run("read", "dim"), run("10:58")] },
+      { kind: "tiles", tiles: [
+        vstate("ntfy", "warn", "warn", "2 pages waiting, oldest 3m"),
+        vstate("agents", "warn", "warn", "86 open, 11 stalled", "#sessions"),
+        vstate("ci", "red", "bad", "stuck runs: .dotfiles, 22d, no jobs (2 runs); playground, 3h", "#ci"),
+        vstate("machines", "warn", "warn", "", "#infra"), vstate("prod", "warn", "warn", ""),
+        vstate("others ok", "7", "ok", "k3s, projects, llm, spend, queue, home, other"),
+      ] },
+      { kind: "line", runs: [run("Read 10:58", "dim")] },
     ] },
     { id: "firing", head: vhead("Firing", 7, "bad", "4 trip, 2 error, 2 no owner, 1 alertmanager (3 alerts)"), parts: [
       { kind: "table", pre: "", id: "al", hint: "search, or project:dotfiles system:fleet source:sentinel state:no owner",
@@ -869,11 +875,27 @@ const relRow = (i) => {
     { v: `2 ok, 1 ${status}`, tone: status === "ok" ? "plain" : "warn" }, `v1.${i}.0 3h ago`, "2h ago by agent"], { go: { key: "app", pick: project, how: "set" } });
 };
 const relCols = [["project", "app"], ["stage", "stage"], ["live", "deployed"], ["status", "status"], ["checks", "checks"], ["channels", "channels"], ["released", "released"], ["last_deploy", "last deploy"]].map(([key, name]) => ({ key, name }));
+// hub_core::releases::build::form: Releases' Queue build dialog, the lead part before the Apps table.
+const CUT = { key: "action", is: "cut" }, RESEND = { key: "action", is: "resend" };
+const buildIn = (key, label, entry, shows, focus = false) => ({ key, label, entry, shows, focus });
+const buildPick = (key, label, opts) => buildIn(key, label, { kind: "pick", opts: opts.map(([value, name]) => ({ value, name })) });
+const buildForm = {
+  kind: "form", id: "rel-new", name: "Queue build", submit: "Queue", done: "Queued", action: "build-queue",
+  rows: [
+    [buildPick("action", "Build", [["cut", "Cut a version"], ["resend", "Resend a tag"]]), buildPick("when", "When", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]]),
+      buildIn("at", "Time", { kind: "time" }, { key: "when", is: "at" })],
+    [buildIn("version", "Version", { kind: "text", ph: "0.5.6", list: [] }, CUT, true), buildIn("sha", "Commit", { kind: "text", ph: "newest green main", list: [] }, CUT)],
+    [buildIn("tag", "Tag", { kind: "text", ph: "v0.5.5", list: ["v1.2.0", "v1.1.0"] }, RESEND, true)],
+    [buildIn("players", "Players", { kind: "checks", opts: ["linux", "windows", "server", "mac"] }, RESEND)],
+  ],
+  notes: [{ text: "A cut tags the newest green Tests (all) commit of main.", shows: CUT }, { text: "Held while urgent game work holds the pool." }],
+};
 const releases = {
   page: [{
     id: "table", head: { name: shown("title", "Apps"), count: "6", tone: "warn", says: shown("note", "What is deployed where, and which builds made it?") },
     parts: [
       { kind: "line", runs: [run("6 apps: 2 ok, 2 drift, 2 released", "head"), run("refreshed 10:58 (2m ago)", "dim")] },
+      buildForm,
       { kind: "table", pre: "", id: "rel", hint: "search, or stage:alpha channel:prod status:drift",
         view: table(6, ["project", "stage", "live", "status", "checks", "channels", "released", "last_deploy", "channel", "id"], ["all", "attention", "ok"], { project: PROJECTS.slice(0, 3), stage: ["draft", "alpha"], status: ["ok", "drift"] }),
         cols: relCols, rows: rows(6, relRow), empty: shown("note", "No app matches.") },
@@ -881,7 +903,7 @@ const releases = {
       { kind: "line", runs: [run("Release runs: 3 in 30d, 1 failed", "bad", "#infra/runs?bq=release:*")] },
     ],
   }],
-  tags: ["v1.2.0", "v1.1.0"], look: true, errors: [],
+  look: true, errors: [],
 };
 const builds = {
   table: table(6, ["started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner", "release", "title", "forge", "event", "id", "pr", "cost"], ["all", "running", "queued", "red", "green"], { repo: REPOS.slice(0, 2), forge: ["github"], event: ["push", "pull_request"], state: ["green", "red"] }),

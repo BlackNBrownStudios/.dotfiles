@@ -320,7 +320,7 @@ held_slot() {
   printf 'more\n' >> "$WT_ROOT/repo-agent-3/file.txt" # two held commits, so the held join matches each
   git -C "$WT_ROOT/repo-agent-3" commit --quiet -am "work 3b"
   ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "3${PANEL_TAB}recycle"
   run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
@@ -336,7 +336,7 @@ held_slot() {
   # a partial read (a stale repo: exit 1 with rows) is kept for the scan
   ss_answer prs.all.rc 1
   : > "$SS_FIXTURE/calls.log"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_output "3${PANEL_TAB}recycle"
   run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
   assert_output 1
@@ -368,7 +368,7 @@ held_slot() {
   trunk_moves
   git -C "$WT_ROOT/repo-agent-3" merge --quiet --no-edit origin/main
   ss_answer prs.me_repo.out '[]'
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "3${PANEL_TAB}recycle"
   # only tree 3, which the walk could not rule out, read the store by branch
@@ -901,7 +901,7 @@ pushed_candidate() {
     case "$n" in 40 | 77) on=far-host ;; esac
     queue_item running "item-$n" "lab:repo-agent-$n" task "$on"
   done
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "40${PANEL_TAB}recycle"
   run cmd_gc --tsv "$MAIN"
@@ -911,7 +911,7 @@ pushed_candidate() {
   assert_line --regexp $'^claimed\tkept\trepo-agent-41\t[^\t]+\tqueue item item-41 \\(running\\) names its session$'
   [ ! -e "$WT_ROOT/repo-agent-40" ]
   [ ! -e "$WT_ROOT/repo-agent-77" ]
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "40${PANEL_TAB}fresh"
 }
@@ -1161,7 +1161,7 @@ assert_session_kept() {
 @test "a hold that outlived its directory frees the slot for the next new" {
   held_slot
   rm -rf "$SLOT"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
   run wt_prepare "$MAIN" "$SLOT" 1 fresh
@@ -1176,7 +1176,7 @@ assert_session_kept() {
   held_slot
   git -C "$MAIN" worktree unlock "$SLOT"
   rm -rf "$SLOT"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
   run wt_prepare "$MAIN" "$SLOT" 1 fresh
@@ -1189,7 +1189,7 @@ assert_session_kept() {
   rm -rf "$SLOT"
   rm "$NOTES_FIXTURE/tmux.no-session"
   printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
   grep -q '^locked' <<<"$(git -C "$MAIN" worktree list --porcelain)"

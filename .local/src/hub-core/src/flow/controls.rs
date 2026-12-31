@@ -11,7 +11,6 @@ use agent_core::fmt;
 use crate::capacity;
 use crate::dispatch_now::{DispatchNow, Limit, Waiting};
 use crate::display::Shown;
-use crate::flow::gates::REGISTRY;
 use crate::pass_health::Pass;
 use crate::settings_page::ProjectRow;
 use crate::table::Summary;
@@ -128,11 +127,8 @@ fn limits(ls: &[Limit]) -> Table {
     Table {
         id: LIMITS_ID,
         head: Some(Head {
-            name: Shown::name("Limits"),
             count: Some(ls.len().to_string()),
-            tone: Tone::Plain,
-            says: None,
-            fold: None,
+            ..Head::new("Limits", Tone::Plain, None)
         }),
         cols: vec![
             Col::new("limit", "limit", false, 0),
@@ -167,11 +163,8 @@ fn waiting(ws: &[Waiting]) -> Table {
     Table {
         id: WAITING_ID,
         head: Some(Head {
-            name: Shown::name("Not taken now"),
             count: Some(ws.len().to_string()),
-            tone: Tone::Plain,
-            says: None,
-            fold: None,
+            ..Head::new("Not taken now", Tone::Plain, None)
         }),
         cols: vec![
             Col::new("project", "project", false, 0),
@@ -223,13 +216,11 @@ pub fn now(d: &DispatchNow, at: i64) -> Section {
     }
     Section {
         id: NOW_ID,
-        head: Some(Head {
-            name: Shown::name("Dispatch now"),
-            count: None,
-            tone: Tone::warn_if(d.held.is_some(), Tone::Plain),
-            says: None,
-            fold: None,
-        }),
+        head: Some(Head::new(
+            "Dispatch now",
+            Tone::warn_if(d.held.is_some(), Tone::Plain),
+            None,
+        )),
         parts,
     }
 }
@@ -324,6 +315,9 @@ pub fn projects(rows: &[&ProjectRow], total: usize, view: Option<Summary>, hours
     }
 }
 
+/// The registry rows' control: its target is the `inner` panel (`settings_page::inner_of`).
+pub const REGISTRY: &str = "settings-group";
+
 /// The controls: the registry rows, then the projects (`total` of them before any view), or why
 /// they were not read.
 pub fn controls(
@@ -341,11 +335,8 @@ pub fn controls(
     Section {
         id: CONTROLS_ID,
         head: Some(Head {
-            name: Shown::name("Controls"),
             count: error.is_none().then(|| format!("{total} projects")),
-            tone: Tone::Plain,
-            says: None,
-            fold: None,
+            ..Head::new("Controls", Tone::Plain, None)
         }),
         parts,
     }

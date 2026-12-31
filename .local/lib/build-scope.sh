@@ -17,7 +17,10 @@
 BUILD_JOB_MB=3211 # mechanism: a measured peak of one rustc, not an operator choice
 
 # The room a release build waits for, and so the least its scope is capped at (build_admit, build_mem_mb):
-# one job's peak and a tenth for file cache. dotfiles-autopull and the installer build release binaries only.
+# one job's peak and a tenth for file cache. dotfiles-autopull and the installer build release binaries only;
+# agent-land's overlay gate builds agent-core in dev (`build-scope`), which peaks the same. measured: one rustc held
+# 3164 MiB in a cold `cargo build --profile dev --bin agent-core`, the fleet crate 3102 (rustc 1.99.1, razer-laptop),
+# beside 3111 for release on that toolchain, 2026-12-30 (ar-12445).
 BUILD_NEED_MB=$((BUILD_JOB_MB + BUILD_JOB_MB / 10))
 
 # What one rustc of a test build holds at its peak: a test build compiles the lib a second time with its tests and

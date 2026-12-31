@@ -634,13 +634,11 @@ fn detail(
     out
 }
 
-/// The table's lines (header first), one per drawn row: `flow::items`' description of the picked
-/// chip's columns over the rows as task rows, fitted by the page drawer.
+/// The table's lines (header first), one per drawn row: every column `flow::items` describes, those
+/// the picked chip needs least dropped first, fitted by the page drawer.
 fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let rows: Vec<tasks::Row> = rows.iter().map(tasks::queue_row).collect();
-    let rows: Vec<&tasks::Row> = rows.iter().collect();
-    let t = items::table(&rows, &v.table.view.state, None, "");
-    Draw::plain(p, w).own_grid(&t)
+    let view = v.table.view.summary(rows).1;
+    Draw::plain(p, w).own_grid(&items::whole(rows, &v.table.view.state, view))
 }
 
 /// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's

@@ -161,6 +161,94 @@ pub enum Part {
         marks: &'static [Mark],
     },
     Lanes(Box<Lanes>),
+    /// A dialog the page's head opens: fields posting one action-table row. The web draws it;
+    /// the terminal has keys and draws none.
+    Form(Box<Form>),
+}
+
+/// A dialog and the action-table row (`action`) its fields are the params of, so the row checks
+/// what the form takes. Its fields sit in `rows`, a row of them a line, each drawn only while the
+/// field it `shows` on holds that value; `notes` are the words under them.
+#[derive(Serialize, Debug)]
+pub struct Form {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub submit: &'static str,
+    /// What the line under the head starts with once it queued: `Queued`.
+    pub done: &'static str,
+    pub action: &'static str,
+    pub rows: Vec<Vec<Input>>,
+    pub notes: Vec<Note>,
+}
+
+/// One field: its param's key, its label and what it takes. `focus` marks the one the dialog
+/// opens on when it shows.
+#[derive(Serialize, Debug)]
+pub struct Input {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub entry: Entry,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Shows>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub focus: bool,
+}
+
+/// What a field takes: one of a list (the first is the start), a line (with the values it offers),
+/// a time of day, or any of a list, sent as its picks a space apart.
+#[derive(Serialize, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Entry {
+    Pick { opts: Vec<Choice> },
+    Text { ph: &'static str, list: Vec<String> },
+    Time,
+    Checks { opts: Vec<&'static str> },
+}
+
+#[derive(Serialize, Debug)]
+pub struct Choice {
+    pub value: &'static str,
+    pub name: &'static str,
+}
+
+impl Choice {
+    pub fn new(value: &'static str, name: &'static str) -> Choice {
+        Choice { value, name }
+    }
+}
+
+/// A field (or note) drawn only while the form's field `key` holds `is`.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shows {
+    pub key: &'static str,
+    pub is: &'static str,
+}
+
+impl Shows {
+    pub fn new(key: &'static str, is: &'static str) -> Shows {
+        Shows { key, is }
+    }
+}
+
+/// A line of words under a form's fields.
+#[derive(Serialize, Debug)]
+pub struct Note {
+    pub text: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Shows>,
+}
+
+impl Note {
+    pub fn always(text: &'static str) -> Note {
+        Note { text, shows: None }
+    }
+
+    pub fn when(shows: Shows, text: &'static str) -> Note {
+        Note {
+            text,
+            shows: Some(shows),
+        }
+    }
 }
 
 /// A key a swimlane segment carries, as each hub draws it: its words in a legend, its web hue,
@@ -337,13 +425,63 @@ impl Run {
     }
 }
 
-/// A KPI tile: its label, its figure, its hue (`c1`..`c4`, `c-other`) and the runs under it.
-#[derive(Serialize, Debug)]
+/// A KPI tile: its label, its figure, its hue (`c1`..`c4`, `c-other`) and the runs under it. A
+/// verdict `tone` (ok, warn, bad) hues the figure in place of `hue`; `href` is the page that
+/// explains it, which the web's tile opens.
+#[derive(Serialize, Debug, Default)]
 pub struct Tile {
     pub label: Shown,
     pub value: Shown,
     pub hue: &'static str,
+    #[serde(skip_serializing_if = "Tile::unjudged")]
+    pub tone: Tone,
     pub sub: Vec<Run>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+}
+
+impl Tile {
+    /// A system's state: its name, its state word in its hue, why under it (none when empty), and
+    /// the page that explains it. No data is grey, never green.
+    pub fn state(name: &str, l: crate::home::Level, why: &str, href: Option<String>) -> Tile {
+        Tile {
+            label: Shown::name(name),
+            value: Shown::name(&l.word().to_lowercase()),
+            hue: "c-other",
+            tone: match l {
+                crate::home::Level::Ok => Tone::Ok,
+                l => Tone::level(l.into()),
+            },
+            sub: (!why.is_empty())
+                .then(|| Run::new(why, Tone::Dim))
+                .into_iter()
+                .collect(),
+            href,
+        }
+    }
+
+    /// A figure: its name, its value in the verdict's tone, and a plain note under it.
+    pub fn figure(label: &str, value: &str, tone: Tone) -> Tile {
+        Tile {
+            label: Shown::name(label),
+            value: Shown::note_kept(value),
+            hue: "c-other",
+            tone,
+            ..Tile::default()
+        }
+    }
+
+    /// The same, with a note under the value.
+    pub fn noted(self, note: &str) -> Tile {
+        Tile {
+            sub: vec![Run::new(note, Tone::Dim)],
+            ..self
+        }
+    }
+
+    fn unjudged(t: &Tone) -> bool {
+        !matches!(t, Tone::Ok | Tone::Warn | Tone::Bad)
+    }
 }
 
 /// A row of choices, each a value of one view key; `hotkey` steps it in the terminal.
@@ -593,7 +731,8 @@ pub struct Meter {
 /// Columns over days, each bar its parts stacked (`segs`): a click on one sets the view key `go`
 /// to its key and scrolls to the section `seek`. `sel` is the bar picked, `every` how many bars
 /// share one label on the web, `unit` what the axis figure counts, `phone` how many of the newest
-/// bars a phone keeps (0 for all). A terminal too narrow for every bar keeps the newest.
+/// bars a phone keeps (0 for all). A terminal too narrow for every bar keeps the newest. With
+/// `numbers` the terminal prints that grid and draws no bars; the web always draws the bars.
 #[derive(Serialize, Debug)]
 pub struct Chart {
     pub id: String,
@@ -610,6 +749,8 @@ pub struct Chart {
     pub unit: Unit,
     #[serde(skip_serializing_if = "is_default")]
     pub phone: usize,
+    #[serde(skip)]
+    pub numbers: Option<crate::boards::HourGrid>,
 }
 
 /// What a chart's figures count, as its axis prints them; `None` prints no axis figure.

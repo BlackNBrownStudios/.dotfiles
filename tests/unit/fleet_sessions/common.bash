@@ -72,7 +72,7 @@ SS
   export MAIN_CACHE MAIN_STALE_HOURS FLEET_IDLE_MIN FLEET_SHELL_STALE_MIN
   # Shared libs whose functions some tests call themselves
   local lib
-  for lib in origin-repo pr-ci agent-merge-proof fleet-worker-panel plan-phases; do
+  for lib in origin-repo pr-ci agent-merge-proof fleet-worker-panel; do
     source_untraced "$REPO_ROOT/.local/lib/$lib.sh"
   done
 }
@@ -124,7 +124,6 @@ self_wait() { fs store self-wait -- "$1"; }
 in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
 pr_of_head() { in_pass pr-of-head "$@"; }
 branch_runs() { in_pass branch-runs "$@"; }
-gate_ci() { in_pass gate-ci "$@"; }
 activity_line() { in_pass activity "$@"; }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
@@ -385,7 +384,7 @@ GH
 gate() { printf '{"workflowName":"%s","workflowPath":"%s.yml","event":"%s","status":"%s","conclusion":%s,"headSha":"%s","createdAt":"2026-10-29T10:%02d:00Z"}' \
   "$1" "${1%% *}" "${6:-workflow_dispatch}" "$2" "$( [ "$3" = - ] && echo null || echo "\"$3\"")" "$4" "$5"; }
 
-# job <id> <step:conclusion>...: one Actions job's steps, for gate_line_only
+# job <id> <step:conclusion>...: one Actions job's steps, as runs.rs reads a check's job
 job() { local id="$1"; shift; printf '%s\n' "$@" | jq -Rn '{steps: [inputs | split(":") | {name: .[0], conclusion: .[1]}]}' > "$SANDBOX/job_$id.json"; }
 
 # chained_item <state> <dep slug>: session s1's running item, after: <dep slug>, and that dependency's own item
@@ -461,7 +460,7 @@ JSONL
 # restore resumed (2026-11-12 07:43 PST, unity-core-playground-agent-10 d43a2bc6), as Claude Code writes it: the
 # background Bash call, its kill as the old claude exited, then the resumed claude's own notice, also on its queue line.
 killed_gate_transcript() {
-  local cmd="${2:-scripts/test/gate-and-land.sh --item ucp-634 > Logs/gate-and-land.out 2>&1}"
+  local cmd="${2:-gh run watch 4321 --exit-status > Logs/gate.txt 2>&1}"
   jq -cn --arg c "$cmd" '{type: "assistant", timestamp: "2026-11-12T15:32:18.206Z", message: {content: [{type: "tool_use",
     id: "toolu_g", name: "Bash", input: {command: $c, run_in_background: true}}]}}' > "$1"
   cat >> "$1" <<'JSONL'

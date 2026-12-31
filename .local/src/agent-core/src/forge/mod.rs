@@ -18,6 +18,10 @@ pub fn is_sha(s: &str) -> bool {
 /// Forgejo's MAX_RESPONSE_ITEMS caps every list page at 50, whatever `limit` asks for.
 pub const PAGE: usize = 50; // mechanism: the server's page cap, not a choice
 
+/// An open PR nobody touched for this many days is old: `day-log show` counts it instead of
+/// listing it, and the hubs' Day says how many there are.
+pub const OPEN_DAYS: i64 = 7; // mechanism: display only
+
 /// `owner/repo#N`, the form every PR record, tag and flag carries: owner and repo each a forge name
 /// (ASCII letters, digits, `_`, `.`, `-`), N digits. The one test of it; five drifted copies in the
 /// fleet crate (each let a different set of stray characters through) call this one.

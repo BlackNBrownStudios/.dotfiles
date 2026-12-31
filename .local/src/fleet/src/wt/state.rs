@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 pub const GC_STATES: [&str; 5] = ["landed", "husk", "claimed", "held", "not-a-worktree"];
 
 /// The panel name wt's bash warns under (panel-lib.sh's PANEL_NAME for worktree.sh).
-const PANEL: &str = "worktree";
+pub(crate) const PANEL: &str = "worktree";
 
 /// The server `$TMUX` points at, by name (`default` outside tmux).
 pub fn current_server() -> String {
@@ -33,7 +33,7 @@ fn wt_server() -> Option<String> {
 }
 
 /// A tmux command on `server`, or on wt's own (`WT_SERVER`, else `$TMUX`'s) when None.
-fn tmux(server: Option<&str>) -> Command {
+pub(crate) fn tmux(server: Option<&str>) -> Command {
     let mut c = Command::new("tmux");
     if let Some(s) = server.map(str::to_string).or_else(wt_server) {
         c.args(["-L", &s]);
@@ -287,22 +287,6 @@ pub(crate) fn upstream(path: &str) -> Option<String> {
     .filter(|u| !u.is_empty())
 }
 
-/// A `wt new` other than this one is preparing slot `name`: its claim link (in `WT_LOCK_DIR`) names
-/// a live pid that is not the wt run asking (`WT_SELF_PID`, worktree.sh's `$$`).
-fn slot_claimed(name: &str) -> bool {
-    let dir = crate::env_set("WT_LOCK_DIR").unwrap_or_else(|| {
-        crate::env_set("XDG_STATE_HOME")
-            .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")))
-            + "/wt"
-    });
-    let Ok(pid) = fs::read_link(Path::new(&dir).join(format!("slot-{name}.claim"))) else {
-        return false;
-    };
-    let pid = pid.to_string_lossy();
-    crate::env_set("WT_SELF_PID").as_deref() != Some(&*pid)
-        && agent_core::live::pid_alive(Path::new("/proc"), &pid, None)
-}
-
 /// What is running in `path`, None when nobody is in it. Split from [`reap_reason`] so `gc` can
 /// tell a tree held for work someone is still doing from one whose owner is gone.
 pub fn occupied_reason(path: &str) -> Option<String> {
@@ -319,7 +303,7 @@ pub fn occupied_reason(path: &str) -> Option<String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if slot_claimed(&slot) {
+    if super::slots::slot_claimed(&slot) {
         return Some("a wt new is preparing it".into());
     }
     if pane_inside(path) {

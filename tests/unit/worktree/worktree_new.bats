@@ -47,7 +47,7 @@ make_unfillable_submodule() {
 # ── Slot allocation ──────────────────────────────────────────────────────────
 @test "the first worktree of a repo is agent-1" {
   make_repo
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
 }
@@ -58,7 +58,7 @@ make_unfillable_submodule() {
   # because agent-panel says them out loud as a row label ("3:1").
   make_repo
   mkdir -p "$WT_ROOT/platform-agent-1" "$WT_ROOT/platform-agent-2" "$WT_ROOT/platform-agent-4"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "3${PANEL_TAB}fresh"
 }
@@ -82,7 +82,7 @@ make_unfillable_submodule() {
   make_repo
   rm -f "$NOTES_FIXTURE/tmux.no-session"
   printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
 }
@@ -91,12 +91,12 @@ make_unfillable_submodule() {
   make_repo
   rm -f "$NOTES_FIXTURE/tmux.no-session"
   seq -f 'platform-agent-%g' 1 99 > "$NOTES_FIXTURE/tmux.sessions"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "100${PANEL_TAB}fresh"
   # NEGATIVE CONTROL: one slot free again, and the pick takes it.
   seq -f 'platform-agent-%g' 2 99 > "$NOTES_FIXTURE/tmux.sessions"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
 }
@@ -113,7 +113,7 @@ make_unfillable_submodule() {
   git -C "$MAIN" commit --quiet --allow-empty -m only-copy
   git -C "$MAIN" checkout --quiet main
   only_copy=$(git -C "$MAIN" rev-parse agent-3)
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
   run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
@@ -135,7 +135,7 @@ make_unfillable_submodule() {
   run git -C "$MAIN" ls-remote --exit-code --heads origin "$first"
   assert_failure 2 # the new name is not on origin, unlike agent-1
 
-  run wt_recycle "$WT_ROOT/platform-agent-1" 1 origin/main
+  run agent-core wt recycle "$WT_ROOT/platform-agent-1" 1 origin/main
   assert_success
   second=$(git -C "$WT_ROOT/platform-agent-1" branch --show-current)
   [[ "$second" =~ ^agent-1-[0-9]{6}-[0-9]{6}(-[0-9]+)?$ ]] || fail "unexpected branch name: $second"
@@ -152,7 +152,7 @@ make_unfillable_submodule() {
   make_repo
   mkdir -p "$WT_ROOT/platform-agent-1"
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}recycle"
 }
@@ -165,7 +165,7 @@ make_unfillable_submodule() {
   make_repo
   mkdir -p "$WT_ROOT/platform-agent-1"
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-3" -b agent-3 origin/main
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "3${PANEL_TAB}recycle"
 }
@@ -177,7 +177,7 @@ make_unfillable_submodule() {
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
   live_server lab
   printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
 }
@@ -191,7 +191,7 @@ make_unfillable_submodule() {
   live_server lab
   printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   wt_answer reap-reason 0 "$SANDBOX/work.log"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
   [ ! -s "$SANDBOX/work.log" ] || fail "git work check ran on a live slot: $(cat "$SANDBOX/work.log")"
@@ -199,23 +199,22 @@ make_unfillable_submodule() {
 
 @test "under the repo lock the pick re-checks only who occupies the listed slots, never their git work (ar-11782)" {
   # The whole scan ran under the lock: 34s on dotfiles at load 20, and starts queued on the lock
-  # failed past WT_LOCK_WAIT. The list (wt_slot_candidates) is taken before the lock.
+  # failed past WT_LOCK_WAIT. The list (slot-candidates) is taken before the lock.
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
-  wt_answer reap-reason 0 "$SANDBOX/work.log"
+  # agent-2 gets work after the list was taken: only a git work check would see it.
+  printf 'wip\n' > "$WT_ROOT/platform-agent-2/wip.txt"
   # agent-1's session opened after the list was taken: the pick moves to agent-2.
   rm -f "$NOTES_FIXTURE/tmux.no-session"
   printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
-  run wt_next_slot platform "$MAIN" $'1\n2'
+  run agent-core wt next-slot platform "$MAIN" -- 1 2
   assert_success
   assert_output "2${PANEL_TAB}recycle"
-  [ ! -s "$SANDBOX/work.log" ] || fail "the git work check ran under the lock: $(cat "$SANDBOX/work.log")"
-  # NEGATIVE CONTROL: with no list given, the pick takes one itself, work check and all.
-  run wt_next_slot platform "$MAIN"
+  # NEGATIVE CONTROL: with no list given, the pick scans itself, work check and all, and steps over agent-2.
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
-  assert_output "2${PANEL_TAB}recycle"
-  [ -s "$SANDBOX/work.log" ] || fail "the scan without a list ran no work check"
+  assert_output "3${PANEL_TAB}fresh"
 }
 
 @test "a pane on ANOTHER tmux server inside a worktree keeps it from being recycled" {
@@ -224,7 +223,7 @@ make_unfillable_submodule() {
   live_server lab
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   printf '%s\n' "$WT_ROOT/platform-agent-1" > "$NOTES_FIXTURE/tmux.panes.lab"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
 }
@@ -250,7 +249,7 @@ make_unfillable_submodule() {
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
   printf 'work\n' > "$WT_ROOT/platform-agent-2/file.txt"
   git -C "$WT_ROOT/platform-agent-2" commit --quiet -am work
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "3${PANEL_TAB}fresh"
 }
@@ -261,7 +260,7 @@ make_unfillable_submodule() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
   printf '%s\n' /somewhere/else "$WT_ROOT/platform-agent-1/sub" > "$NOTES_FIXTURE/tmux.panes"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
 }
@@ -272,7 +271,7 @@ make_unfillable_submodule() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
   printf '%s\n' "$WT_ROOT/platform-agent-10" > "$NOTES_FIXTURE/tmux.panes"
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}recycle"
 }
@@ -359,7 +358,7 @@ make_unfillable_submodule() {
   assert_output ' M sub' # the fixture really is in the drifted state
   run agent-core wt reap-reason "$WT"
   assert_success
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_output "1${PANEL_TAB}recycle"
 }
 
@@ -370,7 +369,7 @@ make_unfillable_submodule() {
   run agent-core wt reap-reason "$WT"
   assert_failure
   assert_output 'dirty (1 uncommitted)'
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_output "2${PANEL_TAB}fresh"
 }
 
@@ -434,10 +433,8 @@ make_unfilled_submodule() {
   run agent-core wt reap-reason "$WT"
   assert_failure
   assert_output --regexp '^git status fails: .+'
-  run wt_next_slot platform "$MAIN"
+  run agent-core wt next-slot platform "$MAIN"
   assert_output "2${PANEL_TAB}fresh"
-  run wt_row "$WT" agent-1 origin/main ''
-  assert_output --regexp $'\tdirty\t'
 }
 
 @test "a STAGED submodule pointer is somebody's intent, not drift" {
@@ -449,7 +446,7 @@ make_unfilled_submodule() {
 
 @test "recycling a drifted worktree brings the submodule up to the trunk" {
   make_drifted_submodule
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
@@ -465,7 +462,7 @@ make_unfilled_submodule() {
   git -C "$MAIN" commit --quiet -am 'sub at c3'
   git -C "$MAIN" push --quiet origin main
   git -C "$WT" fetch --quiet origin
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   assert [ -f "$WT/sub/f.txt" ]
   run git -C "$WT" status --porcelain
@@ -474,7 +471,7 @@ make_unfilled_submodule() {
 
 @test "a recycle that leaves a submodule empty fails and names it" {
   make_unfillable_submodule
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_failure
   assert_output --partial 'has empty submodules: sub'
 }
@@ -486,7 +483,7 @@ make_unfilled_submodule() {
   git -C "$MAIN" commit --quiet -am 'sub at c3'
   git -C "$MAIN" push --quiet origin main
   rm -f "$MAIN/sub/.git"
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_failure
   assert_output --partial 'has empty submodules: sub'
 }
@@ -507,7 +504,7 @@ make_unfilled_submodule() {
 
 @test "a submodule that clones cleanly on recycle is filled and passes" {
   make_empty_submodule
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
@@ -528,7 +525,7 @@ make_unfilled_submodule() {
   }
   so_forgejo_git_env() { : >"$SANDBOX/forgejo-env-called"; }
   gh_has_token() { true; }
-  wt_recycle "$WT" 1 origin/main
+  host_creds agent-core wt recycle "$WT" 1 origin/main
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
   [ -e "$SANDBOX/forgejo-env-called" ] || fail "so_forgejo_git_env was not applied to the update"
@@ -589,7 +586,7 @@ make_unfilled_submodule() {
   so_forgejo_git_env() { :; }
   gh_has_token() { true; }
   before=${GIT_CONFIG_COUNT:-0}
-  wt_recycle "$WT_ROOT/repo-agent-1" 1 origin/main
+  host_creds agent-core wt recycle "$WT_ROOT/repo-agent-1" 1 origin/main
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
   assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" 'landed elsewhere'
   assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the switch's subshell
@@ -666,21 +663,21 @@ STUB
   github_over_https() { : >"$SANDBOX/https-called"; }
   so_forgejo_git_env() { :; }
   gh_has_token() { false; }
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   [ ! -e "$SANDBOX/https-called" ] || fail "github_over_https ran with no gh token"
 }
 
 @test "a failed update on an already-filled submodule still only warns" {
   # Behind is usable; only empty stops the start. C3 was never pushed, and the main checkout's
-  # copy that wt_recycle would borrow it from is gone, so `update` cannot get it.
+  # copy that agent-core wt recycle would borrow it from is gone, so `update` cannot get it.
   make_drifted_submodule
   git -C "$WT" submodule update --quiet
   git -C "$MAIN/sub" commit --quiet --allow-empty -m c3
   git -C "$MAIN" commit --quiet -am 'sub at c3'
   git -C "$MAIN" push --quiet origin main
   rm -f "$MAIN/sub/.git"
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   assert_output --partial 'are not at origin/main'
 }
@@ -689,7 +686,7 @@ STUB
   # 2026-11-08: the URL named agent-55's own store, and every clone in the repo failed on it.
   make_empty_submodule
   git -C "$MAIN" config submodule.sub.url "$MAIN/.git/worktrees/platform-agent-55/modules/sub"
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   assert_output --partial 'restoring the one in .gitmodules'
   run git -C "$MAIN" config --get submodule.sub.url
@@ -734,7 +731,7 @@ STUB
   git -C "$MAIN" push --quiet origin main
   git -C "$MAIN" fetch --quiet origin
   mv "$SUBORIGIN" "$SUBORIGIN.offline"
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C3"
@@ -761,7 +758,7 @@ STUB
   git -C "$MAIN" fetch --quiet origin
   git -C "$WT/sub" fetch --quiet "$MAIN/sub" "$C3" # FETCH_HEAD, no ref
   mv "$SUBORIGIN" "$SUBORIGIN.offline"
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C3"
@@ -787,7 +784,7 @@ EOF
   export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_1=filter.lfs.smudge GIT_CONFIG_VALUE_1='git-lfs smudge -- %f' \
     GIT_CONFIG_KEY_2=filter.lfs.clean GIT_CONFIG_VALUE_2=cat
   touch "$SANDBOX/lfs.log"
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   run grep -c '^smudge' "$SANDBOX/lfs.log"
   assert_output 0
@@ -815,7 +812,7 @@ EOF
   chmod +x "$SANDBOX/bin/git-lfs"
   export PATH="$SANDBOX/bin:$PATH"
   touch "$SANDBOX/lfs.log"
-  run wt_recycle "$WT" 1 origin/main
+  run agent-core wt recycle "$WT" 1 origin/main
   assert_success
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
@@ -863,7 +860,7 @@ EOF
   # git names a submodule's main worktree by its .git/modules dir, which matched no path.
   make_drifted_submodule
   git -C "$MAIN/sub" worktree add --quiet "$WT_ROOT/sub-agent-1" -b agent-1
-  run wt_worktrees_of "$MAIN/sub"
+  run agent-core wt worktrees-of "$MAIN/sub"
   assert_success
   assert_output "$WT_ROOT/sub-agent-1	agent-1"
 }

@@ -11,7 +11,8 @@
 //! sheet-join --profile P --project P --id ID --rec R --text T [--gate OLD] [--sheet ASK]
 //!     the board on stdin; the row as a line of the board's open sheet (ASK first, the one this run joined), its sheet id printed; exit 1 when none took it
 //! sheet-row --profile P --project P --id ID [-- DETAIL...]
-//!     the agent row handed to the human in place, each detail line on its brief; exit 1 when notes would not retag it
+//!     the agent row handed to the human in place, each detail line on its brief; exit 2 when notes refused it for want
+//!     of a capability key (agent_core::capabilities::NO_KEY_EXIT), so the sheet asks for one; exit 1 on any other failure
 
 use super::closers::{self, BoardRow};
 use super::key_text;
@@ -70,7 +71,11 @@ pub(super) const OPS: &Ops = &[
                 need(c, "--project")?,
                 need(c, "--id")?,
             );
-            Ok(i32::from(!to_human(prof, p, id, &c.words)))
+            Ok(match to_human(prof, p, id, &c.words) {
+                Handed::Done => 0,
+                Handed::NoKey => 2,
+                Handed::Failed => 1,
+            })
         },
     ),
 ];
@@ -79,7 +84,7 @@ pub(super) const OPS: &Ops = &[
 const SHEET_OPTS: &str = "recs=take each line's recommendation, in brackets after its row id|start-all=an agent starts every row as it reads, your answer the approval|sheet-all=every row moves to your human sheet";
 
 /// What a sheet's terms mean, ahead of its first line.
-pub(crate) const SHEET_CTX: &str = "Decision sheet terms: a line is one agent-board row only you can decide; start = an agent starts it as it reads, your answer the approval; sheet = it moves to your human sheet. Pick one option for every line, or name lines first, like \"gm-4 sheet, gm-9 start, rest recs\"; a line your answer does not name goes on the next sheet. Only you drop a row: \"gm-4 drop\", or notes ptask drop. Lines:";
+pub(crate) const SHEET_CTX: &str = "Decision sheet terms: a line is one agent-board row only you can decide; start = an agent starts it as it reads, your answer the approval; sheet = it moves to your human sheet. Pick one option for every line, or name lines first, like \"gm-4 sheet, gm-9 start, rest recs\"; a line your answer does not name goes on the next sheet. key = notes moves it to your sheet only with a capability key: answer \"gm-4 sheet <key>\" or \"gm-4 start\", and no bulk option decides it. Only you drop a row: \"gm-4 drop\", or notes ptask drop. Lines:";
 
 /// A board: its profile (empty for notes' own default) and project.
 #[derive(Clone, Copy)]
@@ -100,7 +105,8 @@ impl Sheets {
     /// sheet with it as the first line, gate #ask/<sheet>/line, `old` gate off in the same write. The
     /// gate goes on before the line, so a row the board will not gate leaves no line on any sheet.
     /// False when no sheet takes the line or the row cannot be gated; a new sheet is then cancelled.
-    /// `rec` is start or sheet, and may carry ", capability: <key>".
+    /// `rec` is start or sheet, and may carry ", capability: <key>"; or key, a row notes would not
+    /// move to the human sheet without a capability key, which only its own word settles.
     pub(super) fn join(
         &mut self,
         at: Page,
@@ -215,14 +221,14 @@ pub(super) fn sheet_text(s: &str) -> String {
     out.chars().take(240).collect()
 }
 
-/// The sheets the board may have open: each ask an open agent row of that project and profile is
+/// The sheets the board may have open: each ask an open agent row of that project and profile, in
+/// `## Waiting` too, is
 /// gated #ask/<id>/line on, unique and sorted.
 fn open(prof: &str, p: &str, board: &Value) -> Vec<String> {
     let gate = Ere::new("^ask/[A-Za-z0-9_-]+/line$");
-    let mut ids: Vec<String> = board
-        .at("rows")
-        .items()
+    let mut ids: Vec<String> = ["rows", "waiting"]
         .iter()
+        .flat_map(|k| board.at(k).items())
         .filter(|r| {
             key_text(r, "project") == p
                 && key_text(r, "profile") == prof
@@ -272,10 +278,19 @@ fn gate_row(prof: &str, p: &str, g: &str, old: &str, id: &str) -> bool {
     closers::notes(&agent_row(prof, p), &w, &Opt::silent()).ok()
 }
 
+/// What [`to_human`] did with the row.
+pub(super) enum Handed {
+    Done,
+    /// notes' human door refused it: no detail or brief line names a capability key.
+    NoKey,
+    /// notes would not retag it for any other reason.
+    Failed,
+}
+
 /// Hand the agent row to the human: `ptask owner` retags it #owner/human in place, its id kept (so a
 /// row gated #after/ on it still is), with each detail line (the capability that says why it is the
-/// human's) added to its brief. False when notes would not retag it.
-pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> bool {
+/// human's) added to its brief.
+pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> Handed {
     let row = BoardRow {
         profile: prof.to_string(),
         project: p.to_string(),
@@ -286,7 +301,11 @@ pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> boo
     for d in details {
         w.extend(["--detail", d.as_str()]);
     }
-    closers::notes(&row, &w, &Opt::silent()).ok()
+    match closers::notes(&row, &w, &Opt::silent()).code {
+        0 => Handed::Done,
+        agent_core::capabilities::NO_KEY_EXIT => Handed::NoKey,
+        _ => Handed::Failed,
+    }
 }
 
 #[cfg(test)]
@@ -324,9 +343,10 @@ mod tests {
             r#"{"rows":[{"project":"p","profile":"","owner":"agent","state":"open","tags":["ask/b1/line","after/x"]},
             {"project":"p","owner":"agent","state":"open","tags_cased":["ask/A2/line"],"tags":["ask/a2/line"]},
             {"project":"p","owner":"agent","state":"doing","tags":["ask/c3/line"]},
-            {"project":"q","owner":"agent","state":"open","tags":["ask/d4/line"]}]}"#,
+            {"project":"q","owner":"agent","state":"open","tags":["ask/d4/line"]}],
+            "waiting":[{"project":"p","owner":"agent","state":"open","tags":["ask/w5/line"]}]}"#,
         )
         .unwrap();
-        assert_eq!(open("", "p", &board), vec!["A2", "b1"]);
+        assert_eq!(open("", "p", &board), vec!["A2", "b1", "w5"]);
     }
 }

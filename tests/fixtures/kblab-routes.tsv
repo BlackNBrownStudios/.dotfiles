@@ -35,6 +35,7 @@ agent-notify triage	kblab notify triage
 agent-propose accept	kblab ask accept
 agent-propose list	kblab ask proposals
 agent-propose reject	kblab ask reject
+agent-queue add	kblab build queue
 agent-queue add	kblab item add
 agent-queue add --plan	kblab item plan
 agent-queue bump	kblab item bump

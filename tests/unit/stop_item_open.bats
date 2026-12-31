@@ -112,16 +112,6 @@ passes() {
   passes
 }
 
-@test "a landing-train item passes, by its from: stamp or its tag" {
-  ITEM_FROM=auto:train run bash "$CHECK" <<<"$(stop_payload)"
-  passes
-  ITEM_TAGS="ui auto:train" run bash "$CHECK" <<<"$(stop_payload)"
-  passes
-  # NEGATIVE CONTROL: a tag that only contains the word is no train item.
-  ITEM_TAGS="auto:trainee" run bash "$CHECK" <<<"$(stop_payload)"
-  blocks
-}
-
 @test "an item that records a PR, an open PR or a report passes: reap settles it by that" {
   ITEM_PR="o/r#12" run bash "$CHECK" <<<"$(stop_payload)"
   passes
@@ -166,13 +156,6 @@ passes() {
   blocks
   ask mine pending "$S"
   ITEM_UNSEEN=1 run bash "$CHECK" <<<"$(stop_payload)"
-  passes
-}
-
-@test "a landing-train item whose run's start is not here yet (show exits 3) passes on the earlier copy's from: or tag" {
-  ITEM_UNSEEN=1 ITEM_STATE=done ITEM_SESSIONS=old-sid ITEM_FROM=auto:train run bash "$CHECK" <<<"$(stop_payload)"
-  passes
-  ITEM_UNSEEN=1 ITEM_STATE=done ITEM_SESSIONS=old-sid ITEM_TAGS="ui auto:train" run bash "$CHECK" <<<"$(stop_payload)"
   passes
 }
 
@@ -289,7 +272,6 @@ closed_and_passes() {
   # The hook sources these by their stowed $HOME paths.
   cp "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$HOME/.config/shared-hooks/"
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
-  ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   cd "$SANDBOX"
   run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"
   assert_success

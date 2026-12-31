@@ -1,17 +1,13 @@
-//! fleet-bench scorecard (lib/scorecard.sh): the sections cmd_scorecard composes and the verbs that
-//! print one (headline, sessions, bottleneck), over the files the bash gathers. Each prints what the
-//! jq it replaced printed, byte for byte. Arithmetic on a number a row lacks reads 0 where that jq
-//! failed; a median the headline cannot take still fails, as it did.
+//! The verbs left from the bash scorecard (headline, sessions, bottleneck), over the files the bash
+//! gathers; the page itself is hub-core's scorecard. Each prints what the jq it replaced printed, byte
+//! for byte. Arithmetic on a number a row lacks reads 0 where that jq failed; a median the headline
+//! cannot take still fails, as it did.
 
-use super::board::values;
-use super::cli::{first_at, flags_only, print, whole, Fail};
 use super::kpi::tot;
 use super::vals::{add, round1, round2, s};
-use crate::call::{need, Call};
-use crate::json::{self, or_dash, Value};
+use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::Path;
 
 mod sess;
 pub mod stats;
@@ -167,194 +163,11 @@ fn session_row(r: &Value, o: &Value, spend: &Value, red: &HashMap<String, Value>
     ])
 }
 
-/// depth_section's table: the 15 sessions the nightly has seen that spent the most tokens.
-fn depth_table(rows: &[Value]) -> String {
-    let mut rs: Vec<&Value> = (rows.iter())
-        .filter(|r| !matches!(r.at("activity"), Value::Null))
-        .collect();
-    sort_desc(&mut rs, |r| f(r.at("activity").at("tokens")));
-    rs.truncate(15);
-    if rs.is_empty() {
-        return "_No session in this window has been through the nightly yet._\n".into();
-    }
-    let mut out = vec![
-        "| Session | Test runs | Test runs per PR | CI polls | Tool calls | Tool errors | API messages | Tokens (M) | Spent after last edit |".to_string(),
-        "|---|---|---|---|---|---|---|---|---|".to_string(),
-    ];
-    out.extend(rs.iter().map(|r| depth_row(r)));
-    lines(out)
-}
-
-fn depth_row(r: &Value) -> String {
-    let a = r.at("activity");
-    let prs = r.at("prs_merged");
-    let calls = a.at("tool_calls");
-    let tokens = f(a.at("tokens"));
-    let per_pr = match gt(prs, 0.0) {
-        true => num1(f(a.at("test_runs")) / f(prs)),
-        false => "-".into(),
-    };
-    let errors = match gt(calls, 0.0) {
-        true => format!(
-            "{}%",
-            json::num((f(r.at("tool_errors")) * 100.0 / f(calls)).round())
-        ),
-        false => "-".into(),
-    };
-    let after = a.at("tokens_after_last_edit");
-    let after =
-        match gt(a.at("edit_calls"), 0.0) && gt(a.at("tokens"), 0.0) && *after != Value::Null {
-            true => format!("{}%", json::num((f(after) * 100.0 / tokens).round())),
-            false => "-".into(),
-        };
-    format!(
-        "| {} | {} | {per_pr} | {} | {} | {errors} | {} | {} | {after} |",
-        r.at("target").text(),
-        a.at("test_runs").text(),
-        a.at("ci_polls").text(),
-        calls.text(),
-        or_dash(a.at("api_messages")),
-        num1(tokens / 1_000_000.0)
-    )
-}
-
-/// session_time_section's table: per project the hours whole human sessions spent on each kind of
-/// work, the projects with the most hours first.
-fn session_time(rows: &[Value], since: i64) -> String {
-    let keep: Vec<&Value> = (rows.iter())
-        .filter(|r| {
-            !matches!(r.at("time_use"), Value::Null)
-                && *r.at("runner") != Value::Bool(true)
-                && *r.at("project") != s("_runner")
-                && json::cmp(r.at("updated_epoch"), &Value::Num(since as f64)).is_ge()
-        })
-        .collect();
-    let split = |r: &Value| match r.at("time_use") {
-        Value::Obj(kv) => f(&add(kv.iter().map(|(_, v)| v))),
-        _ => 0.0,
-    };
-    let mut groups = json::group_by(keep, |r| r.at("project").clone());
-    sort_desc(&mut groups, |g| g.iter().map(|r| split(r)).sum());
-    if groups.is_empty() {
-        return "_No session has a time split from the nightly in this window yet._\n".into();
-    }
-    let mut out = vec![
-        "| Project | Sessions | Work h | Gate h | Test h | Other jobs h | You h | Parked h |"
-            .to_string(),
-        "|---|---|---|---|---|---|---|---|".to_string(),
-    ];
-    for g in &groups {
-        let hours = |k: &str| num1(f(&add(g.iter().map(|r| r.at("time_use").at(k)))) / 60.0);
-        let cells = [
-            "work_min",
-            "gate_min",
-            "test_min",
-            "jobs_min",
-            "human_min",
-            "parked_min",
-        ];
-        let cells: Vec<String> = cells.iter().map(|k| hours(k)).collect();
-        out.push(format!(
-            "| {} | {} | {} |",
-            g[0].at("project").text(),
-            g.len(),
-            cells.join(" | ")
-        ));
-    }
-    lines(out)
-}
-
-/// windows_section's lines: each project with an open or a cut release window; an error when the
-/// projects are not an array.
-fn windows(pj: &Value) -> Result<String, String> {
-    let Value::Arr(ps) = pj else {
-        return Err("the projects are not an array".into());
-    };
-    let ps: Vec<&Value> = (ps.iter())
-        .filter(|p| {
-            !matches!(
-                (p.at("window"), p.at("last_window")),
-                (Value::Null, Value::Null)
-            )
-        })
-        .collect();
-    if ps.is_empty() {
-        return Ok("- no project has a window snapshot yet\n".into());
-    }
-    Ok(lines(ps.iter().map(|p| window_line(p))))
-}
-
-fn window_line(p: &Value) -> String {
-    let (w, last) = (p.at("window"), p.at("last_window"));
-    let mut out = format!("- {}", p.at("name").text());
-    if w.truthy() {
-        let due = match w.at("due").truthy() {
-            true => format!(", due {}", w.at("due").text()),
-            false => String::new(),
-        };
-        let n = |k: &str| w.at(k).text();
-        out += &format!(
-            " {} open since {}{due}: committed {}, delivered {}, open {}, dropped {}, interrupted {}",
-            n("version"),
-            n("opened"),
-            n("committed"),
-            n("delivered"),
-            n("open"),
-            n("dropped"),
-            n("interrupted")
-        );
-    }
-    if last.truthy() {
-        let sep = if w.truthy() { ";" } else { "" };
-        let (v, l) = (last.at("version").text(), last.at("line").text());
-        out += &format!("{sep} last cut {v}: {l}");
-    }
-    out
-}
-
-/// wakes_lines: calls per passing background-task wake against the target, and per wake of any
-/// kind; an error when `agent-usage wakes` gave no `.all`.
-fn wakes(w: &Value, target: &Value, win: &str) -> Result<String, String> {
-    let all = w.at("all");
-    if !all.truthy() {
-        return Err("the wakes have no .all".into());
-    }
-    let pass = (w.at("rows").items().iter())
-        .find(|r| *r.at("trigger") == s("background-task") && *r.at("verdict") == s("pass"));
-    let first = match pass {
-        None => format!("- calls per passing wake ({win}): - (no passing background-task wake)"),
-        Some(p) => {
-            let past = json::cmp(p.at("median"), target).is_gt();
-            format!(
-                "- calls per passing wake ({win}): median {} over {} wakes, target {} or fewer: {}",
-                p.at("median").text(),
-                p.at("wakes").text(),
-                target.text(),
-                if past { "past" } else { "ok" }
-            )
-        }
-    };
-    let every = match *all.at("wakes") == Value::Num(0.0) {
-        true => "-".to_string(),
-        false => format!(
-            "median {}, p90 {} over {} wakes",
-            all.at("median").text(),
-            all.at("p90").text(),
-            all.at("wakes").text()
-        ),
-    };
-    Ok(lines(vec![
-        first,
-        format!("- calls per wake, all ({win}): {every}"),
-    ]))
-}
-
-/// `run_rows`: a run ledger line as {s, res, branch, repo}, `res` kept as whether it passed.
+/// `run_rows`: a run ledger line as {s, res, branch}, `res` kept as whether it passed.
 pub(crate) struct Run {
     pub(crate) s: f64,
     pub(crate) passed: bool,
     branch: Value,
-    repo: Value,
 }
 
 pub(crate) fn run_rows(text: &str) -> Vec<Run> {
@@ -370,7 +183,6 @@ pub(crate) fn run_rows(text: &str) -> Vec<Run> {
             s: n(0) - n(1),
             passed: cut.get(2) == Some(&"pass"),
             branch: field(5),
-            repo: field(6),
         }
     };
     text.split('\n')
@@ -620,240 +432,7 @@ pub(super) fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<Stri
     ))
 }
 
-/// time_section's inputs: the window, the spend per session and the hub's cost figure (null when
-/// unreadable), the merges on main, the window's session rows and the run ledger's lines.
-struct Time<'a> {
-    since: i64,
-    t: i64,
-    spend: &'a Value,
-    fig: &'a Value,
-    merges: &'a str,
-    w: Vec<&'a Value>,
-    runs: Vec<Run>,
-}
-
-impl Time<'_> {
-    /// `cost`: the spend of these sessions, `-` when the spend is unreadable.
-    fn cost(&self, g: &[&Value]) -> String {
-        if *self.spend == Value::Null {
-            return "-".into();
-        }
-        format!("${}", json::num(round2(self.spent(g))))
-    }
-
-    fn spent(&self, g: &[&Value]) -> f64 {
-        g.iter()
-            .map(|r| f(self.spend.at(&r.at("session_id").text())))
-            .sum()
-    }
-
-    fn spend_line(&self) -> String {
-        let fig = self.fig;
-        if *fig == Value::Null {
-            return "Agent spend: the hub Costs figure is unreadable.".into();
-        }
-        let (usd, cash, burn) = (fig.at("usd"), fig.at("cash").text(), fig.at("burn").text());
-        let mut out = format!(
-            "Agent spend over 24h: about ${} (API cash ${cash}, subscription burn ${burn}), the hub Costs figure",
-            usd.text()
-        );
-        if *self.spend == Value::Null {
-            out.push('.');
-        } else {
-            let rest = (f(usd) - self.spent(&self.w)).max(0.0).round();
-            out += &format!(
-                "; ${} of it on sessions no sample saw, the gateway and helper calls.",
-                json::num(rest)
-            );
-        }
-        out
-    }
-
-    /// The merges' lines: the projects whose merges could not be read, and each project's merge
-    /// count in the window.
-    fn merged(&self) -> (Vec<&str>, HashMap<&str, usize>) {
-        let (mut unread, mut merged) = (Vec::new(), HashMap::new());
-        for l in self.merges.split('\n').filter(|l| !l.is_empty()) {
-            let cut: Vec<&str> = l.split('\t').collect();
-            if let Some(p) = cut[0].strip_prefix('!') {
-                unread.push(p);
-                continue;
-            }
-            let at = cut.get(1).and_then(|x| x.parse::<f64>().ok());
-            if at.is_some_and(|x| x > self.since as f64 && x <= self.t as f64) {
-                *merged.entry(cut[0]).or_insert(0) += 1;
-            }
-        }
-        (unread, merged)
-    }
-
-    fn project_rows(&self) -> Vec<String> {
-        let (unread, merged) = self.merged();
-        let mut ps: Vec<Value> = (self.w.iter().map(|r| r.at("project").clone()))
-            .chain(self.runs.iter().map(|r| r.repo.clone()))
-            .chain(merged.keys().map(|k| s(k)))
-            .collect();
-        ps.sort_by(json::cmp);
-        ps.dedup_by(|a, b| json::cmp(a, b).is_eq());
-        let hours = |g: &[&Value], k: &str| num1(tot(g, &[k]) / 60.0);
-        let ps = ps.iter().filter(|p| **p != Value::Null);
-        ps.map(|p| {
-            let g: Vec<&Value> = self
-                .w
-                .iter()
-                .copied()
-                .filter(|r| r.at("project") == p)
-                .collect();
-            let e: Vec<&Run> = self.runs.iter().filter(|r| r.repo == *p).collect();
-            let bad: Vec<&Run> = e.iter().copied().filter(|r| !r.passed).collect();
-            let name = p.text();
-            let commits = match unread.contains(&name.as_str()) {
-                true => "?".to_string(),
-                false => merged.get(name.as_str()).copied().unwrap_or(0).to_string(),
-            };
-            format!(
-                "| {name} | {} | {} | {} | {} | {} | {} | {} | {commits} |",
-                g.len(),
-                hours(&g, "working_min"),
-                hours(&g, "waiting_min"),
-                hours(&g, "stalled_min"),
-                self.cost(&g),
-                num1(run_hours(&e)),
-                num1(run_hours(&bad))
-            )
-        })
-        .collect()
-    }
-
-    /// The ten plans with the most working hours.
-    fn plan_rows(&self) -> Vec<String> {
-        let mut plans: Vec<(f64, String)> =
-            (json::group_by(self.w.clone(), |r| r.at("plan").clone()).into_iter())
-                .map(|g| {
-                    let work = round1(tot(&g, &["working_min"]) / 60.0);
-                    let plan = match g[0].at("plan") {
-                        v if *v == s("") => "(no plan)".to_string(),
-                        v => v.text(),
-                    };
-                    let ticked = add(g.iter().map(|r| r.or("ticked", &Value::Num(0.0))));
-                    let line = format!(
-                        "| {plan} | {} | {} | {} | {} | {} |",
-                        g[0].at("project").text(),
-                        g.len(),
-                        json::num(work),
-                        ticked.text(),
-                        self.cost(&g)
-                    );
-                    (work, line)
-                })
-                .collect();
-        sort_desc(&mut plans, |p| p.0);
-        plans.into_iter().take(10).map(|p| p.1).collect()
-    }
-
-    fn table(&self) -> String {
-        let mut out = vec![self.spend_line(), String::new()];
-        out.push("| Project | Sessions | Working h | Waiting h | Stalled h | Spend | Editor h | Editor h not passed | Commits on main |".into());
-        out.push("|---|---|---|---|---|---|---|---|---|".into());
-        out.extend(self.project_rows());
-        out.extend(
-            [
-                "",
-                "| Plan | Project | Sessions | Working h | Phases ticked | Spend |",
-                "|---|---|---|---|---|---|",
-            ]
-            .map(String::from),
-        );
-        out.extend(self.plan_rows());
-        lines(out)
-    }
-}
-
-/// The ops this module answers; cli dispatches each here.
-pub(super) const OPS: [&str; 6] = [
-    "spend",
-    "depth-table",
-    "session-time",
-    "windows",
-    "wakes",
-    "time-table",
-];
-
-/// Every JSON value of the file a flag names (jq's `--slurpfile`).
-fn rows(c: &Call, flag: &str) -> Result<Vec<Value>, Fail> {
-    values(Path::new(need(c, flag)?)).map_err(Fail::Read)
-}
-
-/// The text of the file a flag names (jq's `--rawfile`).
-fn raw(c: &Call, flag: &str) -> Result<String, Fail> {
-    let p = need(c, flag)?;
-    crate::outcomes::read(Path::new(p)).map_err(Fail::Read)
-}
-
-/// A flag's value read as one JSON value (jq's `--argjson`), keeping a number's written text.
-fn arg_json(c: &Call, flag: &str) -> Result<Value, Fail> {
-    json::parse(need(c, flag)?).ok_or_else(|| Fail::Usage(format!("{}: {flag} is not JSON", c.op)))
-}
-
-fn show_op(c: &Call) -> Result<String, Fail> {
-    Ok(match c.op.as_str() {
-        "spend" => {
-            flags_only(c, &["--now"])?;
-            super::native::spend_by_session(whole(c, "--now")?).to_json() + "\n"
-        }
-        "depth-table" => {
-            flags_only(c, &["--rows"])?;
-            depth_table(&rows(c, "--rows")?)
-        }
-        "session-time" => {
-            flags_only(c, &["--rows", "--since"])?;
-            session_time(&rows(c, "--rows")?, whole(c, "--since")?)
-        }
-        "windows" => {
-            flags_only(c, &["--data"])?;
-            windows(&first_at(c, "--data")?).map_err(Fail::Read)?
-        }
-        "wakes" => {
-            flags_only(c, &["--data", "--target", "--win"])?;
-            let target = arg_json(c, "--target")?;
-            wakes(&first_at(c, "--data")?, &target, need(c, "--win")?).map_err(Fail::Read)?
-        }
-        "time-table" => return time_op(c),
-        op => return Err(Fail::Usage(format!("no scorecard op {op}"))),
-    })
-}
-
-fn time_op(c: &Call) -> Result<String, Fail> {
-    let files = ["--spend", "--fig", "--merges", "--stats", "--runs"];
-    flags_only(c, &[&files[..], &["--since", "--now"]].concat())?;
-    let (spend, fig, w) = (
-        first_at(c, "--spend")?,
-        first_at(c, "--fig")?,
-        rows(c, "--stats")?,
-    );
-    let merges = raw(c, "--merges")?;
-    let t = Time {
-        since: whole(c, "--since")?,
-        t: whole(c, "--now")?,
-        spend: &spend,
-        fig: &fig,
-        merges: &merges,
-        w: w.iter().collect(),
-        runs: run_rows(&raw(c, "--runs")?),
-    };
-    Ok(t.table())
-}
-
-/// One of `OPS`: its text, printed whole or not at all; false for an op not in `OPS`.
-pub(super) fn op(c: &Call) -> Result<bool, Fail> {
-    if !OPS.contains(&c.op.as_str()) {
-        return Ok(false);
-    }
-    print(&show_op(c)?)?;
-    Ok(true)
-}
-
-/// The JQ_LIB `claimed` filter scorecard.sh's ci_window put on the CI rows in its window: a row a
+/// The JQ_LIB `claimed` filter the CI rows in a window take: a row a
 /// session merged, its `session_id` neither missing, null, false nor empty.
 pub fn claimed(r: &Value) -> bool {
     match r.at("session_id") {
@@ -866,16 +445,6 @@ pub fn claimed(r: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_op_in_ops_has_its_own_arm() {
-        for op in OPS {
-            let c = Call::parse(&[op.to_string()], &[]).unwrap();
-            if let Err(Fail::Usage(e)) = show_op(&c) {
-                assert!(!e.starts_with("no scorecard op"), "{op}: {e}");
-            }
-        }
-    }
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
@@ -928,71 +497,6 @@ mod tests {
             2,
             "no outcomes"
         );
-    }
-
-    #[test]
-    fn depth_table_lists_the_nightly_seen_sessions_by_tokens() {
-        let rows = vs(r#"
-{"target":"t1","prs_merged":2,"tool_errors":1,"activity":{"test_runs":3,"ci_polls":1,"tool_calls":4,"tokens":2500000,"edit_calls":1,"tokens_after_last_edit":500000}}
-{"target":"t2","activity":null}
-{"target":"t3","prs_merged":0,"activity":{"test_runs":0,"ci_polls":0,"tool_calls":0,"api_messages":7}}
-"#);
-        let out = depth_table(&rows);
-        let l: Vec<&str> = out.lines().collect();
-        assert_eq!(l.len(), 4);
-        assert_eq!(l[2], "| t1 | 3 | 1.5 | 1 | 4 | 25% | - | 2.5 | 20% |");
-        assert_eq!(l[3], "| t3 | 0 | - | 0 | 0 | - | 7 | 0 | - |");
-        assert!(depth_table(&rows[1..2]).starts_with("_No session"));
-    }
-
-    #[test]
-    fn session_time_groups_human_sessions_by_project_sort_desc() {
-        let rows = vs(r#"
-{"project":"p","updated_epoch":100,"time_use":{"work_min":60,"gate_min":30}}
-{"project":"q","updated_epoch":100,"time_use":{"work_min":600}}
-{"project":"q","updated_epoch":5,"time_use":{"work_min":600}}
-{"project":"_runner","updated_epoch":100,"time_use":{"work_min":900}}
-{"project":"r","runner":true,"updated_epoch":100,"time_use":{"work_min":900}}
-"#);
-        let out = session_time(&rows, 50);
-        let l: Vec<&str> = out.lines().collect();
-        assert_eq!(l[2], "| q | 1 | 10 | 0 | 0 | 0 | 0 | 0 |");
-        assert_eq!(l[3], "| p | 1 | 1 | 0.5 | 0 | 0 | 0 | 0 |");
-        assert_eq!(l.len(), 4);
-        assert!(session_time(&rows, 1000).starts_with("_No session"));
-    }
-
-    #[test]
-    fn windows_lines_and_a_non_array_fails() {
-        let pj = v(
-            r#"[{"name":"a","window":{"version":"v1","opened":"d1","due":"d2","committed":3,"delivered":1,"open":2,"dropped":0,"interrupted":0},"last_window":{"version":"v0","line":"ok"}},{"name":"b","window":null,"last_window":null},{"name":"c","last_window":{"version":"v9","line":"cut"}}]"#,
-        );
-        assert_eq!(
-            windows(&pj).unwrap(),
-            "- a v1 open since d1, due d2: committed 3, delivered 1, open 2, dropped 0, interrupted 0; last cut v0: ok\n- c last cut v9: cut\n"
-        );
-        assert_eq!(
-            windows(&v("[]")).unwrap(),
-            "- no project has a window snapshot yet\n"
-        );
-        assert!(windows(&v("{}")).is_err());
-    }
-
-    #[test]
-    fn wakes_two_lines_and_no_all_fails() {
-        let w = v(
-            r#"{"all":{"wakes":4,"median":3,"p90":9},"rows":[{"trigger":"background-task","verdict":"pass","median":5,"wakes":2}]}"#,
-        );
-        assert_eq!(
-            wakes(&w, &v("4.0"), "24h").unwrap(),
-            "- calls per passing wake (24h): median 5 over 2 wakes, target 4.0 or fewer: past\n- calls per wake, all (24h): median 3, p90 9 over 4 wakes\n"
-        );
-        let w = v(r#"{"all":{"wakes":0},"rows":[]}"#);
-        assert_eq!(
-            wakes(&w, &v("4"), "6h").unwrap(),
-            "- calls per passing wake (6h): - (no passing background-task wake)\n- calls per wake, all (6h): -\n"
-        );
-        assert!(wakes(&v(r#"{"all":null}"#), &v("4"), "6h").is_err());
     }
 
     fn bottleneck(scope: &str, pool: &str, runs: &str) -> Value {
@@ -1114,43 +618,6 @@ mod tests {
             bottleneck_pools(&d, &v("1"), "24").is_err(),
             "no pool series"
         );
-    }
-
-    #[test]
-    fn time_table_per_project_and_plan() {
-        let (spend, fig, w) = (
-            v(r#"{"a":1.5,"b":2}"#),
-            v(r#"{"usd":10,"cash":4,"burn":6}"#),
-            vs(W),
-        );
-        let t = Time {
-            since: 100,
-            t: 200,
-            spend: &spend,
-            fig: &fig,
-            merges: "p\t150\np\t50\n!q\n",
-            w: w.iter().collect(),
-            runs: run_rows(RUNS),
-        };
-        let out = t.table();
-        let l: Vec<&str> = out.lines().collect();
-        assert_eq!(l[0], "Agent spend over 24h: about $10 (API cash $4, subscription burn $6), the hub Costs figure; $7 of it on sessions no sample saw, the gateway and helper calls.");
-        assert_eq!(l[4], "| p | 1 | 1.5 | 0.5 | 0 | $1.5 | 3 | 2 | 1 |");
-        assert_eq!(l[5], "| q | 1 | 3.3 | 0 | 1.3 | $2 | 1.5 | 1.5 | ? |");
-        assert_eq!(
-            l[6], "",
-            "a project only the merges could not read has no row"
-        );
-        assert_eq!(l[9], "| (no plan) | q | 1 | 3.3 | 0 | $2 |");
-        assert_eq!(l[10], "| x | p | 1 | 1.5 | 1 | $1.5 |");
-        let t = Time {
-            spend: &Value::Null,
-            fig: &Value::Null,
-            ..t
-        };
-        let out = t.table();
-        assert!(out.starts_with("Agent spend: the hub Costs figure is unreadable.\n"));
-        assert!(out.contains("| p | 1 | 1.5 | 0.5 | 0 | - |"));
     }
 
     #[test]

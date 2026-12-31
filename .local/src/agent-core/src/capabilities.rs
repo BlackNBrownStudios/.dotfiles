@@ -5,6 +5,11 @@
 
 use std::path::Path;
 
+/// The exit status of `notes ptask <p> owner <id> human` when its human door refuses a session's move
+/// for want of a key of this table, so a caller tells that from any other failure: fleet-dispatch's
+/// decision sheet then asks the human for the key instead of offering the same move again (ar-12358).
+pub const NO_KEY_EXIT: i32 = 4; // mechanism: a protocol code between two tools, no operator choice
+
 /// Each row of the table in `doc` as `(key, action)`, in order; none when `doc` cannot be read.
 pub fn acts(doc: &Path) -> Vec<(String, String)> {
     std::fs::read_to_string(doc)

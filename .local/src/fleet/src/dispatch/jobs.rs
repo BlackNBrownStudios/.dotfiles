@@ -76,7 +76,7 @@ fn unit_live(name: &str) -> bool {
 }
 
 /// The systemd unit agentctl runs runner `name` in.
-fn runner_unit(name: &str) -> String {
+pub(crate) fn runner_unit(name: &str) -> String {
     format!("agentctl@{name}.service")
 }
 

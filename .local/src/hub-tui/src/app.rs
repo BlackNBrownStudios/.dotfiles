@@ -288,7 +288,8 @@ pub struct BoardFiles {
     pub releases: PathBuf,
     /// schedules-sync's run ledger behind Infra's CI runs and Releases' Release runs count.
     pub builds: builds::Paths,
-    /// The Flow tab's Candidates: the snapshot each real `fleet-dispatch run` writes.
+    /// The Flow tab's Candidates: this machine's path to the snapshot each real `fleet-dispatch run`
+    /// writes on the lease holder, read there (`hub_core::dispatch_snapshot::read`).
     pub candidates: PathBuf,
     /// Sentinel's state directory: a watch tripping or clearing rewrites its `.state` file.
     pub watches: PathBuf,
@@ -545,6 +546,10 @@ pub enum Msg {
 /// Log's own view state.
 #[derive(Default)]
 pub(crate) struct LogView {
+    /// The day list (`h`) is open in place of the day.
+    pub days: bool,
+    /// The day list's picked row, newest first.
+    pub day_sel: usize,
     /// The Work table has the keys.
     work: bool,
     /// The Actions table has the keys: its own letters are not Log's.

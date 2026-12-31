@@ -124,7 +124,11 @@ fn intake(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
         gates::hours(&g.hours, &g.errors),
         gates::gates(&rows, all.len(), g.page.projects.error.as_ref(), None),
     ];
-    let mut out = spliced(sections, &g.page, p, w);
+    let draw = Draw::plain(p, w);
+    let mut out = vec![];
+    for s in &sections {
+        draw.section(s, &mut out);
+    }
     out.extend(hint("Only paused or off boards are listed here, and every line's trace is on agent-web, Flow, intake. Set a board's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`.", p, w));
     out
 }
@@ -177,7 +181,7 @@ fn spliced<const N: usize>(
         out.pop();
         for part in &parts {
             match part {
-                Part::Ctl(c) if c.ctl == gates::REGISTRY => {
+                Part::Ctl(c) if c.ctl == controls::REGISTRY => {
                     out.extend(registry(page, &c.target, p, w));
                 }
                 _ => out.extend(draw.parts_lines(std::slice::from_ref(part))),
@@ -194,9 +198,6 @@ fn registry(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>
     let rows = setting_rows(&page.groups, inner);
     let why = match &page.error {
         Some(why) => why.full().to_string(),
-        None if rows.is_empty() && inner == "intake" => {
-            "No intake or queue group in the settings registry.".into()
-        }
         None if rows.is_empty() => format!("No {inner} group in the settings registry."),
         None => {
             let kept: Vec<&SettingRow> = rows.iter().collect();
@@ -257,16 +258,6 @@ mod tests {
                     items: vec![Item {
                         key: "dispatch.FILL_MAX".into(),
                         value_str: "4".into(),
-                        ..Item::default()
-                    }],
-                },
-                Group {
-                    id: "queue".into(),
-                    title: Shown::name("Queue"),
-                    inner: "intake".into(),
-                    items: vec![Item {
-                        key: "queue.HANDOFF_KEEP_D".into(),
-                        value_str: "14".into(),
                         ..Item::default()
                     }],
                 },
@@ -343,11 +334,6 @@ mod tests {
             !s.contains("admitted,"),
             "today's counts are the link's: {s}"
         );
-        let row = s
-            .lines()
-            .find(|l| l.contains("queue.HANDOFF_KEEP_D"))
-            .unwrap();
-        assert!(row.contains("Queue") && row.contains("14"), "{s}");
         assert!(
             !s.contains("pace.RESERVE_PCT"),
             "Fleet's group is Settings': {s}"
@@ -364,7 +350,6 @@ mod tests {
         // the control: a board with nothing paused or off is no row
         assert!(!s.contains("home/quiet"), "{s}");
         assert!(s.contains("paused") && s.contains("off"), "{s}");
-        assert!(!s.contains("No intake or queue group"), "{s}");
     }
 
     #[test]
@@ -373,9 +358,7 @@ mod tests {
             text(&lines("intake", None, None, 0, Palette::default(), 80))
                 .contains("Reading the intake gates")
         );
-        let mut pg = page();
-        pg.groups.retain(|g| g.inner != "intake");
-        let mut g = gates(pg);
+        let mut g = gates(page());
         g.errors
             .push(hub_core::display::Shown::note("notes log: boom"));
         let s = text(&lines("intake", Some(&g), None, 0, Palette::default(), 120));
@@ -383,19 +366,7 @@ mod tests {
             s.contains("notes log: boom") && s.contains("LAST 2 HOURS"),
             "{s}"
         );
-        assert!(
-            s.contains("No intake or queue group in the settings registry"),
-            "{s}"
-        );
-        let g = gates(Page {
-            error: Some(Shown::note("settings: boom")),
-            ..page()
-        });
-        let s = text(&lines("intake", Some(&g), None, 0, Palette::default(), 120));
-        assert!(
-            s.contains("settings: boom") && s.contains("bnb/demo"),
-            "{s}"
-        );
+        assert!(s.contains("bnb/demo"), "{s}");
     }
 
     #[test]

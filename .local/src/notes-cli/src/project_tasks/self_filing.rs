@@ -25,12 +25,12 @@ pub(super) fn keyed_earlier(
 }
 
 /// The approved-plan ledger in the plans store: one `{plan, session}` line per plan the human
-/// approved, written by `.claude/hooks/plan-approved.sh` (never for a headless run).
+/// approved, written by `agent-queue plan-approved` (never for a headless run).
 pub(crate) const APPROVED_LEDGER: &str = "approved.jsonl";
 
 /// Whether `text` is an epic tagged `#plan/<slug>` whose plan `ledger` records as approved in
-/// `session`, and whose `epic: new` line is `text` without that tag (the line plan-phases.sh
-/// `plan_epic_propose` adds). An unreadable ledger or plan is no approval.
+/// `session`, and whose `epic: new` line is `text` without that tag (the line the store op
+/// `plan-epic-propose` adds). An unreadable ledger or plan is no approval.
 pub(super) fn approved_in(ledger: &std::path::Path, session: &str, text: &str) -> bool {
     let words: Vec<&str> = text.split_whitespace().collect();
     let Some(slug) = words

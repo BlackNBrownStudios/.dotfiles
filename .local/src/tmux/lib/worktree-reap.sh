@@ -8,9 +8,9 @@ wt_land() {
   local path="$1" name
   [ -d "$path" ] || panel_die "no such worktree: $path"
   name="$(basename "$path")"
-  wt_to_agent_world "$name"
+  WT_SERVER=$(agent-core wt agent-world "$name" || printf %s "$WT_SERVER")
   wt_ensure_session "$name" "$path" || panel_die "could not create session $name"
-  wt_focus "$name"
+  agent-core wt focus "$name"
 }
 
 # wt_settle <path> -- after the kill and before the reap: let the killed session's processes
@@ -39,9 +39,9 @@ wt_reap() {
   local a=("$@") path rc=0
   [ "${a[0]:-}" != --after-kill ] || a=("${a[@]:1}")
   path="$(realpath "${a[0]:-$PWD}" 2>/dev/null)" || panel_die "no such path: ${a[0]:-$PWD}"
-  wt_slot_take "${path##*/}" || panel_fail "kept ${path##*/}: a wt new is preparing it" || return 1
+  agent-core wt slot-take "${path##*/}" || panel_fail "kept ${path##*/}: a wt new is preparing it" || return 1
   cmd_reap "$@" || rc=$?
-  wt_slot_drop "${path##*/}"
+  agent-core wt slot-drop "${path##*/}"
   return "$rc"
 }
 
@@ -128,7 +128,7 @@ wt_repo_of_name() {
     [ -n "$main" ] || continue
     repo=$(panel_session_name "$main")
     case "$1" in "$repo"-?*) [ "${#repo}" -le "$len" ] || { best="$main" len=${#repo}; } ;; esac
-  done < <(wt_scan_repos)
+  done < <(agent-core wt scan-repos)
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
@@ -172,7 +172,7 @@ cmd_revive() {
   main=$(wt_repo_of_name "$name") || panel_die "no repo cuts worktrees named like $name"
   repo=$(panel_session_name "$main")
   wt_repo_lock "$repo"
-  ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
+  ! agent-core wt slot-claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
   remote=$(agent-core wt trunk-remote "$main") || panel_die "cannot tell which remote $main lands on"
   cause=$(host_creds repo_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
   # A registration that outlived its directory (`rm -rf` past wt_hold) would make git refuse the
