@@ -319,7 +319,7 @@ pub fn verdict(c: &mut Ctx, poll: u64) -> Gate {
         String::new()
     };
     let desc = json::head(&format!("{vslug}: {mark}{}", c.vnote), DESC_MAX).to_string();
-    if let Err(e) = c.op("pr-post-status", &[], &[&sha, state, review, &desc]) {
+    if let Err(e) = c.post_status(&sha, state, review, &desc) {
         // gate: al-verdict-gate
         return fail(
             "validate",
@@ -377,17 +377,8 @@ fn pr_owner_over(c: &Ctx) -> Option<(String, String)> {
 fn dequeue(c: &Ctx, vslug: &str, poll: u64) -> String {
     let pr = &c.pr;
     if c.fj.is_empty() {
-        let poll = poll.to_string();
-        let flags = [
-            "--base",
-            c.base.as_str(),
-            "--failed-by",
-            vslug,
-            "--poll",
-            &poll,
-        ];
         // Shown: its stderr says what it took off the PR.
-        let r = c.op_shown("pr-dequeue", &flags, &[]);
+        let r = c.drop_failed(&c.base, vslug, poll);
         if r.rc == 0 {
             r.out.trim_end_matches('\n').to_string()
         } else {
