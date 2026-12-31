@@ -175,6 +175,11 @@ pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
         "reload-sync({exe} match --map-file '{}' --query={{q}})+pos({pos})",
         map_file.display()
     );
+    answer(key, target, &reload)
+}
+
+/// The actions fzf runs after a move: `reload`, and for a grab also the moving prompt with the keys off.
+fn answer(key: MoveKey, target: &str, reload: &str) -> Result<()> {
     if key == MoveKey::Grab {
         say(&format!(
             "change-prompt({}{} > )+unbind({})+{reload}",
@@ -183,7 +188,7 @@ pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
             fzf::KEYS_OFF_WHILE_MOVING
         ))
     } else {
-        say(&reload)
+        say(reload)
     }
 }
 
