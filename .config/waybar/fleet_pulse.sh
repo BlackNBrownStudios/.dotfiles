@@ -37,14 +37,11 @@ FIGURE="${FLEET_PULSE_FIGURE:-$here/../../.local/bin/hub-figure}"
 # ~/.config/fleet-pulse/env), the stale window, and who is counted (ROSTER) and how the bar
 # draws it (PULSE_DISPLAY), from $GATUS_BASE/roster, rendered from the home-config inventory.
 # One read of the fleet crate's src/figure/pulse.rs, which keeps the defaults and the roster
-# cache for both bars. It exits 1, roster empty, when no roster was ever fetched.
-GATUS_BASE="" STALE_AFTER="" PULSE_ROSTER="" PULSE_DISPLAY=""
+# cache for both bars. It exits 1, roster empty, when no roster was ever fetched. Each read
+# sets its name, empty at the end of the output, so a missing hub-figure reads as an
+# unreachable API below.
 { IFS= read -r GATUS_BASE; IFS= read -r STALE_AFTER; IFS= read -r PULSE_ROSTER; IFS= read -r PULSE_DISPLAY; } \
     < <("$FIGURE" fleet_pulse 2>/dev/null)
-if [[ -z "$GATUS_BASE" ]]; then
-    printf '{"text": "%s", "tooltip": "%s", "class": "%s"}\n' "fleet?" "hub-figure fleet_pulse gave no settings" "unknown"
-    exit 0
-fi
 
 # The tooltip always lists everyone. A healthy fleet is the icon alone; a token that
 # is not up adds its labeled dot. Only the unhappy ones, because four dots cost 180px

@@ -31,13 +31,10 @@ while [ -L "$src" ]; do
     case "$link" in /*) src="$link" ;; *) src="$(dirname "$src")/$link" ;; esac
 done
 here="$(cd -P "$(dirname "$src")" && pwd)"
-GATUS_BASE="" STALE_AFTER="" PULSE_ROSTER=""
+# Each read sets its name, empty at the end of the output, so a missing hub-figure reads
+# as an unreachable API below.
 { IFS= read -r GATUS_BASE; IFS= read -r STALE_AFTER; IFS= read -r PULSE_ROSTER; } \
     < <("$here/../../../.local/bin/hub-figure" fleet_pulse 2>/dev/null)
-if [ -z "$GATUS_BASE" ]; then
-    sketchybar --set "$NAME" icon.color=0xfff38ba8 label="bin?"
-    exit 0
-fi
 
 # Theme-INDEPENDENT semantic colors (0xAARRGGBB), same intent as meeting_watch.sh:
 # fleet health is an alert, not decoration, so it must not follow the pastel theme.

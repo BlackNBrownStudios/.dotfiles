@@ -28,7 +28,8 @@ use super::age_of;
 const GATUS_DEFAULT: &str = "https://status.example.com";
 /// content: seconds a heartbeat stays fresh in both fleet bars
 const STALE_AFTER_DEFAULT: &str = "180";
-/// content: minutes a fetched roster is used before it is fetched again
+/// mechanism: minutes a fetched roster is used before it is fetched again; it changes only on an
+/// inventory edit and a render, and a test sets FLEET_ROSTER_TTL_MIN
 const TTL_MIN_DEFAULT: u64 = 10;
 /// The env file's keys this figure reads.
 const KEYS: [&str; 3] = ["GATUS_BASE", "FLEET_STALE_AFTER", "FLEET_ROSTER_TTL_MIN"];
