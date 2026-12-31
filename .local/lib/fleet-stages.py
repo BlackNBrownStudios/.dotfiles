@@ -43,7 +43,7 @@ STALLED = (("main_red", ("nightly red after", "main red after")), ("plan_missing
            ("merged_dirty", ("merged, ",)),
            ("after_merge", ("commits after merged PR",)), ("after_draft", ("commits after draft PR",)),
            ("ci_red", ("CI red",)), ("ci_unknown", ("CI unknown",)),
-           ("green_unmerged", ("green, not merged",)), ("conflict", ("conflicts with",)),
+           ("green_unmerged", ("green, not merged",)), ("no_checks", ("no checks, not merged",)), ("conflict", ("conflicts with",)),
            ("ahead", ("not on the default branch",)), ("dirty", ("dirty file",)),
            ("pr_closed", ("closed without merging",)), ("item_running", ("is running here",)),
            ("item_open", ("is still open with every phase",)),
