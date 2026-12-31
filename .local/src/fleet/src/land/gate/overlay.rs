@@ -35,6 +35,9 @@ const QUEUED: &str = "main";
 /// The search for the open private PR whose first Item: line names the landing's item, under the owner given.
 pub type Search = Box<dyn Fn(&Ctx, &str) -> Result<Option<String>, String>>;
 
+/// Whether the PR waits in its base's merge queue; Err is a failed read.
+pub type Queued = Box<dyn Fn(&Ctx) -> Result<bool, String>>;
+
 /// What one gate reads from where it runs: its checkout, the environment and the forge. Read once a landing
 /// (`Conf::from_env`), so a test gives each gate its own and runs them side by side.
 pub struct Conf {
@@ -51,6 +54,7 @@ pub struct Conf {
     pub fetch_timeout: String,
     pub suite_timeout: String,
     pub search: Search,
+    pub queued: Queued,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
 }
@@ -67,6 +71,7 @@ impl Conf {
             fetch_timeout: FETCH_TIMEOUT.into(),
             suite_timeout: SUITE_TIMEOUT.into(),
             search: Box::new(split::item_pr),
+            queued: Box::new(|c| crate::land::queue::in_queue(&c.pr_ref)),
             said: RefCell::default(),
         }
     }
@@ -686,6 +691,19 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         return Ok(());
     }
     let (pr, private, at) = (&c.pr, &conf.private, conf.dir.as_str());
+    // A queued head passed this gate in the run that enqueued it, GitHub refuses a push to its branch, and the queue
+    // builds it merged with the base itself, so a re-run that waits on the queue asks no merge-up it cannot push
+    // (dotfiles#7884, ar-12802). A failed read runs the gate.
+    match (conf.queued)(c) {
+        Ok(true) => {
+            conf.say(format!("overlay: #{pr} is in the merge queue, which a run gated at this head and which builds it merged with {} itself, so it is not checked again", c.onto()));
+            return Ok(());
+        }
+        Ok(false) => {}
+        Err(why) => conf.say(format!(
+            "overlay: whether #{pr} is in the merge queue could not be read ({why}), so the gate runs"
+        )),
+    }
     let workflow = git(&["-C", at, "show", &format!("{}:{WORKFLOW}", c.head)]);
     let suites = suites(&workflow.unwrap_or_default());
     if suites.is_empty() {

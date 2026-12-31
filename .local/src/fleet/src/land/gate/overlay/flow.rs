@@ -22,6 +22,7 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         fetch_timeout: FETCH_TIMEOUT.into(),
         suite_timeout: SUITE_TIMEOUT.into(),
         search: Box::new(|_, _| Ok(None)),
+        queued: Box::new(|_| Ok(false)),
         said: RefCell::default(),
     }
 }
@@ -847,6 +848,57 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_t
     assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
     assert!(!said.join("\n").contains("suites pass"));
     assert!(!said.join("\n").contains("builds here"));
+}
+
+/// A head whose suite runs agent-core (`core_head`), behind main by one commit, with no CI build of any tree.
+fn core_head_behind(f: &Fx) -> Script {
+    core_head(f);
+    let public = &f.public;
+    g(public, &["checkout", "-q", "main"]);
+    put(&format!("{public}/later"), "x\n");
+    g(public, &["add", "-A"]);
+    g(public, &["commit", "-qm", "main moves on"]);
+    g(public, &["push", "-q", "origin", "main"]);
+    g(public, &["checkout", "-q", "pr-42"]);
+    g(public, &["fetch", "-q", "origin"]);
+    let s = script();
+    no_ci(&s);
+    s
+}
+
+#[test]
+fn a_queued_head_behind_main_is_not_checked_again_so_no_merge_up_is_asked_and_an_unqueued_one_still_is(
+) {
+    // ar-12802: #7884 waited in main's merge queue, and a re-run asked it to merge main and push, which the queue's
+    // branch lock refuses.
+    let mut f = Fx::new("ov-queued");
+    let _s = core_head_behind(&f);
+    f.tweak = |c| c.queued = Box::new(|_| Ok(true));
+    let said = f.passed();
+    assert_eq!(said, "overlay: #42 is in the merge queue, which a run gated at this head and which builds it merged with origin/main itself, so it is not checked again");
+    assert!(!f.root().exists());
+    f.tweak = |_| {};
+    let why = f.refused();
+    assert!(
+        why.contains("a head behind origin/main merges it and pushes first"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_queue_read_that_fails_runs_the_gate() {
+    let mut f = Fx::new("ov-queue-read");
+    let _s = core_head_behind(&f);
+    f.tweak = |c| c.queued = Box::new(|_| Err("HTTP 502".into()));
+    let (got, said) = f.land();
+    assert!(
+        matches!(got, Err(Stop::Die(ref why)) if why.contains("merges it and pushes first")),
+        "{got:?}"
+    );
+    assert_eq!(
+        said[0],
+        "overlay: whether #42 is in the merge queue could not be read (HTTP 502), so the gate runs"
+    );
 }
 
 #[test]
