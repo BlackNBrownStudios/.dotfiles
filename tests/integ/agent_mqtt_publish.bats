@@ -404,6 +404,7 @@ age_reads() {
 }
 
 @test "broker down: a last miss older than EXPIRE_AFTER (the machine slept) starts a new outage" {
+  mkdir -p "$HOME/.local/state/agent-mqtt"
   echo $(($(date +%s) - 86400)) > "$HOME/.local/state/agent-mqtt/broker-down"
   touch -d '-1000 seconds' "$HOME/.local/state/agent-mqtt/broker-down"
   MQTT_STUB_FAIL=1 run "$PUB" --quiet
