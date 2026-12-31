@@ -8,7 +8,8 @@
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
 //! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
 //! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file, and
-//! past [`CAP`] lines a write closes the oldest one not tagged `#want/human` the same way ([`evict`]).
+//! past [`CAP`] lines a write closes the oldest one not tagged `#want/human` the same way ([`evict`]),
+//! sending it to the outbox first when the gate calls it board work.
 
 use crate::admission;
 use crate::config::Profile;
@@ -676,7 +677,10 @@ const EVICTED: &str = "note:evicted at cap";
 /// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`]
 /// through [`remove_line`]. Lines are appended in order, so the first is the oldest and the last
 /// is the one just written, which is never evicted: when every older line is kept, the file stays
-/// over the cap. The caller holds the improvements lock.
+/// over the cap. A line [`board_work`] refuses (written before its gate, or by hand) is work, not
+/// a nicety: it goes to the outbox as an agent follow-up first, so a failed second write leaves
+/// it in both places, never in neither (ar-12977: the first cap run dropped 114 such lines). The
+/// caller holds the improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
         let have =
@@ -690,14 +694,26 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
             return Ok(());
         }
         // The last line is the one just written: it is never its own eviction.
-        let Some(&(i, _)) = lines[..lines.len() - 1].iter().find(|(_, l)| {
+        let Some(&(i, l)) = lines[..lines.len() - 1].iter().find(|(_, l)| {
             !l.split_whitespace()
                 .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
         }) else {
             return Ok(());
         };
-        let words = remove_line(p, log, project, path, &have, i, EVICTED)?;
-        println!("closed {project}: {words} ({EVICTED})");
+        let text = strip_stamp(&l[2..]);
+        let proof = match board_work(p, text, None)? {
+            Some(why) => {
+                let line = format!(
+                    "- [ ] #agent #p:{project} #from/{} {text}",
+                    ingest::writer()
+                );
+                crate::outbox::append(p, log, std::slice::from_ref(&line))?;
+                format!("note:to the outbox at cap, board work ({why})")
+            }
+            None => EVICTED.to_string(),
+        };
+        let words = remove_line(p, log, project, path, &have, i, &proof)?;
+        println!("closed {project}: {words} ({proof})");
     }
 }
 
@@ -1306,6 +1322,55 @@ mod tests {
                 && closed[0].contains("\"text\":\"nicety 1\""),
             "{}",
             closed[0]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// ar-12977: at the cap, an oldest line the gate calls board work goes to the outbox before it
+    /// leaves; the plain nicety after it is closed and goes nowhere.
+    #[test]
+    fn the_cap_sends_an_oldest_board_work_line_to_the_outbox_and_closes_a_nicety() {
+        let (root, p, log) = project("cap-board");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        let broken = "the export crashes on an empty board";
+        let nicety = "a nicer empty state";
+        let mut file =
+            format!("# demo - improvements\n\n- {broken} (2026-12-01)\n- {nicety} (2026-12-01)\n");
+        for n in 1..=CAP - 2 {
+            file.push_str(&format!("- nicety {n} (2026-12-02)\n"));
+        }
+        fs::write(&f, file).unwrap();
+        for n in ["one", "two"] {
+            let text = format!("new nicety {n}");
+            assert_eq!(save(&p, &log, "demo", None, &text, None).unwrap(), 0);
+        }
+        let got = fs::read_to_string(&f).unwrap();
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
+        assert!(!got.contains(broken) && !got.contains(nicety), "{got}");
+        let outbox = crate::outbox::read(&p).unwrap();
+        let sent: Vec<&str> = outbox.lines().filter(|l| l.contains(broken)).collect();
+        assert_eq!(sent.len(), 1, "{outbox}");
+        assert!(
+            sent[0].starts_with("- [ ] #agent #p:demo #from/") && sent[0].ends_with(broken),
+            "{}",
+            sent[0]
+        );
+        assert!(!outbox.contains(nicety), "a nicety goes nowhere: {outbox}");
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        let closed: Vec<&str> = rec
+            .lines()
+            .filter(|l| l.contains("\"action\":\"improvement-closed\""))
+            .collect();
+        assert_eq!(closed.len(), 2, "{rec}");
+        assert!(
+            closed[0].contains("note:to the outbox at cap") && closed[0].contains(broken),
+            "{}",
+            closed[0]
+        );
+        assert!(
+            closed[1].contains("\"why\":\"note:evicted at cap\"") && closed[1].contains(nicety),
+            "{}",
+            closed[1]
         );
         let _ = fs::remove_dir_all(&root);
     }
