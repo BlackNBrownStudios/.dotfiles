@@ -538,7 +538,7 @@ build_local_rust_tools() {
             printf '%s\t%s\tln\t%s\n' "$name" "$(bin_path "$HOME/.dotfiles" "$dir" "$name")" "$HOME/.dotfiles/$dir"
         done
         crate_links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
-            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "$name")"
+            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "${bin##*/}")"
         done
     )
     [[ ${#names[@]} -gt 0 ]] || return 0
