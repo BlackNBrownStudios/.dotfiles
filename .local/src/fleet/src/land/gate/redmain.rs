@@ -25,16 +25,23 @@ pub fn gate(c: &Ctx, again: bool, left: u64, poll: u64, files: &str) -> Gate {
     if !crate::queue::writers::on_path("hub-cases") {
         return open("no hub-cases on this machine");
     }
-    let changed = if again {
-        std::fs::read_to_string(files).map_err(|e| e.to_string())
-    } else {
+    // A later read takes the files the first one kept, and asks the forge again when they are gone.
+    let kept = again.then(|| std::fs::read_to_string(files).ok()).flatten();
+    let changed = kept.map(Ok).unwrap_or_else(|| {
         c.files().inspect(|f| {
-            // Kept for the next read, which goes on with a line when it is missing.
             let _ = std::fs::write(files, f);
         })
-    };
-    let Ok(changed) = changed else {
-        return open(&format!("#{}'s changed files are unreadable", c.pr));
+    });
+    let changed = match changed {
+        Ok(changed) => changed,
+        Err(e) => {
+            let why = format!("#{}'s changed files are unreadable ({e})", c.pr);
+            return if again {
+                still_red(c, left, poll, &why)
+            } else {
+                open(&why)
+            };
+        }
     };
     read(c, again, left, poll, &changed)
 }
@@ -74,17 +81,24 @@ fn read(c: &Ctx, again: bool, left: u64, poll: u64, changed: &str) -> Gate {
                 lastline(if err.is_empty() { &out } else { &err })
             );
             if again {
-                // The last read said red: a failed read leaves it red, it does not clear it.
-                let why = format!("red-main: {why}; the last read was red, so #{pr} still waits");
-                if left > 0 {
-                    eprintln!("{why}");
-                }
-                red(c, again, left, poll, &why)
+                still_red(c, left, poll, &why)
             } else {
                 open(&why)
             }
         }
     }
+}
+
+/// A read after a red that could not be made (WHY): the last read said red, and a failed read leaves it red.
+fn still_red(c: &Ctx, left: u64, poll: u64, why: &str) -> Gate {
+    let why = format!(
+        "red-main: {why}; the last read was red, so #{} still waits",
+        c.pr
+    );
+    if left > 0 {
+        eprintln!("{why}");
+    }
+    red(c, true, left, poll, &why)
 }
 
 fn red(c: &Ctx, again: bool, left: u64, poll: u64, tests: &str) -> Gate {
