@@ -193,7 +193,7 @@ fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
             } else {
                 "not linked into $HOME (stow has not run)"
             }
-        } else if !fleet_base::same_file(&target, &format!("{repo}/{src}")) {
+        } else if !fleet_base::same_file(&target, format!("{repo}/{src}")) {
             "served by a copy, so merges to it do not deploy"
         } else {
             continue;
