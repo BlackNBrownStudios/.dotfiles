@@ -20,8 +20,9 @@ covered when it is:
   or the comment line right above, the line holding that one default, the number being how the code
   works (a retry count, a poll interval, a display width), where an operator has nothing to choose.
 
-The uncovered ones only shrink: with --base REV (tests/lint.sh passes its rule-5 base), a file holding
-more uncovered defaults of a NAME than it held at REV fails, naming both counts, with REV's registry
+The uncovered ones only shrink: with --base REV (tests/lint.sh passes its rule-5 base), a tool (its crate under
+.local/src, else its script) holding more uncovered defaults of a NAME than it held at REV fails, naming both counts
+(a split that moves one to a new file of the same tool passes), with REV's registry
 read at REV. The ones in the tree when the lint landed (plan deep-bubbling-barto P16) stay until a PR
 gives each a row or a marker, and that PR edits nothing else, so no two PRs share a file to race on
 (ar-10691). With FILE arguments every uncovered default fails (there is no REV to count against). The
@@ -443,6 +444,20 @@ def report_failure(head, items):
         print(f"  {item}", file=sys.stderr)
 
 
+def grown(here, base):
+    """{(file, NAME): (count in its tool here, at BASE)} for each file holding a NAME whose tool holds more of it
+    than at BASE. Counted per tool, not per file, so a split that moves a default to a new file of its own tool
+    (ar-12787) is no new default, while a move into another tool still is."""
+    def by_tool(c):
+        t = collections.Counter()
+        for (f, name), k in c.items():
+            t[(tool_of(f), name)] += k
+        return t
+    th, tb = by_tool(here), by_tool(base)
+    return {(f, name): (th[(tool_of(f), name)], tb[(tool_of(f), name)])
+            for (f, name) in here if th[(tool_of(f), name)] > tb[(tool_of(f), name)]}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--registry")
@@ -510,20 +525,20 @@ def main():
 
     scanned = set(files)
     uncounted = a.no_base and whole
-    new = collections.Counter() if uncounted else open_hits - base_open
-    new_limits = collections.Counter() if uncounted else unclassed - base_unclassed
+    new = {} if uncounted else grown(open_hits, base_open)
+    new_limits = {} if uncounted else grown(unclassed, base_unclassed)
     if new:
         report_failure("a hard-coded policy default with no settings row of its tool and no mechanism: marker" + (f", more than {a.base} had" if whole else ""),
-             [f"{f}:{first[(f, name)]}: {name}" + (f": {open_hits[(f, name)]} uncovered here, {base_open[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new)])
+             [f"{f}:{first[(f, name)]}: {name}" + (f": {new[(f, name)][0]} uncovered here, {new[(f, name)][1]} at {a.base}" if whole else "") for (f, name) in sorted(new)])
         print("  Read it from a settings row (agent-core settings get), or mark it '# mechanism: <why it is no operator choice>'. See tests/lint-policy-defaults.py.", file=sys.stderr)
     if new_limits:
         report_failure("a limit with no class (a settings row or a mechanism: marker does not pass it)" + (f", more than {a.base} had" if whole else ""),
-             [f"{f}:{first[(f, name)]}: {name}" + (f": {unclassed[(f, name)]} with no class here, {base_unclassed[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new_limits)])
+             [f"{f}:{first[(f, name)]}: {name}" + (f": {new_limits[(f, name)][0]} with no class here, {new_limits[(f, name)][1]} at {a.base}" if whole else "") for (f, name) in sorted(new_limits)])
         print(f"  Work waits only for load, cost, its order or a fact. Delete the limit, or mark it '# limit(<{'|'.join(LIMIT_CLASSES)}>): <why>'.", file=sys.stderr)
-    new_unset = collections.Counter() if uncounted else unset - base_unset
+    new_unset = {} if uncounted else grown(unset, base_unset)
     if new_unset:
         report_failure("a limit, time or count switch that nothing in the tree sets" + (f", more than {a.base} had" if whole else ""),
-             [f"{f}:{u_first[(f, name)]}: {name}" + (f": {unset[(f, name)]} here, {base_unset[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new_unset)])
+             [f"{f}:{u_first[(f, name)]}: {name}" + (f": {new_unset[(f, name)][0]} here, {new_unset[(f, name)][1]} at {a.base}" if whole else "") for (f, name) in sorted(new_unset)])
         print("  Make it a constant beside its reader, or name what sets it outside this repo: '# set-by: <where>'.", file=sys.stderr)
     if s_gates:
         report_failure(f"a dispatch gate whose class is not one of {', '.join(GATE_CLASSES)} (delete the gate)", s_gates)

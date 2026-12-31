@@ -188,6 +188,21 @@ baserepo() {
   assert_output --partial ".local/bin/f1:1: OLD_TRIES: 2 uncovered here, 1 at HEAD"
 }
 
+@test "with --base, a default moved to a new file of its own tool passes; moved into another tool it fails" {
+  baserepo
+  mkdir -p "$R/.local/src/t1" "$R/.local/src/t2"
+  echo 'a="${SPLIT_TRIES:-1}"' >"$R/.local/src/t1/a.sh"
+  git -C "$R" add -A
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qm split
+  git -C "$R" mv .local/src/t1/a.sh .local/src/t1/b.sh
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
+  git -C "$R" mv .local/src/t1/b.sh .local/src/t2/b.sh
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/src/t2/b.sh:1: SPLIT_TRIES: 1 uncovered here, 0 at HEAD"
+}
+
 @test "with --base, the base's registry speaks for the base: dropping the row that covered a default fails" {
   baserepo
   echo 'c="${ROW_TRIES:-4}"' >"$R/.local/bin/f3"
