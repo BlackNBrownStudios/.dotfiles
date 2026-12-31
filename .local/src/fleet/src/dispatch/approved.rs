@@ -178,7 +178,8 @@ fn take(gates: &Gates) {
     };
     for ((row, raw), kind) in rows.into_iter().zip(&raws).zip(&kinds) {
         let (id, project) = (field(row, "id"), field(row, "project"));
-        let Some(lift) = lifted(&t3_skips(raw, kind, &holds), started(row, gates)) else {
+        let skip = t3_skips(raw, kind, &holds);
+        let Some(lift) = lifted(&skip, started(row, gates)) else {
             continue;
         };
         if !eligible.contains(project) {
