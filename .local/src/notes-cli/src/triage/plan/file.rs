@@ -198,7 +198,9 @@ impl Plan {
         // A written row's marker, or the open row a twin joined: then the work is already on the board.
         let id = row_id(&o.out);
         if id.is_empty() {
-            return self.twin_joined(&o.out, from, text);
+            let twin = first_group(&o.out, "^  twin of open row ([a-z][a-z0-9]*-[0-9][0-9]*)$")
+                .unwrap_or_default();
+            return self.twin_joined(&twin, from, text);
         }
         self.n.planned += 1;
         let split_why = self.add_splits(p, &id, field(row, "owner"), text, &f.rows);
@@ -212,19 +214,60 @@ impl Plan {
         self.hold_row(p, &id, &f.title, dets)
     }
 
-    /// A filing notes joined to the open row it twins: recorded planned under that row, so no pass
-    /// plans the line again. 0.
-    fn twin_joined(&mut self, out: &str, from: &str, text: &str) -> i32 {
-        let twin = first_group(out, "^  twin of open row ([a-z][a-z0-9]*-[0-9][0-9]*)$")
-            .unwrap_or_default();
-        let shown = if twin.is_empty() { "?" } else { &twin };
+    /// The Inbox line joined to open row `twin`, the one the model named as this very task
+    /// (`ptask file --dup`): its words go under that row and it leaves the Inbox, where a "needs
+    /// info: already an open row" refusal kept a line with no #from/ for good (ar-12951). 0 joined
+    /// or gone, 1 when `file` failed.
+    pub(super) fn join_twin(&mut self, row: &Value, twin: &str) -> i32 {
+        let (p, from, text, raw) = (
+            field(row, "project"),
+            field(row, "from"),
+            field(row, "text"),
+            field(row, "raw"),
+        );
+        if self.dry {
+            println!("would join [{from}] {raw} to open row {twin}");
+            return 0;
+        }
+        let why = format!("inbox-plan: twin of open row {twin}");
+        let mut argv = vec![
+            "ptask", from, "--exact", "file", "--dup", twin, "--why", &why,
+        ];
+        if field(row, "owner") == "agent" {
+            argv.extend(["--owner", "agent"]);
+        }
+        if p != from {
+            argv.extend(["--project", p]);
+        }
+        argv.extend(["--", raw]);
+        let o = self.notes_out(&argv);
+        match o.code {
+            0 => self.twin_joined(twin, from, text),
+            EXIT_NO_LINE => {
+                self.say(&format!(
+                    "{from}: left the Inbox while it was planned, not joined: {text}"
+                ));
+                0
+            }
+            _ => {
+                let err = o.err.trim_end_matches('\n');
+                self.refused(from, &clean(tail(err, "not joined"), 160), text, "");
+                1
+            }
+        }
+    }
+
+    /// A filing notes joined to open row `twin` (empty when its output named none): recorded
+    /// planned under that row, so no pass plans the line again. 0.
+    fn twin_joined(&mut self, twin: &str, from: &str, text: &str) -> i32 {
+        let shown = if twin.is_empty() { "?" } else { twin };
         self.say(&format!(
             "{from}: joined open row {shown}, not planned again: {text}"
         ));
         if !self.record(
             "planned",
             from,
-            &twin,
+            twin,
             &format!("twin of open row {shown}"),
             text,
         ) {

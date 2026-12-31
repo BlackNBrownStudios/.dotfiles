@@ -159,6 +159,39 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --regexp '"action":"planned".*"id":"sc-2".*twin of open row sc-2'
 }
 
+@test "a line the model names the twin of an open row joins that row and leaves the Inbox, never refused (ar-12951)" {
+  # 2026-12-31: a session's line with no #from/ was refused "needs info: already an open row" and, read as the person's want, stayed in the Inbox for good.
+  sheet '- [ ] fix(deploy): a compiling host waits for CI #owner/agent <!-- id:sc-7 -->\n' '- [ ] fix(deploy): a compiling host waits for CI build #owner/agent #agent\n'
+  leave 'compiling host' agent
+  answer '{"twin": "sc-7", "refuse": "already an open row: sc-7"}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'joined open row sc-7'
+  assert_equal "$(inbox)" ""
+  run record
+  assert_output --regexp '"action":"planned".*"id":"sc-7".*twin of open row sc-7'
+  refute_output --partial '"action":"refused"'
+}
+
+@test "a twin the model names whose words the board's twin check does not match is not joined: the person's line stays (ar-12951)" {
+  sheet '- [ ] fix(deploy): the rollout page shows the wrong version #owner/agent <!-- id:sc-8 -->\n' '- [ ] fix the deploy flake #owner/agent #agent\n'
+  leave 'deploy flake' agent
+  answer '{"twin": "sc-8", "refuse": "already an open row: sc-8"}'
+  run "$PLAN"
+  refute_output --partial 'joined open row'
+  assert_equal "$(inbox)" "fix the deploy flake #owner/agent #agent"
+}
+
+@test "a twin the model names that is no open row of the line's board is not joined (ar-12951)" {
+  sheet '- [x] fix(ui): the menu flickers <!-- id:sc-2 -->\n' '- the menu flickers again\n'
+  leave 'menu flickers'
+  answer '{"twin": "sc-2", "refuse": "already done as sc-2"}'
+  run "$PLAN"
+  refute_output --partial 'joined open row'
+  run record
+  assert_output --regexp '"action":"refused".*already done as sc-2'
+}
+
 @test "a line that leaves the Inbox while the model plans it is skipped, not refused, and the pass does not fail (ar-12303)" {
   # 2026-12-30: an 18-minute pass met lines another writer had taken; `file` exited 1 and the unit failed.
   sheet '' '- a brand kit for the studio\n'
