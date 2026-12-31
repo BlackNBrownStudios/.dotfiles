@@ -287,6 +287,10 @@ mod tests {
             load(&root).is_empty(),
             "a dot file is a ledger being written"
         );
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a real move: the staged ledger to its name, as the writer commits it"
+        )]
         fs::rename(&tmp, root.join("agent-1")).unwrap();
         assert_eq!(load(&root).len(), 1);
         set_ci_cancelled(&root.join("agent-1"), "4,5").unwrap();

@@ -1,4 +1,4 @@
-//! The run ledger's row for a merged PR's repo, on the agent-runtime board's outbox (AGENT_LAND_LEDGER_BOARD). Neither
+//! The run ledger's row for a merged PR's repo, on the agent-runtime board's outbox. Neither
 //! line fails the landing: the merge stands.
 
 use std::process::{Command, Stdio};
@@ -16,7 +16,7 @@ fn cause(key: &str) -> String {
 
 /// `notes ptask <board> --owner agent <args>`: its exit and the last line it printed, with the board's name.
 fn ptask(args: &[&str]) -> (String, i32, String) {
-    let board = fleet_base::var_or("AGENT_LAND_LEDGER_BOARD", "agent-runtime");
+    let board = String::from("agent-runtime");
     let mut cmd = Command::new("notes");
     cmd.args(["ptask", &board, "--owner", "agent"]).args(args);
     let (rc, out, err) = run(cmd.stdin(Stdio::null()));

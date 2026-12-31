@@ -31,7 +31,8 @@ pub struct Event<'a> {
 /// The wake lib's name in the shared `lib/`.
 pub const WAKE_LIB: &str = "dispatch-wake.sh";
 
-/// `dispatch-wake.sh <verb> <why>`: `wake`, or `holder` for the lease holder's. Its failures are its own.
+/// `dispatch-wake.sh <verb> <arg>`: `wake` or `holder` (the lease holder's) with a why, or
+/// `release-holder` (agent-hold's release), whose arg is unused. Its failures are its own.
 pub fn wake(lib: &str, verb: &str, why: &str) {
     if lib.is_empty() {
         return;

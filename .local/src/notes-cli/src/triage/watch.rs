@@ -66,21 +66,22 @@ impl Pass {
 
     /// inotifywait over `dirs`, its lines on a channel.
     fn watcher(&self, dirs: &[PathBuf]) -> std::io::Result<(Child, Receiver<String>)> {
-        let mut c = Command::new("inotifywait")
-            .args([
-                "-m",
-                "-q",
-                "-e",
-                "close_write,moved_to,delete",
-                "--format",
-                "%w%f",
-                "--include",
-                INCLUDE,
-            ])
-            .args(dirs)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()?;
+        let mut c = fleet_base::spawn(
+            Command::new("inotifywait")
+                .args([
+                    "-m",
+                    "-q",
+                    "-e",
+                    "close_write,moved_to,delete",
+                    "--format",
+                    "%w%f",
+                    "--include",
+                    INCLUDE,
+                ])
+                .args(dirs)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped()),
+        )?;
         let out = c
             .stdout
             .take()

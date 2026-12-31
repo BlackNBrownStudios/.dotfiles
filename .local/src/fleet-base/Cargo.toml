@@ -11,6 +11,9 @@ path = "src/lib.rs"
 # The one clock (`now`) and the settings reader `checkout::settings` opens.
 agent-core = { path = "../agent-core" }
 
+[dev-dependencies]
+agent-core = { path = "../agent-core", features = ["scratch"] }
+
 [features]
-# `test_util`, for a dependent crate's tests.
-fixtures = []
+# `test_util`, for a dependent crate's tests; its `Scratch` is agent-core's, and agent-core's `git_fixture` builds a test's git repos.
+fixtures = ["agent-core/scratch", "agent-core/git_fixture"]

@@ -366,7 +366,7 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
         .filter(|l| name.is_match(l))
         .filter_map(|l| l.split_once(':').map(|(n, _)| n.to_string()))
         .collect();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let confs: Vec<(PathBuf, String)> = live::confs()
         .into_iter()
         .map(|c| {

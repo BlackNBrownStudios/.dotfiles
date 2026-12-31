@@ -85,9 +85,7 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<HashMap<String, String
 /// described once (`hub_core::flow::gates::hours`).
 pub async fn hours(State(s): State<Shared>) -> Json<Value> {
     let g = s.intake.gathered(DAYS_DEFAULT).await;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = agent_core::now();
     Json(hours_page(&g, now))
 }
 

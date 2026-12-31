@@ -1,0 +1,10 @@
+# For agent-core and the crates built on it alone (timebox, timebox-core, agent-panel, and project-map
+# under it), which link here: the rename ban of the workspace clippy.toml without its program-run bans,
+# since fleet_base's runners are out of their reach. A file is written whole through
+# agent_core::files::replace (or replace_mode, replace_private, replace_stamped), the one
+# temp-and-rename: hand-rolled ones shared a fixed `<file>.tmp` between writers (ar-12364). A real move
+# (a file or directory to a new name, a staged file committed later) carries
+# #[allow(clippy::disallowed_methods, reason = "...")] naming what it moves.
+disallowed-methods = [
+    { path = "std::fs::rename", reason = "write a file through agent_core::files::replace; a real move carries an allow saying what it moves" },
+]

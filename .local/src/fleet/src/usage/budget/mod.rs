@@ -359,7 +359,10 @@ pub fn run(args: &[String]) -> i32 {
         Err(why) => {
             eprintln!("{BUDGET_USAGE}\nagent-usage budget: error: {why}");
             if runner {
-                outcome("FAILED", &format!("agent-usage budget: error: {why}"));
+                fleet_store::proof::runner_outcome(
+                    "FAILED",
+                    &format!("agent-usage budget: error: {why}"),
+                );
             }
             return 2;
         }
@@ -383,14 +386,14 @@ pub fn run(args: &[String]) -> i32 {
                 } else {
                     out.trim_end()
                 };
-                outcome("WORKED", words);
+                fleet_store::proof::runner_outcome("WORKED", words);
             }
             super::put(&out)
         }
         Err(e) => {
             eprintln!("{e}");
             if runner {
-                outcome("FAILED", &e);
+                fleet_store::proof::runner_outcome("FAILED", &e);
             }
             1
         }
@@ -425,14 +428,6 @@ fn render(d: &Value, o: &Opts) -> Result<String, String> {
         ),
         (false, None) => show::text(d),
     })
-}
-
-/// The runner's verdict, under agentctl only ($AGENTCTL_NAME set).
-fn outcome(verdict: &str, words: &str) {
-    let env = fleet_store::proof::Env::from_env();
-    if !env.name.is_empty() {
-        fleet_store::proof::outcome(&env, &env.name, verdict, words, &[]);
-    }
 }
 
 #[cfg(test)]

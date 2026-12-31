@@ -4,7 +4,7 @@
 //! rate Prometheus measures, the 24 h spend, and the loop that turns them into usage rows (usage.rs)
 //! for the report verbs (cli.rs). Every reading is cached under the probe's cache dir for its TTL.
 
-use super::accounts::{accounts_in, stdout_of, Ctx};
+use super::accounts::{accounts_in, stdout_utf8, Ctx};
 use super::base::{self, Base, RowRead};
 use super::lives;
 use super::read;
@@ -213,7 +213,7 @@ pub fn spend_of(text: &str) -> Option<Value> {
 fn claude_version() -> &'static str {
     static VER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     VER.get_or_init(|| {
-        stdout_of(
+        stdout_utf8(
             Command::new("claude")
                 .arg("--version")
                 .stderr(Stdio::null()),
@@ -320,15 +320,14 @@ impl Reader<'_> {
             }
         }
         fs::create_dir_all(self.cache()).ok()?;
-        let bound = env_set("CLAUDE_ACCT_AGY_TIMEOUT").unwrap_or_else(|| "30".into()); // mechanism: a guard on a hung agy call
-        let agy = env_set("CLAUDE_ACCT_AGY").unwrap_or_else(|| "agy".into());
+        let bound = "30"; // mechanism: a guard on a hung agy call
         let out = fleet_base::output(
             Command::new("timeout")
                 .args([
                     "-k",
                     "5",
-                    &bound,
-                    &agy,
+                    bound,
+                    "agy",
                     "--output-format",
                     "json",
                     "-p",

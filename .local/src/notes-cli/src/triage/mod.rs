@@ -12,6 +12,7 @@ mod intake;
 mod line;
 mod link;
 mod model;
+pub(crate) mod plan;
 mod priority;
 mod route;
 mod rows;
@@ -85,9 +86,6 @@ pub(crate) struct Args {
     /// Set kept answer <HASH> to your own JSON answer
     #[arg(long, num_args = 2, value_names = ["HASH", "JSON"])]
     change: Vec<String>,
-    /// Print "<project> <id>" of the open row waiting on TEXT's item, the board JSON on stdin; exit 1 when none
-    #[arg(long, value_name = "TEXT")]
-    blocked_by: Option<String>,
 }
 
 /// One line a sweep reads: an outbox line or a sheet's inbox line.
@@ -139,7 +137,7 @@ pub(super) fn run_cmd(c: &mut Command, stdin: Option<&str>) -> Out {
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = c.spawn().and_then(|mut ch| {
+    let child = fleet_base::spawn(c).and_then(|mut ch| {
         if let Some(mut w) = ch.stdin.take() {
             let _ = w.write_all(stdin.unwrap_or("").as_bytes());
         }
@@ -230,9 +228,6 @@ pub(crate) fn run(a: &Args) -> i32 {
         eprintln!("{NAME}: {e}");
         return 2;
     }
-    if let Some(t) = &a.blocked_by {
-        return route::blocked_by(t, std::io::stdin());
-    }
     let max = conf_number("INBOX_TRIAGE_MAX", 200);
     match max.and_then(|v| Pass::with_max(a, v)) {
         Ok(mut p) => p.run(a),
@@ -269,7 +264,6 @@ fn misuse(a: &Args) -> Option<&'static str> {
     let verbs =
         usize::from(a.verb.is_some()) + usize::from(!a.change.is_empty()) + usize::from(a.report);
     let pass = a.priority || a.link;
-    let lone = a.blocked_by.is_some() && (verbs > 0 || pass || a.watch || a.answer.is_some());
     let hash = |h: &str| h.len() == 10 && h.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
     [
         (
@@ -313,7 +307,6 @@ fn misuse(a: &Args) -> Option<&'static str> {
             a.watch && (a.dry_run || a.project.is_some()),
             "--watch takes no --dry-run or --project",
         ),
-        (lone, "--blocked-by goes alone"),
     ]
     .into_iter()
     .find_map(|(bad, why)| bad.then_some(why))
@@ -332,7 +325,7 @@ impl Pass {
             max,
             env: fleet_store::proof::Env::from_env(),
             cmd: words("INBOX_TRIAGE_CMD", &format!("agentctl-run --agent {NAME}")),
-            exe: std::env::current_exe()?,
+            exe: fleet_base::checkout::own_exe()?,
             apply: a.verb.is_some(),
             only_hashes: a.only.clone(),
             ..Default::default()
@@ -461,7 +454,7 @@ impl Pass {
         1
     }
 
-    /// The pass's reason for a verdict that is not a clean one (`proof_why`), once each.
+    /// The pass's reason for a verdict that is not a clean one (a `why:` of the outcome line), once each.
     fn why(&mut self, msg: &str) {
         if !msg.is_empty() && !self.whys.iter().any(|w| w == msg) {
             self.whys.push(msg.to_string());
@@ -478,10 +471,7 @@ impl Pass {
     /// `notes board --json [flags]`, rows of a profile with `automation = false` dropped; None
     /// (the reason said and recorded) when the read fails.
     fn board(&mut self, flags: &[&str]) -> Option<Value> {
-        let out = Command::new(NOTES)
-            .args(["board", "--json"])
-            .args(flags)
-            .output();
+        let out = fleet_base::output(Command::new(NOTES).args(["board", "--json"]).args(flags));
         let why = match out {
             Ok(o) if o.status.success() => match serde_json::from_slice::<Value>(&o.stdout) {
                 Ok(v) => return Some(managed(v)),
@@ -520,12 +510,13 @@ impl Pass {
         }
         // The pass runs as a machine, so the chain event log names the runner, not a session:
         // judge-eval reads a tag by inbox-triage as the pass's, and fleet-bench finds the last pass by it.
-        let ok = Command::new(NOTES)
-            .args(&argv)
-            .env("AGENTCTL_NAME", NAME)
-            .stdout(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let ok = fleet_base::status(
+            Command::new(NOTES)
+                .args(&argv)
+                .env("AGENTCTL_NAME", NAME)
+                .stdout(Stdio::null()),
+        )
+        .is_ok_and(|s| s.success());
         if !ok {
             self.say(&format!("{p} ({lane}): refused: {}", args.join(" ")));
             self.why(&format!("{p} ({lane}): ptask refused an edit"));
@@ -538,11 +529,11 @@ impl Pass {
     fn report_item(&self, p: &str) {
         let item = format!("item={p}");
         let mut c = Command::new("agentctl");
-        let _ = c
-            .args(["report", "--name", NAME, &item])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            c.args(["report", "--name", NAME, &item])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
     }
 
     /// Walk `rows` (one project and lane, in order) in batches `budget::batch` sizes: a capped
@@ -594,18 +585,10 @@ fn words(var: &str, default: &str) -> Vec<String> {
 /// Why a call that exited 75 was not made: "off" when the runner's switch
 /// (runner.inbox-triage.ENABLED, agentctl-run's refusal) is not yes, else "budget".
 fn stop_word() -> &'static str {
-    let dir = agent_core::paths::env_path("AGENTCTL_CONF_DIR")
-        .unwrap_or_else(|| agent_core::session::home().join(".config/agentctl/agents"));
-    let conf = dir.join(format!("{NAME}.conf"));
-    let o = run_cmd(
-        Command::new("agent-core")
-            .arg("settings")
-            .arg("runner-enabled")
-            .arg(NAME)
-            .arg(&conf),
-        None,
-    );
-    if o.out.trim() == "yes" {
+    use agent_core::settings::{checkout, Paths, Settings};
+    let paths = Paths::from_env(&checkout(&agent_core::session::home().join(".local")));
+    let conf = agent_core::conf::runner_dir().join(format!("{NAME}.conf"));
+    if Settings::load_or_empty(paths).runner_on(NAME, &conf) {
         "budget"
     } else {
         "off"

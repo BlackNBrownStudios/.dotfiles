@@ -9,7 +9,6 @@ use agent_core::files::with_suffix;
 use agent_core::names::basename;
 use agent_core::prom::Unread;
 use fleet_base::clock;
-use fleet_base::env_set;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use fleet_store::queue;
@@ -599,7 +598,7 @@ impl Probe {
     /// Source `name`'s usage JSON as `host` reads it: `claude-acct usage-source` there over
     /// fleet-host-run, told it is `host` so it reads the row itself. A host= row's login (agy,
     /// codex) is on its host only, and the lease holder paces the runs it places there wherever
-    /// it runs (ar-7623). The call is bounded (CLAUDE_ACCT_REMOTE_TIMEOUT, 45 s: past agy's own
+    /// it runs (ar-7623). The call is bounded (45 s: past agy's own
     /// 30), and a host that did not answer (ssh 255, or that bound) is remembered for TTL
     /// (`host-<host>.failed`), so its rows cost one wait a TTL. `None`, said on stderr, when it
     /// did not read it; `sources` names the sources file in that message.
@@ -620,14 +619,14 @@ impl Probe {
             eprintln!("claude-acct: {name}: no fleet-host-run, so its host {host} cannot be asked");
             return None;
         }
-        let bound = env_set("CLAUDE_ACCT_REMOTE_TIMEOUT").unwrap_or_else(|| "45".into());
+        let bound = "45"; // mechanism: past agy's own 30 s bound
         let me = format!("CLAUDE_ACCT_HOST={host}");
         let args = [
             host,
             "timeout",
             "-k",
             "5",
-            &bound,
+            bound,
             "env",
             &me,
             "claude-acct",

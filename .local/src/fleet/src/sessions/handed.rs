@@ -327,7 +327,9 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fills::tests::clone_of;
     use super::*;
+    use agent_core::git_fixture::git;
     use fleet_base::test_util::Scratch;
 
     fn board(s: &Scratch, rows: &str) -> String {
@@ -429,7 +431,7 @@ mod tests {
     fn an_open_pr_another_open_item_names_in_its_pr_is_handed_to_it_done_naming_the_item_close_self_now(
     ) {
         let s = Scratch::new("handed-pr-owner");
-        let clone = super::super::fills::tests::clone_of(&s.0, "c", "git@github.com:O/c.git");
+        let clone = origin_clone(&s);
         let q = r#"{"slug":"own","state":"done","pr":"o/c#9"}
 {"slug":"bare","state":"queued","pr":"9"}
 {"slug":"other","state":"queued","pr":"o/c#90 o/d#9"}
@@ -455,7 +457,7 @@ mod tests {
     #[test]
     fn an_open_pr_this_sessions_own_item_names_is_not_handed_unless_requeued() {
         let s = Scratch::new("handed-pr-owner-own");
-        let clone = super::super::fills::tests::clone_of(&s.0, "c", "git@github.com:O/c.git");
+        let clone = origin_clone(&s);
         // an item running or in review in this session is its own; a queued one that last ran here was
         // requeued and owns the PR, and a stateless row stops nothing
         let mine = r#"{"slug":"x"}
@@ -645,33 +647,18 @@ mod tests {
         assert_eq!(pr_repo("", ""), None);
     }
 
-    fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        remote::git(&dir.to_string_lossy(), args).unwrap_or_default()
-    }
-
     #[test]
     fn a_branch_whose_paths_a_later_merge_changed_is_superseded() {
         let s = Scratch::new("handed-superseded");
         let d = s.0.to_string_lossy().into_owned();
-        let env = [
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ];
         git(&s.0, &["init", "-q"]);
         std::fs::write(s.0.join("a"), "1").unwrap();
         git(&s.0, &["add", "a"]);
-        git(&s.0, &[&env[..], &["commit", "-qm", "one"]].concat());
+        git(&s.0, &["commit", "-qm", "one"]);
         std::fs::write(s.0.join("a"), "2").unwrap();
-        git(&s.0, &[&env[..], &["commit", "-qam", "two"]].concat());
-        let sha = git(&s.0, &["rev-parse", "HEAD"]).trim().to_string();
-        let at: i64 = git(&s.0, &["log", "-1", "--format=%ct"])
-            .trim()
-            .parse()
-            .unwrap();
+        git(&s.0, &["commit", "-qam", "two"]);
+        let sha = git(&s.0, &["rev-parse", "HEAD"]);
+        let at: i64 = git(&s.0, &["log", "-1", "--format=%ct"]).parse().unwrap();
         let q = format!(r#"{{"slug":"x","outcome":"landed","merged":"{sha}"}}"#);
         let (now, later) = (at.to_string(), (at + 1).to_string());
         assert!(superseded_here(&q, "x", &d, "a", &now));
@@ -709,11 +696,7 @@ mod tests {
 
     /// A clone at `dir/c` whose origin is O/c, the repo every PR below is of.
     fn origin_clone(s: &Scratch) -> String {
-        let c = s.0.join("c");
-        std::fs::create_dir_all(&c).unwrap();
-        git(&c, &["init", "-q"]);
-        git(&c, &["remote", "add", "origin", "git@github.com:O/c.git"]);
-        c.to_string_lossy().into_owned()
+        clone_of(&s.0, "c", "git@github.com:O/c.git")
     }
 
     /// handed_item's words for open PR o/c#9 of `clone`, clean and in the PR, run by sid-9 on lab:s1.

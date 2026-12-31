@@ -18,6 +18,17 @@ pub const NOTES_ADD_TWIN: i32 = 3; // mechanism: notes ptask add
 pub const NOTES_ADD_OUTBOX: i32 = 4; // mechanism: notes ptask add
 pub const NOTES_ADD_GATED: i32 = 6; // mechanism: notes ptask add
 
+/// The words between a watch's name and the day in its ERROR row's title (bench routes watch_error_title).
+pub const WATCH_ERROR: &str = "errored since";
+
+/// Whether a row key or title is a watch's ERROR row (bench routes watch_error_title); here so triage and the queue's
+/// red close read one spelling.
+pub fn is_error_key(key: &str) -> bool {
+    key.strip_prefix("check(watch): ")
+        .and_then(|r| r.split_once(' '))
+        .is_some_and(|(_, rest)| rest.starts_with(WATCH_ERROR))
+}
+
 /// key_watch by `ere` (WATCH_KEY_ERE), for a caller with no Routes: group 2, else 3.
 pub fn key_watch(ere: &Ere, key: &str) -> Option<String> {
     let g = ere.captures(key)?;

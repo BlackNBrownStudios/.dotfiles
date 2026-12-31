@@ -120,7 +120,7 @@ impl Land {
     /// The body of the PR as it reads now, kept for the gates that judge it.
     // gate: none
     fn read_body(&mut self) -> Gate {
-        match self.c.op("pr-view", &[], &["body", ".body"]) {
+        match self.c.view("body", ".body") {
             Ok(b) => {
                 self.c.body = b;
                 Ok(())
@@ -277,7 +277,7 @@ impl Land {
             .nwo()
             .map_or_else(|| sup.clone(), |r| format!("{r}#{sup}"));
         let old = self.closed_pr(&sup, &repo)?;
-        let merged = match self.c.op("pr-view", &[], &["mergedAt", ".mergedAt"]) {
+        let merged = match self.c.view("mergedAt", ".mergedAt") {
             Ok(t) => t,
             // gate: none
             Err(e) => return die(format!("--supersedes {sup}: {api} pr view {pr}: {e}")),
@@ -312,9 +312,7 @@ impl Land {
         let (pr, api) = (self.c.pr.clone(), self.api());
         self.c.pr = sup.to_string();
         let query = "{state, headRefOid, body, createdAt} | tojson";
-        let read = self
-            .c
-            .op("pr-view", &[], &["state,headRefOid,body,createdAt", query]);
+        let read = self.c.view("state,headRefOid,body,createdAt", query);
         self.c.pr.clone_from(&pr);
         let old = match read.map(|t| json::parse(&t).unwrap_or(Value::Null)) {
             Ok(v) => v,
@@ -598,7 +596,7 @@ impl Land {
     /// The merged body's score against comms-standard, after each ~/.cache copy of it is deleted; on a re-run of a
     /// merged PR too. A score, never a gate: the PR is merged, and the line tells its author what to fix in the next.
     pub(super) fn score_body(&self) {
-        let body = match self.c.op("pr-view", &[], &["body", ".body"]) {
+        let body = match self.c.view("body", ".body") {
             Ok(b) => format!("{b}\n"),
             Err(e) => return println!("body: not scored ({} pr view: {e})", self.api()),
         };

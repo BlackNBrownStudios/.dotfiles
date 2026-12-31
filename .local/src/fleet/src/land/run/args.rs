@@ -312,7 +312,7 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         partial: a.partial,
         dry: a.dry,
         outage: a.outage,
-        hold_bin: fleet_base::var_or("AGENT_LAND_HOLD", &format!("{bin}/agent-hold")),
+        hold_bin: format!("{bin}/agent-hold"),
         land_bin: bin,
         plan_store: fleet_store::planlinks::store(),
         pub_dir: fleet_base::var_or("DOTFILES", &stowed[0]),

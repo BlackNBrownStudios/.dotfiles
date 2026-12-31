@@ -18,6 +18,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("merged", merged),
     ("show", view::show),
     ("check", view::check),
+    ("creds", super::refresh::stores::creds),
 ];
 
 /// Most merged-PR lines a tag's changelog lists when it has no CHANGELOG.md section, and most rows

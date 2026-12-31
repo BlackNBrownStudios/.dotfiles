@@ -300,7 +300,7 @@ fn by_the_human() -> bool {
 }
 
 /// The promote stage's hold. It is read first, so it stops every automatic path: a pass's fill, pull-after,
-/// triage's promote, the trainee floor and a hand `fleet-dispatch fill`. The human's own Start passes it and
+/// triage's promote and a hand `fleet-dispatch fill`. The human's own Start passes it and
 /// the log says so. Each refusal is the ledger's promote `held` for the row.
 fn past_hold(r: &Row, hand: bool) -> Option<()> {
     let Some(why) = verbs::held_line("promote") else {

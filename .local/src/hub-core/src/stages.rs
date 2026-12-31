@@ -25,11 +25,13 @@ use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::vocab::{Level, HUMAN, NOT_YET};
 
+pub mod page;
+
 /// Where the doc a surface links in the tab's head lives.
 pub const DOC: &str = "~/.local/src/docs/stages.md";
 
 /// The doc as a page names it: its file name, since a local path means nothing in a browser.
-pub fn doc_name() -> &'static str {
+pub(crate) fn doc_name() -> &'static str {
     DOC.rsplit('/').next().unwrap_or(DOC)
 }
 
@@ -431,9 +433,18 @@ fn build(
     now: DateTime<Local>,
 ) -> Ladder {
     let mut out = Ladder::default();
+    let (snap, snap_state) = read_snapshot(snap, now);
+    out.ladder = snap.ladder.clone();
+    filer_line(&mut out, &snap, &snap_state, now);
+    project_rows(&mut out, snap, &snap_state);
+    requirement_rows(&mut out, reqs, now);
+    kinds_line(&mut out, kinds);
+    out
+}
 
-    // Projects and the filer line.
-    let (snap, snap_state) = match snap {
+/// The snapshot and how fresh it is: a missing file is a filer that has not run.
+fn read_snapshot(snap: std::io::Result<String>, now: DateTime<Local>) -> (Snapshot, State) {
+    match snap {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Snapshot::default(), State::Never),
         Err(e) => (
             Snapshot::default(),
@@ -455,10 +466,14 @@ fn build(
                 (s, state)
             }
         },
-    };
-    out.ladder = snap.ladder.clone();
-    let what = "nightly stage pass";
-    match &snap_state {
+    }
+}
+
+const FILER: &str = "nightly stage pass";
+
+/// The Filer line: when the pass last ran and what it did, or that it stopped.
+fn filer_line(out: &mut Ladder, snap: &Snapshot, snap_state: &State, now: DateTime<Local>) {
+    match snap_state {
         State::Live => {
             let f = &snap.file;
             let at = DateTime::parse_from_rfc3339(&snap.generated_at)
@@ -478,29 +493,35 @@ fn build(
         }
         // The rows of a stale snapshot still show, under a filer line that says it stopped.
         s => {
-            out.filer_says = Shown::note(&s.sentence(what));
+            out.filer_says = Shown::note(&s.sentence(FILER));
             out.filer_level = s.level();
         }
     }
-    if !matches!(snap_state, State::Never | State::NotRead(_)) {
-        let mut rows: Vec<Project> = snap
-            .projects
-            .into_iter()
-            .map(|p| p.worded(&out.ladder))
-            .collect();
-        rows.sort_by(|a, b| {
-            a.order()
-                .cmp(&b.order())
-                .then(b.stage_rank.cmp(&a.stage_rank))
-                .then(a.project.cmp(&b.project))
-        });
-        out.failing = rows.iter().filter(|p| p.state != MET).count();
-        out.projects = rows;
-    } else {
-        out.projects_says = Shown::note(&snap_state.sentence(what));
-    }
+}
 
-    // Requirements and the gate line.
+/// The project rows, worst first, and the failing count; a snapshot never read says why instead.
+fn project_rows(out: &mut Ladder, snap: Snapshot, snap_state: &State) {
+    if matches!(snap_state, State::Never | State::NotRead(_)) {
+        out.projects_says = Shown::note(&snap_state.sentence(FILER));
+        return;
+    }
+    let mut rows: Vec<Project> = snap
+        .projects
+        .into_iter()
+        .map(|p| p.worded(&out.ladder))
+        .collect();
+    rows.sort_by(|a, b| {
+        a.order()
+            .cmp(&b.order())
+            .then(b.stage_rank.cmp(&a.stage_rank))
+            .then(a.project.cmp(&b.project))
+    });
+    out.failing = rows.iter().filter(|p| p.state != MET).count();
+    out.projects = rows;
+}
+
+/// The requirements and the Gate line.
+fn requirement_rows(out: &mut Ladder, reqs: Result<Reqs, String>, now: DateTime<Local>) {
     match reqs {
         Ok(r) => {
             out.gate_says = Shown::note(&gate(r.enforced_from.as_deref(), now.date_naive()));
@@ -526,23 +547,20 @@ fn build(
             out.requirements_says = Shown::note(&s.sentence("the requirements"));
         }
     }
+}
 
-    // Kinds.
+/// The Kinds line: the kinds on and off.
+fn kinds_line(out: &mut Ladder, kinds: Result<(Vec<String>, Vec<String>), String>) {
+    let listed = |ks: Vec<String>| -> String {
+        if ks.is_empty() {
+            "none".into()
+        } else {
+            ks.join(" ")
+        }
+    };
     match kinds {
         Ok((on, off)) => {
-            out.kinds_says = Shown::note(&format!(
-                "on {}; off {}",
-                if on.is_empty() {
-                    "none".into()
-                } else {
-                    on.join(" ")
-                },
-                if off.is_empty() {
-                    "none".into()
-                } else {
-                    off.join(" ")
-                }
-            ));
+            out.kinds_says = Shown::note(&format!("on {}; off {}", listed(on), listed(off)));
         }
         Err(e) => {
             let s = State::NotRead(e);
@@ -550,7 +568,6 @@ fn build(
             out.kinds_level = s.level();
         }
     }
-    out
 }
 
 /// The gate line from stages.md's `Enforced from:` date.

@@ -58,9 +58,7 @@ pub(super) fn scan_and_publish(n: &Night) {
 /// One repo list's scan: shape-grow's exit, or 2 when the scan could not run.
 fn scan(n: &Night, err: &File) -> i32 {
     let home = PathBuf::from(fleet_base::var("HOME"));
-    let repos = fleet_base::env_set("COPY_STOCK_REPOS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/agentctl/copy-stock-repos"));
+    let repos = home.join(".config/agentctl/copy-stock-repos");
     let root = fleet_base::env_set("COPY_STOCK_MIRRORS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".cache/agentctl/copy-stock"));

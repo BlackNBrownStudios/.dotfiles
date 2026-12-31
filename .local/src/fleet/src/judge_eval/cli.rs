@@ -66,9 +66,7 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
         .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs()) as f64;
+    let now = fleet_base::clock::now() as f64;
     Ok(Params {
         src,
         settle: SETTLE_H * 3600.0,

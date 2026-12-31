@@ -294,8 +294,8 @@ fn home_dir() -> String {
 /// enforces allowedDomains, and [`hold`] is ours: a missing one is a recorded refusal, not a failed
 /// call whose reason only claude's stderr carries.
 pub fn claude_refusal() -> Option<String> {
-    let min = env_set("SANDBOX_CLAUDE_MIN").unwrap_or_else(|| "2.1.314".into());
-    if !version_at_least(&min, "claude") {
+    let min = "2.1.314";
+    if !version_at_least(min, "claude") {
         return Some(format!(
             "claude is older than {min} (or has no readable version), which ignores the key that bounds Edit and Write"
         ));
@@ -363,8 +363,8 @@ pub fn codex_refusal(profile: &Value) -> Option<String> {
 /// Why this codex cannot be given [`codex_flags`]: codex with no sandbox flag would run a writing
 /// role on whatever its config.toml sets.
 pub fn codex_version_refusal(codex: &str) -> Option<String> {
-    let min = env_set("SANDBOX_CODEX_MIN").unwrap_or_else(|| "0.168.0".into());
-    (!version_at_least(&min, codex)).then(|| {
+    let min = "0.168.0";
+    (!version_at_least(min, codex)).then(|| {
         format!("codex is older than {min} (or has no readable version), which has no permission profiles")
     })
 }
@@ -646,7 +646,8 @@ pub(crate) fn cksum(data: &[u8]) -> u32 {
 /// The lock file every lane in the plain clone at `common` holds shared for as long as it runs,
 /// outside every path a lane may write.
 fn commondir_lock(common: &str) -> PathBuf {
-    state_dir("AGENTCTL_SANDBOX_HOLDS", "agentctl/commondir-holds")
+    agent_core::paths::state_home()
+        .join("agentctl/commondir-holds")
         .join(format!("{}.lock", cksum(common.as_bytes())))
 }
 

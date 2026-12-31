@@ -1,7 +1,8 @@
-//! The read-only store credentials refresh probes with, read once from rbw before any probe, and
-//! the signed tokens the store APIs take: store-auth.sh's rules (that file stays the home of the
-//! bash readers'). A credential or token only ever reaches curl and openssl on stdin: never argv,
-//! never a file on disk. Formats: docs/operations/release-state.md, "Store credentials".
+//! The read-only store credentials, read from rbw, and the signed tokens the store APIs take: refresh
+//! probes with them, and `release-state creds` hands them to the bash store tools (store-sales,
+//! store-reviews, sentry-issues) on stdout. A credential or token only ever reaches curl and
+//! openssl on stdin and a caller on a pipe: never argv, never a file on disk. Formats:
+//! docs/operations/release-state.md, "Store credentials".
 
 use crate::release_state::tags;
 use fleet_base::json::{self, Value};
@@ -53,18 +54,83 @@ pub fn load(kinds: &BTreeSet<String>) -> Creds {
         return c;
     }
     if has("play") {
-        c.play = google_token(RBW_PLAY, PLAY_SCOPE);
+        c.play = google_token(RBW_PLAY, PLAY_SCOPE).map(|(t, _)| t);
     }
     if has("testflight") {
-        c.asc = asc_jwt(RBW_ASC);
+        c.asc = asc_jwt(RBW_ASC).map(|(t, _)| t);
     }
     if has("steam") {
-        c.steam = match rbw_read(RBW_STEAM).1 {
-            k if k.is_empty() => Err(format!("no rbw entry {RBW_STEAM}")),
-            k => Ok(k),
-        };
+        c.steam = key(RBW_STEAM);
     }
     c
+}
+
+/// One credential `creds` was asked for: its output key and how to read it.
+enum Want<'a> {
+    Play(&'a str, &'a str),
+    Asc(&'a str),
+    Key(&'a str),
+}
+
+/// `creds [--app] [play <entry> <scope>] [asc <entry>] [key <entry>]`: one JSON object, per store
+/// named `{token, entry}` (play, asc: the token and the entry without its private key) or `{value}`
+/// (key: the entry's bare text), else `{why}`. With `--app`, play and asc take no entry: the
+/// read-only app keys refresh probes with, Play at the androidpublisher scope. rbw is checked
+/// unlocked first and never unlocked here; a locked vault is every store's why.
+pub(in crate::release_state) fn creds(args: &[String]) -> i32 {
+    let die = |m: String| crate::release_state::verbs::die(&format!("creds: {m}"));
+    let app = args.first().is_some_and(|a| a == "--app");
+    let mut rest = &args[usize::from(app)..];
+    let mut want = Vec::new();
+    while let Some((kind, tail)) = rest.split_first() {
+        let (w, tail) = match (kind.as_str(), tail, app) {
+            ("play", t, true) => (Want::Play(RBW_PLAY, PLAY_SCOPE), t),
+            ("asc", t, true) => (Want::Asc(RBW_ASC), t),
+            ("play", [e, s, t @ ..], false) => (Want::Play(e, s), t),
+            ("asc", [e, t @ ..], false) => (Want::Asc(e), t),
+            ("key", [e, t @ ..], _) => (Want::Key(e), t),
+            _ => return die(format!("bad arguments at '{kind}'")),
+        };
+        want.push(w);
+        rest = tail;
+    }
+    if want.is_empty() {
+        return die("name at least one of play, asc, key".into());
+    }
+    let ready = rbw_ready();
+    let mut out = Value::obj(vec![]);
+    for w in want {
+        let token = |r: Result<(String, Value), String>| {
+            r.map(|(t, e)| Value::obj(vec![("token", Value::Str(t)), ("entry", e)]))
+        };
+        let (name, got) = match w {
+            Want::Play(e, s) => (
+                "play",
+                ready.clone().and_then(|_| token(google_token(e, s))),
+            ),
+            Want::Asc(e) => ("asc", ready.clone().and_then(|_| token(asc_jwt(e)))),
+            Want::Key(e) => (
+                "key",
+                ready
+                    .clone()
+                    .and_then(|_| key(e).map(|k| Value::obj(vec![("value", Value::Str(k))]))),
+            ),
+        };
+        out.put(
+            name,
+            got.unwrap_or_else(|why| Value::obj(vec![("why", Value::Str(why))])),
+        );
+    }
+    fleet_base::call::emit(out.to_json());
+    0
+}
+
+/// A bare key entry's text, or why there is none.
+fn key(name: &str) -> Result<String, String> {
+    match rbw_read(name).1 {
+        k if k.is_empty() => Err(format!("no rbw entry {name}")),
+        k => Ok(k),
+    }
 }
 
 fn rbw_ready() -> Result<(), String> {
@@ -100,9 +166,9 @@ fn entry(name: &str) -> Result<Value, String> {
     }
 }
 
-/// A Play access token from a service-account entry.
-fn google_token(name: &str, scope: &str) -> Result<String, String> {
-    let raw = entry(name)?;
+/// A Play access token from a service-account entry, and the entry without its private key.
+fn google_token(name: &str, scope: &str) -> Result<(String, Value), String> {
+    let mut raw = entry(name)?;
     let (email, pem) = (
         secret_field(&raw, "client_email"),
         secret_field(&raw, "private_key"),
@@ -131,17 +197,19 @@ fn google_token(name: &str, scope: &str) -> Result<String, String> {
     if token.is_empty() {
         return Err("google token answer has no token".into());
     }
-    Ok(token)
+    raw.remove("private_key");
+    Ok((token, raw))
 }
 
-/// An App Store Connect JWT from a {key_id, issuer_id, p8} entry, p8 the base64 of the PEM.
-fn asc_jwt(name: &str) -> Result<String, String> {
-    let raw = entry(name)?;
+/// An App Store Connect JWT from a {key_id, issuer_id, p8} entry, p8 the base64 of the PEM, and
+/// the entry without its p8.
+fn asc_jwt(name: &str) -> Result<(String, Value), String> {
+    let mut raw = entry(name)?;
     let (kid, iss) = (
         secret_field(&raw, "key_id"),
         secret_field(&raw, "issuer_id"),
     );
-    let pem = base64_decode(&secret_field(&raw, "p8"))
+    let pem = crate::base64::decode(&secret_field(&raw, "p8"))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
     if kid.is_empty() || iss.is_empty() || pem.is_empty() {
@@ -159,20 +227,22 @@ fn asc_jwt(name: &str) -> Result<String, String> {
         ("exp", Value::Num((now + ASC_TTL) as f64)),
         ("aud", json::text("appstoreconnect-v1")),
     ]);
-    jwt(true, &header.to_json(), &claims.to_json(), &pem)
-        .ok_or_else(|| format!("cannot sign with rbw entry {name}"))
+    let token = jwt(true, &header.to_json(), &claims.to_json(), &pem)
+        .ok_or_else(|| format!("cannot sign with rbw entry {name}"))?;
+    raw.remove("p8");
+    Ok((token, raw))
 }
 
 /// A signed JWT (ES256 when `ec`, else RS256), None when openssl cannot sign with `pem`.
 fn jwt(ec: bool, header: &str, claims: &str, pem: &str) -> Option<String> {
     let input = format!(
         "{}.{}",
-        b64url(header.as_bytes()),
-        b64url(claims.as_bytes())
+        crate::base64::encode_url(header.as_bytes()),
+        crate::base64::encode_url(claims.as_bytes())
     );
     let der = sign(&input, pem)?;
     let sig = if ec { jose_sig(&der)? } else { der };
-    (!sig.is_empty()).then(|| format!("{input}.{}", b64url(&sig)))
+    (!sig.is_empty()).then(|| format!("{input}.{}", crate::base64::encode_url(&sig)))
 }
 
 /// `openssl dgst -sha256 -sign` of `input` with the key on openssl's stdin. The signing input is
@@ -301,48 +371,6 @@ fn tlv(b: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
     (b.len() >= len).then(|| b.split_at(len))
 }
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// base64url with no padding, as JOSE writes each part.
-fn b64url(b: &[u8]) -> String {
-    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
-    for chunk in b.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |a, (i, x)| a | (*x as u32) << (16 - 8 * i));
-        for i in 0..=chunk.len() {
-            let c = B64[(n >> (18 - 6 * i) & 63) as usize];
-            out.push(match c {
-                b'+' => '-',
-                b'/' => '_',
-                c => c as char,
-            });
-        }
-    }
-    out
-}
-
-/// `base64 -d`: whitespace skipped, padding optional; None for any other byte off the alphabet.
-fn base64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let (mut acc, mut bits) = (0u32, 0);
-    for c in s.bytes().filter(|c| !c.is_ascii_whitespace()) {
-        if c == b'=' {
-            break;
-        }
-        let v = B64.iter().position(|b| *b == c)? as u32;
-        acc = acc << 6 | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,23 +388,6 @@ mod tests {
         for bad in ["t\"\noutput = \"/tmp/x", "a\\b", "a\rb"] {
             assert_eq!(curl_config(&[("header", bad)]), None, "{bad:?}");
         }
-    }
-
-    #[test]
-    fn b64url_has_no_padding_and_the_url_alphabet() {
-        assert_eq!(b64url(b""), "");
-        assert_eq!(b64url(b"f"), "Zg");
-        assert_eq!(b64url(b"fo"), "Zm8");
-        assert_eq!(b64url(b"foo"), "Zm9v");
-        assert_eq!(b64url(&[0xfb, 0xff]), "-_8");
-    }
-
-    #[test]
-    fn base64_decode_skips_whitespace_and_refuses_other_bytes() {
-        assert_eq!(base64_decode("Zm9v\nYmFy").unwrap(), b"foobar");
-        assert_eq!(base64_decode("Zg==").unwrap(), b"f");
-        // NEGATIVE CONTROL: a byte off the alphabet is no base64
-        assert!(base64_decode("Zm9v!").is_none());
     }
 
     #[test]

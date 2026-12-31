@@ -423,10 +423,7 @@ pub(super) fn common_args(s: &Setting) -> Vec<String> {
             fleet_base::env_set("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
         ),
         ("--miss-log", path(s.dir.join("lock-miss.jsonl"))),
-        (
-            "--proc-locks",
-            fleet_base::env_set("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
-        ),
+        ("--proc-locks", "/proc/locks".into()),
         ("--cmd-pid", std::process::id().to_string()),
         (
             "--caller-pid",
@@ -452,10 +449,7 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
     let mut v: Vec<(&str, String)> = vec![
         ("--asks", path(agent_core::asks::root())),
         ("--hold-bin", path(s.bin.join("agent-hold"))),
-        (
-            "--presence",
-            fleet_base::env_set("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
-        ),
+        ("--presence", "fleet-presence".into()),
         ("--schedules", path(s.bin.join("schedules-sync"))),
         // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
         ("--cases", "hub-cases".into()),

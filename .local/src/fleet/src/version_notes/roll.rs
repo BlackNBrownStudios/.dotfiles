@@ -12,9 +12,10 @@
 //! names the frozen note from it. Exit: 0 rolled, 1 refused or the roll failed, 2 bad arguments.
 
 use crate::release_state::facts::quiet;
+use crate::release_state::tags::release;
 use crate::release_state::{scope, tags, version};
 use agent_core::names::basename;
-use fleet_base::ere::{glob, Ere};
+use fleet_base::ere::glob;
 use fleet_base::text::records;
 use project_map::Registry;
 use std::io::{Read, Write};
@@ -80,11 +81,6 @@ pub fn run(args: &[String]) -> i32 {
             2
         }
     }
-}
-
-/// `vX.Y.Z` exactly, the shape a release tag names.
-fn release(v: &str) -> bool {
-    Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
 }
 
 /// A renumber freezes a version no tag will ever ship: what can be checked is that the sheet ran

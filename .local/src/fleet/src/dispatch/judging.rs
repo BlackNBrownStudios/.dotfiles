@@ -32,7 +32,7 @@ pub(super) const BATCH: usize = 40;
 // mechanism: agentctl-run's exit for a budget stop
 const EX_BUDGET: i32 = fleet_base::EX_TEMPFAIL;
 /// The decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule
-/// skip may name besides the capabilities.md keys, unless DISPATCH_HUMAN_CLASSES sets its own.
+/// skip may name besides the capabilities.md keys.
 const HUMAN_CLASSES: &str = "knowledge external taste";
 /// The judge call, unless DISPATCH_JUDGE_CMD sets its own (a word list: the tests' stub).
 const JUDGE_CMD: &str = "agentctl-run --agent dispatch-judge";
@@ -77,8 +77,8 @@ impl Judge {
                 return Err(format!("no readable schema with a verdicts array at {s}"));
             }
         }
-        let words = |v: String| v.split_whitespace().map(String::from).collect::<Vec<_>>();
-        let classes = words(fleet_base::var_or("DISPATCH_HUMAN_CLASSES", HUMAN_CLASSES));
+        let split = |v: &str| v.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let classes = split(HUMAN_CLASSES);
         let keys = agent_core::capabilities::keys(&doc).join("\n");
         let rules = Value::Arr(
             crate::judge::rules(&policy)
@@ -93,7 +93,7 @@ impl Judge {
             psig,
             doc,
             schema,
-            cmd: words(fleet_base::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
+            cmd: split(&fleet_base::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
             file: fleet_store::dispatch_conf::verdicts_file(),
             why: String::new(),
         })

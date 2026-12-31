@@ -118,9 +118,7 @@ fn create(claude: &str, brief: &str) -> (i32, String) {
     }
     // Made here, mode 0600 and never an existing path, as mktemp makes it: script(1) follows a link planted at a
     // guessable name.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
+    let nanos = fleet_base::clock::since_epoch().subsec_nanos();
     let log = std::env::temp_dir().join(format!("{TOOL}.{}.{nanos}", std::process::id()));
     let made = std::fs::OpenOptions::new()
         .write(true)

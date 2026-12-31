@@ -342,7 +342,7 @@ const RETURNED_KEYS: &str =
     "slug state status end_reason pr open_pr pr_owner tags merge_ask row profile";
 
 /// The items returned to a board row that is still open, finished within the PR window (`window_d`;
-/// an older PR is aged whatever owns it): each still owns its PR (`prs::returned`, ar-12038). A row
+/// an older PR is aged whatever owns it): each still owns its PR (`queue::returned`, ar-12038). A row
 /// closed or dropped since will never reopen its item, so that item owns nothing and its PR strands. A
 /// done queue or a board that cannot be read fails the answer, as the live queue does: read as no
 /// owner, their PRs would go to adopt-prs.
@@ -358,7 +358,7 @@ fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, 
     let at = |i: &Value, k: &str| i.at(k).as_str().unwrap_or("").to_owned();
     let mut back: Vec<Value> = board::values_in(&done, "the done queue items")?
         .into_iter()
-        .filter(|i| prs::returned(i) && at(i, "row").contains(':'))
+        .filter(|i| fleet_store::queue::returned::returned(i) && at(i, "row").contains(':'))
         .collect();
     let mut open: Vec<String> = Vec::new();
     let mut profiles: Vec<String> = back.iter().map(|i| at(i, "profile")).collect();

@@ -234,7 +234,7 @@ impl Logs {
     }
 }
 
-/// triage-verdict-at (runner_verdict_at): the epoch of the newest reading a runner red rests on, with
+/// promote_run.rs verdict: the epoch of the newest reading a runner red rests on, with
 /// its newline. A `fix(runner): <name> ..` row: when `<sd>/<name>/last-outcome` was written. A
 /// fix(logs) row: when the newest run that logged its signature finished, of log_lines' lines in
 /// `text` (log_last) and that run's `<sd>/runs.jsonl` record. Nothing for any other row, or when
@@ -342,7 +342,7 @@ pub fn unit_rows(failed: &str, gone: &BTreeSet<&str>) -> String {
         .collect()
 }
 
-/// triage_reset_gone's units: `<unit> TAB <Result> TAB <why>` for each failed unit with nothing
+/// triage-reset-gone's units (promote_run.rs): `<unit> TAB <Result> TAB <why>` for each failed unit with nothing
 /// left to fix but its failed state.
 pub fn units_gone(failed: &str) -> String {
     units(failed)
@@ -583,7 +583,7 @@ fn run_errors(
 
 /// What the watch half of triage_rows, watch_keys and watch_tripped_since read beside the routes
 /// settings: the store's quarantine dir (empty when it could not be found), the off projects
-/// (`None` when dispatch_off_list could not read them), the priority words (priority.sh's
+/// (`None` when switches::off_list could not read them), the priority words (priority.sh's
 /// PRIO_WORDS, most urgent first), the patience at TRIP (TRIAGE_WATCH_AFTER, and
 /// TRIAGE_WATCH_HIGH_AFTER at high) and the alerts the aggregate watch lists (triage_alerts' lines).
 pub struct WatchReds {

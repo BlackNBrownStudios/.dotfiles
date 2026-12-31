@@ -1,7 +1,7 @@
 //! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
-//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, the shell idioms
-//! (`text`), a tool's word to its caller (`said`), a verb run in process (`kept`), and the one way to run
-//! a program. A module that names a queue, an ask, an account or a lane belongs above this
+//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, what `systemctl` prints, the shell
+//! idioms (`text`), a tool's word to its caller (`said`), a verb run in process (`kept`), and the one way to run a program.
+//! A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
 
@@ -18,6 +18,7 @@ pub mod said;
 pub mod sha1;
 pub mod sha256;
 pub mod signals;
+pub mod systemd;
 pub mod text;
 
 /// The usage error (sysexits EX_USAGE), every front's.
@@ -64,6 +65,16 @@ pub fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::
         return Ok(o);
     }
     busy_retry(BUSY_BUDGET, || cmd.output())
+}
+
+/// A command's stdout as `$(cmd 2>/dev/null)` reads it: stdin and stderr shut, trailing newlines dropped, and None when it
+/// exits non-zero or cannot start. The one such read of the fleet crates; a caller that needs another rule (stderr passing,
+/// stdout untrimmed or strict UTF-8) names it in its own function.
+pub fn stdout_of(cmd: &mut std::process::Command) -> Option<String> {
+    cmd.stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let (rc, out) = code_and_out(cmd);
+    (rc == 0).then(|| out.trim_end_matches('\n').to_string())
 }
 
 /// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
@@ -227,26 +238,8 @@ pub mod test_util {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// A fresh scratch dir per call, removed on drop. A process-wide count makes each path its own, so a
-    /// helper that several parallel tests call with one `name` (bench::models `rt()`) never has its dir
-    /// removed by another test's drop while it reads (PR #6057's red).
-    pub struct Scratch(pub PathBuf);
-    impl Scratch {
-        pub fn new(name: &str) -> Self {
-            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let p =
-                std::env::temp_dir().join(format!("fleet-test-{}-{n}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&p);
-            fs::create_dir_all(&p).unwrap();
-            Scratch(p.canonicalize().unwrap())
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    /// The one test temp dir, defined in agent-core so its own tests reach it too.
+    pub use agent_core::scratch::Scratch;
 
     /// The shipped time-use.conf, as the panel and fleet-sessions read it.
     pub const TIME_USE_CONF: &str = concat!(

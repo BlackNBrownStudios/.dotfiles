@@ -35,7 +35,7 @@ impl Row {
     }
 
     /// Whether fleet-bench filed it with `cause`.
-    fn caused(&self, cause: &str) -> bool {
+    pub(super) fn caused(&self, cause: &str) -> bool {
         self.cause == cause && self.origin == WRITER
     }
 }

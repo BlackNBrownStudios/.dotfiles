@@ -86,7 +86,7 @@ fn own_plan_names(s: &add::Setting, plan: &str) -> bool {
     if running_item(s).is_none() {
         return false;
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     std::fs::read_to_string(format!("{home}/.claude/plans/{item}.md"))
         .is_ok_and(|t| names_plan(&t, &home, plan))
 }
@@ -140,7 +140,7 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     let Some(item) = fleet_base::env_set("AGENT_QUEUE_ITEM") else {
         return;
     };
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let own = format!("{home}/.claude/plans/{item}.md");
     if !Path::new(&own).is_file() {
         return;

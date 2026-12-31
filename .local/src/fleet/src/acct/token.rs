@@ -2,7 +2,7 @@
 //! only with its `claude-oauth-<name>` token in rbw, or, on a machine whose rbw is locked, the 0600
 //! copy `token push` left in the token dir.
 
-use super::accounts::{stdout_of, Ctx};
+use super::accounts::{stdout_utf8, Ctx};
 use agent_core::conf::shell_quote;
 use fleet_base::which;
 use std::io::Write;
@@ -27,7 +27,7 @@ pub fn rbw_unlocked() -> bool {
 
 /// `rbw get <entry>`: the first line holds the secret; `None` when rbw has no such entry.
 pub fn rbw_get(entry: &str) -> Option<String> {
-    stdout_of(
+    stdout_utf8(
         Command::new("rbw")
             .args(["get", entry])
             .stderr(Stdio::null()),

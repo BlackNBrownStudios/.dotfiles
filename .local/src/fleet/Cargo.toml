@@ -241,6 +241,16 @@ path = "src/bin/session-snapshot.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "dirty-mains"
+path = "src/bin/dirty-mains.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "dirty-park"
+path = "src/bin/dirty-park.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "wind-down"
 path = "src/bin/wind-down.rs"
 required-features = ["front"]
@@ -271,6 +281,26 @@ path = "src/bin/agent-core.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agent-hold"
+path = "src/bin/agent-hold.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-propose"
+path = "src/bin/agent-propose.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "ask-resume"
+path = "src/bin/ask-resume.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "ask-sweep"
+path = "src/bin/ask-sweep.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agentctl-run"
 path = "src/bin/agentctl-run.rs"
 required-features = ["front"]
@@ -298,6 +328,16 @@ required-features = ["front"]
 [[bin]]
 name = "quarantine-expiry"
 path = "src/bin/quarantine-expiry.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl-release-cut"
+path = "src/bin/agentctl-release-cut.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl-wave-roll"
+path = "src/bin/agentctl-wave-roll.rs"
 required-features = ["front"]
 
 [[bin]]

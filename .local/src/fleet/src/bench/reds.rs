@@ -88,7 +88,7 @@ fn lookup<'a>(obj: &'a Value, k: &Value) -> R<&'a Value> {
 }
 
 /// `.[]` of an array; anything else fails.
-pub(super) fn each(v: &Value) -> R<&[Value]> {
+pub(crate) fn each(v: &Value) -> R<&[Value]> {
     match v {
         Value::Arr(a) => Ok(a),
         other => Err(format!("cannot iterate over {}", other.to_json())),
@@ -105,7 +105,7 @@ fn text_or_empty<'a>(item: &'a Value, k: &str) -> R<&'a str> {
 }
 
 /// JQ_LIB's `tagged($t)`: the item's space-separated tags hold `t`.
-pub(super) fn tagged(item: &Value, t: &str) -> R<bool> {
+pub(crate) fn tagged(item: &Value, t: &str) -> R<bool> {
     Ok(format!(" {} ", text_or_empty(item, "tags")?).contains(&format!(" {t} ")))
 }
 

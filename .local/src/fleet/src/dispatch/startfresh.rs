@@ -110,6 +110,7 @@ impl St {
         if self.a.cwd.is_empty() {
             self.a.cwd = super::trainee_gate::repo_path(&sys::project_map(), &project);
         }
+        self.cut_at(&project)?;
         // A placed start's checkout is the worker's (host_why), so the lease holder needs none: razer-laptop
         // held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
         if self.a.cwd.is_empty() || (self.a.host.is_empty() && !Path::new(&self.a.cwd).is_dir()) {
@@ -151,6 +152,24 @@ impl St {
                 Err(rc)
             }
         }
+    }
+
+    /// Turn `cwd` to the checkout the item's worktree is cut in (stack.rs cut_dir): always on a worker,
+    /// and here when `cwd` is not cloned, since a stacked item needs only its PR's repo.
+    fn cut_at(&mut self, project: &str) -> Result<(), i32> {
+        let placed = !self.a.host.is_empty();
+        if !placed && Path::new(&self.a.cwd).is_dir() {
+            return Ok(());
+        }
+        match stack::cut_dir(&sys::project_map(), &self.it, &self.a.cwd) {
+            Some(dir) => self.a.cwd = dir,
+            None if placed => {
+                let (item, on) = (&self.a.item, super::key_text(&self.it, "stacked_on"));
+                return Err(refuse(2, &format!("{item} stays queued: the project map gives no checkout of the repo of {on}, the open PR it is stacked on ({project})")));
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     /// A new worktree session for the queued item, recorded running on it. Err is the exit, said:
@@ -411,7 +430,7 @@ impl St {
             }
             self.marks.mark("link");
         }
-        // A round's start (START_PULL) leaves the push to the round's one push before its launches.
+        // A round's start (START_PULL) leaves the push to the round's one push, which runs beside its local launches and ends before a worker's (queue.sh start_round_run).
         if env("START_PULL").is_empty() {
             if !store_push() {
                 say(TOOL, &format!("start: this store's sync before the pane on {host} did not confirm (exit or timeout), so origin may not hold {item} yet; its session reads it once a sync carries it"));

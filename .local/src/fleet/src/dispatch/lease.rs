@@ -7,6 +7,7 @@
 
 use super::op::{item, line, Ops};
 use super::pace::{cluster_login, has_tag, words_name};
+use super::stack::cut_dir;
 use super::trainee_gate::repo_path;
 use super::{grants, key_text, sys};
 use crate::dispatch_constants::setting;
@@ -142,7 +143,8 @@ impl Lease {
         let mut causes = self.named(it);
         let mut grant = String::new();
         if !causes.contains(&CLUSTER) && !causes.contains(&SSH) {
-            let dir = repo_path(&self.map, &key_text(it, "project"));
+            let own = repo_path(&self.map, &key_text(it, "project"));
+            let dir = cut_dir(&self.map, it, &own).unwrap_or(own);
             if let Some(g) = (self.grant)(&dir) {
                 causes.push(GRANT);
                 grant = g;

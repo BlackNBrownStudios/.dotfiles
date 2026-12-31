@@ -106,10 +106,7 @@ impl Land {
             ("sup", sup),
             ("review", c.review.clone()),
             ("itemplan", c.of("plan")),
-            (
-                "dups",
-                fleet_base::var_or("AGENT_LAND_DUPS_REPOS", tree::DUPS_REPOS),
-            ),
+            ("dups", tree::DUPS_REPOS.to_string()),
             ("pending", k.pending_poll.to_string()),
             ("firsttries", k.first_run_tries.to_string()),
             ("queued", k.queued_poll.to_string()),

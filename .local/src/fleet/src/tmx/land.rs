@@ -229,10 +229,7 @@ fn command_of(argv: &[String]) -> Command {
 fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i32 {
     let back = var("TMX_BACK");
     std::env::remove_var("TMX_BACK"); // read once: a later land in this process is not a hop back
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
+    let nanos = fleet_base::clock::since_epoch().subsec_nanos();
     let tok = format!("{}.{nanos}", std::process::id());
     let mut cmd: Vec<String> = [
         "env",

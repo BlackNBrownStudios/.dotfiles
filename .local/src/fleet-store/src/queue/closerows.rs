@@ -269,7 +269,7 @@ pub(super) fn said(c: &Call, n: &dyn Notes) -> Result<Vec<Said>, String> {
     c.need("--dir")?;
     let head = header_last(file).unwrap_or_default();
     let linked = c.flag("--linked").is_some();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     // Read the queue (under its lock) only once a closer has a row to close, and once for both.
     let read = OnceCell::new();
     let active = || read.get_or_init(|| items(c).ok().flatten()).as_deref();

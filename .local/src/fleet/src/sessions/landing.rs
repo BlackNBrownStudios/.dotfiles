@@ -8,6 +8,7 @@ use super::proof::{self, Claim, Head};
 use super::prs;
 use fleet_base::json::{self, Value};
 use fleet_store::queue::owners::Item;
+use std::path::Path;
 
 /// Which item states may own a PR: any but done (a base red's owner), or a live one (queued,
 /// running or review, `queue::store::ACTIVE`: a handed PR's).
@@ -123,10 +124,11 @@ pub struct OpenPr<'a> {
 }
 
 /// The wait the bucket reads (empty for none). A green or unknown-CI PR waits on its chain, else
-/// carries its item's validate verdict (ar-5286), else waits on GitHub's merge queue (ar-9157). A
+/// carries its item's validate verdict (ar-5286), else waits on the answered ask its item is held on
+/// (ar-12811), else on GitHub's merge queue (ar-9157). A
 /// red PR on a RED base that another item claims waits on that item (ar-1513). `q` is the queue
 /// lines, `key` the PR store.
-pub fn pr_wait(q: &str, p: &OpenPr, key: &str, base: &Base) -> String {
+pub fn pr_wait(q: &str, p: &OpenPr, key: &str, base: &Base, asks: &Path) -> String {
     if p.g != "1" || p.state != "OPEN" || p.xr != "-" {
         return String::new();
     }
@@ -141,6 +143,9 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, base: &Base) -> String {
                 base,
             };
             w = proof::validate_hold(q, p.islugs, &head).unwrap_or_default();
+        }
+        if w.is_empty() {
+            w = proof::ask_hold(q, p.islugs, asks).unwrap_or_default();
         }
         if w.is_empty() && p.gd != "-" && prs::merge_queued(key, p.pr) {
             w = "GitHub's merge queue".into();
@@ -337,14 +342,17 @@ mod tests {
             islugs: "-",
             health: "-",
         };
-        assert_eq!(pr_wait("", &p, "", &base), "after: ar-1");
+        assert_eq!(
+            pr_wait("", &p, "", &base, Path::new("/none")),
+            "after: ar-1"
+        );
         let closed = OpenPr {
             state: "MERGED",
             ..p
         };
-        assert_eq!(pr_wait("", &closed, "", &base), "");
+        assert_eq!(pr_wait("", &closed, "", &base, Path::new("/none")), "");
         let red = OpenPr { ci: "FAIL", ..p };
-        assert_eq!(pr_wait("", &red, "", &base), "");
+        assert_eq!(pr_wait("", &red, "", &base, Path::new("/none")), "");
         let claim = Claim {
             dir: "/none",
             n: "9",
@@ -386,5 +394,62 @@ mod tests {
         let failed = r#"{"slug":"v","tags":"validate","verdict":"fail"}"#;
         assert_eq!(pr_not_here(failed, "-", "OPEN", "v", &claim), Some("pr"));
         assert!(pr_not_here(r#"{"slug":"a"}"#, "-", "OPEN", "a", &claim).is_none());
+    }
+
+    /// ar-12811: #7677 sat green, held by answered ask eD0bNA until #6928, and the shepherd nudged it
+    /// twice to land. The wait names the answered ask, so the bucket reads WORKING and no nudge goes.
+    #[test]
+    fn a_green_pr_whose_item_an_answered_ask_holds_waits_on_that_ask_and_no_other_does() {
+        let dir = std::env::temp_dir().join(format!("landing-ask-hold-{}", std::process::id()));
+        let f = dir.join("demo").join("eD0bNA.md");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(
+            &f,
+            "id: eD0bNA\nstatus: answered\nanswer: clear\nanswered_at: 2026-12-30T23:26:49-0800\n",
+        )
+        .unwrap();
+        std::fs::write(f.with_file_name("pend.md"), "id: pend\nstatus: pending\n").unwrap();
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let p = OpenPr {
+            g: "1",
+            state: "OPEN",
+            xr: "-",
+            gd: "-",
+            ci: "PASS",
+            pr: "9",
+            oid: "abc",
+            chain: "",
+            islugs: "it",
+            health: "-",
+        };
+        let held =
+            r#"{"slug":"it","state":"running","ask":"eD0bNA","started":"2026-12-31T01:06:52Z"}"#;
+        assert_eq!(pr_wait(held, &p, "", &base, &dir), "ask eD0bNA, answered");
+        let tagged = r#"{"slug":"it","state":"running","tags":"x ask:eD0bNA=clear","started":"2026-12-31T01:06:52Z"}"#;
+        assert_eq!(pr_wait(tagged, &p, "", &base, &dir), "ask eD0bNA, answered");
+        // NEGATIVE CONTROLS: a pending ask reads NEEDS elsewhere, a merge approval is the go to land,
+        // a red PR, a done item and an item with no ask are held by nothing.
+        let pending = r#"{"slug":"it","state":"running","ask":"pend"}"#;
+        assert_eq!(pr_wait(pending, &p, "", &base, &dir), "");
+        let merge = r#"{"slug":"it","state":"running","merge_ask":"eD0bNA abc"}"#;
+        assert_eq!(pr_wait(merge, &p, "", &base, &dir), "");
+        let red = OpenPr { ci: "FAIL", ..p };
+        assert_eq!(pr_wait(held, &red, "", &base, &dir), "");
+        // An answer given before the item started released a start gate: nothing is held.
+        let before =
+            r#"{"slug":"it","state":"running","ask":"eD0bNA","started":"2026-12-31T09:00:00Z"}"#;
+        assert_eq!(pr_wait(before, &p, "", &base, &dir), "");
+        let done =
+            r#"{"slug":"it","state":"done","ask":"eD0bNA","started":"2026-12-31T01:06:52Z"}"#;
+        assert_eq!(pr_wait(done, &p, "", &base, &dir), "");
+        assert_eq!(
+            pr_wait(r#"{"slug":"it","state":"running"}"#, &p, "", &base, &dir),
+            ""
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
