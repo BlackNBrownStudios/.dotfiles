@@ -561,12 +561,12 @@ fn reopen_run(s: &Setting, r: &Reopen) -> Result<(), i32> {
 /// promote reads its item from. Ok is the item as an add's record, for the start at add.
 pub(super) fn reopen_promoted(s: &Setting, p: &Promoted) -> Result<Record, i32> {
     let (after, dead) = match locked(s, || store::latest_done(&s.dir, &p.slug))? {
-        Some(f) => {
+        Some(f) if !store::field(&f, "after").is_empty() => {
             let w = world(s)?;
             let mut ev = hold::Eval::new(&w);
             dead_afters(&store::field(&f, "after"), |a| ev.after_status(a))
         }
-        None => (None, Vec::new()),
+        _ => (None, Vec::new()),
     };
     if !dead.is_empty() {
         eprintln!(
