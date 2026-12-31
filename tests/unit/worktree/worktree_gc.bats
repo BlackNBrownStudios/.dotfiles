@@ -54,7 +54,7 @@ queue_item() {
 held_slot() {
   make_repo
   SLOT="$WT_ROOT/repo-agent-1"
-  wt_prepare "$MAIN" "$SLOT" 1 fresh 2>/dev/null
+  agent-core wt prepare "$MAIN" "$SLOT" 1 fresh 2>/dev/null
 }
 
 @test "a squash-merged branch whose PR head is this HEAD is reapable" {
@@ -669,7 +669,7 @@ held_slot() {
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-train" origin/main
   git -C "$MAIN" worktree lock --reason 'the train reuses it' "$WT_ROOT/repo-train"
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
-  wt_hold "$WT_ROOT/repo-agent-1"
+  agent-core wt hold "$WT_ROOT/repo-agent-1"
   run cmd_gc --tsv
   assert_success
   assert_line --regexp $'^claimed\tkept\trepo-train\t[^\t]+\tgit-locked: the train reuses it$'
@@ -1107,11 +1107,11 @@ assert_session_kept() {
 
 @test "a recycled slot is held, whether or not it was before" {
   held_slot
-  run wt_prepare "$MAIN" "$SLOT" 1 recycle
+  run agent-core wt prepare "$MAIN" "$SLOT" 1 recycle
   assert_success
   refute_output --partial 'could not lock'
   git -C "$MAIN" worktree unlock "$SLOT"
-  wt_prepare "$MAIN" "$SLOT" 1 recycle 2>/dev/null
+  agent-core wt prepare "$MAIN" "$SLOT" 1 recycle 2>/dev/null
   run git -C "$MAIN" worktree remove "$SLOT"
   assert_failure
   assert_output --partial 'wt reap'
@@ -1127,7 +1127,7 @@ assert_session_kept() {
 
 @test "reap frees a held slot with a submodule through the forced path" {
   make_drifted_submodule
-  wt_hold "$WT"
+  agent-core wt hold "$WT"
   run cmd_reap "$WT"
   assert_success
   [ ! -d "$WT" ]
@@ -1164,7 +1164,7 @@ assert_session_kept() {
   run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
-  run wt_prepare "$MAIN" "$SLOT" 1 fresh
+  run agent-core wt prepare "$MAIN" "$SLOT" 1 fresh
   assert_success
   [ -f "$SLOT/file.txt" ]
 }
@@ -1179,7 +1179,7 @@ assert_session_kept() {
   run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
-  run wt_prepare "$MAIN" "$SLOT" 1 fresh
+  run agent-core wt prepare "$MAIN" "$SLOT" 1 fresh
   assert_success
   [ -f "$SLOT/file.txt" ]
 }

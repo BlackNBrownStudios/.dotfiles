@@ -167,7 +167,7 @@ fn langfuse_sessions() -> String {
         .unwrap_or_else(|| {
             format!(
                 "{}/.config/agentctl/agents",
-                std::env::var("HOME").unwrap_or_default()
+                agent_core::paths::home_or_empty_string()
             )
         });
     agent_core::conf::langfuse_sessions(&Path::new(&dir).join("nightly-measure.conf"))

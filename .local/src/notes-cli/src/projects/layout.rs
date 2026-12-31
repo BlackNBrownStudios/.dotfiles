@@ -330,39 +330,14 @@ pub(super) fn layout_findings_with(p: &Profile, others: &[(String, PathBuf)]) ->
     let Some(tree) = p.projects.as_ref().and_then(|d| d.parent()) else {
         return Vec::new();
     };
-    let (mut loose, mut lanes, mut unlisted, mut strays) = (vec![], vec![], vec![], vec![]);
+    let (mut loose, mut unlisted, mut strays) = (vec![], vec![], vec![]);
 
     // Lane lines, resolved the way `from_index` resolves them: org-root-relative.
     let index = p
         .project_index
         .as_ref()
         .and_then(|i| fs::read_to_string(i).ok());
-    let mut listed: Vec<PathBuf> = Vec::new();
-    for lane in ["Current", "Archived"] {
-        let lines = index.as_deref().and_then(|c| md::section_lines(c, lane));
-        for line in lines.unwrap_or_default() {
-            let Some((target, _)) = parse_wikilink(&line) else {
-                continue;
-            };
-            let mut path = p.root.join(&target);
-            if path.extension().is_none() {
-                path.set_extension("md");
-            }
-            if !path.starts_with(tree) {
-                let whose = others
-                    .iter()
-                    .find(|(_, t)| path.starts_with(t))
-                    .map_or("outside this profile".to_string(), |(n, _)| {
-                        format!("in profile {n}")
-                    });
-                lanes.push(format!("## {lane} -> {target} is {whose}"));
-            } else if !path.exists() {
-                lanes.push(format!("## {lane} -> {target} is missing"));
-            } else if let Some(dir) = path.parent() {
-                listed.push(dir.to_path_buf());
-            }
-        }
-    }
+    let (lanes, listed) = lane_findings(p, tree, others, index.as_deref());
 
     for life in ["current", "archived"] {
         let Ok(entries) = fs::read_dir(tree.join(life)) else {
@@ -390,33 +365,7 @@ pub(super) fn layout_findings_with(p: &Profile, others: &[(String, PathBuf)]) ->
             if index.is_some() && !listed.contains(&dir) {
                 unlisted.push(format!("{rel} is in no index lane"));
             }
-            let Ok(files) = fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut names: Vec<String> = files
-                .flatten()
-                .filter(|e| e.path().is_file())
-                .filter_map(|e| e.file_name().to_str().map(str::to_string))
-                .collect();
-            names.sort();
-            let outside = crate::window::unmigrated(&dir);
-            if outside > 0 {
-                loose.push(format!(
-                    "{rel} has {outside} window(s) outside sprints/ (notes projects --migrate {name})"
-                ));
-            }
-            let open = declared_open(&dir);
-            for f in names {
-                if is_loose_plan(&f, open) {
-                    loose.push(format!(
-                        "{rel}/{f} is a plan for an unshipped version (rows -> sheet, or rename)"
-                    ));
-                } else if is_version_file(&f) {
-                    loose.push(format!("{rel}/{f} loose (-> versions/)"));
-                } else if f.eq_ignore_ascii_case("changelog.md") {
-                    loose.push(format!("{rel}/{f} loose (split into versions/ by hand)"));
-                }
-            }
+            loose.extend(loose_findings(&dir, &rel, name));
         }
     }
 
@@ -427,6 +376,76 @@ pub(super) fn layout_findings_with(p: &Profile, others: &[(String, PathBuf)]) ->
         .chain(unlisted)
         .chain(strays)
         .collect()
+}
+
+/// The index's lane lines that point outside the tree or at nothing, and the project dirs the
+/// lanes do list.
+fn lane_findings(
+    p: &Profile,
+    tree: &Path,
+    others: &[(String, PathBuf)],
+    index: Option<&str>,
+) -> (Vec<String>, Vec<PathBuf>) {
+    let (mut lanes, mut listed) = (Vec::new(), Vec::new());
+    for lane in ["Current", "Archived"] {
+        let lines = index.and_then(|c| md::section_lines(c, lane));
+        for line in lines.unwrap_or_default() {
+            let Some((target, _)) = parse_wikilink(&line) else {
+                continue;
+            };
+            let mut path = p.root.join(&target);
+            if path.extension().is_none() {
+                path.set_extension("md");
+            }
+            if !path.starts_with(tree) {
+                let whose = others
+                    .iter()
+                    .find(|(_, t)| path.starts_with(t))
+                    .map_or("outside this profile".to_string(), |(n, _)| {
+                        format!("in profile {n}")
+                    });
+                lanes.push(format!("## {lane} -> {target} is {whose}"));
+            } else if !path.exists() {
+                lanes.push(format!("## {lane} -> {target} is missing"));
+            } else if let Some(dir) = path.parent() {
+                listed.push(dir.to_path_buf());
+            }
+        }
+    }
+    (lanes, listed)
+}
+
+/// One project dir's loose findings: windows outside `sprints/`, then its loose files by name.
+fn loose_findings(dir: &Path, rel: &str, name: &str) -> Vec<String> {
+    let mut loose = Vec::new();
+    let Ok(files) = fs::read_dir(dir) else {
+        return loose;
+    };
+    let mut names: Vec<String> = files
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    names.sort();
+    let outside = crate::window::unmigrated(dir);
+    if outside > 0 {
+        loose.push(format!(
+            "{rel} has {outside} window(s) outside sprints/ (notes projects --migrate {name})"
+        ));
+    }
+    let open = declared_open(dir);
+    for f in names {
+        if is_loose_plan(&f, open) {
+            loose.push(format!(
+                "{rel}/{f} is a plan for an unshipped version (rows -> sheet, or rename)"
+            ));
+        } else if is_version_file(&f) {
+            loose.push(format!("{rel}/{f} loose (-> versions/)"));
+        } else if f.eq_ignore_ascii_case("changelog.md") {
+            loose.push(format!("{rel}/{f} loose (split into versions/ by hand)"));
+        }
+    }
+    loose
 }
 
 /// Agent notes that do not pair with a frozen version, as `"<project> <detail>"` lines: one for

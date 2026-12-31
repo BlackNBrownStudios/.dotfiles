@@ -521,6 +521,15 @@ pub fn detail_json<D: Serialize, R: Row + Serialize>(
     serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
+/// List `name`'s place in a page's roster of `(name, view-key prefix)` lists, the first when
+/// none is named so.
+pub fn place(roster: &[(&str, &str)], name: &str) -> usize {
+    roster
+        .iter()
+        .position(|(n, _)| *n == name)
+        .unwrap_or_default()
+}
+
 /// Keeps page `page` (from 1; past the last reads the last) of `per` rows of a view and lays the
 /// summary's links beside them. A view that fits on one page is left whole and unpaged.
 pub fn page<R: Row>(rows: &mut Vec<&R>, table: &mut Summary, page: usize, per: usize) {

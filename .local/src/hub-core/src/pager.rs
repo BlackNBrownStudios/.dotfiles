@@ -263,7 +263,7 @@ impl Paths {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let home = agent_core::paths::home_or_empty();
         let paged = agent_core::store_write_dir!("pager")
             .map_err(|e| e.to_string())?
             .join(PAGED);

@@ -507,7 +507,7 @@ fn check_phone(r: &mut Report, p: &Profile) {
 }
 
 fn check_sync(r: &mut Report) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let log = Path::new(&home).join(".local/state/notes-sync/sync.log");
     if !log.exists() {
         r.add(
