@@ -12,8 +12,6 @@ mod brief_limit;
 mod caller;
 #[path = "ptask_writer/epics.rs"]
 mod epics;
-#[path = "support/exec_stub.rs"]
-mod exec_stub;
 #[path = "ptask_writer/gate.rs"]
 mod gate;
 #[path = "ptask_writer/hand.rs"]
@@ -122,7 +120,7 @@ impl Home {
         let bin = self.0.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let stub = bin.join(name);
-        exec_stub::write_exec(&stub, body);
+        agent_core::exec_stub::write_exec(&stub, body);
     }
 
     fn sheet(&self) -> String {
@@ -1137,7 +1135,7 @@ fn add_from(
     if !stub.exists() {
         fs::create_dir_all(&dir).unwrap();
         // `exit $?` after the call keeps the shell from exec'ing notes in its own place.
-        exec_stub::write_exec(&stub, "#!/bin/sh\n\"$NOTES_BIN\" \"$@\"\nexit $?\n");
+        agent_core::exec_stub::write_exec(&stub, "#!/bin/sh\n\"$NOTES_BIN\" \"$@\"\nexit $?\n");
     }
     let mut args = vec!["ptask", "demo"];
     args.extend_from_slice(lane);

@@ -250,7 +250,8 @@ pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
     {
         eprintln!("fleet-hosts: {dest} did not finish in {}s", e.deadline);
         if let (Some(m), Some(d)) = (mark, e.wedged_dir.as_ref()) {
-            let _ = std::fs::create_dir_all(d).and_then(|()| std::fs::write(m, ""));
+            let wrote = std::fs::create_dir_all(d).and_then(|()| std::fs::write(&m, ""));
+            agent_core::files::report_write(&m, wrote);
         }
         return hosts::SSH_LOST;
     }

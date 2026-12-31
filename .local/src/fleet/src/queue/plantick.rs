@@ -6,8 +6,8 @@
 //! machine without the tick (ar-10505).
 //!
 //! `agent-queue plan-tick --phase` is the same write for a session's own plan, which no queue item
-//! names: the one agent-land is given by `--plan --phase`. The store op `plan-tick-taken` is the write
-//! for a box whose taken rows other work closed ([`tick_taken`]).
+//! names: the one agent-land is given by `--plan --phase`. The reap (dispatch reapplans.rs) is the write
+//! for a box whose taken rows other work closed ([`tick_synced`]).
 
 use super::addops::die;
 use super::plan;
@@ -72,12 +72,12 @@ fn rewrite<T>(
     })
 }
 
-/// plan-tick-taken: each open phase of `plans` whose board rows other work closed, settled so ([`settled`]),
+/// The reap's tick (reapplans.rs): each open phase of `plans` whose board rows other work closed, settled so ([`settled`]),
 /// a line said for each. One board read takes every row: None when it failed, and then nothing is written.
 /// Why: plans sat in plans_unqueued for the human to file or drop, with
 /// phases whose rows other work had already landed (ar-11546); a line whose own row another plan's takes
 /// closed, or the human dropped, stayed open and add --plan filed it again (ar-11961).
-pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>> {
+fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>> {
     let lists: Vec<(&String, Vec<String>)> = plans
         .iter()
         .map(|p| (p, row_ids(&plans::phase_list(p))))
@@ -90,10 +90,20 @@ pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>>
     for (plan, _) in lists {
         match planfile::rewrite_bytes(plan, false, |text| Ok(settled(text, plan, &closed, false))) {
             Ok(s) => said.extend(s),
-            Err(e) => eprintln!("agent-queue: plan-tick-taken: {plan}: {e}"),
+            Err(e) => eprintln!("fleet-dispatch: plan tick: {plan}: {e}"),
         }
     }
     Some(said)
+}
+
+/// [`tick_taken`] as a verb runs it: the plan store synced after its writes; no lines when the board is unread.
+pub(crate) fn tick_synced(plans: &[String], f: &dyn Feeds) -> Vec<String> {
+    let mut said = Vec::new();
+    setverbs::synced(|_| {
+        said = tick_taken(plans, f).unwrap_or_default();
+        0
+    });
+    said
 }
 
 /// The board rows the open phases of `list` stand on: the rows each takes and the one its line marks.

@@ -624,7 +624,7 @@ pub fn read(runner: &(dyn Runner + Sync), app: &str, now: i64) -> Result<AppStat
 /// Each app's banner as a badge for its Releases row and its Projects card, from two queries
 /// over every app's groups at once, so a tab of 20 apps costs two calls and not 180: the last
 /// `BADGE_SECS` of results at `STEP` and each group's newest result. `apps` is each app with its [`groups`]. An app with no result in
-/// `NEWEST_RANGE` is absent: it has no check, which project-map-doctor names.
+/// `NEWEST_RANGE` is absent: it has no check, which project-map doctor names.
 pub fn badges(
     runner: &(dyn Runner + Sync),
     apps: &[(String, Vec<String>)],
@@ -1014,18 +1014,5 @@ mod tests {
             .says
             .text()
             .starts_with("Monitor stopped reporting at "));
-    }
-
-    /// One live read as the page's JSON, for a screenshot of the page through the phone harness's
-    /// routing (agent-web needs a signed-in session). `APP_STATUS_APP=binks APP_STATUS_OUT=f
-    /// cargo test app_status::tests::dump_live_page -- --ignored --exact`; it needs the board's
-    /// settings (CC_KUBE_CONTEXT, CC_VM_SERVICE) and the cluster.
-    #[test]
-    #[ignore]
-    fn dump_live_page() {
-        let app = std::env::var("APP_STATUS_APP").expect("APP_STATUS_APP is the app");
-        let out = std::env::var("APP_STATUS_OUT").expect("APP_STATUS_OUT is the output path");
-        let page = read(&crate::session_actions::System, &app, crate::jobs::now()).unwrap();
-        std::fs::write(out, serde_json::to_string(&page).unwrap()).unwrap();
     }
 }

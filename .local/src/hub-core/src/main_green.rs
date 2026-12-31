@@ -1,6 +1,6 @@
 //! Whether a red main filed as a board row or queue item has gone green by another PR: `hub-cases
 //! main-green`, which agent-queue asks for a hold on a `#why/red-main` row (fleet's queue/hold/redgreen.rs).
-//! A landing waited 20 hours on a red row nobody worked, whose test another PR had fixed (ar-11365).
+//! A landing waited 20 hours on a red row nobody worked, whose test another PR had fixed.
 //!
 //! The answer is read from main's own runs in the case ledger (a push, the schedule, a dispatch):
 //! a merge queue run tests a PR merged with main, so its pass is not yet main's. A test file is green

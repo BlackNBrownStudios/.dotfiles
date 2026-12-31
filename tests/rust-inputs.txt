@@ -62,9 +62,7 @@
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .config/spend-work/classes
 .local/src/fleet       .local/src/fleet-bench/
-.local/src/fleet       .local/src/fleet-dispatch/
 .local/src/fleet       .local/src/fleet-triage/
-.local/src/fleet       .config/shared-hooks/project-name.sh
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       tests/fixtures/fix-human-stamp.tsv
 .local/src/fleet       tests/fixtures/human-merges-pr.tsv

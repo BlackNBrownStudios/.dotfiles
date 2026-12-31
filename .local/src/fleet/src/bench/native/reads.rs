@@ -70,6 +70,7 @@ pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
         cache: Some(&cache.dir),
     };
     let text = sources_read::attr(&r)?.to_json();
+    // lossy: the run's read cache; a missing one is read again by the next section
     let _ = agent_core::files::replace(&held, &text);
     Ok(text)
 }
@@ -254,9 +255,11 @@ pub fn ingest_path(cache: &Cache) -> PathBuf {
                 if agent_core::files::replace(&f, bytes).is_ok() {
                     return f;
                 }
+                // lossy: the marker only spares this pass a second try at the holder
                 let _ = fs::write(&failed, "");
             }
             None => {
+                // lossy: the marker only spares this pass a second try at the holder
                 let _ = fs::write(&failed, "");
             }
         }

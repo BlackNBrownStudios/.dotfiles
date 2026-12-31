@@ -317,10 +317,11 @@ mod tests {
         let s = Sandbox::new("unreadable");
         s.session(".claude", "10.json", r#"{"pid": 10, "sessionId": "aaa"}"#);
         let dir = s.home().join(".claude/sessions");
+        let was = fs::metadata(&dir).unwrap().permissions();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
         let listable = fs::read_dir(&dir).is_ok(); // root reads it anyway: nothing to prove there
         let got = rows_in(&s.home(), &s.proc());
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&dir, was).unwrap();
         if !listable {
             assert!(
                 got.is_err(),

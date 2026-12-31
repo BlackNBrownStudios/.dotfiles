@@ -23,10 +23,9 @@ harness_text() { agent-ask typed --harness "$1"; }
 
 # The literal text each writer types, up to its first expansion: one line per text.
 writer_texts() {
-  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" shep="$REPO_ROOT/.local/src/fleet/src/shepherd" fd
-  fd="$(tool_file fleet-dispatch)"   # the entry and its libs: the whole text (validate's brief, the same prefix, is in Rust: land/validate.rs)
-  sed -n 's/^: "${RESTORE_PROMPT:=\([^$%]*\).*/\1/p' "$fd"
-  sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$fd" | sort -u
+  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" shep="$REPO_ROOT/.local/src/fleet/src/shepherd" fd="$REPO_ROOT/.local/src/fleet/src/dispatch"
+  sed -n 's/^const RESTORE_PROMPT: &str = "\([^%]*\)%s.*/\1/p' "$fd/restorepull.rs"   # fleet-dispatch's restore, in Rust
+  sed -n 's/.*"\(This is agent-queue item \){.*/\1/p' "$fd/startrows.rs" "$fd/validate.rs" | sort -u   # its brief, in Rust
   sed -n 's/^const CLOSE_[A-Z]*: &str = "\(\/wind-down[^"]*\)";/\1/p' "$shep/close.rs"   # fleet-shepherd's close, in Rust
   sed -n 's/^const NUDGE: &str = "\(Shepherd nudge:\) ";/\1/p' "$shep/say.rs"   # and its say
   sed -n 's/.*format!("\(Answer to ask \){.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/deliver.rs" "$REPO_ROOT/.local/src/fleet/src/ask/reopen.rs" | sort -u   # agent-ask's deliver and reopen, in Rust

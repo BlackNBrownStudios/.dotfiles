@@ -86,7 +86,7 @@ pub(super) fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
 
 /// Sets `stuck` and `missing` on a queued job. GitHub's own runners are not ours to hold: a
 /// hosted job waits on GitHub, stuck only when a label it asks for is none GitHub names (a quoted
-/// "ubuntu-24.04", ar-8386). Any other job is stuck when no online runner holds all its labels;
+/// "ubuntu-24.04"). Any other job is stuck when no online runner holds all its labels;
 /// `missing` is then the labels no online runner or pool of its own holds, empty when each is
 /// held but never together.
 fn mark_stuck(q: &mut Queued, online: &[&Runner], pools: &[Pool]) {
