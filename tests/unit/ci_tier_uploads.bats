@@ -204,3 +204,34 @@ print("inside the cap" if sum(s.get("timeout-minutes", 0) for s in used) < job["
   run save_faults "$BATS_TEST_TMPDIR/stall.yml"
   assert_line 'Download the front binaries: no limit of its own'
 }
+
+# save_retry <wf>: how queue-bin-save's fleet-bin pulls stand: their count, whether a failed first one goes on,
+# whether the second runs only after it and with a limit of its own, and whether either one feeds the save
+save_retry() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-save"]["steps"]
+pulls = [s for s in steps if s.get("uses") == "./.github/actions/queue-bin"]
+save = next(s for s in steps if s.get("name") == "Save the front binaries")
+print("pulls", len(pulls))
+if len(pulls) == 2:
+    first, again = pulls
+    print("first goes on" if first.get("continue-on-error") else "first stops the job")
+    print("retry after it" if "steps.%s.outcome" % first["id"] in again.get("if", "") else "retry always")
+    print("own limits" if all("timeout-minutes" in s for s in pulls) else "a shared limit")
+    print("both feed the save" if all("steps.%s.outcome" % s["id"] in save["if"] for s in pulls) else "one feeds the save")' "$1"
+}
+
+@test "a slow first pull of the fronts leaves the retry a limit of its own (ar-13079)" {
+  run save_retry "$WF"
+  assert_success
+  assert_output "pulls 2
+first goes on
+retry after it
+own limits
+both feed the save"
+  # Negative control: the retry folded back into the first pull's step is named.
+  awk '/^      - name: Download the front binaries again/ { d = 1 } /^      - name: Save the front binaries$/ { d = 0 }
+    !d' "$WF" >"$BATS_TEST_TMPDIR/one.yml"
+  run save_retry "$BATS_TEST_TMPDIR/one.yml"
+  assert_output 'pulls 1'
+}
