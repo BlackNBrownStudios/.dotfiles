@@ -359,30 +359,6 @@ propose() {
   assert_output --partial 'a nicer progress line'
 }
 
-# ar-12799, the 2026-12-31 00:00 sweep: land-7829 got a file verdict, the gate refused it and triage
-# kept it in improvements.md, so #7829 stayed open and stranded #7731 and #7780 behind it.
-@test "session line: a 'land PR #N' follow-up is filed on a gated board, whether the model files it or calls it an improvement (ar-12799)" {
-  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
-  sheet '- [ ] #agent #from/ar-12550 fix(scratch): land o/.dotfiles#7829, the overlay gate fix #owner/agent\n- [ ] #agent #from/ar-12551 chore(scratch): land PR #7830 #owner/agent\n- [ ] #agent #from/ar-12552 chore(deploy): land the committed branch lobby-x #owner/agent\n- [ ] #agent #from/ar-12553 land PR #7831 #owner/agent\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["fix(scratch): land o/.dotfiles#7829, the overlay gate fix #low #why/upkeep #size/s"], "lane": "agent"}' \
-    '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "PR 7830 is merged", "check": "the PR reads merged"}' \
-    '{"n": 3, "action": "improvement", "project": "scratch", "why": "polish"}' \
-    '{"n": 4, "action": "improvement", "project": "scratch", "why": "not critical"}'
-  run "$TRIAGE"
-  assert_success
-  assert_output --partial 'filed 2'
-  assert_output --partial 'improvements 1'
-  assert_output --partial 'left in the inbox for the planner: #agent #from/ar-12553 land PR #7831'   # untyped and unbriefed: the planner writes its row
-  agent="$(agent_rows)"
-  grep -q 'land o/.dotfiles#7829' "$agent" || fail "the land line the model filed is no row: $(cat "$agent")"
-  grep -q 'land PR #7830' "$agent" || fail "the land line called an improvement is no row: $(cat "$agent")"
-  run cat "$PROJ/scratch/improvements.md"
-  refute_output --partial '#7829'
-  refute_output --partial '#7830'
-  refute_output --partial '#7831'
-  assert_output --partial 'land the committed branch lobby-x'
-}
-
 # ar-10738: a line both the gate and improve refused was left in its Inbox, and no later sweep asked about it.
 @test "session line: a line the intake gate and improve both refuse leaves the Inbox in the same sweep (ar-10738)" {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"

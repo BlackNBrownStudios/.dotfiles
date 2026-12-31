@@ -1094,6 +1094,25 @@ mod tests {
         ] {
             assert_eq!(land_pr(&one_line(text)), None, "{text}");
         }
+        // What inbox-triage's `notes improve` call does with the session's line: the land line is
+        // refused (exit 3, so triage files it as a row) and writes nothing; the branch is kept.
+        let (root, p, log) = project("land-pr");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        let land =
+            "#agent #from/ar-12550 fix(demo): land o/.dotfiles#7829, the gate fix #owner/agent";
+        assert_eq!(
+            save(&p, &log, "demo", None, land, None).unwrap(),
+            HEALTH_EXIT
+        );
+        assert!(!f.exists(), "a refused land line was written: {land}");
+        let branch = "#agent #from/ar-12552 chore(deploy): land the committed branch lobby-x";
+        assert_eq!(save(&p, &log, "demo", None, branch, None).unwrap(), 0);
+        let kept = fs::read_to_string(&f).unwrap();
+        assert!(
+            kept.contains("lobby-x") && !kept.contains("#7829"),
+            "{kept}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
