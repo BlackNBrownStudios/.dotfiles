@@ -131,17 +131,12 @@ fn item_waits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::item_file;
     use fleet_base::test_util::Scratch;
     use std::fs;
 
     fn item(s: &Scratch, slug: &str, header: &str) {
-        let q = s.0.join("queued");
-        fs::create_dir_all(&q).unwrap();
-        fs::write(
-            q.join(format!("{slug}.md")),
-            format!("slug: {slug}\n{header}---\nt\n"),
-        )
-        .unwrap();
+        item_file(&s.0.join(format!("queued/{slug}.md")), slug, header, "t");
     }
 
     fn own(v: &[&str]) -> Vec<String> {

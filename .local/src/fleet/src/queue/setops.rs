@@ -319,7 +319,7 @@ pub fn chain_of(queued_dir: &Path, slug: &str, file: &str) -> Vec<(String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queue::writers::fixture::{item, world};
+    use crate::queue::fixture::{item, world};
     use fleet_base::test_util::{write, Scratch};
 
     fn snap(items: &[(&str, &str, &str)]) -> Vec<Row> {

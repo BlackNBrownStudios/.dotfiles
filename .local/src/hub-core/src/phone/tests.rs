@@ -2,6 +2,7 @@ use super::*;
 use crate::display::Shown;
 use crate::home;
 use crate::prom;
+use crate::queue::fixture::item;
 use crate::queue::{Item, State};
 use serde_json::json;
 
@@ -201,18 +202,13 @@ fn merged(n: usize) -> Vec<String> {
 }
 
 fn done_item(slug: &str, project: &str, finished: i64) -> Item {
-    Item {
-        slug: slug.into(),
-        project: project.into(),
-        state: State::Done,
-        status: Some("ok".into()),
-        finished: Some(
-            chrono::DateTime::from_timestamp(finished, 0)
-                .unwrap()
-                .to_rfc3339(),
-        ),
-        ..Item::default()
-    }
+    let at = chrono::DateTime::from_timestamp(finished, 0)
+        .unwrap()
+        .to_rfc3339();
+    item(slug, State::Done)
+        .project(project)
+        .status("ok")
+        .finished(at.as_str())
 }
 
 /// The chain beside a queue, as the caller of `build` gives it: the fixture registry and a snapshot that reads.

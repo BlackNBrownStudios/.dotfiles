@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn an_after_row_reads_through_its_folds_and_names_what_it_found() {
-        use crate::queue::writers::fixture::{item, world};
+        use crate::queue::fixture::{item, world};
         let s = fleet_base::test_util::Scratch::new("gate-after");
         let w = world(&s);
         item(&w, "running", "z", "row: ar:ar-4\nopen_pr: o/r#1\n");
@@ -859,7 +859,7 @@ mod tests {
     // ar-11365: a landing waited 20 hours on an open row whose red test another PR had fixed.
     #[test]
     fn an_open_row_whose_red_test_passes_on_main_again_is_clear_and_says_why() {
-        use crate::queue::writers::fixture::{script, world};
+        use crate::queue::fixture::{script, world};
         let s = fleet_base::test_util::Scratch::new("gate-red");
         let mut w = world(&s);
         w.cases = script(
@@ -899,7 +899,7 @@ mod tests {
     // ar-10219: a plan phase item that took ar-10166 started past its open #after/ar-10159.
     #[test]
     fn a_taken_row_holds_its_item_on_each_gate_that_is_not_clear() {
-        use crate::queue::writers::fixture::world;
+        use crate::queue::fixture::world;
         let s = fleet_base::test_util::Scratch::new("gate-taken");
         let w = world(&s);
         let mut t = Taken::with_rows(
@@ -948,8 +948,8 @@ mod tests {
     // A held hold/ gate waits, unless the hold grants it to the row's epic, as promote reads it.
     #[test]
     fn a_taken_rows_hold_gate_clears_when_the_hold_grants_it_to_the_row() {
-        use crate::queue::writers::fixture::script;
-        use crate::queue::writers::fixture::world;
+        use crate::queue::fixture::script;
+        use crate::queue::fixture::world;
         let s = fleet_base::test_util::Scratch::new("gate-taken-grant");
         let mut w = world(&s);
         // gpu is held by plan-x, which grants it to epic ar-9.
@@ -980,7 +980,7 @@ mod tests {
 
     #[test]
     fn a_grant_reads_every_name_agent_hold_answers_for() {
-        use crate::queue::writers::fixture::{script, world};
+        use crate::queue::fixture::{script, world};
         let s = fleet_base::test_util::Scratch::new("gate-granted");
         let mut w = world(&s);
         w.hold_bin = script(

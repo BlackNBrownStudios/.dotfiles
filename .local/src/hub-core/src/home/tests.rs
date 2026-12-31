@@ -1,4 +1,5 @@
 use super::*;
+use crate::queue::fixture::item;
 use serde_json::json;
 
 /// `build` with every kind in `needs`, for the tests of the ranking and the rows themselves;
@@ -41,17 +42,6 @@ fn infra(cc: Vec<Value>, red: &[&str]) -> Infra {
 
 fn domain(d: &str, v: &str) -> Value {
     json!({"metric": {"__name__": "cc:domain_status", "domain": d}, "value": [0, v]})
-}
-
-fn item(slug: &str, state: State, session: Option<&str>) -> Item {
-    Item {
-        slug: slug.into(),
-        state,
-        project: "p".into(),
-        item_text: format!("Do {slug}."),
-        session: session.map(String::from),
-        ..Default::default()
-    }
 }
 
 /// `st` with `lab:repo-agent-9` as a live session that shows no question (WORKING).
@@ -101,7 +91,9 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
     st["janitor"] = json!([{"when": "Fri 06:30", "who": "janitor", "what": "pvc stuck"}]);
     st["holds"] = json!([{"resource": "critical", "since": NOW - 2 * 86400,
             "held": "held 2d by human", "reason": "lockdown."}]);
-    let mut failed = item("night-1", State::Done, None);
+    let mut failed = item("night-1", State::Done)
+        .project("p")
+        .text("Do night-1.");
     failed.tags = "tier3".into();
     failed.status = Some("failed".into());
     failed.finished = Some("2026-11-05T03:00:00-0800".into());
@@ -192,7 +184,7 @@ fn a_queued_item_an_ask_holds_shows_once_under_the_ask() {
     // The item went back to queued with an `ask:<id>=<options>` tag.
     let mut st = with_nine(state());
     st["asks"][0]["claude_session"] = json!("sid-gone");
-    let mut by_tag = item("held", State::Queued, None);
+    let mut by_tag = item("held", State::Queued).project("p").text("Do held.");
     by_tag.tags = "tier2 ask:a1=retry".into();
     let q = Queue {
         items: vec![by_tag],
@@ -203,7 +195,10 @@ fn a_queued_item_an_ask_holds_shows_once_under_the_ask() {
     let ask = h.needs.iter().find(|n| n.id == "a1").unwrap();
     assert_eq!(ask.holds_line(), "holds held");
     // Its last session being the asker's holds it the same way, with no tag.
-    let mut by_session = item("held", State::Queued, Some("lab:repo-agent-9"));
+    let mut by_session = item("held", State::Queued)
+        .project("p")
+        .text("Do held.")
+        .session("lab:repo-agent-9");
     by_session
         .extra
         .insert("sessions".into(), json!("sid-old sid-gone"));
@@ -230,7 +225,7 @@ fn a_queued_item_an_ask_holds_shows_once_under_the_ask() {
         ""
     );
     // NEGATIVE CONTROL: a tag for another ask holds nothing here.
-    let mut other = item("held", State::Queued, None);
+    let mut other = item("held", State::Queued).project("p").text("Do held.");
     other.tags = "ask:a9".into();
     let q = Queue {
         items: vec![other],
@@ -249,7 +244,10 @@ fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
     // session is no longer the last id in `sessions`, but it is the last Claude one.
     let mut st = with_nine(state());
     st["asks"][0]["claude_session"] = json!("sid-gone");
-    let mut held = item("held", State::Queued, Some("lab:repo-agent-9"));
+    let mut held = item("held", State::Queued)
+        .project("p")
+        .text("Do held.")
+        .session("lab:repo-agent-9");
     held.extra
         .insert("sessions".into(), json!("sid-gone ses_eval123"));
     let q = Queue {
@@ -279,7 +277,7 @@ fn an_audit_ask_lists_nothing() {
     let mut st = with_nine(state());
     st["asks"][0]["audit_of"] = json!("q1");
     st["asks"][0]["claude_session"] = json!("sid-gone");
-    let mut held = item("held", State::Queued, None);
+    let mut held = item("held", State::Queued).project("p").text("Do held.");
     held.tags = "ask:a1".into();
     let q = Queue {
         items: vec![held],
@@ -424,9 +422,18 @@ fn a_dialog_is_tagged_with_the_kind_and_label_a_row_of_it_has() {
 fn asked_queue() -> Queue {
     Queue {
         items: vec![
-            item("asked", State::Running, Some("lab:repo-agent-1")),
-            item("dialog", State::Running, Some("hub:dotfiles")),
-            item("busy", State::Running, Some("lab:repo-agent-2")),
+            item("asked", State::Running)
+                .project("p")
+                .text("Do asked.")
+                .session("lab:repo-agent-1"),
+            item("dialog", State::Running)
+                .project("p")
+                .text("Do dialog.")
+                .session("hub:dotfiles"),
+            item("busy", State::Running)
+                .project("p")
+                .text("Do busy.")
+                .session("lab:repo-agent-2"),
         ],
         ..Default::default()
     }
@@ -516,10 +523,13 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     s["ci"] = json!("FAIL");
     s["prs"] = json!([{"repo": "o/r", "number": 12, "state": "OPEN"}]);
     // Promoted from a row (`from: board:`), with the row's epic on the board.
-    let mut busy = item("busy", State::Running, Some("lab:repo-agent-2"));
+    let mut busy = item("busy", State::Running)
+        .project("p")
+        .text("Do busy.")
+        .session("lab:repo-agent-2");
     busy.from = Some("board:Trader:tr-9".into());
     // No session: its PR is its own, a Forgejo one with no checks page, and no CI is said.
-    let mut lone = item("lone", State::Running, None);
+    let mut lone = item("lone", State::Running).project("p").text("Do lone.");
     lone.row_id = Some("trader:tr-50".into());
     lone.pr = Some("https://forge.example.internal/k/r/pulls/3".into());
     let q = Queue {
@@ -642,11 +652,15 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
         {"id": "undated", "question": "q"},
     ]);
     st["main"] = json!([]);
-    let mut parent = item("parent", State::Queued, None);
+    let mut parent = item("parent", State::Queued)
+        .project("p")
+        .text("Do parent.");
     parent.tags = "ask:old".into();
     parent.started = Some("2026-11-05T08:40:00-0800".into());
     let kid = |slug: &str, after: &str| {
-        let mut i = item(slug, State::Queued, None);
+        let mut i = item(slug, State::Queued)
+            .project("p")
+            .text(format!("Do {}.", slug));
         i.deps = Some(after.into());
         i
     };
@@ -740,7 +754,9 @@ fn agent_work() -> (Value, Queue, Infra) {
     let mut st = state();
     st["stopped"] = json!([{"runner": "fleet-dispatch", "since": NOW - 3600,
             "why": "no account has room", "line": "Dispatch stopped 1h: no account has room."}]);
-    let mut failed = item("night-1", State::Done, None);
+    let mut failed = item("night-1", State::Done)
+        .project("p")
+        .text("Do night-1.");
     failed.tags = "tier3".into();
     failed.status = Some("failed".into());
     failed.finished = Some("2026-11-05T03:00:00-0800".into());
@@ -867,7 +883,10 @@ fn board() -> Result<Feed, String> {
 
 #[test]
 fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
-    let mut asked = item("asked", State::Running, Some("lab:repo-agent-1"));
+    let mut asked = item("asked", State::Running)
+        .project("p")
+        .text("Do asked.")
+        .session("lab:repo-agent-1");
     asked.row_id = Some("trader:tr-51".into());
     let q = Queue {
         items: vec![asked],
@@ -922,7 +941,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
     };
     // Running with no session, so it is no need itself, and its row was never started: its `row:`
     // and `takes:` still name open human rows.
-    let mut running = item("works", State::Running, None);
+    let mut running = item("works", State::Running).project("p").text("Do works.");
     running.row_id = Some("trader:tr-117".into());
     running.takes = Some("trader:tr-50".into());
     let mut q = Queue {

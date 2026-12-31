@@ -1,6 +1,6 @@
 //! Hold words and releases hold.rs's own tests do not pin; a sibling, as hold.rs is at its size.
 
-use super::hold::tests::{item, world};
+use super::fixture::{item, world};
 use super::hold::{rbw_pending, Eval, Hold, World};
 use fleet_base::test_util::{write, Scratch};
 use std::fs;

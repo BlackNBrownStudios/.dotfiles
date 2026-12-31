@@ -40,8 +40,8 @@ pub fn resource_held(bin: &str, tags: &str, file: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::script;
     use super::*;
+    use crate::queue::fixture::script;
     use fleet_base::test_util::{write, Scratch};
 
     #[test]

@@ -922,7 +922,7 @@ fn record_only(slug: &str, why: &str, by: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::hold::tests::{item, pr_glue, world};
+    use super::super::fixture::{item, pr_glue, world};
     use super::*;
     use fleet_base::test_util::Scratch;
 

@@ -240,8 +240,8 @@ pub fn takes_warn(n: &dyn Notes, a: &Names) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::{done, item, world};
     use crate::queue::storytest::Fake;
-    use crate::queue::writers::fixture::{done, item, world};
     use fleet_base::test_util::Scratch;
 
     #[test]

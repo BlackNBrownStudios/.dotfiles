@@ -1038,65 +1038,18 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
+    use crate::queue::fixture::{done, item, script, world};
     use fleet_base::test_util::{write, Scratch};
-    use std::os::unix::fs::PermissionsExt;
-
-    /// A program at `p` that runs `body` under sh.
-    pub(in crate::queue) fn script(p: &Path, body: &str) -> String {
-        write(p, &format!("#!/bin/sh\n{body}\n"));
-        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
-        p.display().to_string()
-    }
-
-    pub(in crate::queue) fn world(s: &Scratch) -> World {
-        let d = &s.0;
-        World {
-            dir: d.join("q"),
-            asks: d.join("asks"),
-            hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
-            presence: script(&d.join("bin/presence"), "echo here"),
-            schedules: script(&d.join("bin/schedules"), "exit 0"),
-            cases: script(&d.join("bin/hub-cases"), "exit 1"),
-            pr_cache: d.join("pr"),
-            pr_ttl: 120,
-            desk_start_min: 10,
-            prio_words: ["urgent", "high", "normal", "low"].map(String::from).to_vec(),
-            now: Some("2026-12-08T12:00".into()),
-            glue: script(&d.join("bin/glue"), "case $2 in pr-state) echo OPEN;; rbw-listing) printf 'listed\\nf\\tk\\n';; *) exit 0;; esac"),
-            stale_pr: false,
-        }
-    }
-
-    /// A glue whose forge reads PR #2 CLOSED, #3 MERGED, #4 not at all and any other OPEN.
-    pub(in crate::queue) fn pr_glue(s: &Scratch) -> String {
-        script(
-            &s.0.join("bin/glue-forge"),
-            "case $3 in *'#2') echo CLOSED;; *'#3') echo MERGED;; *'#4') exit 1;; *) echo OPEN;; esac",
-        )
-    }
-
-    pub(in crate::queue) fn item(w: &World, state: &str, slug: &str, head: &str) -> String {
-        let f = w.dir.join(state).join(format!("1-{slug}.md"));
-        write(&f, &format!("slug: {slug}\n{head}---\nbrief\n"));
-        f.display().to_string()
-    }
-
-    fn done(w: &World, slug: &str, status: &str) {
-        write(
-            &w.dir.join(format!("done/2026-12-01/1-1-{slug}.md")),
-            &format!("slug: {slug}\nstatus: {status}\nfinished: 2026-12-01T00:00:00Z\n---\n"),
-        );
-    }
 
     #[test]
     fn an_after_holds_while_live_releases_on_ok_and_dies_on_any_other_close() {
         let s = Scratch::new("hold-after");
         let w = world(&s);
         item(&w, "running", "a", "");
-        done(&w, "b", "ok");
-        done(&w, "c", "cancelled");
+        done(&w, "b", "ok", "");
+        done(&w, "c", "cancelled", "");
         let f = item(&w, "queued", "x", "from: human\n");
         let mut e = Eval::new(&w);
         assert_eq!(e.hold("b", "", &f, "", false), Hold::default());
@@ -1190,7 +1143,7 @@ pub(super) mod tests {
     fn a_validate_item_with_no_author_is_dead_with_or_without_its_file() {
         let s = Scratch::new("hold-validate");
         let w = world(&s);
-        done(&w, "c", "cancelled");
+        done(&w, "c", "cancelled", "");
         let v = item(&w, "queued", "v", "tags: validate\n");
         let mut e = Eval::new(&w);
         for after in ["", "v"] {
@@ -1201,7 +1154,7 @@ pub(super) mod tests {
         // An add passes no file: an empty after: is dead there too.
         assert!(e.hold("", "validate", "", "", false).dead);
         // NEGATIVE CONTROL: a validate item with an author, and a plain item with no after:, hold nothing dead.
-        done(&w, "a", "ok");
+        done(&w, "a", "ok", "");
         assert!(!e.hold("a", "validate", &v, "", false).dead);
         let x = item(&w, "queued", "x", "");
         assert_eq!(e.hold("", "", &x, "", false), Hold::default());
@@ -1225,7 +1178,7 @@ pub(super) mod tests {
         assert_eq!(waits(e.hold("b", "", "", "", false)), "after b|");
         // NEGATIVE CONTROL: the landing releases it.
         std::fs::remove_file(&a).unwrap();
-        done(&w, "a", "ok");
+        done(&w, "a", "ok", "");
         let mut e = Eval::new(&w);
         assert_eq!(e.hold("a", "", &phase, "", false), Hold::default());
     }

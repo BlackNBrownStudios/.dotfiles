@@ -10,6 +10,10 @@ The homes: the clock is agent-core `now`/`now_secs` and fleet-base `clock::since
 `days_from_civil` is agent-core's lib.rs; `stdout_of` is agent-core's cmd.rs and fleet-base's lib.rs (the same rule, the
 second with the test seam); `$HOME` is agent-core's `paths::home_or_empty` (`home_or_empty_string`) and `session::home`.
 A mtime read (`t.duration_since(UNIX_EPOCH)` on a file's time) is no clock read and is not matched.
+
+Test builders (epic ar-12361, P10): a hub-core fn that makes a queue `Item` from its default or from `parse` is
+hub-core's `queue/fixture.rs`, and a fleet `queue/` test that writes an item file's `slug: {slug}\n{head}` text is
+fleet's `queue/fixture.rs` (`item_file`). A helper that calls the fixture is fine; another crate's `Item` is listed.
 """
 import glob
 import os
@@ -26,16 +30,24 @@ CLOCK = re.compile(r'SystemTime\s*::\s*now\s*\(\s*\)\s*\.\s*duration_since\s*\(\
 DAYS = re.compile(r'\bfn\s+days_from_civil\b')
 STDOUT = re.compile(r'\bfn\s+stdout_of\b')
 HOME = re.compile(r'env\s*::\s*var(?:_os)?\s*\(\s*"HOME"\s*\)\s*\.\s*unwrap_or_default')
+QITEM = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*(?:crate\s*::\s*)?(?:queue\s*::\s*)?Item\s*\{\s*'
+                   r'(?:Item\s*\{[^{}]*\.\.\s*(?:Item|Default)\s*::\s*default\s*\(\s*\)|(?:crate\s*::\s*)?(?:queue\s*::\s*)?parse\s*\()')
+QFILE = re.compile(r'\bwrite\s*\([^;]*?"slug: \{slug\}\\n\{')
 
-# rule name, pattern, the files that may hold it, what to say
+# rule name, pattern, the files that may hold it, what to say, the subtree it reads (None: all of .local/src)
 RULES = (
     ('clock', CLOCK, {'agent-core/src/lib.rs', 'fleet-base/src/clock.rs'},
-     'a raw epoch read of the system clock: call agent_core::now / now_secs, or fleet_base::clock::since_epoch for a fraction'),
-    ('days_from_civil', DAYS, {'agent-core/src/lib.rs'}, 'a second days_from_civil: call agent_core::days_from_civil'),
+     'a raw epoch read of the system clock: call agent_core::now / now_secs, or fleet_base::clock::since_epoch for a fraction', None),
+    ('days_from_civil', DAYS, {'agent-core/src/lib.rs'}, 'a second days_from_civil: call agent_core::days_from_civil', None),
     ('stdout_of', STDOUT, {'agent-core/src/cmd.rs', 'fleet-base/src/lib.rs'},
-     'a second stdout_of: call fleet_base::stdout_of (agent_core::cmd::stdout_of below fleet-base), or name the other rule in the fn name'),
+     'a second stdout_of: call fleet_base::stdout_of (agent_core::cmd::stdout_of below fleet-base), or name the other rule in the fn name', None),
     ('home', HOME, {'agent-core/src/paths.rs'},
-     '$HOME read and emptied again: call agent_core::paths::home_or_empty or home_or_empty_string'),
+     '$HOME read and emptied again: call agent_core::paths::home_or_empty or home_or_empty_string', None),
+    # releases/page/flags.rs builds app_flags::Item, another type of that name.
+    ('queue-item', QITEM, {'hub-core/src/queue/fixture.rs', 'hub-core/src/releases/page/flags.rs'},
+     'a queue item builder of its own: build it with crate::queue::fixture::item (or parsed)', 'hub-core/src/'),
+    ('queue-item-file', QFILE, {'fleet/src/queue/fixture.rs'},
+     'an item file written by hand: write it with crate::queue::fixture::item_file (or item)', 'fleet/src/queue/'),
 )
 
 
@@ -46,10 +58,10 @@ def scan(root):
         rel = os.path.relpath(path, root)
         text = open(path, encoding='utf-8').read()
         code, words = rust_code(text)[:2]  # words: comments blanked, strings kept, for the HOME pattern
-        for name, pat, homes, why in RULES:
-            if rel in homes:
+        for name, pat, homes, why, scope in RULES:
+            if rel in homes or (scope and not rel.startswith(scope)):
                 continue
-            body = words if name == 'home' else code
+            body = words if name in ('home', 'queue-item-file') else code
             for m in pat.finditer(body):
                 hits.append(f'{path}:{body.count(chr(10), 0, m.start()) + 1}: {why}')
     return hits
@@ -57,28 +69,40 @@ def scan(root):
 
 def run_controls():
     """A clean tree passes, and each planted copy outside its home fails by name."""
+    lib = 'tool/src/lib.rs'
     plants = {
-        'clock': 'fn f() -> u64 { std::time::SystemTime::now()\n    .duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }\n',
-        'days_from_civil': 'fn days_from_civil(y: i64, m: i64, d: i64) -> i64 { y + m + d }\n',
-        'stdout_of': 'fn stdout_of(c: &mut Command) -> Option<String> { None }\n',
-        'home': 'fn h() -> String { std::env::var("HOME").unwrap_or_default() }\n',
+        'clock': (lib, 'fn f() -> u64 { std::time::SystemTime::now()\n    .duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }\n'),
+        'days_from_civil': (lib, 'fn days_from_civil(y: i64, m: i64, d: i64) -> i64 { y + m + d }\n'),
+        'stdout_of': (lib, 'fn stdout_of(c: &mut Command) -> Option<String> { None }\n'),
+        'home': (lib, 'fn h() -> String { std::env::var("HOME").unwrap_or_default() }\n'),
+        'queue-item': ('hub-core/src/x/tests.rs',
+                       'fn item(slug: &str) -> Item {\n    Item {\n        slug: slug.into(),\n        ..Item::default()\n    }\n}\n'),
+        'queue-item-file': ('fleet/src/queue/x.rs',
+                            'fn item(p: &Path, slug: &str, head: &str) {\n    write(p, &format!("slug: {slug}\\n{head}---\\nt\\n"));\n}\n'),
     }
     clean = ('// SystemTime::now().duration_since(UNIX_EPOCH) in a comment\n'
              'fn f(t: std::time::SystemTime) { t.duration_since(std::time::UNIX_EPOCH).ok(); }\n'
-             '// std::env::var("HOME").unwrap_or_default()\n')
+             '// std::env::var("HOME").unwrap_or_default()\n'
+             # a helper over the fixture builds no item of its own, and a done line is no item file
+             'fn held(slug: &str) -> Item {\n    Item {\n        tags: "x".into(),\n        ..item(slug, State::Queued)\n    }\n}\n'
+             'fn d(p: &Path, slug: &str) {\n    write(p, &format!("slug: {slug}\\nstatus: ok\\n---\\n"));\n}\n')
     bad = []
     with tempfile.TemporaryDirectory() as d:
-        os.makedirs(os.path.join(d, 'tool', 'src'))
-        with open(os.path.join(d, 'tool', 'src', 'lib.rs'), 'w') as f:
-            f.write(clean)
+        paths = sorted({rel for rel, _ in plants.values()})
+        for rel in paths:
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(d, rel), 'w') as f:
+                f.write(clean)
         if scan(d):
             bad.append(f'the clean tree failed: {scan(d)}')
-        for name, code in plants.items():
-            with open(os.path.join(d, 'tool', 'src', 'lib.rs'), 'w') as f:
+        for name, (rel, code) in plants.items():
+            with open(os.path.join(d, rel), 'w') as f:
                 f.write(clean + code)
             got = scan(d)
             if len(got) != 1:
                 bad.append(f'a planted {name} gave {got}')
+            with open(os.path.join(d, rel), 'w') as f:
+                f.write(clean)
     for b in bad:
         print(f'lint-helpers self-test: {b}', file=sys.stderr)
     return not bad

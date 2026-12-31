@@ -219,15 +219,12 @@ pub fn headline(i: &fleet_base::json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::item_file;
     use fleet_base::test_util::{write, Scratch};
 
+    /// Its body names a `slug:` too, which no header read may take.
     fn item(dir: &Path, rel: &str, slug: &str, extra: &str) -> PathBuf {
-        let p = dir.join(rel);
-        write(
-            &p,
-            &format!("slug: {slug}\n{extra}---\nthe task\nslug: not-a-header\n"),
-        );
-        p
+        item_file(&dir.join(rel), slug, extra, "the task\nslug: not-a-header")
     }
 
     #[test]

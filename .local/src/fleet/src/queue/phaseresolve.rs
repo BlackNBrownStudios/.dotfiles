@@ -412,6 +412,7 @@ pub(super) fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::super::cli::run;
+    use super::super::fixture::item_file;
     use fleet_base::test_util::{write, Scratch};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -482,15 +483,12 @@ mod tests {
             } else {
                 format!("after: {after}\n")
             };
-            let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
-            write(
-                &f,
-                &format!(
-                    "slug: {slug}\nproject: game\n{after}plan: {}\nphases: {phases}\nrow: game:ar-{num}\nqueued: 2026-12-06T10:00:00Z\n---\nphase\nafter: body\n",
-                    self.plan,
-                ),
+            let head = format!(
+                "project: game\n{after}plan: {}\nphases: {phases}\nrow: game:ar-{num}\nqueued: 2026-12-06T10:00:00Z\n",
+                self.plan,
             );
-            f
+            let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
+            item_file(&f, slug, &head, "phase\nafter: body")
         }
 
         fn field(&self, state: &str, slug: &str, k: &str) -> String {

@@ -551,6 +551,7 @@ pub(super) fn cancel_why(why: &str, ask: &str, quote: &str) -> String {
 mod tests {
     use super::super::cli::QueueCall;
     use super::super::cli::SWITCHES;
+    use super::super::fixture::item_file;
     use super::*;
     use fleet_base::test_util::{write, Scratch};
     use std::fs;
@@ -599,8 +600,7 @@ mod tests {
 
         fn item(&self, state: &str, slug: &str, head: &str, body: &str) -> String {
             let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
-            write(&f, &format!("slug: {slug}\n{head}---\n{body}\n"));
-            f.display().to_string()
+            item_file(&f, slug, head, body).display().to_string()
         }
 
         /// The exit of the op on `args` with the common flags, closed by `who`.

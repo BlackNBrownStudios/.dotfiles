@@ -156,7 +156,7 @@ pub fn held_tasks(w: &World, notes: &str, states: &[(&str, &str)]) -> Said {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queue::writers::fixture::{script, world};
+    use crate::queue::fixture::{script, world};
     use fleet_base::test_util::{write, Scratch};
     use std::path::Path;
 

@@ -84,8 +84,8 @@ impl Eval<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{item, world};
     use super::super::{gate, Eval, Hold};
+    use crate::queue::fixture::{done, item, world};
     use fleet_base::test_util::{write, Scratch};
 
     // ar-11105: a failed review closes its validate item ok with the PR still open.
@@ -93,12 +93,8 @@ mod tests {
     fn an_after_on_a_review_releases_only_once_the_reviewed_pr_merged() {
         let s = Scratch::new("hold-review");
         let w = world(&s);
-        let review = |slug: &str, head: &str| {
-            write(
-                &w.dir.join(format!("done/2026-12-01/1-1-{slug}.md")),
-                &format!("slug: {slug}\nstatus: ok\nverdict: fail\n{head}finished: 2026-12-01T00:00:00Z\n---\n"),
-            );
-        };
+        let review =
+            |slug: &str, head: &str| done(&w, slug, "ok", &format!("verdict: fail\n{head}"));
         review("v7", "tags: validate\nreview_pr: o/r#7\n");
         review("v8", "tags: validate\nreview_pr: o/r#8\n");
         review("v0", "tags: validate\n");

@@ -123,9 +123,9 @@ impl Eval<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{script, world};
     use super::super::{Hold, World};
     use super::*;
+    use crate::queue::fixture::{script, world};
     use fleet_base::test_util::{write, Scratch};
 
     const WHY: &str = "settings_answers.bats passes on main since run 9 (5e0ca856)";

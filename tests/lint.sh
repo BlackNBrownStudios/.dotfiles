@@ -732,7 +732,7 @@ rule_helpers() {
     echo "  Call the home the line names (tests/lint-helpers.py lists them). See tests/lint.sh rule 21." >&2
     rc=1
   else
-    echo "house-rules: every small helper (clock read, days_from_civil, stdout_of, empty HOME) is read from its home"
+    echo "house-rules: every small helper (clock read, days_from_civil, stdout_of, empty HOME, queue test item) is read from its home"
   fi
 }
 

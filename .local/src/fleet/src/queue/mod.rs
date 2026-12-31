@@ -26,6 +26,8 @@ pub mod close;
 pub mod closerows;
 pub mod epicplans;
 pub mod events;
+#[cfg(test)]
+pub(crate) mod fixture;
 pub mod front;
 pub mod gate;
 pub mod gateops;

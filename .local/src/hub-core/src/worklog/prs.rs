@@ -233,6 +233,7 @@ pub fn read(runner: &dyn Runner, daylog: &Path) -> Gathered {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::fixture::item;
     use crate::queue::State;
     use crate::table::View;
     use crate::worklog::{within, Window};
@@ -240,18 +241,6 @@ mod tests {
     use serde_json::json;
 
     const AT: &str = "2026-11-08T09:30:00Z";
-
-    fn item(state: State, project: &str, pr: &str) -> Item {
-        Item {
-            slug: "a".into(),
-            state,
-            project: project.into(),
-            item_text: "a".into(),
-            finished: (state == State::Done).then(|| AT.into()),
-            pr: Some(pr.into()),
-            ..Item::default()
-        }
-    }
 
     fn pr(repo: &str, n: u32) -> Value {
         json!({"repo": repo, "project": repo, "number": n, "title": format!("fix(x): pr {n}"),
@@ -271,7 +260,15 @@ mod tests {
     #[test]
     fn an_item_claims_its_pr_and_a_pr_nobody_claims_gets_its_own_row() {
         let days = merged(&[pr(".dotfiles", 7), pr(".dotfiles", 8)]);
-        let g = gather(&[item(State::Done, "p", "kb/.DOTFILES#7")], &days, &Utc);
+        let g = gather(
+            &[item("a", State::Done)
+                .project("p")
+                .text("a")
+                .finished(AT)
+                .pr("kb/.DOTFILES#7")],
+            &days,
+            &Utc,
+        );
         assert_eq!(g.rows.len(), 2);
         let r = &g.rows[1];
         assert_eq!(r.pr_ref.as_deref(), Some(".dotfiles#8"));
@@ -281,32 +278,66 @@ mod tests {
             g.reach.unwrap().full(),
             "queue items from 2026-11-08, merged PRs from 2026-11-08"
         );
-        let live = item(State::Review, "p", "Kb/.dotfiles#7");
+        let live = item("a", State::Review)
+            .project("p")
+            .text("a")
+            .pr("Kb/.dotfiles#7");
         assert_eq!(lone(&[live], &days), [".dotfiles#8"], "a live one claims");
     }
 
     #[test]
     fn a_short_pr_name_claims_only_the_one_pr_it_can_mean() {
         let both = merged(&[pr("other", 7), pr(".mine", 7)]);
-        let claims = |project: &str, word: &str| lone(&[item(State::Done, project, word)], &both);
+        let claims = |project: &str, word: &str| {
+            lone(
+                &[item("a", State::Done)
+                    .project(project)
+                    .text("a")
+                    .finished(AT)
+                    .pr(word)],
+                &both,
+            )
+        };
         assert_eq!(claims("other", "7"), [".mine#7"], "its own project's");
         assert_eq!(claims("nobody", "mine#7"), ["other#7"], "a legacy name");
         assert_eq!(claims("nobody", "7").len(), 2, "two it could mean");
         let one = merged(&[pr("only", 7)]);
-        assert!(lone(&[item(State::Done, "nobody", "7")], &one).is_empty());
+        assert!(lone(
+            &[item("a", State::Done)
+                .project("nobody")
+                .text("a")
+                .finished(AT)
+                .pr("7")],
+            &one
+        )
+        .is_empty());
     }
 
     #[test]
     fn a_repo_that_changed_owner_is_still_claimed_unless_two_could_be_meant() {
         let days = merged(&[pr(".dotfiles", 7)]);
         for word in ["old/.dotfiles#7", "https://github.com/Old/.dotfiles/pull/7"] {
-            let one = [item(State::Done, "p", word)];
+            let one = [item("a", State::Done)
+                .project("p")
+                .text("a")
+                .finished(AT)
+                .pr(word)];
             assert!(lone(&one, &days).is_empty(), "{word}");
         }
         let mut other = pr(".dotfiles", 7);
         other["url"] = json!("https://github.com/Third/.dotfiles/pull/7");
         let two = merged(&[pr(".dotfiles", 7), other]);
-        let left = |word: &str| lone(&[item(State::Done, "p", word)], &two).len();
+        let left = |word: &str| {
+            lone(
+                &[item("a", State::Done)
+                    .project("p")
+                    .text("a")
+                    .finished(AT)
+                    .pr(word)],
+                &two,
+            )
+            .len()
+        };
         assert_eq!(left("old/.dotfiles#7"), 2, "it could mean either");
         assert_eq!(left("third/.dotfiles#7"), 1, "an exact name is that one");
     }
@@ -317,7 +348,14 @@ mod tests {
         mine["by"] = json!("a");
         let mut gone = pr("r", 2);
         gone["by"] = json!("an-item-not-listed");
-        let left = lone(&[item(State::Done, "p", "")], &merged(&[mine, gone]));
+        let left = lone(
+            &[item("a", State::Done)
+                .project("p")
+                .text("a")
+                .finished(AT)
+                .pr("")],
+            &merged(&[mine, gone]),
+        );
         assert_eq!(left, ["r#2"]);
     }
 
