@@ -11,6 +11,7 @@ use fleet_base::json::{self, Value};
 use fleet_base::kept::Call;
 use fleet_store::planlinks::{Commands, Feeds};
 use fleet_store::queue::moveverbs::Ends;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,7 +24,8 @@ pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is mis
 /// TMPDIR inside the unit's RuntimeDirectory, which systemd removes with the unit (ar-8416), and
 /// nothing a start was told (START_*): a new server hands its env to every later pane. The pass's
 /// ssh bound reaches only a `--host` call, whose ssh is the one a wedged worker hangs. Rust opens
-/// every file close-on-exec, so no lock descriptor of this process goes with it.
+/// every file close-on-exec, and every descriptor above stderr this process was handed (a caller's
+/// `exec 7>lock`) is marked close-on-exec in the child before it execs, so no lock goes with it.
 pub(crate) fn no_inherit(argv: &[&str]) -> Command {
     let mut cmd = match fleet_base::env_set("INVOCATION_ID") {
         Some(_) => {
@@ -59,7 +61,40 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
         }
         cmd.env_remove("RUNTIME_DIRECTORY");
     }
+    // SAFETY: the hook makes only async-signal-safe calls and allocates nothing, as a pre_exec hook
+    // between fork and exec must.
+    unsafe {
+        cmd.pre_exec(|| {
+            cloexec_from(3);
+            Ok(())
+        });
+    }
     cmd
+}
+
+/// Marks every descriptor from `first` up close-on-exec: one close_range call on Linux.
+#[cfg(target_os = "linux")]
+unsafe fn cloexec_from(first: u32) {
+    extern "C" {
+        fn close_range(first: u32, last: u32, flags: i32) -> i32;
+    }
+    const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
+    close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC);
+}
+
+/// Marks every descriptor from `first` up close-on-exec: macOS has no close_range, so fcntl on each
+/// descriptor under the table size.
+#[cfg(not(target_os = "linux"))]
+unsafe fn cloexec_from(first: u32) {
+    extern "C" {
+        fn getdtablesize() -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    const F_SETFD: i32 = 2; // mechanism: POSIX fcntl.h
+    const FD_CLOEXEC: i32 = 1; // mechanism: POSIX fcntl.h
+    for fd in first as i32..getdtablesize() {
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
 }
 
 fn under_home(rel: &str) -> String {
@@ -209,6 +244,34 @@ pub fn quiet(words: &[&str]) -> i32 {
     .code
 }
 
+/// `notes ptask <board> --owner agent retire --origin fleet-dispatch --within <within> --keep <keep...>`, with
+/// `--dry-run` when `dry`: closes each open row of ours whose cause is under `within` and not kept.
+pub fn retire_words<'a>(
+    board: &'a str,
+    within: &'a str,
+    keep: &'a [String],
+    dry: bool,
+) -> Vec<&'a str> {
+    let mut w = vec![
+        "notes",
+        "ptask",
+        board,
+        "--owner",
+        "agent",
+        "retire",
+        "--origin",
+        "fleet-dispatch",
+        "--within",
+        within,
+        "--keep",
+    ];
+    w.extend(keep.iter().map(String::as_str));
+    if dry {
+        w.push("--dry-run");
+    }
+    w
+}
+
 /// `words`: the child's exit, what it prints shown.
 pub fn shown(words: &[&str]) -> i32 {
     let r = run(words, &Opt::default());
@@ -217,6 +280,14 @@ pub fn shown(words: &[&str]) -> i32 {
         let _ = std::io::stdout().write_all(r.out.as_bytes());
     }
     r.code
+}
+
+/// This fleet-dispatch's own file, to run one of its store ops in a child, as the bash ran
+/// `$SPLIT_BIN/fleet-dispatch`: a sandbox (CI's, a test's) has none on PATH, and a stowed one may be
+/// another build. The PATH copy only once a deploy removed this one.
+pub fn own_tool() -> String {
+    fleet_base::checkout::own_exe()
+        .map_or_else(|_| TOOL.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 /// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the

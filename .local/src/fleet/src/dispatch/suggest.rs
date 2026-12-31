@@ -194,13 +194,10 @@ impl Facts {
             .filter(|t| triage_files::route_of(&table, t) == Some("agent"))
             .map(str::to_string)
             .collect();
-        let spent = var("TRIAGE_SPENT_FILE");
-        let spent = triage_files::fresh(
-            Path::new(&spent),
-            triage_files::SPENT_STALE_MIN,
-            SystemTime::now(),
-        )
-        .unwrap_or_default();
+        // lib/triage-routes.sh's default, which the bash entry sourced for its walks.
+        let spent = agent_core::paths::state_dir("TRIAGE_SPENT_FILE", "agentctl/triage-spent");
+        let spent = triage_files::fresh(&spent, triage_files::SPENT_STALE_MIN, SystemTime::now())
+            .unwrap_or_default();
         let facts = Facts {
             sig: verbs::sig()?,
             rules: crate::judge::rules(&verbs::judge_files()?.0),
@@ -340,7 +337,7 @@ fn spent_on<'a>(spent: &'a str, title: &str) -> Option<&'a str> {
     })
 }
 
-/// RANK_JQ's `rank`: what the human asked for, sprint, cleanup, then an idle pool within a million
+/// The pass's rank: what the human asked for, sprint, cleanup, then an idle pool within a million
 /// of the feed's rank, the feed's rank, worker, kind and stage, then a tier-3 row's own order.
 pub(super) fn rank(rows: Vec<Value>) -> Vec<Value> {
     let pools = rows.iter().any(|r| !field(r, "pool_idle").is_empty());
@@ -440,5 +437,30 @@ mod tests {
         ));
         let keys: Vec<&str> = ranked.iter().map(|r| field(r, "key")).collect();
         assert_eq!(keys, ["asked", "idle", "busy", "late"]);
+    }
+
+    #[test]
+    fn a_requested_row_goes_first_then_cleanup_then_the_feed_rank() {
+        let ranked = rank(rows(
+            r#"{"key":"urgent","cleanup":1,"frank":3000001}
+               {"key":"lookalike","cleanup":1,"frank":3010001}
+               {"key":"due","cleanup":1,"frank":1010001}
+               {"key":"cleanup","cleanup":0,"frank":3020001}
+               {"key":"asked","req":0,"cleanup":1,"frank":3020000}"#,
+        ));
+        let keys: Vec<&str> = ranked.iter().map(|r| field(r, "key")).collect();
+        assert_eq!(keys, ["asked", "cleanup", "due", "urgent", "lookalike"]);
+    }
+
+    #[test]
+    fn at_one_feed_rank_the_worker_orders_then_the_stage() {
+        let ranked = rank(rows(
+            r#"{"key":"alpha-urgent","wrank":1,"frank":21000000,"stage":"alpha"}
+               {"key":"beta-high","wrank":1,"frank":21000000,"stage":"beta"}
+               {"key":"prod-high","wrank":1,"frank":21000000,"stage":"prod"}
+               {"key":"asked","wrank":0,"frank":21000000,"stage":"alpha"}"#,
+        ));
+        let keys: Vec<&str> = ranked.iter().map(|r| field(r, "key")).collect();
+        assert_eq!(keys, ["asked", "prod-high", "beta-high", "alpha-urgent"]);
     }
 }

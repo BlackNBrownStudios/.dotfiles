@@ -112,6 +112,7 @@ fn settings_sweep(runs: &Path) {
 /// Build the srt settings once, before the run: the profile's, plus agy's binary, its state dir
 /// (the login) and the jail's tmp. A missing srt tool or agy refuses.
 pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
+    // set-by: a test or a hand run names another agy runs file
     let runs = fleet_base::env_set("AGY_RUNS")
         .map(PathBuf::from)
         .or_else(|| {

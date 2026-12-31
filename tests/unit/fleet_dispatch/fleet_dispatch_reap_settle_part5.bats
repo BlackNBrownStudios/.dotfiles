@@ -216,6 +216,7 @@ load 'common'
   f=$(qitem queued paused-gone)
   [ -n "$f" ] || fail "the paused item did not go back to the queue: $(ls -R "$AGENT_QUEUE_DIR")"
   assert_equal "$(qfield "$f" takeover_tries)" 1
+  assert_equal "$(qfield "$f" requeue_cause)" paused
   [ -n "$(qitem running paused-live)" ] || fail "an item on a live session left running"
   # The dispatch hold is a pause too.
   started_item dispatch-gone lab:game-agent-3

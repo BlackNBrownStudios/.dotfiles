@@ -32,7 +32,7 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 3] = ["fleet-bench", "fleet-dispatch", "fleet-triage"];
+const TOOLS: [&str; 2] = ["fleet-bench", "fleet-triage"];
 
 /// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs): fleet-sessions and agent-land have no bash to export them.
 const PR_CI: [(&str, &str); 3] = [

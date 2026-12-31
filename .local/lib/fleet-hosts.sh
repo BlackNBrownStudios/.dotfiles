@@ -40,7 +40,7 @@ _fh_core() {
     echo "fleet-hosts: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2
     return 127
   }
-  # The ssh path reads these from its environment: a caller's unexported copy (a `local`, fleet_ssh_bound's) reaches it too.
+  # The ssh path reads these from its environment: a caller's unexported copy reaches it too.
   local -a pass=()
   local v
   for v in FLEET_HOSTS_JSON FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR FLEET_SSH_STDIN FLEET_SSH_TTY; do
@@ -49,10 +49,6 @@ _fh_core() {
   env "${pass[@]}" FLEET_INVENTORY="${FLEET_INVENTORY-}" FLEET_HOSTS_GROUP="$FLEET_HOSTS_GROUP" FLEET_FETCH_SECS="$FLEET_FETCH_SECS" \
     FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_HOST="$FLEET_HOST" agent-core hosts "$@"
 }
-
-# fleet_inventory -> where the roster is read from: FLEET_INVENTORY, else
-# "<checkout> <ref>:ansible/inventory.yml".
-fleet_inventory() { _fh_core inventory; }
 
 # fleet_roster_fetch: fetch that ref alone; rc 1, said on stderr, when it fails, and the roster stays
 # as last fetched.
@@ -77,29 +73,6 @@ fleet_cap_hosts() { _fh_core cap; }
 fleet_ci_only_hosts() { _fh_core ci-only; }
 
 
-# fleet_lease_here [--lease L] -- rc 0 unless another machine holds the lease (`fleet-lease held` exit 1): this
-# machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. For a
-# verb that answers on the holder and must not answer from a stale copy elsewhere (fleet-dispatch reads_here,
-# fleet-sessions held.rs on_worker); a read of "this machine holds it" is `fleet-lease held` rc 0, a different question.
-# FLEET_LEASE names the command (a test's stub).
-fleet_lease_here() {
-  local rc=0
-  "${FLEET_LEASE:-fleet-lease}" held "$@" >/dev/null 2>&1 || rc=$?
-  [ "$rc" != 1 ]
-}
-
-# fleet_ssh_why <host> <stderr> -> one line naming why a fleet_host_run to <host> that exited 255 failed,
-# read from what it wrote on stderr; rc 0 for a fault on this machine's side (no ssh-agent, a refused
-# key, an unknown host key, a roster address it does not resolve), rc 1 for a host down, slow, not on
-# the roster, or a failure no ssh line explains, rc 127 with no agent-core. The one reader of ssh's failure text: fleet-node
-# peer_reach names only the rc-0 kind, fleet-dispatch holder_hop names any.
-fleet_ssh_why() {
-  local rc=0
-  _fh_core ssh-why "$1" "$2" || rc=$?
-  [ "$rc" != 127 ] || printf '%s failed over ssh, and with no agent-core here nothing read why\n' "$1"
-  return "$rc"
-}
-
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
 fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/null | grep -m1 .; }
 
@@ -107,7 +80,7 @@ fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/nul
 # ~/.local/bin first on PATH and a UTF-8 LANG when the worker set none; the command's own exit code comes back, 255
 # being ssh's (an unreachable host or a refused key). stdin goes through only with FLEET_SSH_STDIN=1: a remote command
 # in a `while read` loop must not eat the loop's input. A call naming this machine ($FLEET_HOST) runs here, never over
-# ssh. FLEET_SSH_DEADLINE and FLEET_SSH_WEDGED_DIR: fleet_ssh_bound below. The roster is read once per shell
+# ssh. FLEET_SSH_DEADLINE and FLEET_SSH_WEDGED_DIR: host_ssh.rs. The roster is read once per shell
 # (fleet_hosts) and handed to the call, which is host_ssh.rs's.
 fleet_host_run() { fleet_hosts >/dev/null; _fh_core run "$@"; }
 
@@ -174,18 +147,5 @@ fleet_panel_row() {
 # _fh_ssh <dest> [ssh options...] -- <command> [args...] -- the one ssh call to a dest (host_ssh.rs `ssh`): fleet_host_run's
 # call, for a caller that has the dest and port (fleet-assess probes a host that is no worker).
 _fh_ssh() { _fh_core ssh "$@"; }
-
-# fleet_ssh_bound <secs> -- give this process and every child a FLEET_SSH_DEADLINE of <secs> and a wedged
-# dir of their own (host_ssh.rs), each unless the caller set it, as fleet-state.service does. The dir goes at
-# exit. For a tool that calls the workers unattended and must return: fleet-dispatch run, kick, hosts and
-# record ran with no deadline outside fleet-state's tick and hung on a wedged worker (ar-8767).
-fleet_ssh_bound() {
-  : "${FLEET_SSH_DEADLINE:=$1}"
-  export FLEET_SSH_DEADLINE
-  [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || return 0
-  FLEET_SSH_WEDGED_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fleet-ssh-wedged.XXXXXX") || { unset FLEET_SSH_WEDGED_DIR; return 0; }
-  export FLEET_SSH_WEDGED_DIR
-  trap 'rm -rf "$FLEET_SSH_WEDGED_DIR"' EXIT
-}
 
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

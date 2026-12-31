@@ -491,7 +491,7 @@ fn md_files(dir: &str) -> Vec<PathBuf> {
 }
 
 /// The stage ladder: LAB_STAGES, else `notes projects --stages` (lab-feed.sh `lab_stages`).
-fn ladder_text() -> String {
+pub(crate) fn ladder_text() -> String {
     fleet_base::env_set("LAB_STAGES").unwrap_or_else(notes_stages)
 }
 

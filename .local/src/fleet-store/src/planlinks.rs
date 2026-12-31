@@ -123,13 +123,14 @@ fn dispatch_record(env: &str, name: &str) -> String {
 }
 
 /// reconcile_plans' filing record.
-fn filed() -> String {
+pub(crate) fn filed() -> String {
+    // set-by: a test or a hand run names another filing record
     dispatch_record("PLANS_FILED", "plans-filed")
 }
 
 /// reconcile_plans' failure notes: a file per plan, named for it, holding `<epoch>\t<why>` of its last
 /// filing that failed or was held; a filing removes it.
-fn unfiled_dir() -> String {
+pub(crate) fn unfiled_dir() -> String {
     agent_core::store::dispatch_dir()
         .join("plans-unfiled")
         .display()
@@ -189,7 +190,7 @@ pub(crate) fn slurp(text: &str, what: &str) -> Option<Vec<Value>> {
         .ok()
 }
 
-fn epoch_field(v: &Value) -> f64 {
+pub fn epoch_field(v: &Value) -> f64 {
     v.at("epoch").as_f64().unwrap_or(0.0)
 }
 

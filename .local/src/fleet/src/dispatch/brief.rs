@@ -25,6 +25,7 @@ use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
 use fleet_store::board_keys::{key_watch, WATCH_KEY_ERE};
+use fleet_store::dispatch_conf::Conf;
 use fleet_store::queue::setlink::ref_id;
 use fleet_store::row_tags::human_approves;
 use std::path::Path;
@@ -514,6 +515,7 @@ pub(super) fn item_brief(
         map: &map,
         tries,
         threads,
+        cleanup: Conf::load()?.need("DISPATCH_CLEANUP_PROJECTS")?,
     };
     Ok(s.brief()?.join("\n"))
 }
@@ -529,6 +531,8 @@ struct Start<'a> {
     tries: &'a str,
     /// Codex's sessions dir, where a resumable thread keeps its rollout.
     threads: &'a Path,
+    /// The conf's DISPATCH_CLEANUP_PROJECTS, which the item's tier reads.
+    cleanup: String,
 }
 
 impl Start<'_> {
@@ -773,8 +777,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = fleet_base::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
-        reads::item_tier(self.it, &cleanup) == 3
+        reads::item_tier(self.it, &self.cleanup) == 3
     }
 
     fn shape(&self) -> Result<Shape, String> {
@@ -1016,6 +1019,7 @@ mod tests {
             map: &map,
             tries: "2",
             threads: Path::new("/nonexistent"),
+            cleanup: String::new(),
         };
         f(&s).join("\n")
     }

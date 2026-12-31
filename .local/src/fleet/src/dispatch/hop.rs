@@ -22,7 +22,7 @@ pub(super) fn holder_hop(verb: &str, args: &[String]) -> i32 {
     let host = holder.out.trim();
     if !holder.ok() || host.is_empty() || host == hosts::this_host() {
         say(sys::TOOL, &format!("{verb}: no fleet lease holder known (fleet-lease status), so its numbers cannot be read"));
-        return 2;
+        return unowned_last(verb);
     }
     let bin = hosts::host_run();
     let mut words = vec![&*bin, host, "env", "FLEET_DISPATCH_HOP=1", sys::TOOL, verb];
@@ -47,5 +47,22 @@ pub(super) fn holder_hop(verb: &str, args: &[String]) -> i32 {
     emit(format!(
         "unreadable: {verb} answers on the fleet lease holder, and {why} (rc 255)"
     ));
+    unowned_last(verb)
+}
+
+/// A row-state read the holder could not answer adds the last pass's count from the holder's synced KPI log (store
+/// unowned-last), still exit 2: a worker with no ssh to the holder had no count at all (verify-ar-4364, ar-9268).
+fn unowned_last(verb: &str) -> i32 {
+    if verb == "row-state" {
+        // The entry pass's UNOWNED_LOG (entry.rs entry_pass), which the pass writes and the sync carries.
+        let log = sys::dir().join("unowned.jsonl").display().to_string();
+        match crate::dispatch_constants::output(Some("DISPATCH_STARVED_MIN")) {
+            Ok(min) => {
+                let args = ["unowned-last", "--file", &log, "--stale", &min];
+                fleet_base::call::put(&super::restorepull::store(&args, "", &[]).out);
+            }
+            Err(e) => say(sys::TOOL, &e),
+        }
+    }
     2
 }

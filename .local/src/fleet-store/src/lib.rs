@@ -13,6 +13,7 @@ pub mod lane_runs;
 pub mod links_rules;
 pub mod machine;
 pub mod planlinks;
+pub mod planphase;
 pub mod planrules;
 pub mod plans;
 pub mod proof;
