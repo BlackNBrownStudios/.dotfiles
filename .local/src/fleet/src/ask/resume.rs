@@ -256,7 +256,7 @@ fn detach_words(
             id.into(),
         ]),
         None => {
-            let exe = crate::front::own_exe()
+            let exe = fleet_base::checkout::own_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| TOOL.into());
             words.extend([
