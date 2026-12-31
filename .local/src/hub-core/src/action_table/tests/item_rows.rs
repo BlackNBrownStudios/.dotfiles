@@ -16,12 +16,12 @@ fn each_item_row_runs_its_agent_queue_verb_after_a_confirm() {
         (
             "item-return",
             &[("target", "a-1"), ("why", "not now")],
-            "agent-queue return a-1 --why not now",
+            "agent-queue return a-1 --class hand --why not now",
         ),
         (
             "item-requeue",
             &[("target", "a-1")],
-            "agent-queue move a-1 queued --if review",
+            "agent-queue move a-1 queued --cause hand --if review",
         ),
         (
             "item-reopen",
