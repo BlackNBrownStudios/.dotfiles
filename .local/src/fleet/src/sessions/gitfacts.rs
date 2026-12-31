@@ -413,12 +413,15 @@ impl Pr {
     /// The held cell: the head branch of an open PR that holds HEAD but is not this session's, else
     /// `-`. A PR is the session's when it owns it (`own`: its items record it or its transcript
     /// opened or merged it, `proof::own_prs`) or its head branch is the checkout's `branch` or
-    /// `up`stream. Phase sessions that push to one shared branch all sit inside its PR, and its red
+    /// `up`stream, or its head commit is `head`: a reused slot branch pushes its HEAD out under
+    /// another name (2026-11-07 agent-20 as #1500), so the session that pushed the PR's head keeps it.
+    /// Phase sessions that push to one shared branch all sit inside its PR, and its red
     /// or conflict is the head-branch owner's alone (ar-12625: dotfiles #7589, 2026-12-30, STALLED
     /// agent-32, -36, -38 and cachyos agent-33 whose parts were done).
-    fn held(&self, branch: &str, up: &str, own: &str) -> String {
+    fn held(&self, branch: &str, up: &str, head: &str, own: &str) -> String {
         let mine = self.state != "OPEN"
             || self.branch.is_empty()
+            || (!head.is_empty() && self.oid == head)
             || self.branch == branch
             || (!up.is_empty() && self.branch == up)
             || own.split_whitespace().any(|n| n == self.number);
@@ -520,7 +523,12 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
         dash(&branch),
         sync_facts(d, &base),
         dash(&pr.oid),
-        pr.held(&branch, &upstream(d), c.own),
+        pr.held(
+            &branch,
+            &upstream(d),
+            &remote::git(d, &["rev-parse", "HEAD"]).unwrap_or_default(),
+            c.own
+        ),
         dirty_names(&paths)
     )
 }
@@ -651,7 +659,7 @@ pub fn worker_git_facts(p: &Pass, row: &str, clone: &str, own: &str) -> String {
         dash(&ci),
         u8::from(inpr),
         dash(&pr.oid),
-        pr.held(branch, up, own),
+        pr.held(branch, up, head, own),
         dirty_names(&paths)
     )
 }
@@ -1123,6 +1131,14 @@ mod tests {
         assert_eq!(held("slot", "", "2"), "2 -");
         assert_eq!(held("feat-mid", "", ""), "2 -");
         assert_eq!(held("slot", "feat-mid", ""), "2 -");
+        // A HEAD that is the PR's head was pushed out from here under another name: it is the session's.
+        let row = format!(
+            r#"{{"host":"w1","git":{{"in":1,"origin":"https://github.com/o/r.git","branch":"slot","head":"{}","upstream":"","unpushed":0,"ahead":2,"dirty":[]}}}}"#,
+            s.shas[1]
+        );
+        let out = worker_git_facts(&p, &row, &s.dir, "");
+        let w: Vec<&str> = out.split(' ').collect();
+        assert_eq!(format!("{} {}", w[3], w[12]), "2 -");
     }
 
     /// The bare repos `gh.git` (the GitHub mirror) and `fj.git` (Forgejo), and `wt` cloned from the
