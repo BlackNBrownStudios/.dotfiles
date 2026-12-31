@@ -148,12 +148,13 @@ fn comment_author(by: &str, tty: bool) -> Result<String, String> {
     }
 }
 
+const COMMENT_USAGE: &str = "usage: agent-queue comment <slug> [--by <author>] [text...]";
+
 /// comment's call: its slug, --by and the words of its text.
 fn comment_args(args: &[String]) -> Result<(String, String, Vec<String>), String> {
-    const USAGE: &str = "usage: agent-queue comment <slug> [--by <author>] [text...]";
     let (slug, mut rest) = match args.split_first() {
         Some((s, r)) if !s.is_empty() => (s.clone(), r),
-        _ => return Err(USAGE.into()),
+        _ => return Err(COMMENT_USAGE.into()),
     };
     let mut by = String::new();
     while let Some(a) = rest.first() {
@@ -170,7 +171,7 @@ fn comment_args(args: &[String]) -> Result<(String, String, Vec<String>), String
                 rest = &rest[1..];
                 break;
             }
-            x if x.starts_with('-') => return Err(USAGE.into()),
+            x if x.starts_with('-') => return Err(COMMENT_USAGE.into()),
             _ => break,
         }
     }
@@ -202,6 +203,10 @@ fn with_comment(text: &str, line: &str) -> String {
 /// done item is refused: its run is over. A session's --by is refused; with no session or item, --by
 /// names the author, and only at a terminal (stderr a tty) is it `human` by default.
 pub fn comment(args: &[String]) -> i32 {
+    if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
+        println!("{COMMENT_USAGE}");
+        return 0;
+    }
     let (slug, by, words) = match comment_args(args) {
         Ok(a) => a,
         Err(e) => return die(e),
@@ -468,6 +473,13 @@ mod tests {
         assert!(a(&["c", "--nope"]).is_err());
         assert_eq!(a(&["c", "--by"]).unwrap_err(), "--by needs an author");
         assert!(a(&[]).is_err());
+    }
+
+    #[test]
+    fn comment_help_prints_usage_without_reading_stdin() {
+        for flag in ["--help", "-h"] {
+            assert_eq!(comment(&[flag.to_string()]), 0);
+        }
     }
 
     #[test]
