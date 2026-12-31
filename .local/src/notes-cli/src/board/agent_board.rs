@@ -256,8 +256,8 @@ mod tests {
         assert_eq!(b.open, 5, "dm-4 is started");
         assert_eq!(
             b.words().unwrap(),
-            "2 next, 1 planned, 1 scheduled, 1 human, 1 started",
-            "a row filed since the pass is ready, one behind a cancelled question is blocked"
+            "1 next, 1 planned, 1 scheduled, 1 human, 1 unsorted, 1 started",
+            "a row filed since the pass is unsorted, one behind a cancelled question is blocked"
         );
         let t = totals_of(&rows, &projects);
         assert_eq!(
@@ -267,7 +267,12 @@ mod tests {
         );
         let sorted = b.sorted.unwrap();
         assert_eq!(
-            sorted.next + sorted.planned + sorted.scheduled + sorted.human + sorted.stuck,
+            sorted.next
+                + sorted.planned
+                + sorted.scheduled
+                + sorted.human
+                + sorted.stuck
+                + sorted.unsorted,
             t.agent,
             "the open groups add up to the open rows, the waiting one among them"
         );
