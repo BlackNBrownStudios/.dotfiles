@@ -19,7 +19,8 @@ Denied: `ssh <worker>` or `fleet-host-run <worker>` whose remote command, walked
 that compiles, outside build-run; the workers are the roster's, `agent-core hosts list`. Also denied: the
 same build run here, when this host's user slice has a memory limit (build_slice in build-scope.sh, which
 BUILD_CGROUP points elsewhere for tests), since every session here shares that limit. Allowed: any other
-command, a build of a repo with no Rust CI on a host with no slice limit (the workstation), a remote host that is not a worker. Not
+command, a build of a repo with no Rust CI on a host with no slice limit (the workstation), a remote host that is not a worker.
+A build-run in front of `ssh <worker>` counts for nothing: it caps the local ssh client, not the build. Not
 covered: a build inside a script file or a heredoc sent to `ssh <worker> bash -s`, a script that runs cargo
 itself (`tests/rust.sh`), and a command built by a variable or $(...).
 Fail-open: any error allows the command.
@@ -172,7 +173,9 @@ def remote_build(head, argv, env, cwd):
 
 def ssh_build(head, argv, env, cwd):
     """The deny reason for one simple command on this machine, or None."""
-    if head in WRAPPERS:
+    # build-run here caps only the ssh client, never the remote build: `build-run ssh hp-victus "cargo test"` ran
+    # uncapped in an ssh login and the kernel OOM-killed its rustc at 4.8 GiB (2026-12-29 23:02, hc-2448).
+    if head in WRAPPERS or head == "build-run":
         return FORGE.reason(shlex.join(wrapped(argv)), cwd, ssh_build)
     if head == "ssh":
         host, rest = hooklib.load("host-power-guard").ssh_target(argv)
