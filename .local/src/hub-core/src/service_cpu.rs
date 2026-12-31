@@ -1,6 +1,6 @@
 //! The Costs tab's CPU block: each `queue-baseline cpu --record` run in the perf store's
 //! `cpu.jsonl`, one row per run and service, with its cores (CPU seconds over the run's window) and the
-//! change against the oldest run of the same service, the P2 baseline of epic ar-8003.
+//! change against the oldest run of the same service, the P2 baseline.
 //! queue-baseline is the one writer; this words the rows, so the hub TUI and agent-web print the
 //! same block.
 
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::display::Shown;
 use crate::table::{Keys, Row, Summary, Val};
 
-/// The service the headline names: agent-web, whose queue read P10 moved in process.
+/// The service the headline names: agent-web, whose queue read runs in process.
 pub const HEAD_UNIT: &str = "agent-web.service";
 
 /// One service in one run: its stopped runs in the window plus the instance still running.

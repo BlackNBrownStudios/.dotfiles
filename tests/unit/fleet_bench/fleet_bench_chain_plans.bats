@@ -51,7 +51,7 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
-@test "chain: plans_unqueued leaves out a plan an open row or a filing record carries; a record of other phases carries none (ar-6523)" {
+@test "chain: plans_unqueued leaves out a plan an open row carries, and counts one only an old filing record covers (ar-6523, ar-12389 P11)" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   for p in rowed filed partial; do
@@ -73,7 +73,11 @@ bats_require_minimum_version 1.5.0
   printf '%s\t2,3\n%s\t2\n' "$HOME/.claude/plans/filed.md" "$HOME/.claude/plans/partial.md" > "$FLEET_DISPATCH_DIR/plans-filed"
   BENCH_BOARD_CMD=plan-board run "$SUBJECT" chain --json
   assert_success
-  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 1
+  # rowed is carried by its open row; filed (record only) and partial (phase 3 unfiled) both count
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 2
+  BENCH_BOARD_CMD=plan-board run "$SUBJECT" chain
+  assert_line --partial "plans_unqueued: filed.md (game, approved $(date +%F)): filed once, but no live task, row or session holds it now"
+  refute_output --partial 'rowed.md'
   # a board that cannot be read carries nothing it can show: unreadable, not 3
   BENCH_BOARD_CMD=false run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null

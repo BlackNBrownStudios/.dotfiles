@@ -1,4 +1,4 @@
-//! Needs you counts every open ask once: Question, Decide or Parked (ar-8187).
+//! Needs you counts every open ask once: Question, Decide or Parked.
 use super::*;
 use serde_json::json;
 
