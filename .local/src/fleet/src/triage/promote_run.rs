@@ -22,7 +22,7 @@ use crate::bench::native::{self, conf};
 use crate::bench::{sources_read, triage};
 use crate::queue::order::strip_nl;
 use crate::triage_files::tab_read;
-use fleet_base::call::{say, Call};
+use fleet_base::call::{say, Call, Input};
 use fleet_base::json::{self, Value};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
@@ -51,7 +51,7 @@ const PROVES_KEYS: &str =
     "slug,state,status,tags,queued,finished,merged,outcome,proves_at,proves_run";
 
 /// One pass's settings and reads.
-struct Pass {
+pub(super) struct Pass {
     set: Set,
     items_cmd: Vec<String>,
     /// TRIAGE_NOTIFY_CMD and TRIAGE_PROMOTE_CMD, split.
@@ -69,28 +69,35 @@ struct Pass {
     trip_read: RefCell<Option<(i64, Rc<Value>)>>,
 }
 
-impl Pass {
-    fn read() -> Result<Pass, String> {
-        let snap = match fleet_base::var("TRIAGE_LOG_READ").as_str() {
-            "" => None,
-            // The pass's one log read comes on a file (triage_promote's fd 3), never in the
-            // environment: a day of error lines can pass the 128 KB cap on one env string.
-            "1" => {
-                let path = fleet_base::var("TRIAGE_LOG_FILE");
-                if path.is_empty() {
-                    return Err("TRIAGE_LOG_READ is 1 but TRIAGE_LOG_FILE is unset".into());
-                }
-                let bytes = std::fs::read(&path)
-                    .map_err(|e| format!("cannot read the pass's log lines at {path}: {e}"))?;
-                Some(Some(
-                    match String::from_utf8_lossy(&bytes).trim_end_matches('\n') {
-                        "" => String::new(),
-                        t => format!("{t}\n"),
-                    },
-                ))
+/// The op front's log read: TRIAGE_LOG_READ unset is none (each read reads the log), 1 the lines on
+/// TRIAGE_LOG_FILE, anything else a read that failed.
+fn log_read() -> Result<live::Snap, String> {
+    Ok(match fleet_base::var("TRIAGE_LOG_READ").as_str() {
+        "" => None,
+        // The pass's one log read comes on a file (triage_promote's fd 3), never in the
+        // environment: a day of error lines can pass the 128 KB cap on one env string.
+        "1" => {
+            let path = fleet_base::var("TRIAGE_LOG_FILE");
+            if path.is_empty() {
+                return Err("TRIAGE_LOG_READ is 1 but TRIAGE_LOG_FILE is unset".into());
             }
-            _ => Some(None),
-        };
+            let bytes = std::fs::read(&path)
+                .map_err(|e| format!("cannot read the pass's log lines at {path}: {e}"))?;
+            Some(Some(
+                match String::from_utf8_lossy(&bytes).trim_end_matches('\n') {
+                    "" => String::new(),
+                    t => format!("{t}\n"),
+                },
+            ))
+        }
+        _ => Some(None),
+    })
+}
+
+impl Pass {
+    /// The pass's settings, with `snap` its one log read, which the runner verdicts read: an
+    /// in-process pass hands the read it made, the op front `log_read`'s.
+    pub(super) fn read(snap: live::Snap) -> Result<Pass, String> {
         Ok(Pass {
             set: Set::read()?,
             items_cmd: native::words(&conf::get("TRIAGE_ITEMS_CMD")),
@@ -931,10 +938,10 @@ fn queue(argv: &[String]) -> Result<(), String> {
     }
 }
 
-/// triage-spent-ask: the spent cause's ask id, from its flags and the queue items on stdin.
-fn spent_ask(c: &Call) -> Result<String, String> {
+/// triage-spent-ask: the spent cause's ask id, from its flags and the queue items on `input`.
+fn spent_ask(c: &Call, input: Input) -> Result<String, String> {
     let set = Set::read()?;
-    let items = json::parse(&c.stdin_text()?).unwrap_or(Value::Arr(Vec::new()));
+    let items = json::parse(&input()?).unwrap_or(Value::Arr(Vec::new()));
     let f = |k: &str| c.flag(k).unwrap_or("");
     let a = asks::Spent {
         cause: fleet_base::call::need(c, "--cause")?,
@@ -952,8 +959,8 @@ fn spent_ask(c: &Call) -> Result<String, String> {
 
 /// triage-backs: a cause's closes it came back after, `slug TAB fix TAB finished` each; 1 when the queue
 /// cannot be read.
-fn backs(c: &Call) -> Result<i32, String> {
-    let p = Pass::read()?;
+fn backs(c: &Call) -> Result<(i32, String), String> {
+    let p = Pass::read(None)?;
     let before: i64 = fleet_base::call::need(c, "--before")?
         .parse()
         .map_err(|_| "triage-backs: --before is no epoch")?;
@@ -965,7 +972,7 @@ fn backs(c: &Call) -> Result<i32, String> {
                 conf::get("TRIAGE_ITEMS_CMD")
             ),
         );
-        return Ok(1);
+        return Ok((1, String::new()));
     };
     let cause = fleet_base::call::need(c, "--cause")?;
     let backs = family::backs(
@@ -976,67 +983,72 @@ fn backs(c: &Call) -> Result<i32, String> {
         before,
         p.now() - p.set.window,
     );
-    fleet_base::call::put(
-        &backs
+    Ok((
+        0,
+        backs
             .iter()
             .map(|b| format!("{}\t{}\t{}\n", b.slug, b.fix, b.finished))
-            .collect::<String>(),
-    );
-    Ok(0)
+            .collect(),
+    ))
 }
 
 /// The op's exit code; `c.op` is one of OPS.
 pub fn op(c: &Call) -> Result<i32, String> {
-    use fleet_base::call::put;
-    match c.op.as_str() {
-        "triage-group" => put(&family::group(strip_nl(&c.stdin_text()?))),
+    let (code, t) = text(c, &|| c.stdin_text())?;
+    fleet_base::call::put(&t);
+    Ok(code)
+}
+
+/// The op's exit code and the text it prints, `input` its stdin; `c.op` is one of OPS.
+pub fn text(c: &Call, input: Input) -> Result<(i32, String), String> {
+    let t = match c.op.as_str() {
+        "triage-group" => family::group(strip_nl(&input()?)),
         "triage-kind" => {
             let key = c.word(0, "a key")?;
             let watch = Set::read()?.routes.key_watch(key);
             match family::kind(watch.is_some(), key) {
-                "" => {}
-                k => put(&format!("{k}\n")),
+                "" => String::new(),
+                k => format!("{k}\n"),
             }
         }
         "triage-in-hand" => {
-            let Some(items) = json::parse(&c.stdin_text()?) else {
-                return Ok(0);
+            let Some(items) = json::parse(&input()?) else {
+                return Ok((0, String::new()));
             };
-            return Ok(i32::from(!family::in_hand(&items, c.word(0, "a raw row")?)));
+            let held = family::in_hand(&items, c.word(0, "a raw row")?);
+            return Ok((i32::from(!held), String::new()));
         }
-        "triage-red-family" => put(&asks::red_family(
-            &Set::read()?,
-            c.word(0, "a key")?,
-            c.word(1, "a cause")?,
-        )),
+        "triage-red-family" => {
+            asks::red_family(&Set::read()?, c.word(0, "a key")?, c.word(1, "a cause")?)
+        }
         "triage-human-key" => match asks::human_key(&Set::read()?, c.word(0, "keys")?) {
-            Some(k) => put(&k),
-            None => return Ok(1),
+            Some(k) => k,
+            None => return Ok((1, String::new())),
         },
         "triage-spent-write" => {
             let set = Set::read()?;
-            asks::spent_write(
-                &set,
-                c.flag("--spent").unwrap_or(""),
-                strip_nl(&c.stdin_text()?),
-            );
+            asks::spent_write(&set, c.flag("--spent").unwrap_or(""), strip_nl(&input()?));
+            String::new()
         }
-        "triage-spent-ask" => put(&spent_ask(c)?),
-        "triage-reset-gone" => put(&reset_gone(c.flag("--dry") == Some("1"))),
+        "triage-spent-ask" => spent_ask(c, input)?,
+        "triage-reset-gone" => reset_gone(c.flag("--dry") == Some("1")),
         "triage-backs" => return backs(c),
         op => {
-            let p = Pass::read()?;
-            let rows = c.stdin_text()?;
+            let p = Pass::read(log_read()?)?;
+            let rows = input()?;
             let rows = strip_nl(&rows);
             match op {
-                "triage-filed" => put(&filed(&p, rows)),
-                "triage-human" => put(&format!("{}\n", human(&p, rows)?)),
-                "triage-twins" => twins(&p, rows, c.flag("--filed").unwrap_or("")),
-                _ => put(&format!("{}\n", promote(&p, rows))),
+                "triage-filed" => filed(&p, rows),
+                "triage-human" => format!("{}\n", human(&p, rows)?),
+                "triage-twins" => {
+                    twins(&p, rows, c.flag("--filed").unwrap_or(""));
+                    String::new()
+                }
+                _ => format!("{}\n", promote(&p, rows)),
             }
         }
-    }
-    Ok(0)
+    };
+    Ok((0, t))
 }
 
 #[cfg(test)]
@@ -1078,5 +1090,37 @@ mod tests {
     fn spaced_puts_a_space_before_tags_only() {
         assert_eq!(spaced(""), "");
         assert_eq!(spaced("#p1"), " #p1");
+    }
+
+    fn call(args: &[&str]) -> Call {
+        let a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        Call::parse(&a, &[]).unwrap()
+    }
+
+    #[test]
+    fn the_ops_answer_in_process_with_their_text_and_code() {
+        let rows = "k1\tt1\t#normal\tagent\tc\nk2\tt2\t#high\thuman:x\tc\n";
+        let group = text(&call(&["triage-group"]), &|| Ok(rows.into()));
+        assert_eq!(group, Ok((0, "k1\tt1\t#high\tagent\tk2\u{1e}t2\n".into())));
+        let items = r#"[{"state":"running","row":"agent-runtime:ar-12"}]"#;
+        let hand = |raw: &str| text(&call(&["triage-in-hand", raw]), &|| Ok(items.into())).unwrap();
+        assert_eq!(hand("- [/] x <!-- id:ar-12 -->"), (0, String::new()));
+        assert_eq!(hand("- [/] x <!-- id:ar-13 -->"), (1, String::new()));
+    }
+
+    #[test]
+    fn a_pass_answers_its_log_read_from_the_one_it_is_handed() {
+        // the three commands the fleet-bench entry exports
+        let s = fleet_base::test_util::calls::Script::new();
+        for k in ["TRIAGE_ASK_CMD", "TRIAGE_NOTIFY_CMD", "TRIAGE_PROMOTE_CMD"] {
+            s.env(k, "false");
+        }
+        let p = Pass::read(Some(Some("a run failed\n".into()))).unwrap();
+        assert_eq!(
+            live::log_lines(p.now(), &p.snap),
+            Some(b"a run failed\n".to_vec())
+        );
+        let failed = Pass::read(Some(None)).unwrap();
+        assert_eq!(live::log_lines(failed.now(), &failed.snap), None);
     }
 }
