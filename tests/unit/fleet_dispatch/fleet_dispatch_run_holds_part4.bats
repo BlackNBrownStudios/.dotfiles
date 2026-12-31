@@ -65,7 +65,7 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(asks)" 0
   DRY=0
   # A worker that is only full takes it later, so nobody is asked.
-  host_takers() { echo razer-laptop; }
+  host_takers() { echo mac-mini; }
   pick_item "$(item)" && fail "it started here"
   assert_equal "$(asks)" 0
   # No worker ever takes it: one approval ask, the item held on it, and only this machine leaves oom:.
