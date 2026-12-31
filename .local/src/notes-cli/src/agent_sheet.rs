@@ -349,11 +349,8 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
 /// earlier export then stays.
 fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
     use std::process::{Command, Stdio};
-    let git = || {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(checkout);
-        c
-    };
+    let dir = checkout.to_string_lossy();
+    let git = |args: &[&str]| agent_core::forge::remote::git_cmd(&dir, args);
     let rev = |spec: &str| {
         agent_core::forge::remote::git(
             &checkout.to_string_lossy(),
@@ -395,16 +392,14 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
         let _ = fs::remove_file(p);
     };
     clear(&tmp);
-    let is_dir = git()
-        .args(["cat-file", "-t", &id])
+    let is_dir = git(&["cat-file", "-t", &id])
         .output()
         .is_ok_and(|o| o.stdout.starts_with(b"tree"));
     let extract = || -> std::io::Result<bool> {
         fs::create_dir_all(parent)?;
         if is_dir {
             fs::create_dir_all(&tmp)?;
-            let mut archive = git()
-                .args(["archive", "--format=tar", &id])
+            let mut archive = git(&["archive", "--format=tar", &id])
                 .stdout(Stdio::piped())
                 .spawn()?;
             let tar = Command::new("tar")
@@ -420,7 +415,7 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
                 .status()?;
             Ok(archive.wait()?.success() && tar.success())
         } else {
-            let blob = git().args(["cat-file", "blob", &id]).output()?;
+            let blob = git(&["cat-file", "blob", &id]).output()?;
             fs::write(&tmp, &blob.stdout)?;
             Ok(blob.status.success())
         }
@@ -916,27 +911,7 @@ mod tests {
         );
         let vault = tree("repovault", &[]);
         let git = |args: &[&str]| {
-            // A pre-commit hook exports these; left set, they aim git at the real repo.
-            let ok = std::process::Command::new("git")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .arg("-C")
-                .arg(&checkout)
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&checkout, args);
         };
         fs::write(checkout.join("docs/games/shapecity.md"), "on main\n").unwrap();
         git(&["init", "-q"]);
@@ -1050,20 +1025,7 @@ mod tests {
         );
         let vault = tree("approotvault", &[]);
         let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .arg("-C")
-                .arg(&checkout)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&checkout, args);
         };
         let arch = checkout.join("apps/binks/docs/architecture.md");
         fs::write(&arch, "on main\n").unwrap();
