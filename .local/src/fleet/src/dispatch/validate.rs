@@ -82,6 +82,15 @@ fn is_head(h: &str) -> bool {
     (8..=40).contains(&h.len()) && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The review's tags: it lands the author's PR, so it needs the workflow scope when the author's item did.
+fn tags(author: &Value) -> &'static str {
+    if super::pace::has_tag(author, "needs:workflow-scope") {
+        "validate needs:workflow-scope"
+    } else {
+        "validate"
+    }
+}
+
 /// File the review item: 0 once filed or live already, 1 with the line saying why not.
 fn file(a: &Ask) -> i32 {
     let Some(it) = show(&a.slug) else {
@@ -115,7 +124,7 @@ fn file(a: &Ask) -> i32 {
         "--priority",
         "high",
         "--tags",
-        "validate",
+        tags(&it),
         "--from",
         "auto:validate",
         "--title",
@@ -264,6 +273,16 @@ mod tests {
             format!("{pre}01234567")
         );
         assert_eq!(validate_slug("crit", ""), "validate-crit-");
+    }
+
+    #[test]
+    fn a_review_needs_the_workflow_scope_when_its_author_did() {
+        let of = |t: &str| tags(&crate::json::parse(&format!(r#"{{"tags":"{t}"}}"#)).unwrap());
+        assert_eq!(
+            of("tier3 needs:workflow-scope"),
+            "validate needs:workflow-scope"
+        );
+        assert_eq!(of("tier3 needs:cluster"), "validate");
     }
 
     #[test]

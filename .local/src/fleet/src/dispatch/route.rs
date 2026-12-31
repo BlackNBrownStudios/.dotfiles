@@ -609,9 +609,14 @@ pub(super) mod tests {
         }
     }
 
+    /// Reads the project map `map`.
+    pub(in crate::dispatch) fn map_at(p: &mut Placer, map: &str) {
+        p.router.gate.projects = v(map);
+    }
+
     /// Maps project `project` to checkout `dir`, the repo path `take` reads.
     pub(in crate::dispatch) fn repo_at(p: &mut Placer, dir: &str, project: &str) {
-        p.router.gate.projects = v(&format!(r#"{{"paths":{{"{dir}":"{project}"}}}}"#));
+        map_at(p, &format!(r#"{{"paths":{{"{dir}":"{project}"}}}}"#));
     }
 
     fn cands(list: &[(&str, &str, f64)]) -> Value {

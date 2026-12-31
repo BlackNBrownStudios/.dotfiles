@@ -108,6 +108,7 @@ impl St {
         if self.a.cwd.is_empty() {
             self.a.cwd = super::trainee_gate::repo_path(&sys::project_map(), &project);
         }
+        self.cut_at(&project)?;
         // A placed start's checkout is the worker's (host_why), so the lease holder needs none: razer-laptop
         // held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
         if self.a.cwd.is_empty() || (self.a.host.is_empty() && !Path::new(&self.a.cwd).is_dir()) {
@@ -124,7 +125,6 @@ impl St {
             told
         };
         if !self.a.host.is_empty() {
-            self.a.cwd = self.worker_cut(&project)?;
             self.worker_checks()?;
         }
         let (item, host) = (self.a.item.clone(), self.a.host.clone());
@@ -152,14 +152,22 @@ impl St {
         }
     }
 
-    /// The checkout on the worker the item's worktree is cut in (stack.rs cut_dir): the lease holder may
-    /// have none of a stacked item's PR.
-    fn worker_cut(&self, project: &str) -> Result<String, i32> {
-        let cut = stack::cut_dir(&sys::project_map(), &self.it, &self.a.cwd);
-        cut.ok_or_else(|| {
-            let (item, on) = (&self.a.item, super::key_text(&self.it, "stacked_on"));
-            refuse(2, &format!("{item} stays queued: the project map gives no checkout of the repo of {on}, the open PR it is stacked on ({project})"))
-        })
+    /// Turn `cwd` to the checkout the item's worktree is cut in (stack.rs cut_dir): always on a worker,
+    /// and here when `cwd` is not cloned, since a stacked item needs only its PR's repo.
+    fn cut_at(&mut self, project: &str) -> Result<(), i32> {
+        let placed = !self.a.host.is_empty();
+        if !placed && Path::new(&self.a.cwd).is_dir() {
+            return Ok(());
+        }
+        match stack::cut_dir(&sys::project_map(), &self.it, &self.a.cwd) {
+            Some(dir) => self.a.cwd = dir,
+            None if placed => {
+                let (item, on) = (&self.a.item, super::key_text(&self.it, "stacked_on"));
+                return Err(refuse(2, &format!("{item} stays queued: the project map gives no checkout of the repo of {on}, the open PR it is stacked on ({project})")));
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     /// A new worktree session for the queued item, recorded running on it. Err is the exit, said:
