@@ -30,9 +30,7 @@ TYPES=""   # the row types from `notes row types`, read once a pass
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # systems_of <project> -> "<p>: <ids> (also: <alias>=<id>, ...)", the board's system ids, the area
 # vocabulary its rows are filed in.
-systems_of() { project-stage-check "$1" --list 2>/dev/null | awk -F'\t' -v p="$1" '
-  { ids = ids (ids == "" ? "" : ", ") $1; n = split($3, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") al = al (al == "" ? "" : ", ") a[i] "=" $1 }
-  END { if (ids != "") print p ": " ids (al == "" ? "" : " (also: " al ")") }'; }
+systems_of() { project-stage-check "$1" --list 2>/dev/null | awk -F'\t' -v p="$1" '{ i = i s $1; s = ", "; n = split($3, a, ","); for (k = 1; k <= n; k++) if (a[k] != "") { al = al t a[k] "=" $1; t = ", " } } END { if (i != "") print p ": " i (al == "" ? "" : " (also: " al ")") }'; }
 # shellcheck source=/dev/null
 . "$HERE/../lib/agent-proof.sh"
 # pr_store: merged PR titles come from the PR store, never gh pr list (ar-1703), under the key of the

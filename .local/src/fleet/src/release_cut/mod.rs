@@ -39,15 +39,15 @@ const BUDGETS: &str = "config/ci/ci-budgets.json";
 /// and FAILED once CUT_QUEUED_PASSES passes in a row found it queued, so a dead runner pool still
 /// reads STALLED. Why: binks v1.13.2's green 17 s cut queued 9 min for a runner and read FAILED, so
 /// the release-window pass went STALLED (2026-12-07, ar-8613).
-const CUT_WAIT_FACTOR: i64 = 3;
-const QUEUE_FLOOR: i64 = 60;
-const CUT_QUEUED_PASSES: i64 = 2;
+const CUT_WAIT_FACTOR: i64 = 3; // mechanism: a multiple of the workflow's own measured p99, so the wait follows the data
+const QUEUE_FLOOR: i64 = 60; // mechanism: one read of the run's state, taken from CUT_HEADROOM
+const CUT_QUEUED_PASSES: i64 = 2; // mechanism: two passes in a row tell a dead runner pool from one slow pickup
 /// Seconds of STEP_TIMEOUT kept free after that wait: timeout's 30 s kill grace, then promote and any
 /// project after this one.
-const CUT_HEADROOM: i64 = 300;
+const CUT_HEADROOM: i64 = 300; // mechanism: timeout's kill grace plus promote and the projects after, the time the pass needs
 /// Re-sends of one version's failed cut at the same commit after a main-side change (cut_inputs);
 /// past this the lane pages and waits for a newer green run, since an unrelated change also counts.
-const CUT_RESENDS: i64 = 2;
+const CUT_RESENDS: i64 = 2; // mechanism: a retry bound; past it a newer green run is the fix, not another re-send
 /// The branch whose tip an owner-tagged project's owner tags (`on_main`).
 const OWNER_BRANCH: &str = "main";
 /// Seconds one artifact-store lister call may take before green_sha calls the store unreadable.
