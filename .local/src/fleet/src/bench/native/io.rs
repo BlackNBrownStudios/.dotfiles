@@ -172,17 +172,6 @@ impl Drop for Temp {
     }
 }
 
-/// core.sh `bench_store`: this binary's `store <args>`, `input` on its stdin; its status and stdout.
-/// Its stderr is this process's. A binary that cannot run itself is status 127.
-pub fn store(args: &[String], input: &[u8]) -> (i32, String) {
-    run_store(args, input, Stdio::inherit())
-}
-
-/// `store` with the op's stderr dropped (`2>/dev/null` in the bash that called it).
-pub fn store_quiet(args: &[String], input: &[u8]) -> (i32, String) {
-    run_store(args, input, Stdio::null())
-}
-
 /// What `argv` printed given `input` on stdin (a temp file, so no pipe can deadlock), None when it
 /// could not run or failed.
 pub fn pipe(argv: &[&str], input: &[u8]) -> Option<String> {
@@ -197,33 +186,6 @@ pub fn pipe(argv: &[&str], input: &[u8]) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
-    let Ok(exe) = crate::front::own_exe() else {
-        return (127, String::new());
-    };
-    let Ok(stdin) = Temp::new(input).and_then(|t| {
-        fs::File::open(&t.0)
-            .map(|f| (t, f))
-            .map_err(|e| e.to_string())
-    }) else {
-        return (127, String::new());
-    };
-    let (_keep, file) = stdin;
-    match crate::output(
-        Command::new(exe)
-            .arg("store")
-            .args(args)
-            .stdin(Stdio::from(file))
-            .stderr(err),
-    ) {
-        Ok(o) => (
-            o.status.code().unwrap_or(1),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-        ),
-        Err(_) => (127, String::new()),
-    }
 }
 
 /// A command's stdout when it exits 0, its stdin and stderr closed.

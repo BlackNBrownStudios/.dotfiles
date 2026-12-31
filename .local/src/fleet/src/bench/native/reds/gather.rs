@@ -338,7 +338,7 @@ fn reds_flag(cache: &Cache, now: i64) -> Result<(Vec<String>, Option<io::Temp>),
 
 /// Runs a scoring op, then prints its JSON or its table op's text.
 fn score(args: Vec<String>, json: bool, table: &str) -> i32 {
-    let (rc, j) = io::store(&args, b"");
+    let (rc, j) = crate::bench::cli::answer(&args, b"", false);
     if rc != 0 {
         return rc;
     }
@@ -346,7 +346,7 @@ fn score(args: Vec<String>, json: bool, table: &str) -> i32 {
         io::out(&j);
         return 0;
     }
-    let (rc, text) = io::store(&[table.into()], j.as_bytes());
+    let (rc, text) = crate::bench::cli::answer(&[table.into()], j.as_bytes(), false);
     io::out(&text);
     rc
 }

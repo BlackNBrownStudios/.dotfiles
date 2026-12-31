@@ -187,7 +187,20 @@ pub(super) fn routes_ctx<'a>(
     Ok((ctx, &c.words))
 }
 
+thread_local! {
+    /// The stdin and stdout of the op [`answer`] is running on this thread; None for a process run.
+    static SCOPE: std::cell::RefCell<Option<(Vec<u8>, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+}
+
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
+    let held = SCOPE.with(|s| {
+        s.borrow_mut()
+            .as_mut()
+            .map(|(_, out)| out.extend_from_slice(text.as_ref()))
+    });
+    if held.is_some() {
+        return Ok(());
+    }
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_ref())
         .and_then(|()| out.flush())
@@ -196,6 +209,9 @@ pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
 
 /// stdin's bytes, as awk and sed read a log that need not be UTF-8.
 pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    if let Some(input) = SCOPE.with(|s| s.borrow().as_ref().map(|(i, _)| i.clone())) {
+        return Ok(input);
+    }
     let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
     let read = stdin.read_to_end(&mut b);
     read.map(|_| b)
@@ -211,11 +227,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
                 None => None,
             };
             let rows = newest_rows(c, only.as_ref())?;
-            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-            for text in rows.values() {
-                let _ = out.write_all(text.as_bytes());
-                let _ = out.write_all(b"\n");
-            }
+            let out: String = rows.values().map(|t| format!("{t}\n")).collect();
+            print(&out)?;
         }
         _ if findings_cmd::op(c)? => {}
         _ if sample_op(c)? || bash_fns::op(c)? => {}
@@ -524,24 +537,40 @@ const SWITCHES: [&str; 16] = [
     "--firing",
 ];
 
-pub fn run(args: &[String]) -> i32 {
+/// The op `args` names: its status and the line to say on stderr when it refused.
+fn exec(args: &[String]) -> (i32, Option<String>) {
     match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
         |c| match super::native::answer(&c) {
             Some(code) => Ok(code),
             None => dispatch(&c),
         },
     ) {
-        Ok(code) => code,
-        Err(Fail::Usage(e)) => {
-            eprintln!("fleet-bench: store: {e}");
-            EX_USAGE
-        }
-        Err(Fail::Read(e)) => {
-            eprintln!("fleet-bench: store: {e}");
-            1
-        }
-        Err(Fail::No) => 1,
+        Ok(code) => (code, None),
+        Err(Fail::Usage(e)) => (EX_USAGE, Some(e)),
+        Err(Fail::Read(e)) => (1, Some(e)),
+        Err(Fail::No) => (1, None),
     }
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let (code, said) = exec(args);
+    if let Some(e) = said {
+        eprintln!("fleet-bench: store: {e}");
+    }
+    code
+}
+
+/// The op `args` names answered in this process, `input` as its stdin: its status and what it
+/// printed. A refusal is said on stderr unless `quiet`. Its stdin and stdout are held per thread, so
+/// calls on different threads do not mix; an op that spawned a thread to print would lose it.
+pub fn answer(args: &[String], input: &[u8], quiet: bool) -> (i32, String) {
+    let held = SCOPE.with(|s| s.replace(Some((input.to_vec(), Vec::new()))));
+    let (code, said) = exec(args);
+    let (_, out) = SCOPE.with(|s| s.replace(held)).unwrap_or_default();
+    if let Some(e) = said.filter(|_| !quiet) {
+        eprintln!("fleet-bench: store: {e}");
+    }
+    (code, String::from_utf8_lossy(&out).into_owned())
 }
 
 #[cfg(test)]
@@ -551,6 +580,23 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn answer_reads_its_input_and_returns_what_the_op_printed_without_a_process() {
+        let args = ["queue-stats".to_string()];
+        let stats = br#"{"done":{"n":1},"by_project":{"a":1}}"#;
+        let (rc, out) = answer(&args, stats, true);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "{\"done\":{\"n\":1},\"by_project\":{\"a\":1}}\n");
+        let (rc, out) = answer(&args, b"{}", true);
+        assert_eq!(
+            (rc, out.as_str()),
+            (1, ""),
+            "no stats: a refusal prints nothing"
+        );
+        let (rc, _) = answer(&args, stats, true);
+        assert_eq!(rc, 0, "a refusal leaves no input or output held");
     }
 
     #[test]

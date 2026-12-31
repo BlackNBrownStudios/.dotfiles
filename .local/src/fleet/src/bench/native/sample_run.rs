@@ -524,7 +524,7 @@ fn findings_run(st: &Store, t: i64) {
     let snap = |pick: &[&str]| {
         let mut a = vec!["prom-snapshot".to_string(), "--now".into(), now.clone()];
         a.extend(pick.iter().map(|w| w.to_string()));
-        match io::store(&a, b"") {
+        match crate::bench::cli::answer(&a, b"", false) {
             (0, text) => Some(text.trim_end_matches('\n').to_string()),
             _ => None,
         }
@@ -538,7 +538,11 @@ fn findings_run(st: &Store, t: i64) {
         (Some(a), Some(b), Some(c)) => format!("{a}\n{b}\n{c}\n"),
         _ => "null\nnull\nnull\n".into(),
     };
-    let (_, merges) = io::store(&["merge-rows".into(), "--until".into(), now.clone()], b"");
+    let (_, merges) = crate::bench::cli::answer(
+        &["merge-rows".into(), "--until".into(), now.clone()],
+        b"",
+        false,
+    );
     let files = (
         Temp::new(prom.as_bytes()),
         Temp::new(merges.as_bytes()),
@@ -564,7 +568,7 @@ fn findings_run(st: &Store, t: i64) {
         &progress.arg(),
     ]
     .map(String::from);
-    let _ = io::store(&args, b"");
+    let _ = crate::bench::cli::answer(&args, b"", false);
 }
 
 /// The whole fleet's list-price estimate over 24h, kept as BENCH_FLEET_COST_FILE (it must have

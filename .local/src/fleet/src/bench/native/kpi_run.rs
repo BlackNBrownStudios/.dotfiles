@@ -140,7 +140,7 @@ fn live(t: i64, cache: &Cache) -> String {
         "--read-cache".into(),
         cache.dir.display().to_string(),
     ]);
-    io::store(&args, b"").1
+    crate::bench::cli::answer(&args, b"", false).1
 }
 
 /// One line ending in a newline, none for empty text: what `printf '%s\n' "$(cmd)"` handed over.
@@ -177,7 +177,7 @@ fn json_of(t: i64, counts: &str, live: &str, past: bool) -> Option<Value> {
     if past {
         args.push("--past".into());
     }
-    match io::store(&args, b"") {
+    match crate::bench::cli::answer(&args, b"", false) {
         (0, out) => json::parse(&out),
         _ => None,
     }
@@ -217,7 +217,7 @@ fn trend(t: i64, days: i64, cache: &Cache) -> Option<String> {
         run_cmd("BENCH_CHURN_MERGES_CMD", &[], &[]),
         &mut args,
     );
-    match io::store(&args, b"") {
+    match crate::bench::cli::answer(&args, b"", false) {
         (0, out) => Some(out),
         _ => None,
     }

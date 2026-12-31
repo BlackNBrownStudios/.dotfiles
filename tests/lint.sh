@@ -587,7 +587,7 @@ rule_layers() {
     echo "  Import down a layer or move the shared piece down; call the tool's code, not its binary; port the lib's function or run it as a program; call the function a program's line names. See tests/lint.sh rule 18." >&2
     rc=1
   else
-    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool or a program std replaces, or sources a bash lib"
+    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool, itself or a program std replaces, or sources a bash lib"
   fi
 }
 
