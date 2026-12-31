@@ -423,6 +423,27 @@ mod tests {
     }
 
     #[test]
+    fn the_default_cluster_words_name_a_sops_command_or_ansible_playbook_not_the_word_in_prose() {
+        let w = crate::dispatch_constants::SETTINGS
+            .iter()
+            .find(|(k, _)| *k == "DISPATCH_CLUSTER_WORDS")
+            .unwrap()
+            .1;
+        for t in [
+            "run sops --decrypt x",
+            "sops set vault.sops.yaml",
+            "edit vault.sops.yaml",
+            "ansible-playbook site.yml",
+            "kubectl get pods",
+        ] {
+            let it = v(&format!(r#"{{"title":"{t}","task":null}}"#));
+            assert!(cluster_login(&it, "home-config", w), "{t}");
+        }
+        let it = v(r#"{"title":"Explain what sops is for","task":null}"#);
+        assert!(!cluster_login(&it, "home-config", w));
+    }
+
+    #[test]
     fn the_cluster_login_is_a_tag_a_research_item_of_a_cluster_project_or_a_word() {
         let w = "kubectl|home-k3s|rbw (get|add)";
         assert!(cluster_login(
