@@ -31,7 +31,7 @@ fn die(msg: &str) -> i32 {
 
 /// `<path>` in this binary's checkout, where its config and the anchors writer live.
 fn checkout_file(path: &str) -> Result<std::path::PathBuf, String> {
-    crate::front::local().map(|l| agent_core::settings::checkout(&l).join(path))
+    fleet_base::checkout::local().map(|l| agent_core::settings::checkout(&l).join(path))
 }
 
 /// The usage on stdout, and `code`.

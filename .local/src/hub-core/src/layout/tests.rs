@@ -191,7 +191,7 @@ fn a_moved_section_lands_on_its_new_tab_and_is_gone_from_the_old() {
         assert!(MOVED.iter().any(|m| m.1 == *old && m.3 == *table), "{old}");
         let states = match *table {
             "machines" => <crate::machines::Machine as crate::table::Row>::STATES,
-            "state" => <crate::queue::QueueRow as crate::table::Row>::STATES,
+            "state" => crate::flow::items::CHIPS,
             t => panic!("{old}: no table {t}"),
         };
         assert!(states.contains(chip), "{old}: {chip}");

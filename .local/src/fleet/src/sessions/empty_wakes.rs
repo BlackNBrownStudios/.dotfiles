@@ -19,8 +19,8 @@
 //! the count removes `spinning`.
 
 use super::conf::Conf;
-use crate::json::{self, Value};
 use crate::shepherd::marks::{Ledger, Live};
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -59,7 +59,7 @@ pub(crate) fn check(p: &Value) -> Option<String> {
 
 /// `agent-notify -p high`; false when it is not installed.
 fn notify(title: &str, body: &str) -> bool {
-    crate::status(
+    fleet_base::status(
         Command::new("agent-notify")
             .args(["-p", "high", "-t", title, body])
             .stdin(Stdio::null())

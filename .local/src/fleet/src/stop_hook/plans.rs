@@ -5,7 +5,7 @@
 //! `sessions sync-plans`, the PostToolUse hook on Write and Edit (the file the tool wrote).
 
 use super::{Stop, DAY};
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;

@@ -21,7 +21,7 @@ mod waits;
 #[path = "mod_tests.rs"]
 mod tests;
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -76,8 +76,8 @@ impl Stop {
         Stop {
             sid: p.str_at("session_id").to_string(),
             transcript: PathBuf::from(p.str_at("transcript_path")),
-            attended: crate::var("CLAUDE_CODE_SESSION_ATTENDED") == "1",
-            item: crate::var("AGENT_QUEUE_ITEM"),
+            attended: fleet_base::var("CLAUDE_CODE_SESSION_ATTENDED") == "1",
+            item: fleet_base::var("AGENT_QUEUE_ITEM"),
             project,
             at,
             log: None,
@@ -168,7 +168,7 @@ pub fn main(args: &[String]) -> i32 {
     let now = agent_core::now();
     stop.note(&format!(
         "=== stop-hook {} proj={} cwd={} ===",
-        crate::clock::local_is(now),
+        fleet_base::clock::local_is(now),
         stop.project,
         cwd.display()
     ));
@@ -205,7 +205,8 @@ fn finish(
 /// id a dirty tree.
 fn changed(stop: &mut Stop, cwd: &Path) -> bool {
     let why = if stop.sid.is_empty() {
-        let git = |a: &[&str]| agent_core::forge::remote::git_via(crate::output, "", a).is_ok();
+        let git =
+            |a: &[&str]| agent_core::forge::remote::git_via(fleet_base::output, "", a).is_ok();
         let clean = git(&["rev-parse", "--git-dir"])
             && git(&["diff", "--quiet", "HEAD"])
             && git(&["diff", "--cached", "--quiet"]);
@@ -218,7 +219,7 @@ fn changed(stop: &mut Stop, cwd: &Path) -> bool {
             agent_core::session::home().join(".config/shared-hooks/stop-session-changes.py");
         let mut c = Command::new("python3");
         c.arg(script).arg("changed").arg(cwd).arg(&stop.sid);
-        match crate::output(c.stdin(Stdio::null())) {
+        match fleet_base::output(c.stdin(Stdio::null())) {
             Ok(o) if o.status.success() && !o.stdout.trim_ascii().is_empty() => return true,
             Ok(o) if o.status.success() => "no session changes",
             _ => "session baseline unavailable",
@@ -287,7 +288,7 @@ fn regen_anchor(stop: &mut Stop) -> Verdict {
     }
     let mut c = Command::new("timeout");
     c.arg(REGEN_SECS).arg(regen).arg(&stop.project);
-    let _ = crate::output(c.stdin(Stdio::null()));
+    let _ = fleet_base::output(c.stdin(Stdio::null()));
     None
 }
 

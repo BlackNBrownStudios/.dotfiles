@@ -72,7 +72,7 @@ const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page ans
 // mechanism: bounds how often a machine reader reruns every source, not an operator setting
 const READ_EVERY: i64 = 300;
 
-/// Every card, in `cards::ORDER`: Needs you and Main red, then the grid, and when it was read.
+/// Every card, in `cards::ORDER`, and when it was read.
 /// The widget takes all of it whole; the Overview takes it drawn (`Card::drawn`), each section
 /// its site's own (`cards::overview`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time, and a
@@ -447,9 +447,9 @@ impl Sources {
         ))
     }
 
-    /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The Sessions card's
-    /// Need you is the sessions Home's Needs you stands for (`Home::waiting_sessions`), so the two
-    /// cards come from one build and read one number (ar-8059).
+    /// Every source card: Needs you and Main red, then the grid (`cards::with_bar` puts them in
+    /// `cards::ORDER`). The Sessions card's Need you is the sessions Home's Needs you stands for
+    /// (`Home::waiting_sessions`), so the two cards come from one build and read one number (ar-8059).
     fn draw(&self) -> Vec<Card> {
         let mut queue = self
             .queue

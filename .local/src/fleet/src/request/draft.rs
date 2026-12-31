@@ -1,7 +1,7 @@
 //! The draft's text: its note lines, what `list` and the JSON show of them, and the brief an agent
 //! reads. Pure, so the file formats `agent-request` writes and nvim and hunk read are pinned here.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// The most source lines quoted under one note; a long selection is cut, not pasted whole.
 const QUOTE_MAX: u64 = 8; // limit(size): bounds the quote under a note; no work waits on it

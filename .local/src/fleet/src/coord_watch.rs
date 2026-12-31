@@ -23,8 +23,8 @@
 //! Follow mode also writes `session-<CLAUDE_CODE_SESSION_ID>.pid` (its pid and the plan) while it
 //! runs: the armed mark the Stop hook's coord-watch step reads ([`unwatched`]).
 
-use crate::json::{self, Value};
-use crate::signals;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::os::unix::process::CommandExt;
@@ -218,7 +218,7 @@ fn judge(
     writers: &[String],
     since: &str,
 ) -> Option<(String, Option<String>)> {
-    let ev = crate::json::parse(line)?;
+    let ev = fleet_base::json::parse(line)?;
     if !matches!(ev, Value::Obj(_)) {
         return None;
     }
@@ -274,7 +274,7 @@ fn judge(
 fn tracked(plan: &Path) -> Result<HashSet<String>, Fail> {
     let mut out = HashSet::new();
     for w in ids(plan)? {
-        let (_, shown) = crate::code_and_out(
+        let (_, shown) = fleet_base::code_and_out(
             Command::new("agent-queue")
                 .args(["show", &w])
                 .stdin(Stdio::null())
@@ -406,7 +406,7 @@ fn now_ts() -> String {
     let d = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let mut t = crate::clock::local_is(d.as_secs() as i64);
+    let mut t = fleet_base::clock::local_is(d.as_secs() as i64);
     if t.len() >= 19 {
         t.insert_str(19, &format!(".{:09}", d.subsec_nanos()));
     }
@@ -445,7 +445,7 @@ fn unknown(open: &[String]) -> Vec<String> {
     if left.is_empty() {
         return left;
     }
-    let (rc, board) = crate::code_and_out(
+    let (rc, board) = fleet_base::code_and_out(
         Command::new("notes")
             .args(["board", "--json"])
             .stdin(Stdio::null())
@@ -453,7 +453,7 @@ fn unknown(open: &[String]) -> Vec<String> {
     );
     let mut rows = Vec::new();
     if rc == 0 {
-        if let Some(doc) = crate::json::parse(&board) {
+        if let Some(doc) = fleet_base::json::parse(&board) {
             board_ids(&doc, &mut rows);
         }
     }
@@ -466,7 +466,7 @@ fn unknown(open: &[String]) -> Vec<String> {
     }
     left.retain(|w| !rows.contains(w));
     left.retain(|w| {
-        !crate::status(
+        !fleet_base::status(
             Command::new("agent-queue")
                 .args(["show", w])
                 .stdin(Stdio::null())
@@ -623,7 +623,7 @@ fn argv(proc: &Path, pid: &str) -> Vec<String> {
     }
     let mut c = Command::new("ps");
     c.args(["-p", pid, "-o", "args="]);
-    crate::output(c.stdin(Stdio::null()))
+    fleet_base::output(c.stdin(Stdio::null()))
         .map(|o| {
             String::from_utf8_lossy(&o.stdout)
                 .split_whitespace()
@@ -668,8 +668,8 @@ fn tail_filter(plan: &Path, opts: &Opts) -> Result<i32, Fail> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0);
-    let mut tail =
-        crate::spawn(&mut cmd).map_err(|e| (BAD, format!("coord-watch: cannot run tail: {e}")))?;
+    let mut tail = fleet_base::spawn(&mut cmd)
+        .map_err(|e| (BAD, format!("coord-watch: cannot run tail: {e}")))?;
     signals::end_on_signal(tail.id() as i32);
     let (tx, rx) = mpsc::channel();
     if let Some(out) = tail.stdout.take() {

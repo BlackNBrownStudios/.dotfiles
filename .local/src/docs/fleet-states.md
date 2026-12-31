@@ -16,16 +16,16 @@ The session views (the shepherd, fleet-bench, `tmx pick`, the hub) read one file
 | `fleet-state.path` | `tick` when `agent-ask` posts, answers or cancels an ask (it rewrites `~/.agent/asks/.changed`) | A new ask shows as NEEDS within seconds |
 | `fleet-shepherd` | a start of `fleet-state.service` at each check and after it acts (`.local/src/agent-core/src/fleet_state.rs:refresh`) | It acts on this minute's document; a start joins a tick already running, so it adds no pass beside the timer's (ar-7540) |
 
-The document is built beside the target and renamed into place, so a reader never sees half of one. A pass that started before the document on disk was generated leaves it alone, so a slow pass cannot overwrite a newer one. A pass builds its session rows 4 at a time (`src/sessions/collect/mod.rs` shards) and prints them in agent-panel's order. A per-pass cache its rows share is filled once under `pass_fill` (`src/sessions/git.rs`), which takes a lock and renames the output into place, so a row never reads half of one. One at a time, 88 to 137 rows ran a tick past `fleet-state.service`'s 120 s timeout, so the document went stale and the shepherd read FAILED (ar-646). `FLEET_SESSIONS_PROFILE=<file>` times each step; fleet-state.service sets it, and each tick then ends on one journal line with its wall and CPU time and each step's (fleet-failover.md, Troubleshooting). Home Assistant gets the document from `agent-mqtt-publish.timer` (`--full`, every 5 minutes), not from each pass.
+The document is built beside the target and renamed into place; a pass older than the document on disk leaves it alone. A pass builds its session rows 4 at a time (`src/sessions/collect/mod.rs` shards) and prints them in agent-panel's order. A per-pass cache its rows share is filled once under `pass_fill` (`src/sessions/git.rs`), locked and renamed into place. One at a time, 88 to 137 rows ran a tick past `fleet-state.service`'s 120 s timeout, so the document went stale and the shepherd read FAILED (ar-646). `FLEET_SESSIONS_PROFILE=<file>`, set by fleet-state.service, ends each tick on one journal line of wall and CPU time per step (fleet-failover.md, Troubleshooting). Home Assistant gets the document from `agent-mqtt-publish.timer` (`--full`, every 5 minutes), not from each pass.
 
 ## Two fields, never one word
 
 A session has two independent states, and no surface may fold them into one word:
 
-- **`activity`** is what the Claude process is doing right now, read from agent-panel. It changes many times a minute.
-- **`bucket`** is where the session is in its delivery: does it need the human, has it landed, is it stuck. It is derived from git, gh, the plan file and the ask queue, and changes a few times an hour.
+- **`activity`** is what the Claude process is doing now (agent-panel), changing many times a minute.
+- **`bucket`** is where the session is in its delivery (needs the human, landed, stuck), from git, gh, the plan file and the ask queue, changing a few times an hour.
 
-An `idle` session can be NEEDS (an ask is open), LANDED (a plan phase nobody holds) or STALLED (a green PR nobody merged). Reading "idle" as "done" was the mistake this split exists to stop: the tmux status line used to count idle panes as `done`.
+An `idle` session can be NEEDS, LANDED or STALLED; the split exists because the tmux status line once counted idle panes as `done`.
 
 The document holds `activity` as of `generated_at`, a pass old. Who is waiting on the human now is read live everywhere: the `agent-core` crate (a status file under `~/.claude/sessions`) is its one source, `agent_core::agent::Agent::needs_attention` its one definition, and `boards::state_with` lays it over the document for every reader of the boards, so an answered dialog is not NEEDS and a new one is, before the next pass. Worker-host rows have no local status file and stay a pass behind. Other slow facts (PR, CI, stage) come from the document. No view computes a bucket itself.
 
@@ -38,6 +38,7 @@ The document holds `activity` as of `generated_at`, a pass old. Who is waiting o
 | `shell` | Turn ended, a background shell is still running |
 | `idle` | Turn ended, nothing running |
 | `parked` | No Claude process: `claude-acct park` exited it, and its ledger is in `~/.agent/parked/<tmux session>` |
+| `gone` | Its server lists another pane in its window, not its own (`vacated_lines`, `src/sessions/facts.rs`) |
 
 A Claude reports its own activity in its status file. A run on any other harness (codex, opencode, agy) has none, so it gets one reading whatever the harness: `busy` while its rollout or its pane's output is under a minute old (or neither can be read), else `idle` (`agent_core::agent::activity_status`). No view or bucket rule branches on the harness name.
 

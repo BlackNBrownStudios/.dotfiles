@@ -2,7 +2,7 @@
 //! ledger 58 times over 29h.
 
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 use std::cell::Cell;
 
 thread_local! {

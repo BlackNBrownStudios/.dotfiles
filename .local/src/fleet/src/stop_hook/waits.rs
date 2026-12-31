@@ -3,7 +3,7 @@
 //! nothing that closes it (item-open), and a closed item whose window should wind down (self-close).
 
 use super::{prune, Stop, Verdict, DAY};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -61,7 +61,7 @@ pub(super) fn coord_watch(stop: &mut Stop) -> Verdict {
 fn show(item: &str, sid: &str) -> (i32, Value) {
     let mut c = Command::new(crate::var_or("AGENT_QUEUE_BIN", "agent-queue"));
     c.args(["show", item, "--json", "--sid", sid]);
-    match crate::output(c.stdin(Stdio::null())) {
+    match fleet_base::output(c.stdin(Stdio::null())) {
         Ok(o) => (
             crate::rc_of(o.status),
             json::parse(&String::from_utf8_lossy(&o.stdout)).unwrap_or(Value::Null),
@@ -99,7 +99,7 @@ pub(super) fn item_open(stop: &mut Stop) -> Verdict {
 
 /// This pane's tmux session as `<server>:<name>` and its window id, empty outside tmux.
 fn own_window() -> (String, String) {
-    let tmux = crate::var("TMUX");
+    let tmux = fleet_base::var("TMUX");
     if tmux.is_empty() {
         return Default::default();
     }
@@ -109,7 +109,7 @@ fn own_window() -> (String, String) {
         c.args(["-t", &p]);
     }
     c.arg("#{session_name} #{window_id}");
-    let out = crate::output(c.stdin(Stdio::null()))
+    let out = fleet_base::output(c.stdin(Stdio::null()))
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -171,7 +171,7 @@ pub(super) fn self_close(stop: &mut Stop) -> Verdict {
     if by == "session" {
         let mut c = Command::new(crate::var_or("AGENT_QUEUE_BIN", "agent-queue"));
         c.args(["claim", &i, "--sid", &sid]);
-        let _ = crate::output(c.stdin(Stdio::null()));
+        let _ = fleet_base::output(c.stdin(Stdio::null()));
     }
     if fs::create_dir_all(&marks).is_ok() {
         agent_core::files::touch(&marks.join(&sid));
@@ -197,7 +197,7 @@ fn closed_by(v: &Value, sid: &str, own: &str, win: &str) -> &'static str {
 fn close(sid: &str) -> Result<String, String> {
     let mut c = Command::new(crate::var_or("FLEET_SESSIONS_BIN", "fleet-sessions"));
     c.args(["close", "--self", sid]);
-    let (ok, verdict) = match crate::output(c.stdin(Stdio::null())) {
+    let (ok, verdict) = match fleet_base::output(c.stdin(Stdio::null())) {
         Ok(o) => (
             o.status.success(),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -214,14 +214,14 @@ fn close(sid: &str) -> Result<String, String> {
 
 /// Log once a day why a Stop could not self-close; the why logs keep a week.
 fn why_log(marks: &Path, sid: &str, item: &str, reason: &str) {
-    let log = marks.join(format!("why-{}.log", crate::clock::today()));
+    let log = marks.join(format!("why-{}.log", fleet_base::clock::today()));
     let entry = format!(" {sid} {item} {reason}");
     if fs::read_to_string(&log).is_ok_and(|t| t.contains(&entry))
         || fs::create_dir_all(marks).is_err()
     {
         return;
     }
-    let line = format!("{}{entry}\n", crate::clock::utc_z(agent_core::now()));
+    let line = format!("{}{entry}\n", fleet_base::clock::utc_z(agent_core::now()));
     let _ = agent_core::files::append(&log, line.as_bytes());
     prune(
         marks,

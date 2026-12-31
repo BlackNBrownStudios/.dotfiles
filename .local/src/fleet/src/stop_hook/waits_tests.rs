@@ -1,7 +1,7 @@
 use super::*;
 use crate::stop_hook::tests::{hold_open, stop_at};
-use crate::test_util::calls::Script;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::{write, Scratch};
 use std::path::Path;
 
 const PROMPT: &str = r#"{"type":"user","message":{"role":"user","content":"what now"}}"#;
@@ -185,7 +185,7 @@ fn self_close_logs_why_it_could_not_close_once_a_day() {
     }
     let log =
         s.0.join("marks")
-            .join(format!("why-{}.log", crate::clock::today()));
+            .join(format!("why-{}.log", fleet_base::clock::today()));
     let t = fs::read_to_string(log).unwrap();
     assert_eq!(t.lines().count(), 1, "{t}");
     assert!(t.ends_with(" sid-1 ar-1 item is review, not done: its PR has not landed or its close has not run\n"), "{t}");

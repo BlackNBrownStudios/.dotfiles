@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 use std::path::PathBuf;
 
 fn plan(root: &Path, name: &str) -> PathBuf {

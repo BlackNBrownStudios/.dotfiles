@@ -41,7 +41,7 @@ pub(super) fn run(stop: &mut Stop) -> Verdict {
     let _ = fs::write(&f, format!("{had}\n"));
     let q = format!("sum(increase(claude_code_cost_usage_USD_total{{session_id=\"{sid}\"}}[7d]))");
     let body = agent_core::prom::q_for(&q, None, "3").ok()?;
-    let usd = crate::json::parse(&body)?
+    let usd = fleet_base::json::parse(&body)?
         .dig(&["data", "result"])
         .items()
         .first()?
@@ -64,8 +64,8 @@ pub(super) fn run(stop: &mut Stop) -> Verdict {
     if let Some(r) = pane_ref() {
         c.args(["-r", &format!("tmux:{r}")]);
     }
-    c.arg(format!("Session {sid} has spent ${} (alert at ${at}, this is {level}x). Nothing was stopped. cwd: {cwd}", crate::json::num(usd)));
-    let _ = crate::output(c.stdin(Stdio::null()));
+    c.arg(format!("Session {sid} has spent ${} (alert at ${at}, this is {level}x). Nothing was stopped. cwd: {cwd}", fleet_base::json::num(usd)));
+    let _ = fleet_base::output(c.stdin(Stdio::null()));
     prune(&dir, |_| true, DAY * 7);
     None
 }
@@ -92,7 +92,7 @@ fn pane_ref() -> Option<String> {
         &pane,
         "#{b:socket_path}/#S:#I",
     ]);
-    let o = crate::output(c.stdin(Stdio::null())).ok()?;
+    let o = fleet_base::output(c.stdin(Stdio::null())).ok()?;
     Some(String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|r| !r.is_empty())
 }
 

@@ -14,8 +14,8 @@ use super::cli::{read_shared, EX_NO};
 use super::owners::{self, Item};
 use super::story::{self, Notes};
 use super::{store, takes};
-use crate::call::Call;
-use crate::json::{self, Value};
+use fleet_base::call::Call;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 2] = [

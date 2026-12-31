@@ -47,7 +47,7 @@ fn report_dir() -> Result<PathBuf, String> {
 }
 
 fn running(args: &[&str]) -> bool {
-    crate::output(Command::new("pgrep").args(args)).is_ok_and(|o| o.status.success())
+    fleet_base::output(Command::new("pgrep").args(args)).is_ok_and(|o| o.status.success())
 }
 
 /// The newest client keypress on any server, as an epoch. Named sockets only: list-clients never
@@ -57,7 +57,7 @@ fn tmux_activity() -> Option<i64> {
     servers
         .iter()
         .filter_map(|s| {
-            let o = crate::output(Command::new("tmux").args([
+            let o = fleet_base::output(Command::new("tmux").args([
                 "-L",
                 s,
                 "list-clients",
@@ -83,7 +83,7 @@ fn local_activity() -> Local {
     } else {
         let f = idle_file();
         match std::fs::read_to_string(&f).unwrap_or_default().trim_end() {
-            "" => Some(crate::clock::now()),
+            "" => Some(fleet_base::clock::now()),
             t => match whole(t) {
                 Some(n) => Some(n),
                 None => return Local::Unread(f.display().to_string()),
@@ -140,7 +140,7 @@ fn verdict(newest: Option<(i64, String)>, now: i64, away_after: &str) -> String 
 }
 
 fn status(dir: &std::path::Path) -> i32 {
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let mut all = reported(dir);
     match local_activity() {
         Local::Unread(what) => {
@@ -170,7 +170,7 @@ fn desktop(args: &[String]) -> i32 {
     let secs = args.get(1).and_then(|s| whole(s));
     let r = match (args.first().map(String::as_str), secs) {
         (Some("idle"), Some(secs)) => {
-            std::fs::write(&f, format!("{}\n", crate::clock::now() - secs))
+            std::fs::write(&f, format!("{}\n", fleet_base::clock::now() - secs))
         }
         (Some("idle"), None) => {
             return crate::die(TOOL, "usage: fleet-presence desktop idle <seconds>")
@@ -226,7 +226,7 @@ fn publish(dir: &std::path::Path) -> i32 {
     {
         return crate::die(TOOL, &format!("cannot write {}: {e}", f.display()));
     }
-    let pushed = crate::status(Command::new("store-sync").args(["--now", "--bg"]));
+    let pushed = fleet_base::status(Command::new("store-sync").args(["--now", "--bg"]));
     if !pushed.is_ok_and(|s| s.success()) {
         eprintln!(
             "{TOOL}: store-sync did not start, so {} reaches the other machines on its next sync",

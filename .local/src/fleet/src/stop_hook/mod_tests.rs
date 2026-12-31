@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 use std::os::unix::fs::symlink;
 
 /// A Stop of session `sid-1` whose stores all sit under `dir`, its transcript `dir/t.jsonl`.
@@ -105,7 +105,7 @@ fn posted(_: &mut Stop, armed: bool, failed: bool) {
 #[test]
 fn an_armed_retry_runs_the_git_check_and_hands_wind_down_its_verdict_without_blocking() {
     let s = Scratch::new("stop-armed");
-    let sc = crate::test_util::calls::Script::new();
+    let sc = fleet_base::test_util::calls::Script::new();
     sc.env("AGENT_QUEUE_ITEM", "")
         .ok("python3", "a.rs\n")
         .ok("git branch --show-current", "feat\n")

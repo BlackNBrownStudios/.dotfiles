@@ -6,8 +6,8 @@
 //! fails before it pushes: a second run owns the item now.
 
 use super::Stop;
-use crate::json;
 use agent_core::forge::remote::git_via;
+use fleet_base::json;
 use std::process::{Command, Stdio};
 
 /// How long a push may run before the Stop gives up on it.
@@ -46,7 +46,7 @@ pub(super) fn run(stop: &mut Stop) -> bool {
 }
 
 fn git(args: &[&str]) -> Option<String> {
-    git_via(crate::output, "", args).ok()
+    git_via(fleet_base::output, "", args).ok()
 }
 
 impl Check<'_> {
@@ -104,7 +104,7 @@ impl Check<'_> {
     fn item(&self) -> json::Value {
         let mut c = Command::new("agent-queue");
         c.args(["show", &self.stop.item, "--json"]);
-        crate::output(c.stdin(Stdio::null()))
+        fleet_base::output(c.stdin(Stdio::null()))
             .ok()
             .and_then(|o| json::parse(&String::from_utf8_lossy(&o.stdout)))
             .unwrap_or(json::Value::Null)
@@ -119,7 +119,7 @@ impl Check<'_> {
         if sync {
             let mut c = Command::new("timeout");
             c.args([SYNC_SECS, "store-sync", "--now"]);
-            let _ = crate::output(c.stdin(Stdio::null()));
+            let _ = fleet_base::output(c.stdin(Stdio::null()));
         }
         let lost = self.item().str_at("lost").to_string();
         if !lost.split_whitespace().any(|w| w == self.stop.sid) {
@@ -138,7 +138,7 @@ impl Check<'_> {
         if self.lost(true) {
             return;
         }
-        let rc = crate::output(&mut self.push_cmd(remote, branch, track))
+        let rc = fleet_base::output(&mut self.push_cmd(remote, branch, track))
             .map_or(127, |o| crate::rc_of(o.status));
         if rc != 0 {
             let cut = match rc {
@@ -214,7 +214,7 @@ impl Check<'_> {
         if !shown.str_at("salvage").is_empty() {
             c.arg(format!("salvage={at}"));
         }
-        if !crate::output(c.stdin(Stdio::null())).is_ok_and(|o| o.status.success()) {
+        if !fleet_base::output(c.stdin(Stdio::null())).is_ok_and(|o| o.status.success()) {
             self.lines
                 .push(format!("Could not record branch {at} on queue item {item}"));
         }

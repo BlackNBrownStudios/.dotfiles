@@ -2,8 +2,8 @@
 //! status and provenance that follow from them.
 
 use super::{deploys, live, pin, txt, Run};
-use crate::json::{str_or_null, text, Value};
 use crate::release_state::{facts, scope, tags};
+use fleet_base::json::{str_or_null, text, Value};
 
 /// The facts the status reads, each as `jq -r '.x // empty'` prints it.
 #[derive(Default)]
@@ -51,7 +51,7 @@ fn status(s: &Sides, sha_is_tag: impl FnOnce() -> bool) -> &'static str {
     if pv == lv || (s.lsha && sha_is_tag()) {
         return "ok";
     }
-    let semver = crate::ere::Ere::new("[0-9]+\\.[0-9]+\\.[0-9]+");
+    let semver = fleet_base::ere::Ere::new("[0-9]+\\.[0-9]+\\.[0-9]+");
     if !s.lver.is_empty() && semver.each(pv).first().is_some_and(|m| *m == s.lver) {
         return "ok";
     }
@@ -96,7 +96,7 @@ fn drift_since(prev: &Value, id: &str, s: &Sides, now: i64) -> Value {
         })
         .map(|r| r.at("drift_since"))
         .filter(|d| d.truthy())
-        .and_then(|d| crate::json::tonumber(&d.text()))
+        .and_then(|d| fleet_base::json::tonumber(&d.text()))
         .unwrap_or(Value::Num(now as f64))
 }
 
@@ -116,7 +116,7 @@ pub fn row(run: &Run, proj: &str, t: &Value, prev: &Value, tag: &str) -> Value {
     let mut p = pin::pinned(run, proj, t, &d, tag);
     let mut l = live::live(t, &run.creds);
     let tel = facts::telemetry(t);
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let s = Sides {
         implicit: txt(t.at("implicit")) == "true",
         pv: txt(p.at("value")),
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_drift_keeps_its_start_only_while_nothing_moved() {
-        let prev = crate::json::parse(
+        let prev = fleet_base::json::parse(
             r#"{"rows":[{"id":"t","status":"drift","pinned":{"value":"v2","build":41},"live":{"value":"v1"},"drift_since":100}]}"#,
         )
         .unwrap();

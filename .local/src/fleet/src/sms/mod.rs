@@ -4,7 +4,7 @@
 pub mod code;
 pub mod read;
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use read::{Phone, Poll, Polls, Reach};
 
 const TOOL: &str = "agent-sms";
@@ -66,7 +66,7 @@ fn args(argv: &[String]) -> Result<Args, i32> {
 /// The allowlisted phones, or Err the usage exit once it is said.
 fn allowlist() -> Result<Vec<Phone>, i32> {
     let path = crate::env_set("AGENT_SMS_PHONES")
-        .unwrap_or_else(|| format!("{}/.config/agent-sms/phones", crate::var("HOME")));
+        .unwrap_or_else(|| format!("{}/.config/agent-sms/phones", fleet_base::var("HOME")));
     let text = std::fs::read_to_string(&path)
         .map_err(|_| die(&format!("no phone allowlist at {path}"), 2))?;
     let phones = read::phones(&text);
@@ -102,7 +102,7 @@ fn setup(argv: &[String]) -> Result<(Args, Vec<Phone>, i64), i32> {
         }
         .into();
     }
-    let since = code::since_ms(&a.since, crate::clock::now())
+    let since = code::since_ms(&a.since, fleet_base::clock::now())
         .ok_or_else(|| die("--since takes 30s, 2m, 1h or epoch milliseconds", 2))?;
     if !a.matching.is_empty() && !Ere::icase(&a.matching).ok() {
         return Err(die(
@@ -141,12 +141,12 @@ fn status(phones: &[Phone], reach: &Reach) -> i32 {
 fn wait(a: &Args, phones: &[Phone], reach: &Reach, since: i64) -> i32 {
     let re = Ere::icase(&a.matching);
     let matches = |body: &str| a.matching.is_empty() || re.is_match(body);
-    let pause = crate::var("AGENT_SMS_POLL_SECS")
+    let pause = fleet_base::var("AGENT_SMS_POLL_SECS")
         .parse::<f64>()
         .ok()
         .filter(|s| s.is_finite() && *s >= 0.0)
         .unwrap_or(POLL_SECS);
-    let deadline = crate::clock::now() + a.timeout.unwrap_or(0) as i64;
+    let deadline = fleet_base::clock::now() + a.timeout.unwrap_or(0) as i64;
     let mut polls = Polls::default();
     loop {
         match polls.poll(phones, reach, since, &matches) {
@@ -162,7 +162,7 @@ fn wait(a: &Args, phones: &[Phone], reach: &Reach, since: i64) -> i32 {
             }
             Poll::None => {}
         }
-        if crate::clock::now() >= deadline {
+        if fleet_base::clock::now() >= deadline {
             let f = polls.faults(phones, false);
             return if f.is_empty() {
                 1

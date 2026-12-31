@@ -4,9 +4,9 @@
 use super::floor;
 use super::learn;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use crate::json;
 use crate::store::text::oneline;
 use agent_core::asks::Ask;
+use fleet_base::json;
 use std::path::{Path, PathBuf};
 
 /// The exit of a judge that did not run: its budget, or switched off (`agentctl-run`'s own).
@@ -807,7 +807,7 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
         fm_drop(file, &["judge", "judge_reason", "judged_at"]);
     }
     let id = env.ask(file).get("id").to_string();
-    let exe = crate::front::own_exe()
+    let exe = fleet_base::checkout::own_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");

@@ -1,7 +1,7 @@
 use super::*;
 use crate::stop_hook::tests::{hold_open, stop_at};
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 
 /// A branch `feat` two commits ahead of `upstream` ("" for none), for a session running `item`.
 fn ahead(item: &str, upstream: &str) -> Script {

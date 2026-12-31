@@ -13,7 +13,7 @@
 
 use super::{print_lines, usage};
 use crate::checkout_work::{self as work, Work};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The most ahead paths a panel row carries: superseded_here needs them for a draft branch, and a stale
 /// clone far behind its base would ship thousands a row. Past it the list is empty, which holds the branch.

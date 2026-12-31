@@ -9,9 +9,9 @@ use super::git::{self, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
 use super::runs::need_ledger;
-use crate::json::{self, Value};
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::transcript::prs::Claim;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -285,7 +285,7 @@ pub fn item_open_prs(p: &Pass, q: &str, own: &str, now: i64) -> String {
             let touched = r
                 .at("updated_at")
                 .as_str()
-                .and_then(crate::clock::epoch)
+                .and_then(fleet_base::clock::epoch)
                 .unwrap_or(now);
             let carried = r.at("state").as_str() == Some("OPEN")
                 && ci != "FAIL"
@@ -337,7 +337,7 @@ mod tests {
     use super::super::bucket::tests::{f, rule};
     use super::super::fills::tests::{calls, clone_of, pass, sync};
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_phase_task_is_held_and_a_phrase_that_only_looks_like_one_is_not() {
@@ -467,7 +467,7 @@ mod tests {
         let p = pass(&c, &ss);
         let q = r#"{"slug":"a","state":"running","pr":"o/r#1 o/r#2 o/r#3 o/r#4 o/r#5"}
 {"slug":"b","state":"running","pr":"o/r#1","pr_owner":"land"}"#;
-        let now = crate::clock::epoch("2026-12-18T01:00:00Z").unwrap();
+        let now = fleet_base::clock::epoch("2026-12-18T01:00:00Z").unwrap();
         assert_eq!(item_open_prs(&p, q, "a", now), "o/r#1,o/r#3");
         assert_eq!(
             item_open_prs(&p, q, "b", now),
@@ -493,7 +493,7 @@ mod tests {
 {"slug":"ucp-673","state":"running","sessions":"sidA","pr":"o/r#2506 o/s#9 o/r#2400","open_pr":"o/r#2506"}
 {"slug":"ucp-675","state":"running","sessions":"sidA","pr":"o/r#2407"}
 {"slug":"ucp-674","state":"done","sessions":"sidC","pr":"o/r#2506"}"#;
-        let now = crate::clock::epoch("2026-12-18T01:00:00Z").unwrap();
+        let now = fleet_base::clock::epoch("2026-12-18T01:00:00Z").unwrap();
         assert_eq!(item_open_prs(&p, q, "ucp-671", now), "o/r#2506");
         // both fields, several refs and a second repo: each open one once; a merged one drops
         assert_eq!(item_open_prs(&p, q, "ucp-673", now), "o/r#2506,o/s#9");
@@ -523,7 +523,7 @@ mod tests {
             .map(|n| format!(r#"{{"slug":"s{n}","state":"running","pr":"o/r#{n}"}}"#))
             .collect::<Vec<_>>()
             .join("\n");
-        let now = crate::clock::epoch("2026-12-18T05:00:00Z").unwrap();
+        let now = fleet_base::clock::epoch("2026-12-18T05:00:00Z").unwrap();
         // green and idle 5h: no one lands it; fractional seconds in the time read the same
         for slug in ["s1", "s6"] {
             assert_eq!(item_open_prs(&p, &q, slug, now), "-", "{slug}");
@@ -549,7 +549,7 @@ mod tests {
         let q = r#"{"slug":"a","state":"running","sessions":"sidA","pr":"o/r#1"}
 {"slug":"fix-1","state":"running","from":"item:a","sessions":"sidB"}
 {"slug":"l","state":"running","sessions":"sidA","pr":"o/r#1","pr_owner":"land"}"#;
-        let now = crate::clock::epoch("2026-12-18T01:00:00Z").unwrap();
+        let now = fleet_base::clock::epoch("2026-12-18T01:00:00Z").unwrap();
         assert_eq!(
             session_carried(&p, q, ["sidA", "own:a", "lab:me", "a"], now),
             "fix-1,o/r#1"
