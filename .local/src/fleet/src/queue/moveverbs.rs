@@ -14,6 +14,7 @@
 
 use super::add::{self, Setting};
 use super::addops::die;
+use super::backs::requeue_pairs;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
 use super::gatetag;
@@ -71,6 +72,10 @@ pub(crate) struct Ends {
     unrated: Vec<String>,
     causes: Vec<String>,
     unrated_causes: Vec<String>,
+    /// RETURN_CLASSES: why a return sent its item back (backs.rs).
+    pub(super) returns: Vec<String>,
+    /// LAND_STOPS: why a session-free landing stopped (backs.rs).
+    pub(super) land_stops: Vec<String>,
     /// END_SAID_<end>, by end.
     said: HashMap<String, String>,
 }
@@ -85,6 +90,8 @@ impl Ends {
                 "UNRATED_ENDS",
                 "MOVE_CAUSES",
                 "UNRATED_CAUSES",
+                "RETURN_CLASSES",
+                "LAND_STOPS",
             ],
             &home,
         );
@@ -106,6 +113,8 @@ impl Ends {
             unrated: list("UNRATED_ENDS"),
             causes: list("MOVE_CAUSES"),
             unrated_causes: list("UNRATED_CAUSES"),
+            returns: list("RETURN_CLASSES"),
+            land_stops: list("LAND_STOPS"),
         }
     }
 
@@ -624,7 +633,13 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
     let now = clock::utc_z(clock::now());
     let mut end = m.end.clone();
     match m.to.as_str() {
-        "queued" => write(f, &queued_stamps(f, &now), &REQUEUE_DROPS)?,
+        "queued" => {
+            let mut pairs = queued_stamps(f, &now);
+            pairs.extend(requeue_pairs(m, f, &now, || {
+                super::setverbs::caller().human()
+            }));
+            write(f, &pairs, &REQUEUE_DROPS)?
+        }
         "running" => start_write(s, f, &now)?,
         "review" => {
             let (mut pairs, mut drop) = (vec![pair("review", &now)], Vec::new());
@@ -798,7 +813,13 @@ fn trainee_outcome(
 /// `at:` hold still ahead of `now` (UTC `Z` stamp): a timed wait the run chose, e.g. a proof chain
 /// (UNRATED_CAUSES), so no redo counts against the pair. A stale or unreadable `at:` tag holds nothing, so a run
 /// that died on an item whose time has passed is still a redo.
-fn deferred_cause<'a>(to: &str, cause: &'a str, tags: &str, queued: &str, now: &str) -> &'a str {
+pub(super) fn deferred_cause<'a>(
+    to: &str,
+    cause: &'a str,
+    tags: &str,
+    queued: &str,
+    now: &str,
+) -> &'a str {
     let ahead = to == "queued"
         && cause.is_empty()
         && super::items::at_ready(tags, Some(queued))
