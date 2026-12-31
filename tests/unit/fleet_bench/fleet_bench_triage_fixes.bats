@@ -1110,7 +1110,7 @@ EOS
   local op log="$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
   : > "$PLOG"
   for op in triage-filed triage-human triage-promote; do
-    : > "$log"
+    rm -f "$log"  # one pass's outcome lines only; the first pass makes its dir
     # bench_store as core.sh defines it, failing the one op under test
     FAIL_OP=$op run bash -c '. "$1"; bench_store() { [ "$1" != "$FAIL_OP" ] || exit 1; "$SPLIT_BIN/fleet-bench" store "$@"; }
       scratch_open fleet-triage || exit 9; triage_main triage' _ "$TRIAGE_SRC"
