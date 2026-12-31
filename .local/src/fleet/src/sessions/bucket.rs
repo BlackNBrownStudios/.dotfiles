@@ -37,7 +37,7 @@ pub struct Rule {
 ///                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
 ///                 requeued or running in another session,
 ///                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
-///                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step (handed.rs handed_item), handed:row:<id> pr <n>
+///                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step, or the PR's Item: lines name items none of which is a moved-on session's own (handed.rs handed_item), handed:row:<id> pr <n>
 ///                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 ///                [<landing wait: "after: <item>" (its chain), the item's validate wait or "failed <validate slug>", "GitHub's merge queue",
 ///                 or "base red, owned by <item>" (landing.rs pr_wait), or ->]
@@ -197,7 +197,7 @@ impl Facts {
     }
 
     /// These facts with position `n` set to `v` (a missing position in between reads empty).
-    fn with(&self, n: usize, v: &str) -> Facts {
+    pub(crate) fn with(&self, n: usize, v: &str) -> Facts {
         let mut a = self.0.clone();
         if a.len() < n {
             a.resize(n, String::new());
@@ -522,6 +522,11 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
     if st == "parked" {
         return "PARKED claude exited to save usage; claude-acct unpark resumes it".into();
     }
+    // Its pane is gone and its window runs another session (facts::vacated_lines): a nudge or an
+    // unpark there would reach that session, so nothing is sent (ar-12715).
+    if st == "gone" {
+        return "PARKED its pane is gone and its window holds another session; nothing to nudge or unpark".into();
+    }
     // A headless run's replay: its item, not this tree, carries the work.
     if st == "done" {
         return "DONE headless run ended; its window shows the transcript until fleet-dispatch reap closes it".into();
@@ -750,7 +755,7 @@ pub fn settled_pr_blockers(pr: &str, state: &str, ci: &str, rule: &Rule) -> Stri
     let words = [
         "idle", "0", "0", "0", "30", "1", "0", "0", pr, state, ci, "1", "-", "1/1", "-",
     ];
-    work_blockers("", &Facts::new(&crate::call::strs(&words)), rule)
+    work_blockers("", &Facts::new(&fleet_base::call::strs(&words)), rule)
 }
 
 /// work_blockers' running answer: the reasons so far, whether the work counts as merged, whether

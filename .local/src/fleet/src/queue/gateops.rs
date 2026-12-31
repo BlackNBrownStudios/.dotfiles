@@ -8,7 +8,7 @@
 use super::board::NOTES;
 use super::cli::{hold_world, only_world as only};
 use super::{gate, waiting, writers};
-use crate::call::Call;
+use fleet_base::call::Call;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
 const OPS: [(&str, &[&str]); 4] = [
@@ -32,7 +32,7 @@ fn op_gate(c: &Call) -> Result<i32, String> {
         o.push_str(&if json { l.json() } else { l.text() });
         o.push('\n');
     }
-    crate::call::put(&o);
+    fleet_base::call::put(&o);
     Ok(rc)
 }
 

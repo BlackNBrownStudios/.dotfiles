@@ -24,7 +24,7 @@ const CHANGED: &str = "changed on review";
 
 /// A line's name in the review verbs.
 fn intake_hash(source: &str, raw: &str) -> String {
-    fleet::sha1::hex(format!("{source}\t{raw}").as_bytes())[..10].to_string()
+    fleet_base::sha1::hex(format!("{source}\t{raw}").as_bytes())[..10].to_string()
 }
 
 fn line_key(l: &Line) -> String {
@@ -607,7 +607,10 @@ mod tests {
     #[test]
     fn the_hash_is_the_first_ten_hex_of_sha1_of_source_tab_raw() {
         // printf 'p\t- a' | sha1sum
-        assert_eq!(intake_hash("p", "- a"), fleet::sha1::hex(b"p\t- a")[..10]);
+        assert_eq!(
+            intake_hash("p", "- a"),
+            fleet_base::sha1::hex(b"p\t- a")[..10]
+        );
         assert_eq!(intake_hash("p", "- a").len(), 10);
     }
 

@@ -10,11 +10,11 @@ use agent_core::paths::readable;
 
 use super::sys::{self, TOOL};
 use super::{key_text, ladder, launch};
-use crate::call::{emit, say};
-use crate::json::{head, Value};
 use crate::queue::planscan::expand_home;
 use crate::runtypes::RunTypes;
 use crate::sandbox;
+use fleet_base::call::{emit, say};
+use fleet_base::json::{head, Value};
 
 /// What a harness's checks read, once for every harness asked about.
 struct Ctx {
@@ -65,15 +65,15 @@ fn bounded(seconds: &str, argv: &[String]) -> Command {
 /// command's exit code.
 fn probe_why(ctx: &Ctx, probe: &Value, h: &str) -> Option<String> {
     let text = |k: &str| probe.at(k).text();
-    if !crate::json::texts(probe.at("tools"))
+    if !fleet_base::json::texts(probe.at("tools"))
         .iter()
         .all(|t| sandbox::on_path(t))
     {
         return Some(text("tools_missing"));
     }
-    let mut c = bounded(&text("timeout"), &crate::json::texts(probe.at("cmd")));
+    let mut c = bounded(&text("timeout"), &fleet_base::json::texts(probe.at("cmd")));
     c.stdout(Stdio::null()).stderr(Stdio::null());
-    let rc = crate::status(&mut c).map_or(127, |s| s.code().unwrap_or(1));
+    let rc = fleet_base::status(&mut c).map_or(127, |s| s.code().unwrap_or(1));
     match rc {
         124 => Some(text("no_answer")),
         0 => match probe.at("models") {
@@ -117,10 +117,10 @@ fn unlisted<'a>(ids: &'a [String], listed: &str) -> Vec<&'a str> {
 /// agy lists "Gemini 4 Carbon (Medium)" for the id gemini-4-carbon-medium. A retired model then
 /// reads as one refused start with its name, not a run per pass that agy refuses (ar-7425).
 fn models_why(ctx: &Ctx, models: &Value, seconds: &str, h: &str) -> Option<String> {
-    let argv = crate::json::texts(models.at("cmd"));
+    let argv = fleet_base::json::texts(models.at("cmd"));
     let shown = argv.join(" ");
     let mut c = bounded(seconds, &argv);
-    let (rc, out) = match crate::output(&mut c) {
+    let (rc, out) = match fleet_base::output(&mut c) {
         Ok(o) => (o.status.code().unwrap_or(1), [o.stdout, o.stderr].concat()),
         Err(_) => (127, Vec::new()),
     };
@@ -237,7 +237,7 @@ fn files_why(ctx: &Ctx, h: &str) -> Option<String> {
 }
 
 fn key_file(ctx: &Ctx, h: &str) -> String {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     launch::key_file(&ctx.map, h, &home).unwrap_or_default()
 }
 
@@ -411,7 +411,7 @@ fn lane(profile_name: &str, token: &str, cwd: &Path) -> Result<(String, String),
             crate::quoted(token)
         ),
     };
-    let core = crate::front::own_exe()
+    let core = fleet_base::checkout::own_exe()
         .map_err(|e| format!("cannot resolve its own path: {e}"))?
         .with_file_name("agent-core");
     env.push_str(&format!(

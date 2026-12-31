@@ -25,6 +25,20 @@ pub const MACHINES: PhoneTable = PhoneTable {
     status: "state",
 };
 
+/// The TAKEN BY table's phone card: the kind titles it, with its pods, units and share worded by
+/// their headers; what each pod takes is on the tapped card. No state column, so no status.
+pub const TAKEN: PhoneTable = PhoneTable {
+    columns: &["kind", "pods", "each", "units", "share"],
+    lead: "kind",
+    glance: &["pods", "units", "share"],
+    status: "",
+};
+
+/// The section's phone layouts; table::phone_tables lists them with every other table's.
+pub fn phone_tables() -> [PhoneTable; 2] {
+    [MACHINES, TAKEN]
+}
+
 /// The runners fold's key: the web keeps its state under it, the terminal opens it with `e`.
 pub const PODS: &str = "ci-pods";
 
@@ -106,13 +120,17 @@ fn pool_tiles(u: &Units) -> Vec<Tile> {
 }
 
 /// The CI pool in units (`jobpods::Units`): the TAKEN BY rows, each kind's share metered, the
-/// free row last and muted.
+/// free row last and muted. Its phone card is `TAKEN`.
 fn pool(u: &Units) -> Part {
     let keys = ["kind", "pods", "each", "units", "share"];
     let drops = [0, 3, 4, 2, 1];
-    let cols = (keys.into_iter().zip(TAKEN_BY).zip(drops).enumerate())
-        .map(|(n, ((k, name), d))| Col::new(k, name, n > 0, d))
+    let cols: Vec<Col> = (keys.into_iter().zip(TAKEN_BY).zip(drops).enumerate())
+        .map(|(n, ((k, name), d))| match Col::new(k, name, n > 0, d) {
+            c if TAKEN.glance.contains(&k) => c.named(),
+            c => c,
+        })
         .collect();
+    let cols = TAKEN.roled(cols);
     let rows = (u.rows.iter().enumerate())
         .map(|(n, r)| {
             let by = u.by.get(n);
@@ -139,6 +157,7 @@ fn pool(u: &Units) -> Part {
         })
         .collect();
     Part::table(Table {
+        id: "infra-pool",
         cols,
         rows,
         ..Table::default()
@@ -148,7 +167,7 @@ fn pool(u: &Units) -> Part {
 /// One row per CI machine, the fullest first: its units (allocatable cores, or the fixed slots of
 /// a machine outside the pod pool, `Machine::slot_units`), the units every pod there takes and
 /// their share, its real CPU, memory taken, and the jobs running there by kind. No view: the
-/// Machines table is the one to sort and open.
+/// Machines table is the one to sort and open. Its phone card is `MACHINES`.
 fn machines_table(all: &[Machine]) -> Table {
     let mut ms: Vec<&Machine> = all.iter().filter(|m| m.carries_ci()).collect();
     ms.sort_by(|a, b| {
@@ -168,6 +187,7 @@ fn machines_table(all: &[Machine]) -> Table {
     ]);
     let rows = ms.iter().map(|m| machine_row(m)).collect::<Vec<_>>();
     Table {
+        id: "infra-cm",
         head: Some(Head {
             count: Some(rows.len().to_string()),
             ..Head::new("CI machines", Tone::Plain, None)

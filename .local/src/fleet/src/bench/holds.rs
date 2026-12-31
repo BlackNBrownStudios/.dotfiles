@@ -7,9 +7,9 @@ use super::kpi::split;
 use super::reds::{each, ep, key, tagged};
 use super::vals::s;
 use super::R;
-use crate::json::put_key as put;
-use crate::json::{head, Value};
 use agent_core::forge::pr_ref;
+use fleet_base::json::put_key as put;
+use fleet_base::json::{head, Value};
 
 /// A number jq compares as one; anything else fails (a merge's `at` is always one).
 fn at(m: &Value) -> R<f64> {
@@ -185,7 +185,7 @@ pub fn streak_record(streak: &Value, failed: &str, hits: Vec<Value>) -> R<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn v(t: &str) -> Value {
         json::parse(t).unwrap()

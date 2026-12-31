@@ -12,7 +12,7 @@
 use super::usage;
 use crate::budget;
 use crate::proof::Env;
-use crate::EX_TEMPFAIL;
+use fleet_base::EX_TEMPFAIL;
 
 fn refused(line: &str) -> i32 {
     eprintln!("agentctl-run: {line}");

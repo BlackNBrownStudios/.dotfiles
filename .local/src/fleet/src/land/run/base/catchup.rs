@@ -9,7 +9,7 @@ use super::super::tests::{green, scripted, HEAD};
 use super::super::Land;
 use super::CATCHUP_WAITS;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 pub(in crate::land::run) const FETCH: &str = "forge-pr fetch . 0 origin";
 pub(in crate::land::run) const BEHIND: &str = "rev-list --count HEAD..origin/main";

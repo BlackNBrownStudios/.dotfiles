@@ -7,7 +7,7 @@
 use super::bucket::{self, Facts, Rule};
 use super::own_prs::{is_ref, ref_repo};
 use super::prs_store;
-use crate::json;
+use fleet_base::json;
 use std::collections::HashMap;
 
 /// How many of `CELLS` open it as session_bucket's first arguments, in its order.

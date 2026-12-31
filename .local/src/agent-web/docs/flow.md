@@ -1,6 +1,6 @@
 # The Flow tab, element by element
 
-What each part of agent-web's Flow tab (`#flow`) shows, the question it answers, where its number comes from, how old it can be, and which stall it can show. Read it before changing the rail, and when the page and the fleet disagree. The README's Flow tab row says how the routes fit together; this doc is the per-element map.
+What each part of agent-web's Flow tab (`#flow`) shows, the question it answers, where its number comes from, how old it can be, and which stall it can show. Read it before changing the rail, and when the page and the fleet disagree. Where its routes and scripts are: [internals.md](internals.md), Pieces.
 
 Paths are under `.local/src/` and a code ref is `path symbol`, with no line number, so a change elsewhere in the file leaves it right (`tests/unit/flow_doc.bats` checks that the file exists and a line there defines the symbol). The registry is `the pipeline of `~/.config/agentctl/factory/factory.json`` (private repo): only its states and arrows carry a `question`, quoted below; the other questions are this doc's.
 
@@ -78,13 +78,15 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 
 ### Inbox controls
 
-Hub-core `hub-core/src/flow/inbox.rs` describes the waiting panel: runner state, project switches, partial read errors, columns and triage control markers. `GET /api/tasks/inbox` sends those parts with the filtered task rows and their `detail`. The web draws them through `page.js`; the TUI draws the same parts through `pagedraw.rs`. Each hub retains its approvals and action-table execution.
+`hub-core/src/flow/inbox.rs` describes the waiting panel (runner state, switches, read errors, columns, triage controls); `GET /api/tasks/inbox` sends it with the filtered rows and their `detail`. The web draws it through `page.js`, the TUI through `pagedraw.rs`; each hub keeps its approvals and writes.
 
-The inbox panel has Inbox and Dropped views. Edit changes a waiting line's words and preserves its details. Drop moves it into its store's `## Dropped` section with a reason. Dropped shows that saved section, including drops synced from another host; Restore returns a line to its original store. The selected view and its filters stay in the URL.
+A click opens a line in place: words, writer, origin, age, kept answer, the row it was filed as, its steps (`/api/log/intake` by its `trace` id) and twins (`/api/intake/twins`: the shortlist `kblab board add` checks), both read on open.
 
-`GET /api/intake/dropped` reads `notes outbox dropped --json`, `notes inbox dropped --json` (the captures) and each project's `inbox dropped --json` verb with its profile. The shared table uses the `d` query prefix. The read is cached for 60 seconds and cleared by outbox/settings events and intake writes. Failed sources show errors beside the rows that could be read.
+The panel has Inbox and Dropped views. Edit changes a line's words, keeping its details. Drop moves it to its store's `## Dropped` with a reason; Dropped lists that section (other hosts' drops too) and Restore puts a line back. The view and filters stay in the URL.
 
-Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox-drop`, `inbox-drop`, `outbox-restore`, `inbox-restore` and `captures-restore`. These run the store's CLI with `--exact` and the displayed raw line. Project actions also carry profile and sheet owner. A changed line is refused instead of selecting a different line by a saved position.
+`GET /api/intake/dropped` reads `notes outbox dropped --json`, `notes inbox dropped --json` (the captures) and each project's `inbox dropped --json` with its profile, under the `d` prefix, cached 60 s and cleared by outbox/settings events and intake writes. A failed source shows its error beside the rest.
+
+Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox-drop`, `inbox-drop`, `outbox-restore`, `inbox-restore` and `captures-restore`. Each runs the store's CLI with `--exact` and the shown raw line (a project's with its profile and sheet owner), so a changed line is refused, never swapped for another.
 
 | Symptom | Check | Action |
 |---|---|---|

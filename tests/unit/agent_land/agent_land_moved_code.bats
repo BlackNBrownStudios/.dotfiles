@@ -6,13 +6,14 @@
 
 load 'common'
 
-# land_copy: a copy of agent-land's binary and source, which a test may change, beside the real bin and lib, so the
-# repo's files stay untouched. LAND runs the copy.
+# land_copy: a copy of agent-land's source, which a test may change, and its binary, beside the real bin and lib, so the
+# repo's files stay untouched. LAND runs the binary. No test writes the binary, so it is the run's one shared copy
+# (sandbox_share_built): a copy each test left 173 MB in unit 13/24's /tmp (merge_group run 52858537367, ar-12630).
 land_copy() {
   mkdir -p "$SANDBOX/land/src/fleet/src/queue" "$SANDBOX/land/src/target/release"
   cp -r "$REPO_ROOT/.local/src/fleet/src/land" "$SANDBOX/land/src/fleet/src/"
   LAND="$SANDBOX/land/src/target/release/agent-land"
-  cp "$(realpath "$REPO_ROOT/.local/bin/agent-land")" "$LAND"
+  sandbox_share_built "$REPO_ROOT/.local/bin/agent-land" "$LAND"
   ln -s "$REPO_ROOT/.local/bin" "$SANDBOX/land/bin"
   ln -s "$REPO_ROOT/.local/lib" "$SANDBOX/land/lib"
 }

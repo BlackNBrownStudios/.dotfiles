@@ -7,7 +7,7 @@
 //! match is the scope.
 
 use super::Ctx;
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The holds block with its trailing blank line, or nothing when the hold store is empty.
 pub(super) fn block(c: &Ctx) -> String {
@@ -40,7 +40,7 @@ pub(super) fn block(c: &Ctx) -> String {
     }
     let mut out = String::new();
     if !shown.is_empty() {
-        out.push_str(if crate::var("CLAUDE_CODE_SESSION_ATTENDED") == "1" && c.item.is_empty() {
+        out.push_str(if fleet_base::var("CLAUDE_CODE_SESSION_ATTENDED") == "1" && c.item.is_empty() {
             // The human opened this session and works on their own word; dispatch's gate, which a
             // hold's grants narrow, is the one that stops work.
             "Active holds (a warning: the human opened this session; if the work asked is what a hold stops, ask before starting it):\n"
@@ -95,7 +95,7 @@ impl Hold {
                 .to_string()
         };
         let until = key("until");
-        if !until.is_empty() && crate::clock::epoch_of(&until).is_none_or(|u| u <= now) {
+        if !until.is_empty() && fleet_base::clock::epoch_of(&until).is_none_or(|u| u <= now) {
             return None;
         }
         let mut kind = key("kind");
@@ -124,7 +124,7 @@ impl Hold {
         let named = |ns: &[String]| {
             ns.iter()
                 .filter(|n| n.chars().count() >= 4)
-                .any(|n| crate::ere::has_word(&hay, &n.to_lowercase()))
+                .any(|n| fleet_base::ere::has_word(&hay, &n.to_lowercase()))
         };
         self.kind == "load" || named(ours) || (self.kind != "claim" && !named(all))
     }
@@ -149,7 +149,7 @@ impl Hold {
     /// " (held 3h)", " (held 2d)" as [`agent_core::fmt::age`]; nothing for a since no date reads or one
     /// ahead of the clock.
     fn age(&self) -> String {
-        match crate::clock::epoch_of(&self.since).map(|s| self.now - s) {
+        match fleet_base::clock::epoch_of(&self.since).map(|s| self.now - s) {
             Some(s) if s >= 0 && !self.since.is_empty() => {
                 format!(" (held {})", agent_core::fmt::age(s))
             }

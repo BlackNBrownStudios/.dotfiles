@@ -1,6 +1,6 @@
 # Record pages: a session and a task
 
-What agent-web's two cross-tab record pages show and where each reads from. The README's Session and Task pages row links here.
+What agent-web's two cross-tab record pages show and where each reads from. The Session and Task pages row of [internals.md](internals.md) links here.
 
 | Page | Source |
 |---|---|
