@@ -1053,11 +1053,11 @@ pub fn needs(
     infra: Option<&Infra>,
 ) -> Vec<Need> {
     let items: Vec<&Item> = queue.map(|q| q.items.iter().collect()).unwrap_or_default();
-    let ctx = gather_needs::Ctx::new(state, items);
+    let ctx = gather_needs::Ctx::new(state, items, board);
     let mut claimed = gather_needs::Claimed::new(ctx.items());
     let mut out = hold_needs(state); // the first conditions: the sort keeps their push order
     out.extend(gather_needs::stopped_needs(state));
-    out.extend(gather_needs::ask_needs(&ctx, state, board, &mut claimed));
+    out.extend(gather_needs::ask_needs(&ctx, state, &mut claimed));
     out.extend(gather_needs::session_needs(&ctx, &mut claimed));
     out.extend(gather_needs::sheet_needs(&ctx, board, &claimed));
     out.extend(gather_needs::budget_needs(state));
