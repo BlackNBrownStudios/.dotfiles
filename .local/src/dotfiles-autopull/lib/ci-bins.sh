@@ -17,10 +17,7 @@ CI_BINS_MISS='' # the key this pass found no build of, so its other staged crate
 # used, so a fetch beside this one prunes another.
 ci_build() {
   local key
-  # By <rev>'s own rules, as CI named it: by this checkout's, a merge that changes them would never be found here, so a
-  # machine that waits for CI's build would never move onto the new ones. They are main's, which the pass is about to run.
-  # shellcheck disable=SC1090
-  key=$(. <(git -C "${REPOS[0]}" show "$1:.local/lib/crate-links.sh" 2>/dev/null) && deploy_key "${REPOS[0]}" "$1") || { CI_BINS_WHY="${1:0:8} lists no Rust inputs"; return 1; }
+  key=$(ci_key "$1") || { CI_BINS_WHY="${1:0:8} lists no Rust inputs"; return 1; }
   CI_BINS_DIR="$BUILD_DIR/ci/$key"
   [ "$key" != "$CI_BINS_MISS" ] || return 1
   [ -d "$CI_BINS_DIR" ] || ci_fetch "$key" "$1" || { CI_BINS_MISS=$key; return 1; }
@@ -127,6 +124,14 @@ ci_or_kept() {
   fi
 }
 
+# ci_key <rev> -> the deploy key CI names its build of <rev> by; rc 1 when <rev> lists no Rust inputs. By <rev>'s own
+# rules, as CI named it: by this checkout's, a merge that changes them would never be found here, so a machine that
+# waits for CI's build would never move onto the new ones. They are main's, which the pass is about to run.
+ci_key() {
+  # shellcheck disable=SC1090
+  (. <(git -C "${REPOS[0]}" show "$1:.local/lib/crate-links.sh" 2>/dev/null) && deploy_key "${REPOS[0]}" "$1")
+}
+
 # ci_running <rev> -> 0, CI_BINS_WHY naming the run, when ci_build found no build of <rev> and CI is making it: an open
 # main-bins.yml run of main or its merge queue of <rev> itself (every push to main starts one). Only where CI builds for
 # this machine (ci_serves). Why: a host that compiles ran cargo, 8 CPUs for minutes, on a merge whose build CI was about
@@ -150,9 +155,12 @@ ci_running() {
   CI_BINS_WHY="CI's run $CI_RUN is still building it"
 }
 
-# ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing, or
-# CI is still building <up> (ci_running, so the pre-merge build ran no cargo), and CI's build of <up> is not here or lacks
-# a staged tool, so the checkout stays on its old head: moved without it, that front refuses the new bash (exit 3). Only a
+# ci_waits <name> <branch> <head> <up> <cut> <checkout> <failed> -> stays' arguments: succeeds, saying so, when this machine
+# compiles nothing, or CI is still building <up> (ci_running, so the pre-merge build ran no cargo), and CI's build of <up>
+# is not here or lacks a staged tool, so the checkout stays on its old head: moved without it, that front refuses the new
+# bash (exit 3). Also when the staged build of <failed> did not compile and CI builds <up> for this machine (ci_serves,
+# ci_key): cargo ran only for want of CI's build (ci_or_kept), so main itself does not compile, and the move would run
+# the new bash against the old binaries; CI's build or a newer main ends it (stays' comment, ar-13049). Only a
 # workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing
 # when local files are in the way. No count of passes gets past it; the pass ci_wake requests when CI's run ends asks
 # again, as does the next landing's or shell's. A machine that compiles records the hold in $CI_WAITED (this pass's pid),
@@ -160,6 +168,10 @@ ci_running() {
 CI_WAITED="$CACHE_DIR/ci-waited"
 ci_waits() {
   local bins wake=''
+  if [ -n "${7:-}" ] && ci_serves && ci_key "$4" >/dev/null; then
+    announce "$1: $7 did not compile at ${4:0:8} and CI has no build of it, so $2 stays at ${3:0:8} until CI's build or a newer main that compiles: moved, its bash would call the old binaries"
+    return 0
+  fi
   ! compiles_here || ci_serves || return 1
   bins=$(rust_crates "$4" staged | awk -F'\t' '$3 != "" { print $2 }')
   # shellcheck disable=SC2086 # bins is a list of names

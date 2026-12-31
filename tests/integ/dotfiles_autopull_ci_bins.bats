@@ -135,6 +135,47 @@ compile_no() {
   assert_output --partial 'CI has no build of it yet'
 }
 
+# A main that does not compile: razer-laptop moved onto #7645's store-sync with the agent-core before it, whose merge
+# drivers it lacked, and every ~/.agent and ~/.notes merge conflicted for 14 minutes (ar-13049).
+@test "a machine that compiles holds the checkout when its build fails and CI has no build either, and moves once CI's build is there (ar-13049)" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  merge pub v2
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
+  assert_line --regexp "^~/\\.dotfiles: agent-queue did not compile at [0-9a-f]{8} and CI has no build of it, so main stays at [0-9a-f]{8} until CI's build or a newer main that compiles"
+  assert_equal "$(cat "$PUB/f")" v1
+  ci_built agent-queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line "~: installed agent-queue (CI's build)"
+  assert_equal "$(cat "$PUB/f")" v2
+  run "$PUB/.local/src/target/release/agent-queue"
+  assert_output 'CI agent-queue'
+}
+
+@test "a checkout held on a main that does not compile moves onto the merge that fixes it (ar-13049)" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  merge pub v2
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$PUB/f")" v1
+  rm "$SANDBOX/cargo.fail" && touch "$SANDBOX/cargo.builds"
+  merge pub v3
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v3
+  run cat "$PUB/.local/src/target/release/agent-queue"
+  assert_output --partial 'built from f=v3 '
+}
+
 # ci_open <commit> [head branch] [head repository id]: main-bins.yml's run of <commit> on main is still in progress
 ci_open() {
   jq -n --arg c "$1" --arg b "${2:-main}" --argjson r "${3:-1}" '{workflow_runs: [{id: 9, status: "in_progress", head_sha: $c, head_branch: $b, repository: {id: 1}, head_repository: {id: $r}}]}' >"$SANDBOX/runs.json"

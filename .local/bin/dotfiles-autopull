@@ -39,7 +39,8 @@
 # fast-forward, so the checkout's bash and those binaries move together. One whose path has no binary
 # yet (a merge that moves where a tool builds) is installed before the fast-forward, and the checkout
 # stays on its old head while a tool that runs now would have none there (lost_tools), so no link
-# dangles. A build there the budget cuts short also holds the checkout, for the next pass to finish (hold). Every other crate (hub-core,
+# dangles. A build there the budget cuts short also holds the checkout, for the next pass to finish (hold), and so does
+# one that fails to compile where CI has no build of the head either (ci_waits). Every other crate (hub-core,
 # agent-web) builds once the pass lets the lock go, under a lock of its own (after_build), and gives way
 # to a staged build that has something to compile (after_give_way). The pass
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
@@ -390,7 +391,8 @@ sync_tree() {
 # build_at <rev> <class> -> one line per build of <class> (rust_crates) it could not build, setting BUILT
 # to the binaries (rust_targets paths, one a line) that built at <rev>, and CUT (pull's pre-merge build reads
 # it) when a staged one was cut short: its budget spent, spent waiting for a build job or for memory, or out
-# mid-build (exit 124), or the build killed for memory (build_oom). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
+# mid-build (exit 124), or the build killed for memory (build_oom); STAGED_FAILED gets the bins of each staged
+# build that failed to compile (pull's hold reads it too). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
 # $BUILD_TREE/src and each build root's target dir under $BUILD_TREE/target/<root path>, so a build for a head the checkout has not reached yet
 # (pull) never writes a binary the old head's bash refuses ("built against bash X", ar-9873);
 # install_built puts the result in place: a staged one's once the round ends (pull, attach_rust), an after one's as its build ends. cargo follows path dependencies (hub-core), so it rebuilds a
@@ -450,6 +452,7 @@ build_at() {
       return 0
     else
       printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$BUILD_TREE/failed"
+      [ "$2" != staged ] || STAGED_FAILED+="${STAGED_FAILED:+ }$bins"
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi
@@ -808,7 +811,12 @@ gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
 # cargo kept. Moving anyway ran the checkout's bash ahead of agent-queue and fleet-bench, which refused it
 # until a later pass built them: ctl-hel1 moved past 14 cut pre-merge builds 2026-12-16..19 (8 with the
 # budget spent before the fleet build began, 6 out of time mid-build), and fleet-homes-ready named the
-# refusals (ar-10550). A compile failure still moves, so a breakage on one host cannot pin its
+# refusals (ar-10550). A compile failure holds too where CI builds the commit for this machine and has no build of it
+# (ci_waits): cargo runs there only for a build CI has not made, so main itself does not compile and nothing can
+# supply the binaries the new bash calls. Moving anyway ran #7645's store-sync against the agent-core before it, which
+# lacked its merge drivers, so every ~/.agent and ~/.notes merge on razer-laptop conflicted from 13:05 to 13:19 on
+# 2026-12-31 until #8013 fixed the build (ar-13049). That hold has no pass count: CI's build or a newer main that compiles
+# ends it. Elsewhere a compile failure still moves, so a breakage on one host cannot pin its
 # checkout, unless a tool that runs now would dangle (lost_tools), and so does a host that cannot detach the request (can_detach), whose backstop would run the
 # next pass inside this one. $HELD holds how many passes in a row held the checkout at one head, the pid of the last and
 # that head; past HOLD_PASSES a pass moves without the build, and fleet-node ready names each binary it
@@ -940,9 +948,10 @@ lost_tools() {
   printf '%s\n' "$lost"
 }
 
-# stays <name> <branch> <head> <up> <cut> <checkout> -> after pull's pre-merge build, succeeds, saying why, when the
+# stays <name> <branch> <head> <up> <cut> <checkout> <failed> -> after pull's pre-merge build, succeeds, saying why, when the
 # checkout stays on its old head: a newer pass is waiting (gave_way); or the budget cut the build (<cut>), the
-# request can detach (can_detach) and the hold has room (hold_checkout); or the move would leave a tool
+# request can detach (can_detach) and the hold has room (hold_checkout); or CI's build of <up> is wanted and not
+# here (ci_waits: this machine compiles nothing, CI is still building it, or <failed> did not compile); or the move would leave a tool
 # dangling (lost_tools), which no count of passes gets past, and which files no request of its own, since a
 # failed build fails again until main changes. Else it says when the checkout moves without the build.
 stays() {
@@ -962,10 +971,7 @@ stays() {
     return 0
   fi
   [ -n "$5" ] || return 1
-  if ! can_detach; then
-    announce "$1: the build was cut short and this host cannot detach the next pass, so $2 moves without it"
-    return 1
-  fi
+  can_detach || { announce "$1: the build was cut short and this host cannot detach the next pass, so $2 moves without it"; return 1; }
   announce "$1: the build was cut short $HOLD_PASSES passes in a row, so $2 moves without it"
   return 1
 }
@@ -1004,7 +1010,7 @@ unlocked() {
 # work mode, builds the staged crates at the incoming head before the fast-forward and installs them
 # right after, or right before at a path with no binary yet or for a tool whose bash entry the move deletes (stage_build), so it never runs its new bash with old binaries: razer's fleet fronts refused for the 6 to 12 minutes each landing's builds took after the merge (ar-9873).
 pull() {
-  local repo=$1 name branch head up out files creds stage='' BUILT='' CUT=''
+  local repo=$1 name branch head up out files creds stage='' BUILT='' CUT='' STAGED_FAILED=''
   name=${repo/#"$HOME"/\~}
   unbare "$repo" "$name"
   if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 ||
@@ -1041,7 +1047,7 @@ pull() {
   fi
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
   [ -z "$stage" ] || stage_build "$repo" "$up"
-  if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT" "$repo"; then return 0; fi
+  if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT" "$repo" "$STAGED_FAILED"; then return 0; fi
   unlocked "$repo" "$name" "$branch" "$head" || return 0
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
