@@ -58,7 +58,7 @@ pub(super) fn stages(roots: Option<&[String]>, c: &Ctx, r: &mut Report) {
     // The checker built beside this binary, as the bash ran the one beside itself: a PATH one may be
     // another checkout's.
     let stage_check = crate::env_set("STAGE_CHECK").unwrap_or_else(|| {
-        crate::front::own_exe()
+        fleet_base::checkout::own_exe()
             .map(|me| {
                 me.with_file_name("project-stage-check")
                     .to_string_lossy()
