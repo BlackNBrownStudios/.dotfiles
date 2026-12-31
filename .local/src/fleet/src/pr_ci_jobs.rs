@@ -30,15 +30,12 @@ struct Cuts {
 
 impl Cuts {
     fn from_env() -> Cuts {
-        let slack = setting("PR_CI_HOOK_CUT_SLACK", env!("FLEET_PR_CI_HOOK_CUT_SLACK"));
         Cuts {
             pull: setting("PR_CI_PULL_CUT", env!("FLEET_PR_CI_PULL_CUT")),
             exec: setting("PR_CI_EXEC_CUT", env!("FLEET_PR_CI_EXEC_CUT")),
             hook: setting("PR_CI_HOOK_CUT", env!("FLEET_PR_CI_HOOK_CUT")),
-            // An empty slack is the default, as bash's `${PR_CI_HOOK_CUT_SLACK:-5}`.
-            slack: slack
-                .parse()
-                .unwrap_or_else(|_| env!("FLEET_PR_CI_HOOK_CUT_SLACK").parse().unwrap_or(5)),
+            // A constant, not a setting: pr-ci.sh's default, the pod teardown a cut step is charged.
+            slack: env!("FLEET_PR_CI_HOOK_CUT_SLACK").parse().unwrap_or(5),
         }
     }
 
