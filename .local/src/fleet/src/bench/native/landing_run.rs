@@ -1,10 +1,12 @@
 //! `fleet-bench landing [--json]` and `fleet-bench landing score`: the queue items' landing
 //! estimate (queue/landing.rs) as the newest night scored it, and the nightly step that scores it
 //! (nightly-measure's `landing-score`), one line per project appended to the bench dir's
-//! `landing.jsonl`.
+//! `landing.jsonl`. The score declares its outcome under `AGENTCTL_NAME` (agentctl-steps reads a
+//! step that declares none as STALLED).
 
 use super::conf;
 use super::io::{self, Cache};
+use super::review::outcome;
 use crate::bench::board;
 use crate::queue::landing::{self, Item};
 use std::io::Write;
@@ -68,16 +70,27 @@ fn show(dir: &std::path::Path, json: bool) -> i32 {
 }
 
 /// Score every project at now over the queue's last 21 days (the 14 scored and the 7 the first
-/// one's estimate reads) and append the night's lines.
+/// one's estimate reads), append the night's lines and declare the outcome: FAILED when it could
+/// not, NOOP when the window holds no item, WORKED otherwise.
 fn score(dir: &std::path::Path) -> i32 {
-    let now = io::now();
-    let cache = match Cache::open() {
-        Ok(c) => c,
+    match scored(dir) {
         Err(e) => {
             io::say(&e);
-            return 1;
+            outcome("FAILED", &e);
+            1
         }
-    };
+        Ok((n, msg)) => {
+            io::out(&format!("{msg}\n"));
+            outcome(if n == 0 { "NOOP" } else { "WORKED" }, &msg);
+            0
+        }
+    }
+}
+
+/// The night's scoring: the projects scored and its line, or why it failed.
+fn scored(dir: &std::path::Path) -> Result<(usize, String), String> {
+    let now = io::now();
+    let cache = Cache::open()?;
     let mut argv = io::words(&conf::get("BENCH_ALL_ITEMS_CMD"));
     let since = now - landing::SCORE_S - landing::WINDOW_S;
     argv.extend([
@@ -89,15 +102,11 @@ fn score(dir: &std::path::Path) -> i32 {
         (0, text) => board::values_in(&text, "the queue"),
         (rc, _) => Err(format!("exit {rc}")),
     };
-    let items: Vec<Item> = match items {
-        Ok(v) => v.iter().filter_map(Item::of).collect(),
-        Err(e) => {
-            io::say(&format!(
-                "landing score: the agent queue is unreadable: {e}"
-            ));
-            return 1;
-        }
-    };
+    let items: Vec<Item> = items
+        .map_err(|e| format!("landing score: the agent queue is unreadable: {e}"))?
+        .iter()
+        .filter_map(Item::of)
+        .collect();
     let scores = landing::score(&items, now);
     let text: String = scores.iter().map(|s| s.to_json() + "\n").collect();
     let path = dir.join(landing::FILE);
@@ -106,15 +115,12 @@ fn score(dir: &std::path::Path) -> i32 {
         .append(true)
         .open(&path)
         .and_then(|mut f| f.write_all(text.as_bytes()));
-    if let Err(e) = wrote {
-        io::say(&format!("landing score: {}: {e}", path.display()));
-        return 1;
-    }
+    wrote.map_err(|e| format!("landing score: {}: {e}", path.display()))?;
     let shown = scores.iter().filter(|s| s.shown()).count();
-    io::out(&format!(
-        "landing: {} projects scored, {shown} shown, into {}\n",
+    let msg = format!(
+        "landing: {} projects scored, {shown} shown, into {}",
         scores.len(),
         path.display()
-    ));
-    0
+    );
+    Ok((scores.len(), msg))
 }
