@@ -98,68 +98,97 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
         return Land::Taken(None);
     }
     let was = Stop::of(it, h);
-    if was.spent() {
-        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} stopped again after its one start again ({}); a lander session takes it", was.stop));
-        return Land::Not;
-    }
-    let (at, on) = stamp.split_once(' ').unwrap_or((&stamp, &stamp));
-    // A stamp with no host word names no other host, so it reads as this one's. A start that failed left it as it was.
-    let ran = at == head && !was.failed();
-    if ran && (on == host || !stamp.contains(' ')) {
-        ended(slug, it, pr, h, &unit);
-        return Land::Not;
-    }
-    let elsewhere = ran;
-    if elsewhere && was.stop == "elsewhere" {
-        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} is stamped on {on}, and was started again once already; a lander session takes it"));
-        return Land::Not;
-    }
-    if elsewhere
-        && on_host(
-            on,
-            &["systemctl", "--user", "is-active", "--quiet", &unit],
-            &Opt::silent(),
-        )
-        .ok()
-    {
-        return Land::Taken(None);
-    }
-    // Held before the once is recorded, so a gate never spends it.
-    if !held.why.is_empty() {
-        return held_back(slug, it, pr, h, held);
-    }
-    if elsewhere {
-        if !stopped(slug, it, &format!("elsewhere {h}"), &[]) {
-            return Land::Not;
+    match class(&stamp, head, &host, &was) {
+        Class::Spent => {
+            logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} stopped again after its one start again ({}); a lander session takes it", was.stop));
+            Land::Not
         }
-        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} is stamped on {on}, which does not report it live: started again headless here, once"));
+        Class::Ended => {
+            ended(slug, it, pr, h, &unit);
+            Land::Not
+        }
+        Class::ElsewhereAgain(on) => {
+            logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} is stamped on {on}, and was started again once already; a lander session takes it"));
+            Land::Not
+        }
+        Class::Elsewhere(on) => {
+            let live = ["systemctl", "--user", "is-active", "--quiet", unit.as_str()];
+            if on_host(on, &live, &Opt::silent()).ok() {
+                return Land::Taken(None);
+            }
+            // Held before the once is recorded, so a gate never spends it.
+            if !held.why.is_empty() {
+                return held_back(slug, it, pr, h, held);
+            }
+            if !stopped(slug, it, &format!("elsewhere {h}"), &[]) {
+                return Land::Not;
+            }
+            logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} is stamped on {on}, which does not report it live: started again headless here, once"));
+            start(slug, it, (pr, head), &unit, &was, true)
+        }
+        Class::Start if !held.why.is_empty() => held_back(slug, it, pr, h, held),
+        Class::Start => start(slug, it, (pr, head), &unit, &was, was.failed()),
     }
-    // A failed start's try again, or another host's run started here, is the once: its own failure is spent.
-    let retry = was.failed() || elsewhere;
-    let spend = format!("land_stop={} {h} again", was.stop);
+}
+
+/// What a landing that is not running gets, read from its stamp (`<head> <host>`) and its land_stop at this
+/// head, with no call: a spent start again, a run that ended here, another host's run started again once
+/// already or not yet, or a start (fresh, or a failed start's try again). A start that failed left the
+/// stamp as it was, so its stamp names no run. A stamp with no host word names no other host.
+#[derive(Debug, PartialEq)]
+enum Class<'a> {
+    Spent,
+    Ended,
+    ElsewhereAgain(&'a str),
+    Elsewhere(&'a str),
+    Start,
+}
+
+fn class<'a>(stamp: &'a str, head: &str, host: &str, was: &Stop) -> Class<'a> {
+    if was.spent() {
+        return Class::Spent;
+    }
+    let (at, on) = stamp.split_once(' ').unwrap_or((stamp, ""));
+    if at != head || was.failed() {
+        return Class::Start;
+    }
+    if on.is_empty() || on == host {
+        Class::Ended
+    } else if was.stop == "elsewhere" {
+        Class::ElsewhereAgain(on)
+    } else {
+        Class::Elsewhere(on)
+    }
+}
+
+/// The headless start: stamp, then the unit. `retry` (a failed start's try again, or another host's run
+/// started here) is the once, so its own failure is spent; a failed start's try is marked `again` in the
+/// stamp's write and cleared once its unit runs, so its end reads as a run's.
+fn start(
+    slug: &str,
+    it: &Value,
+    (pr, head): (&str, &str),
+    unit: &str,
+    was: &Stop,
+    retry: bool,
+) -> Land {
+    let (h, host) = (short(head), crate::hosts::short_name());
     let mut fields = vec![
         format!("headless_land={head} {host}"),
         format!("note=PR {pr} green at {h}; landing headless (unit {unit} on {host})"),
     ];
     if was.failed() {
-        fields.push(spend);
+        fields.push(format!("land_stop={} {h} again", was.stop));
     }
     let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
     if !set(slug, &fields) {
-        return failed_start(
-            slug,
-            it,
-            pr,
-            (h, retry),
-            "stamp",
-            "its headless_land stamp did not write",
-        );
+        let what = "its headless_land stamp did not write";
+        return failed_start(slug, it, pr, (h, retry), "stamp", what);
     }
-    if !dispatch_land(&unit, pr, slug, it) {
+    if !dispatch_land(unit, pr, slug, it) {
         let what = format!("systemd-run --user --unit {unit} failed");
         return failed_start(slug, it, pr, (h, retry), "start", &what);
     }
-    // The try again ran, so its end reads as a run's: the spent mark goes.
     if was.failed() && !set(slug, &["land_stop="]) {
         logline(&format!("queue item {slug}: its land_stop ({} {h} again) did not clear after its start again ran, so its end goes to a lander unread", was.stop));
     }
@@ -406,7 +435,9 @@ fn plan_words(args: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{headless_land, invocation, one_repo_ref, plan_words, said, Held, Land, Stop};
+    use super::{
+        class, headless_land, invocation, one_repo_ref, plan_words, said, Class, Held, Land, Stop,
+    };
     use fleet_base::json::Value;
 
     #[test]
@@ -457,6 +488,37 @@ mod tests {
             assert!(!at(v).spent(), "{v}");
         }
         assert!(!at("ended abc1234 why").failed() && !at("start def5678").failed());
+    }
+
+    #[test]
+    fn the_class_reads_the_stamp_and_the_stop_with_no_call() {
+        let stop = |v: &str| {
+            Stop::of(
+                &Value::obj(vec![("land_stop", Value::Str(v.into()))]),
+                "abc123456789",
+            )
+        };
+        let (h, me) = ("abc1234567890def", "me");
+        assert_eq!(class(&format!("{h} me"), h, me, &stop("")), Class::Ended);
+        assert_eq!(class(h, h, me, &stop("")), Class::Ended);
+        assert_eq!(
+            class(&format!("{h} far"), h, me, &stop("")),
+            Class::Elsewhere("far")
+        );
+        assert_eq!(
+            class(&format!("{h} far"), h, me, &stop("elsewhere abc123456789")),
+            Class::ElsewhereAgain("far")
+        );
+        // a failed start's stamp names no run; another head's stamp is a fresh start
+        assert_eq!(
+            class(&format!("{h} me"), h, me, &stop("start abc123456789")),
+            Class::Start
+        );
+        assert_eq!(class("0ld me", h, me, &stop("")), Class::Start);
+        assert_eq!(
+            class(&format!("{h} me"), h, me, &stop("stamp abc123456789 again")),
+            Class::Spent
+        );
     }
 
     #[test]
