@@ -362,7 +362,7 @@ holder_readers() {
     slow_reader bfd summary/bar hub bar --json
     local sent; sent="$(tfile "agents/$HOST_ID/summary/projects")"
     if [ "$mode" = full ] || [ "$mode" = dry ] || { [ "$mode" = bar ] && projects_changed; }; then READER_TTL=0 slow_reader pfd summary/projects hub projects --json
-    elif sent_within "$sent" "$EXPIRE_AFTER"; then exec {pfd}< "$sent"
+    elif [ "$mode" = diff ] && sent_within "$sent" "$EXPIRE_AFTER"; then exec {pfd}< "$sent"
     else exec {pfd}< /dev/null; fi
 }
 
