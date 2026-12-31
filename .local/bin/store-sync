@@ -24,8 +24,8 @@
 # origin is unreachable or refuses the write. origin's commits come in by merge, never rebase, and a
 # conflict stops with every local commit kept and pages once. COMPLETE in sync.log means origin
 # holds HEAD, which store-sync-age reads. An unjoined agent clone never pushes.
-# Design, rollout and troubleshooting: ~/.config/agentctl/QUEUE.md, "The store: every machine a
-# peer"; the notes side: ~/.local/src/git/NOTES_SYNC_SETUP.md.
+# Design: ~/.local/src/agent-queue/docs/store.md; troubleshooting: troubleshooting.md beside it;
+# the notes side: ~/.local/src/git/NOTES_SYNC_SETUP.md.
 set -uo pipefail
 
 # mapfile and declare -A need bash 4. macOS ships 3.2 at /bin/bash, first on launchd's PATH even
@@ -338,7 +338,7 @@ heal_head() {
   # refetch can never help: roll back now. A remote that took the commit merges back on the pull.
   if ! g cat-file -e 'HEAD^{commit}' 2>/dev/null; then
     rollback_head "$head" && return 0
-    log "ERROR: HEAD $head names a commit missing here and no commit in its reflog reads; repair $STORE by hand (QUEUE.md, Troubleshooting)"
+    log "ERROR: HEAD $head names a commit missing here and no commit in its reflog reads; repair $STORE by hand (agent-queue docs/troubleshooting.md)"
     exit "$EXIT_NO_COMMIT"
   fi
   if [ "$(cat "$REFETCHED" 2>/dev/null)" != "$head" ]; then
@@ -356,7 +356,7 @@ heal_head() {
     printf '%s\n' "$head" > "$REFETCHED"
   fi
   rollback_head "$head" && return 0
-  log "ERROR: HEAD $head names trees missing here, no remote has them and no commit in its reflog reads; repair $STORE by hand (QUEUE.md, Troubleshooting)"
+  log "ERROR: HEAD $head names trees missing here, no remote has them and no commit in its reflog reads; repair $STORE by hand (agent-queue docs/troubleshooting.md)"
   exit "$EXIT_NO_COMMIT"
 }
 
@@ -645,7 +645,7 @@ cmd_sync() {
   [ "$(g symbolic-ref -q --short HEAD)" = "$BRANCH" ] \
     || { log "ERROR: $STORE is on $(g symbolic-ref -q --short HEAD || echo a detached HEAD), not $BRANCH; nothing synced"; exit 1; }
   sync_lock
-  # A merge resolved by hand (QUEUE.md, Troubleshooting), or any other git step left with unmerged
+  # A merge resolved by hand (agent-queue docs/troubleshooting.md), or any other git step left with unmerged
   # files, is a person's work in progress: a sync that staged its paths would record the conflicted
   # files as resolved, markers and all. Our own merges finish or abort under this lock.
   if g rev-parse -q --verify MERGE_HEAD >/dev/null || [ -n "$(g ls-files -u 2>/dev/null)" ]; then

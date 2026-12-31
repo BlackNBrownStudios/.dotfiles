@@ -48,7 +48,7 @@
 # is down leaves the singletons down until it is back or the human runs `fleet-lease pin`. Moves made
 # by code (a home order, a takeover of a lapsed lease) swapped razer and the workstation 18 times from
 # 2026-11-25 to 12-15, each with a drain that held dispatch up to 250 min (ar-9816).
-# Design and runbook: ~/.config/agentctl/QUEUE.md, "The fleet lease".
+# Design and runbook: ~/.local/src/agent-queue/docs/lease.md.
 set -uo pipefail
 
 # shellcheck source=../lib/agent-store.sh
