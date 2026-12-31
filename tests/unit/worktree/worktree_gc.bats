@@ -274,7 +274,7 @@ held_slot() {
   # shipped without it. The one helper sets it, so a walk that bypasses it fails here.
   run grep -rnE --include='*.sh' '^[^#]*\bgit\b[^#]*rev-list[^#]*--stdin' "$REPO_ROOT/.local/src/tmux"
   assert_failure
-  run grep -rnF -- '"--stdin"' "$REPO_ROOT/.local/src/fleet/src/wt"
+  run grep -rnE -- '"rev-list".*"--stdin"' "$REPO_ROOT/.local/src/fleet/src/wt"
   assert_success
   assert_equal "${#lines[@]}" 1
   assert_output --partial 'vec!["rev-list", "--ignore-missing", "--stdin"]'

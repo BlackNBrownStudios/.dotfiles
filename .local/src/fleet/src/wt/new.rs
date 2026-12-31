@@ -444,11 +444,9 @@ fn base_of(main: &str, pin: &str) -> Result<String, String> {
 /// Reset the idle tree at `path` onto `base` (`recycle`), or cut a fresh one there.
 fn cut(main: &str, path: &str, n: &str, kind: &str, base: &str) -> Result<(), String> {
     if kind == "recycle" {
-        // Re-entered under the host's credentials, as `wt _recycle`.
-        let me = fleet_base::checkout::own_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "wt".into());
-        if !ok(&mut creds(&[&me, "_recycle", path, n, base])) {
+        // Under the host's credentials, as `wt _recycle`: `agent-core wt prepare` reaches here too.
+        let wt = local_tool("bin/wt");
+        if !ok(&mut creds(&[&wt, "_recycle", path, n, base])) {
             return Err(format!("could not reset idle worktree {path} onto {base}"));
         }
         warn(&format!(
