@@ -13,7 +13,7 @@ An item's `agent:` names its harness; `claude` is the default.
 
 A harness is refused an item, routed or pinned, when (`Router::refusal`, `pass_why`):
 
-- it has no `source`, or its source has no room or is unread (`claude-acct room --source <source>`); claude-cloud asks `claude-acct room` for any account instead;
+- it has no `source`, or its source has no room or is unread (`kblab acct room --source <source>`); claude-cloud asks `kblab acct room` for any account instead;
 - the item's model is missing from its `models` map; a gateway start needs a model, because the pairing is the experiment;
 - the item is a plan item and the harness is `headless` without `resume` (`takes_plan`). A headless harness that resumes writes the plan, files it as an approval ask, requeues on that ask, and the next start resumes its thread with the answer;
 - the item is an excluded kind of work for a headless run, pinned or not: a row of fleet-bench `matrix.json` `excluded` whose `match` the headline or tags hold (deploy, prod, secrets, release, store, Unity editor and play);
@@ -81,7 +81,7 @@ claude is the baseline every score compares against: its entry states only `read
 
 ## How codex differs
 
-- `codex` bills the ChatGPT plan login: its launch drops `OPENAI_API_KEY` and `CODEX_API_KEY`, and its `codex` source (`claude-acct room --source codex`) gates the start like any other.
+- `codex` bills the ChatGPT plan login: its launch drops `OPENAI_API_KEY` and `CODEX_API_KEY`, and its `codex` source (`kblab acct room --source codex`) gates the start like any other.
 - `agent-codex run` claims Codex's thread id on the item. A run that ends with its item open and no PR commits its work, pushes it to `salvage/<slug>` on origin (unless a branch there already holds it) and records `salvage: <branch>@<sha>`.
 - The next start of that item on codex runs `agent-codex resume --salvage <branch>@<sha> <thread>` in a fresh worktree checked out at that sha (`Router::resume_thread`); an item another harness runs next gets the salvage branch in its brief.
 - A fleet launch passes `--dangerously-bypass-hook-trust`, so `~/.codex/hooks.json` (from `.config/codex/hooks.json`: the guards and the item-close check) fires as written.
