@@ -310,37 +310,28 @@ fn red_close_due(p: &dyn redclose::Progs, st: &Path, it: &Value) -> Option<Strin
 /// start_red_close: the item's close, agent-queue move done --status ok --if review, in its own transient unit,
 /// which returns once it started and outlives the pass's oneshot cgroup, with this PATH and the reap's actor name.
 fn start_red_close(slug: &str, w: &str) {
-    let path = format!(
-        "--setenv=PATH={}",
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let unit = format!("--unit={RED_CLOSE_UNIT}{slug}");
-    let by = format!("--setenv=AGENT_QUEUE_BY={REAP_BY}");
-    // The close's red-close-check reads the state dir this pass judged it by.
-    let state = format!("--setenv=SENTINEL_STATE={}", sentinel_state().display());
     let why = format!("reaped: its watch {w} reads OK, with no PR left to merge");
-    let words = [
-        "systemd-run",
-        "--user",
-        &unit,
-        "--collect",
-        "--quiet",
-        "--property=WorkingDirectory=/",
-        &path,
-        &by,
-        &state,
-        "--",
-        "agent-queue",
-        "move",
-        slug,
-        "done",
-        "--status",
-        "ok",
-        "--if",
-        "review",
-        "--why",
-        &why,
-    ];
+    let words = sys::unit_words(
+        &format!("{RED_CLOSE_UNIT}{slug}"),
+        // The close's red-close-check reads the state dir this pass judged it by.
+        &[
+            format!("AGENT_QUEUE_BY={REAP_BY}"),
+            format!("SENTINEL_STATE={}", sentinel_state().display()),
+        ],
+        &[
+            "agent-queue",
+            "move",
+            slug,
+            "done",
+            "--status",
+            "ok",
+            "--if",
+            "review",
+            "--why",
+            &why,
+        ],
+    );
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     // A start that fails (that close still running from an earlier pass, or no user manager) is said, and the next pass tries again.
     let ran = run(&words, &Opt::silent());
     if ran.ok() {
@@ -1010,18 +1001,24 @@ mod tests {
         assert_eq!(s.count("its close started"), 0, "{:?}", s.log());
     }
 
+    const RETRIED: &str = r#"{"slug":"t-rc-1","project":"game","tags":"red watch","title":"check(watch): t-rc-none tripped since 2026-11-20","pr":"o/game#12","merged":"abc"}"#;
+
+    /// The title reap holds RETRIED under once its close was refused after PR o/game#12 merged.
+    fn retry_title() -> String {
+        format!("fix(red): PR o/game#12 merged but red item t-rc-1 is still red after {DISPATCH_ORPHAN_HOURS}h (its watch still trips); fix what is still red or close the item failed")
+    }
+
+    /// A hold marker for t-rc-1 under `d`, begun `hours` ago under `title`.
+    fn held_since(d: &Path, hours: i64, title: &str) {
+        let at = fleet_base::clock::now() - hours * 3600;
+        write(&d.join("stuck/t-rc-1"), &format!("{at} 0\n{title}\n"));
+    }
+
     #[test]
-    fn a_merged_red_item_still_red_past_its_hold_goes_back_to_a_session_once_per_merge() {
+    fn a_merged_red_item_still_red_past_its_hold_goes_back_to_a_session() {
         let scratch = Scratch::new("reapclose-retry");
         let d = &scratch.0;
-        let it = v(
-            r#"{"slug":"t-rc-1","project":"game","tags":"red watch","title":"check(watch): t-rc-none tripped since 2026-11-20","pr":"o/game#12","merged":"abc"}"#,
-        );
-        let what = "PR o/game#12 merged";
-        let title = format!("fix(red): {what} but red item t-rc-1 is still red after {DISPATCH_ORPHAN_HOURS}h (its watch still trips); fix what is still red or close the item failed");
-        let mark = &d.join("stuck/t-rc-1");
-        let stale = fleet_base::clock::now() - (DISPATCH_ORPHAN_HOURS + 1) * 3600;
-        write(mark, &format!("{stale} 0\n{title}\n"));
+        held_since(d, DISPATCH_ORPHAN_HOURS + 1, &retry_title());
         let s = Script::new();
         s.on(
             "agent-queue move t-rc-1 done",
@@ -1030,58 +1027,63 @@ mod tests {
             "its watch still trips",
         );
         quiet(&s);
-        let (shut, said) = reap_close_ok(d, "t-rc-1", &it, "lab:s1", "review", what, "30");
+        let what = "PR o/game#12 merged";
+        let (shut, said) = reap_close_ok(d, "t-rc-1", &v(RETRIED), "lab:s1", "review", what, "30");
         assert!(matches!(shut, Shut::Not));
-        assert_eq!(
-            said.as_deref(),
-            Some(
-                "requeued queue item t-rc-1 (PR o/game#12 merged, its watch still trips after 72h)"
-            )
-        );
+        let line =
+            "requeued queue item t-rc-1 (PR o/game#12 merged, its watch still trips after 72h)";
+        assert_eq!(said.as_deref(), Some(line));
+        let log = s.log();
         assert_eq!(
             s.count("agent-queue move t-rc-1 queued --if review"),
             1,
-            "{:?}",
-            s.log()
+            "{log:?}"
         );
         assert_eq!(
             s.count("agent-queue set t-rc-1 red_retry=o/game#12 abc"),
             1,
-            "{:?}",
-            s.log()
+            "{log:?}"
         );
         // stamped before the move, so no start reads it queued without the stamp
         assert!(
-            s.span("red_retry=o/game#12 abc").0 < s.span("agent-queue move t-rc-1 queued").0,
-            "{:?}",
-            s.log()
+            s.span("red_retry=o/game#12 abc").0 < s.span("move t-rc-1 queued").0,
+            "{log:?}"
         );
-        assert_eq!(s.count("so the fix did not hold"), 1, "{:?}", s.log());
-        assert!(!mark.exists(), "the requeue left the hold's marker");
-        drop(s);
-        // the same item: due past its hold, and not inside it
-        write(mark, &format!("{stale} 0\n{title}\n"));
-        assert!(retry_due(d, "t-rc-1", &it, "review", &title));
+        assert_eq!(s.count("so the fix did not hold"), 1, "{log:?}");
+        assert!(
+            !d.join("stuck/t-rc-1").exists(),
+            "the requeue left the hold's marker"
+        );
+    }
+
+    #[test]
+    fn a_red_retry_goes_once_per_merge() {
+        let scratch = Scratch::new("reapclose-retry-once");
+        let (d, title) = (&scratch.0, retry_title());
+        held_since(d, DISPATCH_ORPHAN_HOURS + 1, &title);
+        assert!(retry_due(d, "t-rc-1", &v(RETRIED), "review", &title));
         // NEGATIVE CONTROL: requeued once for this merge, a hold that stood asks the human instead (reap_stuck)
-        let again = v(
-            r#"{"tags":"red watch","title":"check(watch): t-rc-none tripped","pr":"o/game#12","merged":"abc","red_retry":"o/game#12 abc"}"#,
-        );
+        let again = v(r#"{"pr":"o/game#12","merged":"abc","red_retry":"o/game#12 abc"}"#);
         assert!(!retry_due(d, "t-rc-1", &again, "review", &title));
-        // NEGATIVE CONTROL: a new merge after that retry is a new fix, due again once its own hold stood
-        let newer = v(
-            r#"{"tags":"red watch","title":"check(watch): t-rc-none tripped","pr":"o/game#12 o/game#13","merged":"abc def","red_retry":"o/game#12 abc"}"#,
-        );
+        // a new merge after that retry is a new fix, due again once its own hold stood
+        let newer =
+            v(r#"{"pr":"o/game#12 o/game#13","merged":"abc def","red_retry":"o/game#12 abc"}"#);
         assert!(retry_due(d, "t-rc-1", &newer, "review", &title));
         // NEGATIVE CONTROL: no merge (a report close) never retries, and a running item is not held yet
-        let report =
-            v(r#"{"tags":"red watch","title":"check(watch): t-rc-none tripped","report":"r"}"#);
+        let report = v(r#"{"tags":"red watch","report":"r"}"#);
         assert!(!retry_due(d, "t-rc-1", &report, "review", &title));
-        assert!(!retry_due(d, "t-rc-1", &it, "running", &title));
+        assert!(!retry_due(d, "t-rc-1", &v(RETRIED), "running", &title));
+    }
+
+    #[test]
+    fn a_red_retry_waits_for_its_own_hold_to_stand() {
+        let scratch = Scratch::new("reapclose-retry-wait");
+        let (d, title) = (&scratch.0, retry_title());
         // NEGATIVE CONTROL: a hold inside DISPATCH_ORPHAN_HOURS waits, and one under another title starts anew
-        write(mark, &format!("{} 0\n{title}\n", fleet_base::clock::now()));
-        assert!(!retry_due(d, "t-rc-1", &it, "review", &title));
-        write(mark, &format!("{stale} 0\nchore(review): probe\n"));
-        assert!(!retry_due(d, "t-rc-1", &it, "review", &title));
+        held_since(d, 0, &title);
+        assert!(!retry_due(d, "t-rc-1", &v(RETRIED), "review", &title));
+        held_since(d, DISPATCH_ORPHAN_HOURS + 1, "chore(review): probe");
+        assert!(!retry_due(d, "t-rc-1", &v(RETRIED), "review", &title));
     }
 
     #[test]
