@@ -656,6 +656,9 @@ mod tests {
             hash: None,
             says: None,
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }];
         let actions: BTreeMap<String, Vec<String>> =
             BTreeMap::from([("running".to_string(), vec!["interrupt".to_string()])]);
@@ -794,6 +797,9 @@ mod tests {
             hash: Some("h1".into()),
             says: Some(hub_core::display::Shown::note("file it")),
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 

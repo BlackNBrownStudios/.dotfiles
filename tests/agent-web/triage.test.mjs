@@ -5,7 +5,8 @@
 // Rust; this checks the page draws the server's page of lines on the shared table (its view keys
 // under `i` in the read, the summary's headers and bar), gates each action on its line, that every
 // button posts its action-table row with the params that row takes, and that a project's inbox
-// switch posts Settings' writer.
+// switch posts Settings' writer, and that a click on a line opens it in place with its steps and
+// twins read on open.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -31,7 +32,7 @@ const line = (l) => ({ ...l, words: l.text, text: note(l.text), held: note(l.hel
 const LINES = [
   { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: { role: "note", text: "file on dotfiles: fix(waybar): x" }, off: false },
   { from: "outbox", raw: "- new idea", text: "new idea", source: "capture", since: null, held: null, hash: null, says: null, off: false },
-  { from: "agent-runtime", owner: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: { role: "note", text: "skip" }, off: false },
+  { from: "agent-runtime", owner: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: { role: "note", text: "skip" }, off: false, writer: "ar-77", trace: "ar-12", row: "ar-12" },
   { from: "game", owner: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
   { from: "agent-runtime", owner: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
 ].map(line);
@@ -81,6 +82,12 @@ REVIEW.page = [{ id: "inbox", parts: [
   fixtureTable(),
 ] }];
 
+// An opened line's reads: its steps in the intake record (hub_core intake_trace) and its twins.
+const TRACE = { rows: [{ id: "ar-12", steps: [
+  { phase: "inbox", at: NOW - 600, word: note("captured from outbox"), by: "human", n: 1, last: NOW - 600 },
+  { phase: "row", at: NOW - 60, word: note("row ar-12 opened"), by: "inbox-triage", n: 1, last: NOW - 60, link: "#projects/rows/ar-12" },
+] }] };
+const TWINS = { twins: [{ id: "ar-9", percent: 81, text: "P6 review again", owner: "agent" }] };
 let posts = [], prompts = [], asks = [], reads = [];
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, location: { reload() {} },
@@ -90,11 +97,14 @@ const ctx = vm.createContext({
   fetch: async (path, opts) => {
     if (opts && opts.method === "POST") posts.push([path, JSON.parse(opts.body)]);
     else reads.push(path);
-    const body = path.startsWith("/api/tasks/inbox") ? REVIEW : { action: "x", output: "answer changed" };
+    const body = path.startsWith("/api/tasks/inbox") ? REVIEW : path.startsWith("/api/log/intake") ? TRACE : path.startsWith("/api/intake/twins") ? TWINS : { action: "x", output: "answer changed" };
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "page.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+// What intake.js takes from scripts this page does not load: queue.js's read of the intake record,
+// which an opened line reads too, and settings.js's gates prefix.
+vm.runInContext('const INTAKE_TRACE_API = "/api/log/intake", GATES_PRE = "gb";', ctx);
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "page.js", "triage.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code) => vm.runInContext(code, ctx);
 run("st.tab = 'flow'");
 
@@ -304,4 +314,45 @@ test("Dropped offers Restore with the exact stamped line and profile", async () 
   assert.deepEqual(back.slice(0, 2), ["captures-restore", { target: gone.raw }]);
   assert.match(back[2], /to the captures\?/);
   run('triSelect("waiting")');
+});
+
+// A click on a line's row (not on a control), as the Flow tab's listener gets it.
+const openLine = async (i) => {
+  const key = run(`triKey(triRows()[${i}])`), tr = { dataset: { key } };
+  for (const f of on.click) await f({ target: { closest: (sel) => (sel.includes("tr[data-key]") ? tr : null) } });
+  for (let n = 0; n < 5; n++) await new Promise((r) => setImmediate(r));
+  return panel.innerHTML;
+};
+
+test("a click on a line opens it in place: words, writer, origin, age, kept answer, its steps and twins read on open, and the row it was filed as", async () => {
+  await shown();
+  const h = await openLine(2);
+  const opened = h.split('class="wdet"')[1] || "";
+  assert.ok(opened, "the opened line's detail row is drawn");
+  assert.match(opened, /P6 review/);
+  assert.match(opened, /filed as<\/span> <a class="wl" href="#projects\/rows\/ar-12">ar-12<\/a>/, "a filed line links its row's page");
+  assert.match(opened, /writer<\/span> ar-77 <span class="muted">\(follow-up\)/);
+  assert.match(opened, /href="#projects\/agent-runtime">agent-runtime<\/a> <span class="muted">human sheet/);
+  assert.match(opened, /left: needs a human call/);
+  assert.match(opened, /kept answer<\/span> skip/);
+  assert.match(opened, /inbox: captured from outbox/, "its steps, drawn as the intake record draws them");
+  assert.match(opened, /href="#projects\/rows\/ar-9">ar-9<\/a> <span class="muted">81%, agent<\/span> P6 review again/);
+  assert.ok(reads.some((p) => p.startsWith("/api/log/intake?itdays=7&itq=id%3A%3D%22ar-12%22")), "its steps are read by its trace id over the review's window");
+  assert.ok(reads.some((p) => p.startsWith("/api/intake/twins?profile=") && p.includes("p=agent-runtime")), "its twins are read on open");
+  assert.match(row(h, "P6 review"), /class="sel click"/, "the opened row is marked as the pick");
+  const shut = await openLine(2);
+  assert.doesNotMatch(shut, /class="wdet"/, "the same click shuts it");
+});
+
+test("an outbox line opens with no record and no project: it says so in words and reads nothing on open", async () => {
+  await shown();
+  const h = await openLine(1);
+  const opened = h.split('class="wdet"')[1] || "";
+  assert.match(opened, /writer<\/span> not recorded/);
+  assert.match(opened, /hold no step of it/);
+  assert.match(opened, /an outbox line has no project until triage routes it/);
+  assert.match(opened, /none yet: Propose keeps one/);
+  assert.doesNotMatch(opened, /filed as/);
+  assert.deepEqual(reads.filter((p) => !p.startsWith("/api/tasks/inbox")), [], "nothing to read on open");
+  await openLine(1);
 });

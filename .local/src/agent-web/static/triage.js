@@ -16,6 +16,9 @@
 // changes only after Propose keeps one; a line no dry run or apply reads (its project switched off,
 // or on an agent sheet) still permits Edit and Drop. Dropped lists the saved entries, the
 // captures' too (`captures-restore`, `notes inbox restore`), and restores them through the same CLI action table.
+// A click on a line opens it in place (triOpened): its whole words, who wrote it, where it waits and
+// since when, the kept answer, its steps in the intake record and the open rows it comes close to,
+// the last two read only when it opens; a line the record says was filed links to its row's page.
 
 // The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
 // autosaves every 1.5s while typing and each save is an event. A resync reads at once (flowQ).
@@ -24,6 +27,14 @@ const TRI_EVENT_IDLE_MS = 5000;
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts.
 const TRI_EVENT_KINDS = ["outbox", "settings"];
 const TRI_API = "/api/tasks/inbox";
+// An opened line's steps: Flow's intake record (intake.js's read, queue.js INTAKE_TRACE_API) narrowed to its trace id, over the
+// window the review joins it in, hub_core intake_trace::DAYS_MAX, written here by assets.rs's
+// the_mirrored_declarations test (`AGENT_WEB_REGEN=1`).
+const TRI_TRACE_DAYS = 7;
+// Each read keeps its own key (query.js queryKey: the `#` part), so it never takes the intake panel's.
+const triTracePath = (l) => `${INTAKE_TRACE_API}?itdays=${TRI_TRACE_DAYS}&itq=${encodeURIComponent(`id:="${l.trace}"`)}#tri-trace`;
+// An opened project line's twins (agent-web intake.rs `twins`, `notes ptask <p> similar --epic`).
+const triTwinsPath = (l) => `/api/intake/twins?${new URLSearchParams({ profile: l.profile, p: l.from, t: shownFull(l.text) })}#tri-twins`;
 const triMode = () => new URLSearchParams(st.views.flow || "").get("iview") === "dropped" ? "dropped" : "waiting";
 function triSelect(mode) {
   const q = new URLSearchParams(st.views.flow || "");
@@ -42,11 +53,11 @@ const tri = tblTab({
   table: () => { const t = triInboxTable(); return t && viewSummary(t); },
   get hint() { return triInboxTable()?.hint || ""; },
   shown: () => st.tab === "flow" && !!$("q-inbox") && triMode() !== "dropped",
-  state: { approved: new Set(), said: null, built: false, timer: null },
+  state: { approved: new Set(), said: null, built: false, timer: null, open: null },
   got: () => triKeep(),
   wrap: (h) => `<div data-tbl="i">${h}</div>`,
   head: () => viewParts((tri.data?.page?.[0]?.parts || []).filter((p) => p.kind !== "table")) + triSaid(),
-  body: () => viewRows(triInboxTable()),
+  body: () => triBody(),
   render: () => triRender(),
 });
 
@@ -94,6 +105,78 @@ const triPend = (id, off = false) => pendingAttrs(`tri:${id}`, { lock: "tri", of
 const triFrom = (l) => (l.owner == null ? `<span class="muted">${esc(l.from)}</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
 const triInboxTable = () => (tri.data?.page?.[0]?.parts || []).find((p) => p.kind === "table");
+
+// A line's identity across reads: where it waits and its words byte for byte, as Drop names it.
+const triKey = (l) => [l.profile, l.from, l.owner || "", l.raw].join("\t");
+// The table's rows, each keyed by its line so a click opens it, the opened one marked as the pick
+// (its tick box still leads the cell) with its detail under it across the table. Row i is line i:
+// the controls' targets index the same page.
+function triBody() {
+  const t = triInboxTable(), lines = triRows();
+  if (!t) return "";
+  const rows = t.rows.map((r, i) => {
+    const key = lines[i] && triKey(lines[i]);
+    return key ? { ...r, key, kind: key === tri.open ? "sel" : r.kind } : r;
+  });
+  const opened = (r, n) => {
+    const l = r.key === tri.open && lines.find((x) => triKey(x) === r.key);
+    return l ? `<tr class="wdet"><td colspan="${n}">${triOpened(l)}</td></tr>` : "";
+  };
+  return viewRows({ ...t, rows }, opened);
+}
+
+// What a read on open holds now: its answer, or words for its wait or failure.
+function triLoaded(path, draw, what) {
+  const e = queryPeek(path);
+  if (e?.data && e.path === path) return draw(e.data);
+  if (e?.err && e.errPath === path) return `<span class="bad">${esc(what)} unread: ${esc(e.err)}</span>`;
+  return `<span class="muted">Reading ${esc(what)}...</span>`;
+}
+
+// The opened line's steps, from the intake record (intake.js draws each step).
+function triTrace(l) {
+  if (!l.trace) return `<span class="muted">The intake record's last ${TRI_TRACE_DAYS} days hold no step of it: it came in before them, or was written into its sheet by hand.</span>`;
+  return triLoaded(triTracePath(l), (d) => {
+    const steps = d.rows?.[0]?.steps || [];
+    return steps.length ? `<span class="trail">${steps.map(intakeStep).join(" ")}</span>` : `<span class="muted">No step of it in the record's last ${TRI_TRACE_DAYS} days.</span>`;
+  }, "its steps");
+}
+
+// The open rows the line comes close to, each a link to its task page. An outbox line has no
+// project until triage routes it, so there are no rows to check it against yet.
+function triTwins(l) {
+  if (l.owner == null) return `<span class="muted">None checked: an outbox line has no project until triage routes it (Move to... picks one).</span>`;
+  return triLoaded(triTwinsPath(l), (d) => {
+    const t = d.twins || [];
+    if (!t.length) return `<span class="muted">No open row in ${esc(l.from)} comes close.</span>`;
+    return t.map((w) => `<div>${w.id ? `<a class="wl" href="${hrefTo("row", w.id)}">${esc(w.id)}</a>` : `<span class="muted">no id</span>`} <span class="muted">${esc(w.percent)}%, ${esc(w.owner)}</span> ${esc(w.text)}</div>`).join("");
+  }, "its twins");
+}
+
+// One opened line in full (docs/flow.md, the inbox panel).
+function triOpened(l) {
+  const fact = (k, v) => `<div class="cline"><span class="muted">${k}</span> ${v}</div>`;
+  const filed = l.row ? fact("filed as", `<a class="wl" href="${hrefTo("row", l.row)}">${esc(l.row)}</a>`) : "";
+  const age = l.since ? `${esc(ago(l.since))} ago, since ${stamp(l.since)}` : `<span class="muted">not in the record's last ${TRI_TRACE_DAYS} days</span>`;
+  const says = shownFull(l.says);
+  return `<div class="wrap">${esc(l.written || shownFull(l.text))}</div>` + filed +
+    fact("writer", `${esc(l.writer || "not recorded")} <span class="muted">(${esc(l.source)})</span>`) +
+    fact("origin", `${triFrom(l)}${l.owner ? ` <span class="muted">${esc(l.owner)} sheet</span>` : ""}${l.held ? ` <span class="warn">${esc(shownFull(l.held))}</span>` : ""}`) +
+    fact("age", age) +
+    fact("kept answer", says ? esc(says) : `<span class="muted">none yet: Propose keeps one</span>`) +
+    fact("trace", triTrace(l)) +
+    fact("twins", triTwins(l));
+}
+
+// Opens a line, or shuts the open one, and reads what it shows on open; each read repaints.
+function triToggle(key) {
+  tri.open = tri.open === key ? null : key;
+  triRender();
+  const l = tri.open && triRows().find((x) => triKey(x) === key);
+  if (!l) return;
+  const paths = [l.trace && triTracePath(l), l.owner != null && triTwinsPath(l)].filter(Boolean);
+  for (const p of paths) query(p).catch(() => {}).finally(triRender);
+}
 VIEW_CTL["inbox-approve"] = (c) => {
   const l = triRows()[Number(c.target)];
   return `<input type="checkbox" data-t="approve" data-i="${c.target}" aria-label="approve"${tri.approved.has(l.hash) ? " checked" : ""}${triPend(`approve:${l.hash || l.raw}`, l.off || !l.hash)}>`;
@@ -197,7 +280,13 @@ const TRI_ACTS = {
 // The listeners sit on the Flow tab, since a redraw of its table replaces the panel.
 function triClick(e) {
   const b = e.target.closest("#q-inbox [data-t]");
-  if (!b || b.disabled || mutating("tri") || b.tagName === "SELECT") return;
+  if (!b) {
+    // A click on a line, not on one of its links or controls, opens it in place.
+    const row = !e.target.closest("a, input, button, select") && e.target.closest("#q-inbox tr[data-key]");
+    if (row) triToggle(row.dataset.key);
+    return;
+  }
+  if (b.disabled || mutating("tri") || b.tagName === "SELECT") return;
   const t = b.dataset.t;
   if (t === "view") {
     triSelect(b.dataset.v);
