@@ -1,6 +1,6 @@
 //! file_story, link_row, prior_story and brief_to_row: an add's row filed or linked.
 
-use super::planscan::{is_taken, taken_mark};
+use super::planscan::{is_mark, is_taken, taken_mark};
 use super::story::{
     bare_words, board_feed, board_waiting, call, feed_row, in_waiting, last_line, merged,
     project_board, row_brief, triple, Extra, Notes, Said,
@@ -673,7 +673,8 @@ pub fn prior_story(
 }
 
 /// brief_to_row: an item linked to a row already filed carries its task onto it: each line of its brief the
-/// row's details lack goes on as a detail line, after the row's own (ar-3159). Warns, never stops.
+/// row's details lack goes on as a detail line, after the row's own (ar-3159). A brief under a mark line lacks
+/// what is not under that mark: a goal the row had before is not the phase's. Warns, never stops.
 pub fn brief_to_row(n: &dyn Notes, project: &str, prof: &str, id: &str, task: &str) -> Said {
     let mut said = Said::default();
     let Some(row) = board_feed(n, id).and_then(|f| feed_row(&f, project, id)) else {
@@ -689,10 +690,17 @@ pub fn brief_to_row(n: &dyn Notes, project: &str, prof: &str, id: &str, task: &s
         .iter()
         .filter_map(Value::as_str)
         .collect();
+    let has = match brief.lines().find(|l| is_mark(l)) {
+        Some(mark) => match details.iter().rposition(|d| *d == mark) {
+            Some(i) => &details[i..],
+            None => &[],
+        },
+        None => &details[..],
+    };
     let add: Vec<String> = brief
         .trim_end_matches('\n')
         .split('\n')
-        .filter(|l| !l.trim().is_empty() && !details.contains(l))
+        .filter(|l| !l.trim().is_empty() && !has.contains(l))
         .map(|l| format!("--detail={l}"))
         .collect();
     if add.is_empty() {
@@ -1483,6 +1491,21 @@ mod tests {
         assert!(s.err.is_empty(), "{:?}", s.err);
         assert!(n.saw("home|ptask ar --owner agent edit ar-7 --detail=new line --detail=last"));
         assert_eq!(n.count("--detail=kept line"), 0);
+        // Under a mark the brief goes on whole, and once.
+        let mark = taken_mark(&[]);
+        let brief = format!("{mark}\nPhase 2 of the plan /p.md: y\nkept line");
+        let n = Fake::new(&[("board --json --id ar-7", 0, feed)]);
+        brief_to_row(&n, "ar", "home", "ar-7", &brief);
+        assert!(
+            n.saw("of the plan /p.md: y --detail=kept line"),
+            "{:?}",
+            n.calls
+        );
+        let lines = brief.replace('\n', r#"",""#);
+        let held = feed.replace("kept line", &format!(r#"kept line","{lines}"#));
+        let n = Fake::new(&[("board --json --id ar-7", 0, held.as_str())]);
+        brief_to_row(&n, "ar", "home", "ar-7", &brief);
+        assert!(!n.saw("edit"), "{:?}", n.calls);
         let n = Fake::new(&[("board --json --id ar-7", 0, feed)]);
         brief_to_row(&n, "ar", "home", "ar-7", "Do X\nkept line");
         assert!(!n.saw("edit"), "nothing missing, nothing written");

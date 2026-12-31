@@ -331,7 +331,7 @@ pub(super) fn taken_mark(closes: &[&str]) -> String {
     }
 }
 
-fn is_mark(l: &str) -> bool {
+pub(super) fn is_mark(l: &str) -> bool {
     l.trim().starts_with(TAKEN_MARK)
 }
 
