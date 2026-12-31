@@ -128,62 +128,11 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
         .iter()
         .map(|a| a.release_from.as_str())
         .find(|f| !f.is_empty());
-    let mut facts: HashMap<String, Facts> = HashMap::new();
-    for l in labs {
-        for v in rel.versions.get(l).map_or(&[][..], |v| &v.list[..]) {
-            facts.entry(core(&v.version).to_string()).or_default();
-        }
-    }
-    for r in roadmap.and_then(Value::as_array).into_iter().flatten() {
-        let Some(v) = r.get("version").and_then(Value::as_str) else {
-            continue;
-        };
-        let n = |k: &str| r["progress"][k].as_u64().unwrap_or(0);
-        facts.entry(core(v).to_string()).or_default().progress = Some((n("done"), n("open")));
-    }
-    for a in &apps {
-        for s in &a.history {
-            facts.entry(cut_of(s).to_string()).or_default().cuts.push(s);
-        }
-    }
-    let mut facts: Vec<(String, Facts)> = facts.into_iter().collect();
-    facts.sort_by_cached_key(|(v, _)| std::cmp::Reverse(key(v)));
     let mut versions = vec![];
     let mut legacy_versions = vec![];
-    for (v, f) in facts {
-        let verdict = version_page::verdict(
-            version_page::mark_of(rel, labs, &v),
-            &f.cuts,
-            from.is_some(),
-            false,
-        );
-        let (done, open) = f.progress.unwrap_or((0, 0));
-        let row = Version {
-            version: if key(&v).0 {
-                format!("v{v}")
-            } else {
-                v.clone()
-            },
-            status: verdict.status.into(),
-            level: verdict.level,
-            line_text: Shown::sub(if verdict.legacy {
-                "before the line"
-            } else if verdict.outside {
-                "cut outside the release flow"
-            } else {
-                "on the line"
-            }),
-            done,
-            total: done + open,
-            progress_text: Shown::sub(&if done + open == 0 {
-                "no rows".into()
-            } else {
-                format!("{done} of {} rows done", done + open)
-            }),
-            cut_text: Shown::sub(&version_page::cut_text(&f.cuts)),
-            href: version_page::link(project, &v).href(),
-        };
-        if verdict.legacy {
+    for (v, f) in gather(rel, labs, roadmap, &apps) {
+        let (legacy, row) = version_row(project, rel, labs, from.is_some(), &v, &f);
+        if legacy {
             legacy_versions.push(row);
         } else {
             versions.push(row);
@@ -191,15 +140,6 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
     }
     let (lined, unlined): (Vec<&App>, Vec<&App>) =
         apps.iter().partition(|a| !a.release_from.is_empty());
-    let elsewhere = rel
-        .apps
-        .iter()
-        .filter(|a| a.project == project && a.owner() != project)
-        .map(|a| Elsewhere {
-            text: Shown::note(&format!("{} releases under {}", a.project, a.owner())),
-            href: format!("{}/releases", Link::to(Kind::Project, a.owner()).href()),
-        })
-        .collect();
     Tab {
         line_text: Shown::note(&match from {
             Some(f) => line_from(f),
@@ -215,17 +155,102 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
         apps: lined.into_iter().map(app_line).collect(),
         legacy_versions,
         legacy_apps: unlined.into_iter().map(app_line).collect(),
-        elsewhere,
-        errors: rel
-            .errors
-            .iter()
-            .cloned()
-            .chain(labs.iter().filter_map(|l| {
-                let e = rel.versions.get(l)?.error.as_ref()?.full();
-                Some(Shown::note(&format!("{l} lab versions: {e}")))
-            }))
-            .collect(),
+        elsewhere: elsewhere(project, rel),
+        errors: tab_errors(rel, labs),
     }
+}
+
+/// Every version the labs, the roadmap or a cut names, with its progress and cuts, newest first.
+fn gather<'a>(
+    rel: &Releases,
+    labs: &[String],
+    roadmap: Option<&Value>,
+    apps: &[&'a App],
+) -> Vec<(String, Facts<'a>)> {
+    let mut facts: HashMap<String, Facts> = HashMap::new();
+    for l in labs {
+        for v in rel.versions.get(l).map_or(&[][..], |v| &v.list[..]) {
+            facts.entry(core(&v.version).to_string()).or_default();
+        }
+    }
+    for r in roadmap.and_then(Value::as_array).into_iter().flatten() {
+        let Some(v) = r.get("version").and_then(Value::as_str) else {
+            continue;
+        };
+        let n = |k: &str| r["progress"][k].as_u64().unwrap_or(0);
+        facts.entry(core(v).to_string()).or_default().progress = Some((n("done"), n("open")));
+    }
+    for a in apps {
+        for s in &a.history {
+            facts.entry(cut_of(s).to_string()).or_default().cuts.push(s);
+        }
+    }
+    let mut facts: Vec<(String, Facts)> = facts.into_iter().collect();
+    facts.sort_by_cached_key(|(v, _)| std::cmp::Reverse(key(v)));
+    facts
+}
+
+/// Version `v`'s row, and whether it is legacy.
+fn version_row(
+    project: &str,
+    rel: &Releases,
+    labs: &[String],
+    lined: bool,
+    v: &str,
+    f: &Facts,
+) -> (bool, Version) {
+    let verdict = version_page::verdict(version_page::mark_of(rel, labs, v), &f.cuts, lined, false);
+    let (done, open) = f.progress.unwrap_or((0, 0));
+    let row = Version {
+        version: if key(v).0 {
+            format!("v{v}")
+        } else {
+            v.to_string()
+        },
+        status: verdict.status.into(),
+        level: verdict.level,
+        line_text: Shown::sub(if verdict.legacy {
+            "before the line"
+        } else if verdict.outside {
+            "cut outside the release flow"
+        } else {
+            "on the line"
+        }),
+        done,
+        total: done + open,
+        progress_text: Shown::sub(&if done + open == 0 {
+            "no rows".into()
+        } else {
+            format!("{done} of {} rows done", done + open)
+        }),
+        cut_text: Shown::sub(&version_page::cut_text(&f.cuts)),
+        href: version_page::link(project, v).href(),
+    };
+    (verdict.legacy, row)
+}
+
+/// The apps named `project` that release under another owner.
+fn elsewhere(project: &str, rel: &Releases) -> Vec<Elsewhere> {
+    rel.apps
+        .iter()
+        .filter(|a| a.project == project && a.owner() != project)
+        .map(|a| Elsewhere {
+            text: Shown::note(&format!("{} releases under {}", a.project, a.owner())),
+            href: format!("{}/releases", Link::to(Kind::Project, a.owner()).href()),
+        })
+        .collect()
+}
+
+/// The Releases read's errors, then each lab whose versions did not read.
+fn tab_errors(rel: &Releases, labs: &[String]) -> Vec<Shown> {
+    rel.errors
+        .iter()
+        .cloned()
+        .chain(labs.iter().filter_map(|l| {
+            let e = rel.versions.get(l)?.error.as_ref()?.full();
+            Some(Shown::note(&format!("{l} lab versions: {e}")))
+        }))
+        .collect()
 }
 
 #[cfg(test)]
