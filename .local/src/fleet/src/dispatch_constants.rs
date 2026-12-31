@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn a_setting_is_the_environment_else_its_default() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("DISPATCH_FORGE_BOT", "bot-x")
             .env("DISPATCH_START_WT_S", "");
         assert_eq!(setting("DISPATCH_FORGE_BOT"), "bot-x");

@@ -5,7 +5,7 @@ use super::needs::{
     board_needs, lease_homes, lease_needs, oom_kills, tools_needs, BOARD_MARK, OOM_NEED,
 };
 use super::{cpu, ok, Ctx};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 const USAGE_PEERS: &str = "usage: fleet-node peers [--names] [--tools] | peers --homes";
@@ -109,7 +109,7 @@ fn unchanged(f: &Path, rec: &Value, now: i64) -> bool {
         super::digits(&crate::var_or("FLEET_READY_REFRESH_S", "1800")).unwrap_or(1800) as f64;
     let last = std::fs::read_to_string(f)
         .ok()
-        .and_then(|t| crate::json::parse(&t));
+        .and_then(|t| fleet_base::json::parse(&t));
     last.is_some_and(|last| {
         let age = now as f64 - last.at("at").as_f64().unwrap_or(0.0);
         same_key(&last) == same_key(rec) && age < refresh
@@ -173,7 +173,7 @@ pub(crate) fn publish(c: &Ctx) -> i32 {
             return 2;
         }
     };
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let rec = record_now(c, &sync, now);
     let f = dir.join(host);
     if unchanged(&f, &rec, now) {
@@ -192,7 +192,7 @@ pub(crate) fn publish(c: &Ctx) -> i32 {
 
 /// SENTINEL_SINCE when it is an epoch, else 0 (no watermark: every need counts).
 fn fix_since() -> i64 {
-    super::digits(&crate::var("SENTINEL_SINCE")).map_or(0, |v| v as i64)
+    super::digits(&fleet_base::var("SENTINEL_SINCE")).map_or(0, |v| v as i64)
 }
 
 /// A record's needs without its OOM need when every kill it counts (oom_at, its newest) is at or before
@@ -220,7 +220,7 @@ fn files() -> Option<Vec<(String, Option<Value>)>> {
                 .map(|e| {
                     let parsed = std::fs::read_to_string(e.path())
                         .ok()
-                        .and_then(|t| crate::json::parse(&t));
+                        .and_then(|t| fleet_base::json::parse(&t));
                     (
                         e.file_name().to_string_lossy().into_owned(),
                         parsed.filter(|p| matches!(p, Value::Obj(_))),
@@ -309,7 +309,7 @@ fn judge(r: &Value, tools: bool, now: i64, since: i64) -> (String, bool, String)
 
 fn read_peers(tools: bool) -> Option<Peers> {
     let files = files()?;
-    let (now, since) = (crate::clock::now(), fix_since());
+    let (now, since) = (fleet_base::clock::now(), fix_since());
     let mut p = Peers {
         lines: Vec::new(),
         names: Vec::new(),

@@ -9,11 +9,11 @@ use super::fills::{board_feed, repo_prs};
 use super::git;
 use super::landing::{self, Ask, Keep};
 use super::pass::Pass;
-use crate::ere::{digits, Ere};
-use crate::json::{self, Value};
 use crate::links_rules::joined;
 use crate::queue::owners::Item;
 use agent_core::forge::remote;
+use fleet_base::ere::{digits, Ere};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 
 /// `row:<id>` when board row `row` (project:id) is open, waits on a gate (`gated_re`,
@@ -306,7 +306,7 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn board(s: &Scratch, rows: &str) -> String {
         std::fs::write(s.0.join("board.json"), format!(r#"{{"rows":[{rows}]}}"#)).unwrap();

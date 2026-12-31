@@ -7,9 +7,9 @@
 use super::super::args::Args;
 use super::super::tests::{checkout, failed, refused, scripted};
 use super::super::Land;
-use crate::json;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
+use fleet_base::json;
+use fleet_base::test_util::calls::Script;
 
 const MERGE: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const LOCKED: &str = "agent-queue: the queue is locked by another writer";
@@ -152,7 +152,7 @@ fn no_queue_item_is_refused_before_any_gh_or_git_call_naming_how_to_add_one() {
 fn project_title_and_sheet_are_gone_the_item_is_the_record() {
     // A held script with no rule: any call would fail the test.
     let s = checkout();
-    let read = |w: &[&str]| refused(Args::read(&mut crate::call::strs(w)));
+    let read = |w: &[&str]| refused(Args::read(&mut fleet_base::call::strs(w)));
     let why = read(&["42", "--project", "dotfiles", "--title", "ship it"]);
     assert!(why.starts_with("--project is gone"), "{why}");
     assert_eq!(
@@ -233,8 +233,8 @@ fn an_attribute_that_fails_with_no_output_names_its_exit_code_and_the_landing_st
 fn a_lock_timeout_on_the_item_step_is_retried_and_the_item_still_gets_the_pr_and_moves_to_done() {
     let s = checkout();
     let set = "agent-queue set tidy-loader pr=";
-    s.on(set, crate::EX_TEMPFAIL, "", LOCKED)
-        .on(set, crate::EX_TEMPFAIL, "", LOCKED)
+    s.on(set, fleet_base::EX_TEMPFAIL, "", LOCKED)
+        .on(set, fleet_base::EX_TEMPFAIL, "", LOCKED)
         .ok(set, "");
     around(&s, "tidy-loader", "{}");
     let mut l = merged(&s, "tidy-loader", "{}");
@@ -248,7 +248,7 @@ fn a_lock_that_stays_busy_past_every_try_fails_the_item_step_naming_the_lock() {
     let s = checkout();
     s.on(
         "agent-queue set tidy-loader pr=",
-        crate::EX_TEMPFAIL,
+        fleet_base::EX_TEMPFAIL,
         "",
         LOCKED,
     );
@@ -298,7 +298,7 @@ fn a_busy_lock_on_the_move_to_done_after_the_merge_names_the_re_run_which_closes
     let s = checkout();
     let mv = "agent-queue move tidy-loader done --status ok";
     for _ in 0..3 {
-        s.on(mv, crate::EX_TEMPFAIL, "", LOCKED);
+        s.on(mv, fleet_base::EX_TEMPFAIL, "", LOCKED);
     }
     s.ok(mv, "");
     around(&s, "tidy-loader", "{}");
@@ -332,8 +332,8 @@ fn a_failure_before_the_merge_names_no_re_run_of_a_merged_pr_negative_control() 
 fn a_lock_timeout_on_the_pre_merge_item_read_is_retried() {
     let s = checkout();
     let show = "agent-queue show tidy-loader --json";
-    s.on(show, crate::EX_TEMPFAIL, "", LOCKED)
-        .on(show, crate::EX_TEMPFAIL, "", LOCKED)
+    s.on(show, fleet_base::EX_TEMPFAIL, "", LOCKED)
+        .on(show, fleet_base::EX_TEMPFAIL, "", LOCKED)
         .ok(show, "{}");
     let l = merged(&s, "tidy-loader", "{}");
     assert_eq!(l.read_item(), Ok(json::parse("{}").unwrap()));
@@ -345,7 +345,7 @@ fn a_pre_merge_item_read_whose_lock_never_clears_says_so_and_nothing_merges() {
     let s = checkout();
     s.env("AGENT_QUEUE_ITEM", "").on(
         "agent-queue show second --json",
-        crate::EX_TEMPFAIL,
+        fleet_base::EX_TEMPFAIL,
         "",
         LOCKED,
     );

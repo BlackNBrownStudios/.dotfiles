@@ -3,7 +3,7 @@
 //! the queue-lock-miss watch samples this rate. Lines carry UTC (`date -u -Is`) and the log syncs
 //! with the store, so lines from every host compare as strings against a UTC cutoff.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// What the report found: the misses since the cutoff, and the line naming the latest.
 #[derive(Debug, PartialEq)]

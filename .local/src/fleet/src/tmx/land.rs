@@ -9,12 +9,12 @@
 
 use super::{die, ensure, places, tm, worlds};
 use crate::host_ssh;
-use crate::var;
+use fleet_base::var;
 use std::process::{Command, Stdio};
 
 /// What a world key on a hopped worker client exits with (EX_TEMPFAIL): the request it recorded
 /// waits under the client's token for `hop-take`.
-pub const HOP_RC: i32 = crate::EX_TEMPFAIL; // mechanism: the exit code land waits on
+pub const HOP_RC: i32 = fleet_base::EX_TEMPFAIL; // mechanism: the exit code land waits on
 
 /// How the last step of a land reaches the server.
 #[derive(Default, Clone)]
@@ -436,7 +436,7 @@ fn focus_terminal(pid: &str) {
         return;
     }
     let json = tm::lines_of(Command::new("hyprctl").args(["clients", "-j"])).join("\n");
-    let wins: Vec<String> = crate::json::parse(&json)
+    let wins: Vec<String> = fleet_base::json::parse(&json)
         .map(|v| v.items().iter().map(|c| c.at("pid").text()).collect())
         .unwrap_or_default();
     let mut pid = pid.to_string();
@@ -455,7 +455,7 @@ fn focus_terminal(pid: &str) {
 
 /// The tmux tool `@<path>` names under this checkout's .local.
 fn shipped(word: &str) -> Option<String> {
-    shipped_in(&crate::front::local().ok()?, word)
+    shipped_in(&fleet_base::checkout::local().ok()?, word)
 }
 
 /// The file `@<path>` names under `local`: one of its tmux tools (`src/tmux/...`), a relative path
@@ -717,7 +717,7 @@ pub fn back() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::calls::Script;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn a_worker_request_runs_only_world_keys() {
@@ -730,7 +730,7 @@ mod tests {
         assert!(!r(&["popup", "tmx", "rm"]));
         assert!(!r(&["popup", "sh", "pick"]));
         assert!(!r(&["popup", "@../../etc/passwd"]));
-        let d = crate::test_util::Scratch::new("shp");
+        let d = fleet_base::test_util::Scratch::new("shp");
         std::fs::create_dir_all(d.0.join("src/tmux")).unwrap();
         std::fs::create_dir_all(d.0.join("bin")).unwrap();
         std::fs::write(d.0.join("src/tmux/a.sh"), "").unwrap();

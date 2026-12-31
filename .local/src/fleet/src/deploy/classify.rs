@@ -775,7 +775,7 @@ fn add_deleted_dirs(r: &str, range: &str, mine: &mut HashSet<String>) -> bool {
 
 /// `%Y%m%dT%H%M%S` in the local zone, once a run: every backup of a run sits under one stamp.
 fn stamp() -> String {
-    crate::clock::local_stamp(crate::clock::now_f64() as i64).replacen('-', "T", 1)
+    fleet_base::clock::local_stamp(fleet_base::clock::now_f64() as i64).replacen('-', "T", 1)
 }
 
 fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {

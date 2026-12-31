@@ -4,8 +4,8 @@
 //! quarantine. The Sentinel `quarantine-expiry` watch runs it.
 
 use crate::ask::sys::{run, Opt};
-use crate::json::{self, Value};
 use crate::text::{ident, say};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[cfg(test)]
@@ -675,7 +675,7 @@ pub fn cli(args: &[String]) -> i32 {
         }
     };
     let (owners, sums) = sum_owners(&rows, &lines);
-    let today = crate::clock::today();
+    let today = fleet_base::clock::today();
     let mut t = Tally::default();
     for (l, o) in lines.iter().zip(&owners) {
         t.entry(l, o, &sums, dry, &today);
