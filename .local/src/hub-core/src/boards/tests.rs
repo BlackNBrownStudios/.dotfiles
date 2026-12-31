@@ -920,11 +920,13 @@ fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
     assert_ne!(budget().parent(), fleet_state().parent());
 }
 
-/// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it.
-fn headline(mut doc: Value, agents: Vec<Agent>) -> i64 {
+/// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it: the
+/// Needs you card's big number, `Home::waiting`'s count (`cards::needs`).
+fn headline(mut doc: Value, agents: Vec<Agent>) -> usize {
     live_waits(&mut doc, (agents, vec![]));
-    let home = crate::home::build(Some(&doc), None, None, None, 0);
-    crate::widget_doc::figures(&[crate::cards::needs(&home)])["needs_headline"]
+    crate::home::build(Some(&doc), None, None, None, 0)
+        .waiting()
+        .count
 }
 
 #[test]
