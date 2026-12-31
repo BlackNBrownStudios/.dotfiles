@@ -312,18 +312,13 @@ fn failed(e: &str) -> (i32, String) {
 pub(super) fn prio_defaults(cache: &Cache, form: &str) -> (i32, String) {
     let (_, board) = cache.read(&io::words(&conf::get("BENCH_BOARD_CMD")));
     let read = || -> Result<Option<Value>, String> {
-        let gap = std::env::var("PRIO_PASS_GAP")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "3600".into());
         let num = |k: &str, v: &str| {
             v.parse::<f64>()
                 .map_err(|_| format!("{k} {v}: not a number"))
         };
-        let gap = num("PRIO_PASS_GAP", &gap)?;
         let sample = num("PRIO_SAMPLE", &conf::get("PRIO_SAMPLE"))? as usize;
         let log = crate::outcomes::read(&reads::ingest_path(cache))?;
-        let o = prio::origins(&log, gap)?;
+        let o = prio::origins(&log, 3600.0)?;
         let tz = tz_now();
         Ok(board::values_in(&board, "the board feed")?
             .iter()

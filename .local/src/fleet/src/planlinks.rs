@@ -97,10 +97,9 @@ impl Feeds for Commands {
 /// tests pin it to its line there.
 pub const QUIET_MIN: i64 = 60; // mechanism: fleet-dispatch's number
 
-/// `$PLAN_STORE`, as fleet-dispatch's caller sets it: else the registry's `plans` store.
+/// The registry's `plans` store.
 pub fn store() -> String {
-    crate::env_set("PLAN_STORE")
-        .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
+    agent_core::store::path("plans").display().to_string()
 }
 
 /// The approved-plan ledger, every approval on it: a plan counts until its phases close or drop, at

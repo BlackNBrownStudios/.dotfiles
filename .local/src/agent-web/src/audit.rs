@@ -28,7 +28,7 @@ pub const ERROR_BODY_MAX: usize = 64 * 1024;
 /// the body is not one it reads, which is then recorded as `<METHOD> <path>`.
 type Own = fn(&str, &Map<String, Value>) -> Option<Entry>;
 
-/// One mutating route: its method and path as main.rs routes it, then either the action it
+/// One mutating route: its method and path as routes.rs routes it, then either the action it
 /// records, the fields that name its target and the body keys it records as `to`, or `own`.
 pub struct Route {
     pub method: &'static str,
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn every_mutating_route_is_named() {
-        // main.rs routes most, and a tab's own `routes()` is merged into it, so every source file
+        // routes.rs routes most, and a tab's own `routes()` is merged into it, so every source file
         // is read, in every directory: a new file that routes is scanned with no list here to keep
         // up. This file and tests.rs (with its `tests/` modules) hold made-up routes for their own
         // checks.
@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(
             found.len(),
             ROUTES.len(),
-            "a ROUTES entry main.rs no longer routes: {found:?}"
+            "a ROUTES entry the sources no longer route: {found:?}"
         );
         // Negative control: the scan sees a route of each shape the sources use, a handler
         // named bare, by `routing::` or by `axum::routing::`.
