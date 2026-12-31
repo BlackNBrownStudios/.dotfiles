@@ -35,7 +35,6 @@
 .local/bin/skill-deploy
 .local/bin/skill-drift
 .local/bin/store-sync
-.local/lib/agent-proof.sh
 .local/lib/agent-store.sh
 .local/lib/board-keys.sh
 .local/lib/dispatch-wake.sh

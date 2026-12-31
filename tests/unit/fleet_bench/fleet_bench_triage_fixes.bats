@@ -672,9 +672,9 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
-  # its 35 days of items (TRIAGE_PROVES_DAYS) are read twice: triage_filed (its row) and triage_promote (its item)
+  # its 35 days of items (TRIAGE_PROVES_DAYS) are read once by the in-process pass, for its row and its item
   run grep -cxF -- "--since $(date -d "@$((T0 - 35 * 86400))" +%F)" "$SANDBOX/since.log"
-  assert_output 2
+  assert_output 1
   # NEGATIVE CONTROL: one closed ok before this trip did not see it, so the red is queued
   : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$before" \
     '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
