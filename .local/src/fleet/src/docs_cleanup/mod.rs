@@ -8,7 +8,8 @@
 //!
 //! Deterministic: no model runs here. It writes tonight's baseline to the inbox ([`counts`]: skill
 //! drift over the skills and the global docs, restated instructions, the size of every lessons
-//! file and its open correction chains, the knowledge lint; [`stock`] scans the repos' copy stock),
+//! file and its open correction chains, the knowledge lint; [`stock`] scans the repos' copy stock
+//! and lists their docs over a cap, whose pass takes the largest),
 //! and for each area with drift and no pass already open it files one pass that runs the
 //! docs-cleanup skill on that area of the baseline, under the slug `docs-cleanup-pass-<area>`
 //! ([`areas`]). Only the board fills the queue (QUEUE.md "Admission"), so each pass is a board row
