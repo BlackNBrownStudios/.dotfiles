@@ -311,18 +311,33 @@ fn render_rules(p: &Paths, s: &mut Said) -> Result<(), String> {
         body.push_str(&l);
         body.push('\n');
     }
-    let tmp = agent_core::files::with_suffix(&dst, ".tmp");
+    install_checked(&codex, &p.codex_bin, &dst, &body)?;
+    let n = |head: &str| body.lines().filter(|l| l.starts_with(head)).count();
+    s.out(format!(
+        "  Codex rules: {} ({} forbidden, {} narrowed, {} skipped; the # lines name the Claude denies Codex holds in part or not at all)",
+        dst.display(),
+        n("prefix_rule"),
+        n("# narrowed"),
+        n("# skipped")
+    ));
+    Ok(())
+}
+
+/// `body` written to `dst` only once `codex execpolicy check` accepts it, through a temp beside it;
+/// an unchanged file is left untouched.
+fn install_checked(codex: &Path, codex_bin: &str, dst: &Path, body: &str) -> Result<(), String> {
+    let tmp = agent_core::files::with_suffix(dst, ".tmp");
     let wrote = dst
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&tmp, &body));
+        .and_then(|()| std::fs::write(&tmp, body));
     if let Err(e) = wrote {
         return Err(format!(
             "Codex rules: could not write {}: {e}",
             tmp.display()
         ));
     }
-    let mut check = Command::new(&codex);
+    let mut check = Command::new(codex);
     check
         .args(["execpolicy", "check", "--rules"])
         .arg(&tmp)
@@ -333,25 +348,17 @@ fn render_rules(p: &Paths, s: &mut Said) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!(
             "Codex rules: {} execpolicy rejects the rendered rules; {} left as it is",
-            p.codex_bin,
+            codex_bin,
             dst.display()
         ));
     }
-    if std::fs::read_to_string(&dst).ok().as_deref() == Some(body.as_str()) {
+    if std::fs::read_to_string(&dst).ok().as_deref() == Some(body) {
         let _ = std::fs::remove_file(&tmp);
-    } else if let Err(e) = std::fs::rename(&tmp, &dst) {
+    } else if let Err(e) = std::fs::rename(&tmp, dst) {
         return Err(format!(
             "Codex rules: could not write {}: {e}",
             dst.display()
         ));
     }
-    let n = |head: &str| body.lines().filter(|l| l.starts_with(head)).count();
-    s.out(format!(
-        "  Codex rules: {} ({} forbidden, {} narrowed, {} skipped; the # lines name the Claude denies Codex holds in part or not at all)",
-        dst.display(),
-        n("prefix_rule"),
-        n("# narrowed"),
-        n("# skipped")
-    ));
     Ok(())
 }

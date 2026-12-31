@@ -179,24 +179,7 @@ fn write(p: &Paths, stage: &Path, s: &mut Said) {
         );
     }
     put(&p.opencode_home.join("AGENTS.md"), &agents, s);
-    // agy reads neither GEMINI.md nor ~/.claude: its root is ~/.gemini/config (rules/*.md,
-    // skills.json). Its skills are one declared path to the Claude corpus, so no skill needs a sync.
-    let agy = p.gemini_home.join("config");
-    let mut fleet = b"---\ntrigger: always_on\n---\n\n".to_vec();
-    fleet.extend_from_slice(&agents);
-    put(&agy.join("rules/fleet.md"), fleet, s);
-    let corpus = p.claude_home.join("skills");
-    if let Err(e) = agy_skills(&agy.join("skills.json"), &corpus.to_string_lossy()) {
-        s.fail(e);
-    }
-    let denies = match agy_deny(p) {
-        Ok(n) => n.to_string(),
-        Err(e) => {
-            // agy's deny list is one more guard, not the run's point: the rest still syncs.
-            s.err(e);
-            "not written".into()
-        }
-    };
+    let denies = agy(p, &agents, s);
     codex_config(p, stage, s);
     if gemini.1 {
         if let Err(e) = gemini_settings(&p.gemini_home.join("settings.json"), &gemini_mcp) {
@@ -212,6 +195,34 @@ fn write(p: &Paths, stage: &Path, s: &mut Said) {
     ) {
         s.fail(e);
     }
+    summary(p, gemini.0 || gemini.1, &denies, s);
+    opencode_dirty(p, s);
+}
+
+/// agy's always-on rule, its skills path and its denies; the deny count, or "not written".
+fn agy(p: &Paths, agents: &[u8], s: &mut Said) -> String {
+    // agy reads neither GEMINI.md nor ~/.claude: its root is ~/.gemini/config (rules/*.md,
+    // skills.json). Its skills are one declared path to the Claude corpus, so no skill needs a sync.
+    let agy = p.gemini_home.join("config");
+    let mut fleet = b"---\ntrigger: always_on\n---\n\n".to_vec();
+    fleet.extend_from_slice(agents);
+    put(&agy.join("rules/fleet.md"), fleet, s);
+    let corpus = p.claude_home.join("skills");
+    if let Err(e) = agy_skills(&agy.join("skills.json"), &corpus.to_string_lossy()) {
+        s.fail(e);
+    }
+    match agy_deny(p) {
+        Ok(n) => n.to_string(),
+        Err(e) => {
+            // agy's deny list is one more guard, not the run's point: the rest still syncs.
+            s.err(e);
+            "not written".into()
+        }
+    }
+}
+
+/// The closing lines: every file the run wrote.
+fn summary(p: &Paths, gemini: bool, denies: &str, s: &mut Said) {
     let (c, g, o) = (
         p.codex_home.display(),
         p.gemini_home.display(),
@@ -219,7 +230,7 @@ fn write(p: &Paths, stage: &Path, s: &mut Said) {
     );
     s.out("Synced shared AI rules and MCP config (Claude owned by stow, not this sync)");
     s.out(format!("  Codex:  {c}/AGENTS.md and {c}/config.toml"));
-    if gemini.0 || gemini.1 {
+    if gemini {
         s.out(format!("  Gemini: {g}/GEMINI.md and {g}/settings.json"));
     } else {
         s.out("  Gemini: skipped (rulesync target 'geminicli' emitted nothing)");
@@ -228,10 +239,9 @@ fn write(p: &Paths, stage: &Path, s: &mut Said) {
         "  agy:    {a}/rules/fleet.md, {a}/skills.json, {} and {} ({denies} deny rules)",
         p.agy_mcp.display(),
         p.agy_settings.display(),
-        a = agy.display()
+        a = p.gemini_home.join("config").display()
     ));
     s.out(format!("  OpenCode: {o}/AGENTS.md and {o}/opencode.json"));
-    opencode_dirty(p, s);
 }
 
 /// OpenCode's AGENTS.md is a tracked file in the private checkout too, so a stale rulesync source
@@ -435,12 +445,9 @@ fn managed(rulesync_toml: &str) -> Vec<String> {
     out
 }
 
-/// The new config.toml: the owned keys at the head, the human's part as it was minus any copy of
-/// an owned key (an array value spread over lines goes whole), the old managed tables and two keys
-/// Codex no longer knows, then the managed block.
-pub(super) fn merge_config(current: &str, owned: &str, rulesync_toml: &str) -> String {
-    let owned_lines: Vec<&str> = owned.lines().filter(|l| key_of(l).is_some()).collect();
-    let owned_keys: Vec<&str> = owned_lines.iter().filter_map(|l| key_of(l)).collect();
+/// The human's lines of `current`: no managed block, no MCP server or analytics table, and no
+/// top-level copy of an owned key (with the rest of an array value it spreads over lines).
+fn human_part<'a>(current: &'a str, owned_keys: &[&str]) -> Vec<&'a str> {
     let mut kept: Vec<&str> = Vec::new();
     let (mut skip_managed, mut in_array, mut in_table, mut skip_table) =
         (false, false, false, false);
@@ -472,6 +479,16 @@ pub(super) fn merge_config(current: &str, owned: &str, rulesync_toml: &str) -> S
             kept.push(line);
         }
     }
+    kept
+}
+
+/// The new config.toml: the owned keys at the head, the human's part as it was minus any copy of
+/// an owned key (an array value spread over lines goes whole), the old managed tables and two keys
+/// Codex no longer knows, then the managed block.
+pub(super) fn merge_config(current: &str, owned: &str, rulesync_toml: &str) -> String {
+    let owned_lines: Vec<&str> = owned.lines().filter(|l| key_of(l).is_some()).collect();
+    let owned_keys: Vec<&str> = owned_lines.iter().filter_map(|l| key_of(l)).collect();
+    let mut kept = human_part(current, &owned_keys);
     // rmcp_client (now built in) and codex_hooks (now the stable `hooks` feature), which earlier
     // syncs wrote; the rest of [features] is the human's.
     let mut in_features = false;

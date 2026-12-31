@@ -16,38 +16,16 @@ use std::path::{Path, PathBuf};
 
 use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
-use super::{tree, write_through, Paths, Said};
+use super::{tree, write_through, Paths, Said, Tree};
 
 /// The list of files the last run wrote, under opencode's home.
 const MANIFEST: &str = ".claude-assets-manifest"; // mechanism: the name earlier syncs wrote
 
 pub(super) fn sync(p: &Paths, s: &mut Said) {
     let src = &p.claude_src;
-    if !src.is_dir() {
-        return s.fail(format!(
-            "Missing Claude source directory: {}",
-            src.display()
-        ));
-    }
-    let agents = tree(&src.join("agents"));
-    let commands = tree(&src.join("commands"));
-    let md = |f: &PathBuf| f.extension().is_some_and(|e| e == "md");
-    if !agents.files.iter().chain(&commands.files).any(md) {
-        return s.fail(format!(
-            "No agents or commands under {} (has stow run?); opencode's mirror left as it is",
-            src.display()
-        ));
-    }
-    let broken: Vec<&PathBuf> = agents.broken.iter().chain(&commands.broken).collect();
-    if !broken.is_empty() {
-        s.fail(format!(
-            "Broken links under {}; opencode's mirror left as it is:",
-            src.display()
-        ));
-        return broken
-            .iter()
-            .for_each(|b| s.err(format!("  {}", b.display())));
-    }
+    let Some((agents, commands)) = source(src, s) else {
+        return;
+    };
     let dst = &p.opencode_home;
     let manifest = dst.join(MANIFEST);
     for rel in std::fs::read_to_string(&manifest)
@@ -100,6 +78,43 @@ pub(super) fn sync(p: &Paths, s: &mut Said) {
         dst.display(),
         written.len() - n_agents
     ));
+}
+
+/// The agents and commands trees under `src`, or none (said in `s`) when the source is missing,
+/// holds no markdown, or has a broken link: each means stow has not run, and the mirror stays.
+fn source(src: &Path, s: &mut Said) -> Option<(Tree, Tree)> {
+    if !src.is_dir() {
+        s.fail(format!(
+            "Missing Claude source directory: {}",
+            src.display()
+        ));
+        return None;
+    }
+    let agents = tree(&src.join("agents"));
+    let commands = tree(&src.join("commands"));
+    if !agents.files.iter().chain(&commands.files).any(|f| md(f)) {
+        s.fail(format!(
+            "No agents or commands under {} (has stow run?); opencode's mirror left as it is",
+            src.display()
+        ));
+        return None;
+    }
+    let broken: Vec<&PathBuf> = agents.broken.iter().chain(&commands.broken).collect();
+    if !broken.is_empty() {
+        s.fail(format!(
+            "Broken links under {}; opencode's mirror left as it is:",
+            src.display()
+        ));
+        broken
+            .iter()
+            .for_each(|b| s.err(format!("  {}", b.display())));
+        return None;
+    }
+    Some((agents, commands))
+}
+
+fn md(f: &Path) -> bool {
+    f.extension().is_some_and(|e| e == "md")
 }
 
 /// One source file written at `rel` under `dst`, its frontmatter cut down.
