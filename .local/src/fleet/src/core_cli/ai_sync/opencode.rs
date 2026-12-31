@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
+use super::super::plans::is_md as md;
 use super::{tree, write_through, Paths, Said, Tree};
 
 /// The list of files the last run wrote, under opencode's home.
@@ -111,10 +112,6 @@ fn source(src: &Path, s: &mut Said) -> Option<(Tree, Tree)> {
         return None;
     }
     Some((agents, commands))
-}
-
-fn md(f: &Path) -> bool {
-    f.extension().is_some_and(|e| e == "md")
 }
 
 /// One source file written at `rel` under `dst`, its frontmatter cut down.

@@ -147,7 +147,7 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-fn is_md(p: &Path) -> bool {
+pub(super) fn is_md(p: &Path) -> bool {
     p.extension().is_some_and(|e| e == "md")
 }
 
