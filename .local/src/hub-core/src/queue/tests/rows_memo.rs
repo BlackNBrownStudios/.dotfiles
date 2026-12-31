@@ -686,7 +686,7 @@ fn today_and_past_days(shared: bool) {
 fn a_lapse_alone_answers_the_kept_past_days_and_reads_them_again_off_the_caller() {
     let mut r = Rig::new("lapse", true);
     let again = Arc::new(Again {
-        root: r.root.clone(),
+        root: r.root.0.clone(),
         runs: Default::default(),
     });
     r.memo.background = Some(again.clone());

@@ -11,6 +11,8 @@ path = "src/main.rs"
 [dependencies]
 agent-core = { path = "../agent-core" }
 hub-core = { path = "../hub-core" }
+# This binary's own path (fleet_base::checkout::own_path), and a test's program run through fleet_base::status.
+fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

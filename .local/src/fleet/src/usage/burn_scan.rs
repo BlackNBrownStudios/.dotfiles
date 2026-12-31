@@ -87,7 +87,7 @@ pub fn timestamp(s: &str) -> Option<f64> {
     }
     Some(fleet_base::clock::iso_epoch(&format!("{civil}{zone}"))? as f64 + fraction)
 }
-fn epoch(v: &Value) -> Option<f64> {
+fn timestamp_epoch(v: &Value) -> Option<f64> {
     timestamp(v.as_str()?)
 }
 /// A subagent transcript belongs to the directory immediately before `subagents`.
@@ -199,7 +199,7 @@ impl ToCompact {
             return;
         }
         if kind == "system" && d.at("subtype").as_str() == Some("compact_boundary") {
-            self.boundary = Some(epoch(d.at("timestamp")).unwrap_or(0.0));
+            self.boundary = Some(timestamp_epoch(d.at("timestamp")).unwrap_or(0.0));
         } else if kind == "user" {
             if let Some(text) = text {
                 if self.prompts == 0
@@ -534,7 +534,7 @@ impl FileScan {
             requests.read(d);
         } else if t == "system" && string(d, "subtype").contains("compact") {
             self.after_compact = true;
-            let stamp = epoch(d.at("timestamp")).unwrap_or(0.0);
+            let stamp = timestamp_epoch(d.at("timestamp")).unwrap_or(0.0);
             let n = if window.0 <= stamp && stamp < window.1 {
                 1.0
             } else {
@@ -557,7 +557,7 @@ impl FileScan {
         requests: &Requests,
     ) {
         let m = d.at("message");
-        let now = epoch(d.at("timestamp"));
+        let now = timestamp_epoch(d.at("timestamp"));
         let in_window = now.is_some_and(|t| window.0 <= t && t < window.1);
         let mid = message_id(d);
         if in_window {
@@ -626,9 +626,9 @@ impl FileScan {
                 Value::Arr(vec![
                     Value::Str(kind.into()),
                     Value::Str(string(first, "cwd")),
-                    epoch(first.at("timestamp"))
+                    timestamp_epoch(first.at("timestamp"))
                         .filter(|n| *n != 0.0)
-                        .or_else(|| epoch(d.at("timestamp")))
+                        .or_else(|| timestamp_epoch(d.at("timestamp")))
                         .map_or(Value::Null, Value::Num),
                 ])
             });

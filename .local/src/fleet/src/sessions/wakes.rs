@@ -46,7 +46,7 @@ enum Event {
 }
 
 /// A transcript timestamp in epoch seconds, its fraction dropped; 0 when it does not read as one.
-fn epoch(v: &Value) -> f64 {
+fn transcript_epoch_or_zero(v: &Value) -> f64 {
     let s = v.as_str().unwrap_or("");
     let s = match s.strip_suffix('Z').and_then(|b| b.rsplit_once('.')) {
         Some((head, frac)) if !frac.is_empty() && frac.bytes().all(|c| c.is_ascii_digit()) => {
@@ -125,7 +125,7 @@ fn events(v: &Value) -> Vec<Event> {
     let ty = v.at("type").as_str().unwrap_or("");
     let content = v.at("message").at("content").items();
     if ty == "user" {
-        let ts = epoch(v.at("timestamp"));
+        let ts = transcript_epoch_or_zero(v.at("timestamp"));
         let r = match v.at("toolUseResult") {
             o @ Value::Obj(_) => o.clone(),
             _ => Value::Obj(Vec::new()),
@@ -144,13 +144,13 @@ fn events(v: &Value) -> Vec<Event> {
     if ty == "system" && v.at("subtype").as_str() == Some("scheduled_task_fire") {
         if let Some(id) = v.at("taskId").as_str() {
             out.push(Event::Fire {
-                ts: epoch(v.at("timestamp")),
+                ts: transcript_epoch_or_zero(v.at("timestamp")),
                 id: id.to_string(),
             });
         }
     }
     if ty == "assistant" {
-        let ts = epoch(v.at("timestamp"));
+        let ts = transcript_epoch_or_zero(v.at("timestamp"));
         for c in content.iter().filter(|c| {
             c.at("type").as_str() == Some("tool_use")
                 && c.at("name").as_str() == Some("ScheduleWakeup")

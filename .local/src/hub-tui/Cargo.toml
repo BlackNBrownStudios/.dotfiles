@@ -11,6 +11,8 @@ path = "src/main.rs"
 [dependencies]
 agent-core = { path = "../agent-core" }
 hub-core = { path = "../hub-core" }
+# Running a program: fleet_base::status and spawn retry ETXTBSY (the workspace clippy.toml bans the raw call).
+fleet-base = { path = "../fleet-base" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Default features: on macOS notify compiles its fsevent backend, whose crates only the macos_fsevent feature pulls in.
 notify = "8"

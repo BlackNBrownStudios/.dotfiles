@@ -98,7 +98,7 @@ fn quiet_secs(given: &str) -> u64 {
 }
 
 fn cut(sha: &str) -> &str {
-    sha.get(..12).unwrap_or(sha)
+    crate::text::prefix(sha, 12)
 }
 
 /// The open incidents in provider-status's `--json GitHub` output; None when it holds no ok or
@@ -127,8 +127,7 @@ fn incidents(status: &str) -> Option<String> {
 }
 
 fn read_incidents() -> Option<String> {
-    let bin = crate::var_or("PROVIDER_STATUS_BIN", "provider-status");
-    let (_, out, _) = run(Command::new(bin)
+    let (_, out, _) = run(Command::new("provider-status")
         .args(["--json", "GitHub"])
         .stdin(Stdio::null()));
     incidents(&out)
@@ -330,14 +329,11 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
     let top = git(&["rev-parse", "--show-toplevel"])
         .map_err(|e| format!("git rev-parse --show-toplevel: {e}"))?;
     let upstream = format!("{remote}/{base}");
-    let pick = match std::env::var("AGENT_LAND_OUTAGE_PICK") {
-        Ok(p) if !p.is_empty() => p,
-        _ => repo_steps(&top, &upstream)?
-            .iter()
-            .find(|l| l.verb == "pick")
-            .map(|l| format!("{top}/{}", l.words[0]))
-            .unwrap_or_default(),
-    };
+    let pick = repo_steps(&top, &upstream)?
+        .iter()
+        .find(|l| l.verb == "pick")
+        .map(|l| format!("{top}/{}", l.words[0]))
+        .unwrap_or_default();
     if !std::fs::metadata(&pick).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
         return Err(format!(
             "{top} has no test pick ({REPO_FILE} on {upstream}), so no outage run can stand in for its CI"

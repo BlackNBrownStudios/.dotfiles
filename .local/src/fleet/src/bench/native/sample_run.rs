@@ -283,7 +283,7 @@ fn session_rows(t: i64, cache: &Cache) -> Result<Vec<Value>, (i32, String)> {
 }
 
 /// {session_id: resource}, one entry per STALLED session parked on an active hold: its own running
-/// item (an `also` item is not the work it stalls on) carries hold:<resource> in its queue tags and
+/// item (an `also` item is not the work it stalls on) carries hold/<resource> in its queue tags and
 /// BENCH_HOLD_CHECK_CMD --no-caller --for the item's grant names says held (status 1), so the hold
 /// is in force and grants it none. Only STALLED rows are asked, so a pass with none reads no queue. A
 /// row, queue or check that cannot be read adds nothing: a failed read leaves the stall counted,
