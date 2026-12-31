@@ -119,15 +119,15 @@ pub(super) fn add_to_lane(
 /// Move a project's index entry from one lane to another (rewriting its link target).
 pub(super) fn move_lane(
     p: &Profile,
+    index: Option<(PathBuf, String)>,
     from: &str,
     to: &str,
     name: &str,
     new_summary: &Path,
 ) -> Result<()> {
-    let Some(idx) = &p.project_index else {
+    let Some((idx, content)) = index else {
         return Ok(()); // no index configured — the dir move is the whole story
     };
-    let content = fs::read_to_string(idx).unwrap_or_default();
     let content = remove_from_lane(&content, from, name).unwrap_or(content);
     let content = ensure_lane_placeholder(&content, from);
     let content = add_to_lane(p, &content, to, new_summary, name);
@@ -158,7 +158,7 @@ pub(super) fn check_name(name: &str) -> Result<()> {
 ///
 /// There is deliberately NO `<!-- canonical: -->` line. The directory name IS the
 /// project name: project-map.json is the sole registry and the sole minter, and
-/// project-map-doctor fails if a lab directory has no entry there. Scaffolding a marker
+/// project-map doctor fails if a lab directory has no entry there. Scaffolding a marker
 /// here is what created the problem it was meant to solve -- every new project got a
 /// second, hand-editable place to declare its name, and four of them ended up naming
 /// projects the registry had never heard of.
@@ -297,15 +297,14 @@ pub fn new_project(p: &Profile, log: &Logger, name: &str, o: &Overlays) -> Resul
     };
     let dir = dir_root.join(name);
     let existed = dir.exists();
+    // Read before anything is written: an unreadable index leaves no project half made.
+    let index = if existed { None } else { read_index(p)? };
     fs::create_dir_all(&dir)?;
     let wrote = scaffold_missing(&dir, name, o)?;
 
-    if !existed {
-        if let Some(idx) = &p.project_index {
-            let content = fs::read_to_string(idx).unwrap_or_default();
-            let content = add_to_lane(p, &content, "Current", &front_page(&dir), name);
-            fs::write(idx, content)?;
-        }
+    if let Some((idx, content)) = index {
+        let content = add_to_lane(p, &content, "Current", &front_page(&dir), name);
+        fs::write(idx, content)?;
     }
     if existed && wrote.is_empty() {
         println!("{name} already has every shape file");

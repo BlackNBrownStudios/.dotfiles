@@ -6,8 +6,8 @@
 //! hostile session can still start a claude of its own. Every
 //! tool that asks "is this the human, a session or a machine" (agent-queue admission, agent-land's
 //! `--admin`, the notes writer, agent-ask, agent-hold) asks `agent-panel caller --json`, which
-//! calls [`derive`]. Epic ar-6688 P2 deleted the ten copies of this test that read
-//! `CLAUDE_CODE_ENTRYPOINT`, `AGENT_QUEUE_ITEM`, `AGENT_QUEUE_PULL` and the parent's argv.
+//! calls [`derive`]. It is the one reader of `CLAUDE_CODE_ENTRYPOINT`, `AGENT_QUEUE_ITEM`,
+//! `AGENT_QUEUE_PULL` and the parent's argv.
 //!
 //! The kinds, in the order they are decided:
 //! - a claude ancestor decides first. With a queue item (`AGENT_QUEUE_ITEM` in claude's own
@@ -38,8 +38,11 @@ use serde::{Deserialize, Serialize};
 use crate::account::env_of;
 use crate::procmap::HARNESSES;
 
+/// The hub's web unit: its exit record's writer (`agent-web-exit`) and reader share this name.
+pub const AGENT_WEB_UNIT: &str = "agent-web.service";
+
 /// Units that carry the human's own action: agent-web's Start, Answer and Add buttons.
-pub const HUMAN_UNITS: &[&str] = &["agent-web.service"];
+pub const HUMAN_UNITS: &[&str] = &[AGENT_WEB_UNIT];
 
 /// The fleet tools whose children are a distinct kind of caller.
 const TOOLS: &[(&str, Kind)] = &[

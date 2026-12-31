@@ -181,7 +181,6 @@ src() { jq -c --arg n "$1" '.sources[] | select(.name == $n)' <<<"$output"; }
   mkdir -p "$SANDBOX/rs/lib" "$SANDBOX/rs/bin"
   cp "$REPO_ROOT/.local/lib/store-apps.sh" "$SANDBOX/rs/lib/"
   printf '#!/usr/bin/env bash\nexit 2\n' > "$SANDBOX/rs/bin/release-state"; chmod +x "$SANDBOX/rs/bin/release-state"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   . "$SANDBOX/rs/lib/store-apps.sh"
   store_creds key store_sales_steam
   assert_equal "$(cred_why key)" "release-state has no creds verb: rebuild the fleet crate"

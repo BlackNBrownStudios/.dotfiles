@@ -9,7 +9,7 @@ pub(super) const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposal
 pub(super) const HOME_SECS: u64 = 30;
 /// `home::build` judges the fleet state in Home's parts against the clock, so parts kept long
 /// enough read as stopped while the timer runs: past this a request waits on a fresh read. With
-/// no page open the cards are the only reader, one `READ_EVERY` apart (ar-11316). Half the stale
+/// no page open the cards are the only reader, one `READ_EVERY` apart. Half the stale
 /// limit leaves the other half for the timer's period and a slow run.
 // mechanism: follows FLEET_STATE_STALE_SECS, no operator choice of its own
 pub(super) const HOME_MAX_AGE: Duration =
@@ -38,12 +38,13 @@ pub(super) struct HomeQuery {
     pub(super) nopen: String,
 }
 
-/// Home with a view on Needs you and Proposals, and the controls that drew each.
+/// Home's own fields, the answer cards read (`needs` and `proposals` cut to the rows drawn), and
+/// the page both hubs draw (`home_view`): what could not be read, Needs you, Decide and Proposals.
 #[derive(Serialize)]
 pub(super) struct HomeShown {
     #[serde(flatten)]
-    pub(super) page: proposals::HomePage,
-    pub(super) table: Summary,
+    pub(super) home: Home,
+    pub(super) page: Vec<hub_core::view::Section>,
 }
 
 /// The view narrows `needs` here and nowhere else: `build` and everything else that reads Home
@@ -51,6 +52,8 @@ pub(super) struct HomeShown {
 /// glance: no other tab lists every need, so Needs you sends a page of `SHOWN` rows.
 pub(super) fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
     use hub_core::home::SHOWN;
+    use hub_core::home_view;
+    let now = hub_core::jobs::now();
     let view = View::new::<Need>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut rows, mut table) = view.summary(&home.needs);
     // An open row a rerank moved off this page stays under it, so an answer being typed never
@@ -64,24 +67,26 @@ pub(super) fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
     table::page(&mut rows, &mut table, q.npg.parse().unwrap_or(1), SHOWN);
     let moved: Vec<&Need> = all
         .into_iter()
-        .filter(|n| open.contains(&need_key(n).as_str()))
+        .filter(|n| open.contains(&n.key().as_str()))
         .filter(|n| !rows.iter().any(|r| std::ptr::eq(*r, *n)))
         .collect();
     if !moved.is_empty() {
         rows.extend(moved);
         table.links = table::links(&rows);
     }
+    let props = proposals::rows(&home, &q.proposals, now);
+    let page = [
+        Some(home_view::errors(&home.errors)),
+        Some(home_view::needs(&rows, table, 0, now)),
+        home_view::decide(&home.decisions, now),
+        Some(props.section),
+    ];
     home.needs = rows.into_iter().cloned().collect();
+    home.proposals = props.proposals;
     HomeShown {
-        page: proposals::page(home, &q.proposals),
-        table,
+        home,
+        page: page.into_iter().flatten().collect(),
     }
-}
-
-/// A Needs you row's key, `<kind>:<id>`, as the page keys its open rows (home.js `needKey`).
-pub(super) fn need_key(n: &Need) -> String {
-    let kind = serde_json::to_value(n.kind).unwrap_or_default();
-    format!("{}:{}", kind.as_str().unwrap_or_default(), n.id)
 }
 
 /// The Home tab: hub_core::home over the fleet state (asks read live), the queue and the cached
@@ -107,8 +112,8 @@ pub(super) async fn home_waiting(
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
-/// The Overview's vitals: `hub_core::vitals` over the cached infra read, which Home used to carry
-/// as its own section; a Prometheus that did not answer is a 502 the page says, never a blank.
+/// The Overview's vitals: `hub_core::vitals` over the cached infra read; a Prometheus that did
+/// not answer is a 502 the page says, never a blank.
 pub(super) async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     let infra = s.infra.infra().await;
     if !infra.ok {

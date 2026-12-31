@@ -8,11 +8,12 @@ use super::accounts::{accounts_in, stdout_utf8, Ctx};
 use super::base::{self, Base, RowRead};
 use super::lives;
 use super::read;
-use super::route::{source_host, written_ago, Probe};
+use super::route::{source_host, Probe};
 use super::sources::{self, Conf, Source};
 use super::token;
 use super::usage::{self, Inputs};
 use crate::env_set;
+use agent_core::files::written_ago;
 use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -357,7 +358,7 @@ impl Reader<'_> {
                 Some(format!("{}\n", v.to_json()))
             }
             Err(why) => {
-                let _ = fs::write(&failed, &why);
+                agent_core::files::report_write(&failed, fs::write(&failed, &why));
                 eprintln!("claude-acct: agy: {why}");
                 None
             }
