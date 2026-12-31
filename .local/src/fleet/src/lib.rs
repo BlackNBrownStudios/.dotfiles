@@ -123,6 +123,10 @@ pub mod wt;
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
+/// How long a job's GitHub reads may wait out a rate limit (`GH_APP_WAIT_UNTIL`, .local/bin/gh): a spent budget
+/// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
+pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
+
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
 /// descheduled on a loaded box, so the pauses double up to the longest until the budget is spent.
