@@ -127,6 +127,7 @@
 .local/src/fleet        .local/src/clippy.toml
 .local/src/fleet-base   .local/src/clippy.toml
 .local/src/hub-core     .local/src/clippy.toml
+.local/src/hub-core    .local/src/schedules-sync/schedules_sync/config.py
 .local/src/hub-tui      .local/src/clippy.toml
 .local/src/kblab        .local/src/clippy.toml
 .local/src/notes-cli    .local/src/clippy.toml

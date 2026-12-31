@@ -6,12 +6,9 @@
 # the base. A port that deletes a file may leave its line, as it leaves no verdict to edit.
 .local/bin/agentctl-docs-cleanup
 .local/bin/agent-hold
-.local/bin/agent-mqtt-publish
 .local/bin/agent-propose
-.local/bin/agent-web-exit
 .local/bin/ask-resume
 .local/bin/ask-sweep
-.local/bin/boot-cause
 .local/bin/coord-watch
 .local/bin/dotfiles-autopull
 .local/bin/dotfiles-deploy
@@ -28,20 +25,14 @@
 .local/bin/gh-run-wait
 .local/bin/notes-roll
 .local/bin/notes-version-summary
-.local/bin/pool-test-failures
 .local/bin/pr-land
 .local/bin/project-map
 .local/bin/project-stage-check
 .local/bin/project-timeline
-.local/bin/provider-status
-.local/bin/research-pick
-.local/bin/runner-host-dark
 .local/bin/sessions
 .local/bin/skill-deploy
 .local/bin/skill-drift
 .local/bin/store-sync
-.local/bin/store-sync-age
-.local/bin/token-expiry
 .local/lib/agent-proof.sh
 .local/lib/agent-store.sh
 .local/lib/board-keys.sh
@@ -81,7 +72,5 @@
 .local/src/store-sync/feed-pulled.sh
 .local/src/store-sync/fresh.sh
 .local/src/store-sync/join.sh
-.local/src/store-sync/merge-hold.sh
 .local/src/store-sync/renumber.sh
-.local/src/store-sync/twins.sh
 .local/src/tmux/panel-lib.sh
