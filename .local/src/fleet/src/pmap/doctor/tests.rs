@@ -123,17 +123,7 @@ impl Fx {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let mut c = Command::new("git");
-    c.arg("-C")
-        .arg(dir)
-        .args(["-c", "user.email=t@e", "-c", "user.name=t"])
-        .args(args);
-    c.env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .stdout(Stdio::null());
-    assert!(
-        fleet_base::status(&mut c).unwrap().success(),
-        "git {args:?}"
-    );
+    agent_core::git_fixture::git(dir, args);
 }
 
 #[track_caller]

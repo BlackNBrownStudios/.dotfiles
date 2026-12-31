@@ -224,36 +224,14 @@ fn path_state(p: &str) -> Option<&'static str> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    pub(crate) use agent_core::git_fixture::git;
     use fleet_base::test_util::{write, Scratch};
-    use std::process::Command;
-
-    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
-        let o = fleet_base::output(Command::new("git").arg("-C").arg(dir).args(args)).unwrap();
-        assert!(
-            o.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        String::from_utf8_lossy(&o.stdout).trim().to_string()
-    }
 
     pub(crate) fn commit(dir: &Path, msg: &str) -> String {
         git(dir, &["add", "-A"]);
-        let who = [
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ];
         git(
             dir,
-            &[
-                &who[..],
-                &["-c", "core.hooksPath=/dev/null", "commit", "-qm", msg],
-            ]
-            .concat(),
+            &["-c", "core.hooksPath=/dev/null", "commit", "-qm", msg],
         );
         git(dir, &["rev-parse", "HEAD"])
     }

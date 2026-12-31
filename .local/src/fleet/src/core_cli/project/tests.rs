@@ -75,23 +75,7 @@ fn reg_of(json: &str) -> Registry {
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let out = fleet_base::output(
-        std::process::Command::new("git")
-            .args([
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "user.name=t",
-                "-c",
-                "tag.gpgSign=false",
-                "-C",
-            ])
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null"),
-    )
-    .expect("git runs");
-    assert!(out.status.success(), "git {args:?} in {}", dir.display());
+    agent_core::git_fixture::git(dir, args);
 }
 
 /// A repo at `dir` with one commit and the given directories.
