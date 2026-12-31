@@ -26,7 +26,7 @@ use super::sys::{self, TOOL};
 use super::{epicask, key_text, parked};
 use crate::dispatch_constants::REAP_DIED_NOTE;
 use crate::planlinks::{Commands, Feeds};
-use crate::queue::{addcheck::EX_OWNED, addrun::EX_FINISHED, admit::EX_GATED};
+use crate::queue::{addcheck::EX_OWNED, addrun::EX_FINISHED, admit::EX_GATED, close::VERIFY_TITLE};
 use fleet_base::call::say;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, text_at, Value};
@@ -208,7 +208,7 @@ fn queue_verify(
     held: &mut BTreeMap<String, Vec<String>>,
 ) -> Result<(), String> {
     let task = verify_text(pass, e, again, ev)?;
-    let title = format!("check(epics): verify {} {}", e.id, e.title);
+    let title = format!("{VERIFY_TITLE}{} {}", e.id, e.title);
     let r = sys::queue(&[
         "add",
         "--project",
@@ -334,13 +334,15 @@ fn gaps_live(pass: &mut Pass, seen: &mut Seen, board: &Value, profile: &str, id:
         )
 }
 
-/// Whether an open row of `board` (the open board's `rows`, each with its lower-cased `tags`) is tagged `of/<id>`.
+/// Whether an open row of `board` (the open board's `rows`, each with its lower-cased `tags`) is tagged `of/<id>`
+/// and is no verify of it: a verify's own story row carries the tag too, and verify_slug owns that one, as
+/// queue::close's epic_gap_filed skips it.
 fn row_of(board: &Value, id: &str) -> bool {
     let tag = format!("of/{}", id.to_lowercase());
     board
         .at("rows")
         .items()
-        .filter(|r| text_at(r, "state") != "done")
+        .filter(|r| text_at(r, "state") != "done" && !text_at(r, "text").starts_with(VERIFY_TITLE))
         .any(|r| {
             r.at("tags")
                 .items()
@@ -459,6 +461,12 @@ mod tests {
             &board(&drop.replace("\"open\"", "\"done\"")),
             "mkt-34"
         ));
+        // the epic's own verify row is verify_slug's, no carry-out
+        let verify = drop.replace(
+            "drop epic mkt-34, the answer to ask FnJqtB",
+            "verify mkt-34 visits",
+        );
+        assert!(!row_of(&board(&verify), "mkt-34"));
         assert!(!row_of(&board(drop), "mkt-46"));
         assert!(!row_of(&board(drop), "mkt-3"));
         assert!(!row_of(&board(""), "mkt-34"));
