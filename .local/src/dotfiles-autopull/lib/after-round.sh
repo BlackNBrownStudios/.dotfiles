@@ -3,7 +3,7 @@
 #
 # after-round.sh - dotfiles-autopull's after round: the crates no pass stages (agent-web, hub), built under after.lock
 # once the pass let the pass lock go (after_build). It uses dotfiles-autopull's globals and functions (REPOS, BUILD_DIR,
-# BUILD_NAMES, build_at, install_built, unlinked_tools, steps, restart_built), so only that script sources it.
+# BUILD_NAMES, build_at, crate_built, ci_or_kept, install_built, unlinked_tools, steps, restart_built), so only that script sources it.
 
 # after_round -> what build_at (which installs and restarts each build as it ends, at the HEAD of that moment),
 # `agent-core autopull relink` (link the installer's unlinked tools, move links off a member's old target, prune those),
@@ -38,6 +38,20 @@ after_head() {
   now=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) && [ "$now" != "$rev" ] || return 0
   rev=$now synced=''
   key=$(build_key "$rev")
+}
+
+# after_slot <ref> <dir> <target dir> <rel> <bins> -> build_one's after crate holds its build_slot turn (next: it goes once the
+# deploy has built, build_admit) and build_at's rev, synced and key are those of <ref> once it got it (after_head), unless
+# the crate is built at the key it read (crate_built), which takes no turn. A head that moved to a crate this round failed
+# at, or that CI's binaries cover (ci_or_kept), sets skip=crate. build_slot's rc when no turn came.
+# shellcheck disable=SC2034 # build_one reads skip
+after_slot() {
+  local was=$rev
+  crate_built "$2" "$3" "$key" "$5" && return 0
+  build_slot "$AFTER_SECS" "$CRATE_NEED" next || return
+  after_head "$1"
+  [ "$rev" != "$was" ] || return 0
+  if grep -qxF "$rev $4 $5" "$BUILD_TREE/failed" 2>/dev/null || ci_or_kept after; then skip=crate; fi
 }
 
 # after_installed <targets> -> an after build's binaries (one path a line) put in place and their units restarted as the

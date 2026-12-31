@@ -395,7 +395,7 @@ sync_tree() {
 # member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel dir tdir was out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=()
+  local rev crate bins member b rel skip out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=()
   BUILT='' CI_TOOK=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
@@ -421,32 +421,11 @@ build_at() {
       CUT=1
       continue
     fi
-    dir="$BUILD_TREE/src/${member:-$rel}" tdir="$BUILD_TREE/target/$rel" out='' rc=0
-    if [ "$2" = after ]; then
-      if ! crate_built "$dir" "$tdir" "$key" "$bins"; then
-        # An after build goes next once the deploy has built (build_admit), and re-reads HEAD once it holds its turn (ar-12618).
-        was=$rev
-        if build_slot "$left" "$CRATE_NEED" next; then
-          after_head "$1"
-          if ! crate_built "$dir" "$tdir" "$key" "$bins"; then
-            if [ "$rev" != "$was" ] && { grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null || ci_or_kept "$2"; }; then
-              slot_end
-              continue
-            fi
-            sync_crate "$rev" "$rel" "$bins" || { rc=$?; slot_end; [ "$rc" -eq 2 ] && continue; return 0; }
-            out=$(build_crate "$dir" "$tdir" "$2" "$deadline" "$key" "$bins" "${member:+$pkgs}")
-            rc=$?
-          fi
-          slot_end
-        else
-          rc=$?
-        fi
-      fi
-    else
-      sync_crate "$rev" "$rel" "$bins" || { [ $? -eq 2 ] && continue; return 0; }
-      out=$(build_crate "$dir" "$tdir" "$2" "$deadline" "$key" "$bins" "${member:+$pkgs}")
-      rc=$?
-    fi
+    out='' skip=''
+    build_one "$1" "$2" "$rel" "$bins" "$member"
+    rc=$?
+    [ "$skip" != crate ] || continue
+    [ "$skip" != round ] || return 0
     if [ "$rc" -eq 0 ]; then
       new=''
       for b in $bins; do new+="$crate/target/release/$b"$'\n'; done
@@ -473,14 +452,28 @@ build_at() {
   done </dev/null
 }
 
-# sync_crate <rev> <rel> <bins> -> build_at's tree synced to <rev> (sets synced=1) with <rel>/Cargo.toml tracked;
-# 1 when sync_tree failed (announced, the round ends), 2 when <rel> is untracked (a hand-built tool, logged and skipped).
-sync_crate() {
-  [ -n "$synced" ] || { sync_tree "$1" 7>&- && synced=1; } || {
-    announce "~: the build tree could not be set to ${1:0:8}, nothing rebuilt; report in ${LOG/#"$HOME"/\~}"
-    return 1
-  }
-  [ -f "$BUILD_TREE/src/$2/Cargo.toml" ] || { log "$2 is not tracked at ${1:0:8}, $3 not rebuilt"; return 2; }
+# build_one <ref> <class> <rel> <bins> <member> -> build_crate's rc for build_at's crate in the build tree at build_at's rev, its
+# output in build_at's out; skip=crate when nothing is built (a crate the rev does not track, a hand-built tool in an untracked
+# dir, or a moved after head's failed or CI build: after_slot), skip=round when the build tree could not be set (announced, the
+# round ends). An after build holds its build_slot turn from after_slot to its end here, so it builds the head of the moment
+# it got that turn (ar-12618).
+build_one() {
+  local rc=0
+  [ "$2" != after ] || after_slot "$1" "$BUILD_TREE/src/${5:-$3}" "$BUILD_TREE/target/$3" "$3" "$4" || rc=$?
+  if [ "$rc" -ne 0 ] || [ -n "$skip" ]; then
+    :
+  elif [ -z "$synced" ] && ! { sync_tree "$rev" 7>&- && synced=1; }; then
+    announce "~: the build tree could not be set to ${rev:0:8}, nothing rebuilt; report in ${LOG/#"$HOME"/\~}"
+    skip=round
+  elif [ ! -f "$BUILD_TREE/src/$3/Cargo.toml" ]; then
+    log "$3 is not tracked at ${rev:0:8}, $4 not rebuilt"
+    skip=crate
+  else
+    out=$(build_crate "$BUILD_TREE/src/${5:-$3}" "$BUILD_TREE/target/$3" "$2" "$deadline" "$key" "$4" "${5:+$pkgs}")
+    rc=$?
+  fi
+  build_slot_end
+  return "$rc"
 }
 
 # crate_built <dir> <target dir> <key> <bins> -> 0 when <bins> are already built in <target dir> at <key>; else 1 with
@@ -491,12 +484,6 @@ crate_built() {
   [ "$(cat "$2/built-key.${1##*/}" 2>/dev/null)" = "$3 $4" ] || return 1
   CRATE_NEED=$BUILD_LIGHT_MB
   for bin in $4; do [ -f "$2/release/$bin" ] || return 1; done
-}
-
-# slot_end: let this shell's build_slot turn and ticket go once its build ends.
-slot_end() {
-  [ -z "$BUILD_TICKET" ] || { exec 7>&-; rm -f "$BUILD_TICKET"; }
-  BUILD_SLOT_HELD='' BUILD_TICKET='' BUILD_UNIT='' BUILD_ROOM_MB='' BUILD_ROOM_NEED='' BUILD_SLOT_JOBS=''
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
@@ -510,8 +497,7 @@ build_key() {
 
 # build_crate <dir> <target dir> staged|after <deadline> <key> <bins> [pkgs] -> cargo build --release of each named binary
 # (`--bin`, space-separated) in <dir>, a member or a crate of its own, with `-p` for each of [pkgs] (build_at's why), so a staged build compiles no after tool; its output on
-# stdout, once it has its turn and the slice has room (build_slot; build_at holds it for an after build so HEAD is read
-# after the wait, ar-12618). A build whose last success was
+# stdout, once it has its turn and the slice has room (build_slot; an after build's turn is taken before this call, after_slot). A build whose last success was
 # of the same <bins> at <key> (build_key; its built-key file, one per <dir>, since members share a target dir) has
 # nothing to compile: with its binaries in the target it returns at once, taking no turn and running no cargo, else it asks
 # only for BUILD_LIGHT_MB. Why: a docs merge waited out the 900s budget on the slot an after build held (ctl-hel1,
@@ -521,21 +507,16 @@ build_key() {
 build_crate() {
   local left=$AFTER_SECS built="$2/built-key.${1##*/}" CRATE_NEED='' bin pkg rc args=() t0=$SECONDS
   cd "$1" || return 1
-  if [ -z "$BUILD_SLOT_HELD" ]; then
-    if crate_built "$1" "$2" "$5" "$6"; then
-      return 0
-    elif [ "$CRATE_NEED" = "$BUILD_NEED_MB" ]; then
-      # The mark first, then the stop: an after build that writes its pid after this read sees the mark (staged_waits).
-      [ "$3" != staged ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
-    fi
-    [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-    # An after build goes next once the deploy has built (build_admit).
-    build_slot "$left" "$CRATE_NEED" "$([ "$3" != after ] || echo next)"
+  crate_built "$1" "$2" "$5" "$6" && return 0
+  if [ "$3" = staged ]; then
+    # The mark first, then the stop: an after build that writes its pid after this read sees the mark (staged_waits).
+    [ "$CRATE_NEED" != "$BUILD_NEED_MB" ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
+    build_slot "$(($4 - $(date +%s)))" "$CRATE_NEED"
     rc=$?
-    [ "$3" != staged ] || rm -f "$STAGED_WAIT"
+    rm -f "$STAGED_WAIT"
     [ "$rc" -eq 0 ] || return "$rc"
-    [ "$3" != staged ] || [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for its turn to build"
-    [ "$3" != staged ] || left=$(($4 - $(date +%s)))
+    [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for its turn to build"
+    left=$(($4 - $(date +%s)))
     [ "$left" -gt 0 ] || return 75
   fi
   rm -f "$built"
