@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the RETAINED* results are read by the chip that sources this
 # retained.sh: the newest retained agents/<host>/summary/<kind> document agent-mqtt-publish sends, for the
-# chips that lay one out (needs.sh: overview, projects.sh: projects, chain.sh, fleet_switch.sh and health.sh: bar). Sourced. A host that left the fleet
+# chips that lay one out (projects.sh: projects and overview, chain.sh, fleet_switch.sh and health.sh: bar). Sourced. A host that left the fleet
 # lease keeps its last retained copy, so the newest `as_of` wins; each line is parsed alone, so one host's
 # broken payload hides no other's document. The broker is the one the publisher sends to, from its env file.
 

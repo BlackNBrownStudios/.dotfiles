@@ -136,7 +136,7 @@
     // runtime: while a module is off the gate prints nothing and waybar drops it.
     // "signal": 10 is the shared re-run signal every gated module listens on.
     // See modules.registry and PIN.md.
-    // The status cluster: the fleet switch, the heart, Needs, then the work chain in pipeline order (Noctalia's
+    // The status cluster: the fleet switch, the heart, then the work chain in pipeline order (Noctalia's
     // `work` pod), one divider line between each VISIBLE member (layout.css). A member added here
     // gets its divider for free, and one that is hidden (toggled off, or shown on the pin) takes
     // its line with it. Timebox, fleet and printer sit in config.desktop and config.laptop beside
@@ -148,7 +148,6 @@
             "custom/health",
             "custom/providers",
             "custom/chain-inbox",
-            "custom/needs",
             "custom/projects",
             "custom/chain-queued",
             "custom/chain-running",
@@ -213,19 +212,6 @@
         "on-click": "$HOME/.config/waybar/audio_input.sh next",
         "on-click-right": "$HOME/.config/waybar/audio_input.sh prev"
     },
-    // Needs you: Home's one count of what only the human can do, right before the board counts; the hover is its kind
-    // split, no copy of the list (needs.sh, from the retained summary/overview). 30s: one broker read, and the publisher
-    // sends on events. Click opens the hub on Home.
-    "custom/needs": {
-        "format": "{}",
-        "return-type": "json",
-        "interval": 30,
-        "exec": "$HOME/.config/waybar/modules.sh gate custom/needs $HOME/.config/waybar/needs.sh",
-        "signal": 10,
-        "hide-empty-text": true,
-        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab home",
-        "tooltip": true
-    },
     // The work chain: one chip per stage, each the node of `hub bar --json` .chain (hub-core chain.rs)
     // that chain.sh lays out, from the retained summary/bar. The chain chips share one broker read a tick.
     // 30s: the publisher resends the document every minute.
@@ -241,8 +227,8 @@
         "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",
         "tooltip": true
     },
-    // Projects: the agent rows not started, as N: next, P: planned (behind other agent work), S: scheduled and H: waiting on the human, plus xN stuck when there are any (hub's `board`), every org summed; the hover has the open total, how many are worked on now, why rows wait, the running sprints,
-    // each project in flight, the open rows per org and per project (projects.sh, from the retained agents/+/summary/projects, the lease holder's `hub projects --json`). Click opens Projects, right-click Flow.
+    // Projects: the agent rows not started, as N: next, P: planned (behind other agent work), S: scheduled, then H: what the human has to do (Home's Needs you count), plus xN stuck when there are any (hub's `board`), every org summed; the hover has the open total, how many are worked on now, why rows wait, the running sprints,
+    // each project in flight, the open rows per org and per project (projects.sh, from the retained agents/+/summary/projects, the lease holder's `hub projects --json`). Click opens Projects, right-click Flow, middle click Home (the Needs you list).
     "custom/projects": {
         "format": "{}",
         "return-type": "json",
@@ -252,6 +238,7 @@
         "hide-empty-text": true,
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",
         "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab flow",
+        "on-click-middle": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab home",
         "tooltip": true
     },
     // Q: up next by priority, held. Click opens the hub on Flow.
