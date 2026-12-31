@@ -19,7 +19,7 @@
 //! declares (artifactStore, in the clone, run as hub-core run_page does); GitHub holds none since
 //! unity-core-playground #3063.
 //! Env: POOL_FAILURES_PROJECT (project-map.json name, default unity-core-playground; its checkout's
-//! origin is the repo read), POOL_FAILURES_WORKFLOW (test.yml), UNITY_POOL_FAILURES (the ledger).
+//! origin is the repo read), UNITY_POOL_FAILURES (the ledger).
 //! Exit: 0 read (or another sync holds the lock), 1 gh could not list the runs, 2 usage, no checkout, or no
 //! artifactStore lister declared or in it.
 
@@ -34,6 +34,7 @@ use crate::release_state::scope;
 use agent_core::files::with_suffix;
 
 const TOOL: &str = "pool-test-failures";
+const WORKFLOW: &str = "test.yml"; // the pool repo's test workflow, the runs this reads
 const RUNS: usize = 20; // mechanism: red runs listed per sync; a new one is read once, so this only bounds a backfill
 const GH_SECS: u64 = 30; // mechanism: guard on each gh call
 const SYNC_SECS: u64 = 60; // mechanism: guard on the whole sync: the unit's TimeoutStartSec of 120 must leave the tick its time
@@ -457,7 +458,6 @@ fn trim_ledger(ledger: &Path) {
 fn sync() -> i32 {
     let start = Instant::now();
     let project = crate::var_or("POOL_FAILURES_PROJECT", "unity-core-playground");
-    let workflow = crate::var_or("POOL_FAILURES_WORKFLOW", "test.yml");
     let ledger = ledger();
     let seen = beside(&ledger, "pool-runs.seen");
     let Some(scratch) = Scratch::open(TOOL) else {
@@ -483,7 +483,7 @@ fn sync() -> i32 {
         repo,
         start,
     };
-    let Some(listed) = list_failed(&s, &workflow) else {
+    let Some(listed) = list_failed(&s, WORKFLOW) else {
         return die(&format!("gh run list failed in {}", s.checkout), 1);
     };
     let fail = with_suffix(&seen, ".fail");

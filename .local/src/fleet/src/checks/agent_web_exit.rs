@@ -26,7 +26,7 @@
 //! this host, replaces those two lines with that stop plus {count: N, last: <now>}, a stop read from
 //! the journal too; its at stays the
 //! first failure, so the loop cannot push it out of the record. The record keeps its last 500 lines.
-//! AGENT_WEB_EXITS overrides its path, AGENT_WEB_UNIT the unit name. It always exits 0 on a known
+//! It always exits 0 on a known
 //! verb: a record it cannot write must never fail or block the unit.
 
 use fleet_base::json::{self, Value};
@@ -38,6 +38,8 @@ const ME: &str = "agent-web-exit";
 const KEEP: usize = 500;
 /// mechanism: a restart or stop reaches ExecStopPost within agent-web's stop timeout
 const REASON_SECS: i64 = 300;
+/// The unit whose stops and starts this records (agent-web's restarts route reads the same).
+const UNIT: &str = "agent-web.service";
 /// mechanism: the bash tool's usage exit (not EX_USAGE's 64).
 const USAGE: i32 = 2;
 
@@ -46,13 +48,12 @@ extern "C" {
 }
 
 pub fn cli(args: &[String]) -> i32 {
-    let unit = crate::var_or("AGENT_WEB_UNIT", "agent-web.service");
     let verb = args.first().map_or("", String::as_str);
     if !matches!(verb, "start" | "stop") {
         eprintln!("usage: {ME} start|stop");
         return USAGE;
     }
-    if let Err(why) = record(verb, &unit) {
+    if let Err(why) = record(verb, UNIT) {
         eprintln!("{ME}: {why}, so this {verb} is not recorded");
     }
     0
@@ -181,17 +182,14 @@ fn rewrite(log: &Path, body: &str) -> std::io::Result<()> {
     agent_core::files::replace_mode(log, body.as_bytes(), 0o644)
 }
 
-/// Where the record lives: `AGENT_WEB_EXITS`, else the unit's file in the unit-exits store.
+/// Where the record lives: the unit's file in the unit-exits store.
 fn record_path(unit: &str) -> Result<String, String> {
-    match crate::env_set("AGENT_WEB_EXITS") {
-        Some(l) => Ok(l),
-        None => match agent_core::store_write_dir!("unit-exits") {
-            Ok(d) => Ok(format!("{}/{unit}.jsonl", d.display())),
-            Err(e) => {
-                eprintln!("store_dir: {e}");
-                Err("the unit-exits store has no path".into())
-            }
-        },
+    match agent_core::store_write_dir!("unit-exits") {
+        Ok(d) => Ok(format!("{}/{unit}.jsonl", d.display())),
+        Err(e) => {
+            eprintln!("store_dir: {e}");
+            Err("the unit-exits store has no path".into())
+        }
     }
 }
 

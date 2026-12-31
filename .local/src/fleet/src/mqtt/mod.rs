@@ -8,7 +8,7 @@
 //! is deleted, not left as a ghost. mqtt2prom keeps only numeric and boolean keys, so each text
 //! fact Prometheus needs has a number beside it.
 //!
-//! The cache under `AGENT_MQTT_CACHE` holds one file per topic in `sent/` (the last payload the
+//! The cache under `~/.local/state/agent-mqtt` holds one file per topic in `sent/` (the last payload the
 //! broker took, the topic with / as %), the slow readers' last reads in `read/` with a `.lock`
 //! beside each (held while that reader runs, its mtime the last start), and `pending/`, the
 //! runners a `--runner` run found the publish lock busy for.
@@ -332,7 +332,7 @@ impl Ctx {
             state_dir: home_path("AGENTCTL_STATE_DIR", &home, ".local/state/agentctl"),
             watches,
             wstate,
-            cache: home_path("AGENT_MQTT_CACHE", &home, ".local/state/agent-mqtt"),
+            cache: home.join(".local/state/agent-mqtt"),
             manifest_reader,
             reader_timeout: num_or(&get("AGENT_MQTT_READER_TIMEOUT"), positive, READER_TIMEOUT),
             host: get("AGENT_MQTT_HOST"),
