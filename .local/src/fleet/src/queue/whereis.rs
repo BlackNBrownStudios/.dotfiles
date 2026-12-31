@@ -566,7 +566,7 @@ pub fn verb(args: &[String]) -> i32 {
                 "where: no session id to read what it filed; name a plan, row or slug\n{USAGE}"
             ));
         }
-        let log = agent_core::paths::home_state_dir("AGENT_QUEUE_INGEST", "notes/ingest.jsonl");
+        let log = agent_core::paths::home_state("notes/ingest.jsonl");
         session_targets(&std::fs::read_to_string(&log).unwrap_or_default(), &sid)
     } else {
         (args.to_vec(), Vec::new())
