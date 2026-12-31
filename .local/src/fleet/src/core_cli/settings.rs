@@ -199,7 +199,8 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
         "why" => Answer::some(s().why(a(0))),
         "runner-enabled" => {
             let conf = if a(1).is_empty() { "/dev/null" } else { a(1) };
-            Answer::text(s().runner_enabled(a(0), Path::new(conf)))
+            let s = Settings::load_or_empty(paths.clone());
+            Answer::text(s.runner_enabled(a(0), Path::new(conf)))
         }
         "meta" => Answer::some(s().meta(a(0), a(1))),
         "conf-meta" => match s().conf_meta(a(0), a(1)) {
