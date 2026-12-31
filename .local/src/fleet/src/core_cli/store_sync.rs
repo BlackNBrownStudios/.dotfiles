@@ -65,6 +65,6 @@ mod tests {
 
     #[test]
     fn no_verb_is_the_usage_error() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
     }
 }

@@ -337,7 +337,7 @@ impl Ctx {
         let (watches, wstate) = watch_dirs(&home)?;
         let manifest_reader = match crate::env_set("SENTINEL_MANIFEST") {
             Some(m) => PathBuf::from(m),
-            None => crate::front::local()?.join("bin/sentinel-manifest"),
+            None => fleet_base::checkout::local()?.join("bin/sentinel-manifest"),
         };
         let host_name = Some(get("AGENT_MQTT_HOST_ID"))
             .filter(|h| !h.is_empty())
@@ -733,7 +733,7 @@ impl Ctx {
     /// kills the whole group: a reader killed mid-read was started again by the next hook.
     fn start_reader(&self, lock: File, read: &Path, cmd: &[String]) {
         use std::os::unix::process::CommandExt;
-        let Ok(exe) = crate::front::own_exe() else {
+        let Ok(exe) = fleet_base::checkout::own_exe() else {
             return;
         };
         let mut c = Command::new(exe);
@@ -1208,7 +1208,7 @@ fn timeout_cmd(secs: u64, cmd: &[String]) -> Command {
 /// behind cannot hold the reader off.
 fn land_read(args: &[String]) -> i32 {
     let [secs, read, cmd @ ..] = args else {
-        return crate::EX_USAGE;
+        return fleet_base::EX_USAGE;
     };
     let secs = secs.parse().unwrap_or(READER_TIMEOUT);
     let mut c = timeout_cmd(secs, cmd);

@@ -257,7 +257,7 @@ pub fn cli(args: &[String]) -> i32 {
             }
             s if s.starts_with('-') => {
                 eprintln!("provider-status: unknown argument: {s}");
-                return crate::EX_USAGE;
+                return fleet_base::EX_USAGE;
             }
             s => only.push(s),
         }

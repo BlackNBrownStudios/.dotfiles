@@ -46,7 +46,7 @@ pub fn cli(args: &[String]) -> i32 {
             }
         }
     }
-    check(&req, crate::front::local().ok().as_deref())
+    check(&req, fleet_base::checkout::local().ok().as_deref())
 }
 
 /// Read every rbw entry's expiry and print the verdict; `require` must each exist and carry a date.
