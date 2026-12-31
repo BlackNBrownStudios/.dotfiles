@@ -389,10 +389,7 @@ pub(super) fn stage_via(
 /// Run `project-stage-check <name> --file` after a move up: its report goes to stderr, and a
 /// run that fails only says so, since the move already landed and the nightly pass files again.
 pub(super) fn stage_file(bin: &str, name: &str) {
-    match std::process::Command::new(bin)
-        .args([name, "--file"])
-        .output()
-    {
+    match fleet_base::output(std::process::Command::new(bin).args([name, "--file"])) {
         Ok(o) => {
             eprint!("{}", String::from_utf8_lossy(&o.stdout));
             if !o.status.success() {
@@ -414,10 +411,7 @@ pub(super) const STAGE_GATE_BIN: &str = "project-stage-check";
 /// anything else (missing script, unknown project, 2) says no gate ran and lets the move go:
 /// the gate lives in the dotfiles, and a machine without them still has to move a tag.
 pub(super) fn stage_gate(bin: &str, name: &str, stage: &str) -> Result<()> {
-    match std::process::Command::new(bin)
-        .args([name, "--stage", stage])
-        .output()
-    {
+    match fleet_base::output(std::process::Command::new(bin).args([name, "--stage", stage])) {
         Ok(o) if o.status.success() => {
             eprint!("{}", String::from_utf8_lossy(&o.stdout));
             Ok(())

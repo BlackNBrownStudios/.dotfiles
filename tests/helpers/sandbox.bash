@@ -346,7 +346,7 @@ sandbox_detach_env() {
 }
 
 # The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
-SANDBOX_REPO_BINS=(ask-resume settings fleet-host-run fleet-host-panel)
+SANDBOX_REPO_BINS=(settings fleet-host-run fleet-host-panel)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
@@ -376,6 +376,8 @@ sandbox_stubs() {
   cp "${bins[@]}" "$SANDBOX/bin/"
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
+  # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
+  sandbox_split_tool ask-resume shared
   # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
   sandbox_split_tool agent-core shared
 

@@ -358,6 +358,10 @@ pub fn dropped(p: &Profile, json: bool) -> Result<i32> {
 /// `notes inbox archive [target] [--stale] [--before DATE]` — the drain.
 /// Move triaged captures into `captures/_archive/`. Exactly one selector applies:
 /// a filename, `--stale` (age ≥ STALE_DAYS), or `--before <YYYY-MM-DD>`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: an inbox file into its archive dir"
+)]
 pub fn archive(
     p: &Profile,
     log: &Logger,
