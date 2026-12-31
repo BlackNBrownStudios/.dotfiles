@@ -111,6 +111,9 @@ pub(super) fn head() -> Result<Head, String> {
         set_var("DISPATCH_HUMAN_RULES", HUMAN_RULES);
     }
     default_env("LAB_STAGES", crate::stage_check::ladder_text());
+    // The runners hold (agentctl unit.rs runners_held, run_paused) reads through the stage hold's agent-hold, as the
+    // bash entry's RUNNERS_HOLD_BIN=${STAGE_HOLD_BIN:-agent-hold} did: unset, it read the checkout's own (P239d).
+    default_env("RUNNERS_HOLD_BIN", crate::stage_hold::hold_bin());
     set_var("VERDICTS", sys::dir().join("verdicts.jsonl"));
     set_var("UNATTENDED_TIER_CEILING", TIER_CEILING);
     // Every registry lookup reads dispatch's map, a child's forge lookup too (au-33).

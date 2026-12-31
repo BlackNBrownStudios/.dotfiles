@@ -501,7 +501,7 @@ pub(crate) fn short_floor_start(
 }
 
 /// acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else the one the
-/// round's pick read (PICK_ACCT_ROWS), else one asked now.
+/// round's pick read (PICK_ACCT_ROWS), else one asked now, with the round's pending picks and base (acct_env).
 pub fn acct_rows(pass: &Pass) -> String {
     let p = &pass.pace;
     if !p.acct_rows.is_empty() {
@@ -510,10 +510,12 @@ pub fn acct_rows(pass: &Pass) -> String {
     if !p.pick_acct_rows.is_empty() {
         return p.pick_acct_rows.clone();
     }
-    sys::acct(&["room", "--json"])
-        .out
-        .trim_end_matches('\n')
-        .to_owned()
+    let call = super::kickround::acct_env(pass)
+        .into_iter()
+        .fold(crate::acct::TOOL.call(&["room", "--json"]), |c, (k, v)| {
+            c.env(k, &v)
+        });
+    sys::call_ran(call).out.trim_end_matches('\n').to_owned()
 }
 
 /// shared_read <key> <read> -> the read's answer, once a round of picks: the first call in the round

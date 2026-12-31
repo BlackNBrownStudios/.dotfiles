@@ -43,14 +43,14 @@ load 'fleet_dispatch_run_harness_part2'
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
   run_room 1
-  stub fleet-shepherd 'echo "infra: k3s nodes red"'
+  k3s_nodes 1
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   # Negative control first: the gateway is not ready, so the floor is shut on both, and says so.
-  stub curl 'echo "{\"status\":\"unhealthy\",\"db\":\"Not connected\"}"'
+  echo '{"status":"unhealthy","db":"Not connected"}' > "$NOTES_FIXTURE/gateway"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: shut, infra: k3s nodes red, and the gateway is not ready (https://gw.test/health/readiness: unhealthy, Not connected)'
   assert_not_called 'opencode run'
-  stub curl 'exit 7'
+  rm "$NOTES_FIXTURE/gateway"   # the gateway does not answer (k3s_prom's curl exits 7)
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: shut, infra: k3s nodes red, and the gateway is not ready (https://gw.test/health/readiness: no answer)'
   # The gateway answers: the trainee starts; with no diff waiting, the batch-review line stays quiet.

@@ -184,10 +184,21 @@ fn route_env(pass: &Pass) -> Vec<(&'static str, String)> {
         ("ACCT_DIR", p.acct_dir.clone()),
         ("GATEWAY_DOWN", p.gateway_down.clone()),
         ("TRAINEE_PASS", u8::from(r.trainee_pass).to_string()),
-        ("CLAUDE_ACCT_PENDING", r.acct_pending.clone()),
     ];
     if let Some(dir) = &r.pick_share {
         env.push(("PICK_SHARE", dir.display().to_string()));
+    }
+    env.extend(acct_env(pass));
+    env
+}
+
+/// What a room read in a round reads beside the room (the bash round's `local -x`): the picks not launched yet,
+/// on their accounts (CLAUDE_ACCT_PENDING), and the round's one read of the room inputs (CLAUDE_ACCT_BASE).
+/// Outside a round, nothing is pending and there is no base.
+pub(super) fn acct_env(pass: &Pass) -> Vec<(&'static str, String)> {
+    let r = &pass.round;
+    let mut env = vec![("CLAUDE_ACCT_PENDING", r.acct_pending.clone())];
+    if let Some(dir) = &r.pick_share {
         env.push(("CLAUDE_ACCT_BASE", format!("{}/acct-base", dir.display())));
     }
     env
@@ -737,6 +748,28 @@ mod tests {
         // NEGATIVE CONTROL: a start on a worker takes the worker's units, never this runner's pace
         start_units(&mut pass, &heavy, "w", -1);
         assert_eq!((pass.pace.units_free, pass.host_taken["w"]), (4, 2));
+    }
+
+    /// A pick's room read counts the round's earlier picks and shares its one input read (ar-4935, ar-10060):
+    /// the round's room read lost both when the bash entry's `local -x` went (P239d).
+    #[test]
+    fn a_rounds_room_read_carries_its_pending_picks_and_base() {
+        let mut pass = Pass::default();
+        assert_eq!(
+            acct_env(&pass),
+            vec![("CLAUDE_ACCT_PENDING", String::new())]
+        );
+        pass.round.acct_pending = "claude\t/acct/main\n".into();
+        pass.round.pick_share = Some("/tmp/share".into());
+        assert_eq!(
+            acct_env(&pass),
+            vec![
+                ("CLAUDE_ACCT_PENDING", "claude\t/acct/main\n".into()),
+                ("CLAUDE_ACCT_BASE", "/tmp/share/acct-base".into()),
+            ]
+        );
+        let route = route_env(&pass);
+        assert!(acct_env(&pass).iter().all(|kv| route.contains(kv)));
     }
 
     #[test]

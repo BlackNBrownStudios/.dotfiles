@@ -237,6 +237,46 @@ mod tests {
             .all(|(_, v)| v.parse::<u64>().is_ok()));
     }
 
+    /// A constant of EXPORTS is no setting: no loader puts it in the environment since the bash entry went
+    /// (P239c), so `setting` read it as "" and the pass asked model-lane `--floor ''` (P239d). Every
+    /// `setting` call in the crate, qualified or through a `use` of it, names a SETTINGS key.
+    #[test]
+    fn every_setting_call_names_a_setting() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    let call = if text.contains("use crate::dispatch_constants::setting;") {
+                        "setting(\""
+                    } else {
+                        "dispatch_constants::setting(\""
+                    };
+                    for part in text.split(call).skip(1) {
+                        let name = part.split('"').next().unwrap_or("").to_string();
+                        out.push((p.display().to_string(), name));
+                    }
+                }
+            }
+        }
+        let mut calls = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut calls,
+        );
+        assert!(!calls.is_empty());
+        let unknown: Vec<_> = calls
+            .iter()
+            .filter(|(_, n)| crate::table_default(SETTINGS, n).is_none())
+            .collect();
+        assert!(
+            unknown.is_empty(),
+            "setting() of a name SETTINGS lacks: {unknown:?}"
+        );
+    }
+
     #[test]
     fn the_crit_tctl_default_is_cpu_temps() {
         let lib = include_str!("../../../lib/cpu-temp.sh");

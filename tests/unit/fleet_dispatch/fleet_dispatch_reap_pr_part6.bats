@@ -213,11 +213,12 @@ load 'fleet_dispatch_reap_pr'
   echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   fix_ended "$h1" PASS
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  # One placed worker that takes a session; the reap's HOST_PROBE starts empty, as in a real pass.
-  probe_hosts() { touch "$NOTES_FIXTURE/probed"; HOST_PROBE[w1]="0.5 16 1 50"; HOST_ROOM[w1]='9 0 50 1 room' HOST_KIT[w1]=claude; }
+  # One placed worker that takes a session, which the reap probes over ssh itself: its probe starts empty, as in a real pass.
+  : > "$NOTES_FIXTURE/calls.log"
+  worker '0.5 16 1 50'
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  assert [ -e "$NOTES_FIXTURE/probed" ]
+  grep -q '^ssh .*kb@192.0.2.26 .*FLEET_PROBE_REPOS' "$NOTES_FIXTURE/calls.log" || fail "the reap did not probe the worker: $(cat "$NOTES_FIXTURE/calls.log")"
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} goes to a lander on an open worker, not headless here: load" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   assert_not_called '--unit fleet-land-fix-crash'
