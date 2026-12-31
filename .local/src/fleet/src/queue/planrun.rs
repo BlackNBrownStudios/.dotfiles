@@ -1094,4 +1094,24 @@ mod tests {
         assert_eq!(held_id("inboxed p-p1 -> inbox", "p-p1", "held"), None);
         assert_eq!(held_id("held other -> a:ar-1", "p-p1", "held"), None);
     }
+
+    #[test]
+    fn a_plan_that_lands_each_phase_before_the_next_queues_phases_two_and_three_gated_ar_12691() {
+        let plan = |approach: &str| {
+            format!("# P\n## Approach\n{approach}\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n")
+        };
+        let deps = |text: &str| -> Vec<String> {
+            let (_, gs) =
+                checklist(&plans::phase_list_text(text), plan::declares_sequence(text)).unwrap();
+            gs.into_iter().map(|g| g.dep).collect()
+        };
+        assert_eq!(
+            deps(&plan(
+                "Easiest first. Each phase lands before the next one starts."
+            )),
+            ["base", "1", "2"]
+        );
+        // A plan that says nothing of order keeps its unmarked phases parallel.
+        assert_eq!(deps(&plan("Easiest first.")), ["base", "base", "base"]);
+    }
 }
