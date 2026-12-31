@@ -142,7 +142,7 @@ fn a_row_bound_for_the_outbox_is_warned_about_as_it_is_written() {
 }
 
 /// The door holds a row too large for the board in the Inbox, and `file` writes it once it is
-/// shaped (`agentctl-inbox-plan` gives its planned briefs that way): each says it to its writer.
+/// shaped (`notes inbox-plan` gives its planned briefs that way): each says it to its writer.
 #[test]
 fn a_row_held_in_the_inbox_is_warned_about_and_so_is_its_filing() {
     let h = Home::new("limit-inbox");

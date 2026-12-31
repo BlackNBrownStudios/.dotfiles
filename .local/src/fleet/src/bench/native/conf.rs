@@ -92,6 +92,7 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_CAL_MIN", "0.25"),
     ("BENCH_CAL_MAX", "4"),
     ("BENCH_GUARD_RECUR", "2"),
+    ("BENCH_GUARD_SEEN", "3"),
     ("TRIAGE_WATCH_AFTER", "1800"),
     // the merged PRs `sections` covers
     ("BENCH_SECTIONS_DAYS", "7"),
@@ -229,7 +230,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("RULES_CHANGED_GH_TIMEOUT", "60"),
     // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
     // (rules_gates.rs)
-    ("GATE_TOOLS", ".local/src/fleet/src/propose.rs .local/src/fleet/src/hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run"),
+    ("GATE_TOOLS", ".local/src/fleet/src/propose.rs .local/src/fleet/src/hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
     ("GATE_HOOKS_DIR", ".claude/hooks"),
     // a line of its own, bash or Rust
     ("GATE_MARKER_ERE", "^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$"),

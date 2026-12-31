@@ -299,27 +299,9 @@ fn parse_docs(path: &Path, content: &str, roots: &Roots) -> Vec<Doc> {
     let (fm, body) = front_matter(content);
     let mut tf = TermMap::default();
     let mut len = 0usize;
-    let title = md::parse_yaml_scalar(fm, "title")
-        .or_else(|| {
-            body.lines()
-                .find_map(|l| l.strip_prefix("# ").map(|t| t.trim().to_string()))
-        })
-        .unwrap_or_else(|| {
-            path.file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_string()
-        });
+    let title = doc_title(fm, body, path);
     len += add(&mut tf, &title, W_TITLE);
-    let mut tags: HashSet<String> = extract_tags(content)
-        .into_iter()
-        .map(|t| t.to_lowercase())
-        .collect();
-    for line in body.lines().filter(|l| l.contains('#')) {
-        for t in md::find_hashtags(line) {
-            tags.insert(t);
-        }
-    }
+    let tags = doc_tags(content, body);
     for t in &tags {
         len += add(&mut tf, t, W_TAGS);
     }
@@ -335,12 +317,66 @@ fn parse_docs(path: &Path, content: &str, roots: &Roots) -> Vec<Doc> {
         }
     }
     let knowledge = path.starts_with(&roots.knowledge);
-    let sheet = path.starts_with(&roots.sheets);
     let dirs: HashSet<String> = rel
         .parent()
         .map(|d| tokenize(&d.to_string_lossy()).into_iter().collect())
         .unwrap_or_default();
+    let page = Doc {
+        path: path.to_path_buf(),
+        title,
+        tags,
+        tf,
+        len: 0.0,
+        knowledge,
+        sheet: path.starts_with(&roots.sheets),
+        dirs,
+        content: String::new(),
+        first_line: 0,
+    };
     let body_at = content.len() - body.len();
+    section_cuts(content, body, body_at, knowledge)
+        .into_iter()
+        .map(|cut| section_doc(&page, len, content, body_at, cut))
+        .collect()
+}
+
+/// The page title: the front matter's, else the first `# ` heading, else the file stem.
+fn doc_title(fm: &str, body: &str, path: &Path) -> String {
+    md::parse_yaml_scalar(fm, "title")
+        .or_else(|| {
+            body.lines()
+                .find_map(|l| l.strip_prefix("# ").map(|t| t.trim().to_string()))
+        })
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string()
+        })
+}
+
+/// The page's tags, lowercased: front matter tags plus every hashtag in the body.
+fn doc_tags(content: &str, body: &str) -> HashSet<String> {
+    let mut tags: HashSet<String> = extract_tags(content)
+        .into_iter()
+        .map(|t| t.to_lowercase())
+        .collect();
+    for line in body.lines().filter(|l| l.contains('#')) {
+        for t in md::find_hashtags(line) {
+            tags.insert(t);
+        }
+    }
+    tags
+}
+
+/// The parts a page is scored in, as (first line, from byte, to byte): one for a short page,
+/// one per `## ` section for a long knowledge page.
+fn section_cuts(
+    content: &str,
+    body: &str,
+    body_at: usize,
+    knowledge: bool,
+) -> Vec<(usize, usize, usize)> {
     let mut cuts = if knowledge {
         let mut words = 0usize;
         for_each_token(body, |_| words += 1);
@@ -365,44 +401,53 @@ fn parse_docs(path: &Path, content: &str, roots: &Roots) -> Vec<Doc> {
         .collect();
     cuts.iter()
         .zip(ends)
-        .map(|(&(line, from), to)| {
-            let part = &content[from..to];
-            let text = if from == 0 {
-                &content[body_at..to]
-            } else {
-                part
-            };
-            let (mut tf, mut len) = (tf.clone(), len);
-            for line in text.lines() {
-                let t = line.trim_start();
-                // A task row on a lab sheet is a to-do, not knowledge: the boards are
-                // thousands of them, and counted they bury the prose. Elsewhere a checklist
-                // is how a note was written (interview notes are often all `- [ ]` rows), so
-                // it counts.
-                if sheet && md::is_task(t) {
-                    continue;
-                }
-                let w = if t.starts_with('#') && t.trim_start_matches('#').starts_with(' ') {
-                    W_HEADING
-                } else {
-                    W_BODY
-                };
-                len += add(&mut tf, t, w);
-            }
-            Doc {
-                path: path.to_path_buf(),
-                title: title.clone(),
-                tags: tags.clone(),
-                tf,
-                len: len as f64,
-                knowledge,
-                sheet,
-                dirs: dirs.clone(),
-                content: part.to_string(),
-                first_line: line,
-            }
-        })
+        .map(|(&(line, from), to)| (line, from, to))
         .collect()
+}
+
+/// The Doc for one part of `page`: the page's fields plus that part's text and terms.
+fn section_doc(
+    page: &Doc,
+    page_len: usize,
+    content: &str,
+    body_at: usize,
+    (line, from, to): (usize, usize, usize),
+) -> Doc {
+    let part = &content[from..to];
+    let text = if from == 0 {
+        &content[body_at..to]
+    } else {
+        part
+    };
+    let (mut tf, mut len) = (page.tf.clone(), page_len);
+    for line in text.lines() {
+        let t = line.trim_start();
+        // A task row on a lab sheet is a to-do, not knowledge: the boards are
+        // thousands of them, and counted they bury the prose. Elsewhere a checklist
+        // is how a note was written (interview notes are often all `- [ ]` rows), so
+        // it counts.
+        if page.sheet && md::is_task(t) {
+            continue;
+        }
+        let w = if t.starts_with('#') && t.trim_start_matches('#').starts_with(' ') {
+            W_HEADING
+        } else {
+            W_BODY
+        };
+        len += add(&mut tf, t, w);
+    }
+    Doc {
+        path: page.path.clone(),
+        title: page.title.clone(),
+        tags: page.tags.clone(),
+        tf,
+        len: len as f64,
+        knowledge: page.knowledge,
+        sheet: page.sheet,
+        dirs: page.dirs.clone(),
+        content: part.to_string(),
+        first_line: line,
+    }
 }
 
 /// Every `.md` under the search dirs, minus [`SKIP_DIRS`] and hidden dirs, each read once. Under
@@ -688,96 +733,10 @@ fn rank(docs: &[Doc], q: &Query, aliases: &HashMap<String, Vec<String>>, limit: 
     if q.words.is_empty() && q.tags.is_empty() {
         return Vec::new();
     }
-    // Document frequency counts pages: a page split in twenty does not make its own title
-    // words look common.
-    let pages = |has: &dyn Fn(&Doc) -> bool| {
-        docs.iter()
-            .filter(|d| has(d))
-            .map(|d| d.path.as_path())
-            .collect::<HashSet<_>>()
-            .len()
-    };
-    let n = pages(&|_| true).max(1) as f64;
     let terms = expand(&q.words, &q.joins, docs, aliases);
-    let mut df: HashMap<&str, usize> = HashMap::new();
-    for (t, _) in terms.iter().flatten() {
-        df.insert(t.as_str(), pages(&|d| d.tf.contains_key(t)));
-    }
-    // `-word` drops the page that has it anywhere, not only the section it is in.
-    let excluded: HashSet<&Path> = docs
-        .iter()
-        .filter(|d| q.exclude.iter().any(|t| d.tf.contains_key(t)))
-        .map(|d| d.path.as_path())
-        .collect();
-
-    // Score each Doc; coverage and the phrase bonus are then taken per page, so a query whose
-    // words sit in different sections of one page still covers that page.
-    let mut scored: Vec<(&Doc, f64, Vec<bool>)> = Vec::new();
-    for d in docs {
-        if !q
-            .tags
-            .iter()
-            .all(|t| d.tags.contains(t) || d.dirs.contains(&stem(t)))
-        {
-            continue;
-        }
-        if excluded.contains(d.path.as_path()) {
-            continue;
-        }
-        let norm = K1 * (1.0 - B + B * d.len / avg.max(1.0));
-        let mut score = 0.0;
-        let mut got = vec![false; terms.len()];
-        for (gi, group) in terms.iter().enumerate() {
-            let mut best = 0.0f64;
-            for (t, w) in group {
-                let Some(&tf) = d.tf.get(t) else { continue };
-                let dfi = *df.get(t.as_str()).unwrap_or(&0) as f64;
-                let idf = (1.0 + (n - dfi + 0.5) / (dfi + 0.5)).ln();
-                best = best.max(w * idf * tf * (K1 + 1.0) / (tf + norm));
-            }
-            if best > 0.0 {
-                got[gi] = true;
-                score += best;
-            }
-        }
-        if terms.is_empty() {
-            score = 1.0; // a tags-only query lists every tagged note
-        } else if !got.contains(&true) {
-            continue;
-        }
-        scored.push((d, score, got));
-    }
-    let mut page_got: HashMap<&Path, Vec<bool>> = HashMap::new();
-    let mut phrased: HashSet<&Path> = HashSet::new();
-    for (d, _, got) in &scored {
-        let all = page_got
-            .entry(d.path.as_path())
-            .or_insert_with(|| vec![false; terms.len()]);
-        all.iter_mut().zip(got).for_each(|(a, g)| *a |= g);
-        if !q.phrases.is_empty() && !phrased.contains(d.path.as_path()) && {
-            let lower = d.content.to_lowercase();
-            q.phrases.iter().any(|p| lower.contains(p.as_str()))
-        } {
-            phrased.insert(d.path.as_path());
-        }
-    }
-    let mut hits = Vec::new();
-    for (d, mut score, _) in scored {
-        let coverage = if terms.is_empty() {
-            1.0
-        } else {
-            let all = &page_got[d.path.as_path()];
-            all.iter().filter(|g| **g).count() as f64 / terms.len() as f64
-        };
-        score *= coverage * coverage;
-        if phrased.contains(d.path.as_path()) {
-            score *= PHRASE_BOOST;
-        }
-        if d.knowledge {
-            score *= KNOWLEDGE_BOOST;
-        }
-        hits.push((d, score, coverage));
-    }
+    let (n, df) = doc_freq(docs, &terms);
+    let scored = score_docs(docs, q, &terms, &df, n, avg);
+    let mut hits = page_scores(scored, q, terms.len());
     hits.sort_by(|a, b| {
         b.1.partial_cmp(&a.1)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -800,6 +759,134 @@ fn rank(docs: &[Doc], q: &Query, aliases: &HashMap<String, Vec<String>>, limit: 
             }
         })
         .collect()
+}
+
+/// The page count and each term's document frequency, both counted in pages.
+fn doc_freq<'t>(docs: &[Doc], terms: &'t [Vec<(String, f64)>]) -> (f64, HashMap<&'t str, usize>) {
+    // Document frequency counts pages: a page split in twenty does not make its own title
+    // words look common.
+    let pages = |has: &dyn Fn(&Doc) -> bool| {
+        docs.iter()
+            .filter(|d| has(d))
+            .map(|d| d.path.as_path())
+            .collect::<HashSet<_>>()
+            .len()
+    };
+    let n = pages(&|_| true).max(1) as f64;
+    let mut df: HashMap<&str, usize> = HashMap::new();
+    for (t, _) in terms.iter().flatten() {
+        df.insert(t.as_str(), pages(&|d| d.tf.contains_key(t)));
+    }
+    (n, df)
+}
+
+/// Each Doc the query keeps, with its BM25 score and which term groups it matched.
+fn score_docs<'d>(
+    docs: &'d [Doc],
+    q: &Query,
+    terms: &[Vec<(String, f64)>],
+    df: &HashMap<&str, usize>,
+    n: f64,
+    avg: f64,
+) -> Vec<(&'d Doc, f64, Vec<bool>)> {
+    // `-word` drops the page that has it anywhere, not only the section it is in.
+    let excluded: HashSet<&Path> = docs
+        .iter()
+        .filter(|d| q.exclude.iter().any(|t| d.tf.contains_key(t)))
+        .map(|d| d.path.as_path())
+        .collect();
+
+    // Score each Doc; coverage and the phrase bonus are then taken per page, so a query whose
+    // words sit in different sections of one page still covers that page.
+    let mut scored: Vec<(&Doc, f64, Vec<bool>)> = Vec::new();
+    for d in docs {
+        if !q
+            .tags
+            .iter()
+            .all(|t| d.tags.contains(t) || d.dirs.contains(&stem(t)))
+        {
+            continue;
+        }
+        if excluded.contains(d.path.as_path()) {
+            continue;
+        }
+        let norm = K1 * (1.0 - B + B * d.len / avg.max(1.0));
+        let (mut score, got) = score_doc(d, terms, df, n, norm);
+        if terms.is_empty() {
+            score = 1.0; // a tags-only query lists every tagged note
+        } else if !got.contains(&true) {
+            continue;
+        }
+        scored.push((d, score, got));
+    }
+    scored
+}
+
+/// One Doc's BM25 score: the best term of each group, summed, and the groups it matched.
+fn score_doc(
+    d: &Doc,
+    terms: &[Vec<(String, f64)>],
+    df: &HashMap<&str, usize>,
+    n: f64,
+    norm: f64,
+) -> (f64, Vec<bool>) {
+    let mut score = 0.0;
+    let mut got = vec![false; terms.len()];
+    for (gi, group) in terms.iter().enumerate() {
+        let mut best = 0.0f64;
+        for (t, w) in group {
+            let Some(&tf) = d.tf.get(t) else { continue };
+            let dfi = *df.get(t.as_str()).unwrap_or(&0) as f64;
+            let idf = (1.0 + (n - dfi + 0.5) / (dfi + 0.5)).ln();
+            best = best.max(w * idf * tf * (K1 + 1.0) / (tf + norm));
+        }
+        if best > 0.0 {
+            got[gi] = true;
+            score += best;
+        }
+    }
+    (score, got)
+}
+
+/// The scored Docs with page coverage, the phrase bonus and the knowledge boost applied, as
+/// (doc, score, coverage).
+fn page_scores<'d>(
+    scored: Vec<(&'d Doc, f64, Vec<bool>)>,
+    q: &Query,
+    nterms: usize,
+) -> Vec<(&'d Doc, f64, f64)> {
+    let mut page_got: HashMap<&Path, Vec<bool>> = HashMap::new();
+    let mut phrased: HashSet<&Path> = HashSet::new();
+    for (d, _, got) in &scored {
+        let all = page_got
+            .entry(d.path.as_path())
+            .or_insert_with(|| vec![false; nterms]);
+        all.iter_mut().zip(got).for_each(|(a, g)| *a |= g);
+        if !q.phrases.is_empty() && !phrased.contains(d.path.as_path()) && {
+            let lower = d.content.to_lowercase();
+            q.phrases.iter().any(|p| lower.contains(p.as_str()))
+        } {
+            phrased.insert(d.path.as_path());
+        }
+    }
+    let mut hits = Vec::new();
+    for (d, mut score, _) in scored {
+        let coverage = if nterms == 0 {
+            1.0
+        } else {
+            let all = &page_got[d.path.as_path()];
+            all.iter().filter(|g| **g).count() as f64 / nterms as f64
+        };
+        score *= coverage * coverage;
+        if phrased.contains(d.path.as_path()) {
+            score *= PHRASE_BOOST;
+        }
+        if d.knowledge {
+            score *= KNOWLEDGE_BOOST;
+        }
+        hits.push((d, score, coverage));
+    }
+    hits
 }
 
 /// Search the profile's `search_dirs` for `query`; at most `limit` hits.

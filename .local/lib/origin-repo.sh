@@ -6,7 +6,7 @@
 # fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
 # and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
-# one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
+# one with its bot token (so_forgejo_git_env: wt; the fleet bins use forge::token_git_env), both at once for one command
 # (host_creds: wt, dotfiles-autopull), the one fetch of wt and agent-land (repo_fetch), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
 # The forge rules (forge_*, so_forgejo_hosts, so_forge_remote) are one-line calls of

@@ -686,13 +686,7 @@ fn write_frozen(frozen: &Path, append: bool, body: &str) -> Result<()> {
     // work and the next, and consumers scope "what happened this version" by it. Written
     // here rather than read from the file's mtime, because regenerating an old note's
     // summary rewrites the file and would drag the boundary forward.
-    let stamped = format!(
-        "{body}\n<!-- rolled: {} -->\n",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    );
+    let stamped = format!("{body}\n<!-- rolled: {} -->\n", agent_core::now_secs());
     let text = if append {
         let prior = fs::read_to_string(frozen)?;
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
@@ -814,68 +808,95 @@ pub fn commit_window(
     // An earlier window is moved into `sprints/` before this one reads or locks it.
     crate::window::migrate_sprints(&dir)?;
     let content = read_or_empty(sheet_path(&dir));
-    let cur = sheet_version(&content).ok_or_else(|| match version_parent_dir(&dir) {
+    let cur = open_window_version(&dir, name, &content)?;
+    if let Some(h) = hours {
+        let l = lock_window(&dir, name, cur, h, queue, writer)?;
+        report_lock(log, name, &l, queue.is_some());
+        extend_focus(&dir, l.cut)?;
+        return Ok(());
+    }
+    record_window(&dir, log, name, cur, &content)
+}
+
+/// The sheet's open version, or the error that says why the project has no window to commit.
+fn open_window_version(dir: &Path, name: &str, content: &str) -> Result<V> {
+    sheet_version(content).ok_or_else(|| match version_parent_dir(dir) {
         Some(up) => anyhow::anyhow!(
             "{name} has no version of its own: its rows are in {}'s window, so commit that",
             up.file_name()
                 .map_or_else(Default::default, |n| n.to_string_lossy())
         ),
         None => anyhow::anyhow!("{name} has no `Version:` line, so no open window"),
-    })?;
-    if let Some(h) = hours {
-        let max = f64::from(crate::window::MAX_SPRINT_MINUTES);
-        let minutes = (h * 60.0).round();
-        anyhow::ensure!(
-            minutes >= 1.0 && minutes <= max,
-            "--hours runs from 1 minute to {} hours",
-            max / 60.0
-        );
-        let now = chrono::Local::now().naive_local();
-        let target = match queue {
-            None | Some("") => None,
-            Some(v) => Some(parse_version(v).ok_or_else(|| {
-                anyhow::anyhow!("--queue takes a version like v0.5.6, not {v:?}")
-            })?),
-        };
-        let l = if queue.is_some() {
-            if let Some(t) = target {
-                crate::window::refuse_relock(&dir, t, writer)?;
-            }
-            crate::window::queue_sprint(&dir, name, cur, target, now, minutes as u32)?
-        } else {
-            crate::window::refuse_relock(&dir, cur, writer)?;
-            let ix = crate::epics::Index::of(&dir, Some(cur));
-            let l = crate::window::lock_sprint(&dir, name, cur, now, minutes as u32, &ix)?;
-            for w in crate::window::follow_cut(&dir, cur, l.cut)? {
-                println!(
-                    "{name} {}: queued sprint moved to start at the new cut",
-                    fmt_version(w)
-                );
-            }
-            l
-        };
-        let (v, cut) = (fmt_version(l.version), l.cut.format("%Y-%m-%d %H:%M"));
-        let queued = if queue.is_some() {
-            format!(", queued from {}", l.start.format("%Y-%m-%d %H:%M"))
-        } else {
-            String::new()
-        };
-        let msg = format!(
-            "{name} {v}: {} row(s) committed of capacity {}, cut {cut}{queued} (replaced {}; {} pinned row(s) too heavy, left out)",
-            l.rows, l.capacity, l.replaced, l.pinned_left_out
-        );
-        log.info("projects", &msg);
-        println!("{msg}");
-        extend_focus(&dir, l.cut)?;
-        return Ok(());
+    })
+}
+
+/// Locks the window as a sprint of `h` hours, queued behind the open one when `queue` is set.
+fn lock_window(
+    dir: &Path,
+    name: &str,
+    cur: V,
+    h: f64,
+    queue: Option<&str>,
+    writer: &crate::project_tasks::Writer,
+) -> Result<crate::window::Locked> {
+    let max = f64::from(crate::window::MAX_SPRINT_MINUTES);
+    let minutes = (h * 60.0).round();
+    anyhow::ensure!(
+        minutes >= 1.0 && minutes <= max,
+        "--hours runs from 1 minute to {} hours",
+        max / 60.0
+    );
+    let now = chrono::Local::now().naive_local();
+    let target = match queue {
+        None | Some("") => None,
+        Some(v) => Some(
+            parse_version(v)
+                .ok_or_else(|| anyhow::anyhow!("--queue takes a version like v0.5.6, not {v:?}"))?,
+        ),
+    };
+    if queue.is_some() {
+        if let Some(t) = target {
+            crate::window::refuse_relock(dir, t, writer)?;
+        }
+        return crate::window::queue_sprint(dir, name, cur, target, now, minutes as u32);
     }
-    let ix = crate::epics::Index::of(&dir, Some(cur));
-    let due = crate::window::due_on(last_cut(&dir), cadence_of(&dir), cur, target_of(&content));
+    crate::window::refuse_relock(dir, cur, writer)?;
+    let ix = crate::epics::Index::of(dir, Some(cur));
+    let l = crate::window::lock_sprint(dir, name, cur, now, minutes as u32, &ix)?;
+    for w in crate::window::follow_cut(dir, cur, l.cut)? {
+        println!(
+            "{name} {}: queued sprint moved to start at the new cut",
+            fmt_version(w)
+        );
+    }
+    Ok(l)
+}
+
+/// Logs and prints the sprint a lock committed.
+fn report_lock(log: &Logger, name: &str, l: &crate::window::Locked, queued: bool) {
+    let (v, cut) = (fmt_version(l.version), l.cut.format("%Y-%m-%d %H:%M"));
+    let queued = if queued {
+        format!(", queued from {}", l.start.format("%Y-%m-%d %H:%M"))
+    } else {
+        String::new()
+    };
+    let msg = format!(
+        "{name} {v}: {} row(s) committed of capacity {}, cut {cut}{queued} (replaced {}; {} pinned row(s) too heavy, left out)",
+        l.rows, l.capacity, l.replaced, l.pinned_left_out
+    );
+    log.info("projects", &msg);
+    println!("{msg}");
+}
+
+/// Records the open version's window snapshot, due on the cadence day or its target.
+fn record_window(dir: &Path, log: &Logger, name: &str, cur: V, content: &str) -> Result<()> {
+    let ix = crate::epics::Index::of(dir, Some(cur));
+    let due = crate::window::due_on(last_cut(dir), cadence_of(dir), cur, target_of(content));
     let today = chrono::Local::now().date_naive();
     let v = fmt_version(cur);
-    match crate::window::record(&dir, name, cur, today, due, &ix)? {
+    match crate::window::record(dir, name, cur, today, due, &ix)? {
         Some(n) => {
-            let cap = crate::window::capacity(&dir, today, due);
+            let cap = crate::window::capacity(dir, today, due);
             let due = due.map_or_else(|| "-".to_string(), |d| d.to_string());
             log.info(
                 "projects",
