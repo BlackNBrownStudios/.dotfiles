@@ -893,3 +893,16 @@ fn a_count_shows_only_for_flagged_sections_of_that_inner_tab() {
     assert_eq!(n("tokens", &["tokens", "langfuse", "burn"]), 2);
     assert_eq!(n("spend", &["burn"]), 0);
 }
+
+#[test]
+fn web_sites_open_on_home_without_moving_terminal_tabs_or_digits() {
+    let tabs: Vec<_> = web_tabs().collect();
+    for site in SITES {
+        let first = tabs.iter().find(|t| t.site == site.id).unwrap();
+        assert_eq!(first.id, site.opening);
+        assert_eq!(first.title, "Home");
+    }
+    assert_eq!(tabs.len(), TABS.len() + 2);
+    assert_eq!(site_tabs("agents").next().unwrap().id, "flow");
+    assert_eq!(site_tabs("ops").next().unwrap().id, "alerts");
+}
