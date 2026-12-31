@@ -1255,23 +1255,31 @@ fn steps_parts(steps: &[Step], o: &RunnerOpts, now: i64) -> Vec<Part> {
 }
 
 /// One intake step: when, its action (amber when left or refused) and id, from and to, the line
-/// and the row it became, why, and its writer.
+/// and the row it became, why, and its writer. The id and the row it became open the task page.
 fn step_row(s: &Step, now: i64) -> Row {
     let to = if s.to.is_empty() || s.to == s.from {
         String::new()
     } else {
         format!(" -> {}", s.to)
     };
+    let task = |text: &str| Run {
+        href: s
+            .id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(|id| Link::to(Kind::Row, id).href()),
+        ..Run::new(text, Tone::Dim)
+    };
     let row = s
         .row
         .as_ref()
         .filter(|r| r.full() != s.text.full())
-        .map(|r| Run::new(&format!("=> {}", r.text()), Tone::Dim));
+        .map(|r| task(&format!("=> {}", r.text())));
     let warm = matches!(s.verb.as_str(), "left" | "refused");
     Row::of(vec![
         Cell::new(&super::ts(&s.ts).map_or("-".into(), |x| clock(x, now))),
         Cell {
-            more: s.id.iter().map(|id| Run::new(id, Tone::Dim)).collect(),
+            more: s.id.as_deref().map(task).into_iter().collect(),
             ..Cell::tone(&s.verb, Tone::warn_if(warm, Tone::Plain))
         },
         Cell::tone(&format!("{}{to}", s.from), Tone::Dim),
