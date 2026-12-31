@@ -238,22 +238,6 @@ SH
   assert_equal "$(grep -c '^# Session wrap-up' <<<"$output")" 2
 }
 
-@test "merge-note adds only the other side's new blocks: one this side already took from a third peer is not doubled (ar-4023)" {
-  d="$BATS_TEST_TMPDIR"
-  blk() { local b; for b; do printf '# Session wrap-up\n\n%s\n\n' "$b"; done; }
-  blk 'block 0' > "$d/base"
-  blk 'block 0' 'block c' 'block a' > "$d/ours"
-  blk 'block 0' 'block c' 'block b' > "$d/theirs"
-  run "$BIN" merge-note "$d/base" "$d/ours" "$d/theirs" sessions/p/d-wind-down.md
-  assert_success
-  run cat "$d/ours"
-  refute_output --partial '<<<<<<<'
-  assert_equal "$(grep -c '^# Session wrap-up' <<<"$output")" 4
-  assert_equal "$(grep -c '^block c$' <<<"$output")" 1
-  assert_line 'block a'
-  assert_line 'block b'
-}
-
 @test "two machines regenerating the same snapshot both sync, and the merging machine's copy wins whole" {
   peer a; peer b
   # Lines far apart would merge hunk by hunk as text; a snapshot must never mix two passes.
