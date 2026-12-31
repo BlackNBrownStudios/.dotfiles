@@ -1,9 +1,9 @@
 //! The gh reads a red PR needs beside its statusCheckRollup before fleet-dispatch spends a fix-ci try
 //! on it (dispatch/prreds.rs): each failed Actions job's step count and pull verdict, so pr_ci's infra
 //! can read a job that ran no step or stopped at the image pull or a pod exec as the runners' cut
-//! (`steps`), and whether every red job is the merge gate's own re-gate (`regate`). Their settings
-//! are pr-ci.sh's exports, read from the environment, else the file's own values build.rs embeds; an
-//! empty one turns its rule off. A REPO may be gh's `{owner}/{repo}` with DIR the checkout.
+//! (`steps`). Their settings are pr-ci.sh's exports, read from the environment, else the file's own
+//! values build.rs embeds; an empty one turns its rule off. A REPO may be gh's `{owner}/{repo}` with DIR
+//! the checkout.
 
 use crate::ere::Ere;
 use crate::json::Value;
@@ -189,32 +189,6 @@ pub fn steps(repo: &str, dir: Option<&Path>, pr: &Value) -> Option<Value> {
         }
     }
     Some(out)
-}
-
-/// Whether every red job of IDS (comma separated, `-` for a check that is no job) failed only on the
-/// merge gate's re-gate (PR_CI_REGATE) once the runner's own exit line is left out: 0 yes, 1 a code
-/// red or the rule off, 2 a job whose annotations gh cannot read (no verdict).
-pub fn regate(repo: &str, ids: &str, dir: Option<&Path>) -> i32 {
-    let re = setting("PR_CI_REGATE", env!("FLEET_PR_CI_REGATE"));
-    if re.is_empty() || ids.is_empty() || ids == "-" {
-        return 1;
-    }
-    let ere = Ere::new(&re);
-    for id in ids.split(',').filter(|i| !i.is_empty()) {
-        if id == "-" {
-            return 1;
-        }
-        let Some(msgs) = failures(repo, id, dir) else {
-            return 2;
-        };
-        if !ere.ok() {
-            return 2;
-        }
-        if msgs.is_empty() || !msgs.iter().all(|m| ere.is_match(m)) {
-            return 1;
-        }
-    }
-    0
 }
 
 #[cfg(test)]

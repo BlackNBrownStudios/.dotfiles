@@ -1,5 +1,5 @@
 //! pr_ci_jobs over gh's answers, the jobs API and the annotations as GitHub gives them. These were the
-//! steps and regate cases, ported from unit/pr_ci.bats.
+//! steps cases, ported from unit/pr_ci.bats.
 
 use super::*;
 use crate::test_util::calls::Script;
@@ -130,11 +130,6 @@ impl Gh<'_> {
             .map(|c| c.at("pullCut").to_json())
             .collect();
         all.join(",")
-    }
-
-    fn regate(&self, ids: &str) -> i32 {
-        let _s = self.script();
-        regate("o/r", ids, None)
     }
 }
 
@@ -482,82 +477,6 @@ fn a_forgejo_job_and_a_status_pass_through_and_what_is_no_pr_fails_never_a_gh_re
         None
     );
     assert!(s.log().is_empty(), "{:?}", s.log());
-}
-
-/// ar-6427: 21 of 40 playground heads given a fix-ci try were red only on the merge gate's re-gate line.
-#[test]
-fn a_job_red_only_on_the_re_gate_line_is_a_re_gate_read_across_pages() {
-    let gate = "re-gate: main changed Assets/A.cs since run 9 tested abc123";
-    let gh = Gh {
-        anns: vec![("51", Some(ann(&[gate])))],
-        ..Gh::default()
-    };
-    assert_eq!(gh.regate("51"), 0);
-    // A page of notices first, the gate line on the next: gh --paginate prints one array a page.
-    let notices: Vec<String> = (0..100)
-        .map(|_| r#"{"annotation_level":"notice","message":"warm cache"}"#.to_string())
-        .collect();
-    let paged = Gh {
-        anns: vec![(
-            "52",
-            Some(format!("[{}]{}", notices.join(","), ann(&[gate]))),
-        )],
-        ..Gh::default()
-    };
-    let s = paged.script();
-    assert_eq!(regate("o/r", "52", None), 0);
-    assert_eq!(
-        s.count("gh api repos/o/r/check-runs/52/annotations?per_page=100 --paginate"),
-        1
-    );
-}
-
-#[test]
-fn a_re_gate_beside_a_real_failure_a_check_that_is_no_job_or_an_unreadable_job_is_none() {
-    let gate = "re-gate: main changed Assets/A.cs since run 9 tested abc123";
-    let with = |anns: Vec<(&'static str, Option<String>)>| Gh {
-        anns,
-        ..Gh::default()
-    };
-    // NEGATIVE CONTROL: a test job red too, and the gate's aggregate line naming it.
-    assert_eq!(
-        with(vec![(
-            "51",
-            Some(ann(&[gate, "a Checks job ended failure"]))
-        )])
-        .regate("51"),
-        1
-    );
-    assert_eq!(
-        with(vec![
-            ("51", Some(ann(&[gate]))),
-            ("52", Some(ann(&["Expected 3 but was 4"])))
-        ])
-        .regate("51,52"),
-        1
-    );
-    // A real failure on the second page, behind a page of re-gate lines.
-    let gates: Vec<String> = (0..100)
-        .map(|_| {
-            r#"{"annotation_level":"failure","message":"re-gate: main changed Assets/A.cs"}"#
-                .to_string()
-        })
-        .collect();
-    let paged = format!(
-        "[{}]{}",
-        gates.join(","),
-        r#"[{"annotation_level":"failure","message":"Expected 3 but was 4"}]"#
-    );
-    assert_eq!(with(vec![("54", Some(paged))]).regate("54"), 1);
-    // A job with only the runner's line names no gate problem.
-    assert_eq!(with(vec![("53", Some(ann(&[])))]).regate("53"), 1);
-    let one = || with(vec![("51", Some(ann(&[gate])))]);
-    assert_eq!(one().regate("51,-"), 1);
-    assert_eq!(one().regate("-"), 1);
-    assert_eq!(with(vec![("99", None)]).regate("99"), 2);
-    let mut off = one();
-    off.env = vec![("PR_CI_REGATE", "")];
-    assert_eq!(off.regate("51"), 1);
 }
 
 /// The cut line is the runner's for a step cut at its own timeout-minutes, and no other step's: a

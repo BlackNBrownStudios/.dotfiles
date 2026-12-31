@@ -77,11 +77,10 @@ const BOARD_KEYS: [(&str, &str); 5] = [
 ];
 /// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs) and its red jobs (pr_ci_jobs.rs): fleet-sessions,
 /// agent-land and fleet-dispatch's Rust have no bash to export them.
-const PR_CI: [(&str, &str); 8] = [
+const PR_CI: [(&str, &str); 7] = [
     ("PR_CI_NO_VERDICT", "PR_CI_NO_VERDICT"),
     ("REVIEW_CONTEXT", "REVIEW_CONTEXT"),
     ("PR_CI_HOOK_CUT_S", "PR_CI_HOOK_CUT_S"),
-    ("PR_CI_REGATE", "PR_CI_REGATE"),
     ("PR_CI_PULL_CUT", "PR_CI_PULL_CUT"),
     ("PR_CI_EXEC_CUT", "PR_CI_EXEC_CUT"),
     ("PR_CI_HOOK_CUT", "PR_CI_HOOK_CUT"),

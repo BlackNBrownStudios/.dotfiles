@@ -11,7 +11,7 @@ use crate::text::{cap, clean, TITLE_MAX};
 
 /// The longest plan name a row shows.
 pub const NAME_MAX: usize = 48;
-/// A heading this far down the file is not the plan's title.
+/// A heading this far down the file is not the plan's title: `name` reads no further.
 const HEAD_LINES: usize = 20;
 
 /// The file name without its directory and `.md`.
@@ -26,19 +26,12 @@ pub fn base(path: &str) -> &str {
 /// the words after it.
 const SUBJECT_MIN: usize = 16;
 
-/// The name from a plan's text: its first `# ` heading up to the first clause break (`, `,
-/// `; `, ` (`, ` - `, or `: ` after a subject of `SUBJECT_MIN`), capped at `NAME_MAX`. None
-/// when the top of the file has no heading.
+/// The name from a plan's text: its heading (`fleet::plans::heading`) up to the first clause
+/// break (`, `, `; `, ` (`, ` - `, or `: ` after a subject of `SUBJECT_MIN`), capped at
+/// `NAME_MAX`. None when the text has no heading.
 pub fn name_of(text: &str) -> Option<String> {
-    let mut fenced = false;
-    let head = text
-        .lines()
-        .take(HEAD_LINES)
-        .find_map(|l| {
-            fenced ^= l.trim_start().starts_with("```");
-            l.strip_prefix("# ").filter(|_| !fenced)
-        })?
-        .trim();
+    let head = fleet_tools::plans::heading(text)?;
+    let head = head.as_str();
     let colon = head
         .find(": ")
         .filter(|i| head[..*i].chars().count() >= SUBJECT_MIN);
@@ -229,6 +222,17 @@ mod tests {
             "a comment in a fence is not the heading"
         );
         assert_eq!(n("# , oops"), None);
+        assert_eq!(
+            n("---\n# a yaml comment\n---\n~~~\n# in a tilde fence\n~~~\n# Real title, more")
+                .as_deref(),
+            Some("Real title"),
+            "front matter and a ~~~ fence hold no heading, as fleet's plans read them"
+        );
+        assert_eq!(
+            n("# Fix #123 <b>: x").as_deref(),
+            Some("Fix 123 b: x"),
+            "cleaned as a board row's title (`title_clean`)"
+        );
         assert_eq!(name("/nonexistent/quiet-ocean.md"), "quiet-ocean");
     }
 

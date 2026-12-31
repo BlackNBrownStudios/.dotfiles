@@ -176,7 +176,7 @@ fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
         if r.owner != Some("agent")
-            || r.r#type.as_deref() == Some("epic")
+            || agent_core::rows::is_epic(r.r#type.as_deref())
             || r.priority != "urgent"
             || r.untriaged
         {
@@ -912,7 +912,7 @@ fn is_field_tag(t: &str) -> bool {
         || md::is_done_tag(t)
         || md::is_backlog_tag(t)
         || md::looks_like_tier(t)
-        || ["size/", crate::reasons::TAG, crate::agent_sheet::OWNER]
+        || ["size/", crate::reasons::TAG, agent_core::rows::OWNER]
             .iter()
             .any(|p| t.starts_with(p))
         || t == "requested"
@@ -1115,12 +1115,12 @@ fn open_rows_for_dir(
         };
         let lifts = crate::rank::Lifts::of(w.rows.iter().map(|r| r.text.as_str()));
         for r in w.rows {
-            if epics_only && !is_epic(&r.text) {
+            if epics_only && !crate::epics::is_epic(&r.text) {
                 continue;
             }
             let o = o.owned(&r.text);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
-            if row.r#type.as_deref() != Some("epic") {
+            if !agent_core::rows::is_epic(row.r#type.as_deref()) {
                 out.rows.push(lifted(row, &lifts, today, o.aim));
                 continue;
             }
@@ -1130,11 +1130,6 @@ fn open_rows_for_dir(
         }
     }
     out
-}
-
-/// Is task `line` an epic row, by the type [`feed_row`] reads?
-fn is_epic(line: &str) -> bool {
-    crate::projects::row_type_area(line).is_some_and(|(t, _)| t == "epic")
 }
 
 /// Every open row of one project dir ([`open_rows_for_dir`]) and its project entry, which holds
@@ -1238,7 +1233,7 @@ impl Closed {
     fn keeps(self, line: &str, today: chrono::NaiveDate) -> bool {
         match self {
             Closed::Sheet | Closed::Rolled => true,
-            Closed::SheetEpics => is_epic(line),
+            Closed::SheetEpics => crate::epics::is_epic(line),
             Closed::Last(n) => project_tasks::done_on(line)
                 .is_some_and(|d| (0..n).contains(&(today - d).num_days())),
         }

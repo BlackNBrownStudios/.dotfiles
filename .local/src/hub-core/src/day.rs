@@ -135,19 +135,26 @@ fn tiles(rec: &Value, now: i64) -> Part {
             .then(|| Run::new(&sub, Tone::Dim))
             .into_iter()
             .collect(),
+        ..Tile::default()
     };
     let sessions = boards::total_sessions(rec).map_or("-".into(), |s| s.to_string());
+    // Home lists what waits now, so only today's count leads there.
+    let home = waiting > 0 && is_today(rec, now);
     let mut waits = tile(
         "waiting",
         waiting.to_string(),
         if waiting > 0 { "b-needs" } else { "b-done" },
-        format!("{} nightly, {} asks", n.nightly, n.asks),
+        // The hubs put a space between runs, so the comma belongs to the text before the link.
+        format!(
+            "{} nightly, {} asks{}",
+            n.nightly,
+            n.asks,
+            if home { "," } else { "" }
+        ),
     );
-    // Home lists what waits now, so only today's count leads there.
-    if waiting > 0 && is_today(rec, now) {
-        let home = Link::to(Kind::Tab, "home").href();
-        waits.sub.push(Run::new(", ", Tone::Dim));
-        waits.sub.push(Run::link("Home answers them", home));
+    if home {
+        let href = Link::to(Kind::Tab, "home").href();
+        waits.sub.push(Run::link("Home answers them", href));
     }
     Part::Tiles {
         tiles: vec![

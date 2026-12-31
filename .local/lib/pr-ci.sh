@@ -16,20 +16,13 @@ pr_ci() {
 }
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
 # out of ci and red; empty: off. unity-core-playground's Drop closed gates runs on a PR's close or
-# unlabel event and runs Checks again on the PRs the landing slot refused. Its jobs attach to the PR's
-# head, and its concurrency group cancels the older run still queued, so PR #2870 (Checks SUCCESS
+# push and cancels its branch's Unity runs. Its jobs attach to the PR's head, so PR #2870 (Checks SUCCESS
 # @bcdee033) read CI FAIL and drew a false nudge (2026-11-18, ar-3499).
 export PR_CI_NO_VERDICT="${PR_CI_NO_VERDICT-^Drop closed gates\$}"
 # REVIEW_CONTEXT: the commit status a second agent's verdict is (agent-land --verdict, validate gate reads it), its one
 # home (skip-guard reads it here too). It is a review, not CI, so ci, red and infra leave it out: a fail verdict
 # would read as red Checks and draw a fix-ci session that has nothing to fix (ar-5450).
 export REVIEW_CONTEXT=review
-# PR_CI_REGATE: an ERE over a red job's failure annotations that marks the red as the merge gate's own
-# re-gate, which the merge gate runs and no fix of the branch's can; empty: off. unity-core-playground's
-# Checks fails its Merge gate line with "re-gate: main changed <files> that <classes> depend on" (gate-line.py
-# STALE) when main moved under a green gate, and train.py conduct re-gates such a stale green. Of the last 40
-# playground heads fleet-dispatch gave a fix-ci try, 21 were red on that line alone (#3227 spent 7, 2026-11-29, ar-6427).
-export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
 # PR_CI_PULL_CUT: an ERE over a red job's failure annotations that marks the red as the runners': the
 # test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap,
 # or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step or a notes
