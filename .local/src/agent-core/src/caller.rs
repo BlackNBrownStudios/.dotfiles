@@ -38,8 +38,11 @@ use serde::{Deserialize, Serialize};
 use crate::account::env_of;
 use crate::procmap::HARNESSES;
 
+/// The hub's web unit: its exit record's writer (`agent-web-exit`) and reader share this name.
+pub const AGENT_WEB_UNIT: &str = "agent-web.service";
+
 /// Units that carry the human's own action: agent-web's Start, Answer and Add buttons.
-pub const HUMAN_UNITS: &[&str] = &["agent-web.service"];
+pub const HUMAN_UNITS: &[&str] = &[AGENT_WEB_UNIT];
 
 /// The fleet tools whose children are a distinct kind of caller.
 const TOOLS: &[(&str, Kind)] = &[

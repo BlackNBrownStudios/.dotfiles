@@ -38,8 +38,6 @@ const ME: &str = "agent-web-exit";
 const KEEP: usize = 500;
 /// mechanism: a restart or stop reaches ExecStopPost within agent-web's stop timeout
 const REASON_SECS: i64 = 300;
-/// The unit whose stops and starts this records (agent-web's restarts route reads the same).
-const UNIT: &str = "agent-web.service";
 /// mechanism: the bash tool's usage exit (not EX_USAGE's 64).
 const USAGE: i32 = 2;
 
@@ -53,7 +51,7 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("usage: {ME} start|stop");
         return USAGE;
     }
-    if let Err(why) = record(verb, UNIT) {
+    if let Err(why) = record(verb, agent_core::caller::AGENT_WEB_UNIT) {
         eprintln!("{ME}: {why}, so this {verb} is not recorded");
     }
     0
