@@ -810,16 +810,15 @@ setup_ssh_key() {
 }
 
 # Links each submodule path (relative to the checkout, the cwd) as one directory: dotfiles-deploy
-# once the fleet crate is built, before that first-link.sh, which adds missing links and repairs nothing.
+# once the fleet crate is built, before that fleet-bootstrap builds it.
 link_submodules() {
     local sub only=()
+    [ -x ./.local/bin/dotfiles-deploy ] || ./.local/bin/fleet-bootstrap "$PWD" \
+        || log_warn "fleet-bootstrap failed; run it again once the build is fixed"
     if [ -x ./.local/bin/dotfiles-deploy ]; then
         for sub; do only+=(--only "$sub"); done
         ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
             || log_warn "a submodule is not one directory link (see the SKIP line above)"
-    else
-        ( . ./.local/src/installation_scripts/lib/first-link.sh && first_link_submodules "$PWD" "$@" ) \
-            || log_warn "a submodule could not be linked; dotfiles-deploy --apply repairs it once built"
     fi
 }
 
@@ -911,12 +910,8 @@ apply_dotfiles() {
 # exist - a public-only machine gets the public half and nothing dangles.
 deploy_skills() {
     local sd="$HOME/.dotfiles/.local/bin/skill-deploy"
-    if [ ! -x "$sd" ]; then
-        # skill-deploy is not built yet: link the missing ones; it resolves the rest once built.
-        ( . "$HOME/.dotfiles/.local/src/installation_scripts/lib/first-link.sh" && first_link_skills "$HOME/.dotfiles" "$HOME/.dotfiles-private" ) \
-            || log_warn "some skills could not be linked; skill-deploy links them once built"
-        return 0
-    fi
+    [ -x "$sd" ] || "$HOME/.dotfiles/.local/bin/fleet-bootstrap" \
+        || { log_warn "fleet-bootstrap failed; run it again once the build is fixed"; return 0; }
     # Non-fatal: a conflict must not abort an install.
     "$sd" --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
 }
