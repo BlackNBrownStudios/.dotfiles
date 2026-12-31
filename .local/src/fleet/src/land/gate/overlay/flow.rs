@@ -258,9 +258,10 @@ impl Fx {
         said.join("\n")
     }
 
-    /// Nothing the gate made outlives it.
+    /// Nothing the gate made outlives it but the machine's kept fleet-bins (`cibin`).
     fn clones_gone(&self) -> bool {
-        std::fs::read_dir(self.root()).map_or(true, |mut d| d.next().is_none())
+        std::fs::read_dir(self.root())
+            .map_or(true, |d| d.flatten().all(|e| e.file_name() == cibin::DIR))
     }
 }
 
@@ -1048,6 +1049,25 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
         "{said}"
     );
     assert_eq!(s.count("run download 11 -R o/r -n fleet-bin -D "), 1);
+}
+
+#[test]
+fn a_download_the_guard_cut_is_refused_naming_the_limit_never_with_an_empty_error() {
+    // ar-13078: #7955 was refused 3 times with "downloading its fleet-bin: " and nothing after it.
+    let mut f = Fx::new("ov-ci-cut");
+    core_head(&f);
+    let s = script();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    s.on("run download 11 ", 124, "", "");
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.contains(&format!("run 11: downloading its fleet-bin: cut by the overlay gate's {CI_TIMEOUT} s limit on a gh call")),
+        "{why}"
+    );
+    assert!(f.clones_gone());
 }
 
 #[test]

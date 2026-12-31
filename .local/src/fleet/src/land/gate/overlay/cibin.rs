@@ -1,0 +1,172 @@
+//! One download of a CI run's fleet-bin a machine, shared by every overlay gate that lands on it. Why: three landings of
+//! one run each downloaded its 217 MB fleet-bin at once on 2026-12-31, and each hit the 120 s guard (#7955, ar-13078).
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// The directory under the gate's root that keeps one fleet-bin a run, outside the `overlay.*` entries `sweep` removes.
+pub const DIR: &str = "ci-bin";
+/// How long a kept fleet-bin stays after its download. mechanism: the landings of one run come within hours of its
+/// build, and one past this downloads it again.
+const KEEP: Duration = Duration::from_secs(24 * 3600);
+
+/// Run ID's fleet-bin in INTO, hard links to the machine's one copy under ROOT/ci-bin/ID, which DOWNLOAD fills (given an
+/// empty directory) when no gate has. The copy is read and written only under its lock, so a second gate waits for the
+/// first one's download (bounded by the gate's guard on it) and then links what that one fetched. Err says why.
+pub fn fetch(
+    root: &Path,
+    id: &str,
+    into: &Path,
+    download: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let dir = root.join(DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
+    prune(&dir, id);
+    let _held = agent_core::files::flock(&dir.join(format!("{id}.lock")))
+        .map_err(|e| format!("locking the kept fleet-bin of run {id}: {e}"))?;
+    let kept = dir.join(id);
+    if !kept.join("fleet-bin.ids").is_file() {
+        let _ = std::fs::remove_dir_all(&kept);
+        let part = dir.join(format!("{id}.part.{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&part);
+        std::fs::create_dir_all(&part).map_err(|e| format!("making {}: {e}", part.display()))?;
+        if let Err(e) = download(&part)
+            .and_then(|()| std::fs::rename(&part, &kept).map_err(|e| format!("keeping it: {e}")))
+        {
+            let _ = std::fs::remove_dir_all(&part);
+            return Err(e);
+        }
+    }
+    let _ = std::fs::remove_dir_all(into);
+    link(&kept, into).map_err(|e| format!("linking the kept fleet-bin of run {id}: {e}"))
+}
+
+/// FROM's files hard-linked into TO, which it makes; a fleet-bin is flat.
+fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        std::fs::hard_link(e.path(), to.join(e.file_name()))?;
+    }
+    Ok(())
+}
+
+/// Every kept fleet-bin in DIR but ID's older than `KEEP`, and a part a dead gate left, each removed only when its lock is
+/// free, so a gate reading one never loses it.
+fn prune(dir: &Path, id: &str) {
+    let old = |p: &Path| {
+        p.metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+            .is_some_and(|age| age > KEEP)
+    };
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let run = name.split('.').next().unwrap_or_default().to_string();
+        if run == id || name.ends_with(".lock") || !old(&e.path()) {
+            continue;
+        }
+        let Ok(lock) = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(format!("{run}.lock")))
+        else {
+            continue;
+        };
+        if lock.try_lock().is_ok() {
+            // What cannot be removed is tried again by the next gate.
+            let _ = std::fs::remove_dir_all(e.path());
+            let _ = std::fs::remove_file(dir.join(format!("{run}.lock")));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_base::test_util::Scratch;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    fn fill(d: &Path) -> Result<(), String> {
+        std::fs::write(d.join("agent-core"), "core").unwrap();
+        std::fs::write(d.join("fleet-bin.ids"), "x86_64\n").unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn three_landings_of_one_run_at_once_download_its_fleet_bin_once() {
+        // ar-13078: #7955's three landings each downloaded the run's 217 MB fleet-bin.
+        let s = Scratch::new("cibin-three");
+        let root = s.0.join("agent-land");
+        let downloads = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(Barrier::new(3));
+        let gates: Vec<_> = (0..3)
+            .map(|n| {
+                let (root, downloads, start) = (root.clone(), downloads.clone(), start.clone());
+                std::thread::spawn(move || {
+                    let into = root.join(format!("overlay.{n}/ci.11"));
+                    start.wait();
+                    fetch(&root, "11", &into, &|d| {
+                        downloads.fetch_add(1, Ordering::SeqCst);
+                        fill(d)
+                    })
+                    .map(|()| into)
+                })
+            })
+            .collect();
+        for g in gates {
+            let into = g.join().unwrap().unwrap();
+            assert_eq!(
+                std::fs::read_to_string(into.join("agent-core")).unwrap(),
+                "core"
+            );
+            assert!(into.join("fleet-bin.ids").is_file());
+        }
+        assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_download_keeps_nothing_and_the_next_gate_downloads_again() {
+        let s = Scratch::new("cibin-failed");
+        let root = s.0.join("agent-land");
+        let into = root.join("overlay.1/ci.11");
+        let got = fetch(&root, "11", &into, &|d| {
+            std::fs::write(d.join("agent-core"), "half").unwrap();
+            Err("cut".into())
+        });
+        assert_eq!(got, Err("cut".into()));
+        let kept: Vec<_> = std::fs::read_dir(root.join(DIR))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, vec!["11.lock".to_string()]);
+        let downloads = AtomicUsize::new(0);
+        fetch(&root, "11", &into, &|d| {
+            downloads.fetch_add(1, Ordering::SeqCst);
+            fill(d)
+        })
+        .unwrap();
+        assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_kept_fleet_bin_past_its_day_goes_when_another_run_is_fetched() {
+        let s = Scratch::new("cibin-prune");
+        let root = s.0.join("agent-land");
+        fetch(&root, "10", &root.join("overlay.1/ci.10"), &fill).unwrap();
+        let old = SystemTime::now() - KEEP - Duration::from_secs(60);
+        std::fs::File::open(root.join(DIR).join("10"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        fetch(&root, "11", &root.join("overlay.1/ci.11"), &fill).unwrap();
+        assert!(!root.join(DIR).join("10").exists());
+        assert!(root.join(DIR).join("11/agent-core").is_file());
+        // The gate's own link outlives the kept copy.
+        assert!(root.join("overlay.1/ci.10/agent-core").is_file());
+    }
+}

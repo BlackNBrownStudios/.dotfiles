@@ -630,22 +630,25 @@ impl<'a> Trees<'a> {
         }
     }
 
-    /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.
+    /// Run ID's agent-core, downloaded once a machine (`cibin`) and linked into this gate, and its fleet-bin.ids, when it
+    /// was built for this machine and runs.
     fn fetched(&self, id: &str) -> Result<(PathBuf, String), String> {
         let got = self.dir.join(format!("ci.{id}"));
         if !got.join("fleet-bin.ids").is_file() {
-            let _ = std::fs::remove_dir_all(&got);
-            gh(&[
-                "run",
-                "download",
-                id,
-                "-R",
-                &self.conf.repo,
-                "-n",
-                "fleet-bin",
-                "-D",
-                &got.display().to_string(),
-            ])
+            cibin::fetch(&self.conf.root, id, &got, &|into| {
+                gh(&[
+                    "run",
+                    "download",
+                    id,
+                    "-R",
+                    &self.conf.repo,
+                    "-n",
+                    "fleet-bin",
+                    "-D",
+                    &into.display().to_string(),
+                ])
+                .map(|_| ())
+            })
             .map_err(|e| format!("downloading its fleet-bin: {e}"))?;
         }
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
@@ -671,14 +674,27 @@ impl<'a> Trees<'a> {
 fn gh(args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return if r.rc == 0 {
-            Ok(r.out)
-        } else {
-            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
-        };
+        return gh_said(r.rc, r.out, &r.err);
     }
     let mut cmd = Command::new("timeout");
-    super::ctx::out_or_why(cmd.arg(CI_TIMEOUT).arg("gh").args(args))
+    let (rc, out, err) = run(cmd
+        .arg(CI_TIMEOUT)
+        .arg("gh")
+        .args(args)
+        .stdin(std::process::Stdio::null()));
+    gh_said(rc, out, &err)
+}
+
+/// A gh call's stdout on exit 0, else why: the guard's cut (`timeout` exits 124 and gh prints nothing) is named as such,
+/// never left an empty error (#7955 refused 3 times with one, ar-13078).
+fn gh_said(rc: i32, out: String, err: &str) -> Result<String, String> {
+    match rc {
+        0 => Ok(out),
+        124 => Err(format!(
+            "cut by the overlay gate's {CI_TIMEOUT} s limit on a gh call"
+        )),
+        _ => Err(lastline(&format!("{out}{err}")).to_string()),
+    }
 }
 
 /// The newest run in OUT (the runs API's answer, newest first) that is not a pull request's, as (id, status,
@@ -977,6 +993,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 }
 
 mod calls;
+mod cibin;
 mod docs;
 mod ready;
 
