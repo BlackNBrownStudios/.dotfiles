@@ -41,6 +41,8 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `loop_dark` | finding episodes still firing that reached the human with only pages (`loop`) |
 | `points_per_pr` | Claude weekly points over Claude landed PRs (`sources`); a short points series reads `4.67 (2.6d of 7)` |
 | `lesson_held_share` | lessons with a sig that held / those that held or recurred |
+| `repeat_start_share` | `backs:` tokens (a requeue or return of a started item, `repeats.rs`) over items first started in 7d plus requeue backs; `ledger` splits them as `repeat_starts_<class>`. Max 0.43 (measured 2026-12-30), only moving down |
+| `repeat_starts_unclassed` | started-item requeues in 7d with `requeue_cause: unclassed`; max 0 |
 | `systems_no_skill` | registry systems no skill names in `metadata.system` (`skill-drift --systems`). Report only |
 | `owner_debt`, `unowned` | from `fact-owners count --json`: copies of an owned fact still to remove, and owned files with no Owners row (`unowned_max=0`) |
 | `untracked_merged_prs` | PRs merged in `CHAIN_DAYS` (7) that no queue item's `pr` names |

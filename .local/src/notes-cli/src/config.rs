@@ -649,6 +649,7 @@ pub(crate) fn system_hostname() -> String {
 
 #[cfg(not(unix))]
 pub(crate) fn system_hostname() -> String {
+    // set-by: Windows, in every process
     std::env::var("COMPUTERNAME")
         .map(|h| short_hostname(&h.to_lowercase()))
         .unwrap_or_default()

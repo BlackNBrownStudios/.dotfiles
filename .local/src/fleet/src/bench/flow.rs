@@ -13,13 +13,12 @@
 //! A sample row with no number for its epoch is skipped, and a phase count that is not a number
 //! counts as none (the sampler writes numbers or null; the jq failed on a string count).
 
+use super::kpi::Obj;
 use super::vals::{n, round2};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-
-type Obj = Vec<(String, Value)>;
 
 fn max(xs: impl Iterator<Item = f64>) -> Option<f64> {
     xs.reduce(f64::max)

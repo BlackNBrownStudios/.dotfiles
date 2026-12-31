@@ -20,10 +20,10 @@ struct Conf {
 
 fn conf() -> Conf {
     Conf {
-        server: var_or("SCRATCH_SERVER", "hub"),
-        session: var_or("SCRATCH_SESSION", "scratch"),
-        to: var_or("SCRATCH_TO", "lab"),
-        cmd: var_or("SCRATCH_CMD", "claude-acct run"),
+        server: "hub".into(),
+        session: "scratch".into(),
+        to: "lab".into(),
+        cmd: "claude-acct run".into(),
         handoff: crate::env_set("SCRATCH_HANDOFF")
             .map(PathBuf::from)
             .unwrap_or_else(|| tm::state("scratch-handoff")),

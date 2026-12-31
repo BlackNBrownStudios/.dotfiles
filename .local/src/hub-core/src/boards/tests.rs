@@ -1,3 +1,4 @@
+use super::asks::trace_of;
 use super::*;
 
 #[test]
