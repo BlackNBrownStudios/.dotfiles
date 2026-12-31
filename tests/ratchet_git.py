@@ -1,6 +1,6 @@
 """The git reads the ratchet lints (tests/lint-port-ratchet.py, tests/lint-old-names.py) share: a git
 command's output in a checkout, a tracked file's text at head or at a revision, every tracked file's text at a
-revision in one read (texts_at), and the scratch repo their controls run in."""
+revision in three batched reads (texts_at), and the scratch repo their controls run in."""
 import os
 import subprocess
 import sys
@@ -27,12 +27,16 @@ def read_at(root, path, rev=None):
 
 # No bash file is near this size; the tree's fonts are, and reading them would only be thrown away.
 BLOB_MAX = 1 << 20
+# What CI's text-only sparse checkout leaves out of a blob:none clone (tests.yml's checkouts): a missing blob
+# of one of these holds no code. A missing blob of any other file is a count read short, so texts_at fails it.
+BINARY_SUFFIXES = (".ttf", ".jpeg", ".jpg", ".png", ".woff2", ".webp", ".wav", ".pb")
 
 
 def texts_at(root, rev):
-    """(path, text) of each tracked file at <rev> up to BLOB_MAX bytes, links and submodules left out, read in one git call.
-    Sizes come from cat-file, never `ls-tree -l`: in a partial clone (CI's blob:none sparse checkout) that needs every
-    blob and exits 128 on one the checkout left out, where cat-file names it missing."""
+    """(path, text) of each tracked file at <rev> up to BLOB_MAX bytes, links and submodules left out, in three
+    batched git calls: the tree, the sizes, the texts. Sizes come from cat-file, never `ls-tree -l`: in a partial
+    clone (CI's blob:none sparse checkout) that needs every blob and exits 128 on one the checkout left out. A
+    left-out binary is skipped; a left-out text file raises ValueError, since its lines would go uncounted."""
     files = []
     for ln in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", "--full-tree", rev).splitlines():
         meta, path = ln.split("\t", 1)
@@ -42,17 +46,19 @@ def texts_at(root, rev):
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}  # a left-out blob reads as missing, not a network fetch
     sizes = subprocess.run(["git", "-C", root, "cat-file", "--batch-check=%(objectsize)"], check=True, capture_output=True,
                            env=env, input="".join(f"{sha}\n" for _, sha in files).encode()).stdout.decode().splitlines()
+    if len(sizes) != len(files):
+        raise ValueError(f"cat-file sized {len(sizes)} of {len(files)} blobs at {rev}")
+    missing = [p for (p, _), size in zip(files, sizes) if not size.isdigit() and not p.lower().endswith(BINARY_SUFFIXES)]
+    if missing:
+        raise ValueError(f"{len(missing)} text files at {rev} are not in this partial clone, so they cannot be counted: "
+                         + " ".join(missing[:5]))
     blobs = [(p, sha) for (p, sha), size in zip(files, sizes) if size.isdigit() and int(size) <= BLOB_MAX]
     out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], check=True, capture_output=True, env=env,
                          input="".join(f"{sha}\n" for _, sha in blobs).encode()).stdout
     i = 0
     for path, _ in blobs:
         nl = out.index(b"\n", i)
-        head = out[i:nl].split()
-        if head[-1] == b"missing":  # a partial clone's blob: no text to read
-            i = nl + 1
-            continue
-        size = int(head[2])
+        size = int(out[i:nl].split()[2])
         yield path, out[nl + 1:nl + 1 + size].decode("utf-8", errors="replace")
         i = nl + 2 + size
 

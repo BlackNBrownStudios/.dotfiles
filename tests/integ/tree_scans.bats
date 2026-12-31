@@ -215,6 +215,35 @@ rust_or_bash_gaps() {
   [ -z "$unmarked" ] || fail "give each bash file a last line '# Rust or bash: <verdict> | carried by: <owner> | system: <system>' (docs/architecture.md \"Rust or bash\"):"$'\n'"$unmarked"
 }
 
+# CI's integ tier runs the test above in a blob:none sparse checkout, which leaves the images out; `ls-tree -l`
+# exited 128 there on #8011. A left-out image is skipped, and a left-out script fails the read (exit 2), so
+# no count comes out short.
+@test "--bash-left reads a blob:none sparse clone, and fails one that left out a script" {
+  local src="$BATS_TEST_TMPDIR/src" clone="$BATS_TEST_TMPDIR/clone"
+  mkdir -p "$src/.local/bin"
+  git -C "$src" init -q
+  git -C "$src" config uploadpack.allowFilter true
+  printf '#!/bin/bash\necho hi\n' >"$src/.local/bin/t"
+  head -c 4096 /dev/urandom >"$src/logo.png"
+  git -C "$src" add -A
+  git -C "$src" -c user.name=t -c user.email=t@t commit -qm c
+  git clone -q --filter=blob:none --no-checkout "file://$src" "$clone"
+  git -C "$clone" sparse-checkout set --no-cone '/*' '!*.png'
+  git -C "$clone" checkout -q
+  git -C "$clone" config remote.origin.url /nonexistent
+  run "$REPO_ROOT/tests/lint-port-ratchet.py" --root "$clone" --bash-left HEAD
+  assert_success
+  assert_output --partial 'unmarked 1 .local/bin/t'
+
+  # The negative control: the script's blob is left out too, so its lines cannot be counted.
+  rm -rf -- "$clone"
+  git clone -q --filter=blob:none --no-checkout "file://$src" "$clone"
+  git -C "$clone" config remote.origin.url /nonexistent
+  run "$REPO_ROOT/tests/lint-port-ratchet.py" --root "$clone" --bash-left HEAD
+  assert_failure 2
+  assert_output --partial 'not in this partial clone'
+}
+
 # The negative control: bash one code line over the limit fails, whatever its verdict says; at the
 # limit (comments and blanks free), bootstrap, a tool outside the agent system and a file the baseline
 # names pass, however long; a listed file cut to the limit fails (drop its line).
