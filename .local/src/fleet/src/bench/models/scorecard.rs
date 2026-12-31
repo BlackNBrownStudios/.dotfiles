@@ -3,7 +3,7 @@
 //! outcome rows.
 
 use super::{ci_cell, cut, nf, ratio, wilson, Ctx, It, Obj};
-use crate::json::{count, Value};
+use fleet_base::json::{count, Value};
 use std::collections::BTreeMap;
 
 /// Whether a split by `by` is the per-harness scorecard: harness or account adds the Ends, Tokens,

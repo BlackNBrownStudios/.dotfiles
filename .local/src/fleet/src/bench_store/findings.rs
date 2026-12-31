@@ -3,9 +3,9 @@
 //! read them here.
 
 use super::{bench_dir, kv_json, now, stored};
-use crate::clock;
 use crate::env_set;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 

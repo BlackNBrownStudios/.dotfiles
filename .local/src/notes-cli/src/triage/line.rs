@@ -5,7 +5,7 @@
 
 use super::model::clean;
 use super::{field, run_cmd, Out, Pass, EX_NO_PROJECT};
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::process::Command;
 

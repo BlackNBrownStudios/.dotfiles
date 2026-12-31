@@ -4,7 +4,7 @@
 
 use super::ledger;
 use crate::bench::vals::s;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// Never picked. board_days and board_open: a session whose job is shrinking the board would delete
 /// rows the human filled on purpose. systems_no_skill is report-only, as a system with no skill yet is

@@ -30,8 +30,8 @@ use super::gate::ctx::{cut, git, run, Ctx};
 use super::gate::{self, fail, Gate, Stop};
 use super::plumb::{lastline, push_why};
 use super::pr;
-use crate::json::Value;
 use crate::kept::Ran;
+use fleet_base::json::Value;
 
 /// The base conflicts with the head, or moved under it in the head's own files.
 const EX_CONFLICT: i32 = 3; // mechanism: the exit the landing's callers read
@@ -87,7 +87,7 @@ struct Knobs {
 
 /// `AGENT_LAND_<name>` as a number, else `default`: a value that is no number is not one.
 fn knob<T: std::str::FromStr>(name: &str, default: T) -> T {
-    crate::var(&format!("AGENT_LAND_{name}"))
+    fleet_base::var(&format!("AGENT_LAND_{name}"))
         .parse()
         .unwrap_or(default)
 }
@@ -215,7 +215,7 @@ fn names(checks: &[Value]) -> String {
 impl Land {
     /// The seconds this landing has run. AGENT_LAND_CLOCK's file stands in for the clock in a test.
     fn waited(&self) -> Gate<u64> {
-        let clock = crate::var("AGENT_LAND_CLOCK");
+        let clock = fleet_base::var("AGENT_LAND_CLOCK");
         if clock.is_empty() {
             return Ok(self.secs());
         }
@@ -267,7 +267,7 @@ impl Land {
     }
 
     fn gh(&self, args: &[&str]) -> Got {
-        match pr::gh(&crate::call::strs(args), None, &self.c.as_pr()) {
+        match pr::gh(&fleet_base::call::strs(args), None, &self.c.as_pr()) {
             Ok(out) => Got {
                 ok: true,
                 out: String::from_utf8_lossy(&out).trim_end_matches('\n').into(),
@@ -449,7 +449,7 @@ mod tests {
     /// (`ci-lost-runner` prints nothing), the base's policy is
     /// POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land with no check
     /// reported waits for no first run, as the bats setup had it.
-    pub fn scripted(s: &crate::test_util::calls::Script, policy: &str) -> Land {
+    pub fn scripted(s: &fleet_base::test_util::calls::Script, policy: &str) -> Land {
         s.ok("git rev-parse HEAD", HEAD).ok("ci-lost-runner", "");
         let mut l = landing();
         l.k.handoff_after = 0;
@@ -462,14 +462,14 @@ mod tests {
     pub const CHECKOUT: &str = "0123456789abcdef0123456789abcdef01234567";
 
     /// A held script for a scripted landing whose checkout's HEAD reads CHECKOUT; the test scripts every other call.
-    pub fn checkout() -> crate::test_util::calls::Script {
-        let s = crate::test_util::calls::Script::new();
+    pub fn checkout() -> fleet_base::test_util::calls::Script {
+        let s = fleet_base::test_util::calls::Script::new();
         s.ok("git rev-parse HEAD", CHECKOUT);
         s
     }
 
     /// A watch that ends green on a head with no check listed and no open run.
-    pub fn green(s: &crate::test_util::calls::Script) {
+    pub fn green(s: &fleet_base::test_util::calls::Script) {
         s.ok(checks::flow::WATCH, "")
             .ok(checks::flow::LISTED, "[]")
             .ok(checks::flow::HEAD_RUNS, "[]");

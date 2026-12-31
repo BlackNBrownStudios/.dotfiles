@@ -50,7 +50,7 @@ pub fn drop_line(p: &Profile, log: &Logger, pick: &Pick, why: &str) -> Result<i3
     let _lock = lock(p)?;
     let content = read(p)?;
     let n = project_tasks::picked_line(pick, &sheet::lines_in(&content, HEADING))?;
-    let by = line_store::who();
+    let by = agent_core::caller::stamp();
     let stamp = line_store::stamp_today(&why, &by);
     let Some((out, line)) =
         n.and_then(|n| line_store::drop(&content, HEADING, |l| l.line == n, &stamp))

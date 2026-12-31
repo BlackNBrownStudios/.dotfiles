@@ -2,9 +2,9 @@
 //! the hour's moves and starts.
 
 use super::runnow::slurp;
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue::rowtries::{failed_since_clear, tries_left};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 fn verdict_is(v: &Value, word: &str) -> bool {
     v.at("verdict").as_str() == Some(word)
@@ -144,7 +144,7 @@ pub(super) fn slurp_lenient(text: &str) -> (Vec<Value>, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn rows(t: &str) -> String {
         t.lines().map(|l| l.trim().to_string() + "\n").collect()
