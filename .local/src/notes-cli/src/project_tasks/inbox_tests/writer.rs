@@ -983,3 +983,52 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
         let _ = fs::remove_dir_all(r);
     }
 }
+
+/// ar-12979: `agent-queue add --want human` rode the want onto its outbox line as `#want/human`,
+/// triage filed the line with no `--want`, and the gate sent the person's ask to improvements.md.
+/// A session line carrying a human want files on a gated board as that want, `#requested`, and no
+/// row or `was:` line keeps the tag.
+#[test]
+fn a_session_line_carrying_a_human_want_files_past_the_gate_as_that_want() {
+    let v = vault(
+        "carried-want",
+        "- #agent #from/ab12cd34 #want/human fix(ui): the lobby timer skips a second\n\
+         - #agent #from/ab12cd34 #want/outbox fix(ui): the pause menu ignores a gamepad\n\
+         - #agent #from/ab12cd34 fix(ui): the shop list scrolls past its end\n",
+        "",
+    );
+    let file_as = |pick: &str, row: &str| {
+        let pick = Pick::new(pick, false).unwrap();
+        file(&v.p, &v.log, "scratch", &pick, &rows(&[row])).unwrap()
+    };
+    let lobby = "fix(ui): the lobby timer skips a second #normal #why/fault #size/s";
+    assert_eq!(file_as("lobby timer", lobby), 0);
+    let sheet = v.read();
+    let row = sheet
+        .lines()
+        .find(|l| l.contains("lobby timer skips"))
+        .unwrap();
+    assert!(row.contains("#requested"), "{sheet}");
+    let filed: Vec<&str> = sheet
+        .lines()
+        .filter(|l| l.contains("lobby timer skips"))
+        .collect();
+    assert!(
+        filed.iter().any(|l| l.trim_start().starts_with("was:")),
+        "{sheet}"
+    );
+    assert!(filed.iter().all(|l| !l.contains("#want/")), "{sheet}");
+    // NEGATIVE CONTROLS: a machine channel is no ask, and no want is no ask: both are gated.
+    for (pick, row) in [
+        (
+            "pause menu",
+            "fix(ui): the pause menu ignores a gamepad #normal #why/fault #size/s",
+        ),
+        (
+            "shop list",
+            "fix(ui): the shop list scrolls past its end #normal #why/fault #size/s",
+        ),
+    ] {
+        assert_eq!(file_as(pick, row), crate::gate::EXIT_GATED, "{pick}");
+    }
+}

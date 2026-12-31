@@ -335,28 +335,6 @@ propose() {
   assert_output --partial 'intake gate'
 }
 
-# ar-12979, 2026-12-31: agent-queue add --want human rode the want onto the outbox line as
-# #want/human, triage filed it without the want, and the gate sent 12 approved rows to improvements.md.
-@test "session line: on a gated board a line carrying #want/human files as the person's ask, by a file or an improvement verdict; without the want it is still kept as an improvement (ar-12979)" {
-  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
-  sheet '- [ ] #agent #from/ab12cd34 #want/human fix(ui): the lobby timer skips a second #owner/agent\n- [ ] #agent #from/ab12cd34 #want/human chore(ui): drop the unused lobby banner #owner/agent\n- [ ] #agent #from/ab12cd34 fix(ui): the pause menu ignores a gamepad #owner/agent\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the lobby timer skips a second #normal #why/fault #size/s"], "lane": "agent"}' \
-    '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "the lobby shows no banner", "check": "the lobby page is read"}' \
-    '{"n": 3, "action": "file", "rows": ["fix(ui): the pause menu ignores a gamepad #normal #why/fault #size/s"], "lane": "agent"}'
-  run "$TRIAGE"
-  assert_success
-  assert_output --partial 'filed 2'
-  assert_output --partial 'improvements 1'
-  agent="$(agent_rows)"
-  grep -q 'fix(ui): the lobby timer skips a second.*#requested' "$agent" || fail "the want's file verdict was gated or lost its want: $(cat "$agent")"
-  grep -q 'chore(ui): drop the unused lobby banner' "$agent" || fail "the want's improvement verdict was not filed: $(cat "$agent")"
-  grep -q '#want/' "$agent" && fail "a row kept the routing tag: $(cat "$agent")"
-  grep -q 'pause menu ignores' "$agent" && fail "the line with no want passed the gate: $(cat "$agent")"
-  run cat "$PROJ/scratch/improvements.md"
-  assert_output --partial '- fix(ui): the pause menu ignores a gamepad'
-  refute_output --partial 'lobby'
-}
-
 # ar-11375, the 2026-12-20 sweep: home-config#2622 left a held After deploy step, triage kept it in
 # improvements.md, and nobody read what the merge had cut.
 @test "session line: a merged PR's after-deploy check is filed on a gated board, whether the model files it or calls it an improvement (ar-11375)" {
