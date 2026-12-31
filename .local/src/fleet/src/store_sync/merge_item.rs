@@ -35,9 +35,9 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     let Some(mut h) = h else {
         return keep_ours(ctx, theirs, path, "");
     };
-    let Some(d) = ctx.scratch(true) else { return 1 };
+    let Some(d) = ctx.scratch() else { return 1 };
     let rest = |n: &str, s: &str| {
-        let p = d.0.join(n);
+        let p = d.join(n);
         std::fs::write(&p, rest_of(s)).ok().map(|_| p)
     };
     let (Some(r1), Some(r2), Some(r3)) = (rest("b", &bs), rest("o", &os), rest("t", &ts)) else {
@@ -594,22 +594,18 @@ mod tests {
         assert_eq!(close_rank("ok\nok"), 0);
     }
 
-    fn repo() -> (super::super::Scratch, Ctx) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let d = std::env::temp_dir().join(format!("merge-item-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+    fn repo() -> (fleet_base::test_util::Scratch, Ctx) {
+        let d = fleet_base::test_util::Scratch::new("merge-item");
         let mut c = std::process::Command::new("git");
-        c.args(["init", "-q"]).arg(&d);
+        c.args(["init", "-q"]).arg(&*d);
         assert!(fleet_base::status(&mut c).unwrap().success());
         let ctx = Ctx {
-            store: d.clone(),
+            store: d.to_path_buf(),
             sync_dir: d.join(".sync"),
             host: "h".into(),
             name: "agent".into(),
         };
-        (super::super::Scratch(d), ctx)
+        (d, ctx)
     }
 
     fn run(ctx: &Ctx, b: &str, o: &str, t: &str, path: &str) -> (i32, String, String) {

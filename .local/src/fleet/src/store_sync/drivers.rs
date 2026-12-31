@@ -68,12 +68,12 @@ fn derived(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
     if generated(o) || generated(t) {
         return 0;
     }
-    let Some(tmp) = ctx.scratch(true) else {
+    let Some(tmp) = ctx.scratch() else {
         return 1;
     };
     let mut sides = Vec::new();
     for (n, f) in [("base", b), ("ours", o), ("theirs", t)] {
-        let p = tmp.0.join(n);
+        let p = tmp.join(n);
         let _ = std::fs::write(&p, collapse(&read(f)));
         sides.push(p);
     }
