@@ -16,7 +16,6 @@ use crate::triage_files::tab_read;
 use std::collections::HashSet;
 use std::path::Path;
 
-const HELP: &str = include_str!("usage.txt");
 const TRIAGE_USAGE: &str = "usage: fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch>]]";
 const BACKS_USAGE: &str =
     "usage: fleet-triage triage --backs <cause> <before epoch> [<watch> | <alert key>]";
@@ -30,11 +29,11 @@ pub fn cli(args: &[String]) -> i32 {
         Some("retro") => super::retro(rest),
         Some("triage") => triage(rest),
         Some("-h" | "--help") => {
-            put(HELP);
+            put(include_str!("usage.txt"));
             0
         }
         _ => {
-            eprint!("{HELP}");
+            eprint!("{}", include_str!("usage.txt"));
             2
         }
     }
