@@ -73,7 +73,7 @@ fn a_config_that_does_not_read_is_an_error_and_only_no_file_falls_through() {
         p.with_file_name("none.toml"),
         p.with_file_name("config.toml"),
     );
-    assert!(first_config(&[none.clone()]).unwrap().is_none());
+    assert!(first_config(std::slice::from_ref(&none)).unwrap().is_none());
     std::fs::write(&cfg, "default_profile = \"personal\"\n").unwrap();
     let (at, _) = first_config(&[none.clone(), cfg.clone()]).unwrap().unwrap();
     assert_eq!(at, cfg, "no file goes on to the next path");
