@@ -1,6 +1,6 @@
 "use strict";
 // The Reports tab: what agents filed for the human, from hub_core::reports (the one reader;
-// notes-cli `notes report` owns the files). /api/reports is the head (the moved line, the unread
+// notes-cli `notes report` owns the files). /api/reports is the head (the moved count, the unread
 // count); Today and Archive are each a table on the shared table, from /api/reports/today and
 // /api/reports/archive. A row opens in place: its body is the note `/api/focus` reads, and opening
 // an unread report marks it read (`POST /api/reports/read`). `#reports/<id>` opens that report
@@ -13,7 +13,7 @@ const REPORTS_REFRESH_MS = 60e3;
 const REPORT_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // A report id is its day and slug.
 const REPORT_ID = /^\d{4}-\d{2}-\d{2}-./;
-// data: the head (the day, the moved line, the unread count); open: each fold's state; sel: the
+// data: the head (the day, the moved count, the unread count); open: each fold's state; sel: the
 // open report's id; body: the open report's body html (or its read error) by id; marked: the ids
 // a read was sent for (a mark-read's answer is the head, via querySet, so a re-read sent before it
 // lands on nothing); pending: the URL has not been acted on since the tables were read.
@@ -71,7 +71,7 @@ function reportRow(r) {
   return open ? row + reportBody(r) : row;
 }
 
-// The page: the moved line, then Today's table and Archive's and the rundowns, each in its inner
+// The page: the moved tile, then Today's table and Archive's and the rundowns, each in its inner
 // tab's group. A read with focus in either table's bar repaints around the control only.
 function renderReports() {
   const el = $("reports"), d = rps.data;
@@ -83,7 +83,8 @@ function renderReports() {
     return;
   }
   if (rptToday.repaint() || rptArchive.repaint()) return;
-  const said = shownFull(d.moved), moved = said ? `<div class="muted">${esc(said)}</div>` : "";
+  // Unread reports past the stream's week: a tile that opens the Archive holding them.
+  const moved = d.moved ? `<div class="kb-tiles roomy">${tile(TILE_WORD.moved, esc(String(d.moved)), "", "unread", hrefTo("section", "reports/archive"), "warn")}</div>` : "";
   // A table not yet read says so (or why it could not be), in its own inner tab's group.
   const part = (t) => (t.data?.table ? t.html() : t.err ? errPanel(t.err, { card: true }) : `<div class="empty">Loading...</div>`);
   paint(el, innerStrip("reports") + head + (rps.err ? readPanel(rps.err) : "") +
