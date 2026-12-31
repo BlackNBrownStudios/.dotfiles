@@ -103,7 +103,7 @@ fn lab(v: &str) -> String {
 impl Gate {
     /// UNITY_SLOT_DIR, UNITY_RUN_LEDGER, PROC_LOCKS, WORKTREE_ROOT and FLEET_PROC over their defaults.
     pub fn from_env() -> Gate {
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         let state = crate::var_or("XDG_STATE_HOME", &format!("{home}/.local/state"));
         let slots = format!(
             "{}/unity-test-slots",
@@ -111,14 +111,14 @@ impl Gate {
         );
         Gate {
             slot_dir: crate::var_or("UNITY_SLOT_DIR", &slots).into(),
-            locks: crate::var_or("PROC_LOCKS", "/proc/locks").into(),
+            locks: "/proc/locks".into(),
             ledger: crate::var_or(
                 "UNITY_RUN_LEDGER",
                 &format!("{state}/unity-test-runs/runs.tsv"),
             )
             .into(),
-            worktrees: crate::var_or("WORKTREE_ROOT", &format!("{home}/.worktrees")).into(),
-            proc: crate::var_or("FLEET_PROC", "/proc").into(),
+            worktrees: format!("{home}/.worktrees").into(),
+            proc: "/proc".into(),
             hosts: Hosts::from_env(),
         }
     }
@@ -226,7 +226,7 @@ impl Gate {
         let mut c: BTreeMap<String, usize> =
             LEDGER_RESULTS.iter().map(|r| (r.to_string(), 0)).collect();
         let text = self.ledger();
-        for f in ledger_lines(&text, crate::clock::now_f64() as i64 - window) {
+        for f in ledger_lines(&text, fleet_base::clock::now_f64() as i64 - window) {
             *c.entry(f[2].into()).or_default() += 1;
         }
         c.into_iter().collect()
@@ -241,7 +241,10 @@ impl Gate {
             BTreeMap::<String, usize>::new(),
         );
         let text = self.ledger();
-        for f in ledger_lines(&text, crate::clock::now_f64() as i64 - LEDGER_WINDOW_SECS) {
+        for f in ledger_lines(
+            &text,
+            fleet_base::clock::now_f64() as i64 - LEDGER_WINDOW_SECS,
+        ) {
             let g = |i: usize| f.get(i).copied().unwrap_or("");
             let h = (num(f[0]) / 3600.0).trunc() as i64 * 3600;
             *by.entry(format!("hour=\"{h}\",result=\"{}\"", f[2]))
@@ -273,7 +276,10 @@ impl Gate {
     fn repeats(&self) -> Vec<(usize, String, String)> {
         let mut n: BTreeMap<(String, String), usize> = BTreeMap::new();
         let text = self.ledger();
-        for f in ledger_lines(&text, crate::clock::now_f64() as i64 - GATE_WINDOW_SECS) {
+        for f in ledger_lines(
+            &text,
+            fleet_base::clock::now_f64() as i64 - GATE_WINDOW_SECS,
+        ) {
             let (wt, br) = (
                 f.get(4).copied().unwrap_or(""),
                 f.get(5).copied().unwrap_or(""),

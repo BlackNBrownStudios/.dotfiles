@@ -54,7 +54,7 @@ const UNITS: &str = "agent-web.service";
 
 /// `date +%H:%M` of an epoch, in the local zone.
 fn hm(t: i64) -> String {
-    crate::clock::local_clock(t)
+    fleet_base::clock::local_clock(t)
 }
 
 /// A lane or host name the verbs take: letters, digits and `@._-`.
@@ -290,7 +290,7 @@ impl Lease {
             return None;
         }
         let node = crate::env_set("FLEET_LEASE_NODE").unwrap_or_else(|| sibling("fleet-node"));
-        let o = match crate::output(
+        let o = match fleet_base::output(
             std::process::Command::new(&node)
                 .arg("tools")
                 .stdin(std::process::Stdio::null()),

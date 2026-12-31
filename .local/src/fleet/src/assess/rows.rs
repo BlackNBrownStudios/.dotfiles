@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 /// A process at or above this %CPU gets a row.
 const ROW_CPU: f64 = 50.0; // mechanism: half a core, past any idle daemon
+/// The tree roots a row never sums to: every process descends from them.
+const TREE_SKIP: &str = "systemd init tmux: kthreadd";
 /// A process this old (s) with a thread in D state gets a blocked row.
 pub(crate) const BLOCKED_MIN_AGE: f64 = 300.0; // mechanism: brief D is ordinary disk I/O; the 2026-10-29 share walks sat 25-43 min
 /// Parents walked up from a process to find its driver.
@@ -22,9 +24,9 @@ const HOPS: usize = 12; // mechanism: a pane's deepest tool chain, with room
 /// Ancestors a subtree sum climbs, so a pid-reuse loop cannot spin.
 const TREE_DEPTH: usize = 64; // mechanism: a bound, never reached by a real tree
 
-/// FLEET_PROC (a test's fake tree), else /proc: where classify reads cgroups and parents.
+/// Where classify reads cgroups and parents.
 fn proc_root() -> PathBuf {
-    PathBuf::from(crate::var_or("FLEET_PROC", "/proc"))
+    PathBuf::from("/proc")
 }
 
 fn read_trim(p: impl AsRef<Path>) -> Option<String> {
@@ -132,7 +134,7 @@ pub(crate) fn pane_of(env: Option<&(String, String)>) -> String {
 pub(crate) fn worktree_of(pid: &str) -> String {
     let cwd = std::fs::read_link(format!("/proc/{pid}/cwd"))
         .map_or(String::new(), |p| p.display().to_string());
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     if let Some(r) = cwd.strip_prefix(&format!("{home}/.worktrees/")) {
         r.split('/').next().unwrap_or("").into()
     } else if let Some(r) = cwd.strip_prefix(&format!("{home}/")) {
@@ -213,9 +215,8 @@ pub(crate) fn row_line(f: &[String; 9]) -> String {
 /// The heavy rows of this machine, each classified.
 pub(crate) fn rows() -> Vec<String> {
     let ps = run_out("ps", &["-eo", "pid=,ppid=,ni=,pcpu=,comm=,args="]).unwrap_or_default();
-    let skip = crate::var_or("FLEET_ROW_TREE_SKIP", "systemd init tmux: kthreadd");
     let proc = proc_root();
-    pick(&ps, ROW_CPU, &skip)
+    pick(&ps, ROW_CPU, TREE_SKIP)
         .into_iter()
         .map(|Pick(tree, pid, ni, cpu, comm)| {
             let [class, sess, pane] = classify(&proc, &pid);

@@ -9,7 +9,7 @@ setup() {
   sandbox_init basic
   sandbox_split_tool fleet-assess
   # The front reads holds through the agent-hold beside it, $SANDBOX/bin here.
-  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
+  sandbox_share_built "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
   # No sensor unless a test makes one: a hot CI runner must not flip the probe tests to a critical HOLD.
   export CPU_TEMP_HWMON="$BATS_TEST_TMPDIR/hwmon" CPU_TEMP_THERMAL="$BATS_TEST_TMPDIR/thermal"
 }

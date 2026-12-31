@@ -8,9 +8,9 @@ use super::gh::{budget, callers, callers_report, wf_bucket};
 use super::rows::{blocked_pick, classify, d_threads, pane_of, pick, tmux_env, Pick};
 use super::textfile::{body, gate_lines, run_units, write, Facts};
 use super::*;
-use crate::clock::{local_clock, local_day};
-use crate::test_util::calls::Script;
 use agent_core::forge::remote::Hosts;
+use fleet_base::clock::{local_clock, local_day};
+use fleet_base::test_util::calls::Script;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -49,7 +49,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn sh(dir: &Path, args: &[&str]) {
-    let ok = crate::output(
+    let ok = fleet_base::output(
         Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
             .arg(dir)
@@ -66,13 +66,6 @@ fn sh(dir: &Path, args: &[&str]) {
 /// Each git command in turn, in `dir`.
 fn shs(dir: &Path, cmds: &[&[&str]]) {
     cmds.iter().for_each(|c| sh(dir, c));
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
 }
 
 #[test]
@@ -442,7 +435,7 @@ fn seats_and_editors_outside() {
 /// The run ledger: wt-a on feat/a (unmerged) with 5 fails in the last 2h, wt-b on feat/b
 /// (squash-merged into origin/main) with 5 passes, wt-c with 4, a 3h-old pass and a killed run.
 fn gate_ledger(d: &Path, g: &Gate) {
-    let (up, t) = (d.join("up"), now());
+    let (up, t) = (d.join("up"), agent_core::now());
     std::fs::create_dir_all(&up).unwrap();
     shs(
         &up,
@@ -722,7 +715,7 @@ fn textfile_ledger_day() {
         ledger: d.join("runs.tsv"),
         ..slot_fixture(&d)
     };
-    let (t, ended) = (now(), now() - 7200);
+    let (t, ended) = (agent_core::now(), agent_core::now() - 7200);
     let hour = ended / 3600 * 3600;
     let rows: [(i64, &str, &str, &str); 9] = [
         (t - 100, "pass", "PlayMode", "b"),
@@ -771,7 +764,7 @@ fn textfile_ledger_counts_the_hour_ended() {
         ledger: d.join("runs.tsv"),
         ..slot_fixture(&d)
     };
-    let (t, e) = (now(), now() - 7200);
+    let (t, e) = (agent_core::now(), agent_core::now() - 7200);
     let hour = e / 3600 * 3600;
     let text = format!("{e}\t{}\tpass\tP\twt\tb\tr\n{e}\t{}\tpass\tP\twt\tb\tr\n{e}\t{}\tfail\tP\twt\tb\tr\n{}\t{}\tpass\tP\twt\tb\tr\n{e}\t{e}\tbogus\tP\twt\tb\tr\n", e - 20000, e - 60, e - 60, t - 90000, t - 90600);
     std::fs::write(&g.ledger, text).unwrap();
@@ -1082,7 +1075,7 @@ fn cap_probe_reads_units_and_dropins() {
             bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let o = crate::output(
+        let o = fleet_base::output(
             Command::new("bash")
                 .args(["-c", &cap_probe()])
                 .env("PATH", path),
@@ -1107,7 +1100,7 @@ fn cap_probe_reads_units_and_dropins() {
 #[test]
 fn cap_probes_here_only_for_this_host() {
     // ar-7455: a host's local flag does not probe it here; only FLEET_HOST is
-    let h = crate::json::parse(r#"{"name":"cachyos-x8664-main","dest":"u@ws","port":22,"agent_cpus":"2-11,18-27","local":true}"#).unwrap();
+    let h = fleet_base::json::parse(r#"{"name":"cachyos-x8664-main","dest":"u@ws","port":22,"agent_cpus":"2-11,18-27","local":true}"#).unwrap();
     let here = cap_argv(&h, "cachyos-x8664-main");
     assert_eq!(here[..2], ["bash", "-c"]);
     let there = cap_argv(&h, "razer-laptop");
@@ -1125,7 +1118,7 @@ fn fleet_lines_unanswered_host_is_unconfirmed() {
         r#"{"name":"lap","dest":"lap","port":22,"agent_cpus":"1-7"}"#,
     ]
     .iter()
-    .map(|j| crate::json::parse(j).unwrap())
+    .map(|j| fleet_base::json::parse(j).unwrap())
     .collect();
     let ci = ["ms-a2".to_string()];
     let (out, fail) = lines(&busy, &ci, &hosts, |h| {

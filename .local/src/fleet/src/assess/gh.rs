@@ -1,7 +1,7 @@
 //! The GitHub REST budget line, and who spent the user token (the gh-calls log gh-wrap writes).
 
 use super::run_out;
-use crate::clock::{local_clock, local_day, now_f64};
+use fleet_base::clock::{local_clock, local_day, now_f64};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ const PROBE_TTL_S: &str = "300"; // mechanism: the bucket resets hourly; five mi
 pub(crate) fn calls_dir() -> PathBuf {
     let state = crate::var_or(
         "XDG_STATE_HOME",
-        &format!("{}/.local/state", crate::var("HOME")),
+        &format!("{}/.local/state", fleet_base::var("HOME")),
     );
     crate::var_or("GH_CALLS_DIR", &format!("{state}/gh-calls")).into()
 }

@@ -140,7 +140,7 @@ pub(crate) fn thermal_page(l5: &str, c: f64, t: &str, k: &Marks, host: &str) -> 
 pub(crate) fn run_out(prog: &str, args: &[&str]) -> Option<String> {
     let mut c = Command::new(prog);
     c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
-    let o = crate::output(&mut c).ok()?;
+    let o = fleet_base::output(&mut c).ok()?;
     let text = String::from_utf8_lossy(&o.stdout)
         .trim_end_matches('\n')
         .to_string();
@@ -285,7 +285,7 @@ fn assess(flag: &str) -> i32 {
     let marks = Marks::from_env(&hot, &crit);
     let mi = crate::read_text("/proc/meminfo").unwrap_or_default();
     let mem = mem_pct(&mi);
-    let psi = crate::read_text(crate::var_or("FLEET_PSI_MEM", "/proc/pressure/memory"));
+    let psi = crate::read_text("/proc/pressure/memory");
     let stall = mem_stall(psi.as_deref());
     // A load hold (unity, cpu: agent-hold's kind load) keeps the verdict at HOLD until CLEAR. A resource
     // hold or a desktop claim says nothing about this machine's load: it would drop the trip line from

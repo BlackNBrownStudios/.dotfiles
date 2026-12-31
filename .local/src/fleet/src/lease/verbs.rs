@@ -6,7 +6,7 @@ use super::{
     die, hm, lane_word, sibling, words, Lease, LAPSE_PAGE_S, MARGIN_S, TEXTFILES, TOOLS_TEXTFILES,
     TTL_S, UNITS, VERBS,
 };
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -53,7 +53,7 @@ fn systemctl(args: &[&str]) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(&mut s).is_ok_and(|s| s.success())
+    fleet_base::status(&mut s).is_ok_and(|s| s.success())
 }
 
 /// One remote as status read it: None when it did not answer, else whether it has a lease, its holder
@@ -112,7 +112,7 @@ impl Lease {
             })
             .unwrap_or_default();
         files.sort_by(|a, b| {
-            crate::ere::collate(&a.display().to_string(), &b.display().to_string())
+            fleet_base::ere::collate(&a.display().to_string(), &b.display().to_string())
         });
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap_or_default();
@@ -195,7 +195,7 @@ impl Lease {
             // The pool ledger (pool-test-failures sync, run by fleet-state): a copy from a past tenure is
             // days old, and the next holder rebuilds it. The local gate's test-failures.tsv stays.
             let mut drop = Command::new(sibling("pool-test-failures"));
-            if let Ok(o) = crate::output(
+            if let Ok(o) = fleet_base::output(
                 drop.arg("drop")
                     .stdin(Stdio::null())
                     .stderr(Stdio::inherit()),
@@ -206,7 +206,7 @@ impl Lease {
         } else {
             words("FLEET_LEASE_TOOLS_TEXTFILES", TOOLS_TEXTFILES)
         };
-        let Some(d) = crate::promtext::textfile_dir() else {
+        let Some(d) = fleet_base::promtext::textfile_dir() else {
             return;
         };
         for f in files {
@@ -247,7 +247,7 @@ impl Lease {
             )
         });
         let quiet = |c: &mut Command| {
-            let _ = crate::status(
+            let _ = fleet_base::status(
                 c.stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null()),
@@ -616,7 +616,7 @@ impl Lease {
         match &holder {
             None => faults.push(format!("{r} names no holder of the {name} lease")),
             Some(h) if exp <= t => {
-                let utc = exp.rem_euclid(crate::clock::DAY);
+                let utc = exp.rem_euclid(fleet_base::clock::DAY);
                 faults.push(format!("{r} lease lapsed at {:02}:{:02} UTC, so the renewer on {h} has stopped (fleet-lease.timer)", utc / 3600, utc % 3600 / 60));
             }
             Some(h) if exp - t < MARGIN_S => {
@@ -698,7 +698,7 @@ impl Lease {
         let tmp = Scratch(std::env::temp_dir().join(format!(
             "fleet-lease-log.{}.{}",
             std::process::id(),
-            crate::clock::nanos()
+            fleet_base::clock::nanos()
         )));
         let git = || {
             let mut g = Command::new("git");
@@ -745,7 +745,7 @@ impl Lease {
             "refs/log",
         ])
         .stdin(Stdio::null());
-        let text = crate::output(&mut log)
+        let text = fleet_base::output(&mut log)
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
         print_lines(&moves(&text))
@@ -785,8 +785,8 @@ fn pin_target(to: &str) -> Result<(), i32> {
     if !rec.is_file() {
         return Err(die(&format!("{to} has no lease-ready record (a typo, or fleet-node publish never ran there): fleet-node peers lists the machines")));
     }
-    let r =
-        crate::json::parse(&std::fs::read_to_string(&rec).unwrap_or_default()).unwrap_or_default();
+    let r = fleet_base::json::parse(&std::fs::read_to_string(&rec).unwrap_or_default())
+        .unwrap_or_default();
     let is_false = |k: &str| matches!(r.get(k), Some(Value::Bool(false)));
     if is_false("candidate") {
         return Err(die(&format!("{to} never holds the lease (its .sync/no-lease marker): fleet-node peers --names lists the ones that do")));
@@ -815,7 +815,7 @@ fn renew_on(h: &str, me: &str) {
         c.args([h, "fleet-lease", "renew"]).env("FLEET_HOST", me);
         c
     };
-    let rc = crate::status(&mut run).map_or(127, crate::rc_of);
+    let rc = fleet_base::status(&mut run).map_or(127, crate::rc_of);
     if rc == 0 {
         println!("fleet-lease: renewed on {h}");
     } else {

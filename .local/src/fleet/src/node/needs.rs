@@ -307,7 +307,7 @@ fn store_reach(remote: &str, url: &str, key: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(&mut g).is_ok_and(|s| s.success())
+    fleet_base::status(&mut g).is_ok_and(|s| s.success())
 }
 
 /// The kubeconfig a worker's lanes read: the scoped one when it exists, else the default.

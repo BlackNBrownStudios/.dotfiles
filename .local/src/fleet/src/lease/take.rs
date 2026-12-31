@@ -24,7 +24,7 @@ fn out(cmd: &mut Command, input: Option<&str>) -> Option<String> {
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
-    let mut child = crate::spawn(cmd).ok()?;
+    let mut child = fleet_base::spawn(cmd).ok()?;
     if let (Some(text), Some(mut w)) = (input, child.stdin.take()) {
         let _ = w.write_all(text.as_bytes());
     }

@@ -63,9 +63,9 @@ pub(crate) fn run_units(
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|a| a.as_secs() < RUN_UNITS_FRESH_MIN * 60);
     let doc = fresh
-        .then(|| crate::read_text(hr).and_then(|t| crate::json::parse(&t)))
+        .then(|| crate::read_text(hr).and_then(|t| fleet_base::json::parse(&t)))
         .flatten();
-    let number = |v: &crate::json::Value| (v.kind() == "number").then(|| v.text());
+    let number = |v: &fleet_base::json::Value| (v.kind() == "number").then(|| v.text());
     if !holder && on_roster {
         let max = doc.as_ref().and_then(|d| number(d.at("hosts").at(host)));
         return Some((sessions.to_string(), max));
@@ -159,7 +159,7 @@ pub(crate) fn write(dir: &Path, text: &str) -> i32 {
 /// `--textfile [DIR]`: DIR, else the collector's directory; nothing on a machine with none.
 pub(crate) fn main(dir: &str) -> i32 {
     let dir = if dir.is_empty() {
-        crate::promtext::textfile_dir()
+        fleet_base::promtext::textfile_dir()
     } else {
         Some(dir.to_string())
     };

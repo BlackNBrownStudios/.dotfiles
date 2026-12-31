@@ -1,8 +1,8 @@
 //! `--fleet`, run from any machine: every host's busy share, and the agent CPU cap on each agent host.
 
 use super::num;
-use crate::json::Value;
 use crate::out_line;
+use fleet_base::json::Value;
 use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
 
@@ -14,7 +14,7 @@ const HOST_BUSY_MAX: f64 = 90.0; // limit(load): the share where an agent host s
 fn busy_rows() -> Vec<(String, String)> {
     let body =
         agent_core::prom::q("max by (host) (cc:host_cpu_busy_ratio)", None).unwrap_or_default();
-    let doc = crate::json::parse(&body);
+    let doc = fleet_base::json::parse(&body);
     let rows = doc
         .iter()
         .flat_map(|d| d.at("data").at("result").items().to_vec());
@@ -129,7 +129,9 @@ fn cap_units(h: &Value) -> Option<String> {
     c.args(&argv[1..])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let o = crate::output(&mut c).ok().filter(|o| o.status.success())?;
+    let o = fleet_base::output(&mut c)
+        .ok()
+        .filter(|o| o.status.success())?;
     Some(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
