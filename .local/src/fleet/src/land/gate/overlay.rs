@@ -554,8 +554,10 @@ impl<'a> Trees<'a> {
     /// head merged with the main commit its own tests.yml run built it with, and that commit (`ci_base`). Why: a PR's run
     /// builds refs/pull/N/merge, the head merged with main as it was then, and main moves a fleet input during that run
     /// faster than a merge-up converges, so the merged tree with the tip had no build and #7731 was refused twice
-    /// (ar-12678). What main landed since that commit already passed its own overlay gate, and the merge queue runs the
-    /// public suites on the tree that lands. With neither, the refusal names the remedy and why none fit.
+    /// (ar-12678). The commands the landing adds or deletes stay the ones read against the tip, so a private caller of a
+    /// command main dropped since that commit still counts. Only a suite case red from this head and a later main
+    /// together goes unread here: each passed its own gate, the merge queue runs the public suites on the tree that
+    /// lands, and private main's queue doc job runs on the merge. With no such commit, the refusal says why none fit.
     fn built(&mut self, (base, landed): (&str, &str)) -> Gate<(String, String)> {
         let same = || Ok((base.to_string(), landed.to_string()));
         let at = self.conf.dir.clone();
@@ -584,7 +586,6 @@ impl<'a> Trees<'a> {
             &self.c.head,
             &b,
         )?;
-        self.changed = calls::changed(&at, &b, &landed)?;
         self.conf.say(format!(
             "overlay: no CI build fits {pr} merged with {} ({why}), so the gate checks {pr} merged with {}, the main tests.yml run {id} built it on, against {}",
             cut(base),
@@ -595,7 +596,9 @@ impl<'a> Trees<'a> {
     }
 
     /// The newest of main's last `BUILT_BACK` first-parent commits before BASE, back to the head's merge base, that the
-    /// head's tests.yml run built the head merged with (its fleet-bin.ids are that merged tree's inputs), with the run's id.
+    /// head's tests.yml run built the head merged with (its fleet-bin.ids are that merged tree's inputs) and that has a CI
+    /// build of its own (kept for `core`), with the run's id. One with none is passed over for an older one of the same
+    /// inputs, so the gate never trades this refusal for one at that commit.
     fn ci_base(&self, base: &str) -> Result<(String, String), String> {
         let head = self.c.head.as_str();
         let id = match ci_run(self.conf, head) {
@@ -613,19 +616,35 @@ impl<'a> Trees<'a> {
         let n = BUILT_BACK.to_string();
         let back = git(&["-C", at, "rev-list", "--first-parent", "-n", &n, base])
             .map_err(|e| format!("listing main before {}: {e}", cut(base)))?;
+        let mut skipped = String::new();
         for b in back.lines().skip(1) {
             let (rc, out, _) =
                 run(Command::new("git").args(["-C", at, "merge-tree", "--write-tree", head, b]));
             let tree = out.lines().next().unwrap_or_default();
             if rc == 0 && same_inputs(at, tree, &ids).is_ok() {
-                return Ok((b.to_string(), id));
+                let cargo = format!("{b}:.local/src/fleet/Cargo.toml");
+                if git(&["-C", at, "cat-file", "-e", &cargo]).is_err() {
+                    return Ok((b.to_string(), id));
+                }
+                match self.ci_core(b) {
+                    Ok(ci) => {
+                        self.keep(&ci, b).map_err(|e| format!("{e:?}"))?;
+                        return Ok((b.to_string(), id));
+                    }
+                    Err(why) => {
+                        skipped = format!(
+                            "; {} matched it but has no CI build of its own ({why})",
+                            cut(b)
+                        );
+                    }
+                }
             }
             if git(&["-C", at, "merge-base", "--is-ancestor", b, head]).is_ok() {
                 break;
             }
         }
         Err(format!(
-            "run {id} built the head merged with none of the {BUILT_BACK} main commits before {}",
+            "run {id} built the head merged with none of the {BUILT_BACK} main commits before {} that CI built{skipped}",
             cut(base)
         ))
     }
