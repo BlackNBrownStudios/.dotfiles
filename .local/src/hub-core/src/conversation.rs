@@ -13,9 +13,10 @@ use std::path::Path;
 
 use agent_core::transcript::{str_of, tool_input};
 use fleet_tools::hosts;
+use fleet_tools::outcome_rows::plain_id;
 use fleet_tools::session_outcomes::headless::agy::ExitCode;
 use fleet_tools::session_outcomes::headless::opencode::{self, Message};
-use fleet_tools::session_outcomes::headless::{plain_id, Stores};
+use fleet_tools::session_outcomes::headless::Stores;
 use serde_json::Value;
 
 use crate::session_table;
