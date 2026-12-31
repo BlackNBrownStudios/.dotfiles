@@ -4,6 +4,7 @@ use super::run_out;
 use fleet_base::clock::{local_clock, local_day, now_f64};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// The LOW tail names the user-token callers of the last this many seconds.
 const CALLERS_WINDOW_S: i64 = 600; // mechanism: ten minutes, what one burst of polling spends
@@ -128,17 +129,20 @@ pub(crate) fn wf_bucket(dir: &Path) -> Option<(i64, i64)> {
             }
         }
     }
-    let head = run_out(
-        "timeout",
-        &[
-            "5",
-            "gh",
-            "api",
-            "-i",
-            &format!("repos/{repo}/actions/workflows?per_page=1"),
-        ],
-    )
-    .unwrap_or_default();
+    // gh exits non-zero on the 403 or 429 an empty bucket answers, and its headers are the reading.
+    let mut c = Command::new("timeout");
+    c.args([
+        "5",
+        "gh",
+        "api",
+        "-i",
+        &format!("repos/{repo}/actions/workflows?per_page=1"),
+    ])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null());
+    let head = fleet_base::output(&mut c)
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
     let header = |k: &str| {
         head.lines().rev().find_map(|l| {
             l.trim_end_matches('\r')

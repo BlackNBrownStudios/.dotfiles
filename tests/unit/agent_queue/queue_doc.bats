@@ -90,7 +90,7 @@ native_lease_verbs() {
   local units doc verbs
   # A word fleet-lease dispatches as its own verb (`fleet-lease held` gates agent-mqtt-bar.service) is
   # no lane: only its last arm, cmd_gate, takes a lane name. The verbs are its VERBS const.
-  verbs=$(rust_const VERBS | grep -oE '"[a-z][a-z0-9-]*"' | tr -d '"')
+  verbs=$(sed -n '/^const VERBS: /,/;$/p' "$FL" | grep -oE '"[a-z][a-z0-9-]*"' | tr -d '"')
   [ -n "$verbs" ] || { echo "found no VERBS in fleet-lease"; return 1; }
   units=$(for r in "$PUB" "$PRIV"; do
     git -C "$r" ls-files -z '.config/systemd/user/*.service' | (cd "$r" && xargs -0 cat)

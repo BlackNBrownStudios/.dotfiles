@@ -2,7 +2,7 @@
 //! pinned with numbers here rather than with a hot machine; the rows, gate, textfile, GitHub and fleet
 //! lines each from a fixture. The probes end to end: tests/unit/fleet_assess.bats.
 
-use super::fleet::{busy_line, cap_argv, cap_line, cap_probe, lines};
+use super::fleet::{busy_line, cap_line, cap_probe, cap_target, lines};
 use super::gate::{parse_runs, Gate};
 use super::gh::{budget, callers, callers_report, wf_bucket};
 use super::rows::{blocked_pick, classify, d_threads, pane_of, pick, tmux_env, Pick};
@@ -1101,10 +1101,12 @@ fn cap_probe_reads_units_and_dropins() {
 fn cap_probes_here_only_for_this_host() {
     // ar-7455: a host's local flag does not probe it here; only FLEET_HOST is
     let h = fleet_base::json::parse(r#"{"name":"cachyos-x8664-main","dest":"u@ws","port":22,"agent_cpus":"2-11,18-27","local":true}"#).unwrap();
-    let here = cap_argv(&h, "cachyos-x8664-main");
-    assert_eq!(here[..2], ["bash", "-c"]);
-    let there = cap_argv(&h, "razer-laptop");
-    assert!(there[0] != "bash" && there.contains(&"u@ws".to_string()));
+    assert_eq!(cap_target(&h, "cachyos-x8664-main"), None);
+    let there = cap_target(&h, "razer-laptop");
+    assert_eq!(
+        there,
+        Some(("u@ws".to_string(), vec!["-p".to_string(), "22".to_string()]))
+    );
 }
 
 #[test]

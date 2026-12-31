@@ -106,29 +106,26 @@ pub(crate) fn cap_probe() -> String {
     )
 }
 
-/// The argv that probes cap host `h`: here when it is FLEET_HOST (a row's `local` flag is the same on
-/// every machine, so it never means here), else over ssh.
-pub(crate) fn cap_argv(h: &Value, me: &str) -> Vec<String> {
-    let cmd = ["bash".to_string(), "-c".into(), cap_probe()];
-    if h.at("name").text() == me {
-        return cmd.into();
-    }
-    let opts = ["-p".to_string(), h.at("port").text()];
-    crate::host_ssh::ssh_argv(
-        &h.at("dest").text(),
-        &opts,
-        &cmd,
-        &crate::host_ssh::Env::from_env(),
-    )
+/// Where cap host `h` is probed: None here, when it is FLEET_HOST (a row's `local` flag is the same on
+/// every machine, so it never means here), else its ssh dest and options.
+pub(crate) fn cap_target(h: &Value, me: &str) -> Option<(String, Vec<String>)> {
+    (h.at("name").text() != me).then(|| {
+        (
+            h.at("dest").text(),
+            vec!["-p".to_string(), h.at("port").text()],
+        )
+    })
 }
 
-/// A host's probe lines, None when it cannot be read (ssh bounds a silent host).
+/// A host's probe lines, None when it cannot be read (ssh bounds a silent host, and host_ssh skips
+/// one that ran past its deadline earlier in the run).
 fn cap_units(h: &Value) -> Option<String> {
-    let argv = cap_argv(h, &crate::hosts::this_host());
-    let mut c = Command::new(&argv[0]);
-    c.args(&argv[1..])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let cmd = ["bash".to_string(), "-c".into(), cap_probe()];
+    if let Some((dest, opts)) = cap_target(h, &crate::hosts::this_host()) {
+        return crate::host_ssh::ssh_out(&dest, &opts, &cmd, &crate::host_ssh::Env::from_env());
+    }
+    let mut c = Command::new(&cmd[0]);
+    c.args(&cmd[1..]).stdin(Stdio::null()).stderr(Stdio::null());
     let o = fleet_base::output(&mut c)
         .ok()
         .filter(|o| o.status.success())?;
