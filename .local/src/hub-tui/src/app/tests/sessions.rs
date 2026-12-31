@@ -579,7 +579,9 @@ fn a_scrolled_detail_stays_put_until_a_confirm_is_armed_and_a_close_drops_the_se
     screen(&mut a, 140, 7);
     assert_eq!(a.scroll, read_to, "a sort is not a move");
     a.handle(key('x'));
-    assert!(screen(&mut a, 140, 7).contains("It will"));
+    assert!(screen(&mut a, 140, 7).contains("This will"));
+    // Esc leaves the confirm for the menu's list, a second Esc closes the menu.
+    a.handle(k(KeyCode::Esc));
     a.handle(k(KeyCode::Esc));
     a.handle(k(KeyCode::Enter));
     assert!(!a.controls.open);
@@ -597,7 +599,7 @@ fn the_status_line_stays_above_the_detail_so_a_confirm_is_on_screen() {
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     a.handle(key('x'));
     let s = screen(&mut a, 140, 7);
-    assert!(s.contains("It will") && s.contains("DETAIL"), "{s}");
+    assert!(s.contains("This will") && s.contains("DETAIL"), "{s}");
 }
 
 #[test]
@@ -923,10 +925,12 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
     a.handle(key('m'));
     assert!(fake.0.lock().unwrap().is_empty(), "nothing runs before y");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
+    assert!(fake.0.lock().unwrap().is_empty(), "nothing runs before y");
     a.handle(key('y'));
     assert_eq!(
         a.controls.running.as_deref(),
-        Some("move lab/dotfiles-agent-3:2")
+        Some("move to account lab/dotfiles-agent-3:2")
     );
     // The worker sends Acted when the action ends: wait for that message, not a timer.
     loop {
@@ -940,7 +944,7 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
     }
     assert_eq!(
         a.controls.said,
-        Some(Ok("move lab/dotfiles-agent-3:2: done".into()))
+        Some(Ok("move to account lab/dotfiles-agent-3:2: done".into()))
     );
     let ran = fake.0.lock().unwrap().clone();
     assert!(
