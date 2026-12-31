@@ -993,8 +993,8 @@ mod tests {
         git(&wt, &["commit", "-q", "-m", "m"]);
         git(&wt, &["checkout", "-q", "feat"]);
         let dir = wt.to_str().unwrap();
-        let blob = git(dir, &["rev-parse", "main:a"]).unwrap();
-        let gd = git(dir, &["rev-parse", "--absolute-git-dir"]).unwrap();
+        let blob = git(dir, &["rev-parse", "main:a"]);
+        let gd = git(dir, &["rev-parse", "--absolute-git-dir"]);
         std::fs::remove_file(
             Path::new(&gd)
                 .join("objects")
