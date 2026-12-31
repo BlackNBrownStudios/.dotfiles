@@ -199,7 +199,7 @@ pub struct OAuth {
 }
 
 /// What a session may do. A viewer reads (GET and HEAD) and signs out; every other request is a
-/// 403 (main.rs `reads_only`). A login on both lists is `Full`.
+/// 403 (access.rs `reads_only`). A login on both lists is `Full`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Full,
@@ -266,7 +266,7 @@ impl OAuth {
     }
 
     /// The role of `login`: `Full` on `AGENT_WEB_ALLOWED_USERS`, else `Viewer` on
-    /// `AGENT_WEB_VIEWERS`, else None (refused). Read on every request (main.rs `session`), never
+    /// `AGENT_WEB_VIEWERS`, else None (refused). Read on every request (access.rs `session`), never
     /// stored with a session, so a list change applies to sessions already open.
     pub fn role(&self, login: &str) -> Option<Role> {
         let on = |list: &[String]| list.iter().any(|a| a.eq_ignore_ascii_case(login));
@@ -430,16 +430,18 @@ impl Sessions {
 
     /// Ends the browser's sign-in on every host: the session `id`, the front session it was
     /// handed out from, and every other session handed out from that one.
-    pub fn revoke(&self, id: &str) {
+    /// An error when the change could not be saved: the sessions are gone from memory, but the file
+    /// still lists them and they sign in again after a restart.
+    pub fn revoke(&self, id: &str) -> Result<()> {
         let mut map = self.held();
         let Some(root) = map
             .get(id)
             .map(|e| e.from.clone().unwrap_or_else(|| id.to_string()))
         else {
-            return;
+            return Ok(());
         };
         map.retain(|k, e| *k != root && e.from.as_deref() != Some(root.as_str()));
-        let _ = self.save(&map);
+        self.save(&map)
     }
 
     /// The map, even after a request panicked holding it: each change to it is one insert, retain
@@ -557,10 +559,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
         let s = Sessions::at(dir.join("sessions.json"));
         let front = s.create("alice").unwrap();
-        s.map.lock().unwrap().get_mut(&front).unwrap().expires = now() + 5;
+        let expires = now() + 5;
+        s.map.lock().unwrap().get_mut(&front).unwrap().expires = expires;
         let ops = s.create_from("alice", Some(&front)).unwrap();
-        assert_eq!(s.map.lock().unwrap()[&ops].expires, now() + 5);
-        s.revoke(&front);
+        assert_eq!(s.map.lock().unwrap()[&ops].expires, expires);
+        s.revoke(&front).unwrap();
         assert!(s.create_from("alice", Some(&front)).is_err());
         let _ = fs::remove_dir_all(dir);
     }
@@ -574,7 +577,7 @@ mod tests {
         let work = s.create_from("alice", Some(&front)).unwrap();
         let phone = s.create("alice").unwrap();
         let phone_ops = s.create_from("alice", Some(&phone)).unwrap();
-        s.revoke(&ops);
+        s.revoke(&ops).unwrap();
         for gone in [&front, &ops, &work] {
             assert_eq!(s.user(gone), None);
         }
@@ -582,8 +585,21 @@ mod tests {
         for kept in [&phone, &phone_ops] {
             assert_eq!(s.user(kept).as_deref(), Some("alice"));
         }
-        s.revoke(&phone);
+        s.revoke(&phone).unwrap();
         assert_eq!(s.user(&phone_ops), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_sign_out_that_cannot_be_saved_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
+        let file = dir.join("sessions.json");
+        let s = Sessions::at(file.clone());
+        let id = s.create("alice").unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir_all(file.join("held")).unwrap();
+        assert!(s.revoke(&id).is_err());
+        assert_eq!(s.user(&id), None, "gone from memory all the same");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -734,7 +750,7 @@ mod tests {
         reloaded.map.lock().unwrap().get_mut(&id).unwrap().expires = 1;
         assert_eq!(reloaded.user(&id), None);
 
-        s.revoke(&id);
+        s.revoke(&id).unwrap();
         assert_eq!(s.user(&id), None);
         let _ = fs::remove_dir_all(dir);
     }

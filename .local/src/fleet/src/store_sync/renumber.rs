@@ -8,9 +8,9 @@ use std::process::{Command, Stdio};
 
 use super::feed::args;
 use super::Ctx;
-use crate::ere::Ere;
-use crate::json::Value;
-use crate::queue::planfollow::{follow, Rows};
+use crate::queue::planfollow::{follow, store_plans, Rows};
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 
 /// The verbs this module answers, `None` for any other.
 pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
@@ -31,7 +31,7 @@ struct Here {
 impl Here {
     fn find() -> Here {
         // Under systemd the login PATH is absent, as for notify.
-        let home = format!("{}/.local/bin/agent-queue", crate::var("HOME"));
+        let home = format!("{}/.local/bin/agent-queue", fleet_base::var("HOME"));
         let aq = crate::which("agent-queue").unwrap_or_else(|| home.into());
         let queue = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
         Here {
@@ -259,7 +259,7 @@ fn follow_renumbered(ctx: &Ctx, here: &Here, merges: &[&str]) -> i32 {
                 let words = [
                     "rehome", x, "--from", p, "--board", p, "--to", y, "--slug", slug,
                 ];
-                let said = crate::output(Command::new(aq).args(words).stdin(Stdio::null()));
+                let said = fleet_base::output(Command::new(aq).args(words).stdin(Stdio::null()));
                 let said = said
                     .map(|o| [o.stdout, o.stderr].concat())
                     .unwrap_or_default();
@@ -292,9 +292,13 @@ fn active(aq: &Path) -> Option<Vec<Value>> {
     c.args(["list", "--json", "--state", "active"])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let o = crate::output(&mut c).ok().filter(|o| o.status.success())?;
+    let o = fleet_base::output(&mut c)
+        .ok()
+        .filter(|o| o.status.success())?;
     let text = String::from_utf8_lossy(&o.stdout);
-    let items: Result<Vec<_>, _> = crate::json::stream(&text).map(|v| v.map(|v| v.0)).collect();
+    let items: Result<Vec<_>, _> = fleet_base::json::stream(&text)
+        .map(|v| v.map(|v| v.0))
+        .collect();
     items
         .ok()
         .filter(|v| v.iter().all(|i| matches!(i, Value::Obj(_))))
@@ -372,7 +376,7 @@ fn follow_plans(ctx: &Ctx, store: &Path, r: &Moved, short: &str) -> i32 {
     let (rc, said) = if !store.is_dir() {
         (2, Vec::new())
     } else {
-        let files = plan_files(store, &r.epics, x, y);
+        let files = store_plans(store, x, y, &r.epics).unwrap_or_default();
         let (ours, theirs) = (
             format!("{}\n{}", r.ours, r.mine),
             format!("{}\n{}", r.theirs, r.other),
@@ -415,28 +419,6 @@ fn follow_plans(ctx: &Ctx, store: &Path, r: &Moved, short: &str) -> i32 {
     0
 }
 
-/// The plans named `<epic>.md`, and those whose text holds `<!-- row:<old> -->` or the new id's mark (a plan an
-/// earlier run already moved says this side's row has its line), sorted.
-fn plan_files(store: &Path, epics: &str, old: &str, new: &str) -> Vec<String> {
-    let mut all = Vec::new();
-    let _ = crate::session_outcomes::reads::walk(store, &|n| n.ends_with(".md"), &mut all);
-    let names: Vec<String> = epics
-        .split_whitespace()
-        .map(|e| format!("{e}.md"))
-        .collect();
-    let named = |f: &Path| {
-        f.file_name()
-            .is_some_and(|n| names.iter().any(|e| n.to_str() == Some(e)))
-    };
-    let marks = [format!("<!-- row:{old} -->"), format!("<!-- row:{new} -->")];
-    let marked = |f: &Path| marks.iter().any(|m| super::read(f).contains(m.as_str()));
-    let kept = all.iter().filter(|f| named(f) || marked(f));
-    let mut out: Vec<String> = kept.map(|f| f.to_string_lossy().into_owned()).collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
 /// follow_renumbered over each merge on HEAD's first-parent line since the last sync read (`renumber-seen`), so a
 /// merge made by hand in the store is followed too; the notes store alone. A first run, or a seen commit HEAD no
 /// longer holds, only records HEAD; a follow that failed records nothing, so the next sync tries again.
@@ -474,7 +456,7 @@ fn follow_merges(ctx: &Ctx, here: &Here) -> i32 {
 mod tests {
     use super::super::feed::tests::{commit, git};
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const SHEET: &str = "lab/projects/area/proj/README.md";
 
@@ -522,7 +504,7 @@ mod tests {
             "other",
         ]
         .map(String::from);
-        let _ = crate::output(Command::new("git").args(merge));
+        let _ = fleet_base::output(Command::new("git").args(merge));
         let both = "- [ ] epic(fix the sync) #plan/sync-fix <!-- id:ab-2 -->\n  Phase 2 of the plan x.md: go\n- [ ] other host row <!-- id:ab-1 -->\n";
         write(&st.join(SHEET), &sheet(both));
         commit(&st, "merge")
@@ -561,7 +543,7 @@ mod tests {
             mine: "-".into(),
             other: "-".into(),
         };
-        let items = crate::json::values(
+        let items = fleet_base::json::values(
             r#"{"slug":"a","after":"zz ab-1"} {"slug":"b","after":"ab-10"} {"slug":"c","after":"ab-1"}"#,
         );
         waits_on(&c, &r, &items);
@@ -570,7 +552,7 @@ mod tests {
             log.contains("p:ab-1 is now ab-2, and a c waits after ab-1;"),
             "{log}"
         );
-        let own = crate::json::values(r#"{"slug":"ab-1"} {"slug":"c","after":"ab-1"}"#);
+        let own = fleet_base::json::values(r#"{"slug":"ab-1"} {"slug":"c","after":"ab-1"}"#);
         std::fs::remove_file(c.sync_dir.join("sync.log")).unwrap();
         waits_on(&c, &r, &own);
         assert!(!c.sync_dir.join("sync.log").exists());
@@ -588,7 +570,7 @@ mod tests {
             mine: "-".into(),
             other: "-".into(),
         };
-        let items = crate::json::values(
+        let items = fleet_base::json::values(
             r#"{"slug":"a","row":"p:AB-1","title":"fix sync"} {"slug":"b","from":"board:p:ab-1","title":"host row"} {"slug":"c","row":"p:ab-3","title":"fix sync"}"#,
         );
         assert_eq!(followers(&items, &r), vec!["a"]);
@@ -632,7 +614,7 @@ mod tests {
         );
         write(&plans.join("p/other.md"), "# Other\n");
         assert_eq!(
-            plan_files(&plans, "sync-fix", "ab-1", "ab-2"),
+            store_plans(&plans, "ab-1", "ab-2", "sync-fix").unwrap(),
             vec![plans.join("p/sync-fix.md").display().to_string()]
         );
         let here = Here { aq: None, plans };

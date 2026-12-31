@@ -160,5 +160,3 @@ function setProj(r, field) {
   const key = `${r.profile}/${r.name}`;
   return { a: (v) => `data-pp="${esc(key)}" data-pf="${field}"${v == null ? "" : ` data-pv="${esc(v)}"`}`, pend: (v) => projPend(key, field, v) };
 }
-// A project's row: its name over its profile, then the cells.
-const setProjRow = (r, cells) => setRowOf(`p:${r.profile}/${r.name}`, r.name, r.profile, cells);

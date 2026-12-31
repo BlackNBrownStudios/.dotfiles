@@ -197,6 +197,13 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   (( on < exit && exit < respawn && respawn < off ))
 }
 
+# on_lan: getent answers hp-victus with the home address the command-center env holds, so the launch env exports telemetry.
+on_lan() {
+  mkdir -p "$HOME/.config/command-center"
+  echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
+  printf '#!/usr/bin/env bash\necho "10.0.0.9        STREAM hp-victus.lan"\n' > "$SANDBOX/bin/getent"; chmod +x "$SANDBOX/bin/getent"
+}
+
 @test "a respawned pane claude keeps its queue item and the launch env, and drops a parent Claude session's identity" {
   # The pane ran no rc file: fleet-dispatch's launch line carried these, and a respawn without them
   # exports no cost and loses the item.
@@ -205,7 +212,7 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   mkdir -p "$HOME/.config/shared-hooks"
   ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/getent"; chmod +x "$SANDBOX/bin/getent"
+  on_lan
   run "$ACCT" move agent-2 --server lab
   assert_success
   run tmux_calls
@@ -221,7 +228,7 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   mkdir -p "$HOME/.config/shared-hooks"
   ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/getent"; chmod +x "$SANDBOX/bin/getent"
+  on_lan
   run "$ACCT" park agent-2 --server lab
   assert_success
   run cat "$(PARKED_LEDGER agent-2)"
@@ -628,13 +635,13 @@ item_header() { sed -n "/^---$/q; s/^$2: //p" "$HOME/.agent/queue/running/202611
 
   session lab gate %11 400 401 shell ""
   proc 402 401 ""
-  printf '/bin/zsh\0-c\0source /s/shell-snapshots/x.sh && eval '"'"'scripts/test/ci-gate.sh --pr 9'"'"'\0' > "$CLAUDE_ACCT_PROC/402/cmdline"
+  printf '/bin/zsh\0-c\0source /s/shell-snapshots/x.sh && eval '"'"'scripts/test/suite.sh --pr 9'"'"'\0' > "$CLAUDE_ACCT_PROC/402/cmdline"
   : > "$FIX/calls.log"
   run "$ACCT" park gate --server lab --stop-shells
   assert_failure
-  assert_output --partial 'claude-acct: park gate: a local gate or suite is running (402: scripts/test/ci-gate.sh --pr 9'
+  assert_output --partial 'claude-acct: park gate: a local gate or suite is running (402: scripts/test/suite.sh --pr 9'
   assert_output --partial 'stopping it throws the run away, so park it once the run ends'
-  assert_output --partial 'shell 402  scripts/test/ci-gate.sh'
+  assert_output --partial 'shell 402  scripts/test/suite.sh'
   [ ! -e "$(PARKED_LEDGER gate)" ]
   run tmux_calls
   refute_output --partial 'send-keys'

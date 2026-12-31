@@ -484,7 +484,7 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
             .map(|r| r.what.text()),
         Some("dream")
     );
-    // Esc shuts the row first, then clears a view, then is no longer the tab's.
+    // Esc shuts the row first, then clears a view, then is not the tab's.
     a.handle(esc());
     assert!(!a.av.open);
     a.handle(key('f'));
@@ -628,7 +628,7 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
         (rows(&a), a.tv.table.view.q.as_str()),
         ((Tab::Tasks, true, true, None), "id:=ar-1")
     );
-    // A row's link (links::Link::tab_args, `tasks id:=<id>`) is Tasks searched to it, on the
+    // A row's link (links::Kind::Row, `projects rows/<id>`) is Tasks searched to it, on the
     // default chip, which lists an open epic it names (hub-core `Row::PIN`).
     a.tv.table.view.state = "epics".into();
     a.go(Tab::Home);
@@ -646,6 +646,12 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
     assert_eq!(
         (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
         ("tree", "tag:=of/ar-2")
+    );
+    // `hub tab 'projects rows/<id>'`, the row's page address, opens the same search.
+    a.handle(Msg::Tab(Tab::Projects, Some("rows/ar-3".into())));
+    assert_eq!(
+        (rows(&a), a.tv.table.view.q.as_str()),
+        ((Tab::Tasks, true, true, None), "id:=ar-3")
     );
     a.handle(Msg::Tab(Tab::Tasks, Some("open".into())));
     assert_eq!(
@@ -779,7 +785,7 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
         "CI MACHINES (",
         "+ 3 jobs running",
         "WAITING FOR A RUNNER (",
-        "Local Unity: ",
+        "Local Unity ",
         "PIPELINES",
         "Enter opens",
     ]
@@ -873,7 +879,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let (t, q) = crate::tabreq::parse("infra machines").unwrap();
     a.handle(Msg::Tab(t, q));
     assert_eq!(a.infra_inner, "machines");
-    // The old CI inner tab's words land on Runners; each new inner tab's name opens it.
+    // The `ci` words land on Runners; each new inner tab's name opens it.
     for (req, inner) in [
         ("infra ci", "runners"),
         ("ci", "runners"),
@@ -1184,7 +1190,7 @@ fn only_a_run_starting_or_ending_wakes_the_jobs_page() {
 }
 
 /// agentctl's dir and each job dir are watched flat: a job's own tree (an opencode lane's
-/// sandbox) took one inotify watch per dir in it (ar-8903). A job dir made later is watched too.
+/// sandbox) takes one inotify watch per dir in it. A job dir made later is watched too.
 #[test]
 fn the_jobs_watch_stops_at_each_job_dir() {
     use notify::event::{CreateKind, EventKind};
@@ -1318,7 +1324,7 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
 }
 
 /// Tab and Shift-Tab step every tab in layout order but Daily: from Projects, Tab opens Tasks,
-/// then Flow (the Agents root is gone); Alerts leads Ops, so Tab from Settings opens Alerts, then
+/// then Flow; Alerts leads Ops, so Tab from Settings opens Alerts, then
 /// Infra. The retired `agents` and `ops` names open the Overview, where their cards are now.
 #[test]
 fn tab_steps_the_layout_and_the_retired_roots_open_the_overview() {
@@ -1339,7 +1345,7 @@ fn tab_steps_the_layout_and_the_retired_roots_open_the_overview() {
 }
 
 /// The tab bar's clock reads the App's pinned instant, not the wall clock: a test pins it, so
-/// two renders of one screen match even when a minute turns between them (ar-10381).
+/// two renders of one screen match even when a minute turns between them.
 #[test]
 fn renders_read_the_pinned_clock() {
     let mut a = app(Tab::Home);

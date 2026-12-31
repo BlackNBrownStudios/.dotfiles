@@ -86,7 +86,7 @@ pub fn main() -> ! {
         Ok((_, run, skip)) => std::process::exit(run(&args[skip..])),
         Err(usage) => {
             eprintln!("{usage}");
-            std::process::exit(crate::EX_USAGE)
+            std::process::exit(fleet_base::EX_USAGE)
         }
     }
 }

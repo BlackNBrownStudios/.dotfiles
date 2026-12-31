@@ -76,17 +76,9 @@ impl MachineOpts {
     }
 }
 
-/// List `name`'s place in `MACHINE_TABLES`.
-fn at(name: &str) -> usize {
-    MACHINE_TABLES
-        .iter()
-        .position(|(n, _)| *n == name)
-        .unwrap_or_default()
-}
-
 /// List `name`'s rows under its view, cut to the page its keys ask for when the surface pages.
 fn view<'r, R: table::Row>(rows: &'r [R], name: &str, o: &MachineOpts) -> (Vec<&'r R>, Summary) {
-    let i = at(name);
+    let i = table::place(&MACHINE_TABLES, name);
     let (mut shown, mut t) = o.views[i].summary(rows);
     if let Some(pages) = &o.pages {
         let per = crate::layout::page_rows(&format!("infra/{name}"));
@@ -97,7 +89,7 @@ fn view<'r, R: table::Row>(rows: &'r [R], name: &str, o: &MachineOpts) -> (Vec<&
 
 /// List `name` as its section: one table under its keys and id.
 fn list(name: &'static str, t: Table) -> Section {
-    let i = at(name);
+    let i = table::place(&MACHINE_TABLES, name);
     Section {
         id: name,
         head: None,
@@ -531,9 +523,7 @@ fn recent(rows: &[RecentJob], o: &MachineOpts, now: i64) -> Section {
             let (word, tone) = match j.result.as_str() {
                 "" => ("running", Tone::Dim),
                 "success" => ("success", Tone::Ok),
-                s @ ("failure" | "timed_out" | "startup_failure" | "action_required") => {
-                    (s, Tone::Bad)
-                }
+                s if agent_core::ci::failed(s) => (s, Tone::Bad),
                 s @ ("cancelled" | "stale") => (s, Tone::Warn),
                 s => (s, Tone::Dim),
             };

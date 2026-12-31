@@ -3,6 +3,7 @@
 //!   boot-cause sample          write the power and load sample the next boot reads (boot-cause-sample.timer)
 //!   boot-cause record          classify how the previous boot ended, append it to the record (boot-cause-record.service)
 //!   boot-cause last [--json]   the newest record: cause, evidence, the last log, what could not be checked
+//!   boot-cause tctl            the CPU temperature now, in C to one decimal, or - with no sensor (fleet-assess's read_tctl)
 //!
 //! A hard power loss leaves nothing on the dead host: the journal just stops. So the cause is built
 //! from what survives, in this order: a pstore dump or a kernel fault in the last kernel log, the last
@@ -25,14 +26,15 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 const USAGE: &str = "boot-cause - every boot leaves a recorded cause for how the boot before it ended.
 
   boot-cause sample          write the power and load sample the next boot reads (boot-cause-sample.timer)
   boot-cause record          classify how the previous boot ended, append it to the record (boot-cause-record.service)
   boot-cause last [--json]   the newest record: cause, evidence, the last log, what could not be checked
+  boot-cause tctl            the CPU temperature now, in C to one decimal, or - with no sensor (fleet-assess's read_tctl)
 ";
 
 /// The usage exit, as the bash had it.
@@ -103,7 +105,7 @@ impl Cfg {
         let state = crate::env_set("BOOT_CAUSE_STATE").map_or_else(
             || {
                 let base = crate::env_set("XDG_STATE_HOME")
-                    .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")));
+                    .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
                 PathBuf::from(base).join("boot-cause")
             },
             PathBuf::from,
@@ -115,8 +117,8 @@ impl Cfg {
             state,
             pstore: path("BOOT_CAUSE_PSTORE", "/var/lib/systemd/pstore"),
             power: path("BOOT_CAUSE_POWER", "/sys/class/power_supply"),
-            thermal: path("BOOT_CAUSE_THERMAL", "/sys/class/thermal"),
-            hwmon: path("BOOT_CAUSE_HWMON", "/sys/class/hwmon"),
+            thermal: sensor_root("BOOT_CAUSE_THERMAL", "/sys/class/thermal"),
+            hwmon: sensor_root("BOOT_CAUSE_HWMON", "/sys/class/hwmon"),
             boot_id: crate::env_set("BOOT_CAUSE_BOOT_ID")
                 .unwrap_or_else(|| cat(Path::new("/proc/sys/kernel/random/boot_id"))),
         })
@@ -127,7 +129,19 @@ impl Cfg {
     }
 }
 
+/// A sysfs root the temperature is read under; a test points it at a fixture tree.
+fn sensor_root(key: &str, default: &str) -> PathBuf {
+    PathBuf::from(crate::var_or(key, default))
+}
+
 pub fn cli(args: &[String]) -> i32 {
+    // tctl reads sysfs only, so it needs none of the record's store or state paths.
+    if args.first().map(String::as_str) == Some("tctl") {
+        let hwmon = sensor_root("BOOT_CAUSE_HWMON", "/sys/class/hwmon");
+        let thermal = sensor_root("BOOT_CAUSE_THERMAL", "/sys/class/thermal");
+        println!("{}", read_tctl(&hwmon, &thermal));
+        return 0;
+    }
     let cfg = match Cfg::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -163,7 +177,7 @@ fn cat(p: &Path) -> String {
 
 /// A program's stdout as `$(...)` keeps it, and its exit code.
 fn run(cmd: &mut Command) -> (i32, String) {
-    let (rc, out) = crate::code_and_out(cmd);
+    let (rc, out) = fleet_base::code_and_out(cmd);
     (rc, out.trim_end_matches('\n').to_string())
 }
 
@@ -206,11 +220,11 @@ fn glob(dir: &Path, prefix: &str) -> Vec<PathBuf> {
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n.starts_with(prefix) && !n.starts_with('.'))
         .collect();
-    names.sort_by(|a, b| crate::ere::collate(a, b));
+    names.sort_by(|a, b| fleet_base::ere::collate(a, b));
     names.into_iter().map(|n| dir.join(n)).collect()
 }
 
-/// cpu-temp.sh's `read_tctl`: Tctl from the k10temp hwmon (AMD), else the hottest thermal zone,
+/// The one CPU temperature reader (`boot-cause tctl`, which cpu-temp.sh's `read_tctl` runs): Tctl from the k10temp hwmon (AMD), else the hottest thermal zone,
 /// else `-`, in C to one decimal. An AMD desktop has no thermal zones, only hwmon. A zone that answers
 /// a read with EINVAL reads as empty, and some ACPI zones report a negative sentinel: both are skipped.
 fn read_tctl(hwmon: &Path, thermal: &Path) -> String {
@@ -364,7 +378,7 @@ fn cmd_sample(c: &Cfg) -> Result<(), String> {
         None => Value::Null,
     };
     let line = Value::obj(vec![
-        ("epoch", Value::Num(crate::clock::now() as f64)),
+        ("epoch", Value::Num(fleet_base::clock::now() as f64)),
         ("boot_id", json::text(&c.boot_id)),
         ("ac_online", ac),
         ("battery_pct", bat),
@@ -394,9 +408,7 @@ fn cmd_sample(c: &Cfg) -> Result<(), String> {
     let log = c.state.join("samples.log");
     let old = fs::read_to_string(&log).unwrap_or_default();
     let body = format!("{}{line}\n", tail(&old, SAMPLE_KEEP - 1));
-    let tmp = c.state.join("samples.log.tmp");
-    fs::write(&tmp, body)
-        .and_then(|()| fs::rename(&tmp, &log))
+    agent_core::files::replace(&log, body)
         .map_err(|e| format!("cannot write {}: {e}", log.display()))
 }
 
@@ -774,7 +786,7 @@ fn diagnose_unclean(c: &Cfg, rec: &str, f: &mut Found, log: Option<&str>, boot: 
     let sample = f.sample.clone().unwrap_or(Value::Null);
     f.evidence.push(format!(
         "journal stopped at {} with no shutdown target; {} min before this boot",
-        crate::clock::local_zoned(f.last_epoch),
+        fleet_base::clock::local_zoned(f.last_epoch),
         f.gap_s / 60
     ));
     let kern = journal(&["-k", "-n", KERN_LINES, "-o", "cat"]).1;
@@ -805,7 +817,7 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
         println!("boot-cause: this boot is already recorded");
         return Ok(());
     }
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let boot_text = boot_epoch_text();
     let boot: i64 = boot_text.trim().parse().unwrap_or(0);
     let mut f = Found::default();
@@ -903,7 +915,7 @@ fn utc_stamp(v: &Value) -> Result<String, String> {
     let t = v
         .as_f64()
         .ok_or("strftime/1 requires parsed datetime inputs")?;
-    Ok(crate::clock::utc_iso(t.floor() as i64)[..19].replacen('T', " ", 1))
+    Ok(fleet_base::clock::utc_iso(t.floor() as i64)[..19].replacen('T', " ", 1))
 }
 
 /// jq's `"text" + v`: a string joins, null adds nothing, anything else is an error.
@@ -988,7 +1000,7 @@ fn cmd_last(c: &Cfg, flag: Option<&str>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn the_throttle_point_default_comes_from_cpu_temp_sh() {

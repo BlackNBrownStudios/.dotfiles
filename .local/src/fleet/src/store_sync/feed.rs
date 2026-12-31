@@ -10,8 +10,8 @@ use std::io::Write;
 use std::path::Path;
 
 use super::Ctx;
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 
 /// Lines kept: about two days of moves and ledger lines (1000-1400 moves, 600 triage and 3400 dispatch-step ledger
 /// lines a day, 2026-12-17); trimmed once the feed is twice this.
@@ -24,8 +24,12 @@ pub fn run(ctx: &Ctx, verb: &str, _args: &[&str]) -> Option<i32> {
     }
     if let (true, Some(base)) = (ctx.name == "agent", crate::env_set("SYNC_BASE")) {
         // This machine's chain record, which the lease holder's import fills with its workers' lines.
-        let record = crate::env_set("PULLED_RECORD")
-            .unwrap_or_else(|| format!("{}/.local/state/notes/ingest.jsonl", crate::var("HOME")));
+        let record = crate::env_set("PULLED_RECORD").unwrap_or_else(|| {
+            format!(
+                "{}/.local/state/notes/ingest.jsonl",
+                fleet_base::var("HOME")
+            )
+        });
         let head = ctx.text(&["rev-parse", "HEAD"], None);
         if let Some(head) = head.filter(|h| *h != base) {
             let ts = stamp();
@@ -40,8 +44,8 @@ pub fn run(ctx: &Ctx, verb: &str, _args: &[&str]) -> Option<i32> {
 /// The pull's stamp, `2026-12-30T08:00:00.123456000-08:00`: microseconds, so two pulls in one second still
 /// order after a reader's cursor.
 fn stamp() -> String {
-    let n = crate::clock::nanos();
-    let is = crate::clock::local_is((n / 1_000_000_000) as i64);
+    let n = fleet_base::clock::nanos();
+    let is = fleet_base::clock::local_is((n / 1_000_000_000) as i64);
     let (at, zone) = is.split_at(19.min(is.len()));
     format!("{at}.{:06}000{zone}", (n / 1000) % 1_000_000)
 }
@@ -164,7 +168,7 @@ fn not_held<'a>(pairs: Vec<(&'a str, &'a str)>, record: &Path) -> Vec<(&'a str, 
 /// A ledger line as the feed writes it, its why saying who pulled it from where and its own stamp; none for a line
 /// that is not an object or whose why is not text (jq's error on that line).
 fn stamped(host: &str, line: &str, ts: &str) -> Option<String> {
-    let mut v = crate::json::parse(line).filter(|v| matches!(v, Value::Obj(_)))?;
+    let mut v = fleet_base::json::parse(line).filter(|v| matches!(v, Value::Obj(_)))?;
     let why = match v.get("why") {
         None | Some(Value::Null | Value::Bool(false)) => String::new(),
         Some(Value::Str(s)) if s.is_empty() => String::new(),
@@ -223,11 +227,11 @@ fn path_state(p: &str) -> Option<&'static str> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::process::Command;
 
     pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
-        let o = crate::output(Command::new("git").arg("-C").arg(dir).args(args)).unwrap();
+        let o = fleet_base::output(Command::new("git").arg("-C").arg(dir).args(args)).unwrap();
         assert!(
             o.status.success(),
             "git {args:?}: {}",

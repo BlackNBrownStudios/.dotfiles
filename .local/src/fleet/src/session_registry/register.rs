@@ -1,4 +1,4 @@
-//! `sessions register`, the Stop hook (stop-post.d/80-session-register.cmd): upsert this session's
+//! The Stop hook's register step (`sessions stop`, fleet stop_hook): upsert this session's
 //! line in `{project}/sessions.jsonl` of the sessions store, the registry every other verb reads.
 //!
 //! A session is registered when it edited, ran interactive, left its tree dirty or ran under
@@ -7,14 +7,13 @@
 //! unparseable one too), and renames a rewrite made beside the registry over it under its lock, so
 //! a failed write leaves the registry as it was (ar-2779). It always exits 0: a Stop is never held.
 
-use super::Env;
-use crate::json::{self, Value};
+use super::{file, Env};
 use crate::store::text::cut;
 use agent_core::files::{self, Mode};
 use agent_core::forge::remote::git;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -31,15 +30,11 @@ const USAGE_KEYS: [&str; 7] = [
 /// How long a Stop waits on another writer's registry lock before writing anyway, as `flock -w 10` did.
 const LOCK_SECS: u64 = 10; // mechanism: the bash hook's wait, unmeasured
 
-pub(super) fn register(env: &Env) -> i32 {
-    let mut payload = String::new();
-    if !std::io::stdin().is_terminal() {
-        let _ = std::io::stdin().read_to_string(&mut payload);
-    }
-    if let Some(hook) = Hook::from_env(&payload) {
+/// Register the session the Stop payload names; the Stop hook (`sessions stop`) calls it each Stop.
+pub(super) fn register(env: &Env, payload: &str) {
+    if let Some(hook) = Hook::from_env(payload) {
         hook.register(&env.root, agent_core::now());
     }
-    0
 }
 
 /// One Stop's facts: the payload's, the environment's and the usage reader's.
@@ -150,31 +145,30 @@ impl Hook {
                 row.put(k, u.at(k).clone());
             }
         }
-        self.upsert(&root.join(&project), &row)
+        self.upsert(&file::of(root, &project), &row)
     }
 
     /// Under the registry's lock: the lines that stay, then `row`, written whole.
-    fn upsert(&self, reg_dir: &Path, row: &Value) -> Option<()> {
-        fs::create_dir_all(reg_dir).ok()?;
-        let reg = reg_dir.join("sessions.jsonl");
+    fn upsert(&self, reg: &Path, row: &Value) -> Option<()> {
+        fs::create_dir_all(reg.parent()?).ok()?;
         let lock = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(files::with_suffix(&reg, ".lock"))
+            .open(files::with_suffix(reg, ".lock"))
             .ok()?;
         let _held = files::flock_within(lock, Mode::Exclusive, LOCK_SECS);
         let mut body = match reg.is_file() {
-            true => kept(&fs::read(&reg).ok()?, &self.sid, &self.host),
+            true => kept(&fs::read(reg).ok()?, &self.sid, &self.host),
             false => Vec::new(),
         };
         body.extend_from_slice(format!("{}\n", row.to_json()).as_bytes());
-        files::replace(&reg, body).ok()
+        files::replace(reg, body).ok()
     }
 }
 
 /// `agent-usage session <sid> --json` when it answers with an object.
 fn agent_usage(sid: &str) -> Option<Value> {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("agent-usage")
             .args(["session", sid, "--json"])
             .stdin(Stdio::null())
@@ -195,8 +189,7 @@ fn prior_project(root: &Path, sid: &str, project: &str) -> Option<String> {
         .collect();
     names.sort();
     names.into_iter().find(|n| {
-        fs::read(root.join(n).join("sessions.jsonl"))
-            .is_ok_and(|b| String::from_utf8_lossy(&b).contains(&needle))
+        fs::read(file::of(root, n)).is_ok_and(|b| String::from_utf8_lossy(&b).contains(&needle))
     })
 }
 

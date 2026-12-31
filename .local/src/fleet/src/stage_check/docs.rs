@@ -1,7 +1,7 @@
 //! The tables of stages.md and systems.md, and the `--requirements` mode.
 
 use super::{die, R};
-use crate::json::{str_or_null, text, Value};
+use fleet_base::json::{str_or_null, text, Value};
 
 /// The cells of each row of the table under `## <section>`. A row starts with a lowercase id, so
 /// the header and the `---` line never match. `\|` is a literal pipe inside a cell, as GitHub
@@ -48,11 +48,6 @@ fn is_row(line: &str) -> bool {
     rest.trim_start_matches(' ').starts_with('|')
 }
 
-/// Cell `i` of a row, empty past its last.
-pub(super) fn cell(row: &[String], i: usize) -> &str {
-    row.get(i).map(String::as_str).unwrap_or("")
-}
-
 /// What a Check cell is.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(super) enum Kind {
@@ -93,7 +88,7 @@ impl Kind {
 pub(super) fn depts_text(stages_doc: &str) -> String {
     rows(stages_doc, "Departments")
         .iter()
-        .map(|r| format!("{} ", cell(r, 0)))
+        .map(|r| format!("{} ", crate::nth(r, 0)))
         .collect()
 }
 
@@ -170,20 +165,20 @@ struct Req {
 fn req_rows(stages_doc: &str) -> R<Vec<Req>> {
     let dir = crate::var_or(
         "SKILLS_DIR",
-        &format!("{}/.claude/skills", crate::var("HOME")),
+        &format!("{}/.claude/skills", fleet_base::var("HOME")),
     );
     let depts = depts_text(stages_doc);
     let mut reqs = Vec::new();
     for r in rows(stages_doc, "Requirements") {
-        let (req, dept) = (cell(&r, 2), cell(&r, 4));
+        let (req, dept) = (crate::nth(&r, 2), crate::nth(&r, 4));
         known_dept(stages_doc, &depts, dept, req)?;
         reqs.push(Req {
-            stage: cell(&r, 0).to_string(),
-            app: cell(&r, 1).to_string(),
-            kind: kind_of(cell(&r, 3)),
+            stage: crate::nth(&r, 0).to_string(),
+            app: crate::nth(&r, 1).to_string(),
+            kind: kind_of(crate::nth(&r, 3)),
             skills: skills_of(req, &dir),
             req: req.to_string(),
-            check: cell(&r, 3).to_string(),
+            check: crate::nth(&r, 3).to_string(),
             dept: dept.to_string(),
         });
     }

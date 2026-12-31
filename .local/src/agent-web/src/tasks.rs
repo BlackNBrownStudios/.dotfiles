@@ -1,5 +1,5 @@
-//! The Tasks tab: every task at every stage as one list (`hub_core::tasks::all`, ar-8178, epic
-//! ar-7961), filtered and sorted here by `hub_core::table` so the page only draws. The three
+//! The Tasks tab: every task at every stage as one list (`hub_core::tasks::all`),
+//! filtered and sorted here by `hub_core::table` so the page only draws. The three
 //! stores keep their writers; this reads each through the cache that already holds it (the board
 //! feed, the queue, the inbox review, fleet-dispatch's candidates), so it adds no read of its own.
 //!
@@ -7,6 +7,7 @@
 //! serves, so a row shows what its stage allows wherever it is drawn.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -14,7 +15,9 @@ use axum::Json;
 use hub_core::flow::{backlog, items};
 use hub_core::intake_review::{Line, Review};
 use hub_core::layout;
-use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow};
+use hub_core::queue::{self as hub_queue, pr_live, Candidate, Candidates, Item, QueueRow};
+
+use crate::cache::ReadCache;
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Sources};
 use hub_core::view::{Part, Section};
@@ -96,9 +99,9 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     })
 }
 
-/// The three stores, each through the cache that already holds it, and the registry's actions
-/// when the rows are drawn (a count needs none). A board that cannot be read is an error the
-/// Tasks tab refuses on, and Flow serves the other sources' rows over `blank`, today's empty feed.
+/// The three stores, each through the cache that already holds it, and the registry's actions.
+/// A board that cannot be read is an error the Tasks tab refuses on, and Flow serves the other
+/// sources' rows over `blank`, today's empty feed.
 struct Got {
     feed: std::sync::Arc<Result<Feed, String>>,
     blank: Feed,
@@ -122,7 +125,7 @@ async fn actions() -> Result<BTreeMap<String, Vec<String>>, String> {
 }
 
 impl Got {
-    async fn read(s: &Shared, with_actions: bool) -> Got {
+    async fn read(s: &Shared) -> Got {
         let (feed, (items, items_err), inbox, cands) = tokio::join!(
             crate::board::kept(),
             s.queue.items(),
@@ -139,14 +142,10 @@ impl Got {
             errors.push(format!("candidates: {e}"));
             e
         });
-        let actions = if with_actions {
-            actions().await.unwrap_or_else(|e| {
-                errors.push(e);
-                Default::default()
-            })
-        } else {
+        let actions = actions().await.unwrap_or_else(|e| {
+            errors.push(e);
             Default::default()
-        };
+        });
         Got {
             feed,
             blank: Feed {
@@ -185,24 +184,23 @@ fn rows_of(r: &Read) -> Vec<Row> {
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
-    let got = Got::read(&s, true).await;
+    let got = Got::read(&s).await;
     if let Err(e) = got.feed.as_ref() {
         return Err(bad(StatusCode::BAD_GATEWAY, e.clone()));
     }
     Ok(Json(shown(&got.of(), &q)))
 }
 
-/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds, and the queue states' list totals (the inbox and backlog nodes read
-/// the kept board feed's two counts, done the shipped count).
+/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot and the stage
+/// registry with its holds (the inbox and backlog nodes read the kept board feed's two counts,
+/// done the shipped count).
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    // A queue node's count is its stage list's total (`tasks::counts`), the rows its table
-    // lists; done's, the inbox's and the backlog's are the bar's figures (shipped today, the feed's).
-    let (mut queue, verdict, counts, feed) = tokio::join!(
+    // A queue node's count is its stage list's total (`tasks::queue_counts`, in the Rail), the
+    // rows its table lists; done's, the inbox's and the backlog's are the bar's figures.
+    let (mut queue, verdict, feed) = tokio::join!(
         s.queue.queue(),
         crate::queue::verdict(),
-        counts(&s),
         crate::board::kept()
     );
     queue.verdict = Some(verdict);
@@ -213,14 +211,9 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
         // A queue stage with no count reads `-`, never another source's; done counts from the
         // queue, the inbox and the backlog from the board feed (`-` when it failed).
         let board = hub_core::flow::Board::of(feed.as_deref().ok().and_then(|f| f.as_ref().ok()));
-        let line = hub_core::flow::Rail::build_counted(
-            Some(&queue),
-            Some(&read),
-            board,
-            &stages,
-            now,
-            Some(&counts),
-        );
+        let merges = hub_core::flow::merge_queue::Queues::read();
+        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), board, &stages, now)
+            .with_merge_queue(merges, now);
         // The picked entry's figures, described once in hub-core (`flow::figures`) and drawn here by page.js.
         let figures: serde_json::Map<String, serde_json::Value> = line
             .walk()
@@ -233,22 +226,19 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
                 (e.key().to_string(), serde_json::json!(parts))
             })
             .collect();
+        // What Work lists under a state's panel, by state (`flow::figures::under`): the merge queue.
+        let under: serde_json::Map<String, serde_json::Value> = (line.nodes.iter())
+            .map(|n| (n.key.clone(), hub_core::flow::figures::under(n)))
+            .filter(|(_, parts)| !parts.is_empty())
+            .map(|(k, parts)| (k, serde_json::json!(parts)))
+            .collect();
         // Stats' verdict lines with their Run now, described once (`flow::stats::verdict`).
         let said = hub_core::flow::stats::verdict(&line);
-        serde_json::json!({ "line": line, "said": said, "figures": figures, "grafana": hub_core::infra::grafana() })
+        serde_json::json!({ "line": line, "said": said, "figures": figures, "under": under, "grafana": hub_core::infra::grafana() })
     })
     .await
     .map(Json)
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
-}
-
-/// Each queue stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. Done,
-/// the inbox and the backlog are not here: their nodes read the shipped count and the board feed's
-/// two, the figures the bar, hub and tmux read.
-pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
-    let got = Got::read(s, false).await;
-    let r = got.of();
-    tasks::stage_counts(&rows_of(&r), &r.feed.day)
 }
 
 /// Flow's view keys for a stage's table: the inbox's and the backlog's sit under their own URL
@@ -311,7 +301,7 @@ fn staged(
         "stuck": stuck,
         "only": only,
         "needs_you": needs_you,
-        "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
+        "sel": sel_row.map(|x| detail(r, x, now)),
     });
     if stage == "inbox" {
         v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
@@ -453,6 +443,14 @@ fn paged(
     table::page(kept, table, page, per);
 }
 
+/// An item's opened view: its queue view and the rows it offers (`flow::items::actions`), which
+/// `queue.js` draws as they come.
+fn detail(r: &Read, x: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> Value {
+    let mut v = crate::queue::row_view(x, now);
+    v["actions"] = json!(items::actions(r.actions, x.item));
+    v
+}
+
 /// Each shown row as Flow draws it: the list's json plus `held` and `detail`, the record its opened
 /// view draws (the item's queue view, or the inbox line with its kept answer).
 fn rows_out(
@@ -468,7 +466,7 @@ fn rows_out(
             v["held"] = json!(t.held());
             let item = t.queue_item.as_deref().and_then(|s| by_slug.get(s));
             if let Some(&(_, x)) = item {
-                v["detail"] = crate::queue::row_view(x, now);
+                v["detail"] = detail(r, x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
                 if let Some(l) = lines.get(&(
@@ -487,16 +485,30 @@ fn rows_out(
         .collect()
 }
 
-/// The review items' PRs as the PR store has them now (`pr_live::kept`, one answer a minute for
-/// the process, a failed one too), off the async workers: None when no review item names a PR.
-async fn review_prs(
-    items: &[Item],
-) -> Result<Option<std::sync::Arc<hub_queue::pr_live::Prs>>, String> {
-    let items = items.to_vec();
-    let read = crate::cache::off(move || {
-        hub_queue::pr_live::kept(&hub_core::session_actions::System, &items).transpose()
-    });
-    read.await.map_err(|e| format!("the read died: {e}"))?
+/// The PR store's answer, kept a minute: a stale one is answered at once and read again behind
+/// the request, a failed one is shown and read again, so a stage never waits on the store's
+/// seconds-long read once it has been read (the `agent-web-seat` trip).
+static PRS: ReadCache<Result<Arc<pr_live::Prs>, String>, 60> = ReadCache::new("pr-store");
+
+/// The review items' PRs as the PR store has them now, off the async workers: None when no review
+/// item names a PR.
+async fn review_prs(items: &[Item]) -> Result<Option<Arc<pr_live::Prs>>, String> {
+    if !pr_live::wanted(items) {
+        return Ok(None);
+    }
+    kept_prs().await.map(Some)
+}
+
+/// The kept PR store answer, read whether or not a review item names a PR yet, so the warm fills
+/// it at start and the first item to reach review is not the request that waits on it.
+pub(crate) async fn kept_prs() -> Result<Arc<pr_live::Prs>, String> {
+    let read = async {
+        let r = crate::cache::off(|| pr_live::read_store(&hub_core::session_actions::System));
+        let r = r.await.map_err(|e| format!("the read died: {e}"))?;
+        Ok::<_, String>(r.map(Arc::new))
+    };
+    let kept = PRS.get_if((), read, Result::is_ok).await?;
+    kept.as_ref().clone()
 }
 
 /// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`
@@ -519,7 +531,7 @@ pub async fn stage(
     let sessions = tokio::task::spawn_blocking(move || {
         hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp())
     });
-    let (got, recent, sessions) = tokio::join!(Got::read(&s, true), s.queue.recent(), sessions);
+    let (got, recent, sessions) = tokio::join!(Got::read(&s), s.queue.recent(), sessions);
     // The rows list today's items; a link may name one finished on an earlier day, which `sel`
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
@@ -631,6 +643,9 @@ mod tests {
             hash: None,
             says: None,
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }];
         let actions: BTreeMap<String, Vec<String>> =
             BTreeMap::from([("running".to_string(), vec!["interrupt".to_string()])]);
@@ -694,7 +709,7 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        let sorted = json!({"ready": 1, "blocked": 0, "scheduled": 0, "started": 0});
+        let sorted = json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0, "off": 0});
         assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
         assert_eq!(
             errors(json!({"sorted": {"working": 1}}))
@@ -769,6 +784,9 @@ mod tests {
             hash: Some("h1".into()),
             says: Some(hub_core::display::Shown::note("file it")),
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 
@@ -842,7 +860,8 @@ mod tests {
         };
         let qrows = queue.rows(now);
         let inbox = [thought()];
-        let actions = BTreeMap::new();
+        let names = |n: &[&str]| n.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let actions = BTreeMap::from([("done".into(), names(&["item-reopen", "item-link"]))]);
         let r = Read {
             feed: &feed,
             items: &today,
@@ -889,6 +908,11 @@ mod tests {
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
         assert_eq!(items(&done), ["d1"], "done lists what closed today");
+        assert_eq!(
+            done["rows"][0]["detail"]["actions"],
+            json!(["item-link"]),
+            "the opened item offers what flow::items::actions keeps: no reopen on an ok close"
+        );
     }
 
     #[test]
@@ -932,9 +956,8 @@ mod tests {
     #[test]
     fn the_done_table_lists_every_close_and_its_rail_node_the_shipped_ones() {
         // A landed item, a close with no merge, a retried item with two runs and an old close: the
-        // table lists every close today with its total on the `all` tile (ar-8225: 96 against a
-        // table of 238); the rail's done node is the shipped count the bar reads, whatever the
-        // list's count (ar-8396, hub-core flow `a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure`).
+        // table lists every close today with its total on the `all` tile; the rail's done node is the shipped count the bar reads,
+        // whatever the list's count (hub-core flow `a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure`).
         let queue = concat!(
             r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): landed"}"#,
             "\n",
@@ -955,7 +978,7 @@ mod tests {
 
     #[test]
     fn active_lists_every_in_progress_row_and_its_total_is_the_stages_sum() {
-        // Flow's active chip (ar-8550): one preset over the list, so its total is up next plus held
+        // Flow's active chip: one preset over the list, so its total is up next plus held
         // plus running plus on a PR, and the backlog, inbox and done stay out.
         let all = |v: &Value| v["all"].as_u64().unwrap();
         let active = staged_answer("active", &[]);
@@ -1038,7 +1061,10 @@ mod tests {
             parts.into_iter().find(|p| p["kind"] == "table").unwrap()
         };
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog owner:agent -state:started");
+        assert_eq!(
+            b["preset"],
+            "stage:backlog owner:agent -state:started -state:off"
+        );
         assert!(
             table(&b)["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent board"

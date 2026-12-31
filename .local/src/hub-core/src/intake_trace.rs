@@ -85,7 +85,7 @@ pub struct Step {
     pub tone: Option<&'static str>,
     /// Who wrote it: `inbox-triage`, a session, `fleet-dispatch`, `human`.
     pub by: String,
-    /// How many times the record says the same thing in a row (a capped line is tried again by
+    /// How many times the record says the same thing in a row (a refused line is tried again by
     /// every sweep); `at` is the first.
     pub n: usize,
     /// The newest of those, in epoch seconds.
@@ -276,7 +276,6 @@ fn row_steps(e: &Ev) -> Option<Vec<Step>> {
             toned(step(e, "row", "not promoted"), "warn")
         }
         "refused" => toned(step(e, "gate", "refused"), "bad"),
-        "capped" => toned(step(e, "gate", "turned away by the daily cap"), "bad"),
         "dropped" => linked(step(e, "row", "dropped"), row_link(e)),
         "done" => linked(toned(step(e, "row", "done"), "ok"), row_link(e)),
         "archived" => step(e, "row", "archived"),
@@ -378,8 +377,7 @@ fn by_words(e: &Ev) -> bool {
         "moved" => CAPTURE_FROM.contains(&e.from.as_str()),
         // A promote `refused` is a row's later event: it joins by the row's id.
         "refused" => e.stage.as_deref() != Some("promote"),
-        "split" | "joined" | "filed" | "dup" | "left" | "asked" | "answered" | "planned"
-        | "capped" => true,
+        "split" | "joined" | "filed" | "dup" | "left" | "asked" | "answered" | "planned" => true,
         "dropped" => e.id.is_none(),
         _ => false,
     }
@@ -753,8 +751,6 @@ impl Row for Line {
     const LEAD: &'static str = "line";
     const GLANCE: &'static [&'static str] = &["when", "state", "reached"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Level)] =
-        &[("refused", Level::Bad), ("left", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| Val::Text(s.to_string());
@@ -773,7 +769,7 @@ impl Row for Line {
         self.state == state
     }
 
-    /// The columns, the id and every step's words and reason, so a search for the cap's reason or
+    /// The columns, the id and every step's words and reason, so a search for a refusal's reason or
     /// a queue item finds the line.
     fn text(&self) -> String {
         let steps = self
@@ -793,6 +789,14 @@ impl Row for Line {
         .join("\n")
         .to_lowercase()
     }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        match chip {
+            "refused" => Some(Level::Bad),
+            "left" => Some(Level::Warn),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -811,7 +815,7 @@ mod tests {
         format!(r#"{{"ts":"2026-11-30T{ts}-08:00",{json}}}"#)
     }
 
-    /// One agent line from capture to merge, one the cap turned away twice, one the triager left.
+    /// One agent line from capture to merge, one the gate refused twice, one the triager left.
     fn record() -> String {
         [
             ev("10:00:00", r##""action":"added","from":"outbox","text":"#agent #p:demo fix the door","by":"ar-1","stage":"intake""##),
@@ -822,8 +826,8 @@ mod tests {
             ev("10:05:30", r##""action":"started","from":"demo","to":"lab:demo-1","text":"fix the door","why":"sonnet","by":"fleet-dispatch","stage":"dispatch","item":"de-1","session_id":"4eba05fd-ef53-470a-bab8-f8911a8ce3b7""##),
             ev("10:05:31", r##""action":"item-moved","from":"demo","to":"running","text":"fix the door","id":"de-1","why":"queued -> running","by":"s1","stage":"queue","item":"de-1""##),
             ev("10:40:00", r##""action":"merged","from":"demo","text":"fix the door","id":"de-1","by":"s1","stage":"land","item":"de-1","pr":"o/r#9","sha":"0123456789abcdef""##),
-            ev("11:00:00", r##""action":"capped","from":"demo","lane":"agent","text":"check(watch): pool tripped","why":"demo has taken its 10 new agent rows for today","by":"fleet-bench","stage":"intake""##),
-            ev("11:30:00", r##""action":"capped","from":"demo","lane":"agent","text":"check(watch): pool tripped","why":"demo has taken its 10 new agent rows for today","by":"fleet-bench","stage":"intake""##),
+            ev("11:00:00", r##""action":"refused","from":"demo","lane":"agent","text":"check(watch): pool tripped","why":"demo is paused for intake","by":"fleet-bench","stage":"intake""##),
+            ev("11:30:00", r##""action":"refused","from":"demo","lane":"agent","text":"check(watch): pool tripped","why":"demo is paused for intake","by":"fleet-bench","stage":"intake""##),
             ev("12:00:00", r##""action":"left","from":"outbox","text":"WHERE IS IT!!","why":"can't tell what it asks","by":"inbox-triage","stage":"intake""##),
             ev("12:00:01", r##""action":"sweep","from":"outbox","text":"inbox sweep","why":"moved 1","by":"inbox-triage","stage":"intake""##),
             "not json".to_string(),
@@ -850,7 +854,7 @@ mod tests {
         assert_eq!(
             got,
             [[0; 5], [1, 0, 1, 0, 0], [1, 1, 0, 1, 1], [0; 5]],
-            "newest first; the capped line counts once though the cap turned it away twice, and a line left or dropped with no capture in the window did not come in"
+            "newest first; the refused line counts once though the gate refused it twice, and a line left or dropped with no capture in the window did not come in"
         );
         assert_eq!(hours(&lines, now, 4)[0].at % 3600, 0);
     }
@@ -914,7 +918,7 @@ mod tests {
                 .and_then(|s| s.link.as_ref())
                 .map(Link::href)
         };
-        assert_eq!(href("row").as_deref(), Some("#tasks?q=id:=de-1"));
+        assert_eq!(href("row").as_deref(), Some("#projects/rows/de-1"));
         assert_eq!(href("item").as_deref(), Some("#flow/de-1"));
         assert_eq!(href("pr"), Some(Link::to(Kind::PrRuns, "o/r#9").href()));
     }
@@ -927,7 +931,7 @@ mod tests {
         assert_eq!((s.phase, s.n, s.tone), ("gate", 2, Some("bad")));
         assert_eq!(
             l.stopped.as_ref().map(Shown::full),
-            Some("turned away by the daily cap: demo has taken its 10 new agent rows for today")
+            Some("refused: demo is paused for intake")
         );
         assert!(s.last > s.at);
     }
@@ -974,7 +978,8 @@ mod tests {
     #[test]
     fn the_table_searches_a_reason_and_filters_by_state() {
         let lines = build(&record());
-        let (rows, s) = crate::table::View::new::<Line>("daily cap", "", "", "").summary(&lines);
+        let (rows, s) =
+            crate::table::View::new::<Line>("paused for intake", "", "", "").summary(&lines);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].state, "refused");
         assert_eq!(s.total, 3);

@@ -117,7 +117,15 @@ fn item_return() -> Def {
         params: ON_ITEM_WHY,
         cli: &["agent-queue return"],
         build: Build::Do(|_, a, _| {
-            Ok(vec![cmd(&[AQ, "return", &a["target"], "--why", &a["why"]])])
+            Ok(vec![cmd(&[
+                AQ,
+                "return",
+                &a["target"],
+                "--class",
+                "hand",
+                "--why",
+                &a["why"],
+            ])])
         }),
     }
 }
@@ -159,6 +167,8 @@ fn item_requeue() -> Def {
                 "move",
                 &a["target"],
                 "queued",
+                "--cause",
+                "hand",
                 "--if",
                 "review",
             ])])

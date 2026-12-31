@@ -6,12 +6,15 @@
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! round-next --of SHELL --wake FILE --served MTIME PID...   block until a child of the shell SHELL has ended or FILE's mtime is not MTIME (as `stat -c %y` prints it, empty for no file), and print `wake` and each ended PID, one a line; nothing when SHELL itself ended (queue.sh round_next)
+//!
+//! Linux only: pidfd and inotify have no macOS symbol, so the module is not built there (hc-2515).
+#![cfg(target_os = "linux")]
 
 use super::op::{text_out, Ops};
-use crate::call::{need, say, Call};
-use crate::clock::local_iso;
 use crate::procs::ppid_of;
-use crate::signals::{poll, PollFd};
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock::local_iso;
+use fleet_base::signals::{poll, PollFd};
 use std::ffi::{c_char, CString, OsStr};
 use std::fs::File;
 use std::io::{self, Read};
@@ -197,7 +200,7 @@ mod tests {
 
     /// A child of this process that ends when its stdin closes.
     fn child() -> Child {
-        crate::spawn(Command::new("cat").stdin(Stdio::piped())).unwrap()
+        fleet_base::spawn(Command::new("cat").stdin(Stdio::piped())).unwrap()
     }
     fn id(c: &Child) -> i32 {
         c.id() as i32
@@ -267,6 +270,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test renames a file over the watched one"
+    )]
     fn a_wake_is_named_moved_before_the_call_or_during_it_and_another_files_write_is_not() {
         let w = wake("moved");
         let mut live = child();
@@ -307,7 +314,7 @@ mod tests {
         let w = wake("stat");
         assert_eq!(mtime(&w), "");
         std::fs::write(&w, "x").unwrap();
-        let stat = crate::output(Command::new("stat").args(["-c", "%y"]).arg(&w)).unwrap();
+        let stat = fleet_base::output(Command::new("stat").args(["-c", "%y"]).arg(&w)).unwrap();
         assert_eq!(
             mtime(&w),
             String::from_utf8(stat.stdout).unwrap().trim_end()

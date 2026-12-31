@@ -26,12 +26,11 @@
 //! this host, replaces those two lines with that stop plus {count: N, last: <now>}, a stop read from
 //! the journal too; its at stays the
 //! first failure, so the loop cannot push it out of the record. The record keeps its last 500 lines.
-//! AGENT_WEB_EXITS overrides its path, AGENT_WEB_UNIT the unit name. It always exits 0 on a known
+//! It always exits 0 on a known
 //! verb: a record it cannot write must never fail or block the unit.
 
-use crate::json::{self, Value};
-use std::io::Write;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use fleet_base::json::{self, Value};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 const ME: &str = "agent-web-exit";
@@ -47,13 +46,12 @@ extern "C" {
 }
 
 pub fn cli(args: &[String]) -> i32 {
-    let unit = crate::var_or("AGENT_WEB_UNIT", "agent-web.service");
     let verb = args.first().map_or("", String::as_str);
     if !matches!(verb, "start" | "stop") {
         eprintln!("usage: {ME} start|stop");
         return USAGE;
     }
-    if let Err(why) = record(verb, &unit) {
+    if let Err(why) = record(verb, agent_core::caller::AGENT_WEB_UNIT) {
         eprintln!("{ME}: {why}, so this {verb} is not recorded");
     }
     0
@@ -173,76 +171,30 @@ fn trimmed(record: &str) -> String {
     out
 }
 
-/// Replace the record with `body`, renamed over it so a reader (/healthz/restarts, a store-sync
-/// commit) never sees it half written; a fold runs every RestartSec in a loop. The temp file is
-/// mktemp's `.<name>.XXXXXX` beside the record, which store-sync keeps out of the store (LOCAL_ONLY
-/// unit-exits/.*.??????); one unit's start and stop hooks run one after the other, so no append
-/// lands between the read and the rename.
+/// Replace the record with `body` through files::replace_mode, so a reader (/healthz/restarts, a
+/// store-sync commit) never sees it half written; a fold runs every RestartSec in a loop. Its temp,
+/// `.<name>.<pid>.<n>` beside the record, store-sync keeps out of the store (LOCAL_ONLY
+/// unit-exits/.*); one unit's start and stop hooks run one after the other, so no append lands
+/// between the read and the rename.
 fn rewrite(log: &Path, body: &str) -> std::io::Result<()> {
-    let name = log.file_name().unwrap_or_default().to_string_lossy();
-    let (mut f, tmp) = mktemp(log, &name)?;
-    let r = f
-        .write_all(body.as_bytes())
-        .and_then(|()| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)))
-        .and_then(|()| std::fs::rename(&tmp, log));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r
+    agent_core::files::replace_mode(log, body.as_bytes(), 0o644)
 }
 
-/// `mktemp <dir>/.<name>.XXXXXX`: a new file, owner-only, six letters or digits after the dot.
-fn mktemp(log: &Path, name: &str) -> std::io::Result<(std::fs::File, std::path::PathBuf)> {
-    const ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64)
-        ^ u64::from(std::process::id()).rotate_left(32);
-    let mut x = seed | 1;
-    // mechanism: mktemp's own retry bound is far larger; a few names suffice beside one record.
-    for _ in 0..100 {
-        let suffix: String = (0..6)
-            .map(|_| {
-                // xorshift: names need only differ, not be unpredictable (the dir is the user's).
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                ALNUM[(x % ALNUM.len() as u64) as usize] as char
-            })
-            .collect();
-        let tmp = log.with_file_name(format!(".{name}.{suffix}"));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-        {
-            Ok(f) => return Ok((f, tmp)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::other("no free temp name"))
-}
-
-/// Where the record lives: `AGENT_WEB_EXITS`, else the unit's file in the unit-exits store.
+/// Where the record lives: the unit's file in the unit-exits store.
 fn record_path(unit: &str) -> Result<String, String> {
-    match crate::env_set("AGENT_WEB_EXITS") {
-        Some(l) => Ok(l),
-        None => match agent_core::store_write_dir!("unit-exits") {
-            Ok(d) => Ok(format!("{}/{unit}.jsonl", d.display())),
-            Err(e) => {
-                eprintln!("store_dir: {e}");
-                Err("the unit-exits store has no path".into())
-            }
-        },
+    match agent_core::store_write_dir!("unit-exits") {
+        Ok(d) => Ok(format!("{}/{unit}.jsonl", d.display())),
+        Err(e) => {
+            eprintln!("store_dir: {e}");
+            Err("the unit-exits store has no path".into())
+        }
     }
 }
 
 /// The line for this verb; None when an exec-condition stop leaves nothing to record.
 fn verb_line(verb: &str, unit: &str, service_result: &str, now: i64) -> Option<Value> {
     let host = crate::hosts::short_name();
-    let at = crate::clock::utc_z(now);
+    let at = fleet_base::clock::utc_z(now);
     Some(match verb {
         "start" => start_line(&at, &host),
         _ => {
@@ -256,8 +208,8 @@ fn verb_line(verb: &str, unit: &str, service_result: &str, now: i64) -> Option<V
                 &at,
                 &host,
                 service_result,
-                &crate::var("EXIT_CODE"),
-                &crate::var("EXIT_STATUS"),
+                &fleet_base::var("EXIT_CODE"),
+                &fleet_base::var("EXIT_STATUS"),
                 &reason,
             )
         }
@@ -317,7 +269,7 @@ fn unstopped_start(record: &str, host: &str) -> Option<i64> {
     if last.at("event").as_str() != Some("start") {
         return None;
     }
-    crate::clock::iso_epoch(last.at("at").as_str()?)
+    fleet_base::clock::iso_epoch(last.at("at").as_str()?)
 }
 
 /// The leading run of `s` whose chars pass `ok`, and the rest; None when the run is empty.
@@ -388,7 +340,7 @@ fn journal_stop_line(entries: &str, host: &str) -> Option<Value> {
         (json::text(&c), json::text(&s))
     });
     let mut line = Value::obj(vec![
-        ("at", json::text(&crate::clock::utc_z(t))),
+        ("at", json::text(&fleet_base::clock::utc_z(t))),
         ("host", json::text(host)),
         ("event", json::text("stop")),
         ("result", json::text(&result)),
@@ -410,7 +362,7 @@ fn journal_since(unit: &str, since: i64) -> String {
     c.args(["--user", "-u", unit, "--since", &format!("@{since}")])
         .args(["-o", "json", "--output-fields=MESSAGE", "--no-pager", "-q"])
         .stderr(std::process::Stdio::null());
-    crate::output(&mut c)
+    fleet_base::output(&mut c)
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -431,8 +383,8 @@ fn trim_log(log: &Path) {
 fn record(verb: &str, unit: &str) -> Result<(), String> {
     let log = record_path(unit)?;
     let log = Path::new(&log);
-    let now = crate::clock::now();
-    let service_result = crate::var("SERVICE_RESULT");
+    let now = fleet_base::clock::now();
+    let service_result = fleet_base::var("SERVICE_RESULT");
     let Some(line) = verb_line(verb, unit, &service_result, now) else {
         return Ok(());
     };
@@ -576,7 +528,7 @@ mod tests {
         );
         assert_eq!(
             unstopped_start(&rec, "h"),
-            crate::clock::iso_epoch("2026-12-28T18:00:00Z")
+            fleet_base::clock::iso_epoch("2026-12-28T18:00:00Z")
         );
         let stopped = format!(
             "{rec}{}\n",

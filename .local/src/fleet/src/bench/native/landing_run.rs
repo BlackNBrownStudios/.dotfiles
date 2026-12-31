@@ -82,7 +82,7 @@ fn score(dir: &std::path::Path) -> i32 {
     let since = now - landing::SCORE_S - landing::WINDOW_S;
     argv.extend([
         "--since".into(),
-        crate::clock::local_day(since),
+        fleet_base::clock::local_day(since),
         "--brief".into(),
     ]);
     let items = match cache.read(&argv) {

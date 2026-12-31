@@ -1,6 +1,7 @@
 //! The copy stock of each repo in copy-stock-repos (`<name> <url>` lines) against
 //! copy-stock-baseline: `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the
-//! fn_over_cap one, not drift a pass fixes.
+//! fn_over_cap one, not drift a pass fixes. Beside it, each mirror's docs over a cap are listed in
+//! DOCS_OVER: that list is drift, the over-cap area's (ar-12481 P9).
 //!
 //! It reads the tip of each remote's default branch, fetched into a shallow bare mirror per repo,
 //! never a workstation checkout: those sat hundreds of commits behind (unity-core 374,
@@ -25,6 +26,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// Tonight's docs over a cap in every mirror, `<repo> <words> <words past the paragraph cap> <path>`,
+/// longest first: the over-cap area's count and the doc its pass takes. Missing when no scan ran.
+pub(super) const DOCS_OVER: &str = "docs-over.txt";
 /// The ref each mirror holds its remote's tip under.
 const STOCK_REF: &str = "refs/stock/tip";
 /// mechanism: a hang guard on a helper that waits on an unlock; a stored answer takes under 1 s.
@@ -44,6 +48,7 @@ pub(super) fn scan_and_publish(n: &Night) {
     };
     if rc > 1 {
         let _ = std::fs::remove_file(n.at("stock.txt"));
+        let _ = std::fs::remove_file(n.at(DOCS_OVER));
     }
     if !n.dry && bench::publish_stock(n).is_err() {
         eprintln!("{TOOL}: could not publish the copy stock to the bench store");
@@ -52,10 +57,8 @@ pub(super) fn scan_and_publish(n: &Night) {
 
 /// One repo list's scan: shape-grow's exit, or 2 when the scan could not run.
 fn scan(n: &Night, err: &File) -> i32 {
-    let home = PathBuf::from(crate::var("HOME"));
-    let repos = crate::env_set("COPY_STOCK_REPOS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/agentctl/copy-stock-repos"));
+    let home = PathBuf::from(fleet_base::var("HOME"));
+    let repos = home.join(".config/agentctl/copy-stock-repos");
     let root = crate::env_set("COPY_STOCK_MIRRORS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".cache/agentctl/copy-stock"));
@@ -81,7 +84,7 @@ fn scan(n: &Night, err: &File) -> i32 {
         if let Err(rc) = fetch.one(name, url, &m) {
             return rc;
         }
-        mirrors.push(m);
+        mirrors.push((name.to_string(), m));
     }
     if mirrors.is_empty() {
         return say(err, &format!("{} names no repo", repos.display()));
@@ -90,11 +93,56 @@ fn scan(n: &Night, err: &File) -> i32 {
     sg.arg(SCAN_HANG_S)
         .arg(n.here.join("shape-grow"))
         .args(["--stock", "--check", "--ref", STOCK_REF])
-        .args(&mirrors);
+        .args(mirrors.iter().map(|(_, m)| m));
     let Ok(out) = File::create(n.at("stock.txt")) else {
         return 2;
     };
-    run_into(&mut sg, err, Some(out))
+    let rc = run_into(&mut sg, err, Some(out));
+    // A docs list that cannot be taken leaves no DOCS_OVER, so the night reads its count as unknown,
+    // never 0; the copy stock it rode beside still stands.
+    if rc <= 1 && over_docs(n, err, &mirrors).is_err() {
+        let _ = std::fs::remove_file(n.at(DOCS_OVER));
+    }
+    rc
+}
+
+/// List each mirror's docs over a cap (`shape-grow --docs`; a repo with no doc caps lists none) into
+/// DOCS_OVER, longest first across the repos: Err, with the reason in the scan's error file, when
+/// any repo's list cannot be taken, so no count is read from half a list.
+fn over_docs(n: &Night, err: &File, mirrors: &[(String, PathBuf)]) -> Result<(), i32> {
+    let mut docs: Vec<(u64, String)> = Vec::new();
+    for (name, m) in mirrors {
+        let mut sg = Command::new("timeout");
+        sg.arg(SCAN_HANG_S)
+            .arg(n.here.join("shape-grow"))
+            .args(["--docs", "--ref", STOCK_REF])
+            .arg(m)
+            .stdin(Stdio::null());
+        if let Ok(e) = err.try_clone() {
+            sg.stderr(e);
+        }
+        let (rc, out) = fleet_base::code_and_out(&mut sg);
+        if rc != 0 {
+            return Err(say(
+                err,
+                &format!("shape-grow --docs of {name} exited {rc}"),
+            ));
+        }
+        for line in out.lines().filter(|l| !l.trim().is_empty()) {
+            let words = line.split(' ').next().and_then(|w| w.parse().ok());
+            let Some(words) = words else {
+                return Err(say(
+                    err,
+                    &format!("shape-grow --docs of {name}: not a doc line: {line}"),
+                ));
+            };
+            docs.push((words, format!("{name} {line}\n")));
+        }
+    }
+    docs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let text: String = docs.into_iter().map(|(_, l)| l).collect();
+    std::fs::write(n.at(DOCS_OVER), text)
+        .map_err(|e| say(err, &format!("cannot write {DOCS_OVER}: {e}")))
 }
 
 /// The fetches of one scan, which ask each Forgejo host's helpers once.
@@ -116,8 +164,13 @@ impl Fetch<'_> {
                 return Err(2);
             }
         }
+        let auth = self.auth(url);
         let mut git = Command::new("timeout");
-        git.arg(FETCH_HANG_S).arg("git").args(self.auth(url));
+        git.arg(FETCH_HANG_S).arg("git").args(&auth);
+        if let (false, Some(hosts)) = (auth.is_empty(), &self.hosts) {
+            // The helper reads the list this scan resolved, the conf's included, so it needs no fleet-forge.
+            git.env("SO_FORGEJO_HOSTS", &hosts.0);
+        }
         git.arg("-C")
             .arg(m)
             .args(["fetch", "-q", "--depth", "1", "--no-tags"]);
@@ -169,7 +222,7 @@ fn fills(host: &str) -> bool {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(mut child) = crate::spawn(&mut c) else {
+    let Ok(mut child) = fleet_base::spawn(&mut c) else {
         return false;
     };
     if let Some(mut stdin) = child.stdin.take() {
@@ -185,7 +238,7 @@ fn run_into(cmd: &mut Command, err: &File, out: Option<File>) -> i32 {
     };
     let o: Stdio = out.map_or_else(|| o.into(), Into::into);
     cmd.stdin(Stdio::null()).stdout(o).stderr(e);
-    crate::status(cmd).map_or(127, crate::rc_of)
+    fleet_base::status(cmd).map_or(127, crate::rc_of)
 }
 
 /// A line in the scan's error file; 2, the exit of a scan that could not run.

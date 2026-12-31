@@ -10,8 +10,8 @@
 
 use super::planafter::unread_after;
 use super::plantags::{self, line_tags};
-use crate::ere::word_char;
-use crate::json::{self, Value};
+use fleet_base::ere::word_char;
+use fleet_base::json::{self, Value};
 
 /// One checklist line as plan_phase_list gives it.
 #[derive(Debug, Clone)]
@@ -23,6 +23,9 @@ pub struct Phase {
     pub n: Value,
     /// The board row its line names (`<!-- row:<id> -->`): the phase's identity, whatever its words.
     pub row: Option<String>,
+    /// The open phase above it a sequential plan chains it on (sequence), when its line has no
+    /// marker of its own; read as its `(after)` without touching its words, which name its line.
+    pub chain: Option<Label>,
 }
 
 impl Phase {
@@ -32,6 +35,7 @@ impl Phase {
             name,
             n,
             row: None,
+            chain: None,
         }
     }
 }
@@ -104,7 +108,7 @@ impl Label {
 }
 
 /// A phase's label from plan_phase_list's `n`: a whole number, or a sub-phase's `<digits><letter>`.
-fn n_label(n: &Value) -> Option<Label> {
+pub(super) fn n_label(n: &Value) -> Option<Label> {
     match n {
         Value::Num(f) | Value::Lit(f, _) if f.fract() == 0.0 && *f >= 0.0 => Some(Label {
             n: *f as u64,
@@ -169,7 +173,7 @@ fn tail_close(b: &[u8], i: usize) -> Option<usize> {
 }
 
 /// `\(with <label>([;,][^)]*)?\)` at `i` (label_at): its end and the phase it names.
-fn with_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
+pub(super) fn with_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
     if !lit(b, i, "(with ") {
         return None;
     }
@@ -201,7 +205,7 @@ fn bare_at(b: &[u8], i: usize, open: &str) -> Option<usize> {
 }
 
 /// `\(independent([;,][^)]*)?\)` at `i`: its end.
-fn indep_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn indep_at(b: &[u8], i: usize) -> Option<usize> {
     bare_at(b, i, "(independent")
 }
 
@@ -223,13 +227,13 @@ fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
 }
 
 /// `\(urgent([;,][^)]*)?\)` at `i`, outside a code span (a line may name the marker): its end.
-fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
     let end = bare_at(b, i, "(urgent")?;
     (b[..i].iter().filter(|&&c| c == b'`').count() % 2 == 0).then_some(end)
 }
 
 /// The first match of a marker anywhere in `s` (jq's `capture`/`test` of it).
-fn first<T>(s: &str, m: impl Fn(&[u8], usize) -> Option<T>) -> Option<T> {
+pub(super) fn first<T>(s: &str, m: impl Fn(&[u8], usize) -> Option<T>) -> Option<T> {
     let b = s.as_bytes();
     (0..b.len()).find_map(|i| m(b, i))
 }
@@ -270,7 +274,7 @@ pub fn phase_label(s: &str) -> Option<&str> {
 }
 
 /// The row a close-out phase line takes: `P<n> close out <row>: <title> (takes <row>)`, the line
-/// plan-phases.sh plan_loose_phase_text writes for a loose row (fleet-dispatch plan_file_loose). Such a phase
+/// the store op plan-take-loose writes for a loose row (fleet-dispatch plan_file_loose). Such a phase
 /// is the row's own work, so the row's gates are its real ones and a wait on the plan's other phases is plan
 /// order (ar-10491). None for any other line.
 pub fn close_out_row(line: &str) -> Option<&str> {
@@ -285,22 +289,47 @@ pub fn close_out_row(line: &str) -> Option<&str> {
     .then_some(row)
 }
 
-/// `[Pp]?<label>(, *[Pp]?<label>)*` at the start of `b` (label_at): where it ends and its labels.
+/// `[Pp]?<label>(-[Pp]?<label>)?(, *[Pp]?<label>(-[Pp]?<label>)?)*` at the start of `b` (label_at): where
+/// it ends and its labels. A range is a sub-phase run of one number, `13a-13e` for 13a to 13e (ar-12455);
+/// any other (`1-3`, `13e-13a`) is left unread, so after_marker's error names it.
 fn phase_list_at(b: &[u8]) -> Option<(usize, Vec<Label>)> {
     let num = |i: usize| -> Option<(usize, Label)> {
         let j = i + usize::from(matches!(b.get(i), Some(b'P' | b'p')));
         label_at(b, j)
     };
-    let (mut end, n) = num(0)?;
-    let mut ns = vec![n];
+    // One item at `i`: a label, or the run its `-<label>` closes.
+    let item = |i: usize| -> Option<(usize, Vec<Label>)> {
+        let (end, first) = num(i)?;
+        if b.get(end) != Some(&b'-') {
+            return Some((end, vec![first]));
+        }
+        match num(end + 1) {
+            Some((e, last))
+                if last.n == first.n && first.sub.is_some() && last.sub >= first.sub =>
+            {
+                let (from, to) = (first.sub?, last.sub?);
+                Some((
+                    e,
+                    (from..=to)
+                        .map(|c| Label {
+                            n: first.n,
+                            sub: Some(c),
+                        })
+                        .collect(),
+                ))
+            }
+            _ => Some((end, vec![first])),
+        }
+    };
+    let (mut end, mut ns) = item(0)?;
     while b.get(end) == Some(&b',') {
         let mut j = end + 1;
         while b.get(j) == Some(&b' ') {
             j += 1;
         }
-        let Some((e, n)) = num(j) else { break };
+        let Some((e, more)) = item(j) else { break };
         end = e;
-        ns.push(n);
+        ns.extend(more);
     }
     Some((end, ns))
 }
@@ -378,7 +407,7 @@ pub(super) fn before_semicolon(s: &str) -> &str {
 /// after_marker: the phase labels a line's `(after N[, M]; needs <result>)` names (`1b` too), none without
 /// one. A marker that gives no consumed result, names a shared file, or does not parse is an error:
 /// the wait must be a result the phase uses, never a file two phases edit (a merge to resolve).
-fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
+pub(super) fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     let b = p.name.as_bytes();
     let mut found = Vec::new();
     let mut i = 0;
@@ -421,6 +450,7 @@ fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     }
     match list {
         Some((e, ns)) if needs_tail(&bb[e..]) => Ok(ns),
+        Some((e, _)) if bb[e..].starts_with(b"-") => Err(format!("phase {n}: (after {body}) holds a range this cannot read; a run of one phase's sub-phases is written (after 13a-13e; needs <result>), any other range lists each phase: (after 1, 2, 3; needs <result>)")),
         _ => Err(format!("phase {n}: (after {body}) does not parse; write (after N; needs <result>) or (after N, M; needs <result>)")),
     }
 }
@@ -438,6 +468,15 @@ struct Line<'a> {
     /// The `size/<x>` of its `#size/` tag (plantags).
     size: Option<String>,
     urgent: bool,
+}
+
+impl Line<'_> {
+    /// Whether its marker gives its item's wait. A chain link is unmarked: phases-resolve keeps the
+    /// after: it was filed with. An (urgent) line is off the chain (planseq), so its filed wait is
+    /// rewritten too.
+    fn marked(&self) -> bool {
+        self.indep || self.urgent || (!self.after.is_empty() && self.p.chain.is_none())
+    }
 }
 
 /// One queue item of the plan's open phases: the phases it carries and what it waits on.
@@ -588,7 +627,7 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
         .into_iter()
         .map(|(dep, ls)| Group {
             dep,
-            marked: ls[0].indep || !ls[0].after.is_empty(),
+            marked: ls[0].marked(),
             phases: ls.iter().filter_map(|l| n_label(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
@@ -631,7 +670,12 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
             with: first(&p.name, with_at).map(|(_, w)| w),
             indep: first(&p.name, indep_at).is_some(),
             after: if open_num {
-                after_marker(p)?
+                let a = after_marker(p)?;
+                if a.is_empty() {
+                    p.chain.into_iter().collect()
+                } else {
+                    a
+                }
             } else {
                 Vec::new()
             },
@@ -1103,6 +1147,30 @@ mod tests {
             e,
             "phase 2: a (with 1) line takes the wait of phase 1's item; mark that line"
         );
+    }
+
+    #[test]
+    fn a_run_of_sub_phases_is_the_phases_it_names_and_another_range_is_refused() {
+        // ar-11697 wrote (after 13a-13e; ...), and one unreadable marker made the whole plan unreadable (ar-12455).
+        let plan = |after: &str| {
+            let tail = format!("P14 z (after {after}; needs x)");
+            let mut lines = vec![("open", "P13 a")];
+            for l in ["P13a b", "P13b c", "P13c d", "P13d e", "P13e f"] {
+                lines.push(("open", l));
+            }
+            lines.push(("open", tail.as_str()));
+            deps(&lines)
+        };
+        assert!(plan("13a-13e").is_ok());
+        assert_eq!(plan("13a-13e"), plan("13a, 13b, 13c, 13d, 13e"));
+        assert_eq!(plan("P13a-P13b, 13e"), plan("13a, 13b, 13e"));
+        for bad in ["13e-13a", "1-3", "13-13e"] {
+            let e = plan(bad).unwrap_err();
+            assert!(
+                e.contains(&format!("(after {bad}; needs x)")) && e.contains("a range"),
+                "{e}"
+            );
+        }
     }
 
     #[test]

@@ -20,10 +20,10 @@ struct Conf {
 
 fn conf() -> Conf {
     Conf {
-        server: var_or("SCRATCH_SERVER", "hub"),
-        session: var_or("SCRATCH_SESSION", "scratch"),
-        to: var_or("SCRATCH_TO", "lab"),
-        cmd: var_or("SCRATCH_CMD", "claude-acct run"),
+        server: "hub".into(),
+        session: "scratch".into(),
+        to: "lab".into(),
+        cmd: "claude-acct run".into(),
         handoff: crate::env_set("SCRATCH_HANDOFF")
             .map(PathBuf::from)
             .unwrap_or_else(|| tm::state("scratch-handoff")),
@@ -39,7 +39,7 @@ fn fail(msg: &str) -> i32 {
 /// open [dir]: attach the scratch (made in `dir` when new); once it closes on a send, go there.
 fn open(dir: &str) -> i32 {
     let c = conf();
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let dir = if !dir.is_empty() && std::path::Path::new(dir).is_dir() {
         dir
     } else {
@@ -76,7 +76,7 @@ fn session_file(c: &Conf, pane: &str) -> Result<Option<(PathBuf, String)>, Strin
     let rows = agent_core::live::rows().map_err(|e| e.to_string())?;
     let (start, end) = (format!("{}:", c.session), format!(".{pane}"));
     Ok(rows.into_iter().find_map(|r| {
-        let v = crate::json::parse(&std::fs::read_to_string(&r.file).ok()?)?;
+        let v = fleet_base::json::parse(&std::fs::read_to_string(&r.file).ok()?)?;
         let t = v.at("tmux").text();
         (t.starts_with(&start) && t.ends_with(&end)).then_some((r.file, r.pid))
     }))
@@ -119,7 +119,7 @@ fn scratch_claude(c: &Conf, pane: &str) -> Result<(String, String, String, Strin
     };
     let v = std::fs::read_to_string(&f)
         .ok()
-        .and_then(|t| crate::json::parse(&t))
+        .and_then(|t| fleet_base::json::parse(&t))
         .unwrap_or_default();
     let (id, cwd) = (v.at("sessionId").text(), v.at("cwd").text());
     if id.is_empty() || !std::path::Path::new(&cwd).is_dir() {
@@ -150,7 +150,7 @@ fn resume_on_lab(c: &Conf, id: &str, cwd: &str, name: &str) -> bool {
     ])
     .env("START_ORIGIN", "scratch")
     .stdout(Stdio::null());
-    crate::output(&mut d).is_ok_and(|o| o.status.success())
+    fleet_base::output(&mut d).is_ok_and(|o| o.status.success())
 }
 
 /// send: move the scratch's conversation to its own session on lab.
@@ -213,7 +213,7 @@ fn popup() -> i32 {
     let Some((srv, client, _)) = land::newest_client() else {
         return fail("no tmux client to open the scratch on (tmx client found none)");
     };
-    let run = tm::line(&[&tm::own(), "scratch", "open", &crate::var("HOME")]);
+    let run = tm::line(&[&tm::own(), "scratch", "open", &fleet_base::var("HOME")]);
     if tm::ok(
         &srv,
         &[
@@ -246,7 +246,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::calls::Script;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn a_lab_name_is_the_conversation_name_made_safe_and_never_taken() {
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn open_goes_where_a_send_handed_off() {
-        let (s, d) = (Script::new(), crate::test_util::Scratch::new("sc"));
+        let (s, d) = (Script::new(), fleet_base::test_util::Scratch::new("sc"));
         let h = d.0.join("handoff");
         s.env("SCRATCH_HANDOFF", &h.display().to_string())
             .env("HOME", &d.0.display().to_string());

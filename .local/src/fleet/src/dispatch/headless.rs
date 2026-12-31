@@ -15,7 +15,7 @@ use super::op::{item, text_out, Ops};
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use super::validate::plan_land_args;
 use crate::ask::sys::{run, Opt};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 pub(crate) const OPS: &Ops = &[("headless-land", &["--held", "--remote"], 3, |c| {
     let held = Held {
@@ -95,6 +95,9 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
     let (at, on) = stamp.split_once(' ').unwrap_or((&stamp, &stamp));
     if at == head {
         ended(slug, pr, h, &unit, on);
+        // A stamp with no host word names no other host, so it reads as this one's.
+        let here = on == host || !stamp.contains(' ');
+        stopped(slug, it, if here { "ended" } else { "elsewhere" }, h);
         return Land::Not;
     }
     if !held.why.is_empty() {
@@ -108,10 +111,12 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
         ],
     ) {
         logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} not started: its headless_land stamp did not write, so a lander session takes it"));
+        stopped(slug, it, "stamp", h);
         return Land::Not;
     }
     if !dispatch_land(&unit, pr, slug, it) {
         logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} did not start (systemd-run --user --unit {unit}), so a lander session takes it"));
+        stopped(slug, it, "start", h);
         return Land::Not;
     }
     logline(&format!("queue item {slug}: PR {pr} green at {h}, landing headless by agent-land in unit {unit}, no lander session"));
@@ -121,7 +126,8 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
 }
 
 /// A stamp for this head with no unit running: the run ended without landing it, or runs on the host the
-/// stamp names; its unit's last journal line goes in the log, and a lander session takes it.
+/// stamp names; its unit's last journal line goes in the log, and a lander session takes it (its land_stop
+/// says which: ended here, or elsewhere).
 fn ended(slug: &str, pr: &str, h: &str, unit: &str, on: &str) {
     let last = run(
         &[
@@ -139,6 +145,21 @@ fn ended(slug: &str, pr: &str, h: &str, unit: &str, on: &str) {
     );
     let last = last.out.lines().last().unwrap_or("");
     logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} (unit {unit} on {on}) ended without landing it, or runs on that host where this reap cannot see it ({last}); a lander session takes it"));
+}
+
+/// Why the session-free landing stopped, on the item as `land_stop: <stop> <head>` (LAND_STOPS,
+/// lib/end-reasons.conf), so the lander start it hands to reads by its cause (ar-12393). A write that fails is
+/// said in the log; the lander still takes it. One already recorded is not written again on the next reap pass.
+fn stopped(slug: &str, it: &Value, stop: &str, h: &str) {
+    let v = format!("{stop} {h}");
+    if it.at("land_stop").as_str() == Some(v.as_str()) {
+        return;
+    }
+    if !set(slug, &[&format!("land_stop={v}")]) {
+        logline(&format!(
+            "queue item {slug}: its land_stop ({stop} {h}) did not write"
+        ));
+    }
 }
 
 /// The start gate holds it: under this machine's load with a worker open (and not yet merged) a lander
@@ -225,7 +246,7 @@ fn plan_words(args: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{one_repo_ref, plan_words};
-    use crate::json::Value;
+    use fleet_base::json::Value;
 
     #[test]
     fn a_multi_ref_pr_is_not_one_repo_ref() {

@@ -1,5 +1,5 @@
-//! `plan-row-follow`: two hosts took one board id, the merge gave this side's row a new one, and the
-//! plan lines that stand for this side's row name it (store-sync follow-merges, store_sync::renumber, runs it). A line marked with
+//! The plan side of a renumber: two hosts took one board id, the merge gave this side's row a new one, and the
+//! plan lines that stand for this side's row name it (store_sync::renumber runs it). A line marked with
 //! the old id may stand for either row, in one plan or in two, so each is placed by the two rows' briefs,
 //! then by their words. A line neither settles is left and said, never guessed.
 
@@ -7,9 +7,8 @@ use super::plan;
 use super::planfile;
 use super::planhold::word_in;
 use super::planscan::{self, realpath_m};
-use crate::call::{emit, Call};
-use crate::json::Value;
 use crate::plans;
+use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -186,26 +185,35 @@ pub(crate) fn follow(old: &str, new: &str, rows: &Rows, files: &[String]) -> (i3
     (rc, said)
 }
 
-/// plan-row-follow --epics <slugs> --ours <row> --theirs <row> <old id> <new id> <plan>...
-pub(super) fn run(c: &Call) -> Result<i32, String> {
-    let (old, new) = (c.word(0, "the old id")?, c.word(1, "the new id")?);
-    if !plans::is_epic_id(old) || !plans::is_epic_id(new) {
-        return Err(format!("plan-row-follow: {old} or {new} is not a row id"));
-    }
-    let rows = Rows {
-        epics: c.flag("--epics").unwrap_or_default(),
-        ours: c.need("--ours")?,
-        theirs: c.need("--theirs")?,
-    };
-    let (rc, said) = follow(old, new, &rows, &c.words[2..]);
-    said.into_iter().for_each(emit);
-    Ok(rc)
+/// The plans under `root` that may mean this side's row: each named `<slug>.md` for a slug of `epics`,
+/// and each with a phase line marked for either id (one an earlier run already moved names the new
+/// one), sorted. None when `root` cannot be read.
+pub(crate) fn store_plans(root: &Path, old: &str, new: &str, epics: &str) -> Option<Vec<String>> {
+    let mut files = Vec::new();
+    agent_core::paths::walk(root, &|n| n.ends_with(".md"), &mut files).ok()?;
+    let slugs: Vec<String> = epics
+        .split_whitespace()
+        .map(|s| format!("{s}.md"))
+        .collect();
+    let marks = [format!("<!-- row:{old} -->"), format!("<!-- row:{new} -->")];
+    let mut out: Vec<String> = files
+        .iter()
+        .filter(|f| {
+            f.file_name()
+                .is_some_and(|n| slugs.iter().any(|s| n.to_str() == Some(s)))
+                || std::fs::read_to_string(f).is_ok_and(|t| marks.iter().any(|m| t.contains(m)))
+        })
+        .map(|f| f.display().to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    Some(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     /// Two plans of one store: `a.md` with three open lines and a landed one, `b.md` with one.
     fn store(s: &Scratch, a: &str, b: &str) -> Vec<String> {
@@ -411,17 +419,5 @@ mod tests {
         std::fs::remove_file(&at).unwrap();
         std::fs::create_dir(&at).unwrap();
         assert_eq!(follow("ar-12", "ar-13", &rows, &none).0, 1);
-        let args = [
-            "plan-row-follow",
-            "--ours",
-            "a",
-            "--theirs",
-            "b",
-            "ar-12",
-            "x",
-            "p.md",
-        ];
-        let c = Call::parse(&args.map(String::from), &[]).unwrap();
-        assert!(run(&c).is_err());
     }
 }

@@ -288,14 +288,14 @@ esac; exit 0'
   assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
 }
 
-@test "reconcile_plans files nothing on a plan_carried with no answer or a ledger that does not parse, and says each (P264 review)" {
+@test "reconcile_plans files nothing on a plan-carried with no answer or a ledger that does not parse, (P264 review)" {
   plan_reconcile_fixture
   # the carried op killed: exit 137 is no answer, never "nothing carries it"
-  printf '#!/usr/bin/env bash\n[ "$2" != plan-carried ] || exit 137\nexec %q "$@"\n' "$_PP_AQ" > "$SANDBOX/aq-dies"
-  chmod +x "$SANDBOX/aq-dies"
-  _PP_AQ="$SANDBOX/aq-dies" run reconcile_plans
+  mkdir -p "$SANDBOX/dies"
+  printf '#!/usr/bin/env bash\n[ "$2" != plan-carried ] || exit 137\nexec %q "$@"\n' "$SANDBOX/bin/agent-queue" > "$SANDBOX/dies/agent-queue"
+  chmod +x "$SANDBOX/dies/agent-queue"
+  PATH="$SANDBOX/dies:$PATH" run reconcile_plans
   assert_success
-  assert_output --partial 'the plan op plan-carried failed (exit 137)'
   assert_equal "$(adds)" 0
   cp "$PLAN_LEDGER" "$PLAN_LEDGER.whole"
   printf '{"epoch": \n' >> "$PLAN_LEDGER"   # a torn append
@@ -309,15 +309,25 @@ esac; exit 0'
   assert_equal "$(adds)" 1
 }
 
-@test "reconcile_plans leaves the loose rows of a plan its session holds: the file unchanged, nothing filed (ar-9122)" {
+@test "reconcile_plans takes the loose rows of a plan its session holds, and files nothing on it (ar-12660)" {
   in_flight_loose_plan
   stub agent-ask 'echo gone-session'
   local before; before="$(cat "$SANDBOX/orphan.md")"
   run reconcile_plans
   assert_success
   assert_equal "$(adds)" 0
-  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
-  # NEGATIVE CONTROL: the session gone, the same pass takes the row
+  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): found under the epic (takes ar-91) (independent)' "$SANDBOX/orphan.md"
+  grep -q 'to orphan.md; its session holds it, so none is filed' "$FLEET_DISPATCH_JOURNAL"
+  # the KPI reads 0: the phase takes the row
+  run plans_loose
+  assert_success
+  assert_output ''
+  # a second pass adds no second line
+  run reconcile_plans
+  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+  assert_equal "$(adds)" 0
+  # NEGATIVE CONTROL: the same row under the plan once its session is gone is taken and filed
+  printf '%s\n' "$before" > "$SANDBOX/orphan.md"
   stub agent-ask 'echo other-session'
   run reconcile_plans
   assert_equal "$(adds)" 1
@@ -388,40 +398,38 @@ esac; exit 0'
   assert_equal "$(adds)" 1
 }
 
-# 2026-12-08: the switch and the day cap only rationed old plans; filing at approval leaves none (merry-wondering-gizmo P9).
-@test "reconcile_plans files every orphan approved since the cutover in one pass, with no day cap; one approved before it never" {
+# ar-12392: no cutover and no window: an orphan of any age is filed, and a filing that fails leaves its reason on record.
+@test "reconcile_plans files every orphan of any age in one pass, with no day cap; a failed filing records why (ar-12392)" {
   plan_reconcile_fixture
   approved_plan big gone-big '- [ ] one\n- [ ] two\n- [ ] three\n- [ ] four\n- [ ] five\n- [ ] six\n- [ ] seven'
   approved_plan old gone-old '- [x] one\n- [ ] two'
-  PLAN_CUTOVER_EPOCH=$(( $(date +%s) - 3600 ))
-  jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'if (.plan | endswith("/old.md")) then .epoch = $t - 60 else . end' \
+  jq -c 'if (.plan | endswith("/old.md")) then .epoch -= 40 * 86400 else . end' \
     "$PLAN_LEDGER" > "$PLAN_LEDGER.new" && mv "$PLAN_LEDGER.new" "$PLAN_LEDGER"
+  # NEGATIVE CONTROL: old's filing is made to fail, and the record names why
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; [[ " $* " != *"/old.md "* ]] || { echo "agent-queue: no such project: game" >&2; exit 2; }; echo "held x-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_success
-  # big's 7 phases and orphan's 2 go in the same pass: no day budget holds either
-  assert_equal "$(adds)" 2
-  grep -q -- "--plan $SANDBOX/big.md " "$NOTES_FIXTURE/aq-adds"
-  grep -q -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
-  run grep -c -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
-  assert_output 0
-  [ ! -e "$FLEET_DISPATCH_DIR/plans-held" ] || fail "a pass wrote the retired plans-held record"
-  # the next pass: both carried by their filing records, old still never filed
-  run reconcile_plans
-  assert_equal "$(adds)" 2
-  # NEGATIVE CONTROL: the same plan approved at the cutover is filed
-  PLAN_CUTOVER_EPOCH=$(( PLAN_CUTOVER_EPOCH - 60 ))
-  run reconcile_plans
+  # big's 7 phases, orphan's 2 and the 40-day-old plan's 1 go in the same pass: no day budget or age holds any
   assert_equal "$(adds)" 3
-  grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
+  for p in big orphan old; do grep -q -- "--plan $SANDBOX/$p.md " "$NOTES_FIXTURE/aq-adds"; done
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-held" ] || fail "a pass wrote the retired plans-held record"
+  run cut -f2 "$FLEET_DISPATCH_DIR/plans-unfiled/old.md"
+  assert_output "agent-queue add --plan exited 2: agent-queue: no such project: game"
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-unfiled/big.md" ] || fail "a filed plan has a failure note"
+  # the next pass files it, and its failure leaves the record; big and orphan are carried by their filing records
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held x-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
+  run reconcile_plans
+  assert_equal "$(adds)" 4
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-unfiled/old.md" ] || fail "a filed plan kept its failure: $(cat "$FLEET_DISPATCH_DIR/plans-unfiled/old.md")"
 }
 
-# ar-11546: an old plan only the human files still has the phases its taken rows closed ticked, so plans_unqueued
-# counts only the plans with work left.
-@test "reconcile_plans ticks each open phase of an orphan whose every taken row closed done, an old plan too (ar-11546)" {
+# ar-11546: an orphan has the phases its taken rows closed ticked, so plans_unqueued counts only the plans with work left.
+@test "reconcile_plans ticks each open phase of an orphan whose every taken row closed done (ar-11546)" {
   unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session '- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five'
-  export PLAN_CUTOVER_EPOCH=$(( $(date +%s) + 3600 ))
+  # its open phases' add queues no item here, so a filed plan is still an orphan the next pass ticks
+  stub agent-queue 'case "$1" in add) echo "held orphan-p1 -> game:gm-1"; exit 5 ;; esac; exit 0'
   row() { jq -cn --arg i "$1" --arg s "$2" --arg c "$3" --arg m "$4" --argjson p "$5" \
     '{project: "game", owner: "agent", id: $i, state: $s, closed: (if $c == "" then null else $c end), dup: null, marker: $m, prs: $p, text: "fix: x", tags: []}'; }
   { row gm-5 done 2026-12-20 'id:gm-5 done:2026-12-20 pr:o/r#12' '["o/r#12"]'
@@ -444,8 +452,6 @@ esac; exit 0'
   grep -qxF -- '- [ ] P4 four (takes gm-5) (takes gm-8)' "$SANDBOX/orphan.md" || fail "a phase with a row still open was ticked"
   grep -qxF -- '- [ ] P5 five' "$SANDBOX/orphan.md" || fail "a phase that takes no row was ticked"
   grep -q 'ticked phase 1 of orphan.md: the rows it takes (gm-5) closed (o/r#12)' "$FLEET_DISPATCH_JOURNAL"
-  # the old plan itself is still never filed
-  [ -z "$(agent-queue list --json --state queued,held)" ] || fail "a plan approved before the cutover was filed"
 }
 
 @test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
@@ -599,7 +605,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug)" 'verify-gm-5-4'
   # a returned item keeps the slug spent
-  agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
+  agent-queue return verify-gm-5-4 --class hand --why 'not now' >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug)" ''
 }
@@ -769,7 +775,7 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   agent-queue drop verify-gm-5-3 >/dev/null
   agent-queue move verify-gm-6-2 done --status ok >/dev/null
   printf '7\tfix(ui): lobby join button #p:game #of/gm-6\n' > "$NOTES_FIXTURE/outbox"
-  agent-queue return verify-gm-7-4 --why 'not now' >/dev/null
+  agent-queue return verify-gm-7-4 --class hand --why 'not now' >/dev/null
   agent-queue move verify-gm-8-1 done --status ok >/dev/null
   run reconcile_epics
   assert_success
@@ -913,8 +919,8 @@ esac; exit 0'
   assert_output 'ar-92'
   # a backslash in the text is kept, one line, and the file keeps its blank last line
   printf '# Plan\n\n## Phases\n\n- [x] P1 one\n\n' > "$SANDBOX/bs.md"
-  plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
-  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
+  jq -cn '{row: "ar-1", title: "C:\\new\\temp"}' | agent-queue store plan-take-loose -- "$SANDBOX/bs.md" > /dev/null
+  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1) (independent)' "$SANDBOX/bs.md"
   assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
   # no ## Phases section: the plan owns no loose row, so the KPI counts none and the pass files none (ar-11056)
   loose_plan

@@ -4,8 +4,8 @@
 //! ledger row (`schedules-sync runs`): `workflowPath`, `workflowName`, `createdAt`, `status`,
 //! `conclusion`, `setupOnly`, `headSha`, `event`, `headBranch`, `id`.
 
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 
 /// The runs of each workflow that ran in the `stale_hours` before the newest run: a workflow
@@ -34,26 +34,21 @@ pub fn live(runs: Vec<Value>, stale_hours: f64) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// A run completed, more than setup, whose conclusion is one of `conclusions`.
-fn completed_as(r: &Value, conclusions: &[&str]) -> bool {
-    r.at("status").as_str() == Some("completed")
-        && !r.at("setupOnly").truthy()
-        && r.at("conclusion")
-            .as_str()
-            .is_some_and(|c| conclusions.contains(&c))
+/// A run's verdict (`agent_core::ci::verdict`) when it completed and ran more than setup.
+fn verdict(r: &Value) -> Option<bool> {
+    let ran = r.at("status").as_str() == Some("completed") && !r.at("setupOnly").truthy();
+    agent_core::ci::verdict(r.at("conclusion").as_str().filter(|_| ran))
 }
 
-const FAILED: &[&str] = &["failure", "timed_out", "startup_failure"];
-
-/// A run that failed its workflow: completed, more than setup, a failure, timeout or startup failure.
+/// A run that failed its workflow: completed, more than setup, and a failure by `agent_core::ci`.
 pub fn failed(r: &Value) -> bool {
-    completed_as(r, FAILED)
+    verdict(r) == Some(false)
 }
 
 /// A run that decided its workflow: a failure or a success. A completed run with no conclusion is
 /// undecided.
 fn decided(r: &Value) -> bool {
-    failed(r) || completed_as(r, &["success"])
+    verdict(r).is_some()
 }
 
 /// Each workflow whose newest decided run is not a success: `{workflow, red, green}`, where `red`

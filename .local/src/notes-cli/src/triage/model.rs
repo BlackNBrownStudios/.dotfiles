@@ -2,7 +2,7 @@
 //! from an empty directory (so no repo's Stop hook answers in place of the model), and read the
 //! answer block back.
 
-use super::{Pass, CALLS_RC_CAPPED, NAME};
+use super::{capped, Pass, NAME};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,7 +11,7 @@ const START: &str = "INBOX-TRIAGE-START";
 const END: &str = "INBOX-TRIAGE-END";
 
 /// Model text as one printable ASCII line of at most `width` characters, punctuation folded
-/// rather than dropped (`md_ascii`, then every other byte outside space..~ removed), cut at a
+/// rather than dropped (then every other byte outside space..~ removed), cut at a
 /// word's end, never inside one: a row cut mid-tag kept the stub (`#o` of `#of/<id>`) beside the
 /// whole tag the filer carries back (ar-12175). One word wider than `width` is cut at it.
 pub(super) fn clean(s: &str, width: usize) -> String {
@@ -144,18 +144,18 @@ impl Pass {
         match rc {
             0 if sized => fleet::budget::batch_note(&self.env, NAME, false, n),
             0 => {}
-            CALLS_RC_CAPPED if sized => {
+            _ if rc == capped() && sized => {
                 fleet::budget::batch_note(&self.env, NAME, true, n);
                 let next = fleet::budget::batch(&self.env, NAME, self.max);
                 return Err(self.cap(rc, &format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}")));
             }
-            CALLS_RC_CAPPED => {
+            _ if rc == capped() => {
                 return Err(self.cap(
                     rc,
                     &format!("{label}: the call stopped at its per-call cap"),
                 ))
             }
-            fleet::EX_TEMPFAIL => {
+            fleet_base::EX_TEMPFAIL => {
                 self.budget_stop = true;
                 self.fail_why(
                     &format!("{label}: stopped at its budget"),
@@ -189,7 +189,7 @@ impl Pass {
 }
 
 /// Run `cmd` over `prompt` (a file on its stdin) from a scratch directory: (exit, stdout, stderr).
-fn call(cmd: &[String], template: &Path, prompt: &[u8]) -> (i32, String, String) {
+pub(super) fn call(cmd: &[String], template: &Path, prompt: &[u8]) -> (i32, String, String) {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let base = std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, PathBuf::from);
@@ -198,16 +198,17 @@ fn call(cmd: &[String], template: &Path, prompt: &[u8]) -> (i32, String, String)
         .and_then(|()| std::fs::write(wd.join("prompt"), [prompt, b"\n"].concat()))
         .and_then(|()| std::fs::File::open(wd.join("prompt")));
     let out = stdin.and_then(|f| {
-        Command::new(&cmd[0])
-            .args(&cmd[1..])
-            .args([
-                "--rendered-prompt".as_ref(),
-                template.as_os_str(),
-                "-p".as_ref(),
-            ])
-            .current_dir(&wd)
-            .stdin(f)
-            .output()
+        fleet_base::output(
+            Command::new(&cmd[0])
+                .args(&cmd[1..])
+                .args([
+                    "--rendered-prompt".as_ref(),
+                    template.as_os_str(),
+                    "-p".as_ref(),
+                ])
+                .current_dir(&wd)
+                .stdin(f),
+        )
     });
     let _ = std::fs::remove_dir_all(&wd);
     match out {
@@ -229,6 +230,11 @@ mod tests {
         assert_eq!(clean("a \u{2014} b\u{2026} \u{e9}x", 100), "a  -  b... x");
         assert_eq!(clean("abcdef", 3), "abc");
         assert_eq!(clean("two\nlines\ttab", 100), "twolinestab");
+        let arrow = clean("left\u{2014}right and a \u{2192} arrow", 100);
+        assert_eq!(arrow, "left - right and a -> arrow");
+        let s = "curly \u{2018}quotes\u{2019} an ellipsis\u{2026} a bullet \u{2022} a middot \u{b7} a \u{e9}";
+        let want = "curly 'quotes' an ellipsis... a bullet - a middot - a ";
+        assert_eq!(clean(s, 100), want);
     }
 
     #[test]

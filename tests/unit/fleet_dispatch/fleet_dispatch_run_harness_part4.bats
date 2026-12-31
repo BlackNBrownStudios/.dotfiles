@@ -2,6 +2,7 @@
 # A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
+load 'fleet_dispatch_refused'
 
 
 # 2026-11-21: trader tr-109 ran on razer-laptop with only the schedules-sync kubeconfig and failed Forbidden on freqtrade jobs (ar-5944).
@@ -10,7 +11,7 @@ load 'fleet_dispatch_run_harness'
   acct main:ok
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   agent-queue add --project game --slug tag-cl --tags needs:cluster --priority urgent "Read the freqtrade jobs" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item tag-cl on razer-laptop'
@@ -45,7 +46,7 @@ load 'fleet_dispatch_run_harness'
   acct main:ok
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   agent-queue add --project game --slug words-cl --priority urgent "Read the trader-db through kubectl --context home-k3s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item words-cl on razer-laptop'
@@ -72,7 +73,7 @@ load 'fleet_dispatch_run_harness'
   acct main:ok
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   agent-queue add --project game --slug mm-log --priority urgent "Grep the Mac mini accelerator log" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item mm-log on razer-laptop'
@@ -101,7 +102,7 @@ load 'fleet_dispatch_run_harness'
   acct main:ok
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   agent-queue add --project game --slug emu-run --priority urgent "Walk the sign-in flow on the Android Emulator" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item emu-run on razer-laptop'
@@ -120,7 +121,7 @@ load 'fleet_dispatch_run_harness'
   route_ready
   acct main:ok
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   agent-queue add --project game --slug tag-cl --tags needs:cluster --priority urgent "Read the freqtrade jobs" >/dev/null
   export FLEET_LEASE_TOOLS_HOLDER=none
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -143,7 +144,7 @@ load 'fleet_dispatch_run_harness'
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
   export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
   stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, read:org, repo\r\n\r\n{}\n"'
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   agent-queue add --project game --slug wf-pr --tags needs:workflow-scope --priority urgent "Land the workflow PR" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item wf-pr'
@@ -193,7 +194,7 @@ load 'fleet_dispatch_run_harness'
   export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
   stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, read:org, repo\r\n\r\n{}\n"'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"   # this machine is over its pace, so a worker that takes the row gets it
-  worker '2.0 16 1 50' true '[]' '[]' 'claude codex opencode srt ghwf'
+  worker '2.0 16 1 50' true '[]' 'claude codex opencode srt ghwf'
   agent-queue add --project game --slug wf-pr --tags needs:workflow-scope --priority urgent "Land the workflow PR" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item wf-pr on razer-laptop'
@@ -223,7 +224,7 @@ load 'fleet_dispatch_run_harness'
 
 
 @test "fleet_harnesses: an older fleet-dispatch on the worker, or a name that is no harness name, leaves the worker reachable and says why" {
-  worker '2.0 16 1 50' true '[]' '[ocfree, Bad_Name]'
+  worker '2.0 16 1 50' true '[ocfree, Bad_Name]'
   # The probe runs for real here; the worker's fleet-dispatch predates harness-ready (its usage exit).
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; eval "set -- ${*: -1}"; "$@"'
   stub fleet-dispatch 'echo "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"; exit 2'
@@ -261,6 +262,7 @@ case "$1" in log) echo run-9 ;; classify)
   # A max_tier that is no tier fails closed: a word, a quoted number, and false (no ceiling would be fail-open).
   for bad in '"low"' '"1"' false; do
     harness_set ".harnesses.nim.max_tier = $bad"
+    retry_open_asks
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
     assert_output --partial "queue item pin-nim has no source with room it may run on: nim: its max_tier in $DISPATCH_HARNESSES is not 1, 2 or 3"
   done

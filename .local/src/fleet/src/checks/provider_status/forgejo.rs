@@ -8,7 +8,7 @@
 //! another name answers it is minor (pages normal), since it may be only this machine's path (one
 //! name is tailnet-only) but users of that name are cut off too.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// What one host said.
@@ -46,7 +46,7 @@ fn judge(code: &str, body: &str) -> Heard {
 
 fn read(host: &str, path: &str, file: &Path) -> Heard {
     let _ = std::fs::remove_file(file);
-    let (rc, code) = crate::code_and_out(std::process::Command::new("curl").args([
+    let (rc, code) = fleet_base::code_and_out(std::process::Command::new("curl").args([
         "-s",
         "-m",
         "10", // mechanism: one dead host costs this, the reads run at once

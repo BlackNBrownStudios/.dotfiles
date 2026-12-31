@@ -4,7 +4,7 @@
 use super::ctx::{cut, last, opt, text, Ctx};
 use super::{fail, Gate, Stop};
 
-/// The merge failed (`agent-land store pr-merge`, or the PR does not read MERGED after it).
+/// The merge failed (`land::queue::merge`, or the PR does not read MERGED after it).
 pub fn failed(c: &Ctx, why: &str) -> Gate {
     reland(c, why);
     // gate: none
@@ -19,6 +19,15 @@ pub fn conflicted(c: &Ctx, why: &str) -> Gate {
     eprintln!("agent-land: {why}");
     c.land_failed("conflict", why);
     Err(Stop::Exit(3)) // mechanism: agent-land's merge-conflict exit
+}
+
+/// The merge queue entry was removed by hand (pr-merge status 7). It exits 7, never the 1 of a queue timeout, so a
+/// retry loop does not enqueue the PR again against the person's hold; the re-run is the person's call.
+/// No `reland`, on purpose: a land-step item would re-enqueue the PR the person just took out.
+pub fn hand_removed(c: &Ctx, why: &str) -> Gate {
+    eprintln!("agent-land: {why}");
+    c.land_failed("merge", why);
+    Err(Stop::Exit(crate::land::queue::HAND_REMOVED))
 }
 
 /// On a validate pass (`--verdict pass`) whose author item waits on an unrelated ask (queued/ with an `ask:` hold),
@@ -94,7 +103,7 @@ fn brief(c: &Ctx, slug: &str, why: &str) -> String {
         let of = c.repo_named();
         format!("from a checkout of {of}: git fetch {} pull/{pr}/head && git checkout --detach FETCH_HEAD", c.remote)
     };
-    let me = crate::var("AGENT_QUEUE_ITEM");
+    let me = fleet_base::var("AGENT_QUEUE_ITEM");
     let me = if me.is_empty() {
         "validate"
     } else {

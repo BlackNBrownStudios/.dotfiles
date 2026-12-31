@@ -42,7 +42,7 @@ DOCKER_NETWORK="${DOCKER_NETWORK:-none}"
 
 # The image comes in four sizes, the Dockerfile's stages: lean (no CI job loads it alone),
 # editors (lean plus bun and nvim: the fast shards and lint), rust
-# (editors plus the toolchain: the notes job) and full (plus chromium, tmux and fzf: the ui and
+# (editors plus the toolchain: queue-bin's builds) and full (plus chromium, tmux and fzf: the ui and
 # rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
 # job container or by TEST_IMAGE_KIND, because a node pulls and unpacks each stage its jobs take
 # (ar-5632). Each kind has its own tag, so its own cache entry and its own present check.
@@ -99,7 +99,7 @@ fi
 # if it is a positive integer without a leading zero (the shell reads 08 as octal).
 # The crate gate gates as many build units at once as the run has CPUs, never more than its picked
 # crates make (its CRATES= argument; none means every crate; tests/rust.sh --units: the .local/src
-# workspace is one, timebox another), and gives each cargo its share of the CPUs, so one unit on a
+# workspace is one), and gives each cargo its share of the CPUs, so one unit on a
 # 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
 # 4 cores (tests.yml, LINUX_RUNNER_RUST), so cpus.sh reads 4 there (ar-9048, after ar-8963's
 # floor of 4 crates on a pod that booked 1).

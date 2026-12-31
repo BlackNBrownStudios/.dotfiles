@@ -1,0 +1,32 @@
+  settings [--json] [--group G]                 every setting (of group G): value in force, source,
+                                                default, bounds; --json adds the schedule (each
+                                                override and window not ended) and each key's why
+  settings get KEY                              the value in force, exit 1 when it cannot be read
+  settings set KEY VALUE                        a standing override, in place of the key's last one
+  settings set KEY VALUE [--from T] --until T   a window: VALUE from T (default now) until T, at most
+  settings set KEY VALUE [--from T] --for D     the registry's window_max_days long; D is <n>m, <n>h or
+                                                <n>d; windows of a key never overlap
+  settings set ... --ask ID                     the same, its row's by naming the ask whose answer set it
+                                                (agent-ask answer, on the human's pick of an option)
+  settings end KEY [FROM]                       end the key's window that starts at FROM (in force: it
+                                                ends now; ahead: it is removed); no FROM ends the
+                                                standing one. KEY may be one the registry no longer has
+                                                while the overrides file holds a row of it
+  settings history [KEY] [--json]               every set and end of KEY, oldest first; no KEY, of every key.
+                                                KEY may be one the registry no longer has while the
+                                                history records it
+  settings stale                                the standing overrides older than stale_days (14), and
+                                                each override of a key the registry no longer has: exit 1
+                                                when there is one, 0 when none, 2 when it cannot be read
+  settings why KEY                              why KEY's default is what it is: the comment block above
+                                                its line in its conf, the human's dated reason
+  settings promote KEY [--dry-run]              fold KEY's standing override into its default, in each
+                                                repo that holds it (a conf line, the
+                                                registry row and its public fixture): a branch, a
+                                                worktree, a PR; the last body ends the override once
+                                                merged
+  settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
+                                                key with an override or window in force: how a runner
+                                                started by its unit takes a live budget or tunable
+  settings overrides GROUP                      one key, value, conf name, type line (tab separated) for each
+                                                GROUP.* key with an override or window in force

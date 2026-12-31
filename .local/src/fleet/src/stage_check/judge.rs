@@ -26,13 +26,13 @@ impl Ctx {
     /// each helper a function that runs this binary's `--helper` (helpers.rs); its exit status is the
     /// verdict.
     fn run_predicate(&self, pred: &str, stage: &str) -> bool {
-        let me = crate::front::own_exe().unwrap_or_else(|_| "project-stage-check".into());
+        let me = fleet_base::checkout::own_exe().unwrap_or_else(|_| "project-stage-check".into());
         let mut script: String = helpers::NAMES
             .iter()
             .map(|h| format!("{h}() {{ \"$PSC_SELF\" --helper {h} \"$@\"; }}\n"))
             .collect();
         script.push_str("eval \"$PSC_PRED\"\n");
-        crate::status(
+        fleet_base::status(
             Command::new("bash")
                 .args(["-uc", &script])
                 .current_dir(&self.check_dir)
@@ -110,7 +110,7 @@ pub(super) enum Extra<'a> {
 /// One report line; a TODO names what checks it today, an N/A the project's reason and the change
 /// that ends it. The tag column is a stage (`w` 5) or a system id (10).
 pub(super) fn line(w: usize, r: &str, tag: &str, text: &str, check: &str, extra: &Extra) -> String {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let ev = match (r, extra) {
         ("HUMAN" | "TODO", Extra::Evidence(files)) if !files.is_empty() => {
             let list = files.join(", ");

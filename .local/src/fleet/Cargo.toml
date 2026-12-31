@@ -18,9 +18,14 @@ front = []
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core" }
+# JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
+fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
 # The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
 yaml-rust2 = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+fleet-base = { path = "../fleet-base", features = ["fixtures"] }
 
 [[bin]]
 name = "agentctl-session-outcomes"
@@ -63,6 +68,21 @@ path = "src/bin/agent-ask.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "gh"
+path = "src/bin/gh.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh-app"
+path = "src/bin/gh-app.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh-run-wait"
+path = "src/bin/gh-run-wait.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-bench"
 path = "src/bin/fleet-bench.rs"
 required-features = ["front"]
@@ -85,6 +105,11 @@ required-features = ["front"]
 [[bin]]
 name = "sessions"
 path = "src/bin/sessions.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-triage"
+path = "src/bin/fleet-triage.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -168,6 +193,11 @@ path = "src/bin/agentctl-docs-cleanup.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agentctl"
+path = "src/bin/agentctl.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agentctl-steps"
 path = "src/bin/agentctl-steps.rs"
 required-features = ["front"]
@@ -223,6 +253,21 @@ path = "src/bin/session-snapshot.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "dirty-mains"
+path = "src/bin/dirty-mains.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "dirty-park"
+path = "src/bin/dirty-park.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "wt"
+path = "src/bin/wt.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "wind-down"
 path = "src/bin/wind-down.rs"
 required-features = ["front"]
@@ -241,6 +286,7 @@ required-features = ["front"]
 name = "release-state"
 path = "src/bin/release-state.rs"
 required-features = ["front"]
+
 [[bin]]
 name = "research-pick"
 path = "src/bin/research-pick.rs"
@@ -251,15 +297,39 @@ name = "agent-mqtt-publish"
 path = "src/bin/agent-mqtt-publish.rs"
 required-features = ["front"]
 
-
 [[bin]]
 name = "fleet-forge"
 path = "src/bin/fleet-forge.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "skill-drift"
+path = "src/bin/skill-drift.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-hold"
+path = "src/bin/agent-hold.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-propose"
+path = "src/bin/agent-propose.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "ask-resume"
+path = "src/bin/ask-resume.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "ask-sweep"
+path = "src/bin/ask-sweep.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -293,6 +363,16 @@ path = "src/bin/quarantine-expiry.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agentctl-release-cut"
+path = "src/bin/agentctl-release-cut.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl-wave-roll"
+path = "src/bin/agentctl-wave-roll.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "project-map"
 path = "src/bin/project-map.rs"
 required-features = ["front"]
@@ -303,6 +383,17 @@ required-features = ["front"]
 [[bin]]
 name = "fleet-checks"
 path = "src/bin/fleet-checks.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "settings"
+path = "src/bin/settings.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "machine-mode"
+path = "src/bin/machine-mode.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "repo-layout-check"

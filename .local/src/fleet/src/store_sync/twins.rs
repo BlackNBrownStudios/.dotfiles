@@ -464,7 +464,7 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
         .arg(f("rb"))
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-        b = crate::output(&mut c).ok()?.stdout;
+        b = fleet_base::output(&mut c).ok()?.stdout;
     }
     write("q", &q)?;
     write("r", &r)?;

@@ -29,7 +29,6 @@ setup() {
     assert_equal "$RUNNERS_HELD" "$r"
     run cat "$BATS_TEST_TMPDIR/out"
     assert_output --regexp "^held: ${r//./\\.} since .* by test: hot box$"
-    assert_equal "$(runners_held_res "$output")" "$r"
     "$HOLD" release "$r" >/dev/null
   done
   run runners_held

@@ -5,9 +5,9 @@
 
 use super::vals::cnt;
 pub use crate::bench_store::{values, values_in, values_with};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::store::text::cut;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -76,8 +76,8 @@ pub fn uncomment(s: &str) -> String {
 fn board_of(row: &Value) -> String {
     format!(
         "{}/{}",
-        crate::json::field(row, "profile"),
-        crate::json::field(row, "project")
+        fleet_base::json::field(row, "profile"),
+        fleet_base::json::field(row, "project")
     )
 }
 
@@ -272,7 +272,7 @@ fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Val
                 ("age_d".into(), Value::Num(a as f64)),
                 (
                     "text".into(),
-                    Value::Str(cut(&untag(crate::json::field(x, "text")), 90)),
+                    Value::Str(cut(&untag(fleet_base::json::field(x, "text")), 90)),
                 ),
             ])
         })
@@ -512,7 +512,7 @@ impl<'a> Tree<'a> {
 
     /// One board's roots: its epics with their rows, then the rows with no open epic.
     fn board(&self, set: &[&Value], b: &str, out: &mut Vec<String>) {
-        let is_epic = |x: &&Value| x.at("type").as_str() == Some("epic");
+        let is_epic = |x: &&Value| agent_core::rows::is_epic(x.at("type").as_str());
         let mut epics: Vec<&Value> = set.iter().copied().filter(is_epic).collect();
         epics.sort_by(by_order);
         for e in epics {
@@ -540,7 +540,7 @@ impl<'a> Tree<'a> {
         self.kids(row)
             .iter()
             .flat_map(|k| {
-                if k.at("type").as_str() == Some("epic") {
+                if agent_core::rows::is_epic(k.at("type").as_str()) {
                     self.holders(k, depth + 1)
                 } else {
                     vec![show(k.at("owner"))]
@@ -550,7 +550,7 @@ impl<'a> Tree<'a> {
     }
 
     fn who(&self, row: &Value) -> String {
-        if row.at("type").as_str() == Some("epic") {
+        if agent_core::rows::is_epic(row.at("type").as_str()) {
             let mut h = self.holders(row, 0);
             h.sort();
             h.dedup();
@@ -571,8 +571,8 @@ impl<'a> Tree<'a> {
         }
         let key = format!(
             "{}:{}",
-            crate::json::field(row, "project"),
-            crate::json::field(row, "id")
+            fleet_base::json::field(row, "project"),
+            fleet_base::json::field(row, "id")
         );
         match self.item.get(&key).filter(|v| v.truthy()) {
             Some(slug) => format!("agent: {}", show(slug)),
@@ -581,8 +581,11 @@ impl<'a> Tree<'a> {
     }
 
     fn line(&self, row: &Value, depth: usize, board: &str) -> String {
-        let mut title =
-            "+ ".repeat(depth) + &cut(&uncomment(&untag(crate::json::field(row, "text"))), 100);
+        let mut title = "+ ".repeat(depth)
+            + &cut(
+                &uncomment(&untag(fleet_base::json::field(row, "text"))),
+                100,
+            );
         let own = board_of(row);
         if own != board {
             let _ = write!(title, " [{own}]");

@@ -5,17 +5,17 @@
 //! claude-telemetry.sh is sourced once for its environment (`core_cli::telemetry::sourced`); the wake budget is agent_core::wake.
 
 use super::text::{dialog_choice, Dest, Shell};
-use crate::acct::accounts::{stdout_of, Ctx};
+use crate::acct::accounts::{stdout_utf8, Ctx};
 use crate::acct::{core, launch};
 use crate::core_cli::telemetry;
 use crate::dispatch_conf::{fleet_started, Conf};
 use crate::env_set;
-use crate::json::{self, Value};
 use crate::procs::ppid_of;
 use crate::queue;
 use crate::store::text::cut;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::json::{self, or_empty as field, Value};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -103,12 +103,12 @@ fn tmux_cmd(server: &str, args: &[&str]) -> Command {
 
 /// The stdout of a tmux command that succeeded (stderr dropped), its trailing newlines cut.
 pub fn tmux_read(server: &str, args: &[&str]) -> Option<String> {
-    stdout_of(tmux_cmd(server, args).stderr(Stdio::null()))
+    stdout_utf8(tmux_cmd(server, args).stderr(Stdio::null()))
 }
 
 /// A tmux command whose output goes where the caller's goes; whether it succeeded.
 pub fn tmux_do(server: &str, args: &[&str]) -> bool {
-    crate::status(&mut tmux_cmd(server, args)).is_ok_and(|s| s.success())
+    fleet_base::status(&mut tmux_cmd(server, args)).is_ok_and(|s| s.success())
 }
 
 pub fn capture(server: &str, pane: &str) -> String {
@@ -161,12 +161,12 @@ fn program(lib: &Path, args: &[&str]) -> Command {
 /// bash `libs` dir, which the fleet's park and shepherd each find their own way).
 pub fn leave_mode(libs: &Path, server: &str, pane: &str) -> bool {
     let mut c = program(&libs.join("tmux-pane.sh"), &["leave-mode", server, pane]);
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// Every tmux server there is, one name a line (tmux-servers.sh in the shared bash `libs` dir).
 pub fn tmux_servers(libs: &Path) -> Vec<String> {
-    stdout_of(&mut program(&libs.join("tmux-servers.sh"), &["all"]))
+    stdout_utf8(&mut program(&libs.join("tmux-servers.sh"), &["all"]))
         .map(|o| o.lines().map(str::to_string).collect())
         .unwrap_or_default()
 }
@@ -280,13 +280,6 @@ pub struct Reg {
     pub sid: String,
     pub status: String,
     pub cwd: String,
-}
-
-fn field(v: &Value, key: &str) -> String {
-    match v.get(key) {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
-        Some(x) => x.text(),
-    }
 }
 
 impl Reg {
@@ -551,7 +544,7 @@ pub fn record(key: &str, msg: &str, action: Option<&str>, sid: &str) {
         String::new()
     };
     let by = if by.is_empty() { pwd_base() } else { by };
-    let _ = crate::status(
+    let _ = fleet_base::status(
         Command::new("agent-notify")
             .args([
                 "-p",
@@ -619,7 +612,7 @@ pub fn shell_lines(shells: &[Shell], indent: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn trust_key_steps_the_folder_and_the_repository_wording_and_nothing_else() {

@@ -1,7 +1,7 @@
 //! agent-land's protected files: a PR that changes one `.config/agent-ask/protected-files.md` names
 //! merges only on the human's own yes to an ask this gate posts (ask/consent.rs). It stands beside the
-//! second agent's review, never in its place. An `agent-land store` op, which takes the landing
-//! (`--pr --repo --fj --pr-ref --base`):
+//! second agent's review, never in its place. The landing calls `answer` (`gate::writes`); the tests call it as an
+//! `agent-land store` op, which takes the landing (`--pr --repo --fj --pr-ref --base`):
 //! - `protected-gate --remote R --item SLUG --project P --list FILE`: run at the PR's head, it reads
 //!   the changed paths from git (a big PR's list is past an argument's limit and the GitHub API's
 //!   3000 files). The line saying who approved, or that none is protected, with exit 0, else why
@@ -10,7 +10,7 @@
 use super::cli::NO_ANSWER;
 use super::pr::PR_FLAGS;
 use crate::ask::consent::{self, Change, Refused};
-use crate::call::{emit, Call};
+use fleet_base::call::{emit, Call};
 
 /// The flags the op takes.
 pub(super) fn takes(k: &str) -> bool {
@@ -20,37 +20,66 @@ pub(super) fn takes(k: &str) -> bool {
 /// The exit when the human has not answered or said no: no fault, so agent-land records none.
 const HUMANS_TURN: i32 = 3; // mechanism: an exit code apart from NO_ANSWER and a crash's
 
-fn gate(c: &Call) -> Result<String, Refused> {
-    let flag = |k: &str| c.flag(k).unwrap_or("");
-    let base = format!("{}/{}", flag("--remote"), flag("--base"));
-    let (range, hits) = consent::touched(flag("--list"), &base)?;
+/// The protected-file gate on a PR, as the landing names it.
+pub(super) struct Ask<'a> {
+    /// The PR's number and `O/R#N`.
+    pub(super) pr: &'a str,
+    pub(super) pr_ref: &'a str,
+    pub(super) base: &'a str,
+    pub(super) remote: &'a str,
+    /// The landing's item and its project, which the ask names.
+    pub(super) item: &'a str,
+    pub(super) project: &'a str,
+    /// The protected-files list.
+    pub(super) list: &'a str,
+}
+
+fn gate(a: &Ask) -> Result<String, Refused> {
+    let base = format!("{}/{}", a.remote, a.base);
+    let (range, hits) = consent::touched(a.list, &base)?;
     let Some(first) = hits.first() else {
-        consent::settled(flag("--pr-ref"), flag("--item"));
+        consent::settled(a.pr_ref, a.item);
         return Ok("protected: no protected file changed".to_string());
     };
-    let what = format!("#{} changes {}", flag("--pr"), hits.join(" "));
+    let what = format!("#{} changes {}", a.pr, hits.join(" "));
     let diff = consent::change(&range, &hits).map_err(|why| format!("{what}: {why}"))?;
     let name = first.rsplit('/').next().unwrap_or(first);
-    let pr = flag("--pr-ref");
+    let pr = a.pr_ref;
     // gate: al-protected-gate
     consent::approved(&Change {
         what: &what,
         of: pr,
         question: &consent::question(pr, name),
-        item: flag("--item"),
-        project: flag("--project"),
+        item: a.item,
+        project: a.project,
         diff: &diff,
     })
     .map(|id| format!("protected: {what}, and the human approved it (ask {id})"))
 }
 
-pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    super::cli::words(c, 0)?;
-    let (said, rc) = match gate(c) {
+/// The gate's line, printed: who approved or that none is protected (0), else why nothing merges (HUMANS_TURN when it
+/// is the human's turn, NO_ANSWER when the gate could not run).
+pub(super) fn answer(a: &Ask) -> i32 {
+    let (said, rc) = match gate(a) {
         Ok(said) => (said, 0),
         Err(Refused::Human(why)) => (why, HUMANS_TURN),
         Err(Refused::Broken(why)) => (why, NO_ANSWER),
     };
     emit(said);
-    Ok(rc)
+    rc
+}
+
+/// `protected-gate`, the store op.
+pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
+    super::cli::words(c, 0)?;
+    let flag = |k: &str| c.flag(k).unwrap_or("");
+    Ok(answer(&Ask {
+        pr: flag("--pr"),
+        pr_ref: flag("--pr-ref"),
+        base: flag("--base"),
+        remote: flag("--remote"),
+        item: flag("--item"),
+        project: flag("--project"),
+        list: flag("--list"),
+    }))
 }

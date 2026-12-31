@@ -1,11 +1,11 @@
 // Embeds the hashes in every front (the `front` feature): FLEET_SRC_HASH, of this crate's own
-// sources, and one FLEET_BASH_HASH_<TOOL> per tool, of the bash tool it was built against (a front
+// sources and fleet-base's, and one FLEET_BASH_HASH_<TOOL> per tool, of the bash tool it was built against (a front
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
 // alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS, PR_CI, PROJECT_NAME and CPU_TEMP.
 
-#[path = "src/hash.rs"]
+#[path = "../fleet-base/src/hash.rs"]
 mod hash;
 
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 2] = ["fleet-bench", "fleet-dispatch"];
+const TOOLS: [&str; 3] = ["fleet-bench", "fleet-dispatch", "fleet-triage"];
 
 /// Embeds each `(variable, name)` of the bash lib `lib` as FLEET_<name>, as the lib sets it with none of them in the
 /// environment, so that file stays their one home. A lib that leaves one empty fails the build.
@@ -87,6 +87,7 @@ const PROJECT_NAME: [(&str, &str); 1] = [("RELEASE_NOTES_SINCE", "RELEASE_NOTES_
 const CPU_TEMP: [(&str, &str); 1] = [("FLEET_HOT_TCTL", "HOT_TCTL")];
 
 fn main() {
+    // set-by: cargo, for a build script
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
     bash_vals(&crate_dir.join("../../lib/pr-ci.sh"), &PR_CI);
@@ -95,6 +96,7 @@ fn main() {
         &PROJECT_NAME,
     );
     bash_vals(&crate_dir.join("../../lib/cpu-temp.sh"), &CPU_TEMP);
+    // set-by: cargo, when the front feature is on
     if std::env::var_os("CARGO_FEATURE_FRONT").is_some() {
         front_hashes(&crate_dir);
     }
@@ -102,8 +104,14 @@ fn main() {
 
 /// FLEET_SRC_HASH and one FLEET_BASH_HASH_<TOOL> per tool, each watched, for the fronts only.
 fn front_hashes(crate_dir: &Path) {
-    let mut src = vec![crate_dir.join("Cargo.toml"), crate_dir.join("build.rs")];
+    let base = crate_dir.join("../fleet-base");
+    let mut src = vec![
+        crate_dir.join("Cargo.toml"),
+        crate_dir.join("build.rs"),
+        base.join("Cargo.toml"),
+    ];
     src_files(&crate_dir.join("src"), &mut src);
+    src_files(&base.join("src"), &mut src);
     let bash_dirs: Vec<(&str, PathBuf, Vec<PathBuf>)> = TOOLS
         .iter()
         .map(|t| {
@@ -125,6 +133,7 @@ fn front_hashes(crate_dir: &Path) {
         watch(dir);
     }
     watch(&crate_dir.join("src"));
+    watch(&base.join("src"));
 
     let src_hash = hash::tree_hash(crate_dir, &src).expect("hash the crate sources");
     println!("cargo:rustc-env=FLEET_SRC_HASH={src_hash}");

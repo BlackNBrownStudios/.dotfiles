@@ -484,7 +484,7 @@ mod tests {
             r
         }
         fn git(&self, a: &[&str]) -> String {
-            let o = crate::output(Command::new("git").arg("-C").arg(&self.0).args(a)).unwrap();
+            let o = fleet_base::output(Command::new("git").arg("-C").arg(&self.0).args(a)).unwrap();
             assert!(
                 o.status.success(),
                 "git {a:?}: {}",
@@ -516,7 +516,7 @@ mod tests {
         }
         /// merge-tree of HEAD and `rf`, as the engine runs it.
         fn merge_tree(&self, rf: &str) -> String {
-            let o = crate::output(Command::new("git").arg("-C").arg(&self.0).args([
+            let o = fleet_base::output(Command::new("git").arg("-C").arg(&self.0).args([
                 "merge-tree",
                 "--write-tree",
                 "--name-only",

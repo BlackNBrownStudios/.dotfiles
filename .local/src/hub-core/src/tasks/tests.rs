@@ -1,4 +1,6 @@
 use super::*;
+use crate::session_actions::Runner;
+use crate::table::Val;
 
 #[test]
 fn a_row_offers_the_actions_its_owner_and_state_take() {
@@ -700,13 +702,13 @@ fn a_row_under_an_epic_carries_its_title_and_links_it() {
     );
     assert_eq!(
         f.rows[1].link("epic").map(|l| l.href()),
-        Some("#tasks?q=id:=ucp-1".to_string()),
+        Some("#projects/rows/ucp-1".to_string()),
         "an open epic's link is a row link: the default chip pins the id it names"
     );
     assert!(f.rows[0].link("epic").is_none());
     assert_eq!(
         f.rows[4].link("epic").map(|l| l.href()),
-        Some("#tasks?q=id:=ucp-7".to_string()),
+        Some("#projects/rows/ucp-7".to_string()),
         "a closed epic's link is the same row link"
     );
 }
@@ -1345,7 +1347,8 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         ids
     };
     let chips = Row::STATES.join(" | ");
-    let want = "mine | open | ready | blocked | scheduled | started | epics | tree | done";
+    let want =
+        "mine | open | next | planned | scheduled | human | stuck | started | epics | tree | done | off";
     assert_eq!(chips, want);
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(

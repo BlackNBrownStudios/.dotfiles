@@ -98,7 +98,7 @@ cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST
 
 # row_state_read <op> [words] -- stalled_read with what the row-state ops read besides (rowstate.rs, their one home: the
 # Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
-row_state_read() { load_gates; (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG; stalled_read "$@"); }
+row_state_read() { load_gates; (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG; stalled_read "$@"); }
 
 # row-state --dry-run [--json] -- each open agent row with its Board contract state and the owner that moves it. rc 1
 # above 0, 2 with an `unreadable:` line when a read fails.
@@ -113,7 +113,7 @@ routed_record() { row_state_read routed-record; }
 
 # starved -- `fleet-dispatch starved`: rc 1 and the lines naming what is starved, led on a trip by a `reason:` line the Sentinel
 # watch queue-starved puts in its page; every run rewrites STARVED_REC (the hub's starve line). The whole probe is Rust (starved.rs,
-# `store starved`): it reads the row-state records, the unowned log, the fill and trainee records, the item holds (ITEM_SKIPS), the pass record and the
+# `store starved`): it reads the row-state records, the unowned log, the fill record, the item holds (ITEM_SKIPS), the pass record and the
 # board itself. This function gathers only what is still bash: the runnable queue and its rc, the hold, the gate text, the
 # account room, the live counts, the run units free at the last pass's end, the last run start, and the pass's gates on stdin.
 starved_run() {
@@ -125,7 +125,7 @@ starved_run() {
   why=$(gate)
   ! stage_held dispatch >/dev/null || held=1
   ! stage_held promote >/dev/null || promote=1
-  (walk_env; export ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG FILL_HELD_REC TRAINEE_DRY STARVED_REC ITEM_SKIPS
+  (walk_env; export ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG FILL_HELD_REC STARVED_REC ITEM_SKIPS
     walk_frame '' | dispatch_store starved --min "$DISPATCH_STARVED_MIN" --fresh-h "$DISPATCH_ASK_FRESH_H" \
       --queue-file <(printf '%s' "$queue") --queue-rc "$qrc" --gate "$why" --room "$room" \
       --live-counts "$(live_counts)" --free "$(kept_read "$HEADROOM" "$DISPATCH_KEPT_MIN" '([.slots_free, 0] | max) + .workers_free')" --started "$(record_read | dispatch_store last-run-start)" --promote-held "$promote" --held "$held" \

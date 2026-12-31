@@ -10,8 +10,8 @@ use super::lost::{lost_counts, lost_records};
 use super::op::Ops;
 use super::sys::TOOL;
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, say, Call};
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// True when `id` is the item's newest Claude (the last word of `sessions`). An item dispatch
@@ -98,7 +98,7 @@ fn restore_page(dir: &Path, kind: &str, host: &str) -> Option<[String; 3]> {
         _ => return None,
     };
     let texts: String = lost_records(dir).into_iter().filter_map(|r| r.1).collect();
-    let records = &crate::sha256::hex(texts.as_bytes())[..12];
+    let records = &fleet_base::sha256::hex(texts.as_bytes())[..12];
     let left = lost_counts(dir).into_iter().sum::<Option<usize>>();
     let left = left.map_or("?".to_string(), |n| n.to_string());
     Some([
@@ -144,8 +144,8 @@ fn newest_owner_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
-    use crate::test_util::Scratch;
+    use fleet_base::json::parse;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_restore_page_has_one_key_per_kind_and_set_of_records() {

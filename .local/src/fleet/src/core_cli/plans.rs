@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::usage;
-use crate::clock::DAY;
 use agent_core::paths::base_name;
+use fleet_base::clock::DAY;
 
 /// How deep the stale-dir scan follows links and subdirs, so a link loop ends.
 const MAX_DEPTH: usize = 16; // limit(size): a link loop ends here
@@ -99,10 +99,7 @@ fn report(archived: usize, failed: usize, idle: usize) -> i32 {
         (0, _) => "WORKED",
         _ => "FAILED",
     };
-    let env = crate::proof::Env::from_env();
-    if !env.name.is_empty() {
-        crate::proof::outcome(&env, &env.name.clone(), verdict, &words, &[]);
-    }
+    crate::proof::runner_outcome(verdict, &words);
     i32::from(verdict == "FAILED")
 }
 
@@ -219,6 +216,10 @@ impl Janitor {
         Some(self.age(t))
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn moved(&mut self, from: &Path, to: &Path) -> bool {
         match fs::rename(from, to) {
             Ok(()) => {
@@ -323,6 +324,10 @@ impl Janitor {
 
     /// The links to a plan `name` just moved into `dest_dir` (`_archive/_live`): a project dir's link
     /// goes, an archived dir's is re-pointed, and an alias in `_live` moves along with it.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn follow_links(&self, name: &str, dest_dir: &Path, aliases: &[(PathBuf, String)]) {
         // Links match by exact target, never a pattern, so a name's glob characters match only themselves.
         for d in entries(&self.root) {
@@ -353,6 +358,10 @@ impl Janitor {
     }
 
     /// Step 3: loose `*.md` at the root go to `_archive/_root/`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn loose(&mut self) {
         let loose: Vec<PathBuf> = entries(&self.root)
             .into_iter()
@@ -375,6 +384,10 @@ impl Janitor {
     }
 
     /// Step 4: a `.dotfiles/` dir merges into `dotfiles/`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn dotfiles(&mut self) {
         let from = self.root.join(".dotfiles");
         if !from.is_dir() {
@@ -406,9 +419,7 @@ impl Janitor {
             let Some(age) = self.mtime_age(&f).filter(|a| *a > live) else {
                 continue;
             };
-            let has_phases =
-                fs::read_to_string(&f).is_ok_and(|t| t.lines().any(|l| l.starts_with("## Phases")));
-            let Some(n) = left(&f).filter(|n| has_phases && n != "-" && n != "0") else {
+            let Some(n) = left(&f).filter(|n| n != "-" && n != "0") else {
                 continue;
             };
             idle += 1;
@@ -468,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_stale_project_moves_with_its_links_and_a_fresh_one_stays() {
-        let s = crate::test_util::Scratch::new("plans-archive-stale");
+        let s = fleet_base::test_util::Scratch::new("plans-archive-stale");
         let r = &s.0;
         for d in ["_live", "old", "fresh"] {
             fs::create_dir_all(r.join(d)).unwrap();
@@ -496,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_finished_live_plan_moves_with_its_links_and_an_open_or_young_one_stays() {
-        let s = crate::test_util::Scratch::new("plans-archive-live");
+        let s = fleet_base::test_util::Scratch::new("plans-archive-live");
         let r = &s.0;
         for d in ["_live", "proj", "_unscoped", "_archive/gone"] {
             fs::create_dir_all(r.join(d)).unwrap();
@@ -530,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_taken_name_is_left_in_place_and_a_glob_name_matches_only_itself() {
-        let s = crate::test_util::Scratch::new("plans-archive-taken");
+        let s = fleet_base::test_util::Scratch::new("plans-archive-taken");
         let r = &s.0;
         for d in ["_live", "proj", "_archive/_live"] {
             fs::create_dir_all(r.join(d)).unwrap();
@@ -560,7 +571,7 @@ mod tests {
 
     #[test]
     fn only_an_old_open_plan_outside_the_archive_is_idle() {
-        let s = crate::test_util::Scratch::new("plans-archive-idle");
+        let s = fleet_base::test_util::Scratch::new("plans-archive-idle");
         let r = &s.0;
         for d in ["_live", "_unscoped", "_archive/gone"] {
             fs::create_dir_all(r.join(d)).unwrap();

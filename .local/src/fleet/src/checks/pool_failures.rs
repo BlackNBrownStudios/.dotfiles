@@ -19,7 +19,7 @@
 //! declares (artifactStore, in the clone, run as hub-core run_page does); GitHub holds none since
 //! unity-core-playground #3063.
 //! Env: POOL_FAILURES_PROJECT (project-map.json name, default unity-core-playground; its checkout's
-//! origin is the repo read), POOL_FAILURES_WORKFLOW (test.yml), UNITY_POOL_FAILURES (the ledger).
+//! origin is the repo read), UNITY_POOL_FAILURES (the ledger).
 //! Exit: 0 read (or another sync holds the lock), 1 gh could not list the runs, 2 usage, no checkout, or no
 //! artifactStore lister declared or in it.
 
@@ -34,6 +34,7 @@ use crate::release_state::scope;
 use agent_core::files::with_suffix;
 
 const TOOL: &str = "pool-test-failures";
+const WORKFLOW: &str = "test.yml"; // the pool repo's test workflow, the runs this reads
 const RUNS: usize = 20; // mechanism: red runs listed per sync; a new one is read once, so this only bounds a backfill
 const GH_SECS: u64 = 30; // mechanism: guard on each gh call
 const SYNC_SECS: u64 = 60; // mechanism: guard on the whole sync: the unit's TimeoutStartSec of 120 must leave the tick its time
@@ -75,7 +76,7 @@ fn ledger() -> PathBuf {
         Some(l) => PathBuf::from(l),
         None => {
             let state = crate::env_set("XDG_STATE_HOME")
-                .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")));
+                .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
             PathBuf::from(state).join("unity-test-runs/pool-failures.tsv")
         }
     }
@@ -127,7 +128,7 @@ impl Sync {
         if !keep_out {
             c.stdout(Stdio::null());
         }
-        let o = crate::output(&mut c).ok()?;
+        let o = fleet_base::output(&mut c).ok()?;
         o.status
             .success()
             .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -207,7 +208,7 @@ struct Run {
 fn runs(text: &str) -> Vec<Run> {
     let mut rows: Vec<&str> = text.lines().collect();
     rows.sort_by(|a, b| {
-        let n = |r: &str| leading_number(crate::field(r, 2));
+        let n = |r: &str| leading_number(fleet_base::field(r, 2));
         n(a).total_cmp(&n(b)).then_with(|| a.cmp(b))
     });
     rows.into_iter()
@@ -306,7 +307,7 @@ fn worktrees_of(porcelain: &str) -> Vec<(String, String)> {
 }
 
 fn worktrees(checkout: &str) -> Vec<(String, String)> {
-    let (_, out) = crate::code_and_out(
+    let (_, out) = fleet_base::code_and_out(
         Command::new("git")
             .args(["-C", checkout, "worktree", "list", "--porcelain"])
             .stderr(Stdio::null()),
@@ -337,16 +338,13 @@ fn append_line(path: &Path, line: &str) {
     }
 }
 
-/// `tail -n <n> f > f.tmp && mv f.tmp f`.
+/// `tail -n <n> f`, replaced whole.
 fn keep_tail(path: &Path, n: usize) {
     let Ok(b) = fs::read(path) else { return };
     let text = String::from_utf8_lossy(&b);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let tail = lines[lines.len().saturating_sub(n)..].concat();
-    let tmp = with_suffix(path, ".tmp");
-    if fs::write(&tmp, tail).is_ok() {
-        let _ = fs::rename(&tmp, path);
-    }
+    let _ = agent_core::files::replace(path, tail);
 }
 
 /// The ledger lines whose epoch is at least `cut`, as `awk -F'\t' '$1 >= cut'` keeps them: a field
@@ -354,7 +352,7 @@ fn keep_tail(path: &Path, n: usize) {
 fn kept(text: &str, cut: i64) -> String {
     text.lines()
         .filter(|l| {
-            let f = crate::field(l, 0);
+            let f = fleet_base::field(l, 0);
             match f.trim().parse::<f64>() {
                 Ok(n) => n >= cut as f64,
                 Err(_) => f >= cut.to_string().as_str(),
@@ -410,7 +408,7 @@ fn list_failed(s: &Sync, workflow: &str) -> Option<String> {
         ])
         .arg(jq_filter())
         .stderr(Stdio::inherit());
-        let o = crate::output(&mut c).ok()?;
+        let o = fleet_base::output(&mut c).ok()?;
         o.status
             .success()
             .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -449,21 +447,17 @@ fn read_new_runs(
     wrote
 }
 
-/// Drop ledger rows older than KEEP_DAYS, through a tmp file renamed over it.
+/// Drop ledger rows older than KEEP_DAYS, the ledger replaced whole.
 fn trim_ledger(ledger: &Path) {
     if let Ok(b) = fs::read(ledger) {
-        let cut = crate::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
-        let tmp = with_suffix(ledger, ".tmp");
-        if fs::write(&tmp, kept(&String::from_utf8_lossy(&b), cut)).is_ok() {
-            let _ = fs::rename(&tmp, ledger);
-        }
+        let cut = fleet_base::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
+        let _ = agent_core::files::replace(ledger, kept(&String::from_utf8_lossy(&b), cut));
     }
 }
 
 fn sync() -> i32 {
     let start = Instant::now();
     let project = crate::var_or("POOL_FAILURES_PROJECT", "unity-core-playground");
-    let workflow = crate::var_or("POOL_FAILURES_WORKFLOW", "test.yml");
     let ledger = ledger();
     let seen = beside(&ledger, "pool-runs.seen");
     let Some(scratch) = Scratch::open(TOOL) else {
@@ -489,7 +483,7 @@ fn sync() -> i32 {
         repo,
         start,
     };
-    let Some(listed) = list_failed(&s, &workflow) else {
+    let Some(listed) = list_failed(&s, WORKFLOW) else {
         return die(&format!("gh run list failed in {}", s.checkout), 1);
     };
     let fail = with_suffix(&seen, ".fail");
@@ -587,7 +581,7 @@ impl Scratch {
             }
             let pid = fs::read_to_string(p.join("pid")).unwrap_or_default();
             let pid = pid.lines().next().unwrap_or("").trim();
-            if pid.is_empty() || pid.parse().is_ok_and(crate::signals::running) {
+            if pid.is_empty() || pid.parse().is_ok_and(fleet_base::signals::running) {
                 continue;
             }
             let _ = fs::remove_dir_all(&p);

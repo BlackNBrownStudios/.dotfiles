@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use super::{die, sourced, Exit};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 const TRANSPORTS: [&str; 5] = [
     "anthropic-native",
@@ -239,7 +239,7 @@ impl Route {
                 }
                 // mechanism: rbw blocks on a locked vault's pinentry; a key call must not hang
                 let (_, v) =
-                    crate::code_and_out(Command::new("timeout").args(["5", "rbw", "get", n]));
+                    fleet_base::code_and_out(Command::new("timeout").args(["5", "rbw", "get", n]));
                 let v = rbw_value(&v);
                 if !v.is_empty() {
                     return Ok(v.into());
@@ -247,7 +247,7 @@ impl Route {
                 continue;
             }
             if let Some(v) = src.strip_prefix("env:") {
-                return Ok(crate::var(v));
+                return Ok(fleet_base::var(v));
             }
         }
         Ok(String::new())
@@ -257,6 +257,8 @@ impl Route {
     /// reads, the account of a subscription run, the source room of a plan run.
     pub fn apply(&mut self) -> Result<(), Exit> {
         let key = self.key()?;
+        // A harness names the route in a refusal from this, as lib/route.sh's resolve did.
+        std::env::set_var("ROUTE_NAME", &self.name);
         let oauth = self.get("ROUTE_KEY_SOURCE") == "oauth";
         let pin = self.get("ROUTE_MODEL_CLAUDE").to_string();
         let set = |k: &str, v: &str| {
@@ -294,7 +296,7 @@ impl Route {
     /// whatever token the caller held.
     fn account(&mut self) -> Result<(), Exit> {
         let cmd = crate::var_or("AGENTCTL_ACCT_CMD", "claude-acct");
-        let want = crate::var("AGENTCTL_ACCOUNT");
+        let want = fleet_base::var("AGENTCTL_ACCOUNT");
         let from = if want.is_empty() {
             "claude-acct pick"
         } else {
@@ -312,7 +314,7 @@ impl Route {
             let mut c = Command::new(&cmd);
             c.arg("pick").args((!want.is_empty()).then_some(&want));
             c.stderr(std::process::Stdio::null());
-            match crate::code_and_out(&mut c) {
+            match fleet_base::code_and_out(&mut c) {
                 (0, out) => out.trim_end_matches('\n').to_string(),
                 _ => {
                     return Err(die(format!(
@@ -331,7 +333,7 @@ impl Route {
             let arg = if dir.is_empty() { "-" } else { &dir };
             let mut c = Command::new(&cmd);
             c.args(["token", arg]).stderr(std::process::Stdio::null());
-            if let (0, tok) = crate::code_and_out(&mut c) {
+            if let (0, tok) = fleet_base::code_and_out(&mut c) {
                 let tok = tok.trim_end_matches('\n');
                 if tok.starts_with("sk-ant-oat") {
                     std::env::set_var("CLAUDE_CODE_OAUTH_TOKEN", tok);
@@ -360,11 +362,11 @@ impl Route {
         let mut c = Command::new(&cmd);
         c.args(["room", "--source", &src, "--json"])
             .stderr(std::process::Stdio::null());
-        let (rc, row) = crate::code_and_out(&mut c);
+        let (rc, row) = fleet_base::code_and_out(&mut c);
         match rc {
             0 | 2 => {}
             1 => {
-                let Some(v) = crate::json::parse(&row) else {
+                let Some(v) = fleet_base::json::parse(&row) else {
                     return Err(die(format!(
                         "{cmd} room --source {src} printed no row."
                     )));
@@ -387,7 +389,7 @@ impl Route {
             _ => {
                 return Err(die(format!(
                     "no claude-acct source '{src}' (SOURCE={}): name a row of ~/.config/claude-acct/sources.",
-                    crate::var("SOURCE")
+                    fleet_base::var("SOURCE")
                 )))
             }
         }
@@ -431,7 +433,7 @@ impl Route {
         s += &if k.is_empty() {
             format!("key:         {ks} (none sent)\n")
         } else {
-            let sha = crate::sha256::hex(k.as_bytes());
+            let sha = fleet_base::sha256::hex(k.as_bytes());
             format!("key:         {ks} (present, sha256:{})\n", &sha[..12])
         };
         let note = self.get("ROUTE_NOTE");

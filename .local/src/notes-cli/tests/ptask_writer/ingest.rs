@@ -42,7 +42,7 @@ fn an_ingest_runners_name_from_another_unit_is_no_ingest_runner() {
         "AGENT_CALLER_FAKE",
         r#"{"kind":"machine","unit":"agentctl@fleet-bench.service"}"#,
     );
-    let o = c.output().unwrap();
+    let o = fleet_base::output(&mut c).unwrap();
     assert_eq!(
         o.status.code(),
         Some(4),

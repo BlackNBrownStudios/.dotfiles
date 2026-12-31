@@ -8,16 +8,16 @@ use super::flow::{
     ROLLUP, STALE_READ, WATCH,
 };
 use crate::land::checks::TIMED_OUT;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 /// The failed checks' names (after_red_watch).
 const FAILED: &str = "--json name,bucket -q";
 /// Whether every check reads skipping.
 const SKIPPING: &str = "--json bucket -q";
-/// The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red, and
-/// unity-core-playground#2492 gave its landing slot back (2026-11-21, ar-3447).
+/// A body edit re-runs Checks; a watch read seconds later still saw the old red (unity-core-playground#2492,
+/// 2026-11-21, ar-3447).
 const STALE: &str = r#"[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-21T15:05:34Z"}]"#;
-/// The Item-line edit re-ran Checks while the gate-line edit's run was still cancelling: the re-run opened 28s before
+/// The Item-line edit re-ran Checks while an earlier body edit's run was still cancelling: the re-run opened 28s before
 /// the cancelled run's aggregate Checks failed, so only its run id says it is newer (unity-core-playground#3108, ar-2940).
 const STALE_LINKED: &str = r#"[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-22T06:26:12Z","link":"https://github.com/o/r/actions/runs/44993658091/job/137120075783"}]"#;
 const LOST: &str = "gh: Server Error (HTTP 502)\n";
@@ -26,7 +26,7 @@ const LIMITED: &str = "gh: API rate limit exceeded (HTTP 403)\n";
 /// A watch that ends on a red Checks, whose failed checks read STALE, over the head's runs RUNS; ROLLUP is empty.
 fn red_watch(s: &Script, stale: &str, runs: &str) {
     s.on(WATCH, 1, "Checks\tfail\t1m\n", "");
-    s.ok(STALE_READ, stale).ok(FAILED, "Checks");
+    s.ok(STALE_READ, stale).ok(FAILED, r#"["Checks"]"#);
     s.ok(NEWER_RUNS, runs).ok(ROLLUP, NO_ROLLUP);
 }
 
@@ -99,7 +99,7 @@ fn a_failed_check_whose_open_runs_are_its_own_another_events_or_another_workflow
 fn a_lost_read_of_the_runs_behind_a_failed_check_reads_again() {
     let s = checkout();
     s.on(WATCH, 1, "Checks\tfail\t1m\n", "");
-    s.ok(STALE_READ, STALE).ok(FAILED, "Checks");
+    s.ok(STALE_READ, STALE).ok(FAILED, r#"["Checks"]"#);
     s.on(NEWER_RUNS, 1, "", LOST);
     green(&s);
     let mut l = scripted(&s, "");
@@ -113,7 +113,7 @@ fn a_lost_read_of_the_runs_behind_a_failed_check_reads_again() {
 fn a_failed_read_of_the_runs_behind_a_failed_check_that_is_no_lost_connection_stops_at_checks() {
     let s = checkout();
     s.on(WATCH, 1, "Checks\tfail\t1m\n", "");
-    s.ok(STALE_READ, STALE).ok(FAILED, "Checks");
+    s.ok(STALE_READ, STALE).ok(FAILED, r#"["Checks"]"#);
     s.on(NEWER_RUNS, 1, "", LIMITED);
     let why = checks_failed(scripted(&s, "").wait_checks());
     assert_eq!(
@@ -209,6 +209,41 @@ fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_success_is_gree
     assert!(watched.ends_with(" -- 45 60"), "{watched}");
 }
 
+/// A second agent's fail on the body alone: CI green, and the review status the verdict gate posted red (ar-12647).
+const REVIEW_FAILED: &str = r#"{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"COMPLETED","conclusion":"SUCCESS"},{"context":"review","state":"FAILURE","description":"validate-a-01234567: [body 0123456789ab] no Removed: line"}]}"#;
+
+#[test]
+fn a_watch_red_only_on_the_review_status_reads_green_by_the_rollup_so_the_validate_gate_rules_ar_12647(
+) {
+    let s = checkout();
+    s.on(WATCH, 1, "review\tfail\t0\n", "");
+    s.ok(FAILED, r#"["review"]"#)
+        .ok(ROLLUP, REVIEW_FAILED)
+        .ok(HEAD_RUNS, "[]");
+    assert_eq!(scripted(&s, "").wait_checks(), Ok(()));
+    assert_eq!((s.count(WATCH), s.count(ROLLUP)), (1, 1));
+}
+
+#[test]
+fn a_watch_red_on_a_check_and_the_review_status_names_the_check_alone_ar_12647() {
+    let s = checkout();
+    s.on(WATCH, 1, "Checks\tfail\t1m\nreview\tfail\t0\n", "");
+    s.ok(STALE_READ, "[]").ok(FAILED, r#"["review","Checks"]"#);
+    s.ok(ROLLUP, NO_ROLLUP);
+    assert_eq!(checks_failed(scripted(&s, "").wait_checks()), "Checks");
+}
+
+#[test]
+fn a_failed_check_read_that_is_no_name_list_stops_at_checks_never_green() {
+    let s = checkout();
+    s.on(WATCH, 1, "Checks\tfail\t1m\n", "");
+    s.ok(FAILED, "Checks");
+    assert_eq!(
+        checks_failed(scripted(&s, "").wait_checks()),
+        "reading the failed checks: not a name list: Checks"
+    );
+}
+
 #[test]
 fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_failure_stops_at_checks_naming_it_ar_4595(
 ) {
@@ -246,7 +281,7 @@ fn a_rollup_with_no_readable_verdict_after_a_watch_timeout_stops_at_checks_never
     let why = checks_failed(scripted(&s, "").wait_checks());
     assert_eq!(
         why,
-        "reading the checks after the watch timed out: the rollup gave no verdict"
+        "reading the rollup after the watch: it gave no verdict"
     );
 }
 
@@ -282,7 +317,8 @@ fn a_watch_that_keeps_losing_its_api_connection_stops_at_checks_past_its_retries
 fn a_red_watch_whose_table_names_a_check_after_a_transport_error_stops_at_checks_not_retried() {
     let s = Script::new();
     s.on(WATCH, 1, "retry on HTTP 503\tfail\t1m\n", "");
-    s.ok(STALE_READ, "[]").ok(FAILED, "retry on HTTP 503");
+    s.ok(STALE_READ, "[]")
+        .ok(FAILED, r#"["retry on HTTP 503"]"#);
     s.ok(NEWER_RUNS, "[]").ok(ROLLUP, NO_ROLLUP);
     assert_eq!(
         checks_failed(scripted(&s, "").wait_checks()),

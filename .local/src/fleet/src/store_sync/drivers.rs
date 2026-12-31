@@ -460,7 +460,7 @@ fn mode(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
 /// most that long. Under systemd the login PATH is absent, hence the ~/.local/bin fallback.
 pub fn lease_theirs() -> bool {
     let l = crate::which("fleet-lease")
-        .unwrap_or_else(|| Path::new(&crate::var("HOME")).join(".local/bin/fleet-lease"));
+        .unwrap_or_else(|| Path::new(&fleet_base::var("HOME")).join(".local/bin/fleet-lease"));
     if !agent_core::paths::executable(&l) {
         return false;
     }
@@ -469,7 +469,7 @@ pub fn lease_theirs() -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(&mut c).is_ok_and(|s| s.code() == Some(1))
+    fleet_base::status(&mut c).is_ok_and(|s| s.code() == Some(1))
 }
 
 #[cfg(test)]
@@ -486,7 +486,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&d).unwrap();
         assert!(
-            crate::status(Command::new("git").args(["init", "-q"]).arg(&d))
+            fleet_base::status(Command::new("git").args(["init", "-q"]).arg(&d))
                 .unwrap()
                 .success()
         );

@@ -1,4 +1,4 @@
-//! epic_plans (the store op `epic-plans`, which plan-phases.sh's epic_plans calls, and `fleet-bench
+//! epic_plans (the store op `epic-plans`, and `fleet-bench
 //! fleet-bench epics, which reads it in process, native/epics_run.rs): one JSON object per plan whose `epic:` line names
 //! an epic, `{file, epic, phases}`, read from the colon-separated plan stores. fleet-bench epics and
 //! fleet-dispatch's take_epic both read an epic's plans here.
@@ -11,8 +11,8 @@
 
 use super::planfile::verdicts;
 use super::story::Notes;
-use crate::json::Value;
 use crate::plans;
+use fleet_base::json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -120,7 +120,7 @@ pub fn read(n: &dyn Notes, dirs: &str) -> Vec<Value> {
 mod tests {
     use super::super::storytest::Fake;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn plan(s: &Scratch, rel: &str, body: &str) {
         write(&s.0.join(rel), body);

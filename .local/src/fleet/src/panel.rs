@@ -46,7 +46,8 @@ pub const G_IDLE: &str = "\u{b7}";
 
 /// This binary as a shell word, for the actions fzf runs back; `panel` when its path is unknown.
 pub fn me(panel: &str) -> String {
-    let p = crate::front::own_exe().map_or_else(|_| panel.to_string(), |p| p.display().to_string());
+    let p = fleet_base::checkout::own_exe()
+        .map_or_else(|_| panel.to_string(), |p| p.display().to_string());
     shell_word(&p)
 }
 
@@ -64,9 +65,9 @@ pub const FZF_BASE: [&str; 8] = [
 
 /// `$HOME/.local/bin` on PATH, as every panel's children (agent-panel, kblab) need under a popup.
 pub fn ensure_local_bin() {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let bin = format!("{home}/.local/bin");
-    let path = crate::var("PATH");
+    let path = fleet_base::var("PATH");
     if !path.split(':').any(|d| d == bin) {
         std::env::set_var(
             "PATH",
@@ -86,7 +87,13 @@ pub fn warn(panel: &str, msg: &str) {
     cmd.args(["display-message", &format!("{panel}: {msg}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut cmd);
+    let _ = fleet_base::status(&mut cmd);
+}
+
+/// [`warn`], then the exit code 1, for a verb that stops on it.
+pub fn fail(panel: &str, msg: &str) -> i32 {
+    warn(panel, msg);
+    1
 }
 
 /// The preview scroll keys every panel gets (panel-lib.sh PANEL_SCROLL_BINDS).
@@ -96,7 +103,7 @@ pub const SCROLL_BINDS: &str = "ctrl-d:preview-half-page-down,ctrl-u:preview-hal
 fn layout_file(panel: &str) -> std::path::PathBuf {
     let base = crate::env_set("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::Path::new(&crate::var("HOME")).join(".local/state"));
+        .unwrap_or_else(|| std::path::Path::new(&fleet_base::var("HOME")).join(".local/state"));
     base.join("panels").join(format!("{panel}.layout"))
 }
 
@@ -145,7 +152,7 @@ pub fn layout_args(panel: &str, default: &str, cycle: &str) -> Result<Vec<String
 /// saved as the panel's layout. The step fzf is on comes from the preview geometry it exports: no
 /// columns is hidden, a card under three quarters of fzf's width is side.
 pub fn layout_next(panel: &str) -> String {
-    let num = |k: &str| crate::var(k).trim().parse::<i64>().unwrap_or(0);
+    let num = |k: &str| fleet_base::var(k).trim().parse::<i64>().unwrap_or(0);
     let next = next_layout(num("FZF_COLUMNS"), num("FZF_PREVIEW_COLUMNS"));
     let file = layout_file(panel);
     if let Some(dir) = file.parent() {
@@ -182,7 +189,7 @@ pub fn shell_word(s: &str) -> String {
 /// under three quarters of fzf's width) what the card leaves, stacked or hidden the panel's;
 /// outside fzf nothing is folded.
 pub fn list_cols() -> i64 {
-    let num = |k: &str| crate::var(k).trim().parse::<i64>().unwrap_or(0);
+    let num = |k: &str| fleet_base::var(k).trim().parse::<i64>().unwrap_or(0);
     cols_of(num("FZF_COLUMNS"), num("FZF_PREVIEW_COLUMNS"))
 }
 

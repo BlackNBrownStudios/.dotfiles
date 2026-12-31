@@ -9,12 +9,12 @@
 use super::op::Ops;
 use super::place::Table;
 use crate::ask::sys::{run, Opt};
-use crate::call::emit;
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_REAP_GRACE;
 use crate::hosts::{self, lease_held, SSH_LOST};
-use crate::json::{self, Value};
 use crate::triage_files;
+use fleet_base::call::emit;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 
 /// Where main's transcripts are, under HOME. `claude-acct link` shares it into every account, so a
@@ -80,7 +80,7 @@ fn stuck(items: &[Vec<String>], find: impl Fn(&[String]) -> Option<String>) -> O
 /// The transcripts of those names on the worker: one find over main's projects dir and every
 /// account's own, for one not linked yet. -H follows a start point that is that shared link.
 fn transcripts(host: &str, names: &[String]) -> Option<String> {
-    let home = std::env::var("HOME").unwrap_or_default() + "/";
+    let home = agent_core::paths::home_or_empty_string() + "/";
     let own = agent_core::account::load().into_iter().map(|a| a.dir);
     let own = own.filter(|d| !d.is_empty());
     let dirs: BTreeSet<String> = own

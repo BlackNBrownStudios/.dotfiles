@@ -8,14 +8,14 @@
 //! is deleted, not left as a ghost. mqtt2prom keeps only numeric and boolean keys, so each text
 //! fact Prometheus needs has a number beside it.
 //!
-//! The cache under `AGENT_MQTT_CACHE` holds one file per topic in `sent/` (the last payload the
+//! The cache under `~/.local/state/agent-mqtt` holds one file per topic in `sent/` (the last payload the
 //! broker took, the topic with / as %), the slow readers' last reads in `read/` with a `.lock`
 //! beside each (held while that reader runs, its mtime the last start), and `pending/`, the
 //! runners a `--runner` run found the publish lock busy for.
 
-use crate::clock;
-use crate::json::{self, Value};
 use agent_core::digits;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -150,7 +150,7 @@ fn young(p: &Path, within: i64) -> bool {
 
 /// A command's output as `$(cmd 2>/dev/null)` gives it, and whether it exited 0.
 fn read_cmd(cmd: &mut Command) -> (bool, String) {
-    let (rc, out) = crate::code_and_out(cmd.stdin(Stdio::null()).stderr(Stdio::null()));
+    let (rc, out) = fleet_base::code_and_out(cmd.stdin(Stdio::null()).stderr(Stdio::null()));
     (rc == 0, out.trim_end_matches('\n').to_string())
 }
 
@@ -159,33 +159,15 @@ fn ok(cmd: &mut Command) -> bool {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(cmd).is_ok_and(|s| s.success())
+    fleet_base::status(cmd).is_ok_and(|s| s.success())
 }
 
-/// The widget key as curl options (agent-web-key.sh `web_key`, hub-figure's too): curl reads the key
-/// from its file, so it is never in argv. None when the file is missing, empty or not a key, or
-/// there is no curl.
-fn web_key() -> Vec<String> {
-    let base = crate::env_set("XDG_CONFIG_HOME").unwrap_or_else(|| {
-        agent_core::session::home()
-            .join(".config")
-            .display()
-            .to_string()
-    });
-    let f = format!("{base}/agent-web/widget.token");
-    let Some(key) = crate::text::cat(&f) else {
-        return Vec::new();
-    };
-    let keyish = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    if key.is_empty() || !key.bytes().all(keyish) || crate::which("curl").is_none() {
+/// The widget key as curl options (`agent_web::key_args`); none when there is no curl.
+fn web_auth() -> Vec<String> {
+    if crate::which("curl").is_none() {
         return Vec::new();
     }
-    vec![
-        "--variable".into(),
-        format!("key@{f}"),
-        "--expand-header".into(),
-        "Authorization: Bearer {{key:trim}}".into(),
-    ]
+    crate::agent_web::key_args().unwrap_or_default()
 }
 
 /// The broker settings file's assignments (`AGENT_MQTT_CONF`), which win over the environment, as
@@ -199,9 +181,20 @@ fn conf_file() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// `k`'s value from the settings file, else from the environment, as sourcing the file after the
+/// environment gave it; None when unset or empty, the bash `${k:-...}` test.
+fn setting(file: &[(String, String)], k: &str) -> Option<String> {
+    file.iter()
+        .rev()
+        .find(|(n, _)| n == k)
+        .map(|(_, v)| v.clone())
+        .or_else(|| crate::env_set(k))
+        .filter(|v| !v.is_empty())
+}
+
 /// `$var`, else `$HOME/<rel>`.
-fn home_path(var: &str, home: &Path, rel: &str) -> PathBuf {
-    crate::env_set(var).map_or_else(|| home.join(rel), PathBuf::from)
+fn home_path(set: &dyn Fn(&str) -> Option<String>, var: &str, home: &Path, rel: &str) -> PathBuf {
+    set(var).map_or_else(|| home.join(rel), PathBuf::from)
 }
 
 /// `v` as a number when `ok(v)`, else `d`.
@@ -215,8 +208,11 @@ fn num_or<T: std::str::FromStr>(v: &str, ok: fn(&str) -> bool, d: T) -> T {
 
 /// The watch manifests and their state dir: WATCH_DIR or SENTINEL_WATCHES, else the watches store;
 /// WATCH_STATE_DIR or SENTINEL_STATE, else watch-companion's.
-fn watch_dirs(home: &Path) -> Result<(String, String), String> {
-    let env2 = |a: &str, b: &str| crate::env_set(a).or_else(|| crate::env_set(b));
+fn watch_dirs(
+    set: &dyn Fn(&str) -> Option<String>,
+    home: &Path,
+) -> Result<(String, String), String> {
+    let env2 = |a: &str, b: &str| set(a).or_else(|| set(b));
     let watches = match env2("WATCH_DIR", "SENTINEL_WATCHES") {
         Some(w) => w,
         None => agent_core::store::dir("watches")
@@ -320,24 +316,15 @@ fn tool_stats(tool: &str, key: &str) -> Option<Value> {
 impl Ctx {
     fn new(mode: Mode, quiet: bool, runner: String) -> Result<Ctx, String> {
         let file = conf_file();
-        // The conf file wins over the environment, as the bash sourced it after.
-        let get = |k: &str| -> String {
-            file.iter()
-                .rev()
-                .find(|(n, _)| n == k)
-                .map(|(_, v)| v.clone())
-                .unwrap_or_else(|| crate::var(k))
-        };
-        let or = |k: &str, d: &str| {
-            Some(get(k))
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| d.to_string())
-        };
+        // Every setting reads the conf file first, as the bash sourced it before reading any.
+        let set = |k: &str| setting(&file, k);
+        let get = |k: &str| set(k).unwrap_or_default();
+        let or = |k: &str, d: &str| set(k).unwrap_or_else(|| d.to_string());
         let home = agent_core::session::home();
-        let (watches, wstate) = watch_dirs(&home)?;
-        let manifest_reader = match crate::env_set("SENTINEL_MANIFEST") {
+        let (watches, wstate) = watch_dirs(&set, &home)?;
+        let manifest_reader = match set("SENTINEL_MANIFEST") {
             Some(m) => PathBuf::from(m),
-            None => crate::front::local()?.join("bin/sentinel-manifest"),
+            None => fleet_base::checkout::local()?.join("bin/sentinel-manifest"),
         };
         let host_name = Some(get("AGENT_MQTT_HOST_ID"))
             .filter(|h| !h.is_empty())
@@ -346,11 +333,11 @@ impl Ctx {
             mode,
             quiet,
             runner,
-            conf_dir: home_path("AGENTCTL_CONF_DIR", &home, ".config/agentctl/agents"),
-            state_dir: home_path("AGENTCTL_STATE_DIR", &home, ".local/state/agentctl"),
+            conf_dir: home_path(&set, "AGENTCTL_CONF_DIR", &home, ".config/agentctl/agents"),
+            state_dir: home_path(&set, "AGENTCTL_STATE_DIR", &home, ".local/state/agentctl"),
             watches,
             wstate,
-            cache: home_path("AGENT_MQTT_CACHE", &home, ".local/state/agent-mqtt"),
+            cache: home.join(".local/state/agent-mqtt"),
             manifest_reader,
             reader_timeout: num_or(&get("AGENT_MQTT_READER_TIMEOUT"), positive, READER_TIMEOUT),
             host: get("AGENT_MQTT_HOST"),
@@ -360,8 +347,8 @@ impl Ctx {
             backoff: num_or(&or("AGENT_MQTT_BACKOFF", "1"), digits, 1),
             host_id: slug(&host_name),
             host_name,
-            web: crate::var_or("AGENT_WEB_URL", "http://127.0.0.1:8790"),
-            web_auth: web_key(),
+            web: or("AGENT_WEB_URL", "http://127.0.0.1:8790"),
+            web_auth: web_auth(),
             held: OnceCell::new(),
         })
     }
@@ -733,7 +720,7 @@ impl Ctx {
     /// kills the whole group: a reader killed mid-read was started again by the next hook.
     fn start_reader(&self, lock: File, read: &Path, cmd: &[String]) {
         use std::os::unix::process::CommandExt;
-        let Ok(exe) = crate::front::own_exe() else {
+        let Ok(exe) = fleet_base::checkout::own_exe() else {
             return;
         };
         let mut c = Command::new(exe);
@@ -745,7 +732,7 @@ impl Ctx {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0);
-        let _ = crate::spawn(&mut c);
+        let _ = fleet_base::spawn(&mut c);
     }
 
     /// The read the reader in flight lands, once it lets go of `lock` (bounded by its own timeout
@@ -1004,7 +991,7 @@ impl Ctx {
             .args(["-q", "1", "-r", "-t", topic, "-m", payload])
             .stdin(Stdio::null())
             .stderr(Stdio::null());
-            crate::status(&mut c).is_ok_and(|s| s.success())
+            fleet_base::status(&mut c).is_ok_and(|s| s.success())
         })
     }
 
@@ -1053,7 +1040,7 @@ impl Ctx {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        crate::status(&mut c).map_or(127, crate::rc_of)
+        fleet_base::status(&mut c).map_or(127, crate::rc_of)
     }
 
     fn main(&self) -> i32 {
@@ -1208,12 +1195,12 @@ fn timeout_cmd(secs: u64, cmd: &[String]) -> Command {
 /// behind cannot hold the reader off.
 fn land_read(args: &[String]) -> i32 {
     let [secs, read, cmd @ ..] = args else {
-        return crate::EX_USAGE;
+        return fleet_base::EX_USAGE;
     };
     let secs = secs.parse().unwrap_or(READER_TIMEOUT);
     let mut c = timeout_cmd(secs, cmd);
     c.stdin(Stdio::null()).stderr(Stdio::null());
-    let (rc, out) = match crate::output(&mut c) {
+    let (rc, out) = match fleet_base::output(&mut c) {
         Ok(o) => (
             crate::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -1228,11 +1215,7 @@ fn land_read(args: &[String]) -> i32 {
     } else {
         ""
     };
-    let tmp = format!("{read}.{}", std::process::id());
-    if fs::write(&tmp, out)
-        .and_then(|()| fs::rename(&tmp, read))
-        .is_err()
-    {
+    if agent_core::files::replace(Path::new(read), out).is_err() {
         return 1;
     }
     0
@@ -1240,7 +1223,7 @@ fn land_read(args: &[String]) -> i32 {
 
 /// A command's output and whether it exited 0, its stderr passed through.
 fn read_cmd_stderr(cmd: &mut Command) -> (bool, String) {
-    let (rc, out) = crate::code_and_out(cmd.stdin(Stdio::null()));
+    let (rc, out) = fleet_base::code_and_out(cmd.stdin(Stdio::null()));
     (rc == 0, out.trim_end_matches('\n').to_string())
 }
 
@@ -1248,7 +1231,7 @@ fn read_cmd_stderr(cmd: &mut Command) -> (bool, String) {
 /// test). Its last verdict is one old run's, so it is not a fault the Overview row can clear.
 fn hand_fired(conf: &Path) -> bool {
     let text = fs::read_to_string(conf).unwrap_or_default();
-    let clocked = crate::ere::Ere::new(r#"^(SCHEDULE=["']?[^"' ]|AUTOSTART=["']?yes)"#);
+    let clocked = fleet_base::ere::Ere::new(r#"^(SCHEDULE=["']?[^"' ]|AUTOSTART=["']?yes)"#);
     !text.lines().any(|l| clocked.is_match(l))
 }
 
@@ -1353,7 +1336,7 @@ fn poke_web(ctx: &Ctx) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::spawn(&mut c);
+    let _ = fleet_base::spawn(&mut c);
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -1386,6 +1369,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_setting_reads_the_file_first_and_empty_is_unset() {
+        let file = vec![
+            ("MQTT_T_ONLY_FILE".to_string(), "/from/file".to_string()),
+            ("MQTT_T_EMPTY".to_string(), String::new()),
+        ];
+        assert_eq!(
+            setting(&file, "MQTT_T_ONLY_FILE").as_deref(),
+            Some("/from/file")
+        );
+        assert_eq!(setting(&file, "MQTT_T_EMPTY"), None);
+        assert_eq!(setting(&file, "MQTT_T_NOWHERE"), None);
+    }
+
+    #[test]
     fn slug_lowercases_and_replaces_the_rest() {
         assert_eq!(slug("Skill-Drift.x"), "skill_drift_x");
         assert_eq!(slug("a_b9"), "a_b9");
@@ -1405,5 +1402,48 @@ mod tests {
         assert_eq!(epoch_num("1700000000").to_json(), "1700000000");
         assert_eq!(epoch_num("x").to_json(), "null");
         assert_eq!(iso("0").to_json(), "null");
+    }
+
+    /// A Ctx whose watch state lives in `wstate`, the rest unused by watch_payload.
+    fn ctx_at(wstate: &Path) -> Ctx {
+        let e = String::new;
+        Ctx {
+            mode: Mode::Dry,
+            quiet: true,
+            runner: e(),
+            conf_dir: wstate.into(),
+            state_dir: wstate.into(),
+            watches: e(),
+            wstate: wstate.display().to_string(),
+            cache: wstate.into(),
+            manifest_reader: wstate.into(),
+            reader_timeout: 1,
+            host: e(),
+            port: e(),
+            pub_timeout: e(),
+            retries: 0,
+            backoff: 0,
+            host_name: e(),
+            host_id: e(),
+            web: e(),
+            web_auth: Vec::new(),
+            held: OnceCell::new(),
+        }
+    }
+
+    /// The bats cases ar-8863 had, which faked a failing store call in the bash lib: a tripped watch whose quarantine
+    /// store cannot be read publishes quarantined null, never false; a paused one with a leftover TRIP reads false.
+    #[test]
+    fn an_unreadable_quarantine_store_is_null_for_a_trip_and_false_when_paused() {
+        let d = std::env::temp_dir().join(format!("mqtt-quarantine-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("w.state"), "TRIP\n").unwrap();
+        let c = ctx_at(&d);
+        let f = d.join("w.yaml").display().to_string();
+        let trip = c.watch_payload(&f, "w", false, None, 0).to_json();
+        assert!(trip.contains("\"quarantined\":null"), "{trip}");
+        let paused = c.watch_payload(&f, "w", true, None, 0).to_json();
+        assert!(paused.contains("\"quarantined\":false"), "{paused}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

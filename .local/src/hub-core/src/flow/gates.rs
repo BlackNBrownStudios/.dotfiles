@@ -17,8 +17,6 @@ pub const BOARDS_ID: &str = "flow-gb";
 pub const BOARDS_PRE: &str = "gb";
 pub const BOARDS_HINT: &str = "search, or intake:paused";
 
-/// The registry rows' control: its target is the `inner` panel (`settings_page::inner_of`).
-pub const REGISTRY: &str = "settings-group";
 /// A board's intake switch and its inbox switch; `flip.to` is the state a click commits (`true`:
 /// open, or on).
 pub const INTAKE_SWITCH: &str = "gate-intake";
@@ -137,7 +135,7 @@ pub fn boards(rows: &[&ProjectRow], total: usize, view: Option<Summary>) -> Tabl
     }
 }
 
-/// The gates: the registry rows, then the boards (`total` of them before any view), or why they
+/// The gates: the boards (`total` of them before any view), or why they
 /// were not read.
 pub fn gates(
     rows: &[&ProjectRow],
@@ -145,21 +143,17 @@ pub fn gates(
     error: Option<&Shown>,
     view: Option<Summary>,
 ) -> Section {
-    let mut parts = vec![Part::Ctl(Ctl::new(REGISTRY, "intake"))];
-    parts.push(match error {
+    let part = match error {
         Some(why) => Part::line(&format!("Projects: {}", why.full()), Tone::Bad),
         None => Part::table(boards(rows, total, view)),
-    });
+    };
     Section {
         id: GATES_ID,
         head: Some(Head {
-            name: Shown::name("Gates"),
             count: error.is_none().then(|| format!("{total} boards")),
-            tone: Tone::Plain,
-            says: None,
-            fold: None,
+            ..Head::new("Gates", Tone::Plain, None)
         }),
-        parts,
+        parts: vec![part],
     }
 }
 

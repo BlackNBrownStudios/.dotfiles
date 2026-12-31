@@ -19,8 +19,8 @@
 //! Prometheus is read in process through `agent_core::prom` (what `.local/lib/prom.sh`'s prom_q runs
 //! as `agent-core prom`), which runs curl.
 
-use crate::json::{self, Value};
 use agent_core::prom;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 
 const USAGE: &str = "runner-host-dark [--for 10m] [--at <epoch|date>]";
@@ -101,11 +101,11 @@ fn parse_args(args: &[String]) -> Result<(String, String), i32> {
 /// The window's end as epoch seconds: now, an epoch, or a date; Err is the exit code.
 fn end_epoch(at: &str) -> Result<i64, i32> {
     let parsed = if at.is_empty() {
-        Some(crate::clock::now())
+        Some(fleet_base::clock::now())
     } else if at.bytes().all(|b| b.is_ascii_digit()) {
         at.parse().ok()
     } else {
-        crate::clock::epoch_of(at)
+        fleet_base::clock::epoch_of(at)
     };
     parsed.ok_or_else(|| {
         eprintln!("runner-host-dark: --at '{at}' is not a date");

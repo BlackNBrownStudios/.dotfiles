@@ -7,9 +7,8 @@
 //! the wait reads over a session's processes (waits), the process probes that read them from /proc (probes) and its transcript's background tasks (tasks),
 //! the wakes it scheduled (wakes), the queue items that carry it (handoffs), a row's own item, its
 //! chain hold, dispatch tag, hand-over and plan (items), and the landing reads
-//! of its open PR: a lapsed train wait, the critical path, the PR's owner and its wait (landing),
-//! and the run ledger reads: a branch's runs, its gate runs folded into a PR's CI, the CI an open
-//! PR's row reads (runs), the pass they read through (pass), the PR-store fills once a pass
+//! of its open PR: the PR's owner and its wait (landing), and the run ledger reads: a branch's
+//! runs and the CI an open PR's row reads (runs), the pass they read through (pass), the PR-store fills once a pass
 //! (fills), the PRs a session or its items hold (own_prs) and whether its branch or PR was handed
 //! on (handed), which open phases of its plan the queue's items hold (plan_items), a row's first
 //! reads of its wait, item and asks (row), the pass's NIGHTLY rows (rows), the git facts a row reads (gitfacts), how its turn stopped and the
@@ -20,7 +19,7 @@
 //! that runs a pass, ticks, and writes and publishes what it built (driver). The verbs (verbs) read
 //! their settings once (conf), answer close --self from the pushed document (held) where a pass would be
 //! blind or slow, and serve `store <op>` (cli): the pass's child and the single reads the tests call.
-//! `empty-wakes` is the Stop hook that stops a session re-arming an empty Monitor (empty_wakes).
+//! empty_wakes is the Stop hook step (`sessions stop`) that stops a session re-arming an empty Monitor.
 
 pub mod board;
 pub mod browsers;

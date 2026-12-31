@@ -21,18 +21,15 @@ use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
 use super::routing::{agent, Pass, Router};
-use super::stack::stack_dir;
+use super::stack::{cut_dir, stack_dir, stacked_pr};
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
-use crate::call::{emit, say, Call};
-use crate::json::{self, Value};
 use crate::queue::hold::has_word;
 use agent_core::fmt::noun;
+use fleet_base::call::{emit, say, Call};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
-
-/// What a `local` machine's share loses, so it ranks below every other.
-const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 
 /// Whether a checkout holds a PR's repo: the PR, the item's project and the checkout.
 type HoldsPr = Box<dyn Fn(&str, &str, &str) -> bool>;
@@ -45,7 +42,11 @@ pub(super) struct Placer {
     pub(super) lease: Lease,
     pub(super) it: Value,
     slug: String,
+    /// The checkout the item's worktree is cut in (stack.rs cut_dir), its project's when `stray`.
     pub(super) dir: String,
+    /// Whether the item is stacked on a PR of a repo the project map gives no checkout, so no worker
+    /// can cut its worktree.
+    pub(super) stray: bool,
     /// The day's verdict cached for the item, null for none, and that read by slug (lane_cached).
     cached: Value,
     lanes: Box<dyn Fn(&str) -> Value>,
@@ -110,7 +111,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
         return 0;
     };
     let mut f = probe.split_whitespace();
-    let (load, cores) = (f.next().unwrap_or("0"), f.next().unwrap_or("1"));
+    let cores = f.nth(1).unwrap_or("1");
     let word = |n| t.room_word(name, n).parse::<i64>().unwrap_or(0);
     let (slots, free) = (word(0), t.free(name));
     let unseen = num(t.room_word(name, 1)) + (slots - free) as f64;
@@ -121,7 +122,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
     };
     let cores = t.agent_cores(name).map_or(num(cores), |n| n as f64);
     let booked = t.booking(name).0.f();
-    room_share(share, num(load), cores, booked, unseen, t)
+    room_share(share, num(&t.judged_load(name).0), cores, booked, unseen, t)
 }
 
 impl Placer {
@@ -139,6 +140,7 @@ impl Placer {
             it: Value::Null,
             slug: String::new(),
             dir: String::new(),
+            stray: false,
             cached: Value::Null,
         };
         p.take(it);
@@ -148,7 +150,10 @@ impl Placer {
     /// Turn to that item.
     pub(super) fn take(&mut self, it: Value) {
         self.slug = key_text(&it, "slug");
-        self.dir = self.router.gate.repo_path(&project(&it));
+        let own = self.router.gate.repo_path(&project(&it));
+        let cut = cut_dir(&self.router.gate.projects, &it, &own);
+        self.stray = cut.is_none();
+        self.dir = cut.unwrap_or(own);
         self.cached = (self.lanes)(&self.slug);
         self.it = it;
     }
@@ -159,10 +164,10 @@ impl Placer {
     }
 
     /// The harness a start of the item runs, which a worker must run; none when only this machine
-    /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok or
-    /// trainee-batch tag, a stack on an open PR (only a worktree here builds on it), a thread it
-    /// resumes here, or an item tied to a lease that this machine holds or no machine is known to.
-    /// A heavy item and a plan item go to a worker too.
+    /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok
+    /// tag, a thread it resumes here, or an item tied to a lease that this machine
+    /// holds or no machine is known to. A heavy item, a plan item and one stacked on an open PR go
+    /// to a worker too.
     pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
@@ -171,21 +176,12 @@ impl Placer {
         }
         // A red stays here, unless another machine holds the lease it needs: its session found it
         // cannot fix the red here, and nowhere else may start it (ar-4554).
-        if !tied && has_tag(it, "red")
-            || !key_text(it, "stacked_on").is_empty()
-            || has_tag(it, "cloud-ok")
-            || has_tag(it, "trainee-batch")
-        {
+        if !tied && has_tag(it, "red") || has_tag(it, "cloud-ok") {
             return None;
         }
-        let on = match self.pass.floor.as_deref() {
-            Some(floor) if !floor.is_empty() => floor.to_string(),
-            _ => {
-                let routed = self.router.route(it, &self.cached, &self.pass);
-                let first = routed.ok.into_iter().next();
-                first.map_or_else(|| agent(it), |(h, _)| h)
-            }
-        };
+        let routed = self.router.route(it, &self.cached, &self.pass);
+        let first = routed.ok.into_iter().next();
+        let on = first.map_or_else(|| agent(it), |(h, _)| h);
         (!self.resumes(&on)).then_some(on)
     }
 
@@ -221,38 +217,25 @@ impl Placer {
 
     /// The machines provisioned for the item, in the inventory's order, this one last when the
     /// roster does not list it, for a start on `agent` (host_agent). An item tied to a lease has one
-    /// taker at most, its holder. With `first`, only the machines whose `first` names a class of the
-    /// item: a trainee floor start.
-    fn takers(&self, agent: Option<&str>, first: bool) -> Vec<String> {
-        self.takers_with(agent, first, false)
+    /// taker at most, its holder.
+    fn takers(&self, agent: Option<&str>) -> Vec<String> {
+        self.takers_with(agent, false)
     }
 
     /// takers, and with `may` also a placed worker that lists the repo but the last probe could
     /// not reach: it may take the item once back, so oom_ask raises no ask while one is only offline.
-    fn takers_with(&self, agent: Option<&str>, first: bool, may: bool) -> Vec<String> {
+    fn takers_with(&self, agent: Option<&str>, may: bool) -> Vec<String> {
         let (t, me) = (&self.t, &self.t.me);
-        let classes = self.first_classes();
-        if first && classes.is_empty() {
-            return vec![];
-        }
         let ties = self.lease.ties(&self.it);
         let holder = match ties.causes.is_empty() {
             true => String::new(),
             false => self.lease.host().unwrap_or_default(),
-        };
-        let wants = |row: &Value| {
-            let named = row.at("first").items();
-            !first
-                || named
-                    .iter()
-                    .any(|c| c.as_str().is_some_and(|c| classes.contains(&c)))
         };
         let mut rows = t.roster.clone();
         if t.row(me).is_none() {
             rows.push(Value::obj(vec![("name", Value::Str(me.clone()))]));
         }
         rows.iter()
-            .filter(|row| wants(row))
             .filter(|row| match row.str_at("name") {
                 name if name == me => self.own_takes(&ties, agent),
                 name => {
@@ -264,14 +247,6 @@ impl Placer {
             })
             .map(|row| row.str_at("name").to_string())
             .collect()
-    }
-
-    /// The classes a roster row's `first` may name that the item is of.
-    fn first_classes(&self) -> Vec<&'static str> {
-        match self.pass.floor {
-            Some(_) => vec!["trainee"],
-            None => vec![],
-        }
     }
 
     /// Whether this machine may take the item: it has a checkout here, a harness it runs (it alone
@@ -295,6 +270,7 @@ impl Placer {
     fn worker_takes(&self, row: &Value, agent: &str) -> bool {
         let name = row.str_at("name");
         !self.dir.is_empty()
+            && !self.stray
             && self.lists_repo(row)
             && self.t.runs(name, agent)
             && !self.lacks_clone(name)
@@ -304,26 +280,23 @@ impl Placer {
     /// The taker with the most free room that takes the item's run units now, the first in the
     /// inventory's order on a tie; none when no machine takes it. Passed over: a machine an earlier
     /// run of the item was OOM-killed on (`oom:`, ar-9741), and one this pass found no free worktree
-    /// slot on (`slot_full`). A `local` machine (the workstation) ranks below every other, whichever
-    /// machine holds the lease, and `first` never names it: it runs the human's sessions, and it was
-    /// the roomiest worker and took 211 of 580 starts in three days (ar-7609).
-    pub(super) fn place(&self, agent: Option<&str>, first: bool) -> Option<String> {
+    /// slot on (`slot_full`). Free room is the whole ranking: the workstation's own pace and memory
+    /// floor keep room for the human's sessions, so it has no rank of its own (ar-12597).
+    pub(super) fn place(&self, agent: Option<&str>) -> Option<String> {
         let t = &self.t;
         let need = i64::from(item_units(&self.it));
         let oom = key_text(&self.it, "oom");
         let mut best: Option<(i64, String)> = None;
-        for name in self.takers(agent, first) {
+        for name in self.takers(agent) {
             let slot = if name == t.me { "." } else { &name };
             let full = t.get("slot_full", slot).unwrap_or("");
-            let local = t.row(&name).is_some_and(|r| r.at("local").truthy());
             if has_word(&oom, &name)
-                || (first && local)
                 || t.why(&name, need).is_some()
                 || (!self.dir.is_empty() && full.lines().any(|d| d == self.dir))
             {
                 continue;
             }
-            let share = host_share(t, &name) - if local { LOCAL_LAST } else { 0 };
+            let share = host_share(t, &name);
             if best.as_ref().is_none_or(|(top, _)| share > *top) {
                 best = Some((share, name));
             }
@@ -334,7 +307,7 @@ impl Placer {
     /// The one step that puts a start on a machine: route picks the harnesses by cost alone, and
     /// this takes the first a machine runs. Where the pick placed it (`at`, empty for here) keeps it
     /// when that machine runs the harness; else the roomiest that does, unless the item stays here
-    /// by design, resumes a thread here, is a trainee floor start or no worker was probed. A pinned
+    /// by design, resumes a thread here or no worker was probed. A pinned
     /// item moves too. Before it, a cached verdict was routed against this machine and dropped
     /// before its fresh one could move it, so no codex item left a lease holder with no codex login
     /// (ar-11070).
@@ -348,9 +321,8 @@ impl Placer {
                 ..Placed::default()
             };
         }
-        let movable = t.workers().next().is_some()
-            && self.pass.floor.is_none()
-            && (!at.is_empty() || self.host_agent().is_some());
+        let movable =
+            t.workers().next().is_some() && (!at.is_empty() || self.host_agent().is_some());
         let from = match (at, t.me.as_str()) {
             ("", "") => "this machine",
             ("", me) => me,
@@ -379,7 +351,7 @@ impl Placer {
                 format!("placed on {at}, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)")
             };
             if movable && !self.resumes(&h) {
-                if let Some(host) = self.place(Some(&h), false) {
+                if let Some(host) = self.place(Some(&h)) {
                     say(sys::TOOL, &format!("queue item {slug} moves from {from} to {host}: its lane verdict runs it on {h}, and {why}"));
                     return placed(if host == t.me { "" } else { &host });
                 }
@@ -404,8 +376,8 @@ impl Placer {
     /// reason; a gap in the workers' repo lists or a harness none runs is.
     fn gap(&self) -> Option<String> {
         let agent = self.host_agent()?;
-        let mut takers = self.takers(Some(&agent), false).into_iter();
-        if takers.any(|n| n != self.t.me) || self.dir.is_empty() {
+        let mut takers = self.takers(Some(&agent)).into_iter();
+        if takers.any(|n| n != self.t.me) || self.dir.is_empty() || self.stray {
             return None;
         }
         let dir = &self.dir;
@@ -451,7 +423,7 @@ impl Placer {
     /// The starts up to `room` those items make now: each takes its run units from the first machine
     /// that takes it and has them left, a worker's free ones or this machine's `units_free`. A
     /// worker's free unit is no start for an item that stays here by design or on a harness it does
-    /// not run (ar-4935: room read 22 to 33 while this machine was full and every item was stacked).
+    /// not run (ar-4935: room read 22 to 33 while this machine was full and every item stayed here).
     fn fits(&mut self, items: &[Value], room: i64) -> i64 {
         let own = self.t.var("units_free").parse().unwrap_or(0);
         let mut left: BTreeMap<String, i64> =
@@ -468,7 +440,7 @@ impl Placer {
             let open = |name: &String| {
                 left.get(name).is_some_and(|u| *u >= need) && self.t.why(name, need).is_none()
             };
-            if let Some(name) = self.takers(agent.as_deref(), false).into_iter().find(open) {
+            if let Some(name) = self.takers(agent.as_deref()).into_iter().find(open) {
                 *left.entry(name).or_default() -= need;
                 n += 1;
             }
@@ -500,12 +472,11 @@ fn checkout_why(
     if !Path::new(dir).is_dir() {
         return Some(format!("this machine has no checkout of {dir}"));
     }
-    let on = key_text(it, "stacked_on");
-    let pr = on.split_once('=').map_or(on.as_str(), |(_, r)| r);
-    if pr.is_empty() || holds_pr(pr, &project(it), dir) {
+    let pr = stacked_pr(it);
+    if pr.is_empty() || holds_pr(&pr, &project(it), dir) {
         return None;
     }
-    let (repo, n) = sys::split_ref(pr);
+    let (repo, n) = sys::split_ref(&pr);
     Some(format!(
         "this machine has no checkout of {repo}, whose open PR #{n} it is stacked on"
     ))
@@ -514,7 +485,8 @@ fn checkout_why(
 /// Why this machine cannot cut item `it`'s worktree now, read from the project map and the disk
 /// alone (no route table): what the `checkout` gate held it on, for the starved page.
 pub(super) fn here_checkout_why(it: &Value, map: &Value) -> Option<String> {
-    let dir = super::trainee_gate::repo_path(map, &project(it));
+    let own = super::trainee_gate::repo_path(map, &project(it));
+    let dir = cut_dir(map, it, &own).unwrap_or(own);
     checkout_why(it, &dir, &|pr, project, dir| {
         stack_dir(pr, project, dir).is_some()
     })
@@ -528,7 +500,7 @@ pub(crate) const OPS: &Ops = &[
     ("host-takers", &["--may"], 0, |c| {
         let p = Placer::load(c)?;
         let may = c.flag("--may") == Some("may");
-        lines(p.takers_with(p.host_agent().as_deref(), false, may))
+        lines(p.takers_with(p.host_agent().as_deref(), may))
     }),
     ("workflow-scope-why", &["--host"], 0, |c| {
         let host = c.flag("--host").unwrap_or("");
@@ -601,6 +573,7 @@ pub(super) mod tests {
             it: v(item),
             slug: "fix-menu".into(),
             dir: "/r/dot".into(),
+            stray: false,
             cached: Value::Null,
             lanes: Box::new(|_| Value::Null),
             scope: Box::new(|| true),
@@ -608,9 +581,14 @@ pub(super) mod tests {
         }
     }
 
+    /// Reads the project map `map`.
+    pub(in crate::dispatch) fn map_at(p: &mut Placer, map: &str) {
+        p.router.gate.projects = v(map);
+    }
+
     /// Maps project `project` to checkout `dir`, the repo path `take` reads.
     pub(in crate::dispatch) fn repo_at(p: &mut Placer, dir: &str, project: &str) {
-        p.router.gate.projects = v(&format!(r#"{{"paths":{{"{dir}":"{project}"}}}}"#));
+        map_at(p, &format!(r#"{{"paths":{{"{dir}":"{project}"}}}}"#));
     }
 
     fn cands(list: &[(&str, &str, f64)]) -> Value {
@@ -634,8 +612,6 @@ pub(super) mod tests {
         for here in [
             r#"{"tags":"red"}"#,
             r#"{"tags":"cloud-ok"}"#,
-            r#"{"tags":"trainee-batch"}"#,
-            r#"{"stacked_on":"x=o/r#1"}"#,
             r#"{"title":"kubectl get pods"}"#,
             r#"{"tags":"needs:cluster"}"#,
         ] {
@@ -645,13 +621,36 @@ pub(super) mod tests {
         let mut p = placer(r#"{"tags":"red","title":"kubectl"}"#);
         p.lease = Lease::held_by(Some("w1"));
         assert_eq!(p.host_agent(), Some("claude".into()));
-        assert_eq!(p.takers(Some("claude"), false), ["w1"]);
+        assert_eq!(p.takers(Some("claude")), ["w1"]);
         p.lease = Lease::held_by(None);
         assert_eq!(p.host_agent(), None);
         // The cached verdict routes it.
         let mut p = placer("{}");
         p.cached = cands(&[("codex", "sol", 0.0)]);
         assert_eq!(p.host_agent(), Some("codex".into()));
+    }
+
+    #[test]
+    fn a_stacked_validate_starts_on_a_worker_when_this_machine_has_no_slot() {
+        // 2026-12-30: two ready reviews waited on the lease holder at load 5 (ar-12596). The
+        // worker's worktree is cut from the PR head: stack_base reads it, wt new --host forwards it
+        // as --base (tests/integ/worktree.bats, ar-11821).
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let mut p = placer(r#"{"stacked_on":"validate-x=o/r#1"}"#);
+        p.dir = dir.into();
+        for row in p.t.roster.iter_mut() {
+            row.put("repos", Value::Arr(vec![Value::Str(dir.into())]));
+        }
+        p.t.set("slot_full", ".", &format!("{dir}\n"));
+        p.t.set("room", "w2", "0 0 0 - its memory");
+        let agent = p.host_agent();
+        assert_eq!(agent.as_deref(), Some("claude"));
+        assert_eq!(p.place(agent.as_deref()).as_deref(), Some("w1"));
+        // NEGATIVE CONTROL: a stack on a PR of a repo the map gives no checkout (stray) has this
+        // machine alone as taker, so its full slot holds it.
+        p.stray = true;
+        assert_eq!(p.takers(Some("claude")), ["here"]);
+        assert_eq!(p.place(Some("claude")), None);
     }
 
     #[test]
@@ -666,22 +665,19 @@ pub(super) mod tests {
         };
         p.t.roster = vec![row("w1"), row("w2")];
         // This machine, unlisted, comes last.
-        assert_eq!(p.takers(Some("claude"), false), ["w1", "w2", "here"]);
-        assert_eq!(p.takers(Some("codex"), false), ["w1", "w2"]);
-        assert_eq!(p.takers(None, false), ["here"]);
+        assert_eq!(p.takers(Some("claude")), ["w1", "w2", "here"]);
+        assert_eq!(p.takers(Some("codex")), ["w1", "w2"]);
+        assert_eq!(p.takers(None), ["here"]);
         p.t.set("missing", "w1", &format!("/x\n{}", p.dir));
-        assert_eq!(p.takers(Some("claude"), false), ["w2", "here"]);
+        assert_eq!(p.takers(Some("claude")), ["w2", "here"]);
         // An unreachable worker that lists the repo may take it once back.
         p.t.set("probe", "w1", UNREACHABLE);
-        assert_eq!(p.takers(Some("claude"), false), ["w2", "here"]);
-        assert_eq!(
-            p.takers_with(Some("claude"), false, true),
-            ["w1", "w2", "here"]
-        );
+        assert_eq!(p.takers(Some("claude")), ["w2", "here"]);
+        assert_eq!(p.takers_with(Some("claude"), true), ["w1", "w2", "here"]);
         // NEGATIVE CONTROL: work that stays here (no harness for a worker) names no offline one.
-        assert_eq!(p.takers_with(None, false, true), ["here"]);
+        assert_eq!(p.takers_with(None, true), ["here"]);
         p.dir = "/nowhere".into();
-        assert!(p.takers(Some("claude"), false).is_empty());
+        assert!(p.takers(Some("claude")).is_empty());
         assert_eq!(
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of /nowhere"
@@ -693,7 +689,7 @@ pub(super) mod tests {
         let mut p = placer(r#"{"tags":"needs:workflow-scope"}"#);
         p.scope = Box::new(|| false);
         p.t.set("kit", "w1", "claude");
-        assert_eq!(p.takers(Some("claude"), false), ["w2"]);
+        assert_eq!(p.takers(Some("claude")), ["w2"]);
         assert!(p
             .workflow_scope_why("")
             .unwrap()
@@ -707,16 +703,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn only_a_first_machine_of_the_item_s_class_is_offered_ahead() {
-        let mut p = placer("{}");
-        p.t.roster[2].put("first", v(r#"["trainee"]"#));
-        assert!(p.takers(Some("claude"), true).is_empty());
-        p.pass.floor = Some(String::new());
-        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
-    }
-
-    #[test]
-    fn a_stacked_item_stays_where_its_pr_s_repo_is() {
+    fn a_stacked_item_goes_to_any_machine_with_its_pr_s_repo() {
         let mut p = placer(r#"{"stacked_on":"ar-1=o/other#49"}"#);
         p.dir = env!("CARGO_MANIFEST_DIR").into();
         assert_eq!(p.own_checkout_why(), None);
@@ -725,27 +712,70 @@ pub(super) mod tests {
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of o/other, whose open PR #49 it is stacked on"
         );
+        // ar-12597: 293 of 295 validate items ran on the lease holder. Each worker that clones the
+        // PR's repo takes one, whatever its project's own repo is.
+        let mut p = placer("{}");
+        p.router.gate.projects = v(
+            r#"{"paths":{"/r/dot":"dot","/r/app":"app"},"trackers":{"app":{"github":"o/other"}}}"#,
+        );
+        let stacked = |pr: &str| {
+            v(&format!(
+                r#"{{"project":"dot","stacked_on":"ar-1=o/{pr}#49"}}"#
+            ))
+        };
+        p.take(stacked("other"));
+        assert_eq!((p.dir.as_str(), p.stray), ("/r/app", false));
+        assert_eq!(p.host_agent(), Some("claude".into()));
+        assert_eq!(p.place(Some("claude")).unwrap(), "w1");
+        p.t.set("missing", "w1", "/r/app");
+        assert_eq!(p.place(Some("claude")), None);
+        // NEGATIVE CONTROL: a repo the map gives no checkout goes to no worker.
+        p.take(stacked("unmapped"));
+        assert_eq!((p.dir.as_str(), p.stray), ("/r/dot", true));
+        assert_eq!(p.place(Some("claude")), None);
     }
 
     #[test]
-    fn the_roomiest_machine_takes_it_the_workstation_last() {
+    fn a_machine_is_judged_by_the_cores_busy_not_its_blocked_threads() {
+        let mut p = placer("{}");
+        // Load 20 is over the 0.7 pace, but 4.0 cores are busy and the 15-min load (3.0) is within it.
+        p.t.set("probe", "w1", "20 24 1 60 0 1 55.0 1 2 4.0 3.0");
+        assert_eq!(host_share(&p.t, "w1"), 50);
+        assert_eq!(p.t.why("w1", 1), None);
+        // NEGATIVE CONTROL: cores busy over the pace give no room, and so do blocked threads that
+        // have held for 15 minutes (no spike), and a worker that reports no busy reading.
+        for probe in [
+            "20 24 1 60 0 1 55.0 1 2 30.0 3.0",
+            "20 24 1 60 0 1 55.0 1 2 4.0 19.0",
+            "20 24 1 60 0 1 55.0 1 2 - 3.0",
+            "20 24 1 60 0 1 55.0 1 2",
+        ] {
+            p.t.set("probe", "w1", probe);
+            assert_eq!(host_share(&p.t, "w1"), 0, "{probe}");
+            assert!(p.t.why("w1", 1).is_some(), "{probe}");
+        }
+    }
+
+    #[test]
+    fn the_roomiest_machine_takes_it_whichever_it_is() {
         let mut p = placer("{}");
         // Same room, but w2 is busier; then w1 loses a slot's share for each start it took.
         p.t.set("probe", "w2", "9.0 24 1 60 0 1 55.0 1 2");
         assert_eq!(host_share(&p.t, "w1"), 50);
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w1");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w1");
         p.t.set("taken", "w1", "3");
         assert_eq!(host_share(&p.t, "w1"), 12);
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w2");
+        // The workstation is ranked by its room like any other (ar-12597).
         p.t.roster[2].put("local", Value::Bool(true));
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w1");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w2");
         // A machine it was OOM-killed on, and one with no free worktree slot, are passed over.
         p.it = v(r#"{"oom":"w1"}"#);
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w2");
         p.t.set("slot_full", "w2", "/r/dot\n");
-        assert_eq!(p.place(Some("claude"), false), None);
+        assert_eq!(p.place(Some("claude")), None);
         p.t.set("slot_full", "w2", "/r/do\n");
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w2");
     }
 
     #[test]
@@ -862,7 +892,7 @@ pub(super) mod tests {
         let fits = |items: &[Value], room, own: &str| {
             let mut p = placer("{}");
             // A checkout this machine has, which the workers list too.
-            p.router.gate.projects = v(r#"{"paths":{"/":"p"}}"#);
+            p.router.gate.projects = v(r#"{"paths":{"/":"p"},"trackers":{"p":{"github":"o/r"}}}"#);
             for row in &mut p.t.roster {
                 row.put("repos", v(r#"["/"]"#));
             }
@@ -875,12 +905,15 @@ pub(super) mod tests {
         assert_eq!(fits(&plain, 99, "2"), free + 2);
         assert_eq!(fits(&plain, 3, "2"), 3);
         assert_eq!(fits(&plain, 0, "2"), 0);
-        // A stacked item starts here alone, so a worker's free unit is no start for it (ar-4935).
-        let stacked = vec![item(r#","stacked_on":"o/r#1""#); 4];
-        assert_eq!(fits(&stacked, 99, "0"), 0);
-        assert_eq!(fits(&stacked, 99, "1"), 1);
+        // An item that starts here alone gets no start from a worker's free unit (ar-4935).
+        let here = vec![item(r#","tags":"cloud-ok""#); 4];
+        assert_eq!(fits(&here, 99, "0"), 0);
+        assert_eq!(fits(&here, 99, "1"), 1);
+        // A stacked item takes a worker's unit like any item (ar-11821).
+        let stacked = vec![item(r#","stacked_on":"o/r#1""#); free as usize + 4];
+        assert_eq!(fits(&stacked, 99, "0"), free);
         // A heavy item takes two units.
-        let heavy = vec![item(r#","weight":"heavy","stacked_on":"o/r#1""#); 4];
+        let heavy = vec![item(r#","weight":"heavy","tags":"cloud-ok""#); 4];
         assert_eq!(fits(&heavy, 99, "3"), 1);
     }
 

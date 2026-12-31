@@ -125,11 +125,12 @@ contract_board() {
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
     '[9,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
-  # Every row is in one of the four groups, and one with nothing in its way has no reason but its place in the queue: the
+  # Every row is in one of the groups, and one with nothing in its way has no reason but its place in the queue: the
   # board and the bar count from these.
-  assert_equal "$(jq -c '[.rows[] | select((.group | IN("ready", "blocked", "scheduled", "started") | not)
-    or ((.reason | IN("", "queued")) != (.group | IN("started", "ready")))) | .key]' <<<"$output")" '[]'
-  assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["ready"]'
+  assert_equal "$(jq -c '[.rows[] | select((.group | IN("next", "planned", "scheduled", "human", "stuck", "started", "off") | not)
+    or ((.reason | IN("", "queued")) != (.group | IN("started", "next")))) | .key]' <<<"$output")" '[]'
+  assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["next"]'
+  assert_equal "$(jq -c '[.rows[] | select(.project == "arc") | .group]' <<<"$output")" '["off"]'
 }
 
 # 2026-12-06 (ar-8230): with no item on their area, two rows of it both read ready while fill, which starts one row an
@@ -409,7 +410,11 @@ route_board() {
   for p in game nostage norepo nockout sketch ghost; do
     n=$((n + 1)); row "$p" agent "un-$n" "- [ ] fix($p): a plain row $T <!-- id:un-$n -->"
   done
-  run jq -r '.rows[] | "\(.project): \(.why)"' <<<"$({ cmd_row_state --dry-run --json 2>/dev/null || true; })"
+  local json; json="$({ cmd_row_state --dry-run --json 2>/dev/null || true; })"
+  # only the draft leaves the board: a project left out by a fault stays in view until it is repaired
+  assert_equal "$(jq -r '[.rows[] | "\(.project) \(.group)"] | sort | join(", ")' <<<"$json")" \
+    'game next, ghost human, nockout human, norepo human, nostage human, sketch off'
+  run jq -r '.rows[] | "\(.project): \(.why)"' <<<"$json"
   assert_success
   assert_line 'nostage: dispatch does not list project nostage: it has no lab stage (draft, dev, alpha, beta, prod)'
   assert_line 'norepo: dispatch does not list project norepo: its project map names no repo'

@@ -9,7 +9,7 @@ use super::super::tests::{green, scripted, HEAD};
 use super::super::Land;
 use super::CATCHUP_WAITS;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 pub(in crate::land::run) const FETCH: &str = "forge-pr fetch . 0 origin";
 pub(in crate::land::run) const BEHIND: &str = "rev-list --count HEAD..origin/main";
@@ -85,7 +85,7 @@ const THEIR_FILES: &str = "diff --name-only --no-renames theirbase0000000 505050
 const THEIRS_HERE: &str = "cat-file -e 5050505050505050^{commit}";
 /// Whether the other PR's head is up to date with the base.
 const THEIRS_CURRENT: &str = "merge-base --is-ancestor origin/main 5050505050505050";
-/// #50 with its checks pending, as pr-open-pending lists it.
+/// #50 with its checks pending, as open_pending lists it.
 const IN_FLIGHT: &str = "50 5050505050505050";
 /// The commit message of a merge-up pushed for a near overlap.
 const MARKED: &str = "Merge origin/main into pr-x\n\nLanding: agent-land";
@@ -280,6 +280,24 @@ fn behind_before_the_checks_with_the_heads_run_live_but_a_conflict_exits_3_befor
     assert!(recorded(&s).contains("behind origin/main by 2 and merging it conflicts"));
 }
 
+/// ar-12396: the merge-up's conflict names the paths it left unmerged, read before the abort clears them.
+#[test]
+fn a_merge_up_that_conflicts_records_the_unmerged_paths() {
+    let s = Script::new();
+    s.on(MERGE, 1, "", "CONFLICT (content): Merge conflict in f");
+    s.ok("diff --name-only --diff-filter=U", "f\ng/h.rs");
+    s.ok(ABORT, "");
+    behind(&s, &["2"]);
+    repo(&s);
+    assert_eq!(landing(&s, LOOSE).catch_up_before(), Err(Stop::Exit(3)));
+    assert!(
+        recorded(&s).contains("behind origin/main by 2 and merging it conflicts in f, g/h.rs --")
+    );
+    let log = s.log();
+    let at = |n: &str| log.iter().position(|l| l.contains(n)).expect(n);
+    assert!(at("--diff-filter=U") < at(ABORT));
+}
+
 #[test]
 fn behind_before_the_checks_and_the_merge_conflicts_exits_3_aborted_with_nothing_pushed() {
     let s = Script::new();
@@ -321,7 +339,8 @@ fn a_merged_up_head_whose_own_checks_go_red_stops_at_checks_dotfiles_1504() {
     own_lines_move(&s);
     behind(&s, &["0", "1"]);
     s.ok(WATCH, "").on(WATCH, 1, "Checks\tfail\t1m\n", "");
-    s.ok(STALE_READ, "[]").ok("--json name,bucket -q", "Checks");
+    s.ok(STALE_READ, "[]")
+        .ok("--json name,bucket -q", r#"["Checks"]"#);
     green(&s);
     repo(&s);
     s.ok(NEWER_RUNS, "[]")
@@ -489,7 +508,7 @@ fn strict_base_the_pr_with_checks_pending_is_itself_behind_the_base_so_no_wait_m
     assert_eq!((s.count(PUSH), s.count(WATCH)), (1, 2));
 }
 
-/// pr-open-pending answering LIST (rc RC): no turn waited for, and the head merged up once.
+/// open_pending answering LIST (rc RC): no turn waited for, and the head merged up once.
 fn strict_no_wait(rc: i32, list: &str) {
     let s = Script::new();
     behind(&s, &["0", "1", "0"]);
@@ -503,7 +522,7 @@ fn strict_no_wait(rc: i32, list: &str) {
 
 #[test]
 fn strict_base_with_no_landing_in_flight_waits_for_none_ar_7346_ar_9892() {
-    // pr-open-pending lists no row for this PR, a draft, an EXPECTED status or a queue-wait status (its own test:
+    // open_pending lists no row for this PR, a draft or an EXPECTED status (its own test:
     // land::checks a_pr_is_in_flight_on_an_open_check_run_a_pending_status_or_no_check_yet)
     strict_no_wait(0, "");
 }

@@ -1,13 +1,12 @@
-//! Two KPI readers over the dispatch logs (call-graph band 1, plan P145): the close-to-start p90
-//! over the room log and the queue, whose reads native/close.rs makes, and trainee_days' week of
-//! trainee landings with the floor's causes, whose queue reads kpi.sh makes.
+//! A KPI reader over the dispatch logs (call-graph band 1, plan P145): the close-to-start p90
+//! over the room log and the queue, whose reads native/close.rs makes.
 
 use super::kpi_why::{read, windows_of};
 use super::pipeline::epoch;
 use super::vals::cnt;
-use crate::clock;
-use crate::json::{self, Value};
-use std::collections::{BTreeMap, HashSet};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// One room line kept: its time, the closes it owes a start, the wake its kick served, and whether
 /// it names what held its picks (room.jsonl `held`, ar-10368).
@@ -24,8 +23,8 @@ fn lb(v: &[f64], x: f64) -> usize {
 }
 
 /// The inputs close_start reads: the time it is as of, the window's start (the lease tenure's when
-/// that is later), the tenure's start, the look-ahead after a close, and the room log's lines and
-/// the done and active items as values.
+/// that is later), the tenure's start, the look-ahead after a close, and the room log's lines, the
+/// done and active items and the chain log's events as values.
 pub struct CloseStart<'a> {
     pub t: i64,
     pub since: i64,
@@ -34,7 +33,14 @@ pub struct CloseStart<'a> {
     pub room: &'a [Value],
     pub done: &'a [Value],
     pub act: &'a [Value],
+    pub ev: &'a [Value],
 }
+
+/// How far from an item's own start field a dispatch `started` event of it may land and still be
+/// that start, not another: the event is written about 2 s after the claim stamps the field
+/// (|event - field| p50 2.2 s, p99 7.4 s over 7d of razer's starts, ar-12677).
+// mechanism: the join's tolerance, not an operator choice
+const SAME_START_S: i64 = 60;
 
 /// The room lines inside the window, oldest first. A line's owed closes are `[.runnable // 0,
 /// .room] | min`, where a runnable that is not a number sorts above any room and true below every
@@ -69,23 +75,37 @@ fn not_job(i: &&Value) -> bool {
     i.at("mode").as_str() != Some("job")
 }
 
-/// Every session start up to now, sorted: each item's started and first_started, a start counted
-/// once per item.
+/// Every session start up to now, sorted: each item's started and first_started, and each dispatch
+/// `started` event (an item started three times or more keeps only two fields, ar-12677) that is not
+/// within [`SAME_START_S`] of a field start of the same item.
 fn starts(c: &CloseStart) -> Vec<f64> {
-    let starts: HashSet<(String, i64)> = c
-        .done
-        .iter()
-        .chain(c.act)
-        .filter(not_job)
-        .flat_map(|i| {
-            [i.at("started"), i.at("first_started")]
-                .into_iter()
-                .filter_map(epoch)
-                .filter(|e| *e <= c.t)
-                .map(|e| (i.at("slug").to_json(), e))
-        })
+    let mut by_item: HashMap<String, HashSet<i64>> = HashMap::new();
+    for i in c.done.iter().chain(c.act).filter(not_job) {
+        let fields = [i.at("started"), i.at("first_started")];
+        for e in fields.into_iter().filter_map(epoch).filter(|e| *e <= c.t) {
+            by_item.entry(i.at("slug").text()).or_default().insert(e);
+        }
+    }
+    let events: Vec<i64> =
+        c.ev.iter()
+            .filter(|v| v.at("stage").as_str() == Some("dispatch"))
+            .filter(|v| v.at("action").as_str() == Some("started"))
+            .filter(|v| v.at("item").as_str().is_some())
+            .filter_map(|v| Some((v.at("item").text(), epoch(v.at("ts"))?)))
+            .filter(|(item, e)| {
+                *e <= c.t
+                    && !by_item
+                        .get(item)
+                        .is_some_and(|f| f.iter().any(|s| (s - e).abs() <= SAME_START_S))
+            })
+            .map(|(_, e)| e)
+            .collect();
+    let mut st: Vec<f64> = by_item
+        .into_values()
+        .flatten()
+        .chain(events)
+        .map(|e| e as f64)
         .collect();
-    let mut st: Vec<f64> = starts.into_iter().map(|(_, e)| e as f64).collect();
     st.sort_by(f64::total_cmp);
     st
 }
@@ -202,62 +222,6 @@ enum End {
     Now,
 }
 
-/// The JSON objects among a log's lines, a line that is not one skipped (`fromjson? | objects`).
-fn objects(text: &str) -> impl Iterator<Item = Value> + '_ {
-    text.lines()
-        .filter_map(json::parse)
-        .filter(|v| matches!(v, Value::Obj(_)))
-}
-
-/// trainee_days' lines for the 7 UTC days up to `now`, newest first: the items a free agent landed
-/// that day (a done item landed whose lane_run the lane log calls a trainee run, its agent not
-/// claude), and on a day with none the floor's causes, the last three and a count before. The
-/// item's `trainee` field is no landing: a row Claude redid, or landed for a trainee, keeps it.
-pub fn trainee_days(now: i64, items: &str, lanes: &str, floor: &str) -> String {
-    let runs: HashSet<String> = objects(lanes)
-        .filter(|l| l.at("lane").as_str() == Some("trainee"))
-        .filter_map(|l| l.at("id").as_str().map(String::from))
-        .collect();
-    let landed: Vec<String> = objects(items)
-        .filter(|i| i.at("outcome").as_str() == Some("landed"))
-        .filter(|i| {
-            i.at("agent").as_str() != Some("claude")
-                && i.at("lane_run").as_str().is_some_and(|r| runs.contains(r))
-        })
-        .map(|i| json::head(i.at("finished").as_str().unwrap_or(""), 10).to_string())
-        .collect();
-    let causes: Vec<Value> = objects(floor).collect();
-    let mut out = String::from(
-        "- Last 7 days (UTC), items a free agent landed, else why the floor started no trainee run that day:\n",
-    );
-    for i in 0..7 {
-        let day = clock::utc_z(now - i * 86400);
-        let d = &day[..10];
-        let n = landed.iter().filter(|l| *l == d).count();
-        if n > 0 {
-            out += &format!("  - {d}: {n} landed\n");
-            continue;
-        }
-        let mut why: Vec<String> = Vec::new();
-        for c in causes
-            .iter()
-            .filter(|c| json::head(c.at("ts").as_str().unwrap_or(""), 10) == d)
-        {
-            let w = format!("{} ({})", c.at("why").text(), c.at("host").text());
-            if !why.contains(&w) {
-                why.push(w);
-            }
-        }
-        let said = match why.len() {
-            0 => "no floor cause recorded".to_string(),
-            k if k > 3 => format!("{}; and {} earlier", why[k - 3..].join("; "), k - 3),
-            _ => why.join("; "),
-        };
-        out += &format!("  - {d}: 0 landed; {said}\n");
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +259,7 @@ mod tests {
                 room,
                 done: &done,
                 act: &[],
+                ev: &[],
             })
             .to_json()
         };
@@ -346,6 +311,7 @@ mod tests {
             room: &room,
             done: &done,
             act: &act,
+            ev: &[],
         };
         // a (10:04): the 10:05 line owes one, opened at 10:06 (its wake), served by e at 10:08: 120
         // b (10:04:30): past that line's one; d (10:19): the 10:20 line, no start before the
@@ -370,57 +336,88 @@ mod tests {
         );
     }
 
+    fn vals(lines: &[&str]) -> Vec<Value> {
+        lines.iter().map(|l| v(l)).collect()
+    }
+
+    /// close_start at 11:00 over these inputs, as JSON.
+    fn close_json(room: &[Value], done: &[Value], act: &[Value], ev: &[Value]) -> String {
+        let t = at("2026-12-19T11:00:00");
+        let c = CloseStart {
+            t,
+            since: t - 28 * 86400,
+            ten: None,
+            look: 600.0,
+            room,
+            done,
+            act,
+            ev,
+        };
+        close_start(&c).to_json()
+    }
+
+    /// x's dispatch started event at `ts`, beside another stage's started and one with no item.
+    fn x_started(ts: &str) -> Vec<Value> {
+        let x = format!(r#"{{"ts":"{ts}","stage":"dispatch","action":"started","item":"x"}}"#);
+        vals(&[
+            x.as_str(),
+            r#"{"ts":"2026-12-19T10:06:00Z","stage":"queue","action":"started","item":"y"}"#,
+            r#"{"ts":"2026-12-19T10:06:00Z","stage":"dispatch","action":"started"}"#,
+        ])
+    }
+
+    const A_CLOSED: &str =
+        r#"{"slug":"a","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:00Z"}"#;
+
     #[test]
-    fn trainee_days_names_the_floor_causes_on_a_day_with_no_landing() {
-        let now = at("2026-12-19T12:00:00");
-        let items = "{\"outcome\":\"landed\",\"agent\":\"nim\",\"trainee\":\"nim:x\",\"lane_run\":\"r1\",\"finished\":\"2026-12-19T01:00:00Z\"}\n\
-                     {\"outcome\":\"landed\",\"lane_run\":\"r1\",\"finished\":\"2026-12-19T02:00:00Z\"}\n\
-                     {\"outcome\":\"landed\",\"lane_run\":\"r2\",\"finished\":\"2026-12-18T02:00:00Z\"}\n\
-                     not json\n";
-        let lanes = "{\"lane\":\"trainee\",\"id\":\"r1\"}\n{\"lane\":\"main\",\"id\":\"r2\"}\n";
-        let floor = (1..=5)
-            .map(|k| {
-                format!("{{\"ts\":\"2026-12-18T0{k}:00:00Z\",\"why\":\"w{k}\",\"host\":\"h\"}}\n")
-            })
-            .chain([
-                "{\"ts\":\"2026-12-17T01:00:00Z\",\"why\":\"pool empty\",\"host\":\"h\"}\n".into(),
-            ])
-            .chain([
-                "{\"ts\":\"2026-12-17T02:00:00Z\",\"why\":\"pool empty\",\"host\":\"h\"}\n".into(),
-            ])
-            .collect::<String>();
-        let got = trainee_days(now, items, lanes, &floor);
-        let lines: Vec<&str> = got.lines().collect();
-        assert_eq!(lines.len(), 8);
-        assert_eq!(lines[1], "  - 2026-12-19: 2 landed");
+    fn a_dispatch_started_event_is_a_start_the_item_fields_lost() {
+        let room = vals(&[
+            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:05:00Z","runnable":1,"room":1}"#,
+            r#"{"ts":"2026-12-19T10:20:00Z","runnable":0,"room":2}"#,
+        ]);
+        // a closed at 10:04; x was started three times and its fields keep the first and the last:
+        // the 10:07 start is only in the chain log, and serves a: 180
+        let act = vals(&[
+            r#"{"slug":"x","first_started":"2026-12-19T09:00:00Z","started":"2026-12-19T10:30:00Z"}"#,
+        ]);
+        let done = vals(&[A_CLOSED]);
         assert_eq!(
-            lines[2],
-            "  - 2026-12-18: 0 landed; w3 (h); w4 (h); w5 (h); and 2 earlier"
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:07:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":180,"28d":180,"n":1,"held":0,"unserved":0}}"#
         );
-        assert_eq!(lines[3], "  - 2026-12-17: 0 landed; pool empty (h)");
+        // NEGATIVE CONTROL: no event (and the other stage's, or one with no item, is none), so the
+        // 10:20 line ends a unserved at 960
         assert_eq!(
-            lines[7],
-            "  - 2026-12-13: 0 landed; no floor cause recorded"
+            close_json(&room, &done, &act, &x_started("2026-12-18T10:07:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":960,"28d":960,"n":1,"held":0,"unserved":1}}"#
         );
     }
 
     #[test]
-    fn trainee_days_leaves_out_claudes_redo_of_a_rejected_row() {
-        let now = at("2026-12-19T12:00:00");
-        // Claude's redo keeps the trainee field, its lane_run its own run's or still the trainee's.
-        let items = r#"{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"c1","finished":"2026-12-19T01:00:00Z"}
-{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"t1","finished":"2026-12-19T02:00:00Z"}
-{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"c1","finished":"2026-12-18T01:00:00Z"}
-{"outcome":"landed","agent":"agy","trainee":"agy:carbon","lane_run":"t2","finished":"2026-12-18T02:00:00Z"}"#;
-        let lanes = r#"{"lane":"trainee","id":"t1"}
-{"lane":"trainee","id":"t2"}
-{"lane":"opus","id":"c1"}"#;
-        let got = trainee_days(now, items, lanes, "");
-        let lines: Vec<&str> = got.lines().collect();
+    fn a_dispatch_started_event_beside_its_items_start_field_is_that_start() {
+        let room = vals(&[
+            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:05:00Z","runnable":2,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:20:00Z","runnable":0,"room":2}"#,
+        ]);
+        let act = vals(&[
+            r#"{"slug":"x","first_started":"2026-12-19T10:07:00Z","started":"2026-12-19T10:30:00Z"}"#,
+        ]);
+        let done = vals(&[
+            A_CLOSED,
+            r#"{"slug":"b","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:30Z"}"#,
+        ]);
+        // the 10:07:02 event is x's 10:07 start, so it serves a (180) and b finds no start before
+        // the 10:20 line: unserved at 930
         assert_eq!(
-            lines[1],
-            "  - 2026-12-19: 0 landed; no floor cause recorded"
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:07:02Z")),
+            r#"{"close_to_start_p90_s":{"7d":930,"28d":930,"n":2,"held":0,"unserved":1}}"#
         );
-        assert_eq!(lines[2], "  - 2026-12-18: 1 landed");
+        // NEGATIVE CONTROL: an event 2 min after the field is a start of its own, which serves b: 270
+        assert_eq!(
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:09:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":270,"28d":270,"n":2,"held":0,"unserved":0}}"#
+        );
     }
 }

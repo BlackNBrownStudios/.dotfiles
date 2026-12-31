@@ -12,15 +12,16 @@
 use super::super::{percent, whole_days};
 use super::{sigs, Lesson, PART};
 use crate::ask::sys::{run, Opt};
-use crate::call;
-use crate::clock;
 use crate::env_set;
-use crate::json::{self, count, Value};
-use crate::jsonl;
 use crate::outcome_rows::{DAY, NAME};
 use crate::outcomes;
 use crate::session_outcomes::env::Env;
+use crate::session_registry::file;
 use agent_core::files;
+use fleet_base::call;
+use fleet_base::clock;
+use fleet_base::json::{self, count, Value};
+use fleet_base::jsonl;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -141,8 +142,7 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
 /// one bad line never ends the night's scan; text that is not JSON still fails it, since the rows after
 /// it in that file would be lost unseen.
 pub(super) fn registry(sessions: &Path) -> Result<Vec<Value>, String> {
-    let mut files = outcomes::files(sessions)?;
-    files.retain(|f| f.ends_with("sessions.jsonl"));
+    let files = file::files(sessions, "").all()?;
     let rows = outcomes::newest_with(&files, None, |why| {
         eprintln!("{NAME} lessons: {why}: skipped");
         Ok(())
@@ -256,12 +256,13 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
-/// `lessons --cached --json`, made in this process: the JSON fleet-bench's ledger reads (bench/own_reads.rs).
-pub fn lessons_cached_json() -> Result<String, String> {
+/// `lessons --cached --json [--seen]`, made in this process: the JSON fleet-bench's ledger and
+/// fleet-triage's retro read (bench/own_reads.rs).
+pub fn lessons_cached_json(with_seen: bool) -> Result<String, String> {
     report(&Ask {
         days: DAYS,
         as_json: true,
-        with_seen: false,
+        with_seen,
         only_cached: true,
     })
 }

@@ -43,28 +43,20 @@ AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
 # The shared lab-feed parser, same reason again. Its other consumer lives in the private
 # overlay (lab-sync's regen-project-index.sh), so this suite is where the grammar is pinned.
 LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
-# The shared markdown renderer every preview pane goes through, same reason again.
-MD_RENDER_LIB="$REPO_ROOT/.local/lib/md-render.sh"
-# The merge-proof gate. Its OTHER consumer is the private overlay's `ticket` CLI, so
-# this suite is where the git-graph contract is pinned -- the private side has no bats
-# tier of its own, and an unpinned gate is one nobody notices going soft.
-MERGE_PROOF_LIB="$REPO_ROOT/.local/lib/agent-merge-proof.sh"
 # The shared release-git lib (what shipped / what is waiting / what is open). Its other
-# consumers are the private overlay's regen scripts, so -- like lab-feed.sh and the merge
-# proof above -- this suite is the only place its contract is pinned.
+# consumers are the private overlay's regen scripts, so -- like lab-feed.sh above --
+# this suite is the only place its contract is pinned.
 GIT_RELEASE_LIB="$REPO_ROOT/.local/lib/git-release.sh"
 # The shared AUTO-block splicer, same reason again.
 MD_SPLICE_LIB="$REPO_ROOT/.local/lib/md-splice.sh"
 # The chain event writer agent-queue, fleet-dispatch and agent-land share, same reason again.
 CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
-# The plan checklist and `epic:` reader agent-queue and fleet-sessions share, same reason again.
-PLAN_PHASES_LIB="$REPO_ROOT/.local/lib/plan-phases.sh"
 # The fleet worker roster wt and fleet-dispatch share. No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
 FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -81,7 +73,7 @@ export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
 # without its pipeline and agent-land stops without its gates, so every suite reads the public fixture, which
 # flow_registry.bats and factory_definition.bats keep equal to the private file.
 export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
-unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
+unset SETTINGS_OVERRIDES SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the
 # human's dotfiles on hub. A test of routing itself writes its own.
@@ -199,6 +191,17 @@ sandbox_real_tools() {
   export REAL_TMUX REAL_FZF
 }
 
+# sandbox_share_built <built file> <dest> -> <dest> a hard link of the run's one copy of <built file> (copied on a
+# filesystem that cannot link), so N tests hold one inode, not N copies, in the memory-backed /tmp (unit 13/24 passed
+# its 80% limit with 441 MB of per-test copies in docs_cleanup_dups.bats, 2026-12-30). The copy is atomic: parallel jobs share the run dir.
+sandbox_share_built() {
+  local master="${BATS_RUN_TMPDIR:-${SANDBOX:-$BATS_TEST_TMPDIR}}/front-$(basename "$1")"   # front-*: tests/run-bats.sh charges these masters, not a test dir, in its /tmp report
+  [ -e "$1" ] || { echo "sandbox_share_built: built file missing: $1 (cargo build --release -p fleet, in .local/src)" >&2; return 127; }
+  # Read-only: the dest is the shared inode, so a write through it would reach every test in the run.
+  [ -x "$master" ] || { cp "$1" "$master.$$" && chmod a-w "$master.$$" && mv -f "$master.$$" "$master"; }
+  ln -f "$master" "$2" 2>/dev/null || cp "$master" "$2"
+}
+
 # sandbox_split_tool <tool> [shared] -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
@@ -228,9 +231,7 @@ sandbox_split_tool() {
       # ran it out at test 542, unit 2/52 at about 128 tests): one copy a run, hard linked into each sandbox. A hard
       # link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a link to it: a test that restubs the
       # tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
-      local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
-      [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
-      ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
+      sandbox_share_built "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
       printf '#!/bin/sh\nexec "%s/src/%s" "$@"\n' "$SANDBOX" "$front" > "$SANDBOX/bin/$1"
     fi
     chmod +x "$SANDBOX/bin/$1"
@@ -296,7 +297,7 @@ sandbox_detach_env() {
   # unit's EnvironmentFile conf, in no launcher, and turned fleet_dispatch's model-lane stub. A test that wants one sets it after sandbox_init.
   unset LANE MODEL HARNESS ROUTE DATA_CLASS AGENTCTL_ACCOUNT AGENTCTL_INBOX AGENTCTL_EXPLAIN CLAUDE_TELEMETRY_SERVICE \
     FLEET_SHEPHERD_DIR FLEET_STATE_FILE FLEET_SHEPHERD_HOLDER FLEET_SHEPHERD_LEASE_MIN CLAUDE_CONFIG_DIR BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR \
-    AGENTCTL_AGENT AGENT_PROMPT AGENT_PROMPT_SHA AGENT_PROMPT_RENDERED AGENT_SCHEMA AGENT_MAX_TOKENS AGENT_TEMPERATURE AGENT_CALL_CONTEXT ROUTE_FROM \
+    AGENTCTL_AGENT AGENT_PROMPT AGENT_PROMPT_SHA AGENT_PROMPT_RENDERED AGENT_SCHEMA AGENT_MAX_TOKENS AGENT_TEMPERATURE AGENT_CALL_CONTEXT ROUTE_FROM ROUTE_NAME \
     AGENTCTL_ROUTE AGENTCTL_DATA_CLASS AGENTCTL_ROUTES AGENTCTL_SCRUB_LIST ROUTE_ACCOUNT SSH_AUTH_SOCK
 
   # A suite run by a systemd unit (CI, a timer) inherits its INVOCATION_ID, and ask-resume reads
@@ -344,8 +345,10 @@ sandbox_detach_env() {
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
 
-# The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
-SANDBOX_REPO_BINS=(ask-resume settings forge-pr fleet-host-run fleet-host-panel)
+# The repo's own bash bins every sandbox gets on PATH (sandbox_stubs says why). A Rust front never goes here: cp
+# copies the whole binary into each test's sandbox, and settings as one filled every full-suite shard's 1 GB /tmp
+# (run 52781732424, #7554); sandbox_stubs lays a front out by sandbox_split_tool, one hard-linked copy a run.
+SANDBOX_REPO_BINS=(forge-pr fleet-host-run fleet-host-panel)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
@@ -375,8 +378,12 @@ sandbox_stubs() {
   cp "${bins[@]}" "$SANDBOX/bin/"
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
+  # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
+  sandbox_split_tool ask-resume shared
   # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
   sandbox_split_tool agent-core shared
+  # settings is a Rust front: the notes binary runs `settings get` by name (doctor's urgent bars), see above.
+  sandbox_split_tool settings shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
@@ -431,7 +438,7 @@ sandbox_deployed() {
   # sandbox_init rewrites $HOME -- so without this the source silently no-ops and a
   # test asserting on proof output sees an empty file rather than a failure.
   mkdir -p "$HOME/.local/lib"
-  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,md-render,agent-merge-proof,git-release,md-splice,plan-phases}.sh "$HOME/.local/lib/"
+  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,git-release,md-splice,agent-store}.sh "$HOME/.local/lib/"
 
   export AGENTCTL_CONF_DIR="$HOME/.config/agentctl/agents"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"

@@ -41,21 +41,22 @@ fn vault(name: &str) -> PathBuf {
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_notes"))
-        .arg("knowledge")
-        .args(args)
-        .env("HOME", root)
-        .env("NOTES_CONFIG", root.join("config.toml"))
-        .env("NOTES_PROFILE", "personal")
-        .env(
-            "AGENT_ADMISSION_FILE",
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../../tests/fixtures/admission/admission.json"
+    fleet_base::output(
+        Command::new(env!("CARGO_BIN_EXE_notes"))
+            .arg("knowledge")
+            .args(args)
+            .env("HOME", root)
+            .env("NOTES_CONFIG", root.join("config.toml"))
+            .env("NOTES_PROFILE", "personal")
+            .env(
+                "AGENT_ADMISSION_FILE",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../tests/fixtures/admission/admission.json"
+                ),
             ),
-        )
-        .output()
-        .unwrap()
+    )
+    .unwrap()
 }
 
 fn ok(root: &Path, args: &[&str]) -> String {

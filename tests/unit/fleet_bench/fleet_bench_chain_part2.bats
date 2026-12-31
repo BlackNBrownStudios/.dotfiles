@@ -448,3 +448,42 @@ bats_require_minimum_version 1.5.0
   assert_failure 1
   assert_output 'untracked_merged_prs 1 (max 0)'
 }
+
+@test "board_orphan_started: kpi, chain and ledger print one reading in one run, held, behind or none (ar-12833)" {
+  # orphans.rs `started` is its one reader: on 2026-12-31 one run printed null in kpi, 1 in chain and 0 in ledger
+  chain_fixture
+  cp "$BJSON" "$BJSON.ok"
+  # agree <want> -- chain --json, kpi --json --live and ledger --live, read now, print <want>
+  agree() {
+    local chain kpi ledger
+    run --separate-stderr "$SUBJECT" chain --json
+    chain=$(jq -c '.board_orphan_started["7d"]' <<<"$output")
+    run --separate-stderr "$SUBJECT" kpi --json --live
+    kpi=$(jq -c '.board_orphan_started["7d"]' <<<"$output")
+    run --separate-stderr "$SUBJECT" ledger --live
+    ledger=$(sed -n 's/^board_orphan_started=//p' <<<"$output")
+    assert_equal "chain=$chain kpi=$kpi ledger=$ledger" "$1"
+  }
+  orphan_row
+  agree 'chain=1 kpi=1 ledger=1'
+  run "$SUBJECT" chain
+  assert_line 'board_orphan_started: game:g-5'
+  # a store sync behind is no reading in all three, and the line under the table says which sync
+  printf '#!/usr/bin/env bash\necho "notes store sync stuck: a merge conflict"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
+  chmod +x "$SANDBOX/bin/sync-stub"
+  BENCH_SYNC_CMD=sync-stub agree 'chain=null kpi=null ledger=?'
+  BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain
+  assert_line 'board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict'
+  refute_line 'board_orphan_started: game:g-5'
+  # sightings that cannot be kept (the lock cannot open) are no reading in all three, and the table names no row
+  rm -f "$FLEET_BENCH_DIR/chain.orphans.lock" && mkdir "$FLEET_BENCH_DIR/chain.orphans.lock"
+  agree 'chain=null kpi=null ledger=?'
+  run "$SUBJECT" chain
+  refute_line 'board_orphan_started: game:g-5'
+  rmdir "$FLEET_BENCH_DIR/chain.orphans.lock"
+  # negative control: the row owned again, all three read 0 and the table names nothing
+  cp "$BJSON.ok" "$BJSON"
+  agree 'chain=0 kpi=0 ledger=0'
+  run "$SUBJECT" chain
+  refute_output --partial 'board_orphan_started:'
+}

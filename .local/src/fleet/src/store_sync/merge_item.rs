@@ -5,7 +5,7 @@
 //! and sync.log names it: a failed is a reaper reading a stale copy (ar-4091), and an ok records work that happened,
 //! so it stands over a cancel (ar-3439). That needs both sides to have moved `status:` off the base; a re-close of a
 //! closed item goes by key. Otherwise the header (each `key: value` line before the first `---`) merges by key
-//! ([`header`]) and the rest as text, so two hosts that set different keys both keep theirs. What no rule settles (a
+//! ([`header`]) and the rest as text, two `## Comments` appends both kept ([`comments`]), so two hosts that set different keys both keep theirs. What no rule settles (a
 //! key, or the body) keeps this side's value of that alone and the other copy as a lost file ([`super::keep_ours`]).
 //! Why by key: a queued copy kept whole under running/ dropped the run's session:, host: and started: over one
 //! clash on model: (canary-bnb-money-thousands, 2026-12-22, ar-11239). A header no key merge reads (a repeated key,
@@ -43,10 +43,12 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     let (Some(r1), Some(r2), Some(r3)) = (rest("b", &bs), rest("o", &os), rest("t", &ts)) else {
         return 1;
     };
-    let body = merge_file(&r1, &r2, &r3).unwrap_or_else(|| {
-        h.clash.push_str(" body");
-        rest_of(&os).into_bytes()
-    });
+    let body = merge_file(&r1, &r2, &r3)
+        .or_else(|| comments(&rest_of(&bs), &rest_of(&os), &rest_of(&ts)).map(String::into_bytes))
+        .unwrap_or_else(|| {
+            h.clash.push_str(" body");
+            rest_of(&os).into_bytes()
+        });
     if !h.won.is_empty() {
         ctx.log(false, &format!("merge-item: {path} {}", h.won.join(";")));
     }
@@ -60,6 +62,42 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     } else {
         keep_ours(ctx, theirs, path, &h.clash)
     }
+}
+
+/// A body both sides only appended to, past a base holding a `## Comments` line: the base, then both sides' new
+/// lines in order, this side's first on a tie and a line both added once. None otherwise, so a body edit stays a
+/// clash. The new lines are `agent-queue comment` lines, `<UTC time> <author>: <text>` (setverbs.rs with_comment),
+/// whose fixed-width stamps sort by time. Why: a coordinator and the item's session commented on ar-12318 11 s apart
+/// on two hosts, and the text merge kept one as a lost copy (2026-12-30, ar-10911).
+fn comments(b: &str, o: &str, t: &str) -> Option<String> {
+    let (b, o, t): (Vec<&str>, Vec<&str>, Vec<&str>) = (
+        records(b).collect(),
+        records(o).collect(),
+        records(t).collect(),
+    );
+    if !b.contains(&"## Comments") || !o.starts_with(&b) || !t.starts_with(&b) {
+        return None;
+    }
+    let (mut o, mut t) = (&o[b.len()..], &t[b.len()..]);
+    let mut out = b;
+    while let Some(x) = match (o.split_first(), t.split_first()) {
+        (Some((x, ro)), Some((y, rt))) if x <= y => {
+            (o, t) = (ro, if x == y { rt } else { t });
+            Some(*x)
+        }
+        (_, Some((y, rt))) => {
+            t = rt;
+            Some(*y)
+        }
+        (Some((x, ro)), None) => {
+            o = ro;
+            Some(*x)
+        }
+        (None, None) => None,
+    } {
+        out.push(x);
+    }
+    Some(out.iter().map(|l| format!("{l}\n")).collect())
 }
 
 /// Two closes with different statuses, both moved off the base: the higher kept whole in `ours` (`t` is the
@@ -564,7 +602,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let mut c = std::process::Command::new("git");
         c.args(["init", "-q"]).arg(&d);
-        assert!(crate::status(&mut c).unwrap().success());
+        assert!(fleet_base::status(&mut c).unwrap().success());
         let ctx = Ctx {
             store: d.clone(),
             sync_dir: d.join(".sync"),
@@ -626,6 +664,22 @@ mod tests {
         assert_eq!(
             (rc, out.as_str()),
             (0, "model: b\nx: 2\n---\nfirst\nl1\nl2\nl3\nmine\n")
+        );
+    }
+
+    #[test]
+    fn two_comment_appends_both_stay_in_time_order_and_a_body_edit_does_not_ar_10911() {
+        let b = "---\nbody\n## Comments\n10Z a: one\n";
+        let o = format!("{b}12Z b: mine\n14Z c: both\n");
+        let t = format!("{b}11Z d: theirs\n14Z c: both\n");
+        assert_eq!(
+            comments(b, &o, &t).as_deref(),
+            Some("---\nbody\n## Comments\n10Z a: one\n11Z d: theirs\n12Z b: mine\n14Z c: both\n")
+        );
+        assert_eq!(comments(b, &o.replace("body", "edit"), &t), None);
+        assert_eq!(
+            comments("---\nbody\n", "---\nbody\nx\n", "---\nbody\ny\n"),
+            None
         );
     }
 

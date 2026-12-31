@@ -122,6 +122,14 @@ age_reads() {
   assert_equal "$(jq -r .updated <<< "$p")" '2026-09-18T02:53:20+00:00'
 }
 
+@test "a root set only in agent-mqtt.env is read, as sourcing the file gave it" {
+  mkdir -p "$XDG_CONFIG_HOME"
+  printf 'AGENTCTL_STATE_DIR=%s\n' "$AGENTCTL_STATE_DIR" > "$XDG_CONFIG_HOME/agent-mqtt.env"
+  run env -u AGENTCTL_STATE_DIR "$PUB" --quiet
+  assert_success
+  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/runner/alpha)")" working
+}
+
 @test "runner numbers ride beside the text, since mqtt2prom drops text" {
   printf '1000000' > "$NOTES_FIXTURE/systemctl.show.agentctl@alpha.service.ExecMainStartTimestampMonotonic"
   printf '4500000' > "$NOTES_FIXTURE/systemctl.show.agentctl@alpha.service.ExecMainExitTimestampMonotonic"

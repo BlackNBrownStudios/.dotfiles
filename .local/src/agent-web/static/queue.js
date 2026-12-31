@@ -21,7 +21,7 @@
 // Priority, Drop). Its rows are read only while that panel is picked (dashboards rule 10). The
 // inbox's panel is the waiting lines with their triage (triage.js, /api/tasks/inbox), the intake
 // link's is its gates and hours (intake.js), and the dispatch link's its controls
-// (flow-dispatch.js), each read the same way.
+// (dispatch.js), each read the same way.
 
 const Q_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The line's snapshot is written every 10 minutes; a minute is plenty.
@@ -307,6 +307,11 @@ function qNeeds(i) {
 
 // The PR: the label and link hub-core words (`owner/repo#N` as agent-land records it), and for a
 // done item whether the ledger recorded the merge. An older bare number or URL keeps its link.
+// A row id or item slug as a fact that opens its task's page (hub_core::links Kind::Row), none when empty.
+const qTask = (k) => k && { html: tblLink(hrefTo("row", k), k) };
+// The hold: a row id links, any other hold (`merge`, `ask <id>`, a hold's words) stays text.
+const qHold = (w) => (w && ROW_ID.test(w) ? qTask(w) : w);
+
 function qPr(i) {
   if (!i.pr) return "";
   if (!i.pr_label) return /^https?:\/\//.test(i.pr) ? `<a href="${esc(i.pr)}" target="_blank" rel="noopener">PR</a>` : `PR ${esc(i.pr)}`;
@@ -395,8 +400,8 @@ function qDetail(i) {
     (active ? qNeeds(i) : "") + (active && p && shownFull(p.next) ? `<div class="qnext">${clamp1(`Next: ${esc(p.next.text)}`, `Next: ${shownFull(p.next)}`)}</div>` : "") +
     cfold(`task:${i.slug}`, "Full task and details", facts([
       ["state", i.state === "done" ? `done, ${i.status || "ok"}` : i.state], ["in state", qMin(t.in_state)], ["wait", qMin(t.wait)], ["run", qMin(t.run)],
-      ["project", i.project], ["row", i.row_id], ["hold", i.waits_for], ["kind", i.type], ["size", i.size], ["acct", i.account], ["pr", i.pr_label || i.pr],
-      ["cancelled by", i.cancelled_by], ["cancel reason", shownFull(i.cancel_why)], ["slug", i.slug], ["mode", [i.mode, i.weight].filter(Boolean).join(", ")], ["tags", i.tags], ["from", i.from],
+      ["project", i.project], ["row", qTask(i.row_id)], ["hold", qHold(i.waits_for)], ["kind", i.type], ["size", i.size], ["acct", i.account], ["pr", i.pr_label || i.pr],
+      ["cancelled by", i.cancelled_by], ["cancel reason", shownFull(i.cancel_why)], ["slug", qTask(i.slug)], ["mode", [i.mode, i.weight].filter(Boolean).join(", ")], ["tags", i.tags], ["from", i.from],
       ["session", i.session], ["plan", i.plan], ["phases", i.phases],
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;
 }
@@ -406,13 +411,10 @@ const qActs = (state) => qfl.data?.line?.actions?.[state] || [];
 
 // An opened row's actions, each on its record: an item row on the slug, the repo hold on the
 // repo its PR is in, for 4 hours. A session row is the agent's (approveButtons, Open session).
-// A done item reopens only from a failed close: agent-queue refuses an ok one without the PR
-// that was not its work (--unland), which is no button's call. Wire to task is offered only on an
-// item with no board row (its `row:`, a `board:` origin, or the row the task list joined it to):
-// agent-queue link refuses one that has a row.
-const qWired = (i) => !!(i.row || /^board:[^:]+:./.test(i.from || "") || i._row?.id);
+// Which rows the item offers is the server's (hub-core flow::items::actions, the item's
+// `actions`), the same rule the hub TUI's menu reads.
 function qBars(i) {
-  const names = qActs(i.state).filter((n) => (n !== "item-reopen" || i.status === "failed") && (n !== "item-link" || !qWired(i)));
+  const names = i.actions || [];
   if (!names.length) return "";
   // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
   // before /api/action answers fills in when it does.
@@ -542,7 +544,9 @@ function qPanelHead() {
   const [e, isLink] = p, chip = qChipOf(e);
   const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
   const head = qIsChip(e.key) ? qChipHead(e.key) : railPanel(e, isLink, acts);
-  return head + (chip && chip !== "ready" && chip !== "held" ? qOnlyChips() : "");
+  // What hub-core lists under the state besides its items (`flow::figures::under`): the merge queue.
+  const under = qfl.data.under?.[e.key];
+  return head + (under ? `<div class="spanel kb-card">${viewParts(under, qst.open)}</div>` : "") + (chip && chip !== "ready" && chip !== "held" ? qOnlyChips() : "");
 }
 
 // The chips under the rail: each picked like a rail node (qRailPick), the same again shuts it.

@@ -27,9 +27,9 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error_before_any_read() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["get"]), crate::EX_USAGE);
-        assert_eq!(code(&["get", "shepherd"]), crate::EX_USAGE);
-        assert_eq!(code(&["set", "shepherd", "X"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["get"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["get", "shepherd"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["set", "shepherd", "X"]), fleet_base::EX_USAGE);
     }
 }

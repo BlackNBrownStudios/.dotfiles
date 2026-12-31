@@ -111,7 +111,6 @@ while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
 [ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
 while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
-  export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
@@ -194,8 +193,9 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   # Fixtures seed the queue as dispatch's pull would; a test of the board-only rule unsets it.
   export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   # The launch env as stow deploys it, off the LAN (getent fails), so a start reads its defaults
-  # (dropped_tools) and adds no telemetry unless a test stubs getent to say it is on the LAN.
-  mkdir -p "$HOME/.config/shared-hooks"
+  # (dropped_tools) and adds no telemetry unless a test stubs getent to answer the home address (stub_on_lan).
+  mkdir -p "$HOME/.config/shared-hooks" "$HOME/.config/command-center"
+  echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
   ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
   mkdir -p "$HOME/.config/agentctl"
@@ -258,13 +258,17 @@ LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >>
 # the stub too. Its dir holds only the tools a test stubs, never $SANDBOX/bin's link to the real queue, so an unstubbed one is the in-process call.
 # Its asks post through $AGENT_ASK (ask/forqueue.rs), so a stubbed agent-ask is that program too.
 stub() {
-  stub_bin "$1" "$2"
+  # The plan ops (`agent-queue store ...`) are the real binary's own file reads, never a queue verb a test fakes: a stubbed agent-queue passes them through.
+  if [ "$1" = agent-queue ]; then stub_bin "$1" "[ \"\$1\" != store ] || exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\"
+$2"; else stub_bin "$1" "$2"; fi
   case "$1" in agent-queue | claude-acct)
     export FLEET_TOOL_STUBS="$SANDBOX/tool-stubs"; mkdir -p "$FLEET_TOOL_STUBS"
     printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$SANDBOX/bin/$1" > "$FLEET_TOOL_STUBS/$1"; stub_mode "$FLEET_TOOL_STUBS/$1" ;;
   agent-ask) export AGENT_ASK="$SANDBOX/bin/agent-ask" ;;
   esac
 }
+# stub_on_lan: getent answers hp-victus with the home address in setup's command-center env, so the launch env exports telemetry.
+stub_on_lan() { stub getent "echo '10.0.0.9        STREAM hp-victus.lan'"; }
 # stub_pr_files '<body>' -- forge-pr's `files [--lines] <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is
 # the repo's own. A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
 stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift; [ \"\$1\" != --lines ] || shift
@@ -375,6 +379,12 @@ case "${args[0]}" in
     if [[ " ${args[*]} " == *" --id "* ]]; then
       ids=(); for ((i = 1; i < ${#args[@]}; i++)); do [ "${args[i]}" != --id ] || ids+=("${args[i+1]}"); done
       jq -c --args '$ARGS.positional as $ids | {today: "", rows: [(.rows + .done)[] | select(.id as $i | $ids | index($i))]}' "${ids[@]}"
+    # $F/waiting: the ids that sit in `## Waiting`, one a line, which only --waiting lists, under their own key
+    elif [ -f "$F/waiting" ]; then
+      w=; [[ " ${args[*]} " != *" --waiting "* ]] || w=1
+      jq -c --rawfile ids "$F/waiting" --arg w "$w" '($ids | split("\n")) as $in
+        | ([.rows[] | select(.id | IN($in[]))]) as $held | .rows |= map(select(.id | IN($in[]) | not))
+        | if $w != "" then .waiting = $held else . end'
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
@@ -424,10 +434,11 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it, as notes' human_door does): the open row goes to that owner's rows, id kept, an #owner/ tag it
+      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it with no physical key, exit 4 as notes' human_door does; owner.broken.<id> exit 1): the open row goes to that owner's rows, id kept, an #owner/ tag it
         # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
         Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
-        [ ! -f "$F/owner.fail.$Q" ] || { echo "$Q: it has no capability line, so it was not moved to the human sheet" >&2; exit 1; }
+        [ ! -f "$F/owner.broken.$Q" ] || exit 1
+        [ ! -f "$F/owner.fail.$Q" ] || [[ " ${args[*]} " == *" capability: physical "* ]] || { echo "$Q: no capability line" >&2; exit 4; }
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
         printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"
@@ -826,13 +837,34 @@ ledger() {
 
 # --- reap --------------------------------------------------------------------------------
 
-# approved_plan <name> <session> [phases] -- a plan file and its ledger line, as plan-approved.sh writes it.
+# approved_plan <name> <session> [phases] -- a plan file and its ledger line, as agent-queue plan-approved writes it.
 approved_plan() {
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
   printf '# Plan\n\n## Phases\n\n%b\n' "${3:-- [x] one\n- [ ] two\n- [ ] three}" > "$SANDBOX/$1.md"
   # bounded: a test fixture value
   jq -nc --arg p "$SANDBOX/$1.md" --arg s "$2" --argjson e "$(date +%s)" \
     '{epoch: $e, plan: $p, project: "game", session: $s, cwd: "/x"}' >> "$PLAN_LEDGER"
+}
+
+# plan_row_task <plan> -- the brief a plan row carries: the plan's absolute path in one fixed sentence, which fleet-dispatch's promote reads
+# back by its lead (LEAD in links_rules.rs and hold.rs) to file the chain of a row left open.
+# plans_loose [plan] -- the loose rows of one plan, or of every unheld plan of the ledger, as fleet-dispatch's reconcile_loose reads them.
+plans_loose() {
+  if [ $# -gt 0 ]; then agent-queue store plans-loose -- "$1"
+  else agent-queue store plans-loose --ledger "$PLAN_LEDGER"; fi
+}
+# plan_open_loose_rows <plan> -- the ids of its loose rows; fails when the board or the chain log cannot be read.
+plan_open_loose_rows() {
+  local out
+  out="$(plans_loose "$1")" || return 1
+  [ -z "$out" ] || jq -r .row <<<"$out"
+}
+# plans_unheld / plans_orphaned -- the ledger's plans no session holds, and those with open phases nothing carries, with fleet-dispatch's flags.
+plans_unheld() { agent-queue store plan-unheld --ledger "$PLAN_LEDGER" --quiet-min "${PLAN_QUIET_MIN:-60}"; }
+plans_orphaned() { local u; u=$(plans_unheld) || return $?; agent-queue store plan-orphaned <<<"$u"; }
+
+plan_row_task() {
+  printf "Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan's ## Phases." "$1"
 }
 
 # codex_run <slug>... -- each a live `agent-codex run` process with AGENT_QUEUE_ITEM=<slug>, as pgrep and
@@ -970,14 +1002,6 @@ fix_ended() {
   agent-queue move fix-crash review >/dev/null
 }
 
-# regate_gh -- pr_item's gh, plus `gh api .../check-runs/<id>/annotations` answering $NOTES_FIXTURE/ann.<id>;
-# a job with no file is one gh cannot read.
-# ann <job id> <message>... writes one: those failure annotations, then the runner's "Process completed" line.
-regate_gh() {
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
-if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
-[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
-}
 # steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`),
 # `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id> and `gh api .../check-runs/<id>/annotations`
 # answering $NOTES_FIXTURE/ann.<id> (ann writes one); a job with no file is one gh cannot read.
@@ -1176,11 +1200,10 @@ harness_ready() {
   # bounded: a test fixture value
   jq -n --argjson tui "$READY_TUI" --argjson none "$READY_NONE" --arg k "$SANDBOX/eval.key" --arg c "$SANDBOX/eval.json" --arg gk "$SANDBOX/paid.key" --arg gc "$SANDBOX/eval-paid.json" '{
     gateway: {url: "https://gw.test", key_file: $k},
-    capabilities: {code_review: {why: "the red-fix gate needs /code-review"}, lane_sandbox: {mode: "lane-sandbox", why: "no launcher applies a lane profile"},
-      unity_gate: {stack: "unity", why: "a unity PR needs the CI gate line"}},
+    capabilities: {code_review: {why: "the red-fix gate needs /code-review"}, lane_sandbox: {mode: "lane-sandbox", why: "no launcher applies a lane profile"}},
     harnesses: {
       claude: {ready: $tui},
-      "claude-lazer": {ready: $tui, source: "eval", capabilities: ["code_review", "unity_gate"], timeout_min: 180, models: {sonnet: "sonnet"}},
+      "claude-lazer": {ready: $tui, source: "eval", capabilities: ["code_review"], timeout_min: 180, models: {sonnet: "sonnet"}},
       opencode: {ready: $none, source: "eval", end_classifier: "opencode", headless: true, config: $c, timeout_min: 180, models: {sonnet: "litellm/claude-sonnet-5", qwen: "litellm/code (qwen-3-coder)"}},
       paid: {ready: $none, launcher: "opencode", source: "paid", end_classifier: "opencode", headless: true, metered: true, config: $gc, key_file: $gk, timeout_min: 180, models: {glm: "litellm/reasoning (glm-5.3)"}},
       codex: {ready: $none, source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}},
@@ -1237,7 +1260,7 @@ harness_sandboxed() {
 trainee_item() {
   trainee_repo "$SANDBOX/repos/game"
   sonnet_lane
-  export TRAINEE_LANE="{\"candidates\":[{\"harness\":\"$2\",\"model\":\"$3\"}],\"sizes\":[\"s\"],\"reviewer\":\"opus\",\"reviewer_model\":\"opus\"}"
+  export TRAINEE_LANE="{\"candidates\":[{\"harness\":\"$2\",\"model\":\"$3\"}],\"sizes\":[\"s\"]}"
   agent-queue set "$1" tags=tier1 size=s >/dev/null
 }
 
@@ -1280,7 +1303,7 @@ codex_ran() {
 route_ready() {
   harness_ready
   printf 'sk-reserve\n' > "$SANDBOX/reserve.key"
-  harness_set --arg k "$SANDBOX/reserve.key" '.harnesses["lazer-reserve"] = {launcher: "claude-lazer", source: "reserve", capabilities: ["code_review", "unity_gate"], key_file: $k, timeout_min: 180, models: {sonnet: "sonnet"}}'
+  harness_set --arg k "$SANDBOX/reserve.key" '.harnesses["lazer-reserve"] = {launcher: "claude-lazer", source: "reserve", capabilities: ["code_review"], key_file: $k, timeout_min: 180, models: {sonnet: "sonnet"}}'
   acct "alt:pace:/home/u/.claude-personal:4 points over its weekly pace"
   srcs
   sonnet_lane
@@ -1327,11 +1350,11 @@ EOF
   stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
 }
 
-# worker <load cores ready mem% [conflict [notes]]> [place] [first] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
+# worker <load cores ready mem% [conflict [notes]]> [place] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer); ssh.wedge, a dest the run marks wedged after the probe answers.
-# first is its fleet_first, a YAML list such as "[trainee]"; harnesses its fleet_harnesses, such as "[ocfree]";
+# harnesses is its fleet_harnesses, a YAML list such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
 # WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
 # the 1 GiB guess); mem_slots <n> writes one with room for n; "" is an older worker with no mem verb.
@@ -1357,13 +1380,12 @@ all:
       hosts:
         razer-laptop:
           ${WORKER_AGENT_CPUS:+agent_cpus: $WORKER_AGENT_CPUS}
-          fleet_first: ${3:-[]}
-          fleet_harnesses: ${4:-[]}
+          fleet_harnesses: ${3:-[]}
           fleet_repos:
             - dest: "$SANDBOX/repos/game"
               repo: game
 EOF
-  printf '%s\n' "${5-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
+  printf '%s\n' "${4-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
   { tr ' ' '\n' <<<"$1"; echo mem; printf '%s\n' "${WORKER_MEM-mem 67108864 62914560 - - - 0}"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 [ ! -e "$NOTES_FIXTURE/ssh.rc" ] || { [ -e "$NOTES_FIXTURE/ssh.up" ] && [[ " $* " == *" $(cat "$NOTES_FIXTURE/ssh.up") "* ]]; } || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
@@ -1444,7 +1466,7 @@ trainee_ready() {
   harness_sandboxed gotrain
   trainee_repo "$SANDBOX/repos/game"
   srcs go:ok:0.1 codex:ok:5
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"]}'
 }
 
 # provider_hold_why <source> -- why the source takes no start (the provider-holds verb, under the map HARNESSES names); fails for none.

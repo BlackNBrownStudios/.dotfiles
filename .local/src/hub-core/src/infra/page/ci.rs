@@ -1,7 +1,7 @@
-//! Infra's CI runners section (layout id `ci`) described once: the head with the CI glance, the
-//! runs that went red in a day or the green line, the red lines, the CI pool in units, one row per
-//! CI machine and the runners table, folded until `e`. hub-tui's `pagedraw` and agent-web's
-//! `page.js` only draw it.
+//! Infra's CI runners section (layout id `ci`) described once: the head with the CI glance, a
+//! tile row of the runs that went red in a day and the CI pool's units, the red lines, the CI
+//! pool's TAKEN BY rows, one row per CI machine and the runners table, folded until `e`. hub-tui's
+//! `pagedraw` and agent-web's `page.js` only draw it.
 
 use agent_core::fmt::{counted, dur_secs, pct};
 use fleet_tools::text::dash;
@@ -12,8 +12,32 @@ use crate::display::Shown;
 use crate::jobpods::{Units, TAKEN_BY};
 use crate::links::{Kind, Link};
 use crate::machines::Machine;
-use crate::table::{Row as _, Summary, View};
-use crate::view::{Cell, Col, Fold, Head, Meter, Part, Row, Run, Table, Tone};
+use crate::table::{PhoneTable, Row as _, Summary, View};
+use crate::view::{Cell, Col, Fold, Head, Meter, Part, Row, Run, Table, Tile, Tone};
+
+/// The CI machines table's phone card: the machine titles it, with its state, what it takes and what runs on it.
+pub const MACHINES: PhoneTable = PhoneTable {
+    columns: &[
+        "machine", "state", "units", "taken", "real", "mem", "jobs", "running",
+    ],
+    lead: "machine",
+    glance: &["state", "taken", "running"],
+    status: "state",
+};
+
+/// The TAKEN BY table's phone card: the kind titles it, with its pods, units and share worded by
+/// their headers; what each pod takes is on the tapped card. No state column, so no status.
+pub const TAKEN: PhoneTable = PhoneTable {
+    columns: &["kind", "pods", "each", "units", "share"],
+    lead: "kind",
+    glance: &["pods", "units", "share"],
+    status: "",
+};
+
+/// The section's phone layouts; table::phone_tables lists them with every other table's.
+pub fn phone_tables() -> [PhoneTable; 2] {
+    [MACHINES, TAKEN]
+}
 
 /// The runners fold's key: the web keeps its state under it, the terminal opens it with `e`.
 pub const PODS: &str = "ci-pods";
@@ -36,43 +60,77 @@ pub(super) fn ci_head(ci: &Ci, failed: Option<usize>) -> Head {
 /// The section's parts, in draw order.
 pub(super) fn parts(i: &Infra, o: &Opts) -> Vec<Part> {
     let ci = &i.ci;
+    let mut tiles: Vec<Tile> = o.failed.map(|n| failed(ci, n)).into_iter().collect();
+    if let Some(u) = &ci.glance.units {
+        tiles.extend(pool_tiles(u));
+    }
     let mut parts = vec![];
-    if let Some(n) = o.failed.filter(|n| *n > 0) {
-        // Opens Runs on its red chip, the red runs newest first.
-        let href = format!("{}?bs=red", Link::to(Kind::Section, "infra/runs").href());
-        parts.push(Part::Line {
-            runs: vec![Run {
-                tone: Tone::Warn,
-                ..Run::link(&format!("{n} failed in 24h"), href)
-            }],
-        });
-    } else if o.failed.is_some()
-        && ci.glance.busy + ci.glance.queued == 0
-        && ci.local.as_ref().is_some_and(|c| c.n == Some(0))
-    {
-        parts.push(Part::line(
-            "green: nothing waiting or failed in 24h",
-            Tone::Ok,
-        ));
+    if !tiles.is_empty() {
+        parts.push(Part::Tiles { tiles });
     }
     // A waiting job no online runner can take, worded by `hub_core::ci`: a live fault.
     parts.extend(ci.red.iter().map(|r| Part::line(r.full(), Tone::Bad)));
     if let Some(u) = &ci.glance.units {
-        parts.extend(pool(u));
+        parts.push(pool(u));
     }
     parts.push(Part::table(machines_table(&i.machines)));
     parts.push(runners(&ci.rows, &o.runners));
     parts
 }
 
-/// The CI pool in units (`jobpods::Units`): its head, the line of taken, free and real use, and
-/// the TAKEN BY rows, each kind's share metered, the free row last and muted.
-fn pool(u: &Units) -> Vec<Part> {
+/// The runs that went red in a day, once the runs read lands: amber and opening Runs on its red
+/// chip (the red runs newest first) when any did, green when none did and nothing waits, here or
+/// in Local Unity.
+fn failed(ci: &Ci, n: usize) -> Tile {
+    if n > 0 {
+        let href = format!("{}?bs=red", Link::to(Kind::Section, "infra/runs").href());
+        return Tile {
+            href: Some(href),
+            ..Tile::figure("failed 24h", &n.to_string(), Tone::Warn)
+        };
+    }
+    let quiet =
+        ci.glance.busy + ci.glance.queued == 0 && ci.local.as_ref().is_some_and(|c| c.n == Some(0));
+    let tile = Tile::figure("failed 24h", "0", Tone::Plain);
+    match quiet {
+        true => Tile {
+            tone: Tone::Ok,
+            sub: vec![Run::new("nothing waiting", Tone::Dim)],
+            ..tile
+        },
+        false => tile,
+    }
+}
+
+/// The CI pool's figures (`Units::figures`): its units, then taken (amber once it is all taken),
+/// free and real use.
+fn pool_tiles(u: &Units) -> Vec<Tile> {
+    let full = u.share() >= 1.0;
+    u.figures()
+        .into_iter()
+        .map(|(label, value, sub)| Tile {
+            sub: vec![Run::new(&sub, Tone::Dim)],
+            ..Tile::figure(
+                label,
+                &value,
+                Tone::warn_if(full && label == "taken", Tone::Plain),
+            )
+        })
+        .collect()
+}
+
+/// The CI pool in units (`jobpods::Units`): the TAKEN BY rows, each kind's share metered, the
+/// free row last and muted. Its phone card is `TAKEN`.
+fn pool(u: &Units) -> Part {
     let keys = ["kind", "pods", "each", "units", "share"];
     let drops = [0, 3, 4, 2, 1];
-    let cols = (keys.into_iter().zip(TAKEN_BY).zip(drops).enumerate())
-        .map(|(n, ((k, name), d))| Col::new(k, name, n > 0, d))
+    let cols: Vec<Col> = (keys.into_iter().zip(TAKEN_BY).zip(drops).enumerate())
+        .map(|(n, ((k, name), d))| match Col::new(k, name, n > 0, d) {
+            c if TAKEN.glance.contains(&k) => c.named(),
+            c => c,
+        })
         .collect();
+    let cols = TAKEN.roled(cols);
     let rows = (u.rows.iter().enumerate())
         .map(|(n, r)| {
             let by = u.by.get(n);
@@ -98,21 +156,18 @@ fn pool(u: &Units) -> Vec<Part> {
             }
         })
         .collect();
-    vec![
-        Part::line(u.head.full(), Tone::Head),
-        Part::line(u.line.full(), Tone::warn_if(u.share() >= 1.0, Tone::Plain)),
-        Part::table(Table {
-            cols,
-            rows,
-            ..Table::default()
-        }),
-    ]
+    Part::table(Table {
+        id: "infra-pool",
+        cols,
+        rows,
+        ..Table::default()
+    })
 }
 
 /// One row per CI machine, the fullest first: its units (allocatable cores, or the fixed slots of
 /// a machine outside the pod pool, `Machine::slot_units`), the units every pod there takes and
 /// their share, its real CPU, memory taken, and the jobs running there by kind. No view: the
-/// Machines table is the one to sort and open.
+/// Machines table is the one to sort and open. Its phone card is `MACHINES`.
 fn machines_table(all: &[Machine]) -> Table {
     let mut ms: Vec<&Machine> = all.iter().filter(|m| m.carries_ci()).collect();
     ms.sort_by(|a, b| {
@@ -120,18 +175,19 @@ fn machines_table(all: &[Machine]) -> Table {
             .total_cmp(&a.ci_share())
             .then_with(|| a.host.cmp(&b.host))
     });
-    let cols = vec![
+    let cols = MACHINES.roled(vec![
         Col::new("machine", "machine", false, 0),
         Col::new("state", "state", false, 7),
         Col::new("units", "units", true, 4),
-        Col::new("taken", "taken", true, 1),
+        Col::new("taken", "taken", true, 1).named(),
         Col::new("real", "real", true, 3),
         Col::new("mem", "mem", true, 6),
         Col::new("jobs", "jobs", true, 5),
         Col::new("running", "running", false, 2).flex(14).capped(80),
-    ];
+    ]);
     let rows = ms.iter().map(|m| machine_row(m)).collect::<Vec<_>>();
     Table {
+        id: "infra-cm",
         head: Some(Head {
             count: Some(rows.len().to_string()),
             ..Head::new("CI machines", Tone::Plain, None)
