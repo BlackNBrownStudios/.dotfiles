@@ -418,6 +418,30 @@ mod tests {
         assert_eq!(*args.last().unwrap(), "merge #4992 first or second?");
     }
 
+    const CHOICE: &str = "decide(ucp): give players their own macros #size/m";
+
+    /// `file_decision` of the inbox line `q` on `v` as `rows`, by `w`, through a stub ask.
+    fn file_as(v: &inbox_tests::Vault, q: &str, w: &Writer, rows: &mut Vec<String>) -> Option<i32> {
+        let script = stub(&v.root, "asked: cd34", 0);
+        let script = script.to_string_lossy().to_string();
+        let pick = Pick::line(q, false).unwrap();
+        let runner = ["sh", script.as_str()];
+        let lane = Lane::Human;
+        file_decision(
+            &v.p,
+            &v.log,
+            &runner,
+            "scratch",
+            &pick,
+            None,
+            rows,
+            &[],
+            lane,
+            w,
+        )
+        .unwrap()
+    }
+
     /// ucp-5058's shape (ar-13071): triage files the person's line as a `decide(` row, which is
     /// posted as an ask and leaves the Inbox; no row reaches the sheet.
     #[test]
@@ -426,26 +450,8 @@ mod tests {
                      - #agent macros for the agent\n\
                      - run(x): merge 8013 (agent-ask o3x5as; close this row when done)\n";
         let v = vault("decide-file", inbox, "");
-        let script = stub(&v.root, "asked: cd34", 0);
-        let script = script.to_string_lossy().to_string();
         let agent = Writer::outbox_line(None, None);
-        let choice = "decide(ucp): give players their own macros #size/m";
-        let file_as = |q: &str, w: &Writer, rows: &mut Vec<String>| {
-            file_decision(
-                &v.p,
-                &v.log,
-                &["sh", &script],
-                "scratch",
-                &Pick::line(q, false).unwrap(),
-                None,
-                rows,
-                &[],
-                Lane::Human,
-                w,
-            )
-            .unwrap()
-        };
-        let file = |q: &str, w: &Writer| file_as(q, w, &mut vec![choice.to_string()]);
+        let file = |q: &str, w: &Writer| file_as(&v, q, w, &mut vec![CHOICE.to_string()]);
         // NEGATIVE CONTROLS: a person filing by hand, a line for the agent lane, and a routed
         // ask's own row are no post; the door in `file` takes them.
         assert_eq!(file("players get", &Writer::human()), None);
@@ -459,34 +465,24 @@ mod tests {
         let inbox = sheet.split("## Tasks").next().unwrap();
         assert!(!inbox.contains("- Decide if players"), "{sheet}");
         assert!(!sheet.contains("decide(ucp)"), "{sheet}");
-        // A split's choice is asked and taken out; its other rows go on to `file`.
+    }
+
+    /// A split's choice is asked and taken out of its rows; the other rows and the line go on to
+    /// `file`.
+    #[test]
+    fn a_splits_choice_is_asked_and_its_other_rows_go_on_to_file() {
+        let v = vault("decide-split", "- players want macros and a bar\n", "");
+        let agent = Writer::outbox_line(None, None);
         let mut split = vec![
-            choice.to_string(),
+            CHOICE.to_string(),
             "fix(ui): the macro bar #high".to_string(),
         ];
-        assert_eq!(file_as("macros for the agent", &agent, &mut split), None);
-        assert_eq!(split.len(), 2, "an agent-lane line is no post");
-        let v2 = vault("decide-split", "- players want macros and a bar\n", "");
-        let script2 = stub(&v2.root, "asked: ef56", 0)
-            .to_string_lossy()
-            .to_string();
-        let r = file_decision(
-            &v2.p,
-            &v2.log,
-            &["sh", &script2],
-            "scratch",
-            &Pick::line("players want", false).unwrap(),
-            None,
-            &mut split,
-            &[],
-            Lane::Human,
-            &agent,
-        )
-        .unwrap();
-        assert_eq!(r, None);
+        assert_eq!(file_as(&v, "players want", &agent, &mut split), None);
         assert_eq!(split, ["fix(ui): the macro bar #high"]);
+        let args = fs::read_to_string(v.root.join("args")).unwrap();
+        assert_eq!(args.lines().last(), Some("give players their own macros?"));
         assert!(
-            v2.read().contains("- players want macros"),
+            v.read().contains("- players want macros"),
             "the line waits for `file`"
         );
     }
