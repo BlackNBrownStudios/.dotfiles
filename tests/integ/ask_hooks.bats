@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# shared-hooks/ask-settle.sh closes a session's asks when the human answers or it ends. The Stop
+# agent-ask settle-hook (ask/settlehook.rs) closes a session's asks when the human answers or it ends. The Stop
 # step that blocks a turn asking the human with nothing filed is the fleet crate's stop_hook/waits.rs.
 # 2026-10-28: agent-27 waited on a `! ssh` step asked only in the chat, and agent-2's ask stayed
 # pending after its session was gone.
@@ -12,7 +12,8 @@ setup() {
   sandbox_init basic
   # the board settle-session reads for #ask/<id> gates: empty, so no row waits on an ask (a missing one reads unreadable)
   printf '{"rows":[]}\n' > "$NOTES_FIXTURE/board.json"
-  SETTLE="$REPO_ROOT/.config/shared-hooks/ask-settle.sh"
+  # The UserPromptSubmit hook, payload on stdin (ask/settlehook.rs).
+  settle_hook() { "$AGENT_ASK" settle-hook "$@"; }
   : > "$SANDBOX/t.jsonl"
 }
 
@@ -20,7 +21,7 @@ setup() {
   local a b
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo 'merge it?')"
   b="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'ship it?')"
-  run bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"merge it"}'
+  run settle_hook answered <<<'{"session_id":"sid-1","prompt":"merge it"}'
   assert_success
   run "$AGENT_ASK" show "$a"
   assert_line 'status: answered'
@@ -28,7 +29,7 @@ setup() {
   run "$AGENT_ASK" show "$b"
   assert_line 'status: pending'
   # The old SessionEnd call: it no longer closes anything or copies the question to a board.
-  run bash "$SETTLE" stale <<<'{"session_id":"sid-2","reason":"prompt_input_exit"}'
+  run settle_hook stale <<<'{"session_id":"sid-2","reason":"prompt_input_exit"}'
   assert_success
   run "$AGENT_ASK" show "$b"
   assert_line 'status: pending'
@@ -39,7 +40,7 @@ setup() {
   local a b
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=do it|b=skip it' "bar chip?")"
   # 2026-11-17 qAlEej: cancelled in silence, the session kept saying "still ask qAlEej".
-  run bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"i already clicked that"}'
+  run settle_hook answered <<<'{"session_id":"sid-1","prompt":"i already clicked that"}'
   assert_success
   assert_output --partial "ask $a"
   assert_output --partial "was cancelled"
@@ -51,33 +52,33 @@ setup() {
   assert_line 'status: cancelled'
   # Negative control: an answer naming an option cancels nothing, so the hook prints nothing.
   b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=do it|b=skip it' "bar chip?")"
-  run bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"b"}'
+  run settle_hook answered <<<'{"session_id":"sid-1","prompt":"b"}'
   assert_success
   assert_output ''
   run "$AGENT_ASK" show "$b"
   assert_line 'status: answered'
   # No ask, no output.
-  run bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"thanks"}'
+  run settle_hook answered <<<'{"session_id":"sid-1","prompt":"thanks"}'
   assert_output ''
 }
 
 @test "a task notification or a peer message is not the human answering" {
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post "ship it?")"
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"<task-notification> <task-id>x</task-id>"}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"<cross-session-message from=\"uds:/run/x.sock\"> do not arm"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"<task-notification> <task-id>x</task-id>"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"<cross-session-message from=\"uds:/run/x.sock\"> do not arm"}'
   # 2026-11-18 this harness notice cancelled TjCYY9
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"[Cross-session delivery notice] Your message to another session was held by that session"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"[Cross-session delivery notice] Your message to another session was held by that session"}'
   # 2026-11-18 idle notices cancelled JC28Rf and PaIYoy as naming none of their options (ar-3487)
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"[Cross-session idle notice] \"dotfiles-0b\", which you asked to be notified about, is idle now"}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"<agent-message from=\"acc2396b552cd67b1\"> Heads-up from the fixer"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"[Cross-session idle notice] \"dotfiles-0b\", which you asked to be notified about, is idle now"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"<agent-message from=\"acc2396b552cd67b1\"> Heads-up from the fixer"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
   # With no harness table to tell, nothing settles: losing an ask is the worse side.
-  HARNESS_PREFIXES="$SANDBOX/none.conf" bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"yes, arm it"}'
+  HARNESS_PREFIXES="$SANDBOX/none.conf" settle_hook answered <<<'{"session_id":"sid-1","prompt":"yes, arm it"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"yes, arm it"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"yes, arm it"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: answered'
 }
@@ -86,13 +87,13 @@ setup() {
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=set it up|b=retire it' "phone widget?")"
   # 2026-11-16 fleet-shepherd typed this into a finished window and it cancelled the ask unseen.
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"/wind-down auto"}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"/wind-down"}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":" /wind-down\nauto"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"/wind-down auto"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"/wind-down"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":" /wind-down\nauto"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
   # Negative control: another slash command still takes the ask off the list.
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"/wind-downs"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"/wind-downs"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: cancelled'
 }
@@ -101,16 +102,16 @@ setup() {
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=merge it|b=close it' "merge #12?")"
   # Taken as the human, each names none of the options and would cancel the ask.
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item x: merge it once CI is green."}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"/one-shot close it\n\nThis is agent-queue item x, and that item is its only record."}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"This session was parked to save Claude usage, and it is now resumed on the alt account."}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"You were signed out and are signed in again. Carry on with what you were doing."}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item x: merge it once CI is green."}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"/one-shot close it\n\nThis is agent-queue item x, and that item is its only record."}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"This session was parked to save Claude usage, and it is now resumed on the alt account."}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"You were signed out and are signed in again. Carry on with what you were doing."}'
   # With no table to tell, nothing settles: losing an ask is the worse side.
-  TYPED_PREFIXES="$SANDBOX/none.conf" bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"b"}'
+  TYPED_PREFIXES="$SANDBOX/none.conf" settle_hook answered <<<'{"session_id":"sid-1","prompt":"b"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
   # Negative control: the human naming an option answers it.
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"a"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"a"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: answered'
 }
@@ -124,7 +125,7 @@ setup() {
     echo '{"type":"user","turnOrigin":"scheduled","message":{"role":"user","content":"<command-message>fleet-lead</command-message>\n<command-name>/fleet-lead</command-name>\n<command-args>pass</command-args>"}}'
     echo '{"type":"user","turnOrigin":"scheduled","message":{"role":"user","content":[{"type":"text","text":"check the deploy"}]}}'
   } > "$SANDBOX/t.jsonl"
-  settle() { printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"%s"}' "$SANDBOX/t.jsonl" "$1" | bash "$SETTLE" answered; }
+  settle() { printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"%s"}' "$SANDBOX/t.jsonl" "$1" | settle_hook answered; }
   settle '/fleet-lead pass'
   settle 'check the deploy '
   run "$AGENT_ASK" show "$a"
@@ -429,7 +430,7 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
 
 @test "an answer typed in its own session queues no delivery" {
   local a; a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' 'arm it?')"
-  printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"yes"}' "$SANDBOX/t.jsonl" | bash "$SETTLE" answered
+  printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"yes"}' "$SANDBOX/t.jsonl" | settle_hook answered
   run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; refute_line --partial 'delivery'
 }
 
@@ -444,8 +445,8 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
 }
 
 @test "the settle hook never fails its caller" {
-  run bash "$SETTLE" answered <<<'not json'
+  run settle_hook answered <<<'not json'
   assert_success
-  run bash "$SETTLE" bogus </dev/null
+  run settle_hook bogus </dev/null
   assert_success
 }
