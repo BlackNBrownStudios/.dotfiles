@@ -69,6 +69,15 @@ serve() {
   cmp "$SANDBOX/before" "$SITE/web/kit.lock"
 }
 
+@test "bump rewrites the Dockerfile beside the lock, not the one at the repo root" {
+  mv "$SITE/Dockerfile" "$SITE/web/Dockerfile"
+  printf 'FROM scratch\n' > "$SITE/Dockerfile"
+  run "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1"
+  assert_success
+  run grep -c "/o/kit/$PIN1/.local/src/web-kit/fetch-kit.py" "$SITE/web/Dockerfile"
+  assert_output 1
+}
+
 @test "bump with --dockerfile that has no fetch-kit.py ADD line refuses before it moves the lock" {
   printf 'FROM scratch\n' > "$SANDBOX/Other.Dockerfile"
   cp "$SITE/web/kit.lock" "$SANDBOX/before"
