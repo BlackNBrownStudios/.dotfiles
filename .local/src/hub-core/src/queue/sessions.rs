@@ -72,13 +72,6 @@ pub fn sessions(path: &std::path::Path, now: i64) -> Option<HashMap<String, Heal
     (!out.is_empty()).then_some(out)
 }
 
-/// A session cell: the window's name without its world and pane, `lab/dotfiles-agent-10:1` ->
-/// `dotfiles-agent-10`.
-pub(super) fn session_name(target: &str) -> &str {
-    let t = target.rsplit_once('/').map_or(target, |(_, t)| t);
-    t.split_once(':').map_or(t, |(t, _)| t)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,13 +121,5 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         assert_eq!(sessions(&path, 1100), None);
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_session_cell_is_the_window_without_its_world_or_pane() {
-        assert_eq!(session_name("lab/dotfiles-agent-10:1"), "dotfiles-agent-10");
-        assert_eq!(session_name("hub/dotfiles:14"), "dotfiles");
-        // NEGATIVE CONTROL: a bare name is kept whole.
-        assert_eq!(session_name("bare"), "bare");
     }
 }
