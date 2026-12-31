@@ -123,7 +123,7 @@ pub(super) fn head() -> Result<Head, String> {
     Ok(Head {
         max_load,
         wake_settle_min,
-        plan_rules: conf.get("DISPATCH_PLAN_RULES").unwrap_or_default(),
+        plan_rules: conf.need("DISPATCH_PLAN_RULES")?,
     })
 }
 

@@ -374,7 +374,7 @@ pub(crate) fn cmd_kick(pass: &mut Pass) -> Result<i32, String> {
     let ran = kick_rounds_run(pass);
     // The workers' reasons from this kick's newest probe (ar-7915, ar-8793); .beside is let go first, so the
     // next pass and kick never wait on this write.
-    if !pass.host_probe.is_empty() {
+    if !pass.place.probe.is_empty() {
         drop(beside.take());
         kick_hosts(pass);
     }

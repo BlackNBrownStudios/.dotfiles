@@ -845,11 +845,9 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   # NEGATIVE CONTROL: a settle row (go-1, started with no live item) is reap's orphan timer's, held on purpose (ar-8999).
   refute_line --regexp '^ *go-1 '
   # A promote hold kept route from every move: only the dead gate trips.
-  local held_fn; held_fn=$(declare -f stage_held)
-  stage_held() { [ "$1" = promote ] && echo "held: test"; }
+  stub agent-hold '[ "$1 $2" = "check promote" ] || exit 0; echo "held: test"; exit 1'
   run starved_run
   assert_equal "$(stuck_lines)" 1
-  eval "$held_fn"
 }
 
 @test "starved: a row-state record older than DISPATCH_STARVED_MIN names nothing, and one before it twice that old is no pass before (ar-5747)" {

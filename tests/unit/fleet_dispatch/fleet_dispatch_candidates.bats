@@ -410,7 +410,7 @@ load 'main'
   assert_output --partial "pull-after ga-1: ga-3 is low priority, so a pass starts it in its turn"
   assert_output --partial "pull-after ga-1: ga-7 is normal priority, so a pass starts it in its turn"
   assert_equal "$(grep -o 'start steps for ga-[0-9]*' <<<"$output" | paste -sd,)" 'start steps for ga-2'
-  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-7"
+  assert_equal "$(agent-queue list --state queued,held,running --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-7"
   assert_output --partial "skip game: ga-4 waits on rbw infra/x"
   # The row it could not queue is in the log, which outlives the closing session's stderr; ga-2 is not.
   run grep -c 'pull-after ga-1: row ga-4 was not queued: skip game: ga-4 waits on rbw infra/x' "$FLEET_DISPATCH_JOURNAL"
@@ -597,7 +597,7 @@ load 'main'
   run cmd_pull_after ga-1
   assert_success
   assert_equal "$(grep -o 'start steps for ga-[0-9]*' <<<"$output" | paste -sd,)" 'start steps for ga-2,start steps for ga-4'
-  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-4"
+  assert_equal "$(agent-queue list --state queued,held,running --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-4"
 }
 
 @test "row gates: cleared gates commit an agent row only, the human's row still needs its verdict, and a gated row keeps its verdict's area, which holds nothing" {

@@ -42,17 +42,7 @@ queue_wrap() {
   [ -n "$(qitem running fix-menu)" ] || fail "fix-menu did not start once the queue read worked"
 }
 
-@test "trainee floor: a queue read that fails ends the pass FAILED, never a floor with no queued row to take" {
-  trainee_ready
-  run_room 6
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
-  queue_wrap 1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial "trainee floor: the queue's runnable items could not be read"
-  refute_output --partial 'no queued or board row is one it takes'
-  assert_equal "$(outcome)" FAILED
-}
-
+# P239d: the trainee floor's failed queue read went with the floor: P238b (767cf29f31) starts no trainee past a full fleet (pass.rs "No trainee floor"), and #7841 deletes the trainee path.
 @test "runnable: a pass's active snapshot (ACTIVE_SNAP) is read as the active items, not as a closed descriptor" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-menu --priority high --tags requested "Fix the menu" >/dev/null

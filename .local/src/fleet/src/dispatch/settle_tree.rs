@@ -132,7 +132,7 @@ pub(super) fn land_gate(pass: &mut Pass, it: &Value) -> (String, bool) {
         return (why, false);
     }
     let remote = key_text(it, "merged").is_empty()
-        && (!pass.host_probe.is_empty() || probe_hosts(pass).is_ok_and(|rc| rc == 0))
+        && (!pass.place.probe.is_empty() || probe_hosts(pass).is_ok_and(|rc| rc == 0))
         && remote_open(pass).is_ok_and(|rc| rc == 0);
     (why, remote)
 }
