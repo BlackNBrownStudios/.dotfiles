@@ -36,10 +36,8 @@ const RANGE: &str = "7d"; // mechanism: the store's own retention
 /// sample. A counter reset (27 of 4,238 series in a week) loses what came before it, about 0.35% of
 /// the week's cost.
 fn peaks(label: &str, metric: &str, id: &str) -> Vec<(String, f64)> {
-    let range = Some(fleet_base::var("PROM_SESSION_RANGE")).filter(|r| !r.is_empty());
-    let range = range.as_deref().unwrap_or(RANGE);
     let query =
-        format!("sum by ({label}) (max_over_time({metric}{{session_id=\"{id}\"}}[{range}]))");
+        format!("sum by ({label}) (max_over_time({metric}{{session_id=\"{id}\"}}[{RANGE}]))");
     let answer = agent_core::prom::q_within(&query, None, PROM_TIMEOUT).unwrap_or_default();
     series(&json::parse(&answer).unwrap_or(Value::Null), label)
 }

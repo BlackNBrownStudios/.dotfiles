@@ -20,7 +20,7 @@ description: >-
   ENSURES the registry holds the image and loads nothing, building and pushing it when it is
   missing, so the one job that runs first per run is the only place a pool pod builds (a
   pod each, 34 of them, built the same new tag at once on 2026-11-25 and filled the registry
-  host's link; the rust stage, cold-built under the notes job's 10-minute guard, never finished
+  host's link; the rust stage, cold-built under the old notes job's 10-minute guard, never finished
   to seed itself; ar-5740).
 inputs:
   week:

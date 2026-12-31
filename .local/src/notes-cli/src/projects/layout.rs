@@ -141,6 +141,10 @@ pub(super) fn fold_loose_versions(dir: &Path) -> Result<(usize, Vec<String>)> {
             continue;
         }
         fs::create_dir_all(&versions)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a real move: a version file into versions/"
+        )]
         fs::rename(&src, &dest)?;
         moved += 1;
     }
@@ -179,6 +183,10 @@ pub(super) fn is_loose_plan(fname: &str, open: Option<(u32, u32, u32)>) -> bool 
 ///    already exists - two records of the same version is the ambiguity being removed,
 ///    so a collision is an error rather than a silent pick.
 /// 3. An emptied `changelog/` or `ai/` is removed.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: a frozen version into its new place"
+)]
 pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     let dir = migrate_dir(p, name)?;
     let versions = dir.join("versions");
@@ -280,6 +288,10 @@ pub(super) fn relocate_ai_dir(dir: &Path) -> Result<usize> {
             );
         }
         fs::create_dir_all(&dest_dir)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a real move: an agent note into its new dir"
+        )]
         fs::rename(&src, &dest)?;
         n += 1;
     }

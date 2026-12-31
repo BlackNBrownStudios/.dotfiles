@@ -65,7 +65,7 @@ const home = {
 };
 // The streams are a shared table of their own (hub_core::proposals::StreamRow, the `t` keys).
 home.streams_table = table(home.streams.length, ["stream", "project", "newest", "oldest", "count"], ["all"], { project: PROJECTS.slice(0, 3) });
-// What the server sends of them (agent-web main.rs home_shown): Needs you and Proposals page 1 at
+// What the server sends of them (agent-web home.rs home_shown): Needs you and Proposals page 1 at
 // SHOWN.
 for (const [k, t] of [["needs", "table"], ["proposals", "proposals_table"]]) {
   home[t] = { ...home[t], pager: { page: 1, pages: Math.ceil(home[k].length / HOME_SHOWN), per: HOME_SHOWN } };
@@ -194,36 +194,6 @@ const deliverables = {
   verify: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
   says: "Deliverables (5 open, 2 ready to verify)",
   coverage_says: shown("note", "Coverage: 1,013 linked / 2,600 open rows (39%)"), no_epic_says: shown("note", "no feature epic: infra, demo-web"),
-};
-
-// Coverage: hub_core::departments, every typed project's department cells, worst first.
-const DEPTS = [["product", "Product"], ["engineering", "Engineering"], ["ops", "Ops"], ["design", "Design"], ["analytics", "Analytics"], ["marketing", "Marketing"], ["legal", "Legal"], ["support", "Support"], ["money", "Money"]];
-// Each cell word with its tone (hub_core::departments::Cell::tone).
-const CELLS = [["red", "bad"], ["amber", "warn"], ["off", "neutral"], ["ok", "ok"]];
-// Row i's department cells: each word and its tone, from one pick.
-const coverageCells = (i) => {
-  const picked = DEPTS.map(([d], j) => [d, pick(CELLS, i + j)]);
-  return { cells: Object.fromEntries(picked.map(([d, [w]]) => [d, w])), tones: Object.fromEntries(picked.map(([d, [, t]]) => [d, t])) };
-};
-const coverage = {
-  table: { ...table(4, ["project", "type", "stage", ...DEPTS.map(([d]) => d)], ["all", "red", "amber", "off", "ok"], { type: ["game", "app"] }), legend: { role: "note", text: "red: a required department has a gap; amber: a gap before it is due; off: no source yet" } },
-  rows: rows(4, (i) => ({ key: `bnb/${PROJECTS[i + 1]}`, profile: "bnb", name: PROJECTS[i + 1], type: pick(["game", "app"], i), stage: pick(["dev", "alpha", "beta"], i), ...coverageCells(i) })),
-  head: "2 red cells  |  14 off cells", says: [], red: 2, amber: 4, off: 14, failing: 2, departments: DEPTS,
-};
-
-// Ladder: hub_core::stages, each staged project against its next stage, then stages.md's Requirements.
-const STAGES = ["idea", "dev", "alpha", "beta", "prod"];
-const stages = {
-  table: table(5, ["project", "type", "stage", "next", "met", "failing", "filed"], ["all", "failing", "met", "not read"], { type: ["game", "app", "infra"], stage: STAGES.slice(1) }),
-  rows: rows(5, (i) => ({ name: pick(PROJECTS, i), profile: pick(["personal", "bnb"], i), type: pick(["game", "app", "infra"], i), stage: STAGES[1 + (i % 4)], next: shown("next", STAGES[Math.min(4, 2 + (i % 4))]), met: 4 + i, total: 9, fail: i < 3 ? 3 - i : 0, todo: 2, human: 1, filed_open: 3 - (i % 3), filed_closed: i, error: i === 4 ? shown("note", "project-stage-check: no stage beta-2 in stages.md") : null, state: i === 4 ? "not read" : i < 3 ? "failing" : "met", met_says: shown("chip", i === 4 ? "" : `${4 + i}/9`), filed_says: shown("chip", `${3 - (i % 3)}/${i}`) })),
-  says: shown("note", ""), gate_says: shown("note", "report only until 2026-11-19 (in 6 days), then a failing row blocks a stage move"), gate_level: "warn",
-  filer_says: shown("note", "last 04:30 today: 6 filed, 1 met, 0 epics"), filer_level: "",
-  kinds_says: shown("note", "on fix feat chore docs; off legal store"), kinds_level: "", failing: 4, doc: "~/.local/src/docs/stages.md", filer_href: "#schedules?q=name:=project-index",
-};
-const stageReqs = {
-  table: table(6, ["stage", "applies", "requirement", "check", "by"], ["all", "test", "human", "not yet"], { stage: STAGES, applies: ["base", "game", "store"], check: ["test", "human", "not yet"] }),
-  rows: rows(6, (i) => ({ stage: STAGES[i % 5], applies: i % 3 ? ["game", "store"] : ["base"], requirement: shown("note", TEXT[i]), check: shown("note", pick(["`test -f README.md`", "human", "not yet: a store check"], i)), kind: pick(["predicate", "human", "not-yet"], i), skills: i % 2 ? ["fix-ci"] : [], check_kind: pick(["test", "human", "not yet"], i) })),
-  says: shown("note", ""),
 };
 
 // A project page (hub_core::page) as big as unity-core-playground's on 2026-11-12, which read
@@ -422,6 +392,52 @@ const fleet = { page: [{ id: "runners", parts: [
         { v: pick(TEXT, i + 1) }, { v: i % 3 ? pick(TEXT, i) : `FAILED ${pick(TEXT, i)} why: ${pick(TEXT, i + 2)} (1 failed 24h)` }, { v: i % 5 ? "" : "4 sessions", tone: "dim" }] };
     }),
     empty: shown("note", "No runner without a timer in ~/.config/agentctl/agents; scheduled ones are on Schedules.") },
+] }] };
+
+// Projects' Ladder: hub_core::stages::page's two pages, each staged project against its next stage
+// under the gate, filer and kinds tiles, then stages.md's Requirements.
+const STAGES = ["idea", "dev", "alpha", "beta", "prod"];
+const stile = (label, value, tone, sub, href) => ({ label: shown("name", label), value: shown("name", value), hue: "c-other", ...(tone ? { tone } : {}), sub: [frun(sub, "dim")], ...(href ? { href } : {}) });
+const LAD_COLS = [["project", "project"], ["type", "type"], ["stage", "stage"], ["next", "next"], ["met", "met", { num: true }], ["failing", "failing", { num: true }], ["filed", "filed", { num: true }]];
+const stages = { failing: 4, page: [{ id: "stages", parts: [
+  { kind: "tiles", tiles: [stile("GATE", "warn", "warn", "report only until 2026-11-19 (in 6 days), then a failing row blocks a stage move"),
+    stile("FILER", "no data", "", "last 04:30 today: 6 filed, 1 met, 0 epics", "#schedules?q=name:=project-index"), stile("KINDS", "no data", "", "on fix feat chore docs; off legal store")] },
+  { kind: "line", runs: [frun("Read from", "dim"), frun("stages.md")] },
+  { kind: "table", pre: "l", id: "p-lad", hint: "search, or stage:dev type:game", head: fhead("Projects by stage", 5, "bad"),
+    view: table(5, LAD_COLS.map(([k]) => k), ["all", "failing", "met", "not read"], { type: ["game", "app", "infra"], stage: STAGES.slice(1) }), cols: fcols(LAD_COLS),
+    rows: rows(5, (i) => {
+      const name = pick(PROJECTS, i), profile = pick(["personal", "bnb"], i), fail = i < 3 ? 3 - i : 0;
+      return { key: `${profile}/${name}`, cells: [{ v: name, href: `#projects/${profile}%2F${name}%2Fstage`, tip: `${profile}/${name}` }, { v: pick(["game", "app", "infra"], i) }, { v: STAGES[1 + (i % 4)] },
+        { v: STAGES[Math.min(4, 2 + (i % 4))] }, { v: i === 4 ? "-" : `${4 + i}/9` },
+        i === 4 ? { v: "not read", tone: "bad", tip: "project-stage-check: no stage beta-2 in stages.md" } : { v: String(fail), tone: fail ? "bad" : "plain", more: [frun("2 todo", "dim")] },
+        { v: `${3 - (i % 3)}/${i}` }] };
+    }),
+    empty: shown("note", "No project is at dev or later.") },
+] }] };
+const REQ_COLS = [["stage", "stage"], ["applies", "applies"], ["requirement", "requirement", { flex: 20, clamp: true }], ["check", "check"], ["by", "by"]];
+const stageReqs = { page: [{ id: "requirements", parts: [
+  { kind: "table", pre: "r", id: "p-req", hint: "search, or stage:prod check:human applies:game", head: fhead("Requirements", 6),
+    view: table(6, REQ_COLS.map(([k]) => k), ["all", "test", "human", "not yet"], { stage: STAGES, applies: ["base", "game", "store"], check: ["test", "human", "not yet"] }), cols: fcols(REQ_COLS),
+    rows: rows(6, (i) => ({ cells: [{ v: STAGES[i % 5] }, { v: i % 3 ? "game store" : "base" }, { v: TEXT[i] },
+      { v: pick(["test", "human", "not yet"], i), tone: pick(["plain", "warn", "dim"], i), tip: pick(["`test -f README.md`", "human", "not yet: a store check"], i) }, { v: i % 2 ? "fix-ci" : "-" }] })),
+    empty: shown("note", "stages.md has no Requirements rows.") },
+] }] };
+
+// Coverage: hub_core::departments::page, every typed project's department cells, worst first.
+const DEPTS = ["product", "engineering", "ops", "design", "analytics", "marketing", "legal", "support", "money"];
+// Each cell word with its tone (hub_core::departments::Cell::tone as a view::Tone).
+const CELLS = [["red", "bad"], ["amber", "warn"], ["off", "dim"], ["ok", "ok"]];
+const COV_COLS = [["project", "project"], ["type", "type"], ["stage", "stage", { named: true }], ...DEPTS.map((d) => [d, d, { pill: true, ...(d === "legal" || d === "money" ? { named: true } : {}) }])];
+const coverage = { page: [{ id: "coverage", parts: [
+  { kind: "table", pre: "c", id: "p-cv", hint: "search, or type:game stage:beta", head: fhead("Coverage", 4, "bad", "2 red cells | 14 off cells"),
+    view: { ...table(4, COV_COLS.map(([k]) => k), ["all", "red", "amber", "off", "ok"], { type: ["game", "app"] }), legend: shown("note", "red: a required department has a gap; amber: a gap before it is due; off: no source yet") },
+    cols: fcols(COV_COLS),
+    rows: rows(4, (i) => {
+      const name = PROJECTS[i + 1], at = `#projects/bnb%2F${name}`;
+      return { key: `bnb/${name}`, cells: [{ v: name, href: at }, { v: pick(["game", "app"], i) }, { v: pick(["dev", "alpha", "beta"], i) },
+        ...DEPTS.map((d, j) => { const [v, tone] = pick(CELLS, i + j); return { v, tone, ...(v === "off" ? {} : { href: `${at}%2Fdepartments%2F${d}` }) }; })] };
+    }),
+    empty: shown("note", "No typed project: project-map.json gives none a type.") },
 ] }] };
 
 // One runner's page, hub_core::fleet::page::runner_page at the counts its reader sends (runs,

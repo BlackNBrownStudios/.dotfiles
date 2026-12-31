@@ -209,7 +209,7 @@ fn asc_jwt(name: &str) -> Result<(String, Value), String> {
         secret_field(&raw, "key_id"),
         secret_field(&raw, "issuer_id"),
     );
-    let pem = base64_decode(&secret_field(&raw, "p8"))
+    let pem = crate::base64::decode(&secret_field(&raw, "p8"))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
     if kid.is_empty() || iss.is_empty() || pem.is_empty() {
@@ -237,12 +237,12 @@ fn asc_jwt(name: &str) -> Result<(String, Value), String> {
 fn jwt(ec: bool, header: &str, claims: &str, pem: &str) -> Option<String> {
     let input = format!(
         "{}.{}",
-        b64url(header.as_bytes()),
-        b64url(claims.as_bytes())
+        crate::base64::encode_url(header.as_bytes()),
+        crate::base64::encode_url(claims.as_bytes())
     );
     let der = sign(&input, pem)?;
     let sig = if ec { jose_sig(&der)? } else { der };
-    (!sig.is_empty()).then(|| format!("{input}.{}", b64url(&sig)))
+    (!sig.is_empty()).then(|| format!("{input}.{}", crate::base64::encode_url(&sig)))
 }
 
 /// `openssl dgst -sha256 -sign` of `input` with the key on openssl's stdin. The signing input is
@@ -371,48 +371,6 @@ fn tlv(b: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
     (b.len() >= len).then(|| b.split_at(len))
 }
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// base64url with no padding, as JOSE writes each part.
-fn b64url(b: &[u8]) -> String {
-    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
-    for chunk in b.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |a, (i, x)| a | (*x as u32) << (16 - 8 * i));
-        for i in 0..=chunk.len() {
-            let c = B64[(n >> (18 - 6 * i) & 63) as usize];
-            out.push(match c {
-                b'+' => '-',
-                b'/' => '_',
-                c => c as char,
-            });
-        }
-    }
-    out
-}
-
-/// `base64 -d`: whitespace skipped, padding optional; None for any other byte off the alphabet.
-fn base64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let (mut acc, mut bits) = (0u32, 0);
-    for c in s.bytes().filter(|c| !c.is_ascii_whitespace()) {
-        if c == b'=' {
-            break;
-        }
-        let v = B64.iter().position(|b| *b == c)? as u32;
-        acc = acc << 6 | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,23 +388,6 @@ mod tests {
         for bad in ["t\"\noutput = \"/tmp/x", "a\\b", "a\rb"] {
             assert_eq!(curl_config(&[("header", bad)]), None, "{bad:?}");
         }
-    }
-
-    #[test]
-    fn b64url_has_no_padding_and_the_url_alphabet() {
-        assert_eq!(b64url(b""), "");
-        assert_eq!(b64url(b"f"), "Zg");
-        assert_eq!(b64url(b"fo"), "Zm8");
-        assert_eq!(b64url(b"foo"), "Zm9v");
-        assert_eq!(b64url(&[0xfb, 0xff]), "-_8");
-    }
-
-    #[test]
-    fn base64_decode_skips_whitespace_and_refuses_other_bytes() {
-        assert_eq!(base64_decode("Zm9v\nYmFy").unwrap(), b"foobar");
-        assert_eq!(base64_decode("Zg==").unwrap(), b"f");
-        // NEGATIVE CONTROL: a byte off the alphabet is no base64
-        assert!(base64_decode("Zm9v!").is_none());
     }
 
     #[test]

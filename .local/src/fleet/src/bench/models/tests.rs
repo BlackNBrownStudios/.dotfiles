@@ -5,35 +5,8 @@ pub(super) fn v(s: &str) -> Value {
 }
 
 #[test]
-fn a_pr_is_scanned_from_an_owner_repo_number_or_a_pull_url() {
-    let all = |s: &str| scan(&s.to_ascii_lowercase());
-    assert_eq!(all("o/r#1 x/y#22"), ["o/r#1", "x/y#22"]);
-    assert_eq!(all("https://github.com/Own/re.po/pull/7"), ["own/re.po#7"]);
-    assert_eq!(all("o/r/pulls/9, #5, 12"), ["o/r#9"]);
-    assert_eq!(all("no/slash#"), Vec::<String>::new());
-    assert_eq!(all("github.com/o/r#3"), ["o/r#3"]);
-    assert_eq!(all("o/r#1#2"), ["o/r#1"]);
-}
-
-#[test]
-fn a_pr_key_is_the_last_two_repo_parts_lowercased() {
-    assert_eq!(
-        itemkey(&v(r#"{"repo":"Host/Own/Re","number":5}"#)),
-        "own/re#5"
-    );
-    assert_eq!(itemkey(&v(r#"{"repo":"re","number":"5"}"#)), "re#5");
-    assert_eq!(itemkey(&v(r#"{"number":5}"#)), "#5");
-    let it = v(r#"{"pr":"o/r#1","prs":"https://x/O/R/pull/2 junk","slug":"s"}"#);
-    assert_eq!(prkeys(&it), ["o/r#1", "o/r#2"]);
-    assert_eq!(prkeys(&v(r#"{"pr":7,"prs":null}"#)), Vec::<String>::new());
-}
-
-#[test]
 fn a_pr_key_is_canon_under_the_slug_its_repo_moved_to() {
     let mv = v(r#"{"old/r":"New/R"}"#);
-    assert_eq!(canon("old/r#5", &mv), "new/r#5");
-    assert_eq!(canon("o/r#5", &mv), "o/r#5");
-    assert_eq!(canon("old/r#5", &Value::Null), "old/r#5");
     let ci = [v(r#"{"repo":"Old/R","number":5,"ci_red":1}"#)];
     assert!(ci_index(&ci, &mv).contains_key("new/r#5"));
 }
