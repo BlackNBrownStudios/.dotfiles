@@ -212,7 +212,7 @@ fn the_live_public_list_leaves_the_desktop_configs_to_deploy() {
 
 #[test]
 fn the_link_verb_writes_stows_relative_link_over_a_stale_file_and_refuses_a_dir() {
-    let d = std::env::temp_dir().join(format!("deploy-link-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("deploy-link-verb-{}", std::process::id()));
     let (home, repo) = (
         d.join("h/.config/kitty"),
         d.join("h/.dotfiles/.config/kitty"),
