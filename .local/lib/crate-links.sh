@@ -8,7 +8,7 @@
 # crate_target is the one bash home of the link's shape (shape-grow reads it at a ref, in Python: RUST_FRONT).
 # Sourcing it has no side effects; the installer, which runs before the stow, sources it from the checkout.
 # crate_target, is_crate_link, crate_link_builds and bin_crate are the bootstrap twin of fleet's deploy/stow.rs, the
-# one copy every built tool uses; deploy/tests.rs (the_bootstrap_bash_libs_answer_as_stow_rs_does) holds them equal.
+# one copy every built tool uses; deploy/tests.rs (the_bootstrap_crate_links_answer_as_stow_rs_does) holds them equal.
 
 # crate_target <link text> -> succeeds when a .local/bin link's text points into a crate's release build, in
 # whichever dir under .local its target/ sits. A pull runs the script from before the merge, so it must know a

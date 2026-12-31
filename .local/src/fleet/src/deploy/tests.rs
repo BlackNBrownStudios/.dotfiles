@@ -261,14 +261,20 @@ fn bash_rule(lib: &str, f: &str, args: &[&str]) -> (bool, String) {
     )
 }
 
-/// The parity test over one fixture: stow-link.sh and crate-links.sh are the bootstrap copy of
-/// stow.rs (they run before this front is built, ar-11863), so each rule must answer as the Rust does.
-#[test]
-fn the_bootstrap_bash_libs_answer_as_stow_rs_does() {
-    use super::stow::{bin_crate, crate_link_builds, is_crate_link};
-    let d = std::env::temp_dir().join(format!("deploy-parity-{}", std::process::id()));
+/// The crate links of the parity fixture: each shape crate_target, is_crate_link and crate_link_builds tell apart.
+const PARITY_LINKS: [(&str, &str); 6] = [
+    ("agent-queue", "../src/target/release/agent-queue"),
+    ("hub", "../src/target/release/hub"),
+    ("old", "../rust/target/release/old"),
+    ("gone", "../nowhere/target/release/gone"),
+    ("script", "../src/tmux/tags.sh"),
+    ("out", "../../elsewhere/target/release/q"),
+];
+
+/// The parity fixture under `d`: a checkout `co` whose workspace has a member with a [[bin]] and one
+/// without, a crate outside it, and the links of PARITY_LINKS (plus one nested) in .local/bin.
+fn parity_checkout(d: &Path) -> String {
     let co = d.join("co");
-    let s = |p: &Path| p.to_string_lossy().into_owned();
     let w = |p: &str, text: &str| {
         let p = co.join(p);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -288,60 +294,71 @@ fn the_bootstrap_bash_libs_answer_as_stow_rs_does() {
     );
     w(".local/rust/Cargo.toml", "[package]\nname = \"old\"\n");
     let bin = co.join(".local/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let links = [
-        ("agent-queue", "../src/target/release/agent-queue"),
-        ("hub", "../src/target/release/hub"),
-        ("old", "../rust/target/release/old"),
-        ("gone", "../nowhere/target/release/gone"),
-        ("script", "../src/tmux/tags.sh"),
-        ("out", "../../elsewhere/target/release/q"),
-    ];
-    for (name, t) in links {
+    std::fs::create_dir_all(bin.join("sub")).unwrap();
+    for (name, t) in PARITY_LINKS {
         std::os::unix::fs::symlink(t, bin.join(name)).unwrap();
     }
-    std::fs::create_dir_all(bin.join("sub")).unwrap();
     std::os::unix::fs::symlink("../../src/target/release/x", bin.join("sub/x")).unwrap();
-    let c = s(&co);
-    for t in links
-        .iter()
-        .map(|l| l.1)
-        .chain(["../src/target/debug/q", "/x/src/target/release/q"])
-    {
+    co.to_string_lossy().into_owned()
+}
+
+/// Parity: crate-links.sh is the bootstrap copy of stow.rs's crate rules (it runs before this front is
+/// built, ar-11863), so each rule must answer as the Rust does over one fixture.
+#[test]
+fn the_bootstrap_crate_links_answer_as_stow_rs_does() {
+    use super::stow::{bin_crate, crate_link_builds, is_crate_link};
+    let d = std::env::temp_dir().join(format!("deploy-parity-crate-{}", std::process::id()));
+    let c = parity_checkout(&d);
+    let lib = "crate-links.sh";
+    let texts = PARITY_LINKS.iter().map(|l| l.1);
+    for t in texts.chain(["../src/target/debug/q", "/x/src/target/release/q"]) {
         assert_eq!(
-            bash_rule("crate-links.sh", "crate_target", &[t]).0,
+            bash_rule(lib, "crate_target", &[t]).0,
             crate_target(t),
             "crate_target {t}"
         );
     }
-    let paths = links.iter().map(|l| format!(".local/bin/{}", l.0));
+    let paths = PARITY_LINKS.iter().map(|l| format!(".local/bin/{}", l.0));
     for p in paths.chain([
         ".local/bin/sub/x".into(),
         ".local/bin/none".into(),
         "README.md".into(),
     ]) {
+        let is = is_crate_link(&c, &p);
         assert_eq!(
-            bash_rule("crate-links.sh", "is_crate_link", &[&c, &p]).0,
-            is_crate_link(&c, &p),
+            bash_rule(lib, "is_crate_link", &[&c, &p]).0,
+            is,
             "is_crate_link {p}"
         );
-        if is_crate_link(&c, &p) {
+        if is {
+            let builds = crate_link_builds(&c, &p);
             assert_eq!(
-                bash_rule("crate-links.sh", "crate_link_builds", &[&c, &p]).0,
-                crate_link_builds(&c, &p),
+                bash_rule(lib, "crate_link_builds", &[&c, &p]).0,
+                builds,
                 "crate_link_builds {p}"
             );
         }
     }
     for b in ["agent-queue", "hub", "fleet", "none"] {
-        let (ok, out) = bash_rule("crate-links.sh", "bin_crate", &[&c, b]);
+        let (ok, out) = bash_rule(lib, "bin_crate", &[&c, b]);
         assert_eq!(ok.then_some(out), bin_crate(&c, b), "bin_crate {b}");
     }
-    // stow-link.sh: a link beside its source, one under a folded (linked) parent, and one into a sibling tree.
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Parity: stow-link.sh's stow_link_text (first-link.sh's, before this front is built) is link_text_for:
+/// a link beside its source, one under a folded (linked) parent, one into a sibling tree, one unresolvable.
+#[test]
+fn the_bootstrap_stow_link_answers_as_stow_rs_does() {
+    let d = std::env::temp_dir().join(format!("deploy-parity-stow-{}", std::process::id()));
     let home = d.join("h");
-    std::fs::create_dir_all(home.join(".local/bin")).unwrap();
-    std::fs::create_dir_all(home.join(".dotfiles/.config/x")).unwrap();
-    std::fs::create_dir_all(home.join(".dotfiles-private/.config/x")).unwrap();
+    for dir in [
+        ".local/bin",
+        ".dotfiles/.config/x",
+        ".dotfiles-private/.config/x",
+    ] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
     std::os::unix::fs::symlink(".dotfiles/.config/x", home.join(".xfold")).unwrap();
     for (link, src) in [
         (".local/bin/t", ".dotfiles/.local/bin/t"),
@@ -349,7 +366,8 @@ fn the_bootstrap_bash_libs_answer_as_stow_rs_does() {
         ("AGENTS.md", ".dotfiles-private/AGENTS.md"),
         (".local/bin/t", "no-such-dir/t"),
     ] {
-        let (link, src) = (s(&home.join(link)), s(&home.join(src)));
+        let (link, src) = (home.join(link), home.join(src));
+        let (link, src) = (link.to_string_lossy(), src.to_string_lossy());
         let (ok, out) = bash_rule("stow-link.sh", "stow_link_text", &[&link, &src]);
         assert_eq!(
             ok.then_some(out),
