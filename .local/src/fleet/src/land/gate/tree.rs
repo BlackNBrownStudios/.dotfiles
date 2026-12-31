@@ -104,7 +104,7 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
         return fail(
             "deploy-cmd",
             format!(
-                "\"After deploy: {}\" reads {watch}, the aggregate alert watch, which trips while any fleet=fix alert fires, so the step fails on other alerts' reds and proves nothing about this change. A red alert item is proven on its own cause: agent-land sets its proves_at and triage reads that cause (fix-red step 5). Drop the line, then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
+                "\"After deploy: {}\" reads {watch}, the aggregate alert watch, which trips while any fleet=fix alert fires, so the step fails on other alerts' reds and proves nothing about this change. A red alert item is proven on its own cause: agent-land sets its proves_at and triage reads that cause. Drop the line, then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
                 agg.join("\"; \"After deploy: ")
             ),
         );
