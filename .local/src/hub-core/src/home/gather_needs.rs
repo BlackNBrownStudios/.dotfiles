@@ -113,6 +113,29 @@ impl<'a> Ctx<'a> {
         })
     }
 
+    /// The item in review whose `merge_ask:` names ask `id`. It is the ask's item for the row's
+    /// link and its security fix, never for what the ask holds, so it pages no more than before
+    /// (ar-13025).
+    fn merge_item(&self, id: &str) -> Option<&'a Item> {
+        let names = |i: &&Item| i.state == State::Review && i.merge_ask() == Some(id);
+        self.items
+            .iter()
+            .copied()
+            .filter(|_| !id.is_empty())
+            .find(names)
+    }
+
+    /// What ask `id` holds beside its session and item: the idle epic it blocks, the board rows
+    /// waiting on it, and whether its item works a security row.
+    fn hold_work(&self, state: &Value, id: &str, item: Option<&Item>, score: &mut Score) {
+        let mut idle = state["epic_holds"].as_array().into_iter().flatten();
+        if let Some(h) = idle.find(|h| str_of(h, "ask") == id) {
+            score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
+        }
+        score.rows = self.ask_rows.get(&id.to_lowercase()).copied().unwrap_or(0);
+        score.security = item.is_some_and(Item::works_security_row);
+    }
+
     /// Queued items whose `after:` names this one, whether or not another slug there holds them too:
     /// what this item holds up (`agent-queue dependents` lists only the ones its close releases).
     fn dependents(&self, slug: Option<&str>) -> u64 {
@@ -180,15 +203,8 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             .item_of(session)
             .or(by_task)
             .or_else(|| held_item(&ctx.items, a, &claimed.asked));
-        // Dispatch's merge approval has no owner or task: the item whose `merge_ask:` names it is
-        // its item for the row's link and its security fix, but not for `holds`, so it pages no
-        // more than before (ar-13025).
-        let merged = item.or_else(|| {
-            let by_merge = |i: &&Item| {
-                i.state == State::Review && !ask_id.is_empty() && i.merge_ask() == Some(ask_id)
-            };
-            ctx.items.iter().copied().find(by_merge)
-        });
+        // Dispatch's merge approval has no owner or task: its item names it (`merge_item`).
+        let merged = item.or_else(|| ctx.merge_item(ask_id));
         claimed.asked.extend(merged.map(|i| i.slug.clone()));
         let mut score = Score::new(
             !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
@@ -197,16 +213,7 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             ctx.dependents(item.map(|i| i.slug.as_str())),
             ctx.age_min(since),
         );
-        let mut idle = state["epic_holds"].as_array().into_iter().flatten();
-        if let Some(h) = idle.find(|h| str_of(h, "ask") == ask_id) {
-            score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
-        }
-        score.rows = ctx
-            .ask_rows
-            .get(&ask_id.to_lowercase())
-            .copied()
-            .unwrap_or(0);
-        score.security = merged.is_some_and(Item::works_security_row);
+        ctx.hold_work(state, ask_id, merged, &mut score);
         out.extend(has_decision(a).then(|| ask_need(a, merged, target, since, score)));
     }
     out
