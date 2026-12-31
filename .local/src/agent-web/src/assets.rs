@@ -98,6 +98,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
     ("tasks.js", JS, include_bytes!("../static/tasks.js")),
+    ("task.js", JS, include_bytes!("../static/task.js")),
     ("ladder.js", JS, include_bytes!("../static/ladder.js")),
     (
         "departments.js",
@@ -292,7 +293,7 @@ pub fn site_name(site: Option<&crate::sites::Site>) -> String {
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
-/// `aria-current` (web-kit README, Site switcher). Its name is the `layout::SITES` title, so the
+/// `aria-current` (web-kit CONTRACT.md, Site switcher). Its name is the `layout::SITES` title, so the
 /// front reads Overview, not the brand.
 fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
     let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
