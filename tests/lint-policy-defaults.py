@@ -21,7 +21,8 @@ covered when it is:
   works (a retry count, a poll interval, a display width), where an operator has nothing to choose.
 
 The uncovered ones only shrink: with --base REV (tests/lint.sh passes its rule-5 base), a file holding
-more uncovered defaults of a NAME than it held at REV fails, naming both counts, with REV's registry
+more uncovered defaults of a NAME than it held at REV fails, naming both counts, unless its tool as a whole holds no
+more of that NAME than at REV (a move between the tool's files, as a split does), with REV's registry
 read at REV. The ones in the tree when the lint landed (plan deep-bubbling-barto P16) stay until a PR
 gives each a row or a marker, and that PR edits nothing else, so no two PRs share a file to race on
 (ar-10691). With FILE arguments every uncovered default fails (there is no REV to count against). The
@@ -476,6 +477,18 @@ def scan_defaults(texts, rows):
     return open_hits, unclassed, first, counts
 
 
+def net_gains(new, head, base):
+    """NEW less the gains a move explains: a NAME whose count across its tool (tool_of) did not grow moved between
+    that tool's files, as a split into submodules does, and was not added."""
+    def by_tool(c):
+        agg = collections.Counter()
+        for (f, name), k in c.items():
+            agg[(tool_of(f), name)] += k
+        return agg
+    h, b = by_tool(head), by_tool(base)
+    return collections.Counter({(f, name): k for (f, name), k in new.items() if h[(tool_of(f), name)] > b[(tool_of(f), name)]})
+
+
 def bad_gates(path):
     """Each gate row whose class column is not one of GATE_CLASSES."""
     out = []
@@ -620,8 +633,8 @@ def main():
 
     scanned = set(files)
     uncounted = a.no_base and whole
-    new = collections.Counter() if uncounted else open_hits - base_open
-    new_limits = collections.Counter() if uncounted else unclassed - base_unclassed
+    new = collections.Counter() if uncounted else net_gains(open_hits - base_open, open_hits, base_open)
+    new_limits = collections.Counter() if uncounted else net_gains(unclassed - base_unclassed, unclassed, base_unclassed)
     if new:
         report_failure("a hard-coded policy default with no settings row of its tool and no mechanism: marker" + (f", more than {a.base} had" if whole else ""),
              [f"{f}:{first[(f, name)]}: {name}" + (f": {open_hits[(f, name)]} uncovered here, {base_open[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new)])
