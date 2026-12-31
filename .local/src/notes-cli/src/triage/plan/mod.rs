@@ -155,9 +155,9 @@ impl Plan {
                 self.report(&format!("item={} {id}", field(row, "project")));
             }
             match self.plan_row(row) {
-                fleet::EX_TEMPFAIL => {
+                fleet_base::EX_TEMPFAIL => {
                     // The budget refuses every later plan too; a line that already failed keeps the pass FAILED.
-                    rc = if rc == 0 { fleet::EX_TEMPFAIL } else { rc };
+                    rc = if rc == 0 { fleet_base::EX_TEMPFAIL } else { rc };
                     break;
                 }
                 0 | 3 => {}
@@ -178,13 +178,13 @@ impl Plan {
         let n = &self.n;
         let verdict = match rc {
             1 => "FAILED",
-            fleet::EX_TEMPFAIL => "BLOCKED",
+            fleet_base::EX_TEMPFAIL => "BLOCKED",
             _ if n.declined > 0 => "BLOCKED",
             _ if n.planned + n.held + n.improved > 0 => "WORKED",
             _ => "NOOP",
         };
         // "budget: " is what agentctl-briefing reads on the last outcome line.
-        let summary = if rc == fleet::EX_TEMPFAIL {
+        let summary = if rc == fleet_base::EX_TEMPFAIL {
             format!("budget: {summary}")
         } else {
             summary
@@ -376,7 +376,7 @@ impl Plan {
         }
         let (rc, out, err) = model::call(&cmd, &self.prompt, &prompt);
         err.lines().take(20).for_each(|l| eprintln!("{l}"));
-        if rc == fleet::EX_TEMPFAIL {
+        if rc == fleet_base::EX_TEMPFAIL {
             self.say(&format!("{at}: stopped at its budget"));
             self.why("stopped at its budget");
             return Err(rc);

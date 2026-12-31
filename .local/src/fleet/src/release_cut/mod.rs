@@ -353,7 +353,7 @@ impl Cut {
         let line = self
             .forge_err
             .lines()
-            .find(|l| l.bytes().any(|b| !crate::text::blank(b)));
+            .find(|l| !l.chars().all(crate::text::is_space));
         line.map_or(String::new(), |l| format!("; the forge said: {l}"))
     }
 

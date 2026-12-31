@@ -53,7 +53,7 @@ pub(crate) fn token_git_env(hosts: &[&str]) -> Vec<(String, String)> {
         &format!("{home}/.config/forgejo/token"),
     );
     let has_token = std::fs::metadata(&token).is_ok_and(|m| m.len() > 0);
-    let Ok(local) = crate::front::local() else {
+    let Ok(local) = fleet_base::checkout::local() else {
         return Vec::new();
     };
     if hosts.is_empty() || !has_token {
