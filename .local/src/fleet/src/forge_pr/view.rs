@@ -41,8 +41,15 @@ fn named(fields: &str, f: &str) -> bool {
 
 /// The Forgejo side: the PR, its checks and comments as FIELDS asks, merged and run through JQ.
 fn forgejo(sys: &Sys, repo: &str, n: &str, fields: &str, jq: &str) -> Ran {
-    let Some(merged) = forgejo_fields(repo, n, fields) else {
-        return Ran::none(1);
+    let merged = match forgejo_fields(repo, n, fields) {
+        Ok(v) => v,
+        Err(why) => {
+            return Ran {
+                code: 1,
+                out: String::new(),
+                err: why,
+            }
+        }
     };
     // On stdin, never an argument: a PR's comments have no size cap (one argv entry caps at 128 KB).
     sys.run_in(
@@ -53,28 +60,30 @@ fn forgejo(sys: &Sys, repo: &str, n: &str, fields: &str, jq: &str) -> Ran {
     )
 }
 
-/// The PR in gh's shape, with statusCheckRollup and comments when FIELDS names them; None when any
-/// read fails (a lost PR too: a caller reading a Forgejo PR treats every failure alike).
-fn forgejo_fields(repo: &str, n: &str, fields: &str) -> Option<Value> {
-    let mut c = crate::forge::client_for(repo, "").ok()?;
-    let (pr, _) = c.pr(repo, n).ok()?;
-    let mut v = fleet_base::json::parse(&api::json_line(&pr).ok()?)?;
+/// The PR in gh's shape, with statusCheckRollup and comments when FIELDS names them; Err with the
+/// read's why when any read fails (a lost PR too: a caller reading a Forgejo PR treats every failure
+/// alike, but the why reaches stderr: a missing forgejo-token read as a bare rc 1, ar-12353).
+fn forgejo_fields(repo: &str, n: &str, fields: &str) -> Result<Value, String> {
+    let why = |f: api::Fail| f.err;
+    let parse = |line: String| {
+        fleet_base::json::parse(&line).ok_or_else(|| format!("{repo}#{n}: unreadable JSON\n"))
+    };
+    let mut c = crate::forge::client_for(repo, "").map_err(why)?;
+    let (pr, _) = c.pr(repo, n).map_err(why)?;
+    let mut v = parse(api::json_line(&pr).map_err(why)?)?;
     if named(fields, "statusCheckRollup") {
         let sha = v.str_at("headRefOid").to_string();
-        let checks = api::checks(&c.statuses(repo, &sha).ok()?).ok()?;
+        let checks = api::checks(&c.statuses(repo, &sha).map_err(why)?)?;
         v.put(
             "statusCheckRollup",
-            fleet_base::json::parse(&api::json_line(&checks).ok()?)?,
+            parse(api::json_line(&checks).map_err(why)?)?,
         );
     }
     if named(fields, "comments") {
-        let comments = c.comments(repo, n).ok()?;
-        v.put(
-            "comments",
-            fleet_base::json::parse(&api::json_line(&comments).ok()?)?,
-        );
+        let comments = c.comments(repo, n).map_err(why)?;
+        v.put("comments", parse(api::json_line(&comments).map_err(why)?)?);
     }
-    Some(v)
+    Ok(v)
 }
 
 /// `gh pr view N ARGS --json FIELDS -q JQ`, in DIR when given; 3 when gh answers that
