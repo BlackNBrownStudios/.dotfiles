@@ -10,6 +10,7 @@
 pub mod claim;
 pub mod merged;
 pub mod new;
+pub mod orphans;
 pub mod pane;
 pub mod recycle;
 pub mod repo;

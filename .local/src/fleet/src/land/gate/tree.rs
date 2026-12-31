@@ -113,7 +113,7 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
 /// The dotfiles repos whose docs skill-drift can score.
 pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 
-/// A dotfiles PR (a repo AGENT_LAND_DUPS_REPOS names) adds no line that restates another home's instruction, the pairs
+/// A dotfiles PR (a repo DUPS_REPOS names) adds no line that restates another home's instruction, the pairs
 /// fleet-bench's dup_pairs KPI counts against a bar of 0. Why: every chain-dup_pairs red since ar-6519 was a
 /// restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into release-coordinator),
 /// and the edit-time warning (agent-core context-guard) is advisory and saw one file at a time (ar-9115). skill-drift --dups
@@ -124,9 +124,8 @@ pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 /// would have scored 0 pairs.
 // gate: al-dups-gate
 pub fn dups(c: &Ctx) -> Gate {
-    let repos = crate::var_or("AGENT_LAND_DUPS_REPOS", DUPS_REPOS);
     let me = c.nwo().and_then(|r| r.rsplit('/').next()).unwrap_or("");
-    if me.is_empty() || !repos.split_whitespace().any(|r| r == me) {
+    if me.is_empty() || !DUPS_REPOS.split_whitespace().any(|r| r == me) {
         return Ok(());
     }
     let mb = git_for("dups", &["merge-base", "HEAD", &c.onto()])?;

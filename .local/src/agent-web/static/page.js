@@ -41,7 +41,11 @@ const PILL_LEVEL = { ok: "ok", warn: "warn", bad: "bad" };
 // sole). A column that wraps may break a dotted name after each dot.
 function viewCell(c, col) {
   // A state word (hub_core::view::Col::pill) is ui.md rule 4's soft pill in its tone's hue.
-  if (col.pill) return `<td>${c.v && c.v !== "-" ? statePill(c.v, PILL_LEVEL[c.tone] || "") : esc(c.v)}</td>`;
+  // A pill with an href opens its page (a Coverage cell, its department's tab).
+  if (col.pill) {
+    const p = c.v && c.v !== "-" ? statePill(c.v, PILL_LEVEL[c.tone] || "") : esc(c.v);
+    return `<td>${c.href ? `<a class="tl" href="${esc(c.href)}">${p}</a>` : p}</td>`;
+  }
   // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
   const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
@@ -286,6 +290,21 @@ function viewLead(s, open) {
 
 // The sections of a page, each in its inner tab's group.
 const viewPage = (tab, sections, open) => sections.map((s) => innerWrap(tab, s.id, viewSection(s, open))).join("");
+
+// A one-section page split at its first table: the parts over it (its tiles, its lines) and the
+// table, which a tab draws through its own tblTab (fleet.js Runners, ladder.js, departments.js).
+function viewFirst(d) {
+  const parts = d?.page?.[0]?.parts || [], i = parts.findIndex((p) => p.kind === "table");
+  return i < 0 ? { lead: parts, table: null } : { lead: parts.slice(0, i), table: parts[i] };
+}
+
+// A tblTab's drawers for a page answer's first table: `head`, the parts over the table and its
+// head, then its summary and rows (fleet.js Runners, ladder.js and departments.js).
+const viewFirstTab = (head = "") => ({
+  table: (t) => { const x = viewFirst(t.data).table; return x && viewSummary(x); },
+  head: (t) => { const s = viewFirst(t.data); return head + viewParts(s.lead) + (s.table ? viewTableHead(s.table) : ""); },
+  body: (t) => { const x = viewFirst(t.data).table; return x ? viewRows(x) : ""; },
+});
 
 // The page split around the tab's own table (prefix ""), in the section `id`: the sections before
 // it, that section's parts over the bar (its switches), the table, the parts under its rows, and

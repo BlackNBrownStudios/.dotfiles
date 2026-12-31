@@ -526,6 +526,7 @@ impl Event {
             at: format!(
                 "{} {}",
                 fleet_base::var("FZF_POS"),
+                // set-by: fzf, for each bound command
                 fleet_base::var("FZF_QUERY")
             ),
         }
