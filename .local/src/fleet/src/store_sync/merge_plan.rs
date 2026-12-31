@@ -29,6 +29,8 @@ use std::path::Path;
 
 use super::drivers::put;
 use super::Ctx;
+use crate::plans::{row_mark, space, MARK_END, ROW_MARK};
+use crate::text::records;
 
 /// `merge-plan`: 0 with the merge in `<ours>`, 1 a conflict.
 pub fn plan(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, _path: &str) -> i32 {
@@ -57,22 +59,8 @@ fn settle_merge(base: &Path, ours: &Path, theirs: &Path, board: bool) -> Option<
     settle_hunks(&String::from_utf8_lossy(&d3), board).map(String::into_bytes)
 }
 
-/// A file's lines as awk reads them: split on newlines, a last one without included.
-fn lines(s: &str) -> Vec<&str> {
-    let mut v: Vec<&str> = s.split('\n').collect();
-    if v.last() == Some(&"") {
-        v.pop();
-    }
-    v
-}
-
-/// awk's `[:space:]`.
-fn sp(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
-}
-
 fn live(l: &str) -> bool {
-    l.chars().any(|c| !sp(c))
+    l.chars().any(|c| !space(c))
 }
 
 fn len(s: &str) -> usize {
@@ -85,7 +73,7 @@ fn alnum(s: &str) -> bool {
 
 /// The checklist head `^[[:space:]]*[-*+] \[[ xX-]\]` and, with `trail`, the blanks after it: its byte length and box.
 fn head_at(l: &str, trail: bool) -> Option<(usize, char)> {
-    let s = l.trim_start_matches(sp);
+    let s = l.trim_start_matches(space);
     let at = l.len() - s.len();
     let b = s.as_bytes();
     if b.len() < 5
@@ -98,7 +86,7 @@ fn head_at(l: &str, trail: bool) -> Option<(usize, char)> {
     }
     let mut end = at + 5;
     if trail {
-        end = l.len() - l[end..].trim_start_matches(sp).len();
+        end = l.len() - l[end..].trim_start_matches(space).len();
     }
     Some((end, b[3] as char))
 }
@@ -137,24 +125,6 @@ fn id_len(s: &str) -> Option<usize> {
     (d > 0).then_some(i + d)
 }
 
-/// Each match of `<!-- row:<id> -->` in `l`, left to right and not overlapping: (start, len).
-fn marks_in(l: &str) -> Vec<(usize, usize)> {
-    const PRE: &str = "<!-- row:";
-    let (mut v, mut from) = (Vec::new(), 0);
-    while let Some(i) = l[from..].find(PRE).map(|i| i + from) {
-        let rest = &l[i + PRE.len()..];
-        match id_len(rest).filter(|&n| rest[n..].starts_with(" -->")) {
-            Some(n) => {
-                let n = PRE.len() + n + 4;
-                v.push((i, n));
-                from = i + n;
-            }
-            None => from = i + 1,
-        }
-    }
-    v
-}
-
 /// A line count by bare text, as [`Settle::count`] makes it.
 type Counts = HashMap<String, i64>;
 
@@ -172,14 +142,11 @@ struct Settle {
 }
 
 impl Settle {
-    /// A line's row mark, as row_mark reads it (plans.rs): the last outside a code span; none in board mode.
+    /// A line's row mark ([`row_mark`]): the last outside a code span, as (start, len); none in board mode.
     fn mark(&self, l: &str) -> Option<(usize, usize)> {
-        if self.board {
-            return None;
-        }
-        marks_in(l).into_iter().rfind(|&(s, n)| {
-            l[..s].matches('`').count().is_multiple_of(2) || !l[s + n..].contains('`')
-        })
+        let (_, id, after) = (!self.board).then(|| row_mark(l)).flatten()?;
+        let n = ROW_MARK.len() + id.len() + MARK_END.len();
+        Some((l.len() - after.len() - n, n))
     }
 
     fn mark_s<'a>(&self, l: &'a str) -> &'a str {
@@ -488,7 +455,7 @@ pub fn settle_hunks(d3: &str, board: bool) -> Option<String> {
         dead: false,
     };
     let (mut s, mut o, mut b, mut t) = (0, Vec::new(), Vec::new(), Vec::new());
-    for l in lines(d3) {
+    for l in records(d3) {
         match s {
             0 if l.starts_with(&lt) => s = 1,
             1 if l.starts_with(&bar) => s = 2,
@@ -509,16 +476,9 @@ pub fn settle_hunks(d3: &str, board: bool) -> Option<String> {
 
 /// The first `<!-- id:<id>` on a line: the id.
 fn row_id(l: &str) -> Option<&str> {
-    const PRE: &str = "<!-- id:";
-    let mut from = 0;
-    while let Some(i) = l[from..].find(PRE).map(|i| i + from) {
-        let rest = &l[i + PRE.len()..];
-        if let Some(n) = id_len(rest) {
-            return Some(&rest[..n]);
-        }
-        from = i + 1;
-    }
-    None
+    l.match_indices("<!-- id:")
+        .map(|(i, p)| &l[i + p.len()..])
+        .find_map(|r| id_len(r).map(|n| &r[..n]))
 }
 
 /// `s` with each whole id `a` (no letter, digit or dash before it, no digit after) renamed `b`.
@@ -570,8 +530,7 @@ fn proj_hi(ctx: &Ctx, code: &str, dir: &str, revs: &[String]) -> u64 {
 /// Each row's id and its line up to a tab, as the bash's tab-split id files held it.
 fn row_ids(s: &str) -> Vec<(String, String)> {
     let first = |l: &str| l.split('\t').next().unwrap_or("").to_string();
-    lines(s)
-        .into_iter()
+    records(s)
         .filter_map(|l| Some((row_id(l)?.to_string(), first(l))))
         .collect()
 }
@@ -655,9 +614,9 @@ fn new_ids(
 
 /// This side's text with each pair's id renamed on every line the base does not hold.
 fn rename_ours(base: &str, ours: &str, pairs: &[(String, String)]) -> String {
-    let kept: HashSet<&str> = lines(base).into_iter().collect();
+    let kept: HashSet<&str> = records(base).collect();
     let mut renamed = String::new();
-    for l in lines(ours) {
+    for l in records(ours) {
         let mut l = l.to_string();
         if !kept.contains(l.as_str()) {
             for (a, b) in pairs {
@@ -811,7 +770,7 @@ fn one_copy(ib: &[(String, String)], merged: &str) -> (String, Vec<String>) {
         basefirst.insert(i, l);
         *bc.entry(i).or_default() += 1;
     }
-    let ls = lines(merged);
+    let ls = records(merged).collect::<Vec<_>>();
     let c = Copies::scan(&ls, &basefirst);
     let keep = c.pick(&basefirst, &bc);
     c.emit(&ls, &keep)
