@@ -359,3 +359,15 @@ Not running: done, base</tt>"
   assert_line --index 0 "<b>Needs you</b>  0 to do"
   assert_line --index 1 "<span color='$Y'>not all read: agent-ask could not be read</span>"
 }
+
+@test "an exported broker wins over the env file's on both reads, H's and the board's" {
+  feed '[]' "$(card web alpha - 5 1 0)"
+  export AGENT_MQTT_CONF="$FX/mqtt.env"
+  printf 'AGENT_MQTT_HOST=file.test\nAGENT_MQTT_PORT=1999\n' > "$AGENT_MQTT_CONF"
+  AGENT_MQTT_PORT=1884 run "$MODULE"
+  assert_equal "$(grep -c -- '-h broker.test -p 1884 ' "$FX/sub.args")" 2
+  # NEGATIVE CONTROL: with none exported, both reads take the file's.
+  : > "$FX/sub.args"
+  AGENT_MQTT_HOST= run "$MODULE"
+  assert_equal "$(grep -c -- '-h file.test -p 1999 ' "$FX/sub.args")" 2
+}
