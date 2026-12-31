@@ -168,11 +168,11 @@ fn refresh(f: &Path, verb: &str, opts: &[String]) -> bool {
 /// lock, where the started fleet-bench would read every setting to find the same.
 fn behind(f: &Path, verb: &str, opts: &[String]) {
     let free = lock_file(f).is_some_and(|l| l.try_lock().is_ok());
-    let Ok(exe) = crate::front::own_exe() else {
+    let Ok(exe) = fleet_base::checkout::own_exe() else {
         return;
     };
     if free {
-        let _ = crate::output(
+        let _ = fleet_base::output(
             Command::new("setsid")
                 .arg("-f")
                 .arg(exe)
@@ -191,7 +191,7 @@ fn behind(f: &Path, verb: &str, opts: &[String]) {
 /// (ar-10106). The line goes to stdout, as fleet-dispatch's holder hop does, but to stderr on
 /// `--json`, where a reader parses stdout.
 fn hop(holder: &str, verb: &str, args: &[String]) -> i32 {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(hosts::host_run())
             .args([holder, "env", "BENCH_HOLDER_HOP=1", "fleet-bench", verb])
             .args(args)
@@ -249,7 +249,7 @@ fn kept_with(k: &Kept, verb: &str, args: &[String]) -> i32 {
             return hop(&h, verb, args);
         }
     }
-    let now = || read_main(&crate::call::strs(&argv(verb, &opts)));
+    let now = || read_main(&fleet_base::call::strs(&argv(verb, &opts)));
     let json = match opts.as_slice() {
         [] => false,
         [o] if o == "--json" => true,
@@ -372,8 +372,8 @@ fn step(k: &Kept, holder: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::calls::Script;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::Scratch;
     use std::time::Duration;
 
     fn kept_in(dir: &Path) -> Kept {
@@ -394,7 +394,7 @@ mod tests {
     }
 
     fn a(w: &[&str]) -> Vec<String> {
-        crate::call::strs(w)
+        fleet_base::call::strs(w)
     }
 
     #[test]

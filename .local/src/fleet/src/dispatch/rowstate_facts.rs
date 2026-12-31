@@ -8,12 +8,13 @@ use super::rowstate_contract::{Contract, Facts, Judged, Skip};
 use super::stalled::{id_of, linked, plan_wait, reads, walk, Id};
 use super::{covered, picks, sys, verbs};
 use crate::ask::list;
-use crate::call::say;
-use crate::clock;
-use crate::json::{self, field, Value};
 use crate::links_rules::gated_rows;
-use crate::{switches, var};
+use crate::switches;
 use agent_core::asks::Scope;
+use fleet_base::call::say;
+use fleet_base::clock;
+use fleet_base::json::{self, field, Value};
+use fleet_base::var;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
 

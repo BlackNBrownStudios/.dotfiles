@@ -4,7 +4,7 @@
 use super::super::tests::{checkout, scripted, TREE};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const NONE: &str = "no checks reported on the 'x' branch\n";
 /// The outage read a land that would refuse none asks before it refuses (outage_wait); "" is no incident.

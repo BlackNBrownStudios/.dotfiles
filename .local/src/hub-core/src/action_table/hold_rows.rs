@@ -14,7 +14,7 @@ pub(super) const REASON: Param = opt("reason", Kind::Text);
 const USD: Param = req("usd", Kind::Number);
 
 /// The `agent-ask batch --take` the briefing offers: each pending ask of the day's batch answered
-/// with its recommendation, as the one reply the human gives.
+/// with its recommendation, as the one reply the human gives; an approval or a cut is answered by name.
 fn batch_take() -> Def {
     Def {
         name: "batch-take",

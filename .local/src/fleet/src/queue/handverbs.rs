@@ -663,7 +663,7 @@ mod tests {
 
     #[test]
     fn a_handoff_note_lives_under_home_and_has_words() {
-        let s = crate::test_util::Scratch::new("handoff-note");
+        let s = fleet_base::test_util::Scratch::new("handoff-note");
         let home = s.0.join("home");
         std::fs::create_dir_all(&home).unwrap();
         let (h, out) = (home.to_string_lossy(), s.0.join("out.md"));
@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn a_closed_session_starts_only_the_queued_items_it_handed_off_last() {
-        let d = crate::test_util::Scratch::new("handoff-start");
+        let d = fleet_base::test_util::Scratch::new("handoff-start");
         for (slug, state, end, sessions) in [
             ("go", "queued", "handoff", "older sid-1"),
             ("rq", "queued", "limit", "older sid-1"),
@@ -744,7 +744,7 @@ mod tests {
         ] {
             let f = d.0.join(format!("{state}/20261230T100000-{slug}.md"));
             let head = format!("slug: {slug}\nend_reason: {end}\nsessions: {sessions}\n---\nx\n");
-            crate::test_util::write(&f, &head);
+            fleet_base::test_util::write(&f, &head);
         }
         let slugs = |sid: &str| -> Vec<String> {
             let items = handed_off(&d.0, sid);

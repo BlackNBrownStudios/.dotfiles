@@ -17,7 +17,6 @@ Usage:
   agentctl enable <name>         Set its runner.<name>.ENABLED setting to yes and reload (arms its timer); refused while a hold names it
   agentctl disable <name>        Set it to no and reload (survives reload; the conf stays untouched)
   agentctl enabled <name>        Exit 0 when it is on, else 1 naming the switch (the unit's start check)
-  agentctl stage-free <name>     Exit 0 unless the flow stage its conf names (STAGE=) is held (the unit's start check)
   agentctl catch-up              Start each runner whose last start a runners hold skipped, once none stands (runners-catch-up.path)
   agentctl liveness [--peek]     Exit 1 naming each runner not running at its times (the fleet-liveness probe); --peek shows each fault at once and counts no pass
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)

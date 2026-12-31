@@ -4,7 +4,7 @@
 //! still and what holds it.
 
 use super::flow::hm;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// One epic's line.
 fn epic_line(e: &Value) -> String {

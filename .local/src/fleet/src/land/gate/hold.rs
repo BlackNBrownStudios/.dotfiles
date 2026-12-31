@@ -75,7 +75,7 @@ pub fn gate(c: &Ctx) -> Gate {
     }
     if !scopes
         .lines()
-        .any(|l| crate::field(l, 1).eq_ignore_ascii_case(&name))
+        .any(|l| fleet_base::field(l, 1).eq_ignore_ascii_case(&name))
     {
         return Ok(());
     }

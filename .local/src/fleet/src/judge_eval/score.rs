@@ -3,8 +3,8 @@
 //! `round`) and its key order, so `--json` reads as it did. The standard, each lane's truth and the
 //! formulas: ~/.local/src/docs/judges.md.
 
-use crate::json::{field as s, group_by, n, num_or_null as opt, sort_by, text as st, Value};
 use crate::text::is_space;
+use fleet_base::json::{field as s, group_by, n, num_or_null as opt, sort_by, text as st, Value};
 use std::cmp::Ordering::Equal;
 use std::collections::{BTreeMap, HashMap};
 
@@ -110,7 +110,9 @@ pub(super) fn least(it: impl IntoIterator<Item = f64>) -> Option<f64> {
 
 /// fmt.sh's JQ_EPOCH `epoch` on a value: null for null, "" or any non-string.
 fn epoch(v: &Value) -> Option<f64> {
-    v.as_str().and_then(crate::clock::epoch).map(|e| e as f64)
+    v.as_str()
+        .and_then(fleet_base::clock::epoch)
+        .map(|e| e as f64)
 }
 
 /// `pct($a; $b)`: a percent to one decimal, null when `b` is 0.
@@ -908,7 +910,7 @@ impl<'p> Build<'p> {
             "dispatch-queue" => vec!["*".into()],
             _ => Vec::new(),
         };
-        let (lb, truth) = truth(sc, crate::json::num(p.settle / 3600.0));
+        let (lb, truth) = truth(sc, fleet_base::json::num(p.settle / 3600.0));
         let mut total = self.stats(&mine);
         total.put(tern(sc == "review-fixed", "kappa", "recall"), Value::Null);
         // What the human reads rather than a score, so every prompt counts: a policy change must
@@ -917,7 +919,7 @@ impl<'p> Build<'p> {
             v.at("e").as_f64().unwrap_or(0.0) >= p.now - 7.0 * 86400.0
         });
         let wk = self.stats(&week);
-        let sha = crate::json::texts(self.shas.at(ag)).join(" ");
+        let sha = fleet_base::json::texts(self.shas.at(ag)).join(" ");
         let mut o = Value::obj(vec![
             ("agent", st(ag)),
             ("prompt_sha", st(&sha)),
@@ -978,7 +980,7 @@ impl<'p> Build<'p> {
     /// AGENT_ASK_LIVE_BAR rows; `lb` the word after the percent.
     fn score_7d(&self, wk: &Value, sc: &str, lb: Option<&str>) -> Value {
         let [tp, fp, pend] = ["tp", "fp", "pending"].map(|k| wk.at(k).f());
-        let (nn, num) = (tp + fp, crate::json::num);
+        let (nn, num) = (tp + fp, fleet_base::json::num);
         let (bar, few, prec) = (num(self.p.bar), nn < self.p.bar, wk.at("precision").clone());
         let short = tern(few, format!("; a percent at {bar} rows"), String::new());
         let pc = prec.as_f64().map_or("null".into(), |x| num(x.round()));
@@ -1041,7 +1043,7 @@ mod tests {
     use super::*;
 
     fn ev(json: &str) -> Value {
-        crate::json::parse(json).unwrap()
+        fleet_base::json::parse(json).unwrap()
     }
 
     #[test]

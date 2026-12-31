@@ -17,11 +17,11 @@
 //! Why: deskslim-1 rebooted at 09:04 on 2026-12-02 and cut every job on it; the reds read "lost
 //! communication" and nothing named the machine or the reboot (ar-7471).
 
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use agent_core::fmt::dur_secs;
 use agent_core::prom;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::process::Command;
 
 const DEFAULT_RE: &str = "lost communication with the server|runner has received a shutdown signal";
@@ -35,7 +35,7 @@ const BOOT_SERIES: &str = "node_boot_time_seconds * on (instance) group_left (ho
 fn gh_api(path: &str, extra: &[&str]) -> Option<String> {
     let mut cmd = Command::new("gh");
     cmd.arg("api").arg(path).args(extra);
-    let out = crate::output(&mut cmd).ok()?;
+    let out = fleet_base::output(&mut cmd).ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())

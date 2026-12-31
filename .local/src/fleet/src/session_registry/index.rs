@@ -37,7 +37,7 @@ fn cards(recall: &str, args: &[&str], out: &Path) -> bool {
     };
     let mut cmd = Command::new(recall);
     cmd.arg("cards").args(args).stdout(f).stderr(Stdio::null());
-    crate::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
 }
 
 /// Build the index whole (`rebuild`, or none yet), else card only what changed since its newest
@@ -92,7 +92,7 @@ pub(crate) fn index(env: &Env, rebuild: bool, quiet: bool) -> i32 {
 fn refresh(recall: &str, old: &str, tmp: &Path, file: &Path) -> Option<usize> {
     let floor = old
         .lines()
-        .map(|l| crate::field(l, 3))
+        .map(|l| fleet_base::field(l, 3))
         .filter(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()))
         .filter_map(|m| m.parse::<u64>().ok())
         .max()
@@ -107,7 +107,7 @@ fn refresh(recall: &str, old: &str, tmp: &Path, file: &Path) -> Option<usize> {
         let mut seen = HashSet::new();
         let mut merged = String::new();
         for l in fresh.lines().chain(old.lines()) {
-            if seen.insert(crate::field(l, 0).to_string()) {
+            if seen.insert(fleet_base::field(l, 0).to_string()) {
                 merged.push_str(l);
                 merged.push('\n');
             }
@@ -133,7 +133,7 @@ fn index_rows(env: &Env, cached: bool) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let mut rows: Vec<String> = text.lines().map(str::to_string).collect();
     let mtime = |l: &str| -> i64 {
-        let d: String = crate::field(l, 3)
+        let d: String = fleet_base::field(l, 3)
             .chars()
             .take_while(char::is_ascii_digit)
             .collect();
@@ -155,7 +155,7 @@ fn filter(env: &Env, cached: bool, all: bool, q: &str) -> Vec<(String, String)> 
     };
     let mut out = Vec::new();
     for l in &rows {
-        let f = |i: usize| crate::field(l, i);
+        let f = |i: usize| fleet_base::field(l, i);
         let kind = f(12);
         if !all && !kind.is_empty() && kind != "hand" {
             continue;
@@ -238,7 +238,7 @@ pub(crate) fn search(env: &Env, args: &[String]) -> i32 {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let _ = crate::status(&mut cmd);
+        let _ = fleet_base::status(&mut cmd);
     }
     let rows = filter(env, true, all, &q);
     let fzf_args = window_args(&crate::quoted(&me), &q, all);
@@ -308,7 +308,7 @@ fn window_args(me_q: &str, q: &str, all: bool) -> Vec<String> {
 fn pick(args: &[String], body: &str) -> String {
     let mut cmd = Command::new("fzf");
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped());
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
         return String::new();
     };
     if let Some(mut stdin) = child.stdin.take() {
@@ -323,7 +323,7 @@ fn pick(args: &[String], body: &str) -> String {
         .map(|o| o.stdout)
         .unwrap_or_default();
     let out = String::from_utf8_lossy(&out);
-    crate::field(out.lines().next().unwrap_or(""), 0).to_string()
+    fleet_base::field(out.lines().next().unwrap_or(""), 0).to_string()
 }
 
 /// `--pick`: an fzf picker over every registry's rows; the full id, empty for none. Err when fzf

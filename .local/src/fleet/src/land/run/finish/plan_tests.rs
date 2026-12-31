@@ -8,8 +8,8 @@ use super::super::tests::scripted;
 use super::super::Land;
 use crate::land::gate::item::last_phase_rows;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 
 const TICK: &str = "agent-queue plan-tick";
 pub(super) const CLOSE: &str = "agent-queue close-merged";
@@ -29,7 +29,7 @@ fn plan(s: &Scratch, name: &str, text: &str) -> String {
 pub(super) fn landed(c: &Script, item: &str, it: &str, plan: &str, phase: &str) -> Land {
     let mut l = scripted(c, "");
     l.c.item = item.into();
-    l.c.it = crate::json::parse(it).unwrap();
+    l.c.it = fleet_base::json::parse(it).unwrap();
     (l.c.plan, l.c.phase) = (plan.into(), phase.into());
     l.c.pr_ref = "o/r#42".into();
     l.oid = OID.into();
