@@ -203,8 +203,8 @@ impl Land {
             .filter(|r| slug(r) || r.split_once('/').is_some_and(|(_, bare)| slug(bare)))
             .filter(|r| {
                 named.is_empty()
-                    || *r == named
-                    || r.split_once('/').is_some_and(|(_, bare)| bare == named)
+                    || r.split_once('/')
+                        .is_some_and(|(_, bare)| bare.eq_ignore_ascii_case(named))
             })
             .collect();
         hits.sort_by_key(|r| r.to_lowercase());

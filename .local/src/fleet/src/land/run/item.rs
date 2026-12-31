@@ -21,6 +21,9 @@ pub(super) fn split_ref(r: &str) -> Option<(&str, &str)> {
         && !name.contains(['/', '#'])
         && owner.split('/').all(|p| !p.is_empty())
         && owner.matches('/').count() <= 1
+        && owner
+            .split_once('/')
+            .is_none_or(|(host, _)| host.contains('.'))
         && n.parse::<u64>().is_ok();
     ok.then_some((repo, n))
 }

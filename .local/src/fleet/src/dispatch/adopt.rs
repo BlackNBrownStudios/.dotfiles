@@ -556,10 +556,8 @@ fn recheck(watches: &str) {
 /// adopt-prs files for PR <N> of <owner>/<repo>, one per PR. Past 40 (agent-queue's slug cut) the
 /// name is cut and a hash of the repo keeps two repos apart, the number whole at the end.
 pub fn pr_item_slug(repo: &str, n: &str) -> String {
-    let repo = repo
-        .split_once('/')
-        .filter(|(_, r)| r.contains('/'))
-        .map_or(repo, |(_, r)| r);
+    let repo = agent_core::forge::remote::url_repo(repo);
+    let repo = repo.as_str();
     let (owner, name) = repo.split_once('/').unwrap_or((repo, repo));
     let mut s = String::new();
     for ch in format!("pr-{owner}-{name}-{n}")
