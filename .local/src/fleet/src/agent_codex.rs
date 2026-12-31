@@ -94,8 +94,8 @@ fn item_row(item: &str) -> Option<Value> {
 
 /// `git ARGS` with its output shown, whether it succeeded.
 fn git_ok(args: &[&str]) -> bool {
-    let mut c = Command::new("git");
-    c.args(args).stdin(Stdio::null());
+    let mut c = agent_core::forge::remote::git_cmd("", args);
+    c.stdin(Stdio::null());
     fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 

@@ -475,7 +475,7 @@ fn vacated_in(panel: &str, panes: &mut dyn FnMut(&str) -> String) -> String {
 pub fn store_tops(stores: &[String]) -> String {
     let mut out = String::from(":");
     for s in stores.iter().filter(|s| !s.is_empty()) {
-        let top = stdout_of(Command::new("git").args(["-C", s, "rev-parse", "--show-toplevel"]));
+        let top = agent_core::forge::remote::git(s, &["rev-parse", "--show-toplevel"]);
         let real = fs::canonicalize(s).ok();
         if let Some(top) = top.filter(|t| real.is_some_and(|r| r.as_os_str() == t.as_str())) {
             out.push_str(&top);
@@ -760,7 +760,11 @@ mod tests {
         let s = Scratch::new("facts-tops");
         let (repo, inner) = (s.0.join("store"), s.0.join("store/sub"));
         fs::create_dir_all(&inner).unwrap();
-        fleet_base::status(Command::new("git").args(["init", "-q"]).arg(&repo)).unwrap();
+        fleet_base::status(&mut agent_core::forge::remote::git_cmd(
+            &repo,
+            &["init", "-q"],
+        ))
+        .unwrap();
         let r = repo.to_str().unwrap().to_string();
         assert_eq!(store_tops(&[r.clone(), String::new()]), format!(":{r}:"));
         assert_eq!(

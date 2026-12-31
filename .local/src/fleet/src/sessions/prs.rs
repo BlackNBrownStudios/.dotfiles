@@ -54,7 +54,6 @@ pub fn merge_queued(key: &str, pr: &str) -> bool {
 mod tests {
     use super::*;
     use fleet_base::test_util::{write, Scratch};
-    use std::process::Command;
 
     fn key(s: &Scratch) -> String {
         s.0.join("repo_origin").display().to_string()
@@ -75,11 +74,11 @@ mod tests {
         let d = s.0.display().to_string();
         let g = |a: &[&str]| {
             let o = fleet_base::output(
-                Command::new("git")
-                    .arg("-C")
-                    .arg(&d)
-                    .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                    .args(a),
+                agent_core::forge::remote::git_cmd(
+                    &d,
+                    &["-c", "user.name=t", "-c", "user.email=t@t"],
+                )
+                .args(a),
             )
             .unwrap();
             String::from_utf8(o.stdout).unwrap().trim().to_string()

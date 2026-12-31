@@ -626,9 +626,7 @@ struct Scratch {
 
 impl Scratch {
     fn git(&self) -> Command {
-        let mut c = Command::new("git");
-        c.args(["-C", &self.clone]);
-        c
+        remote::git_cmd(&self.clone, &[])
     }
 
     fn remove_worktree(&self) {
@@ -739,9 +737,8 @@ fn merged(s: &Scratch, job: &Job) -> Result<(), String> {
             .arg(&s.dir)
             .arg(job.base_sha),
     )?;
-    let mut merge = Command::new("git");
+    let mut merge = remote::git_cmd("", &["-c", "user.name=agent-land"]);
     merge.current_dir(&s.dir);
-    merge.args(["-c", "user.name=agent-land"]);
     merge.args(["-c", "user.email=agent-land@localhost"]);
     merge.args(["merge", "-q", "--no-ff", "--no-edit", job.head]);
     if !step(&mut merge) {

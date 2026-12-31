@@ -280,7 +280,6 @@ pub(crate) fn watch_wait_text(
 mod tests {
     use super::*;
     use crate::claude_end::End;
-    use std::process::Command;
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("stops-{name}-{}", std::process::id()));
@@ -549,8 +548,11 @@ mod tests {
     /// `git init` of `dir`, its toplevel as git prints it.
     fn git_init(dir: &Path) -> String {
         std::fs::create_dir_all(dir).unwrap();
-        let ok = fleet_base::status(Command::new("git").args(["init", "-q"]).arg(dir))
-            .is_ok_and(|s| s.success());
+        let ok = fleet_base::status(&mut agent_core::forge::remote::git_cmd(
+            dir,
+            &["init", "-q"],
+        ))
+        .is_ok_and(|s| s.success());
         assert!(ok, "git init {}", dir.display());
         crate::sessions::waits::top_of(&dir.to_string_lossy()).unwrap()
     }
@@ -701,10 +703,7 @@ mod tests {
     /// git in `dir` as a test user, file-protocol submodules allowed.
     fn sh(dir: &Path, args: &[&str]) {
         let ok = fleet_base::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+            agent_core::forge::remote::git_cmd(dir, &["-c", "user.email=t@t", "-c", "user.name=t"])
                 .args([
                     "-c",
                     "commit.gpgsign=false",

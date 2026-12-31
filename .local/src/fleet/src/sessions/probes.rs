@@ -565,7 +565,7 @@ mod tests {
     }
 
     fn git_init(dir: &std::path::Path, origin: Option<&str>) {
-        let git = |a: &[&str]| fleet_base::status(Command::new("git").arg("-C").arg(dir).args(a));
+        let git = |a: &[&str]| fleet_base::status(&mut agent_core::forge::remote::git_cmd(dir, a));
         git(&["init", "-q"]).unwrap();
         if let Some(o) = origin {
             git(&["remote", "add", "origin", o]).unwrap();

@@ -160,8 +160,8 @@ impl Fetch<'_> {
     /// Make the mirror `m` if it is missing, then fetch `url`'s tip into it.
     fn one(&mut self, name: &str, url: &str, m: &Path) -> Result<(), i32> {
         if !m.is_dir() {
-            let mut init = Command::new("git");
-            init.args(["init", "-q", "--bare"]).arg(m);
+            let mut init = agent_core::forge::remote::git_cmd("", &["init", "-q", "--bare"]);
+            init.arg(m);
             if run_into(&mut init, self.err, None) != 0 {
                 return Err(2);
             }

@@ -188,6 +188,7 @@ pub fn board_feed(cache: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use agent_core::forge::remote::git_cmd;
     use fleet_base::test_util::Scratch;
 
     pub(crate) fn pass<'a>(cache: &'a str, sync: &'a str) -> Pass<'a> {
@@ -224,9 +225,8 @@ pub(crate) mod tests {
     /// A git checkout at `dir/name` whose origin is `origin`.
     pub(crate) fn clone_of(dir: &Path, name: &str, origin: &str) -> String {
         let g = dir.join(name).to_string_lossy().into_owned();
-        assert!(fleet_base::status(Command::new("git").args(["init", "-q", &g])).is_ok());
-        let add = ["-C", &g, "remote", "add", "origin", origin];
-        assert!(fleet_base::status(Command::new("git").args(add)).is_ok());
+        assert!(fleet_base::status(&mut git_cmd("", &["init", "-q", &g])).is_ok());
+        assert!(fleet_base::status(&mut git_cmd(&g, &["remote", "add", "origin", origin])).is_ok());
         g
     }
 
@@ -330,15 +330,11 @@ pub(crate) mod tests {
         let gh = &s.0.join("gh");
         std::fs::create_dir_all(gh).unwrap();
         let g = gh.to_string_lossy().into_owned();
-        assert!(fleet_base::status(Command::new("git").args(["init", "-q", &g])).is_ok());
-        assert!(fleet_base::status(Command::new("git").args([
-            "-C",
+        assert!(fleet_base::status(&mut git_cmd("", &["init", "-q", &g])).is_ok());
+        assert!(fleet_base::status(&mut git_cmd(
             &g,
-            "remote",
-            "add",
-            "origin",
-            "git@github.com:o/r.git"
-        ]))
+            &["remote", "add", "origin", "git@github.com:o/r.git"]
+        ))
         .is_ok());
         store_fill(&p, "o/r", &key, &g);
         assert!(Path::new(&format!("{key}.failed")).exists());
@@ -358,14 +354,11 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&wt).unwrap();
         let w = wt.to_string_lossy().into_owned();
         let origin = |url: &str| {
-            assert!(fleet_base::status(Command::new("git").args(["init", "-q", &w])).is_ok());
-            let _ = fleet_base::status(
-                Command::new("git").args(["-C", &w, "remote", "remove", "origin"]),
+            assert!(fleet_base::status(&mut git_cmd("", &["init", "-q", &w])).is_ok());
+            let _ = fleet_base::status(&mut git_cmd(&w, &["remote", "remove", "origin"]));
+            assert!(
+                fleet_base::status(&mut git_cmd(&w, &["remote", "add", "origin", url])).is_ok()
             );
-            assert!(fleet_base::status(
-                Command::new("git").args(["-C", &w, "remote", "add", "origin", url])
-            )
-            .is_ok());
         };
         origin("ssh://git@forge-primary.example.lan:2222/o/.agent.git");
         assert_eq!(store_fill(&p, "o/.agent", &key, &w), "");

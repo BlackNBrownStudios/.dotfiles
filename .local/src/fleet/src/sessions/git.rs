@@ -247,10 +247,7 @@ pub(crate) mod tests {
     /// `git -C dir <args>` as a test user with no global config, which must succeed.
     pub(crate) fn sh(dir: &Path, args: &[&str]) {
         let ok = fleet_base::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+            agent_core::forge::remote::git_cmd(dir, &["-c", "user.email=t@t", "-c", "user.name=t"])
                 .args(["-c", "protocol.file.allow=always"])
                 .args(args)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -509,7 +506,7 @@ pub(crate) mod tests {
     fn init(dir: &Path, origin: &str) {
         let run = |a: &[&str]| {
             assert!(
-                fleet_base::output(Command::new("git").arg("-C").arg(dir).args(a))
+                fleet_base::output(&mut agent_core::forge::remote::git_cmd(dir, a))
                     .unwrap()
                     .status
                     .success()
@@ -534,14 +531,15 @@ pub(crate) mod tests {
             repo_slug(ab, c).as_deref(),
             Some("git_github_com_o_r_1_git")
         );
-        let set = fleet_base::status(Command::new("git").args([
-            "-C",
+        let set = fleet_base::status(&mut agent_core::forge::remote::git_cmd(
             ab,
-            "remote",
-            "set-url",
-            "origin",
-            "git@github.com:o/changed.git",
-        ]))
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com:o/changed.git",
+            ],
+        ))
         .unwrap();
         assert!(set.success());
         assert_eq!(

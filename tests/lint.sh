@@ -663,12 +663,38 @@ rule_built_copy() {
   fi
 }
 
+# RULE 20: a tool's Rust builds no git command of its own. agent_core::forge::remote::git_cmd (and git, git_via,
+# git_result over it) is the one git client, and agent_core::git_fixture the one a test's throwaway repo uses; about 80
+# hand-built `Command::new("git")` calls with their own private helpers grew in fleet, hub-core and notes-cli before
+# (P9 and P11 of epic ar-12361). project-map keeps its one test helper, since agent-core depends on it. An argv a
+# fleet runner runs (`["git", "-C", dir, ...]` under timeout or creds) is the runner's words, not a built command. The
+# planted lines are the controls.
+rule_raw_git() {
+  local rg_re='Command::new\([[:space:]]*"git"' rg_hits
+  if ! grep -qE "$rg_re" <<<'    let mut c = std::process::Command::new("git");' ||
+    ! grep -qE "$rg_re" <<<'        Command::new( "git").args(["status"])'; then
+    echo "house-rules: FAILED - the raw-git match missed its planted line (tests/lint.sh rule 20 is broken)" >&2
+    rc=1
+  elif grep -E "$rg_re" <<<$'    let c = git_cmd(dir, &["status"]);\n    Command::new("gitleaks");\n    Command::new(git_bin)'; then
+    echo "house-rules: FAILED - the raw-git match took a planted good line (tests/lint.sh rule 20 is broken)" >&2
+    rc=1
+  elif rg_hits=$(git grep -nE "$rg_re" -- '*.rs' ':!.local/src/agent-core/src/forge/remote.rs' \
+    ':!.local/src/agent-core/src/git_fixture.rs' ':!.local/src/project-map/src/lib.rs'); then
+    echo "house-rules: FAILED - Rust builds its own git command:" >&2
+    printf '%s\n' "$rg_hits" | sed 's/^/  /' >&2
+    echo "  Build it with agent_core::forge::remote::git_cmd (or call git, git_result or git_via); a test repo uses agent_core::git_fixture. See tests/lint.sh rule 20." >&2
+    rc=1
+  else
+    echo "house-rules: no Rust builds its own git command"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
-rules dispatch-dir redirect-order fork-loop built-copy
+rules dispatch-dir redirect-order fork-loop built-copy raw-git
 py_rules dead-code port-ratchet old-names layers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))

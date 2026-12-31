@@ -154,14 +154,10 @@ fn empty_objects(objects: &Path) -> Vec<PathBuf> {
 
 /// None when `repo` is intact, else the line saying why.
 fn check(repo: &str) -> Option<String> {
-    let mut cmd = Command::new("git");
-    cmd.args([
-        "-C",
+    let mut cmd = agent_core::forge::remote::git_cmd(
         repo,
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-    ]);
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
     let out = match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => o,
         Ok(o) => {

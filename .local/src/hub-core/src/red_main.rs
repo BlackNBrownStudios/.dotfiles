@@ -118,10 +118,9 @@ pub fn gone_files(name_status: &str) -> BTreeSet<String> {
 /// The files the base `tip` (`origin/main`) deleted or renamed since `sha`, by git in the checkout
 /// `dir`; empty when git cannot say (a sha this clone lacks), so the red stays.
 pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
+    agent_core::forge::remote::git_cmd(
+        dir,
+        &[
             "diff",
             "--name-status",
             "-M",
@@ -129,13 +128,14 @@ pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
             sha,
             tip,
             "--",
-        ])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| gone_files(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default()
+        ],
+    )
+    .stderr(std::process::Stdio::null())
+    .output()
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| gone_files(&String::from_utf8_lossy(&o.stdout)))
+    .unwrap_or_default()
 }
 
 /// One test's failures on one base sha: PR -> its first and last failing start.
@@ -634,24 +634,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("red-main-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("t")).unwrap();
-        let git = |args: &[&str]| {
-            let o = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&dir)
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-            String::from_utf8_lossy(&o.stdout).trim().to_string()
-        };
+        let git = |args: &[&str]| agent_core::git_fixture::git(&dir, args);
         git(&["init", "-q"]);
         for (f, text) in [
             ("t/a.bats", "a\n"),

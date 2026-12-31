@@ -346,8 +346,7 @@ pub fn text(cfg: &Cfg) -> Option<String> {
         }
     }
     let out = fleet_base::output(
-        Command::new("git")
-            .args(["-C", &hc, "show", &format!("{rf}:ansible/inventory.yml")])
+        agent_core::forge::remote::git_cmd(&hc, &["show", &format!("{rf}:ansible/inventory.yml")])
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     )

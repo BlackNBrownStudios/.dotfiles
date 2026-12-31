@@ -216,10 +216,9 @@ pub(super) fn cut(t: &Template, o: &mut Opts, m: &Value, cut: &mut Cut) -> Resul
     match t {
         Template::Git { url, dir } => {
             cut.created = Some(dir.clone());
-            let mut c = Command::new("git");
-            c.args(["clone", "-q", "--depth", "1", "--"])
-                .arg(url)
-                .arg(dir);
+            let mut c =
+                agent_core::forge::remote::git_cmd("", &["clone", "-q", "--depth", "1", "--"]);
+            c.arg(url).arg(dir);
             if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
                 return Err(format!("--scaffold: could not clone {url}"));
             }

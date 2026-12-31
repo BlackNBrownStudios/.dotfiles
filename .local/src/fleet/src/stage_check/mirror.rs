@@ -74,7 +74,10 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
             .is_ok_and(|s| s.success())
     };
     if !Path::new(&format!("{m}/HEAD")).is_file()
-        && !quiet(Command::new("git").args(["init", "-q", "--bare", m]))
+        && !quiet(&mut agent_core::forge::remote::git_cmd(
+            "",
+            &["init", "-q", "--bare", m],
+        ))
     {
         return false;
     }

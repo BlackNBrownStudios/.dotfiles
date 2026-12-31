@@ -25,7 +25,7 @@ use fleet_base::clock;
 use fleet_base::json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The `judged_by` of the run type a trainee's run is (run-types.json).
 const JUDGE: &str = "trainee-review";
@@ -311,9 +311,8 @@ fn save_diff(base: &str, patch: &Path) -> bool {
     let Ok(out) = std::fs::File::create(patch) else {
         return false;
     };
-    let mut cmd = Command::new("git");
-    cmd.args(["diff", "--cached", "--binary", base])
-        .stdout(Stdio::from(out));
+    let mut cmd = agent_core::forge::remote::git_cmd("", &["diff", "--cached", "--binary", base]);
+    cmd.stdout(Stdio::from(out));
     fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
 }
 

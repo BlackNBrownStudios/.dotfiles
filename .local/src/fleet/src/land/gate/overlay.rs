@@ -677,7 +677,7 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     }
     let ask: String = pairs.iter().map(|(p, _)| format!("{rev}:{p}\n")).collect();
     let (rc, out, err) = super::ctx::piped(
-        Command::new("git").args(["-C", dir, "cat-file", "--batch-check=%(objectname)"]),
+        &mut agent_core::forge::remote::git_cmd(dir, &["cat-file", "--batch-check=%(objectname)"]),
         &ask,
     );
     if rc != 0 {
@@ -812,8 +812,10 @@ fn merged(
     if git(&["-C", dir, "merge-base", "--is-ancestor", base, head]).is_ok() {
         return Ok(head.to_string());
     }
-    let (rc, out, err) =
-        run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", head, base]));
+    let (rc, out, err) = run(&mut agent_core::forge::remote::git_cmd(
+        dir,
+        &["merge-tree", "--write-tree", head, base],
+    ));
     if rc == 1 {
         // gate: al-overlay-gate
         return die(format!("overlay: {what} conflicts with {onto} at {}, so the tree it lands cannot be checked against private main; {fix}", cut(base)));
