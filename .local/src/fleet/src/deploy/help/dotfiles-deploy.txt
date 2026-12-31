@@ -107,6 +107,14 @@ INTERFACE
   dotfiles-deploy --only <dir>  with any of the above, repeatable: only findings at or under
                              <dir> (relative to $HOME), or the fold above it, e.g. one fold
                              while its app is closed.
+  dotfiles-deploy link <link> <source>
+                             replace <link> with the relative link stow writes to <source>
+                             (theme-switch's generated files); runs on a work machine too.
+  dotfiles-deploy stop-gone <path>...
+                             stop each user timer or path unit (<path> under $HOME) whose
+                             file is gone and that still runs, before a daemon-reload fails
+                             it, and note it so dotfiles-autopull starts it once the file is
+                             back (the post-merge hook; --apply does it before a prune).
 
 Exit codes:  0 clean   1 work to do / did not converge   2 refused (see below)
 
