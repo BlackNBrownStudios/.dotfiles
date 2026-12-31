@@ -38,10 +38,9 @@ use crate::dispatch_constants::{
     WORKER_PULL_SECS,
 };
 use crate::json::{self, Value};
-use crate::runtypes::RunTypes;
 use agent_core::files::{flock_within, Mode};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 /// The PR reads a reap runs at once (queued_merged, partial::snap). One at a time, about 0.7 s each, the reads of 53

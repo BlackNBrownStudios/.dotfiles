@@ -15,6 +15,7 @@ use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::runtypes::{check::check, RunTypes};
 use std::env::{set_var, var_os};
 use std::ffi::OsStr;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -108,7 +109,9 @@ pub(super) fn head() -> Result<Head, String> {
     }
     let max_load = conf.max_load()?;
     tier3()?;
-    default_env("DISPATCH_HUMAN_RULES", HUMAN_RULES);
+    if crate::env_set("DISPATCH_HUMAN_RULES").is_none() {
+        set_var("DISPATCH_HUMAN_RULES", HUMAN_RULES);
+    }
     default_env("LAB_STAGES", crate::stage_check::ladder_text());
     set_var("VERDICTS", sys::dir().join("verdicts.jsonl"));
     set_var("UNATTENDED_TIER_CEILING", TIER_CEILING);
@@ -296,20 +299,28 @@ impl Guards {
 
     fn open() -> Guards {
         let tmp = PathBuf::from(crate::var_or("TMPDIR", "/tmp"));
+        // Only a dir this user owns is swept or used: a guessed name made by another user is left alone.
+        let me = std::fs::metadata("/proc/self").map_or(u32::MAX, |m| m.uid());
         for e in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let gone = name
                 .strip_prefix(Self::PREFIX)
                 .and_then(|pid| pid.parse::<u32>().ok())
-                .is_some_and(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+                .is_some_and(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists())
+                && e.metadata().is_ok_and(|m| m.is_dir() && m.uid() == me);
             if gone {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }
         let scratch = tmp.join(format!("{}{}", Self::PREFIX, std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
-        // No scratch made: each read runs live, as the bash entry's `SCRATCH=''` did.
-        let made = std::fs::create_dir_all(&scratch).is_ok();
+        if std::fs::symlink_metadata(&scratch).is_ok_and(|m| m.uid() == me && m.is_dir()) {
+            let _ = std::fs::remove_dir_all(&scratch);
+        }
+        // No scratch made (or one another user holds): each read runs live, as the bash entry's `SCRATCH=''` did.
+        let made = std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&scratch)
+            .is_ok();
         Guards {
             scratch: if made { scratch } else { PathBuf::new() },
             wedged: None,
@@ -498,7 +509,8 @@ pub fn headroom_verb(args: &[String]) -> i32 {
         return hop::holder_hop("headroom", args);
     }
     let guards = Guards::open();
-    let kept = crate::env_set("DISPATCH_KEPT_MIN").unwrap_or_else(|| PASS_STALE_MIN.to_string());
+    let kept =
+        crate::env_set("DISPATCH_KEPT_MIN").unwrap_or_else(|| super::hosts::KEPT_MIN.to_string());
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match pass_or_say(&head, &guards) {
         Ok(pass) => failed(passentry::headroom(pass, &kept, &words)),
@@ -522,7 +534,6 @@ pub fn trainee_pool_verb(args: &[String]) -> i32 {
 
 /// How old a pass's headroom may be and still answer (kept_read): three passes of the dispatch timer, so one missed
 /// pass is no gap. DISPATCH_KEPT_MIN overrides it; 0 reads now.
-const PASS_STALE_MIN: u32 = 45; // mechanism: three passes of the dispatch timer
 
 stub! {
 /// lib/row-facts.sh:81 `cmd_candidates`, a verb the bash entry runs.
