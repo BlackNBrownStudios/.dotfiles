@@ -116,7 +116,7 @@ make_unfillable_submodule() {
   run agent-core wt next-slot platform "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
-  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
+  run agent-core wt prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
   assert_success
   assert_equal "$(git -C "$MAIN" rev-parse agent-3)" "$only_copy"
   git -C "$MAIN" rev-parse --verify --quiet agent-1 >/dev/null || fail "the cut touched a leftover branch"
@@ -128,7 +128,7 @@ make_unfillable_submodule() {
   # (dotfiles #1546, #1579). The negative control is the stale remote head itself.
   make_repo
   git -C "$MAIN" push --quiet origin main:agent-1
-  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
+  run agent-core wt prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
   assert_success
   first=$(git -C "$WT_ROOT/platform-agent-1" branch --show-current)
   [[ "$first" =~ ^agent-1-[0-9]{6}-[0-9]{6}$ ]] || fail "unexpected branch name: $first"
@@ -495,9 +495,9 @@ make_unfilled_submodule() {
   assert_output "my lib${PANEL_TAB}ext/my lib"
 }
 
-@test "wt_prepare stops on an empty submodule, so no session starts" {
+@test "wt prepare stops on an empty submodule, so no session starts" {
   make_unfillable_submodule
-  run wt_prepare "$MAIN" "$WT" 1 recycle
+  run agent-core wt prepare "$MAIN" "$WT" 1 recycle
   assert_failure
   refute_output --partial 'reusing idle'
 }
@@ -532,7 +532,7 @@ make_unfilled_submodule() {
   assert_equal "$GIT_CONFIG_COUNT" 1 # the rewrite stayed in the update's subshell
 }
 
-@test "wt_prepare fetches the trunk over the host's own credentials, scoped to the fetch (ar-3218)" {
+@test "wt prepare fetches the trunk over the host's own credentials, scoped to the fetch (ar-3218)" {
   # 2026-12-02: razer-laptop, the lease holder, ran wt on the workstation over ssh, where no agent
   # holds the GitHub key: every `fetch origin` failed with "Permission denied (publickey)" and the
   # session was cut off the stale local trunk. The origin URL here only the GitHub stub can rewrite.
@@ -543,19 +543,24 @@ make_unfilled_submodule() {
   tip=$(git -C "$ORIGIN" rev-parse main)
   git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
   export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
-  github_over_https() {
-    local n=${GIT_CONFIG_COUNT:-0}
-    export "GIT_CONFIG_KEY_$n=url.$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
-    export GIT_CONFIG_COUNT=$((n + 1))
-  }
-  so_forgejo_git_env() { :; }
-  gh_has_token() { true; }
-  before=${GIT_CONFIG_COUNT:-0}
-  wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
+  # prepare runs each network git as `forge-pr creds <cmd>` (host_creds; its own tests: origin_repo.bats). This
+  # stand-in rewrites a URL only it can, so the fetch and the cut work only through it, and logs each command.
+  mv "$SANDBOX/bin/forge-pr" "$SANDBOX/bin/forge-pr.real"
+  cat >"$SANDBOX/bin/forge-pr" <<STUB
+#!/usr/bin/env bash
+[ "\$1" = creds ] || exec "$SANDBOX/bin/forge-pr.real" "\$@"
+shift
+printf '%s\n' "\$1" >>"$SANDBOX/creds-calls"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$ORIGIN.insteadOf" GIT_CONFIG_VALUE_0=gh.invalid:o/repo.git
+[ "\$1" != repo_fetch ] || { shift; exec "$SANDBOX/bin/forge-pr.real" fetch "\$@"; }
+exec "\$@"
+STUB
+  chmod +x "$SANDBOX/bin/forge-pr"
+  agent-core wt prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
   run cat "$SANDBOX/err"
   refute_output --partial 'fetch failed'
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
-  assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the fetch's subshell
+  assert_equal "$(cat "$SANDBOX/creds-calls")" "$(printf 'repo_fetch\ngit')"
 }
 
 @test "a recycle in a partial clone fetches the blobs it lacks over the host's own credentials (ar-3218)" {
@@ -592,7 +597,7 @@ make_unfilled_submodule() {
   assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the switch's subshell
 }
 
-@test "wt_prepare refetches once after a ref-lock race, and a fetch that still fails names git's cause (ar-3220)" {
+@test "wt prepare refetches once after a ref-lock race, and a fetch that still fails names git's cause (ar-3220)" {
   # 2026-12-01 22:08: a session's own fetch moved origin/main while dispatch's wt ran its fetch in
   # the same repo: "cannot lock ref ... is at X but expected Y", and the session was cut off the
   # local trunk. The git stub loses the race on the first fetch only; the retry reads the new value.
@@ -601,8 +606,6 @@ make_unfilled_submodule() {
   git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
   git -C "$SANDBOX/other" push --quiet origin main
   tip=$(git -C "$ORIGIN" rev-parse main)
-  gh_has_token() { false; }
-  so_forgejo_git_env() { :; }
   mkdir -p "$SANDBOX/bin"
   REAL_GIT=$(command -v git)
   export REAL_GIT FETCH_LOG="$SANDBOX/fetches" FETCH_FAIL=race
@@ -618,7 +621,7 @@ exec "$REAL_GIT" "$@"
 STUB
   chmod +x "$SANDBOX/bin/git"
   export PATH="$SANDBOX/bin:$PATH"
-  wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
+  agent-core wt prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
   run cat "$SANDBOX/err"
   refute_output --partial 'fetch failed'
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
@@ -626,7 +629,7 @@ STUB
   # NEGATIVE CONTROL: any other failure is not retried, and the warning carries git's fatal: line
   rm -f "$SANDBOX/fetches"
   export FETCH_FAIL=fatal
-  wt_prepare "$MAIN" "$WT_ROOT/repo-agent-2" 2 fresh 2>"$SANDBOX/err"
+  agent-core wt prepare "$MAIN" "$WT_ROOT/repo-agent-2" 2 fresh 2>"$SANDBOX/err"
   run cat "$SANDBOX/err"
   assert_output --partial "fetch failed (fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid); cutting off the local trunk"
   assert_equal "$(wc -l <"$SANDBOX/fetches")" 1
@@ -699,7 +702,7 @@ STUB
   make_drifted_submodule
   git -C "$MAIN" config submodule.sub.url "$MAIN/.git/modules/sub"
   SLOT="$WT_ROOT/platform-agent-2"
-  run wt_prepare "$MAIN" "$SLOT" 2 fresh
+  run agent-core wt prepare "$MAIN" "$SLOT" 2 fresh
   assert_success
   run git -C "$MAIN" config --get submodule.sub.url
   assert_output "$SUBORIGIN"
@@ -907,7 +910,7 @@ EOF
   assert_output forgejo
 }
 
-@test "wt_prepare fetches the forge and cuts off its tip in a clone with no origin (ar-3218)" {
+@test "wt prepare fetches the forge and cuts off its tip in a clone with no origin (ar-3218)" {
   # razer-laptop's home-config clone has only a `forgejo` remote: `fetch origin` failed every
   # dispatch start there, and the cut went off a local master 414 commits behind the forge.
   FORGE="$SANDBOX/forge.git"
@@ -931,13 +934,13 @@ EOF
   git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
   git -C "$SANDBOX/other" push --quiet origin main
   tip=$(git -C "$FORGE" rev-parse main)
-  run wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh
+  run agent-core wt prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh
   assert_success
   refute_output --partial 'fetch failed'
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
 }
 
-@test "wt_prepare with a pinned commit cuts the branch from it, not the trunk; a commit the fetch does not bring is refused (ar-3852)" {
+@test "wt prepare with a pinned commit cuts the branch from it, not the trunk; a commit the fetch does not bring is refused (ar-3852)" {
   make_repo
   git -C "$MAIN" checkout --quiet -b pr-head
   git -C "$MAIN" commit --quiet --allow-empty -m "an open PR's work"
@@ -945,22 +948,22 @@ EOF
   git -C "$MAIN" push --quiet origin pr-head
   git -C "$MAIN" checkout --quiet main
   git -C "$MAIN" branch --quiet -D pr-head
-  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh "$pr_sha"
+  run agent-core wt prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh "$pr_sha"
   assert_success
   assert_equal "$(git -C "$WT_ROOT/platform-agent-1" rev-parse HEAD)" "$pr_sha"
   # NEGATIVE CONTROL: no pin, the same cut starts on the trunk.
-  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-2" 2 fresh
+  run agent-core wt prepare "$MAIN" "$WT_ROOT/platform-agent-2" 2 fresh
   assert_success
   assert_equal "$(git -C "$WT_ROOT/platform-agent-2" rev-parse HEAD)" "$(git -C "$MAIN" rev-parse origin/main)"
   # A pin that is no commit here fails the cut: it never falls back to the trunk.
-  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-3" 3 fresh 1111111111111111111111111111111111111111
+  run agent-core wt prepare "$MAIN" "$WT_ROOT/platform-agent-3" 3 fresh 1111111111111111111111111111111111111111
   assert_failure
   assert_output --partial "no commit in"
   [ ! -d "$WT_ROOT/platform-agent-3" ] || fail "cut a worktree off a commit that is not there"
 }
 
 # tests/vendor: a new tree gets the main checkout's bats
-@test "wt_prepare links tests/vendor to the main checkout's when the repo ignores it, and only then" {
+@test "wt prepare links tests/vendor to the main checkout's when the repo ignores it, and only then" {
   make_repo
   mkdir -p "$MAIN/tests/vendor/bats-core/bin"
   printf 'tests/vendor\n' > "$MAIN/.gitignore"
@@ -968,7 +971,7 @@ EOF
   git -C "$MAIN" add .gitignore tests/x.bats
   git -C "$MAIN" commit --quiet -m tests
   git -C "$MAIN" push --quiet origin main
-  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
+  run agent-core wt prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
   assert_success
   assert_equal "$(readlink "$WT_ROOT/platform-agent-1/tests/vendor")" "$MAIN/tests/vendor"
   [ -z "$(git -C "$WT_ROOT/platform-agent-1" status --porcelain)" ] || fail "the link shows as dirt"
@@ -976,12 +979,12 @@ EOF
   git -C "$MAIN" rm --quiet .gitignore
   git -C "$MAIN" commit --quiet -m unignore
   git -C "$MAIN" push --quiet origin main
-  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-2" 2 fresh
+  run agent-core wt prepare "$MAIN" "$WT_ROOT/platform-agent-2" 2 fresh
   assert_success
   [ ! -e "$WT_ROOT/platform-agent-2/tests/vendor" ] && [ ! -L "$WT_ROOT/platform-agent-2/tests/vendor" ] || fail "linked an unignored path"
 }
 
-@test "wt_prepare gives a fresh tree a copy of the main checkout's crate build, so its tracked link into it runs (ar-8514)" {
+@test "wt prepare gives a fresh tree a copy of the main checkout's crate build, so its tracked link into it runs (ar-8514)" {
   # dotfiles' .local/bin/agent-queue links into the Cargo workspace's git-ignored target/, so a cut tree's
   # link dangled until someone ran cargo there, and local bats iteration on it failed.
   make_repo
@@ -995,17 +998,19 @@ EOF
   build() { printf '#!/bin/sh\n[ "$1" = --version ] && exit %s\necho %s\n' "$3" "$2" >"$1" && chmod +x "$1"; }
   build "$MAIN/.local/src/target/release/tool" main-build 0
   WT="$WT_ROOT/platform-agent-1"
-  run wt_prepare "$MAIN" "$WT" 1 fresh
+  run agent-core wt prepare "$MAIN" "$WT" 1 fresh
   assert_success
   refute_output --partial crate_borrow
   # Checked before the run, so the bug reads as itself, not as the shell's missing-file error.
-  [ -x "$WT/.local/bin/tool" ] || fail "the tree's .local/bin/tool dangles: wt_prepare gave it no build"
+  [ -x "$WT/.local/bin/tool" ] || fail "the tree's .local/bin/tool dangles: wt prepare gave it no build"
   run "$WT/.local/bin/tool"
   assert_output main-build
   # A copy, never a link: the front finds its bash from its own path, so it must sit in the tree.
   [ -f "$WT/.local/src/target/release/tool" ] && [ ! -L "$WT/.local/src/target/release/tool" ] || fail "the build is not a copy in the tree"
   assert_equal "$(git -C "$WT" status --porcelain)" ""
   # A tree's own build that runs is kept; one whose --version refuses (built against older bash) is replaced.
+  # These run the bash twin tests/fail-before.sh keeps; the Rust one's own test is deploy::tests' crate_borrow_*.
+  . "$REPO_ROOT/.local/lib/crate-links.sh"
   build "$WT/.local/src/target/release/tool" own-build 0
   run crate_borrow "$MAIN" "$WT"
   assert_success

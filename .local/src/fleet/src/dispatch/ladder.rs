@@ -359,7 +359,7 @@ pub fn harness_run_dir(map: &Value, h: &str) -> Option<String> {
         return None;
     };
     let d = match d.strip_prefix('~') {
-        Some(rest) => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
+        Some(rest) => format!("{}{rest}", agent_core::paths::home_or_empty_string()),
         None => d.clone(),
     };
     Some(format!("{}/run", d.trim_end_matches('/')))
@@ -409,7 +409,7 @@ mod tests {
     fn a_sandboxed_harness_keeps_its_runs_under_config_dir_run() {
         let map = json::parse(r#"{"harnesses":{"free":{"config_dir":"~/free//"},"go":{"config_dir":"/x/go"},"nodir":{}}}"#)
             .unwrap();
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         assert_eq!(
             harness_run_dir(&map, "free"),
             Some(format!("{home}/free/run"))

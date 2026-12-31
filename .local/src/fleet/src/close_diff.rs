@@ -74,10 +74,7 @@ impl Drop for Tmp {
 impl Tmp {
     fn new() -> Result<Tmp, String> {
         let base = agent_core::paths::cache_home().join("fleet-close-diff");
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_nanos();
+        let stamp = fleet_base::clock::since_epoch().subsec_nanos();
         let dir = base.join(format!("{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("fleet-close-diff: cannot make {}: {e}", dir.display()))?;
