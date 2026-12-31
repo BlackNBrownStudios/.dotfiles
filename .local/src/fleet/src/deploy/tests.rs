@@ -378,7 +378,7 @@ fn the_bootstrap_crate_link_lists_answer_as_stow_rs_does() {
         ]);
         cmd.args(args);
         assert!(
-            crate::output(&mut cmd).unwrap().status.success(),
+            fleet_base::output(&mut cmd).unwrap().status.success(),
             "git {args:?}"
         );
     };
