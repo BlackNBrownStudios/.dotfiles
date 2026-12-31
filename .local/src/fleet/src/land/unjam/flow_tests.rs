@@ -602,7 +602,7 @@ fn a_head_that_moves_or_a_ci_change_whose_check_runs_again_after_it_was_shown_is
         ));
         assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
     }
-    // the same head, green when shown, and its gate runs again during #7's merge
+    // the same head, its checks and a full run green when shown, and its gate runs again during #7's merge
     let again = Pr {
         status: "IN_PROGRESS",
         conclusion: "",
@@ -610,6 +610,7 @@ fn a_head_that_moves_or_a_ci_change_whose_check_runs_again_after_it_was_shown_is
     };
     let mut r = Repo::new().pr("8", vec![Pr::of("8"), again]);
     r.files = vec![("8", "tests/run.sh")];
+    r.runs = vec![("8", vec![FULL])];
     let s = r.script();
     assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
     assert!(said(&s, "#8 pr 8: ready"));
