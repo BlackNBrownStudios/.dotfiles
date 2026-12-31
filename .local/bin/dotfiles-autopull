@@ -140,8 +140,6 @@ AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/ci-bins.sh"   # ci_bins, compiles_here
 # shellcheck source=../src/dotfiles-autopull/lib/after-round.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed, round_end_why
-# shellcheck source=../src/dotfiles-autopull/lib/serving.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/serving.sh"   # served_crates
 # shellcheck source=../src/dotfiles-autopull/lib/served.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/served.sh"   # served_first, after_turn, served_preempt
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
