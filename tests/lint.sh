@@ -694,7 +694,7 @@ rule_built_copy() {
   fi
 }
 
-# RULE 22: a doc names no repo file that is gone. tests/lint-doc-paths.py reads the code spans of every tracked
+# RULE 23: a doc names no repo file that is gone. tests/lint-doc-paths.py reads the code spans of every tracked
 # Markdown file but CHANGELOG.md that start with .local/, .config/, ./ or ../ and fails one whose path is neither
 # tracked nor ignored (the private overlay's files and build output stay unread). Its --self-test is the negative
 # control: a planted gone path must fail and a live, ignored or pattern span pass (ar-12779).
@@ -709,17 +709,17 @@ rule_doc_paths() {
 
 # RULE 20: Rust test code holds no temp dir guard of its own: an `impl Drop for` in a test whose drop removes a dir or
 # file is a copy of agent_core::scratch::Scratch (fleet-base's test_util re-exports it), which every crate's tests use
-# (P9 of ar-12361 folded about twenty copies). The match is tests/lint-scratch-copy.awk; a guard that owns more than a
+# (P9 of ar-12361 folded about twenty copies). The match is tests/lint-test-copy.awk's `scratch` rule; a guard that owns more than a
 # dir (a git worktree, a signal handler) is production code, which the rule does not read. The planted copy is the
 # control, and the planted `#[cfg(test)] mod tests;` line with a production guard after it the good one.
 rule_scratch_copy() {
   local sc_hits sc_rc
-  sc_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/scratch.rs' | xargs -0 -r awk -f tests/lint-scratch-copy.awk)
+  sc_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/scratch.rs' | xargs -0 -r awk -v rule=scratch -f tests/lint-test-copy.awk)
   sc_rc=$?
-  if ! grep -q . <<<"$(awk -f tests/lint-scratch-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    struct Dir(PathBuf);\n    impl Drop for Dir {\n        fn drop(&mut self) {\n            let _ = std::fs::remove_dir_all(&self.0);\n        }\n    }\n}')"; then
+  if ! grep -q . <<<"$(awk -v rule=scratch -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    struct Dir(PathBuf);\n    impl Drop for Dir {\n        fn drop(&mut self) {\n            let _ = std::fs::remove_dir_all(&self.0);\n        }\n    }\n}')"; then
     echo "house-rules: FAILED - the scratch-copy match missed its planted guard (tests/lint.sh rule 20 is broken)" >&2
     rc=1
-  elif grep -q . <<<"$(awk -f tests/lint-scratch-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nimpl Drop for Run {\n    fn drop(&mut self) {\n        let _ = std::fs::remove_dir_all(&self.0);\n    }\n}')"; then
+  elif grep -q . <<<"$(awk -v rule=scratch -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nimpl Drop for Run {\n    fn drop(&mut self) {\n        let _ = std::fs::remove_dir_all(&self.0);\n    }\n}')"; then
     echo "house-rules: FAILED - the scratch-copy match took a planted production guard (tests/lint.sh rule 20 is broken)" >&2
     rc=1
   elif [ "$sc_rc" -ne 0 ]; then
@@ -753,12 +753,40 @@ rule_helpers() {
   fi
 }
 
+# RULE 22: Rust test code builds a throwaway git repo through agent_core::git_fixture (fleet-base's `fixtures` turns it
+# on for fleet), never a raw `Command::new("git")` of its own, which drops the identity, the no-signing config or the
+# GIT_DIR a pre-commit hook leaks (P34 of ar-12361 deleted fleet's session copies). It reads fleet's sessions tests;
+# P35 widens it to every crate. The match is tests/lint-test-copy.awk's `git` rule; the planted call is the control,
+# and the same call in production code after a `#[cfg(test)] mod tests;` line the good one.
+rule_git_fixture() {
+  local gf_hits gf_rc
+  gf_hits=$(git ls-files -z -- '.local/src/fleet/src/sessions/*.rs' | xargs -0 -r awk -v rule=git -f tests/lint-test-copy.awk)
+  gf_rc=$?
+  if ! grep -q . <<<"$(awk -v rule=git -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    fn sh() {\n        Command::new("git").arg("init");\n    }\n}')"; then
+    echo "house-rules: FAILED - the git-fixture match missed its planted call (tests/lint.sh rule 22 is broken)" >&2
+    rc=1
+  elif grep -q . <<<"$(awk -v rule=git -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nfn top() {\n    Command::new("git").arg("rev-parse");\n}')"; then
+    echo "house-rules: FAILED - the git-fixture match took a planted production call (tests/lint.sh rule 22 is broken)" >&2
+    rc=1
+  elif [ "$gf_rc" -ne 0 ]; then
+    echo "house-rules: FAILED - the git-fixture scan did not run cleanly (status $gf_rc)" >&2
+    rc=1
+  elif [ -n "$gf_hits" ]; then
+    echo "house-rules: FAILED - a Rust test runs git through its own builder:" >&2
+    printf '%s\n' "$gf_hits" | sed 's/^/  /' >&2
+    echo "  Use agent_core::git_fixture::{git, command, run}. See tests/lint.sh rule 22." >&2
+    rc=1
+  else
+    echo "house-rules: every fleet sessions test builds its git repos with agent_core::git_fixture"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
-rules dispatch-dir redirect-order fork-loop built-copy linux-ffi scratch-copy
+rules dispatch-dir redirect-order fork-loop built-copy linux-ffi scratch-copy git-fixture
 py_rules dead-code port-ratchet old-names layers doc-paths helpers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))

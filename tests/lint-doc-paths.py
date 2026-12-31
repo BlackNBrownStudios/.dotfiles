@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A doc names no repo file that is gone (tests/lint.sh rule 22).
+"""A doc names no repo file that is gone (tests/lint.sh rule 23).
 
 Reads every tracked Markdown file but CHANGELOG.md (a record of what was) and tests/vendor. A code span
 names a repo path when it starts with `.local/` or `.config/` (from the repo root) or `./` or `../`
