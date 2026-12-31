@@ -115,6 +115,17 @@ impl Repo {
         self
     }
 
+    /// The files PR N changes, and how many full runs passed on its head.
+    fn changes(&self, s: &Script, n: &str) {
+        let of = |rows: &[(&'static str, &'static str)], plain| {
+            let row = rows.iter().find(|(m, _)| *m == n);
+            row.map_or(plain, |(_, v)| *v)
+        };
+        s.ok(&format!("pulls/{n}/files"), of(&self.files, "docs/a.md"));
+        let runs = "tests.yml/runs?event=workflow_dispatch&status=success";
+        s.ok(&format!("{runs}&head_sha=head{n}&"), of(&self.full, "0"));
+    }
+
     fn script(&self) -> Script {
         let s = Script::new();
         for (n, reads) in &self.prs {
@@ -127,16 +138,7 @@ impl Repo {
                 &format!("pulls/{n}/commits"),
                 commits.map_or(&own, |(_, c)| *c),
             );
-            let files = self.files.iter().find(|(m, _)| m == n);
-            s.ok(
-                &format!("pulls/{n}/files"),
-                files.map_or("docs/a.md", |(_, f)| *f),
-            );
-            let full = self.full.iter().find(|(m, _)| m == n);
-            s.ok(
-                &format!("tests.yml/runs?event=workflow_dispatch&status=success&head_sha=head{n}&"),
-                full.map_or("0", |(_, c)| *c),
-            );
+            self.changes(&s, n);
             let queued = self.queued.iter().find(|(m, _)| m == n);
             for q in queued.map_or(&vec![false], |(_, q)| q) {
                 let e = format!(
