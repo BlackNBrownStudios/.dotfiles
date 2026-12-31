@@ -521,17 +521,17 @@ load 'main'
   row game agent ga-8 "- [/] feat(game): the walls <!-- id:ga-8 -->"
   row game agent ga-9 "- [ ] feat(game): then its roof $T #low #after/ga-8 <!-- id:ga-9 -->"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  # The first pass records what waits; nothing has cleared, so nothing is pulled.
-  GATES_LOADED=''; load_gates; pull_closed_after
+  # The first pass records what waits; nothing has cleared, so nothing is pulled (pass.rs pass_prelude, restorepull.rs).
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(sort "$AFTER_PENDING" | paste -sd,)" "ga-1,ga-8"
-  [ -z "$(agent-queue list --state queued,held --json)" ]
+  [ -z "$(agent-queue list --json)" ] || fail "a pass with nothing cleared queued $(agent-queue list --json)"
   # ga-1 is closed by hand (no item ran pull_after); ga-8 is still open: the negative control.
   notes ptask game --owner agent done ga-1
-  GATES_LOADED=''; load_gates; pull_closed_after
-  assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | paste -sd,)" "ga-2"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(agent-queue list --json | jq -r .slug | paste -sd,)" "ga-2"
   assert_equal "$(cat "$AFTER_PENDING")" "ga-8"
   # The next pass does not pull ga-1 again.
-  GATES_LOADED=''; load_gates; run pull_closed_after
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial "pull-after ga-1"
 }
 
@@ -584,10 +584,8 @@ load 'main'
   echo v2.0.0 > "$NOTES_FIXTURE/later.version"
   row game agent ga-1 "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
   # NEGATIVE CONTROL: the open-release listing (what candidates read) leaves the later row out.
-  run rows bnb game agent
-  assert_output ''
-  run row_line bnb game agent ga-1
-  assert_output "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
+  run notes --profile bnb ptask game --owner agent list
+  refute_output --partial 'id:ga-1'
   run cmd_promote --project game --agent --raw "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
   assert_success
   refute_output --partial 'not on the game agent board as given'

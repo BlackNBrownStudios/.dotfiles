@@ -151,3 +151,17 @@ promote() {
   IFS=$ROW_US read -r PROMOTED EPIC_TOOK <<<"${out%%$'\n'*}"
   [[ $out != *$'\n'* ]] || printf '%s\n' "${out#*$'\n'}"
 }
+# live_held <dispatch|other> -> live.rs's held runs over the active items' sessions, as a pass reads them (kickpace.rs live_held).
+live_held() {
+  dispatch_store active-items --scratch "${SCRATCH:-}" </dev/null | dispatch_store item-sessions --me "${FLEET_HOST:-}" 2>/dev/null |
+    dispatch_store live-held --runner "$1" --parked "${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" --profiles ok \
+      --run-types "${DISPATCH_RUN_TYPES:-$REPO_ROOT/.config/fleet-dispatch/run-types.json}" --harnesses "$HARNESSES" --file "$FLEET_STATE_FILE" --since 0 --snap ''
+  return 0
+}
+live_runs() { live_held dispatch; }
+candidates_write() { cmd_suggest --write "$CANDIDATES"; }
+# gate -- the pass's gate as headroom reads it (headroom.rs gate): its why, or nothing when a pass may start.
+gate() {
+  local doc; doc=$("$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json) || return
+  jq -r 'if .could_start == 0 and .held_kind != null then .held // empty else empty end' <<<"$doc"
+}

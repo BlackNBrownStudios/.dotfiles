@@ -142,61 +142,6 @@ load 'fleet_dispatch_run_harness_part2'
   assert_equal "$(jq -c '.[1].fails' "$snap")" null
 }
 
-
-# kept_headroom <json> -- the last pass's headroom snapshot, which holder_row reads while it is younger than PASS_STALE_MIN.
-kept_headroom() { mkdir -p "$(dirname "$HEADROOM")"; echo "$1" > "$HEADROOM"; }
-
-# ar-7914: while machine_why holds local starts and a worker is open, machine_here_why drops it while
-# remote_open, so headroom held is empty; the holder's row must still name that hold instead of showing none.
-@test "the lease holder's row names its machine hold when headroom held none and machine_why holds local starts" {
-  route_ready
-  acct main:ok
-  worker '2.0 16 1 50'
-  kept_headroom '{"units_max": 50, "slots_free": 34}'
-  machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
-  remote_open() { return 0; }
-  local row; row=$(holder_row '{}')
-  assert_equal "$(jq -r .why <<<"$row")" "starts here held: load 28.28 on 28 cores is over the 0.99 pace; workers take them"
-  assert_equal "$(jq -r .holder <<<"$row")" true
-  # With no worker open the row names the hold and never says workers take the starts.
-  remote_open() { return 1; }
-  assert_equal "$(holder_row '{}' | jq -r .why)" 'starts here held: load 28.28 on 28 cores is over the 0.99 pace'
-  # Negative control: with machine_why empty the why is as before, empty; a gate that held the pass wins over machine_why.
-  machine_why() { :; }
-  assert_equal "$(holder_row '{}' | jq -r .why)" ''
-  kept_headroom '{"units_max": 50, "slots_free": 0, "held": "slots full"}'
-  machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
-  assert_equal "$(holder_row '{}' | jq -r .why)" 'slots full'
-}
-
-
-# ar-8387: razer-laptop read 8 running of 6 with an empty why: a worker was open, so the pass's gate held nothing, and
-# the machine hold was empty too. The row names this machine's memory room once no run unit is free.
-@test "the lease holder's row names its memory room when its run units are full and nothing else held the pass" {
-  route_ready
-  acct main:ok
-  worker '2.0 16 1 50'
-  machine_why() { :; }
-  remote_open() { return 0; }
-  kept_headroom '{"units_max": 6, "live_runs": 8, "slots_free": 0, "workers_free": 3, "room_why": "6.0 GiB of room, 6 sessions of 1024 MiB"}'
-  local row; row=$(holder_row '{}')
-  assert_equal "$(jq -r .why <<<"$row")" 'memory room full: 8 run units of 6 (this machine'\''s memory: 6.0 GiB of room, 6 sessions of 1024 MiB); workers take them'
-  assert_equal "$(jq -c '[.max_live, .free]' <<<"$row")" '[6,0]'
-  # Freed sessions (waiting on the human) fill the room while the live runs leave some: the count says so; an unread room_why is left out.
-  kept_headroom '{"units_max": 6, "live_runs": 4, "slots_free": 0}'
-  assert_equal "$(holder_row '{}' | jq -r .why)" 'memory room full: 4 run units and the sessions waiting on the human of 6; workers take them'
-  # No worker open: the same fullness is named without the workers.
-  remote_open() { return 1; }
-  kept_headroom '{"units_max": 6, "live_runs": 6, "slots_free": 0}'
-  assert_equal "$(holder_row '{}' | jq -r .why)" 'memory room full: 6 run units of 6'
-  # Negative controls: a free run unit leaves why empty, and a gate that held the pass wins.
-  kept_headroom '{"units_max": 6, "live_runs": 4, "slots_free": 2}'
-  assert_equal "$(holder_row '{}' | jq -r .why)" ''
-  kept_headroom '{"units_max": 6, "live_runs": 8, "slots_free": 0, "held": "run units: every one of the 6 is used"}'
-  assert_equal "$(holder_row '{}' | jq -r .why)" 'run units: every one of the 6 is used'
-}
-
-
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,
 # whose clone never held those items: 24 read running with no session and 6 slugs got a second active file.
 @test "a worker takes no start while this machine's store has not reached origin, by a pass or by hand; the item stays queued" {

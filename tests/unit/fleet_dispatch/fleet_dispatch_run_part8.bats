@@ -40,9 +40,6 @@ load 'run'
 
 @test "triage: a failed triage is named in the pass and turns a quiet pass FAILED, and the pass still runs" {
   stub fleet-triage '[ "$1" = triage ] && { echo "board unreadable"; exit 1; }; exit 0'
-  TRIAGE_FAILED='board unreadable' DRY=1
-  run settle NOOP 'nothing to do'
-  assert_output --partial 'triage failed (board unreadable); nothing to do'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'triage failed (board unreadable)'
 }

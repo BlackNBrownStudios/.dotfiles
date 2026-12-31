@@ -219,60 +219,8 @@ load 'main'
 }
 
 
-@test "route keeps an excluded kind of work off a headless harness, pinned or not, and fails closed on an unreadable list" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json   # the sourced script read both before route_ready set them
-  local it v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
-  v='{"candidates":[{"harness":"claude","model":"sonnet","fit":0},{"harness":"codex","model":"sol","fit":0}]}'
-  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  refused() { ! route_place "$1" "$v" || fail "routed to $ROUTE_HARNESS: $1"; assert_equal "$ROUTE_WHY" "$2"; }
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' \
-    "codex: runs headless, and this is deploy work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"rotate the SOPS key"}' \
-    "codex: runs headless, and this is secrets work (excluded in $MATRIX); claude: no account has room"
-  # A Unity stack item the human requested needs the editor; the tag counts as #requested.
-  refused '{"slug":"x","project":"arena","mode":"oneshot","title":"the ball sticks to the wall","tags":"requested"}' \
-    "codex: runs headless, and this is unity-editor work (excluded in $MATRIX); claude: no account has room"
-  # Pinned is no way around it.
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' \
-    "codex: runs headless, and this is prod work (excluded in $MATRIX)"
-  # An item with no title is read by its task's first line, the headline every log uses.
-  refused '{"slug":"x","project":"game","mode":"oneshot","task":"\n  kubectl apply the ingress\nmore"}' \
-    "codex: runs headless, and this is deploy work (excluded in $MATRIX); claude: no account has room"
-  # Live host ops: the 2026-11-10 Codex item that drained and deregistered 4 runners (its task's first line), deregister, systemctl.
-  refused '{"slug":"x","project":"game","mode":"oneshot","task":"fix(ci): razer-laptop runners run 3-5x slow. Find the host cause or drain it."}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"deregister the razer runners from the org"}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"sudo systemctl --user restart the runner units on asus"}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  # Negative controls: near misses (product, not prod; a drain with no host or runner; systemctl status; unregister with no runner; the word null, which the
-  # kind-less mode entries would match if they read as a "null" pattern), the same tag off the Unity stack, and plain work route to codex.
-  for it in '{"slug":"x","project":"game","mode":"oneshot","title":"fix the product page"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"fix(mem0): drain lines end in a backslash"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"show systemctl status of the runner in the panel"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"unregister the service worker on logout"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"a null kind prints as null in the menu"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"open the editor pane","tags":"requested"}' \
-    '{"slug":"x","project":"arena","mode":"oneshot","title":"fix the menu sides"}'; do
-    route_place "$it" "$v" || fail "refused ($ROUTE_WHY): $it"
-    assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
-  done
-  # Claude takes excluded work as before.
-  ACCT_RC=0
-  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' "$v" || fail "claude refused: $ROUTE_WHY"
-  assert_equal "$ROUTE_HARNESS" claude
-  # An unreadable list keeps every headless harness off, never open.
-  ACCT_RC=1 MATRIX="$SANDBOX/no-matrix.json"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
-    "codex: runs headless, and the exclusion list $SANDBOX/no-matrix.json is unreadable or has a bad match; claude: no account has room"
-  # So does a `match` that is not a valid ERE: grep's error is not a miss.
-  jq '.excluded[0].match = "(deploy"' "$HOME/.config/fleet-bench/matrix.json" > "$SANDBOX/bad-match.json"
-  MATRIX="$SANDBOX/bad-match.json"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
-    "codex: runs headless, and the exclusion list $SANDBOX/bad-match.json is unreadable or has a bad match; claude: no account has room"
-}
-
+# P239d: the route-place cases moved to Rust with the bash: routing.rs a_headless_harness_takes_no_excluded_kind_and_none_when_the_list_is_unread
+# and an_item_whose_own_harness_refuses_it_for_what_it_is_is_lasting.
 
 @test "a start and a resume of its session name the pinned Opus and Sonnet models, the human's own resume names none, and a bad id starts nothing (ar-11600)" {
   local sid=0a0a0a0a-0000-4000-8000-000000000001
@@ -298,17 +246,3 @@ load 'main'
 }
 
 
-# ar-12201: agy-dispatch-live-check named a harness no file of it could be built for and was skipped no-route on every pass for three hours.
-@test "route answers rc 3 for an item its own harness refuses for what it is, and rc 2 for one only claude takes" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json
-  local ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST='' rc=0
-  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  agent-queue add --project game --slug x "fix prod dns" >/dev/null
-  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' '' || rc=$?
-  # Its harness refuses it by what it is: no pass lifts that, so the item goes back to its row behind an ask (ar-12201).
-  assert_equal "$rc" 3
-  # Negative control: unpinned, the same item is claude-only (rc 2, waits on its account), never rc 3.
-  rc=0; route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns"}' '' || rc=$?
-  assert_equal "$rc" 2
-}

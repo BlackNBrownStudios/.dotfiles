@@ -978,14 +978,14 @@ fn srv_name(f: &Path) -> String {
     name.strip_suffix(".lost.json").unwrap_or(&name).to_string()
 }
 
-/// lib/restore.sh:213 `unwalked_lost`: true when a lost record exists that this walk did not read.
-fn unwalked_lost(pass: &Pass) -> bool {
-    let Ok(rd) = fs::read_dir(panes_dir()) else {
+/// lib/restore.sh:213 `unwalked_lost`: true when a lost record in `dir` (panes_dir) exists that this walk did not read.
+fn unwalked_lost(dir: &Path, walked: &[PathBuf]) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else {
         return false;
     };
     rd.filter_map(Result::ok).any(|e| {
         let n = e.file_name().to_string_lossy().into_owned();
-        n.ends_with(".lost.json") && !n.starts_with('.') && !pass.restore_walked.contains(&e.path())
+        n.ends_with(".lost.json") && !n.starts_with('.') && !walked.contains(&e.path())
     })
 }
 
@@ -1035,7 +1035,7 @@ fn restore_pace(pass: &Pass, server: &str) {
         emit(format!(
             "restore: {owed} wait for the wake budget; the minute record wakes the next on CLEAR"
         ));
-    } else if server.is_empty() && unwalked_lost(pass) {
+    } else if server.is_empty() && unwalked_lost(&panes_dir(), &pass.restore_walked) {
         // A lost record this walk never read (restore --defer handed it over while the walk ran, or the running
         // sessions could not be read) is still owed.
         let _ = fs::write(&marker, "0\n");
@@ -1272,5 +1272,21 @@ mod tests {
         };
         assert!(!wake_take(&mut pass, "restore", "c1"));
         assert_eq!(pass.wake_refused, "waits: 3 wakes this hour");
+    }
+
+    #[test]
+    fn a_lost_record_the_walk_never_read_keeps_it_owed_until_every_record_was_walked() {
+        // ar-3601: a lab record that appeared while the walk ran was not in it, so the owed marker stays.
+        let dir = std::env::temp_dir().join(format!("unwalked-lost-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (hub, lab) = (dir.join("hub.lost.json"), dir.join("lab.lost.json"));
+        fs::write(&hub, "{}").unwrap();
+        fs::write(&lab, "{}").unwrap();
+        fs::write(dir.join(".restore-owed"), "").unwrap();
+        assert!(unwalked_lost(&dir, std::slice::from_ref(&hub)));
+        assert!(!unwalked_lost(&dir, &[hub, lab]));
+        // negative control: no panes dir is nothing owed
+        assert!(!unwalked_lost(&dir.join("gone"), &[]));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
