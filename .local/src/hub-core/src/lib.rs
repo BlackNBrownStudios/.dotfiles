@@ -43,6 +43,7 @@ pub mod day;
 pub mod deliverables;
 pub mod departments;
 pub mod dispatch_now;
+pub mod dispatch_snapshot;
 pub mod display;
 pub mod epics;
 pub mod fix_owner;
