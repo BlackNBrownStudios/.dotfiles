@@ -30,15 +30,23 @@ pub(super) fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
     let Some(since) = subagents_since(i.by, i.now, i.days) else {
         return out;
     };
-    for run in ctx.o.values().flat_map(|row| subagent_runs(row, since)) {
+    let runs = ctx
+        .o
+        .values()
+        .flat_map(|row| subagent_runs(row, since).map(move |r| (row, r)));
+    for (row, run) in runs {
         let role = run.at("type").as_str().filter(|t| !t.is_empty());
-        let pair = (
-            Some(alias(&run.at("model").text())),
-            ctx.rt.default.clone(),
-            None,
-            Some(role.unwrap_or("_unscoped").to_string()),
-            ctx.ln.then(|| "unrouted".to_string()),
-        );
+        let pair = Pair {
+            model: Some(alias(&run.at("model").text())),
+            run_type: ctx.rt.default.clone(),
+            class: None,
+            role: Some(role.unwrap_or("_unscoped").to_string()),
+            lane: ctx.ln.then(|| "unrouted".to_string()),
+            harness: ctx.hn.then(|| ctx.rt.harness(row).to_string()),
+            account: ctx
+                .ac
+                .then(|| super::text_or(row.at("account"), "unrecorded")),
+        };
         *out.entry(pair).or_insert(0) += 1;
     }
     out

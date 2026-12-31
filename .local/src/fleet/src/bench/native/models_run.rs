@@ -1,4 +1,4 @@
-//! `fleet-bench models [--by class,role,lane] [--json]` and `fleet-bench effect <T | owner/repo#N>
+//! `fleet-bench models [--by class,role,lane,harness,account] [--json]` and `fleet-bench effect <T | owner/repo#N>
 //! [--days N] [--compare C] [--json]`, with the gathers they share.
 //!
 //! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
@@ -38,22 +38,18 @@ fn has_role(by: &str) -> bool {
     by.split(',').any(|d| d == "role")
 }
 
-/// `--by`'s comma list as the one order the table's columns take (class, role, lane); None for an
+/// `--by`'s comma list as the one order the table's columns take ([`models::DIMS`]); None for an
 /// empty list, an unknown word or a repeat.
 fn by_dims(list: &str) -> Option<String> {
     let words: Vec<&str> = list.split(',').collect();
-    if list.is_empty()
-        || words
-            .iter()
-            .any(|w| !matches!(*w, "class" | "role" | "lane"))
-    {
+    if list.is_empty() || words.iter().any(|w| !models::DIMS.contains(w)) {
         return None;
     }
     let mut seen = std::collections::HashSet::new();
     if !words.iter().all(|w| seen.insert(*w)) {
         return None;
     }
-    let ordered: Vec<&str> = ["class", "role", "lane"]
+    let ordered: Vec<&str> = models::DIMS
         .into_iter()
         .filter(|d| words.contains(d))
         .collect();
@@ -320,6 +316,18 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
         o.push_str(&format!("{}\n\n", models_text::lane_note()));
         cols.push_str("Lane | ");
     }
+    if split("harness") {
+        cols.push_str("Harness | ");
+    }
+    if split("account") {
+        cols.push_str("Account | ");
+    }
+    let scorecard = if models::scorecard_split(by) {
+        o.push_str(&format!("{}\n\n", models_text::scorecard_note()));
+        " | Ends | Tokens per item | Errors per item | Tested"
+    } else {
+        ""
+    };
     let unrated = unrated_ends().join(", ");
     o.push_str(&format!("{}\n\n", models_text::unrated_note(&unrated)));
     o.push_str(&format!("{}\n\n", models_text::interval_note()));
@@ -331,7 +339,7 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
     } else {
         ("Redo | ", "")
     };
-    let hdr = format!("{cols}Model | Run type | {runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | {redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR");
+    let hdr = format!("{cols}Model | Run type | {runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | {redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR{scorecard}");
     let cells = hdr.split('|').count();
     o.push_str(&format!("| {hdr} |\n|{}|\n", vec!["---"; cells].join("|")));
     match json::parse(&j).map(|v| models::table(&v, by)) {
@@ -348,24 +356,24 @@ fn unrated_ends() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `fleet-bench models [--by class,role,lane] [--json]`.
+/// `fleet-bench models [--by class,role,lane,harness,account] [--json]`.
 pub fn models_verb(args: &[String]) -> i32 {
     let (mut by, mut json) = (String::new(), false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json = true,
-            "--by" => {
-                match by_dims(it.next().map_or("", String::as_str)) {
-                    Some(b) => by = b,
-                    None => {
-                        io::say("models: --by takes class, role, lane or a comma list of them, each once");
-                        return 2;
-                    }
+            "--by" => match by_dims(it.next().map_or("", String::as_str)) {
+                Some(b) => by = b,
+                None => {
+                    io::say("models: --by takes class, role, lane, harness, account or a comma list of them, each once");
+                    return 2;
                 }
-            }
+            },
             _ => {
-                io::say("usage: fleet-bench models [--by class,role,lane] [--json]");
+                io::say(
+                    "usage: fleet-bench models [--by class,role,lane,harness,account] [--json]",
+                );
                 return 2;
             }
         }

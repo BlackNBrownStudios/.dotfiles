@@ -17,6 +17,10 @@ pub(super) fn role_note() -> String {
     r#"Role is the system the item's board row is scoped to (`fix(ci)` is ci), stamped on its sessions' outcome rows by `agentctl-session-outcomes`, else the role `model-lane log --role` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. Each subagent run of the window counts under its agent type, from its session's outcome row alone (a `model-lane log` line that names an agent type rates its run and adds none), so a run shows once `agentctl-session-outcomes` has observed the session, and not when split by class too; its cost is in that session's, so a row of only subagent runs has none. A runner is a role of its own, its conf name. Runs adds its calls in the window from this machine's ledger, and from other machines' outcome rows, which name a runner only for a headless session the nightly writer's own ledger holds, so some of their calls are missing. Cost adds the priced calls; Per PR leaves them out. A call inside an item's session (ask-resume) is in that item's Cost too, so rows do not add to a total."#.to_string()
 }
 
+pub(super) fn scorecard_note() -> String {
+    r#"Harness is the one the item ran on (`.harness`, else `.agent`); Account is the account its own sessions ran on, from their outcome rows (`unrecorded` when none names one, as agy and opencode rows do). Each row is that harness's parity scorecard against claude's on the same columns: Ends counts the done items by `end_reason` (a clean close has none); Tokens and Errors per item are the means of the items whose own sessions' outcome rows record them (hard errors: API errors, denials and tool errors), with that n; Tested is the share of items whose own sessions ran a test, with its Wilson 95% interval."#.to_string()
+}
+
 pub(super) fn lane_note() -> String {
     r#"Lane is the model-lane lane the item's run logged under (the run its `lane_run=` names); unrouted is an item that started with none."#.to_string()
 }

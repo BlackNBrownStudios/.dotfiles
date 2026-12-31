@@ -108,6 +108,14 @@ impl RunTypes {
         self.of(v.or("harness", v.at("agent")))
     }
 
+    /// A record's own harness, `.harness` or else `.agent`, the default type's name when it names none.
+    fn harness<'v>(&'v self, v: &'v Value) -> &'v str {
+        match v.or("harness", v.at("agent")) {
+            Value::Str(s) if !s.is_empty() => s,
+            _ => &self.default,
+        }
+    }
+
     /// `run_type_harnesses[$h] // []`.
     fn harnesses(&self, h: &str) -> Value {
         match self.harnesses.iter().rev().find(|(k, _)| k == h) {
@@ -227,13 +235,17 @@ fn finished_since(v: &Value, t: i64) -> bool {
     }
 }
 
-type Pair = (
-    Option<String>,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+/// A row's key: the model and run type, and each `--by` cut the report was asked for (none when not).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Pair {
+    model: Option<String>,
+    run_type: String,
+    class: Option<String>,
+    role: Option<String>,
+    lane: Option<String>,
+    harness: Option<String>,
+    account: Option<String>,
+}
 
 /// A queue item and the cell it counts in.
 struct It<'a> {
@@ -249,6 +261,8 @@ struct Run<'a> {
     ran: Option<String>,
     lane: String,
     r: String,
+    harness: String,
+    account: String,
 }
 
 struct Ctx<'a> {
@@ -261,6 +275,8 @@ struct Ctx<'a> {
     cl: bool,
     ln: bool,
     rl: bool,
+    hn: bool,
+    ac: bool,
 }
 
 fn entries(v: &Value) -> HashMap<&str, &Value> {
@@ -379,6 +395,16 @@ impl<'a> Ctx<'a> {
         sys.or(logged).unwrap_or("_unscoped").to_string()
     }
 
+    /// The account the item's own sessions ran on, first named; `unrecorded` when none names one.
+    fn account(&self, h: &str, ids: &[&str]) -> String {
+        self.own(h, ids)
+            .iter()
+            .filter_map(|s| self.orow(s).at("account").as_str())
+            .find(|a| !a.is_empty())
+            .unwrap_or("unrecorded")
+            .to_string()
+    }
+
     fn annotate(&self, v: &'a Value) -> It<'a> {
         let ids = sids(v);
         let m = v
@@ -387,13 +413,12 @@ impl<'a> Ctx<'a> {
             .filter(|s| !s.is_empty())
             .map(String::from)
             .or_else(|| self.spent_most(&ids));
-        let m = model_cell(m);
-        let key = (
-            Some(m),
-            self.rt.row(v).to_string(),
-            self.cl.then(|| self.cls(v, &ids)),
-            self.rl.then(|| self.role(v, &ids)),
-            self.ln.then(|| {
+        let run_type = self.rt.row(v).to_string();
+        let key = Pair {
+            model: Some(model_cell(m)),
+            class: self.cl.then(|| self.cls(v, &ids)),
+            role: self.rl.then(|| self.role(v, &ids)),
+            lane: self.ln.then(|| {
                 let l = self.lane_run(v).at("lane");
                 if l.truthy() {
                     l.text()
@@ -401,7 +426,10 @@ impl<'a> Ctx<'a> {
                     "unrouted".into()
                 }
             }),
-        );
+            harness: self.hn.then(|| self.rt.harness(v).to_string()),
+            account: self.ac.then(|| self.account(&run_type, &ids)),
+            run_type,
+        };
         It { v, sids: ids, key }
     }
 
@@ -499,6 +527,7 @@ fn run_rows<'a>(
     runs: &'a [Value],
     vix: &HashSet<String>,
     irole: &HashMap<String, &str>,
+    iacct: &HashMap<String, &str>,
     since: i64,
 ) -> Vec<Run<'a>> {
     let unrouted = text("unrouted");
@@ -523,6 +552,12 @@ fn run_rows<'a>(
                 ran: r.at("ran").truthy().then(|| alias(&r.at("ran").text())),
                 lane: r.or("lane", &unrouted).text(),
                 r: role,
+                harness: i.rt.harness(r).to_string(),
+                account: iacct
+                    .get(&item)
+                    .copied()
+                    .unwrap_or("unrecorded")
+                    .to_string(),
             }
         })
         .collect()
@@ -550,13 +585,15 @@ fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
         if v.at(at).as_str().and_then(epoch).is_none_or(|e| e < since) {
             return;
         }
-        let key = (
-            Some(model_cell(model)),
-            ctx.rt.of(v.at("harness")).to_string(),
-            None,
-            Some(agent.to_string()),
-            ctx.ln.then(|| "unrouted".to_string()),
-        );
+        let key = Pair {
+            model: Some(model_cell(model)),
+            run_type: ctx.rt.of(v.at("harness")).to_string(),
+            class: None,
+            role: Some(agent.to_string()),
+            lane: ctx.ln.then(|| "unrouted".to_string()),
+            harness: ctx.hn.then(|| text_or(v.at("harness"), &ctx.rt.default)),
+            account: ctx.ac.then(|| text_or(v.at("account"), "unrecorded")),
+        };
         let r = out.entry(key).or_default();
         r.runs += 1;
         if let Some(u) = v.at("cost_usd").as_f64() {
@@ -620,14 +657,14 @@ fn pair_set(
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
     pairs.extend(subagents.keys().cloned());
     if !ctx.cl {
-        pairs.extend(rs.iter().map(|x| {
-            (
-                x.ran.clone(),
-                x.h.clone(),
-                None,
-                ctx.rl.then(|| x.r.clone()),
-                ctx.ln.then(|| x.lane.clone()),
-            )
+        pairs.extend(rs.iter().map(|x| Pair {
+            model: x.ran.clone(),
+            run_type: x.h.clone(),
+            class: None,
+            role: ctx.rl.then(|| x.r.clone()),
+            lane: ctx.ln.then(|| x.lane.clone()),
+            harness: ctx.hn.then(|| x.harness.clone()),
+            account: ctx.ac.then(|| x.account.clone()),
         }));
     }
     pairs.extend(runners.keys().cloned());
@@ -642,6 +679,14 @@ fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
     items.iter().filter(|v| {
         v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty() || metered(v)
     })
+}
+
+/// A string cell, `none` when it is null, empty or not a string.
+fn text_or(v: &Value, none: &str) -> String {
+    v.as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(none)
+        .to_string()
 }
 
 fn model_cell(model: Option<String>) -> String {
@@ -668,6 +713,8 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         cl: bys.contains(&"class"),
         ln: bys.contains(&"lane"),
         rl: bys.contains(&"role"),
+        hn: bys.contains(&"harness"),
+        ac: bys.contains(&"account"),
     };
     let every: Vec<It> = ran(i.items).map(|v| ctx.annotate(v)).collect();
     let all: Vec<&It> = every
@@ -688,9 +735,14 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let irole: HashMap<String, &str> = every
         .iter()
         .filter(|x| x.v.at("slug").truthy())
-        .filter_map(|x| Some((x.v.at("slug").text(), x.key.3.as_deref()?)))
+        .filter_map(|x| Some((x.v.at("slug").text(), x.key.role.as_deref()?)))
         .collect();
-    let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
+    let iacct: HashMap<String, &str> = every
+        .iter()
+        .filter(|x| x.v.at("slug").truthy())
+        .filter_map(|x| Some((x.v.at("slug").text(), x.key.account.as_deref()?)))
+        .collect();
+    let rs = run_rows(i, &runs, &voided(i.voids), &irole, &iacct, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
     let subagents = subagent_pairs(&ctx, i);
@@ -729,7 +781,7 @@ fn nf(x: usize) -> f64 {
 
 /// One pair's row of the models table.
 fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
-    let h = p.1.as_str();
+    let h = p.run_type.as_str();
     let ia: Vec<&It> = c.done.iter().filter(|x| x.key == *p).copied().collect();
     let it: Vec<&It> = ia.iter().filter(|x| !canary(x.v)).copied().collect();
     let li: Vec<&It> = it.iter().filter(|x| is_landed(x.v)).copied().collect();
@@ -746,6 +798,7 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     )?);
     o.extend(ci_fields(ctx, &li));
     o.extend(points_fields(ctx, h, &li));
+    o.extend(session_fields(ctx, h, &it));
     escape_fields(&mut o, ctx, p, c);
     shape_fields(&mut o, ctx, p);
     Ok(Value::Obj(o))
@@ -768,9 +821,9 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
             .count()
     };
     vec![
-        ("model".into(), opt(&p.0)),
-        ("run_type".into(), text(&p.1)),
-        ("harnesses".into(), ctx.rt.harnesses(&p.1)),
+        ("model".into(), opt(&p.model)),
+        ("run_type".into(), text(&p.run_type)),
+        ("harnesses".into(), ctx.rt.harnesses(&p.run_type)),
         ("done".into(), count(it.len())),
         ("canary".into(), count(ia.len() - it.len())),
         ("returned".into(), count(returned)),
@@ -790,10 +843,12 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
 fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     let mine = |x: &&Run| {
         !ctx.cl
-            && x.ran == p.0
-            && x.h == p.1
-            && (!ctx.rl || p.3.as_deref() == Some(x.r.as_str()))
-            && (!ctx.ln || p.4.as_deref() == Some(x.lane.as_str()))
+            && x.ran == p.model
+            && x.h == p.run_type
+            && (!ctx.rl || p.role.as_deref() == Some(x.r.as_str()))
+            && (!ctx.ln || p.lane.as_deref() == Some(x.lane.as_str()))
+            && (!ctx.hn || p.harness.as_deref() == Some(x.harness.as_str()))
+            && (!ctx.ac || p.account.as_deref() == Some(x.account.as_str()))
     };
     let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
     // on a pair with transcribed subagent runs, a log line naming an agent type only rates one
@@ -983,6 +1038,64 @@ fn points_fields(ctx: &Ctx, h: &str, li: &[&It]) -> Obj {
     ]
 }
 
+/// Why the pair's done items ended (`end_reason`, each by count; a clean close has none), and what
+/// their own sessions' outcome rows record: tokens, hard errors (API errors, denials, tool errors) and
+/// test runs, each per item over the items with a row that records it (n).
+fn session_fields(ctx: &Ctx, h: &str, it: &[&It]) -> Obj {
+    let mut ends: BTreeMap<String, usize> = BTreeMap::new();
+    for e in it.iter().filter_map(|x| x.v.at("end_reason").as_str()) {
+        if !e.is_empty() {
+            *ends.entry(e.to_string()).or_insert(0) += 1;
+        }
+    }
+    let (mut tokens, mut tokens_n, mut errors, mut errors_n, mut tested, mut tested_n) =
+        (0.0, 0, 0.0, 0, 0, 0);
+    for x in it {
+        let rows: Vec<&Value> = ctx.own(h, &x.sids).iter().map(|s| ctx.orow(s)).collect();
+        let sum = |f: &dyn Fn(&Value) -> Option<f64>| {
+            rows.iter()
+                .filter_map(|r| f(r))
+                .fold(None, |a: Option<f64>, b| Some(a.unwrap_or(0.0) + b))
+        };
+        if let Some(t) = sum(&|r| r.at("tokens_total").as_f64()) {
+            tokens += t;
+            tokens_n += 1;
+        }
+        let hard = |r: &Value| match r.at("hard_errors") {
+            Value::Obj(kv) => Some(kv.iter().filter_map(|(_, n)| n.as_f64()).sum::<f64>()),
+            _ => None,
+        };
+        if let Some(e) = sum(&hard) {
+            errors += e;
+            errors_n += 1;
+        }
+        if let Some(t) = sum(&|r| r.at("test_runs").as_f64()) {
+            tested_n += 1;
+            tested += usize::from(t > 0.0);
+        }
+    }
+    let per = |x: f64, n: usize, places: i32| {
+        if n > 0 {
+            cut(x / nf(n), places)
+        } else {
+            Value::Null
+        }
+    };
+    vec![
+        (
+            "ends".into(),
+            Value::Obj(ends.into_iter().map(|(k, n)| (k, count(n))).collect()),
+        ),
+        ("tokens_per_item".into(), per(tokens, tokens_n, 0)),
+        ("tokens_n".into(), count(tokens_n)),
+        ("errors_per_item".into(), per(errors, errors_n, 2)),
+        ("errors_n".into(), count(errors_n)),
+        ("tested_share".into(), ratio(nf(tested), nf(tested_n))),
+        ("tested_n".into(), count(tested_n)),
+        ("tested_ci".into(), wilson(nf(tested), nf(tested_n))),
+    ]
+}
+
 /// The escape cells: landed items of the pair that were reverted or named-fixed.
 fn escape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair, c: &Cells) {
     let esc: Vec<(bool, bool)> = c
@@ -1017,16 +1130,22 @@ fn escape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair, c: &Cells) {
 /// The class, role and lane keys of a split row, and the run cells a class split has none of.
 fn shape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair) {
     if ctx.cl {
-        put(o, "class", opt(&p.2));
+        put(o, "class", opt(&p.class));
         for k in ["runs", "approved", "rated", "redo", "redo_rate"] {
             put(o, k, Value::Null);
         }
     }
     if ctx.rl {
-        put(o, "role", opt(&p.3));
+        put(o, "role", opt(&p.role));
     }
     if ctx.ln {
-        put(o, "lane", opt(&p.4));
+        put(o, "lane", opt(&p.lane));
+    }
+    if ctx.hn {
+        put(o, "harness", opt(&p.harness));
+    }
+    if ctx.ac {
+        put(o, "account", opt(&p.account));
     }
 }
 
@@ -1077,8 +1196,17 @@ fn sorted(
     Ok(rows.into_iter().map(|(_, r)| r).collect())
 }
 
-/// models_section's rows, one a line: `by` (a comma list) adds the class, role and lane cells in
-/// that order; role adds Runs, and class drops it and Redo, which are counted with no class.
+/// The cuts `--by` takes, in the one order their cells take.
+pub const DIMS: [&str; 5] = ["class", "role", "lane", "harness", "account"];
+
+/// Whether a split by `by` is the per-harness scorecard: harness or account adds the Ends, Tokens,
+/// Errors and Tested cells, which read the sessions' outcome rows.
+pub fn scorecard_split(by: &str) -> bool {
+    by.split(',').any(|d| d == "harness" || d == "account")
+}
+
+/// models_section's rows, one a line: `by` (a comma list) adds the [`DIMS`] cells in that order;
+/// role adds Runs, and class drops it and Redo, which are counted with no class.
 pub fn table(j: &Value, by: &str) -> Result<String, String> {
     let bys: Vec<&str> = by.split(',').collect();
     let mut out = String::new();
@@ -1086,12 +1214,9 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
         j,
         |_| true,
         |r| {
-            Ok(vec![
-                r.at("class").clone(),
-                r.at("role").clone(),
-                r.at("lane").clone(),
-                neg(r.at("done"))?,
-            ])
+            let mut k: Vec<Value> = DIMS.iter().map(|d| r.at(d).clone()).collect();
+            k.push(neg(r.at("done"))?);
+            Ok(k)
         },
     )?;
     for r in rows {
@@ -1104,7 +1229,7 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
 fn table_row(r: &Value, bys: &[&str]) -> String {
     let mut out = String::new();
     out += "| ";
-    for dim in ["class", "role", "lane"] {
+    for dim in DIMS {
         if bys.contains(&dim) {
             out += &format!("{} | ", r.at(dim).text());
         }
@@ -1151,7 +1276,37 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         dash(r.at("points")),
         dash(r.at("points_per_pr")),
     );
+    if scorecard_split(&bys.join(",")) {
+        out.pop();
+        out += &format!(
+            " {} | {} | {} | {} |\n",
+            ends_cell(r.at("ends")),
+            n_cell(r.at("tokens_per_item"), r.at("tokens_n")),
+            n_cell(r.at("errors_per_item"), r.at("errors_n")),
+            ci_cell(r.at("tested_share"), r.at("tested_ci"), r.at("tested_n")),
+        );
+    }
     out
+}
+
+/// The Ends cell: each end_reason and its count, `-` for none.
+fn ends_cell(ends: &Value) -> String {
+    match ends {
+        Value::Obj(kv) if !kv.is_empty() => kv
+            .iter()
+            .map(|(k, n)| format!("{k} {}", n.text()))
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => "-".into(),
+    }
+}
+
+/// A mean and the n it is over, as `0.5 (n 4)`; `-` for none.
+fn n_cell(v: &Value, n: &Value) -> String {
+    match v {
+        Value::Null => "-".into(),
+        v => format!("{} (n {})", v.text(), n.text()),
+    }
 }
 
 #[cfg(test)]
@@ -1303,8 +1458,8 @@ mod tests {
             j.to_json(),
             concat!(
                 r#"{"days":28,"escape_days":28,"models":["#,
-                r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":1,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":1,"work_usd":null,"priced":0,"cost_per_pr":null,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
-                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":5.25,"work_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
+                r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":1,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":1,"work_usd":null,"priced":0,"cost_per_pr":null,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"ends":{},"tokens_per_item":null,"tokens_n":0,"errors_per_item":null,"errors_n":0,"tested_share":null,"tested_n":0,"tested_ci":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
+                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":5.25,"work_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"ends":{},"tokens_per_item":null,"tokens_n":0,"errors_per_item":null,"errors_n":0,"tested_share":null,"tested_n":0,"tested_ci":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
     }
