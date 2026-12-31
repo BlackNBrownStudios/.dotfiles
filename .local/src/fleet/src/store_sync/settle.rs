@@ -470,6 +470,9 @@ mod tests {
         fn new(tag: &str) -> Repo {
             let r = Repo(Scratch::new(&format!("settle-{tag}")));
             r.git(&["init", "-q", "-b", "master"]);
+            // settle_closes runs the store's own git, which reads the repo's identity.
+            r.git(&["config", "user.email", "t@t"]);
+            r.git(&["config", "user.name", "t"]);
             r
         }
         fn git(&self, a: &[&str]) -> String {
@@ -507,7 +510,7 @@ mod tests {
                 "HEAD",
                 rf,
             ];
-            let o = command(&*self.0, &a).output().unwrap();
+            let o = fleet_base::output(&mut command(&*self.0, &a)).unwrap();
             String::from_utf8_lossy(&o.stdout).into_owned()
         }
     }

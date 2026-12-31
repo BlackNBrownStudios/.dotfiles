@@ -206,10 +206,7 @@ fn append(feed: &Path, out: &[String]) {
     let text = super::read(feed);
     if text.matches('\n').count() > KEEP * 2 {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let tmp = feed.with_extension("jsonl.tmp");
-        if std::fs::write(&tmp, lines[lines.len() - KEEP..].concat()).is_ok() {
-            let _ = std::fs::rename(&tmp, feed);
-        }
+        let _ = agent_core::files::replace(feed, lines[lines.len() - KEEP..].concat());
     }
 }
 
