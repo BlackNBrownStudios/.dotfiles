@@ -20,7 +20,7 @@ pub(super) mod pin;
 pub(super) mod quarantine;
 pub(super) mod redmain;
 pub(super) mod review;
-pub(super) mod split;
+pub(in crate::land) mod split;
 pub(super) mod tree;
 pub(super) mod validate;
 mod writes;

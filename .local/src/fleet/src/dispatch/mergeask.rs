@@ -146,6 +146,58 @@ fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
         .ok()
 }
 
+/// The choice a forced merge's ask offers; merge_approved reads approve alone as the go.
+const FORCE_OPTS: &str = "approve=an agent merges the PR now, past the merge queue, at this head|hold=it waits its turn in the queue";
+
+/// force_ask: the approval ask for an agent's forced merge of PR `pr` at `head` past the merge queue
+/// (land/unjam/yes.rs), posted to the asks under `root` and recorded as the item's merge_ask, so
+/// merge_approved reads its answer. `lacks` is what the PR lacks at that head, which a yes lets past.
+/// The ask it replaces, at an older head, is cancelled. Err says why no ask was recorded.
+pub(crate) fn force_ask(
+    root: &std::path::Path,
+    slug: &str,
+    it: &Value,
+    pr: &str,
+    head: &str,
+    lacks: &str,
+) -> Result<String, String> {
+    let h = short(head);
+    let lacking = if lacks.is_empty() {
+        "nothing: its checks and review passed".to_string()
+    } else {
+        lacks.to_string()
+    };
+    let title = key_text(it, "title");
+    let context = format!("PR {pr} = the pull request of queue item {slug} ({title}), at head {h}. Approve lets an agent merge it now, past the merge queue: it skips the test against the latest base, so a bad one breaks the base for every PR behind it. At this head it lacks {lacking}. A new push asks again.");
+    let map = super::sys::map_path();
+    let id = ask_post(&Post {
+        kind: "approval",
+        project: &board_of(&key_text(it, "project")),
+        profile: &key_text(it, "profile"),
+        options: FORCE_OPTS,
+        recommend: "approve",
+        why: "an agent asked to merge it past the queue; approve only if you want it in now",
+        context: &context,
+        question: &format!("Merge PR {pr} at {h} now, past the queue?"),
+        ..Post::to(root, &map)
+    })
+    .map_err(|why| format!("no ask took it ({why})"))?;
+    let noted = format!("note=PR {pr} at {h} merges past the queue once you approve ask {id}");
+    if !set(slug, &[&format!("merge_ask={id} {head}"), &noted]) {
+        drop_ask(&id, &format!("not recorded on queue item {slug}"));
+        return Err(format!(
+            "ask {id} was not recorded on queue item {slug}, so it is cancelled"
+        ));
+    }
+    // the old head's ask, still pending, asks about a head nobody merges now
+    let old = key_text(it, "merge_ask");
+    let old = old.split_whitespace().next().unwrap_or("");
+    if !old.is_empty() && asks::read(root, old).is_some_and(|a| a.get("status") == "pending") {
+        drop_ask(old, &format!("PR {pr} is asked at {h} now: ask {id}"));
+    }
+    Ok(id)
+}
+
 /// merge_ask_drop: cancel the item's merge ask while it is still pending: its PR moved on to another
 /// head (merge_ask), or merged or closed without it. Nothing for an item with none or an ask settled.
 pub(super) fn merge_ask_drop(it: &Value, why: &str) {

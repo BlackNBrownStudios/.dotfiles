@@ -130,13 +130,18 @@ fn human_decided(tags: &str) -> bool {
 /// text would read "do not approve, fix the contact address" as a go and merge a PR the human declined
 /// (validate-ar-10621-08f723bf).
 pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
+    merge_approved_in(&agent_core::asks::root(), it, head)
+}
+
+/// merge_approved over the asks under `root`: also an agent's forced merge past the queue (land/unjam/yes.rs).
+pub(crate) fn merge_approved_in(root: &std::path::Path, it: &Value, head: &str) -> Option<String> {
     let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
     let (id, at) = (w.next()?, w.next()?);
     if at != head {
         return None;
     }
-    let said = cli::human_answer(&agent_core::asks::root(), id)?;
+    let said = cli::human_answer(root, id)?;
     approve_said(&said).then(|| id.to_string())
 }
 

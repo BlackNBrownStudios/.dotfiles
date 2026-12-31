@@ -8,6 +8,7 @@ Name a file when a wrong edit stops shared work, or removes a view the human ask
 
 - `agent-ask/protected-files.md`
 - `fleet/src/land/protected.rs`
+- `fleet/src/land/unjam.rs`
 - `fleet/src/ask/consent.rs`
 - `.claude/hooks/release-guard.py`
 - `agentctl/factory/`

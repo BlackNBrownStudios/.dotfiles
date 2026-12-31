@@ -1,9 +1,10 @@
 //! `agent-land unjam`: what holds a GitHub merge queue, and the human's forced merge past it.
 //!
 //! With no PR it only reads: the queue, what its front build waits on, whether the bypass is on. With PRs it reads
-//! each one too, then, from the human's own terminal and after one yes, it opens the ruleset's bypass, takes each PR out
-//! of the queue, squash merges it at the head it showed, and closes the bypass however the run ends. An agent session
-//! gets the reads and the command to hand over. The procedure around it: docs/operations/merge-queue.md.
+//! each one too, then, after one yes, it opens the ruleset's bypass, takes each PR out of the queue, squash merges it at
+//! the head it showed, and closes the bypass however the run ends. The yes is the y/N at the human's own terminal, or,
+//! for an agent naming one PR, the human's approve on that PR's merge ask at its head (yes.rs). The procedure around
+//! it: docs/operations/merge-queue.md.
 
 use std::io::Write;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
@@ -11,6 +12,7 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use agent_core::fmt;
 
 use super::cli::NO_ANSWER;
+use super::gate::split::first_item;
 use super::plumb::lastline;
 use super::pr::{gh, gh_required, gh_text, pause, Pr};
 use super::queue::{entry, mutate};
@@ -23,9 +25,9 @@ use fleet_base::{clock, EX_USAGE};
 
 const USAGE: &str = "agent-land unjam [<pr>...] [--anyway <pr>]... [--repo <owner>/<repo>]\nagent-land unjam --close [--repo <owner>/<repo>]";
 
-/// The bypass on the queue's ruleset, on and off: every repository admin, which is the human's login.
-const ON: &str =
-    r#"{"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]}"#;
+/// The bypass on the queue's ruleset, on and off: every repository admin, which is the human's login, and only to merge
+/// a pull request, so while it is on nobody pushes straight to the base.
+const ON: &str = r#"{"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}]}"#;
 const OFF: &str = r#"{"bypass_actors":[]}"#;
 const ADMIN_ROLE: f64 = 5.0; // mechanism: GitHub's id of the repository admin role, the actor in ON
 /// The most commits GitHub lists for a PR; a longer list is cut, so it does not say what the head merged in.
@@ -54,7 +56,7 @@ const PLACE_QUERY: &str = "query($o: String!, $r: String!) { repository(owner: $
   rulesets(first: 50) { nodes { databaseId enforcement rules(first: 1, type: MERGE_QUEUE) { totalCount } bypassActors(first: 20) { totalCount nodes { repositoryRoleDatabaseId repositoryRoleName actor { __typename } } } } } } }";
 
 const PR_FIELDS: &str =
-    "number,title,state,isDraft,mergeable,headRefOid,baseRefName,statusCheckRollup";
+    "number,title,body,state,isDraft,mergeable,headRefOid,baseRefName,statusCheckRollup";
 
 /// One line on stdout. A terminal that is gone is no error: the bypass still has to close.
 fn out(line: impl AsRef<str>) {
@@ -430,6 +432,8 @@ struct Facts {
     title: String,
     state: String,
     head: String,
+    /// The queue item its body's first Item: line names, whose merge ask holds an agent's yes.
+    item: String,
     /// Why it cannot be merged, whatever the human says.
     never: Vec<String>,
     /// What `--anyway` lets past.
@@ -512,6 +516,7 @@ impl Facts {
             title: text("title"),
             state: text("state"),
             head: text("headRefOid"),
+            item: first_item(&v),
             ..Facts::default()
         };
         if f.head.is_empty() {
@@ -559,6 +564,11 @@ impl Facts {
     }
 
     fn line(&self, anyway: bool) -> String {
+        self.line_by(anyway, "--anyway")
+    }
+
+    /// The line, naming BY as what lets a PR that lacks something past.
+    fn line_by(&self, anyway: bool, by: &str) -> String {
         let n = &self.n;
         let verdict = match self.stop(anyway) {
             Some(why) if self.never.is_empty() => {
@@ -566,7 +576,7 @@ impl Facts {
             }
             Some(why) => format!("skipped, {why}"),
             None if self.lacks.is_empty() => "ready".into(),
-            None => format!("ready by --anyway, though {}", self.lacks.join(", ")),
+            None => format!("ready by {by}, though {}", self.lacks.join(", ")),
         };
         format!("#{n} {}: {verdict}", self.title)
     }
@@ -903,24 +913,46 @@ fn at_terminal(c: &Caller) -> bool {
     c.human() && !c.in_session()
 }
 
+/// An agent's run: one PR, merged on the human's yes on its merge ask at its head, which also lets past what it lacks.
+/// A batch and the bypass list stay the human's own terminal's.
+fn agent(a: &Args, mut at: Place) -> Result<i32, String> {
+    if a.close {
+        return Err(format!("an agent never empties the bypass list: a forced run closes its own bypass, and a list left on is the human's to clear from their own terminal: {}", at.cmd("--close")));
+    }
+    at.read_required()?;
+    let [n] = &a.prs[..] else {
+        named_prs(&at, a);
+        return Err(format!("an agent forces one PR a run, on the human's yes on its merge ask; a batch is the human's, from their own terminal: {}", at.cmd(&again(a))));
+    };
+    let f = Facts::first_look(&at, n).map_err(|e| format!("#{n}: not read: {e}"))?;
+    out(f.line_by(true, "the human's yes"));
+    if f.stop(true).is_some() {
+        return Err("none of these can be merged".into());
+    }
+    let id = yes::human_yes(&f, &at.repo)?;
+    at.unopened()?;
+    out(format!(
+        "#{n}: merging past the queue on the human's yes (ask {id})"
+    ));
+    let rc = force(&at, &[n.clone()], &[f]);
+    Ok(rc)
+}
+
 fn act(a: &Args) -> Result<i32, String> {
     let mut at = Place::load(&a.repo)?;
     report(&at);
+    if a.prs.is_empty() && !a.close {
+        return Ok(0);
+    }
+    if !at_terminal(&Caller::load()) {
+        return agent(a, at);
+    }
     if !a.prs.is_empty() {
         at.read_required()?;
     }
     let go = named_prs(&at, a);
-    if a.prs.is_empty() && !a.close {
-        return Ok(0);
-    }
     if go.is_empty() && !a.close {
         return Err("none of these can be merged".into());
-    }
-    if !at_terminal(&Caller::load()) {
-        return Err(format!(
-            "only the human turns the bypass on or off, from their own terminal. Give them this line: {}",
-            at.cmd(&again(a))
-        ));
     }
     if a.close {
         let ask = format!(
@@ -967,6 +999,8 @@ pub(super) fn main(argv: &[String]) -> i32 {
         NO_ANSWER
     })
 }
+
+mod yes;
 
 #[cfg(test)]
 mod flow_tests;

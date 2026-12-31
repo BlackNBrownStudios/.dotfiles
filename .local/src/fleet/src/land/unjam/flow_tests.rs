@@ -22,6 +22,8 @@ const E502: &str = "gh: Server Error (HTTP 502)\n";
 /// The place reads of a forced run: the first look, the bypass read before the y/N and again after it, the read after
 /// the bypass opened, and the read after it closed.
 const FORCED: [(u32, &str); 5] = [(0, "[]"), (0, "[]"), (0, "[]"), (1, OURS), (0, "[]")];
+/// An agent's forced run reads it once less: it has no y/N to read the bypass after.
+const AGENT_FORCED: [(u32, &str); 4] = [(0, "[]"), (0, "[]"), (1, OURS), (0, "[]")];
 
 /// The suite's runs on a head, newest first. Its own: green, red, red with its gate green, and one still going. By hand:
 /// green and red.
@@ -54,6 +56,7 @@ struct Pr {
     status: &'static str,
     conclusion: &'static str,
     review: Option<&'static str>,
+    body: &'static str,
 }
 
 impl Pr {
@@ -67,6 +70,7 @@ impl Pr {
             status: "COMPLETED",
             conclusion: "SUCCESS",
             review: Some("SUCCESS"),
+            body: "Item: x",
         }
     }
 
@@ -76,7 +80,8 @@ impl Pr {
             format!(r#",{{"context":"{review}","state":"{s}"}}"#)
         });
         format!(
-            r#"{{"number":{n},"title":"pr {n}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"}}{status}]}}"#,
+            r#"{{"number":{n},"title":"pr {n}","body":"{}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"}}{status}]}}"#,
+            self.body,
             self.state,
             self.draft,
             self.mergeable,
@@ -320,29 +325,182 @@ fn no_yes_no_change_an_n_and_a_closed_stdin() {
     }
 }
 
+/// The asks under a scratch root, and queue item x, which #7's body names and whose merge ask holds the human's yes.
+struct Asks(fleet_base::test_util::Scratch);
+
+impl Asks {
+    fn new() -> Asks {
+        Asks(fleet_base::test_util::Scratch::new("unjam-yes"))
+    }
+
+    /// Ask ID, its STATE lines after its question.
+    fn ask(&self, id: &str, state: &str) {
+        let body =
+            format!("id: {id}\nkind: approval\nquestion: Merge?\noptions: approve|hold\n{state}");
+        fleet_base::test_util::write(&self.0 .0.join(format!("agent-runtime/{id}.md")), &body);
+    }
+
+    /// Point S at these asks, item x recording MERGE_ASK, and a post that files ask B2.
+    fn hold(&self, s: &Script, merge_ask: &str) {
+        let item = format!(
+            r#"{{"slug":"x","project":"agent-runtime","title":"t","merge_ask":"{merge_ask}"}}"#
+        );
+        s.env("AGENT_ASK_ROOT", &self.0 .0.to_string_lossy())
+            .env("AGENT_ASK", "agent-ask")
+            .ok("agent-queue show x --json", &item)
+            .ok("agent-ask post", "B2\n")
+            .ok("agent-ask drop", "")
+            .ok("agent-queue set x", "");
+        self.ask("B2", "status: pending\n");
+    }
+}
+
+const APPROVED: &str = "status: answered\nanswer: approve\nanswered_by: human\n";
+
 #[test]
-fn an_agent_and_the_humans_own_claude_session_are_refused_and_given_the_humans_command() {
+fn an_agent_merges_one_pr_on_the_humans_yes_at_its_head_with_no_tty_and_the_bypass_closes() {
     for who in [AGENT, HUMAN_CLAUDE] {
         let mut r = Repo::new();
         r.caller = who;
+        r.place = AGENT_FORCED.to_vec();
         let s = r.script();
-        assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
-        assert!(
-            says(
-                &s,
-                "Give them this line: kblab land unjam 7 --anyway 8 --repo o/r"
-            ),
-            "{:?}",
-            s.said()
-        );
-        assert_eq!(unjam(&["--close"]), 1);
-        assert!(says(
+        let asks = Asks::new();
+        asks.ask("A1", APPROVED);
+        asks.hold(&s, "A1 head7");
+        assert_eq!(unjam(&["7"]), 0, "{:?}", s.said());
+        assert!(said(
             &s,
-            "Give them this line: kblab land unjam --close --repo o/r"
+            "#7: merging past the queue on the human's yes (ask A1)"
         ));
-        assert!(steps(&s).is_empty());
+        assert!(said(&s, "#7: merged") && said(&s, "bypass: off"));
+        assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
+        assert_eq!(s.count("tty "), 0);
+        assert_eq!(s.count("agent-ask post"), 0);
+    }
+}
+
+#[test]
+fn the_humans_yes_lets_past_what_the_pr_lacks_and_says_so() {
+    let red = Pr {
+        conclusion: "FAILURE",
+        ..Pr::of("7")
+    };
+    let mut r = Repo::new().pr("7", vec![red]);
+    r.caller = AGENT;
+    r.place = AGENT_FORCED.to_vec();
+    let s = r.script();
+    let asks = Asks::new();
+    asks.ask("A1", APPROVED);
+    asks.hold(&s, "A1 head7");
+    assert_eq!(unjam(&["7"]), 0, "{:?}", s.said());
+    assert!(said(
+        &s,
+        "#7 pr 7: ready by the human's yes, though its checks are red"
+    ));
+    assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
+}
+
+#[test]
+fn no_yes_a_pending_ask_a_judges_yes_a_hold_and_a_yes_at_an_older_head_merge_nothing_and_open_no_bypass(
+) {
+    // (merge_ask, A1's state, what it says, whether it posts a new ask)
+    let cases = [
+        ("", "", "asked them in ask B2", true),
+        (
+            "A1 head7",
+            "status: pending\n",
+            "waits on the human's yes on ask A1",
+            false,
+        ),
+        (
+            "A1 head7",
+            "status: answered\nanswer: approve\nanswered_by: judge\n",
+            "answered \"approve\" by judge",
+            false,
+        ),
+        (
+            "A1 head7",
+            "status: answered\nanswer: hold\nanswered_by: human\n",
+            "answered \"hold\" by human",
+            false,
+        ),
+        ("A1 head6", APPROVED, "asked them in ask B2", true),
+        (
+            "A1 head7",
+            "status: cancelled\n",
+            "asked them in ask B2",
+            true,
+        ),
+    ];
+    for (merge_ask, state, says_, posts) in cases {
+        let mut r = Repo::new();
+        r.caller = AGENT;
+        let s = r.script();
+        let asks = Asks::new();
+        if !state.is_empty() {
+            asks.ask("A1", state);
+        }
+        asks.hold(&s, merge_ask);
+        assert_eq!(unjam(&["7"]), 1, "{merge_ask} {state}");
+        assert!(says(&s, says_), "{merge_ask} {state}: {:?}", s.said());
+        assert_eq!(
+            s.count("agent-ask post"),
+            usize::from(posts),
+            "{merge_ask} {state}"
+        );
+        if posts {
+            assert_eq!(s.count("agent-queue set x merge_ask=B2 head7"), 1);
+            assert!(s
+                .log()
+                .iter()
+                .any(|l| l.contains("Merge PR o/r#7 at head7 now, past the queue?")));
+        }
+        assert!(steps(&s).is_empty(), "{merge_ask} {state}");
+        // the first look's read alone: the bypass is never read again, let alone opened
+        assert_eq!(s.count("bypassActors"), 1);
         assert_eq!(s.count("tty "), 0);
     }
+}
+
+#[test]
+fn a_ci_change_with_a_red_check_is_refused_even_on_the_humans_yes() {
+    let mut r = Repo::new();
+    r.caller = AGENT;
+    r.files = vec![("7", ".github/workflows/tests.yml")];
+    r.runs = vec![("7", vec![&[OWN_RED] as Runs])];
+    let s = r.script();
+    let asks = Asks::new();
+    asks.ask("A1", APPROVED);
+    asks.hold(&s, "A1 head7");
+    assert_eq!(unjam(&["7"]), 1);
+    assert!(said(&s, "agent-land: none of these can be merged"));
+    assert_eq!(s.count("agent-queue show"), 0);
+    assert!(steps(&s).is_empty());
+}
+
+#[test]
+fn an_agent_names_one_pr_with_an_item_and_never_empties_the_bypass_list() {
+    let mut r = Repo::new().pr(
+        "9",
+        vec![Pr {
+            body: "no item here",
+            ..Pr::of("9")
+        }],
+    );
+    r.caller = AGENT;
+    let s = r.script();
+    assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
+    assert!(says(&s, "an agent forces one PR a run, on the human's yes on its merge ask; a batch is the human's, from their own terminal: kblab land unjam 7 --anyway 8 --repo o/r"), "{:?}", s.said());
+    assert_eq!(unjam(&["--close"]), 1);
+    assert!(says(&s, "an agent never empties the bypass list"));
+    assert_eq!(unjam(&["9"]), 1);
+    assert!(says(
+        &s,
+        "#9 names no queue item (no Item: line in its body)"
+    ));
+    assert!(steps(&s).is_empty());
+    assert_eq!(s.count("tty "), 0);
+    assert_eq!(s.count("agent-ask post"), 0);
 }
 
 #[test]
