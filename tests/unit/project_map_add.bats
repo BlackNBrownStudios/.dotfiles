@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # project-map add: the one way a project enters the registry.
 #
-# notes, project-map-doctor and the anchor regen are stubbed; every call lands in calls.log.
+# notes, `project-map doctor` (the add's own child process) and the anchor regen are stubbed; every call lands in calls.log.
 # The registry is a symlink, as stow makes it, so a write that replaced the link would show.
 
 setup() {
@@ -42,8 +42,9 @@ echo "notes $*" >> "$LOG"
 if [ "$1 $2" = "config --profiles" ]; then printf 'alpha\nbeta\n'; exit 0; fi
 exit "${NOTES_NEW_RC:-0}"
 EOF
-  cat > "$SANDBOX/bin/project-map-doctor" <<'EOF'
+  cat > "$SANDBOX/bin/project-map" <<'EOF'
 #!/usr/bin/env bash
+[ "$1 $2" = "doctor $PROJECT_MAP_FILE" ] || { echo "unexpected: project-map $*" >&2; exit 64; }
 echo "doctor" >> "$LOG"
 exit "${DOCTOR_RC:-0}"
 EOF
@@ -59,7 +60,7 @@ echo "stage-check $*" >> "$LOG"
 echo "FAIL a brief"
 exit "${STAGE_RC:-0}"
 EOF
-  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/project-map-doctor" "$REGEN_ANCHOR" "$SANDBOX/bin/project-stage-check"
+  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/project-map" "$REGEN_ANCHOR" "$SANDBOX/bin/project-stage-check"
   export REGEN_ANCHOR
 }
 

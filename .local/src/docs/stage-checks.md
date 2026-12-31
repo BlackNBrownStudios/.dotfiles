@@ -15,7 +15,7 @@ The helpers read the default branch of the remote the checkout lands on (`so_for
 
 - `doc <path>...`, `doc_text <path>`, `doc_files` and `doc_grep <pattern> <path>...` read the docs folder: `trackers.<name>.docs` (a playground game sets it), else `ROOT`.
 - `repo_files`, `repo_text <path>` and `repo_grep <ERE> <path>...` read the repo root. Never read `"$REPO"/...`, which is the working tree.
-- `budget <global|repo|memory>` prints a context budget from `.config/context-budget/budget.conf`; `project_release_version` and `project_version_owner` read versions (`.config/shared-hooks/project-name.sh`).
+- `budget <global|repo|memory>` prints a context budget from `.config/context-budget/budget.conf`; `project_release_version` and `project_version_owner` read versions (`.local/src/fleet/src/stage_check/helpers.rs`).
 
 ## Evidence
 

@@ -7,8 +7,6 @@ set -u
 LIB="$(realpath "$(dirname "$0")/../lib")"
 plan="${1:-}" project="${2:-}" ask="${3:-}"
 [ -f "$plan" ] && [ -n "$project" ] && [ -n "$ask" ] || { echo "usage: plan-epic-answer <plan> <project> <ask id>" >&2; exit 2; }
-# shellcheck source=/dev/null
-. "$HOME/.config/shared-hooks/project-name.sh" || exit 1
 # shellcheck source=../lib/agent-store.sh
 . "$LIB/agent-store.sh"
 answer="$("${AGENT_ASK:-agent-ask}" show "$ask" | awk '/^answer: *[^ ]/ { sub(/^answer: */, ""); print; exit }')"
@@ -19,7 +17,7 @@ case "$answer" in
 esac
 title="$(agent-queue store plan-epic-new -- "$plan")"
 if [ -n "$title" ]; then
-  agent-queue store plan-epic-propose --board "$(project_board "$project")" --title "$title" -- "$plan" || exit 1
+  agent-queue store plan-epic-propose --board "$(agent-core project board "$project")" --title "$title" -- "$plan" || exit 1
 fi
 # The human's approve is the approval ExitPlanMode never got: one ledger line, as agent-queue plan-approved writes it
 # (once, and only now the epic is in), so reconcile_plans queues the phases a held proposal could not.
