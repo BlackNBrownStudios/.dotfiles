@@ -558,14 +558,15 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   cat > "$SANDBOX/bin/notes" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
-  'ptask game --owner agent tag '*) echo 'board gate write failed' >&2; exit 1 ;;
+  *'ptask game --owner agent tag '*) echo 'board gate write failed' >&2; exit 1 ;;
 esac
-exec "$SANDBOX/bin/notes-ok" "$@"
+exec "${0%/*}/notes-ok" "$@"
 SH
   chmod +x "$SANDBOX/bin/notes"
   export AGENT_QUEUE_ITEM=broken
   run "$aq" requeue broken --hold tools
   assert_failure
+  assert_output --partial 'did not take its gates'
   run "$aq" show broken --json
   assert_success
   assert_equal "$(jq -r '[.state,.end_reason] | join(" ")' <<<"$output")" 'done returned'
