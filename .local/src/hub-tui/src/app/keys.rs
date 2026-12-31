@@ -730,6 +730,7 @@ impl App {
             pipeline: self.line.pipeline.as_ref(),
             alerts: self.alerts.as_ref().map(Ok),
             infra: infra.map(Ok),
+            providers: self.polls.providers.data.as_ref().map(Ok),
             fleet: Some(&fleet),
             costs: self.costs.as_ref().map(Ok),
             releases: self.releases.as_ref().map(Ok),
