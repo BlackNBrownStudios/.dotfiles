@@ -46,24 +46,6 @@ impl Children {
     }
 }
 
-/// An open row under a split row: its id, its STATE word ([`Row::state_word`]) and, when it waits
-/// on something, the group that says what.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Under {
-    pub id: String,
-    pub state: String,
-    pub waits: Option<RowGroup>,
-}
-
-impl Under {
-    /// `bk-315 waiting on your answer: wf0AXZ`, else `bk-316 started`.
-    fn words(&self) -> String {
-        let at = (self.waits.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty());
-        format!("{} {}", self.id, at.as_deref().unwrap_or(&self.state))
-    }
-}
-
 /// One open row. `raw` is the line as it stands, what a write passes back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1498,4 +1480,6 @@ mod tagged_tests;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod under;
+pub use under::Under;
 pub mod waiting;
