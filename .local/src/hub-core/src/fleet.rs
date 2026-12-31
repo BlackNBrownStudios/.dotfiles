@@ -71,7 +71,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let home = agent_core::paths::home_or_empty();
         let jobs = jobs::Paths::from_env();
         Paths {
             agents: home.join(".config/agentctl/agents"),
@@ -759,7 +759,7 @@ pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
 /// Each role the confs name: (ROLE_DESC, its capabilities in a few words). A role with no file
 /// says so in place of its capabilities.
 fn read_roles(dir: &Path, confs: &[Conf]) -> HashMap<String, (String, String)> {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let mut out = HashMap::new();
     for c in confs.iter().filter(|c| !c.role.is_empty()) {
         if out.contains_key(&c.role) {
@@ -912,7 +912,7 @@ pub(crate) fn calls_of(
 }
 
 pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) => return (vec![], vec![format!("{}: {e}", dir.display())]),

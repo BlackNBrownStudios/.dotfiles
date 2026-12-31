@@ -636,8 +636,7 @@ pub(crate) fn sentinel_state() -> PathBuf {
     match std::env::var_os("SENTINEL_STATE").filter(|v| !v.is_empty()) {
         Some(d) => PathBuf::from(d),
         None => {
-            let home = std::env::var_os("HOME").unwrap_or_default();
-            Path::new(&home).join(".local/state/watch-companion")
+            agent_core::paths::home_or_empty().join(".local/state/watch-companion")
         }
     }
 }

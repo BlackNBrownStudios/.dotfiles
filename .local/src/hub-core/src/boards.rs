@@ -17,7 +17,7 @@ use crate::session_actions::Runner;
 pub const WATCH_LOG_LINES: usize = 1500;
 
 fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+    agent_core::paths::home_or_empty()
 }
 
 /// `fleet-sessions`' state document, by the same variables it resolves.
