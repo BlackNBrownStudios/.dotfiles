@@ -23,7 +23,7 @@ A caption on a page is one row at most, so this section says what a figure count
 Alerts:
 
 - "N need a look" counts watches that are tripped, failing or new, as the tab's badge does.
-- Recheck and Resolve are `kblab watch recheck` and `kblab watch resolve`; Run a pass probes every watch that is due. Only the fleet lease holder runs Sentinel.
+- Recheck and Resolve are `kblab watch recheck` and `kblab watch resolve`; Run a pass probes every watch that is due.
 - A paused watch (`kblab watch hold`) is skipped until resumed and keeps the state it stopped at, so a tripped one shows red again on resume if it still trips.
 - A quarantine parks a red its owner has taken on: it counts as a warning until it ends or the watch reads OK, and covers only the reds it was taken on.
 
@@ -40,9 +40,10 @@ Costs:
 
 - Budget: what counts as cash is `budget::FOOT`. Spend: the day table's percent and "est." are `fleet_cost::FOOT`, the period rows `spend_history::NOTE`. "Tokens estimated" counts sessions with no cost telemetry.
 - The cut table: each cut's source is `costs::source`. Tool and skill dollars are allocated by each session's tokens, never metered. Landed, redo, rev and $/PR are `fleet-bench models` per model family, over queue items only, for the days the line under the table names.
+- Windows: 7d and 30d are whole nightly days, the cut table's 24h is the live file, and LAZER DIRECT is `costs::DIRECT_NOTE`. A day whose total passes its session rows by $0.50 or more spent the rest outside any session (helper calls, the gateway), shown once as `+$N not in a session row` (`spend_history::outside_note`): why FLEET 24H and the total row differ.
 - Sections: `sections::COUNTS`. Service CPU: `service_cpu::COUNTS`. Burn: `burn::LEGEND`. Consumers: `gateway::LEGEND`.
 - Tokens: `claude-recall tool-output` counts them nightly; a call's time is wall clock from call to result, a permission wait included.
-- Langfuse: `agent-usage langfuse` reads it nightly, and the watch `gateway-errors` trips after two bad nights. The gateway's calls are not Claude sessions; those are Spend's table.
+- Langfuse: `agent-usage langfuse` reads it nightly; the watch `gateway-errors` trips after two bad nights.
 
 Infra: the CI runners tiles count from midnight and CI is read every 10 minutes; the says line is `Glance::head`, which carries when the queue drains. A suite's runs leave out cancelled and skipped ones. In Jobs, a runner or timer that ran more than once shows its latest run and every failure, and its RUNS count opens them all.
 
@@ -50,7 +51,7 @@ Flow: a switch is a tag on the project's page (`#dispatch/off`, `#prio/focus`, `
 
 Projects: a deliverable's percent is `deliverables::LEGEND`. The Ladder's filer line is the nightly stage filer's last run.
 
-Releases: a flag's flip commits `NAME=value` to the repo and ref the page names, Flux applies it and the app rolls. Revert the commit to undo it. `app-flags` is the same writer.
+Releases: a flag's flip commits `NAME=value` to the repo and ref the page names and Flux rolls the app; revert the commit to undo it (`app-flags` is the same writer).
 
 ## Run
 
@@ -120,8 +121,8 @@ Add `select(.at > now - 30*86400) |` before the `[` for the last 30 days. There 
 | A tab says `agent-web did not answer /api/...` | `journalctl --user -u agent-web -n 200 \| grep 'agent-web: '`: `dropped before it answered` is a cut request, `failed` carries the error, `slow` the time; no line means it never arrived (home-config `apps/agents` ingress logs) |
 | A tab sits on "Loading...", `slow` lines in the journal, `agent-web-seat` trips, or `autopull.log` says `agent-web deploy check failed` | A handler runs a CLI per request, or a new build reads or draws more: [internals](docs/internals.md#test). Raise a `deploy-check.conf` budget only for a measured, accepted cost |
 | Old rows for a few seconds after a restart | Expected (a kept read). To start cold, delete `~/.cache/agent-web/kept/` and restart |
-| Action bars say "Actions not read: ..." | The one read of `GET /api/action` failed: press Retry; if it keeps failing, read the journal |
-| Header says "offline since HH:MM" | The event stream dropped (restart, network, proxy). `systemctl --user status agent-web`, then Retry |
+| Action bars say "Actions not read: ..." | `GET /api/action` failed: press Retry |
+| Header says "offline since HH:MM" | `systemctl --user status agent-web`, then Retry |
 | Header says "live updates off"; `OS file watch limit reached` | Another program holds the inotify watches. Count the `inotify` lines in `/proc/<pid>/fdinfo/<fd>` of each `anon_inode:inotify` fd and free them at the source; raising the limit does not help. agent-web retries by itself |
 | Header says "live updates off"; `Too many open files` | The inotify instances are used up: `find /proc/*/fd -lname anon_inode:inotify 2>/dev/null \| cut -d/ -f3 \| sort \| uniq -c \| sort -rn \| head`, then stop the holder |
 | agent-web restarted, or a reader died, and nobody knows why | `curl http://<holder>:8790/healthz/restarts`: `last_stop.reason` set is planned (autopull, lease move); null with `signal` or `oom-kill` is not; `oom_kill` above 0 is a child killed at `MemoryMax` ([internals](docs/internals.md#test)). Every host: `tail -n 6 ~/.agent/unit-exits/agent-web.service.jsonl` |
@@ -133,7 +134,7 @@ Add `select(.at > now - 30*86400) |` before the `[` for the last 30 days. There 
 | `agent-web-widget-fresh` tripped | Tap the widget: a new `at` in `~/.local/state/agent-web/widget.json` means the app's timer stopped (battery optimization). Otherwise `journalctl --user -u agent-web \| grep 'widget refused'`: `key does not match` (Add to Tilecast again), `no key in the URL`, `no key set on the server` (the row above); no line means the app cannot reach the base URL |
 | `agent-web-widget-foreign` tripped | `jq -c 'select(.ua \| test("^Tilecast/") \| not)' ~/.local/state/agent-web/widget-hits.jsonl` lists the hits. An address or app you do not know: rotate the key. To trust another app, widen the `test()` in `~/.agent/watches/agent-web-widget-foreign.yaml` |
 | The widget waits for its 15-minute refresh | `jq . ~/.agent/agent-web/push-endpoints.json`: none means the app never registered (`adb logcat -s TilecastPush`). An old `push.json` means no poke came: `curl -X POST -H "Authorization: Bearer $(cat ~/.config/agent-web/widget.token)" localhost:8790/widget/push-send` answers 202. A `failed` count has the distributor's answer in `error` |
-| A card says NO DATA | That card's reader failed; the error is on the card and on the Overview's copy |
+| A card says NO DATA | Its reader failed; the error is on the card |
 | `/api/phone` answers 401 | `curl http://<host>:8790/healthz/phone` shows `last_401_secs` (a wrong bearer) and `last_ok_secs`. Restart after changing `AGENT_WEB_HA_TOKEN`; `grep 'AGENT_WEB_HA_TOKEN is too short'` in the journal means it was ignored |
 | `/api/phone` answers 403 with the right token | `journalctl --user -u agent-web \| grep 'phone token refused'` names why (the tunnel: use the LAN address). `cross-origin request refused`: drop `Origin` |
-| `/api/phone/done` answers 409 | The item changed since the list was read: `GET /api/phone` again and send the text it gives |
+| `/api/phone/done` answers 409 | The item changed: `GET /api/phone` again |
