@@ -317,36 +317,6 @@ load 'common'
   assert_line 'status: cancelled'
 }
 
-# 2026-12-31 (ar-13070): the human's reply to IpH0t7 cancelled it while board row hc-2489 was gated
-# on it, so fleet-dispatch posted it again as GV6R61 and the human was asked twice.
-@test "settle-session: an ask an open board row is gated on stays pending on a reply that settles nothing, and the session is told to record the answer" {
-  local opts='start=begin Jan 8|leave=keep as is' msg a b n
-  msg='yes turn on stquear yes.. 7446 worei sme ? are thsoe helfpul or shodul we dorp it? will go ovef yoru rec? and ho woften is the asus ahrdawrd faililgn?'
-  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" --recommend start 'may an agent make the cluster refuse pods with no request?')"
-  b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'and the same for the other cluster?')"
-  printf '{"rows":[{"project":"demo","id":"dm-1","state":"open","tags":["ask/%s"]}]}\n' "$(tr A-Z a-z <<<"$a")" > "$NOTES_FIXTURE/board.json"
-  n="$(find "$(dirname "$(ask_file "$a")")" -name '*.md' | wc -l)"
-  run "$AGENT_ASK" settle-session sid-1 answered "$msg"
-  assert_success
-  assert_output --partial "ask $a ("
-  assert_output --partial "stays pending: an open board row is gated on its answer"
-  assert_output --partial "agent-ask answer --by human --quote '<their words>' $a <one of: start, leave>"
-  run "$AGENT_ASK" show "$a"
-  assert_line 'status: pending'
-  assert_line 'answer: '
-  [ "$(find "$(dirname "$(ask_file "$a")")" -name '*.md' | wc -l)" -eq "$n" ]
-  # Negative control: the session's other ask, which no row waits on, is cancelled as before.
-  run "$AGENT_ASK" show "$b"
-  assert_line 'status: cancelled'
-  # A board that cannot be read keeps the ask, the side that loses no ask.
-  rm "$NOTES_FIXTURE/board.json"
-  b="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo --options "$opts" 'and a third?')"
-  run "$AGENT_ASK" settle-session sid-2 answered "thanks"
-  assert_output --partial "stays pending: the board could not be read"
-  run "$AGENT_ASK" show "$b"
-  assert_line 'status: pending'
-}
-
 @test "settle-session: a free-text ask takes a statement as its answer, a question or slash command only closes it" {
   local a msg
   # 2026-11-03 "were you going to post which ones i could close out" became the answer to a runner-pool ask.

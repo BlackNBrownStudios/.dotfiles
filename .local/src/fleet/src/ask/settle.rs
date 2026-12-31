@@ -407,6 +407,58 @@ pub fn drop(env: &Env, args: &[String]) -> state::Said {
 mod tests {
     use super::*;
 
+    /// ar-13070: the human's reply cancelled IpH0t7 while board row hc-2489 was gated on it, so
+    /// fleet-dispatch posted it again as GV6R61 and the human was asked twice.
+    #[test]
+    fn a_reply_leaves_an_ask_a_board_row_waits_on_pending_and_says_to_record_the_answer() {
+        use fleet_base::test_util::{logging_stub, write, Scratch};
+        let s = Scratch::new("settle-gated");
+        let queue = logging_stub(&s.0.join("q"), 0, "");
+        let ask = |id: &str| {
+            let f = s.0.join(format!("asks/demo/{id}.md"));
+            write(&f, &format!("id: {id}\nproject: demo\nstatus: pending\nclaude_session: sid-1\nquestion: may an agent make the cluster refuse pods with no request?\noptions: start|leave\nrecommend: start\nanswer:\n"));
+            f
+        };
+        let msg = "yes turn on stquear yes.. 7446 worei sme ? are thsoe helfpul or shodul we dorp it? will go ovef yoru rec?";
+        let settle = |notes: &str, f: &Path| {
+            let vars = [
+                ("AGENT_ASK_QUEUE_CMD", queue.as_str()),
+                ("AGENT_ASK_NOTES_CMD", notes),
+            ];
+            let env = Env::for_test(s.0.join("asks"), &vars);
+            let line = settle_one(&env, f, "sid-1", msg, msg, false).unwrap_or_default();
+            (line, env.ask(f).get("status").to_string())
+        };
+        let feed = r#"{"rows":[{"id":"hc-2489","state":"open","tags":["ask/iph0t7"]},{"id":"hc-1","state":"done","tags":["ask/d1"]}]}"#;
+        let board = logging_stub(&s.0.join("n"), 0, feed);
+        let (line, status) = settle(&board, &ask("IpH0t7"));
+        assert_eq!(status, "pending");
+        assert!(
+            line.contains("stays pending: an open board row is gated on its answer"),
+            "{line}"
+        );
+        assert!(
+            line.contains(
+                "agent-ask answer --by human --quote '<their words>' IpH0t7 <one of: start, leave>"
+            ),
+            "{line}"
+        );
+        // A board that cannot be read keeps it too, the side that loses no ask.
+        let (line, status) = settle(&logging_stub(&s.0.join("bad"), 1, ""), &ask("U1"));
+        assert_eq!(status, "pending");
+        assert!(
+            line.contains("stays pending: the board could not be read"),
+            "{line}"
+        );
+        // NEGATIVE CONTROL: no open row waits on it (a done row's leftover tag gates nothing), so the
+        // reply cancels as before.
+        for id in ["F2", "D1"] {
+            let (line, status) = settle(&board, &ask(id));
+            assert_eq!(status, "cancelled", "{id}");
+            assert!(line.contains("was cancelled"), "{line}");
+        }
+    }
+
     #[test]
     fn an_ask_returns_only_while_its_agent_answer_is_not_being_delivered() {
         assert!(returnable(&Ask::parse(
