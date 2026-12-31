@@ -38,10 +38,13 @@ stuck() {
 
 # stuck_metric: every checkout's count as the gauge dotfiles_autopull_stuck_passes{checkout}, in
 # $DOTFILES_AUTOPULL_TEXTFILE_DIR/dotfiles_autopull.prom, replaced whole so node-exporter never reads half of it. The
-# host's role names the dir its node-exporter reads (home-config roles/fleet-worker); with none named, nothing is written.
+# host's role names the dir its node-exporter reads (home-config roles/fleet-worker); with none named, nothing is written,
+# and one it cannot write is logged.
 stuck_metric() {
   local dir=${DOTFILES_AUTOPULL_TEXTFILE_DIR:-} r n out
-  [ -n "$dir" ] && [ -d "$dir" ] || return 0
+  [ -n "$dir" ] || return 0
+  # A named dir the pass cannot write would leave the host with no gauge and so no page; the log says so.
+  [ -d "$dir" ] && [ -w "$dir" ] || { log "stuck: $dir is not a dir this user can write, so dotfiles_autopull_stuck_passes is not published"; return 0; }
   out='# HELP dotfiles_autopull_stuck_passes Passes in a row that left the checkout off its upstream at one HEAD (dotfiles-autopull)'
   out+=$'\n''# TYPE dotfiles_autopull_stuck_passes gauge'
   for r in "${REPOS[@]}"; do

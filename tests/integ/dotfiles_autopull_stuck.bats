@@ -44,10 +44,14 @@ textfile() {
   assert_equal "$(gauge .dotfiles)" 2
 }
 
-@test "negative control: a current checkout reads 0 pass after pass, in the shell pass too, and a host that names no textfile dir gets none (hc-2523)" {
+@test "negative control: a current checkout reads 0 pass after pass, in the shell pass too, a host that names no textfile dir gets none, and one it cannot write is logged (hc-2523)" {
   run "$PULL" --now "$PUB"
   assert_success
   [ ! -e "$SANDBOX/textfile/dotfiles_autopull.prom" ]
+  DOTFILES_AUTOPULL_TEXTFILE_DIR="$SANDBOX/missing" run "$PULL" --now "$PUB"
+  assert_success
+  run grep -c "stuck: $SANDBOX/missing is not a dir this user can write" "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output 1
   textfile
   for _ in 1 2 3; do
     run "$PULL" --now "$PUB"
