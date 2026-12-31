@@ -68,7 +68,7 @@ pub fn dir() -> PathBuf {
 fn build() -> &'static str {
     static BUILD: OnceLock<String> = OnceLock::new();
     BUILD.get_or_init(|| {
-        std::env::current_exe()
+        fleet_base::checkout::own_path()
             .and_then(std::fs::metadata)
             .and_then(|m| m.modified())
             .ok()
@@ -161,7 +161,7 @@ fn parse<T: Serialize + DeserializeOwned, K: DeserializeOwned>(
 ) -> Result<In<K, T>, String> {
     let f = In::<K, T>::deserialize(was).map_err(|e| e.to_string())?;
     // Not `saved`: a read no page asked since it landed (judge-eval, the briefing) would be
-    // dropped by a stop of any length, and rerun cold (ar-9428, ar-11317).
+    // dropped by a stop of any length, and rerun cold.
     let gone = now_secs().saturating_sub(f.written);
     if gone > MAX_AGE.as_secs() {
         return Err(format!("written {gone}s ago, past {}s", MAX_AGE.as_secs()));
@@ -304,7 +304,7 @@ mod tests {
     }
 
     /// A restart right after the stop: the read the stopped server kept is inside its TTL, so it
-    /// answers with no refresh behind it, and the restart reruns none of its CLIs (ar-9071).
+    /// answers with no refresh behind it, and the restart reruns none of its CLIs.
     #[tokio::test]
     async fn a_snapshot_inside_its_ttl_answers_with_no_refresh() {
         let dir = scratch("fresh");
@@ -383,7 +383,7 @@ mod tests {
     }
 
     /// The warm after a restart reruns no read the stop kept, however old: landings restart every
-    /// 8 to 19 minutes, past every kept read's TTL, so it reran all of them (ar-9428). A page's
+    /// 8 to 19 minutes, past every kept read's TTL, so it reran all of them. A page's
     /// request still refreshes one past its TTL, and the warm still refreshes one loaded stale.
     #[tokio::test]
     async fn the_warm_refreshes_no_read_a_restart_loaded() {
@@ -400,7 +400,7 @@ mod tests {
 
     /// `MAX_AGE` counts how long the server was gone, not how old its read is. A lease lapse stops
     /// it for minutes, and each read landed over 30 minutes before was dropped and its tab read
-    /// cold (ar-11317): it answers at once and refreshes behind, and a restart's stays fresh.
+    /// cold: it answers at once and refreshes behind, and a restart's stays fresh.
     #[tokio::test]
     async fn a_read_past_max_age_loads_unless_the_server_was_gone_that_long() {
         let now = now_secs();
@@ -535,7 +535,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The reads P6 of the load-times plan found slow after a restart, each through its own type.
+    /// The reads that are slow after a restart, each through its own type.
     /// Their values are hub-core's to fill: its tests round-trip each one (`assert_reads_back`).
     #[tokio::test]
     async fn each_slow_read_loads_from_its_snapshot_and_refreshes_once() {

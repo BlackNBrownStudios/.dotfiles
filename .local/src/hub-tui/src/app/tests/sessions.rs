@@ -24,7 +24,7 @@ fn read_sessions_now_fills_everything_the_tab_draws() {
 #[test]
 fn o_on_the_queue_tab_opens_the_agents_overview_through_the_shared_grafana_path() {
     // `o` is not a Queue key (queuetab::key passes it), so the app-wide `o` handles it;
-    // Queue was the only tab with trends in Grafana and no dashboard named.
+    // Queue has trends in Grafana and no dashboard named.
     assert_eq!(Tab::Flow.dashboard(), Some("kb-agents-overview"));
     let mut a = app(Tab::Flow);
     assert_eq!(
@@ -106,7 +106,7 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
         &Default::default(),
     ))));
     // The six states on one row, the links on theirs. An amber verdict line heads nothing
-    // (ar-10157): it is said under the links, and the first state opens.
+    // it is said under the links, and the first state opens.
     let top = |a: &mut App| {
         a.page_lines(180)
             .iter()

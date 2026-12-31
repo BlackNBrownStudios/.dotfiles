@@ -91,6 +91,7 @@ pub fn broker() -> Result<String, String> {
     let text = std::fs::read_to_string(&conf).unwrap_or_default();
     broker_of(
         std::env::var("AGENT_MQTT_HOST").ok(),
+        // set-by: dotfiles-private .config/agent-mqtt.env
         std::env::var("AGENT_MQTT_PORT").ok(),
         &text,
     )

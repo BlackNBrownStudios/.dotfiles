@@ -1,5 +1,5 @@
 //! Log's Work table: `GET /api/tasks/work`, the finished agent tasks on the one task list
-//! (`hub_core::tasks::finished`, ar-8180). The whole finished history is one superset read kept in the
+//! (`hub_core::tasks::finished`). The whole finished history is one superset read kept in the
 //! queue's event cache (`queue::Cache::ever`; its other list reaches back a week), narrowed here by the URL's day
 //! window and the table's view, so a keystroke re-reads nothing. A live task is Flow's, so none is
 //! a row here.

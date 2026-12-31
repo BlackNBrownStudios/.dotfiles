@@ -34,11 +34,7 @@ pub fn gate(c: &Ctx) -> Gate {
 /// `gate_label`. Labels that cannot be read: Err and why.
 pub fn gate_label(c: &Ctx) -> Result<Option<String>, String> {
     let labels = c
-        .op(
-            "pr-view",
-            &[],
-            &["labels", r#"[.labels[].name] | join(" ")"#],
-        )
+        .view("labels", r#"[.labels[].name] | join(" ")"#)
         .map_err(|e| format!("could not read #{}'s labels ({e})", c.pr))?;
     if labels.is_empty() {
         return Ok(None);
@@ -62,9 +58,9 @@ pub fn sample(item: &str) -> Result<u32, String> {
 }
 
 /// The newest review status on SHA as (state, description), None when there is none. Forgejo's own list, not the
-/// pr-head-checks op, which reads a warning as a pass.
+/// head_checks read, which reads a warning as a pass.
 pub fn status(c: &Ctx, sha: &str) -> Result<Option<(String, String)>, String> {
-    let raw = c.op("pr-statuses", &[], &[sha])?;
+    let raw = c.statuses(sha)?;
     let all = json::parse(raw.trim()).ok_or("the statuses are not JSON")?;
     Ok(newest(&all, &c.review))
 }
@@ -136,7 +132,7 @@ pub fn covers(c: &Ctx, head: &str, sha: &str) -> bool {
 
 /// The PR's body as the forge has it now, or why it could not be read.
 pub fn body_now(c: &Ctx) -> Result<String, String> {
-    c.op("pr-view", &[], &["body", ".body"])
+    c.view("body", ".body")
 }
 
 /// The part of a validate item's name that says which head it reviews.
@@ -323,7 +319,7 @@ pub fn verdict(c: &mut Ctx, poll: u64) -> Gate {
         String::new()
     };
     let desc = json::head(&format!("{vslug}: {mark}{}", c.vnote), DESC_MAX).to_string();
-    if let Err(e) = c.op("pr-post-status", &[], &[&sha, state, review, &desc]) {
+    if let Err(e) = c.post_status(&sha, state, review, &desc) {
         // gate: al-verdict-gate
         return fail(
             "validate",
@@ -381,17 +377,8 @@ fn pr_owner_over(c: &Ctx) -> Option<(String, String)> {
 fn dequeue(c: &Ctx, vslug: &str, poll: u64) -> String {
     let pr = &c.pr;
     if c.fj.is_empty() {
-        let poll = poll.to_string();
-        let flags = [
-            "--base",
-            c.base.as_str(),
-            "--failed-by",
-            vslug,
-            "--poll",
-            &poll,
-        ];
         // Shown: its stderr says what it took off the PR.
-        let r = c.op_shown("pr-dequeue", &flags, &[]);
+        let r = c.drop_failed(&c.base, vslug, poll);
         if r.rc == 0 {
             r.out.trim_end_matches('\n').to_string()
         } else {
@@ -426,7 +413,7 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
     let item = &item;
     let mut back = c.aq_do(&["set", item, &note]);
     if requeue {
-        back = back.and_then(|()| c.aq_do(&["move", item, "queued"]));
+        back = back.and_then(|()| c.aq_do(&["move", item, "queued", "--cause", "reject"]));
     }
     if let Err(e) = back {
         // gate: al-verdict-gate

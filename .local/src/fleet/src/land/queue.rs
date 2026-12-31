@@ -1,37 +1,34 @@
-//! A GitHub base's merge queue: the merge that enqueues
-//! a PR and waits for the queue to merge or remove it, the dequeue before a push to a queued head,
-//! and the stamp a timed-out wait leaves on the item. Each op exits 0, 1
-//! or 3 (a conflict); pr-merge adds 6, a wait at its --handoff. Progress lines go to stdout, which the caller sends to its stderr; a verdict, a refusal and a failed write go to stderr, where the caller reads
-//! its last line.
-//! - `pr-merge [--queue] [--cross] [--admin] --method M -- HEAD`: merge pinned to HEAD, the full sha
-//!   (Forgejo answers 409 to a short one). With `--queue` (a GitHub base with a merge queue, which the
-//!   landing's branch policy says) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
-//!   returns once the queue merged it (pr-queue-wait); a human's `--admin` landing bypasses the queue,
-//!   as GitHub lets it, so a landing never passes `--queue` with it. A fork head is never enqueued, nor
-//!   a `--merge` (gate_op merge-method's): the queue squashes by its rule and would flatten the
+//! A GitHub base's merge queue: the merge that enqueues a PR and waits for the queue to merge or remove it, the
+//! dequeue before a push to a queued head, and the stamp a timed-out wait leaves on the item. These are functions the
+//! landing calls (`gate::writes`), each on its PR (`pr::Pr`). Each exits 0, 1 or 3 (a conflict); `merge` adds 6, a wait
+//! at its handoff. Progress lines go to stdout, which the caller sends to its stderr; a verdict, a refusal and a failed
+//! write go to stderr, where the caller reads its last line.
+//! - `merge HEAD`: merge pinned to HEAD, the full sha (Forgejo answers 409 to a short one), as `Merge` asks. With
+//!   `queue` (a GitHub base with a merge queue, which the landing's branch policy says) it enqueues the PR (`gh pr
+//!   merge --auto`, pinned the same way) and returns once the queue merged it (`wait`, whose doc keeps the verdicts); a
+//!   human's `admin` landing bypasses the queue, as GitHub lets it, so a landing never asks `queue` with it. A fork head
+//!   is never enqueued, nor a `--merge` (gate_op merge-method's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps, nor a head the queue already removed on failed checks since its push (`headred`;
-//!   one removal whose runs failed or timed out no job gets one more enqueue). A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
-//!   `--handoff S`, from a dispatched session's landing: the wait exits 6 at S seconds with the PR
-//!   still queued, and agent-land hands the item off. `--since T` (epoch seconds, now when not given) is the landing's
-//!   first enqueue: a second run after a refused handoff passes the same one, so it still reads that entry's run and removal.
-//! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
-//! - `pr-dequeue [--failed-by ITEM]`: a PR in its base's merge queue taken out of it, for a push to its
-//!   head (`dequeue`) or for the failed review ITEM posted (`drop_failed`).
-//! - `pr-disarm`: an open PR's auto-merge taken off, its queue entry left (`disarm`).
-//! - `pr-queued-id`: the PR's node id when it is OPEN and queued, nothing when not (`entry`).
-//! - `queue-stall-stamp -- HEAD`: the item's `queue_stall` after a wait that timed out (`stall_stamp`).
+//!   one removal whose runs failed or timed out no job gets one more enqueue). A failed enqueue is 1 whatever gh
+//!   exits; only the wait's conflict is 3. `handoff`, from a dispatched session's landing: the wait exits 6 that many
+//!   seconds on with the PR still queued, and agent-land hands the item off. `since` (epoch seconds, now when None) is
+//!   the landing's first enqueue: a second run after a refused handoff passes the same one, so it still reads that
+//!   entry's run and removal.
+//! - `dequeue`: a PR in its base's merge queue taken out of it, for a push to its head; `drop_failed`, for the failed
+//!   review an item posted.
+//! - `disarm`: an open PR's auto-merge taken off, its queue entry left.
+//! - `entry`: the PR's node id and whether it is queued and armed.
+//! - `stall_stamp`: the item's `queue_stall` after a wait that timed out.
 //!
-//! Each takes the landing's PR as `--pr --repo --fj --pr-ref` and its base as `--base`; the wait
-//! takes `--wait` (CHECKS_WAIT_TIMEOUT) and `--poll` (QUEUE_POLL), and the stamp `--item`, `--busy`
-//! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry on a busy lock.
+//! The wait reads every `poll` (QUEUE_POLL) up to `wait` (CHECKS_WAIT_TIMEOUT), and the stamp tries `tries`
+//! (QUEUE_TRIES) times on a busy lock (QUEUE_BUSY, the agent-queue retry).
 
 use std::time::Instant;
 
-use super::cli::{words, NO_ANSWER};
+use super::cli::NO_ANSWER;
 use super::plumb::{lastline, net_error};
-use super::pr::{fj_send, gh, pause, Pr, PR_FLAGS};
-use fleet_base::call::strs;
-use fleet_base::call::{emit, need, whole, Call};
+use super::pr::{fj_send, gh, pause, Pr};
+use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
 
 /// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
@@ -39,42 +36,8 @@ const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the
 
 /// A wait that reached its `--handoff` with the PR still queued: agent-land's exit for a handed-off landing.
 const HANDOFF: i32 = 6; // mechanism: agent-land's exit for a landing handed off to review
-
-/// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 6] = [
-    ("pr-merge", 1),
-    ("pr-queue-wait", 2),
-    ("pr-dequeue", 0),
-    ("pr-disarm", 0),
-    ("pr-queued-id", 0),
-    ("queue-stall-stamp", 1),
-];
-
-/// The flags of the queue stall stamp, which the wait passes on.
-const STAMP_FLAGS: [&str; 4] = ["--item", "--base", "--busy", "--tries"];
-
-/// The flags OP takes.
-pub(super) fn takes(op: &str, k: &str) -> bool {
-    let wait = PR_FLAGS.contains(&k) || STAMP_FLAGS.contains(&k) || k == "--wait" || k == "--poll";
-    match op {
-        "pr-merge" => {
-            wait || [
-                "--method",
-                "--queue",
-                "--cross",
-                "--admin",
-                "--handoff",
-                "--since",
-            ]
-            .contains(&k)
-        }
-        "pr-queue-wait" => wait,
-        "pr-dequeue" => PR_FLAGS.contains(&k) || ["--base", "--failed-by", "--poll"].contains(&k),
-        "pr-disarm" | "pr-queued-id" => PR_FLAGS.contains(&k) || k == "--base",
-        "queue-stall-stamp" => STAMP_FLAGS.contains(&k),
-        _ => false,
-    }
-}
+/// A PR a person took out of the merge queue: not a timeout or a red, so a retry loop must not enqueue it again.
+pub(super) const HAND_REMOVED: i32 = 7; // mechanism: agent-land's exit for a removal by hand
 
 /// `OWNER/REPO` the GraphQL reads name: the PR's URL's, else `--repo` (`--pr-ref`'s, `--repo`
 /// when pr_ref has no `#`), split as `${nwo%/*}` and `${nwo#*/}`.
@@ -184,13 +147,13 @@ pub(super) fn mutate(pr: &Pr, id: &str, mutation: &str) -> Result<String, String
     gh_text(&args, pr)
 }
 
-/// pr-disarm: an open PR's auto-merge (`gh pr merge --auto`, armed by this run or an earlier one)
+/// An open PR's auto-merge (`gh pr merge --auto`, armed by this run or an earlier one)
 /// is taken off. agent-land's exit trap calls it when a run ends with the PR unmerged, a dequeue's run
 /// included: GitHub keeps auto-merge across a push, so the lander's next push was queued once its checks
 /// passed with no agent-land gate run on it (#6708, armed by a run that exited 3, ar-11115). A PR in the
 /// queue keeps its entry: a run gated that head, and GitHub refuses a push to it. Exit 1, with the hand
 /// step, when the read failed or the auto-merge is still set.
-fn disarm(pr: &Pr, base: &str) -> i32 {
+pub(super) fn disarm(pr: &Pr, base: &str) -> i32 {
     let n = &pr.n;
     let (state, out) = match entry(pr) {
         Err(out) => ("may be armed and could not be read", out),
@@ -225,14 +188,14 @@ pub(crate) fn in_queue(pr_ref: &str) -> Result<bool, String> {
         .map_err(|out| lastline(&out).to_string())
 }
 
-/// pr-dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
+/// A PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
 /// (dequeuePullRequest) before catch_up merges the base into its head, and on queue_conflict's exit 3:
 /// GitHub refuses any push to a queued PR's branch (GH006), both catch_up's own push and the lander's
 /// push of a resolved conflict (#5689, ar-9376). A conflicting head is dequeued too: it needs that
 /// push, and cannot merge from the queue. Exit 1 only when the PR is still queued after a failed
 /// dequeue, naming the hand step; a failed read says the hand step and exits 0, as the PR may not be
 /// queued at all. Called only on a GitHub base with a merge queue.
-fn dequeue(pr: &Pr, base: &str) -> i32 {
+pub(super) fn dequeue(pr: &Pr, base: &str) -> i32 {
     let n = &pr.n;
     let hand = hand_dequeue(n);
     let id = match entry(pr) {
@@ -266,7 +229,7 @@ fn dequeue(pr: &Pr, base: &str) -> i32 {
 /// The most reads `drop_failed` makes, one per QUEUE_POLL.
 const DROP_READS: u32 = 5; // mechanism: bounds the re-reads GitHub's missing event forces
 
-/// pr-dequeue --failed-by ITEM: the PR whose review ITEM just failed leaves its base's merge queue, and an
+/// The PR whose review BY just failed leaves its base's merge queue, and an
 /// auto-merge that would enqueue it later is cleared. The queue reads required checks, never the `review`
 /// status, so a PR enqueued past validate_gate would merge on a failed review (#6935 sat at the head of
 /// main's queue with review=failure until a hand dequeue, ar-11467). It is out once a read shows neither
@@ -274,7 +237,7 @@ const DROP_READS: u32 = 5; // mechanism: bounds the re-reads GitHub's missing ev
 /// it (`wait`). A failed read or write (a rate limit, a lost network) is tried again, up to DROP_READS. Returns where
 /// the PR stands for the author item's note, which dispatch prints: None when it is out, else that it merged or still
 /// can.
-fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> Option<String> {
+pub(super) fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> Option<String> {
     let n = &pr.n;
     let (mut err, mut seen) = (String::new(), false);
     for i in 0..DROP_READS {
@@ -510,7 +473,7 @@ trait World {
     fn say(&mut self, line: &str);
 }
 
-/// pr-queue-wait HEAD SINCE: the enqueued PR's wait, one read per QUEUE_POLL, until it reads MERGED
+/// The enqueued PR's wait at HEAD, one read per QUEUE_POLL, until it reads MERGED
 /// (exit 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub
 /// clears auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and exit 1
 /// with the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an
@@ -665,12 +628,19 @@ fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<
     }
     let run = entry.first().map_or("", |r| r[0].as_str());
     let line = removed(q, &why, &who, run, &hand, &readerr, &jobs);
-    let rc = if why == "merge_conflict" {
+    let rc = removal_rc(&why, &readerr, &hand);
+    Some((rc, line))
+}
+
+/// The exit of a removal's verdict: a conflict is 3, a clean removal by hand 7, anything else the 1 of no answer.
+fn removal_rc(why: &str, readerr: &str, hand: &str) -> i32 {
+    if why == "merge_conflict" {
         CONFLICT
+    } else if why == "manual" && readerr.is_empty() && !hand.is_empty() {
+        HAND_REMOVED
     } else {
         NO_ANSWER
-    };
-    Some((rc, line))
+    }
 }
 
 /// Each run of the removed entry with failed jobs, as "run ID, failed: JOBS" joined by "; "; with none,
@@ -705,12 +675,11 @@ fn red_runs(w: &mut impl World, entry: &[[String; 3]]) -> String {
 /// The item's stamp settings.
 struct Stamp<'a> {
     item: &'a str,
-    base: &'a str,
     busy: i32,
     tries: u32,
 }
 
-/// queue-stall-stamp HEAD: a wait that timed out with the PR still queued is the queue's stall, not
+/// A wait that timed out with the PR still queued is the queue's stall, not
 /// the PR's fault (ar-9179: 12 green PRs each spent 2 land tries at position 59 and got their own
 /// board row). The item gets `queue_stall: <head>`, on which fleet-dispatch own_parked_pr gives the
 /// land try back once per head. No item stamps nothing. A busy queue store is tried again, as
@@ -802,40 +771,51 @@ impl World for Live<'_> {
     }
 }
 
-fn stamp_of(c: &Call) -> Result<Stamp<'_>, String> {
-    Ok(Stamp {
-        item: c.flag("--item").unwrap_or(""),
-        base: need(c, "--base")?,
-        busy: whole(c, "--busy")?,
-        tries: whole(c, "--tries")?,
-    })
+/// A merge as the landing asks it.
+pub(super) struct Merge<'a> {
+    /// gh's `--squash`, `--merge` or `--rebase`.
+    pub(super) method: &'a str,
+    pub(super) base: &'a str,
+    /// Through the base's merge queue.
+    pub(super) queue: bool,
+    /// The head is on a fork.
+    pub(super) cross: bool,
+    /// The human's landing, past the queue.
+    pub(super) admin: bool,
+    /// The landing's first enqueue, epoch seconds; None for now.
+    pub(super) since: Option<i64>,
+    /// The longest the queue wait runs, seconds.
+    pub(super) wait: u64,
+    /// The queue wait's cadence, seconds.
+    pub(super) poll: u64,
+    /// The item a timed-out wait stamps, empty for none.
+    pub(super) item: &'a str,
+    /// agent-queue's exit for a busy lock, and the most tries on one.
+    pub(super) busy: i32,
+    pub(super) tries: u32,
+    /// The seconds to the handoff (none left when negative), None for no handoff.
+    pub(super) handoff: Option<i64>,
 }
 
-/// `--handoff`'s seconds, 0 for a landing already past it (a negative), None when it is not given.
-fn handoff_at(c: &Call) -> Result<Option<u64>, String> {
-    if c.flag("--handoff").is_none() {
-        return Ok(None);
-    }
-    let left: i64 = whole(c, "--handoff")?;
-    Ok(Some(left.max(0) as u64))
-}
-
-/// pr-queue-wait's run on the live forge: its exit and verdict line, which dispatch prints on stderr.
-fn wait_live(c: &Call, pr: &Pr, head: &str, since: &str) -> Result<(i32, String), String> {
-    let stamp = stamp_of(c)?;
+/// The queue wait of PR at HEAD enqueued at SINCE, as M asks: its exit and verdict line.
+fn wait_live(pr: &Pr, head: &str, since: &str, m: &Merge) -> (i32, String) {
     let q = Q {
         n: &pr.n,
-        base: stamp.base,
-        wait: whole(c, "--wait")?,
-        poll: whole(c, "--poll")?,
-        handoff: handoff_at(c)?,
+        base: m.base,
+        wait: m.wait,
+        poll: m.poll,
+        handoff: m.handoff.map(|left| left.max(0) as u64),
     };
     let mut live = Live {
         pr,
-        stamp,
+        stamp: Stamp {
+            item: m.item,
+            busy: m.busy,
+            tries: m.tries,
+        },
         t0: Instant::now(),
     };
-    Ok(wait(&mut live, &q, head, since))
+    wait(&mut live, &q, head, since)
 }
 
 /// A failed gh write: what it printed, stdout first, on stderr for the caller's last line; exit 1.
@@ -855,38 +835,36 @@ fn fj_merge_body(method: &str, head: &str) -> String {
     .to_json()
 }
 
-/// pr-merge HEAD: its exit and verdict line, as `wait_live`'s.
-fn merge(c: &Call, pr: &Pr, head: &str) -> Result<(i32, String), String> {
-    let method = need(c, "--method")?;
-    let (n, base) = (&pr.n, c.flag("--base").unwrap_or(""));
+/// The merge of PR at HEAD as M asks: its exit and verdict line, as `wait_live`'s.
+pub(super) fn merge(pr: &Pr, head: &str, m: &Merge) -> (i32, String) {
+    let (n, base, method) = (&pr.n, m.base, m.method);
     let mut a = strs(&["pr", "merge", n]);
     a.extend(pr.r());
     a.push(method.to_string());
-    if c.flag("--queue").is_some() {
+    if m.queue {
         // A queue run carries no head repo for tests.yml's routing, so a fork's code would run on the
         // home pool; tests.yml's queue-guard refuses it there too.
-        if c.flag("--cross").is_some() {
-            return Ok((NO_ANSWER, format!("#{n}'s head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing")));
+        if m.cross {
+            return (NO_ANSWER, format!("#{n}'s head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing"));
         }
         if method == "--merge" {
-            return Ok((NO_ANSWER, format!("#{n} must land as a merge commit, and {base}'s merge queue squashes every PR: a merge-commit landing goes by the human's --admin")));
+            return (NO_ANSWER, format!("#{n} must land as a merge commit, and {base}'s merge queue squashes every PR: a merge-commit landing goes by the human's --admin"));
         }
         // The first enqueue's time, less 2 min of clock skew: a removal event older than it is an earlier
         // entry's. A re-run on a PR already queued goes straight to the wait: gh pr merge says it is
         // queued, exit 0.
-        let first = match c.flag("--since") {
-            Some(_) => whole::<i64>(c, "--since")?,
-            None => fleet_base::clock::now_f64() as i64,
-        };
+        let first = m
+            .since
+            .unwrap_or_else(|| fleet_base::clock::now_f64() as i64);
         let since = fleet_base::clock::utc_z(first - 120);
         if let Some(line) = headred::refusal(pr, base, head) {
-            return Ok((NO_ANSWER, line));
+            return (NO_ANSWER, line);
         }
         a.extend(strs(&["--auto", "--match-head-commit", head]));
         if let Err(out) = gh_text(&a, pr) {
-            return Ok((failed(out), String::new()));
+            return (failed(out), String::new());
         }
-        return wait_live(c, pr, head, &since);
+        return wait_live(pr, head, &since, m);
     }
     if !pr.fj.is_empty() {
         let rc = fj_send(
@@ -895,87 +873,16 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<(i32, String), String> {
             &format!("pulls/{n}/merge"),
             &fj_merge_body(method, head),
         );
-        return Ok((rc, String::new()));
+        return (rc, String::new());
     }
-    if c.flag("--admin").is_some() {
+    if m.admin {
         a.push("--admin".into());
     }
     a.extend(strs(&["--match-head-commit", head]));
-    Ok(match gh_text(&a, pr) {
+    match gh_text(&a, pr) {
         Ok(_) => (0, String::new()),
         Err(out) => (failed(out), String::new()),
-    })
-}
-
-/// What one op says: its exit, the answer it prints on stdout (None: nothing, Some("") a bare newline) and the verdict
-/// line it prints on stderr (empty: none).
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct Said {
-    pub(crate) rc: i32,
-    pub(crate) out: Option<String>,
-    pub(crate) err: String,
-}
-
-impl Said {
-    fn rc(rc: i32) -> Self {
-        Said {
-            rc,
-            ..Said::default()
-        }
     }
-
-    fn line((rc, err): (i32, String)) -> Self {
-        Said { rc, out: None, err }
-    }
-
-    fn out(rc: i32, out: impl Into<String>) -> Self {
-        Said {
-            rc,
-            out: Some(out.into()),
-            err: String::new(),
-        }
-    }
-}
-
-/// One op of this module, printed.
-pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    let said = answer_of(c)?;
-    if let Some(out) = &said.out {
-        emit(out);
-    }
-    if !said.err.is_empty() {
-        eprintln!("{}", said.err);
-    }
-    Ok(said.rc)
-}
-
-/// What one op of this module says, unprinted.
-pub(crate) fn answer_of(c: &Call) -> Result<Said, String> {
-    let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
-    words(c, n)?;
-    let w = |i: usize| c.words[i].as_str();
-    let pr = Pr::of(c);
-    Ok(match c.op.as_str() {
-        "pr-merge" => Said::line(merge(c, &pr, w(0))?),
-        "pr-queue-wait" => Said::line(wait_live(c, &pr, w(0), w(1))?),
-        "pr-dequeue" => match c.flag("--failed-by") {
-            Some(by) => match drop_failed(&pr, need(c, "--base")?, by, whole(c, "--poll")?) {
-                Some(note) => Said::out(0, note),
-                None => Said::rc(0),
-            },
-            None => Said::rc(dequeue(&pr, need(c, "--base")?)),
-        },
-        "pr-disarm" => Said::rc(disarm(&pr, need(c, "--base")?)),
-        "pr-queued-id" => match entry(&pr) {
-            Ok(e) => Said::out(0, if e.queued { e.id } else { String::new() }),
-            Err(out) => Said::out(NO_ANSWER, out.trim_end_matches('\n')),
-        },
-        "queue-stall-stamp" => {
-            stall_stamp(&stamp_of(c)?, w(0));
-            Said::rc(0)
-        }
-        op => return Err(format!("no op {op}")),
-    })
 }
 
 mod headred;
@@ -1285,7 +1192,7 @@ mod tests {
         };
         let mut f = fake(vec![ok(&man), ok(&man)]);
         f.runs.push_back(ok(&run("in_progress", "")));
-        assert_eq!(run_wait(&mut f), (1, "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 48902357635 still in progress): no red to fix; re-run agent-land once main's queue should take it again".into()));
+        assert_eq!(run_wait(&mut f), (7, "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 48902357635 still in progress): no red to fix; re-run agent-land once main's queue should take it again".into()));
         let mut f = fake(vec![ok(&man), ok(&man)]);
         f.runs.push_back(ok(&run("completed", "cancelled")));
         assert!(run_wait(&mut f)
@@ -1371,15 +1278,6 @@ mod tests {
     }
 
     #[test]
-    fn a_landing_already_past_its_handoff_hands_off_at_the_first_read() {
-        let at = |a: &[&str]| handoff_at(&Call::parse(&strs(a), &[]).unwrap());
-        assert_eq!(at(&["pr-merge"]), Ok(None));
-        assert_eq!(at(&["pr-merge", "--handoff", "2100"]), Ok(Some(2100)));
-        assert_eq!(at(&["pr-merge", "--handoff", "-100"]), Ok(Some(0)));
-        assert!(at(&["pr-merge", "--handoff", "soon"]).is_err());
-    }
-
-    #[test]
     fn a_network_error_is_read_again_and_any_other_error_fails_naming_gh() {
         let mut f = fake(vec![
             err("read: connection reset by peer"),
@@ -1443,35 +1341,5 @@ mod tests {
         };
         assert_eq!(nwo(&pr("o/r#42", "x/y")), ("o".into(), "r".into()));
         assert_eq!(nwo(&pr("", "x/y")), ("x".into(), "y".into()));
-    }
-
-    #[test]
-    fn each_op_takes_its_own_flags_and_words() {
-        assert!(takes("pr-merge", "--queue") && takes("pr-merge", "--pr-ref"));
-        assert!(!takes("pr-queue-wait", "--queue"));
-        assert!(takes("pr-merge", "--handoff") && !takes("pr-queue-wait", "--handoff"));
-        assert!(takes("pr-merge", "--since") && !takes("pr-queue-wait", "--since"));
-        assert!(!takes("pr-dequeue", "--wait"));
-        assert!(takes("pr-disarm", "--base") && !takes("pr-disarm", "--wait"));
-        assert!(!takes("queue-stall-stamp", "--pr"));
-        let c = Call::parse(&strs(&["pr-dequeue", "--", "x"]), &[]).unwrap();
-        assert!(dispatch(&c).is_err());
-        let c = Call::parse(
-            &strs(&[
-                "queue-stall-stamp",
-                "--base",
-                "main",
-                "--busy",
-                "75",
-                "--tries",
-                "1",
-                "--",
-                "abc",
-            ]),
-            &[],
-        )
-        .unwrap();
-        // no item stamps nothing and reads no remote
-        assert_eq!(dispatch(&c), Ok(0));
     }
 }

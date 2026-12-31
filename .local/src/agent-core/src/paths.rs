@@ -27,6 +27,19 @@ pub fn state_under(home: &Path) -> PathBuf {
     home.join(".local/state")
 }
 
+/// `$HOME`, empty when it is unset: the home of a reader that must not invent one (a path under it then fails to open).
+/// `session::home` is the other rule, `/` when unset, for a caller that needs a real directory.
+pub fn home_or_empty() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// [`home_or_empty`] as text, for a reader that splices it into a string.
+pub fn home_or_empty_string() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
 /// The state home: `$XDG_STATE_HOME`, else `~/.local/state`. For a store whose writer follows
 /// XDG too (fleet-sessions, fleet-bench, the ci ledger).
 pub fn state_home() -> PathBuf {
