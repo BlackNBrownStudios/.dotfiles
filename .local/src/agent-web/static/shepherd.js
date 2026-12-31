@@ -1,8 +1,8 @@
 "use strict";
 // Sessions' Shepherd inner tab. The capacity header's shepherd part is `hub_core::capacity`'s;
 // this tab holds the full pass, what Binks owes (each line the last `fleet-shepherd check` handed to a pass: its role, how
-// long it has been due, and whether the last pass left it unhandled) and every rundown and chat
-// rundown the shepherd kept (`fleet-shepherd log --rundown`, one file each in
+// long it has been due, and whether the last pass left it unhandled) and every rundown
+// the shepherd kept (`fleet-shepherd log --rundown`, one file each in
 // ~/.agent/shepherd/rundowns), which Reports' Rundowns inner tab draws. The chat is the shepherd's own session:
 // opening it shows its transcript and a box that types into its pane, so an answer it gives there
 // is also kept as a rundown. The lines a pass skipped on purpose, with why, are the shepherd's
