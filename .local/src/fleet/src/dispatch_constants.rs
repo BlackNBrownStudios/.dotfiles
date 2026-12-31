@@ -78,10 +78,13 @@ pub const SETTINGS: &[(&str, &str)] = &[
     // gate held every start, Unity included.
     ("DISPATCH_CLUSTER_PROJECTS", "home-config"),
     // ERE, case-blind: an item whose title or task names one needs the cluster login (rbw lives only
-    // where the login is) with no needs:cluster tag (lease.rs).
+    // where the login is) with no needs:cluster tag (lease.rs). sops and ansible-playbook are here as
+    // rbw is: a worker keeps no age key, so a row rotating a secret into a *.sops.yaml started on
+    // hp-victus and could not decrypt (ar-8848). The word "sops" alone in prose does not match: only a
+    // sops command or a *.sops.yaml file does (a prose mention of the file is held too).
     (
         "DISPATCH_CLUSTER_WORDS",
-        "kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)",
+        r"kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)|sops (-[a-z]|--[a-z-]+|set|edit|decrypt|encrypt|updatekeys|rotate|exec-env|exec-file|publish)|\.sops\.ya?ml|ansible-playbook",
     ),
     // ERE, case-blind: an item whose title or task names one needs a host that trusts only
     // fleet_clients (a run on the Android emulator too, not a CI row about its job: no fleet worker has

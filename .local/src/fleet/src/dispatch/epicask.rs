@@ -9,6 +9,7 @@
 
 use super::key_text;
 use super::op::text_out;
+use super::stuck::ask_post;
 use super::sys::{self, TOOL};
 use crate::call::say;
 use crate::json::Value;
@@ -65,9 +66,7 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
     let (context, resume) = texts(e, &key_text(last, "slug"), &note);
     let (recommend, why) = recommend(&note, key_text(last, "status") == "ok");
     let question = format!("{key} and no gap open: close it, refile its gaps, or drop it?");
-    let posted = (crate::ask::forqueue::TOOL.post)(&Post {
-        root: &asks,
-        map: &map,
+    let posted = ask_post(&Post {
         project: &board,
         profile: e.profile,
         kind: "question",
@@ -76,10 +75,8 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         why: &why,
         context: &context,
         resume: &resume,
-        task: "",
-        blocker: "",
-        agent: "",
         question: &question,
+        ..Post::to(&asks, &map)
     });
     match posted {
         Ok(id) => {

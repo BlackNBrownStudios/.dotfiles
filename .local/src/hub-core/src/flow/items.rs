@@ -5,11 +5,12 @@
 //! (`tasks::queue_row`); each draws it with its page drawer, and each keeps the opened row's detail
 //! and its actions, which act on the row's key; which rows an opened item offers is [`actions`].
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::links::{Kind as LinkKind, Link};
 use crate::queue::{Item, QueueRow, State};
-use crate::table::{Row as _, Summary};
+use crate::table::{Chip, Row as _, Summary, View};
 use crate::tasks::{self, Row};
 use crate::view::{Cell, Col, Row as ViewRow, Run, Table, Tone};
 use agent_core::fmt::dur_min;
@@ -80,24 +81,111 @@ pub fn cols(chip: &str) -> Vec<Col> {
         .collect()
 }
 
-/// One of the terminal's columns, all of `QueueRow::COLUMNS` under every state: the picked state's
-/// own as [`cols`] has them, what the item needs beside its title, and the rest wherever a wide
-/// terminal has room, the plan the first to go.
+/// The terminal's state chips over the queue's rows: `active` first, the view the tab opens on
+/// (every item not done), then the states in the table's own order, `stuck` (the running and on a
+/// PR rows the state cell names stuck: a filter within those two, not a state), done today, and
+/// `all`. agent-web picks a stage on its rail instead.
+pub const CHIPS: &[&str] = &[
+    "active",
+    "needs you",
+    "running",
+    "on a PR",
+    "ready",
+    "held",
+    "stuck",
+    "done",
+    "cancelled",
+    "all",
+];
+
+/// What the state cell's words mean, the line `?` opens under the chips.
+pub const LEGEND: &[(&str, &str)] = crate::vocab::QUEUE;
+
+/// The terminal's columns, task-row keys all, under every chip: the picked chip's own as [`cols`]
+/// has them, what the item needs beside its title, and the rest wherever a wide terminal has room,
+/// the plan the first to go. `s` steps through them.
+pub const WHOLE: &[&str] = &[
+    "order", "title", "project", "priority", "stage", "hold", "source", "in", "run", "pr", "id",
+    "type", "size", "account", "plan", "ci", "lands",
+];
+
+/// Whether queue row `q` is on the terminal's chip `chip`; blank is `active`.
+pub fn on_chip(q: &QueueRow, chip: &str) -> bool {
+    let i = q.item;
+    match chip {
+        "" | "active" => i.state != State::Done,
+        "needs you" => q.needs(),
+        "running" => i.state == State::Running,
+        "on a PR" => i.state == State::Review,
+        "ready" => i.state == State::Queued && i.held_by().is_none(),
+        "held" => i.held_by().is_some(),
+        "stuck" => matches!(i.state, State::Running | State::Review) && q.stuck(),
+        "done" => i.state == State::Done && q.today,
+        "cancelled" => i.cancelled(),
+        "all" => true,
+        _ => false,
+    }
+}
+
+/// The terminal's read of its table: the rows on the picked chip, each with its task row, in the
+/// view's order, and each chip's count under the query.
+pub struct Kept<'a> {
+    pub rows: Vec<(QueueRow<'a>, Row)>,
+    pub chips: Vec<Chip>,
+}
+
+/// The queue's `rows` as the terminal's table keeps them: `view.state` is the picked chip
+/// ([`CHIPS`]), and the query and sort are the task rows' (`tasks::queue_row`), so a search key
+/// reads as it does on agent-web (`source:human`, `account:k1`). With no sort the rows keep the
+/// queue's own order (`Queue::rows`).
+pub fn kept<'a>(rows: &[QueueRow<'a>], view: &View) -> Kept<'a> {
+    let task: Vec<Row> = rows.iter().map(tasks::queue_row).collect();
+    let by: HashMap<&str, &QueueRow<'a>> = rows.iter().map(|q| (q.item.slug.as_str(), q)).collect();
+    let typed = View {
+        state: String::new(),
+        ..view.clone()
+    };
+    let under: Vec<(QueueRow<'a>, &Row)> = (typed.apply(&task).into_iter())
+        .filter_map(|r| Some((**by.get(r.queue_item.as_deref()?)?, r)))
+        .collect();
+    let chips = CHIPS
+        .iter()
+        .map(|&c| {
+            let n = under.iter().filter(|(q, _)| on_chip(q, c)).count();
+            Chip {
+                state: Cow::Borrowed(c),
+                n,
+                tone: (n > 0).then(|| crate::vocab::tone(&[], c)).flatten(),
+                means: LEGEND
+                    .iter()
+                    .find(|(w, _)| *w == c)
+                    .map(|(_, m)| crate::display::Shown::note_kept(m)),
+            }
+        })
+        .collect();
+    let rows = (under.into_iter())
+        .filter(|(q, _)| on_chip(q, &view.state))
+        .map(|(q, r)| (q, r.clone()))
+        .collect();
+    Kept { rows, chips }
+}
+
+/// One of the terminal's columns ([`WHOLE`]): the state, then the picked chip's own as [`cols`]
+/// has them, then the rest by how soon each drops.
 fn whole_col(key: &'static str, picked: &[Col]) -> Col {
+    if key == "stage" {
+        return Col::new("stage", "state", false, 0);
+    }
     if let Some(c) = picked.iter().find(|c| c.key == key) {
         return *c;
     }
     match key {
-        "#" => Col::new("#", "#", true, 0),
-        "state" => Col::new("state", "state", false, 0),
-        "session" => Col::new("session", "session", false, 7),
-        "from" => Col::new("from", "from", false, 8).capped(8),
-        "row" => Col::new("row", "row", false, 9).capped(10),
-        "wait" => Col::new("wait", "wait", true, 10),
-        "kind" => Col::new("kind", "kind", false, 11).capped(8),
+        "order" => Col::new("order", "#", true, 0),
+        "source" => Col::new("source", "from", false, 8).capped(8),
+        "id" => Col::new("id", "row", false, 9).capped(10),
+        "type" => Col::new("type", "kind", false, 11).capped(8),
         "size" => Col::new("size", "size", false, 12),
-        "acct" => Col::new("acct", "acct", false, 13).capped(10),
-        "mode" => Col::new("mode", "mode", false, 14),
+        "account" => Col::new("account", "acct", false, 13).capped(10),
         "plan" => Col::new("plan", "plan", false, 15).capped(20),
         // In another state's columns: it keeps its width and goes before that state's own.
         _ => Col {
@@ -107,35 +195,34 @@ fn whole_col(key: &'static str, picked: &[Col]) -> Col {
     }
 }
 
-/// The terminal's table: `rows` with every column of the queue's own row, `view` naming the sorted
-/// one. The cells the picked state `chip` draws on agent-web are [`table`]'s.
-pub fn whole(rows: &[QueueRow], chip: &str, view: Summary) -> Table {
+/// The terminal's table: `rows` ([`kept`]) with every column of [`WHOLE`], drawn from each task
+/// row, `view` naming the sorted one. The cells the picked state `chip` draws on agent-web are
+/// [`table`]'s.
+pub fn whole(rows: &[(QueueRow, Row)], chip: &str, view: &View) -> Table {
     let picked = cols(chip);
-    let cells = |q: &QueueRow| {
-        let r = tasks::queue_row(q);
+    let cells = |(q, r): &(QueueRow, Row)| {
         let one = |k: &&'static str| match *k {
-            "#" => cell("order", &r),
-            "state" => state(q, &r),
-            "wait" => Cell::new(&dur_min(q.timing.wait)),
-            "title" | "project" | "priority" | "hold" | "in" | "run" | "pr" | "ci" | "lands" => {
-                cell(k, &r)
+            "stage" => state(q, r),
+            k @ ("source" | "id" | "type" | "size" | "account" | "plan") => {
+                or_dash(r.val(k).shown().as_deref())
             }
-            k => or_dash(q.val(k).shown().as_deref()),
+            k => cell(k, r),
         };
-        ViewRow::of(QueueRow::COLUMNS.iter().map(one).collect())
+        ViewRow::of(WHOLE.iter().map(one).collect())
+    };
+    let typed = View {
+        state: String::new(),
+        ..view.clone()
     };
     Table {
-        view: Some(view),
-        cols: QueueRow::COLUMNS
-            .iter()
-            .map(|k| whole_col(k, &picked))
-            .collect(),
+        view: Some(typed.summary(&[] as &[Row]).1),
+        cols: WHOLE.iter().map(|k| whole_col(k, &picked)).collect(),
         rows: rows.iter().map(cells).collect(),
         ..table(&[], chip, None, "")
     }
 }
 
-/// What the item needs, or how it finished.
+/// What the item needs, or how it finished: the queue's own state word (`QueueRow::state_word`).
 fn state(q: &QueueRow, r: &Row) -> Cell {
     match q.item.state {
         State::Done => status(r),

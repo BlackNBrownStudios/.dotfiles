@@ -187,7 +187,7 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let panel = panel_read(p, cfg.panel)?;
+    let panel = facts::vacated_lines(&panel_read(p, cfg.panel)?);
     write(p, "panel", &format!("{panel}\n"))?;
     write(p, "restored", &facts::restored_panes(&format!("{panel}\n")))?;
     let panel_rows = json::values(&panel);

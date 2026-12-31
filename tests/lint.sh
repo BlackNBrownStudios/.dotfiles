@@ -619,12 +619,41 @@ shellcheck_verdict() {
   ran+=("shellcheck")
 }
 
+# RULE 19: a test copies no built Rust front (a .local/bin link into ../src/target/release, or that dir's file) out of the
+# repo with cp. A shard's /tmp is 1 GB of memory and bats keeps every test's dir until the run ends, so a copy a test
+# is the binary times the file's tests: docs_cleanup_dups.bats left 441 MB and agent_land_moved_code.bats 173 MB in
+# unit 13/24 (merge_group run 52858537367, ar-12630). sandbox_share_built (tests/helpers/sandbox.bash) hard links the
+# run's one copy. The planted lines are the controls.
+rule_built_copy() {
+  local fronts bc_re bc_hits
+  fronts=$(find .local/bin -maxdepth 1 -lname '../src/target/release/*' -printf '%f\n' | sort | sed 's/[.+]/\\&/g' | paste -sd'|')
+  bc_re="(^|[^[:alnum:]_-])cp [^;&|]*(REPO_ROOT[}]?|\.\.)/\.local/(bin/($fronts)|src/target/release/[[:alnum:]_.-]+)([^[:alnum:]_.-]|\$)"
+  if [ -z "$fronts" ]; then
+    echo "house-rules: refusing to pass - no .local/bin link into ../src/target/release enumerated (tests/lint.sh rule 19)" >&2
+    rc=1
+  elif ! grep -qE "$bc_re" <<<'  cp "$(realpath "$REPO_ROOT/.local/bin/agent-queue")" "$LAND"' ||
+    ! grep -qE "$bc_re" <<<'  cp "$BATS_TEST_DIRNAME/../../.local/src/target/release/x" "$HOME/"'; then
+    echo "house-rules: FAILED - the built-copy match missed its planted line (tests/lint.sh rule 19 is broken)" >&2
+    rc=1
+  elif grep -E "$bc_re" <<<$'  cp "$BATS_TEST_TMPDIR/.local/bin/agent-queue" "$x"\n  cp "$REPO_ROOT/.local/bin/agent-queue-x" "$x"\n  sandbox_share_built "$REPO_ROOT/.local/bin/agent-queue" "$x"'; then
+    echo "house-rules: FAILED - the built-copy match took a planted good line (tests/lint.sh rule 19 is broken)" >&2
+    rc=1
+  elif bc_hits=$(git grep -nE "$bc_re" -- 'tests/*.bats' 'tests/*.bash' ':!tests/vendor'); then
+    echo "house-rules: FAILED - a test copies a built Rust front into its own dir, which bats keeps in the memory /tmp until the run ends:" >&2
+    printf '%s\n' "$bc_hits" | sed 's/^/  /' >&2
+    echo "  Use sandbox_share_built <built file> <dest> (tests/helpers/sandbox.bash): one copy a run, hard linked. See tests/lint.sh rule 19." >&2
+    rc=1
+  else
+    echo "house-rules: no test copies a built Rust front into its own dir"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
-rules redirect-order fork-loop
+rules redirect-order fork-loop built-copy
 py_rules dead-code port-ratchet old-names layers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
