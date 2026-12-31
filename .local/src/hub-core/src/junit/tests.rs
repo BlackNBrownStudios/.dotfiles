@@ -1,3 +1,6 @@
+use super::fetch::{
+    from_github, matches, none_note, part_dir, run_dir, told, GH_DEFERRED, NONE_MARK,
+};
 use super::*;
 
 const REPORT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
