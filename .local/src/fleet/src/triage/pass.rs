@@ -250,7 +250,7 @@ fn hold_rows(s: &Snap) -> String {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let plural = if merges.len() > 1 { "s" } else { "" };
+        let plural = agent_core::fmt::noun(merges.len(), "", "s");
         out += &format!(
             "{key}\t{key} after cleanup merge{plural} {named}: {}\t#high",
             rec.at("what").text()
