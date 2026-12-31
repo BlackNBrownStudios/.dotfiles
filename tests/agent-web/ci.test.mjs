@@ -612,7 +612,7 @@ test("the Quarantine table lists each held test under each lane's tile with its 
   const b = tests_.innerHTML;
   assert.ok(b.indexOf('data-tbl="t"') < b.indexOf('id="sec-quarantine"'), "below the suites");
   assert.match(b, /<h2 class="sec" id="sec-quarantine">Quarantine <span class="n">2<\/span><\/h2>/);
-  assert.match(b, /<div class="kb-tiles roomy"><a class="kb-tile" href="https:\/\/github.com\/o\/play\/actions\/runs\/43215863750" data-tone="bad"><span class="tl">unity-core-playground quarantined<\/span><span class="tv">2<\/span><span class="ts1"><span class="muted">over 2 owner rows[^<]*<\/span><\/span><\/a><\/div>/);
+  assert.match(b, /<div class="kb-tiles roomy"><a class="kb-tile" href="https:\/\/github.com\/o\/play\/actions\/runs\/43215863750" title="over 2 owner rows[^"]*" data-tone="bad"><span class="tl">unity-core-playground quarantined<\/span><span class="tv">2<\/span><span class="ts1"><span class="muted">over 2 owner rows[^<]*<\/span><\/span><\/a><\/div>/);
   assert.match(b, /<div data-tbl="q">.*id="qtn-q"/s);
   assert.match(b, /<td class="wrap">P\.<wbr>Gone<\/td><td><a [^>]*href="#projects\?q=unity-core-playground"[^>]*>unity-core-playground<\/a><\/td><td><a [^>]*href="#tasks\?q=id:=ucp-1"[^>]*>ucp-1<\/a><\/td><td>2026-11-10<\/td><td class="n bad">ended<\/td><td class="muted">failing<\/td>/);
   assert.match(b, /<td class="n">8d<\/td><td class="ok">now passing<\/td>/);
