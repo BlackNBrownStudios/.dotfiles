@@ -130,8 +130,8 @@ fn archive_refusal(path: &str) -> Option<Fail> {
     if let Some(occ) = state::occupied_reason(path) {
         return Some((1, occ));
     }
-    if let Some(out) = repo::submodule_worktrees(path) {
-        return Some((1, format!("a submodule worktree lives off it: {out}")));
+    if let Some(out) = super::clone::bundle_refusal(path) {
+        return Some((1, out));
     }
     // A bundle of the superproject holds none of a submodule's own commits or edits.
     for (_, sub) in repo::submodule_list(path) {

@@ -163,7 +163,7 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       (model, time, cost, prompt sha, raw) and Langfuse link
 
 One file per ask: <the asks store>/{project}/{id}.md  (AGENT_ASK_ROOT; flat `key: value`, like the
-checkpoint/watch state). {project} is ALWAYS the canonical name (project-name.sh),
+checkpoint/watch state). {project} is ALWAYS the canonical name (agent-core project canonical),
 so an ask lines up with sessions.jsonl and the queue.
 
 ONE RECORD FOR "WAITING ON THE HUMAN". A session the human is attached to asks in the
