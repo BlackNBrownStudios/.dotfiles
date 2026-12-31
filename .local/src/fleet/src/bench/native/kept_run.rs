@@ -143,7 +143,7 @@ fn argv<'a>(verb: &'a str, opts: &'a [String]) -> Vec<&'a str> {
 fn run_now(f: &Path, verb: &str, opts: &[String]) -> i32 {
     let r = READ.call(&argv(verb, opts)).run_shown();
     if r.rc == 0 {
-        let _ = files::replace(f, &r.out);
+        files::report_write(f, files::replace(f, &r.out));
         let _ = fs::remove_file(with(f, "err"));
     }
     io::out(&r.out);
@@ -155,11 +155,14 @@ fn run_now(f: &Path, verb: &str, opts: &[String]) -> i32 {
 fn refresh(f: &Path, verb: &str, opts: &[String]) -> bool {
     let r = READ.call(&argv(verb, opts)).run();
     if r.rc == 0 {
-        let _ = files::replace(f, &r.out);
+        if !files::report_write(f, files::replace(f, &r.out)) {
+            return false;
+        }
         let _ = fs::remove_file(with(f, "err"));
         return true;
     }
-    let _ = files::replace(&with(f, "err"), r.err + &r.out);
+    let err = with(f, "err");
+    files::report_write(&err, files::replace(&err, r.err + &r.out));
     false
 }
 

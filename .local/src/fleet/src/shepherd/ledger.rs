@@ -303,6 +303,7 @@ pub fn settle(ctx: &Ctx) -> i32 {
     if working(true) > 0 {
         return 0;
     }
+    // lossy: a mark not written only sends the settled notice once more
     let _ = std::fs::write(&settled, "");
     // The count is the Needs you card's Only you part (hub_core::home::ONLY_YOU), counted in
     // hub-core, not filtered here. "?" when unread.

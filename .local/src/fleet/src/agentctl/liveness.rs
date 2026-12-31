@@ -606,7 +606,8 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
         // lease_skip: this fire was the holder's run, so liveness here does not hold it to one.
         1 => {
             if std::fs::create_dir_all(&dir).is_ok() {
-                let _ = std::fs::write(env.state(name, "lease_skip"), format!("{msg}\n"));
+                let f = env.state(name, "lease_skip");
+                agent_core::files::report_write(&f, std::fs::write(&f, format!("{msg}\n")));
             }
         }
         2 => kvs.extend(["state=error".to_string(), format!("detail={msg}")]),
@@ -627,7 +628,7 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
     }
     let n = num(&sf).unwrap_or(0) + 1;
     if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(&sf, n.to_string());
+        agent_core::files::report_write(&sf, std::fs::write(&sf, n.to_string()));
     }
     vec![
         "state=idle".into(),
@@ -640,7 +641,7 @@ fn stamp_since(ss: &Path, dir: &Path, on: &str) {
     if on != "yes" {
         let _ = std::fs::remove_file(ss);
     } else if !ss.exists() && std::fs::create_dir_all(dir).is_ok() {
-        let _ = std::fs::write(ss, format!("{}\n", agent_core::now()));
+        agent_core::files::report_write(ss, std::fs::write(ss, format!("{}\n", agent_core::now())));
     }
 }
 

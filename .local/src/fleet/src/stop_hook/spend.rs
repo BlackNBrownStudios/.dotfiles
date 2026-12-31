@@ -41,6 +41,7 @@ pub(super) fn run(stop: &mut Stop) -> Verdict {
         .ok()
         .and_then(|t| t.trim().parse().ok())
         .unwrap_or(0);
+    // lossy: only stamps the read time; one not stamped asks Prometheus again next Stop
     let _ = fs::write(&f, format!("{had}\n"));
     let q = format!("sum(increase(claude_code_cost_usage_USD_total{{session_id=\"{sid}\"}}[7d]))");
     let body = agent_core::prom::q_for(&q, None, "3").ok()?;
@@ -59,7 +60,10 @@ pub(super) fn run(stop: &mut Stop) -> Verdict {
     if level <= had {
         return None;
     }
-    let _ = fs::write(&f, format!("{level}\n"));
+    // A failure goes to the Stop log, not stderr, which reaches the session on a block.
+    if let Err(e) = fs::write(&f, format!("{level}\n")) {
+        stop.note(&format!("spend: cannot write {}: {e}", f.display()));
+    }
     let cwd = stop.p.str_at("cwd").to_string();
     let mut c = Command::new("agent-notify");
     let base = agent_core::paths::base_name(std::path::Path::new(&cwd));

@@ -428,7 +428,8 @@ pub fn get(key: &str) -> String {
     if let Some((_, v)) = FIXED.iter().find(|(k, _)| *k == key) {
         return (*v).to_string();
     }
-    if let Some(v) = std::env::var(key).ok().filter(|v| !v.is_empty()) {
+    // fleet_base::var: a test's held script sets a setting for its own thread
+    if let Some(v) = Some(fleet_base::var(key)).filter(|v| !v.is_empty()) {
         return v;
     }
     DEFAULTS

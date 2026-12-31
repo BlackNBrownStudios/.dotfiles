@@ -30,7 +30,7 @@ fn mark_board(c: &Ctx, line: &str) {
             let _ = std::fs::remove_file(&f);
         }
     } else if !line.starts_with("notes took") && !f.exists() && !ok(&[&c.lease, "held"], 0) {
-        let _ = std::fs::write(&f, format!("{BOARD_MARK}\n{line}\n"));
+        agent_core::files::report_write(&f, std::fs::write(&f, format!("{BOARD_MARK}\n{line}\n")));
     }
 }
 

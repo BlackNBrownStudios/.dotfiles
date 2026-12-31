@@ -136,6 +136,7 @@ fn close_item(ctx: &Ctx, target: &str, slug: &str, marker: &Path) -> bool {
         3 => false,
         6 | 7 => park_item(ctx, target, slug, marker, park_why(&out)),
         _ => {
+            // lossy: a backoff mark; one not written only retries the close a pass early
             let _ = std::fs::write(marker, "");
             let last: String = out
                 .out
@@ -163,6 +164,7 @@ fn park_item(ctx: &Ctx, target: &str, slug: &str, marker: &Path, why: &str) -> b
         }
         3 => false,
         _ => {
+            // lossy: a backoff mark; one not written only retries the close a pass early
             let _ = std::fs::write(marker, "");
             note(ctx, &format!("close: {target}: its item {slug} could not be parked in review ({why}); the nudge carries it"));
             false

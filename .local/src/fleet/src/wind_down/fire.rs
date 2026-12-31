@@ -3,7 +3,6 @@
 //! process tree is reaped when the turn ends; `sleep 1` lets the Stop pipeline finish first.
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -21,9 +20,8 @@ fn stamp() -> String {
 }
 
 fn log(logf: &Path, line: &str) {
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(logf) {
-        let _ = writeln!(f, "[{}] {line}", stamp());
-    }
+    let entry = format!("[{}] {line}\n", stamp());
+    agent_core::files::report_write(logf, agent_core::files::append(logf, entry));
 }
 
 /// The value of the first `key=` line.
@@ -269,7 +267,7 @@ fn save_screen(tm: &[String], target: &str, killtarget: &str, sid: &str) {
         )
         .unwrap_or_default();
         if !screen.is_empty() {
-            let _ = fs::write(&hist, format!("{screen}\n"));
+            agent_core::files::report_write(&hist, fs::write(&hist, format!("{screen}\n")));
         }
         prune(&hdir);
     }

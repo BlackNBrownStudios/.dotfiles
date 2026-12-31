@@ -609,6 +609,7 @@ fn fleet_cost_step() {
         .write(true)
         .open(&file)
         .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    // lossy: the marker only repeats on later passes the warning said just below
     let _ = fs::write(&failed, "");
     io::say(said);
 }

@@ -156,7 +156,7 @@ fn host_lost(host: &str) -> String {
     let streak = miss(whole(first.trim()), mtime(&file), now, DEAD);
     match streak {
         Miss::First => {
-            let _ = std::fs::write(&file, format!("{now}\n"));
+            agent_core::files::report_write(&file, std::fs::write(&file, format!("{now}\n")));
             sys::logline(&format!("reap: fleet worker {host} did not answer; a reap {DEAD}s or more from now re-queues its items if it still has not"));
         }
         Miss::Again | Miss::PastDead => {

@@ -358,7 +358,7 @@ impl Reader<'_> {
                 Some(format!("{}\n", v.to_json()))
             }
             Err(why) => {
-                let _ = fs::write(&failed, &why);
+                agent_core::files::report_write(&failed, fs::write(&failed, &why));
                 eprintln!("claude-acct: agy: {why}");
                 None
             }

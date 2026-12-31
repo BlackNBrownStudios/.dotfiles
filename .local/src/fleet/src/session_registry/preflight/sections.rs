@@ -181,6 +181,7 @@ impl Work {
                 if !shown.join(format!("{}.done", c.sid)).exists()
                     && std::fs::create_dir_all(&shown).is_ok()
                 {
+                    // lossy: lessons not kept here are only shown again on the first prompt
                     let _ = std::fs::write(shown.join(&c.sid), format!("{}\n", self.pick));
                 }
             }

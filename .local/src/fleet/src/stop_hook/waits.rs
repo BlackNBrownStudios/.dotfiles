@@ -222,6 +222,8 @@ fn why_log(marks: &Path, sid: &str, item: &str, reason: &str) {
         return;
     }
     let line = format!("{}{entry}\n", fleet_base::clock::utc_z(agent_core::now()));
+    // lossy: a daily diagnostic of why a Stop could not self-close, which no check reads; stderr
+    // here reaches the session on a block
     let _ = agent_core::files::append(&log, line.as_bytes());
     prune(
         marks,

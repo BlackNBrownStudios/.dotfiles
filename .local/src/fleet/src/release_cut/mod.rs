@@ -314,10 +314,9 @@ impl Cut {
         }
         let _ = std::fs::create_dir_all(&self.state);
         let at = fleet_base::clock::local_is(fleet_base::clock::now());
-        let _ = agent_core::files::append(
-            &self.state.join("activity.log"),
-            format!("[{at}] release-cut: {msg}\n"),
-        );
+        let log = self.state.join("activity.log");
+        let line = format!("[{at}] release-cut: {msg}\n");
+        agent_core::files::report_write(&log, agent_core::files::append(&log, line));
     }
 
     fn fail(&mut self, msg: &str) {
@@ -396,7 +395,7 @@ impl Cut {
         if p.parent()
             .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
         {
-            let _ = agent_core::files::replace(&p, body);
+            agent_core::files::report_write(&p, agent_core::files::replace(&p, body));
         }
     }
 

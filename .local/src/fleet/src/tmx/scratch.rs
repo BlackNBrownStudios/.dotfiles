@@ -200,7 +200,8 @@ fn send() -> i32 {
     if let Some(dir) = c.handoff.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(&c.handoff, format!("{} {name}\n", c.to));
+    let line = format!("{} {name}\n", c.to);
+    agent_core::files::report_write(&c.handoff, std::fs::write(&c.handoff, line));
     tm::ok(
         &c.server,
         &["kill-session", "-t", &format!("={}", c.session)],

@@ -1,5 +1,5 @@
 //! A tool's defaults.conf, one KEY=value a line, each with its why, under the env: how fleet-shepherd
-//! (shepherd/conf.rs) and fleet-sessions (sessions/conf.rs) read theirs.
+//! (shepherd/conf.rs), fleet-sessions (sessions/conf.rs) and fleet-triage (triage/asks.rs) read theirs.
 
 use agent_core::paths;
 use fleet_base::env_set;

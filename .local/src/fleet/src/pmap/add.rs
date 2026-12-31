@@ -294,7 +294,7 @@ fn write(o: &Opts, map: &Path, c: &Checked, cut: &mut Cut) -> i32 {
         let mut n = Command::new("notes");
         n.args(["--profile", &o.lab, "projects", "--new", name]);
         if !fleet_base::status(&mut n).is_ok_and(|s| s.success()) {
-            let _ = std::fs::write(map, &c.text);
+            agent_core::files::report_write(map, std::fs::write(map, &c.text));
             eprintln!(
                 "project-map: notes could not scaffold {name}; the registry is back as it was"
             );

@@ -310,6 +310,7 @@ impl Probe {
     /// again next time.
     fn put(&self, p: &Path, s: &str) {
         if fs::create_dir_all(&self.cache).is_ok() {
+            // lossy: a cache not written is asked again next time.
             let _ = fs::write(p, s);
         }
     }
@@ -507,7 +508,11 @@ impl Probe {
         }
         self.put(&cache, &r.why);
         if r.held > 0 {
-            let _ = agent_core::files::replace(&until_file, format!("{}\n", now + r.held));
+            let held = format!("{}\n", now + r.held);
+            agent_core::files::report_write(
+                &until_file,
+                agent_core::files::replace(&until_file, held),
+            );
         } else {
             let _ = fs::remove_file(&until_file);
         }

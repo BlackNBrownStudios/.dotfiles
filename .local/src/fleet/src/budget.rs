@@ -58,7 +58,7 @@ pub fn batch_note(env: &Env, name: &str, capped: bool, n: i64) {
         if let Some(d) = f.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(&f, format!("{v}\n"));
+        agent_core::files::report_write(&f, std::fs::write(&f, format!("{v}\n")));
     }
 }
 
@@ -224,6 +224,7 @@ pub fn page(env: &Env, name: &str, why: &str) {
     if let Some(d) = seen.parent() {
         let _ = std::fs::create_dir_all(d);
     }
+    // lossy: a lost stamp only sends today's notice once more.
     let _ = std::fs::write(&seen, format!("{day}\n"));
     let _ = child.wait();
 }

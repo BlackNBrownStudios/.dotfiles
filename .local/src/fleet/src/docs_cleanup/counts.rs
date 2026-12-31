@@ -186,7 +186,8 @@ fn lessons(n: &Night) -> Result<(u64, usize), String> {
     }
     let sizes = sizes(&store);
     let tsv: String = sizes.iter().map(|(b, f)| format!("{b}\t{f}\n")).collect();
-    let _ = std::fs::write(n.at("lessons.tsv"), tsv);
+    let tsvf = n.at("lessons.tsv");
+    agent_core::files::report_write(&tsvf, std::fs::write(&tsvf, tsv));
     let kb = sizes.iter().map(|(b, _)| b).sum::<u64>() / 1024;
     // A correction chain (a lesson whose supersedes marker names another, or names a key no lesson
     // carries any more) is drift: pick already hides the named lesson, and the pass folds the two.

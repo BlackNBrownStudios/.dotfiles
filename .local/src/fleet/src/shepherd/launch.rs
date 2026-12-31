@@ -74,6 +74,7 @@ fn pass_account(ctx: &Ctx) -> String {
         return room.out.trim_end_matches('\n').to_string();
     }
     if !noroom.exists() {
+        // lossy: a mark not written only says the no-room notice once more
         let _ = std::fs::write(&noroom, "");
         let last = room.err.trim_end_matches('\n').lines().last().unwrap_or("");
         let why = last.strip_prefix("claude-acct: ").unwrap_or(last);
@@ -440,16 +441,16 @@ pub fn launch_pass(
     {
         eprintln!("{}: could not mark pane {pane} as the pass, so a run that loses .pass cannot find it: {}", ctx.name, ctx.attach());
     }
-    let _ = std::fs::write(
-        ctx.ledger.join(".pass"),
-        format!("{id}\t{}\t{n}\t{pane}\n", sys::now()),
-    );
+    let pass = ctx.ledger.join(".pass");
+    let line = format!("{id}\t{}\t{n}\t{pane}\n", sys::now());
+    agent_core::files::report_write(&pass, std::fs::write(&pass, line));
     // The pass is the shepherd: no pass moves it, and fleet-sessions counts it apart from the agent
     // sessions. fleet-sessions label needs a live session, and this one is still starting, so the
     // labels are written as fleet-sessions keeps them.
     let labels = ctx.ledger.join("labels");
     if std::fs::create_dir_all(&labels).is_ok() {
-        let _ = std::fs::write(labels.join(id), "manual\nshepherd\n");
+        let f = labels.join(id);
+        agent_core::files::report_write(&f, std::fs::write(&f, "manual\nshepherd\n"));
     }
     // The lease moves to the new pass now, before it runs: from here the last pass is refused.
     ledger::write_lease(ctx, "runner", id);

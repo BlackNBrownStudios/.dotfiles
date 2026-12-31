@@ -309,7 +309,10 @@ fn verdict(n: &Night, mut t: Tally, summary: &str) -> Result<i32, String> {
         let since = match since.trim().parse::<i64>() {
             Ok(s) if !since.is_empty() => s,
             _ => {
-                let _ = std::fs::write(&heldf, format!("{}\n", n.now));
+                agent_core::files::report_write(
+                    &heldf,
+                    std::fs::write(&heldf, format!("{}\n", n.now)),
+                );
                 n.now
             }
         };

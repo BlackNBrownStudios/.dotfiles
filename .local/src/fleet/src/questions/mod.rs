@@ -279,7 +279,7 @@ impl State {
 
     fn write(&self, words: &[&str]) {
         if let Some(f) = &self.file {
-            let _ = std::fs::write(f, format!("{}\n", words.join(" ")));
+            agent_core::files::report_write(f, std::fs::write(f, format!("{}\n", words.join(" "))));
         }
     }
 
@@ -306,7 +306,10 @@ impl State {
     /// The rows built now into the state's `.rows`, whole or not at all.
     fn rows_build(&self) {
         let Some(dst) = self.side("rows") else { return };
-        let _ = agent_core::files::replace(&dst, rows::build(&self.answered, &self.c));
+        agent_core::files::report_write(
+            &dst,
+            agent_core::files::replace(&dst, rows::build(&self.answered, &self.c)),
+        );
     }
 
     /// The rows as last built, built first when there are none; outside the panel built each time.
@@ -342,6 +345,7 @@ impl State {
         let mut mode = String::new();
         if !self.bg {
             if let (Some(jump), Some(pos)) = (self.side("jump"), fleet_base::env_set("FZF_POS")) {
+                // lossy: only where the cursor lands after the reload
                 let _ = std::fs::write(jump, format!("{pos}\n"));
             }
             out.push_str("hide-input+change-prompt~~+");
@@ -482,7 +486,10 @@ impl State {
         };
         // A choice armed on a row P is about to hide must not ride a later enter.
         self.write(&["said"]);
-        let _ = std::fs::write(p, if self.parked_shown() { "" } else { "show\n" });
+        agent_core::files::report_write(
+            p,
+            std::fs::write(p, if self.parked_shown() { "" } else { "show\n" }),
+        );
         // P is also the refresh: asks that came or went since the last build show now.
         self.rows_build();
         let msg = if self.parked_shown() {
@@ -692,7 +699,9 @@ impl State {
         if snap.exists() {
             return footer(&format!("still sending to {t} . wait for it"));
         }
-        let _ = std::fs::write(&snap, format!("{mode} {opt} {sid} {seen}\n"));
+        if let Err(e) = std::fs::write(&snap, format!("{mode} {opt} {sid} {seen}\n")) {
+            return footer(&format!("not sent: cannot write {}: {e}", snap.display()));
+        }
         self.write(&[""]);
         format!(
             "bg-transform({} key dsend {n} {{q}})+hide-input+change-prompt~~+{}{}",

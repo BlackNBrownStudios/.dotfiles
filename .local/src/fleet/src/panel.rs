@@ -159,6 +159,8 @@ pub fn layout_next(panel: &str) -> String {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // lossy: a lost layout only opens next time on the default one (and a warning here, inside
+    // fzf's transform, would garble the screen).
     let _ = std::fs::write(&file, format!("{next}\n"));
     format!(
         "change-preview-window({})",
