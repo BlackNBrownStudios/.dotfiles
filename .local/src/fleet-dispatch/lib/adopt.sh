@@ -1,15 +1,6 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/adopt.sh: runs the probe that runs adopt-prs (adopt_due) and unparks a session parked on a PR event (pr_event, unpark_pr_waits); adopt-prs and validate are native (fleet src/dispatch/adopt.rs, validate.rs), and the reap owns a parked PR natively (parked.rs, headless.rs, settle_tree.rs).
+# fleet-dispatch lib/adopt.sh: unparks a session parked on a PR event (pr_event, unpark_pr_waits); adopt-prs and validate are native (fleet src/dispatch/adopt.rs, validate.rs), and the reap owns a parked PR natively (parked.rs, headless.rs, settle_tree.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-# adopt_due -- a watch of ADOPT_WATCHES (agent-queue store adopt-watches, fleet src/queue/redclose.rs) reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
-# A session that ends without landing its PR emits nothing, so the watch's probe is the one signal, and
-# one adoption a probe keeps this to the watch's cadence with no timer of its own. agent-land's recheck after it lands an
-# adopted PR (its watch-gate store op) counts as a probe: a pass then adopts only PRs no item names yet.
-adopt_due() {
-  local w
-  for w in $(agent-queue store adopt-watches); do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
-}
 
 # pr_event <ledger> -> what the PR of a why=pr ledger (its pr=<owner>/<repo>#<N>) did, read from the PR store
 # (schedules-sync prs): merged, closed (without a merge), red (open, every run on its head finished and one
@@ -39,7 +30,7 @@ pr_event() {
 # budget and human never this pass's. A dispatch hold holds it, and each resume takes one from the shared wake
 # budget (agent-core wake), the rest waiting for a later pass; a failed resume is noted in PR_WAIT_FAILED and not
 # retried for the same park and event. It runs in each pass and in
-# each kick round (kick_start), which schedules-sync wakes on a PR's merge, close or red head (dispatch_wake).
+# each kick round (kickwake.rs), which schedules-sync wakes on a PR's merge, close or red head (dispatch_wake).
 unpark_pr_waits() {
   local ledgers f key ev pr out tried
   ledgers=$(parked_by pr)

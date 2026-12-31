@@ -95,11 +95,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/hosts.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/trainee.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/adopt.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/pass.sh"
 # <<< tool libs
 
 set -uo pipefail
@@ -204,8 +200,8 @@ HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the
 MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # the task matrix: its `excluded` kinds with a match are the work the router keeps off a headless harness (routing.rs)
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
 HEADROOM_PUSH=agentctl/dispatch/headroom.json   # where each pass pushes HEADROOM on every peer, under its state root (headroom.rs headroom-write, fleet_put)
-PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass_steps_record), in the synced store so a worker reads them
-TRAINEE_FLOOR_LOG="$DIR/trainee-floor.jsonl"   # {ts, host, why}: why the trainee floor started no trainee run, a line when a host's cause changes or a new UTC day starts (trainee_floor_record), in the synced store so the scorecard reads each day's causes after a lease move or a journal roll
+PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass.rs pass_steps_record), in the synced store so a worker reads them
+TRAINEE_FLOOR_LOG="$DIR/trainee-floor.jsonl"   # {ts, host, why}: why the trainee floor started no trainee run, a line when a host's cause changes or a new UTC day starts (written by the trainee floor, which no pass runs since P238b), in the synced store so the scorecard reads each day's causes after a lease move or a journal roll
 TRAINEE_FLOOR_KEEP_DAYS=14   # mechanism: twice the scorecard's 7-day Trainee readout, so a store merge a day late still finds its days
 PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for a hosts row (holder_row) # mechanism: three passes of the dispatch timer, so one missed pass is no gap
 : "${DISPATCH_KEPT_MIN:=$PASS_STALE_MIN}"   # mechanism: headroom answers from the last pass's snapshot while it is younger than this (kept_read), as the fleet-dispatch binary's hosts and stats do with its own KEPT_MIN (hosts.rs); 0 reads now (the tests)
@@ -238,7 +234,7 @@ PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pro
 UNATTENDED_TIER_CEILING=2
 AFTER_PENDING="$DIR/after-pending"   # one row id a line: what an open row's #after/ gate waited on at the last pass (pull_closed_after)
 LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdict of an item no source could take, for the rest of the day while lanes.yaml and harnesses.json stay as they were (first line `#key` TAB hash, held.rs lane_body)
-unset TRAINEE_GATE    # set only by trainee_floor_why, never inherited
+unset TRAINEE_GATE    # never inherited: no pass sets it since P238b dropped the trainee floor
 NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could take; NO_ROOM, the account reason
 
 # --- facts ---------------------------------------------------------------------------
@@ -296,7 +292,7 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/stage-hold.sh
 . "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in the pipeline
 # runners_held: the fleet's pause, read through the same agent-hold as stage_held. Its conf's HOLD_SELF=yes lets a pass run
-# under it, and the pass then only settles ended sessions (cmd_run, reap_once, settle_item; ar-11644).
+# under it, and the pass then only settles ended sessions (pass.rs cmd_run, reap_once, settle_item; ar-11644).
 # shellcheck source=../lib/runners-hold.sh
 RUNNERS_HOLD_BIN=${STAGE_HOLD_BIN:-agent-hold}; . "$HERE/../lib/runners-hold.sh"
 
@@ -404,7 +400,7 @@ FLOOR_SHUT=10
 # on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|-> <probed epoch>", or "unreachable",
 # the last the worker's clock when it answered (the hosts snapshot's `probed`, which the bar ages a worker's reason by, ar-7915),
 # and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_ROOM[<name>] is the sessions its measured
-# memory and pace hold (place.rs), and HOST_TAKEN what start_items took there since (host_free). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
+# memory and pace hold (place.rs), and HOST_TAKEN what start_items took there since. After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
 # FLEET_PROBE_REPOS) with no checkout on the worker: HOST_MISSING[<name>], which the host-takers and start-host-checks ops read, so an item
 # in a repo the play has not cloned there goes elsewhere instead of failing in the worker's wt each pass (ar-5245). For a worker that lists fleet_harnesses, the same ssh runs
 # `fleet-dispatch harness-ready` on them after a "harnesses" line: HOST_HARN[<name>] is the ones it
@@ -431,11 +427,11 @@ REAP_WAIT_S=${REAP_WAIT_S:-300}
 # REAP_WATCH_WAIT_S (dispatch_constants.rs) is the longest a reap's close of a red watch item waits for the
 # Sentinel loop's lock (reap_close_ok); once one close found it busy, the rest of the reap's closes take it only if it is free.
 # The oldest a holder of the pass lock may be before a pass that finds it taken reads dispatch as wedged
-# (pass_lock_busy): it fails and emits dispatch-blind, where a NOOP read green while one wedged holder blinded
+# (pass.rs pass_lock_busy): it fails and emits dispatch-blind, where a NOOP read green while one wedged holder blinded
 # dispatch for hours (ar-10011). Over twice the p99 and above the longest kick seen, so a slow kick never reads wedged.
 # measured: kick lock hold, 1013 kicks on razer, 7 days to 2026-12-15, p50 43s max 2920s p99 1266s
 DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
-# The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
+# The most rounds one kick runs: a wake that lands during a round gets one more round (kickwake.rs).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
 # The board-save flag `fill --wake` reads (notes inbox-triage --watch writes it, and a pass with more rows to judge than one call, judge_once), and the most rounds one runs: a
 # save that lands during a round gets one more round (fill.rs wake).

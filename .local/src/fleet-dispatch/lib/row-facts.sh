@@ -108,7 +108,7 @@ cmd_row_state() { row_state_read row-state -- "$@"; }
 # without --no-record, its KPI line. rc 1 when it is unreadable or not written, said and counted in $ROW_STATE_FAIL.
 row_state_write() { row_state_read row-state-write -- "$@"; }
 
-# routed_record -- the KPI line of a pass that routed (exits_pass), read after its route-rows.
+# routed_record -- the KPI line of a pass that routed (pass.rs exits_pass), read after its route-rows.
 routed_record() { row_state_read routed-record; }
 
 # starved -- `fleet-dispatch starved`: rc 1 and the lines naming what is starved, led on a trip by a `reason:` line the Sentinel

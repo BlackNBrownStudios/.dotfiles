@@ -2,6 +2,29 @@
 # fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and `hosts`' live read; its rules are the fleet crate's (dispatch/place.rs, route.rs, hostrows.rs), one store op each over place_store's table; the verbs a worker answers for the dispatcher (`kit`, mem, harness-ready, harness-prep, lane-sandbox) and `hosts`' read of the last probe are in the fleet crate (dispatch/worker.rs, dispatch/ready.rs, dispatch/hosts.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# trainee_load -- the trainee block of lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, read once in
+# this shell so the store ops that read TRAINEE_CONF reuse it; {} (no trainee lane) when it cannot be read.
+trainee_load() {
+  [ -z "${TRAINEE_CONF:-}" ] || return 0
+  TRAINEE_CONF=$(model-lane trainee 2>/dev/null) && jq -e 'type == "object"' <<<"$TRAINEE_CONF" >/dev/null 2>&1 || TRAINEE_CONF='{}'
+}
+
+# route_store <store op> [args] -- an op of the harness route, the ladder gates, a launch, a lease or a placement (fleet
+# src/dispatch: routing.rs, source_gate.rs, gateway.rs, claude_start.rs, lease.rs, grants.rs, place.rs, mem.rs, route.rs,
+# hostrows.rs) under the settings and the pass's room reads it goes by (the start's settings default in Rust,
+# dispatch_constants.rs, and the conf's tuning the memory gate reads comes from the conf itself, dispatch_conf.rs,
+# so neither is exported here). The exports stay in the subshell; an op that reads the trainee block (TRAINEE_CONF)
+# runs trainee_load in this shell first.
+route_store() {
+  (export DISPATCH_KINDS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
+     DISPATCH_RUN_TYPES DISPATCH_SANDBOX_PROFILE DISPATCH_SANDBOX_GH_TOKEN_FILE FLEET_DISPATCH_STATE SCRATCH PICK_SHARE \
+     ACCT_ROWS ACCT_RC ACCT_DIR GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
+     FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE ALERTS_WATCH TRIAGE_WATCH_STATE \
+     LANE_CACHE DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
+     DISPATCH_CODEX_SESSIONS="$CODEX_SESSIONS" BENCH_MATRIX="$MATRIX"
+   dispatch_store "$@")
+}
+
 # PLACE_MAPS -- each map of the machine table by its place.rs name: place_store hands them over, probe_hosts reads them back.
 declare -gA PLACE_MAPS=([probe]=HOST_PROBE [kit]=HOST_KIT [harn]=HOST_HARN [harn_why]=HOST_HARN_WHY [room]=HOST_ROOM [taken]=HOST_TAKEN
   [missing]=HOST_MISSING [mem]=HOST_MEM [slot_full]=_slot_full)
@@ -49,7 +72,7 @@ probe_hosts() {
   local map name value gpid
   # A kick's later rounds keep each worker's kit and harnesses (probe.rs fill) and the first round's booked read,
   # which is two Prometheus queries. A worker no full probe reached gets one again.
-  [ "${KICK:-0}" = 1 ] || HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_BOOKED=''   # mechanism: KICK is cmd_kick's own mark, never a setting
+  [ "${KICK:-0}" = 1 ] || HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_BOOKED=''   # mechanism: KICK is the kick's own mark (kickwake.rs), never a setting
   HOST_PROBE=() HOST_MISSING=() HOST_TAKEN=() HOST_ROOM=() HOST_MEM=()
   route_store bot-grants & gpid=$!   # the forge bot's grants, read beside the ssh and kept for this machine (DISPATCH_GRANT_CACHE, grants.rs)
   # The trainee lane and gateway state every item's route reads (route.rs host_agent), in this shell while the ssh runs: the per-item loops after
@@ -64,10 +87,6 @@ probe_hosts() {
   } < <(place_store probe-table)
   wait "$gpid" || :
 }
-
-# host_free <name> -> the run units free on a probed worker: its room's slots (HOST_ROOM) less what this pass's starts
-# there took since (HOST_TAKEN, start_units).
-host_free() { local k=${HOST_ROOM[$1]:-0}; echo $(( ${k%% *} - ${HOST_TAKEN[$1]:-0} )); }
 
 # workers_free -> the run units free on every placed worker that takes a session now: the room a pass adds to this
 # machine's own (place.rs workers_free). pass_room and headroom both read it.
@@ -148,9 +167,9 @@ holder_row() {
 
 # hosts_write -- the table as `hosts --json` reads it, this machine's row under its headroom while it holds the lease (holder_row), one
 # JSON array in HOSTS_SNAP, beside the candidates snapshot: hub-core's bar reads each machine's max_live and free
-# slots from it (hub_core::bar, its `hosts`), so no view runs ssh. A pass writes it right after its probe (cmd_run)
+# slots from it (hub_core::bar, its `hosts`), so no view runs ssh. A pass writes it right after its probe (pass.rs)
 # and again at its end, from the probe and headroom: a worker neither probed has a null free. A kick that probed
-# writes it too, beside a pass as well (cmd_kick), so a worker's reason is as old as the newest probe, each row's
+# writes it too, beside a pass as well (kickwake.rs), so a worker's reason is as old as the newest probe, each row's
 # `probed`, never the last pass that reached its end (ar-7915, ar-8793). With --kick each row's fails is the last
 # snapshot's, which only a pass's first write re-reads: a fresh one is a week of done items on every kick.
 # Written whole or not at all: rows that do not build leave the last one, whose age the bar names.
@@ -165,25 +184,6 @@ hosts_write() {
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 
-# hosts_probe_write -- the pass's write of the hosts snapshot right after its probe (cmd_run). Written only at the
-# pass's end, a pass the unit killed at its RuntimeMaxSec or still in its judge wrote none, and the bar dropped every
-# worker's slot for an hour (2026-12-10, ar-8793). Its holder row is the last pass's headroom until the end write. The
-# snapshot's mtime goes to $HOSTS_SNAP.pass, which tells the end write whether a kick wrote since.
-hosts_probe_write() {
-  rm -f "$HOSTS_SNAP.pass"
-  hosts_write && stat -c %.9Y "$HOSTS_SNAP" > "$HOSTS_SNAP.pass" 2>/dev/null
-}
-
-# hosts_end_write -- the pass's end write of the hosts snapshot (main): this pass's headroom in the holder row and the
-# starts' slots taken, on the failure rates its probe write read (hosts_probe_write). Left when a kick beside the pass
-# wrote since: its probe is newer, and this one would put the pass's older reasons back (ar-8793). A pass whose probe
-# write did not land writes it whole.
-hosts_end_write() {
-  local at; at=$(cat "$HOSTS_SNAP.pass" 2>/dev/null) || at=; rm -f "$HOSTS_SNAP.pass"
-  [ -z "$at" ] || [ "$(stat -c %.9Y "$HOSTS_SNAP" 2>/dev/null)" = "$at" ] || return 0
-  hosts_write ${at:+--kick}
-}
-
 # cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then the table: each worker in the roster
 # and, on the holder, this machine, as a pass would read it now. The binary's `hosts` answers from the newest probe's snapshot (HOSTS_SNAP) while it is younger than
 # DISPATCH_KEPT_MIN (dispatch/hosts.rs); a call it cannot answer (--live, a stale snapshot) is this, which probes every machine.
@@ -194,7 +194,7 @@ cmd_hosts() {
   fleet_hosts >/dev/null
   [ -n "$json" ] || fleet-lease status 2>&1
   probe_hosts
-  queue=$(active_items)
+  queue=$(dispatch_store active-items --scratch "${SCRATCH:-}")
   rows=$(host_rows "$queue")
   [ -n "$rows" ] || { [ -n "$json" ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
   if [ -n "$json" ]; then printf '%s\n' "$rows"
@@ -230,15 +230,4 @@ cmd_suggest() {
 # standing, and the fold's `as of` shows its age. An empty read with notes up is an empty list.
 candidates_write() { cmd_suggest --write "$CANDIDATES"; }
 
-# candidates_end_write -- the pass's tail write of the candidates snapshot (main). cmd_run wrote it right after its probe,
-# ahead of its asks, starts and judge: written only at the tail, a pass the unit killed at its RuntimeMaxSec or stalled in
-# a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
-# reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
-# than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
-# snapshot as it is, as promote took its row out (feed.rs); what the post-pass steps change shows from the next pass.
-candidates_end_write() {
-  local now; now=$(date +%s)
-  [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
-  candidates_write
-}
 # Rust or bash: Rust, `fleet` crate, new `src/dispatch/` | carried by: ar-8098 (P24) | system: dispatch

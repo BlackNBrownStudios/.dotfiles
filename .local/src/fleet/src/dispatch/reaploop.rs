@@ -58,9 +58,10 @@ const STUCK_LIFE: Duration = Duration::from_secs(1440 * 60); // mechanism: a stu
 const RECORD_LIFE: Duration = Duration::from_secs(31 * 86_400); // mechanism: outlives any pass that could still find a row on its ask or an item in review
 
 /// The reap's settings, which [`pass_of`] reads into a [`Pass`]: --profiles ok when the run-type file passed its
-/// check, --run-types F, --harnesses F, --proc D, --parked D, --panes D, --grace S, --confirm S, --me (FLEET_HOST).
-/// A worker's panel read is bounded by hosts.rs panel_secs.
-const SETTINGS: &[&str] = &[
+/// check, --run-types F, --harnesses F, --proc D, --parked D, --panes D, --grace S, --confirm S, --me (FLEET_HOST),
+/// and the pace's load reads: --scratch, --max (MAX_LOAD), --settle-min, --loadavg, --proc-stat, --cpus, --samples,
+/// --ingest. A worker's panel read is bounded by hosts.rs panel_secs. The entry's pass ops read them too (passentry.rs).
+pub(super) const SETTINGS: &[&str] = &[
     "--profiles",
     "--run-types",
     "--harnesses",
@@ -70,10 +71,18 @@ const SETTINGS: &[&str] = &[
     "--grace",
     "--confirm",
     "--me",
+    "--scratch",
+    "--max",
+    "--settle-min",
+    "--loadavg",
+    "--proc-stat",
+    "--cpus",
+    "--samples",
+    "--ingest",
 ];
 
 /// The reap's [`Pass`] as its flags give it: the bash reap's globals.
-fn pass_of(c: &Call) -> Result<Pass, String> {
+pub(super) fn pass_of(c: &Call) -> Result<Pass, String> {
     let flag = |f| c.flag(f).unwrap_or_default();
     let secs = |f: &str| match c.flag(f) {
         None | Some("") => Ok(None),
@@ -97,6 +106,18 @@ fn pass_of(c: &Call) -> Result<Pass, String> {
     if flag("--profiles") == "ok" {
         pass.profiles = Some(RunTypes::load(flag("--run-types"))?);
     }
+    let p = &mut pass.pace;
+    (p.scratch, p.max_load, p.wake_settle_min) = (
+        flag("--scratch").into(),
+        flag("--max").into(),
+        flag("--settle-min").into(),
+    );
+    (p.loadavg, p.proc_stat, p.cpus_allowed) = (
+        flag("--loadavg").into(),
+        flag("--proc-stat").into(),
+        flag("--cpus").into(),
+    );
+    (p.cpu_samples, p.notes_ingest) = (flag("--samples").into(), flag("--ingest").into());
     Ok(pass)
 }
 
@@ -107,17 +128,7 @@ const REAP_FLAGS: &[&str] = flags!(
         "--wait",
         "--watch-wait",
         "--orphan-hours",
-        "--row-hours",
-        "--scratch"
-    ],
-    &[
-        "--max",
-        "--settle-min",
-        "--loadavg",
-        "--proc-stat",
-        "--cpus",
-        "--samples",
-        "--ingest"
+        "--row-hours"
     ],
 );
 const ROWS_FLAGS: &[&str] = &["--grace", "--orphan-hours", "--row-hours"];
@@ -157,13 +168,6 @@ fn orphans_of(c: &Call, grace: i64) -> Result<Orphans, String> {
 
 fn reap_op(c: &Call) -> Result<i32, String> {
     let mut pass = pass_of(c)?;
-    let flag = |f| c.flag(f).unwrap_or_default().to_string();
-    let p = &mut pass.pace;
-    (p.scratch, p.max_load, p.wake_settle_min) =
-        (flag("--scratch"), flag("--max"), flag("--settle-min"));
-    (p.loadavg, p.proc_stat, p.cpus_allowed) =
-        (flag("--loadavg"), flag("--proc-stat"), flag("--cpus"));
-    (p.cpu_samples, p.notes_ingest) = (flag("--samples"), flag("--ingest"));
     pass.reap_by = REAP_BY.into();
     pass.run.begun = Some(Instant::now());
     let limits = Limits {

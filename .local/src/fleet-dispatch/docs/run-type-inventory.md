@@ -69,9 +69,8 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/routing.rs` | `sandbox_why` | branch | a sandboxed harness takes only a promoted class or a trainee row | item_match | keep |
 | `.local/src/fleet/src/dispatch/gateway.rs` | `wrap` | branch | a trainee run is followed by trainee-review, a direct one by direct-land | judged_by | ar-3981 |
 | `.local/src/fleet/src/dispatch/kickpace.rs` | `gate` | branch | a trainee pass skips the gate that holds the others | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass runs the trainee floor | item_match | keep |
 | `.local/src/fleet/src/dispatch/provscan.rs` | `scanned` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason, ladder_provider_end | ar-3981, ar-11966 |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the NO_ROUTE list a trainee floor sets | item_match | keep |
+| `.local/src/fleet/src/dispatch/pass.rs` | `pass_reset` | name | clears the pass's no_route list, which a trainee start sets | item_match | keep |
 | `.local/src/fleet/src/dispatch/kickround.rs` | `claude_only_skip` | branch | drops the claude_only_of items while no account has room, never on the trainee floor (ar-8640) | item_match | keep |
 | `.local/src/fleet/src/dispatch/kickround.rs` | `pick_item` | branch | a trainee or batch pass names the trainee floor in its wait text and skips the machine read | item_match | keep |
 | `.local/src/fleet/src/dispatch/kickprep.rs` | `prep_floor` | branch | names the floor a start runs on: the claude floors, a trainee run on a sandboxed harness, the trainee and batch passes | item_match | keep |
@@ -103,10 +102,9 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/stack.rs` | `host_why` | branch | a harness other than claude must be in the worker's list | host_tool | keep |
 | `.local/src/fleet/src/dispatch/startload.rs` | `live_why`, `remote_why` | branch | an item is live while a Claude conversation its sessions: lists runs here or on its `ran_on:` host (the host its last run was on, asked over fleet-host-run, ar-11526), or, for a run type whose liveness is `process` (run_liveness), while its process holds it (ar-8533) | liveness | keep |
 | `.local/src/fleet/src/dispatch/starved.rs` | `starved_op` | branch | reads the trainee dry marks | item_match | keep |
-| `.local/src/fleet-dispatch/lib/trainee.sh` | `*` | owner | the trainee run type, every function of the file: its floor, pool picks and batch review, for items a free provider ran in a sandbox | item_match | ar-3981 |
-| `.local/src/fleet-dispatch/lib/trainee.sh` | `direct_why` | name | asks `store direct-why` (source_gate.rs) why the pair cannot run the item directly | item_match | keep |
-| `.local/src/fleet-dispatch/lib/trainee.sh` | `ladder_counts` | branch | counts a harness's trainee and direct runs | item_match | keep |
-| `.local/src/fleet-dispatch/lib/trainee.sh` | `ladder_open_why` | branch | a ladder opens only when lanes.yaml lists trainee candidates | item_match | keep |
+| `.local/src/fleet/src/dispatch/source_gate.rs` | `direct_why` | name | says why the pair cannot run the item directly | item_match | keep |
+| `.local/src/fleet/src/dispatch/ladder.rs` | `ladder_counts` | branch | counts a harness's trainee and direct runs | item_match | keep |
+| `.local/src/fleet/src/dispatch/source_gate.rs` | `ladder_shut` | branch | a ladder opens only when lanes.yaml lists trainee candidates | item_match | keep |
 | `.local/src/fleet/src/dispatch/source_gate.rs` | `ladder_route` | branch | a harness is shut while a route of one of its lanes.yaml trainee models is refused | item_match | keep |
 
 ## Other readers

@@ -4,8 +4,8 @@
 //! beside_mark, beside_reopen, beside_shut), a pass's re-read of its room on a wake (pass_wake_room), its early
 //! promote and its events resync. Re-exported from kickcycle.rs; their bash goes with P238b.
 //!
-//! The wake file `.wake` and its read note `.wake-read` are lib/dispatch-wake.sh's formats (dispatch_wake_note,
-//! dispatch_wake_unread, dispatch_kick_start), which the bash writers and the kick unit's ExecStopPost still use.
+//! The wake file `.wake` and its read note `.wake-read` (written here, by wake_note) are lib/dispatch-wake.sh's
+//! formats (dispatch_wake_unread, dispatch_kick_start), which the bash writers and the kick unit's ExecStopPost read.
 
 use super::kickcycle::{
     gate, hosts_write, kick_cache, live_total, pass_order, run_queue, runnable, start_failed_end,
@@ -86,7 +86,7 @@ fn wake_words(dir: &Path) -> String {
         .collect()
 }
 
-/// dispatch_wake_note <dir> <seen>: this run's note of the wake it read; a failed write notes nothing.
+/// .wake-read <INVOCATION_ID> <seen>: this run's note of the wake it read; a failed write notes nothing.
 fn wake_note(dir: &Path, seen: &str) {
     let _ = std::fs::write(dir.join(".wake-read"), format!("{} {seen}\n", invocation()));
 }
@@ -230,7 +230,6 @@ pub fn beside_mark(pass: &mut Pass) -> Result<i32, String> {
 
 /// lib/pass.sh:349 `beside_reopen`; called by P238 (cmd_run): open the window again past the pass's starts, and
 /// start a kick when `.wake` moved while it was shut, a kick woken then having stood down (ar-7894).
-#[expect(dead_code, reason = "P238 cmd_run calls it")]
 pub(crate) fn beside_reopen(pass: &mut Pass) -> Result<i32, String> {
     if beside_mark(pass)? != 0 {
         return Ok(1);
@@ -337,7 +336,6 @@ pub fn pass_wake_room(pass: &mut Pass, started: i64) -> Result<i32, String> {
 /// before and after it (beside_open) the kick starts alongside it, under `.beside`, one kick at a time
 /// (ar-5773). A wake that lands during a round gets one more round, KICK_ROUNDS at most (ar-6548); a waiting
 /// pass ends them, and a wake they leave unread is the unit's rewake (ar-7894).
-#[expect(dead_code, reason = "P239 main calls it")]
 pub(crate) fn cmd_kick(pass: &mut Pass) -> Result<i32, String> {
     (pass.run.kick, pass.dry) = (true, false);
     pass.run.kick_begin = Some(crate::clock::now());

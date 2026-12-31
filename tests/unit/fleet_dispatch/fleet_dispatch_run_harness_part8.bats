@@ -90,8 +90,4 @@ load 'fleet_dispatch_run_harness'
   agent-queue bump t3-fix urgent >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item t3-fix on gotrain (glm), a trainee run'
-  run trainee_review_task "$(agent-queue show t3-fix --json)" gotrain:glm base p.patch ''
-  assert_output --partial 'This row is tier 3: before landing, run /code-review high'
-  run trainee_review_task "$(agent-queue show t2-row --json)" gotrain:glm base p.patch ''
-  refute_output --partial 'This row is tier 3'
 }

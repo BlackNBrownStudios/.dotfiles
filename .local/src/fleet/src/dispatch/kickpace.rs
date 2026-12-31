@@ -41,7 +41,7 @@ pub struct Pace {
     pub cpus_allowed: String,
     pub cpu_samples: String,
     /// LEVEL, NOTES_INGEST, HEADROOM, DISPATCH_STARVED_MIN, LANE_CACHE and LANE_FALLBACK_TTL: the rest of
-    /// what headroom_store hands the headroom ops.
+    /// what headroom_ran hands the headroom ops.
     pub level: String,
     pub notes_ingest: String,
     pub headroom: String,
@@ -205,13 +205,19 @@ pub fn pace_cores() -> String {
     }
 }
 
-/// headroom_store <op> [args] -> a headroom op (headroom.rs) over the pass's machine table (place_store)
-/// and this pass's settings: the load ops', live-held's, the level and the snapshot.
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
-pub(crate) fn headroom_store(pass: &mut Pass, op: &str, rest: &[&str]) -> Result<String, String> {
+/// headroom_ran <op> [args] -> a headroom op (headroom.rs) over the pass's machine table (place_ran) and this pass's
+/// settings: the load ops', live-held's, the level and the snapshot; its rc 0 or 1 too (headroom-write: 1 wrote nothing).
+pub(crate) fn headroom_ran(
+    pass: &mut Pass,
+    op: &str,
+    rest: &[&str],
+) -> Result<crate::kept::Ran, String> {
+    let args = headroom_args(pass, op, rest);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    super::kickround::place_ran(pass, &args)
+}
+
+fn headroom_args(pass: &Pass, op: &str, rest: &[&str]) -> Vec<String> {
     let p = &pass.pace;
     let mut flags = vec![
         ("--cores", pace_cores()),
@@ -234,12 +240,12 @@ pub(crate) fn headroom_store(pass: &mut Pass, op: &str, rest: &[&str]) -> Result
         ("--cache", p.lane_cache.clone()),
         ("--ttl", p.lane_ttl.clone()),
     ]);
-    let mut args: Vec<&str> = vec![op];
-    for (k, v) in &flags {
-        args.extend([*k, v.as_str()]);
+    let mut args = vec![op.to_owned()];
+    for (k, v) in flags {
+        args.extend([k.to_owned(), v]);
     }
-    args.extend_from_slice(rest);
-    place_store(pass, &args)
+    args.extend(rest.iter().map(|w| (*w).to_owned()));
+    args
 }
 
 /// holder_room -> this machine's row's room, "<slots> <young> <share %> <sessions> <why>" (place.rs own_room).
@@ -652,10 +658,6 @@ pub fn machine_here_why(pass: &mut Pass) -> String {
 /// floor_gate -- FLOOR_WHY, why a floor of gateway harnesses (trainees, canaries) is shut: gate's answer,
 /// else the gateway when the cluster is red or unreadable (load_gateway_down), the floor's one cluster
 /// dependency (ar-3699, ar-1608).
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
 pub(crate) fn floor_gate(pass: &mut Pass) -> Result<(), String> {
     pass.pace.floor_why = gate(pass)?;
     if pass.pace.floor_why.is_empty() {

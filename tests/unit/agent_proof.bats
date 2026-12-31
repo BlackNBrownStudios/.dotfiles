@@ -162,20 +162,6 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   [ "$(cat "$d/held_since")" -gt 1000 ] || fail "the BLOCKED pass after a start kept the first one: $(cat "$d/held_since")"
 }
 
-@test "proof_hold_end ends any hold" {
-  export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  local d="$AGENTCTL_STATE_DIR/demo-runner"
-  proof_outcome demo-runner BLOCKED "no account has room"
-  assert [ -s "$d/held_since" ]
-  proof_hold_end demo-runner
-  assert [ ! -e "$d/held_since" ]
-  assert [ ! -e "$d/held_why" ]
-  # No hold, nothing to end, and no state written.
-  run proof_hold_end other-runner
-  assert_success
-  assert [ ! -e "$AGENTCTL_STATE_DIR/other-runner" ]
-}
-
 @test "proof_report records a word outside the vocabulary as FAILED, naming it" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   proof_report demo-runner DONE "all good"

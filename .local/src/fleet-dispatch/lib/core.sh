@@ -61,10 +61,6 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, (dispatch_conf_load)
 
-# logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
-# reader is a chain event (dispatch_event, skip_event), never a logline.
-logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
-
 # wake_take WHO WHAT -> 0 when one wake is taken from the shared budget (agent-core wake take), else 1 with its words in WAKE_REFUSED
 # (agent-core's for no room or an unreadable budget, else its exit); every later take of this process refuses with them unasked.
 WAKE_REFUSED=""
@@ -220,14 +216,6 @@ item_state() {
 # its first run after an ask's answer, its was: holding the requeue before the ask, ar-7078).
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
 
-# item_board_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
-# item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
-# nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
-# would shift every field after it.
-item_board_row() {
-  jq -r 'select((.row // "") != "") | (.row | split(":")) as $r | [(.profile // ""), $r[0], (.owner // "agent"), ($r[1:] | join(":"))] | join("\u001f")' <<<"$1"
-}
-
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
 # With --sizes each carries its board row's current size, which the trainee gate and the lane pick read: every caller
@@ -338,6 +326,24 @@ runnable_read() {
   dispatch_store pass-queue --want "$1" ${2:+--sizes 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"
 }
 
+# pass_store <op> [args] -- an entry pass op (fleet src/dispatch/passentry.rs) with the settings this head set: the
+# reap's, the pace's and the row state's. The roster goes in its environment (with_roster), as the reap's does.
+pass_store() {
+  local prof=''
+  fleet_hosts >/dev/null; run_types_ok && prof=ok
+  (walk_env; export PROJECT_MAP_FILE
+   with_roster dispatch_store "$1" --profiles "$prof" --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" \
+     --proc "$DISPATCH_PROC" --parked "$PARKED_DIR" --panes "$PANES" --grace "$DISPATCH_REAP_GRACE" \
+     --confirm "$DISPATCH_REAP_CONFIRM" --me "${FLEET_HOST:-}" --scratch "${SCRATCH:-}" --max "$MAX_LOAD" \
+     --settle-min "$WAKE_SETTLE_MIN" --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" \
+     --cpus "$DISPATCH_CPUS_ALLOWED" --samples "$DISPATCH_CPU_SAMPLES" --ingest "$NOTES_INGEST" \
+     --state-file "$FLEET_STATE_FILE" --level "${LEVEL:-}" --headroom "$HEADROOM" --starved-min "${DISPATCH_STARVED_MIN:-}" \
+     --lane-cache "$LANE_CACHE" --lane-ttl "${LANE_FALLBACK_TTL:-}" --ask-fresh-h "${DISPATCH_ASK_FRESH_H:-}" \
+     --cluster-projects "${DISPATCH_CLUSTER_PROJECTS:-}" --row-state "$ROW_STATE" --row-state-prev "$ROW_STATE_PREV" \
+     --row-state-fail "$ROW_STATE_FAIL" --unowned-log "$UNOWNED_LOG" --gates "$DISPATCH_GATES" \
+     --plan-rules "${DISPATCH_PLAN_RULES:-}" --human-rules "$DISPATCH_HUMAN_RULES" "${@:2}" </dev/null)
+}
+
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
@@ -349,55 +355,27 @@ main() {
   # Dispatch is a singleton: on any machine but the fleet lease's holder the verbs that start and
   # reap sessions stand down before they read anything.
   case "${1:-}" in
-    run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
+    run) dispatch_store entry-run-args -- "${@:2}" || { local rc=$?; [ "$rc" = 3 ] && { usage; return 0; }; [ "$rc" = 2 ] && usage 19 >&2; return "$rc"; }; lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
     # reap off the holder runs there (holder_hop), never twice: a deploy step on the tools host failed on it (after-deploy-7260).
     reap) lease_guard "$1" || { [ $? = 1 ] && [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 1; holder_hop "$@"; return; }; forge_ready || return 1 ;; start | fill | pull-after) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
-    run)
-      PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_base=0 room_held='' room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || { pass_steps_end ''; return "$rc"; }   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt, and its stop work goes, so a paused pass is no stopped one
-      local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
-      pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, under its lock: what stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { outside_mark; held_mark; }; pass_mark holds
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
-      # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || "$SPLIT_BIN/fleet-dispatch" adopt-prs >/dev/null || true
-      pass_mark adopt
-      # Past its starts: a kick may start beside the rest of this pass (beside_open).
-      local past=''
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
-      # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
-      # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged every row does not judge again; a backlog past its first batch is fleet-promote's (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; promote_ready; judge_once; } || true
-      pass_mark judge
-      # After the pass, so it counts what the pass left: stats (stats.rs) reads this, never the gates itself.
-      # The headroom snapshot (headroom.rs headroom-write), pushed to every peer by the pass that holds the lock alone, so two passes never write one peer's copy at once.
-      local held=''; [ "$DRY" = 1 ] || ! headroom_store headroom-write --held "${PASS_HELD:-}" --push "$(flock -n 9 2>/dev/null && echo "$HEADROOM_PUSH")" 2>/dev/null || held=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null)   # the pass steps line's held
-      # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
-      # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi
-      pass_mark "headroom, candidates and hosts"
-      [ -z "$past" ] || rm -f "$DIR/.beside-open"
-      pass_steps_end "$ran" "$held"
-      return "$rc" ;;
-    kick) local room_line='' room_picks=0 room_base=0 room_held='' room_reads='' krc; stop_work 'room_flush 143'; cmd_kick; krc=$?; stop_work ''; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
+    run) shift; pass_store entry-run -- "$@" ;;   # cmd_run and main's tail (passentry.rs run_op)
+    kick) pass_store entry-kick ;;   # cmd_kick and its room line; a stopped kick owes what fit (passentry.rs kick_op)
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
-    fill) shift; cmd_fill "$@" ;;
+    fill) shift; pass_store entry-fill -- "$@" ;;
     pull-after) shift; dispatch_store pull-after -- "$@" ;;   # restorepull.rs
-    route-settle) shift; route_settle " $*" ;;   # routerows.rs's settle move, until reap is native
+    route-settle) shift; dispatch_store entry-route-settle -- "$@" ;;   # routerows.rs's settle move (pass.rs route_settle)
     reap) cmd_reap ;;
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     start) shift; start_session "$@" ;;
     restore) shift; dispatch_store restore -- "$@" ;;   # restorepull.rs
-    headroom) shift; headroom_store headroom --kept-min "$DISPATCH_KEPT_MIN" -- "$@" ;;
-    trainee-pool) shift; cmd_trainee_pool "$@" ;;
+    headroom) shift; pass_store entry-headroom --kept-min "$DISPATCH_KEPT_MIN" -- "$@" ;;
+    trainee-pool) shift; pass_store entry-trainee-pool -- "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;

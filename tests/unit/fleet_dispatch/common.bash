@@ -225,7 +225,7 @@ latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
 # policy_sig -> the sig a verdict made now carries; judge <rows> -- the judge's calls for those rows (judging.rs).
 policy_sig() { dispatch_store policy-sig; }
 judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
-lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
+lock_holders() { dispatch_store runnable --want holders --active <(dispatch_store active-items --scratch "${SCRATCH:-}") </dev/null; }
 # item_brief <item json> [harness] -> the start's whole brief for the item, by the store's item-brief op (brief.rs, the builder startrun.rs St::brief calls).
 item_brief() { route_store item-brief --harness "${2:-claude}" --tries "$DISPATCH_FIX_TRIES" --codex-sessions "$CODEX_SESSIONS" <<<"$1"; }
 
@@ -243,6 +243,7 @@ class_floors() {
 }
 
 source "${BASH_SOURCE[0]%/*}/reap_steps.bash"   # the reap's steps one at a time, by their store ops
+source "${BASH_SOURCE[0]%/*}/ladder_ops.bash"   # the trainee ladder's store ops, as lib/trainee.sh called them
 
 # store_fails <op> <command>... -- the command with that one store op failing, every other op real. Call it under
 # `run`, whose subshell ends the fake.
@@ -1475,7 +1476,7 @@ provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fle
 
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
 # and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
-trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
+trainee_why() { trainee_load; route_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
