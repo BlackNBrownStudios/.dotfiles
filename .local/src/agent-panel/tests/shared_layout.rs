@@ -6,7 +6,6 @@
 //! One test in this file on purpose: it sets HOME, PATH and XDG_STATE_HOME for the whole process.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -33,15 +32,13 @@ fn fzf_gets_the_layout_the_helper_prints_and_the_one_saved_last() {
     let state = dir.join("state");
     let log = dir.join("argv");
     let stub = dir.join("fzf");
-    fs::write(
+    agent_core::exec_stub::write_exec(
         &stub,
-        format!(
+        &format!(
             "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$@\" > '{}'\nexit 130\n",
             log.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     std::env::set_var("HOME", &home);
     std::env::set_var("XDG_STATE_HOME", &state);
     std::env::remove_var("PANEL_LAYOUT");

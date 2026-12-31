@@ -87,7 +87,7 @@ A non-Claude source's caps and `alert=off` have no rows: they are tokens on its 
 
 ## Dispatch, queue and intake
 
-Only `dispatch.MAX_LOAD` and `dispatch.YOUNG_SESSION_MIB` have rows, defaulting to their `DISPATCH_` lines in `~/.config/agentctl/agents/fleet-dispatch.conf`; `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`, and fleet's `dispatch_conf.rs`) puts each live override ahead of the conf lines, and a `DISPATCH_*` variable beats both. Every other `DISPATCH_` line is a conf line with no row. Dispatch's fixed values are `.local/src/fleet/src/dispatch_constants.rs` (shell: `fleet-dispatch store constants`); the class mix is `.config/fleet-dispatch/classes.json`.
+Only `dispatch.MAX_LOAD` and `dispatch.YOUNG_SESSION_MIB` have rows, defaulting to their `DISPATCH_` lines in `~/.config/agentctl/agents/fleet-dispatch.conf`; `dispatch_conf_pairs` (fleet's `dispatch_conf.rs`) puts each live override ahead of the conf lines, and a `DISPATCH_*` variable beats both. Every other `DISPATCH_` line is a conf line with no row. Dispatch's fixed values are `.local/src/fleet/src/dispatch_constants.rs` (shell: `fleet-dispatch store constants`); the class mix is `.config/fleet-dispatch/classes.json`.
 
 Session timers and retention bounds are not settings: each lives with its one reader (fleet `src/sessions/defaults.conf`, `src/shepherd/defaults.conf`, `src/defaults.rs`, `src/presence.rs`, `src/queue/handoffprune.rs`; the gh reserve in `.local/lib/gh-budget.sh`), and its env variable wins for a test or a hand run.
 

@@ -331,7 +331,8 @@ mod tests {
 
     #[test]
     fn rows_carry_machine_columns_first_and_a_rolled_up_header() {
-        std::env::set_var("PANEL_NO_COLOR", "1");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("PANEL_NO_COLOR", "1");
         let v = prs(r#"[
           {"number":11,"title":"failing one","createdAt":"2020-01-01T00:00:00Z","isDraft":false,"reviewDecision":"","url":"https://x/11","ci":"FAIL"},
           {"number":22,"title":"pending one","createdAt":"2020-01-01T00:00:00Z","isDraft":true,"reviewDecision":"REVIEW_REQUIRED","url":"https://x/22","ci":"PENDING"},
@@ -348,7 +349,8 @@ mod tests {
 
     #[test]
     fn a_pr_with_no_ci_reading_reads_question_mark_never_green() {
-        std::env::set_var("PANEL_NO_COLOR", "1");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("PANEL_NO_COLOR", "1");
         let v = prs(r#"[{"number":1,"title":"t","reviewDecision":"APPROVED","url":"u"}]"#);
         let out = repo_rows("a/b", &v, 10, NOW);
         assert!(out.contains("[? CI][\u{2713} Rev]"));

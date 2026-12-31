@@ -92,7 +92,7 @@ load 'fleet_dispatch_run_holds'
   local slug; slug=$(agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.project == "game") | .slug')
   [ -n "$slug" ] || fail "the row a hold would keep stayed on the board"
   # Negative control: once the cluster clears the item starts.
-  stub fleet-shepherd 'true'
+  k3s_nodes 0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial "started queue item $slug"
 }
