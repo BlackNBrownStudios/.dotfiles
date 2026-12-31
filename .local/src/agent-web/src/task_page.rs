@@ -64,7 +64,7 @@ async fn page(Query(q): Query<Q>) -> ApiResult<Json<serde_json::Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::key_ok;
+    use super::{key_ok, TaskPage, PAGE};
 
     #[tokio::test]
     async fn a_board_write_invalidates_the_task_read_even_when_the_command_fails() {
