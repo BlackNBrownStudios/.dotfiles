@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A Rust crate declares no Linux-only libc symbol outside a `cfg(target_os = "linux")`: tests/lint.sh rule 19.
+"""A Rust crate declares no Linux-only libc symbol outside a `cfg(target_os = "linux")`: tests/lint.sh rule 20.
 
 An `extern "C"` block names a symbol and trusts the linker to find it. `cargo check` and every Linux test run never
 look, so memfd_create in fleet's kept.rs (dotfiles#6729) passed CI for a week while every macOS `cargo build` died at
