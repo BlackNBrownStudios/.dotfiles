@@ -1021,8 +1021,8 @@ mod tests {
         let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
         let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
-        sh(&top, &["init", "-q", "--bare", "-b", "main", &origin]);
-        sh(&top, &["clone", "-q", &origin, &work]);
+        sh(&s.0, &["init", "-q", "--bare", "-b", "main", &origin]);
+        sh(&s.0, &["clone", "-q", &origin, &work]);
         std::fs::write(format!("{work}/f"), "a\n").unwrap();
         sh(&work, &["add", "f"]);
         sh(&work, &["commit", "-qm", "base"]);
@@ -1049,10 +1049,10 @@ mod tests {
     fn main_moves(s: &fleet_base::test_util::Scratch) {
         let top = s.0.to_string_lossy().to_string();
         let other = format!("{top}/other");
-        sh(&top, &["clone", "-q", &format!("{top}/origin"), &other]);
+        sh(&s.0, &["clone", "-q", &format!("{top}/origin"), &other]);
         std::fs::write(format!("{other}/f"), "x\n").unwrap();
         sh(&other, &["commit", "-qam", "main moves"]);
-        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&*other, &["push", "-q", "origin", "HEAD:main"]);
     }
 
     #[test]
@@ -1060,11 +1060,11 @@ mod tests {
         let (s, work, c) = waiting("overlay-private-behind");
         let top = s.0.display().to_string();
         let other = format!("{top}/other");
-        sh(&top, &["clone", "-q", &format!("{top}/origin"), &other]);
+        sh(&s.0, &["clone", "-q", &format!("{top}/origin"), &other]);
         std::fs::write(format!("{other}/g"), "fixed\n").unwrap();
         sh(&other, &["add", "g"]);
         sh(&other, &["commit", "-qm", "main fixes a row"]);
-        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&*other, &["push", "-q", "origin", "HEAD:main"]);
         sh(&work, &["fetch", "-q", "origin"]);
         let main = sh(&work, &["rev-parse", "origin/main"]);
         let conf = super::flow::conf(&work, "", s.0.join("cache"));

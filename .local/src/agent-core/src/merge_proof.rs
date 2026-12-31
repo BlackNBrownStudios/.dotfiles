@@ -263,7 +263,7 @@ mod tests {
         run(&dir, &["remote", "add", "origin", u]);
         let head = |r: &str| git(r, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
         // Two roots made in one second are one commit, so the clone's own work is a second commit.
-        run(&dir, &["commit", "-q", "--allow-empty", "-m", "local"]);
+        run(&*dir, &["commit", "-q", "--allow-empty", "-m", "local"]);
         // The clone has no origin/main yet: the proof fetches it.
         let proof = evidence_proof(d, "origin", "main", &head(d));
         assert!(proof
@@ -315,7 +315,7 @@ mod tests {
         );
         repo(&dir, "", "");
         let (u, d) = (up.to_str().unwrap(), dir.to_str().unwrap());
-        run(&dir, &["remote", "add", "origin", u]);
+        run(&*dir, &["remote", "add", "origin", u]);
         let p = |t: &str| merge_proof(d, "origin", t, "main", "");
         assert!(matches!(p("FAC-18"), Proof::NoEvidence(_)));
         assert!(matches!(p("559"), Proof::NoEvidence(_)));

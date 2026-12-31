@@ -643,7 +643,7 @@ mod tests {
             &main,
             &["push", "--quiet", "origin", "main:agent-1-261110-120000-2"],
         );
-        run(&main, &["fetch", "--quiet", "origin"]);
+        run(&*main, &["fetch", "--quiet", "origin"]);
         assert_eq!(
             branch_name(m, "1", "261110-120000"),
             "agent-1-261110-120000-3"

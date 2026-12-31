@@ -1398,7 +1398,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(d).unwrap();
         }
-        git(&tmp.join("tmp.AbC123xyZ"), &["init", "-q", "-b", "main"]);
+        git(tmp.join("tmp.AbC123xyZ"), &["init", "-q", "-b", "main"]);
         let stranger = repos.join("stranger");
         std::fs::write(stranger.join("f"), "").unwrap();
         git(&stranger, &["init", "-q", "-b", "main"]);

@@ -183,7 +183,7 @@ fn worker_repos(root: &Path) -> (String, String) {
     sh(&src, &["add", "x"]);
     sh(&src, &["commit", "-qm", "pr"]);
     let head = sh(&src, &["rev-parse", "HEAD"]);
-    sh(&src, &["push", "-q", &url, "HEAD:refs/pull/42/head"]);
+    sh(&*src, &["push", "-q", &url, "HEAD:refs/pull/42/head"]);
     sh(root, &["clone", "-q", &url, "w1"]);
     (base, head)
 }
