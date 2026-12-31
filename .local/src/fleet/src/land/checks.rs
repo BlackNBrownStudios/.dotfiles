@@ -1,5 +1,5 @@
 //! agent-land's gh calls and check reads, as `agent-land store` ops. GitHub only: Forgejo has no run list or
-//! check watch a script reads here (its checks are `pr-head-checks`, op of `pr`).
+//! check watch a script reads here (its checks are `pr::head_checks`).
 //!
 //! - `gh [--pr-ref REF] -- ARGS...`: gh with its stderr held back unless it fails. Its stdout on success;
 //!   on a failure the stdout and the stderr each on its own stream, exit 1 (gh's own status, 8 for a pending
@@ -8,12 +8,13 @@
 //!   --fail-fast` did: the last read's output on stdout; exit 0 all green, 1 a failed check or a failed read,
 //!   124 at SECONDS.
 //! - `pr-reopen`: close and reopen the PR; a failure's line on stdout, for `fail checks`, exit 1.
-//! - `pr-open-pending BASE`: the open, non-draft PRs on BASE other than this one whose run
-//!   is in flight, one `NUMBER HEAD-OID` a line; exit 1 when gh could not list them.
+//!
+//! `open_pending` is a function a landing calls (`gate::facts`), not an op: the open, non-draft PRs on BASE other
+//! than this one whose run is in flight, one `NUMBER HEAD-OID` a line; exit 1 when gh could not list them.
 //!
 //! Each op takes the landing as `--pr N --repo OWNER/REPO --fj HOST/OWNER/REPO --pr-ref OWNER/REPO#N`
-//! (`pr`'s flags), except `gh`, which takes `--pr-ref` alone. `pr-checks-watch` and
-//! `pr-open-pending` are read from a GitHub landing: with `--fj` set the second has no answer to give.
+//! (`pr`'s flags), except `gh`, which takes `--pr-ref` alone. `pr-checks-watch` is read from a GitHub
+//! landing; `open_pending` has no answer to give with `--fj` set.
 //!
 //! Why each piece is here:
 //! - gh's stderr is held back on a success: gh 2.105 writes an "event listen" hint to stderr on a successful
@@ -31,16 +32,12 @@ use std::time::Instant;
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_out, pause, reaped, Pr, PR_FLAGS};
+use crate::kept::Ran;
 use fleet_base::call::{emit, strs, Call};
 use fleet_base::json::{self, Value};
 
 /// The ops this module answers, each with the words it takes (gh takes any number).
-pub(super) const OPS: [(&str, usize); 4] = [
-    ("gh", 0),
-    ("pr-checks-watch", 2),
-    ("pr-reopen", 0),
-    ("pr-open-pending", 1),
-];
+pub(super) const OPS: [(&str, usize); 3] = [("gh", 0), ("pr-checks-watch", 2), ("pr-reopen", 0)];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
@@ -214,9 +211,15 @@ fn pending_rows(list: &Value, n: &str) -> Vec<String> {
         .collect()
 }
 
-fn open_pending(pr: &Pr, base: &str) -> i32 {
+/// The `NUMBER HEAD-OID` rows of the open PRs on BASE whose run is in flight (see [`pending_rows`]), one a line.
+pub(super) fn open_pending(pr: &Pr, base: &str) -> Ran {
+    let said = |rc: i32, out: String| Ran {
+        rc,
+        out,
+        err: String::new(),
+    };
     if !pr.fj.is_empty() {
-        return 0;
+        return said(0, String::new());
     }
     let mut a = strs(&["pr", "list"]);
     a.extend(pr.r());
@@ -231,15 +234,18 @@ fn open_pending(pr: &Pr, base: &str) -> i32 {
         "number,isDraft,headRefOid,statusCheckRollup",
     ]));
     let Ok(out) = gh(&a, None, pr) else {
-        return NO_ANSWER;
+        return said(NO_ANSWER, String::new());
     };
     let Some(list) = json::parse(&String::from_utf8_lossy(&out)) else {
-        return NO_ANSWER;
+        return said(NO_ANSWER, String::new());
     };
-    for row in pending_rows(&list, &pr.n) {
-        emit(row);
-    }
-    0
+    said(
+        0,
+        pending_rows(&list, &pr.n)
+            .iter()
+            .map(|row| format!("{row}\n"))
+            .collect(),
+    )
 }
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
@@ -255,7 +261,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
         "gh" => gh_out(&c.words, None, &pr, true),
         "pr-checks-watch" => watch_live(c, &pr)?,
         "pr-reopen" => reopen(&pr),
-        "pr-open-pending" => open_pending(&pr, w(0)),
         op => return Err(format!("no op {op}")),
     })
 }

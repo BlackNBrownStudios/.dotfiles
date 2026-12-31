@@ -85,7 +85,7 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
 /// Why THEM's checks on HEAD are not green, None when they are.
 // gate: none
 fn checks(t: &Trees, them: [&str; 4], head: &str) -> Gate<Option<String>> {
-    let r = t.c.op_about(them, ("pr-head-checks", &[], &[head]), &[]);
+    let r = t.c.head_checks_of(them, head);
     if r.rc != 0 {
         return Ok(Some(format!("its checks could not be read: {}", last(&r))));
     }
