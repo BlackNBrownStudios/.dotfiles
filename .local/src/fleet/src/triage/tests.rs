@@ -1,4 +1,4 @@
-use super::{improve, ledger};
+use super::{asks, improve, ledger};
 use fleet_base::json::{self, Value};
 
 fn v(text: &str) -> Value {
@@ -306,4 +306,27 @@ fn list_counts_the_claims_on_open_work_and_the_newest_verdicts() {
         improve::list_text(&rows),
         "live claims: 2, 1 on open work\n  ar-1 a from 3 (max 1), 3d\n  ar-2 b from 0.5 (min 0.6), 2d, closed: waits for its verdict\nverdicts:\n  ar-8 c improved 2 -> 1 (pr:o/r#4)\n  ar-0 c unproven 2 -> -\n"
     );
+}
+
+/// The three commands triage runs default in triage/defaults.conf, never in the fleet-bench bash entry (ar-12912).
+#[test]
+fn the_triage_commands_default_in_defaults_conf_not_the_fleet_bench_entry() {
+    let want = [
+        ("TRIAGE_ASK_CMD", "agent-ask"),
+        ("TRIAGE_NOTIFY_CMD", "agent-notify"),
+        ("TRIAGE_PROMOTE_CMD", "fleet-dispatch promote"),
+    ];
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench/fleet-bench");
+    let entry = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    for (key, default) in want {
+        assert_eq!(
+            asks::DEFAULTS.of(key).as_deref(),
+            Some(default),
+            "{key}: its defaults.conf line"
+        );
+        assert!(
+            !entry.contains(key),
+            "{key}: the fleet-bench entry names it again"
+        );
+    }
 }
