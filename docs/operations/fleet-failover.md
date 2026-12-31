@@ -72,9 +72,9 @@ The human runs `fleet-failover-drill` on the holder; it moves the lease both way
 2. It pins the lease to the taker, which must hold it within 3 minutes.
 3. On the taker: its own gate says it holds the lease, a dispatch pass ran after the pin (`hosts.json` newer than it), every address the agents Endpoints name is the taker's, and a test page leaves it (`agent-notify -p low`; confirm it on the phone).
 4. It pins the lease back here.
-5. Any exit after the first pin pins the lease back here, so a failed drill never leaves it away from home.
+5. Any exit after the first pin pins it back.
 
-Run it only when `fleet-dispatch hosts --live` shows the taker placed and ready. Dispatch pauses for about a minute at each pin. A run past `--dry-run` also writes each line, timestamped, to `~/.agent/evidence/fleet-failover-drill-<holder>-<stamp>.txt`; the store carries it to every peer, so a session records a passing run (its `DONE:` line) in the plan's Results without the human pasting it.
+Run it only when `fleet-dispatch hosts --live` shows the taker placed and ready. Dispatch pauses for about a minute at each pin. A run past `--dry-run` writes its lines to `~/.agent/evidence/fleet-failover-drill-<holder>-<stamp>.txt`, which a session records in the plan's Results.
 
 Negative control: `tests/unit/fleet_node.bats` ("peers trips when a peer's ready check fails") and `tests/unit/fleet_failover_drill.bats` ("a taker that never takes the lease fails the drill") hold both directions in CI. Live, a peer whose ready check fails reads `not ready: <need>` in `fleet-node peers`, and the watch pages.
 
