@@ -11,7 +11,7 @@
 
 use super::key_text;
 use super::op::{item, text_out, Ops};
-use super::stuck::{ask_post, posting};
+use super::stuck::ask_post;
 use super::sys::{self, TOOL};
 use crate::call::{need, say, Call};
 use crate::json::Value;
@@ -77,7 +77,7 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         context: &context,
         resume: &resume,
         question: &question,
-        ..posting()
+        ..Post::to(&asks, &map)
     });
     match posted {
         Ok(id) => {

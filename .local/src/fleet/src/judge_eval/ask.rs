@@ -427,20 +427,16 @@ fn promote_ask(c: &Value, demote_list: &str) -> Result<String, String> {
     let task = format!("{TASK}{ty}@{level}");
     let question = format!("Let the answer judge answer {ty} asks at {level} level on its own?");
     (crate::ask::forqueue::TOOL.post)(&Post {
-        root: &agent_core::asks::root(),
-        map: &crate::dispatch::sys::map_path(),
         project: "agent-runtime",
-        profile: "",
         kind: "approval",
         options: &options,
         recommend: "approve",
         why: &why,
         context: &context,
-        resume: "",
         task: &task,
-        blocker: "",
         agent: TOOL,
         question: &question,
+        ..Post::to(&agent_core::asks::root(), &crate::dispatch::sys::map_path())
     })
 }
 
