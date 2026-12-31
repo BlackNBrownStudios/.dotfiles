@@ -30,8 +30,8 @@
 // The cards check: the Overview at phone width shows every card, two across, and at phone and desk width
 // each card starts one gap under the card above it in its section; under --control it forces one card
 // per row and cards that do not fill their row, and fails unless both are reported.
-// The Home check: at phone width Home draws no status card and Needs you's head ends inside the first
-// screen; --control pushes the head down a screen and fails unless that is reported.
+// The Home check: at phone width Needs you's head ends inside the first screen, under the opening
+// figure row (opening.mjs checks the row on Home as on every site); --control pushes the head down a screen and fails unless that is reported.
 // The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
@@ -999,8 +999,8 @@ const cardsCheck = (browser, page0, css = null) => overviewCards(browser, page0,
 ]);
 const gridCheck = (browser, page0, css = null) => overviewCards(browser, page0, GRID, false, css, "overview-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
-// Home at phone width: no status card (they are the Overview's), and the Needs you head inside the
-// first screen (dashboards.md, Needs-you pattern). `css` is the --control breakage, which must be reported.
+// Home at phone width: the Needs you head inside the first screen under the figure row (dashboards.md,
+// Needs-you pattern; the row itself is openingCheck's). `css` is the --control breakage, which must be reported.
 const HOME_CONTROL_CSS = "#sec-needs h3 { padding-top: 900px !important; }";
 async function homeCheck(browser, page0, css = null) {
   const errors = [];
@@ -1010,9 +1010,7 @@ async function homeCheck(browser, page0, css = null) {
     await page.waitForLoadState("networkidle");
     await page.waitForSelector("#sec-needs h3", { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
-    const h = await page.evaluate(() => ({ cards: document.querySelectorAll("#home .kcard").length,
-      need: Math.round(document.querySelector("#sec-needs h3").getBoundingClientRect().bottom + window.scrollY) }));
-    if (h.cards) errors.push(`${h.cards} status card(s) on Home`);
+    const h = await page.evaluate(() => ({ need: Math.round(document.querySelector("#sec-needs h3").getBoundingClientRect().bottom + window.scrollY) }));
     if (h.need > VIEWPORT.height) errors.push(`the Needs you head ends at ${h.need}px, not inside the first screen`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
@@ -1127,7 +1125,7 @@ async function main() {
   if (!control && cardErrors.length) fail.push(`Overview cards check, ${cardErrors.length} error(s)`);
   else if (!control && !wide) console.log("cards ok: the Overview's cards show two across, no count cut mid-word, each one gap under the card above it");
   if (!control && homeErrors.length) fail.push(`Home check, ${homeErrors.length} error(s)`);
-  else if (!control && !wide) console.log("home ok: no status card, and the Needs you head inside the first screen");
+  else if (!control && !wide) console.log("home ok: the Needs you head inside the first screen, under the figure row");
   if (!control && filterErrors.length) fail.push(`filter check, ${filterErrors.length} error(s)`);
   else if (!control && !wide) console.log(`filters ok: Log, Home and Sessions start their first record inside the first screen at ${VIEWPORT.width}px under a one-line bar, and Log's Filters sheet sorts, ticks a facet and picks a window, staying open`);
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);

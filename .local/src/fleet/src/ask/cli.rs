@@ -561,6 +561,10 @@ pub fn main(args: &[String]) -> i32 {
     if verb == "store" {
         return store(rest);
     }
+    // A hook that must never fail its prompt: it syncs only when it settled (settlehook.rs).
+    if verb == "settle-hook" {
+        return super::settlehook::settle_hook(rest);
+    }
     if let Some((_, f)) = VERBS.iter().find(|(name, _)| name == verb) {
         return f(rest);
     }

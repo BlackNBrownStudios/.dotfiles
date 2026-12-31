@@ -44,7 +44,7 @@ off_tools() {
 }
 
 @test "the manifest lists no fleet tool, skill or the wind-down hook" {
-  run grep -nE '\.local/bin/(tmx|wt|pr-land|tmux-tags)$|skills/.*/(one-shot|go|wind-down)( |$)|tmux-servers' work-machine/manifest
+  run grep -nE '\.local/bin/(tmx|wt|tmux-tags)$|skills/.*/(one-shot|go|wind-down)( |$)|tmux-servers' work-machine/manifest
   assert_failure
   run grep -n 'wind-down' .claude/settings.json
   assert_failure

@@ -7,8 +7,7 @@
 //! rows the KPIs read (`kpi_rows`).
 
 use super::io::{self, Cache, Temp};
-use super::{conf, models_text, reads, review};
-use crate::ask::sys::{run, Opt};
+use super::{conf, models_text, reads};
 use crate::bench::models;
 use fleet_base::call::strs;
 use fleet_base::clock;
@@ -422,28 +421,12 @@ pub(super) fn days() -> i64 {
 
 /// Seconds since the epoch of the merge time of `reference` (`owner/repo#N`), read from its forge.
 fn merged_at(reference: &str) -> Result<i64, i32> {
-    let forge = review::tool("forge-pr");
-    let dir = run(
-        &[&forge, "dir", reference],
-        &Opt {
-            capture_err: true,
-            ..Opt::default()
-        },
-    );
+    let sys = crate::forge_pr::Sys::over(crate::map_path());
+    let dir = crate::forge_pr::call(&["dir", reference], &sys);
     let dir = dir.out.trim_end_matches('\n').to_string();
-    let view = run(
-        &[
-            &forge,
-            "view",
-            reference,
-            &dir,
-            "mergedAt",
-            ".mergedAt // \"\"",
-        ],
-        &Opt {
-            capture_err: true,
-            ..Opt::default()
-        },
+    let view = crate::forge_pr::call(
+        &["view", reference, &dir, "mergedAt", ".mergedAt // \"\""],
+        &sys,
     );
     if !view.ok() {
         io::say(&format!("effect: cannot read {reference} from its forge"));

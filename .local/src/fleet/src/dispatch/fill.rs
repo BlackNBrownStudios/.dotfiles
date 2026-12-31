@@ -772,7 +772,9 @@ fn held_record_op(c: &Call) -> Result<i32, String> {
 /// entry's run tail calls too (passentry.rs).
 pub(super) fn fill_held_record(fresh: &str) {
     let file = state_file("fill-held");
-    let prev = std::fs::read_to_string(&file).unwrap_or_default();
+    let Some(prev) = crate::store::read_or_set_aside(&file) else {
+        return;
+    };
     let Some(next) = held_next(&prev, fresh, fleet_base::clock::now(), DISPATCH_STARVED_MIN) else {
         return;
     };

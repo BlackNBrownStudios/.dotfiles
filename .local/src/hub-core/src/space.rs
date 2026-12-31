@@ -203,7 +203,7 @@ pub fn cadence_says(c: &Cadence) -> String {
 
 /// The page: `notes projects <name> --json`, and the project's asks and active queue items. On a
 /// runner that runs on two threads (`Runner::shared`) the three read side by side: one after the
-/// other they were 1.5 s of the cold page's 2.3 s critical path on razer (ar-8853).
+/// other they were 1.5 s of the cold page's 2.3 s critical path on razer.
 pub fn read(runner: &dyn Runner, name: &str) -> Result<Space, String> {
     if !crate::projects::safe_name(name) {
         return Err(format!("refusing project name {name:?}"));
