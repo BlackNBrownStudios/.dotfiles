@@ -830,12 +830,11 @@ fn on_host(host: &str) -> String {
     }
 }
 
-/// The checkout of an item's project (project_repo_path), empty when the map names none.
+/// The checkout the item's worktree is cut in (its `cut_dir`, set by pick-item, stack.rs), empty when it has none.
 fn repo_of(item: &str) -> String {
-    let project = json::parse(item.trim())
-        .map(|v| key_text(&v, "project"))
-        .unwrap_or_default();
-    sys::checkout(&project).unwrap_or_default()
+    json::parse(item.trim())
+        .map(|v| key_text(&v, "cut_dir"))
+        .unwrap_or_default()
 }
 
 /// lib/queue.sh:317 `launch_note` <host> <ok|fail> -- launch-last.<host> says how this round's launches on that

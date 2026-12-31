@@ -71,6 +71,10 @@ pub fn replace_stamped(file: &Path, bytes: &[u8], at: SystemTime) -> std::io::Re
 /// The one temp-and-rename: a new temp beside `file` (made with `mode` and chmodded to it when
 /// one is given, else the umask's default as `fs::write` makes it), filled, stamped with `at` when
 /// one is given, renamed over `file`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the one temp-and-rename every replace goes through"
+)]
 fn fill_and_rename(
     file: &Path,
     bytes: &[u8],

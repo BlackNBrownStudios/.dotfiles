@@ -43,7 +43,7 @@ impl Ctx {
 }
 
 /// A notes call's status, stdout and stderr; 127 when it could not start.
-fn call(args: &[&str], name: Option<&str>) -> (i32, String, String) {
+pub(super) fn call(args: &[&str], name: Option<&str>) -> (i32, String, String) {
     let argv = notes(args);
     let Some((prog, rest)) = argv.split_first() else {
         return (127, String::new(), String::new());
@@ -71,8 +71,8 @@ fn loud(args: &[&str], name: Option<&str>) -> (i32, String, String) {
 }
 
 /// The one process-wide lock on filing rows: two triage runs (the timed runner and a dispatch pass)
-/// that both read before either added filed one key twice (45 same-day dup drops, ar-6078). Bash's
-/// triage_human takes the same file with flock. Err is the line said and recorded.
+/// that both read before either added filed one key twice (45 same-day dup drops, ar-6078). The
+/// human sheet's filing (promote_run.rs human) takes it too. Err is the line said and recorded.
 pub fn lock(path: &Path, wait: u64) -> Result<File, String> {
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -96,7 +96,7 @@ pub fn lock(path: &Path, wait: u64) -> Result<File, String> {
 }
 
 /// board_key_rows of the board's agent lane, or of its human sheet with `sheet`.
-fn key_rows(board: &str, sheet: bool) -> Option<Vec<Row>> {
+pub(super) fn key_rows(board: &str, sheet: bool) -> Option<Vec<Row>> {
     let mut args = vec!["ptask", board];
     if !sheet {
         args.extend(["--owner", "agent"]);
@@ -554,7 +554,7 @@ pub const OPS: [&str; 6] = [
 ];
 
 /// The members bash read (TRIAGE_MEMBERS), which it hands over in the environment.
-fn members_env() -> String {
+pub(super) fn members_env() -> String {
     fleet_base::var("TRIAGE_MEMBERS")
 }
 
