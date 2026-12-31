@@ -1093,6 +1093,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         moves: vec![],
         question: None,
         said: vec![],
+        merge_queue: None,
     };
     v.follow(hub_core::flow::Pick::Node(&n));
     assert_eq!(v.gates_open, None);
