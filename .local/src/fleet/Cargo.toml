@@ -286,6 +286,7 @@ required-features = ["front"]
 name = "release-state"
 path = "src/bin/release-state.rs"
 required-features = ["front"]
+
 [[bin]]
 name = "research-pick"
 path = "src/bin/research-pick.rs"
@@ -295,7 +296,6 @@ required-features = ["front"]
 name = "agent-mqtt-publish"
 path = "src/bin/agent-mqtt-publish.rs"
 required-features = ["front"]
-
 
 [[bin]]
 name = "fleet-forge"
@@ -383,16 +383,6 @@ required-features = ["front"]
 [[bin]]
 name = "fleet-checks"
 path = "src/bin/fleet-checks.rs"
-required-features = ["front"]
-
-[[bin]]
-name = "settings"
-path = "src/bin/settings.rs"
-required-features = ["front"]
-
-[[bin]]
-name = "machine-mode"
-path = "src/bin/machine-mode.rs"
 required-features = ["front"]
 
 [[bin]]
