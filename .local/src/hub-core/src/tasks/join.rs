@@ -455,6 +455,9 @@ mod tests {
             hash: None,
             says: None,
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 
