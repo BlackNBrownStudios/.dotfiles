@@ -71,7 +71,7 @@ fn add_sends_an_unready_row_to_the_inbox_and_files_a_ready_one() {
         if why != "no brief" {
             args.extend(["--detail", GOAL, "--detail", CHECK]);
         }
-        let o = h.bare_cmd(&args).output().unwrap();
+        let o = fleet_base::output(&mut h.bare_cmd(&args)).unwrap();
         assert_eq!(o.status.code(), Some(4), "{text}: {}", err(&o));
         assert!(err(&o).contains(why), "{text}: {}", err(&o));
         let title = text.split(" #").next().unwrap();
@@ -252,7 +252,7 @@ fn owner_human_from_a_session_takes_only_a_row_with_a_capability_key() {
         }
         let mut c = h.bare_cmd(&args);
         as_writer(&mut c, env);
-        c.output().unwrap()
+        fleet_base::output(&mut c).unwrap()
     };
     let session = [("AGENT_QUEUE_ITEM", "ar-9")];
     // Its own exit status (4), so fleet-dispatch's sheet asks for the key, never offers the move again (ar-12358).

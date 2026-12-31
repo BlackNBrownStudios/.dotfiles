@@ -544,12 +544,22 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed>
     if item.is_empty() {
         return Err(Missed::Ended);
     }
+    queue_for_fresh(env, id, sid, &item)
+}
+
+/// A session that did not reopen: its item queued again, classed `blocked`, for a fresh session to take.
+fn queue_for_fresh(env: &Env, id: &str, sid: &str, item: &str) -> Result<Option<String>, Missed> {
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let o = Opt {
         mute: true,
         ..Opt::default()
     };
-    if sys::run(&sys::with(q, &["move", &item, "queued"]), &o).ok() {
+    if sys::run(
+        &sys::with(q, &["move", item, "queued", "--cause", "blocked"]),
+        &o,
+    )
+    .ok()
+    {
         eprintln!("{id}: session {sid} did not reopen; its queue item {item} is queued for a fresh session");
         return Ok(None);
     }

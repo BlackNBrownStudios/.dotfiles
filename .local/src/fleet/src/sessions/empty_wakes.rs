@@ -12,7 +12,7 @@
 //! skill load and a Stop-hook note neither count nor reset. At MAX it labels the
 //! session `spinning` (the Sessions board shows it) and blocks each such wake's turn end once with
 //! the step to take; from twice that, once a block of this run was given and did not take, it
-//! pages the human once per run (markers in EMPTY_WAKE_STATE, cleared with the label). A
+//! pages the human once per run (markers in the empty-wakes state dir, cleared with the label). A
 //! coordinator is not exempt: its watch is a background `coord-watch --until` with no expiry, so a
 //! Monitor still expiring on it is the old loop (2026-11-23: four coordinators at 4 to 221
 //! expiries each, all waiting on asks), and its block names that arm. A real prompt that resets
@@ -50,7 +50,7 @@ pub(crate) fn check(p: &Value) -> Option<String> {
     let run = Run {
         ledger: conf.ledger(),
         live: &|| Live::read(&conf.panel),
-        state: agent_core::paths::state_dir("EMPTY_WAKE_STATE", "empty-wakes"),
+        state: agent_core::paths::state_home().join("empty-wakes"),
         max: MAX,
         notify,
     };

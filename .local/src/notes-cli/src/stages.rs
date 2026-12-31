@@ -153,12 +153,13 @@ pub fn triage_off() -> bool {
         if cfg!(test) {
             return false;
         }
-        std::process::Command::new("agentctl")
-            .args(["enabled", TRIAGE_RUNNER])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.code() == Some(1))
+        fleet_base::status(
+            std::process::Command::new("agentctl")
+                .args(["enabled", TRIAGE_RUNNER])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null()),
+        )
+        .is_ok_and(|s| s.code() == Some(1))
     })
 }
 

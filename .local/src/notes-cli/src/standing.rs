@@ -45,10 +45,9 @@ pub(crate) fn list(bin: &str, name: &str) -> Result<Vec<System>, String> {
 }
 
 fn read(bin: &str, name: &str) -> Result<Vec<System>, String> {
-    let out = match std::process::Command::new(bin)
-        .args([name, "--list", "--json"])
-        .output()
-    {
+    let out = match fleet_base::output(
+        std::process::Command::new(bin).args([name, "--list", "--json"]),
+    ) {
         Ok(o) if o.status.success() => o.stdout,
         Ok(o) => {
             return Err(format!(

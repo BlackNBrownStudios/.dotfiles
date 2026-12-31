@@ -322,7 +322,7 @@ pub(super) fn rehome_items(
     if let Some(org) = org {
         args.extend(["--profile".to_string(), org.to_string()]);
     }
-    match std::process::Command::new(bin).args(&args).output() {
+    match fleet_base::output(std::process::Command::new(bin).args(&args)) {
         Ok(o) if o.status.success() => {
             for line in String::from_utf8_lossy(&o.stdout).lines() {
                 println!("  {line}");
