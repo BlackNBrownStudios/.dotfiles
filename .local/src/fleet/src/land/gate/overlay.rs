@@ -485,9 +485,14 @@ impl<'a> Trees<'a> {
                 continue;
             }
             shas.push(sha);
-            match ci_run(self.conf, sha) {
-                Ok(Some(id)) if !ids.contains(&id) => ids.push(id),
-                Ok(_) => {}
+            match ci_runs(self.conf, sha) {
+                Ok(runs) => {
+                    for id in runs {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
                 // A failed read is said as such, never as a run CI did not make.
                 Err(e) => whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha))),
             }
@@ -513,7 +518,39 @@ impl<'a> Trees<'a> {
                 Err(e) => whys.push(format!("run {id}: {e}")),
             }
         }
+        if rev == self.base {
+            whys.extend(self.build_base());
+        }
         Err(whys.join("; "))
+    }
+
+    /// Why no build fits a non-main base tip, and what the gate did about it; None for main, whose tip the schedule and
+    /// the merge queue build. tests.yml has no push trigger and the base branch's own PR runs build it merged with main,
+    /// so only a manual run builds the tip itself: the gate starts one when the tip has none, else names the one there is.
+    /// Why: every PR onto port/dispatch-switch was refused here with no run that could ever fit (#7745, ar-12603).
+    fn build_base(&self) -> Option<String> {
+        let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
+        if branch == "main" {
+            return None;
+        }
+        let manual = gh(&[
+            "api",
+            &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={}&event=workflow_dispatch&per_page=1", self.base),
+            "--jq",
+            r#".workflow_runs[] | "\(.id) \(.status) \(.conclusion)""#,
+        ]);
+        let started = |e: String| {
+            format!("{branch} is not main, so only a manual tests.yml run builds its tip {tip}, and starting one failed ({e}): gh workflow run tests.yml -R {repo} --ref {branch}, then re-run")
+        };
+        Some(match manual.as_deref().map(str::split_whitespace).map(|mut w| (w.next(), w.next(), w.next())) {
+            Ok((None, ..)) => match gh(&["workflow", "run", "tests.yml", "-R", repo, "--ref", branch]) {
+                Ok(_) => format!("{branch} is not main, so only a manual tests.yml run builds its tip {tip}: the gate started one, re-run agent-land once it has finished"),
+                Err(e) => started(e),
+            },
+            Ok((Some(id), Some("completed"), end)) => format!("manual tests.yml run {id} on {branch}'s tip {tip} ended {} with no build that fits: gh run rerun {id} -R {repo}, then re-run", end.unwrap_or("unknown")),
+            Ok((Some(id), ..)) => format!("manual tests.yml run {id} is building {branch}'s tip {tip}: re-run agent-land once it has finished"),
+            Err(e) => format!("reading the manual tests.yml runs on {tip}: {e}"),
+        })
     }
 
     /// Run ID's agent-core, downloaded once a gate, when its fleet-bin.ids are REV's inputs and it runs here.
@@ -607,9 +644,10 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
-/// could not be read.
-fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
+/// The tests.yml runs on SHA that kept an unexpired `fleet-bin` artifact, newest first; Err when the runs could not be
+/// read. Every one, not the newest alone: a non-main base tip's newest is often its own PR's run, a build merged with
+/// main, which hid the manual run that built the tip itself (ar-12603).
+fn ci_runs(conf: &Conf, sha: &str) -> Result<Vec<String>, String> {
     let repo = &conf.repo;
     let runs = gh(&[
         "api",
@@ -620,7 +658,7 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     Ok(runs
         .lines()
         .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-        .find(|id| {
+        .filter(|id| {
             gh(&[
                 "api",
                 &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
@@ -629,7 +667,8 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
             ])
             .is_ok_and(|a| !a.trim().is_empty())
         })
-        .map(str::to_string))
+        .map(str::to_string)
+        .collect())
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private

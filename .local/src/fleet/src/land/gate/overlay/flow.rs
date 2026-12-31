@@ -974,6 +974,92 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     assert_eq!(s.count("run download 11 "), 0);
 }
 
+/// The PR goes onto port, a branch holding core_head's tree, and its head changes the fleet crate on top; the base tip,
+/// the head and each one's fleet crate id.
+fn onto_port(f: &mut Fx) -> [String; 4] {
+    core_head(f);
+    let public = f.public.clone();
+    g(&public, &["push", "-q", "origin", "HEAD:port"]);
+    g(&public, &["fetch", "-q", "origin"]);
+    f.c.base = "port".into();
+    let base = g(&public, &["rev-parse", "origin/port"]);
+    let fleet_base = g(&public, &["rev-parse", "origin/port:.local/src/fleet"]);
+    f.head_has(".local/src/fleet/src/main.rs", "fn main() {}\n");
+    let head = g(&public, &["rev-parse", "HEAD"]);
+    let fleet_head = g(&public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    [base, fleet_base, head, fleet_head]
+}
+
+#[test]
+fn a_pr_onto_a_non_main_base_takes_the_manual_run_that_built_the_base_tip_past_its_own_prs_newer_run(
+) {
+    // ar-12603: #7745 onto port/dispatch-switch was refused, since the gate read only the base tip's newest run, the port
+    // branch's own PR run, a build merged with main.
+    let mut f = Fx::new("ov-port");
+    let [base, fleet_base, head, fleet_head] = onto_port(&mut f);
+    let s = script();
+    s.ok(&format!("runs?head_sha={base}&per_page"), "13\n14");
+    s.ok("runs/13/artifacts", "5");
+    s.ok("runs/14/artifacts", "6");
+    let zeros = "0".repeat(40);
+    s.effect("run download 13 ", move |args| {
+        artifact(args.last().unwrap(), &zeros);
+    });
+    s.effect("run download 14 ", move |args| {
+        artifact(args.last().unwrap(), &fleet_base);
+    });
+    ci_run_on(&s, &head, "11", fleet_head);
+    s.ok("actions/workflows/tests.yml", "");
+    let said = f.passed();
+    assert!(
+        said.contains(&format!(
+            "agent-core at {} is tests.yml run 14's build of the same inputs",
+            short(&base)
+        )),
+        "{said}"
+    );
+    assert!(said.contains("is tests.yml run 11's build"), "{said}");
+    assert_eq!(s.count("workflow run"), 0);
+}
+
+#[test]
+fn a_non_main_base_tip_with_no_build_of_its_own_gets_one_manual_run_started_and_the_gate_refuses() {
+    // ar-12603: no push run builds a non-main branch, so the gate starts the manual run that does, once per tip.
+    let mut f = Fx::new("ov-port-none");
+    let [base, _, head, fleet_head] = onto_port(&mut f);
+    let s = script();
+    s.on("event=workflow_dispatch", 0, "", "");
+    s.on("workflow run tests.yml -R o/r --ref port", 0, "", "");
+    ci_run_on(&s, &base, "13", "0".repeat(40));
+    ci_run_on(&s, &head, "11", fleet_head);
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.contains(&format!("agent-core at {}", short(&base))),
+        "{why}"
+    );
+    assert!(
+        why.contains(&format!("port is not main, so only a manual tests.yml run builds its tip {}: the gate started one", short(&base))),
+        "{why}"
+    );
+    assert_eq!(s.count("workflow run tests.yml -R o/r --ref port"), 1);
+    // A second landing while that run is in flight names it and starts no other.
+    drop(s);
+    let s = script();
+    s.on("event=workflow_dispatch", 0, "15 in_progress null", "");
+    ci_run_on(&s, &base, "13", "0".repeat(40));
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "manual tests.yml run 15 is building port's tip {}",
+            short(&base)
+        )),
+        "{why}"
+    );
+    assert_eq!(s.count("workflow run"), 0);
+}
+
 #[test]
 fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_main_is_read_after_it()
 {
