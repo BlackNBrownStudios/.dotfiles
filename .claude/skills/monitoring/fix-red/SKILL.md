@@ -21,7 +21,7 @@ Out of scope: why CI keeps failing across runs (`ci-cleanup`), a red CI run on a
 
 ## 1. Read the evidence
 
-Start from what the red wrote down, not from the row title, which stays stable on purpose and says little.
+Start from what the red wrote down, not the row title.
 
 | Red | Row starts | Evidence |
 | --- | --- | --- |
@@ -32,13 +32,13 @@ Start from what the red wrote down, not from the row title, which stays stable o
 | Log error | `fix(logs): <name> error <sig>:` | the sample on the row, and that runner's `~/.local/state/agentctl/<name>.stderr.log`, each run's byte range in `runs.jsonl` `err` (what triage reads) |
 | Cleanup hold | `fix(hold): <name> went red` | the row names each cleanup merge the red could be (item, PR, SHA) and what went red: the failed bats files of main's first red run, or fleet-liveness, whose evidence is its watch row above; a liveness hold names only merges that changed the conf or a COMMAND file of a runner its probe names, so a red from a shared lib or another repo files no hold row, only its runner row |
 
-A watch or alert red may start on any machine. Off the `fleet` lease holder, the `watch-companion` files are the copy the holder pushes after each pass, minutes old at most.
+Off the `fleet` lease holder, these files are its copy from the last pass.
 
-A watch's `action` field is the owner's own first step: do that before inventing one. If the route line names a skill, read it now at `~/.claude/skills/<skill>/SKILL.md`. It knows this cause better than this page does.
+Do a watch's `action` field first: it is the owner's own step. If the route line names a skill, read it now at `~/.claude/skills/<skill>/SKILL.md`: it knows this cause better.
 
 ## 2. Reproduce
 
-For a watch, run `watch-companion-loop recheck <name>` with the Bash timeout set past `SENTINEL_LOCK_WAIT` (it waits for a daemon pass to finish), and off the holder past `SENTINEL_REQUEST_WAIT_SECS` too (300 s: the holder takes the request on its next pass): it probes now, whatever the interval, and writes the state and evidence the badges read. Exit 75 means another pass held the lock, or off the holder that the holder had not taken the request yet, not a red: run it again. An ERROR state is the manifest failing to load, not the probe: fix the yaml first. For any other red, run the check that failed by hand. The probe is read-only; recheck writes only the watch's own state and may send its recovery page. Skip a probe that does anything else and say so.
+For a watch, run `watch-companion-loop recheck <name>` with the Bash timeout set past `SENTINEL_LOCK_WAIT` (it waits for a daemon pass), and off the holder past `SENTINEL_REQUEST_WAIT_SECS` (300 s): it probes now and writes the state and evidence the badges read. Exit 75 means a held lock or an untaken request, not a red: run it again. An ERROR state is the manifest failing to load, not the probe: fix the yaml first. For any other red, run the check that failed by hand. Recheck writes only the watch's own state and may send its recovery page. Skip a probe that does anything else and say so.
 
 - Green now: find out what cleared it, and if nothing explains it, say it is transient in the proof. Close the item with no PR; for a watch, only once step 5.3's window has passed.
 - Still red: go on.
