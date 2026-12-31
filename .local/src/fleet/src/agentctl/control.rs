@@ -197,7 +197,7 @@ fn hold_naming(list: &str, name: &str) -> Option<String> {
 /// which it started before (ar-12550), so enable reads the holds itself. A list that cannot be read
 /// stops no enable, as a broken agent-hold stops no start ([`unit::runners_held`]).
 fn enable_free(name: &str) -> Result<(), String> {
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new(unit::hold_bin())
             .arg("list")
             .stdin(std::process::Stdio::null())
