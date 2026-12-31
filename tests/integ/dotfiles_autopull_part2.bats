@@ -1028,6 +1028,65 @@ STUB
   assert_output --partial 'built from f=v2 '
 }
 
+@test "a merge a pass pulls while an after build waits for its slot is in the binary it builds, and a move to a built key compiles nothing (ar-12618)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  rust_tool agent-web agent-web 500
+  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web f'
+  git -C "$PUB" pull -q --ff-only
+  touch "$SANDBOX/cargo.builds"
+  # Another build holds every job, so build_slot waits in its poll; the sleep stub is the event.
+  printf '#!/bin/sh\n[ ! -p "%s/slot.wait" ] || { echo >"%s/slot.wait"; read -r _ <"%s/slot.go"; }\nexit 0\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/sleep"
+  chmod +x "$SANDBOX/bin/sleep"
+  mkfifo "$SANDBOX/slot.wait" "$SANDBOX/slot.go"
+  hold_build "$(build_dir)"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
+  local round=$!
+  read -r _ <"$SANDBOX/slot.wait"
+  rm "$SANDBOX/slot.wait"
+  merge pub v2
+  git -C "$PUB" pull -q --ff-only
+  exec {HELD}>&-
+  echo >"$SANDBOX/slot.go"
+  wait "$round"
+  run cat "$PUB/.local/src/target/release/agent-web"
+  assert_output --partial 'built from f=v2 '
+  # Negative control: built-key holds v2's key, so a move back to v2's Rust inputs during the next slot wait compiles nothing.
+  merge pub v3
+  git -C "$PUB" pull -q --ff-only
+  : >"$NOTES_FIXTURE/calls.log"
+  mkfifo "$SANDBOX/slot.wait"
+  hold_build "$(build_dir)"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
+  round=$!
+  read -r _ <"$SANDBOX/slot.wait"
+  rm "$SANDBOX/slot.wait"
+  merge pub v2
+  add_upstream pub docs/x.md note
+  git -C "$PUB" pull -q --ff-only
+  exec {HELD}>&-
+  echo >"$SANDBOX/slot.go"
+  wait "$round"
+  assert_not_called 'cargo build'
+  # A build that fails after moving during its slot wait records the post-wait head in failed.
+  touch "$SANDBOX/cargo.fail"
+  merge pub v3
+  git -C "$PUB" pull -q --ff-only
+  mkfifo "$SANDBOX/slot.wait"
+  hold_build "$(build_dir)"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
+  round=$!
+  read -r _ <"$SANDBOX/slot.wait"
+  rm "$SANDBOX/slot.wait"
+  merge pub v4
+  git -C "$PUB" pull -q --ff-only
+  exec {HELD}>&-
+  echo >"$SANDBOX/slot.go"
+  wait "$round"
+  assert_equal "$(awk '{print $1}' "$(build_dir)/after/failed")" "$(head_of "$PUB")"
+}
+
 @test "a round builds the crate a running unit serves first, and again at a merge it pulled meanwhile before the next crate (ar-12448)" {
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   # hub sorts after agent-web, so the unit, not the order of the tools, puts it first.
