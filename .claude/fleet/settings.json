@@ -348,7 +348,7 @@
           },
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/ask-settle.sh answered"
+            "command": "~/.local/bin/agent-ask settle-hook answered"
           },
           {
             "type": "command",

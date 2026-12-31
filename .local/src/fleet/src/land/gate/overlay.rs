@@ -1079,7 +1079,7 @@ mod tests {
         git(&all).unwrap()
     }
 
-    /// An origin, a clone of it on a PR branch that rewrites the file main has, and a forge-pr that fetches.
+    /// An origin and a clone of it on a PR branch that rewrites the file main has; the gate fetches in process.
     fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
         let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
@@ -1093,13 +1093,7 @@ mod tests {
         sh(&work, &["checkout", "-qb", "pr"]);
         std::fs::write(format!("{work}/f"), "b\n").unwrap();
         sh(&work, &["commit", "-qam", "pr"]);
-        let tool = format!("{top}/forge-pr");
-        agent_core::exec_stub::write_exec(
-            std::path::Path::new(&tool),
-            "#!/bin/sh\ngit -C \"$2\" fetch -q \"$4\" \"$5\"\n",
-        );
         let c = Ctx {
-            land_bin: top,
             remote: "origin".into(),
             base: "main".into(),
             head: sh(&work, &["rev-parse", "HEAD"]),

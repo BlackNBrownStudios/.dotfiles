@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # origin-repo.sh: the one origin URL -> <owner>/<repo> parse. Before it, agent-land, fleet-sessions,
-# forge-pr.sh and the bash wt each had their own, and they disagreed
+# the forge library and the bash wt each had their own, and they disagreed
 # on a trailing slash, an ssh:// URL and which host counts. Each URL form gets a case.
 
 bats_require_minimum_version 1.5.0
@@ -156,17 +156,6 @@ repo_of() {
   assert_output git.example.lan/o/r
 }
 
-@test "origin_store_name: the store key of a checkout's origin; rc 1 with none" {
-  run origin_store_name "$CLONE"
-  assert_failure 1
-  git -C "$CLONE" remote add origin git@github.com:o/r.git
-  run origin_store_name "$CLONE"
-  assert_output o/r
-  git -C "$CLONE" remote set-url origin https://git.example.lan/o/r.git
-  run origin_store_name "$CLONE"
-  assert_output git.example.lan/o/r
-}
-
 @test "pr_store: the store's rows on 0, 3 for a repo it does not list, 1 for any other failure" {
   source "$REPO_ROOT/.local/lib/main-state.sh"
   ss_stub
@@ -317,12 +306,10 @@ checkout_fixture() {
   assert_success; assert_output '[]'
   grep -q held-tok-1 "$stub.in" || fail "the token did not reach curl's stdin"
   ! grep -q held-tok-1 "$stub.env" || fail "the token leaked into curl's environment"
-  # NEGATIVE CONTROL: a host not listed is refused before any token is read: auth rc 2, pr rc 1
+  # NEGATIVE CONTROL: a host not listed is refused before any token is read
   SO_FORGEJO_HOSTS=other.test
   run fleet_forge auth git.example.test/o/r
   assert_equal "$status" 2; assert_output --partial 'git.example.test is not in SO_FORGEJO_HOSTS'
-  run fleet_forge pr git.example.test/o/r 1
-  assert_equal "$status" 1
 }
 
 @test "fleet_forge: an unbuilt fleet-forge fails the forge readers and the token env, never a quiet GitHub" {
@@ -331,14 +318,14 @@ checkout_fixture() {
   git -C "$CLONE" remote add origin https://github.com/o/r.git
   printf 'tok\n' > "$BATS_TEST_TMPDIR/token"
   # A GitHub PR ref on a GitHub clone, then a token file, as autopull's fetch of the private repo has.
-  local ref_rc='. "$1/forge-pr.sh"; rc=0; so_ref_forgejo o/r#5 "$2" >/dev/null || rc=$?; echo "ref rc=$rc"'
+  local ref_rc='. "$1/origin-repo.sh"; rc=0; so_forge_remote "$2" >/dev/null || rc=$?; echo "repo rc=$rc"'
   local env_rc='. "$1/origin-repo.sh"; rc=0; FORGEJO_TOKEN_FILE=$3 so_forgejo_git_env || rc=$?; echo "env rc=$rc keys=${GIT_CONFIG_COUNT:-none}"'
-  # NEGATIVE CONTROL: the built lib reads the ref as gh (rc 1) and lists the host's helper keys
+  # NEGATIVE CONTROL: the built lib reads the clone as GitHub's (rc 1) and lists the host's helper keys
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$REPO_ROOT/.local/lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
-  assert_line 'ref rc=1'; assert_line 'env rc=0 keys=2'
-  # Unbuilt: the ref is unread (past 2, so no caller reads it as gh), the env fails and names the build
+  assert_line 'repo rc=1'; assert_line 'env rc=0 keys=2'
+  # Unbuilt: the repo is unread (127, past 2, so no caller reads it as GitHub's), the env fails and names the build
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
-  assert_line 'ref rc=3'; assert_line 'env rc=127 keys=none'
+  assert_line 'repo rc=127'; assert_line 'env rc=127 keys=none'
   assert_output --partial 'fleet-forge is not built at'
   run -127 bash -c '. "$1/origin-repo.sh"; forge_ready' _ "$lib"
   # host_creds says so and still runs git, so autopull's GitHub fetch pulls the commit that builds it
@@ -355,7 +342,7 @@ checkout_fixture() {
 # refs/remotes/origin/agent-96-...: is at X but expected Y", #5917's landing, 2026-12-15). Every fetch
 # of agent-land and wt is repo_fetch, and fetches of one repo take turns. The git stub makes the race
 # certain: A's fetch holds until B has reached its turn, and a B fetch that runs while A's does fails as
-# git's would. The flock shim says B reached its turn, so nothing here waits on a timer.
+# git's would. B's git-dir read, the step just before its turn, says B got there, so nothing here waits on a timer.
 @test "repo_fetch: two fetches at once from two worktrees of one repo, as agent-land runs them, take turns and both succeed (ar-9875)" {
   command -v flock >/dev/null || skip 'no flock (macOS): only the retry covers a race there'
   local t=$BATS_TEST_TMPDIR line a b rca=0 rcb=0
@@ -370,6 +357,9 @@ checkout_fixture() {
   exec 7<>"$ev.fifo" # read-write, so no writer blocks on its open
   cat >"$bin/git" <<'STUB'
 #!/bin/sh
+case $3:$(pwd) in
+rev-parse:*/repo-b) [ ! -e "$EV.busy" ] || echo b-waits >"$EV.fifo" ;;
+esac
 [ "$3" = fetch ] || exec "$REAL_GIT" "$@"
 case $(pwd) in
 */repo-a)
@@ -388,10 +378,9 @@ if [ -e "$EV.busy" ]; then
 fi
 exec "$REAL_GIT" "$@"
 STUB
-  printf '%s\n' '#!/bin/sh' '[ ! -e "$EV.busy" ] || echo b-waits >"$EV.fifo"' 'exec "$REAL_FLOCK" "$@"' >"$bin/flock"
-  chmod +x "$bin/git" "$bin/flock"
-  REAL_GIT=$(command -v git) REAL_FLOCK=$(command -v flock)
-  export EV=$ev REAL_GIT REAL_FLOCK PATH="$bin:$PATH" WT_LOCK_DIR="$t/locks"
+  chmod +x "$bin/git"
+  REAL_GIT=$(command -v git)
+  export EV=$ev REAL_GIT PATH="$bin:$PATH" WT_LOCK_DIR="$t/locks"
   (cd "$t/repo-a" && repo_fetch . 0 origin) >"$ev.a" 2>&1 &
   a=$!
   read -r -t 30 -u 7 line || true
@@ -437,20 +426,19 @@ STUB
   timeout 30 sh -c 'echo go >"$1"' _ "$t/go"
   wait "$holder"
   assert_success
-  assert_output "repo_fetch: no turn on fetch-repo.lock in 1s, so $t/repo fetches without one"
+  assert_output "repo_fetch: no turn on the fetch lock of $t/repo/.git in 1s, so $t/repo fetches without one"
   assert_equal "$(git -C "$t/repo" rev-parse origin/main)" "$(git -C "$t/origin.git" rev-parse main)"
 }
 
 # The fix holds only while no fetch in agent-land or a lib goes around repo_fetch: a raw `git fetch` in code
-# (not in a comment or a message) fails here. agent-land is Rust, so its fetches are `forge-pr fetch` (repo_fetch as a
-# program), and a git argument list there that opens with "fetch" is the raw one.
+# (not in a comment or a message) fails here. agent-land is Rust, so its fetches are `agent-core forge fetch` (forge_pr/fetch.rs, run in
+# process), and a git argument list there that opens with "fetch" is the raw one.
 @test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
   local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+|"\$\{[a-z_]+\[@\]\}"[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
-  # Left out: repo_fetch's own git run, and fleet_roster_fetch, a roster read whose failure keeps the last roster
+  # repo_fetch is agent-core forge fetch, so no lib runs git fetch itself. Left out: fleet_roster_fetch, a roster read whose failure keeps the last roster
   # and never fails a landing (fleet-hosts.sh, which workers source alone).
   run grep -rnE "$raw" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
-  assert_output --regexp '^[^[:space:]]*/\.local/lib/origin-repo\.sh:[0-9]+: +err=\$\("\$\{bound\[@\]\}" git -C "\$dir" fetch '
-  assert_equal "${#lines[@]}" 1
+  assert_output ''
   # Rust: outage.rs fetches a head into private refs of its own, which no other run's fetch races on.
   local rust='(\bgit|args)\(\s*&?\[\s*("-C",[^,]+,\s*)?"fetch"'
   run grep -rlPz "$rust" "$REPO_ROOT/.local/src/fleet/src/land/"
