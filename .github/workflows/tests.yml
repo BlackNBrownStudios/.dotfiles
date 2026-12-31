@@ -803,7 +803,7 @@ jobs:
             | length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS"
 
   # On a pull request and in the merge queue it runs as two pods at once: `tests` (cargo test and the two
-  # steps that reuse its build) and `lint` (clippy of each member alone, and fmt). One target/ runs one
+  # steps that reuse its build) and `lint` (clippy and fmt). One target/ runs one
   # cargo at a time, so in one pod clippy waited for the tests, and the job's p90 of 12 min passed the
   # gate's 9.5 min budget (ar-10888). Main runs one part, `all`: only main saves the cargo cache, and
   # a save from one part would lack what the other builds.
@@ -897,11 +897,14 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Clippy runs on every run, pull requests included: a lint that only main checked reached main
       # red first (2026-11-13 #2086, 2026-11-20 sort_by_key and WAITING_JS). SKIP is a make variable, since
-      # tests/docker.sh passes its arguments into a `docker run` and not this environment.
+      # tests/docker.sh passes its arguments into a `docker run` and not this environment. A pull request lints the
+      # crates in one shared run; every other run lints each alone (PER_CRATE), so a crate that compiles only with
+      # a feature another one turns on is stopped in the merge queue.
       - name: Rust gate
         env:
           SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || '' }}
-        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"}
+          PER_CRATE: ${{ github.event_name != 'pull_request' && matrix.part != 'tests' && 'CLIPPY_PER_CRATE=1' || '' }}
+        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"}
       # agent-web's tabs drawn at phone width from fixtures (tests/agent-web/phone/render.mjs): a lead
       # cell off screen, a pageerror, an "undefined" cell, a fixture table that no longer matches
       # hub-core's columns, or a tab, inner tab or project inner tab taller than three screens at

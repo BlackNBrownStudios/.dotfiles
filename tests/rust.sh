@@ -17,8 +17,9 @@
 # ---------
 # cargo test and cargo fmt (a member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut, and the
 # tests part of tests.yml's rust job, whose lint part runs clippy beside it, so a lint reds the pull request, not main). Clippy is a full second compile. The members of a workspace share
-# one cargo test and one cargo clippy (cargo_runs); set CLIPPY_PER_CRATE=1 to clippy each member alone for feature isolation, and fmt always takes each member alone.
+# one cargo test and one cargo clippy (cargo_runs); fmt takes each member alone.
 CLIPPY="${CLIPPY:-1}"
+# CLIPPY_PER_CRATE=1 runs clippy on each member alone, with only the features it declares. tests.yml sets it on every run but a pull request's.
 CLIPPY_PER_CRATE="${CLIPPY_PER_CRATE:-0}"
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push and the rust job's lint part run only the lint steps.
 RUST_TESTS="${RUST_TESTS:-1}"
@@ -89,21 +90,16 @@ default_on() {
   [ -f "$1/Cargo.toml" ] && awk '/^\[/ { s = $0 } s == "[features]" && /^default *=/ && !/\[ *\]/ { f = 1 } END { exit !f }' "$1/Cargo.toml"
 }
 
-# cargo_runs <crate dir>... -> the crates of one build unit, one line per cargo test/clippy. Members share a run:
-# cargo unifies their features, so a crate they all use builds once, and it builds what it can at once. One
-# test run per member built fleet's lib 6 times and hub-core's 4, up to 17 min of a 20 min job (ar-11425),
-# and 11 serial clippy runs took 285-316 s p50 on PR and merge queue runs. A member with default features
-# or its own clippy.toml runs alone: a shared run would turn default features on for members that disable
-# them (hub-core refuses to compile with fleet's `front`) or bypass a member-scoped clippy.toml.
-# Set CLIPPY_PER_CRATE=1 (schedule runs) to also clippy each shared member alone for feature isolation.
+# cargo_runs <crate dir>... -> the crates of one build unit, one line per cargo test and clippy. Members share a
+# run: cargo unifies their features, so a crate they all use builds once, and it builds what it can at once. One
+# test run per member built fleet's lib 6 times and hub-core's 4, up to 17 min of a 20 min job (ar-11425). A member
+# with default features runs alone: a shared run would turn them on for the members that turn them off
+# (hub-core refuses to compile with fleet's `front`). So does a crate that is its own unit.
+# In a shared run a member can use a feature only another one turns on; CLIPPY_PER_CRATE=1 catches that.
 cargo_runs() {
   local c shared=() alone=()
   for c in "$@"; do
-    if [ "$(build_unit_of "$c")" = "$c" ] || default_on "$c" || [ -f "$c/clippy.toml" ] || [ -f "$c/.clippy.toml" ]; then
-      alone+=("$c")
-    else
-      shared+=("$c")
-    fi
+    if [ "$(build_unit_of "$c")" = "$c" ] || default_on "$c"; then alone+=("$c"); else shared+=("$c"); fi
   done
   [ ${#shared[@]} -eq 0 ] || printf '%s\n' "${shared[*]}"
   [ ${#alone[@]} -eq 0 ] || printf '%s\n' "${alone[@]}"

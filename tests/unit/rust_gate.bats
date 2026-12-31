@@ -98,7 +98,7 @@ members() {
   assert_output --partial "ran test:a+b,clippy:a+b,fmt:a,fmt:b"
 }
 
-@test "a member with default features on or its own clippy.toml gates in its own cargo run, and an empty default does not count" {
+@test "a member with default features on gates in its own cargo run, and an empty default does not count" {
   members
   printf '[features]\ndefault = ["front"]\nfront = []\n' >>"$W/c/b/Cargo.toml"
   STUB_FAIL=none run gate
@@ -107,14 +107,9 @@ members() {
   sed -i 's/^default = .*/default = []/' "$W/c/b/Cargo.toml"
   STUB_FAIL=none run gate
   assert_output --partial "test:a+b,clippy:a+b"
-  # A member-scoped clippy.toml also keeps the crate in its own run so workspace clippy never bypasses it.
-  echo 'disallowed-methods = []' >"$W/c/b/clippy.toml"
-  STUB_FAIL=none run gate
-  assert_success
-  assert_output --partial "ran test:a,clippy:a,fmt:a,test:b,clippy:b,fmt:b"
 }
 
-# CLIPPY_PER_CRATE=1 (schedule runs) runs clippy on each member alone so feature isolation is still verified.
+# Every run but a pull request's sets it (ci_gate.bats), so a member that leans on another's feature never merges.
 @test "CLIPPY_PER_CRATE=1 runs clippy per member and reds the gate when one member fails alone while others still lint" {
   members
   CLIPPY_PER_CRATE=1 STUB_FAIL_STEP="clippy a" STUB_FAIL=none run gate
