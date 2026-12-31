@@ -2,10 +2,12 @@
 //! and the verdict line store-sync-age reads (COMPLETE means origin holds HEAD).
 
 use std::process::Command;
+use std::time::Instant;
+
+use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
 use crate::dispatch::sys::SCOPE;
 use crate::shepherd::sys::quiet;
-use std::time::Instant;
 
 use super::engine::{die, last_line, stamp, Exit, Run, EXIT_NO_COMMIT, R};
 use super::merge::{record_conflict, Merged};
@@ -160,6 +162,10 @@ impl Run {
             ));
             return Ok(1);
         }
+        // A kill by `timeout` (the stop hook's, a dispatch pull's) is caught, so the run stops at its next round
+        // and still feeds what it pulled, as the bash's EXIT trap did (ar-10335): a pull never fed is lost to the
+        // next run, whose base is the merged HEAD.
+        signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
         let _ = std::fs::create_dir_all(&self.ctx.sync_dir);
         self.sync_lock()?;
         let unmerged = self.out(&["ls-files", "-u"]).is_some_and(|s| !s.is_empty());
@@ -173,8 +179,10 @@ impl Run {
         self.prepare()?;
         let base = self.rev("HEAD");
         let rc = self.rounds();
+        let sig = signals::caught();
+        signals::ending();
         self.finish(&base);
-        rc
+        sig.map_or(rc, |n| Ok(128 + n))
     }
 
     /// No change under the run's paths.
@@ -228,7 +236,7 @@ impl Run {
             return Ok(1);
         }
         let (mut round, mut stuck, start) = (0, 0, Instant::now());
-        while stuck < TRIES {
+        while stuck < TRIES && signals::caught().is_none() {
             round += 1;
             let Some((mut again, raced)) = self.round(&rs, stuck) else {
                 return Ok(1);
@@ -251,6 +259,9 @@ impl Run {
     fn round(&mut self, rs: &[&'static str], stuck: u32) -> Option<(bool, bool)> {
         let (mut again, mut raced) = (false, false);
         for r in rs {
+            if signals::caught().is_some() {
+                break;
+            }
             if self.down.contains(*r) {
                 continue;
             }

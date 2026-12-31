@@ -72,7 +72,8 @@ wrap notes-mirror-shared "$PUB/.local/bin/notes-mirror-shared"
 rm -f "$BIN/notes-sync"
 printf '#!%s/bin/sh\nexec "%s/store-sync" --store notes "$@"\n' "$PREFIX" "$BIN" > "$BIN/notes-sync"
 chmod +x "$BIN/notes-sync"
-[ -x "$BIN/store-sync" ] || warn "no store-sync in $BIN yet: run ~/.dotfiles/.local/bin/termux-bins store-sync"
+[ -x "$BIN/store-sync" ] || "$PUB/.local/bin/termux-bins" store-sync ||
+    die "no store-sync in $BIN, so notes-sync cannot run: fix the build host, then run $PUB/.local/bin/termux-bins store-sync"
 
 # 2b. Shared storage for home-screen widgets. On Android 11+ termux-setup-storage
 #     opens the "All files access" page; the person turns it on and comes back.
