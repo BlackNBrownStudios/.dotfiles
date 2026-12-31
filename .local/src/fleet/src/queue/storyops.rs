@@ -75,13 +75,13 @@ pub(super) fn file_with(
 
 #[cfg(test)]
 mod tests {
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_rows_owner_is_the_live_item_that_works_it() {
         let s = Scratch::new("storyops-owner");
         let d = &s.0;
-        write(&d.join("running/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nx\n");
+        crate::queue::fixture::item_file(&d.join("running/1-a.md"), "a", "row: ar:ar-1\n", "x\n");
         let call = fleet_base::call::Call::parse(
             &[
                 "row-owner".to_string(),

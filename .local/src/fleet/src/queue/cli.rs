@@ -553,7 +553,7 @@ mod tests {
     fn the_owner_ops_keep_the_exit_contract_store_rc_reads() {
         let s = fleet_base::test_util::Scratch::new("cli-owners");
         let d = &s.0;
-        fleet_base::test_util::write(&d.join("queued/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nt\n");
+        crate::queue::fixture::item_file(&d.join("queued/1-a.md"), "a", "row: ar:ar-1\n", "t\n");
         let empty = ["--self", "", "--own-plan", "", "--held"];
         let owners = |kind: &str, value: &str| {
             let mut a = vec!["owners", "--kind", kind, "--value", value];

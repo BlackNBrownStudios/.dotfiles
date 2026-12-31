@@ -478,9 +478,14 @@ mod tests {
         } else {
             format!(",{extra}")
         };
-        format!(
-            r#"{{"slug":"{slug}","state":"{state}","priority":"urgent","from":"{from}","queued":"2026-11-04T10:00:00Z"{extra}}}"#
+        crate::queue::fixture::json_item(
+            slug,
+            state,
+            &format!(
+                r#","priority":"urgent","from":"{from}","queued":"2026-11-04T10:00:00Z"{extra}"#
+            ),
         )
+        .to_json()
     }
 
     fn run(list: &[String], sessions: &str, etas: &str, since: i64) -> Value {

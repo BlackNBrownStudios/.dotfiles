@@ -381,7 +381,7 @@ mod tests {
     }
 
     fn it(slug: &str, head: &str) -> Item {
-        Item::parse("running", &format!("slug: {slug}\n{head}\n---\nt\n")).unwrap()
+        crate::queue::fixture::parsed("running", &format!("slug: {slug}\n{head}\n"), "t\n")
     }
 
     #[test]

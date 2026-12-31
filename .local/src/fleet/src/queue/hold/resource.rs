@@ -42,13 +42,13 @@ pub fn resource_held(bin: &str, tags: &str, file: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::queue::fixture::script;
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn resource_held_names_the_first_hold_tag_in_force_and_passes_one_free_or_granted() {
         let s = Scratch::new("resource-held");
         let item = s.0.join("q/review/x.md");
-        write(&item, "slug: x\nrow: ar:ar-7\ntitle: t\n---\nbody\n");
+        crate::queue::fixture::item_file(&item, "x", "row: ar:ar-7\ntitle: t\n", "body\n");
         let f = item.display().to_string();
         // rewrites is held but grants ar-7; paused is held for everyone; any other is free.
         let bin = script(

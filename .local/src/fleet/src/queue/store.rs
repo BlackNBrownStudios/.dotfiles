@@ -224,7 +224,12 @@ mod tests {
 
     /// Its body names a `slug:` too, which no header read may take.
     fn item(dir: &Path, rel: &str, slug: &str, extra: &str) -> PathBuf {
-        item_file(&dir.join(rel), slug, extra, "the task\nslug: not-a-header")
+        item_file(
+            &dir.join(rel),
+            slug,
+            extra,
+            "the task\nslug: not-a-header\n",
+        )
     }
 
     #[test]

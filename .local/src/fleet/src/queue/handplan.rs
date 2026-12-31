@@ -172,8 +172,9 @@ mod tests {
     use fleet_base::test_util::{write, Scratch};
 
     fn item(extra: &str) -> String {
-        format!(
-            "slug: hand\nstatus: ok\nrow: agent-runtime:ar-7074\n{extra}---\nfix the notes job\n"
+        crate::queue::fixture::text(
+            &format!("slug: hand\nstatus: ok\nrow: agent-runtime:ar-7074\n{extra}"),
+            "fix the notes job\n",
         )
     }
 
@@ -188,17 +189,20 @@ mod tests {
             &s.0.join("_live/hand.md"),
             &plan_text("p", "- [ ] 1. fix\n"),
         );
-        let open = "slug: hand\nstatus: review\npr: o/game#42\nmerged: abc\n---\nfix it\n";
+        let open = crate::queue::fixture::text(
+            "slug: hand\nstatus: review\npr: o/game#42\nmerged: abc\n",
+            "fix it\n",
+        );
         let store = s.0.to_string_lossy();
         // NEGATIVE CONTROL: read as it is, the item has no record and names no plan.
-        assert!(header(open, &store, "/h").is_empty());
+        assert!(header(&open, &store, "/h").is_empty());
         let m = Move {
             to: "done".into(),
             status: "ok".into(),
             end: "landed_by_other".into(),
             ..Default::default()
         };
-        let closed = as_closed(open, &m);
+        let closed = as_closed(&open, &m);
         assert!(closed.starts_with("status: ok\nend_reason: landed_by_other\n"));
         let got = header(&closed, &store, "/h");
         assert_eq!(got.get(1), Some(&pair("phases", "1")));

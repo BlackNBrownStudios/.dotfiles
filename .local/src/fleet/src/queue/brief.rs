@@ -418,10 +418,13 @@ mod tests {
     }
 
     fn item(slug: &str, extra: &str) -> Value {
-        let base = format!(
-            r#"{{"slug":"{slug}","state":"queued","project":"game","queued":"2026-11-10T00:00:00Z","tags":"","task":"body of {slug}","priority":"low"{extra}}}"#
-        );
-        json::parse(&base).unwrap()
+        crate::queue::fixture::json_item(
+            slug,
+            "queued",
+            &format!(
+                r#","project":"game","queued":"2026-11-10T00:00:00Z","tags":"","task":"body of {slug}","priority":"low"{extra}"#
+            ),
+        )
     }
 
     #[test]

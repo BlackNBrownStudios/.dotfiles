@@ -2,7 +2,7 @@
 //! holds it, and `world` with `item` and `done` set up a ledger the hold and writer ops read. A
 //! test module builds its items here, never with a private writer of its own.
 
-use super::hold::World;
+use super::{hold::World, owners::Item};
 use fleet_base::test_util::{write, Scratch};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -47,23 +47,79 @@ pub fn pr_glue(s: &Scratch) -> String {
     )
 }
 
-/// An item file at `path`: its `slug:` line, the header lines `head` (each ending in a newline),
-/// the rule, then `body`.
+/// The on-disk item text; `head` ends in a newline and `body` keeps its exact bytes.
+pub fn text(head: &str, body: &str) -> String {
+    format!("{head}---\n{body}")
+}
+
+/// An in-memory item with only its slug and state set.
+pub fn owned(slug: &str, state: &str) -> Item {
+    Item {
+        slug: slug.into(),
+        state: state.into(),
+        ..Item::default()
+    }
+}
+
+/// A parsed item with the supplied header and body.
+pub fn parsed(state: &str, head: &str, body: &str) -> Item {
+    Item::parse(state, &text(head, body)).unwrap()
+}
+
+/// An item file at `path`; `head` ends in a newline and `body` keeps its exact bytes.
 pub fn item_file(path: &Path, slug: &str, head: &str, body: &str) -> PathBuf {
-    write(path, &format!("slug: {slug}\n{head}---\n{body}\n"));
+    write(path, &text(&format!("slug: {slug}\n{head}"), body));
     path.to_path_buf()
 }
 
 /// An item in `state` of the world's ledger; its path.
 pub fn item(w: &World, state: &str, slug: &str, head: &str) -> String {
     let f = w.dir.join(state).join(format!("1-{slug}.md"));
-    item_file(&f, slug, head, "brief").display().to_string()
+    item_file(&f, slug, head, "brief\n").display().to_string()
 }
 
 /// A done item closed with `status`, its other header lines `head`.
 pub fn done(w: &World, slug: &str, status: &str, head: &str) {
-    write(
+    item_file(
         &w.dir.join(format!("done/2026-12-01/1-1-{slug}.md")),
-        &format!("slug: {slug}\nstatus: {status}\n{head}finished: 2026-12-01T00:00:00Z\n---\n"),
+        slug,
+        &format!("status: {status}\n{head}finished: 2026-12-01T00:00:00Z\n"),
+        "",
     );
+}
+
+/// A JSON queue item; `extra` is a comma-prefixed sequence of JSON fields.
+pub fn json_item(slug: &str, state: &str, extra: &str) -> fleet_base::json::Value {
+    fleet_base::json::parse(&format!(
+        r#"{{"slug":{},"state":{}{extra}}}"#,
+        fleet_base::json::quote(slug),
+        fleet_base::json::quote(state),
+    ))
+    .unwrap()
+}
+
+/// A landing estimate sample, with `took` measured from `queued`.
+pub fn landing_item(queued: i64, took: Option<i64>, landed: bool) -> super::landing::Item {
+    super::landing::Item {
+        project: "p".into(),
+        queued,
+        finished: took.map(|t| queued + t),
+        landed,
+    }
+}
+
+#[test]
+fn file_fixture_preserves_duplicate_headers_and_body_newlines() {
+    let s = Scratch::new("queue-item-fixture");
+    let path = item_file(
+        &s.0.join("queued/a.md"),
+        "a",
+        "status: failed\nstatus: ok\n",
+        "line one\n---\nline two\n\n",
+    );
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "slug: a\nstatus: failed\nstatus: ok\n---\nline one\n---\nline two\n\n"
+    );
+    assert_eq!(text("slug: a\n", ""), "slug: a\n---\n");
 }

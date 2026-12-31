@@ -764,9 +764,11 @@ mod tests {
         assert_eq!(dead_afters("open met", |a| st(a).into()), (None, vec![]));
         let s = fleet_base::test_util::Scratch::new("reopen-after");
         let f = s.0.join("done/2026-12-29/a.md");
-        fleet_base::test_util::write(
+        crate::queue::fixture::item_file(
             &f,
-            "slug: a\nstatus: cancelled\nend_reason: returned\nafter: gone\n---\nt\n",
+            "a",
+            "status: cancelled\nend_reason: returned\nafter: gone\n",
+            "t\n",
         );
         let mk = |after: Option<&str>| Reopen {
             slug: "a".into(),
@@ -792,10 +794,7 @@ mod tests {
     fn a_returned_close_reopens_to_queued_with_its_pr_and_branch() {
         let s = fleet_base::test_util::Scratch::new("reopen-returned");
         let f = s.0.join("done/2026-12-29/a.md");
-        fleet_base::test_util::write(
-            &f,
-            "slug: a\nstatus: cancelled\nend_reason: returned\ncancelled_by: reap\nfinished: 2026-12-29T10:00:00Z\npr: o/r#7\nbranch: b\nstarted: 2026-12-28T10:00:00Z\nsession: s1\n---\nt\n",
-        );
+        crate::queue::fixture::item_file(&f, "a", "status: cancelled\nend_reason: returned\ncancelled_by: reap\nfinished: 2026-12-29T10:00:00Z\npr: o/r#7\nbranch: b\nstarted: 2026-12-28T10:00:00Z\nsession: s1\n", "t\n");
         let r = Reopen {
             slug: "a".into(),
             queue: true,
@@ -813,7 +812,7 @@ mod tests {
         assert!(pairs.iter().any(|(k, _)| k == "requeued"), "{pairs:?}");
         // Not returned and not failed: still new work under the slug.
         let ok = s.0.join("done/2026-12-29/b.md");
-        fleet_base::test_util::write(&ok, "slug: b\nstatus: cancelled\n---\nt\n");
+        crate::queue::fixture::item_file(&ok, "b", "status: cancelled\n", "t\n");
         assert!(reopen_fields(
             &Reopen {
                 slug: "b".into(),

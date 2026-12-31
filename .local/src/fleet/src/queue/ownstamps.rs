@@ -52,15 +52,15 @@ pub(super) fn add_session(file: &Path, sid: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn an_own_claim_stamps_nothing_on_another_harness_or_a_header_that_has_both() {
         let s = Scratch::new("own-stamps");
         let f = s.0.join("running/1-a.md");
-        write(&f, "slug: a\nagent: codex\n---\nx\n");
+        crate::queue::fixture::item_file(&f, "a", "agent: codex\n", "x\n");
         assert!(super::own_stamps(&f, "sid").is_empty());
-        write(&f, "slug: a\naccount: main\nmodel: opus\n---\nx\n");
+        crate::queue::fixture::item_file(&f, "a", "account: main\nmodel: opus\n", "x\n");
         assert!(super::own_stamps(&f, "sid").is_empty());
     }
 }

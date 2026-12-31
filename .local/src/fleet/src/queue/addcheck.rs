@@ -457,10 +457,10 @@ pub fn named_row(title: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::Scratch;
 
     fn item(head: &str) -> Item {
-        Item::parse("running", &format!("{head}\n---\ntask\n")).unwrap()
+        crate::queue::fixture::parsed("running", &format!("{head}\n"), "task\n")
     }
 
     fn said(items: &[Item], q: &Checks) -> (i32, String) {
@@ -645,9 +645,11 @@ mod tests {
     fn finished_refuses_a_slug_or_a_row_that_closed_ok() {
         let s = Scratch::new("addcheck-finished");
         let d = &s.0;
-        write(
+        crate::queue::fixture::item_file(
             &d.join("done/2026-12-01/20261201-000000-landed.md"),
-            "slug: landed\nstatus: ok\nfinished: 2026-12-01T00:00:00Z\npr: o/r#7\nrow: ar:ar-1\n---\nship it\n",
+            "landed",
+            "status: ok\nfinished: 2026-12-01T00:00:00Z\npr: o/r#7\nrow: ar:ar-1\n",
+            "ship it\n",
         );
         let none = |_: &str, _: &str, _: &str| 1;
         assert_eq!(
@@ -676,9 +678,11 @@ mod tests {
         let s = Scratch::new("addcheck-deploy-step");
         let d = &s.0;
         let step = "after-deploy-7619-102672d-dotfiles";
-        write(
+        crate::queue::fixture::item_file(
             &d.join(format!("done/2026-12-30/20261230-075044-{step}.md")),
-            &format!("slug: {step}\nstatus: failed\nfinished: 2026-12-30T15:57:45Z\n---\ncheck(deploy): x\n"),
+            step,
+            "status: failed\nfinished: 2026-12-30T15:57:45Z\n",
+            "check(deploy): x\n",
         );
         let none = |_: &str, _: &str, _: &str| 1;
         assert_eq!(
@@ -686,9 +690,11 @@ mod tests {
             Some("after-deploy-7619-102672d-dotfiles already ran (failed 2026-12-30T15:57:45Z): an After deploy: step runs once a merge, a failed one is its -fix session's; pass --repeat to run it again")
         );
         let fix = "after-deploy-7619-102672d-dotfiles-fix";
-        write(
+        crate::queue::fixture::item_file(
             &d.join(format!("done/2026-12-30/20261230-075743-{fix}.md")),
-            &format!("slug: {fix}\nstatus: failed\nfinished: 2026-12-30T16:22:00Z\n---\nfix it\n"),
+            fix,
+            "status: failed\nfinished: 2026-12-30T16:22:00Z\n",
+            "fix it\n",
         );
         assert_eq!(
             finished(d, fix, "", "", none),
@@ -696,18 +702,22 @@ mod tests {
             "a failed -fix session is no step"
         );
         let dropped = "after-deploy-7620-aaaaaaa-dotfiles";
-        write(
+        crate::queue::fixture::item_file(
             &d.join(format!("done/2026-12-30/20261230-080000-{dropped}.md")),
-            &format!("slug: {dropped}\nstatus: cancelled\nfinished: 2026-12-30T16:00:00Z\n---\ncheck(deploy): y\n"),
+            dropped,
+            "status: cancelled\nfinished: 2026-12-30T16:00:00Z\n",
+            "check(deploy): y\n",
         );
         assert_eq!(
             finished(d, dropped, "check(deploy): y", "", none),
             None,
             "a cancelled step never ran"
         );
-        write(
+        crate::queue::fixture::item_file(
             &d.join("done/2026-12-30/20261230-075044-plain.md"),
-            "slug: plain\nstatus: failed\nfinished: 2026-12-30T15:57:45Z\n---\nx\n",
+            "plain",
+            "status: failed\nfinished: 2026-12-30T15:57:45Z\n",
+            "x\n",
         );
         assert_eq!(
             finished(d, "plain", "", "", none),

@@ -131,7 +131,8 @@ mod tests {
         fs::write(&f, bare).unwrap();
         let q = s.0.join("item.q");
         let got = |head: &str, task: &str| -> Vec<String> {
-            let text = format!("slug: s\n{head}---\n{task}\n");
+            let text =
+                crate::queue::fixture::text(&format!("slug: s\n{head}"), &format!("{task}\n"));
             fs::write(&q, &text).unwrap();
             let mut it = Item::parse("running", &text).unwrap();
             it.file = q.display().to_string();
@@ -155,7 +156,10 @@ mod tests {
         });
         let q = s.0.join("item.q");
         let got = |head: &str, task: &str| -> Vec<String> {
-            let text = format!("slug: s\nrow: level:ab-2\n{head}---\n{task}\n");
+            let text = crate::queue::fixture::text(
+                &format!("slug: s\nrow: level:ab-2\n{head}"),
+                &format!("{task}\n"),
+            );
             fs::write(&q, &text).unwrap();
             let mut it = Item::parse("running", &text).unwrap();
             it.file = q.display().to_string();

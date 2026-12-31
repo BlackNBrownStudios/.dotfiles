@@ -136,7 +136,7 @@ mod tests {
     use std::fs;
 
     fn item(s: &Scratch, slug: &str, header: &str) {
-        item_file(&s.0.join(format!("queued/{slug}.md")), slug, header, "t");
+        item_file(&s.0.join(format!("queued/{slug}.md")), slug, header, "t\n");
     }
 
     fn own(v: &[&str]) -> Vec<String> {
@@ -234,11 +234,12 @@ mod tests {
         item(&s, "again", "row: lv:lv-7\nafter: own\n");
         assert!(over(&s.0, "a", &own(&["own"]), |_| HashMap::new()).is_some());
         fs::create_dir_all(s.0.join("done/2026-12-20")).unwrap();
-        fs::write(
-            s.0.join("done/2026-12-20/lv-7.md"),
-            "slug: lv-7\nstatus: ok\nfinished: 2026-12-20T01:00:00Z\n---\nt\n",
-        )
-        .unwrap();
+        crate::queue::fixture::item_file(
+            &s.0.join("done/2026-12-20/lv-7.md"),
+            "lv-7",
+            "status: ok\nfinished: 2026-12-20T01:00:00Z\n",
+            "t\n",
+        );
         assert_eq!(over(&s.0, "a", &own(&["own"]), |_| HashMap::new()), None);
     }
 }

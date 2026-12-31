@@ -822,7 +822,7 @@ mod tests {
     use fleet_base::test_util::{write, Scratch};
 
     fn item(head: &str, task: &str) -> Item {
-        Item::parse("queued", &format!("{head}\n---\n{task}\n")).unwrap()
+        crate::queue::fixture::parsed("queued", &format!("{head}\n"), &format!("{task}\n"))
     }
 
     fn slugs(items: &[Item], kind: &str, value: &str, me: &str, own_plan: &str) -> Vec<String> {
@@ -1306,19 +1306,25 @@ mod tests {
     fn row_last_done_reads_whole_lines_in_any_case_across_days() {
         let s = Scratch::new("owners-rowdone");
         let d = &s.0;
-        write(
+        crate::queue::fixture::item_file(
             &d.join("done/2026-12-01/a.md"),
-            "slug: a\nfinished: 2026-12-01T10:00:00Z\nrow: ar:ar-1\n---\nt\n",
+            "a",
+            "finished: 2026-12-01T10:00:00Z\nrow: ar:ar-1\n",
+            "t\n",
         );
-        write(
+        crate::queue::fixture::item_file(
             &d.join("done/2026-12-02/b.md"),
-            "slug: b\nfinished: 2026-12-02T10:00:00Z\nFROM: BOARD:AR:AR-1\n---\nt\n",
+            "b",
+            "finished: 2026-12-02T10:00:00Z\nFROM: BOARD:AR:AR-1\n",
+            "t\n",
         );
-        write(
+        crate::queue::fixture::item_file(
             &d.join("done/2026-12-03/c.md"),
-            "slug: c\nfinished: 2026-12-03T10:00:00Z\nrow: ar:ar-10\n---\nsee row: ar:ar-1 here\n",
+            "c",
+            "finished: 2026-12-03T10:00:00Z\nrow: ar:ar-10\n",
+            "see row: ar:ar-1 here\n",
         );
-        write(&d.join("queued/q.md"), "slug: q\nrow: ar:ar-1\n---\nt\n");
+        crate::queue::fixture::item_file(&d.join("queued/q.md"), "q", "row: ar:ar-1\n", "t\n");
         assert_eq!(
             row_last_done(d, "ar:ar-1"),
             Some(d.join("done/2026-12-02/b.md"))
@@ -1334,9 +1340,11 @@ mod tests {
     fn a_row_has_returned_work_by_its_newest_run_alone() {
         let s = Scratch::new("owners-returned");
         let done = |name: &str, head: &str| {
-            write(
+            crate::queue::fixture::item_file(
                 &s.0.join(format!("done/2026-12-0{name}.md")),
-                &format!("slug: x\n{head}\n---\nbranch: said in the brief\n"),
+                "x",
+                &format!("{head}\n"),
+                "branch: said in the brief\n",
             )
         };
         let back = "end_reason: returned\nfinished: 2026-12-02T10:00:00Z";
@@ -1359,12 +1367,12 @@ mod tests {
     fn active_items_list_by_state_then_name_and_skip_a_file_with_no_slug() {
         let s = Scratch::new("owners-active");
         let d = &s.0;
-        write(&d.join("running/1-r.md"), "slug: r\n---\nt\n");
-        write(&d.join("queued/2-q.md"), "slug: q2\n---\nt\n");
-        write(&d.join("queued/1-q.md"), "slug: q1\n---\nt\n");
+        crate::queue::fixture::item_file(&d.join("running/1-r.md"), "r", "", "t\n");
+        crate::queue::fixture::item_file(&d.join("queued/2-q.md"), "q2", "", "t\n");
+        crate::queue::fixture::item_file(&d.join("queued/1-q.md"), "q1", "", "t\n");
         write(&d.join("queued/3-x.md"), "project: p\n---\nt\n");
-        write(&d.join("review/1-v.md"), "slug: v\n---\nt\n");
-        write(&d.join("done/2026-12-01/1-d.md"), "slug: d\n---\nt\n");
+        crate::queue::fixture::item_file(&d.join("review/1-v.md"), "v", "", "t\n");
+        crate::queue::fixture::item_file(&d.join("done/2026-12-01/1-d.md"), "d", "", "t\n");
         let got: Vec<_> = active_items(d)
             .into_iter()
             .map(|i| format!("{}:{}", i.state, i.slug))
@@ -1376,27 +1384,36 @@ mod tests {
     fn a_queued_land_step_after_a_review_of_the_pr_leaves_it_to_its_author() {
         let s = Scratch::new("owners-awaits");
         let d = &s.0;
-        let v = "slug: v\ntags: validate\nreview_pr: O/r#7\nstatus: ok\n---\nt\n";
-        write(&d.join("done/2026-12-01/1-v.md"), v);
-        let step = "slug: s\nafter: v\ntitle: land o/s#1 once o/r#7 merges\n";
-        write(&d.join("queued/1-s.md"), &format!("{step}---\nt\n"));
+        crate::queue::fixture::item_file(
+            &d.join("done/2026-12-01/1-v.md"),
+            "v",
+            "tags: validate\nreview_pr: O/r#7\nstatus: ok\n",
+            "t\n",
+        );
+        let step = "after: v\ntitle: land o/s#1 once o/r#7 merges\n";
+        crate::queue::fixture::item_file(&d.join("queued/1-s.md"), "s", step, "t\n");
         let owns = |pr: &str| active_items(d)[0].owns_pr(pr, true, true);
         assert!(!owns("o/r#7"), "it waits for that merge");
         assert!(owns("o/s#1"), "the PR it lands is its own");
         // The step that lands the reviewed PR itself is its worker, not a waiter.
-        write(
+        crate::queue::fixture::item_file(
             &d.join("queued/1-s.md"),
-            "slug: s\nafter: v\ntitle: land o/r#7 (its author) once reviewed\n---\nt\n",
+            "s",
+            "after: v\ntitle: land o/r#7 (its author) once reviewed\n",
+            "t\n",
         );
         assert!(owns("o/r#7"));
         // Named in its pr:, or once it runs, the PR is its work.
         write(
             &d.join("queued/1-s.md"),
-            &format!("{step}pr: o/r#7\n---\nt\n"),
+            &crate::queue::fixture::text(&format!("slug: s\n{step}pr: o/r#7\n"), "t\n"),
         );
         assert!(owns("o/r#7"));
         fs::remove_file(d.join("queued/1-s.md")).unwrap();
-        write(&d.join("running/1-s.md"), &format!("{step}---\nt\n"));
+        write(
+            &d.join("running/1-s.md"),
+            &crate::queue::fixture::text(&format!("slug: s\n{step}"), "t\n"),
+        );
         assert!(owns("o/r#7"));
     }
 

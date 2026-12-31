@@ -165,7 +165,7 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
 #[cfg(test)]
 mod tests {
     use super::super::cli::run;
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::Scratch;
 
     fn exit(dir: &std::path::Path, args: &[&str]) -> i32 {
         let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -177,7 +177,7 @@ mod tests {
     fn the_add_check_ops_keep_their_exits() {
         let s = Scratch::new("addops");
         let d = &s.0;
-        write(&d.join("running/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nx\n");
+        crate::queue::fixture::item_file(&d.join("running/1-a.md"), "a", "row: ar:ar-1\n", "x\n");
         let check = |extra: &[&str]| {
             let mut a = vec!["owner-check", "--held", "--self", "new"];
             a.extend(extra);
@@ -200,13 +200,7 @@ mod tests {
     fn a_busy_queue_stops_the_check_and_lets_the_area_warning_go_on() {
         let s = Scratch::new("addops-busy");
         let d = &s.0;
-        write(
-            &d.join("running/1-a.md"),
-            "slug: a
----
-x
-",
-        );
+        crate::queue::fixture::item_file(&d.join("running/1-a.md"), "a", "", "x\n");
         let held = std::fs::File::create(d.join(".lock")).unwrap();
         held.lock().unwrap();
         let (cmd, caller) = (

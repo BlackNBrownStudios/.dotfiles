@@ -836,8 +836,13 @@ mod tests {
         /// Writes a done item and answers what its close ticks, as `(phase, slug, pr)`.
         fn done(&self, slug: &str, head: &str, task: &str) -> Vec<(u64, String, String)> {
             let f = format!("done/2026-12-08/20261208-100000-{slug}.md");
-            let text = format!("slug: {slug}\nstatus: ok\n{head}\n---\n{task}\n");
-            write(&self.s.0.join(f), &text);
+            let path = crate::queue::fixture::item_file(
+                &self.s.0.join(f),
+                slug,
+                &format!("status: ok\n{head}\n"),
+                &format!("{task}\n"),
+            );
+            let text = fs::read_to_string(path).unwrap();
             landed_by(&text)
                 .into_iter()
                 .inspect(|l| assert_eq!(l.plan, realpath_m(&self.path)))

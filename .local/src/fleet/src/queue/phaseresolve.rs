@@ -488,7 +488,7 @@ mod tests {
                 self.plan,
             );
             let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
-            item_file(&f, slug, &head, "phase\nafter: body")
+            item_file(&f, slug, &head, "phase\nafter: body\n")
         }
 
         fn field(&self, state: &str, slug: &str, k: &str) -> String {
@@ -721,7 +721,7 @@ mod tests {
         assert_eq!(w.exit(&[f, "--held"]), super::EX_NO, "no item mp-p3");
         w.item("queued", "mp-p3", "3", "P3: the return path", "");
         let twin = w.q().join("running/20261207-100000-mp-p3.md");
-        write(&twin, "slug: mp-p3\n---\n");
+        crate::queue::fixture::item_file(&twin, "mp-p3", "", "");
         assert_eq!(w.exit(&[f, "--held"]), super::EX_DATAERR);
         assert_eq!(w.field("queued", "mp-p4", "after"), "");
         fs::remove_file(twin).unwrap();

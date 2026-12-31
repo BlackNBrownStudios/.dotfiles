@@ -287,7 +287,7 @@ mod tests {
                     .project("agent-runtime"),
                 Item {
                     filed: Some("2026-12-08T12:00:00Z".into()),
-                    ..item("new", State::Queued)
+                    ..item("new", State::Queued).project("agent-runtime")
                 },
             ],
             ..Queue::default()

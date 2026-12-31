@@ -12,7 +12,7 @@ second with the test seam); `$HOME` is agent-core's `paths::home_or_empty` (`hom
 A mtime read (`t.duration_since(UNIX_EPOCH)` on a file's time) is no clock read and is not matched.
 
 Test builders (epic ar-12361, P10): a hub-core fn that makes a queue `Item` from its default or from `parse` is
-hub-core's `queue/fixture.rs`, and a fleet `queue/` test that writes an item file's `slug: {slug}\n{head}` text is
+hub-core's `queue/fixture.rs`; fleet's owner-item builders and queue item file writers belong in
 fleet's `queue/fixture.rs` (`item_file`). A helper that calls the fixture is fine; another crate's `Item` is listed.
 """
 import glob
@@ -32,7 +32,10 @@ STDOUT = re.compile(r'\bfn\s+stdout_of\b')
 HOME = re.compile(r'env\s*::\s*var(?:_os)?\s*\(\s*"HOME"\s*\)\s*\.\s*unwrap_or_default')
 QITEM = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*(?:crate\s*::\s*)?(?:queue\s*::\s*)?Item\s*\{\s*'
                    r'(?:Item\s*\{[^{}]*\.\.\s*(?:Item|Default)\s*::\s*default\s*\(\s*\)|(?:crate\s*::\s*)?(?:queue\s*::\s*)?parse\s*\()')
-QFILE = re.compile(r'\bwrite\s*\([^;]*?"slug: \{slug\}\\n\{')
+QFILE = re.compile(r'\b(?:write|file)\s*\([^;]*?"slug: (?:\{\w+\}|[^\s\\"]+)\\n[^";]*?---')
+QTEXT = re.compile(r'\blet\s+\w+\s*=\s*format!\s*\(\s*"slug: [^";]*?---')
+QOWNER = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*(?:owners\s*::\s*)?Item\s*\{'
+                    r'(?:(?!\n    \}).)*?(?:Item\s*::\s*parse\s*\(|Item\s*::\s*default\s*\()', re.S)
 
 # rule name, pattern, the files that may hold it, what to say, the subtree it reads (None: all of .local/src)
 RULES = (
@@ -46,6 +49,10 @@ RULES = (
     # releases/page/flags.rs builds app_flags::Item, another type of that name.
     ('queue-item', QITEM, {'hub-core/src/queue/fixture.rs', 'hub-core/src/releases/page/flags.rs'},
      'a queue item builder of its own: build it with crate::queue::fixture::item (or parsed)', 'hub-core/src/'),
+    ('queue-owner-item', QOWNER, {'fleet/src/queue/fixture.rs'},
+     'a queue item builder of its own: use crate::queue::fixture::owned or parsed', 'fleet/src/queue/'),
+    ('queue-item-text', QTEXT, {'fleet/src/queue/fixture.rs'},
+     'an item text builder of its own: use crate::queue::fixture::text', 'fleet/src/queue/'),
     ('queue-item-file', QFILE, {'fleet/src/queue/fixture.rs'},
      'an item file written by hand: write it with crate::queue::fixture::item_file (or item)', 'fleet/src/queue/'),
 )
@@ -61,7 +68,7 @@ def scan(root):
         for name, pat, homes, why, scope in RULES:
             if rel in homes or (scope and not rel.startswith(scope)):
                 continue
-            body = words if name in ('home', 'queue-item-file') else code
+            body = words if name in ('home', 'queue-item-file', 'queue-item-text') else code
             for m in pat.finditer(body):
                 hits.append(f'{path}:{body.count(chr(10), 0, m.start()) + 1}: {why}')
     return hits
@@ -77,15 +84,25 @@ def run_controls():
         'home': (lib, 'fn h() -> String { std::env::var("HOME").unwrap_or_default() }\n'),
         'queue-item': ('hub-core/src/x/tests.rs',
                        'fn item(slug: &str) -> Item {\n    Item {\n        slug: slug.into(),\n        ..Item::default()\n    }\n}\n'),
+        'queue-item-text': ('fleet/src/queue/x.rs',
+                            'fn item(slug: &str) { let head = format!("slug: {slug}\\nstatus: ok\\n---\\nx\\n"); write(p, head); }\n'),
+        'queue-owner-default': ('fleet/src/queue/x.rs',
+                                'fn item(slug: &str) -> owners::Item { owners::Item { slug: slug.into(), ..owners::Item::default() } }\n'),
+        'queue-item-literal': ('fleet/src/queue/x.rs',
+                               'fn item(p: &Path) { std::fs::write(p, "slug: a\\n---\\nx\\n"); }\n'),
+        'queue-item-renamed': ('fleet/src/queue/x.rs',
+                               'fn item(p: &Path, step: &str) { file(p, &format!("slug: {step}\\n---\\nx\\n")); }\n'),
+        'queue-owner-item': ('fleet/src/queue/x.rs',
+                             'fn item(head: &str) -> Item { Item::parse("running", head).unwrap() }\n'),
         'queue-item-file': ('fleet/src/queue/x.rs',
                             'fn item(p: &Path, slug: &str, head: &str) {\n    write(p, &format!("slug: {slug}\\n{head}---\\nt\\n"));\n}\n'),
     }
     clean = ('// SystemTime::now().duration_since(UNIX_EPOCH) in a comment\n'
              'fn f(t: std::time::SystemTime) { t.duration_since(std::time::UNIX_EPOCH).ok(); }\n'
              '// std::env::var("HOME").unwrap_or_default()\n'
-             # a helper over the fixture builds no item of its own, and a done line is no item file
+             # a helper over the fixture builds no item of its own
              'fn held(slug: &str) -> Item {\n    Item {\n        tags: "x".into(),\n        ..item(slug, State::Queued)\n    }\n}\n'
-             'fn d(p: &Path, slug: &str) {\n    write(p, &format!("slug: {slug}\\nstatus: ok\\n---\\n"));\n}\n')
+             'fn d(p: &Path, slug: &str) { fixture::item_file(p, slug, "status: ok\\n", ""); }\n')
     bad = []
     with tempfile.TemporaryDirectory() as d:
         paths = sorted({rel for rel, _ in plants.values()})

@@ -600,7 +600,9 @@ mod tests {
 
         fn item(&self, state: &str, slug: &str, head: &str, body: &str) -> String {
             let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
-            item_file(&f, slug, head, body).display().to_string()
+            item_file(&f, slug, head, &format!("{body}\n"))
+                .display()
+                .to_string()
         }
 
         /// The exit of the op on `args` with the common flags, closed by `who`.
