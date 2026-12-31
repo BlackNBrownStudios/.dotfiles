@@ -35,6 +35,13 @@ const QUEUED: &str = "main";
 /// The search for the open private PR whose first Item: line names the landing's item, under the owner given.
 pub type Search = Box<dyn Fn(&Ctx, &str) -> Result<Option<String>, String>>;
 
+/// Whether the PR is the public repo's, the one this gate checks.
+fn ours(c: &Ctx, conf: &Conf) -> bool {
+    c.pr_ref
+        .rsplit_once('#')
+        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
+}
+
 /// Whether the PR waits in its base's merge queue; Err is a failed read.
 pub type Queued = Box<dyn Fn(&Ctx) -> Result<bool, String>>;
 
@@ -683,17 +690,10 @@ pub fn gate(c: &Ctx) -> Gate {
 
 /// [`gate`] with what it reads from where it runs in CONF.
 fn checked(c: &Ctx, conf: &Conf) -> Gate {
-    if !c
-        .pr_ref
-        .rsplit_once('#')
-        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
-    {
+    if !ours(c, conf) || queued(c, conf) {
         return Ok(());
     }
     let (pr, private, at) = (&c.pr, &conf.private, conf.dir.as_str());
-    if queued(c, conf) {
-        return Ok(());
-    }
     let workflow = git(&["-C", at, "show", &format!("{}:{WORKFLOW}", c.head)]);
     let suites = suites(&workflow.unwrap_or_default());
     if suites.is_empty() {
