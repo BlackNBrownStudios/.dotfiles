@@ -192,7 +192,7 @@ The shell lookup is `project_canonical` (and `project_lookup`, `project_of_repos
 
 ### Store credentials
 
-Each store has its own read-only credential in rbw, read once per refresh and only when a target needs it. Never point these at the release keys the upload workflows use. A locked vault is not unlocked: every store row says `rbw is locked`. The same code (fleet `src/release_state/refresh/stores.rs`) hands the bash store tools their credentials through `release-state creds`: store-reviews reads these app keys with `--app`, store-sales its own sales keys, sentry-issues its token.
+Each store has its own read-only credential in rbw, read once per refresh and only when a target needs it. Never point these at the release keys the upload workflows use. A locked vault is not unlocked: every store row says `rbw is locked`.
 
 | rbw entry (password field, one line) | Contents | Scope |
 |---|---|---|
