@@ -187,8 +187,7 @@ so_gh_pr_view() {
   { err=$(gh pr view "$1" "${@:4}" --json "$2" -q "$3" 2>&1 >&3); } 3>&1 && return 0
   [[ "$err" != *"Could not resolve to a PullRequest"* ]] || return 3
   [ -n "$known" ] || [[ "$err" != *"Could not resolve to a Repository"* ]] || return 3
-  printf '%s\n' "$err" >&2
-  return 1
+  printf '%s\n' "$err" >&2; return 1
 }
 
 # so_repo_remote <checkout> <owner/repo> -> the name of the remote of <checkout> that is that repo, on any host, in any case; rc 1 for none.
