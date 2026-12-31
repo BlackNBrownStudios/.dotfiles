@@ -351,7 +351,9 @@ impl Draw<'_> {
             return;
         };
         let keyed = self.keyed.filter(|k| k.id == t.id);
-        let mut s = self.chips(v, keyed.and_then(|k| k.typing));
+        let typing = keyed.and_then(|k| k.typing);
+        let queried = typing.is_some() || !v.q.is_empty();
+        let mut s = self.chips(v, typing);
         if !v.sort.is_empty() {
             let mark = crate::datatable::dir_mark(v.dir);
             s.push(Span::raw(format!(" | sort {}{mark}", v.sort)));
@@ -359,7 +361,7 @@ impl Draw<'_> {
         if let Some(k) = keyed {
             s.push(Span::styled(format!("   {}", k.keys), self.p.dim()));
         }
-        out.extend(self.split_chips(s, v));
+        out.extend(self.split_chips(s, v, queried));
         if let Some(l) = &v.legend {
             let words: Vec<&str> = l.full().split(' ').collect();
             out.extend(
@@ -370,12 +372,14 @@ impl Draw<'_> {
         }
     }
 
-    /// A head's chips line, or, when it is wider than the page, the state chips on one line and
-    /// the query, sort and keys on the next, so a typed query never clips off the end.
+    /// A head's chips line, or, when it holds a query and is wider than the page, the state chips
+    /// on one line and the query, sort and keys on the next, so a typed query never clips off the
+    /// end. With no query the one line stays, clipped at the page's width.
     fn split_chips(
         &self,
         mut s: Vec<Span<'static>>,
         v: &hub_core::table::Summary,
+        queried: bool,
     ) -> Vec<Line<'static>> {
         let states = if v.states.len() > 1 && v.total > 0 {
             v.states.len()
@@ -383,7 +387,7 @@ impl Draw<'_> {
             0
         };
         let wide = s.iter().map(|x| x.width()).sum::<usize>() > self.w;
-        if !wide || states == 0 || states >= s.len() {
+        if !queried || !wide || states == 0 || states >= s.len() {
             return (!s.is_empty()).then(|| self.line(s)).into_iter().collect();
         }
         let mut rest = s.split_off(states);
