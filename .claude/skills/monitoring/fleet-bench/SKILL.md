@@ -22,7 +22,7 @@ Use for "how accurate are the ETAs", "when will agent-N be done", "is work comin
 
 - The hub's Scorecard tab: vitals, every KPI past its bar, bottlenecks, the queue and the model lanes. `hub scorecard --md` prints the same page; the 06:45 briefing carries it, the headline and the pending-asks line.
 - `kblab bench show`: every live session (phase done/total, bucket, ETA and its basis), ETA accuracy so far, and the last outcome of the bench runners. `kblab bench eta [--json]` is one line per live session; the shepherd's summary takes its ETAs from it.
-- `~/.notes/lab/projects/current/agent-runtime/docs/bench/asks.md`: every pending ask in hub Home's order, rewritten by the briefing (`fleet-bench asks --write`). New asks page from `hub needs --page`.
+- `~/.notes/lab/projects/current/agent-runtime/docs/bench/asks.md`: every pending ask, rewritten by the briefing (`fleet-bench asks --write`). New asks page from `hub needs --page`.
 - `fleet-bench requests [--json]`: the human's urgent requests, a plan chain as one row, then what finished since the last rundown. A view reads its `--json`, never its own copy of the grouping (`src/queue/requests.rs`).
 - fleet-view (Prefix + Ctrl-g) has a bench section under the asks: the headline, then one ETA row per live session.
 - `kblab runner status fleet-bench` and `kblab runner logs fleet-bench -f` for one run.

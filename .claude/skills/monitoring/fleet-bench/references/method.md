@@ -39,7 +39,7 @@ State lives in `~/.agent/bench/` (override with `FLEET_BENCH_DIR`). The code is 
 
 ## Asks
 
-`asks` keeps hub Home's order (`hub_core::home::needs`): asks only the human can answer first, each ranked by (1 + a live session + plan phases left + queued items after it) x minutes waited, then those the judge said a machine could answer. fleet-bench never re-ranks them. Asks with no live session behind them are listed in their own section.
+`asks` keeps the order `hub needs --json` gives and never re-ranks it. Asks with no live session behind them are listed in their own section. "What is waiting on me" is answered by the table in `comms-standard`, not this.
 
 ## Findings
 

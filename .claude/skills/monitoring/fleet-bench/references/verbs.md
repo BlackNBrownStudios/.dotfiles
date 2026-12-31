@@ -52,7 +52,7 @@ All read queue items finished in `BENCH_QUEUE_DAYS` (7) and the `outcome` agent-
 
 - `ledger [--check|--unlisted]`: runner confs, timers, files with a direct headless `claude -p` outside agentctl-run (`launches_direct`), verdicts, pending and stale asks (`ASK_STALE_DAYS`, 14), open rows. `--check` fails when runners or timers pass `~/.config/agentctl/ledger-baseline`, or a launch file has no row in PIPELINES.md "Model calls outside agentctl-run". To add a runner or timer, retire one or add a dated baseline line in the same PR; a launch needs its table row.
 - `gates`: the gate changes merged in the last 7 days (`gate-guard report`): what passed each (the `gate-change` label, a `review` status, or neither), reviewer fails and reverts. `--file` files the weekly inbox report, which `day-log nightly` does on Sunday nights. A repo in `~/.config/gate-report/repos` it cannot read is named, never skipped.
-- `asks [--write]`: every pending ask from `hub needs --json`; `--write` also writes `asks.md` for the briefing.
+- `asks [--write]`: every pending ask from `hub needs --json`; `--write` also writes `asks.md` for the briefing. "What is waiting on me" is answered by the table in `comms-standard`, not this.
 
 ## Health and reds
 
