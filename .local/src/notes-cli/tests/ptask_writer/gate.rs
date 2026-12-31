@@ -442,6 +442,14 @@ fn a_gated_board_refuses_an_agents_ci_test_build_deploy_and_marketing_rows_and_p
         "nothing more filed: {}",
         h.sheet()
     );
+}
+
+/// What still passes the kind check: the person's ask, and shepherd's row for a test red on
+/// several branches at once, from shepherd alone.
+#[test]
+fn a_gated_board_takes_the_persons_ci_row_and_shepherds_shared_red_row() {
+    let h = Home::new("gate-kind-pass");
+    h.gate();
     // NEGATIVE CONTROLS: shepherd's row from a session, and from another runner.
     for env in [
         vec![HAND, TRIAGE_OFF],
@@ -474,7 +482,7 @@ fn a_gated_board_refuses_an_agents_ci_test_build_deploy_and_marketing_rows_and_p
         "fix(test): parser.quoted red on several branches at once #high #size/s",
     ));
     let board = h.sheet();
-    assert_eq!(ids(&board).len(), 3, "{board}");
+    assert_eq!(ids(&board).len(), 2, "{board}");
     assert!(
         board.contains("docs the person asked for") && board.contains("parser.quoted red"),
         "{board}"
