@@ -208,3 +208,21 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(jq -rs '[.[] | select(.action == "item-moved") | "\(.item) \(.by // "-")"] | join(",")' "$NOTES_FIXTURE/log.jsonl")" \
     "fix-game fleet-dispatch-reap,fix-app -"
 }
+
+# 2026-12-31: a worker's tick (`record --here`) took no sample, so its cpu-read answered `-` and the pace
+# held an open workstation, 65% idle, on its load average (#7660 read a file no worker wrote).
+@test "a worker's own record takes the CPU sample its cpu-read is judged by" {
+  echo 'cpu  60 20 20 900 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  rm -f "$DISPATCH_CPU_SAMPLES"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" cpu-read
+  assert_output --regexp '^- '
+  "$REPO_ROOT/.local/bin/fleet-dispatch" record --here
+  [ -s "$DISPATCH_CPU_SAMPLES" ] || fail "record --here took no CPU sample"
+  # A minute on, 100 of the next 1000 jiffies busy on 4 CPUs.
+  awk -v t="$(( $(date +%s) - 60 ))" '{ $1 = t; print }' "$DISPATCH_CPU_SAMPLES" > "$DISPATCH_CPU_SAMPLES.old"
+  mv "$DISPATCH_CPU_SAMPLES.old" "$DISPATCH_CPU_SAMPLES"
+  echo 'cpu  120 40 40 1800 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" cpu-read
+  assert_success
+  assert_output --regexp '^0\.4 '
+}
