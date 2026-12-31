@@ -756,6 +756,18 @@ pub(super) fn to_agent_lane(prof: &str, project: &str, id: &str, what: &str, own
     false
 }
 
+/// Takes one hold tag (`needs/human-merge`, no `#`) off a human row, saying so when notes will not.
+pub(super) fn lift_hold(prof: &str, project: &str, id: &str, tag: &str, what: &str) -> bool {
+    if notes_both(prof, &["ptask", project, "tag", "--remove", tag, id]).is_ok() {
+        return true;
+    }
+    say(
+        sys::TOOL,
+        &format!("{what}, but notes would not take #{tag} off {id}"),
+    );
+    false
+}
+
 /// A promoted row's two records: the promote stage's step on the chain log (the pipeline; the pipeline view counts
 /// promotions there) and the activity line. A chain that filed every phase on its own row promoted nothing here.
 fn record(r: &Row, lane: &str, slug: &str, item: &NewItem) {
