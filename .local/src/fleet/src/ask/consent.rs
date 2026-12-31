@@ -30,20 +30,22 @@ pub struct Change<'a> {
 
 /// What the human reads first. A file name too long for an ask's question stays in its context alone.
 pub fn question(pr: &str, name: &str) -> String {
-    let full = format!("Merge {pr}, which changes the protected file {name}?");
+    let full = format!("{ASK_HEAD}{pr}{ASK_SEP}the protected file {name}?");
     if full.chars().count() <= QUESTION_MAX {
         full
     } else {
-        format!("Merge {pr}, which changes a protected file?")
+        format!("{ASK_HEAD}{pr}{ASK_SEP}a protected file?")
     }
 }
+
+/// The words around the PR in every question `question` writes, which pr_of reads back.
+const ASK_HEAD: &str = "Merge ";
+const ASK_SEP: &str = ", which changes ";
 
 /// The PR a question `question` wrote names; None for any other ask. The ask belongs to the change, not
 /// the item that posted it: a later lander of the same PR finds it by its words (stand_in).
 pub fn pr_of(question: &str) -> Option<&str> {
-    let (pr, _) = question
-        .strip_prefix("Merge ")?
-        .split_once(", which changes ")?;
+    let (pr, _) = question.strip_prefix(ASK_HEAD)?.split_once(ASK_SEP)?;
     (!pr.is_empty()).then_some(pr)
 }
 

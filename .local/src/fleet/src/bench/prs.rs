@@ -113,7 +113,7 @@ fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
 /// or queued, and the PRs it lands as a land step, but for those it only waits for the merge of (`awaits`). A validate item lands the PR it reviews on a pass
 /// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
 /// any other state its `review_pr:` owns nothing, since nobody will run it.
-fn item_refs(i: &Value) -> Vec<String> {
+pub(crate) fn item_refs(i: &Value) -> Vec<String> {
     let fields: &[&str] = if live(i) {
         &["pr", "open_pr", "review_pr"]
     } else {
