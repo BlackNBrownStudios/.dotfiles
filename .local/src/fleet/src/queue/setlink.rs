@@ -511,8 +511,7 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
             "tags" if !v.trim().is_empty() => {
                 let w = world(s)?;
                 let own = gate::own_prs(&s.dir, &c.slug, &own_set).map_err(die)?;
-                let board = !env("AQ_BOARD_GATE").is_empty();
-                gate::check_tags(&w, v, Some(&c.slug), &own, board).map_err(die)?;
+                gate::check_tags(&w, v, Some(&c.slug), &own, false).map_err(die)?;
             }
             "takes" if !v.is_empty() => {
                 let r = takes::takes_resolve(&story::Real, v, false);
