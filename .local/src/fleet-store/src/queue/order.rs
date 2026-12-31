@@ -139,8 +139,8 @@ fn by_bucket(items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
 
 /// The clock and step aging reads.
 pub struct Age {
-    pub(crate) step: i64,
-    pub(crate) now: i64,
+    pub step: i64,
+    pub now: i64,
 }
 
 /// Whether `a` starts before `b` whenever each was queued: its bucket sorts first, and the class mix
