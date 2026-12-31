@@ -1123,22 +1123,9 @@ mod tests {
             .map(|(n, c)| format!(r#"{{"name":"{n}","conclusion":"{c}"}}"#))
             .collect();
         let doc = format!(r#"{{"jobs":[{}]}}"#, list.join(","));
-        let out = std::process::Command::new("jq")
-            .args([
-                "-nr",
-                "--argjson",
-                "d",
-                &doc,
-                &format!("$d | {FAILED_JOBS}"),
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap().trim_end().into()
+        let query = format!("$d | {FAILED_JOBS}");
+        let mut jq = std::process::Command::new("jq");
+        fleet_base::stdout_of(jq.args(["-nr", "--argjson", "d", &doc, &query])).unwrap()
     }
 
     #[test]
