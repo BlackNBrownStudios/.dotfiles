@@ -473,7 +473,7 @@ pub fn runner_value_in(dir: &Path, id: &str, name: &str) -> Result<String, Strin
 /// `<SO_LF_URL>/project/<SO_LF_PROJECT>/sessions/` from nightly-measure.conf; empty when either
 /// is unset. A session's page is this plus its id.
 pub fn langfuse_sessions(conf: &Path) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::paths::home_or_empty_string();
     let text = std::fs::read_to_string(conf).unwrap_or_default();
     let kv = kv(&text, &["SO_LF_URL", "SO_LF_PROJECT"], &home);
     match (kv.get("SO_LF_URL"), kv.get("SO_LF_PROJECT")) {

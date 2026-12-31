@@ -33,6 +33,9 @@ const hrefTo = (kind, id) => {
   const seg = nested ? String(id).split("/").map(encodeURIComponent).join("/") : encodeURIComponent(id);
   return slot.replace(nested ? "{/}" : "{}", () => seg);
 };
+// A board row's id, `<code>-<n>` (`ar-6518`): what a page may link as a task when the field
+// can hold other words too (a sheet need's id, an item's hold).
+const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 // An address with search words added: `?` when it has none yet, `&` after one. `view` is a query
 // string, a URLSearchParams or empty, for the page that keeps its tab's view when it opens another.
 const withQuery = (href, view) => {
@@ -433,10 +436,11 @@ const pfold = (k, summary, inner, head = false) =>
   fold(`pfold${head ? " hfold" : ""}`, summary, inner, { attrs: ` data-pf="${esc(k)}"`, open: pfoldOpen(k) });
 // Crossing the width: every drawn fold, on every tab, takes the state for the new side.
 const pfoldFit = () => document.querySelectorAll("details.pfold").forEach((d) => { d.open = pfoldOpen(d.dataset.pf); });
-// The facts (text) that have a value, as a name/value grid for a fold.
+// The facts that have a value, as a name/value grid for a fold: text, or `{ html }` a page drew
+// (a record's link).
 function facts(rows) {
   const r = rows.filter(([, v]) => v);
-  return r.length ? `<dl>${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
+  return r.length ? `<dl>${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v.html ?? esc(v)}</dd>`).join("")}</dl>` : "";
 }
 // A session's estimate from its plan phases (fleet-bench through fleet-sessions): "ETA 14:30",
 // or "overdue 2h" (how long its open phase has run) when fleet-sessions' verdict `p.overdue` is set:

@@ -58,7 +58,7 @@ pub(crate) struct Ctx {
 impl Ctx {
     fn new() -> Result<Ctx, String> {
         let local = fleet_base::checkout::local()?;
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         let dotfiles = local.parent().map(PathBuf::from).unwrap_or_default();
         Ok(Ctx {
             me: crate::hosts::this_host(),

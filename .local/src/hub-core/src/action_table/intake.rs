@@ -288,7 +288,7 @@ pub(super) fn rows() -> Vec<Def> {
     let mut rows = vec![
         view(
             ("intake", "Intake", "The outbox, the lines waiting in each project's inbox, today's intake cap, the held adds and the inbox-* runners"),
-            |_, ctx| Ok(crate::intake::render(&crate::intake::read(ctx.runner))),
+            |_, ctx| Ok(crate::intake::render(&crate::intake::read(ctx.runner, crate::intake::switches()))),
         ),
         view(
             ("intake-review", "Intake review", "Every line waiting in the outbox and the project inboxes, with the answer a triage dry run kept for it"),

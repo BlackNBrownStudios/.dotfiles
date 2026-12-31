@@ -4,11 +4,12 @@
 //! `worktree-state.sh` (P7b, ar-12270) a tree's tmux state and why it holds work, is occupied or may be
 //! reaped ([`state`]), with the queue's claim on it ([`claim`]); and from `worktree-rows.sh` (P7c, ar-12271) the picker's
 //! rows ([`rows`]), slots and locks ([`slots`]), recycling a tree ([`recycle`]) and reaching a
-//! session ([`pane`]). The bash of `wt` calls them as
+//! session ([`pane`]); and from `worktree-new.sh` (P7d, ar-12272) `wt new` itself ([`new`]). The bash of `wt` calls them as
 //! `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
 
 pub mod claim;
 pub mod merged;
+pub mod new;
 pub mod pane;
 pub mod recycle;
 pub mod repo;

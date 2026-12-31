@@ -175,7 +175,8 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
         "why" => Answer::some(s().why(a(0))),
         "runner-enabled" => {
             let conf = if a(1).is_empty() { "/dev/null" } else { a(1) };
-            Answer::text(s().runner_enabled(a(0), Path::new(conf)))
+            let s = Settings::load_or_empty(paths.clone());
+            Answer::text(s.runner_enabled(a(0), Path::new(conf)))
         }
         _ => return None,
     })
@@ -251,7 +252,9 @@ mod tests {
             a.text
         };
         assert_eq!(read(Some("NAME=x\nENABLED=no\n")), "no\n");
-        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "yes\n");
+        // as sourcing the conf sets it: a later line wins, a comment is no part of the value
+        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "no\n");
+        assert_eq!(read(Some("ENABLED=yes # note\n")), "yes\n");
         assert_eq!(read(Some("ENABLED=' no '\n")), "no\n");
         assert_eq!(read(Some("NAME=x\n")), "");
         assert_eq!(read(None), "");

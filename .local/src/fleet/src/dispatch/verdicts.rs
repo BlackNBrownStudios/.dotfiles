@@ -126,15 +126,6 @@ pub struct Stamp<'a> {
     pub call: &'a str,
 }
 
-/// jq's `.[]` where an error is nothing: an array's items, an object's values.
-fn elems(v: &Value) -> Vec<&Value> {
-    match v {
-        Value::Arr(a) => a.iter().collect(),
-        Value::Obj(kv) => kv.iter().map(|(_, x)| x).collect(),
-        _ => vec![],
-    }
-}
-
 /// The error line of `row`: `{project, owner, key, verdict: "error", reason, at, policy, line, judge_call}`.
 fn error(row: &Value, reason: &str, line: Value, s: &Stamp) -> String {
     let f = |k: &'static str| (k, row.at(k).clone());
@@ -177,7 +168,7 @@ pub fn judged(reply: &str, rows: &str, rules: &Value, caps: &Value, s: &Stamp) -
         }
     }
     let cand = |k: &str| cands.iter().find(|c| key(c) == k);
-    let (rules, caps) = (elems(rules), elems(caps));
+    let (rules, caps) = (json::each(rules), json::each(caps));
     let mut out = Vec::new();
     for v in json::values(reply) {
         match v {
@@ -185,7 +176,7 @@ pub fn judged(reply: &str, rows: &str, rules: &Value, caps: &Value, s: &Stamp) -
             Value::Obj(_) => {}
             _ => break,
         }
-        for x in elems(v.at("verdicts")) {
+        for x in json::each(v.at("verdicts")) {
             let named = ["project", "owner", "key"]
                 .iter()
                 .all(|k| matches!(x.at(k), Value::Str(_)));

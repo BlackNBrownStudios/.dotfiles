@@ -4,7 +4,7 @@
 //! rate Prometheus measures, the 24 h spend, and the loop that turns them into usage rows (usage.rs)
 //! for the report verbs (cli.rs). Every reading is cached under the probe's cache dir for its TTL.
 
-use super::accounts::{accounts_in, stdout_of, Ctx};
+use super::accounts::{accounts_in, stdout_utf8, Ctx};
 use super::base::{self, Base, RowRead};
 use super::lives;
 use super::read;
@@ -214,7 +214,7 @@ pub fn spend_of(text: &str) -> Option<Value> {
 fn claude_version() -> &'static str {
     static VER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     VER.get_or_init(|| {
-        stdout_of(
+        stdout_utf8(
             Command::new("claude")
                 .arg("--version")
                 .stderr(Stdio::null()),

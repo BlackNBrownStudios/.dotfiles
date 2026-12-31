@@ -25,6 +25,7 @@ use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use agent_core::conf::{assignments, kv, langfuse_sessions, secret};
+use agent_core::settings::{self, Settings};
 
 use crate::costs::DAY;
 use crate::display::{read, Shown};
@@ -33,6 +34,7 @@ use crate::jobs::{self, Job, State};
 use crate::table::{Row, Summary, Val, View};
 
 mod lists;
+pub mod page;
 pub mod runner;
 pub mod who;
 
@@ -53,6 +55,8 @@ const RECENT_CALLS: usize = 5;
 pub struct Paths {
     /// agentctl's runner configs, one `<name>.conf` each (agentctl's `CONFIG_DIR`).
     pub agents: PathBuf,
+    /// The settings layer whose override turns a runner on or off over its conf.
+    pub settings: settings::Paths,
     pub jobs: jobs::Paths,
     pub dispatch: PathBuf,
     /// agentctl's role files, `<role>.role` each.
@@ -71,10 +75,11 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let home = agent_core::paths::home_or_empty();
         let jobs = jobs::Paths::from_env();
         Paths {
             agents: home.join(".config/agentctl/agents"),
+            settings: layer(),
             roles: home.join(".config/agentctl/roles"),
             calls: std::env::var_os("AGENTCTL_CALLS")
                 .filter(|v| !v.is_empty())
@@ -559,7 +564,7 @@ pub fn judge_prompts(paths: &Paths, lane: &str) -> (String, Vec<String>) {
 pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
     let at = jobs::now();
     let mut errors = vec![];
-    let (confs, e) = read_confs(&paths.agents, &paths.jobs.agentctl);
+    let (confs, e) = read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
     errors.extend(e.into_iter().map(|e| format!("workers: {e}")));
     let (runs, e) = jobs::agentctl_runs(&paths.jobs, at - WEEK);
     errors.extend(e.into_iter().map(|e| format!("workers: {e}")));
@@ -573,14 +578,7 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         .filter_map(|c| Some((c.runner.clone(), read_held(&c.inbox)?)))
         .collect();
     let roles = read_roles(&paths.roles, &confs);
-    let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
-    let calls = match tail(&paths.calls, CALLS_TAIL) {
-        Ok((text, _)) => calls(&text, &lf, at),
-        Err(e) => {
-            errors.push(format!("calls: {e}"));
-            HashMap::new()
-        }
-    };
+    let calls = read_calls(paths, at, &mut errors);
     let (judge, evals, scores) = match judge_eval.and_then(|t| judges(&t)) {
         Ok(x) => x,
         Err(e) => {
@@ -592,49 +590,12 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         .iter()
         .map(|c| (c.runner.clone(), registry(c, &roles, &calls, &evals)))
         .collect();
-    // The file Costs' fleet figure reads, so a runner's dollars match there.
-    let spent = crate::fleet_cost::load(&paths.fleet_cost)
-        .inspect(|f| {
-            if f.stale(at) {
-                errors.push(format!(
-                    "cost 24h: stale, the figures are {}h old",
-                    (at - f.as_of_epoch) / 3600
-                ));
-            }
-        })
-        .map(|f| f.by_runner)
-        .unwrap_or_else(|e| {
-            errors.push(format!("cost 24h: {e}"));
-            Default::default()
-        });
+    let spent = spent_24h(paths, at, &mut errors);
     let mut workers = workers(confs, &runs, &activity, &timers, at);
     for w in &mut workers {
-        if let Some(c) = spent.get(&w.runner) {
-            w.cost_24h = c.priced();
-            w.cost_estimated = c.estimated >= 0.005;
-        }
-        // A runner no timer starts can name its own next try (inbox-triage's retry).
-        w.next = w
-            .next
-            .or_else(|| runner::status_next(&paths.jobs.agentctl, &w.runner));
-        w.registry = regs.get(&w.runner).cloned().unwrap_or_default();
-        w.score = scores.get(&w.runner).cloned();
-        if let Some((since, why)) = held.get(&w.runner) {
-            w.held_since = Some(*since);
-            w.held_why = Shown::note(why);
-        }
+        dress(w, paths, &spent, &regs, &scores, &held);
     }
-
-    let sessions = match std::fs::read_to_string(&paths.state) {
-        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-            errors.push(format!("sessions: {e}"));
-            serde_json::Value::Null
-        }),
-        Err(e) => {
-            errors.push(format!("sessions: {}: {e}", paths.state.display()));
-            serde_json::Value::Null
-        }
-    };
+    let sessions = read_sessions(paths, &mut errors);
     let who = who::build(&workers, &sessions, at);
     let unled = who::unled(&workers, &sessions);
     let mut legend = who::legend(&paths.lanes);
@@ -649,6 +610,80 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         legend,
         dispatch,
         judge,
+    }
+}
+
+/// Each runner's recent model calls from the tail of the calls log, with its Langfuse sessions.
+fn read_calls(paths: &Paths, at: i64, errors: &mut Vec<String>) -> HashMap<String, Calls> {
+    let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
+    match tail(&paths.calls, CALLS_TAIL) {
+        Ok((text, _)) => calls(&text, &lf, at),
+        Err(e) => {
+            errors.push(format!("calls: {e}"));
+            HashMap::new()
+        }
+    }
+}
+
+/// Each runner's last-24h cost from the file Costs' fleet figure reads, so a runner's dollars
+/// match there. A stale file still counts, with a note saying how old.
+fn spent_24h(
+    paths: &Paths,
+    at: i64,
+    errors: &mut Vec<String>,
+) -> BTreeMap<String, crate::fleet_cost::Cut> {
+    crate::fleet_cost::load(&paths.fleet_cost)
+        .inspect(|f| {
+            if f.stale(at) {
+                errors.push(format!(
+                    "cost 24h: stale, the figures are {}h old",
+                    (at - f.as_of_epoch) / 3600
+                ));
+            }
+        })
+        .map(|f| f.by_runner)
+        .unwrap_or_else(|e| {
+            errors.push(format!("cost 24h: {e}"));
+            Default::default()
+        })
+}
+
+/// A worker with its cost, next try, registry, judge score and hold.
+fn dress(
+    w: &mut Worker,
+    paths: &Paths,
+    spent: &BTreeMap<String, crate::fleet_cost::Cut>,
+    regs: &HashMap<String, Registry>,
+    scores: &HashMap<String, RunnerScore>,
+    held: &HashMap<String, (i64, String)>,
+) {
+    if let Some(c) = spent.get(&w.runner) {
+        w.cost_24h = c.priced();
+        w.cost_estimated = c.estimated >= 0.005;
+    }
+    // A runner no timer starts can name its own next try (inbox-triage's retry).
+    w.next = w
+        .next
+        .or_else(|| runner::status_next(&paths.jobs.agentctl, &w.runner));
+    w.registry = regs.get(&w.runner).cloned().unwrap_or_default();
+    w.score = scores.get(&w.runner).cloned();
+    if let Some((since, why)) = held.get(&w.runner) {
+        w.held_since = Some(*since);
+        w.held_why = Shown::note(why);
+    }
+}
+
+/// The sessions state file as JSON, or null with what went wrong.
+fn read_sessions(paths: &Paths, errors: &mut Vec<String>) -> serde_json::Value {
+    match std::fs::read_to_string(&paths.state) {
+        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
+            errors.push(format!("sessions: {e}"));
+            serde_json::Value::Null
+        }),
+        Err(e) => {
+            errors.push(format!("sessions: {}: {e}", paths.state.display()));
+            serde_json::Value::Null
+        }
     }
 }
 
@@ -708,15 +743,15 @@ impl Conf {
     }
 }
 
-/// One runner's conf, for the keys the tab shows.
-pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
+/// One runner's conf, for the keys the tab shows. `on` is the settings layer's answer
+/// (`Settings::runner_on`), never the conf's ENABLED line, which an override outranks.
+pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path, on: bool) -> Conf {
     let kv = kv(
         text,
         &[
             "LANE",
             "DESCRIPTION",
             "SCHEDULE",
-            "ENABLED",
             "INBOX",
             "KIND",
             "ROLE",
@@ -737,7 +772,7 @@ pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
         lane: get("LANE"),
         description: Shown::note(&get("DESCRIPTION")),
         schedule: get("SCHEDULE"),
-        enabled: get("ENABLED") != "no",
+        enabled: on,
         inbox: kv
             .get("INBOX")
             .filter(|v| !v.is_empty())
@@ -759,7 +794,7 @@ pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
 /// Each role the confs name: (ROLE_DESC, its capabilities in a few words). A role with no file
 /// says so in place of its capabilities.
 fn read_roles(dir: &Path, confs: &[Conf]) -> HashMap<String, (String, String)> {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let mut out = HashMap::new();
     for c in confs.iter().filter(|c| !c.role.is_empty()) {
         if out.contains_key(&c.role) {
@@ -911,8 +946,13 @@ pub(crate) fn calls_of(
         .collect()
 }
 
-pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
-    let home = std::env::var("HOME").unwrap_or_default();
+pub(crate) fn read_confs(
+    dir: &Path,
+    state: &Path,
+    layer: &settings::Paths,
+) -> (Vec<Conf>, Vec<String>) {
+    let home = agent_core::paths::home_or_empty_string();
+    let layer = Settings::load_or_empty(layer.clone());
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) => return (vec![], vec![format!("{}: {e}", dir.display())]),
@@ -928,11 +968,34 @@ pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
             continue;
         };
         match std::fs::read_to_string(&p) {
-            Ok(t) => out.push(parse_conf(name, &t, &home, state)),
+            Ok(t) => out.push(parse_conf(
+                name,
+                &t,
+                &home,
+                state,
+                layer.runner_on(name, &p),
+            )),
             Err(e) => errors.push(format!("{}: {e}", p.display())),
         }
     }
     (out, errors)
+}
+
+/// The settings layer this machine reads.
+pub(crate) fn layer() -> settings::Paths {
+    settings::Paths::from_env(&settings::checkout(
+        &agent_core::session::home().join(".local"),
+    ))
+}
+
+/// Runner `name`'s conf.
+fn conf_path(paths: &Paths, name: &str) -> PathBuf {
+    paths.agents.join(format!("{name}.conf"))
+}
+
+/// Whether runner `name` is on.
+fn is_on(paths: &Paths, name: &str) -> bool {
+    Settings::load_or_empty(paths.settings.clone()).runner_on(name, &conf_path(paths, name))
 }
 
 /// One activity.log line, `[<iso time>] outcome=<WORD> <detail>` (agent-proof.sh).

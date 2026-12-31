@@ -515,7 +515,7 @@ settle_item() {
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (brief.rs pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (start.rs lost_line), and a session it names that wakes with its host is told to stop
-    # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts a pick never sends the item back to (pick.rs, ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
+    # (stop_hook/git_check.rs). An OOM kill adds the host to `oom:`, the hosts a pick never sends the item back to (pick.rs, ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [ "$st" = running ] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
       reap_move "$1" queued --cause lost --if "$st" >/dev/null || return 0
@@ -794,7 +794,7 @@ reap_once() {
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
     # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
     # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting
-    # for its batch review) keeps its replay: settle_item would close it.
+    # on its review) keeps its replay: settle_item would close it.
     elif [ "$live" = 1 ] || { [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(reap_item "$slug" | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; }; then gone=1
     elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1

@@ -32,8 +32,8 @@ fn bar_pills_follow_waybar_order_and_keep_the_source_values_and_levels() {
     let sources = [
         ("Health", "4", Level::Ok),
         ("Providers", "1", Level::Red),
-        ("Needs you", "3", Level::Nodata),
         ("Inbox", flow.parts[0].value.full(), flow.parts[0].level),
+        ("Needs you", "3", Level::Nodata),
         ("Projects", "2", Level::Warn),
         ("Up next", flow.parts[2].value.full(), flow.parts[2].level),
         ("Running", flow.parts[3].value.full(), flow.parts[3].level),

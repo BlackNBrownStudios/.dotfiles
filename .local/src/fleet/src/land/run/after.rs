@@ -413,7 +413,7 @@ impl Land {
     pub(super) fn deploy_steps(&self, after: &[String]) {
         let mut waits = after.to_vec();
         let (pr, pr_ref) = (&self.c.pr, &self.c.pr_ref);
-        let text = match self.c.op("pr-view", &[], &["body", ".body"]) {
+        let text = match self.c.view("body", ".body") {
             Ok(t) => t,
             Err(e) => return eprintln!("deploy: no After deploy: step read ({} pr view: {e}); re-run agent-land {pr} to add them", self.api()),
         };
