@@ -179,8 +179,6 @@ struct Store {
     /// reads as expired and closes with no ask. A ci-failures proposal cites runs, and past the
     /// window ci-failures.py counts (3 days) they no longer say what CI does.
     windows: Windows,
-    /// Where an expiring proposal is asked.
-    ask_cmd: String,
     /// Where the mem0 verb posts, a lib that reads MEM0_BASE_URL and its key from the private overlay.
     mem0_lib: Option<String>,
 }
@@ -329,6 +327,8 @@ fn run_merged(argv: &[String]) -> (i32, String) {
 struct Lock(#[allow(dead_code)] File);
 
 /// An unread proposal is stale after this: dream's block expiry.
+/// Where an expiring proposal is asked.
+const ASK_CMD: &str = "agent-ask";
 const TTL_DAYS: &str = "30"; // limit(fact): dream's block expiry
 /// A decided record is kept this long, long enough to stop a repeat.
 const KEEP_DAYS: &str = "90"; // limit(fact): long enough to stop a repeat
@@ -344,7 +344,6 @@ impl Store {
             ttl: TTL_DAYS.to_string(),
             keep: KEEP_DAYS.to_string(),
             windows,
-            ask_cmd: crate::var_or("AGENT_PROPOSE_ASK_CMD", "agent-ask"),
             mem0_lib: crate::env_set("AGENT_PROPOSE_MEM0_LIB"),
         })
     }
@@ -609,7 +608,7 @@ impl Store {
             self.ttl,
             or_dash(r.at("why")),
         );
-        let mut cmd = Command::new(&self.ask_cmd);
+        let mut cmd = Command::new(ASK_CMD);
         for k in [
             "CLAUDE_CODE_SESSION_ID",
             "TMUX",
@@ -640,7 +639,7 @@ impl Store {
             Err(_) => (
                 false,
                 String::new(),
-                format!("env: '{}': No such file or directory\n", self.ask_cmd),
+                format!("env: '{}': No such file or directory\n", ASK_CMD),
             ),
         };
         if !ok {
@@ -742,7 +741,7 @@ impl Store {
             return Ok(0);
         }
         let ask_out = |verb: &str| -> Option<String> {
-            let mut cmd = Command::new(&self.ask_cmd);
+            let mut cmd = Command::new(ASK_CMD);
             cmd.arg(verb).arg(ask).stderr(Stdio::inherit());
             fleet_base::output(&mut cmd)
                 .ok()

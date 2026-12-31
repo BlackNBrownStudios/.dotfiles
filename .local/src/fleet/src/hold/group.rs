@@ -21,15 +21,12 @@ const PEER_SCRIPT: &str =
 /// The group verb run in this process with its output kept, so a failure says all of it on stderr.
 const GROUP: Tool = Tool::new("agent-hold", main);
 
-/// AGENT_HOLD_GROUPS, else the checkout's `.config/agent-hold/groups.conf`.
+/// The checkout's `.config/agent-hold/groups.conf`.
 fn conf() -> Option<PathBuf> {
-    match std::env::var("AGENT_HOLD_GROUPS") {
-        Ok(p) if !p.is_empty() => Some(PathBuf::from(p)),
-        _ => fleet_base::checkout::local()
-            .ok()?
-            .parent()
-            .map(|c| c.join(".config/agent-hold/groups.conf")),
-    }
+    fleet_base::checkout::local()
+        .ok()?
+        .parent()
+        .map(|c| c.join(".config/agent-hold/groups.conf"))
 }
 
 /// The resources of group `name`, none for a name that is no group.
