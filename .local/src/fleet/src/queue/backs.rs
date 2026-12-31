@@ -221,7 +221,7 @@ mod tests {
         let (now, q) = ("2026-12-30T08:00:00Z", "2026-12-30T07:59:00Z");
         let dc =
             |to: &str, tags: &str, after: &str| deferred_cause(to, "", tags, q, now, after, ask);
-        assert_eq!(dc("queued", "at:2099-12-31T09:00", "ucp-5030"), "deferred");
+        assert_eq!(dc("queued", "at/2099-12-31/0900", "ucp-5030"), "deferred");
         assert_eq!(dc("review", "", "ucp-5030"), "");
         assert_eq!(dc("queued", "", ""), "");
         std::fs::remove_file(&f).unwrap();
