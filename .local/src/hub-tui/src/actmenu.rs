@@ -311,16 +311,7 @@ impl Menu {
     /// The menu as lines: its head, then each entry, then the field being typed or the confirm,
     /// then why the last Enter did nothing.
     pub fn lines(&self, p: Palette, w: usize) -> Vec<Line<'static>> {
-        let choosing = |at: usize| {
-            let f = self.selected().and_then(|e| e.fields.get(at));
-            f.is_some_and(|f| !f.choices.is_empty())
-        };
-        let hint = match self.step {
-            Step::Pick => "j/k pick  Enter takes  Esc closes",
-            Step::Type(at) if choosing(at) => "Left/Right choose  Enter next  Esc back",
-            Step::Type(_) => "Enter next  Esc back",
-            Step::Sure(_) => "y/Enter yes  n/Esc no",
-        };
+        let hint = self.hint();
         let mut out = vec![clip_line(
             Line::from(vec![
                 Span::styled(format!("ACTIONS {}", self.title), p.head()),
@@ -348,28 +339,57 @@ impl Menu {
         }
         if let (Some(e), Step::Type(at)) = (self.selected(), self.step) {
             if let Some(f) = e.fields.get(at) {
-                let opt = if f.required { "" } else { " (optional)" };
-                let v = if f.choices.is_empty() {
-                    format!("{}_", f.value)
-                } else {
-                    format!("< {} >", f.value)
-                };
-                out.push(clip_line(
-                    Line::styled(format!("  {}{opt}: {v}", f.ask), p.head()),
-                    w,
-                ));
+                out.push(clip_line(Line::styled(f.shown(), p.head()), w));
             }
         }
         if let (Some(e), Step::Sure(second)) = (self.selected(), self.step) {
             let sure = if second { "Sure? " } else { "" };
-            let ask = (e.ask.clone())
-                .unwrap_or_else(|| format!("{}? This will {}.", e.label, e.describe));
-            out.push(clip_line(Line::styled(format!("{sure}{ask}"), p.warn()), w));
+            out.push(clip_line(
+                Line::styled(format!("{sure}{}", e.asked()), p.warn()),
+                w,
+            ));
         }
         if let Some(n) = &self.note {
             out.push(clip_line(Line::styled(n.clone(), p.bad()), w));
         }
         out
+    }
+}
+
+impl Menu {
+    /// The keys the step takes, drawn after the title.
+    fn hint(&self) -> &'static str {
+        let choosing = |at: usize| {
+            let f = self.selected().and_then(|e| e.fields.get(at));
+            f.is_some_and(|f| !f.choices.is_empty())
+        };
+        match self.step {
+            Step::Pick => "j/k pick  Enter takes  Esc closes",
+            Step::Type(at) if choosing(at) => "Left/Right choose  Enter next  Esc back",
+            Step::Type(_) => "Enter next  Esc back",
+            Step::Sure(_) => "y/Enter yes  n/Esc no",
+        }
+    }
+}
+
+impl Field {
+    /// The field as its line: its ask, then the value typed or the choice between `<` `>`.
+    fn shown(&self) -> String {
+        let opt = if self.required { "" } else { " (optional)" };
+        let v = if self.choices.is_empty() {
+            format!("{}_", self.value)
+        } else {
+            format!("< {} >", self.value)
+        };
+        format!("  {}{opt}: {v}", self.ask)
+    }
+}
+
+impl Entry {
+    /// The confirm's words: the entry's own, else its label and what it will do.
+    fn asked(&self) -> String {
+        (self.ask.clone())
+            .unwrap_or_else(|| format!("{}? This will {}.", self.label, self.describe))
     }
 }
 

@@ -423,6 +423,36 @@ fn a_session_link_opens_by_its_target_or_its_queue_item() {
 }
 
 #[test]
+fn a_session_key_opens_its_menu_at_the_confirm_the_action_table_asks() {
+    let mut a = app(Tab::Sessions);
+    a.controls.set(crate::controls::tests::fixture());
+    a.handle(key('x'));
+    let s = screen(&mut a, 140, 30);
+    assert!(
+        s.contains("session lab/dotfiles-agent-3:2")
+            && s.contains("Stop session? This will type /exit and close its tmux window."),
+        "{s}"
+    );
+    assert!(
+        s.lines().last().unwrap().contains(crate::actmenu::HINT),
+        "{s}"
+    );
+    // One y runs nothing: the action table says a stop asks twice.
+    a.handle(key('y'));
+    assert!(a.controls.running.is_none());
+    assert!(screen(&mut a, 140, 30).contains("Sure? Stop session?"));
+    // Tab is the menu's while it is open, not the next page.
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Tab))));
+    assert_eq!(a.tab, Tab::Sessions);
+    for _ in 0..2 {
+        a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
+    }
+    assert!(a.controls.menu.is_none());
+    assert!(a.controls.running.is_none());
+    assert!(!screen(&mut a, 140, 30).contains("Stop session?"));
+}
+
+#[test]
 fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
     let mut a = app(Tab::Sessions);
     a.controls.set(crate::controls::tests::fixture());
@@ -479,31 +509,6 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
     );
     assert!(!s.contains("CHANGES"), "the changes are Log's: {s}");
     assert!(!s.contains("ASKS ("), "the asks are Home's: {s}");
-
-    a.handle(key('x'));
-    let s = screen(&mut a, 140, 30);
-    assert!(
-        s.contains("session lab/dotfiles-agent-3:2")
-            && s.contains("Stop session? This will type /exit and close its tmux window."),
-        "{s}"
-    );
-    assert!(
-        s.lines().last().unwrap().contains(crate::actmenu::HINT),
-        "{s}"
-    );
-    // One y runs nothing: the action table says a stop asks twice.
-    a.handle(key('y'));
-    assert!(a.controls.running.is_none());
-    assert!(screen(&mut a, 140, 30).contains("Sure? Stop session?"));
-    // Tab is the menu's while it is open, not the next page.
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Tab))));
-    assert_eq!(a.tab, Tab::Sessions);
-    for _ in 0..2 {
-        a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
-    }
-    assert!(a.controls.menu.is_none());
-    assert!(a.controls.running.is_none());
-    assert!(!screen(&mut a, 140, 30).contains("Stop session?"));
 
     // A row fleet-sessions has but no live session here offers nothing.
     a.handle(key('j'));
