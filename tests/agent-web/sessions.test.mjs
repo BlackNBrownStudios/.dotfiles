@@ -137,7 +137,7 @@ test("a dangerous row asks twice, and a bar posts only its row's params with wha
       ["/api/action/runners-reload", JSON.stringify({ confirm: true })],
       ["/api/action/shepherd-skip", JSON.stringify({ confirm: true, line: "stalled: lab/x:1", why: "waits on CI" })],
     ]);
-    assert.match(run(`abInner("due:l")`), /Skip: done\.\nok/);
+    assert.match(run(`abInner("due:l")`), /Skip: done\.<\/div><pre class="joblog">ok<\/pre>/);
   } finally { delete ctx.CSS; }
 });
 
@@ -790,7 +790,7 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
     await tick();
     assert.deepEqual(plain(run("__posted")), [["/api/action/spin-down", { confirm: true, reason: "kernel upgrade" }]]);
     html = boxes["ov-sessions"].innerHTML;
-    assert.match(html, /Spin down: done\.\ndispatch held/);
+    assert.match(html, /Spin down: done\.<\/div><pre class="joblog">dispatch held<\/pre>/);
     assert.match(html, /title="down since 10:00">Spun down for a reboot<\/span>/, "the header reads the status again");
     assert.match(html, /data-abn="spin-up"/);
   } finally { delete ctx.CSS; }
