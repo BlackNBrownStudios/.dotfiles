@@ -18,7 +18,7 @@
 // unless the big project page reports it.
 // The nav check (web-kit's <kb-shell>): at phone width the menu button shows, the list is hidden,
 // a tap opens every group and tab, Escape closes it; at a desktop width the sidebar shows.
-// The one-menu check (web-kit README, Site switcher): a host's page (assets::index_for, the ops site of the test
+// The one-menu check (web-kit CONTRACT.md, Site switcher): a host's page (assets::index_for, the ops site of the test
 // list) has one nav and one button on the bar at phone and desk width; the switcher's four sites come first in the
 // open menu and the sidebar, Ops marked, and the bar names the open tab. --control injects a second menu (a
 // `.kb-apps` block, the dropdown this replaced) and fails unless the check reports it.
