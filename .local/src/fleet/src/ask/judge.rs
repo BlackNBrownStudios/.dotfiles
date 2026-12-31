@@ -127,7 +127,11 @@ pub fn verdict_text(env: &Env, a: &Ask) -> String {
 
 /// The verdict's keys, saved to `<file>.first` before a second judge pass replaces them.
 pub fn verdict_save(env: &Env, file: &Path) {
-    let _ = std::fs::write(first_of(file), verdict_text(env, &env.ask(file)));
+    let first = first_of(file);
+    agent_core::files::report_write(
+        &first,
+        std::fs::write(&first, verdict_text(env, &env.ask(file))),
+    );
 }
 
 /// Replace the ask's verdict with `saved`, lines as `verdict_text` writes them.

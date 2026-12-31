@@ -336,6 +336,7 @@ fn filter(plan: &Path, o: &Opts, rx: mpsc::Receiver<String>) -> Result<i32, Fail
             let floor = if last.is_empty() { &o.since } else { &last };
             if ts.as_str() > floor.as_str() {
                 last = ts.clone();
+                // lossy: a cursor not moved only replays the lines after the old one once
                 let _ = std::fs::write(cursor, format!("{ts}\n"));
             }
         }
@@ -526,10 +527,8 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
     // The session's plan, kept past the watch's exit (the mark below goes with it), so the Stop
     // check can tell a ticked ledger from a missing watch. Coordinate step 6 removes it.
     if let Some(sid) = &sid {
-        let _ = std::fs::write(
-            state.join(format!("session-{sid}.plan")),
-            format!("{}\n", abs.display()),
-        );
+        let at = state.join(format!("session-{sid}.plan"));
+        agent_core::files::report_write(&at, std::fs::write(&at, format!("{}\n", abs.display())));
     }
     watchable(plan, &open)?;
     let _mark = arm(&state, sid.as_deref(), &abs);
@@ -584,7 +583,8 @@ fn arm(state: &Path, sid: Option<&str>, abs: &Path) -> Mark {
         return Mark(None);
     };
     let mark = state.join(format!("session-{sid}.pid"));
-    let _ = std::fs::write(&mark, format!("{} {}\n", std::process::id(), abs.display()));
+    let body = format!("{} {}\n", std::process::id(), abs.display());
+    agent_core::files::report_write(&mark, std::fs::write(&mark, body));
     Mark(Some(mark))
 }
 

@@ -491,7 +491,7 @@ fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     }
     let at = at.out.trim_end_matches('\n');
     if !at.is_empty() {
-        let _ = fs::write(&cursor, format!("{at}\n"));
+        agent_core::files::report_write(&cursor, fs::write(&cursor, format!("{at}\n")));
     }
     worker_wake(name, &lines);
 }
@@ -718,7 +718,10 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
     }
     let pairs = pending(&queue, &hosts);
     // Written before the launches, so a record killed mid-launch leaves them pending, not lost.
-    let _ = fs::write(&pfile, pairs.iter().map(Pair::line).collect::<String>());
+    agent_core::files::report_write(
+        &pfile,
+        fs::write(&pfile, pairs.iter().map(Pair::line).collect::<String>()),
+    );
     if fs::write(&ofile, format!("{next}\n")).is_ok() {
         let _ = fs::remove_file(&rewound);
     }
@@ -738,7 +741,7 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
         .filter_map(|(pair, rc)| retry(pair, rc))
         .map(|p| p.line())
         .collect();
-    let _ = fs::write(&pfile, kept);
+    agent_core::files::report_write(&pfile, fs::write(&pfile, kept));
 }
 
 /// The pair a start's exit leaves pending, said when it failed on a host that answered.

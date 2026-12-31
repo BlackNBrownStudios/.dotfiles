@@ -261,7 +261,7 @@ impl Ctx {
     pub fn files_read(&self) -> Result<String, String> {
         let paths = self.files()?;
         if !self.scratch.is_empty() {
-            // A list that is not kept is read again (files_kept).
+            // lossy: a list that is not kept is read again (files_kept).
             let _ = std::fs::write(self.kept(), &paths);
         }
         Ok(paths)
