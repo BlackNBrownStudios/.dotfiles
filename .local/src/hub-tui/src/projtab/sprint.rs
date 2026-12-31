@@ -187,7 +187,8 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
         }
         Some(Ok(pg)) => pg,
     };
-    for l in &pg.head {
+    let dates = pg.head.iter().take(1);
+    for l in dates.chain([&pg.counts_line]).chain(pg.head.iter().skip(1)) {
         out.extend(wrapped("  ", l.full(), Default::default(), p, w));
     }
     for e in &pg.errors {

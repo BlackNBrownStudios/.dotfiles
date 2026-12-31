@@ -189,7 +189,7 @@ test("with a project open every card is read, and an answer for a list no longer
 });
 
 const page = {
-  project: "demo", flow_line: shown("note", "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0"),
+  project: "demo", flow: { ideas: 3, briefs: 1, plans: 1, epics: 2, rows: 5, landed: 1, verified: 0 },
   need_count: 5,
   need_groups: [
     { kind: "verify", says: shown("note", "1 epic landed with no live proof"), items: [shown("note", "verify: Saves (4 of 4 rows landed, no live proof)")] },
@@ -222,19 +222,25 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
   const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: shown("next", "web") } }];
   const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
-  const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
+  const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", versions: [{ version: "v0.2.0 <b>", epics: 2, done_weight: 5, total_weight: 20 }] });
   let { head, pane } = draw(list([c]), "bnb/demo");
   assert.match(head, /<span class="ctitle">demo<\/span><span class="cchip state ok">On track<\/span><span class="cchip ">alpha<\/span>/, "the state pill leads the chips");
-  assert.match(head, /<div class="pgoal">ship the menu<\/div><div class="cline">epics: v0\.2\.0: 2 open epics, 5 of 20 points done &lt;b&gt;<\/div><\/div>/, "one line per version, escaped");
+  assert.match(head, /<div class="pgoal">ship the menu<\/div><div class="kb-tiles roomy"><div class="kb-tile" style="--c:var\(--c-other\)"><span class="tl">v0\.2\.0 &lt;b&gt;<\/span><span class="tv">5 of 20<\/span><span class="ts1">points done, 2 open epics<\/span><\/div><\/div><\/div>/, "a tile per version, its name escaped");
   assert.match(pinOf(pane, "overview"), /Reading the page\.\.\./);
   await settle();
   ({ head, pane } = read());
   assert.match(head, /<div class="psum"><div>v0\.1\.0 window 1\/4 rows, due 11-22 \(4 days left\)<\/div><div>closed 1 in 7d, 1 in 28d<\/div><div>no target<\/div><\/div>/, "a line per fact, every number named");
-  assert.match(head, /flow: ideas 3 \| briefs 1/);
-  assert.match(head, /<div class="cline">alerts: <a class="bad" href="#alerts\?q=project:demo">2 watches, 1 firing<\/a><\/div>/);
-  // The checks line opens the app's status page, and sits between releases and alerts.
-  assert.match(head, /<div class="cline">checks: <a class="bad" href="#releases\/apps\/demo">Partial outage: api<\/a><\/div><div class="cline">alerts:/);
-  assert.match(head, /<div class="cline warn">next stage: <a href="#" data-pgo="stage">beta 4 of 12 met, 1 failing/);
+  // ui.md rule 8: every figure and state of the head is a tile. The chain's counts, in its order:
+  assert.match(head, /<span class="tl">ideas<\/span><span class="tv">3<\/span><\/div><div class="kb-tile"[^>]*><span class="tl">briefs<\/span><span class="tv">1<\/span>.*<span class="tl">verified<\/span><span class="tv">0<\/span>/s);
+  // A badge is a state tile in its level's hue, opening the page that holds it in full.
+  assert.match(head, /<a class="kb-tile" href="#alerts\?q=project:demo" title="2 watches, 1 firing" data-tone="bad"><span class="tl">alerts<\/span><span class="tv">red<\/span><span class="ts1">2 watches, 1 firing<\/span><\/a>/);
+  // The checks tile opens the app's status page, and sits between releases and alerts.
+  assert.match(head, /<a class="kb-tile" href="#releases\/apps\/demo"[^>]*><span class="tl">checks<\/span><span class="tv">red<\/span><span class="ts1">Partial outage: api<\/span><\/a><a class="kb-tile" href="#alerts/);
+  // The next stage's gate: checks met of the total, amber while one fails, opening Stage.
+  assert.match(head, /<a class="kb-tile" href="#projects\/[^"]*stage" title="beta 4 of 12 met, 1 failing, 1 human, 6 not checkable yet" data-tone="warn"><span class="tl">next stage<\/span><span class="tv">4 of 12<\/span>/);
+  // NEGATIVE CONTROL: no figure is left in a line of small text (the page's read time is a sentence).
+  const clines = (head.match(/<div class="cline[^>]*>.*?<\/div>/g) || []).filter((l) => /\d/.test(l) && !/page read/.test(l));
+  assert.deepEqual(clines, [], "a figure in the head is a tile, never a .cline");
   // The strip: Overview open, its count what needs the human (1 verify, 2 plans, 2 checks), Stage's the failing checks.
   assert.match(head, /role="tablist"><button role="tab" data-ptab="overview" class="on" aria-selected="true" tabindex="0"[^>]*>Overview <span class="pill warn">5<\/span><\/button><button role="tab" data-ptab="sprint"[^>]*>Sprint<\/button><button role="tab" data-ptab="rows" class="" aria-selected="false" tabindex="-1">Board<\/button><button role="tab" data-ptab="deliverables"[^>]*>Deliverables<\/button><button role="tab" data-ptab="releases"[^>]*>Releases<\/button><button role="tab" data-ptab="changelog"[^>]*>Changelog<\/button><button role="tab" data-ptab="stage"[^>]*>Stage <span class="pill warn">1<\/span><\/button><button role="tab" data-ptab="activity"[^>]*>Activity<\/button><button role="tab" data-ptab="knowledge"[^>]*>Knowledge<\/button><\/div>$/);
   const over = pinOf(pane, "overview");
@@ -279,7 +285,11 @@ test("Knowledge draws the project's docs, notes, asks and queue, says so for a p
     asks: [{ id: "ask-1", title: shown("title", "pick one") }], queue: [{ slug: "ar-1", state: "running" }], errors: ["agent-queue list: down"] };
   const k = ctx.pKnowledge({ space: base });
   assert.match(k, /id="sec-p-space-head">Status <span class="n">2026-11-20<\/span>/);
-  assert.match(k, /<b>cadence<\/b> every 14 days promised, 16 measured over 8 cuts, due 2026-12-02 <span class="warn">\(due now\)<\/span>/);
+  assert.match(k, /<span class="tl">cadence<\/span><span class="tv">14<\/span><span class="ts1">days promised<\/span>.*<span class="tl">measured<\/span><span class="tv">16<\/span><span class="ts1">days over 8 cuts<\/span><\/div><div class="kb-tile" data-tone="warn"><span class="tl">due<\/span><span class="tv">2026-12-02<\/span><span class="ts1">due now<\/span>/s, "the cadence is tiles, the due date amber once due");
+  assert.doesNotMatch(k, /<div class="cline[^>]*>[^<]*cadence/, "no cadence figure in a line");
+  const fresh = ctx.pKnowledge({ space: { ...base, cadence: { target_days: 14, measured_days: null, cuts: 0, due_on: null, due: false } } });
+  assert.match(fresh, /<span class="tl">measured<\/span><span class="tv">-<\/span><span class="ts1">none measured yet<\/span>/);
+  assert.doesNotMatch(fresh, /<span class="tl">due<\/span>/, "no date, no due tile");
   assert.match(k, /id="sec-p-space-docs">Lab docs <span class="n">1<\/span><\/h2><div data-plist="lab"><\/div>/, "a doc list is the shared table's, in its placeholder");
   const lab = ctx.pListBody("lab", plist(["file", "title", "modified"], [{ path: "docs/briefs/a.md", title: shown("title", "A <brief>"), modified: "2026-11-01" }]));
   assert.match(lab, /<td class="wrap">docs\/briefs\/a\.md<\/td><td class="wrap">A &lt;brief&gt;<\/td><td class="muted">2026-11-01<\/td>/, "a title is escaped");
@@ -585,12 +595,16 @@ test("a sprint page's deep link splits off its version, and its By area rows nar
   const sp = JSON.parse(vm.runInContext(`JSON.stringify(pSplit("bnb/demo/sprint/v0.3.0"))`, ctx));
   assert.deepEqual(sp, { key: "bnb/demo", inner: "sprint", dept: "", sprint: "v0.3.0" });
   const area_heads = { group: "AREA", rows: "ROWS", delivered: "DELIVERED", pending: "OPEN", dropped: "DROPPED", pts: "PTS" };
-  const d = { page: { version: "v0.3.0", prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: [{ role: "note", text: "11-19 to 11-20" }, { role: "note", text: "delivered 2 of 3", full: "delivered  2 of 3" }], errors: [] },
+  const d = { page: { version: "v0.3.0", state: "closed", committed: 3, delivered: 2, open: 1, dropped: 0, interrupted: 1, prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: [{ role: "note", text: "opened 11-19 due 11-20" }, { role: "note", text: "score at the cut: 2/3", full: "score at the cut:  2/3" }], errors: [] },
     areas: [{ group: "Engine", rows: 2, pts: { role: "chip", text: "5/8" } }, { group: "Look and UI", rows: 1, pts: { role: "chip", text: "0/2" } }], area_table: sprSum(Object.keys(area_heads), 2, "group"), area_heads, table: { total: 3 }, rows: [] };
   const html = vm.runInContext(`spgHead(${JSON.stringify(d)})`, ctx);
   assert.match(html, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">previous<\/a> <span class="muted">next<\/span>/, "prev and next are links where there is a neighbour");
   assert.match(html, /<tr class="jr" data-spgroup="group:Engine"/);
-  assert.match(html, /<div class="cline">delivered  2 of 3<\/div>/, "a head line draws in full, its columns kept");
+  assert.match(html, /<div class="cline">score at the cut:  2\/3<\/div>/, "a head line draws in full, its columns kept");
+  // ui.md rule 8: the counts are tiles, the open rows carried once the window is cut.
+  assert.match(html, /<div class="kb-card"><div class="kb-tiles roomy"><div class="kb-tile"[^>]*><span class="tl">committed<\/span><span class="tv">3<\/span><\/div>.*<span class="tl">delivered<\/span><span class="tv">2<\/span>.*<span class="tl">carried<\/span><span class="tv">1<\/span>.*<span class="tl">dropped<\/span><span class="tv">0<\/span>.*<span class="tl">interrupts<\/span><span class="tv">1<\/span>/s);
+  assert.doesNotMatch(html, /<div class="cline">[^<]*delivered/, "no count in a line");
+  assert.match(vm.runInContext(`spgCounts({ state: "open", open: 4 })`, ctx), /<span class="tl">open<\/span><span class="tv">4<\/span>.*<span class="tl">dropped<\/span><span class="tv">-<\/span>/s, "an open window's rows are open; a count not sent is -");
   assert.match(html, /<td class="n">5\/8<\/td>/, "an area's points draw as their chip");
   assert.match(html, /data-spgroup="group:&quot;Look and UI&quot;"/, "a group with spaces is quoted into the query");
   assert.match(html, /<div data-tbl="sb">.*id="spg-area-q"/s, "the rollup is its own shared table, under its own prefix");
@@ -1001,7 +1015,7 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
   assert.match(legal, /^<div data-pdp="legal" hidden><div class="muted qstats">Is Legal in hand\?<\/div>/);
   assert.match(legal, /<h2 class="sec bad" id="sec-p-legal-needs">Needs you <span class="n">1<\/span><\/h2><div class="kb-card"><div class="bad">privacy policy: no privacyUrl in game.json<\/div>/);
   assert.match(legal, /id="sec-p-legal-checks">Checklist <span class="n">1 of 2<\/span><\/h2><div data-plist="checks"><\/div>/, "the checklist is the shared table's");
-  assert.match(legal, /id="sec-p-legal-numbers">Numbers <span class="n">1<\/span>.*<b>reviews<\/b> 3 store reviews.*trends in Grafana/s);
+  assert.match(legal, /id="sec-p-legal-numbers">Numbers <span class="n">1<\/span><\/h2><div class="kb-card"><div class="kb-tiles roomy"><div class="kb-tile"[^>]*><span class="tl">reviews<\/span><span class="tv">3 store reviews<\/span><\/div><\/div><div class="cline">.*trends in Grafana/s, "each number a tile, its metric the label");
   assert.match(legal, /id="sec-p-legal-pipes">Pipelines <span class="n">1<\/span><\/h2><div data-plist="pipes"><\/div>/, "the pipelines are the shared table's");
   assert.match(chip("analytics"), /^<div data-pdp="analytics"><div class="muted qstats">.*<div class="kb-card muted">Nothing\.<\/div>.*no kb_project_number series for it.*No pipeline in departments.tsv feeds Analytics\./s, "an empty department says so, section by section");
   const mk = chip("marketing");
@@ -1344,19 +1358,19 @@ test("an opened project's head shows its state pill and its merged PRs by hour, 
   // hub_core::boards::project_hours as sent: the grid's hours, this project's counts in them.
   let head = await open({ hours: [16, 17, 18], counts: [2, 0, 1], total: 3 });
   assert.match(head, /<span class="cchip state warn">At risk<\/span>/, "the state pill");
-  assert.match(head, /<div class="cline">merged today: 3<\/div>/);
+  assert.match(head, /<span class="tl">merged today<\/span><span class="tv">3<\/span>/, "the day's merges are a tile");
   assert.match(head, /data-key="h16" data-tip="16:00 2 merged"/);
   assert.match(head, /data-key="h17" data-tip="17:00 0 merged"/);
   assert.match(head, /data-key="h18" data-tip="18:00 1 merged"/);
   assert.match(head, /data-key="h9" data-tip="09:00 0 merged"/, "an hour outside the span is a zero column");
-  // A project that merged nothing today says so, and draws no strip.
+  // A project that merged nothing today says 0, and draws no strip.
   head = await open({ hours: [], counts: [], total: 0 });
-  assert.match(head, /merged today: nothing yet/);
+  assert.match(head, /<span class="tl">merged today<\/span><span class="tv">0<\/span>/);
   assert.doesNotMatch(head, /data-key="h16"/);
   // NEGATIVE CONTROL: no day record for today reads as not read, never as nothing merged.
   head = await open(null);
-  assert.match(head, /merged today: not read/);
-  assert.doesNotMatch(head, /nothing yet/);
+  assert.match(head, /<span class="tl">merged today<\/span><span class="tv">not read<\/span>/);
+  assert.doesNotMatch(head, /data-key="h16"/);
 });
 
 // The project's Changelog tab (changelog.js, the drawing the app page shares): any version of any
