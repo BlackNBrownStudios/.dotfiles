@@ -149,7 +149,7 @@ EOF
   assert_success
   assert_output "$(printf '%s\n' 'fast 3' 'rust 2' 'notes 2')"
   run matrices "$WF" merge_group
-  assert_line 'fast 30'
+  assert_line 'fast 16'
   # Negative control: a matrix read from another job's output is named.
   sed '/^  fast:$/,/^    steps:/ s/^        shard: .*/        shard: ${{ fromJSON(needs.image.outputs.shards) }}/' "$WF" >"$BATS_TEST_TMPDIR/computed.yml"
   run matrices "$BATS_TEST_TMPDIR/computed.yml" pull_request
@@ -169,7 +169,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   local shards s
   cd "$BATS_TEST_DIRNAME/../.."
   shards=$(sed -nE "s/^        shard: .*\|\| '(.*)'\) \}\}$/\1/p" "$WF" | jq -r '.[]')
-  [ "$(grep -c . <<<"$shards")" -eq 30 ] || fail "not the 30 shards: $shards"
+  [ "$(grep -c . <<<"$shards")" -eq 16 ] || fail "not the 16 shards: $shards"
   while read -r s; do shard_files merge_group "$s"; done <<<"$shards" | sort >"$BATS_TEST_TMPDIR/dealt"
   run diff "$BATS_TEST_TMPDIR/dealt" <(git ls-files 'tests/unit/*.bats' 'tests/integ/*.bats' | sed 's#^tests/##' | sort)
   assert_success

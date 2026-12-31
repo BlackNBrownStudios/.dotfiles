@@ -528,7 +528,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/24", "unit 2/24", "unit 3/24", "unit 4/24", "unit 5/24", "unit 6/24", "unit 7/24", "unit 8/24", "unit 9/24", "unit 10/24", "unit 11/24", "unit 12/24", "unit 13/24", "unit 14/24", "unit 15/24", "unit 16/24", "unit 17/24", "unit 18/24", "unit 19/24", "unit 20/24", "unit 21/24", "unit 22/24", "unit 23/24", "unit 24/24", "integ 1/6", "integ 2/6", "integ 3/6", "integ 4/6", "integ 5/6", "integ 6/6"]') }}
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/12", "unit 2/12", "unit 3/12", "unit 4/12", "unit 5/12", "unit 6/12", "unit 7/12", "unit 8/12", "unit 9/12", "unit 10/12", "unit 11/12", "unit 12/12", "integ 1/4", "integ 2/4", "integ 3/4", "integ 4/4"]') }}
     steps:
       - &group-alive
         name: The merge group is still in the queue
