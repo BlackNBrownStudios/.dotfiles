@@ -464,6 +464,10 @@ build_key() {
   { rustc -vV 2>/dev/null; git -C "$repo" ls-tree -r "$1" -- "${paths[@]}"; } | git hash-object --stdin
 }
 
+# built_key <dir> <target dir> -> the file build_crate stamps the last build of <dir> in: one per member or crate, since
+# members share a target dir, so dropping one (ci_bins) leaves the others' builds current.
+built_key() { printf '%s/built-key.%s\n' "$2" "${1##*/}"; }
+
 # build_crate <dir> <target dir> staged|after <deadline> <key> <bins> [pkgs] -> cargo build --release of each named binary
 # (`--bin`, space-separated) in <dir>, a member or a crate of its own, with `-p` for each of [pkgs] (build_at's why), so a staged build compiles no after tool; its output on
 # stdout, once it has its turn and the slice has room (build_slot). A build whose last success was
@@ -474,7 +478,8 @@ build_key() {
 # its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
 # that gave way returns 77.
 build_crate() {
-  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin pkg rc args=() t0=$SECONDS
+  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built bin pkg rc args=() t0=$SECONDS
+  built=$(built_key "$1" "$2")
   cd "$1" || return 1
   if [ "$(cat "$built" 2>/dev/null)" = "$5 $6" ]; then
     for bin in $6; do [ -f "$2/release/$bin" ] || break; done
