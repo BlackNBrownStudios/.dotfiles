@@ -13,18 +13,11 @@ const RUNNERS_PRE = "r";
 const runnerName = () => pageId("sessions", "runners");
 const runnersShown = () => !st.sel && sessShows("runners");
 
-// The list's one section: its controls, errors, legend and unled line, then the runners table.
-function runnersSplit(d) {
-  const parts = d?.page?.[0]?.parts || [], i = parts.findIndex((p) => p.kind === "table");
-  return i < 0 ? { lead: parts, table: null } : { lead: parts.slice(0, i), table: parts[i] };
-}
 // A read also answers the open runner page.
 const fst = tblTab({
   tab: "sessions", id: "runners", el: "ov-runners", on: "scroll", pre: RUNNERS_PRE, api: "/api/fleet", hint: "search, or kind:lead state:failed -who:shepherd",
   shown: () => runnersShown() && !runnerName(),
-  table: (t) => { const x = runnersSplit(t.data).table; return x && viewSummary(x); },
-  head: (t) => { const s = runnersSplit(t.data); return viewParts(s.lead) + (s.table ? viewTableHead(s.table) : ""); },
-  body: (t) => { const x = runnersSplit(t.data).table; return x ? viewRows(x) : ""; },
+  ...viewFirstTab(),
   after: () => { if (runnerName()) renderRunners(); },
 });
 

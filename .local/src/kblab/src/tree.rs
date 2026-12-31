@@ -596,7 +596,11 @@ mod tests {
         ("day-log", &["../fleet/src/day_log/verbs.rs"]),
         (
             "notes",
-            &["../notes-cli/src/main.rs", "../notes-cli/src/outbox_cmd.rs"],
+            &[
+                "../notes-cli/src/cli.rs",
+                "../notes-cli/src/ingest_cmd.rs",
+                "../notes-cli/src/outbox_cmd.rs",
+            ],
         ),
         ("ticket", &[]),
         ("work-update", &["../../bin/work-update"]),

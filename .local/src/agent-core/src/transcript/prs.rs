@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::read::{content_blocks, text_of};
-use super::time_use::{past_wrapper, unquoted, COMMAND_STARTS};
+use super::time_use::shell::{past_wrapper, unquoted, COMMAND_STARTS};
 use crate::paths::{self, JSONL};
 
 /// One claimed PR. A GitHub repo is `owner/repo`; a Forgejo one is `host/owner/repo`, told by its URL
@@ -530,7 +530,7 @@ fn owner_repo_number<'a>(
 
 /// The PRs a `gh pr view|comment` in command `c` names, as (repo, number): its first argument after the
 /// flags, a number or a /pull/N URL, the repo from -R or the URL, lower-cased ("" when neither names one).
-/// A command starts where time_use.rs `runs` says one does, past the same wrappers.
+/// A command starts where time_use/shell.rs `runs` says one does, past the same wrappers.
 fn looked_at(c: &str) -> Vec<(String, u64)> {
     let u = unquoted(c);
     let s = u.as_str();

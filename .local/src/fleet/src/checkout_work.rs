@@ -927,7 +927,7 @@ fn holds_a_file(dir: &Path) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sessions::git::tests::sh;
+    use agent_core::git_fixture::git;
     use fleet_base::test_util::Scratch;
     use std::time::SystemTime;
 
@@ -936,17 +936,17 @@ mod tests {
     fn branch_ahead(s: &Scratch) -> PathBuf {
         let wt = s.0.join("wt");
         std::fs::create_dir_all(&wt).unwrap();
-        sh(&wt, &["init", "-q", "-b", "main"]);
-        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
-        sh(&wt, &["checkout", "-q", "-b", "feat"]);
+        git(&wt, &["init", "-q", "-b", "main"]);
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&wt, &["checkout", "-q", "-b", "feat"]);
         std::fs::write(wt.join("a"), "a\n").unwrap();
-        sh(&wt, &["add", "a"]);
-        sh(&wt, &["commit", "-q", "-m", "a"]);
-        sh(&wt, &["checkout", "-q", "main"]);
+        git(&wt, &["add", "a"]);
+        git(&wt, &["commit", "-q", "-m", "a"]);
+        git(&wt, &["checkout", "-q", "main"]);
         std::fs::write(wt.join("b"), "b\n").unwrap();
-        sh(&wt, &["add", "b"]);
-        sh(&wt, &["commit", "-q", "-m", "b"]);
-        sh(&wt, &["checkout", "-q", "feat"]);
+        git(&wt, &["add", "b"]);
+        git(&wt, &["commit", "-q", "-m", "b"]);
+        git(&wt, &["checkout", "-q", "feat"]);
         wt
     }
 
@@ -974,8 +974,8 @@ mod tests {
         assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["planted"]);
         // NEGATIVE CONTROL: a new HEAD is a new key, so the walk runs again and is kept anew.
         std::fs::write(wt.join("c"), "c\n").unwrap();
-        sh(&wt, &["add", "c"]);
-        sh(&wt, &["commit", "-q", "-m", "c"]);
+        git(&wt, &["add", "c"]);
+        git(&wt, &["commit", "-q", "-m", "c"]);
         assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["a", "c"]);
         assert_eq!(kept_files(&kept).len(), 2);
     }
@@ -1004,11 +1004,11 @@ mod tests {
         let s = Scratch::new("ahead-broken");
         let (wt, kept) = (branch_ahead(&s), s.0.join("kept"));
         // main adds its own `a`, so the walk reads main's blob in `log -p`; that blob is then lost.
-        sh(&wt, &["checkout", "-q", "main"]);
+        git(&wt, &["checkout", "-q", "main"]);
         std::fs::write(wt.join("a"), "m\n").unwrap();
-        sh(&wt, &["add", "a"]);
-        sh(&wt, &["commit", "-q", "-m", "m"]);
-        sh(&wt, &["checkout", "-q", "feat"]);
+        git(&wt, &["add", "a"]);
+        git(&wt, &["commit", "-q", "-m", "m"]);
+        git(&wt, &["checkout", "-q", "feat"]);
         let dir = wt.to_str().unwrap();
         let blob = out(dir, &["rev-parse", "main:a"]).unwrap();
         let gd = out(dir, &["rev-parse", "--absolute-git-dir"]).unwrap();
