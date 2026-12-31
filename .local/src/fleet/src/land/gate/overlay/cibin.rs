@@ -1,7 +1,7 @@
 //! One download of a CI run's fleet-bin a machine, shared by every overlay gate that lands on it. Why: three landings of
 //! one run each downloaded its 217 MB fleet-bin at once on 2026-12-31, and each hit the 120 s guard (#7955, ar-13078).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 /// The directory under the gate's root that keeps one fleet-bin a run, outside the `overlay.*` entries `sweep` removes.
@@ -30,9 +30,10 @@ pub fn fetch(
         let part = dir.join(format!("{id}.part.{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&part);
         std::fs::create_dir_all(&part).map_err(|e| format!("making {}: {e}", part.display()))?;
-        if let Err(e) = download(&part)
-            .and_then(|()| std::fs::rename(&part, &kept).map_err(|e| format!("keeping it: {e}")))
-        {
+        // A real move: the whole download becomes the kept copy at once, so no gate links a half-written one.
+        #[allow(clippy::disallowed_methods)]
+        let keep = |()| std::fs::rename(&part, &kept).map_err(|e| format!("keeping it: {e}"));
+        if let Err(e) = download(&part).and_then(keep) {
             let _ = std::fs::remove_dir_all(&part);
             return Err(e);
         }
