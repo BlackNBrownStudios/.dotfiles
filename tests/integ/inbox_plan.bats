@@ -174,6 +174,20 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   refute_output --partial '"action":"planned"'
 }
 
+@test "a session's line that leaves the Inbox while the model refuses it as needs info is not refused or failed (ar-12303)" {
+  sheet '' '- the menu lags #from/ar-1\n'
+  leave 'the menu' agent
+  answer '{"goal": "", "checks": [], "refuse": "no fault named"}'
+  mv "$SANDBOX/bin/model-stub" "$SANDBOX/bin/model-stub-real"
+  printf '#!/usr/bin/env bash\nnotes ptask scratch inbox drop --why "taken by another writer" -- "the menu" >/dev/null || exit 9\nexec model-stub-real "$@"\n' >"$SANDBOX/bin/model-stub"
+  chmod +x "$SANDBOX/bin/model-stub"
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'left the Inbox while it was planned, not refused: the menu lags'
+  run record
+  refute_output --partial '"action":"refused"'
+}
+
 # gated <stderr>: a notes whose `file` exits 6 (the board held it) saying <stderr>.
 gated() {
   rm -f "$SANDBOX/bin/notes"

@@ -1025,7 +1025,7 @@ fn a_dropped_inbox_line_leaves_is_recorded_with_its_why_and_restores() {
         ("dropped", Some("model: a note to self"))
     );
     // a line that is not there drops nothing (negative control)
-    assert_eq!(drop().unwrap(), 1);
+    assert_eq!(drop().unwrap(), EXIT_NO_LINE);
     assert_eq!(inbox_restore(&v.p, &v.log, "scratch", &pick).unwrap(), 0);
     let s = v.read();
     assert_eq!(
