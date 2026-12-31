@@ -373,7 +373,7 @@ pub struct Activity<'a> {
     pub edit_re: &'a str,
 }
 
-/// The ACTIVITY cell (nc-41), first match wins: parked; testing; building (a Unity authoring run);
+/// The ACTIVITY cell (nc-41), first match wins: parked; gone (its pane gone, its window another session's); testing; building (a Unity authoring run);
 /// editing (busy, its last tool call an edit); `waiting on <workflow> <N>m` (the oldest run on its
 /// head still open in the run ledger, N since it was queued, `+K` for the others); `red on
 /// <workflow>[, ...]` (the red streaks of its head's runs); gating; else the status word. CI is read
@@ -381,6 +381,7 @@ pub struct Activity<'a> {
 pub fn activity(p: &Pass, a: &Activity) -> String {
     match (a.status, a.job) {
         ("parked", _) => return "parked".into(),
+        ("gone", _) => return "gone".into(),
         (_, "test") => return "testing".into(),
         (_, "build") => return "building".into(),
         _ => {}
