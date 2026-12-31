@@ -152,7 +152,10 @@ fn an_epic_new_filed_on_the_overlap_projects_board_is_ledgered_there() {
     )
     .unwrap();
     let text = PROPOSAL.replace("ag-1 and ag-2", "ot-1 and ot-2");
-    assert_eq!(plan_project(&text, &reg).as_deref(), Some("other"));
+    assert_eq!(
+        plan_project(&text, &reg, &|_| None).as_deref(),
+        Some("other")
+    );
     let t = T::new(&text);
     let notes = Fake::new(&[("ptask", 0, &FILED.replace("ag-9", "ot-9"))]);
     let who = Caller::parse(HUMAN);

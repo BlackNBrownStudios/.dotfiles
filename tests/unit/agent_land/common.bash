@@ -134,7 +134,6 @@ EOF
   # review gate's item-tier read: a silent stub is no tier, where a missing one reads as tier 3.
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_START=0
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   # validate gate reads the repo's ask policy and a sandbox ask store (judge.rs work_level).
   export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md" AGENT_ASK_ROOT="$SANDBOX/asks"
   unset CLAUDE_CODE_SESSION_ID

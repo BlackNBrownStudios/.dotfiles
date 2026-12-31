@@ -72,7 +72,7 @@ describe("note_created handler", () => {
     chmodSync(join(dir, "notes"), 0o755);
     const saved = { PATH: process.env.PATH, HOME: process.env.HOME };
     process.env.PATH = `${dir}:${saved.PATH}`;
-    process.env.HOME = dir; // no project-name.sh here, so bare #task cannot resolve a board
+    process.env.HOME = dir; // no project-map.json here, so bare #task cannot resolve a board
     const toasts: string[] = [];
     let handler: any;
     const mod = await import("../../.config/hunk/extensions/task-tag.ts");

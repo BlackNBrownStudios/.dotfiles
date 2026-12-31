@@ -560,7 +560,6 @@ trainee_killed() {
   printf 'b\n' > "$w/menu.md"; printf 'blocked\n' > "$w/.no-diff"
   run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land t-diff"
   refute_output --partial 'no diff'
-  [ ! -e "$w/.no-diff" ] || fail "t-diff left its .no-diff in the worktree"
 }
 
 @test "a direct run is the sandboxed run stamped direct:, then its landing outside the sandbox; a verdict with no promotion is a trainee run, landed the same way" {

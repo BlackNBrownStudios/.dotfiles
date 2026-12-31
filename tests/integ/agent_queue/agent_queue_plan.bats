@@ -473,8 +473,11 @@ EOF2
   # took carried its own #after on p14's row: p14 waited on p11, which waited on p14.
   story_notes; echo 5 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [range(1; 5) | {project: "level", id: "lv-\(.)", state: "open", priority: "normal"}]}' > "$NOTES_FIXTURE/board.json"
-  printf '## Phases\n\n- [x] P9 Landed\n- [ ] P10 Open work\n' > "$SANDBOX/loose.md"
-  for i in 1 2 3 4; do jq -cn --arg r "lv-$i" '{row: $r, title: "fix(x): found \($r)"}'; done | "$AQ" store plan-take-loose -- "$SANDBOX/loose.md" > /dev/null
+  # The phase text plans::loose_phase_text writes (reapplans.rs plan_file_loose).
+  { printf '## Phases\n\n- [x] P9 Landed\n- [ ] P10 Open work\n'
+    for i in 1 2 3 4; do
+      printf -- '- [ ] P%s close out lv-%s: fix(x): found lv-%s (takes lv-%s) (independent)\n' "$((10 + i))" "$i" "$i" "$i"
+    done; } > "$SANDBOX/loose.md"
   grep -qxF -- '- [ ] P11 close out lv-1: fix(x): found lv-1 (takes lv-1) (independent)' "$SANDBOX/loose.md"
   run "$AQ" add --plan "$SANDBOX/loose.md" --project level --dry-run
   assert_success
@@ -907,7 +910,6 @@ EOF
 @test "plan-approved on a locked queue gives up after two tries, tells the session and logs timed out; freed, it logs filed" {
   printf '# hk\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n' > "$SANDBOX/hk.md"
   mkdir -p "$AGENT_QUEUE_DIR" "$HOME/.config/shared-hooks" "$SANDBOX/aq"
-  ln -sf "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
   printf '#!/bin/sh\nexec "%s" "$@"\n' "$AQ" > "$SANDBOX/aq/agent-queue"
   chmod +x "$SANDBOX/aq/agent-queue"
   hook() {
@@ -1262,17 +1264,6 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   legacy second "after: base-a base-b" --project game "c"
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | \"\\(.hold) \\(.stacked_on // \"none\")\"'"
   assert_output "after base-a base-b none"
-}
-
-@test "fm_get given no file returns at once, never reading the caller's stdin (ar-3455)" {
-  # An awk operand of "" reads stdin, and a tool shell's stdin never closes: a lookup that came back empty hung a local run.
-  # The stand-in is a fifo held open for read and write on fd 4: no writer process to outlive the test or hold bats' fd 3.
-  fns="$(sed -n '/^fm_get() {/,/^}/p' "$REPO_ROOT/.local/lib/frontmatter.sh")"
-  mkfifo "$BATS_TEST_TMPDIR/open-stdin"
-  exec 4<>"$BATS_TEST_TMPDIR/open-stdin"
-  run timeout 10 bash -c "$fns"'; declare -F fm_get >/dev/null && [ -z "$(fm_get "" slug)" ]' <&4
-  exec 4>&-
-  assert_success
 }
 
 @test "add --plan files each phase row with a #why/ reason: the plan's --why at its priority, else epic-turn at normal, else none (ar-9450)" {

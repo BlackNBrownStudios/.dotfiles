@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch, the pass's one read of the runnable queue (pass_queue, ar-10502): it is read once a pass, again
+# fleet-dispatch, the pass's one read of the runnable queue (passreads.rs pass_queue, ar-10502): it is read once a pass, again
 # only once a start or a promote changed it, and a read that fails is said by every reader, never taken for an empty queue.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
@@ -14,50 +14,14 @@ queue_wrap() {
   [ -e "$real" ] || cp -P "$SANDBOX/bin/agent-queue" "$real"
   stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' queued,held '* ]]; then echo list >> '$NOTES_FIXTURE/list.calls'; [ $1 = 0 ] || { echo 'agent-queue: the queue is locked by another writer' >&2; exit 1; }; fi; exec '$real' \"\$@\""
 }
-list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
 
-@test "pass_queue: one read serves the pass until a start drops it, and a failed read leaves nothing cached" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug fix-menu --priority high --tags requested "Fix the menu" >/dev/null
-  queue_wrap 0
-  unset NEXT_QUEUED
-  queued_items >/dev/null
-  assert_equal "$(queued_items | grep -c .)" 1
-  assert_equal "$(list_calls)" 1
-  # A start drops the read (start_round_one): the next reader reads the queue again.
-  unset NEXT_QUEUED
-  assert_equal "$(queued_items | grep -c .)" 1
-  pass_queue
-  assert_equal "$(list_calls)" 3
-  # A read that fails drops the cache, so no later reader takes the old read or an empty one for the queue.
-  queue_wrap 1
-  unset NEXT_QUEUED
-  run pass_queue
-  assert_failure
-  run queued_items
-  assert_failure
-  assert_output --partial 'runnable: agent-queue list failed'
-}
-
-@test "head_skip and headroom say a failed queue read, never an empty queue" {
+@test "headroom says a failed queue read, never an empty queue" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   queue_wrap 1
-  unset NEXT_QUEUED
-  run head_skip state
-  assert_failure
-  assert_output --partial "head_skip: the queue's runnable items could not be read, so no item is marked held on state"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live --json
   assert_failure
   assert_output --partial "headroom: the queue's runnable items could not be read"
-}
-
-@test "head_skip: a hold stamp it cannot write is no failed queue read" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug fix-menu --priority high "Fix the menu" >/dev/null
-  item_skip() { return 1; }
-  run head_skip units
-  assert_success
 }
 
 @test "a pass whose queue read fails ends FAILED and starts nothing; with the read back, it starts the item" {
@@ -75,6 +39,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   [ -n "$(qitem running fix-menu)" ] || fail "fix-menu did not start once the queue read worked"
 }
 
+# P239d: the trainee floor's failed queue read went with the floor: P238b (767cf29f31) starts no trainee past a full fleet (pass.rs "No trainee floor"), and #7841 deletes the trainee path.
 @test "runnable: a pass's active snapshot (ACTIVE_SNAP) is read as the active items, not as a closed descriptor" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-menu --priority high --tags requested "Fix the menu" >/dev/null
