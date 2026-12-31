@@ -9,8 +9,8 @@
 # because a session needs no lease. Then it checks, on the taker, that the lease is held, a dispatch pass
 # ran, the agents Endpoints name the taker, and a page leaves it. Then it pins the lease back here. Any exit
 # after the first pin pins it back, so a failed drill never leaves the lease away from its home.
-# --dry-run runs the preconditions only. A run that moves the lease writes each line, timestamped, to
-# ~/.agent/evidence/fleet-failover-drill-<holder>-<stamp>.txt, which the store carries to every peer.
+# --dry-run runs the preconditions only. A run that moves the lease writes each line, timestamped, to the
+# drills store as fleet-failover-<holder>-<stamp>.txt, which store-sync carries to every peer.
 #
 # Preconditions, each a refusal: not an agent session; this machine holds the lease; the taker (default:
 # the first other peer `fleet-node peers --names` lists) is lease-ready and in the fleet roster; no
@@ -45,11 +45,12 @@ done
 
 # shellcheck source=../lib/say.sh
 . "$here/../lib/say.sh"
-# drill_say <text> -> say it, and once the drill moves anything also append it to $evidence in the store, so any
-# peer, and a session that cannot run the drill, reads how the last one went (ar-12667).
+# shellcheck source=../lib/agent-store.sh
+. "$here/../lib/agent-store.sh"
+# drill_say <text> -> say it, and once the drill moves anything append it to $evidence in the drills
+# store too, so any peer, and a session that cannot run the drill, reads how the last one went (ar-12667).
 drill_say() { say "$@"; [ -z "$evidence" ] || printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$evidence"; }
-fail() { drill_say "FAIL: $*"; exit 1; }
-pass() { drill_say "PASS: $*"; }
+fail() { drill_say "FAIL: $*"; exit 1; }; pass() { drill_say "PASS: $*"; }
 on_taker() { fleet_host_run "$taker" "$@"; }
 # on_taker_sh '<script>' -> the script run by bash on the taker, so its $HOME is the taker's (fleet_host_run quotes each argument).
 on_taker_sh() { on_taker bash -c "$1"; }
@@ -85,7 +86,7 @@ ready=$(fleet-node peers --names) || true
 grep -qx "$taker" <<<"$ready" || fail "$taker is not lease-ready: fleet-node peers"
 fleet_host "$taker" >/dev/null || fail "$taker is not in the fleet roster, so the drill cannot reach it"
 ! pgrep -f '(^|/)agent-land [0-9]' >/dev/null || fail "an agent-land is running: wait for the landing to finish"
-[ "$dry" -eq 1 ] || { evidence="${AGENT_STORE_DIR:-$HOME/.agent}/evidence/fleet-failover-drill-$ME-$(date -u +%Y%m%d-%H%M).txt"; mkdir -p "${evidence%/*}" || evidence=''; }
+[ "$dry" -eq 1 ] || { evidence="$(store_dir drills --write)/fleet-failover-$ME-$(date -u +%Y%m%d-%H%M).txt" && mkdir -p "${evidence%/*}" || evidence=''; }
 pass "preconditions: $ME holds the lease, $taker is lease-ready"
 [ "$dry" -eq 0 ] || exit 0
 

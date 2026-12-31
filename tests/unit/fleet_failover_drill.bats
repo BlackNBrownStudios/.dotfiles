@@ -61,8 +61,8 @@ EOF
   # Two pins, there and back, and node1 holds the lease.
   assert_equal "$(cat "$SANDBOX/pins.log")" $'razer\nnode1'
   assert_equal "$(cat "$HOLDER_FILE")" node1
-  # The run's lines land in the store's evidence dir, so a session can read that the drill passed (ar-12667).
-  ev=$(ls "$AGENT_STORE_DIR"/evidence/fleet-failover-drill-node1-*.txt)
+  # The run's lines land in the drills store, so a session can read that the drill passed (ar-12667).
+  ev=$(ls "$AGENT_STORE_DIR"/drills/fleet-failover-node1-*.txt)
   run grep -c 'PASS: ' "$ev"
   assert_output 7
   grep -q 'DONE: both moves held' "$ev"
@@ -91,7 +91,7 @@ EOF
   assert_line --partial 'PASS: preconditions'
   [ ! -e "$SANDBOX/pins.log" ]
   [ ! -e "$SANDBOX/notify.log" ]
-  [ ! -d "$AGENT_STORE_DIR/evidence" ]
+  [ ! -d "$AGENT_STORE_DIR/drills" ]
 }
 
 @test "it refuses on a machine that does not hold the lease" {
