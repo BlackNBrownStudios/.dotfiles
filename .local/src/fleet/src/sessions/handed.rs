@@ -50,7 +50,10 @@ pub fn gated_row_owner(
             && r.at("id").as_str() == Some(id)
             && r.at("state").as_str() == Some("open")
             && tags.iter().map(|t| tag(&t)).any(|t| gated.is_match(&t))
-            && !tags.iter().map(|t| tag(&t)).any(|t| t == own_gate)
+            && !tags
+                .iter()
+                .map(|t| tag(&t))
+                .any(|t| t.to_lowercase() == own_gate)
     })?;
     let text = format!(
         "{}\n{}\n{item_prs}",
