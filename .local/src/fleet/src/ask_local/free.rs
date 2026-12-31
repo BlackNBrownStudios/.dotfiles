@@ -7,6 +7,7 @@
 //! trials keep the rest of the day.
 
 use crate::var;
+use agent_core::files::{self, with_suffix};
 use std::path::{Path, PathBuf};
 
 pub const ROUTE: &str = "gateway-free";
@@ -82,12 +83,7 @@ pub fn admit(ledger: &Path, now: i64, need: u64) -> Result<(), String> {
     if let Some(dir) = ledger.parent() {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(format!("{}.lock", ledger.display()))
-        .map_err(io)?;
-    lock.lock().map_err(io)?;
+    let _held = files::flock(&with_suffix(ledger, ".lock")).map_err(io)?;
     let mut booked = read(ledger);
     if let Some(why) = refusal(&booked, now, need) {
         return Err(why);
@@ -95,7 +91,5 @@ pub fn admit(ledger: &Path, now: i64, need: u64) -> Result<(), String> {
     booked.retain(|b| now - b.0 < DAY_S);
     booked.push((now, need));
     let text: String = booked.iter().map(|(t, n)| format!("{t} {n}\n")).collect();
-    let new = format!("{}.new", ledger.display());
-    std::fs::write(&new, text).map_err(io)?;
-    std::fs::rename(&new, ledger).map_err(io)
+    files::replace(ledger, text).map_err(io)
 }

@@ -79,13 +79,21 @@ fn prune(dir: &Path) {
 
 /// The steps chained behind a teardown, as one "; ..." string. The reap comes AFTER the kill:
 /// `wt reap` refuses while a session for the worktree is live, and refuses anything dirty or
-/// unpushed. The scratchpad goes after the kill too; the id sits inside a glob, so anything that is
+/// unpushed. So does the start of what this session handed off, which dispatch refuses while the
+/// session is live. The scratchpad goes after the kill too; the id sits inside a glob, so anything that is
 /// not exactly a session id schedules nothing.
 fn after_kill(worktree: &str, sid: &str, logf: &Path) -> String {
     let home = PathBuf::from(crate::var("HOME"));
     let wt = home.join(".local/bin/wt");
+    let queue = home.join(".local/bin/agent-queue");
     let logf = logf.display();
     let mut out = String::new();
+    if is_session_id(sid) && agent_core::paths::executable(&queue) {
+        out += &format!(
+            "; {} handoff-start '{sid}' >> '{logf}' 2>&1",
+            q(&queue.to_string_lossy())
+        );
+    }
     if !worktree.is_empty() && Path::new(worktree).is_dir() && agent_core::paths::executable(&wt) {
         out += &format!(
             "; {} reap --after-kill '{worktree}' >> '{logf}' 2>&1",

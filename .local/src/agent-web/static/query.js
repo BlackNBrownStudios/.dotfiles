@@ -283,7 +283,7 @@ const QUERY_READY = {
   "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],
-  "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "flow-counts", "home"],
+  "/api/opening": ["providers", "infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "flow-counts", "home"],
   "/api/home/waiting": ["home", "infra", "queue", "queue-stats", "board"],
   "/api/agents": ["agents"],
   "/api/queue/history": ["item-history"],

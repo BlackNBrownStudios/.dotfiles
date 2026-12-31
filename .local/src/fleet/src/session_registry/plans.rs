@@ -153,17 +153,7 @@ fn build(store: &Path, file: &Path) {
         .iter()
         .map(|(m, p, t)| format!("{m}\t{p}\t{t}\n"))
         .collect();
-    let tmp = dir().join(format!(".plans.{}", std::process::id()));
-    let done = std::fs::write(&tmp, text).is_ok()
-        && std::fs::File::options()
-            .write(true)
-            .open(&tmp)
-            .and_then(|f| f.set_modified(stamp))
-            .is_ok()
-        && std::fs::rename(&tmp, file).is_ok();
-    if !done {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = agent_core::files::replace_stamped(file, text.as_bytes(), stamp);
 }
 
 fn bad(msg: &str) -> i32 {
