@@ -379,7 +379,6 @@ def move($b; $a; $dir; $flat): if $b == null or $a == null or $dir == 0 then "-"
   else (if $b == 0 then (if $a == 0 then 0 else ($a | if . > 0 then 1 else -1 end) end)
         else ($a - $b) / ($b | fabs) end) as $rel
   | if ($rel | fabs) <= $flat then "flat" elif $rel * $dir > 0 then "improved" else "regressed" end end;
-def key: "\(.repo)#\(.number)";
 # finished_since($t): a queue item finished at or after $t (the local day start agent-queue list --since reads from); one with no finished stamp is in every window
 def finished_since($t): .finished == null or (.finished | epoch) >= $t;
 # the "<project>:<id>" board row a queue item works: its row, else the board: it came from

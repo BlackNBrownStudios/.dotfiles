@@ -8,7 +8,7 @@
 //! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
 
 use super::board;
-use super::items::{landed as is_landed, sids};
+use super::items::{canon, itemkey, landed as is_landed, prkeys, sids};
 use super::kpi::{round_to, Obj};
 use crate::clock::epoch;
 use crate::json::put_key as put;
@@ -115,90 +115,6 @@ impl RunTypes {
             _ => Value::Arr(vec![]),
         }
     }
-}
-
-/// The lowercase owner/repo#N a row names (a Forgejo repo also carries its host).
-fn itemkey(v: &Value) -> String {
-    let repo = v.at("repo").as_str().unwrap_or("");
-    let parts: Vec<&str> = if repo.is_empty() {
-        vec![]
-    } else {
-        repo.split('/').collect()
-    };
-    let tail = &parts[parts.len().saturating_sub(2)..];
-    format!(
-        "{}#{}",
-        tail.join("/").to_ascii_lowercase(),
-        v.at("number").text()
-    )
-}
-
-/// A lowercase owner/repo#N key under the slug its repo moved to, so a
-/// PR recorded under two slugs of a moved repo is one key (ar-9451).
-fn canon(k: &str, mv: &Value) -> String {
-    let (repo, n) = k.split_at(k.find('#').unwrap_or(k.len()));
-    let to = mv.at(repo).as_str().unwrap_or(repo);
-    format!("{}{n}", to.to_ascii_lowercase())
-}
-
-/// Every PR an item names (`pr` and `prs`, owner/repo#N or a pull URL), as
-/// lowercase owner/repo#N; a bare number names no repo, so it credits nothing.
-fn prkeys(v: &Value) -> Vec<String> {
-    let all = [v.at("pr"), v.at("prs")]
-        .iter()
-        .filter_map(|x| x.as_str())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase();
-    scan(&all)
-}
-
-/// `scan("([a-z0-9_.-]+/[a-z0-9_.-]+)(?:#|/pulls?/)([0-9]+)")` as `owner/repo#N`, leftmost and
-/// non-overlapping. A name cannot hold a `/` or `#`, so each name is its whole run.
-fn scan(t: &str) -> Vec<String> {
-    let b = t.as_bytes();
-    let class =
-        |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.' | b'-');
-    let run = |mut i: usize, f: &dyn Fn(u8) -> bool| {
-        while i < b.len() && f(b[i]) {
-            i += 1;
-        }
-        i
-    };
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let a_end = run(i, &class);
-        let hit = (|| {
-            if a_end == i || b.get(a_end) != Some(&b'/') {
-                return None;
-            }
-            let b_end = run(a_end + 1, &class);
-            if b_end == a_end + 1 {
-                return None;
-            }
-            let rest = &b[b_end..];
-            let sep = if rest.starts_with(b"#") {
-                1
-            } else if rest.starts_with(b"/pull/") {
-                6
-            } else if rest.starts_with(b"/pulls/") {
-                7
-            } else {
-                return None;
-            };
-            let d_end = run(b_end + sep, &|c| c.is_ascii_digit());
-            (d_end > b_end + sep).then_some((b_end, d_end, sep))
-        })();
-        match hit {
-            Some((b_end, d_end, sep)) => {
-                out.push(format!("{}#{}", &t[i..b_end], &t[b_end + sep..d_end]));
-                i = d_end;
-            }
-            None => i += 1,
-        }
-    }
-    out
 }
 
 fn canary(v: &Value) -> bool {
@@ -1163,35 +1079,8 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_is_scanned_from_an_owner_repo_number_or_a_pull_url() {
-        let all = |s: &str| scan(&s.to_ascii_lowercase());
-        assert_eq!(all("o/r#1 x/y#22"), ["o/r#1", "x/y#22"]);
-        assert_eq!(all("https://github.com/Own/re.po/pull/7"), ["own/re.po#7"]);
-        assert_eq!(all("o/r/pulls/9, #5, 12"), ["o/r#9"]);
-        assert_eq!(all("no/slash#"), Vec::<String>::new());
-        assert_eq!(all("github.com/o/r#3"), ["o/r#3"]);
-        assert_eq!(all("o/r#1#2"), ["o/r#1"]);
-    }
-
-    #[test]
-    fn a_pr_key_is_the_last_two_repo_parts_lowercased() {
-        assert_eq!(
-            itemkey(&v(r#"{"repo":"Host/Own/Re","number":5}"#)),
-            "own/re#5"
-        );
-        assert_eq!(itemkey(&v(r#"{"repo":"re","number":"5"}"#)), "re#5");
-        assert_eq!(itemkey(&v(r#"{"number":5}"#)), "#5");
-        let it = v(r#"{"pr":"o/r#1","prs":"https://x/O/R/pull/2 junk","slug":"s"}"#);
-        assert_eq!(prkeys(&it), ["o/r#1", "o/r#2"]);
-        assert_eq!(prkeys(&v(r#"{"pr":7,"prs":null}"#)), Vec::<String>::new());
-    }
-
-    #[test]
     fn a_pr_key_is_canon_under_the_slug_its_repo_moved_to() {
         let mv = v(r#"{"old/r":"New/R"}"#);
-        assert_eq!(canon("old/r#5", &mv), "new/r#5");
-        assert_eq!(canon("o/r#5", &mv), "o/r#5");
-        assert_eq!(canon("old/r#5", &Value::Null), "old/r#5");
         let ci = [v(r#"{"repo":"Old/R","number":5,"ci_red":1}"#)];
         assert!(ci_index(&ci, &mv).contains_key("new/r#5"));
     }

@@ -22,7 +22,8 @@
 //! by agentctl-session-outcomes, which `agent-usage budget` sums too. Each part that cannot be read
 //! is null.
 
-use super::kpi::{dash, in_win, ratio, round_to, Obj};
+use super::kpi::{dash, in_win, ratio, Obj};
+use super::vals::round2;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -240,10 +241,6 @@ fn lookup(m: &Option<Value>, k: &str) -> R<Option<f64>> {
         None | Some(Value::Null) => Ok(None),
         Some(v) => number(v, "a VictoriaMetrics value").map(Some),
     }
-}
-
-fn round2(x: f64) -> f64 {
-    round_to(x, 2).as_f64().unwrap_or(x)
 }
 
 /// A session of the window, with the source it ran on.
