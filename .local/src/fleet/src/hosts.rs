@@ -370,7 +370,7 @@ pub fn text(cfg: &Cfg) -> Option<String> {
 type Vars = HashMap<String, Yaml>;
 
 /// Python's `str()` of a YAML scalar, the form the roster's fields took when a Python script read it.
-fn py_str(y: &Yaml) -> String {
+pub(crate) fn py_str(y: &Yaml) -> String {
     match y {
         Yaml::String(s) | Yaml::Real(s) => s.clone(),
         Yaml::Integer(i) => i.to_string(),
@@ -560,11 +560,11 @@ fn list_field<'a>(v: &'a Vars, k: &str, host: &str) -> Result<&'a [Yaml], String
 }
 
 /// Every host in `group`, in inventory order, one JSON object each:
-/// `{name, dest, port, place, repos, first, harnesses, agent_cpus, local}`. `dest` is
+/// `{name, dest, port, place, repos, harnesses, agent_cpus, local}`. `dest` is
 /// `[fleet_ssh_user or ansible_user @] fleet_ssh_host or ansible_host or name`, `port` fleet_ssh_port or
 /// ansible_port or 22, `place` fleet_place (default true: false keeps placement off it), `repos` the
 /// `dest` of each fleet_repos then fleet_repos_extra entry (or the entry itself) with `~` expanded,
-/// `first` and `harnesses` fleet_first and fleet_harnesses as lists, `agent_cpus` its cpuset or "", and
+/// `harnesses` fleet_harnesses as a list, `agent_cpus` its cpuset or "", and
 /// `local` ansible_connection == local. A host's vars merge like ansible's: all's vars, then each group's
 /// on the way down, the last group to list it winning, then its host vars. Err when the text is not
 /// YAML or a field cannot be read.
@@ -612,7 +612,6 @@ pub fn parse(text: &str, group: &str) -> Result<Vec<Value>, String> {
                 ("port", Value::Num(p as f64)),
                 ("place", Value::Bool(v.get("fleet_place").is_none_or(truthy))),
                 ("repos", Value::Arr(repos)),
-                ("first", Value::Arr(aslist(v.get("fleet_first")))),
                 ("harnesses", Value::Arr(aslist(v.get("fleet_harnesses")))),
                 ("agent_cpus", Value::Str(v.get("agent_cpus").filter(|y| truthy(y)).map_or_else(String::new, py_str))),
                 ("local", Value::Bool(matches!(v.get("ansible_connection"), Some(Yaml::String(s)) if s == "local"))),
@@ -904,7 +903,6 @@ all:
           fleet_ssh_host: mini.tail
           fleet_ssh_user: agent
           fleet_ssh_port: "2222"
-          fleet_first: claude
           fleet_harnesses: [claude, codex]
         here:
           ansible_connection: local
@@ -928,12 +926,11 @@ all:
         assert_eq!(
             hs[0].to_json(),
             format!(
-                r#"{{"name":"razer-laptop","dest":"kb@192.0.2.26","port":22,"place":false,"repos":["{home}/.dotfiles","/abs/game","{home}/big"],"first":[],"harnesses":[],"agent_cpus":"","local":false}}"#
+                r#"{{"name":"razer-laptop","dest":"kb@192.0.2.26","port":22,"place":false,"repos":["{home}/.dotfiles","/abs/game","{home}/big"],"harnesses":[],"agent_cpus":"","local":false}}"#
             )
         );
         assert_eq!(hs[1].at("dest").text(), "agent@mini.tail");
         assert_eq!(hs[1].at("port").to_json(), "2222");
-        assert_eq!(hs[1].at("first").to_json(), r#"["claude"]"#);
         assert_eq!(hs[1].at("harnesses").to_json(), r#"["claude","codex"]"#);
         assert_eq!(hs[1].at("place").to_json(), "true");
         assert_eq!(hs[2].at("dest").text(), "kb@here");
@@ -943,11 +940,11 @@ all:
 
     #[test]
     fn the_last_group_to_list_a_host_wins_and_host_vars_win_over_both() {
-        let inv = "all:\n  children:\n    a:\n      vars: {ansible_user: one, fleet_first: x}\n      hosts: {h: }\n    b:\n      vars: {ansible_user: two}\n      hosts: {h: {fleet_first: y}}\n";
+        let inv = "all:\n  children:\n    a:\n      vars: {ansible_user: one, fleet_harnesses: x}\n      hosts: {h: }\n    b:\n      vars: {ansible_user: two}\n      hosts: {h: {fleet_harnesses: y}}\n";
         let hs = parse(inv, "all").unwrap();
         assert_eq!(names(&hs), ["h"]);
         assert_eq!(hs[0].at("dest").text(), "two@h");
-        assert_eq!(hs[0].at("first").to_json(), r#"["y"]"#);
+        assert_eq!(hs[0].at("harnesses").to_json(), r#"["y"]"#);
     }
 
     #[test]
@@ -986,12 +983,12 @@ all:
 
     #[test]
     fn yaml_1_1_bool_words_and_merge_keys_read_as_python_read_them() {
-        let inv = "all:\n  children:\n    w:\n      vars:\n        base: &b {ansible_user: one, fleet_place: no}\n      hosts:\n        h:\n          <<: *b\n          ansible_user: two\n        g:\n          <<: [{fleet_first: x}, {fleet_first: y, ansible_port: 2200}]\n          fleet_place: on\n";
+        let inv = "all:\n  children:\n    w:\n      vars:\n        base: &b {ansible_user: one, fleet_place: no}\n      hosts:\n        h:\n          <<: *b\n          ansible_user: two\n        g:\n          <<: [{fleet_harnesses: x}, {fleet_harnesses: y, ansible_port: 2200}]\n          fleet_place: on\n";
         let hs = parse(inv, "w").unwrap();
         assert_eq!(names(&hs), ["h", "g"]);
         assert_eq!(hs[0].at("dest").text(), "two@h");
         assert_eq!(hs[0].at("place").to_json(), "false");
-        assert_eq!(hs[1].at("first").to_json(), r#"["x"]"#);
+        assert_eq!(hs[1].at("harnesses").to_json(), r#"["x"]"#);
         assert_eq!(hs[1].at("port").to_json(), "2200");
         assert_eq!(hs[1].at("place").to_json(), "true");
         assert_eq!(yaml11(Yaml::String("NO".into())), Yaml::Boolean(false));

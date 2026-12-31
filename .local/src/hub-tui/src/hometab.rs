@@ -1,6 +1,6 @@
 //! The Home tab: the work chain, what needs you, what changed since last night and what analysis
 //! proposes, one row per stream, from `hub_core::home` and `hub_core::briefing` (the readers agent-web's Home uses too). What is running is the Queue
-//! tab's. The machines, pools and CI that sat under it until phase 4 are the Infra tab's
+//! tab's. The machines, pools and CI are the Infra tab's
 //! (`hub_core::layout`). The status cards are the Overview's, which draws them with `cards` here.
 
 use std::collections::BTreeMap;

@@ -199,7 +199,7 @@ pub struct OAuth {
 }
 
 /// What a session may do. A viewer reads (GET and HEAD) and signs out; every other request is a
-/// 403 (main.rs `reads_only`). A login on both lists is `Full`.
+/// 403 (access.rs `reads_only`). A login on both lists is `Full`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Full,
@@ -266,7 +266,7 @@ impl OAuth {
     }
 
     /// The role of `login`: `Full` on `AGENT_WEB_ALLOWED_USERS`, else `Viewer` on
-    /// `AGENT_WEB_VIEWERS`, else None (refused). Read on every request (main.rs `session`), never
+    /// `AGENT_WEB_VIEWERS`, else None (refused). Read on every request (access.rs `session`), never
     /// stored with a session, so a list change applies to sessions already open.
     pub fn role(&self, login: &str) -> Option<Role> {
         let on = |list: &[String]| list.iter().any(|a| a.eq_ignore_ascii_case(login));

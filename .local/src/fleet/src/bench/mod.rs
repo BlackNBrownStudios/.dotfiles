@@ -2,7 +2,7 @@
 //! until the verbs that call them are ported.
 
 pub mod board;
-mod causes;
+pub(crate) mod causes;
 pub mod chain;
 pub mod chain_local;
 pub mod chain_view;

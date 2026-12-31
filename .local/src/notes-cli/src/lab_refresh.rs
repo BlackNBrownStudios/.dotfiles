@@ -32,10 +32,11 @@ pub fn kick() {
         .map(Stdio::from)
         .unwrap_or_else(|_| Stdio::null());
     // A missing binary is the normal case on a machine without the private overlay.
-    let _ = Command::new(BIN)
-        .arg("-q")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr)
-        .spawn();
+    let _ = fleet_base::spawn(
+        Command::new(BIN)
+            .arg("-q")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(stderr),
+    );
 }

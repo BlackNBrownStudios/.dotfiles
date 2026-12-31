@@ -716,6 +716,7 @@ pub fn off_default_checkouts(p: &Pass, checkouts: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    pub(super) use agent_core::git_fixture::git;
     use fleet_base::test_util::Scratch;
 
     mod bats_ported;
@@ -752,21 +753,6 @@ mod tests {
         assert!(!merged_inpr("MERGED", "0", "0"));
         assert!(!merged_inpr("", "0", "1"));
         assert!(!merged_inpr("-", "0", "1"));
-    }
-
-    pub(super) fn git(dir: &str, args: &[&str]) {
-        let ok = fleet_base::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .is_ok_and(|s| s.success());
-        assert!(ok, "git {args:?}");
     }
 
     pub(super) fn commit(dir: &str, file: &str) {

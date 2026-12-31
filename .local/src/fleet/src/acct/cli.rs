@@ -24,7 +24,7 @@ const VERBS_HELP: &str = include_str!("usage.txt");
 
 /// Seconds a cached usage answer or route verdict is kept, when CLAUDE_ACCT_TTL is unset.
 const TTL: i64 = 300; // mechanism: the cache lifetime a probe call is worth, no operator choice
-/// Seconds a measured session rate is kept, when CLAUDE_ACCT_RATE_TTL is unset.
+/// Seconds a measured session rate is kept.
 const RATE_TTL: i64 = 3600; // mechanism: Prometheus's 6 h rate moves slowly, no operator choice
 
 /// The report verbs, so an unknown one is refused before any setting is read.
@@ -94,12 +94,9 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
-/// claude-acct's cache dir: CLAUDE_ACCT_CACHE, else `${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct`.
+/// claude-acct's cache dir: `${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct`.
 pub fn cache_dir(home: &Path) -> PathBuf {
-    env_set("CLAUDE_ACCT_CACHE").map_or_else(
-        || xdg("CACHE", ".cache", home).join("claude-acct"),
-        PathBuf::from,
-    )
+    xdg("CACHE", ".cache", home).join("claude-acct")
 }
 
 /// `claude-acct gateway`'s snapshot in the cache dir, when no `--out` names another file.
@@ -165,6 +162,7 @@ impl Env {
             cache: cache_dir(&home),
             ttl: seconds("CLAUDE_ACCT_TTL", TTL).map_err(fail)?,
             harnesses: env_set("CLAUDE_ACCT_HARNESSES").map_or_else(
+                // set-by: the login session, per the XDG base dir spec (XDG_CONFIG_HOME)
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
                 PathBuf::from,
             ),
@@ -172,7 +170,7 @@ impl Env {
             prom: Box::new(agent_core::prom::q_within),
             now,
         };
-        let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
+        let rate_ttl = RATE_TTL;
         let (v, limit_src) = pace_settings(local)?;
         Ok(Env {
             probe,
@@ -715,13 +713,16 @@ fn usage_source(env: &Env, name: &str) -> i32 {
     }
 }
 
-/// `cost`: {"<session id>": dollars} for every session with spend over CLAUDE_ACCT_COST_WINDOW
+/// The span `cost` sums spend over, as a PromQL range.
+const COST_WINDOW: &str = "7d";
+
+/// `cost`: {"<session id>": dollars} for every session with spend over COST_WINDOW
 /// (7d). increase(), not the counter's value, so a session resumed in a new process (its counter
 /// restarted) still sums its whole spend. Exit 2 when Prometheus cannot be read: no answer is not
 /// "spent nothing".
 fn cost(env: &Env) -> i32 {
-    let window = env_set("CLAUDE_ACCT_COST_WINDOW").unwrap_or_else(|| "7d".into());
-    let q = format!("sum by (session_id) (increase(claude_code_cost_usage_USD_total[{window}]))");
+    let q =
+        format!("sum by (session_id) (increase(claude_code_cost_usage_USD_total[{COST_WINDOW}]))");
     let answer = env.probe.prom_q(&q, None).unwrap_or_default();
     match report::cost(&answer) {
         Some(by_session) => {

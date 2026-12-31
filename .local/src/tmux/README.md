@@ -13,7 +13,7 @@ and `tests/unit/panel_lib.bats` enforce it, so a panel that skips the convention
 |--------|------------|-------------|
 | `editor.sh` | `Prefix+Space` | ONE editor per session, at window 1, rooted where the session was born. Press it anywhere to go there, press it again to come back to the exact window you left. Created lazily on the first press, so a session you never edit in never pays for one. Space because its stock binding (next-layout) is the only one nothing here wanted: no existing key was moved. |
 | `sessionizer.sh` | `Prefix+f` | Jump to a repo or a worktree. The list is git repos under the search roots, the directories the manifests declare, and everything in `~/.worktrees` - not every directory under the roots. `ctrl-n` on a row starts a new Claude in a fresh worktree of it (`wt new --claude`). |
-| `worktree.sh` (`wt`) | `Prefix+F` / `Prefix+X` | One worktree per piece of work. `F` cuts a fresh worktree off the repo the current pane is in and lands you in a session named after it; `X` tears the current one down - kills the session and reaps the worktree, safe to press from inside it. No pickers. `worktree.sh` keeps the usage text, globals, picker and verb dispatch; the functions live in `lib/worktree-{repo,state,rows,new,reap,archive,done,orphans}.sh`. |
+| `wt` (`fleet/src/wt/`) | `Prefix+F` / `Prefix+X` | One worktree per piece of work. `F` cuts a fresh worktree off the repo the current pane is in and lands you in a session named after it; `X` tears the current one down - kills the session and reaps the worktree, safe to press from inside it. No pickers. `wt --help` lists the verbs; `cli.rs` dispatches them. |
 | `tmx` (`fleet/src/tmx/`) | `Prefix+P` / `C-h` / `N` / `H` | Server layer: one tree of every world, session and window (collapsed to the worlds); toggle hub <-> lab; today's daily; the lab projects index |
 | `tmx scratch` (`fleet/src/tmx/scratch.rs`) | `Prefix+A` / `Prefix+F` in it | One scratch Claude in a full-screen popup to paste into; `F` inside sends the conversation to its own lab session and takes you there |
 | `agent-panel` (Rust) | `Prefix+g` | View/select Claude agent windows (`agent-panel next` jumps to the next needing attention). `ctrl-n` starts a new Claude in a fresh worktree of the selected agent's repo (`wt new --claude`); `--query` opens it already filtered. Cross-platform binary; see `../agent-panel/`. |
@@ -373,7 +373,7 @@ breaking all three at once.
 | `wt revive <file.bundle>` | put an archived tree back at its old path, on its branch at the archived commit, with its uncommitted work back in the files; the bundle stays |
 | `wt bundle-state <file.bundle>` | whether an archived bundle holds work that is not landed: prints `landed`, or `unlanded<TAB><what><TAB><branch>` (exit 1; what is n commits, uncommitted work, or both), or `unknown<TAB><why>` (exit 2). Landed means every commit is on a remote, in the trunk, or in the head of a merged PR (a squash merge leaves the commits unmerged), and the bundle holds no uncommitted files. Reads the bundle into a throwaway ref and removes it; the `gc` runner prunes only bundles that print `landed` |
 | `wt gc [<repo>] [-n] [--tsv]` | reap everything eligible and **name** what it kept, one state word per tree (below) and the reason. `--tsv` prints `state action name path reason` per tree and no total. An orphan daemon (binary in the tree's Library/, parent gone, no Unity editor open) does not hold a tree: it is ended and its pid named |
-| `wt orphans [-n]` | end every orphan: a Unity project's daemons after a crashed or killed editor (`gamedev-mcp-server`, main checkout and clones included), and whatever a closed tmux pane left running in its `tmux-spawn-*.scope` (a bats suite, Playwright chrome), sparing tmux servers, the `run-shell` jobs of a live server in the scope, and `rbw-agent`, and skipping a server that does not answer; it names each by pid, and the `orphan-gc` runner runs it every 15 minutes on every node |
+| `wt orphans [-n]` | end every orphan: a Unity project's daemons after a crashed or killed editor (`gamedev-mcp-server`, main checkout and clones included), and whatever a closed tmux pane left running in its `tmux-spawn-*.scope` (a bats suite, Playwright chrome), sparing tmux servers, the `run-shell` jobs of a live server in the scope, and `rbw-agent`, and skipping a server that does not answer; it names each by pid, and `orphan-gc` runs it every 15 minutes on every node. Rust: `fleet/src/wt/orphans.rs` |
 | `wt --list` | every worktree on the machine, TSV |
 | `wt` (no verb) | an fzf picker over that list. Typed, not bound to a key. |
 
@@ -474,7 +474,7 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 Run these from the repo's main checkout. The slot search is read-only:
 
 ```bash
-bash -c 'source ~/.dotfiles/.local/src/tmux/worktree.sh
+bash -c 'source ~/.dotfiles/.local/lib/origin-repo.sh; source ~/.dotfiles/.local/src/tmux/panel-lib.sh
 main=$(main_checkout .); repo=$(panel_session_name "$main")
 s=$(date +%s%3N); c=$(agent-core wt slot-candidates "$repo" "$main"); echo "scan $(( $(date +%s%3N)-s ))ms"
 s=$(date +%s%3N); agent-core wt next-slot "$repo" "$main" -- $c; echo "under the lock $(( $(date +%s%3N)-s ))ms"'

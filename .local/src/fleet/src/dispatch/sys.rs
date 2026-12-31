@@ -96,7 +96,7 @@ impl EndPaths {
             run_types: run_types(),
             claude_projects: or_home("DISPATCH_CLAUDE_PROJECTS", ".claude*/projects"),
             codex_sessions: or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"),
-            codex_jq: or_home("DISPATCH_CODEX_ROLLOUT_JQ", ".local/lib/codex-rollout.jq"),
+            codex_jq: under_home(".local/lib/codex-rollout.jq"),
             oc_db: or_home("DISPATCH_OPENCODE_DB", ".local/share/opencode/opencode.db"),
             oc_jq: or_home(
                 "DISPATCH_OPENCODE_SESSION_JQ",
@@ -143,11 +143,6 @@ pub(crate) fn end_lists() -> Result<Ends, String> {
 }
 
 pub use agent_core::store::dispatch_dir as dir;
-
-/// TRAINEE_DIR: each trainee run's patch and base.
-pub fn trainee_dir() -> String {
-    format!("{}/trainee", state())
-}
 
 /// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
 pub fn lane_cache() -> String {

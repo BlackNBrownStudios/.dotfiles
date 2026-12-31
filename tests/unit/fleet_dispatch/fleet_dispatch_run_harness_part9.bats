@@ -9,7 +9,7 @@ load 'fleet_dispatch_run_harness'
 @test "a pass with a fleet worker reads the trainee lane once, however many queued items its picks walk" {
   route_ready
   srcs codex:ok:5
-  worker '0.5 16 1 50' true '[]' '[]' 'claude srt'
+  worker '0.5 16 1 50' true '[]' 'claude srt'
   for s in q1 q2 q3 q4; do agent-queue add --project game --slug "$s" "Fix the $s menu" >/dev/null; done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -25,7 +25,7 @@ load 'fleet_dispatch_run_harness'
   acct main:ok
   srcs codex:ok:5
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   both_listed '[codex]' '[]' 'codex: not logged in here'
   agent-queue add --project game --slug cx-away --agent codex --priority urgent "Fix the map" >/dev/null
   agent-queue set cx-away model=sol >/dev/null
@@ -34,7 +34,7 @@ load 'fleet_dispatch_run_harness'
   assert_output --partial 'this machine does not run codex (its kit and fleet_harnesses, fleet-dispatch hosts), and no fleet worker that runs it takes it now'
   [ -n "$(qitem queued cx-away)" ] || fail "the item left the queue with no host that has its login: $output"
   # The worker runs codex: the pass places it there.
-  worker '2.0 16 1 50' true '[]' '[codex]'
+  worker '2.0 16 1 50' true '[codex]'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
   both_listed '[codex]' '[codex]' 'codex: not logged in here'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -42,7 +42,7 @@ load 'fleet_dispatch_run_harness'
   assert_output --partial 'started queue item cx-away on razer-laptop'
   # Negative control: the holder's probe reads codex ready and no worker runs it, so it starts here.
   agent-queue move cx-away done --status ok >/dev/null
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   both_listed '[codex]' '[]' 'codex'
   agent-queue add --project game --slug cx-here --agent codex --priority urgent "Fix the menu" >/dev/null
   agent-queue set cx-here model=sol >/dev/null
@@ -59,7 +59,7 @@ load 'fleet_dispatch_run_harness'
   acct main:ok
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   # game stands for asset-library: its origin is on the fake forge, which answers the bot's grant from fj.grant.
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" remote add origin https://git.example.test/o/game.git
@@ -104,7 +104,7 @@ case "$url" in */repos/o/game/collaborators/fleet-worker/permission) cat "$NOTES
   srcs reserve:ok:5
   stub claude-lazer 'exit 0'
   agent-queue move fix-menu done --status ok >/dev/null
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   both_listed '[]' '[]' 'codex'
   # kit lists claude-lazer only with its key; both_listed's stub stands for this machine's answer after that.
   CLAUDE_LAZER_KEY="$SANDBOX/reserve.key" run "$REPO_ROOT/.local/bin/fleet-dispatch" kit

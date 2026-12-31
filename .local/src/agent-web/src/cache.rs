@@ -44,7 +44,7 @@ pub const EVENT_FLOOR: Duration = Duration::from_secs(5);
 /// How many refreshes behind a stale answer run at once, server-wide (`limit_refreshes`). Most
 /// are a CLI that keeps about a core busy for seconds (`fleet-bench reds` 20 s, agent-queue 3 to
 /// 4 s), and reads kept from the same moment go stale together, at start and after each burst,
-/// so unbounded they ran a dozen at once and peaked at 5 to 14 cores (ar-8484). The rest wait
+/// so unbounded they ran a dozen at once and peaked at 5 to 14 cores. The rest wait
 /// for a slot and keep answering their kept read meanwhile.
 // mechanism: bounds how many costly reads run at once, not an operator setting
 pub const REFRESH_SLOTS: usize = 2;
@@ -140,8 +140,8 @@ tokio::task_local! {
 /// An unsettled read (none kept, or a write since) is read as usual, and so is one past its
 /// cache's `never_older_than`. Two callers ask every kept
 /// read just after a restart, when each one loaded from the stop is past its TTL: the start's warm
-/// (`warm::rest`), which reran all of them (ar-9428), and the deploy check (`KEPT_UA`), whose
-/// passes over every tab reran them too (ar-9704). A read moved into a task of its own stays in it
+/// (`warm::rest`), which reran all of them, and the deploy check (`KEPT_UA`), whose
+/// passes over every tab reran them too. A read moved into a task of its own stays in it
 /// only through `carried` (`within` does) or `off`; a refresh is outside it.
 pub async fn kept_only<F: Future>(read: F) -> F::Output {
     KEPT_ONLY.scope((), read).await
@@ -170,7 +170,7 @@ pub fn carried<F: Future>(read: F) -> impl Future<Output = F::Output> {
 /// What a request's user agent carries to be answered `kept_only`: agent-web-shot `--kept`, which
 /// the deploy check runs, puts it there (the script's user agent carries this token). The check's two
 /// passes ask every tab just after a restart, and the refreshes they started held agent-web at
-/// 160 CPU-s 90 s after a landing, against 17 after a restart with no check (ar-9704).
+/// 160 CPU-s 90 s after a landing, against 17 after a restart with no check.
 pub const KEPT_UA: &str = "agent-web-kept";
 
 /// Whether a request asks to be answered `kept_only`: its user agent carries `KEPT_UA`.

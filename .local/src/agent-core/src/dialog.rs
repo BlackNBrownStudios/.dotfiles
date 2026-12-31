@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn a_pane_waiting_on_its_own_background_agent_is_no_dialog() {
-        // ar-11109: an empty prompt under the wait line asks the human nothing.
+        // An empty prompt under the wait line asks the human nothing.
         let rule = "─".repeat(40);
         let pane = format!(
             "● Waiting on the background `/code-review`.\n\n✻ Waiting for 1 background agent to finish\n\n\

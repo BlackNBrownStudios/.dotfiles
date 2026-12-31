@@ -51,7 +51,7 @@ local function paused(script) return float("sh -c '" .. script .. " ; echo ; rea
 -- dropdown, anything else is a Noctalia panel id and its context. While the submap is open
 -- each of these chips shows its key in the bar.
 local PANELS = {
-    { "u", "needs you", "custom/needs" },
+    { "u", "needs you", "custom/projects" },
     { "z", "fleet switch", "custom/fleet-switch" },
     { "h", "health", "custom/health" }, { "j", "providers", "custom/providers" },
     { "f", "machines up", "custom/fleet" },

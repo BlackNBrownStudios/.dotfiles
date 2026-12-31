@@ -1254,7 +1254,7 @@ impl App {
     }
 
     /// The card `hub tab projects <q>` would open, resolved over scratch views: the real open
-    /// waits for the queue, which orders the cards and lists the sprint windows (ar-1140).
+    /// waits for the queue, which orders the cards and lists the sprint windows.
     pub fn card_for(&self, q: &str) -> Option<(String, String)> {
         let cards = self.cards().cards;
         let (mut pv, mut tv) = (ProjView::default(), TaskView::default());

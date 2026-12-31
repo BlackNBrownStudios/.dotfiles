@@ -5,7 +5,7 @@
 //! A PR counts when a PR call's own result printed it, so a PR merely viewed or pasted is not claimed, or
 //! when Claude Code wrote a pr-link record for it: that record is how a PR made in a subagent, or whose
 //! output was persisted to a file, reaches the transcript. Claude Code also rewrites the record every turn
-//! after a `gh pr view` or `gh pr comment` of another session's PR (ar-2957 on #3239), so a pr-link for a
+//! after a `gh pr view` or `gh pr comment` of another session's PR, so a pr-link for a
 //! PR such a command named, as its first argument, is not claimed; the command must run (not sit in a
 //! heredoc or quoted text). A coordinator's subagent opens and merges a PR the coordinator then views,
 //! which drops the parent's pr-link (2c053b1c), so each subagent transcript under `<sid>/subagents/` is
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::read::{content_blocks, text_of};
-use super::time_use::{past_wrapper, unquoted, COMMAND_STARTS};
+use super::time_use::shell::{past_wrapper, unquoted, COMMAND_STARTS};
 use crate::paths::{self, JSONL};
 
 /// One claimed PR. A GitHub repo is `owner/repo`; a Forgejo one is `host/owner/repo`, told by its URL
@@ -160,7 +160,7 @@ fn is_slug(s: &str) -> bool {
 /// A raw line a claim can come from, a superset of what `file_claims` reads: a `gh ... pr` call (the space
 /// between may be JSON-escaped or non-ASCII), `/pull` (the URLs `pr_refs` reads, the curl form of `pr_cmd`),
 /// "merged pull request", or a pr-link record. A claim read from other text must widen it. Every live row
-/// is read on every fleet-sessions tick, so the rest of a transcript is never parsed (ar-8333).
+/// is read on every fleet-sessions tick, so the rest of a transcript is never parsed.
 fn may_claim(line: &str) -> bool {
     line.contains("/pull")
         || line.contains("erged pull request")
@@ -326,7 +326,7 @@ const PR_WRAPPERS: [&str; 9] = [
 
 /// The ends a wrapper at `pos` can have: an assignment, whose value is an atomic run of `$(...)`, quoted
 /// strings and other non-space characters (a stray quote included), so it matches one way and is never
-/// re-split (ar-920); a PR_WRAPPERS word; `timeout ARG`; `xargs` past each count of its options.
+/// re-split; a PR_WRAPPERS word; `timeout ARG`; `xargs` past each count of its options.
 fn wrapper_ends(c: &str, pos: usize) -> Vec<usize> {
     let t = &c[pos..];
     let mut out = Vec::new();
@@ -530,7 +530,7 @@ fn owner_repo_number<'a>(
 
 /// The PRs a `gh pr view|comment` in command `c` names, as (repo, number): its first argument after the
 /// flags, a number or a /pull/N URL, the repo from -R or the URL, lower-cased ("" when neither names one).
-/// A command starts where time_use.rs `runs` says one does, past the same wrappers.
+/// A command starts where time_use/shell.rs `runs` says one does, past the same wrappers.
 fn looked_at(c: &str) -> Vec<(String, u64)> {
     let u = unquoted(c);
     let s = u.as_str();

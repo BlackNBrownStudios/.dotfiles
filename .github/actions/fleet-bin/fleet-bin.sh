@@ -19,7 +19,7 @@
 # under it on the schedule and a manual run, and main-fronts.yml on each merge, a minute or so after the
 # commit is on main, so a fetch waits for a missing key (FRONTS_TRIES). It takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
-# Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, the pick jobs' base-key) and action.yml beside this.
+# Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, the image job's fail-before-base and base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

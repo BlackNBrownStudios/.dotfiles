@@ -1,4 +1,4 @@
-//! The built `hub --once` on a queue store of its own: it prints its page, never hangs (ar-11140).
+//! The built `hub --once` on a queue store of its own: it prints its page, never hangs.
 // coreutils `timeout` bounds the run, and the queue read is Linux's (memfd).
 #![cfg(target_os = "linux")]
 
@@ -42,17 +42,18 @@ fn once_prints_the_pages_that_read_the_queue() {
 
     // What each page says once the queue is read.
     for (tab, read) in [("home", "NEEDS YOU"), ("overview", "1 running")] {
-        let out = Command::new("/usr/bin/timeout")
-            .arg(STUCK_S)
-            .arg(bin)
-            .args(["--once", "--tab", tab])
-            .env_clear()
-            .env("HOME", &home)
-            .env("PATH", &path)
-            .env("AGENT_QUEUE_DIR", &queue)
-            .env("COLUMNS", "120")
-            .output()
-            .expect("timeout runs");
+        let out = fleet_base::output(
+            Command::new("/usr/bin/timeout")
+                .arg(STUCK_S)
+                .arg(bin)
+                .args(["--once", "--tab", tab])
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", &path)
+                .env("AGENT_QUEUE_DIR", &queue)
+                .env("COLUMNS", "120"),
+        )
+        .expect("timeout runs");
         assert_ne!(out.status.code(), Some(124), "--tab {tab} hung");
         let page = String::from_utf8_lossy(&out.stdout);
         assert!(page.contains(read), "--tab {tab} printed: {page}");
