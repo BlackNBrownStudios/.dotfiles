@@ -9,6 +9,8 @@ use agent_core::board_count::{group_of, DEAD_GATE, NEXT, QUEUED, STARTED};
 #[derive(Default)]
 pub(super) struct Facts<'a> {
     pub(super) state: &'a str,
+    /// Its project is off or a draft, which outranks every gate: clearing one would start nothing.
+    pub(super) off: bool,
     /// The queue holds its item and no session has started it.
     pub(super) queued: bool,
     /// Its gates that are not clear: the tag, and whether it never clears, so only a person's word
@@ -83,6 +85,7 @@ pub(super) fn of(f: &Facts) -> Group {
         "started" if f.queued => return plain(NEXT, QUEUED),
         // a story row's work is an item in the queue already
         "started" | "story" => return plain(STARTED, ""),
+        _ if f.off => return waits("off", ""),
         "ready" => return plain(NEXT, ""),
         "parent" => return waits("child", ""),
         _ => {}
@@ -107,12 +110,14 @@ pub(super) fn of(f: &Facts) -> Group {
         .unwrap_or_else(|| waits("unlisted", ""))
 }
 
-/// The group of a row held in `## Waiting` by the gates `open`, or free to start with none.
-pub(super) fn held(open: Vec<(&str, bool)>) -> Group {
+/// The group of a row held in `## Waiting` by the gates `open`, or free to start with none; `off` when
+/// no agent may start its project's rows.
+pub(super) fn held(open: Vec<(&str, bool)>, off: bool) -> Group {
     let state = if open.is_empty() { "ready" } else { "waits" };
     of(&Facts {
         state,
         open,
+        off,
         ..Facts::default()
     })
 }
@@ -163,6 +168,23 @@ mod tests {
             read("human", &["ask/a1/line", at]),
             is(ON_HUMAN, "ask", "a1")
         );
+    }
+
+    #[test]
+    fn a_row_of_an_off_project_is_off_whatever_gates_it_and_a_started_one_stays_started() {
+        use agent_core::board_count::OFF_BOARD;
+        let off = |state, open: &[&'static str]| {
+            said(&Facts {
+                state,
+                off: true,
+                open: open.iter().map(|t| (*t, *t == "ask/dead")).collect(),
+                ..Facts::default()
+            })
+        };
+        for gates in [&["after/gm-1"][..], &["ask/a1"], &["ask/dead"], &[]] {
+            assert_eq!(off("waits", gates), is(OFF_BOARD, "off", ""), "{gates:?}");
+        }
+        assert_eq!(off("started", &["after/gm-1"]), is(STARTED, "", ""));
     }
 
     #[test]

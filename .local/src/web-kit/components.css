@@ -29,6 +29,10 @@
    --c hues the value and a selected (.on) tile's border and fill; data-tone sets --c from a status hue.
    A tile is a <div>, or a <button> or <a> when it filters or links. */
 .kb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--sp-2); }
+.kb-opening { grid-template-columns: repeat(9, minmax(0, 1fr)); margin-bottom: var(--sp-4); }
+.kb-opening .kb-tile { min-width: 0; min-height: 44px; padding: var(--sp-2); }
+.kb-opening .tl, .kb-opening .tv { overflow-wrap: anywhere; }
+@media (max-width: 899px) { .kb-opening { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .kb-tile { display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: var(--sp-half) var(--sp-1); text-align: left; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--sp-3); font: inherit; overflow: hidden; }
 button.kb-tile, a.kb-tile { cursor: pointer; }
 a.kb-tile { text-decoration: none; }
