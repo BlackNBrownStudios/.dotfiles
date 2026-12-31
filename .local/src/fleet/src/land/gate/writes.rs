@@ -5,7 +5,7 @@
 
 use super::ctx::{told, Ctx};
 use super::facts::Of;
-use crate::kept::{self, Local, Ran};
+use crate::kept::{self, Local, Ran, Seen};
 use crate::land::cli::answer;
 use crate::land::protected::{self, Ask};
 use crate::land::queue::{self, Merge};
@@ -97,7 +97,7 @@ impl Ctx {
                 ("branch-policy", &[], &[repo, base]),
                 body,
             )
-            .run_shown(),
+            .run_seen(Seen::Err),
         )
     }
 
@@ -111,7 +111,7 @@ impl Ctx {
         let flags = ["--tries", t.as_str(), "--poll", p.as_str()];
         caught(
             self.write(None, ("mirror-sync", &flags, &[repo, sha, base]), body)
-                .run_live(),
+                .run_seen(Seen::Out),
         )
     }
 
@@ -123,7 +123,7 @@ impl Ctx {
         let body = move || checks::watch_live(&pr, secs, poll);
         caught(
             self.write(Some(self.own()), ("pr-checks-watch", &[], &words), body)
-                .run_shown(),
+                .run_seen(Seen::Err),
         )
     }
 
@@ -168,7 +168,7 @@ impl Ctx {
                 ("pr-dequeue", &["--base", base], &[]),
                 body,
             )
-            .run_shown(),
+            .run_seen(Seen::Err),
         )
     }
 
@@ -186,7 +186,7 @@ impl Ctx {
         };
         caught(
             self.write(Some(self.own()), ("pr-dequeue", &flags, &[]), body)
-                .run_shown(),
+                .run_seen(Seen::Err),
         )
     }
 
@@ -200,7 +200,7 @@ impl Ctx {
                 ("pr-disarm", &["--base", base], &[]),
                 body,
             )
-            .run_shown(),
+            .run_seen(Seen::Err),
         )
     }
 
@@ -244,7 +244,7 @@ impl Ctx {
         };
         caught(
             self.write(Some(self.own()), ("pr-merge", &flags, &[head]), body)
-                .run_live(),
+                .run_seen(Seen::Out),
         )
     }
 
@@ -263,7 +263,7 @@ impl Ctx {
         all.extend(flags);
         caught(
             self.write(Some(self.own()), (name, &all, &[]), move || body(&pr))
-                .run_shown(),
+                .run_seen(Seen::Err),
         )
     }
 

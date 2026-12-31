@@ -146,6 +146,12 @@ impl Call {
     }
 }
 
+/// Which stream of a [`Local`] goes to this process's own as it is written.
+pub enum Seen {
+    Err,
+    Out,
+}
+
 /// A function of this crate run as a call is: its streams kept as a tool's verb's are, the variables set for it
 /// alone, its stdin (empty unless given). Under a test it answers from the script as the call LINE of the program
 /// NAME, and runs only when no rule matches, as a tool's verb does.
@@ -190,15 +196,14 @@ impl Local<'_> {
         self.ran(false, Stderr::Kept).unwrap_or_else(unstarted)
     }
 
-    /// [`Call::run_shown`].
-    pub fn run_shown(self) -> Ran {
-        self.ran(false, Stderr::Shown)
-            .unwrap_or_else(unstarted_shown)
-    }
-
-    /// [`Call::run_live`].
-    pub fn run_live(self) -> Ran {
-        self.ran(true, Stderr::Kept).unwrap_or_else(unstarted)
+    /// Run it with the stream SEEN written to this process's as the body goes, the other kept: stderr as
+    /// [`Call::run_shown`], stdout as [`Call::run_live`].
+    pub fn run_seen(self, seen: Seen) -> Ran {
+        match seen {
+            Seen::Err => self.ran(false, Stderr::Shown).map_err(unstarted_shown),
+            Seen::Out => self.ran(true, Stderr::Kept).map_err(unstarted),
+        }
+        .unwrap_or_else(|r| r)
     }
 
     fn ran(self, live: bool, to: Stderr) -> io::Result<Ran> {
