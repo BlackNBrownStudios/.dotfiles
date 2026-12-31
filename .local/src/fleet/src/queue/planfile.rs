@@ -1,21 +1,21 @@
 //! The store ops of a plan file's own lines (plans.rs: its epic and rows),
 //! what bash callers call (add --plan reads phase titles and taken rows from plans.rs in
 //! process).
-//! The checklist reads: plan-phases, plan-left, plan-superseded, plan-pointer, plan-open
+//! The checklist reads: plan-phases, plan-left, plan-pointer, plan-open
 //! and plan-phase-list.
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (a plan-epic-propose that filed nothing: its sentence on stdout
-//! either way; a plan-row-follow that could not write a plan; plan-superseded's no); 64 a bad call.
+//! either way; a plan-row-follow that could not write a plan; plan-open's no); 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
 use super::story::{Extra, Notes};
-use crate::call::{emit, Call};
-use crate::json::{self, Value};
 use crate::plans;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::call::{emit, Call};
+use fleet_base::json::{self, Value};
 
-pub(crate) const OPS: [(&str, &[&str]); 14] = [
+pub(crate) const OPS: [(&str, &[&str]); 12] = [
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
     ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
@@ -23,12 +23,10 @@ pub(crate) const OPS: [(&str, &[&str]); 14] = [
     ("plan-rows", &[]),
     ("epic-plans", &["--dirs"]),
     ("plan-phases", &[]),
-    ("plan-superseded", &[]),
     ("plan-pointer", &[]),
     ("plan-open", &[]),
     ("plan-phase-list", &[]),
     ("plan-left", &[]),
-    ("plan-epic-line", &["--key"]),
     ("plan-take-loose", &[]),
 ];
 
@@ -230,7 +228,7 @@ fn take_loose(plan: &str, rows: &str) -> i32 {
         let ls: Vec<&str> = t.lines().collect();
         let head = ls
             .iter()
-            .position(|l| crate::ere::Ere::new("^## Phases([[:space:]]|$)").is_match(l))?;
+            .position(|l| fleet_base::ere::Ere::new("^## Phases([[:space:]]|$)").is_match(l))?;
         let end = ls[head + 1..]
             .iter()
             .position(|l| l.starts_with("## "))
@@ -282,7 +280,6 @@ fn checklist(c: &Call) -> Result<i32, String> {
     Ok(match c.op.as_str() {
         "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
         "plan-left" => lines([left(&plans::counts(w(0, "a plan file")?))]),
-        "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),
         "plan-pointer" => lines(
             plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
         ),
@@ -314,11 +311,8 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows" => {
             lines(plans::read(w(0, "a plan file")?).map_or(Vec::new(), |t| plans::rows(&t)))
         }
-        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list"
-        | "plan-left" => checklist(c)?,
-        "plan-epic-line" => {
-            let key = c.flag("--key").unwrap_or("epic");
-            lines(plans::read(w(0, "a plan file")?).and_then(|t| plans::key_id(&t, key)))
+        "plan-phases" | "plan-pointer" | "plan-open" | "plan-phase-list" | "plan-left" => {
+            checklist(c)?
         }
         "plan-take-loose" => take_loose(w(0, "a plan file")?, &stdin_text(&c.op)?),
         "epic-plans" => lines(
@@ -334,7 +328,7 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
 mod tests {
     use super::super::storytest::Fake;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const TRACE: &str = r#"{"action":"dup","id":"gm-5","text":"epic(ui): thing a #plan/a"}
 {"action":"added","lane":"agent","id":"gm-6","text":"epic(ui): thing b #plan/b"}

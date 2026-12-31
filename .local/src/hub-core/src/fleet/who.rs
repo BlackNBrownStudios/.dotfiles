@@ -85,9 +85,12 @@ impl Row for Who {
     /// A held runner is stopped until its budget or hold lifts, so its tile reads red like its
     /// pill (agent-web `WHO_LEVEL`), where the word elsewhere only waits (amber); any other
     /// state reads `vocab::tone`. Its STATE is the chip that names it.
-    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
         let held = [("held", crate::vocab::Level::Bad)];
-        crate::vocab::tone(&held, &self.state).map(|l| (self.state.as_str(), l))
+        if !self.state.eq_ignore_ascii_case(chip) {
+            return None;
+        }
+        crate::vocab::tone(&held, &self.state)
     }
 
     /// The name opens the runner's page.
@@ -554,9 +557,13 @@ mod tests {
         assert_eq!((n("held"), n("failed")), (Some(1), Some(1)));
         let tone = |s: &str| chips.iter().find(|c| c.state == s).map(|c| c.tone);
         // A held runner is stopped, so its row and its tile are red where Queue's held item is
-        // amber: the chip reads the row's tone, with no override on the table.
-        assert!(<Who as Row>::TONES.is_empty());
-        assert_eq!(h.tone(), Some(("held", crate::vocab::Level::Bad)));
+        // amber: the chip reads the row's tone.
+        assert_eq!(h.tone("held"), Some(crate::vocab::Level::Bad));
+        assert_eq!(
+            h.tone("failed"),
+            None,
+            "a row gives a hue only on the chip naming it"
+        );
         assert_eq!(tone("held"), Some(Some(crate::vocab::Level::Bad)));
         assert_eq!(
             crate::vocab::tone(&[], "held"),

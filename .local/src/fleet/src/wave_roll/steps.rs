@@ -2,10 +2,10 @@
 //! and counted on its [`Pass`].
 
 use super::{lines, Pass};
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::release_state::{facts::quiet, scope, tags};
 use agent_core::forge::remote::{self, Hosts};
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -196,7 +196,10 @@ impl Pass {
     pub(super) fn backfill(&mut self, profile: &str, name: &str, rel: &Value, ver: &str) {
         let why = match rel.at("last_cut") {
             Value::Null => "never cut".to_string(),
-            _ => format!("due since {}", crate::json::or_alt(rel.at("due_on"), "-")),
+            _ => format!(
+                "due since {}",
+                fleet_base::json::or_alt(rel.at("due_on"), "-")
+            ),
         };
         let mut repo = scope::repo_path(&self.reg, name);
         if self.reg.repo_name(name) != name
@@ -277,7 +280,7 @@ pub(super) fn joined(c: &mut Command) -> (i32, String) {
         return (126, String::new());
     };
     c.stdin(Stdio::null()).stdout(w).stderr(w2);
-    let child = crate::spawn(c);
+    let child = fleet_base::spawn(c);
     // The parent's copies of the write end go, or the read never ends.
     c.stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = match child {
@@ -313,5 +316,5 @@ pub(super) fn tail_line(out: &str) -> String {
 
 /// `agent-notify ARGS`, its output this pass's own; a missing agent-notify pages nothing.
 fn notify(args: &[&str]) {
-    let _ = crate::status(Command::new("agent-notify").args(args));
+    let _ = fleet_base::status(Command::new("agent-notify").args(args));
 }

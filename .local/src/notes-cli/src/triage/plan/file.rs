@@ -9,8 +9,9 @@ use super::super::rows::line_words;
 use super::super::Out;
 use super::brief::{self, tail};
 use super::Plan;
+use crate::project_tasks::EXIT_NO_LINE;
 use agent_core::conf::shell_quote;
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::process::{Command, Stdio};
 
@@ -71,20 +72,25 @@ impl Plan {
             }
         }
         let drop = format!("refused: {why}");
-        if !requested
-            && !self.dry
-            && !shaped(&text)
-            && blocker_of(&text, &self.board).is_none()
-            && self.notes_rc(
+        if !requested && !self.dry && !shaped(&text) && blocker_of(&text, &self.board).is_none() {
+            let rc = self.notes_rc(
                 &[
                     "ptask", from, "--exact", "inbox", "drop", "--why", &drop, "--", raw,
                 ],
                 true,
-            ) != 0
-        {
-            self.say(&format!("{from}: refused, but not dropped from the Inbox; the next pass tries again: {text}"));
-            self.n.failed += 1;
-            return 1;
+            );
+            // Gone while planned (filed, dropped, edited) is not a refusal to record (ar-12303).
+            if rc == EXIT_NO_LINE {
+                self.say(&format!(
+                    "{from}: left the Inbox while it was planned, not refused: {text}"
+                ));
+                return 0;
+            }
+            if rc != 0 {
+                self.say(&format!("{from}: refused, but not dropped from the Inbox; the next pass tries again: {text}"));
+                self.n.failed += 1;
+                return 1;
+            }
         }
         self.refused(from, why, &text, "");
         self.n.declined += 1;
@@ -177,6 +183,13 @@ impl Plan {
             0 => {}
             DOOR_RC => return self.door_refused(row, err, &f.size),
             GATE_RC => return self.gate_kept(row, err, &f.size),
+            // Gone while planned is not a broken plan: nothing to record or refuse (ar-12303).
+            EXIT_NO_LINE => {
+                self.say(&format!(
+                    "{from}: left the Inbox while it was planned, not filed: {text}"
+                ));
+                return 0;
+            }
             _ => {
                 self.refused(from, &clean(tail(err, "not filed"), 160), text, "");
                 return 1;

@@ -20,10 +20,10 @@ mod tests;
 mod window;
 
 use crate::ask::sys::{run, Opt};
-use crate::json::{self, Value};
 use crate::release_state::scope;
 use agent_core::forge::api::{Client, Curl};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -132,7 +132,7 @@ impl Cut {
                 .unwrap_or_else(|| home_state("agentctl/release-window")),
             now: crate::var_or(
                 "RELEASE_CUT_NOW",
-                &crate::clock::local_minute(crate::clock::now()),
+                &fleet_base::clock::local_minute(fleet_base::clock::now()),
             ),
             start: Instant::now(),
             reg: scope::registry(),
@@ -300,7 +300,7 @@ impl Cut {
             return;
         }
         let _ = std::fs::create_dir_all(&self.state);
-        let at = crate::clock::local_is(crate::clock::now());
+        let at = fleet_base::clock::local_is(fleet_base::clock::now());
         let _ = agent_core::files::append(
             &self.state.join("activity.log"),
             format!("[{at}] release-cut: {msg}\n"),
@@ -405,11 +405,11 @@ fn notes_json(args: &[&str], array: bool) -> Option<Value> {
 
 /// say.sh's `say`: a steady-state line (waiting, not ready), printed but kept out of activity.log.
 fn say(msg: &str) {
-    if crate::var("SAY_QUIET") == "1" {
+    if fleet_base::var("SAY_QUIET") == "1" {
         return;
     }
-    let prefix = crate::var("SAY_PREFIX");
-    if crate::var("SAY_COLOR") == "1" {
+    let prefix = fleet_base::var("SAY_PREFIX");
+    if fleet_base::var("SAY_COLOR") == "1" {
         crate::text::say(format!("\x1b[1;36m==>\x1b[0m {msg}\n"));
     } else if !prefix.is_empty() {
         eprintln!("{prefix}: {msg}");
@@ -420,7 +420,7 @@ fn say(msg: &str) {
 
 /// STEP_TIMEOUT (agentctl-steps exports it) as seconds and as written; None when unset.
 fn step_timeout() -> Option<(i64, String)> {
-    let raw = crate::var("STEP_TIMEOUT");
+    let raw = fleet_base::var("STEP_TIMEOUT");
     (!raw.is_empty()).then(|| (raw.trim().parse().unwrap_or(0), raw))
 }
 

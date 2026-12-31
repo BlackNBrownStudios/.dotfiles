@@ -3,7 +3,7 @@
 //! yields, the rows it left out, and the error line of a row it gave no verdict. Called from
 //! judging.rs, the judge itself.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// jq's `a + b` where `b` is an object: null is `b`, an object takes each key of `b`.
 fn plus(a: Value, b: Value) -> Result<Value, String> {

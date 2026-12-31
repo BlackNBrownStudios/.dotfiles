@@ -33,9 +33,9 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
-use crate::json::{or_alt, Value};
 use crate::release_state::facts::quiet;
 use crate::release_state::{scope, tags, version, version::Owner};
+use fleet_base::json::{or_alt, Value};
 use project_map::Registry;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -63,7 +63,7 @@ pub fn cli(args: &[String]) -> i32 {
         _ => (false, args),
     };
     let one = rest.first().map(String::as_str).unwrap_or("");
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let inbox = agent_core::paths::home_state_dir("AGENTCTL_INBOX", "agentctl/wave-roll");
     let _ = std::fs::create_dir_all(&inbox);
     let mut p = Pass {
@@ -85,7 +85,7 @@ pub fn cli(args: &[String]) -> i32 {
     // nothing and fails each project: read as {} it lost `automation = false` and the parent, and a
     // full /tmp passed as NOOP (2026-12-22, ar-11373).
     let stats = match quiet("notes", &["projects", "--stats", "--json"]) {
-        (0, out) => crate::json::parse(&out).filter(|v| matches!(v, Value::Arr(_))),
+        (0, out) => fleet_base::json::parse(&out).filter(|v| matches!(v, Value::Arr(_))),
         _ => None,
     };
     let cuts = scope::cut_rows();
@@ -315,7 +315,7 @@ impl Pass {
             use std::io::Write;
             let line = format!(
                 "[{}] wave-roll: {msg}\n",
-                crate::clock::local_is(crate::clock::now())
+                fleet_base::clock::local_is(fleet_base::clock::now())
             );
             let _ = std::fs::OpenOptions::new()
                 .create(true)
@@ -356,7 +356,7 @@ fn has_sheet(dir: &str) -> bool {
         return false;
     }
     let d = Path::new(dir);
-    let re = crate::ere::Ere::new(r"^[[:space:]]*Version:[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+");
+    let re = fleet_base::ere::Ere::new(r"^[[:space:]]*Version:[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+");
     let readme = std::fs::read_to_string(d.join("README.md")).unwrap_or_default();
     readme.lines().any(|l| re.is_match(l)) || d.join("tasks.md").is_file()
 }

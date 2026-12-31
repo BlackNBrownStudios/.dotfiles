@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::usage;
-use crate::clock::DAY;
 use agent_core::paths::base_name;
+use fleet_base::clock::DAY;
 
 /// How deep the stale-dir scan follows links and subdirs, so a link loop ends.
 const MAX_DEPTH: usize = 16; // limit(size): a link loop ends here
@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_stale_project_moves_with_its_links_and_a_fresh_one_stays() {
-        let s = crate::test_util::Scratch::new("plans-archive-stale");
+        let s = fleet_base::test_util::Scratch::new("plans-archive-stale");
         let r = &s.0;
         for d in ["_live", "old", "fresh"] {
             fs::create_dir_all(r.join(d)).unwrap();
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_finished_live_plan_moves_with_its_links_and_an_open_or_young_one_stays() {
-        let s = crate::test_util::Scratch::new("plans-archive-live");
+        let s = fleet_base::test_util::Scratch::new("plans-archive-live");
         let r = &s.0;
         for d in ["_live", "proj", "_unscoped", "_archive/gone"] {
             fs::create_dir_all(r.join(d)).unwrap();
@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_taken_name_is_left_in_place_and_a_glob_name_matches_only_itself() {
-        let s = crate::test_util::Scratch::new("plans-archive-taken");
+        let s = fleet_base::test_util::Scratch::new("plans-archive-taken");
         let r = &s.0;
         for d in ["_live", "proj", "_archive/_live"] {
             fs::create_dir_all(r.join(d)).unwrap();
@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn only_an_old_open_plan_outside_the_archive_is_idle() {
-        let s = crate::test_util::Scratch::new("plans-archive-idle");
+        let s = fleet_base::test_util::Scratch::new("plans-archive-idle");
         let r = &s.0;
         for d in ["_live", "_unscoped", "_archive/gone"] {
             fs::create_dir_all(r.join(d)).unwrap();

@@ -34,7 +34,10 @@ pub(super) fn mirror_repo(reg: &Registry, name: &str, checkout: &str) -> R<Strin
     }
     let branch = reg.field(key, "branch");
     let base = crate::env_set("STAGE_CHECK_MIRRORS").unwrap_or_else(|| {
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         format!("{cache}/project-stage-check")
     });
     let leaf = Path::new(checkout)
@@ -67,7 +70,8 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
         return false;
     };
     let quiet = |c: &mut Command| {
-        crate::status(c.stdin(Stdio::null()).stdout(std::io::stderr())).is_ok_and(|s| s.success())
+        fleet_base::status(c.stdin(Stdio::null()).stdout(std::io::stderr()))
+            .is_ok_and(|s| s.success())
     };
     if !Path::new(&format!("{m}/HEAD")).is_file()
         && !quiet(Command::new("git").args(["init", "-q", "--bare", m]))

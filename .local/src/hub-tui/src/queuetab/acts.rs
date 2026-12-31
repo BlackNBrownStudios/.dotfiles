@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use hub_core::action_table::{self, Args, Confirm, Record};
-use hub_core::flow::{Link, Rail, Toggle};
+use hub_core::flow::{Link, Toggle};
 use hub_core::intake_review::{Line, Review};
 use hub_core::queue::{Candidate, Item, State};
 use hub_core::session_actions::Snapshot;
@@ -32,15 +32,6 @@ fn row(name: &str, kv: &[(&str, &str)]) -> Option<Entry> {
     action_table::find(name).map(|d| Entry::row(&d, args(kv)))
 }
 
-/// The rows the pipeline lists for a row in `i`'s state: the rail's `actions` for that state id.
-pub fn actions_of(rail: &Rail, i: &Item) -> Vec<String> {
-    let key = serde_json::to_value(i.state)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_default();
-    rail.actions.get(&key).cloned().unwrap_or_default()
-}
-
 /// The live session a session row on item `slug` acts on: the one unparked pane whose queue
 /// items hold the slug, read when the row runs, as the Sessions tab's actions re-read theirs.
 pub fn session_of(s: &Snapshot, slug: &str) -> Result<String, String> {
@@ -52,16 +43,12 @@ pub fn session_of(s: &Snapshot, slug: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no live session holds {slug}"))
 }
 
-/// An item's menu: each row the pipeline lists for its state, on the record it acts on. An item row
-/// acts on the slug, a repo hold on the repo its PR is in for `HOLD_HOURS`, a session row on the
-/// live session holding the slug (found when it runs). A done item reopens only from a failed
-/// close, as on the web.
+/// An item's menu: each row it offers (`hub_core::flow::items::actions`, as on the web), on the
+/// record it acts on. An item row acts on the slug, a repo hold on the repo its PR is in for
+/// `HOLD_HOURS`, a session row on the live session holding the slug (found when it runs).
 pub fn item(i: &Item, actions: &[String]) -> Menu {
     let mut out = vec![];
     for name in actions {
-        if name == "item-reopen" && i.status.as_deref() != Some("failed") {
-            continue;
-        }
         let Some(def) = action_table::find(name) else {
             continue;
         };
@@ -123,6 +110,7 @@ fn plain(label: &str, describe: &str, run: Run) -> Entry {
         label: label.into(),
         describe: describe.into(),
         confirm: Confirm::No,
+        ask: None,
         danger: false,
         fields: vec![],
         run,
@@ -415,15 +403,12 @@ mod tests {
             &acts(&["interrupt", "item-cancel"]),
         );
         assert_eq!(names(&run)[1], "Stop and cancel");
-        let ok = item(
-            &item_in(State::Done, Some("ok"), None),
-            &acts(&["item-reopen"]),
-        );
+        // What the item offers is hub-core's, the web's own rule: the menu lists what it keeps.
+        let by = std::collections::BTreeMap::from([("done".to_string(), acts(&["item-reopen"]))]);
+        let offered = |i: &Item| item(i, &hub_core::flow::items::actions(&by, i));
+        let ok = offered(&item_in(State::Done, Some("ok"), None));
         assert!(ok.entries.is_empty());
-        let failed = item(
-            &item_in(State::Done, Some("failed"), None),
-            &acts(&["item-reopen"]),
-        );
+        let failed = offered(&item_in(State::Done, Some("failed"), None));
         assert_eq!(names(&failed), ["Reopen"]);
         assert_eq!(
             failed.entries[0]
@@ -481,6 +466,9 @@ mod tests {
             hash: hash.map(Into::into),
             says: None,
             off,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 

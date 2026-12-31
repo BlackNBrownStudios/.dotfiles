@@ -38,7 +38,7 @@ impl Reach {
         let attached = if host == "local" {
             phones.iter().map(|p| p.serial.clone()).collect()
         } else if crate::which("adb").is_some() {
-            let (_, out) = crate::code_and_out(Command::new("adb").arg("devices"));
+            let (_, out) = fleet_base::code_and_out(Command::new("adb").arg("devices"));
             out.lines()
                 .skip(1)
                 .filter_map(|l| {
@@ -80,7 +80,7 @@ impl Reach {
             ]);
             c
         };
-        match crate::output(&mut c) {
+        match fleet_base::output(&mut c) {
             Ok(o) if o.status.success() => Ok(clean(&String::from_utf8_lossy(&o.stdout))),
             Ok(o) => Err(last_line(&String::from_utf8_lossy(&o.stderr)).into()),
             Err(e) => Err(e.to_string()),

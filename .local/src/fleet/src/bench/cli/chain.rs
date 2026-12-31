@@ -33,8 +33,8 @@
 use super::{flags_only, need, print, stdin_values, text_of, whole, Fail};
 use crate::bench::pipeline::holds;
 use crate::bench::{board, chain, notes, orphans, ready};
-use crate::call::Call;
-use crate::json;
+use fleet_base::call::Call;
+use fleet_base::json;
 use std::path::Path;
 
 /// The chain ops (orphans.rs, notes.rs, pipeline/holds.rs); false for an op that is none of them.
@@ -282,13 +282,13 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
     let value = |f: &str| text(f).and_then(|t| json::parse(t.trim()));
     let orphans = text("--orphans");
     let landed = text("--landed").unwrap_or_default();
-    let (held_note, loose) = crate::bench::native::plan_notes(c);
+    let (unqueued, loose) = crate::bench::native::plan_notes(c);
     let n = notes::Notes {
         orphans: orphans.as_deref(),
         behind: c.flag("--behind").unwrap_or(""),
         oldest: value("--oldest"),
         links: value("--links"),
-        plans_old: &held_note,
+        plans_unqueued: &unqueued,
         landed: &landed,
         loose,
         prio: value("--prio"),

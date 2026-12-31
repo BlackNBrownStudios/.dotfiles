@@ -2,7 +2,7 @@
 //! rows a `--backfill` briefs.
 
 use super::super::{field, line::is_session, model::jstr};
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 

@@ -4,8 +4,9 @@
 
 use std::path::Path;
 
-use crate::json::Value;
-use crate::{sandbox, var};
+use crate::sandbox;
+use fleet_base::json::Value;
+use fleet_base::var;
 
 const USAGE: &str = "sandbox load|refuse <why> [--name N --role R --harness H] | claude-settings FILE | \
 codex-refusal FILE | codex-flags FILE BIN | srt-settings FILE [--ro P]... [--rw P]... | agy-bin | agy-settings FILE TMP | \

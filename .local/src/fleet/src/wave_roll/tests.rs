@@ -1,7 +1,7 @@
 use super::steps::{joined, tail_line};
 use super::{has_sheet, patch_after};
 use crate::release_state::tags;
-use crate::test_util::Scratch;
+use fleet_base::test_util::Scratch;
 use std::process::Command;
 
 #[test]
@@ -48,7 +48,7 @@ fn the_tags_since_a_day_are_those_created_on_it_or_after_lowest_first() {
             .args(args)
             .env("GIT_COMMITTER_DATE", date)
             .env("GIT_AUTHOR_DATE", date);
-        assert!(crate::status(&mut c).unwrap().success());
+        assert!(fleet_base::status(&mut c).unwrap().success());
     };
     git("2026-01-01T12:00:00Z", &["init", "-q"]);
     git(

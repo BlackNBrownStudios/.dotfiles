@@ -6,8 +6,8 @@
 //! own calls: it keeps them inside the route's minute window and under half the day, so fleet
 //! trials keep the rest of the day.
 
-use crate::var;
 use agent_core::files::{self, with_suffix};
+use fleet_base::var;
 use std::path::{Path, PathBuf};
 
 pub const ROUTE: &str = "gateway-free";

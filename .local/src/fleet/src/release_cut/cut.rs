@@ -54,7 +54,7 @@ fn wait(repo: &str, secs: Option<i64>, args: &[&str]) -> i32 {
         None => Command::new("gh-run-wait"),
     };
     cmd.args(args).env("GH_REPO", repo);
-    crate::status(&mut cmd).map_or_else(|e| crate::exec_rc(&e), crate::rc_of)
+    fleet_base::status(&mut cmd).map_or_else(|e| crate::exec_rc(&e), crate::rc_of)
 }
 
 /// The ids of NEED's `id=commit` rows whose commit is among UNPROMOTED's shas (one a line), each after

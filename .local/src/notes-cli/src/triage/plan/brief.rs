@@ -4,7 +4,7 @@ use super::super::link::Epic;
 use super::super::model::{clean, jstr};
 use super::super::rows::own_parent;
 use super::pick::values;
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use serde_json::Value;
 
 const START: &str = "INBOX-PLAN-START";
