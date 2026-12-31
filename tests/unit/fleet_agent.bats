@@ -435,7 +435,7 @@ collect_tree() {
 
 @test "collect-tools copies every tool the installer builds to its path under .local/src, and fails naming one with no build (ar-10569)" {
   collect_tree target/release/agent-panel target/release/agent-web target/release/hub \
-    target/release/hub-cases target/release/kblab timebox/target/release/timebox
+    target/release/hub-cases target/release/kblab target/release/timebox
   run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
   assert_failure 1
   assert_output --partial 'collect-tools: no build of .local/src/target/release/agent-queue'
@@ -444,7 +444,7 @@ collect_tree() {
   assert_success
   [ -x "$BATS_TEST_TMPDIR/out/target/release/agent-panel" ]
   [ -x "$BATS_TEST_TMPDIR/out/target/release/agent-queue" ]
-  [ -x "$BATS_TEST_TMPDIR/out/timebox/target/release/timebox" ]
+  [ -x "$BATS_TEST_TMPDIR/out/target/release/timebox" ]
 }
 
 @test "the Containerfile's stages are the ones build.sh builds and pulls, and its fleet steps are ones the installer has (ar-10569)" {

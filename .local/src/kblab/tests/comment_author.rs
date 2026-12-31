@@ -37,7 +37,7 @@ fn comment_as(tag: &str, session: Option<&str>) -> String {
 fn a_sessions_comment_reaches_agent_queue_as_that_session() {
     assert_eq!(
         comment_as("session", Some("sess-1")),
-        "sid=sess-1 argv=comment a-1 -- use the new flag\n"
+        "sid=sess-1 item= argv=comment a-1 -- use the new flag\n"
     );
 }
 
@@ -45,6 +45,6 @@ fn a_sessions_comment_reaches_agent_queue_as_that_session() {
 fn a_comment_with_no_session_is_the_humans() {
     assert_eq!(
         comment_as("human", None),
-        "sid= argv=comment a-1 --by human -- use the new flag\n"
+        "sid= item= argv=comment a-1 --by human -- use the new flag\n"
     );
 }

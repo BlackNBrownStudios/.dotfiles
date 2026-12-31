@@ -154,6 +154,8 @@ pub struct Timing {
 /// One cut of the version, a row of the history: its result per workflow.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Cut {
+    /// The app the cut is of, so a version's page lists every app's cuts in one table.
+    pub app: String,
     pub tag: String,
     /// When it was tagged, what the table sorts `at` by.
     pub at: Option<i64>,
@@ -301,15 +303,6 @@ fn shown_of<'a>(cuts: &[&'a Shipment], version: &str) -> Option<&'a Shipment> {
         .iter()
         .find(|s| s.tag == version || s.tag == format!("v{version}"));
     own.or(cuts.first()).copied()
-}
-
-/// What the version page says of an app's release page without building it: the version it
-/// draws, the tag it shows and how many cuts it lists (None when it draws none).
-pub fn shown_cut(app: &App, runs: &[Run], version: &str) -> Option<(String, String, usize)> {
-    let mut gap = None;
-    let (want, cuts) = cuts_drawn(app, runs, version, &mut gap);
-    let tag = shown_of(&cuts, version)?.tag.clone();
-    Some((want, tag, cuts.len()))
 }
 
 /// The run ids a page of `version` can draw: what the caller reads from the job archive.
@@ -566,6 +559,7 @@ fn cut_rows(
                 .and_then(|o| wall_of(o));
             let wait = wait_sum(rs, records);
             Cut {
+                app: project.to_string(),
                 tag: s.tag.clone(),
                 at: s.at,
                 at_text: s.at_text.clone(),

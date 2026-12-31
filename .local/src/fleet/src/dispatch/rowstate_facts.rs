@@ -2,6 +2,7 @@
 //! the facts rowstate_contract.rs judges the rows by. A read that fails is an Err naming it, never
 //! a row with the wrong owner.
 
+use super::board::draft_scope;
 use super::candidates::{self, Input};
 use super::rowstate_contract::{Contract, Facts, Judged, Skip};
 use super::stalled::{id_of, linked, plan_wait, reads, walk, Id};
@@ -32,7 +33,7 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
     let begun = linked(r.items.iter().filter(|it| field(it, "state") != "queued"));
     let mut facts = Facts {
         queued: r.linked.difference(&begun).cloned().collect(),
-        gated: gated_rows(&r.board, &var("BOARD_GATED_RE")),
+        gated: gated_rows(&r.board, crate::planlinks::BOARD_GATED_RE),
         story: story(&r.items),
         linked: r.linked,
         items: r.items,
@@ -67,10 +68,17 @@ fn story(items: &[Value]) -> HashSet<String> {
         .collect()
 }
 
-/// Why dispatch takes nothing of each project with an agent row.
+/// The board's rows, those held in `## Waiting` too.
+fn all_rows(board: &Value) -> impl Iterator<Item = &Value> {
+    let held = board.at("waiting").items().iter();
+    board.at("rows").items().iter().chain(held)
+}
+
+/// Why dispatch takes nothing of each project with an agent row, and the rows it still takes of a draft.
 fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
-    let rows = board.at("rows").items().iter();
-    let agent: Vec<&Value> = rows.filter(|r| field(r, "owner") == "agent").collect();
+    let agent: Vec<&Value> = all_rows(board)
+        .filter(|r| field(r, "owner") == "agent")
+        .collect();
     let names: BTreeSet<&str> = agent.iter().map(|r| field(r, "project")).collect();
     let off = var("DISPATCH_OFF_PROJECTS");
     let named = names.iter().filter(|p| covered::turned_off(&off, p));
@@ -82,8 +90,24 @@ fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
         say(sys::TOOL, &why);
         "notes projects failed, so which projects dispatch lists is unknown"
     })?;
-    facts.unlisted = unlisted.into_iter().collect();
+    for (project, why, draft) in unlisted {
+        if draft {
+            facts.rollup.extend(rollup(board, &project));
+            facts.drafts.insert(project.clone());
+        }
+        facts.unlisted.insert(project, why);
+    }
     Ok(())
+}
+
+/// The rows of the draft `project` that dispatch may start ([`draft_scope`]).
+fn rollup(board: &Value, project: &str) -> Vec<Id> {
+    let own = all_rows(board).filter(|r| field(r, "project") == project);
+    let lines: Vec<String> = own
+        .map(|r| format!("{}\t{}", field(r, "id"), field(r, "raw")))
+        .collect();
+    let ids = draft_scope(&lines.join("\n")).into_iter();
+    ids.map(|id| (project.to_string(), id)).collect()
 }
 
 /// Every row suggest lists, verdicts aside, and the row ahead of each in its area. Picks starts one

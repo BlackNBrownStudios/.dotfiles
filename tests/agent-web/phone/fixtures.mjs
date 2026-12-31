@@ -269,7 +269,7 @@ const projectLists = {
 
 // Board: hub_core::tasks.
 const board = {
-  table: table(8, TASK_COLS, ["mine", "open", "next", "planned", "scheduled", "human", "stuck", "started", "epics", "tree", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
+  table: table(8, TASK_COLS, ["mine", "open", "next", "planned", "scheduled", "human", "stuck", "started", "epics", "tree", "done", "off"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
   rows: rows(8, (i) => ({ sheet: `~/.notes/lab/projects/current/${pick(PROJECTS, i)}/tasks.md`, raw: `- [ ] ${TEXT[i]}`, label: pick(["Now", "Next", "Later"], i), when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), state: pick(["todo", "doing"], i), version: "0.2", game: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: ["requested"], worker: i % 3 ? "" : `agent-${i}`, ask: "" })),
   projects: PROJECTS.slice(0, 5).map((project) => ({ profile: "personal", project, inbox: 2 })),
   focus: [{ profile: "personal", open: 12 }],
@@ -570,6 +570,8 @@ const logBench = {
 // Alerts: the page hub_core::alerts::page describes, as agent-web's alerts.rs answers it; alerts.test.mjs
 // pins how alerts.js wires it. Firing's rows are a view of Alert, an Alertmanager rule in three places
 // one row with its count; each watch's name and quarantine cells carry its controls (`ctl`).
+// A state tile (hub_core::view::Tile::state): a system, its state word, why under it, its page.
+const vstate = (name, word, tone, why, href) => ({ label: shown("title", name), value: shown("title", word), hue: "c-other", tone, sub: why ? [run(why, "dim")] : [], ...(href ? { href } : {}) });
 const vctl = (ctl, target = "", more = {}) => ({ ctl, target, ...more });
 const vhead = (name, count, tone = "plain", says) => ({ name: shown("title", name), count: String(count), tone, ...(says ? { says: shown("note", says) } : {}), fold: { key: name.toLowerCase() } });
 const ALERT_COLS = ["sev", "what", "project", "system", "source", "since", "owner", "state"];
@@ -593,10 +595,14 @@ const alerts = {
   strip: { firing: 7, fixes: 1, watches: 3 },
   page: [
     { id: "health", head: vhead("Health", 2, "bad"), parts: [
-      { kind: "line", runs: [run("ntfy warn", "warn"), run("2 pages waiting", "dim")] },
-      { kind: "line", runs: [run("agents ok", "ok"), run("6 live", "dim")] },
-      { kind: "line", runs: [run("k3s red", "bad"), run("ci ok", "ok")] },
-      { kind: "line", runs: [run("read", "dim"), run("10:58")] },
+      { kind: "tiles", tiles: [
+        vstate("ntfy", "warn", "warn", "2 pages waiting, oldest 3m"),
+        vstate("agents", "warn", "warn", "86 open, 11 stalled", "#sessions"),
+        vstate("ci", "red", "bad", "stuck runs: .dotfiles, 22d, no jobs (2 runs); playground, 3h", "#ci"),
+        vstate("machines", "warn", "warn", "", "#infra"), vstate("prod", "warn", "warn", ""),
+        vstate("others ok", "7", "ok", "k3s, projects, llm, spend, queue, home, other"),
+      ] },
+      { kind: "line", runs: [run("Read 10:58", "dim")] },
     ] },
     { id: "firing", head: vhead("Firing", 7, "bad", "4 trip, 2 error, 2 no owner, 1 alertmanager (3 alerts)"), parts: [
       { kind: "table", pre: "", id: "al", hint: "search, or project:dotfiles system:fleet source:sentinel state:no owner",
@@ -869,11 +875,27 @@ const relRow = (i) => {
     { v: `2 ok, 1 ${status}`, tone: status === "ok" ? "plain" : "warn" }, `v1.${i}.0 3h ago`, "2h ago by agent"], { go: { key: "app", pick: project, how: "set" } });
 };
 const relCols = [["project", "app"], ["stage", "stage"], ["live", "deployed"], ["status", "status"], ["checks", "checks"], ["channels", "channels"], ["released", "released"], ["last_deploy", "last deploy"]].map(([key, name]) => ({ key, name }));
+// hub_core::releases::build::form: Releases' Queue build dialog, the lead part before the Apps table.
+const CUT = { key: "action", is: "cut" }, RESEND = { key: "action", is: "resend" };
+const buildIn = (key, label, entry, shows, focus = false) => ({ key, label, entry, shows, focus });
+const buildPick = (key, label, opts) => buildIn(key, label, { kind: "pick", opts: opts.map(([value, name]) => ({ value, name })) });
+const buildForm = {
+  kind: "form", id: "rel-new", name: "Queue build", submit: "Queue", done: "Queued", action: "build-queue",
+  rows: [
+    [buildPick("action", "Build", [["cut", "Cut a version"], ["resend", "Resend a tag"]]), buildPick("when", "When", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]]),
+      buildIn("at", "Time", { kind: "time" }, { key: "when", is: "at" })],
+    [buildIn("version", "Version", { kind: "text", ph: "0.5.6", list: [] }, CUT, true), buildIn("sha", "Commit", { kind: "text", ph: "newest green main", list: [] }, CUT)],
+    [buildIn("tag", "Tag", { kind: "text", ph: "v0.5.5", list: ["v1.2.0", "v1.1.0"] }, RESEND, true)],
+    [buildIn("players", "Players", { kind: "checks", opts: ["linux", "windows", "server", "mac"] }, RESEND)],
+  ],
+  notes: [{ text: "A cut tags the newest green Tests (all) commit of main.", shows: CUT }, { text: "Held while urgent game work holds the pool." }],
+};
 const releases = {
   page: [{
     id: "table", head: { name: shown("title", "Apps"), count: "6", tone: "warn", says: shown("note", "What is deployed where, and which builds made it?") },
     parts: [
       { kind: "line", runs: [run("6 apps: 2 ok, 2 drift, 2 released", "head"), run("refreshed 10:58 (2m ago)", "dim")] },
+      buildForm,
       { kind: "table", pre: "", id: "rel", hint: "search, or stage:alpha channel:prod status:drift",
         view: table(6, ["project", "stage", "live", "status", "checks", "channels", "released", "last_deploy", "channel", "id"], ["all", "attention", "ok"], { project: PROJECTS.slice(0, 3), stage: ["draft", "alpha"], status: ["ok", "drift"] }),
         cols: relCols, rows: rows(6, relRow), empty: shown("note", "No app matches.") },
@@ -881,7 +903,7 @@ const releases = {
       { kind: "line", runs: [run("Release runs: 3 in 30d, 1 failed", "bad", "#infra/runs?bq=release:*")] },
     ],
   }],
-  tags: ["v1.2.0", "v1.1.0"], look: true, errors: [],
+  look: true, errors: [],
 };
 const builds = {
   table: table(6, ["started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner", "release", "title", "forge", "event", "id", "pr", "cost"], ["all", "running", "queued", "red", "green"], { repo: REPOS.slice(0, 2), forge: ["github"], event: ["push", "pull_request"], state: ["green", "red"] }),
@@ -975,7 +997,7 @@ const tests = {
   flake,
 };
 
-// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/overview sends them by section (cards::overview).
+// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/opening sends them by section (cards::overview).
 const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big: { role: "note", text: big }, unit, tone,
   bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label: { role: "name", text: label }, value: { role: "note", text: value }, tone: t })),
   lists: [{ head: { role: "name", text: first_head }, rows: first.map(([text, sub, t = "warn"]) => ({ text: { role: "name", text }, sub: { role: "sub", text: sub ?? "" }, tone: t, link: null })) }],
@@ -990,6 +1012,7 @@ const GRID_CARDS = [
   kcard("queue", "Queue", "12", "queued, 7 running", "warn", [["ok", 7], ["warn", 5]], [["Ready", "9"], ["Held", "3", "warn"], ["Done 24h", "41"]], [["review", "5 waiting 2h"]], { first_head: "Bottleneck" }),
   kcard("alerts", "Alerts", "3", "firing", "bad", [["bad", 1], ["warn", 2]], [["Red", "1", "bad"], ["Amber", "2", "warn"], ["Owned", "1"]], [["gateway 5xx", "home-k3s", "bad"], ["chain-doctor_fail", "stale 2h"]]),
   kcard("done", "Done today", "62", "shipped", "ok", [], [["PRs merged", "85"], ["Checks", "9"]], [["unity-core-playground", "30 shipped, 2 checks, 25 PRs", "ok"], ["dotfiles", "21 shipped, 40 PRs", "ok"]], { first_head: "By project", link: "#queue" }),
+  kcard("providers", "Providers", "2", "not ok", "warn", [["ok", 4], ["warn", 2]], [["Ok", "4"], ["Not ok", "2", "warn"]], [], { link: "#infra/providers" }),
   kcard("health", "Health", "11 of 12", "machines up", "bad", [["ok", 11], ["bad", 1]], [["Domains down", "0"], ["Domains warn", "1", "warn"], ["Domains up", "6"], ["Vitals", "5/6", "warn"]], [["mac-mini", "down 2h", "bad"]], { link: "#infra" }),
   kcard("ci", "CI", "4", "CI running", "bad", [["ok", 5], ["bad", 1]], [["Queued", "1"], ["Runners up", "5/6", "bad"], ["No runner", "0"], ["Stuck", "0"]], [["runner-3 down", "CI runner", "bad"], ["app CI", "oldest queued, 4m x1"]], { link: "#ci" }),
   kcard("costs", "Costs", "$412", "estimated, 24h", "ok", [["ok", 3]], [["5h left", "62%"], ["Week", "41%"], ["Est.", "18%"]], [["agent-runtime", "$210", "ok"]]),
@@ -1018,7 +1041,7 @@ const reportArchive = Array.from({ length: 7 }, (_, d) => {
   const date = dayOf(1440 * (d + 1));
   return [0, 1, 2].map((i) => reportRow(d * 3 + i, date, i ? "read" : "unread"));
 }).flat();
-const reports = { today: REPORT_TODAY, moved: shown("note", "2 unread moved to archive"), unread: 4 };
+const reports = { today: REPORT_TODAY, moved: 2, unread: 4 };
 const reportsToday = reportList([
   ...[0, 1].map((i) => reportRow(i, REPORT_TODAY, "needs you")),
   ...[2, 3, 4, 5, 6].map((i) => reportRow(i, REPORT_TODAY, i < 4 ? "unread" : "read")),
@@ -1035,13 +1058,19 @@ const CARD_ORDER = ids("ORDER");
 // The Overview (hub_core::cards::overview): each section's cards by cards::SECTION, here in ORDER, over the vitals and a Directory of two systems.
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const overview = [["work", "Work"], ["agents", "Agents"], ["ops", "Ops"]].map(([site, title]) => ({ site, title, cards: CARD_ORDER.filter((t) => SECTION.get(t) === site).map(byTab) }));
+const openingStrip = [
+  ["Health", "11 of 12", "bad", "#infra"], ["Providers", "2", "warn", "#infra/providers"], ["Needs you", "5", "warn", "#home"],
+  ["Inbox", "6", "ok", "#flow"], ["Projects", "-", "neutral", "#projects"], ["Up next", "9", "ok", "#flow"],
+  ["Running", "7", "ok", "#flow"], ["CI", "4", "bad", "#ci"], ["Done today", "62", "ok", "#flow"],
+].map(([label, value, tone, link]) => ({label: shown("title", label), value: shown("note", value), sub: [], hue: "c-other", tone, href: link}));
+const opening = (site) => ({strip: openingStrip, sections: overview.filter((s) => site === "kblab" || s.site === site)});
 const vital = (question, tone, part) => ({ question: shown("title", question), tone, parts: [shown("note", part)] });
 const vitals = { grafana: "", vitals: { head: shown("sub", "1 of 2 off target"), line: shown("note", "1 of 2 off target: Outcome"), all_ok: false, rows: [vital("Cost", "ok", "$12.54 per merged item"), vital("Outcome", "warn", "Oldest request 340h, limit 72h")] } };
 const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name), section: shown("title", "Ops"), host: `${name.toLowerCase()}.example`, url: `https://${name.toLowerCase()}.example` }));
 const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(systems.length, ["system", "section", "host"], ["all"], { section: ["Ops"] }), links: systems.map((s) => ({ system: s.url })) } };
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
-  "/api/home": home, "/api/overview": overview, "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
+  "/api/home": home, "/api/opening?site=kblab": opening("kblab"), "/api/opening?site=agents": opening("agents"), "/api/opening?site=ops": opening("ops"), "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,

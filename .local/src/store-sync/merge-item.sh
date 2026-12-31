@@ -7,10 +7,11 @@
 # is a reaper reading a stale copy (ar-4091), and an ok records work that happened, so it stands over a cancel (ar-3439).
 # That needs both sides to have moved `status:` off the base; a re-close of a closed item goes by key.
 # Otherwise the header (each `key: value` line before the first `---`) merges by key, the rules in merge-item.awk,
-# and the rest as text, so two hosts that set different keys both keep theirs. What no rule settles (a key, or the
-# body) keeps this side's value of that alone and the other copy as a lost file (keep_ours); everything else of both
-# sides stays. Why by key: a queued copy kept whole under running/ dropped the run's session:, host: and started: over
-# one clash on model: (canary-bnb-money-thousands, 2026-12-22, ar-11239).
+# and the rest as text, two `## Comments` appends both kept (merge-comments.awk), so two hosts that set different
+# keys both keep theirs. What no rule settles (a key, or the body) keeps this side's value of that alone and the
+# other copy as a lost file (keep_ours); everything else of both sides stays. Why by key: a queued copy kept whole
+# under running/ dropped the run's session:, host: and started: over one clash on model: (canary-bnb-money-thousands,
+# 2026-12-22, ar-11239).
 # A header no key merge reads (a repeated key, a line that is not `key: value`, no `---`) keeps this side whole; an
 # empty base, both sides adding the item, is fine.
 cmd_merge_item() {
@@ -35,7 +36,8 @@ cmd_merge_item() {
     rm -rf "$tmp"; keep_ours "$3" "$4"; return
   fi
   for f in 1 2 3; do sed -n '/^---$/,$p' "${!f}" > "$tmp/rest$f"; done
-  if ! git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" > "$tmp/body"; then
+  if ! git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" > "$tmp/body" &&
+     ! awk -f "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/merge-comments.awk" "$tmp/rest1" "$tmp/rest2" "$tmp/rest3" > "$tmp/body"; then
     cat "$tmp/rest2" > "$tmp/body"; printf ' body' >> "$tmp/clash"
   fi
   [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 $(paste -sd ';' "$tmp/won")"

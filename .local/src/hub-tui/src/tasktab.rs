@@ -254,20 +254,8 @@ impl TaskView {
 
     /// `page` is the body's height, for PgUp/PgDn.
     pub fn key(&mut self, k: KeyEvent, f: Option<&Feed>, page: usize) -> Ask {
-        if let Some(p) = self.prompt.as_mut() {
-            match k.code {
-                KeyCode::Enter => {
-                    let p = self.prompt.take().unwrap();
-                    return self.submit(p);
-                }
-                KeyCode::Esc => self.prompt = None,
-                KeyCode::Backspace => {
-                    p.text.pop();
-                }
-                KeyCode::Char(c) => p.text.push(c),
-                _ => {}
-            }
-            return Ask::Done;
+        if self.prompt.is_some() {
+            return self.prompt_key(k);
         }
         if self.table.typing.is_some() {
             self.table.key::<Row>(k.code);
@@ -277,13 +265,11 @@ impl TaskView {
         if self.table.moves(k, shown(f, self).len(), page) {
             return Ask::Done;
         }
-        let prompt = |kind, row| {
-            Some(Prompt {
-                kind,
-                text: String::new(),
-                row,
-            })
-        };
+        self.row_key(k, f)
+    }
+
+    /// The keys that act on the rows: cycle, sort, clear, start, shift a release, open.
+    fn row_key(&mut self, k: KeyEvent, f: &Feed) -> Ask {
         match k.code {
             KeyCode::Char('f') => {
                 let rows = scoped(f, self);
@@ -297,11 +283,6 @@ impl TaskView {
                 self.table.clear();
                 self.said = None;
             }
-            KeyCode::Char('a') => {
-                if let Some(r) = self.target(f) {
-                    self.prompt = prompt(Kind::Add, r);
-                }
-            }
             KeyCode::Char('s') => {
                 if let Some(r) = self.target(f) {
                     let label = format!("start in {}", group(&r));
@@ -309,20 +290,61 @@ impl TaskView {
                     return self.ask(label, on(&r, Verb::Start { raw }));
                 }
             }
-            KeyCode::Char(c @ ('d' | 'D')) => {
+            KeyCode::Char(c @ ('+' | '-')) => {
                 if let Some(r) = self.target(f) {
-                    let kind = if c == 'd' {
-                        Kind::Proof
+                    let raw = r.raw_line.clone();
+                    let (word, verb) = if c == '+' {
+                        ("sooner", Verb::Promote { raw })
                     } else {
-                        Kind::Unverified
+                        ("later", Verb::Demote { raw })
                     };
-                    self.prompt = prompt(kind, r);
+                    return self.ask(format!("a release {word} in {}", group(&r)), on(&r, verb));
                 }
             }
-            KeyCode::Char(c @ ('x' | 'X')) => {
+            KeyCode::Char('o') => {
+                return match self.selected(f) {
+                    Some(r) => Ask::Open(r.sheet.clone(), r.line),
+                    None => Ask::Done,
+                };
+            }
+            _ => return self.prompt_open_key(k, f),
+        }
+        Ask::Done
+    }
+
+    /// With a prompt open every key is its: Enter submits, Esc drops it.
+    fn prompt_key(&mut self, k: KeyEvent) -> Ask {
+        let Some(p) = self.prompt.as_mut() else {
+            return Ask::Pass;
+        };
+        match k.code {
+            KeyCode::Enter => {
+                let p = self.prompt.take().unwrap();
+                return self.submit(p);
+            }
+            KeyCode::Esc => self.prompt = None,
+            KeyCode::Backspace => {
+                p.text.pop();
+            }
+            KeyCode::Char(c) => p.text.push(c),
+            _ => {}
+        }
+        Ask::Done
+    }
+
+    /// The keys that open a prompt on the selected row.
+    fn prompt_open_key(&mut self, k: KeyEvent, f: &Feed) -> Ask {
+        let prompt = |kind, row| {
+            Some(Prompt {
+                kind,
+                text: String::new(),
+                row,
+            })
+        };
+        match k.code {
+            KeyCode::Char('a') => {
                 if let Some(r) = self.target(f) {
-                    let kind = if c == 'x' { Kind::Why } else { Kind::Dup };
-                    self.prompt = prompt(kind, r);
+                    self.prompt = prompt(Kind::Add, r);
                 }
             }
             KeyCode::Char('m') => {
@@ -350,22 +372,21 @@ impl TaskView {
                     });
                 }
             }
-            KeyCode::Char(c @ ('+' | '-')) => {
+            KeyCode::Char(c @ ('d' | 'D')) => {
                 if let Some(r) = self.target(f) {
-                    let raw = r.raw_line.clone();
-                    let (word, verb) = if c == '+' {
-                        ("sooner", Verb::Promote { raw })
+                    let kind = if c == 'd' {
+                        Kind::Proof
                     } else {
-                        ("later", Verb::Demote { raw })
+                        Kind::Unverified
                     };
-                    return self.ask(format!("a release {word} in {}", group(&r)), on(&r, verb));
+                    self.prompt = prompt(kind, r);
                 }
             }
-            KeyCode::Char('o') => {
-                return match self.selected(f) {
-                    Some(r) => Ask::Open(r.sheet.clone(), r.line),
-                    None => Ask::Done,
-                };
+            KeyCode::Char(c @ ('x' | 'X')) => {
+                if let Some(r) = self.target(f) {
+                    let kind = if c == 'x' { Kind::Why } else { Kind::Dup };
+                    self.prompt = prompt(kind, r);
+                }
             }
             _ => return Ask::Pass,
         }
