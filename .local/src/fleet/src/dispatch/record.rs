@@ -718,10 +718,7 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
     }
     let pairs = pending(&queue, &hosts);
     // Written before the launches, so a record killed mid-launch leaves them pending, not lost.
-    report_write(
-        &pfile,
-        fs::write(&pfile, pairs.iter().map(Pair::line).collect::<String>()),
-    );
+    keep_pending(&pfile, &pairs);
     if fs::write(&ofile, format!("{next}\n")).is_ok() {
         let _ = fs::remove_file(&rewound);
     }
@@ -735,13 +732,20 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
             .collect();
         starts.into_iter().map(|c| c.join().unwrap_or(1)).collect()
     });
-    let kept: String = pairs
+    let kept: Vec<Pair> = pairs
         .into_iter()
         .zip(codes)
         .filter_map(|(pair, rc)| retry(pair, rc))
-        .map(|p| p.line())
         .collect();
-    report_write(&pfile, fs::write(&pfile, kept));
+    keep_pending(&pfile, &kept);
+}
+
+/// The pairs still to start, one line each, in the pending file; a failed write is said.
+fn keep_pending(pfile: &Path, pairs: &[Pair]) {
+    report_write(
+        pfile,
+        fs::write(pfile, pairs.iter().map(Pair::line).collect::<String>()),
+    );
 }
 
 /// The pair a start's exit leaves pending, said when it failed on a host that answered.
