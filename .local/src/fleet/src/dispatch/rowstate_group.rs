@@ -101,7 +101,7 @@ fn gate<'a>(
             .iter()
             .filter(|(_, reason)| (group_of(reason) == ON_HUMAN) == persons)
             .filter(|(prefix, _)| *prefix != "ask/" || machine.is_none())
-            .map(|(prefix, reason)| (*reason, on(*prefix)))
+            .map(|(prefix, reason)| (*reason, on(prefix)))
             .find(|(_, on)| !on.is_empty())
             .map(|(reason, on)| waits(reason, on.join(", ")))
     };
