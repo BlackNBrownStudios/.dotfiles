@@ -240,32 +240,48 @@ def pr_events(forge, repo, rows, was, last, finished):
 
 
 MERGE_QUEUE_Q = ("query($owner:String!,$name:String!){repository(owner:$owner,name:$name)"
-                 "{mergeQueue{entries(first:100){nodes{pullRequest{number}}}}}}")
+                 "{mergeQueue{url entries(first:100){nodes{position state enqueuedAt estimatedTimeToMerge "
+                 "pullRequest{number title url}}}}}}")
 
 
 def merge_queue(repo):
-    """The PR numbers in GitHub's merge queue of `repo`'s default branch, sorted; [] with no queue there.
-    The REST pulls list says nothing of the queue (a queued PR's auto_merge is null), so fleet-sessions read
-    a queued green PR as STALLED green, not merged (ar-9157). The first 100 entries: a longer queue is a fault
-    of its own."""
+    """GitHub's merge queue of `repo`'s default branch, as sync.json keeps it: its page and its entries in
+    merge order; None with no queue there. The REST pulls list says nothing of the queue (a queued PR's
+    auto_merge is null), so fleet-sessions read a queued green PR as STALLED green, not merged (ar-9157).
+    The first 100 entries: a longer queue is a fault of its own."""
     owner, name = repo.split("/", 1)
-    got = gh_graphql(MERGE_QUEUE_Q, owner=owner, name=name)
-    nodes = (((got.get("repository") or {}).get("mergeQueue") or {}).get("entries") or {}).get("nodes") or []
-    return sorted({n["pullRequest"]["number"] for n in nodes if (n or {}).get("pullRequest")})
+    queue = (gh_graphql(MERGE_QUEUE_Q, owner=owner, name=name).get("repository") or {}).get("mergeQueue")
+    if queue is None:
+        return None
+    nodes = [n for n in (queue.get("entries") or {}).get("nodes") or [] if (n or {}).get("pullRequest")]
+    return {"merge_queue_url": queue.get("url"), "merge_queue_entries": [
+        {"number": n["pullRequest"]["number"], "title": n["pullRequest"].get("title"),
+         "url": n["pullRequest"].get("url"), "position": n.get("position"), "state": n.get("state"),
+         "enqueued_at": n.get("enqueuedAt"), "eta_s": n.get("estimatedTimeToMerge")}
+        for n in sorted(nodes, key=lambda n: n.get("position") or 0)]}
+
+
+MERGE_QUEUE_KEYS = ("merge_queue_entries", "merge_queue_url", "merge_queue_at")
 
 
 def refresh_merge_queue(entry, forge, repo, name, last, t):
-    """GitHub's merge queue on sync.json's `entry` (merge_queue, read at merge_queue_at), read after a good PR
+    """GitHub's merge queue on sync.json's `entry` (MERGE_QUEUE_KEYS), read after a good PR
     read while the store `last` holds an open PR. A failed or skipped read keeps the last answer, which `prs`
     trusts only until STALE, so one bad call does not flip a queued PR to STALLED; it never fails the PR sync."""
     if forge != "github" or not any(r.get("state") == "OPEN" for r in last.values()):
-        entry.pop("merge_queue", None)
-        entry.pop("merge_queue_at", None)
-    elif not entry.get("error"):
+        queue = None
+    elif entry.get("error"):
+        return
+    else:
         try:
-            entry.update(merge_queue=merge_queue(repo), merge_queue_at=iso(t))
+            queue = merge_queue(repo)
         except GhError as e:
             print(f"schedules-sync: merge queue of {name}: {e.detail}", file=sys.stderr)
+            return
+    for k in MERGE_QUEUE_KEYS:
+        entry.pop(k, None)
+    if queue is not None:
+        entry.update(queue, merge_queue_at=iso(t))
 
 
 def sync_prs(forge, repo, host, t, wait=True, finished=()):
@@ -447,8 +463,9 @@ def pr_checks_all(groups):
 
 def mark_merge_queue(rows, entry, t):
     """Set merge_queue true on each OPEN row of `rows` whose number is in the repo's sync.json `entry`
-    merge_queue, unless that answer is past STALE at `t` (an old answer reads as no queue)."""
-    queued = set() if past_stale(entry.get("merge_queue_at"), t) else set(entry.get("merge_queue") or ())
+    merge_queue_entries, unless that answer is past STALE at `t` (an old answer reads as no queue)."""
+    stale = past_stale(entry.get("merge_queue_at"), t)
+    queued = set() if stale else {e["number"] for e in entry.get("merge_queue_entries") or ()}
     for r in rows:
         if r.get("state") == "OPEN" and r["number"] in queued:
             r["merge_queue"] = True
@@ -511,7 +528,7 @@ def prs(argv, t):
     With all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
     hides every other. With --by-repo the JSON is an object, each repo's store name -> its rows, so a caller
     that wants several repos reads the run ledger once (pr_checks_all) and splits the answer. An OPEN row in
-    its repo's GitHub merge queue at the last sync (sync.json's merge_queue) carries merge_queue true.
+    its repo's GitHub merge queue at the last sync (sync.json's merge_queue_entries) carries merge_queue true.
     With --stale-ok a repo past STALE prints its last rows, its age on stderr, and counts as read (exit 0): a gate
     whose forge is down reads the snapshot taken before it went down (agent-land's split gates, ar-9975)."""
     checks, by_repo, stale_ok = "--checks" in argv, "--by-repo" in argv, "--stale-ok" in argv
