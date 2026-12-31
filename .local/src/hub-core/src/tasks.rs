@@ -362,7 +362,9 @@ impl Row {
     /// id, else the slug of the queue item that works it; an empty value counts as none. None for
     /// a row with neither.
     pub fn task_key(&self) -> Option<&str> {
-        let set = |v: &Option<String>| v.as_deref().filter(|s| !s.is_empty());
+        fn set(v: &Option<String>) -> Option<&str> {
+            v.as_deref().filter(|s| !s.is_empty())
+        }
         set(&self.id).or_else(|| set(&self.queue_item))
     }
 
