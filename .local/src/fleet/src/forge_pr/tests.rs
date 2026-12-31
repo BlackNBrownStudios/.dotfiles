@@ -1,7 +1,6 @@
 use super::*;
 use fleet_base::test_util::calls::Script;
 use fleet_base::test_util::Scratch;
-use std::os::unix::fs::PermissionsExt;
 
 /// A call over a project map that names no project and no forge, so every repo ref is GitHub's.
 fn sys(s: &Scratch) -> Sys {
@@ -145,8 +144,7 @@ fn a_fetch_asks_nobody_for_a_credential_and_says_git_s_cause() {
         "#!/bin/sh\nprintf %s \"$GIT_TERMINAL_PROMPT\" >{}\necho 'fatal: no way in' >&2\nexit 1\n",
         said.display()
     );
-    std::fs::write(&remote, body).unwrap();
-    std::fs::set_permissions(&remote, std::fs::Permissions::from_mode(0o755)).unwrap();
+    agent_core::exec_stub::write_exec(&remote, &body);
     let url = format!("ext::{}", remote.display());
     let dir = work.display().to_string();
     let r = call(&["fetch", &dir, "0", &url, "main"], &sys(&s));
