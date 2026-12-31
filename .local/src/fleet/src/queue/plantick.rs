@@ -14,10 +14,10 @@ use super::plan;
 use super::planfile;
 use super::planscan::{self, Landed};
 use super::setverbs;
-use crate::json::{self, Value};
 use crate::planlinks::Feeds;
 use crate::plans::{self, Pick};
 use agent_core::names::basename;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -430,9 +430,9 @@ mod tests {
     // ar-11546: a phase is ticked only when every row it takes closed done.
     #[test]
     fn a_phase_whose_taken_rows_all_closed_done_is_ticked_with_their_proof() {
-        let s = crate::test_util::Scratch::new("plantick-taken");
+        let s = fleet_base::test_util::Scratch::new("plantick-taken");
         let plan = s.0.join("p.md");
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &plan,
             "## Phases\n- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five\n- [ ] P6 six, takes gm-10\n",
         );

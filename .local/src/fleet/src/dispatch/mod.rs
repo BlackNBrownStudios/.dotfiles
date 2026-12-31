@@ -159,7 +159,7 @@ mod settle_state;
 pub mod settle_tree;
 pub mod switch;
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
 /// the trailing newlines command substitution strips.

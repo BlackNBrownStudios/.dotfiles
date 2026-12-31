@@ -9,13 +9,12 @@
 
 use super::closers::{self, BoardRow};
 use super::key_text;
-
+use super::op::line;
 use crate::ask::due::SHEET_Q;
 use crate::ask::sys::{run, Opt};
-
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::queue::asks::is_id;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 /// The sheet's options: recs takes each line's own recommendation.
@@ -258,7 +257,7 @@ pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> Han
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn every_dead_gate_comes_off_with_the_sheet_gate_and_the_sheet_gate_is_kept() {

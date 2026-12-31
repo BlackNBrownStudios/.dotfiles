@@ -207,7 +207,7 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
     let since = if days == 0 {
         0
     } else {
-        crate::clock::now() - days * 86_400
+        fleet_base::clock::now() - days * 86_400
     };
     let rows: Vec<&str> = text.lines().collect();
     let Some(picks) = pick(env, &rows, since, &n, &q) else {
@@ -237,7 +237,11 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
         let Some(l) = nr.checked_sub(1).and_then(|i| rows.get(i)) else {
             continue;
         };
-        let (mt, path, title) = (crate::field(l, 0), crate::field(l, 1), crate::field(l, 2));
+        let (mt, path, title) = (
+            fleet_base::field(l, 0),
+            fleet_base::field(l, 1),
+            fleet_base::field(l, 2),
+        );
         if !Path::new(path).is_file() {
             continue;
         }
@@ -254,12 +258,12 @@ fn pick(env: &Env, rows: &[&str], since: i64, n: &str, q: &str) -> Option<Vec<us
     let doc_text: String = rows
         .iter()
         .enumerate()
-        .filter(|(_, l)| crate::field(l, 0).parse::<i64>().unwrap_or(0) >= since)
-        .map(|(i, l)| format!("## {} [{}]\n\n", chars(crate::field(l, 2), 160), i + 1))
+        .filter(|(_, l)| fleet_base::field(l, 0).parse::<i64>().unwrap_or(0) >= since)
+        .map(|(i, l)| format!("## {} [{}]\n\n", chars(fleet_base::field(l, 2), 160), i + 1))
         .collect();
     let doc = dir().join(format!(".plans-doc.{}", std::process::id()));
     std::fs::write(&doc, doc_text).ok()?;
-    let (_, out) = crate::code_and_out(
+    let (_, out) = fleet_base::code_and_out(
         Command::new(env.local.join("bin/lessons"))
             .args(["pick", "-n", n, "--matched", "--min-terms", MIN_TERMS])
             .arg(&doc)

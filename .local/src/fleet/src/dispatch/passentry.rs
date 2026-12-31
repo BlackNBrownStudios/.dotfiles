@@ -10,9 +10,9 @@ use super::pass::{self, mark, pass_steps_end, room_flush, said};
 use super::restorepull;
 use super::switch::Pass;
 use super::{kickcycle, kickpace, kickwake, sys};
-use crate::call::say;
-use crate::json::{self, Value};
-use crate::signals;
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 
 /// `f` under a TERM catch: its rc, or 128 + the signal when one ended it at a step edge (`stopped` runs then, as
 /// the bash's stop work did). A panic that is no stop is passed on.
@@ -178,7 +178,7 @@ pub(super) fn headroom(mut pass: Pass, kept_min: &str, words: &[&str]) -> Result
     let mut args = vec!["--kept-min", kept_min, "--"];
     args.extend(words);
     let ran = kickpace::headroom_ran(&mut pass, "headroom", &args)?;
-    crate::call::put(&ran.out);
+    fleet_base::call::put(&ran.out);
     Ok(ran.rc)
 }
 
@@ -238,7 +238,7 @@ pub(super) fn trainee_pool(mut pass: Pass, words: &[&str]) -> Result<i32, String
         &input,
         &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
     );
-    crate::call::put(&r.out);
+    fleet_base::call::put(&r.out);
     Ok(r.code)
 }
 
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_tripped_watch_is_due_once_for_each_probe() {
-        let s = crate::test_util::Scratch::new("adopt-due");
+        let s = fleet_base::test_util::Scratch::new("adopt-due");
         let (dir, stamp) = (&s.0, s.0.join("adopt-prs"));
         let t0 = SystemTime::now() - Duration::from_secs(600);
         at(&dir.join("pr-stranded.state"), "OK\n", t0);

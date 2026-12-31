@@ -732,7 +732,7 @@ pub fn settled_pr_blockers(pr: &str, state: &str, ci: &str, rule: &Rule) -> Stri
     let words = [
         "idle", "0", "0", "0", "30", "1", "0", "0", pr, state, ci, "1", "-", "1/1", "-",
     ];
-    work_blockers("", &Facts::new(&crate::call::strs(&words)), rule)
+    work_blockers("", &Facts::new(&fleet_base::call::strs(&words)), rule)
 }
 
 /// work_blockers' running answer: the reasons so far, whether the work counts as merged, whether

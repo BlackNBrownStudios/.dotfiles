@@ -4,8 +4,8 @@
 
 use super::sys;
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say};
 use crate::hosts;
+use fleet_base::call::{emit, say};
 
 /// This machine is where the read is answered: a hop's own call, or the fleet lease is not held by
 /// another. With no holder known it is answered here, as no
@@ -59,7 +59,7 @@ fn unowned_last(verb: &str) -> i32 {
         match crate::dispatch_constants::output(Some("DISPATCH_STARVED_MIN")) {
             Ok(min) => {
                 let args = ["unowned-last", "--file", &log, "--stale", &min];
-                crate::call::put(&super::restorepull::store(&args, "", &[]).out);
+                fleet_base::call::put(&super::restorepull::store(&args, "", &[]).out);
             }
             Err(e) => say(sys::TOOL, &e),
         }

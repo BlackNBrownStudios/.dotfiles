@@ -2,7 +2,7 @@
 //! settle and restore, plan P128): what a dead server held, and the record kept when one dies.
 //! What the records hold is read by settle.rs restoring.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// `.panes[]` of one record value: an array's items or an object's values; None where jq errors.
@@ -185,7 +185,7 @@ pub fn lost_merge(dir: &Path, server: &str) -> (usize, std::io::Result<Kept>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn held_lists_each_lost_claude_or_the_whole_server_when_unreadable() {

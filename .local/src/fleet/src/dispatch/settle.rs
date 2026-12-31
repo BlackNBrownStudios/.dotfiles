@@ -13,12 +13,12 @@ use super::lost::lost_held;
 use super::op::verdict;
 use super::switch::Pass;
 use super::sys;
-use crate::clock;
 use crate::dispatch_constants::{
     DISPATCH_ORPHAN_HOURS, DISPATCH_REAP_CONFIRM, DISPATCH_REAP_GRACE,
 };
-use crate::json::{self, Value};
 use agent_core::live;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::path::PathBuf;
 
 /// claude_rows: the `agent-panel list --json` lines that are Claude conversations (an old line has no
@@ -387,7 +387,7 @@ pub fn host_session_live(
 mod tests {
     use super::*;
     use crate::runtypes::RunTypes;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const RT: &str = r#"{"run_types":{
       "claude":{"kind":"harness","default":true,"harnesses":["claude","lazer"],"end_classifier":"claude","liveness":"panel","process_match":""},

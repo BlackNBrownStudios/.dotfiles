@@ -3,8 +3,8 @@
 //! (plan order P290, P231, P235, P237, P238, then P239) that calls it; the others call that part's commit on the
 //! branch after `git pull --rebase`. P239 deletes the bash each stands for (lib/core.sh and the rest).
 
-use crate::json::Value;
 use crate::runtypes::RunTypes;
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -151,7 +151,7 @@ pub fn load_gates(pass: &mut Pass) -> Result<i32, String> {
     pass.gate_why.clear();
     match super::walkload::hold().and_then(|h| super::walkload::gates(&h)) {
         Err(fail) => {
-            crate::call::say(
+            fleet_base::call::say(
                 super::sys::TOOL,
                 &format!("{fail}, so no board row starts this pass"),
             );
@@ -206,7 +206,7 @@ fn row_id(pairs: &[(&str, &str)], show: impl Fn(&str) -> String) -> Option<Strin
         return None;
     }
     let (_, slug) = pairs.iter().find(|(k, _)| *k == "--item")?;
-    let key = super::adopt::row_key(&crate::json::parse(&show(slug))?);
+    let key = super::adopt::row_key(&fleet_base::json::parse(&show(slug))?);
     Some(key).filter(|k| !k.is_empty())
 }
 

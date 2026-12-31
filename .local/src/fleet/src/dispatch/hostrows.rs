@@ -9,12 +9,12 @@
 use super::op::Ops;
 use super::place::Table;
 use crate::ask::sys::{run, Opt};
-use crate::call::emit;
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_REAP_GRACE;
 use crate::hosts::{self, lease_held, SSH_LOST};
-use crate::json::{self, Value};
 use crate::triage_files;
+use fleet_base::call::emit;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 
 /// Where main's transcripts are, under HOME. `claude-acct link` shares it into every account, so a
@@ -338,7 +338,7 @@ mod tests {
             "HostDown w1\nDiskFull w2\n",
         )
         .unwrap();
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("TRIAGE_WATCH_STATE", &d.display().to_string());
         assert_eq!(alerts("w1"), ["HostDown"]);
         // NEGATIVE CONTROL: a watch that reads OK fires nothing, whatever its last evidence holds.

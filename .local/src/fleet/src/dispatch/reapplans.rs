@@ -11,11 +11,11 @@
 
 use super::op::Ops;
 use super::sys::{self, TOOL};
-use crate::call::{emit, say};
-use crate::json::{text_at, Value};
 use crate::planlinks::{self, epoch, Commands, Feeds, Plans};
 use crate::queue::{addrun::EX_FINISHED, admit::EX_HELD};
 use agent_core::names::basename;
+use fleet_base::call::{emit, say};
+use fleet_base::json::{text_at, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 
@@ -91,12 +91,14 @@ pub fn reconcile_plans() {
         return;
     };
     tick(&unheld);
-    if unheld.is_empty() {
-        return;
-    }
     // The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on is skipped
-    // below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
-    let orphans = planlinks::orphaned(unheld.clone(), &Commands);
+    // below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one. With no
+    // plan unheld there is no orphan, but a held plan's loose rows still go to reconcile_loose (ar-12660).
+    let orphans = if unheld.is_empty() {
+        None
+    } else {
+        planlinks::orphaned(unheld.clone(), &Commands)
+    };
     if let Some(o) = &orphans {
         plan_fix_retire(&unheld, o);
     }
@@ -174,10 +176,12 @@ fn tick(unheld: &[Value]) {
     }
 }
 
-/// reconcile_loose: hand each unheld plan its loose rows (plans_loose, read once) to plan_file_loose, an open
-/// plan or a finished one, its chain in flight or not, the newest plan first: a row a plan's epic or items
-/// found is that plan's work until a phase takes it (ar-9122). plans_loose names only plans with a `## Phases`
-/// section to add to. Loose rows that cannot be read file nothing. Answers the plans handed on.
+/// reconcile_loose: hand every approved plan its loose rows (plans_loose, read once) to plan_file_loose, an open
+/// plan or a finished one, its chain in flight or not, held by a session or not, in plans_loose's order (the
+/// newest approval first): a row a plan's epic or items found is that plan's work until a phase takes it
+/// (ar-9122; hc-2394 sat loose under a plan its session held, ar-12660). plans_loose names only plans with a
+/// `## Phases` section to add to. A plan not among the unheld gets its phases but no add. Loose rows that cannot
+/// be read file nothing. Answers the unheld plans handed on.
 fn reconcile_loose(unheld: &[Value], ledger: &planlinks::Ledger, home: &str) -> HashSet<String> {
     let mut handed = HashSet::new();
     let Some(loose) = planlinks::loose(Plans::Approved(ledger), &Commands, home) else {
@@ -189,13 +193,31 @@ fn reconcile_loose(unheld: &[Value], ledger: &planlinks::Ledger, home: &str) -> 
             .or_default()
             .push((text_at(l, "row"), text_at(l, "title")));
     }
-    for u in newest_first(unheld.to_vec()) {
-        let plan = text_at(&u, "plan");
+    let unheld_by: BTreeMap<String, String> = unheld
+        .iter()
+        .map(|u| {
+            (
+                basename(&text_at(u, "plan")).to_string(),
+                text_at(u, "project"),
+            )
+        })
+        .collect();
+    let mut plans: Vec<String> = Vec::new();
+    for l in &loose {
+        let plan = text_at(l, "plan");
+        if !plans.contains(&plan) {
+            plans.push(plan);
+        }
+    }
+    for plan in plans {
         let Some(rows) = by.get(basename(&plan)) else {
             continue;
         };
-        plan_file_loose(&plan, &text_at(&u, "project"), rows);
-        handed.insert(plan);
+        let project = unheld_by.get(basename(&plan));
+        plan_file_loose(&plan, project.map(String::as_str), rows);
+        if project.is_some() {
+            handed.insert(plan);
+        }
     }
     handed
 }
@@ -239,7 +261,7 @@ fn plan_filed_mark(plan: &str, open: &str) {
 /// the plan's checklist for each loose row `(row, title)`, then filed: agent-queue add --plan files a new phase
 /// on a chain in flight, and the whole chain of a plan whose phases all landed. The lines are written before
 /// the add, so a failed add leaves an open phase the next pass files (plan_carried).
-fn plan_file_loose(plan: &str, project: &str, rows: &[(String, String)]) {
+fn plan_file_loose(plan: &str, project: Option<&str>, rows: &[(String, String)]) {
     let mut took = Vec::new();
     for (row, title) in rows {
         let n = crate::planphase::next_label(&crate::plans::phase_list(plan));
@@ -253,9 +275,17 @@ fn plan_file_loose(plan: &str, project: &str, rows: &[(String, String)]) {
         }
         took.push(row.as_str());
     }
+    let (took, name) = (took.join(" "), basename(plan));
+    // A held plan gets the lines and no add: an add on it would queue its holder's own phases a second time
+    // (planlinks::unheld), so its holder builds them or, once it lets go, the orphan pass files them.
+    let Some(project) = project else {
+        sys::logline(&format!(
+            "added a phase for each loose row ({took}) to {name}; its session holds it, so none is filed"
+        ));
+        return;
+    };
     let open = open_phases(plan);
     let (rc, out) = add_plan(plan, project);
-    let (took, name) = (took.join(" "), basename(plan));
     if filed(rc, &out) {
         plan_filed_mark(plan, &open);
         sys::logline(&format!(
@@ -455,7 +485,7 @@ mod tests {
 
     #[test]
     fn the_newest_approval_goes_first_and_ties_keep_their_order() {
-        let v = crate::json::values(
+        let v = fleet_base::json::values(
             r#"{"plan":"a","epoch":1}
 {"plan":"b","epoch":3}
 {"plan":"c"}

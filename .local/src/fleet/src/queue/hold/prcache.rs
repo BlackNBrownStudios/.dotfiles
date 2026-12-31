@@ -74,7 +74,7 @@ impl Eval<'_> {
 mod tests {
     use super::super::tests::{script, world};
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_proof_read_asks_the_forge_past_a_cached_open_and_trusts_only_a_cached_merge() {

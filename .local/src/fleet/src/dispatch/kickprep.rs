@@ -16,9 +16,9 @@ use super::source_gate::Sources;
 use super::switch::{dispatch_event, Pass};
 use super::trainee_gate::Gate;
 use super::{held, ladder, routing, runnow, skips, sys};
-use crate::call::say;
-use crate::json::{self, Value};
 use crate::machine::Machine;
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 
 /// lib/queue.sh:33 `run_queue` <item json lines> <room> -- start up to <room> queued items nothing holds. The
@@ -85,7 +85,7 @@ pub fn start_item_prep(pass: &mut Pass, item: &str, i: usize) -> Result<i32, Str
     // hides nothing.
     let reg = crate::registry();
     let project = crate::queue::additem::key_of(reg.as_ref(), it.str_at("project"));
-    let profile = Some(crate::var("PROJECT_MACHINE_PROFILE"));
+    let profile = Some(fleet_base::var("PROJECT_MACHINE_PROFILE"));
     let mut machine = Machine::new(profile, &crate::release_state::facts::quiet);
     if !project.is_empty() && reg.as_ref().is_some_and(|r| !machine.sees(r, &project)) {
         let why = format!("queue item {slug} is in {project}, a client's work project hidden on this machine: never started here");

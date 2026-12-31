@@ -18,10 +18,10 @@ use super::promote::{self, Rules};
 use super::sys;
 use super::{active, ledgers, snap, verbs};
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, say, Call};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
+use fleet_base::call::{need, say, Call};
+use fleet_base::json::{self, Value};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -627,7 +627,7 @@ impl Fill {
 
 /// EX_BUDGET: a budget stop, which is no failed fill.
 fn sys_budget() -> i32 {
-    crate::EX_TEMPFAIL
+    fleet_base::EX_TEMPFAIL
 }
 
 fn lines_of(rows: &[Value]) -> String {
@@ -773,7 +773,7 @@ fn held_record_op(c: &Call) -> Result<i32, String> {
 pub(super) fn fill_held_record(fresh: &str) {
     let file = state_file("fill-held");
     let prev = std::fs::read_to_string(&file).unwrap_or_default();
-    let Some(next) = held_next(&prev, fresh, crate::clock::now(), DISPATCH_STARVED_MIN) else {
+    let Some(next) = held_next(&prev, fresh, fleet_base::clock::now(), DISPATCH_STARVED_MIN) else {
         return;
     };
     if let Some(d) = file.parent() {
@@ -868,7 +868,7 @@ mod tests {
 
     #[test]
     fn blocked_reasons_group_as_the_shortfall_line_counts_them() {
-        let s = crate::test_util::Scratch::new("fill-why");
+        let s = fleet_base::test_util::Scratch::new("fill-why");
         let f = s.0.join("candidates.jsonl");
         let rows = [
             r#"{"project":"t","blocked":["waits on after/ar-1"]}"#,

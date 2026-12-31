@@ -1,8 +1,8 @@
 //! A new phase for a plan's `## Phases` checklist (plans.rs parses it): where its line goes, its number, and
 //! the text of the one that takes a loose row.
 
-use crate::json::Value;
 use crate::plans::space;
+use fleet_base::json::Value;
 
 /// `text` with `- [ ] <phase>` after the last line of its `## Phases` section that is not blank, so no
 /// phase moves (a chain in the queue carries `phases: <position>`); None with no such section. Each line

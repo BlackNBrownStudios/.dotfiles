@@ -9,10 +9,10 @@
 use super::op::{item, item_is, line, verdict, Ops};
 use super::sys::show;
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, Call};
 use crate::dispatch::key_text;
 use crate::hosts;
-use crate::json::{self, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     (
@@ -120,7 +120,7 @@ pub(super) fn after_cleared(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     #[test]
     fn a_worker_ahead_of_this_store_or_unable_to_push_holds_the_item() {

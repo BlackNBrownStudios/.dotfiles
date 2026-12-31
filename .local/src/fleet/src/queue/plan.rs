@@ -10,8 +10,8 @@
 
 use super::planafter::unread_after;
 use super::plantags::{self, line_tags};
-use crate::ere::word_char;
-use crate::json::{self, Value};
+use fleet_base::ere::word_char;
+use fleet_base::json::{self, Value};
 
 /// One checklist line as plan_phase_list gives it.
 #[derive(Debug, Clone)]

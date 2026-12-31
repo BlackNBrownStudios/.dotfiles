@@ -32,13 +32,13 @@ use super::switch::{reap_item, Pass};
 use super::{askhome, heldrows, key_text, partial, sys};
 use crate::agentctl::unit::{runners_held, Hold};
 use crate::ask::sys::{run, Opt};
-use crate::call::{say, Call};
 use crate::dispatch_constants::{
     DISPATCH_ORPHAN_HOURS, DISPATCH_ORPHAN_ROW_HOURS, DISPATCH_REAP_GRACE, PR_STATE_JSON,
     WORKER_PULL_SECS,
 };
-use crate::json::{self, Value};
 use agent_core::files::{flock_within, Mode};
+use fleet_base::call::{say, Call};
+use fleet_base::json::{self, Value};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Duration;
@@ -595,7 +595,7 @@ mod tests {
         let _mine = std::fs::File::create(&path).unwrap();
         assert_eq!(file_holders(&path), "", "this process is never named");
         // The child says it holds the file before the read, and holds it until its stdin closes.
-        let mut child = crate::spawn(
+        let mut child = fleet_base::spawn(
             std::process::Command::new("sh")
                 .arg("-c")
                 .arg("exec 9<\"$0\"; echo held; read -r _")

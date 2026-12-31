@@ -8,8 +8,8 @@
 //!                                        with a SLUG, when an item but it may be live there (session_held)
 
 use super::op::{lines, verdict, Ops};
-use crate::call::{need, Call};
-use crate::json::{self, field, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, field, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("item-sessions", &["--me"], 0, item_sessions_op),
@@ -219,7 +219,7 @@ fn session_reused_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn items(text: &str) -> Vec<Value> {
         json::values(text)

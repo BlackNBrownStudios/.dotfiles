@@ -7,8 +7,8 @@ use super::kickpace::machine_why;
 use super::kickround::{place_rc, place_store, STORE};
 use super::switch::Pass;
 use super::{status, sys};
-use crate::call::say;
-use crate::json::{self, Value};
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// The window of done items a worker's failed starts are counted over, in days.

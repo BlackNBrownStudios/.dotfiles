@@ -1,6 +1,6 @@
 //! The fold of a run log, shared by fleet-bench and fleet-dispatch.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 /// The fold over a run log's text: one row per run id, the newest `rated`

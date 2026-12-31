@@ -6,8 +6,8 @@ use super::restorepull::wake_take;
 use super::switch::Pass;
 use super::sys::{self, last_line, TOOL};
 use super::verbs;
-use crate::call::say;
-use crate::json::{self, Value};
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 
 /// lib/adopt.sh:109 `unpark_pr_waits` -- resume each session parked on its PR (ledger why=pr, claude-acct park

@@ -18,9 +18,9 @@ use super::restorepull::fill_day;
 use super::switch::{host_free, load_gates, Pass};
 use super::{roundnext, runnow, sys, verbs};
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
-use crate::json::Value;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::call::say;
+use fleet_base::json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -338,7 +338,7 @@ pub fn pass_wake_room(pass: &mut Pass, started: i64) -> Result<i32, String> {
 /// pass ends them, and a wake they leave unread is the unit's rewake (ar-7894).
 pub(crate) fn cmd_kick(pass: &mut Pass) -> Result<i32, String> {
     (pass.run.kick, pass.dry) = (true, false);
-    pass.run.kick_begin = Some(crate::clock::now());
+    pass.run.kick_begin = Some(fleet_base::clock::now());
     pass_begin(pass);
     let _ = std::fs::create_dir_all(&pass.dir);
     kick_wake(pass); // before the lock, so a stand-down names the wake it leaves to the pass
@@ -461,7 +461,7 @@ fn settled_or_noop(pass: &Pass) -> String {
 /// A store op run in this process, its stdout passed through and its stderr shown (`dispatch_store`).
 fn store_shown(args: &[&str]) {
     let ran = super::kickround::STORE.call(args).run_shown();
-    crate::call::put(&ran.out);
+    fleet_base::call::put(&ran.out);
 }
 
 /// lib/pass.sh:407 `kick_start`: one kick round past its lock: the dispatch hold, PR waits, green reaps and job

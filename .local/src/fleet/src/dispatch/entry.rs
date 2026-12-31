@@ -8,9 +8,9 @@
 use super::adopt::{forge_ready, lease_check, lease_held};
 use super::switch::{Pass, RowEnv};
 use super::{boardreads, hop, pass, passentry, restorepull, sys};
-use crate::call::say;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::runtypes::{check::check, RunTypes};
+use fleet_base::call::say;
 use std::env::{set_var, var_os};
 use std::ffi::OsStr;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -141,7 +141,7 @@ fn tier3() -> Result<(), String> {
         let read = std::fs::read_to_string(&classes).ok();
         let v = read
             .as_deref()
-            .and_then(crate::json::parse)
+            .and_then(fleet_base::json::parse)
             .unwrap_or_default();
         for (k, field) in keys {
             if empty(k) {
@@ -432,7 +432,7 @@ pub(super) fn usage(bad: bool) -> i32 {
         eprintln!("{}", short.join("\n"));
         2
     } else {
-        crate::call::put(DISPATCH_USAGE);
+        fleet_base::call::put(DISPATCH_USAGE);
         0
     }
 }

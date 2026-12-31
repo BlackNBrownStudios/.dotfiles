@@ -5,8 +5,8 @@
 use super::restorepull::{frame, start_words, store, walk_env};
 use super::switch::{load_gates, Pass};
 use super::{kickhosts, kickpace, passreads, sys};
-use crate::call::{put, say};
-use crate::json;
+use fleet_base::call::{put, say};
+use fleet_base::json;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -270,7 +270,7 @@ fn lease_status() {
     if let Ok(fd) = std::io::stdout().as_fd().try_clone_to_owned() {
         cmd.stderr(Stdio::from(fd));
     }
-    let _ = crate::status(&mut cmd);
+    let _ = fleet_base::status(&mut cmd);
 }
 
 /// lib/core.sh:152 `start_session` as a hand `start` runs it: `store start -- <words>` over the machine table,
@@ -289,7 +289,7 @@ pub(super) fn start(pass: &mut Pass, words: &[&str]) -> Result<i32, String> {
         .env("ITEM_SKIPS", sys::item_skips())
         .env("DISPATCH_TODAY", &today)
         .stdin(Stdio::piped());
-    let mut child = crate::spawn(&mut cmd).map_err(|e| format!("start: {e}"))?;
+    let mut child = fleet_base::spawn(&mut cmd).map_err(|e| format!("start: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         // A start that ends before it reads the table is its own answer, which its exit gives.
         let _ = stdin.write_all(table.as_bytes());

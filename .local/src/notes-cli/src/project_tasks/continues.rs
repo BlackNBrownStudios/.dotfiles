@@ -15,7 +15,7 @@ pub(super) fn continues(origin: Option<&str>, from: Option<&str>) -> bool {
         && (origin.is_some_and(|o| super::filing::CARRIED_ORIGINS.contains(&o))
             || from.is_some_and(|f| {
                 let queue = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
-                live_item(&queue, f, &fleet::clock::today())
+                live_item(&queue, f, &fleet_base::clock::today())
             }))
 }
 

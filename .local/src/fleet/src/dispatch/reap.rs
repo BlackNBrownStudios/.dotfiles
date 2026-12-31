@@ -14,9 +14,9 @@ use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::switch::{item_state, Pass};
 use super::sys;
 use crate::ask::sys::Opt;
-use crate::call::{need, say, Call};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call::{need, say, Call};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 const ARCHIVE_FLAGS: &[&str] = &[
@@ -51,7 +51,7 @@ fn reap_archive_op(c: &Call) -> Result<i32, String> {
 /// lib/asks.sh `ask_read`: agent-ask's answer to these words, its stdout trimmed, its stderr dropped; fails on a
 /// nonzero exit. `$AGENT_ASK` when set (a test's stub, as ask/forqueue.rs posts), else agent-ask in this process.
 pub fn ask_read(_pass: &mut Pass, rest: &[&str]) -> Result<String, String> {
-    let (rc, out) = match crate::var("AGENT_ASK") {
+    let (rc, out) = match fleet_base::var("AGENT_ASK") {
         a if !a.is_empty() => {
             let r = sys::read(&[[a.as_str()].as_slice(), rest].concat(), Some(""));
             (r.code, r.out)

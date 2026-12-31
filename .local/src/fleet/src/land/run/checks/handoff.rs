@@ -9,8 +9,8 @@ use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, ROLLUP, WATCH};
 use crate::land::checks::TIMED_OUT;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -47,7 +47,7 @@ fn pending(session: &str) -> World {
 
 /// Item ship's landing of o/r#42 as ARGV ran it, HANDOFF_AFTER 1, that has already waited WAITED seconds.
 fn landing(s: &Script, argv: &[&str], waited: u64) -> Land {
-    let mut argv = crate::call::strs(argv);
+    let mut argv = fleet_base::call::strs(argv);
     let a = Args::read(&mut argv).ok().unwrap();
     let mut l = scripted(s, "");
     l.argv = argv;

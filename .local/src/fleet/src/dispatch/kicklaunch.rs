@@ -25,8 +25,8 @@ use super::restorepull::{start_words, walk_env};
 use super::startrows::no_route_list;
 use super::switch::{item_state, Pass};
 use super::{key_text, roundnext, runnow, startfresh, sys};
-use crate::call::say;
-use crate::json::{self, Value};
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::os::unix::process::ExitStatusExt;
@@ -423,7 +423,7 @@ fn finish_wave(
 ) -> Result<(), String> {
     // A step edge for a TERM (passentry.rs guarded): starts the unit's TERM killed end the pass, never settled as
     // failed launches.
-    crate::signals::stop_if_caught();
+    fleet_base::signals::stop_if_caught();
     for &i in now {
         let l = &w.done[&i];
         let (rc, cause) = (l.rc, l.cause.clone());
@@ -466,7 +466,7 @@ fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
 /// A finished launch's stdout and stderr, replayed in pick order as the bash's `cat` did.
 fn replay(dir: &Path, i: usize) {
     let out = std::fs::read_to_string(dir.join(format!("{i}.out"))).unwrap_or_default();
-    crate::call::put(&out);
+    fleet_base::call::put(&out);
     let err = std::fs::read_to_string(dir.join(format!("{i}.err"))).unwrap_or_default();
     if !err.is_empty() {
         eprint!("{err}");
@@ -476,7 +476,7 @@ fn replay(dir: &Path, i: usize) {
 /// Start the launches of one wave, the machine table read once for all of them, as each was forked from the
 /// same pass state.
 fn launch_wave(pass: &mut Pass, dir: &Path, wave: &[usize]) -> Result<Vec<Launch>, String> {
-    crate::signals::stop_if_caught(); // a step edge for a TERM (passentry.rs guarded): no wave launches after one
+    fleet_base::signals::stop_if_caught(); // a step edge for a TERM (passentry.rs guarded): no wave launches after one
     let (table, env) = place_input(pass);
     let input = dir.join("place");
     std::fs::write(&input, table)
@@ -534,7 +534,7 @@ fn start_item_launch(
             cmd.stdin(Stdio::from(inp))
                 .stdout(Stdio::from(out))
                 .stderr(Stdio::from(err));
-            crate::spawn(&mut cmd).map_err(|e| e.to_string())
+            fleet_base::spawn(&mut cmd).map_err(|e| e.to_string())
         }
         _ => Err("no files for its output".to_owned()),
     };
@@ -856,7 +856,7 @@ fn launch_note(pass: &Pass, bad: &mut HashSet<String>, host: &str, ok: bool) {
     let word = if ok { "ok" } else { "fail" };
     let _ = super::headroom::write_file(
         &file.to_string_lossy(),
-        &format!("{word} {}\n", crate::clock::now()),
+        &format!("{word} {}\n", fleet_base::clock::now()),
     );
 }
 
@@ -864,7 +864,7 @@ fn launch_note(pass: &Pass, bad: &mut HashSet<String>, host: &str, ok: bool) {
 /// launch-last that says ok and is at most LAUNCH_TRUST_S old: the last launches there worked, so the first wave
 /// need not cap at DISPATCH_LAUNCH_FAIL_RUN. No record, a torn one, a fail or an old ok is no launch to judge by.
 fn launch_trusted(pass: &Pass) -> bool {
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     live_picks(&pass.round).all(|(_, p)| {
         let host = if p.host.is_empty() { "local" } else { &p.host };
         let file = format!("{}.{}", launch_last(), host.replace('/', "_"));
@@ -1107,7 +1107,7 @@ fn round_steps_say(pass: &Pass, w: &Wave) {
     };
     say(sys::TOOL, &format!("round steps: {}", steps.line()));
     if steps.launches.len() >= 2 {
-        let ts = crate::clock::local_iso(crate::clock::now());
+        let ts = fleet_base::clock::local_iso(fleet_base::clock::now());
         let line = steps.record(&ts, pass.round.kick_serving).to_json();
         round_steps_record(&round_steps_log(), &line);
     }

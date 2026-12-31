@@ -13,8 +13,8 @@ use super::switch::{load_gates, Pass};
 use super::sys::{last_line, logline, own_tool, queue_read, show, TOOL};
 use super::{claude_start::resume_mode, record, verbs};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, say, Call};
+use fleet_base::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
@@ -57,7 +57,7 @@ pub(super) fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::
 /// lib/row-facts.sh:47 `walk_env`: the day a walk and judged_keys read, `DISPATCH_TODAY`, for a child's env. The rest
 /// of what the bash exported the entry's head sets in this process (entry.rs head), so a child inherits it.
 pub fn walk_env(_pass: &mut Pass) -> Result<String, String> {
-    Ok(crate::env_set("DISPATCH_TODAY").unwrap_or_else(crate::clock::today))
+    Ok(crate::env_set("DISPATCH_TODAY").unwrap_or_else(fleet_base::clock::today))
 }
 
 /// POOL_IDLE: `repo TAB pool` per repo whose CI runs on an idle pool (`store idle-repos`), once a pass.
@@ -97,7 +97,7 @@ fn picks_store(pass: &mut Pass, op: &str) -> Result<i32, String> {
         &input,
         &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
     );
-    crate::call::put(&r.out);
+    fleet_base::call::put(&r.out);
     Ok(r.code)
 }
 
@@ -187,7 +187,7 @@ fn fill_op(
         &input,
         &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
     );
-    crate::call::put(&r.out);
+    fleet_base::call::put(&r.out);
     let text = fs::read_to_string(&state).unwrap_or_default();
     let _ = fs::remove_file(&state);
     fill_land(pass, &text);
@@ -330,7 +330,7 @@ fn start_with(
     all.extend(env);
     let r = store(&args, "", &all);
     if !mute {
-        crate::call::put(&r.out);
+        fleet_base::call::put(&r.out);
     }
     Ok(r.code)
 }
@@ -645,7 +645,7 @@ pub(super) fn wake_take(pass: &mut Pass, who: &str, what: &str) -> bool {
 
 /// The record's `at` as epoch seconds, when its server was last seen alive; None when it does not read.
 fn alive_at(at: &str) -> Option<String> {
-    crate::clock::epoch_of(at).map(|t| t.to_string())
+    fleet_base::clock::epoch_of(at).map(|t| t.to_string())
 }
 
 /// lib/restore.sh:61 `restore_world`: reopen each conversation of one lost record as a window of the session it was in,
@@ -1205,7 +1205,7 @@ fn restore_words(words: &[&str]) -> Result<RestoreWords, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_dry_start_puts_dry_after_the_dashes() {
@@ -1300,7 +1300,7 @@ mod tests {
         let text =
             ["1", "0", "", "", "", "75", "stopped at its budget", "", ""].join(&US.to_string());
         fill_land(&mut pass, &text);
-        assert_eq!(pass.run.judge_rc, Some(crate::EX_TEMPFAIL));
+        assert_eq!(pass.run.judge_rc, Some(fleet_base::EX_TEMPFAIL));
         assert_eq!(pass.run.judge_why, "stopped at its budget");
         let args = fill_args(&pass, "fill-day", "s", &[], &[]);
         let at = args.iter().position(|a| a == "--judge-rc").unwrap();

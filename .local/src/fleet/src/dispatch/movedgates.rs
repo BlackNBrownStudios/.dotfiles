@@ -10,10 +10,10 @@ use super::closers::{self, BoardRow};
 use super::key_text;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::call::say;
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::links_rules::open_rows;
+use fleet_base::call::say;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// Each dead row with the open rows its work went to, for the row `gated` that waits on them, in the
@@ -211,7 +211,7 @@ fn retag(row: &Value, gate: &str, to: &[String], end: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn rows(text: &str) -> Vec<Value> {
         json::values(text)

@@ -29,8 +29,8 @@ pub use super::kickwake::{
 };
 use super::locks::{pass_queue, Runnable};
 use super::switch::Pass;
-use crate::call::say;
-use crate::json::Value;
+use fleet_base::call::say;
+use fleet_base::json::Value;
 
 /// lib/core.sh:421 `runnable_read`: the pass's split of the queue over its reads (locks.rs pass_queue), its
 /// active snapshot when it holds one; a split that does not read says why on stderr.
@@ -60,7 +60,7 @@ pub fn runnable_held(pass: &mut Pass) -> Result<String, String> {
 /// pass starts them (runnow.rs), one JSON object a line; in queue order, said, when they do not read.
 pub fn pass_order(pass: &Pass, items: &[Value]) -> String {
     let fresh_h = pass.pace.ask_fresh_h.trim().parse::<f64>().unwrap_or(0.0);
-    match super::runnow::pass_order(items, crate::clock::now(), fresh_h) {
+    match super::runnow::pass_order(items, fleet_base::clock::now(), fresh_h) {
         Ok(lines) => lines.join("\n"),
         Err(_) => {
             say(
@@ -85,7 +85,7 @@ pub fn trainee_load(_pass: &mut Pass) -> Result<i32, String> {
     }
     let r = super::sys::read(&["model-lane", "trainee"], None);
     let object =
-        r.code == 0 && crate::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)));
+        r.code == 0 && fleet_base::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)));
     std::env::set_var("TRAINEE_CONF", if object { r.out.as_str() } else { "{}" });
     Ok(0)
 }
@@ -96,16 +96,17 @@ mod tests {
 
     #[test]
     fn items_the_order_cannot_read_start_in_queue_order_and_none_is_dropped() {
-        let q = crate::json::values(r#"{"slug":"b","tags":["red"]} {"slug":"a","tags":"red"}"#);
+        let q =
+            fleet_base::json::values(r#"{"slug":"b","tags":["red"]} {"slug":"a","tags":"red"}"#);
         let out = pass_order(&Pass::default(), &q);
-        let slugs: Vec<String> = crate::json::values(&out)
+        let slugs: Vec<String> = fleet_base::json::values(&out)
             .iter()
             .map(|v| v.at("slug").text())
             .collect();
         assert_eq!(slugs, ["b", "a"]);
         // NEGATIVE CONTROL: items that read are ordered, the red first
-        let ok = crate::json::values(r#"{"slug":"b"} {"slug":"a","tags":"red"}"#);
+        let ok = fleet_base::json::values(r#"{"slug":"b"} {"slug":"a","tags":"red"}"#);
         let out = pass_order(&Pass::default(), &ok);
-        assert_eq!(crate::json::values(&out)[0].at("slug").text(), "a");
+        assert_eq!(fleet_base::json::values(&out)[0].at("slug").text(), "a");
     }
 }

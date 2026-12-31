@@ -24,7 +24,7 @@ pub fn ensure(srv: &str, want: &str) -> Option<String> {
     let manifest = worlds::manifest(&srv);
     if std::fs::File::open(&manifest).is_err() {
         // No manifest is not an error: an ad-hoc server just gets its default session.
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         tm::ok(&srv, &["new-session", "-A", "-d", "-s", &srv, "-c", &home]);
         eprintln!(
             "tmx: {srv} has no manifest ({}); booted a single \"{srv}\" session",
@@ -242,7 +242,7 @@ fn startup_page(srv: &str, sess: &str) -> String {
     let mut c = std::process::Command::new("bash");
     c.args(["-c", &format!("printf '%s' {arg}")])
         .stderr(std::process::Stdio::null());
-    crate::output(&mut c)
+    fleet_base::output(&mut c)
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -328,7 +328,7 @@ pub fn open(srv: &str, file: &str, line: &str) -> i32 {
     let line = if line.is_empty() { "1" } else { line };
     // Named, not a path, so a worker's hop hands it over without expanding `notes path` there.
     let file = if file == "@projects-index" {
-        let p = crate::output(std::process::Command::new("notes").args(["path", "projects"]))
+        let p = fleet_base::output(std::process::Command::new("notes").args(["path", "projects"]))
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or_default();
         let parent = std::path::Path::new(&p)
@@ -378,7 +378,7 @@ pub fn open(srv: &str, file: &str, line: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{calls::Script, write, Scratch};
+    use fleet_base::test_util::{calls::Script, write, Scratch};
 
     fn hub(s: &Script, d: &Scratch) {
         s.env("TMUX_SERVERS_DIR", &d.0.join("m").display().to_string())

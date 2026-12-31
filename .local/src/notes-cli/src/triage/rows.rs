@@ -44,7 +44,7 @@ pub(super) fn why_checked(row: &str, list: Option<&[Reason]>) -> String {
 /// Whether `w` is an `#at/`, `#pr/`, `#hold/` or `#needs/` tag in the whole form its reader takes,
 /// so prose naming one (`#at/2026-12-26`, `#pr/12`) is not copied to a row the writer refuses.
 fn line_gate(w: &str) -> bool {
-    use fleet::ere::Ere;
+    use fleet_base::ere::Ere;
     const DAY: &str = "[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])/";
     [
         format!("^#at/({DAY})?([01][0-9]|2[0-3])[0-5][0-9]$"),
@@ -63,7 +63,7 @@ fn line_gate(w: &str) -> bool {
 pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> String {
     let mut r = row.to_string();
     let mut why = String::new();
-    let line = fleet::ere::Ere::new("`[^`]*`").replace(line, " ", true);
+    let line = fleet_base::ere::Ere::new("`[^`]*`").replace(line, " ", true);
     for t in line.split_whitespace() {
         let t = if t.starts_with('#') {
             t.trim_end_matches([',', '.', ';', ':', ')'])
@@ -99,8 +99,8 @@ pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> Stri
 /// reason it gave (ar-10096). A row with no priority gets the reason's too. A slug the list does not
 /// have gets the reason alone; so does an epic, which loses a typed priority too.
 fn with_reason(row: &str, why: &str, list: Option<&[Reason]>) -> String {
-    let epic =
-        fleet::ere::Ere::new("^[[:space:]]*(#[^[:space:]]+[[:space:]]+)*epic\\(").is_match(row);
+    let epic = fleet_base::ere::Ere::new("^[[:space:]]*(#[^[:space:]]+[[:space:]]+)*epic\\(")
+        .is_match(row);
     let slug = why.trim_start_matches("#why/");
     let prio = list
         .filter(|_| !epic)

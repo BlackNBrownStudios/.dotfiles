@@ -5,12 +5,12 @@
 //! numbers (days, quiet minutes) are fleet-dispatch's: it passes them to the store ops, and the native
 //! callers take the mirrors here.
 
-use crate::ere::Ere;
-use crate::json::{self, text_at, Value};
 use crate::links_rules::LEAD;
 use crate::plans;
 use crate::queue::owners::Item;
 use agent_core::names::basename;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, text_at, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -60,13 +60,13 @@ pub const BOARD_ARGV: [&str; 3] = ["notes", "board", "--json"];
 /// The reads as commands off PATH.
 pub struct Commands;
 
-/// ARGV's stdout, None when it failed. A test's held script answers it through `crate::output` (test_util::calls).
+/// ARGV's stdout, None when it failed. A test's held script answers it through `fleet_base::output` (test_util::calls).
 fn stdout_of(argv: &[&str]) -> Option<String> {
     let mut cmd = Command::new(argv[0]);
     cmd.args(&argv[1..])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let out = crate::output(&mut cmd).ok()?;
+    let out = fleet_base::output(&mut cmd).ok()?;
     out.status.success().then(|| {
         String::from_utf8(out.stdout)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
@@ -149,7 +149,7 @@ impl Ledger {
     /// The same ledger read over its last `days` only.
     pub(crate) fn within(self, days: i64) -> Ledger {
         Ledger {
-            since: Some(crate::clock::now() - days * 86400),
+            since: Some(fleet_base::clock::now() - days * 86400),
             ..self
         }
     }
@@ -436,7 +436,7 @@ fn failure(note: &str) -> Option<String> {
     (!why.is_empty()).then(|| {
         let day = at
             .parse()
-            .map_or_else(|_| "?".to_string(), crate::clock::local_day);
+            .map_or_else(|_| "?".to_string(), fleet_base::clock::local_day);
         format!("{why} ({day})")
     })
 }
@@ -801,7 +801,7 @@ fn worked_rows(listing: &str) -> Option<HashSet<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     struct Fake {
         queue: &'static str,

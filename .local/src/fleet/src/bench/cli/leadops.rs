@@ -13,7 +13,7 @@
 
 use super::{flags_only, print, stdin_values, whole, Fail};
 use crate::bench::{lead, oldest_request};
-use crate::call::Call;
+use fleet_base::call::Call;
 use std::path::Path;
 
 /// Runs a lead-time op or oldest-requested; false for an op that is neither.

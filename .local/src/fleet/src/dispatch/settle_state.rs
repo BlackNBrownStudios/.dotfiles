@@ -20,7 +20,7 @@ use super::takeover::{item_with_branch_pr, pushed, takeover_branch};
 use crate::dispatch_constants::{
     setting, DISPATCH_ORPHAN_HOURS, PR_STATE_JSON, REAP_DIED_NOTE, REAP_WATCH_WAIT_S,
 };
-use crate::json::Value;
+use fleet_base::json::Value;
 
 use super::settle_tree::*;
 

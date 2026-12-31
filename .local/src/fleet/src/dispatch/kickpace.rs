@@ -14,9 +14,9 @@ use super::lease::Lease;
 use super::pace::{acct_pick, Pick};
 use super::switch::{host_free, Pass};
 use super::{active, feed, gate as gates, live, load, marks, snap, sys};
-use crate::call::{say, Call};
-use crate::json::{self, Value};
 use crate::machine::Machine;
+use fleet_base::call::{say, Call};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -109,7 +109,7 @@ fn out(words: &[&str]) -> String {
 /// state_since -> the oldest generated_epoch a state document a pass reads may carry (`agent-core state stale-secs`).
 pub fn state_since() -> i64 {
     let stale = crate::core_cli::state::stale_secs();
-    crate::clock::now() - agent_core::fleet_state::stale_or_all(stale)
+    fleet_base::clock::now() - agent_core::fleet_state::stale_or_all(stale)
 }
 
 /// live_store_flags -> the flags live-held reads besides --runner, with the sessions a pass asked already.
@@ -408,7 +408,7 @@ pub fn human_urgent(pass: &Pass, items: &str) -> Result<String, String> {
         )
     })?;
     let items = json::slurp(items, "items")?;
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let urgent = marks::human_urgent(
         &items,
         now,

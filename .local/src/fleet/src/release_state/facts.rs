@@ -3,8 +3,8 @@
 //! the version a project's next tag would carry.
 
 use super::links;
-use crate::json::{self, str_or_null, text, Value};
 use crate::machine::Machine;
+use fleet_base::json::{self, str_or_null, text, Value};
 use project_map::Registry;
 use std::collections::HashMap;
 use std::path::Path;
@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 pub(crate) fn quiet(prog: &str, args: &[&str]) -> (i32, String) {
     let mut c = Command::new(prog);
     c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
-    let (code, out) = crate::code_and_out(&mut c);
+    let (code, out) = fleet_base::code_and_out(&mut c);
     (code, out.trim_end_matches('\n').to_string())
 }
 
@@ -34,7 +34,7 @@ pub struct Projects {
 impl Projects {
     fn load() -> Projects {
         let reg = super::scope::registry();
-        let mut machine = Machine::new(Some(crate::var("PROJECT_MACHINE_PROFILE")), &quiet);
+        let mut machine = Machine::new(Some(fleet_base::var("PROJECT_MACHINE_PROFILE")), &quiet);
         let names: Vec<String> = reg.trackers().map(|(p, _)| p.to_string()).collect();
         let visible = names
             .into_iter()
@@ -102,7 +102,7 @@ pub fn merged(
     since: &str,
     fetched: HashMap<String, bool>,
 ) -> Result<Value, String> {
-    let since = crate::clock::local_epoch(&format!("{since} 00:00"))
+    let since = fleet_base::clock::local_epoch(&format!("{since} 00:00"))
         .ok_or_else(|| format!("facts: --since {since} is not a day"))?;
     let projects = Projects::load();
     // One read serves the stages, the links and the versions.

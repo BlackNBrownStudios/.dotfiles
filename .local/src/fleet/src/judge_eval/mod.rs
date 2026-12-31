@@ -13,11 +13,11 @@ mod prompts;
 mod score;
 mod text;
 
-use crate::ere::Ere;
 use crate::hosts::lease_holder;
-use crate::json::Value;
 use crate::prompt;
 use agent_core::conf::{Assigned, Conf};
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
@@ -146,7 +146,7 @@ impl Confs {
                     .collect()
             })
             .unwrap_or_default();
-        out.sort_by(|a, b| crate::ere::collate(&format!("{a}.conf"), &format!("{b}.conf")));
+        out.sort_by(|a, b| fleet_base::ere::collate(&format!("{a}.conf"), &format!("{b}.conf")));
         out
     }
 
@@ -252,7 +252,7 @@ pub(crate) fn calls_of(text: &str, lanes: &[String]) -> (Value, usize) {
     let mut bad = 0;
     let mut out = Vec::new();
     for l in text.lines().filter(|l| !l.trim().is_empty()) {
-        let Some(v @ Value::Obj(_)) = crate::json::parse(l) else {
+        let Some(v @ Value::Obj(_)) = fleet_base::json::parse(l) else {
             bad += 1;
             continue;
         };
@@ -322,7 +322,7 @@ pub(crate) fn lane_shas(confs: &Confs, lanes: &[String]) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn confs(dir: &Path) -> Confs {
         Confs {

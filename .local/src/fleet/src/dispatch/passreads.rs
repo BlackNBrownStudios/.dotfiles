@@ -158,7 +158,7 @@ fn room_fits(pass: &mut Pass, room: i64, before: i64) -> Result<i32, String> {
         let wake = r.kick_wake.split(' ').next().unwrap_or("");
         r.room_line = format!(
             "{} {runnable} {fits} {} {free} {wake}",
-            crate::clock::now(),
+            fleet_base::clock::now(),
             pass.pace.total_live
         );
     }
@@ -319,7 +319,7 @@ pub fn pass_queue(pass: &mut Pass) -> Result<i32, String> {
     }
     match super::kickcycle::runnable(pass, true) {
         Ok(items) => {
-            let lines: Vec<String> = items.iter().map(crate::json::Value::to_json).collect();
+            let lines: Vec<String> = items.iter().map(fleet_base::json::Value::to_json).collect();
             pass.run.next_queued = Some(lines.join("\n"));
             Ok(0)
         }
@@ -433,7 +433,7 @@ pub(super) fn row_state_read(pass: &mut Pass, args: &[&str]) -> Result<i32, Stri
     ];
     env.extend(pass.row_env.pairs());
     let r = super::restorepull::store(args, &input, &env);
-    crate::call::put(&r.out);
+    fleet_base::call::put(&r.out);
     Ok(r.code)
 }
 

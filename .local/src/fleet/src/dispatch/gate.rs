@@ -7,8 +7,8 @@
 use super::ladder::harness_map;
 use super::op::{text_out, Ops};
 use super::pace::other_room;
-use crate::call::{need, Call};
-use crate::json;
+use fleet_base::call::{need, Call};
+use fleet_base::json;
 
 /// [`dispatch_hold`](crate::stage_hold::dispatch_hold) read by the dispatcher's own hold tool.
 pub(super) fn hold_why() -> String {

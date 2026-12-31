@@ -20,8 +20,8 @@ pub use super::passreads::{
     probe_hosts, room_pick_back, routed_record, row_state_write, workers_free,
 };
 use super::switch::Pass;
-use crate::call::say;
 use crate::proof;
+use fleet_base::call::say;
 use std::time::Instant;
 
 /// The pass's state lib/pass.sh kept in globals, one field of [`Pass`] so no other part's commit
@@ -132,7 +132,7 @@ fn settled_words(r: &Run, outcome: &str, why: &str) -> (String, String) {
     let rc = r.judge_rc.unwrap_or(0);
     if rc != 0 && !format!("{rc}:{o}:{w}").contains(":could not judge") {
         let jf = super::fill::judge_failed(&r.judge_why);
-        let budget = rc == crate::EX_TEMPFAIL;
+        let budget = rc == fleet_base::EX_TEMPFAIL;
         if budget && o == "NOOP" {
             o = "BLOCKED".into();
             w = format!("budget: {jf}; {w}");
@@ -210,7 +210,7 @@ pub fn pass_begin(pass: &mut Pass) {
 /// (ar-4911).
 pub fn pass_mark(pass: &mut Pass, step: &str) -> Result<i32, String> {
     // A TERM caught since the last mark ends the pass here, at a step's edge (passentry.rs runs pass_stopped).
-    crate::signals::stop_if_caught();
+    fleet_base::signals::stop_if_caught();
     let r = &mut pass.run;
     let now = r.secs();
     let sep = if r.times.is_empty() { "" } else { ", " };
@@ -532,7 +532,7 @@ fn start_jobs(pass: &mut Pass) {
         args.extend(["--dry", "1"]);
     }
     let ran = super::kickround::STORE.call(&args).stdin("").run_shown();
-    crate::call::put(&ran.out);
+    fleet_base::call::put(&ran.out);
 }
 
 /// cmd_run at a full fleet: the head of the queue marked held on `units`, the pass a NOOP that starts nothing.
@@ -640,7 +640,7 @@ fn fill_starts(pass: &mut Pass, room: i64) -> Result<i32, String> {
     }
     // Past the gates already.
     pass.kick.wake_loop = true;
-    let order = super::kickcycle::pass_order(pass, &crate::json::values(&items));
+    let order = super::kickcycle::pass_order(pass, &fleet_base::json::values(&items));
     let rc = super::kickcycle::start_items(pass, &order, &room.to_string());
     pass.kick.wake_loop = false;
     rc
@@ -895,7 +895,7 @@ pub fn exits_pass(pass: &mut Pass) -> Result<i32, String> {
         "",
         &[("DISPATCH_TODAY", &today)],
     );
-    crate::call::put(&routed.out);
+    fleet_base::call::put(&routed.out);
     let off = crate::env_set("DISPATCH_OFF_PROJECTS").unwrap_or_default();
     let plans = super::restorepull::store(
         &[
@@ -908,7 +908,7 @@ pub fn exits_pass(pass: &mut Pass) -> Result<i32, String> {
         "",
         &[],
     );
-    crate::call::put(&plans.out);
+    fleet_base::call::put(&plans.out);
     routed_record(pass)?;
     Ok(routed.code)
 }
@@ -1072,7 +1072,7 @@ mod tests {
     #[test]
     fn the_judges_budget_stop_blocks_and_any_other_failure_fails() {
         let budget = Run {
-            judge_rc: Some(crate::EX_TEMPFAIL),
+            judge_rc: Some(fleet_base::EX_TEMPFAIL),
             judge_why: "daily cap".into(),
             ..run()
         };

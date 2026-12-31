@@ -14,9 +14,9 @@ use super::reap::oom_ask;
 use super::startrows::{item_units, pick_stop as stop_for, PickStop, Stop};
 use super::switch::Pass;
 use super::{held, place, runnow, sys};
-use crate::call::say;
-use crate::json::{self, Value};
 use crate::kept::Tool;
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -465,7 +465,7 @@ fn pick_read(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
         u8::from(pass.round.trainee_pass),
         u8::from(pass.round.batch_pass)
     );
-    let now = crate::clock::now().to_string();
+    let now = fleet_base::clock::now().to_string();
     let fresh = pass.pace.ask_fresh_h.clone();
     let records = place_store(
         pass,
