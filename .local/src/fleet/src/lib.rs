@@ -69,6 +69,7 @@ pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
 pub mod planlinks;
+pub mod planphase;
 pub mod planrules;
 pub mod plans;
 pub mod pmap;
@@ -276,7 +277,6 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
-            "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             _ => None,
         }
     }
@@ -527,8 +527,12 @@ mod tests {
         assert_eq!(bash.len(), 16);
         assert_ne!(
             Some(bash),
-            front::bash_hash("fleet-dispatch"),
-            "one hash a tool"
+            None,
+            "fleet-bench has a hash"
+        );
+        assert!(
+            front::version_line("fleet-dispatch").ends_with(" bash none"),
+            "fleet-dispatch is all Rust since P239c"
         );
         assert!(front::version_line("fleet-triage").ends_with(" bash none"));
         assert_eq!(front::bash_hash("fleet-forge"), None);
