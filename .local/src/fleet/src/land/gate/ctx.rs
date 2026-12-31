@@ -110,6 +110,15 @@ impl Ctx {
             })
     }
 
+    /// `pr_ref` without the forge host an adopted Forgejo PR's ref carries (`<host>/<owner>/<repo>#<n>`, ar-12883):
+    /// the `<owner>/<repo>#<n>` the open-PR search rows and their owner read.
+    pub fn bare_ref(&self) -> String {
+        match (self.nwo(), self.pr_ref.rsplit_once('#')) {
+            (Some(r), Some((_, n))) => format!("{r}#{n}"),
+            _ => self.pr_ref.clone(),
+        }
+    }
+
     /// A key of the item's record, "" when unset.
     pub fn of(&self, key: &str) -> String {
         text(&self.it, key)
