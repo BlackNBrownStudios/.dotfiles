@@ -63,10 +63,11 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 
 DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; IMPROVED=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
-GATE_RC=6       # `ptask file` and `add`: the board's intake (QUEUE.md "Admission") did not take the row
-
-INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, mostly the door's "not ready for the agent board" (e.g. #size/l)
-NO_LINE_RC=5    # `ptask file` and the `inbox` verbs: no Inbox line matches, so the line left the Inbox (filed, dropped, edited) while the model planned it
+# The notes exits this branches on. GATE_RC: `ptask file` and `add`, the board's intake (QUEUE.md "Admission") did not
+# take the row. INBOXED_RC: `ptask file` and `ptask add`, the row stays in the Inbox, mostly the door's "not ready for the
+# agent board" (e.g. #size/l). NO_LINE_RC: `ptask file` and the `inbox` verbs, no Inbox line matches, so the line left
+# the Inbox (filed, dropped, edited) while the model planned it.
+GATE_RC=6; INBOXED_RC=4; NO_LINE_RC=5
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
 # shellcheck source=../lib/scratch.sh

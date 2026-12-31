@@ -983,7 +983,7 @@ fn filing_moves_the_line_to_a_typed_row_that_keeps_the_human_words() {
             &rows(&["fix(audio): gun sound"])
         )
         .unwrap(),
-        1
+        EXIT_NO_LINE
     );
 }
 
@@ -1088,7 +1088,7 @@ fn an_exact_drop_takes_the_line_by_its_raw_line_or_its_whole_words() {
         "- [ ] fix(look): measure the cost #agent #low",
         "chore: ticked",
     ] {
-        assert_eq!(run(stale).unwrap(), 1, "{stale}");
+        assert_eq!(run(stale).unwrap(), EXIT_NO_LINE, "{stale}");
     }
     // words two lines share name neither, so nothing is written; the raw line names one
     let before = v.read();
