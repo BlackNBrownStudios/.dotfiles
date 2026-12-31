@@ -292,7 +292,7 @@ test("Knowledge draws the project's docs, notes, asks and queue, says so for a p
   // Home's Needs you is the one list of asks: the space counts the project's and links there.
   assert.match(k, /<a href="#home\?nq=kind%3Aask\+project%3Ademo">1 open ask on Home's Needs you<\/a>/);
   assert.doesNotMatch(k, /pick one/, "no copy of the ask");
-  assert.match(k, /<b>ar-1<\/b> <span class="muted">running<\/span> <\/div>/, "an untitled item is not 'undefined'");
+  assert.match(k, /<b><a class="tl" href="#projects\/rows\/ar-1">ar-1<\/a><\/b> <span class="muted">running<\/span> <\/div>/, "an untitled item is not 'undefined', and its slug opens its task page");
   assert.match(k, /<div class="kb-card err">agent-queue list: down<\/div>/);
   assert.doesNotMatch(k, /undefined/);
   assert.match(ctx.pKnowledge({ space: null }), /could not be read/);
@@ -830,7 +830,7 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   assert.match(html, /data-ts="verify"><span class="tl">verify<\/span><span class="tv">1<\/span>/, "verify is a tile; the plain all is not drawn (tblTiles)");
   assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="left"/s);
   assert.match(html, /no feature epic: home-config<\/div>/);
-  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n" title="rows not done yet">1<\/td><\/tr>/);
+  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9"><a class="tl" href="#projects\/rows\/de-9">Menus &lt;fast&gt;<\/a><\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n" title="rows not done yet">1<\/td><\/tr>/);
   assert.match(html, /<td>save<\/td>.*<td class="n" title="rows not done yet">0<\/td><\/tr>/s, "an epic with every row done shows 0 left");
   assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\)<div class="c1 wide" title="no feature epic: home-config">/);
   assert.doesNotMatch(await drawDeliv(deliv({ no_epic_says: null })), /no feature epic/, "none to name, no line");

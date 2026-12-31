@@ -390,8 +390,8 @@ test("a runner page draws its runs, status next, activity, 24h and 7d calls, ext
   assert.match(h, /<td>7d<\/td><td class="n">30\+<\/td>/, "a partial week is a floor");
   assert.match(h, /Calls<\/h2><div class="cline warn">7d is a floor: the week starts past the tail read<\/div>/, "the floor is said once, under the head");
   assert.match(h, /<span class="tl">filed<\/span><span class="tv">5<\/span>/);
-  assert.match(h, /<td>filed <span class="muted">ar-9<\/span><\/td><td class="muted">inbox -&gt; board<\/td>/, "an intake step names its id and route");
-  assert.match(h, /fix the thing<div class="muted">=&gt; fix the thing on the hub<\/div><\/td><td class="wrap muted">model: names the hub<\/td><td class="muted">inbox-triage<\/td>/, "and the row it became, why and its writer");
+  assert.match(h, /<td>filed <a class="tl muted" href="#projects\/rows\/ar-9">ar-9<\/a><\/td><td class="muted">inbox -&gt; board<\/td>/, "an intake step links its id to the task page and names its route");
+  assert.match(h, /fix the thing<div class="muted">=&gt; <a class="tl" href="#projects\/rows\/ar-9">fix the thing on the hub<\/a><\/div><\/td><td class="wrap muted">model: names the hub<\/td><td class="muted">inbox-triage<\/td>/, "and the row it became, why and its writer");
   assert.match(h, /<td>API_TOKEN<\/td><td class="wrap muted">\(set\)<\/td>/);
   assert.match(h, /href="#sessions\/runners">All runners<\/a>/);
   // Each head is its title and a count; a failed run or call tones it, and what fed the
