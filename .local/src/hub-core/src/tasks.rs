@@ -1465,6 +1465,8 @@ mod board_tests;
 #[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
+mod link_tests;
+#[cfg(test)]
 mod parked_tests;
 #[cfg(test)]
 mod tagged_tests;
