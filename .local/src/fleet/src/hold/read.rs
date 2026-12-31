@@ -5,7 +5,6 @@ use super::{
     owns_claim, Ctx, Run,
 };
 use std::collections::HashSet;
-use std::io::Read;
 
 /// What `check` answers: its exit code, then its stdout and stderr line, if any.
 struct Checked {
