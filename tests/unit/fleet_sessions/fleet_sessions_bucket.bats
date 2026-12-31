@@ -156,26 +156,23 @@ SH
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
 
-  # ar-12715: no ledger now, the row's pane gone and its window another session's
+  # ar-12715 (2026-12-30: %1280 read STALLED while its window dotfiles-agent-26:1 ran %4023):
+  # no ledger now, the row's pane %7 gone and its window s1:1 held by pane %8
   rm "$HOME/.agent/parked/s2"
-  # 2026-12-30: %1280 read STALLED while its window dotfiles-agent-26:1 ran %4023, a nudge away from the wrong session.
   PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
   api_error_transcript "$SANDBOX/t.jsonl"
   PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  # the window lab/s1:1 now answers sid-2 in pane %8, and lab lists no %7
-  echo "echo '{\"target\":\"lab/s1:1\",\"pane\":\"lab/%8\",\"status\":\"busy\",\"session_id\":\"sid-2\",\"cwd\":\"$SANDBOX/wt\",\"plan_file\":\"\"}'" >> "$SANDBOX/bin/agent-panel"
-  echo '%8' > "$NOTES_FIXTURE/tmux.panes.lab"
+  printf '%s\n' '%8 s1:1' '%3 s3:1' > "$NOTES_FIXTURE/tmux.panes.lab"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
-  [ "$(jq -r 'select(.session_id == "sid-9") | .bucket' <<<"$output")" = PARKED ]
-  [ "$(jq -r 'select(.session_id == "sid-9") | .activity' <<<"$output")" = gone ]
-  [ "$(jq -r 'select(.session_id == "sid-9") | .reason' <<<"$output")" = 'its pane is gone and its window holds another session; nothing to nudge or unpark' ]
-  # Negative controls: its pane still listed, or a gone pane on a window no other session holds, read STALLED as before
-  printf '%s\n' %7 %8 > "$NOTES_FIXTURE/tmux.panes.lab"
+  [ "$(jq -r .bucket <<<"$output")" = PARKED ]
+  [ "$(jq -r .activity <<<"$output")" = gone ]
+  [ "$(jq -r .reason <<<"$output")" = 'its pane is gone and its window holds another session; nothing to nudge or unpark' ]
+  # Negative controls: its pane still listed, or a gone pane on a window no live pane holds, read STALLED as before
+  printf '%s\n' '%7 s1:1' '%8 s1:1' > "$NOTES_FIXTURE/tmux.panes.lab"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r 'select(.session_id == "sid-9") | .bucket' <<<"$output")" = STALLED ]
-  echo '%8' > "$NOTES_FIXTURE/tmux.panes.lab"
-  PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  echo '%3 s3:1' > "$NOTES_FIXTURE/tmux.panes.lab"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
   [ "$(jq -r .reason <<<"$output")" = 'turn ended on API Error 403' ]

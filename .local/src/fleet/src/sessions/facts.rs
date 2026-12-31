@@ -411,53 +411,49 @@ pub fn parked_lines(panel: &str, dir: &Path) -> String {
     out
 }
 
-/// The local agent-panel lines, each one whose pane its server no longer lists while another line's
-/// session holds its window (`target`) re-marked `status: gone`, so it buckets PARKED: its claude is
-/// gone and the window is the other session's, so a nudge or an unpark sent there would reach the
-/// wrong conversation (ar-12715, 2026-12-30: %1280 read STALLED while dotfiles-agent-26:1 ran
-/// %4023). A gone pane with no other session on its window keeps its line (STALLED as before), and a
-/// server that lists no pane decides nothing. Every other line is passed through as read.
+/// The local agent-panel lines, each one whose pane its tmux server no longer lists while that
+/// server lists another pane in its window (`target`) re-marked `status: gone`, so it buckets PARKED:
+/// its claude is gone and the window is another session's, so a nudge or an unpark sent there
+/// would reach the wrong conversation (ar-12715, 2026-12-30: %1280 read STALLED while
+/// dotfiles-agent-26:1 ran %4023). A gone pane whose window no live pane holds keeps its line
+/// (STALLED as before), and a server that lists no pane decides nothing. One `list-panes` per
+/// server; every other line is passed through as read.
 pub fn vacated_lines(panel: &str) -> String {
     let mut lists: HashMap<String, String> = HashMap::new();
     vacated_in(panel, &mut |srv| {
         lists
             .entry(srv.to_string())
             .or_insert_with(|| {
-                tmux_read(srv, &["list-panes", "-a", "-F", "#{pane_id}"]).unwrap_or_default()
+                let fmt = [
+                    "list-panes",
+                    "-a",
+                    "-F",
+                    "#{pane_id} #{session_name}:#{window_index}",
+                ];
+                tmux_read(srv, &fmt).unwrap_or_default()
             })
             .clone()
     })
 }
 
-/// [`vacated_lines`] with each server's `list-panes` answer from `panes`, asked only for a line
-/// whose window another session shares.
+/// [`vacated_lines`] with each server's `<pane id> <session>:<window>` lines from `panes`.
 fn vacated_in(panel: &str, panes: &mut dyn FnMut(&str) -> String) -> String {
-    let rows: Vec<Option<Value>> = panel.lines().map(crate::json::parse).collect();
-    let mut held: HashMap<String, HashSet<String>> = HashMap::new();
-    for r in rows.iter().flatten() {
-        let (target, sid) = (r.at("target").text(), r.at("session_id").text());
-        if !target.is_empty() && !sid.is_empty() {
-            held.entry(target).or_default().insert(sid);
-        }
-    }
     let mut out = String::new();
-    for (line, row) in panel.lines().zip(&rows) {
-        let gone = row.as_ref().filter(|r| {
-            let sid = r.at("session_id").text();
-            let shared = held
-                .get(&r.at("target").text())
-                .is_some_and(|s| s.iter().any(|o| *o != sid));
-            let pane = r.at("pane").text();
-            shared
-                && pane.split_once('/').is_some_and(|(srv, id)| {
-                    let list = panes(srv);
-                    !list.is_empty()
-                        && !records(&list).any(|l| l.split_whitespace().next() == Some(id))
-                })
+    for line in panel.lines() {
+        let gone = crate::json::parse(line).filter(|r| {
+            let (pane, target) = (r.at("pane").text(), r.at("target").text());
+            let (Some((srv, id)), Some((_, window))) =
+                (pane.split_once('/'), target.split_once('/'))
+            else {
+                return false;
+            };
+            let list = panes(srv);
+            let listed: Vec<(&str, &str)> =
+                records(&list).filter_map(|l| l.split_once(' ')).collect();
+            !listed.iter().any(|(p, _)| *p == id) && listed.iter().any(|(_, w)| *w == window)
         });
         match gone {
-            Some(r) => {
-                let mut r = r.clone();
+            Some(mut r) => {
                 r.put("status", Value::Str("gone".into()));
                 out.push_str(&r.to_json());
             }
@@ -718,39 +714,25 @@ mod tests {
     }
 
     #[test]
-    fn a_gone_pane_whose_window_holds_another_session_is_marked_gone_and_nothing_else_is() {
+    fn a_gone_pane_whose_window_holds_another_pane_is_marked_gone_and_nothing_else_is() {
         // ar-12715, 2026-12-30: %1280 read STALLED while its window ran %4023.
-        let old = r#"{"target":"lab/a:1","pane":"lab/%7","status":"idle","session_id":"sid-9"}"#;
-        let new = r#"{"target":"lab/a:1","pane":"lab/%8","status":"busy","session_id":"sid-2"}"#;
-        let panel = format!("{old}\n{new}");
-        let mut asked = Vec::new();
-        let mut run = |p: &str, list: &str| {
-            vacated_in(p, &mut |s| {
-                asked.push(s.to_string());
-                list.to_string()
-            })
-        };
-        let out = run(&panel, "%8\n%3\n");
-        let v: Vec<Value> = out.lines().filter_map(json::parse).collect();
-        assert_eq!(v[0].at("status").as_str(), Some("gone"));
+        let row = r#"{"target":"lab/a:1","pane":"lab/%7","status":"idle","session_id":"sid-9"}"#;
+        let other = r#"{"target":"lab/b:2","pane":"lab/%3","status":"busy","session_id":"sid-3"}"#;
+        let panel = format!("{row}\n{other}");
+        let run = |list: &str| vacated_in(&panel, &mut |_| list.to_string());
+        let out = run("%8 a:1\n%3 b:2\n");
+        let v = json::parse(out.lines().next().unwrap()).unwrap();
+        assert_eq!(v.at("status").as_str(), Some("gone"));
         assert_eq!(
             out.lines().nth(1),
-            Some(new),
-            "the live row passes through as read"
+            Some(other),
+            "a live row passes through as read"
         );
-        // NEGATIVE CONTROLS: its pane still listed, or a server that lists nothing, decides nothing
-        assert_eq!(run(&panel, "%7\n%8\n"), panel);
-        assert_eq!(run(&panel, ""), panel);
-        // a gone pane alone on its window keeps its line, and no tmux read is spent on it
-        asked.clear();
-        assert_eq!(
-            vacated_in(old, &mut |s| {
-                asked.push(s.into());
-                String::new()
-            }),
-            old
-        );
-        assert!(asked.is_empty());
+        // NEGATIVE CONTROLS: its pane still listed, a gone pane on a window no live pane holds
+        // (both died with it), and a server that lists nothing all decide nothing
+        assert_eq!(run("%7 a:1\n%8 a:1\n%3 b:2\n"), panel);
+        assert_eq!(run("%3 b:2\n"), panel);
+        assert_eq!(run(""), panel);
     }
 
     #[test]

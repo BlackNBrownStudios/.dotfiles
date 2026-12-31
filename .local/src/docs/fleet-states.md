@@ -38,7 +38,7 @@ The document holds `activity` as of `generated_at`, a pass old. Who is waiting o
 | `shell` | Turn ended, a background shell is still running |
 | `idle` | Turn ended, nothing running |
 | `parked` | No Claude process: `claude-acct park` exited it, and its ledger is in `~/.agent/parked/<tmux session>` |
-| `gone` | Its pane is gone and another session holds its window (`vacated_lines`, `src/sessions/facts.rs`) |
+| `gone` | Its server lists another pane in its window, not its own (`vacated_lines`, `src/sessions/facts.rs`) |
 
 A Claude reports its own activity in its status file. A run on any other harness (codex, opencode, agy) has none, so it gets one reading whatever the harness: `busy` while its rollout or its pane's output is under a minute old (or neither can be read), else `idle` (`agent_core::agent::activity_status`). No view or bucket rule branches on the harness name.
 
