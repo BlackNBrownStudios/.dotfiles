@@ -5,7 +5,7 @@ Description=Fleet Pulse - check this machine in with gatus
 Type=oneshot
 # The config holds the URL, the key and the token (agent-core fleet-pulse enroll writes it). The "-" keeps a
 # dead network from failing the unit: a missed check-in just lets this host go stale on the others.
-ExecStart=-/usr/bin/curl -K %h/.config/fleet-pulse/curl.conf
+ExecStart=-/usr/bin/env curl -K %h/.config/fleet-pulse/curl.conf
 TimeoutStartSec=30
 
 [Install]

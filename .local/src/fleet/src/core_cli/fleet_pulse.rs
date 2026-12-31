@@ -98,6 +98,7 @@ fn env_value(text: &str, key: &str) -> Option<String> {
             .unwrap_or(l);
         let rest = l.strip_prefix(key)?;
         let v = rest.strip_prefix(":=").or_else(|| rest.strip_prefix('='))?;
+        let v = v.split_once(" #").map_or(v, |(a, _)| a).trim();
         Some(v.trim_matches('"').trim_matches('\'').to_string())
     })
 }
@@ -176,8 +177,9 @@ fn detect_os() -> &'static str {
 }
 
 /// The lines to paste on the machine, its config at `conf`.
-fn paste_lines(os: &str, home: &Path, conf: &Path) -> Result<String, String> {
-    let conf = conf.display();
+fn paste_lines(os: &str) -> Result<String, String> {
+    // the target's own home: the lines run there, not on the machine that wrote them
+    let conf = "$HOME/.config/fleet-pulse/curl.conf";
     match os {
         "linux" => Ok(format!(
             "mkdir -p ~/.config/systemd/user\n\
@@ -193,7 +195,7 @@ fn paste_lines(os: &str, home: &Path, conf: &Path) -> Result<String, String> {
              <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
              <plist version=\"1.0\"><dict>\n\
              <key>Label</key><string>{LABEL}</string>\n\
-             <key>ProgramArguments</key><array><string>/usr/bin/curl</string><string>-K</string><string>{conf}</string></array>\n\
+             <key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>/usr/bin/curl -K \"{conf}\"</string></array>\n\
              <key>StartInterval</key><integer>{MAC_INTERVAL}</integer>\n\
              <key>RunAtLoad</key><true/>\n\
              </dict></plist>\n\
@@ -202,10 +204,10 @@ fn paste_lines(os: &str, home: &Path, conf: &Path) -> Result<String, String> {
         )),
         "termux" => Ok(format!(
             "mkdir -p ~/.termux/boot && printf '#!/data/data/com.termux/files/usr/bin/sh\\ncrond\\n' > ~/.termux/boot/fleet-pulse.sh && chmod +x ~/.termux/boot/fleet-pulse.sh\n\
-             (crontab -l 2>/dev/null | grep -vF '{conf}'; echo '*/15 * * * * curl -K {conf}') | crontab -\n\
+             (crontab -l 2>/dev/null | grep -vF 'fleet-pulse/curl.conf'; echo '*/15 * * * * curl -K "{conf}"') | crontab -\n\
              crond\n"
         )),
-        o => Err(format!("--os '{o}' is not linux, macos or termux (home {})", home.display())),
+        o => Err(format!("--os '{o}' is not linux, macos or termux")),
     }
 }
 
@@ -224,7 +226,7 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
         .unwrap_or_default()
     };
     if o.name.is_empty() {
-        let own = var("FLEET_NAME");
+        let own = pick("", "FLEET_NAME");
         o.name = if own.is_empty() {
             let uname = crate::hosts::host_name();
             host_key(&uname, &pick("", "FLEET_NAME_MAP"))
@@ -242,6 +244,13 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
     }
     kebab("--name", &o.name)?;
     kebab("--group", &o.group)?;
+    let os = if o.os.is_empty() {
+        detect_os().to_string()
+    } else {
+        o.os.clone()
+    };
+    let lines = paste_lines(&os)?;
+    o.token_file = pick(&o.token_file, "FLEET_TOKEN_FILE");
     let token = match o.token_file.as_str() {
         "-" => {
             let mut s = String::new();
@@ -288,11 +297,6 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
     }
     write_private(&dest, &conf)?;
     println!("fleet-pulse: wrote {} (mode 600)", dest.display());
-    let os = if o.os.is_empty() {
-        detect_os().to_string()
-    } else {
-        o.os
-    };
     let target = conf_path(&home, "curl.conf");
     if dest != target {
         println!(
@@ -301,10 +305,7 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
             target.display()
         );
     }
-    println!(
-        "# paste on the machine ({os}):\n{}",
-        paste_lines(&os, &home, &target)?
-    );
+    println!("# paste on the machine ({os}):\n{lines}");
     Ok(())
 }
 
@@ -352,20 +353,16 @@ mod tests {
 
     #[test]
     fn each_os_gets_lines_and_a_wrong_one_is_refused() {
-        let (h, c) = (
-            Path::new("/h"),
-            Path::new("/h/.config/fleet-pulse/curl.conf"),
-        );
-        assert!(paste_lines("linux", h, c)
+        assert!(paste_lines("linux")
             .unwrap()
             .contains("enable --now fleet-pulse.timer"));
-        assert!(paste_lines("macos", h, c)
+        assert!(paste_lines("macos")
             .unwrap()
-            .contains("<string>-K</string><string>/h/.config/fleet-pulse/curl.conf</string>"));
-        assert!(paste_lines("termux", h, c)
+            .contains("curl -K \"$HOME/.config/fleet-pulse/curl.conf\""));
+        assert!(paste_lines("termux")
             .unwrap()
-            .contains("*/15 * * * * curl -K /h/.config/fleet-pulse/curl.conf"));
-        assert!(paste_lines("beos", h, c).is_err());
+            .contains("*/15 * * * * curl -K \"$HOME/.config/fleet-pulse/curl.conf\""));
+        assert!(paste_lines("beos").is_err());
     }
 
     #[test]

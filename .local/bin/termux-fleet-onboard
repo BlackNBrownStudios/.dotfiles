@@ -34,17 +34,6 @@ has_tty() { { : < /dev/tty; } 2>/dev/null; }
 ask() {
     if has_tty; then read -r "$1" < /dev/tty || true; else read -r "$1" || true; fi
 }
-ask_hidden() {
-    printf '%s' "$2" >&2
-    if has_tty; then
-        stty -echo 2>/dev/null < /dev/tty || true
-        read -r "$1" < /dev/tty || true
-        stty echo 2>/dev/null < /dev/tty || true
-    else
-        read -r "$1" || true
-    fi
-    printf '\n' >&2
-}
 
 command -v pkg >/dev/null 2>&1 || die "not Termux (no 'pkg'). Run this inside the Termux app."
 
@@ -153,5 +142,5 @@ case "${LEASE_ANS:-N}" in
     *) say "skipping lease shortcuts" ;;
 esac
 
-printf '\n\033[32mDone.\033[0m Termux:Boot keeps this phone wired across reboots.\n'
+printf '\n\033[32mDone.\033[0m Termux:Boot keeps this phone wired across reboots. It is on the board only once the fleet check-in above is pasted.\n'
 # Rust or bash: Bash: bootstrap, first enrollment of a phone: it runs in Termux before the dotfiles clone or any Rust binary exists there | carried by: stays | system: dispatch
