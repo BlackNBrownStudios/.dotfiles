@@ -342,7 +342,7 @@ fn the_private_pr_is_searched_under_the_owner_of_the_private_checkouts_origin_no
 ) {
     let mut f = Fx::new("ov-owner");
     f.private_pr(7);
-    f.repo = "kblack0610-lab/.dotfiles".into();
+    f.repo = REPO.into();
     assert!(f
         .refused()
         .contains("until kblack0610/.dotfiles-private#7 lands"));
@@ -366,7 +366,7 @@ fn a_private_checkout_whose_origin_names_no_owner_refuses_the_search_never_the_p
             "origin-without-owner",
         ],
     );
-    f.repo = "kblack0610-lab/.dotfiles".into();
+    f.repo = REPO.into();
     // A dotfiles landing whose search failed reads the pair hold first: no grant names, and no hold stands.
     let s = script();
     s.on("grant-names", 1, "", "").ok("check forgejo", "");
