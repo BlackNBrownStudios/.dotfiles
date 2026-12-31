@@ -138,22 +138,9 @@ fn cat(p: impl AsRef<Path>) -> String {
     crate::text::cat(p).unwrap_or_default()
 }
 
-fn mtime(p: &Path) -> Option<SystemTime> {
-    fs::metadata(p)
-        .ok()
-        .filter(|m| m.is_file())?
-        .modified()
-        .ok()
-}
-
-fn secs(t: SystemTime) -> i64 {
-    t.duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
-
 /// `<p>` exists and was written under `<within>` seconds ago.
 fn young(p: &Path, within: i64) -> bool {
-    mtime(p).is_some_and(|t| clock::now() - secs(t) < within)
+    agent_core::files::written_ago(p).is_some_and(|ago| ago < within)
 }
 
 /// A command's output as `$(cmd 2>/dev/null)` gives it, and whether it exited 0.
@@ -757,7 +744,7 @@ impl Ctx {
                     .ok()
                     .flatten()
             });
-        match (held, mtime(read), mtime(lock)) {
+        match (held, crate::mtime(read), crate::mtime(lock)) {
             (Some(_), Some(r), Some(l)) if r > l => cat(read),
             _ => last_read(read, sent),
         }
