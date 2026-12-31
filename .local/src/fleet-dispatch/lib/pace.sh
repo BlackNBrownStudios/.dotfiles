@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/pace.sh: How many may start and whose: live run units, load and machine gates and the reserved floors (trainee, ask, human, short).
+# fleet-dispatch lib/pace.sh: How many may start and whose: live run units, load and machine gates and the reserved floors (ask, human, short).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # state_since -> the oldest generated_epoch a state document a pass reads may carry (`agent-core state stale-secs`).
@@ -244,22 +244,12 @@ pace_cores() { env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || e
 
 # machine_here_why -> machine_why while no fleet worker takes a session (remote_open), else nothing:
 # this machine's own pace holds only a start here, so while a worker takes one the pass goes on and
-# pick_item places each item on whichever is open (pick.rs). gate reads it, and so does the
-# trainee floor for its claude starts (trainee_floor_start), whose own gate skips it.
+# pick_item places each item on whichever is open (pick.rs). gate reads it.
 machine_here_why() {
   local mach
   mach=$(machine_why)
   [ -z "$mach" ] || ! remote_open || mach=''
   printf '%s' "$mach"
-}
-
-# floor_gate -- FLOOR_WHY, why a floor of gateway harnesses (trainees, canaries) is shut: gate's
-# answer, else the gateway when the cluster is red or unreadable (load_gateway_down). The gateway is the
-# floor's one cluster dependency: a red k3s domain shut every trainee start on 11-19 while it answered (ar-3699);
-# `fleet-shepherd infra` reads the cluster's nodes and components now, not its watches (ar-1608).
-floor_gate() {
-  FLOOR_WHY=$(gate)
-  [ -n "$FLOOR_WHY" ] || { load_gateway_down; FLOOR_WHY=$GATEWAY_DOWN; }
 }
 
 # cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
@@ -278,7 +268,7 @@ workflow_scope_why() { [[ $1 != *needs:workflow-scope* ]] || PLACE_ITEM=$1 held_
 # load_gateway_down -- GATEWAY_DOWN and CLUSTER_WORDS (cluster_words, which pick_item holds cluster work on), read once
 # a pass (cmd_run clears GATEWAY_READ). GATEWAY_DOWN: why the gateway cannot serve a
 # run while the cluster is red or unreadable, else nothing (fleet src/dispatch/marks.rs). A start that spends the
-# gateway waits on it (floor_gate, route).
+# gateway waits on it (route).
 load_gateway_down() {
   local infra
   [ "${GATEWAY_READ:-0}" = 1 ] && return 0
@@ -291,19 +281,13 @@ load_gateway_down() {
 # restore walk alone, else every closed gate, "; "-joined). Findings are not here: one is about a pool or a repo, so
 # pick_item asks them per item. A nightly red is deliberately not here: nightlies stay red while sessions merge
 # normally, so it would stop everything, and the shepherd's NIGHTLY row handles it.
-# TRAINEE_GATE=1 (trainee_floor_why) reads neither the Claude accounts nor this machine's load: a
-# trainee start spends its own free source, which route checks, and pick_item judges the load of the
-# host it places on. The dispatcher's own load and an unreadable Claude usage shut it on 11-18 while
-# every trainee run went to razer-laptop at load 4 (ar-3507).
 gate() {
   local held room=0 mach=''
   held=$(held_on dispatch_store hold-why)
   [ -z "$held" ] || { echo "$held"; return; }
-  if [ "${TRAINEE_GATE:-0}" = 0 ]; then
-    # The verdict's own words say which account is short and why (ACCT_WHY); keep them.
-    acct_room; room=$?
-    mach=$(machine_here_why)
-  fi
+  # The verdict's own words say which account is short and why (ACCT_WHY); keep them.
+  acct_room; room=$?
+  mach=$(machine_here_why)
   held_on dispatch_store gate-why --room "$room" --acct-why "${ACCT_WHY:-}" --harnesses "$HARNESSES" --machine "$mach" <<<"${ACCT_ROWS:-}"
 }
 # Rust or bash: Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | carried by: ar-8100 (P26) | system: dispatch

@@ -5,25 +5,21 @@
 //! - outbox: `notes outbox show --json` (`outbox::doc`)
 //! - inbox: each project's `## Inbox` count from `notes board --json` (`tasks::feed`)
 //! - queue: `agent-queue admission --json`, what can start and the adds sent to the board this week
-//! - runners: the inbox-* runners' switches from `agentctl list --json`
+//! - runners: the inbox-* runners' switches (`agentctl::switches`)
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::gateway::Conf;
 use crate::session_actions::Runner;
 
 /// Every command the view runs, each a read.
-pub const READS: [&[&str]; 4] = [
+pub const READS: [&[&str]; 3] = [
     &["notes", "outbox", "show", "--json"],
     &["notes", "board", "--json", "--waiting"],
     ADMISSION,
-    RUNNERS,
 ];
 const ADMISSION: &[&str] = &["agent-queue", "admission", "--json"];
-/// `agentctl list --json`, which the intake review reads for the runner's switch too.
-pub(crate) const RUNNERS: &[&str] = &["agentctl", "list", "--json"];
 
 /// The runners that work the intake share this prefix (`inbox-triage`, `inbox-plan`, ...).
 const RUNNER_PREFIX: &str = "inbox-";
@@ -43,7 +39,7 @@ pub struct Intake {
     /// `(project, lines)` for each project with a line waiting, most first.
     pub inbox: Result<Vec<(String, usize)>, String>,
     pub admission: Result<Admission, String>,
-    /// `(runner, on)`, in `agentctl list` order.
+    /// `(runner, on)`, by name.
     pub runners: Result<Vec<(String, bool)>, String>,
 }
 
@@ -56,7 +52,12 @@ pub(crate) fn json<T: for<'de> Deserialize<'de>>(argv: &[&str], out: &str) -> Re
     serde_json::from_str(out.trim()).map_err(|e| format!("{}: {e}", argv.join(" ")))
 }
 
-pub fn read(runner: &dyn Runner) -> Intake {
+/// The intake runners' switches, as `read` takes them.
+pub fn switches() -> Result<Vec<(String, bool)>, String> {
+    fleet_tools::agentctl::switches(RUNNER_PREFIX)
+}
+
+pub fn read(runner: &dyn Runner, runners: Result<Vec<(String, bool)>, String>) -> Intake {
     Intake {
         waiting: crate::outbox::doc(runner).map(|d| d.waiting),
         inbox: crate::tasks::feed(runner).map(|f| {
@@ -70,15 +71,7 @@ pub fn read(runner: &dyn Runner) -> Intake {
             v
         }),
         admission: run(runner, ADMISSION).and_then(|o| json(ADMISSION, &o)),
-        runners: run(runner, RUNNERS)
-            .and_then(|o| json::<Vec<Conf>>(RUNNERS, &o))
-            .map(|confs| {
-                confs
-                    .into_iter()
-                    .filter(|c| c.runner.starts_with(RUNNER_PREFIX))
-                    .map(|c| (c.runner, c.enabled))
-                    .collect()
-            }),
+        runners,
     }
 }
 
@@ -144,7 +137,7 @@ mod tests {
         }
     }
 
-    fn fake(out: [Result<&str, &str>; 4]) -> Fake {
+    fn fake(out: [Result<&str, &str>; 3]) -> Fake {
         Fake(
             READS
                 .iter()
@@ -167,35 +160,36 @@ mod tests {
         {"profile":"home","project":"quiet","inbox":0},
         {"profile":"home","project":"agent-runtime","inbox":42}],"rows":[],"done":[]}"#;
     const ADMIT: &str = r#"{"runnable":1,"boarded_7d":26,"underway_7d":3}"#;
-    const LIST: &str = r#"[{"name":"dream","enabled":true},{"name":"inbox-triage","enabled":true},{"name":"inbox-size","enabled":false}]"#;
+
+    fn on_off() -> Result<Vec<(String, bool)>, String> {
+        Ok(vec![
+            ("inbox-size".into(), false),
+            ("inbox-triage".into(), true),
+        ])
+    }
 
     #[test]
     fn each_part_is_one_line_from_its_reader() {
-        let f = fake([Ok(OUTBOX), Ok(BOARD), Ok(ADMIT), Ok(LIST)]);
+        let f = fake([Ok(OUTBOX), Ok(BOARD), Ok(ADMIT)]);
         assert_eq!(
-            render(&read(&f)),
+            render(&read(&f, on_off())),
             "outbox      3 waiting\n\
              inbox       agent-runtime 42, trader 2\n\
              queue       1 can start; 26 sent to the board this week\n\
-             runners     inbox-triage on, inbox-size off"
+             runners     inbox-size off, inbox-triage on"
         );
     }
 
     #[test]
     fn a_part_that_cannot_be_read_says_why_and_the_rest_still_print() {
-        let f = fake([
-            Ok(OUTBOX),
-            Err("notes: no profile"),
-            Ok("not json"),
-            Ok(LIST),
-        ]);
-        let out = render(&read(&f));
+        let f = fake([Ok(OUTBOX), Err("notes: no profile"), Ok("not json")]);
+        let out = render(&read(&f, on_off()));
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "outbox      3 waiting");
         assert_eq!(lines[1], "inbox       unreadable: notes: no profile");
         assert!(lines[2].starts_with("queue       unreadable: agent-queue admission --json:"));
-        assert_eq!(lines[3], "runners     inbox-triage on, inbox-size off");
+        assert_eq!(lines[3], "runners     inbox-size off, inbox-triage on");
     }
 
     #[test]
@@ -204,9 +198,8 @@ mod tests {
             Ok(OUTBOX),
             Ok(r#"{"projects":[]}"#),
             Ok(r#"{"runnable":4,"boarded_7d":0,"underway_7d":0}"#),
-            Ok("[]"),
         ]);
-        let out = render(&read(&f));
+        let out = render(&read(&f, Ok(vec![])));
         assert!(out.contains("inbox       none waiting"), "{out}");
         assert!(
             out.contains("queue       4 can start; 0 sent to the board this week"),

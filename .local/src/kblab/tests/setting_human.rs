@@ -1,8 +1,9 @@
 //! `kblab setting set` and `end` on a `who: human` key: the real kblab, `settings` script and
 //! agent-core CLI, on a registry and a store in a temp dir (ar-11144).
 
+use agent_core::scratch::Scratch;
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 const REGISTRY: &str = r#"{"window_max_days": 7, "confs": {}, "settings": [
@@ -10,18 +11,11 @@ const REGISTRY: &str = r#"{"window_max_days": 7, "confs": {}, "settings": [
   {"key": "cap.ANY", "label": "Size", "type": "int", "min": 0, "max": 9, "default": 3, "who": "any"}
 ]}"#;
 
-struct Sandbox(PathBuf);
-
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+struct Sandbox(Scratch);
 
 impl Sandbox {
     fn new(tag: &str) -> Sandbox {
-        let dir = std::env::temp_dir().join(format!("kblab-setting-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Scratch::new(&format!("kblab-setting-{tag}"));
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("registry.json"), REGISTRY).unwrap();
         let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/bin/settings");
@@ -46,7 +40,7 @@ impl Sandbox {
             .args(words)
             .env_clear()
             .env("PATH", format!("{}/bin:{path}", self.0.display()))
-            .env("HOME", &self.0)
+            .env("HOME", self.0.as_os_str())
             .env("SETTINGS_REGISTRY", self.0.join("registry.json"))
             .env("SETTINGS_OVERRIDES", self.0.join("overrides"))
             .envs(session)
