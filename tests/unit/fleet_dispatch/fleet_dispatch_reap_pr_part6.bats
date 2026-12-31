@@ -371,7 +371,7 @@ kept_returned_item() {
   row game agent kept-1 '- [ ] fix(game): kept work <!-- id:kept-1 -->'
   AGENT_QUEUE_START=0 agent-queue add --project game --slug back-1 "fix(game): kept work" >/dev/null
   agent-queue set back-1 row=game:kept-1 >/dev/null
-  agent-queue return back-1 --why 'waits on its gate' >/dev/null
+  agent-queue return back-1 --class wait --why 'waits on its gate' >/dev/null
   agent-queue set fix-crash keeps=back-1 >/dev/null
 }
 

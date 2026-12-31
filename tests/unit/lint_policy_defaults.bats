@@ -188,19 +188,31 @@ baserepo() {
   assert_output --partial ".local/bin/f1:1: OLD_TRIES: 2 uncovered here, 1 at HEAD"
 }
 
-@test "with --base, a default moved to a new file of its own tool passes; moved into another tool it fails" {
+@test "with --base, a default moved between one tool's files passes, as a split does; one moved to another tool fails" {
   baserepo
-  mkdir -p "$R/.local/src/t1" "$R/.local/src/t2"
-  echo 'a="${SPLIT_TRIES:-1}"' >"$R/.local/src/t1/a.sh"
+  mkdir -p "$R/.local/src/tool/src" "$R/.local/src/other/src"
+  echo 'const MOVE_TRIES: usize = 3;' >"$R/.local/src/tool/src/a.rs"
+  echo 'const MOVE_CAP: usize = 4;' >>"$R/.local/src/tool/src/a.rs"
   git -C "$R" add -A
-  git -C "$R" -c user.name=t -c user.email=t@t commit -qm split
-  git -C "$R" mv .local/src/t1/a.sh .local/src/t1/b.sh
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qm tool
+  mkdir -p "$R/.local/src/tool/src/a"
+  printf 'const MOVE_TRIES: usize = 3;\nconst MOVE_CAP: usize = 4;\n' >"$R/.local/src/tool/src/a/b.rs"
+  echo 'mod b;' >"$R/.local/src/tool/src/a.rs"
+  git -C "$R" add -A
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_success
-  git -C "$R" mv .local/src/t1/b.sh .local/src/t2/b.sh
+  # a second copy in the tool is a gain, not a move
+  echo 'const MOVE_TRIES: usize = 3;' >"$R/.local/src/tool/src/a.rs"
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_failure 1
-  assert_output --partial ".local/src/t2/b.sh:1: SPLIT_TRIES: 1 uncovered here, 0 at HEAD"
+  assert_output --partial ".local/src/tool/src/a/b.rs:1: MOVE_TRIES: 1 uncovered here, 0 at HEAD"
+  # another tool's file is a new default there
+  echo 'mod b;' >"$R/.local/src/tool/src/a.rs"
+  git -C "$R" mv .local/src/tool/src/a/b.rs .local/src/other/src/b.rs
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/src/other/src/b.rs:1: MOVE_TRIES: 1 uncovered here, 0 at HEAD"
+  assert_output --partial ".local/src/other/src/b.rs:2: MOVE_CAP: 1 with no class here, 0 at HEAD"
 }
 
 @test "with --base, the base's registry speaks for the base: dropping the row that covered a default fails" {

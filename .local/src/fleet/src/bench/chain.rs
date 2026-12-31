@@ -1,7 +1,7 @@
 //! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
 //! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
-use super::items::{landed, prkeys};
+use super::items::{itemkey, landed, prkeys};
 use super::oldest_request;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
@@ -66,20 +66,15 @@ pub(crate) fn rowkey(item: &Value) -> Option<String> {
         .map(String::from)
 }
 
-/// The lowercase `owner/repo#N` it names.
-fn itemkey(row: &Value) -> Result<String, String> {
-    let repo = match row.at("repo") {
-        v if !v.truthy() => "",
-        Value::Str(s) => s.as_str(),
-        _ => return Err("chain-links: a CI row's repo is no string".into()),
-    };
-    let parts: Vec<&str> = repo.split('/').collect();
-    let last = &parts[parts.len().saturating_sub(2)..];
-    Ok(format!(
-        "{}#{}",
-        last.join("/").to_ascii_lowercase(),
-        row.at("number").text()
-    ))
+/// `items::itemkey` plus a strictness check: a CI row whose repo is no string fails here, where
+/// the shared key reads it as empty.
+fn ci_key(row: &Value) -> Result<String, String> {
+    match row.at("repo") {
+        v if v.truthy() && v.as_str().is_none() => {
+            Err("chain-links: a CI row's repo is no string".into())
+        }
+        _ => Ok(itemkey(row)),
+    }
 }
 
 /// untracked_merged_prs: of the claimed PRs merged in the window (since the later of `days` back
@@ -97,7 +92,7 @@ fn untracked(l: &Links) -> Result<Option<usize>, String> {
         .iter()
         .filter(|r| merged_between(r, lo, l.t as f64))
     {
-        n += usize::from(!refs.contains(&itemkey(row)?));
+        n += usize::from(!refs.contains(&ci_key(row)?));
     }
     Ok(Some(n))
 }

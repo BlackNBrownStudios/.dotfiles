@@ -52,10 +52,10 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | Pipeline running count | `hub-core/src/pipelines.rs:65` | `infra/pipelines` | - | `web/ci.js:387` | web only |
 | Pipelines summary line | `hub-core/src/pipelines.rs:189` | `infra/pipelines` | `tui/pipetab.rs:73` | - | TUI only |
 | Pipeline detail: why, file, purpose, crons, jobs | `hub-core/src/pipelines.rs:198` | `infra/pipelines` | `tui/pipetab.rs` | `web/ci.js:459`, `:433` | both |
-| Tests: suites, lanes, picker, totals | `hub-core/src/junit.rs:220`, `:299`, `:464` | `infra/tests` | - (`tui/builds.rs:509` is a note) | `web/ci.js:569-628` | web only |
+| Tests: suites, lanes, picker, totals | `hub-core/src/junit/pick.rs:178`, `hub-core/src/junit.rs:91`, `:270` | `infra/tests` | - (`tui/builds.rs:509` is a note) | `web/ci.js:569-628` | web only |
 | Flake table | `hub-core/src/flake_read.rs:34`, `:153`, `:309` | `infra/tests` | - | `web/ci.js:688-710` | web only |
 | Quarantine lane and table | `hub-core/src/quarantine.rs:31`, `:43`, `:233` | `infra/quarantine` | `tui/builds.rs:526` | `web/ci.js:648-667` | both |
-| Failed-suites flag on the section strip | `hub-core/src/junit.rs:464` | `infra` | - (`tui/app/draw.rs:415` has no tests flag) | `web/infra.js:626` | web only |
+| Failed-suites flag on the section strip | `hub-core/src/junit.rs:270` | `infra` | - (`tui/app/draw.rs:415` has no tests flag) | `web/infra.js:626` | web only |
 | Jobs ledger table | `hub-core/src/jobs/mod.rs:119`, `:259` | `infra/jobs` | `tui/app/draw.rs:389`, `:1277` (8-row preview) | `web/jobs.js`; `webrs/jobs.rs:82` | both |
 | Jobs CI count line | `hub-core/src/jobs/mod.rs:259` | `infra/jobs` | - | `web/jobs.js:56` | web only |
 | Providers: name, state, incidents | `hub-core/src/providers.rs:37`, `:135` | `infra/providers` | `tui/board.rs:244`, `:273` | `web/infra.js:401`; `webrs/infra.rs:66` | both |
@@ -169,7 +169,7 @@ The Shown column marks them. By section:
 - Releases, TUI only: the release summary, question line and others fold. Web only: all flag data, the last deploy line, deploy and side build detail, Gatus latency bars, check group and monitor link.
 - Schedules, TUI only: the summary line. Web only: the repo facet.
 
-Two web reads that never draw: `QUEUED_CELLS.starts` (`web/infra.js:195`) has no column to draw, and `web/ci.js:544-558` reads `r.history` and `r.flake` on a suite row, which `hub-core/src/junit.rs:299` `Suite` has no field for.
+Two web reads that never draw: `QUEUED_CELLS.starts` (`web/infra.js:195`) has no column to draw, and `web/ci.js:544-558` reads `r.history` and `r.flake` on a suite row, which `hub-core/src/junit.rs:91` `Suite` has no field for.
 
 ## Corrections to app-visibility.md
 
