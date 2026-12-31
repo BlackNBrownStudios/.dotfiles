@@ -986,4 +986,173 @@ mod tests {
         assert_eq!(text(&none, "rate"), "null");
         assert_eq!(text(&none, "live"), "0");
     }
+
+    /// `w` with its 5h window at `pct`.
+    fn five_at(w: Value, pct: u32) -> Value {
+        usage(
+            &w.to_json()
+                .replacen("\"utilization\":10", &format!("\"utilization\":{pct}"), 1),
+        )
+    }
+
+    #[test]
+    fn the_first_hour_of_a_week_has_room_and_a_week_past_its_limit_ran_out_already() {
+        let r = claude("main", 0.0, 167, 0.0, 0.0, "ok");
+        assert_eq!(text(r.at("room"), "ok"), "true");
+        assert_eq!(text(&r, "run_out"), "null");
+        let r = claude("alt", 104.0, 10, 0.1, 1.0, "ok");
+        assert_eq!(text(r.at("room"), "ok"), "false");
+        assert!(r.at("run_out").f() < NOW as f64, "{}", text(&r, "run_out"));
+    }
+
+    #[test]
+    fn the_slack_is_the_edge_of_the_pace_line() {
+        // 84 h of 168 left: half the week gone, so 55 is on the edge with 5 of slack
+        let r = claude("main", 55.0, 84, 0.0, 0.0, "ok");
+        assert_eq!(text(r.at("room"), "reasons"), "[]");
+        assert_eq!(text(&r, "on_pace_idle"), NOW.to_string());
+        let r = claude("alt", 56.0, 84, 0.0, 0.0, "ok");
+        assert_eq!(text(r.at("room"), "reason"), "\"pace\"");
+        // 1 point at 100 a week is 1.68 h
+        assert_eq!(text(&r, "on_pace_idle"), (NOW + 6048).to_string());
+        // 141 h left: 16.07% gone, so 21.07 is the edge
+        let r = claude("alt", 18.0, 141, 0.0, 0.0, "ok");
+        assert_eq!(text(r.at("room"), "reason"), "\"ok\"");
+        assert_eq!(r.at("room").at("headroom_points").f().floor(), 3.0);
+        let r = claude("main", 22.0, 141, 0.0, 0.0, "ok");
+        assert_eq!(text(r.at("room"), "reasons"), "[\"pace\"]");
+        assert_eq!(r.at("room").at("over_points").f().ceil(), 1.0);
+        assert_eq!(
+            text(r.at("room"), "why"),
+            "\"1 point over its weekly pace (22% used, 16% of its week gone, 5 points of slack)\""
+        );
+    }
+
+    #[test]
+    fn a_nearly_spent_five_hour_window_refuses_and_every_reason_is_listed() {
+        let mut i = inputs(five_at(week(10.0, 84), 97));
+        let r = row(&i);
+        assert_eq!(text(r.at("room"), "reasons"), "[\"five_hour\"]");
+        assert_eq!(text(r.at("room"), "why"), "\"its 5h window at 97%\"");
+        assert!(r.at("rank").f() >= 1e6, "a near-full 5h window ranks last");
+        i.usage = five_at(week(22.0, 141), 97);
+        let r = row(&i);
+        assert_eq!(text(r.at("room"), "reasons"), "[\"pace\",\"five_hour\"]");
+        assert_eq!(text(r.at("room"), "reason"), "\"pace\"");
+        // early in the week the reserve is past the line too, and both are named
+        i.usage = week(97.0, 141);
+        let r = row(&i);
+        assert_eq!(text(r.at("room"), "reasons"), "[\"reserve\",\"pace\"]");
+        assert_eq!(
+            text(r.at("room"), "why"),
+            "\"97% of its week used, inside the last 10% kept for the human\""
+        );
+    }
+
+    fn rank(used: f64, left_h: i64, burn: f64, live: f64) -> f64 {
+        claude("x", used, left_h, burn, live, "ok").at("rank").f()
+    }
+
+    #[test]
+    fn the_rank_sends_a_start_where_the_week_would_otherwise_be_lost() {
+        // under pace with nothing live, the sooner reset wins
+        assert!(rank(20.0, 30, 0.0, 0.0) < rank(10.0, 150, 0.0, 0.0));
+        // 2026-11-04: alt at 95% resetting in 5h carries 1 an hour, main at 89% with 27h 0.41;
+        // alt's 12 live burn 0.84 of it, which leaves main the more to lose
+        let main = rank(89.0, 27, 0.0, 0.0);
+        assert!(rank(95.0, 5, 0.0, 0.0) < main);
+        let alt = claude("alt", 95.0, 5, 0.84, 12.0, "ok");
+        assert!((alt.at("burn").f() - 0.84).abs() < 1e-9);
+        assert!(alt.at("rank").f() > main);
+        // every account overcommitted: less burn per point left takes the next start
+        let main = rank(50.0, 50, 2.0, 20.0);
+        assert!(rank(50.0, 50, 1.5, 15.0) < main);
+        assert!(rank(50.0, 50, 2.5, 25.0) > main);
+        // 2026-11-05: alt fresh at 19% with 26 live outlasts bnb at 89% with 9
+        assert!(rank(19.0, 150, 3.068, 26.0) < rank(89.0, 30, 1.062, 9.0));
+        // under pace, spare room after the live sessions beats a sooner reset that has none
+        assert!(rank(10.0, 150, 0.0, 0.0) < rank(20.0, 30, 3.0, 30.0));
+    }
+
+    #[test]
+    fn back_on_pace_at_this_burn_is_never_when_the_burn_outruns_the_week() {
+        // 2026-11-06: 39 live burned 4.5 points an hour against the 1.4 the weeks could carry
+        let main = claude("main", 30.0, 84, 0.0, 0.0, "ok");
+        assert_eq!(text(&main, "on_pace_idle"), NOW.to_string());
+        assert_eq!(text(&main, "on_pace_burn"), NOW.to_string());
+        let alt = claude("alt", 80.0, 84, 1.0, 10.0, "ok");
+        assert_eq!(text(&alt, "on_pace_burn"), "null");
+        // 25 points past the 5 of slack at 100 a week is 42 h
+        assert_eq!(text(&alt, "on_pace_idle"), (NOW + 151_200).to_string());
+        assert_eq!((alt.at("sustain").f() * 84.0).round(), 20.0);
+        // a burn under the line closes the gap: 5 / (100/168 - 0.3) is 16.935 h
+        let t = claude("main", 60.0, 84, 0.3, 3.0, "ok")
+            .at("on_pace_burn")
+            .f()
+            - NOW as f64;
+        assert!((60_960.0..=60_970.0).contains(&t), "{t}");
+        // 25 points at that rate close in 84.7 h, after the reset in 84
+        let late = claude("alt", 80.0, 84, 0.3, 3.0, "ok");
+        assert_eq!(text(&late, "on_pace_burn"), "null");
+    }
+
+    #[test]
+    fn the_pool_lasts_while_the_resets_refill_it_whatever_one_account_says() {
+        // 2026-11-10 (ar-1529): main past its line and alt inside its reserve kept check pace red
+        // for days while the weeks, each refilled at its reset, carried the burn
+        let rows = |burn: f64| {
+            vec![
+                claude("main", 81.0, 50, burn, 1.0, "ok"),
+                claude("alt", 93.0, 27, burn, 1.0, "ok"),
+            ]
+        };
+        let r = rows(0.1);
+        assert_eq!(text(r[0].at("room"), "reason"), "\"pace\"");
+        assert_eq!(text(r[1].at("room"), "reason"), "\"reserve\"");
+        assert_eq!(text(&fleet(&r, NOW), "runs_out"), "null");
+        // 9 points above the reserve at 1 an hour last 9 h, before alt's reset in 27 h
+        assert_eq!(
+            text(&fleet(&rows(0.5), NOW), "runs_out"),
+            (NOW + 9 * 3600).to_string()
+        );
+    }
+
+    #[test]
+    fn a_cached_read_from_before_its_reset_counts_a_fresh_week_once() {
+        // alt was read an hour before its reset: fresh now, 90 above the reserve, not its old 50 too
+        let rows = |main_burn: f64, alt_burn: f64| {
+            vec![
+                claude("main", 81.0, 50, main_burn, 1.0, "ok"),
+                claude("alt", 40.0, -1, alt_burn, 1.0, "ok"),
+            ]
+        };
+        // 2.5 an hour: 99 points last 39.6 h, short of main's reset in 50 h
+        let out = fleet(&rows(1.3, 1.2), NOW).at("runs_out").f();
+        assert!((out - (NOW + 142_560) as f64).abs() <= 1.0, "{out}");
+        // at 1 an hour the 99 last past main's reset, and the 189 after it past alt's
+        assert_eq!(text(&fleet(&rows(0.5, 0.5), NOW), "runs_out"), "null");
+    }
+
+    #[test]
+    fn the_pool_keeps_the_reserve_each_room_keeps() {
+        let kept = |name: &str, used: f64, left_h: i64, burn: f64, reserve: f64| {
+            let mut i = inputs(week(used, left_h));
+            i.name = name.into();
+            (i.live, i.working, i.cost, i.rate) = (1.0, 1.0, 1.0, burn);
+            i.room_reserve = reserve;
+            row(&i)
+        };
+        // main 8 above mid's 10 at 0.3 an hour lasts 26.7 h, past its reset in 20 h
+        let mid = [
+            kept("main", 82.0, 20, 0.3, 10.0),
+            kept("alt", 85.0, 100, 0.0, 10.0),
+        ];
+        assert_eq!(text(&fleet(&mid, NOW), "runs_out"), "null");
+        // the reserved level keeps 19 back: main is inside it already
+        let low = [
+            kept("main", 82.0, 20, 0.3, 19.0),
+            kept("alt", 85.0, 100, 0.0, 19.0),
+        ];
+        assert_eq!(text(&fleet(&low, NOW), "runs_out"), NOW.to_string());
+    }
 }

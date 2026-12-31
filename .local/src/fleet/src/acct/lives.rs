@@ -222,6 +222,9 @@ mod tests {
         let reg = r#"{"status":"busy","statusUpdatedAt": 1000000}"#;
         assert_eq!(mark_of(reg, 1000 + 600, 10), Mark::Working);
         assert_eq!(mark_of(reg, 1000 + 601, 10), Mark::Idle);
+        // ar-1018: a fresh write that is no status change keeps a stale session idle
+        let reg = r#"{"status":"shell","updatedAt":1601000,"statusUpdatedAt":1000000}"#;
+        assert_eq!(mark_of(reg, 1000 + 601, 10), Mark::Idle);
     }
 
     #[test]

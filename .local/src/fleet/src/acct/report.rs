@@ -1317,4 +1317,236 @@ mod tests {
         assert_eq!(s.at("config").as_str(), Some("c"));
         assert!(is_null(s.at("aliases")));
     }
+
+    #[test]
+    fn prometheus_down_blanks_only_the_dollars() {
+        let mut r = v(&ok_row("a", 1, ""));
+        r.put("usd_24h", Value::Null);
+        let t = status_table(&[r], NOW, "x");
+        let line = t.lines().nth(1).unwrap();
+        assert!(line.starts_with("a        10%  40%   50%   "), "{line}");
+        assert!(line.contains(" 2     -       1.23   2.5 "), "{line}");
+    }
+
+    #[test]
+    fn with_no_room_a_closest_account_that_burns_says_when_it_runs_out() {
+        let mut a = v(&refused("a", 1, r#"["pace"]"#, "pace", "1 point over"));
+        a.put("run_out", Value::Num((NOW + 7200) as f64));
+        let p = pick(&[a], NOW);
+        let t = clock::local_hm(NOW + 7200);
+        assert_eq!(
+            p.why,
+            format!(
+                "no account has room; a is the closest, 1 point over, runs out {t} at this rate"
+            )
+        );
+    }
+
+    #[test]
+    fn one_account_unread_does_not_stop_a_start_on_the_other() {
+        let mut u = v(&refused("alt", 1, r#"["unread"]"#, "unread", "x"));
+        u.put("state", Value::Str("unread".into()));
+        let p = pick(&[v(&ok_row("main", 2, "")), u], NOW);
+        assert_eq!(p.name, "main");
+        assert_eq!(p.why, "");
+        assert!(p.unread);
+    }
+
+    /// Two accounts 80% used with half their week gone, 10 live each at 0.1 an hour.
+    fn pool_rows() -> Vec<Value> {
+        ["main", "alt"]
+            .iter()
+            .map(|name| {
+                let mut r = v(&ok_row(name, 1, ""));
+                for (k, n) in [
+                    ("week_used", 80.0),
+                    ("resets", (NOW + 84 * 3600) as f64),
+                    ("live", 10.0),
+                    ("working", 10.0),
+                    ("working_cost", 10.0),
+                    ("burn", 1.0),
+                    ("rate", 0.1),
+                    ("on_pace_idle", (NOW + 151_200) as f64),
+                ] {
+                    r.put(k, Value::Num(n));
+                }
+                r
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_fleet_line_and_room_json_carry_the_same_pool() {
+        let r = pool_rows();
+        let fleet = usage::fleet(&r, NOW);
+        // 10 above the reserve on each, both reset in 84 h: 20 over 84 h is 0.24 an hour; at 2 an
+        // hour the pool is into the reserve in 10 h, before the resets
+        let line = fleet_line(&fleet, NOW, "slack 5 points (default)");
+        let want = format!(
+            "fleet: 20 live (20 working), burn 2/h vs 0.2/h sustainable (8.4x, carries ~2 Opus, slack 5 points (default)), into the reserve {} before the resets, back on pace: not at this burn; if idle main ",
+            clock::local_hm(NOW + 36_000)
+        );
+        assert!(line.starts_with(&want), "{line}");
+        let j = room_json(&r, &pick(&r, NOW), NOW);
+        assert_eq!(j.at("fleet").at("carries").to_json(), "2");
+        assert_eq!(j.at("fleet").at("rate").to_json(), "0.1");
+        let t = textfile(&r, &fleet);
+        for want in [
+            "claude_fleet_session_rate_points_per_hour 0.1\n".to_string(),
+            "claude_fleet_live_sessions 20\n".to_string(),
+            "claude_fleet_burn_points_per_hour 2\n".to_string(),
+            format!("claude_fleet_run_out_timestamp_seconds {}\n", NOW + 36_000),
+        ] {
+            assert!(t.contains(&want), "{want} missing from\n{t}");
+        }
+        assert!(
+            t.contains("claude_fleet_sustain_points_per_hour 0.238"),
+            "{t}"
+        );
+        assert!(!t.contains("working_sessions"), "{t}");
+        assert_eq!(
+            check_pace(&r, NOW).0,
+            format!(
+                "the Claude accounts run into the reserve {}, before the resets",
+                clock::local_hm(NOW + 36_000)
+            )
+        );
+        // negative control: with no Claude account read, live stays and no pool line is written
+        let mut un = r.clone();
+        un.iter_mut()
+            .for_each(|r| r.put("state", Value::Str("unread".into())));
+        let t = textfile(&un, &usage::fleet(&un, NOW));
+        assert!(t.contains("claude_fleet_live_sessions 20\n"), "{t}");
+        for gone in [
+            "claude_fleet_burn",
+            "claude_fleet_sustain",
+            "claude_fleet_run_out",
+        ] {
+            assert!(!t.contains(gone), "{gone} in\n{t}");
+        }
+    }
+
+    #[test]
+    fn a_working_session_off_opus_shows_its_cost_on_the_fleet_line() {
+        let mut a = v(&ok_row("main", 1, ""));
+        let mut b = v(&ok_row("alt", 2, ""));
+        for (r, live, cost) in [(&mut a, 1.0, 1.0), (&mut b, 2.0, 0.8)] {
+            r.put("live", Value::Num(live));
+            r.put("working", Value::Num(live));
+            r.put("working_cost", Value::Num(cost));
+        }
+        let rows = [a.clone(), b.clone()];
+        let line = fleet_line(&usage::fleet(&rows, NOW), NOW, "x");
+        assert!(
+            line.starts_with("fleet: 3 live (3 working, 1.8 at Opus cost), burn "),
+            "{line}"
+        );
+        // negative control: the same three on Opus
+        b.put("working_cost", Value::Num(2.0));
+        let line = fleet_line(&usage::fleet(&[a, b], NOW), NOW, "x");
+        assert!(
+            line.starts_with("fleet: 3 live (3 working), burn "),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn the_textfile_labels_an_email_only_where_there_is_one_and_lists_every_reason() {
+        let mut main = v(&refused("main", 1, r#"["pace","five_hour"]"#, "pace", "x"));
+        main.put("five_hour", Value::Num(26.0));
+        main.put("five_hour_resets", Value::Num(1_793_763_599.0));
+        let mut alt = v(&ok_row("alt", 2, ""));
+        alt.put("email", Value::Str(String::new()));
+        let t = textfile(&[main, alt], &usage::fleet(&[], NOW));
+        let l = r#"account="main",kind="claude",email="main@x""#;
+        for want in [
+            format!("claude_account_five_hour_percent{{{l}}} 26\n"),
+            format!("claude_account_five_hour_resets_timestamp_seconds{{{l}}} 1793763599\n"),
+            format!("claude_account_room_reason{{{l},reason=\"pace\"}} 1\n"),
+            format!("claude_account_room_reason{{{l},reason=\"five_hour\"}} 1\n"),
+            "claude_account_week_used_percent{account=\"alt\",kind=\"claude\"} 40\n".into(),
+        ] {
+            assert!(t.contains(&want), "{want} missing from\n{t}");
+        }
+        for line in t.lines().filter(|s| s.starts_with("claude_account_")) {
+            let main = line.contains("account=\"main\"");
+            assert_eq!(main, line.contains("email="), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_textfile_covers_a_dollar_budget_with_no_pace() {
+        let mut key = v(&ok_row("res", 1, ""));
+        key.put("kind", Value::Str("litellm-key".into()));
+        key.put("email", Value::Str(String::new()));
+        key.put("paced", Value::Bool(false));
+        key.put("sustain", Value::Null);
+        key.put("usd_used", Value::Num(5.0));
+        key.put("usd_max", Value::Num(20.0));
+        key.put("parent", Value::Str("lazer".into()));
+        let mut codex = source("codex", "[]", true, "ok");
+        codex.put("email", Value::Str(String::new()));
+        let t = textfile(&[codex, key], &usage::fleet(&[], NOW));
+        for want in [
+            r#"claude_account_usd_used{account="res",kind="litellm-key"} 5"#,
+            r#"claude_account_usd_budget{account="res",kind="litellm-key"} 20"#,
+            r#"claude_account_paced{account="res",kind="litellm-key"} 0"#,
+            r#"claude_account_paced{account="codex",kind="codex"} 1"#,
+            r#"claude_account_reserve_percent{account="codex",kind="codex"} 10"#,
+            r#"claude_account_parent{account="res",kind="litellm-key",parent="lazer"} 1"#,
+        ] {
+            assert!(t.contains(&format!("{want}\n")), "{want} missing from\n{t}");
+        }
+        assert!(
+            !t.contains("sustain_points_per_hour{account=\"res\""),
+            "{t}"
+        );
+        assert!(
+            !t.contains("claude_account_parent{account=\"codex\""),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn check_pace_trips_on_an_unread_source_even_muted_but_leaves_a_claude_unread_to_check_usage() {
+        let muted = source("res", "[]", false, "unread");
+        let mut claude = v(&ok_row("alt", 2, ""));
+        claude.put("state", Value::Str("unread".into()));
+        assert_eq!(check_pace(&[muted, claude], NOW), ("unread: res".into(), 1));
+    }
+
+    #[test]
+    fn check_underuse_judges_only_paced_sources_by_default() {
+        let under = |name: &str, kind: &str, paced: bool| {
+            let mut r = source(name, "[]", true, "ok");
+            r.put("kind", Value::Str(kind.into()));
+            r.put("paced", Value::Bool(paced));
+            r.put("week_used", Value::Num(10.0));
+            r.put("week_gone", Value::Num(85.0));
+            r.put("resets", Value::Num((NOW + 24 * 3600) as f64));
+            r
+        };
+        let rows = [
+            under("codex", "codex", true),
+            under("res", "litellm-key", false),
+        ];
+        assert_eq!(
+            check_underuse(&rows, NOW, 48.0, 30.0, &[]),
+            (
+                "under-used near its reset: codex 10% used, 85% of its week gone, resets in 24h"
+                    .into(),
+                1
+            )
+        );
+        let want = ["res".to_string()];
+        assert_eq!(
+            check_underuse(&rows, NOW, 48.0, 30.0, &want),
+            ("not a paced source: res".into(), 1)
+        );
+    }
+
+    #[test]
+    fn a_key_with_no_models_is_an_empty_catalog_not_a_failed_read() {
+        assert_eq!(model_ids(r#"{"data":[]}"#), Some(vec![]));
+    }
 }
