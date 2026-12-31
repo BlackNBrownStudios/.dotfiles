@@ -1060,15 +1060,8 @@ fn cap_probe_reads_units_and_dropins() {
         std::fs::create_dir_all(u.join(dir).parent().unwrap()).unwrap();
         std::fs::write(u.join(dir), body).unwrap();
     }
-    std::fs::create_dir_all(&bin).unwrap();
     let stub = "#!/usr/bin/env bash\ncase \"$*\" in\n  *list-units*) printf 'tmux-spawn-a.scope loaded active running x\\nfleet-b.service loaded active running y\\n' ;;\n  *tmux-spawn-a.scope*EffectiveCPUs*) echo '2-11 18-27' ;;\n  *fleet-b.service*EffectiveCPUs*) echo '2-15 18-31' ;;\nesac\n";
-    std::fs::write(bin.join("systemctl"), stub).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(
-        bin.join("systemctl"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    agent_core::exec_stub::write_exec(&bin.join("systemctl"), stub);
     let probe = || {
         let path = format!(
             "{}:{}",
