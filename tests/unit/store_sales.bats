@@ -177,6 +177,20 @@ src() { jq -c --arg n "$1" '.sources[] | select(.name == $n)' <<<"$output"; }
   assert_failure 2
 }
 
+@test "a release-state with no creds verb is each store's why, naming the rebuild" {
+  mkdir -p "$SANDBOX/rs/lib" "$SANDBOX/rs/bin"
+  cp "$REPO_ROOT/.local/lib/store-apps.sh" "$SANDBOX/rs/lib/"
+  printf '#!/usr/bin/env bash\nexit 2\n' > "$SANDBOX/rs/bin/release-state"; chmod +x "$SANDBOX/rs/bin/release-state"
+  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
+  . "$SANDBOX/rs/lib/store-apps.sh"
+  store_creds key store_sales_steam
+  assert_equal "$(cred_why key)" "release-state has no creds verb: rebuild the fleet crate"
+  # NEGATIVE CONTROL: no binary at all says so
+  rm "$SANDBOX/rs/bin/release-state"
+  store_creds key store_sales_steam
+  assert_equal "$(cred_why key)" "release-state is not built (fleet crate)"
+}
+
 @test "a malformed day is a usage error" {
   run "$SS" 11/09/2026
   assert_failure 2

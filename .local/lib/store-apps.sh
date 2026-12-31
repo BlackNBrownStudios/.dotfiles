@@ -43,10 +43,18 @@ CREDS=""
 declare -F now_epoch >/dev/null || now_epoch() { date +%s; }
 
 # store_creds <release-state creds args>: run once in the caller's main shell, before its readers
-# fork. A failed call is every store's why.
+# fork. A failed call is every store's why, naming the cause: these tools need the fleet build that
+# has the creds verb (exit 2 is a binary older than it).
 store_creds() {
-  CREDS="$("$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../bin/release-state" creds "$@" 2>/dev/null)" \
-    || CREDS='{"why":"release-state creds failed"}'
+  local bin rc=0
+  bin="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../bin/release-state"
+  [ -x "$bin" ] || { CREDS='{"why":"release-state is not built (fleet crate)"}'; return; }
+  CREDS="$("$bin" creds "$@" 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) CREDS='{"why":"release-state has no creds verb: rebuild the fleet crate"}' ;;
+    *) CREDS="{\"why\":\"release-state creds failed (exit $rc)\"}" ;;
+  esac
 }
 # cred <jq path> -> that field of CREDS, else empty; on a pipe, since a here-string can land in a
 # temp file.
