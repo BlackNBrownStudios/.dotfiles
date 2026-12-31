@@ -51,6 +51,17 @@ setup() {
   assert_output --partial "(fatal: '$SANDBOX/missing.git' does not appear to be a git repository): comparing against local tags"
 }
 
+@test "a project registry that is absent or not valid JSON publishes STALLED and rolls nothing (ar-11373)" {
+  # Read as empty, the 2026-12-31 pass fetched no tags and backfilled a sheet off a registry with no parents.
+  git -C "$REPO" remote add origin "$SANDBOX/origin.git"
+  printf '{"paths": {' > "$PROJECT_MAP_FILE"
+  run "$WAVE_ROLL"
+  assert_failure
+  assert_output --partial "wave-roll: the project registry $PROJECT_MAP_FILE is absent or not valid JSON; nothing done"
+  run cat "$OUTCOME"
+  assert_output STALLED
+}
+
 @test "the tag fetch reads the remote the repo lands on, not origin (ar-7456)" {
   # razer-laptop's home-config has only its forge remote, `forgejo`: `fetch origin` failed every pass.
   git -C "$REPO" remote add forgejo "$SANDBOX/origin.git"

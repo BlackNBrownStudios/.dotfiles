@@ -32,9 +32,6 @@ printf '%s\\n' "\$*" >> "$SANDBOX/kill.log"
 SH
   printf '#!/bin/sh\n' > "$SANDBOX/bin/waitpid"
   chmod +x "$SANDBOX/bin/kill" "$SANDBOX/bin/waitpid"
-  # The bash side (orphans, settle) would reach the builtin first: send it to the same stub.
-  kill() { "$SANDBOX/bin/kill" "$@"; }
-  waitpid() { :; }
 }
 
 # -- orphans: the sweep over every Unity project --
@@ -105,22 +102,24 @@ EOF
   # list-panes for the server after -L, from panes.<server>; no such file is a server that is silent
   tmux_script "$(printf 'cat %q/panes.$(basename "$2")' "$SANDBOX")"
   chmod +x "$SANDBOX/fakes/systemctl"
-  WT_SYSTEMCTL="$SANDBOX/fakes/systemctl" WT_TMUX="$SANDBOX/bin/tmux"
-  # kill.ignored: every signal is ignored; term.ignored: only SIGTERM (what respawns faster than it ends)
-  kill() {
-    printf '%s\n' "$*" >> "$SANDBOX/kill.log"
-    [ -e "$SANDBOX/kill.ignored" ] && return 0
-    [ "$1" = -TERM ] && [ -e "$SANDBOX/term.ignored" ] && return 0
-    local f pid
-    for f in "$WT_CGROUP_ROOT"/s/*/cgroup.procs; do
-      for pid in "${@:2}"; do sed -i "/^$pid\$/d" "$f"; done
-    done
-    # respawn: the first SIGKILL lands after bats forked a child, 26, which it did not reach
-    if [ "$1" = -KILL ] && [ -e "$SANDBOX/respawn" ]; then
-      rm "$SANDBOX/respawn"; mkdir -p "$WT_PROC_ROOT/26"; echo bash > "$WT_PROC_ROOT/26/comm"
-      echo 26 >> "$WT_CGROUP_ROOT/s/gone/cgroup.procs"
-    fi
-  }
+  export WT_SYSTEMCTL="$SANDBOX/fakes/systemctl" WT_TMUX="$SANDBOX/bin/tmux"
+  # kill.ignored: every signal is ignored; term.ignored: only SIGTERM (what respawns faster than it ends).
+  # On PATH, where `agent-core wt orphans` runs it; it only edits the fake cgroup.procs.
+  cat > "$SANDBOX/bin/kill" <<SH
+#!/bin/bash
+printf '%s\\n' "\$*" >> "$SANDBOX/kill.log"
+[ -e "$SANDBOX/kill.ignored" ] && exit 0
+[ "\$1" = -TERM ] && [ -e "$SANDBOX/term.ignored" ] && exit 0
+for f in "$WT_CGROUP_ROOT"/s/*/cgroup.procs; do
+  for pid in "\${@:2}"; do sed -i "/^\$pid\\\$/d" "\$f"; done
+done
+# respawn: the first SIGKILL lands after bats forked a child, 26, which it did not reach
+if [ "\$1" = -KILL ] && [ -e "$SANDBOX/respawn" ]; then
+  rm "$SANDBOX/respawn"; mkdir -p "$WT_PROC_ROOT/26"; echo bash > "$WT_PROC_ROOT/26/comm"
+  echo 26 >> "$WT_CGROUP_ROOT/s/gone/cgroup.procs"
+fi
+SH
+  chmod +x "$SANDBOX/bin/kill"
   # The kernel's side of cgroup.kill: by the wait after the write, every process in that scope is gone.
   # On PATH, where `agent-core wt await-exit` runs it.
   cat > "$SANDBOX/bin/waitpid" <<SH
@@ -353,7 +352,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 
 @test "orphans ends a server whose editor is gone, outside the worktrees too" {
   orphan_project
-  run cmd_orphans
+  run agent-core wt orphans
   assert_success
   assert_output "ended 500  $P"
   assert_equal "$(cat "$SANDBOX/kill.log")" '-TERM 500'
@@ -361,26 +360,24 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 
 @test "orphans -n names the server and signals nothing" {
   orphan_project
-  run cmd_orphans -n
+  run agent-core wt orphans -n
   assert_success
   assert_output "would end 500  $P"
   [ ! -e "$SANDBOX/kill.log" ]
 }
 
-@test "orphans leaves a server alone while its editor is open" {
-  orphan_project
-  # the editor check is agent-core's; this stands in for an editor open on $P
-  agent-core() { if [ "$1 $2" = "wt editor-open" ]; then [ "$3" = "$P" ]; else command agent-core "$@"; fi; }
-  run cmd_orphans
-  assert_success
-  assert_output --partial 'no orphans'
-  [ ! -e "$SANDBOX/kill.log" ]
+@test "orphans reads the pane scope globs agent-units.sh names" {
+  # fleet-assess still sources the bash array; the Rust verb carries the same two globs.
+  local want got
+  want=$(sed -n "s/^AGENT_PANE_SCOPES=(\(.*\))$/\1/p" "$REPO_ROOT/.local/lib/agent-units.sh" | tr -d "'" | tr ' ' ,)
+  got=$(sed -n 's/^const PANE_SCOPES: \[&str; 2\] = \[\(.*\)\];$/\1/p' "$REPO_ROOT/.local/src/fleet/src/wt/orphans.rs" | tr -d '" ' )
+  [ -n "$want" ] && assert_equal "$got" "$want"
 }
 
 @test "orphans leaves a Library binary outside a Unity project alone" {
   orphan_project
   rm -r "$P/ProjectSettings"
-  run cmd_orphans
+  run agent-core wt orphans
   assert_success
   assert_output --partial 'no orphans'
   [ ! -e "$SANDBOX/kill.log" ]
@@ -389,7 +386,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "orphans fails, naming why, when a server outlives SIGTERM" {
   orphan_project
   touch "$SANDBOX/kill.ignored"
-  run cmd_orphans
+  run agent-core wt orphans
   assert_failure
   assert_output "failed 500  $P: outlived SIGTERM"
 }
@@ -398,7 +395,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   orphan_project
   fake_proc 700 "$P" /opt/Unity/Editor/Unity 400
   echo Unity > "$WT_PROC_ROOT/700/comm"
-  run cmd_orphans
+  run agent-core wt orphans
   assert_success
   assert_output --partial 'no orphans'
   [ ! -e "$SANDBOX/kill.log" ]
@@ -410,13 +407,13 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   mkdir -p "$Q/ProjectSettings"
   rm -rf "$WT_PROC_ROOT/500"
   fake_proc 500 "$Q" "$Q/Library/mcp-server/linux-x64/gamedev-mcp-server" 1030
-  run cmd_orphans -n
+  run agent-core wt orphans -n
   assert_output "would end 500  $Q"
 }
 
 @test "orphans ends what a closed pane left running, of any kind, and spares the tmux server, rbw-agent and a zombie in it" {
   pane_scopes
-  run cmd_orphans
+  run agent-core wt orphans
   assert_success
   assert_line 'ended 21,22  gone (bats x1, chrome-headless x1)'
   assert_line 'ended 31  dead (rustc x1)'
@@ -435,7 +432,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   printf 'Name:\tgit\nPPid:\t27\n' > "$WT_PROC_ROOT/28/status"
   printf 'Name:\tbats\nPPid:\t20\n' > "$WT_PROC_ROOT/21/status"
   printf '27\n28\n' >> "$WT_CGROUP_ROOT/s/gone/cgroup.procs"
-  run cmd_orphans
+  run agent-core wt orphans
   assert_success
   assert_line 'ended 21,22  gone (bats x1, chrome-headless x1)'
   assert_equal "$(cat "$WT_CGROUP_ROOT/s/gone/cgroup.procs")" $'23\n24\n25\n27\n28'
@@ -444,7 +441,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "orphans never touches an open pane, or the scopes of a server that does not answer (negative control)" {
   pane_scopes
   rm "$SANDBOX/panes.hub" # server 81 is alive but silent: its open and closed panes alike are unknown
-  run cmd_orphans
+  run agent-core wt orphans
   assert_success
   assert_output 'ended 31  dead (rustc x1)'
   assert_equal "$(cat "$SANDBOX/kill.log")" '-TERM 31'
@@ -452,7 +449,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 
 @test "orphans -n names a closed pane's leftovers and signals nothing" {
   pane_scopes
-  run cmd_orphans -n
+  run agent-core wt orphans -n
   assert_success
   assert_line 'would end 21,22  gone (bats x1, chrome-headless x1)'
   assert_line 'would end 31  dead (rustc x1)'
@@ -462,7 +459,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "orphans SIGKILLs what outlives SIGTERM: cgroup.kill for a scope with nothing kept, by pid beside a kept process (ar-4050)" {
   pane_scopes
   touch "$SANDBOX/term.ignored"
-  run cmd_orphans
+  run agent-core wt orphans
   assert_success
   assert_line 'ended 21,22  gone (bats x1, chrome-headless x1) by SIGKILL'
   assert_line 'ended 31  dead (rustc x1) by SIGKILL'
@@ -476,7 +473,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "orphans reads a scope again after SIGKILL by pid, so a child forked before the kill is ended too (ar-4050)" {
   pane_scopes
   touch "$SANDBOX/term.ignored" "$SANDBOX/respawn"
-  run cmd_orphans
+  run agent-core wt orphans
   assert_success
   assert_line 'ended 21,22  gone (bats x1, chrome-headless x1) by SIGKILL'
   assert_equal "$(grep -- -KILL "$SANDBOX/kill.log")" $'-KILL 21 22\n-KILL 26'
@@ -486,7 +483,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "orphans fails, naming the scope, when a closed pane's leftover outlives SIGKILL" {
   pane_scopes
   touch "$SANDBOX/kill.ignored"
-  run cmd_orphans
+  run agent-core wt orphans
   assert_failure
   assert_line 'failed 21,22  gone: outlived SIGKILL'
   assert_line 'failed 31  dead: outlived SIGKILL'

@@ -30,6 +30,7 @@ pub mod day_log;
 pub mod defaults;
 pub mod deploy;
 pub mod deploy_step;
+pub mod dirty;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
