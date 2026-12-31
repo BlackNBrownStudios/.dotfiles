@@ -357,27 +357,39 @@ fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
     rc
 }
 
-fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
+/// The round's live picks, the local ones first: a worker pick waits on the push (push_wait).
+fn local_first(r: &Round) -> Vec<usize> {
+    let (mut todo, workers): (Vec<usize>, Vec<usize>) = live_picks(r)
+        .map(|(i, _)| i)
+        .partition(|&i| r.picks[i].host.is_empty());
+    todo.extend(workers);
+    todo
+}
+
+/// The store push that carries the round's worker picks, started beside its launches; none for a dry run or a
+/// round with no worker pick.
+fn push_beside(pass: &Pass) -> Option<JoinHandle<()>> {
     let pre: Vec<String> = live_picks(&pass.round)
         .filter(|(_, p)| !p.host.is_empty())
         .map(|(_, p)| p.slug.clone())
         .collect();
-    if !pass.dry && !pre.is_empty() {
-        let slugs = pre.join(" ");
-        w.push = Some(std::thread::spawn(move || {
-            round_push(
-                "before their panes",
-                &slugs,
-                "each session reads its item once a sync carries it",
-            );
-        }));
+    if pass.dry || pre.is_empty() {
+        return None;
     }
+    Some(std::thread::spawn(move || {
+        round_push(
+            "before their panes",
+            &pre.join(" "),
+            "each session reads its item once a sync carries it",
+        );
+    }))
+}
+
+fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
+    w.push = push_beside(pass);
     w.mark("push_before");
     let fail_run = fail_run();
-    let (mut todo, workers): (Vec<usize>, Vec<usize>) = live_picks(&pass.round)
-        .map(|(i, _)| i)
-        .partition(|&i| pass.round.picks[i].host.is_empty());
-    todo.extend(workers); // local picks first
+    let mut todo = local_first(&pass.round);
     let mut post: Vec<String> = Vec::new();
     while !todo.is_empty() {
         let untrusted = pass.run.started == 0 && !launch_trusted(pass);

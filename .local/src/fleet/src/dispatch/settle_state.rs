@@ -739,11 +739,8 @@ impl<'a> Settle<'a> {
                 "session {sess} ended before {}, which it waits after, closed: its row waits on it",
                 open.out
             );
-            if sys::call_ran(sys::queue(&[
-                "return", slug, "--class", "wait", "--why", &why,
-            ]))
-            .ok()
-            {
+            let back = ["return", slug, "--class", "wait", "--why", &why];
+            if sys::call_ran(sys::queue(&back)).ok() {
                 sys::logline(&format!("reaped {sess}: session gone, queue item {slug} returned to its board row: it waits after {}", open.out));
                 println!(
                     "returned queue item {slug} ({sess} ended; it waits after {})",
