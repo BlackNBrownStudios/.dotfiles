@@ -1,7 +1,8 @@
-//! The Home tab: what needs you, the day's decisions, what changed since last night and what
-//! analysis proposes, as `hub_core::home_view` describes them for agent-web's Home too, drawn by
-//! `pagedraw`. What is running is the Flow tab's. The status cards are the Overview's, which draws
-//! them with `cards` here.
+//! The Home tab: the work chain, what needs you, the day's decisions, what changed since last
+//! night and what analysis proposes, as `hub_core::home_view` describes them for agent-web's Home
+//! too, drawn by `pagedraw`. What is running is the Queue tab's. The machines, pools and CI are the
+//! Infra tab's (`hub_core::layout`). The status cards are the Overview's, which draws them with
+//! `cards` here.
 
 use hub_core::briefing::Night;
 use hub_core::cards::Card;

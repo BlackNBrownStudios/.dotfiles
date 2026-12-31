@@ -1,12 +1,11 @@
 //! The pipeline, the factory definition's `pipeline` part: the one list of the work flow's states (where
-//! work sits) and arrows (the fleet-owned moves between them, each switched by one agent-hold resource), plans
-//! lib-caller-sh-69-caller-hand-breezy-prism (ar-7244) and expressive-conjuring-twilight (ar-7261). This is
+//! work sits) and arrows (the fleet-owned moves between them, each switched by one agent-hold resource). This is
 //! its typed read for the views: hub-core's Flow rail and flow strip draw one connector and one arrow per
-//! arrow from it, each connector carrying the arrow's switch (ar-7723). It is read through the factory
+//! arrow from it, each connector carrying the arrow's switch. It is read through the factory
 //! loader ([`crate::factory::load`], the base alone: only the base sets it), so a definition that does not
 //! validate is an error here too. A field a view does not draw (a state's store and bound, a loop's or exit's
 //! ledger spec) is not typed: [`value_at`] gives the part whole, for notes-cli's ledger and fleet-bench. The
-//! loops and exits are read for the Flow tab's lines under the rail (plan expressive-conjuring-twilight P4).
+//! loops and exits are read for the Flow tab's lines under the rail.
 
 use std::path::Path;
 

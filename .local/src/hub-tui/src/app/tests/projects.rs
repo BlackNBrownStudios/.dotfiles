@@ -319,7 +319,7 @@ fn home_draws_what_needs_you_and_green_collapses() {
     for card in ["HEALTH", "BOARD  ", "PROJECTS  "] {
         assert!(!s.contains(card), "{card}: {s}");
     }
-    // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
+    // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it.
     assert!(!s.contains("watch gateway-errors"), "{s}");
     assert!(!s.contains("NEEDS YOU (1)"), "{s}");
     assert!(at("NEEDS YOU") < at("SINCE LAST NIGHT"), "{s}");

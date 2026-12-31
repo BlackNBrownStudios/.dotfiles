@@ -715,7 +715,7 @@ async fn a_body_past_the_audit_limit_is_refused() {
 
 #[test]
 fn a_write_body_with_a_field_the_route_does_not_take_is_refused() {
-    // A mistyped field used to fall back to its default and run anyway.
+    // A mistyped field is refused, not run with its default.
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","txet":"hi"}"#).is_err());
     // What the pages send still parses (static/app.js, waiting.js, home.js).
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","key":"Escape"}"#).is_ok());
@@ -1061,8 +1061,8 @@ mod phone_routes {
 
     #[tokio::test]
     async fn a_session_action_has_one_write_path_the_action_table() {
-        // The old second path always sent a blank account, which every row but move refused
-        // ("park takes no param 'account'"), and confirmed for the page whatever the row asks.
+        // A second write path would send a blank account, which every row but move refuses
+        // ("park takes no param 'account'"), and would confirm for the page whatever the row asks.
         let (app, cookie) = app(None, "ok");
         let own = [("cookie", cookie.as_str()), ("origin", BASE)];
         for a in hub_core::session_actions::Action::ALL {
