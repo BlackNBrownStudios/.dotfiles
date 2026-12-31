@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 /// `<owner/repo>#<n>`, `<repo>#<n>` or its `.../<owner/repo>/pull/<n>` URL. A row gated
 /// `pr/<owner>/<repo>/<n>` waits on that PR, so it owns nothing. agent-queue return --gate un-starts
 /// the row behind its gate, and a row that names the PR owns it until a run of it lands the PR.
-/// `item_prs` is the returned item's own `pr:`/`open_pr:`/`own_pr:` text: a return writes no PR into its row, so the
+/// `item_prs` is the returned item's own `open_pr:`/`own_pr:` text (owned_prs): a return writes no PR into its row, so the
 /// item that held the PR is the other place that says the row now owns it (ar-12719: ar-12351 returned behind
 /// `pr/<base PR>` with #7806 open read keep).
 /// Why: agent-20 handed unity-core#1271 back to row db-527 behind a gate and read keep (ar-8167).
@@ -114,6 +114,20 @@ fn first_of(q: &str, slug: &str, also: impl Fn(&Value) -> bool, key: &str) -> Op
         .find(|v| v.at("slug").as_str() == Some(slug) && also(v) && v.at(key).truthy())
         .map(|v| v.at(key).text())
         .filter(|s| !s.is_empty())
+}
+
+/// The PRs the item `slug` owned (`own_pr:` and `open_pr:` of its first record, space-joined; its `pr:` also lists
+/// a base it only waited on, ar-10339), empty for no slug.
+fn owned_prs(q: &str, slug: &str) -> String {
+    if slug.is_empty() || slug == "-" {
+        return String::new();
+    }
+    json::stream(q)
+        .map_while(Result::ok)
+        .map(|(v, _)| v)
+        .find(|v| v.at("slug").as_str() == Some(slug))
+        .map(|v| format!("{} {}", v.at("own_pr").text(), v.at("open_pr").text()))
+        .unwrap_or_default()
 }
 
 /// The item that moved on from this session carries `dir`'s HEAD in its `salvage:`
@@ -232,7 +246,7 @@ fn own_of(answer: &str) -> &str {
 /// step of it; with own, a land step
 /// only (the follow-up the session filed to land its PR behind a blocker, ar-9523), and the
 /// session's own items never own it. `handed:row:<id> pr <n>` when no item does, the relation is
-/// moved and the item's own board row is gated and names the PR (gated_row_owner, ar-8167). Else
+/// moved and the item's own board row is gated and names the PR, or its item recorded it as own_pr (gated_row_owner, ar-8167, ar-12719). Else
 /// the answer, so a moved one keeps its relation wherever the PR is still this session's.
 pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
     let open = h.state == "OPEN";
@@ -252,13 +266,7 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
         _ => None,
     };
     if owner.is_none() && open && h.rel == "moved" && !h.row.is_empty() && h.row != "-" {
-        let slug = h.answer.split_once(':').map_or("", |(_, r)| r);
-        let slug = slug.split(' ').next().unwrap_or("");
-        let prs = ["pr", "open_pr", "own_pr"]
-            .iter()
-            .filter_map(|k| first_of(q, slug, |_| true, k))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let prs = owned_prs(q, own_of(h.answer));
         owner = pr_repo(h.clone, h.xr)
             .and_then(|repo| gated_row_owner(p.cache, p.gated_re, h.row, &repo, h.pr, &prs));
     }
