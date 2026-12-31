@@ -2,6 +2,7 @@
 //! the guard rows of the lessons the fleet keeps relearning (retro_guard_rows), and the KPIs whose
 //! find-the-cause row stays open (retro_retire). retro_run.rs reads the stores and writes the rows.
 
+use super::family::cell;
 use crate::bench::kpi::moved;
 use crate::json::{self, Value};
 
@@ -226,11 +227,6 @@ impl Guard {
     pub fn line(&self) -> String {
         format!("{}\t{}\t{}", self.key, self.text, self.priority)
     }
-}
-
-/// A field as jq's `@tsv` writes it.
-fn cell(v: &Value) -> String {
-    json::tsv_cell(v).unwrap_or_default()
 }
 
 /// Whether `v` is at least `min` in jq's order (a string is above every number).
