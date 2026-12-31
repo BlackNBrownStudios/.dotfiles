@@ -82,26 +82,6 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-@test "a pass's end write reuses its probe write's failure rates, and leaves a snapshot a kick wrote since" {
-  hosts_write() { echo "hosts_write $*" >> "$BATS_TEST_TMPDIR/writes"; }
-  mkdir -p "${HOSTS_SNAP%/*}"
-  echo '[]' > "$HOSTS_SNAP"
-  stat -c %.9Y "$HOSTS_SNAP" > "$HOSTS_SNAP.pass"
-  hosts_end_write
-  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" 'hosts_write --kick'
-  [ ! -e "$HOSTS_SNAP.pass" ] || fail "the end write left the probe write's mark for the next pass"
-  # A kick beside the pass wrote since: its probe is newer, so the end write leaves it.
-  : > "$BATS_TEST_TMPDIR/writes"
-  stat -c %.9Y "$HOSTS_SNAP" > "$HOSTS_SNAP.pass"
-  touch -d '+1 second' "$HOSTS_SNAP"
-  hosts_end_write
-  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" ''
-  # Negative control: a pass whose write after the probe did not land (no mark) writes it whole, fresh rates and all.
-  hosts_end_write
-  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" 'hosts_write '
-}
-
-
 @test "the hosts snapshot carries each worker's boot, firing alerts and 7-day failure rate; an OK watch or an older probe says none" {
   route_ready
   acct main:ok

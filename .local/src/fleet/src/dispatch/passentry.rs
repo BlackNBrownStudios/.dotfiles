@@ -228,17 +228,24 @@ fn headroom_held(pass: &mut Pass) -> String {
 /// lib/adopt.sh `adopt_due`: a watch whose last run tripped since the last adopt-prs (`$DIR/adopt-prs`) asks for one.
 fn adopt_due(pass: &Pass) -> bool {
     let r = sys::queue_read(&["store", "adopt-watches"]);
-    if !r.ok() {
-        return false;
-    }
     let dir = sys::or_home("ADOPT_WATCH_DIR", ".local/state/watch-companion");
+    r.ok()
+        && watch_tripped(
+            &r.out,
+            std::path::Path::new(&dir),
+            &pass.dir.join("adopt-prs"),
+        )
+}
+
+/// One of `watches` reads TRIP in `dir` and probed (its `.lastrun`) since `stamp`, the last adoption: one
+/// adoption a probe, so adopt-prs keeps to the watch's cadence with no timer of its own.
+fn watch_tripped(watches: &str, dir: &std::path::Path, stamp: &std::path::Path) -> bool {
     let mtime = |p: std::path::PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let last = mtime(pass.dir.join("adopt-prs"));
-    r.out.split_whitespace().any(|w| {
-        let base = std::path::Path::new(&dir);
-        let tripped = std::fs::read_to_string(base.join(format!("{w}.state")))
+    let last = mtime(stamp.to_path_buf());
+    watches.split_whitespace().any(|w| {
+        let tripped = std::fs::read_to_string(dir.join(format!("{w}.state")))
             .is_ok_and(|s| s.trim() == "TRIP");
-        let ran = mtime(base.join(format!("{w}.lastrun")));
+        let ran = mtime(dir.join(format!("{w}.lastrun")));
         tripped && ran.is_some() && (last.is_none() || ran > last)
     })
 }
@@ -344,4 +351,55 @@ fn harnesses_passed(pass: &mut Pass, hs: &[String]) -> Result<Value, String> {
         ]));
     }
     Ok(Value::Arr(passed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    fn at(p: &std::path::Path, body: &str, t: SystemTime) {
+        std::fs::write(p, body).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_tripped_watch_is_due_once_for_each_probe() {
+        let s = crate::test_util::Scratch::new("adopt-due");
+        let (dir, stamp) = (&s.0, s.0.join("adopt-prs"));
+        let t0 = SystemTime::now() - Duration::from_secs(600);
+        at(&dir.join("pr-stranded.state"), "OK\n", t0);
+        at(&dir.join("pr-stranded.lastrun"), "", t0);
+        at(&dir.join("pr-blocked.state"), "OK\n", t0);
+        at(&dir.join("pr-blocked.lastrun"), "", t0);
+        let watches = "pr-stranded pr-blocked";
+        assert!(
+            !watch_tripped(watches, dir, &stamp),
+            "an OK watch is not due"
+        );
+        at(&dir.join("pr-blocked.state"), "TRIP\n", t0);
+        assert!(
+            watch_tripped(watches, dir, &stamp),
+            "a TRIP with no adoption yet is due"
+        );
+        // Adopted since the probe: the same TRIP is not due again.
+        at(&stamp, "", t0 + Duration::from_secs(60));
+        assert!(!watch_tripped(watches, dir, &stamp));
+        // A newer probe asks again.
+        at(
+            &dir.join("pr-blocked.lastrun"),
+            "",
+            t0 + Duration::from_secs(120),
+        );
+        assert!(watch_tripped(watches, dir, &stamp));
+        // NEGATIVE CONTROLS: a tripped watch the store does not name, one that never probed
+        assert!(!watch_tripped("pr-stranded", dir, &stamp));
+        std::fs::remove_file(dir.join("pr-blocked.lastrun")).unwrap();
+        assert!(!watch_tripped(watches, dir, &stamp));
+    }
 }
