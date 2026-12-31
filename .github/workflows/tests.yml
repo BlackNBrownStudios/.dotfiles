@@ -1015,12 +1015,16 @@ jobs:
           tests/docker.sh --run .local/src/target/release/fleet-shepherd --version
       # fleet-bin.ids names the inputs the fronts were built from and the list that names them, so
       # agent-land's overlay gate takes this run's agent-core for a tree with the same ones instead of
-      # building it on the host (ar-11875).
+      # building it on the host (ar-11875). fleet-bin.sha256 sums every file, so queue-bin's download
+      # retries one that exits 0 short (ar-12659).
       - name: The fronts' paths
         id: fronts
         run: |
-          .github/actions/fleet-bin/fleet-bin.sh ids >.local/src/target/release/fleet-bin.ids
-          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo .local/src/target/release/fleet-bin.ids; echo EOF; } >>"$GITHUB_OUTPUT"
+          rel=.local/src/target/release
+          fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)
+          .github/actions/fleet-bin/fleet-bin.sh ids >"$rel/fleet-bin.ids"
+          { sed "s#^$rel/##" <<<"$fronts"; echo fleet-bin.ids; } | (cd "$rel" && xargs sha256sum --) >"$rel/fleet-bin.sha256"
+          { echo 'paths<<EOF'; echo "$fronts"; echo "$rel/fleet-bin.ids"; echo "$rel/fleet-bin.sha256"; echo EOF; } >>"$GITHUB_OUTPUT"
       # A stalled upload fails here in 2 minutes, not at the job's cap. measured: 6 s hosted (run
       # 50990222800); 68 uploads from the pool, where it ran before, in 70 runs, 2026-12-22: p99 58 s.
       - name: Upload the fronts
