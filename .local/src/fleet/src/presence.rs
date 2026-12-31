@@ -9,7 +9,7 @@
 //! Away means no keypress in any tmux client and no desktop input for AWAY_AFTER_MIN, here or on
 //! any machine that published to the store (presence/<host>, fleet-presence-publish.timer): the
 //! human often sits at another machine than the one where dispatch reads this. Unread reads as
-//! here. Why each source counts: the fleet-dispatch skill, "Away".
+//! here. Why each source counts: the fleet-dispatch skill's references/pass.md, "Away".
 
 use std::path::PathBuf;
 use std::process::Command;

@@ -345,7 +345,6 @@ impl Row for HostSpace {
     const LEAD: &'static str = "machine";
     const GLANCE: &'static [&'static str] = &["state", "free", "mem"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Level)] = &[("runaway", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -370,8 +369,8 @@ impl Row for HostSpace {
             _ => false,
         }
     }
-    fn tone(&self) -> Option<(&str, Level)> {
-        (!self.runaways.is_empty()).then_some(("runaway", Level::Warn))
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "runaway" && !self.runaways.is_empty()).then_some(Level::Warn)
     }
     /// A bare word finds a machine by its name, its classes and a runaway's owner.
     fn text(&self) -> String {
@@ -1138,7 +1137,8 @@ mod tests {
         assert!(r.hot.contains(&"runaway") && r.in_state("runaway"));
         assert_eq!(r.cells["state"], "runaway");
         assert!(r.hot.contains(&"state"), "the state pill is amber too");
-        assert_eq!(r.tone(), Some(("runaway", Level::Warn)));
+        assert_eq!(r.tone("runaway"), Some(Level::Warn));
+        assert_eq!(r.tone("no split"), None);
         assert_eq!(hosts(&s)[0], "razer", "a runaway sorts first");
         assert_eq!(s.host("victus").unwrap().cells["runaway"], "-");
         assert_eq!(s.host("victus").unwrap().cells["state"], "ok");
