@@ -1,22 +1,22 @@
 #!/usr/bin/env bats
-# cpu-temp.sh: read_tctl, the one CPU temperature reader fleet-assess and boot-cause source. Fake
-# hwmon and thermal trees under CPU_TEMP_HWMON and CPU_TEMP_THERMAL, never the real sysfs.
+# cpu-temp.sh: read_tctl, which fleet-assess sources and which runs the one reader, `boot-cause tctl`. Fake
+# hwmon and thermal trees under BOOT_CAUSE_HWMON and BOOT_CAUSE_THERMAL, never the real sysfs.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  export CPU_TEMP_HWMON="$BATS_TEST_TMPDIR/hwmon" CPU_TEMP_THERMAL="$BATS_TEST_TMPDIR/thermal"
-  mkdir -p "$CPU_TEMP_HWMON" "$CPU_TEMP_THERMAL"
+  export BOOT_CAUSE_HWMON="$BATS_TEST_TMPDIR/hwmon" BOOT_CAUSE_THERMAL="$BATS_TEST_TMPDIR/thermal"
+  mkdir -p "$BOOT_CAUSE_HWMON" "$BOOT_CAUSE_THERMAL"
   # shellcheck source=../../.local/lib/cpu-temp.sh
   . "$ROOT/.local/lib/cpu-temp.sh"
 }
 
-zone() { mkdir -p "$CPU_TEMP_THERMAL/thermal_zone$1"; echo "$2" > "$CPU_TEMP_THERMAL/thermal_zone$1/temp"; }
+zone() { mkdir -p "$BOOT_CAUSE_THERMAL/thermal_zone$1"; echo "$2" > "$BOOT_CAUSE_THERMAL/thermal_zone$1/temp"; }
 
 @test "k10temp Tctl wins over a hotter thermal zone" {
-  mkdir -p "$CPU_TEMP_HWMON/hwmon3"
-  echo k10temp > "$CPU_TEMP_HWMON/hwmon3/name"; echo 72875 > "$CPU_TEMP_HWMON/hwmon3/temp1_input"
+  mkdir -p "$BOOT_CAUSE_HWMON/hwmon3"
+  echo k10temp > "$BOOT_CAUSE_HWMON/hwmon3/name"; echo 72875 > "$BOOT_CAUSE_HWMON/hwmon3/temp1_input"
   zone 0 99000
   run read_tctl
   assert_output 72.9
