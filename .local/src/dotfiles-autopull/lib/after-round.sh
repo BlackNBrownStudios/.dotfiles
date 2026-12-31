@@ -43,13 +43,16 @@ after_head() {
 # after_slot <ref> <dir> <target dir> <rel> <bins> -> build_in_tree's after crate holds its build_slot turn (next: it goes once the
 # deploy has built, build_admit) and build_at's rev, synced and key are those of <ref> once it got it (after_head), unless
 # the crate is built at the key it read (crate_built), which takes no turn. A head that moved to a crate this round failed
-# at, or that CI's binaries cover (ci_or_kept), sets skip=crate. build_slot's rc when no turn came.
-# shellcheck disable=SC2034 # build_in_tree reads skip
+# at, or that CI's binaries cover (ci_or_kept), sets skip=crate. A move of the Rust inputs sets moved, as after_turn's
+# does, so the next crate puts the served crates built before it at the old head ahead of it again (ar-12448).
+# build_slot's rc when no turn came.
+# shellcheck disable=SC2034 # build_in_tree reads skip, after_turn moved
 after_slot() {
-  local was=$rev
+  local was=$rev was_key=$key
   crate_built "$2" "$3" "$key" "$5" && return 0
   build_slot "$AFTER_SECS" "$CRATE_NEED" next || return
   after_head "$1"
+  [ "$key" = "$was_key" ] || moved=1
   [ "$rev" != "$was" ] || return 0
   if grep -qxF "$rev $4 $5" "$BUILD_TREE/failed" 2>/dev/null || ci_or_kept after; then skip=crate; fi
 }
