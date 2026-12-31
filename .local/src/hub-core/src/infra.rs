@@ -379,7 +379,7 @@ impl Infra {
     /// (`Space::kpis`), which are counts with no verdict. A domain tile's hue is the rollup's verdict on its domain
     /// (`cc:domain_status`, the max of the domain's components and watches that
     /// `cc:overall_status` is the max of), so a tile never reads red under an OK overall or green
-    /// under a RED one (ar-5013); the text keeps the count. A component alone would not do:
+    /// under a RED one; the text keeps the count. A component alone would not do:
     /// k3s/nodes, ci/pools and agents/runners stop at 1, and the red comes from the domain's
     /// watches row. No series is no data, never a guess. The watches are Alerts' count and the
     /// sessions the Sessions tab's, so neither is a tile here.
@@ -579,7 +579,7 @@ impl Infra {
     }
 
     /// `github_gap` in the few words a one-line surface (the waybar) prints in place of its job
-    /// counts, which rest on GitHub's reads: never a 0 for a read that failed (2026-12-09).
+    /// counts, which rest on GitHub's reads: never a 0 for a read that failed.
     pub fn unread(&self) -> Option<String> {
         Some(match self.github_gap()? {
             Gap::Scrape => "feed stale".into(),

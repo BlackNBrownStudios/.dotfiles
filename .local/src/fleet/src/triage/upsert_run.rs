@@ -630,10 +630,10 @@ fn upsert_op(c: &Call) -> Result<i32, String> {
 }
 
 /// upsert_report in process: says the pass's lines for `rows` and records its outcome; 1 when a
-/// write failed.
-pub(super) fn report_rows(state: &State, rows: &str, more: &str, part: &str) -> i32 {
+/// write or one of `ops` failed.
+pub(super) fn report_rows(state: &State, rows: &str, more: &str, part: &str, ops: &str) -> i32 {
     let due = rows.lines().filter(|l| !l.is_empty()).count();
-    let (said, verdict, words) = upsert::report(state, due, more, part);
+    let (said, verdict, words) = upsert::report(state, due, more, part, ops);
     for l in &said {
         fleet_base::call::say(WRITER, l);
     }
@@ -641,7 +641,7 @@ pub(super) fn report_rows(state: &State, rows: &str, more: &str, part: &str) -> 
     i32::from(verdict == "FAILED")
 }
 
-/// upsert-report: says the pass's lines and records its outcome; 1 when a write failed.
+/// upsert-report: says the pass's lines and records its outcome; 1 when a write or a `--failed` op failed.
 fn report_op(c: &Call) -> Result<i32, String> {
     let state = State::parse(&c.stdin_text()?)?;
     Ok(report_rows(
@@ -649,6 +649,7 @@ fn report_op(c: &Call) -> Result<i32, String> {
         c.flag("--rows").unwrap_or(""),
         c.flag("--more").unwrap_or(""),
         c.flag("--part").unwrap_or(""),
+        c.flag("--failed").unwrap_or(""),
     ))
 }
 

@@ -428,8 +428,11 @@ fn file(p: &Pass, s: &Snap, rows: &str, did: &str) -> i32 {
             Err(_) => return 1,
         }
     };
+    // A failed human-sheet step fails the pass but not the steps after it; the report says it last (ar-12814).
+    let mut failed = String::new();
     let h = promote_run::human(p, rows).unwrap_or_else(|e| {
         say(WRITER, &e);
+        failed = "triage-human failed".to_string();
         0
     });
     let filed_keys: String = filed
@@ -449,7 +452,7 @@ fn file(p: &Pass, s: &Snap, rows: &str, did: &str) -> i32 {
         extra += &format!(" {did}");
     }
     let extra = extra.strip_prefix(' ').unwrap_or(&extra);
-    upsert_run::report_rows(&state, rows, extra, "")
+    upsert_run::report_rows(&state, rows, extra, "", &failed)
 }
 
 #[cfg(test)]
