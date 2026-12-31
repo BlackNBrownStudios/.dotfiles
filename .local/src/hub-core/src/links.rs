@@ -28,9 +28,9 @@ pub enum Kind {
     /// An agent-queue item, by its slug.
     Queue,
     /// A board row, task or epic, by its id (`ar-1494`): the address of its page,
-    /// `#projects/rows/<id>` on Projects' list inner tab, read by `task_page`. Until a surface
-    /// draws that page, agent-web and the hub TUI open the Tasks table filtered to exactly that
-    /// id (`id:=<id>`), which also stays the web's search for it.
+    /// `#projects/rows/<id>` on Projects' list inner tab, read by `task_page` and drawn by
+    /// agent-web's task.js. The hub TUI, which draws no task page yet, opens the Tasks table
+    /// filtered to exactly that id (`id:=<id>`), which also stays the web's search for it.
     Row,
     /// The rows under an epic, by the epic's id: the Tasks table filtered to its `of/<id>` tag.
     Children,
@@ -356,6 +356,7 @@ pub const WEB_KINDS: &[(&str, Kind)] = &[
     ("section", Kind::Section),
     ("project", Kind::Project),
     ("queue", Kind::Queue),
+    ("row", Kind::Row),
     ("session", Kind::Session),
     ("runner", Kind::Runner),
     ("pool", Kind::Pool),

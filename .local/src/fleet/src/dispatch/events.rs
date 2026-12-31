@@ -13,8 +13,8 @@ use std::process::{Child, Command, Stdio};
 
 /// This tool started with `args`, its output this one's.
 fn own(args: &[&str]) -> std::io::Result<Child> {
-    let mut cmd = Command::new(crate::front::own_exe()?);
-    crate::spawn(
+    let mut cmd = Command::new(fleet_base::checkout::own_exe()?);
+    fleet_base::spawn(
         cmd.args(args)
             .env("START_ORIGIN", "run")
             .stdin(Stdio::null()),
@@ -54,7 +54,7 @@ pub fn verb(_: &[String]) -> i32 {
             Ok(asks) => asks,
             Err(rc) => {
                 publish(&env, served, usize::MAX);
-                crate::call::say(
+                fleet_base::call::say(
                     "fleet-dispatch",
                     "the queue's events could not be read, so a start or pull it asked for waits for a pass",
                 );
@@ -106,7 +106,7 @@ fn serve(asks: &[Ask]) -> usize {
 mod tests {
     use super::*;
     use crate::proof::Env;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn env(s: &Scratch, name: &str) -> Env {
         Env {

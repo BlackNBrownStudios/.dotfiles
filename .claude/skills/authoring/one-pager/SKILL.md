@@ -233,5 +233,5 @@ Epic: {{the epic row id once filed; omit before}}
 - `kb-product-owner` agent (Paige) - use for full Product Briefs with user stories + acceptance criteria.
 - `scope` skill - use for a comprehensive PRD with its tech spec and SOW.
 - `kb-architect` agent - use for technical specs and ADRs.
-- notes-cli README, "Projects" - the lab layout.
+- notes-cli `docs/projects.md` - the lab layout.
 - `~/.notes/lab/ideas/_IDEAS.md` - raw idea capture (free-form, predates this skill).

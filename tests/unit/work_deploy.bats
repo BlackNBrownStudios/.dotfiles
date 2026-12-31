@@ -146,7 +146,8 @@ work_role() {
 
 @test "a deploy binary that cannot read the machine role refuses rather than deploy" {
   # Copied out of its checkout it finds no machine-role, so it cannot rule out a work machine.
-  cp "$(readlink -f "$REPO_ROOT/.local/bin/skill-deploy")" "$BATS_TEST_TMPDIR/skill-deploy"
+  load '../helpers/sandbox'
+  sandbox_share_built "$REPO_ROOT/.local/bin/skill-deploy" "$BATS_TEST_TMPDIR/skill-deploy"
   run "$BATS_TEST_TMPDIR/skill-deploy" --dry-run
   assert_failure 2
   assert_output --partial 'cannot tell whether this is a work machine'

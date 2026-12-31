@@ -2,11 +2,13 @@
 //! agent-web draws: every live and parked session (`hub_core::session_actions`, the same reader
 //! and the same actions as agent-web's session buttons), then what ended this week. The header is
 //! `hub_core::capacity`'s, and each row's ETA is fleet-sessions' own. One
-//! row is selected, a key per action arms a confirm line before anything runs, and Enter opens
-//! the selected session's detail under the table.
+//! row is selected, a key per action opens the session's action menu (`actmenu`) at that row's
+//! confirm, which asks as the action table says (Stop and Cancel twice) before anything runs, and
+//! Enter opens the selected session's detail under the table.
 
 use std::cell::Cell as Remembered;
 
+use hub_core::action_table::{self, Args};
 use hub_core::capacity::{Capacity, Part};
 use hub_core::links::Link;
 use hub_core::session_actions::{available, Action, Session, Snapshot};
@@ -18,6 +20,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
+use crate::actmenu::{Entry, Menu, Run, Took};
 use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Cell, Table};
 use crate::fleet;
@@ -40,41 +43,24 @@ pub const KEYS: [(char, Action); 7] = [
 /// What the open detail's heading starts with, which the page finds it by.
 pub const DETAIL_HEAD: &str = "DETAIL  ";
 
-/// An action asked for and waiting on y or n.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Confirm {
-    pub target: String,
-    pub action: Action,
-    /// The accounts a move can go to (all but the session's own), and the chosen one.
-    pub to: Vec<String>,
-    pub pick: usize,
-}
-
-impl Confirm {
-    pub fn account(&self) -> Option<&str> {
-        self.to.get(self.pick).map(String::as_str)
-    }
-}
-
 /// What a session key on the Sessions tab asks the app to do.
 #[derive(Debug, PartialEq)]
 pub enum Ask {
     /// Nothing: the key was not one of the controls' own.
     Pass,
-    /// The key was handled here (a move, an armed or dropped confirm).
+    /// The key was handled here (a move, a menu key).
     Done,
-    /// Run this action now: (target, action, account for a move).
-    Run(String, Action, Option<String>),
-    /// Run this action-table row now, with no params: a stopped timer's Reload
-    /// (`hub_core::capacity`'s part names it).
-    Start(String),
+    /// Run this action-table row now, confirmed: (the status line's words, the row, its params).
+    Run(String, &'static str, Args),
 }
 
 #[derive(Default)]
 pub struct Controls {
     pub snap: Option<Snapshot>,
-    pub confirm: Option<Confirm>,
-    /// The action now running, as "move lab/x:1".
+    /// The open action menu: a session's actions, or a stopped timer's Reload; while it is open
+    /// every key is its.
+    pub menu: Option<Menu>,
+    /// The action now running, as "park session lab/x:1".
     pub running: Option<String>,
     /// The last action's answer: its output, or why it failed or was refused.
     pub said: Option<Result<String, String>>,
@@ -93,9 +79,6 @@ pub struct Controls {
     /// What the table reads beyond the state document, and the header.
     pub feed: Feed,
     pub capacity: Option<Capacity>,
-    /// The action-table row a stopped timer's part offers, waiting on y or n, and what its
-    /// confirm says.
-    pub starting: Option<(String, String)>,
     /// `session_table::rows` over the sources above, rebuilt when one moves.
     all: Vec<SessionRow>,
     /// Lines above the first row as last drawn, which the scroll follows the selection by.
@@ -221,33 +204,20 @@ impl Controls {
             .map(|r| r.target.to_string())
     }
 
-    /// The controls' own keys; with a confirm armed every key is the confirm's.
+    /// The controls' own keys; with the menu open every key is the menu's.
     pub fn key(&mut self, k: KeyEvent) -> Ask {
-        if self.starting.is_some() {
-            match k.code {
-                KeyCode::Char('y') | KeyCode::Enter => {
-                    return Ask::Start(self.starting.take().expect("armed").0);
+        if let Some(m) = &mut self.menu {
+            match m.key(k.code) {
+                Took::Done => {}
+                Took::Close => self.menu = None,
+                Took::Run(label, Run::Table { name, args }) => {
+                    self.menu = None;
+                    return Ask::Run(label, name, args);
                 }
-                KeyCode::Char('n') | KeyCode::Esc => self.starting = None,
-                _ => {}
-            }
-            return Ask::Done;
-        }
-        if let Some(c) = &mut self.confirm {
-            match k.code {
-                KeyCode::Char('y') | KeyCode::Enter => {
-                    let c = self.confirm.take().expect("armed");
-                    let acct = c.account().map(str::to_string);
-                    return Ask::Run(c.target, c.action, acct);
+                Took::Run(label, Run::Board(_)) => {
+                    self.menu = None;
+                    self.said = Some(Err(format!("{label}: not a session action")));
                 }
-                KeyCode::Char('n') | KeyCode::Esc => self.confirm = None,
-                KeyCode::Right | KeyCode::Tab | KeyCode::Char('l') if !c.to.is_empty() => {
-                    c.pick = (c.pick + 1) % c.to.len()
-                }
-                KeyCode::Left | KeyCode::BackTab | KeyCode::Char('h') if !c.to.is_empty() => {
-                    c.pick = (c.pick + c.to.len() - 1) % c.to.len()
-                }
-                _ => {}
             }
             return Ask::Done;
         }
@@ -290,40 +260,44 @@ impl Controls {
         }
     }
 
-    /// Arm the confirm for the first stopped timer, or say there is none.
+    /// Open the first stopped timer's Reload at its confirm, asked in the part's own words (as
+    /// agent-web's capacity bar asks it), or say there is none.
     fn arm_start(&mut self) {
-        if self.running.is_some() {
-            self.said = Some(Err("an action is still running".into()));
-            return;
-        }
         let mut parts = self.capacity.iter().flat_map(|c| &c.parts);
-        match parts.find_map(|p| Some((p.action?.to_string(), p.confirm.full().to_string()))) {
-            Some(armed) => {
-                self.said = None;
-                self.starting = Some(armed);
-            }
-            None => self.said = Some(Err("no timer is stopped".into())),
-        }
+        let menu = match parts.find_map(|p| Some((p.action?, p.confirm.full().to_string()))) {
+            Some((name, ask)) => action_table::find(name)
+                .map(|def| Menu::new("runners", vec![Entry::row(&def, Args::new()).asking(ask)]))
+                .and_then(|m| m.armed(name))
+                .ok_or_else(|| format!("no {name} row in the action table")),
+            None => Err("no timer is stopped".into()),
+        };
+        self.open_menu(Some(menu));
     }
 
-    /// Arm a confirm for the selected session, or say why the action is not offered.
+    /// Open the selected session's menu at an action's confirm, or say why it is not offered.
     fn arm(&mut self, a: Action) {
+        let menu = self.offer(a);
+        self.open_menu(menu);
+    }
+
+    fn open_menu(&mut self, menu: Option<Result<Menu, String>>) {
         if self.running.is_some() {
             self.said = Some(Err("an action is still running".into()));
             return;
         }
-        match self.offer(a) {
-            Some(Ok(c)) => {
+        match menu {
+            Some(Ok(m)) => {
                 self.said = None;
-                self.confirm = Some(c);
+                self.menu = Some(m);
             }
             Some(Err(e)) => self.said = Some(Err(e)),
             None => {}
         }
     }
 
-    /// The confirm the selected session would arm for an action, or why it is not offered.
-    fn offer(&self, a: Action) -> Option<Result<Confirm, String>> {
+    /// The selected session's action menu, each action it offers an action-table row on its
+    /// target, opened at `a`'s confirm; or why `a` is not offered.
+    fn offer(&self, a: Action) -> Option<Result<Menu, String>> {
         let snap = self.snap.as_ref()?;
         let rows = self.rows();
         let row = rows.get(self.table.sel)?;
@@ -343,26 +317,29 @@ impl Controls {
                 names.join(", ")
             )));
         }
-        let to: Vec<String> = if a == Action::Move {
-            snap.accounts
-                .iter()
-                .filter(|x| **x != s.account)
-                .cloned()
-                .collect()
-        } else {
-            vec![]
-        };
+        // The accounts a move can go to: all but the session's own.
+        let to: Vec<String> = (snap.accounts.iter())
+            .filter(|x| **x != s.account)
+            .cloned()
+            .collect();
+        const NO_ACCOUNT: &str = "no other account in the claude-acct accounts file";
         if a == Action::Move && to.is_empty() {
-            return Some(Err(
-                "no other account in the claude-acct accounts file".into()
-            ));
+            return Some(Err(NO_ACCOUNT.into()));
         }
-        Some(Ok(Confirm {
-            target: s.target.clone(),
-            action: a,
-            to,
-            pick: 0,
-        }))
+        let entries = offered.iter().filter_map(|x| {
+            let def = action_table::find(x.name())?;
+            let e = Entry::row(&def, Args::from([("target".into(), s.target.clone())]));
+            Some(match x {
+                Action::Move if to.is_empty() => e.off(NO_ACCOUNT),
+                Action::Move => e.pick("account", to.clone()),
+                _ => e,
+            })
+        });
+        let menu = Menu::new(format!("session {}", s.target), entries.collect());
+        Some(
+            menu.armed(a.name())
+                .ok_or_else(|| format!("no {} row in the action table", a.name())),
+        )
     }
 
     /// The capacity line (one part a line when it does not fit), what could not be read, the
@@ -462,7 +439,10 @@ impl Controls {
             self.table.style(&mut t, p);
             out.append(&mut t);
         }
-        out.push(self.status_line(p, w));
+        match &self.menu {
+            Some(m) => out.extend(m.lines(p, w)),
+            None => out.push(self.status_line(p, w)),
+        }
         if self.open {
             out.extend(self.detail(rows.get(self.table.sel), p, w));
         }
@@ -628,24 +608,9 @@ impl Controls {
         out
     }
 
+    /// The running action or the last answer.
     fn status_line(&self, p: Palette, w: usize) -> Line<'static> {
-        let l = if let Some((_, confirm)) = &self.starting {
-            Line::styled(format!("{confirm}  y/Enter yes  n/Esc no"), p.warn())
-        } else if let Some(c) = &self.confirm {
-            let to = match c.account() {
-                Some(a) => format!("  to: < {a} > (Left/Right)"),
-                None => String::new(),
-            };
-            Line::styled(
-                format!(
-                    "{} {}? It will {}.{to}  y/Enter yes  n/Esc no",
-                    cap(c.action.name()),
-                    c.target,
-                    c.action.describe()
-                ),
-                p.warn(),
-            )
-        } else if let Some(r) = &self.running {
+        let l = if let Some(r) = &self.running {
             Line::styled(format!("Running {r}..."), p.dim())
         } else {
             match &self.said {
@@ -681,13 +646,6 @@ pub(crate) fn page_field(part: &PagePart, p: Palette, w: usize) -> Line<'static>
         ]),
         w,
     )
-}
-
-fn cap(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
-        .unwrap_or_default()
 }
 
 fn status_style(s: &str, p: Palette) -> ratatui::style::Style {
@@ -751,55 +709,110 @@ pub mod tests {
         c.key(KeyEvent::from(k))
     }
 
+    fn on(target: &str, extra: &[(&str, &str)]) -> Args {
+        let mut args = Args::from([("target".to_string(), target.to_string())]);
+        args.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        args
+    }
+
     #[test]
     fn a_approves_only_a_session_whose_pane_shows_the_plan_dialog() {
         let mut c = Controls::default();
         c.set(fixture());
         press(&mut c, KeyCode::Char('a'));
-        assert!(c.confirm.is_none());
+        assert!(c.menu.is_none());
         assert!(matches!(&c.said, Some(Err(e)) if e.contains("approve-plan is not offered")));
         let mut snap = fixture();
         snap.agents[0].1.approve_key = Some('1');
         c.set(snap);
         press(&mut c, KeyCode::Char('a'));
-        assert_eq!(
-            c.confirm.as_ref().map(|x| x.action),
-            Some(Action::ApprovePlan)
+        assert!(
+            text(&c, 200).contains("Approve plan? This will"),
+            "{}",
+            text(&c, 200)
         );
-        assert_eq!(
-            press(&mut c, KeyCode::Char('y')),
-            Ask::Run("lab/dotfiles-agent-3:2".into(), Action::ApprovePlan, None)
-        );
-    }
-
-    #[test]
-    fn a_move_asks_first_and_picks_another_account() {
-        let mut c = Controls::default();
-        c.set(fixture());
-        assert_eq!(press(&mut c, KeyCode::Char('m')), Ask::Done);
-        let armed = c.confirm.clone().unwrap();
-        assert_eq!(armed.to, vec!["main", "alt"], "never the account it is on");
-        press(&mut c, KeyCode::Right);
         assert_eq!(
             press(&mut c, KeyCode::Char('y')),
             Ask::Run(
-                "lab/dotfiles-agent-3:2".into(),
-                Action::Move,
-                Some("alt".into())
+                "approve plan lab/dotfiles-agent-3:2".into(),
+                "approve-plan",
+                on("lab/dotfiles-agent-3:2", &[])
             )
         );
-        assert!(c.confirm.is_none());
+        assert!(c.menu.is_none());
+    }
+
+    // The action table says Stop asks twice (danger), as agent-web's button does: one y runs
+    // nothing.
+    #[test]
+    fn x_then_one_y_runs_nothing_and_a_second_y_stops() {
+        let mut c = Controls::default();
+        c.set(fixture());
+        press(&mut c, KeyCode::Char('x'));
+        assert_eq!(
+            press(&mut c, KeyCode::Char('y')),
+            Ask::Done,
+            "one y runs nothing"
+        );
+        assert!(text(&c, 200).contains("Sure? "), "{}", text(&c, 200));
+        assert_eq!(
+            press(&mut c, KeyCode::Char('y')),
+            Ask::Run(
+                "stop session lab/dotfiles-agent-3:2".into(),
+                "stop",
+                on("lab/dotfiles-agent-3:2", &[])
+            )
+        );
     }
 
     #[test]
-    fn n_or_esc_drops_the_confirm_and_runs_nothing() {
+    fn a_move_picks_another_account_then_asks() {
+        let mut c = Controls::default();
+        c.set(fixture());
+        assert_eq!(press(&mut c, KeyCode::Char('m')), Ask::Done);
+        assert!(text(&c, 200).contains("< main >"), "{}", text(&c, 200));
+        let Some(Entry { fields, .. }) = c.menu.as_ref().and_then(|m| m.selected()) else {
+            panic!("the menu opens at move");
+        };
+        assert_eq!(
+            fields[0].choices,
+            vec!["main", "alt"],
+            "never the account it is on"
+        );
+        press(&mut c, KeyCode::Right);
+        assert!(text(&c, 200).contains("< alt >"));
+        assert_eq!(
+            press(&mut c, KeyCode::Char('y')),
+            Ask::Done,
+            "y is no account"
+        );
+        assert_eq!(
+            press(&mut c, KeyCode::Enter),
+            Ask::Done,
+            "Enter goes to the confirm"
+        );
+        assert_eq!(
+            press(&mut c, KeyCode::Char('y')),
+            Ask::Run(
+                "move to account lab/dotfiles-agent-3:2".into(),
+                "move",
+                on("lab/dotfiles-agent-3:2", &[("account", "alt")])
+            )
+        );
+        assert!(c.menu.is_none());
+    }
+
+    #[test]
+    fn n_or_esc_leaves_the_confirm_and_runs_nothing() {
         let mut c = Controls::default();
         c.set(fixture());
         for k in [KeyCode::Char('n'), KeyCode::Esc] {
             press(&mut c, KeyCode::Char('x'));
-            assert!(c.confirm.is_some());
+            assert!(c.menu.is_some());
             assert_eq!(press(&mut c, k), Ask::Done);
-            assert!(c.confirm.is_none());
+            assert!(!text(&c, 200).contains("This will"), "the confirm is gone");
+            assert_eq!(press(&mut c, KeyCode::Esc), Ask::Done);
+            assert!(c.menu.is_none(), "Esc on the list closes it");
         }
     }
 
@@ -809,12 +822,16 @@ pub mod tests {
         c.set(fixture());
         press(&mut c, KeyCode::Char('j'));
         press(&mut c, KeyCode::Char('x'));
-        assert!(c.confirm.is_none());
+        assert!(c.menu.is_none());
         assert!(matches!(&c.said, Some(Err(e)) if e.contains("offers unpark")));
         press(&mut c, KeyCode::Char('u'));
         assert_eq!(
             press(&mut c, KeyCode::Enter),
-            Ask::Run("lab/dotfiles-agent-9:1".into(), Action::Unpark, None)
+            Ask::Run(
+                "unpark session lab/dotfiles-agent-9:1".into(),
+                "unpark",
+                on("lab/dotfiles-agent-9:1", &[])
+            )
         );
     }
 
@@ -886,9 +903,14 @@ pub mod tests {
         assert!(text(&c, 140).contains("\n2 sessions have no queue item (/item:none)"));
 
         press(&mut c, KeyCode::Char('T'));
-        assert!(text(&c, 140).contains("Reload the runners?  y/Enter yes"));
+        assert!(
+            text(&c, 140).contains("\nReload the runners?"),
+            "{}",
+            text(&c, 140)
+        );
         assert_eq!(press(&mut c, KeyCode::Char('n')), Ask::Done);
-        assert!(c.starting.is_none());
+        assert_eq!(press(&mut c, KeyCode::Esc), Ask::Done);
+        assert!(c.menu.is_none());
 
         press(&mut c, KeyCode::Char('T'));
         assert_eq!(
@@ -898,7 +920,7 @@ pub mod tests {
         );
         assert_eq!(
             press(&mut c, KeyCode::Char('y')),
-            Ask::Start("runners-reload".into())
+            Ask::Run("reload".into(), "runners-reload", Args::new())
         );
     }
 
@@ -915,9 +937,11 @@ pub mod tests {
         assert_ne!(cap.parts[1].confirm.text(), long.trim(), "the note cuts it");
         c.capacity = Some(cap);
         press(&mut c, KeyCode::Char('T'));
-        let asked = c.starting.as_ref().map(|(_, q)| q.as_str());
+        let asked = c.menu.as_ref().and_then(|m| m.selected()?.ask.clone());
         assert!(
-            asked.is_some_and(|q| q.ends_with("drop its queue?")),
+            asked
+                .as_deref()
+                .is_some_and(|q| q.ends_with("drop its queue?")),
             "{asked:?}"
         );
     }
@@ -928,7 +952,7 @@ pub mod tests {
         c.set(fixture());
         c.capacity = Some(capacity(false));
         press(&mut c, KeyCode::Char('T'));
-        assert!(c.starting.is_none());
+        assert!(c.menu.is_none());
         assert!(matches!(&c.said, Some(Err(e)) if e.contains("no timer")));
     }
 
@@ -1004,7 +1028,7 @@ pub mod tests {
         for k in "agent-9".chars() {
             assert_eq!(press(&mut c, KeyCode::Char(k)), Ask::Done);
         }
-        assert!(c.confirm.is_none(), "a typed letter arms no action");
+        assert!(c.menu.is_none(), "a typed letter arms no action");
         press(&mut c, KeyCode::Enter);
         assert_eq!(c.rows().len(), 1);
         assert_eq!(c.rows()[0].target, "lab/dotfiles-agent-9:1");

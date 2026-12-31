@@ -9,8 +9,8 @@
 
 use super::adopt::row_key;
 use super::sys;
-use crate::json::{self, Value};
 use crate::queue::itemevent::chain_recorded;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 

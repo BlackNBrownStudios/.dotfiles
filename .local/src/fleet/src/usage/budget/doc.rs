@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::read::Line;
 use super::{r2, Now, UNATTRIBUTED};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 pub(super) const SCHEMA: f64 = 2.0; // mechanism: the file format hub-core reads
 const UNREAD_SECS: i64 = 86_400; // mechanism: a day of failures is a login gone, not a blip; the watch pages on it
@@ -343,7 +343,7 @@ fn line_reasons(x: &Value, el: f64, day: &str, now: &Now) -> Vec<String> {
     let mut why = Vec::new();
     let since = x.str_at("unread_since");
     if x.str_at("status") == "unread" && !since.is_empty() {
-        let old = crate::clock::iso_epoch(since).is_some_and(|t| now.epoch - t > UNREAD_SECS);
+        let old = fleet_base::clock::iso_epoch(since).is_some_and(|t| now.epoch - t > UNREAD_SECS);
         if old {
             why.push(format!(
                 "{name} unread since {}: {}",

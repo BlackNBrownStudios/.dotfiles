@@ -17,5 +17,5 @@ accounts	fleet-runners		Account room	by name
 asks	fleet-asks		File an ask	by name
 queue	fleet-queue		File an item	by name
 runners	fleet-runners		Read first	by name
-benchmarks	fleet-bench		Verbs	by name
+benchmarks	fleet-bench		Which verb answers what	by name
 messages	fleet-comms		Pick the channel	by name

@@ -1,6 +1,8 @@
 // The web opening pages use one nine-figure row, three across on a phone.
+import { openingStrip } from "./fixtures.mjs";
+
 export const OPENING_CONTROL_CSS = ".kb-opening { display: none !important; }";
-const LABELS = ["Health", "Providers", "Needs you", "Inbox", "Projects", "Up next", "Running", "CI", "Done today"];
+const LABELS = openingStrip.map((f) => f.label.text);
 
 function figuresOf(site) {
   const root = document.getElementById(site), row = root.querySelector(".kb-opening");

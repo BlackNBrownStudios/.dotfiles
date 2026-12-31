@@ -44,8 +44,8 @@
 //! branch's own diff, not a shared cause (ar-2448). A test the `own` ERE names fails by design on
 //! each branch's own change, so it makes no row (ar-7454).
 
-use crate::{clock, ere, json};
 use agent_core::forge::remote;
+use fleet_base::{clock, ere, json};
 use std::collections::HashMap;
 use std::path::Path;
 

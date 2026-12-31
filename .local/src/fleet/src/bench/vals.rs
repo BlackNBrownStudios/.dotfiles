@@ -3,8 +3,8 @@
 //! An object literal and `. + {k: v}` are `Value::obj` and `Value::put` (json.rs).
 
 pub(crate) use crate::bench_store::{bars, kv_json};
-use crate::clock;
-use crate::json::Value;
+use fleet_base::clock;
+use fleet_base::json::Value;
 
 /// `.[]`: the items of an array or the values of an object; anything else has none.
 pub(crate) fn items(v: &Value) -> Option<Vec<&Value>> {
@@ -31,7 +31,7 @@ pub(crate) fn ep(v: &Value) -> Result<Option<i64>, String> {
     }
 }
 
-pub(crate) use crate::json::n;
+pub(crate) use fleet_base::json::n;
 
 /// A count as a number value (`n` takes a float).
 pub(crate) fn cnt(x: usize) -> Value {
