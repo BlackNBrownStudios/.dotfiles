@@ -61,7 +61,6 @@ impl Row for SettingRow {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "setting";
     const GLANCE: &'static [&'static str] = &["value", "source"];
-    const TONES: &'static [(&'static str, Level)] = &[("stale", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         let it = &self.item;
@@ -116,6 +115,10 @@ impl Row for SettingRow {
         .join("\n")
         .to_lowercase()
     }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "stale").then_some(Level::Warn)
+    }
 }
 
 /// Settings' Holds: one row per hold in force but a stage's. The chips are the hold's kind, and
@@ -127,7 +130,6 @@ impl Row for HoldRow {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "resource";
     const GLANCE: &'static [&'static str] = &["kind", "until", "why"];
-    const TONES: &'static [(&'static str, Level)] = &[("standing", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -156,6 +158,10 @@ impl Row for HoldRow {
             kind => self.kind == kind,
         }
     }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "standing").then_some(Level::Warn)
+    }
 }
 
 /// Settings' Recent changes: one row per set, end or refusal in the every-key history. The chips
@@ -167,7 +173,6 @@ impl Row for Event {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "setting";
     const GLANCE: &'static [&'static str] = &["when", "by", "what"];
-    const TONES: &'static [(&'static str, Level)] = &[("refused", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -188,6 +193,10 @@ impl Row for Event {
 
     fn in_state(&self, state: &str) -> bool {
         self.op == state
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "refused").then_some(Level::Warn)
     }
 }
 
@@ -213,8 +222,6 @@ impl Row for IntakeSwitches {
     const FACETS: &'static [&'static str] = &["intake", "inbox"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["intake", "inbox"];
-    const TONES: &'static [(&'static str, Level)] =
-        &[("paused", Level::Warn), ("inbox off", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         let r = &self.0;
@@ -232,6 +239,10 @@ impl Row for IntakeSwitches {
             _ => false,
         }
     }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        matches!(chip, "paused" | "inbox off").then_some(Level::Warn)
+    }
 }
 
 /// Flow's dispatch link: each project's dispatch switch and focus. `focus` is a project whose
@@ -246,7 +257,6 @@ impl Row for DispatchSwitches {
     const FACETS: &'static [&'static str] = &["stage", "dispatch", "focus"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage"];
-    const TONES: &'static [(&'static str, Level)] = &[("off", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         let r = &self.0;
@@ -263,6 +273,10 @@ impl Row for DispatchSwitches {
             "focus" => self.0.prio == "focus",
             _ => false,
         }
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "off").then_some(Level::Warn)
     }
 }
 
