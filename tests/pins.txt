@@ -31,6 +31,7 @@ tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_f
 .local/lib/cpu-temp.sh  @notes
 .local/lib/end-reasons.conf  @notes
 .local/lib/exit-codes.sh  @notes
+.local/lib/gh-budget.sh  @notes
 .local/lib/human-ask.sh  @notes
 .local/lib/judge.sh  @notes
 .local/lib/pr-ci.sh  @notes

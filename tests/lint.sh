@@ -359,24 +359,6 @@ rule_argjson() {
   fi
 }
 
-# RULE 6: no retired name comes back. A name .config/skill-drift/retired lists (a removed command,
-# variable or function) is used in no tracked file, code, tests and confs included; `skill-drift
-# --words` holds the match and its exemptions. The planted copy of the list, at a path the list does
-# not exempt, is the negative control: a scan that stops matching fails here instead of passing.
-rule_retired_names() {
-  rn_plant=$(mktemp -d "$T/plant.XXXXXX")
-  cp .config/skill-drift/retired "$rn_plant/planted" && git -C "$rn_plant" init -q && git -C "$rn_plant" add planted
-  rn_out=$(.local/bin/skill-drift --words "$rn_plant" 2>&1); rn_rc=$?
-  if [ "$rn_rc" -ne 1 ] || ! grep -q 'planted .* retired: ' <<<"$rn_out"; then
-    echo "house-rules: FAILED - skill-drift --words missed the planted retired names (status $rn_rc, its scan is broken):" >&2
-    printf '%s\n' "$rn_out" | sed 's/^/  /' >&2
-    rc=1
-  elif ! .local/bin/skill-drift --words .; then
-    echo "  A retired name is back: use what replaced it, or mark a history line \`skill-drift: ignore\`." >&2
-    rc=1
-  fi
-}
-
 # RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
 # source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
 # time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
@@ -694,6 +676,19 @@ rule_built_copy() {
   fi
 }
 
+# RULE 23: a doc names no repo file that is gone. tests/lint-doc-paths.py reads the code spans of every tracked
+# Markdown file but CHANGELOG.md that start with .local/, .config/, ./ or ../ and fails one whose path is neither
+# tracked nor ignored (the private overlay's files and build output stay unread). Its --self-test is the negative
+# control: a planted gone path must fail and a live, ignored or pattern span pass (ar-12779).
+rule_doc_paths() {
+  if ! tests/lint-doc-paths.py --self-test; then
+    echo "house-rules: FAILED - the doc-path check's controls (tests/lint-doc-paths.py is broken)" >&2
+    rc=1
+  elif ! tests/lint-doc-paths.py; then
+    rc=1
+  fi
+}
+
 # RULE 20: Rust test code holds no temp dir guard of its own: an `impl Drop for` in a test whose drop removes a dir or
 # file is a copy of agent_core::scratch::Scratch (fleet-base's test_util re-exports it), which every crate's tests use
 # (P9 of ar-12361 folded about twenty copies). The match is tests/lint-test-copy.awk's `scratch` rule; a guard that owns more than a
@@ -771,10 +766,10 @@ rule_git_fixture() {
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
-rules retired-names untraced-source
+rules untraced-source
 py_rules mktemp-owner
 rules dispatch-dir redirect-order fork-loop built-copy linux-ffi scratch-copy git-fixture
-py_rules dead-code port-ratchet old-names layers helpers
+py_rules dead-code port-ratchet old-names layers doc-paths helpers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

@@ -7,7 +7,7 @@
 //! (`hub_core::layout::Tab::site`). Hostnames are not in this public source: they come from the
 //! list, read from `AGENT_WEB_SITES_URL` with `curl`. The last good copy is kept beside the
 //! sessions (`sites.json`, mode 600), so a restart while the list is unreachable still has it. With
-//! no list at all (no URL, no copy) agent-web is as it was before the split: every tab on every
+//! no list at all (no URL, no copy) agent-web serves every tab on every
 //! host, `AGENT_WEB_BASE_URL` the one base.
 //!
 //! The base URL of a request is built from the list's entry the Host names, never from the raw
@@ -175,7 +175,7 @@ impl Sites {
         Self::load(url, base, hub_core::sites::copy_path())
     }
 
-    /// No list and no place to read one: the app as it was before the split.
+    /// No list and no place to read one: every tab on every host.
     #[cfg(test)]
     pub fn none() -> Self {
         Self {

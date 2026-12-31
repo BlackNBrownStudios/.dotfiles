@@ -5,7 +5,7 @@
 //! lookup over the same index, and `tests/fixtures/project-names.tsv` is read by a test of each,
 //! so the two cannot diverge. The index order and lookup rule: `docs/operations/release-state.md`,
 //! "Project identity".
-// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
 
 use serde_json::{Map, Value};
@@ -1443,7 +1443,7 @@ mod tests {
             let got = reg.project_under(p, wt.to_str().unwrap());
             assert_eq!(got, *want, "project_for_path on {p}");
         }
-        // negative control: the basename rule this replaces in agent-panel names a worktree by
+        // negative control: the basename rule names a worktree by
         // its own directory, which is the drift (`platform-agent-9` read `platform`).
         assert_ne!(
             bare_name(repos.join("mono-wt-junk").to_str().unwrap()),
