@@ -87,6 +87,9 @@ pub(crate) struct Said {
     /// The line of the first [`Said::fail`], which a page quotes: a command's output and a note
     /// are stderr lines too, and can come first.
     first_fail: Option<String>,
+    /// Whether any part ran: an autopull run on a host with no Codex, Gemini or opencode home runs
+    /// none, and says nothing.
+    pub(crate) ran: bool,
 }
 
 impl Said {
@@ -117,7 +120,8 @@ impl Said {
 pub(crate) fn sync(p: &Paths, auto: bool) -> Said {
     let mut s = Said::default();
     let homes = [&p.codex_home, &p.gemini_home, &p.opencode_home];
-    if !auto || homes.iter().any(|h| h.is_dir()) {
+    s.ran = !auto || homes.iter().any(|h| h.is_dir());
+    if s.ran {
         rules::sync(p, auto, &mut s);
     }
     if !auto || p.codex_home.is_dir() {

@@ -914,9 +914,19 @@ fn the_fingerprint_moves_with_an_input_and_if_changed_runs_once_per_change() {
     assert!(!h.p("home/.opencode").exists());
     assert!(!h.p("home/.gemini").exists());
     assert!(text(&said).contains("OpenCode: skipped (no "));
+    assert!(said.ran);
     assert!(if_changed(&p, &stamp).is_none());
     h.deny(&["Bash(sudo *)"]);
     assert!(if_changed(&p, &stamp).is_some());
+}
+
+#[test]
+fn an_autopull_run_with_no_tool_home_runs_no_part_and_says_nothing() {
+    let h = Home::new("no-homes");
+    fs::remove_dir_all(h.p("home/.codex")).unwrap();
+    let s = sync(&h.paths(), true);
+    assert!(!s.ran && !s.failed && s.lines.is_empty(), "{}", text(&s));
+    assert!(!h.p("home/.codex").exists());
 }
 
 #[test]

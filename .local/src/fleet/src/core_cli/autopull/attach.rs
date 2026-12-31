@@ -198,7 +198,7 @@ fn ai_config(c: &Ctx) {
             said.first_err(),
             c.report_in()
         ));
-    } else {
+    } else if said.ran {
         c.announce("~: synced the shared AI rules and MCP config into Codex, Gemini, agy and opencode (agent-core ai-sync)");
     }
 }
