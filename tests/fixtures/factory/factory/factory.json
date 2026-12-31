@@ -199,6 +199,7 @@
         {"stage": "done", "when": {"reviewed": true}, "why": "the review passed this head"},
         {"stage": "review", "when": {"work_level": ["critical"]}, "why": "it is critical work"},
         {"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}, "why": "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head"},
+        {"stage": "review", "when": {"paths": [".local/src/fleet/src/land/protected.rs", ".local/src/fleet/src/ask/consent.rs", ".claude/hooks/release-guard.py", ".config/agentctl/factory/", ".local/src/hub-tui/src/app/tests/kept_views.rs", "tests/unit/hub_kept_views_mod.bats"]}, "why": "it changes a file that decides what merges or keeps a view the human asked for; check it weakens neither"},
         {"stage": "review", "when": {"gate_label": true}, "why": "the human's label says it loosens a gate"},
         {"stage": "review", "when": {"unproven": true}, "why": "a free model model-lane has not promoted for this class of work ran it"},
         {"stage": "review", "when": {"tier": [3], "sample": 10}, "why": "a tier-3 item sampled for a fresh review"},
