@@ -2,7 +2,6 @@ use super::*;
 use crate::fleet::runner::{ConfLine, Day, PageCalls, Watch};
 use crate::fleet::{Calls, JudgeWeek, Verdict};
 use crate::jobs::Source;
-use crate::table::Row as _;
 use crate::view::markdown::markdown;
 
 const NOW: i64 = 1_793_661_428;
@@ -167,7 +166,13 @@ fn page_calls() -> PageCalls {
             p50_ms: Some(3_000),
         },
         partial: true,
-        recent: vec![],
+        recent: vec![Call {
+            id: "c2".into(),
+            at: NOW - 30,
+            ms: 2_900,
+            ok: true,
+            ..Default::default()
+        }],
     }
 }
 
