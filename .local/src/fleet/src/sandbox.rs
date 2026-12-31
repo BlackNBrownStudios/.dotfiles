@@ -653,12 +653,13 @@ fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
 /// follows a symlink an earlier lane planted: this runs outside the sandbox, in a git dir a lane
 /// could write, so it writes no other name in it.
 fn self_commondir(common: &str) {
+    let path = Path::new(common).join("commondir");
     let made = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(Path::new(common).join("commondir"));
+        .open(&path);
     if let Ok(mut f) = made {
-        let _ = f.write_all(b".\n");
+        agent_core::files::report_write(&path, f.write_all(b".\n"));
     }
 }
 

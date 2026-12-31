@@ -45,6 +45,7 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
         return s;
     }
     let body = fill();
+    // lossy: a cache; the next caller fills it again
     let _ = files::replace(file, &body);
     body
 }
@@ -72,6 +73,7 @@ pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
         })
         .collect();
     if let Some(f) = f {
+        // lossy: a cache; the next caller asks git again
         let _ = files::replace(&f, format!("{slug}\n"));
     }
     Some(slug)
@@ -91,6 +93,7 @@ pub fn forge_of(dir: &str, cache: &str) -> String {
         Err(_) => "origin".to_string(),
     };
     if let Some(f) = f {
+        // lossy: a cache; the next caller asks git again
         let _ = files::replace(&f, format!("{r}\n"));
     }
     r
@@ -194,6 +197,7 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
         if let Some(parent) = key.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        // lossy: a cache; the next pass asks GitHub again
         let _ = files::replace(key, format!("{base}\n"));
     }
     format!("{base}\n")
