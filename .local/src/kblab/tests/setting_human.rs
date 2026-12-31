@@ -32,17 +32,18 @@ impl Sandbox {
     /// `kblab setting <words>`, with `session` the only agent variable in its env.
     fn setting(&self, words: &[&str], session: Option<(&str, &str)>) -> Output {
         let path = std::env::var("PATH").unwrap();
-        Command::new(env!("CARGO_BIN_EXE_kblab"))
-            .arg("setting")
-            .args(words)
-            .env_clear()
-            .env("PATH", format!("{}/bin:{path}", self.0.display()))
-            .env("HOME", self.0.as_os_str())
-            .env("SETTINGS_REGISTRY", self.0.join("registry.json"))
-            .env("SETTINGS_OVERRIDES", self.0.join("overrides"))
-            .envs(session)
-            .output()
-            .unwrap()
+        fleet_base::output(
+            Command::new(env!("CARGO_BIN_EXE_kblab"))
+                .arg("setting")
+                .args(words)
+                .env_clear()
+                .env("PATH", format!("{}/bin:{path}", self.0.display()))
+                .env("HOME", self.0.as_os_str())
+                .env("SETTINGS_REGISTRY", self.0.join("registry.json"))
+                .env("SETTINGS_OVERRIDES", self.0.join("overrides"))
+                .envs(session),
+        )
+        .unwrap()
     }
 
     fn file(&self, name: &str) -> String {

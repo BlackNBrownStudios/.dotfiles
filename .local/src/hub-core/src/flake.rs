@@ -1413,12 +1413,13 @@ mod tests {
         }
         let gz = repo.join("100-1.tsv.gz");
         std::fs::write(repo.join("100-1.tsv"), text).unwrap();
-        let ok = std::process::Command::new("gzip")
-            .arg("-f")
-            .arg(repo.join("100-1.tsv"))
-            .status()
-            .unwrap()
-            .success();
+        let ok = fleet_base::status(
+            std::process::Command::new("gzip")
+                .arg("-f")
+                .arg(repo.join("100-1.tsv")),
+        )
+        .unwrap()
+        .success();
         assert!(ok && gz.exists());
         // a mass-red run is a mark, never rows
         std::fs::write(repo.join("101-1.infra"), "9 of 20 classes failed\n").unwrap();
