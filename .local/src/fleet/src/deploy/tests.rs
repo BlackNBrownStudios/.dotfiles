@@ -209,3 +209,152 @@ fn the_live_public_list_leaves_the_desktop_configs_to_deploy() {
         }
     }
 }
+
+#[test]
+fn the_link_verb_writes_stows_relative_link_over_a_stale_file_and_refuses_a_dir() {
+    let d = std::env::temp_dir().join(format!("deploy-link-{}", std::process::id()));
+    let (home, repo) = (
+        d.join("h/.config/kitty"),
+        d.join("h/.dotfiles/.config/kitty"),
+    );
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("theme.conf"), "x").unwrap();
+    std::fs::write(home.join("theme.conf"), "stale render").unwrap();
+    std::fs::create_dir_all(home.join("dir")).unwrap();
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let cli = |a: &[String]| super::report::cli(a);
+    assert_eq!(
+        cli(&["link".into(), s(&home)]),
+        2,
+        "one path is a usage error"
+    );
+    let (link, src) = (s(&home.join("theme.conf")), s(&repo.join("theme.conf")));
+    assert_eq!(cli(&["link".into(), link.clone(), src]), 0);
+    assert_eq!(
+        std::fs::read_link(&link).unwrap(),
+        Path::new("../../.dotfiles/.config/kitty/theme.conf")
+    );
+    let dir = s(&home.join("dir"));
+    assert_eq!(cli(&["link".into(), dir.clone(), s(&repo)]), 1);
+    assert!(Path::new(&dir).is_dir() && !Path::new(&dir).is_symlink());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Runs `<fn> <args>` in bash with `.local/lib/<lib>` sourced: (succeeded, stdout).
+fn bash_rule(lib: &str, f: &str, args: &[&str]) -> (bool, String) {
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../lib")
+        .join(lib);
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(r#". "$0" && "$@""#)
+        .arg(&lib)
+        .arg(f)
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    (
+        out.status.success(),
+        text.trim_end_matches('\n').to_string(),
+    )
+}
+
+/// The parity test over one fixture: stow-link.sh and crate-links.sh are the bootstrap copy of
+/// stow.rs (they run before this front is built, ar-11863), so each rule must answer as the Rust does.
+#[test]
+fn the_bootstrap_bash_libs_answer_as_stow_rs_does() {
+    use super::stow::{bin_crate, crate_link_builds, is_crate_link};
+    let d = std::env::temp_dir().join(format!("deploy-parity-{}", std::process::id()));
+    let co = d.join("co");
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let w = |p: &str, text: &str| {
+        let p = co.join(p);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    w(
+        ".local/src/Cargo.toml",
+        "[workspace]\nmembers = [\n    \"fleet\",\n    \"hub-tui\",\n]\n",
+    );
+    w(
+        ".local/src/fleet/Cargo.toml",
+        "[package]\nname = \"fleet\"\n\n[[bin]]\nname = \"agent-queue\"\n",
+    );
+    w(
+        ".local/src/hub-tui/Cargo.toml",
+        "[package]\nname = \"hub\"\n",
+    );
+    w(".local/rust/Cargo.toml", "[package]\nname = \"old\"\n");
+    let bin = co.join(".local/bin");
+    let links = [
+        ("agent-queue", "../src/target/release/agent-queue"),
+        ("hub", "../src/target/release/hub"),
+        ("old", "../rust/target/release/old"),
+        ("gone", "../nowhere/target/release/gone"),
+        ("script", "../src/tmux/tags.sh"),
+        ("out", "../../elsewhere/target/release/q"),
+    ];
+    for (name, t) in links {
+        std::os::unix::fs::symlink(t, bin.join(name)).unwrap();
+    }
+    std::fs::create_dir_all(bin.join("sub")).unwrap();
+    std::os::unix::fs::symlink("../../src/target/release/x", bin.join("sub/x")).unwrap();
+    let c = s(&co);
+    for t in links
+        .iter()
+        .map(|l| l.1)
+        .chain(["../src/target/debug/q", "/x/src/target/release/q"])
+    {
+        assert_eq!(
+            bash_rule("crate-links.sh", "crate_target", &[t]).0,
+            crate_target(t),
+            "crate_target {t}"
+        );
+    }
+    let paths = links.iter().map(|l| format!(".local/bin/{}", l.0));
+    for p in paths.chain([
+        ".local/bin/sub/x".into(),
+        ".local/bin/none".into(),
+        "README.md".into(),
+    ]) {
+        assert_eq!(
+            bash_rule("crate-links.sh", "is_crate_link", &[&c, &p]).0,
+            is_crate_link(&c, &p),
+            "is_crate_link {p}"
+        );
+        if is_crate_link(&c, &p) {
+            assert_eq!(
+                bash_rule("crate-links.sh", "crate_link_builds", &[&c, &p]).0,
+                crate_link_builds(&c, &p),
+                "crate_link_builds {p}"
+            );
+        }
+    }
+    for b in ["agent-queue", "hub", "fleet", "none"] {
+        let (ok, out) = bash_rule("crate-links.sh", "bin_crate", &[&c, b]);
+        assert_eq!(ok.then_some(out), bin_crate(&c, b), "bin_crate {b}");
+    }
+    // stow-link.sh: a link beside its source, one under a folded (linked) parent, and one into a sibling tree.
+    let home = d.join("h");
+    std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+    std::fs::create_dir_all(home.join(".dotfiles/.config/x")).unwrap();
+    std::fs::create_dir_all(home.join(".dotfiles-private/.config/x")).unwrap();
+    std::os::unix::fs::symlink(".dotfiles/.config/x", home.join(".xfold")).unwrap();
+    for (link, src) in [
+        (".local/bin/t", ".dotfiles/.local/bin/t"),
+        (".xfold/t", ".dotfiles-private/.config/x/t"),
+        ("AGENTS.md", ".dotfiles-private/AGENTS.md"),
+        (".local/bin/t", "no-such-dir/t"),
+    ] {
+        let (link, src) = (s(&home.join(link)), s(&home.join(src)));
+        let (ok, out) = bash_rule("stow-link.sh", "stow_link_text", &[&link, &src]);
+        assert_eq!(
+            ok.then_some(out),
+            link_text_for(&link, &src),
+            "stow_link_text {link} {src}"
+        );
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}

@@ -11,6 +11,10 @@
 # The link's parent is resolved physically: the kernel resolves a relative link from the
 # directory it really sits in, which differs from the lexical one under a folded parent.
 # Pure bash: macOS has neither `ln -r` nor `realpath --relative-to`.
+#
+# The bootstrap twin of fleet's deploy/stow.rs link_text_for: first-link.sh runs before that front is built.
+# A built caller runs `dotfiles-deploy link`; deploy/tests.rs (the_bootstrap_bash_libs_answer_as_stow_rs_does)
+# holds the two equal.
 
 stow_link_text() {
   local from to common up="" rest
