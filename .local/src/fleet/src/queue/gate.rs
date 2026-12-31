@@ -224,7 +224,7 @@ pub fn after_fix(w: &World, id: &str) -> String {
 
 /// `<tag>` without a leading `#`.
 fn bare(t: &str) -> &str {
-    t.strip_prefix('#').unwrap_or(t)
+    crate::text::unprefix(t, '#')
 }
 
 /// The row id of an `after/<id>` gate.

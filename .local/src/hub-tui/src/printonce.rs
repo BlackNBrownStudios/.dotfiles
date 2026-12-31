@@ -214,7 +214,8 @@ fn once_scorecard(a: &App, w: usize, out: &mut impl Write) -> i32 {
 fn once_runs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let now = hub_core::jobs::now();
     let (items, queue_error) = hub_core::actions::queue_items();
-    let b = read_runs(a, &items, now);
+    let snapshot = hub_core::releases::snapshot(&hub_core::session_actions::System);
+    let b = read_runs(a, &items, snapshot, now);
     let mut errors = b.errors.clone();
     errors.extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     let page = a.ci.drawn("Runs", &b, a.p, w, false, now);
@@ -288,7 +289,8 @@ fn read_infra_once(a: &mut App, tab: Option<Tab>) -> bool {
     a.jobs = Some(hub_core::jobs::collect(&a.paths, &Default::default()));
     if matches!(tab, None | Some(Tab::Infra)) {
         let (items, _) = hub_core::actions::queue_items();
-        a.builds = Some(read_runs(a, &items, hub_core::jobs::now()));
+        let snapshot = hub_core::releases::snapshot(&hub_core::session_actions::System);
+        a.builds = Some(read_runs(a, &items, snapshot, hub_core::jobs::now()));
         // Pipelines joins its sources to those runs; the live app sends them from read_builds.
         let s = hub_core::pipelines::sources(&hub_core::session_actions::System);
         a.handle(Msg::Pipes(Box::new(s)));

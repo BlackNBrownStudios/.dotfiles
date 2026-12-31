@@ -3,12 +3,12 @@
 //! An op is one read or write of the forge. A landing calls it in its own process (`gate::ctx`), a fleet worker
 //! runs `store outage-worker` over ssh, and a test puts a stub in its place. Not a user verb. Exit 1 is an op's own
 //! "no" or "no answer"; EX_USAGE is a call the op does not know.
-//! - The PR reads and writes of the forge adapter (fj-detect, pr-view, pr-edit-body, pr-files,
-//!   pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-sync):
-//!   `pr`, whose doc lists each.
+//! - The PR writes of the forge adapter (fj-detect, pr-edit-body,
+//!   pr-post-status, branch-policy, mirror-sync):
+//!   `pr`, whose doc lists each; its reads (view, files, statuses, head_checks) are functions of `gate::facts`.
 //! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-disarm, pr-queued-id,
 //!   queue-stall-stamp): `queue`, whose doc lists each.
-//! - The gh calls and check reads (gh, pr-checks-watch, pr-reopen, pr-open-pending):
+//! - The gh calls and check reads (gh, pr-checks-watch, pr-reopen):
 //!   `checks`, whose doc lists each.
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The human's yes on a protected file (protected-gate): `protected`.
