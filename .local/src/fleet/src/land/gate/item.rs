@@ -155,7 +155,6 @@ mod tests {
 
     #[test]
     fn a_finished_pr_leaves_open_pr_and_one_the_forge_cannot_read_stays() {
-        use std::os::unix::fs::PermissionsExt;
         // NEGATIVE CONTROL: record_open wrote open_pr: whole, so a re-run on the first of two PRs dropped the
         // second (ar-11107, 2026-12-22); now only a PR the forge reads done, or --supersedes closes, goes (ar-11430).
         let s = fleet_base::test_util::Scratch::new("land-gone-prs");
@@ -163,8 +162,7 @@ mod tests {
         let tool = s.0.join("forge-pr");
         // view prints the state its ref's number names: 1 merged, 2 closed, 3 open, 4 gone (exit 3), 5 unread (exit 1).
         let script = "#!/bin/sh\n[ \"$1\" = dir ] && exit 0\ncase \"$2\" in\n*#1) echo MERGED;; *#2) echo CLOSED;; *#3) echo OPEN;;\n*#4) exit 3;; *) exit 1;;\nesac\n";
-        std::fs::write(&tool, script).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&tool, script);
         let c = Ctx {
             land_bin: bin,
             pr: "42".into(),

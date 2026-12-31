@@ -12,7 +12,7 @@ use fleet_base::json;
 
 /// [`dispatch_hold`](fleet_store::stage_hold::dispatch_hold) read by the dispatcher's own hold tool.
 pub(super) fn hold_why() -> String {
-    fleet_store::stage_hold::dispatch_hold(&fleet_store::stage_hold::hold_bin(), &[])
+    fleet_store::stage_hold::dispatch_hold(fleet_store::stage_hold::HOLD_BIN, &[])
 }
 
 /// Every closed gate, each named: naming the first only hid a load hold behind an account hold for a

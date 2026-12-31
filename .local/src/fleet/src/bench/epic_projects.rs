@@ -180,10 +180,8 @@ mod tests {
     use fleet_base::test_util::{write, Scratch};
 
     fn stub(s: &Scratch, name: &str, body: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let f = s.0.join(name);
-        write(&f, &format!("#!/usr/bin/env bash\n{body}\n"));
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&f, &format!("#!/usr/bin/env bash\n{body}\n"));
         f.display().to_string()
     }
 

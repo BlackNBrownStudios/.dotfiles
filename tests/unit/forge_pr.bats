@@ -145,3 +145,12 @@ EOS
   assert_failure 3
   assert_equal "$stderr" ''
 }
+
+@test "so_ref_forgejo: a qualified PR keeps its listed host without a checkout and refuses an unlisted one" {
+  run so_ref_forgejo git.example.test/o/r#793 ""
+  assert_success
+  assert_output git.example.test/o/r
+  run so_ref_forgejo elsewhere.example/o/r#793 ""
+  assert_failure 2
+  assert_output ''
+}

@@ -261,7 +261,7 @@ impl Pass {
             Some((w, rest)) if w == "stage_free" => {
                 let flags: Vec<&str> = rest.iter().skip(1).map(String::as_str).collect();
                 fleet_store::stage_hold::stage_line(
-                    &fleet_store::stage_hold::hold_bin(),
+                    fleet_store::stage_hold::HOLD_BIN,
                     rest.first().map_or("", String::as_str),
                     &flags,
                 )

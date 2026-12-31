@@ -219,12 +219,10 @@ fn crate_checkout(dir: &Path) -> std::path::PathBuf {
 
 /// A front stub at `p` that prints `name` and exits `rc` on `--version`.
 fn build(p: &Path, name: &str, rc: i32) {
-    use std::os::unix::fs::PermissionsExt;
-    fleet_base::test_util::write(
+    agent_core::exec_stub::write_exec(
         p,
         &format!("#!/bin/sh\n[ \"$1\" = --version ] && exit {rc}\necho {name}\n"),
     );
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]

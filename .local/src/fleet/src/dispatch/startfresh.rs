@@ -5,7 +5,7 @@
 use super::claude_start::refuse;
 use super::hostlive::{on_host, Tmux};
 use super::op::Ops;
-use super::startrun::{detached, env, lock, St};
+use super::startrun::{detached, env, lock, start_wait, St};
 use super::sys::{self, TOOL};
 use super::{key_text, stack};
 use crate::ask::sys::{run, Opt, Ran};
@@ -296,7 +296,10 @@ impl St {
         // (ar-8162).
         self.host_lock = lock(&format!("host-{host}"));
         if self.host_lock.is_none() {
-            let why = format!("another hand start on {host} held its lock for {DISPATCH_START_WAIT}s; {item} stays queued");
+            let why = format!(
+                "another hand start on {host} held its lock for {}s; {item} stays queued",
+                start_wait()
+            );
             return Err(refuse(2, &why));
         }
         let need = i64::from(super::startrows::item_units(&self.it));

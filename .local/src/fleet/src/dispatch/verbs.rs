@@ -12,7 +12,7 @@ use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use fleet_base::call::say;
 use fleet_base::Verb;
 use fleet_store::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
-use fleet_store::stage_hold::{hold_bin, stage_held, stage_line, stages};
+use fleet_store::stage_hold::{stage_held, stage_line, stages, HOLD_BIN};
 use std::path::PathBuf;
 
 pub const VERBS: &[(&str, Verb)] = &[
@@ -239,14 +239,14 @@ fn stage_rows() -> Vec<String> {
     ids.into_iter()
         .filter_map(|s| {
             let res = all.iter().find(|(id, _)| id == s).map(|(_, r)| r.as_str());
-            stage_held(&hold_bin(), s, res, &[]).map(|out| format!("{s}\t{out}"))
+            stage_held(HOLD_BIN, s, res, &[]).map(|out| format!("{s}\t{out}"))
         })
         .collect()
 }
 
 /// STAGE's hold line while it is held, read by the dispatcher's own hold tool; None while free.
 pub(crate) fn held_line(stage: &str) -> Option<String> {
-    stage_line(&hold_bin(), stage, &[])
+    stage_line(HOLD_BIN, stage, &[])
 }
 
 /// Whether the stage's hold is set, for a native step that stops while it is.
@@ -256,5 +256,5 @@ pub(super) fn held(stage: &str) -> bool {
 
 /// Whether hold RES is free for every caller; an agent-hold that cannot answer reads as held.
 pub(super) fn hold_free(res: &str) -> bool {
-    stage_held(&hold_bin(), res, Some(res), &["--no-caller"]).is_none()
+    stage_held(HOLD_BIN, res, Some(res), &["--no-caller"]).is_none()
 }

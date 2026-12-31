@@ -248,7 +248,7 @@ fn tag_held(it: &Value) -> Option<String> {
         return None;
     }
     fleet_store::queue::hold::resource_held(
-        &fleet_store::stage_hold::hold_bin(),
+        fleet_store::stage_hold::HOLD_BIN,
         &tags,
         &key_text(it, "file"),
     )

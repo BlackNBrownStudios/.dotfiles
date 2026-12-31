@@ -43,13 +43,13 @@ fn settings_bin() -> PathBuf {
     // `NOTES_TEST_TRIAGE=1` reads it off, so the writer files its own row (ar-7422).
     let agentctl = dir.join("agentctl");
     let stub = "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit \"${NOTES_TEST_TRIAGE:-0}\"\nexit 2\n";
-    if fs::read_to_string(&agentctl).ok() != Some(crate::exec_stub::script(stub)) {
+    if fs::read_to_string(&agentctl).ok() != Some(agent_core::exec_stub::script(stub)) {
         let tmp = dir.join(format!(
             ".agentctl.{}.{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
-        crate::exec_stub::write_exec(&tmp, stub);
+        agent_core::exec_stub::write_exec(&tmp, stub);
         #[allow(
             clippy::disallowed_methods,
             reason = "a real move: the stub, staged and probed past ETXTBSY, to its name"

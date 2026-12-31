@@ -27,12 +27,8 @@ pub fn stages() -> Option<Vec<(String, String)>> {
     )
 }
 
-pub fn hold_bin() -> String {
-    std::env::var("STAGE_HOLD_BIN")
-        .ok()
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| "agent-hold".into())
-}
+/// The agent-hold a stage's switch is asked of: the one on PATH.
+pub const HOLD_BIN: &str = "agent-hold";
 
 /// STAGE's hold line while it is held, read by BIN with FLAGS (`--for <name>...`, the names a grant knows the caller by).
 pub fn stage_line(bin: &str, stage: &str, flags: &[&str]) -> Option<String> {
@@ -138,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_stage_with_no_hold_in_the_registry_reads_as_held_with_why() {
-        let l = stage_held(&hold_bin(), "registry", None, &[]).unwrap();
+        let l = stage_held(HOLD_BIN, "registry", None, &[]).unwrap();
         assert!(
             l.starts_with("held: registry since - by stage-registry: "),
             "{l}"
@@ -148,27 +144,21 @@ mod tests {
 
     #[test]
     fn a_hold_check_that_fails_reads_as_held_and_one_that_says_nothing_is_named() {
-        let dir = std::env::temp_dir().join(format!("stagehold-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let bin = dir.join("hold");
-        std::fs::write(
+        let s = fleet_base::test_util::Scratch::new("stagehold");
+        let bin = s.0.join("hold");
+        agent_core::exec_stub::write_exec(
             &bin,
             "#!/bin/sh\n[ \"$2\" = loud ] && echo 'held: loud since 1 by me: why'\nexit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        std::env::set_var("STAGE_HOLD_BIN", &bin);
+        );
+        let bin = bin.display().to_string();
         assert_eq!(
-            stage_held(&hold_bin(), "s", Some("loud"), &[]).as_deref(),
+            stage_held(&bin, "s", Some("loud"), &[]).as_deref(),
             Some("held: loud since 1 by me: why")
         );
         assert_eq!(
-            stage_held(&hold_bin(), "s", Some("quiet"), &[]).as_deref(),
+            stage_held(&bin, "s", Some("quiet"), &[]).as_deref(),
             Some("held: quiet since - by agent-hold: agent-hold check quiet failed, so the switch cannot be read")
         );
-        std::env::remove_var("STAGE_HOLD_BIN");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -177,13 +167,14 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../../tests/fixtures/factory/factory"
         );
-        std::env::set_var("AGENT_FACTORY_DIR", fixture);
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("AGENT_FACTORY_DIR", fixture);
         assert_eq!(
             stages().unwrap(),
             ["promote", "dispatch", "land"].map(|s| (s.to_string(), s.to_string()))
         );
-        std::env::set_var("AGENT_FACTORY_DIR", std::env::temp_dir().join("dflow-none"));
+        let none = std::env::temp_dir().join("dflow-none");
+        script.env("AGENT_FACTORY_DIR", &none.display().to_string());
         assert_eq!(stages(), None);
-        std::env::remove_var("AGENT_FACTORY_DIR");
     }
 }
