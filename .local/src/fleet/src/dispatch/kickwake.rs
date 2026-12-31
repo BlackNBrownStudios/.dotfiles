@@ -18,7 +18,7 @@ use super::restorepull::fill_day;
 use super::switch::{host_free, load_gates, Pass};
 use super::{roundnext, runnow, sys, verbs};
 use crate::ask::sys::{run, Opt};
-use agent_core::files::{flock_within, Mode};
+use agent_core::files::{flock_polled, Mode};
 use fleet_base::call::say;
 use fleet_base::json::Value;
 use std::fs::{File, OpenOptions};
@@ -167,11 +167,12 @@ pub fn pass_waiting(pass: &Pass) -> bool {
 
 /// lib/pass.sh:286 `pass_wait` <file>; called by P238 (cmd_run) and beside_shut: a timed pass waits out a kick's
 /// hold of `f`, KICK_WAIT_S at most, under `.pass-wait` naming its pid, so the kick runs no further round
-/// (pass_waiting). The file held, or None when the wait ran out or the lock failed.
+/// (pass_waiting). The file held, or None when the wait ran out or the lock failed. The pass goes on after a
+/// timeout, so no thread is left to take the lock later (flock_polled); bash closed the fd.
 pub fn pass_wait(pass: &Pass, f: File) -> Option<File> {
     let mark = pass.dir.join(".pass-wait");
     let _ = std::fs::write(&mark, format!("{}\n", std::process::id()));
-    let held = flock_within(f, Mode::Exclusive, kick_wait_s())
+    let held = flock_polled(f, Mode::Exclusive, kick_wait_s())
         .ok()
         .flatten();
     let _ = std::fs::remove_file(&mark);
