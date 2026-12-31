@@ -48,7 +48,7 @@ pub fn focus(session: &str) -> i32 {
     c.args([verb, "-t", session])
         .stdin(Stdio::inherit())
         .stderr(Stdio::inherit());
-    crate::status(&mut c).map_or(1, crate::rc_of)
+    fleet_base::status(&mut c).map_or(1, crate::rc_of)
 }
 
 /// Stage `cmd` in a file only this user can read and return `(run, file)`: the short command a new pane

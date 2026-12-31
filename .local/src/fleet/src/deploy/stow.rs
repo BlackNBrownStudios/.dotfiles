@@ -64,7 +64,7 @@ pub fn crate_target(text: &str) -> bool {
 /// build predates `to`'s bash) and returns false.
 pub fn crate_borrow(from: &Path, to: &Path) -> bool {
     let version = |bin: &Path| {
-        crate::output(
+        fleet_base::output(
             Command::new(bin)
                 .arg("--version")
                 .stdin(Stdio::null())

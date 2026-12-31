@@ -48,7 +48,7 @@ mod tests {
     /// was dropped or the sheets are unreadable, and never over the human's own answer.
     #[test]
     fn closing_the_row_an_ask_waits_on_answers_its_waiting_option_once() {
-        use crate::test_util::{write, Scratch};
+        use fleet_base::test_util::{write, Scratch};
         let s = Scratch::new("row-wait-settle");
         let notes = s.0.join("notes");
         let sheet = notes.join("lab/projects/current/agent-runtime/README.md");

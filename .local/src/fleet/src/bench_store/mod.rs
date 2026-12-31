@@ -6,14 +6,14 @@ pub mod findings;
 pub mod prs;
 
 use crate::env_set;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// bash's `now`: `BENCH_NOW`, else the clock.
 pub(crate) fn now() -> Result<i64, String> {
     match env_set("BENCH_NOW") {
         Some(v) => v.parse().map_err(|_| format!("BENCH_NOW is no epoch: {v}")),
-        None => Ok(crate::clock::now()),
+        None => Ok(fleet_base::clock::now()),
     }
 }
 
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn a_response_is_one_line_in_key_order_and_a_bad_one_is_refused() {
-        let s = crate::test_util::Scratch::new("bench-store-respond");
+        let s = fleet_base::test_util::Scratch::new("bench-store-respond");
         let fact = "stale-board agent-runtime @1766";
         respond_in(&s.0, 1766170000, fact, "human", "fixed", "").unwrap();
         assert!(respond_in(&s.0, 1, "no fact", "human", "fixed", "").is_err());

@@ -45,7 +45,7 @@ impl Drop for Held {
 
 /// A tmux call on `$TMUX`'s server, not `WT_SERVER`: a message for the client that pressed the key.
 fn tell_client(args: &[&str]) {
-    let _ = crate::status(
+    let _ = fleet_base::status(
         Command::new("tmux")
             .args(args)
             .stdin(Stdio::null())
@@ -80,12 +80,12 @@ fn to_stderr(c: &mut Command) -> &mut Command {
 }
 
 fn ok(c: &mut Command) -> bool {
-    crate::status(c).is_ok_and(|s| s.success())
+    fleet_base::status(c).is_ok_and(|s| s.success())
 }
 
 /// The command `wt new` opens a session for (`WT_NEW_CMD`; empty, a plain shell).
 fn new_cmd() -> String {
-    crate::var("WT_NEW_CMD")
+    fleet_base::var("WT_NEW_CMD")
 }
 
 /// Where a new pane's command waits for the pane to read it ([`super::pane::pane_cmd`]).
@@ -302,7 +302,7 @@ fn remote(host: &str, dir: &str, pin: &str) -> Result<(), String> {
         c.args(["--server", s.as_str()]);
     }
     c.stderr(Stdio::inherit());
-    match crate::output(&mut c) {
+    match fleet_base::output(&mut c) {
         Ok(o) if o.status.success() => {
             let out = String::from_utf8_lossy(&o.stdout);
             let name = out.trim_end_matches('\n').rsplit('\n').next().unwrap_or("");
@@ -345,7 +345,7 @@ pub fn ensure_session(name: &str, dir: &str) -> bool {
 /// --force` and `move` refuse, and `prune` skips it. Only `rm -rf` and `remove -f -f` get past, and
 /// next_slot clears what those leave.
 pub fn hold(path: &str) {
-    let reason = crate::var("WT_HOLD_REASON");
+    let reason = fleet_base::var("WT_HOLD_REASON");
     let mut c = Command::new("git");
     c.args([
         "-C",
@@ -357,7 +357,7 @@ pub fn hold(path: &str) {
         path,
     ])
     .stdin(Stdio::null());
-    let Ok(o) = crate::output(&mut c) else {
+    let Ok(o) = fleet_base::output(&mut c) else {
         return warn(&format!(
             "could not lock {}: git did not run",
             base_name(Path::new(path))
@@ -405,7 +405,7 @@ pub fn prepare(main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
 /// a worktree, just off the last-known trunk.
 fn fetch(main: &str) {
     let remote = repo::trunk_remote(main);
-    match crate::output(creds(&["repo_fetch", main, "0", &remote]).stderr(Stdio::inherit())) {
+    match fleet_base::output(creds(&["repo_fetch", main, "0", &remote]).stderr(Stdio::inherit())) {
         Ok(o) if o.status.success() => {}
         r => {
             let cause = r

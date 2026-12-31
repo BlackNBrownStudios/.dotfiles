@@ -264,7 +264,7 @@ alias would append `-L hub` to every call, including from inside `lab`, where
 
 #### When a world's server dies
 
-Every pane on it gets SIGHUP, so every conversation there stops. `fleet-dispatch record` keeps the map each minute and pages `tmux <server> server died`. Run `fleet-dispatch restore --dry-run` to see the list, then `fleet-dispatch restore`, which brings the world back and reopens each conversation as a window of its old session, in its last permission mode. What it skips and why: `fleet-dispatch` skill, "A world server died".
+Every pane on it gets SIGHUP, so every conversation there stops. `fleet-dispatch record` keeps the map each minute and pages `tmux <server> server died`. Run `fleet-dispatch restore --dry-run` to see the list, then `fleet-dispatch restore`, which brings the world back and reopens each conversation as a window of its old session, in its last permission mode. What it skips and why: `fleet-dispatch` `references/start.md`, "A world server died".
 
 | symptom | cause | fix |
 |---|---|---|

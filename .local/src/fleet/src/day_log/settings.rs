@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 /// The setting `var`; empty for a name with no default.
 pub(super) fn get(var: &str) -> String {
-    let set = crate::var(var);
+    let set = fleet_base::var(var);
     if !set.is_empty() {
         return set;
     }
     let home = || agent_core::session::home().display().to_string();
-    let state = || match crate::var("XDG_STATE_HOME") {
+    let state = || match fleet_base::var("XDG_STATE_HOME") {
         s if s.is_empty() => format!("{}/.local/state", home()),
         s => s,
     };
@@ -66,7 +66,7 @@ pub(super) fn get(var: &str) -> String {
 
 /// The records' directory: `$DAYLOG_DIR`, else the `daylog` store.
 pub(super) fn dir() -> Result<PathBuf, String> {
-    match crate::var("DAYLOG_DIR") {
+    match fleet_base::var("DAYLOG_DIR") {
         s if s.is_empty() => agent_core::store_write_dir!("daylog").map_err(|e| format!("{e:#}")),
         s => Ok(s.into()),
     }
@@ -74,22 +74,22 @@ pub(super) fn dir() -> Result<PathBuf, String> {
 
 /// Now, in epoch seconds: `$DAYLOG_NOW` for a test, else the clock.
 pub(super) fn now() -> i64 {
-    crate::var("DAYLOG_NOW")
+    fleet_base::var("DAYLOG_NOW")
         .parse()
-        .unwrap_or_else(|_| crate::clock::now())
+        .unwrap_or_else(|_| fleet_base::clock::now())
 }
 
 /// Today's local date.
 pub(super) fn today() -> String {
-    crate::clock::local_day(now())
+    fleet_base::clock::local_day(now())
 }
 
 /// The date of day number `n`.
 pub(super) fn day_of(n: i64) -> String {
-    crate::clock::utc_z(n * 86_400)[..10].to_string()
+    fleet_base::clock::utc_z(n * 86_400)[..10].to_string()
 }
 
 /// The day before `today`.
 pub(super) fn yesterday() -> String {
-    day_of(crate::clock::day_num(&today()).unwrap_or(0) - 1)
+    day_of(fleet_base::clock::day_num(&today()).unwrap_or(0) - 1)
 }

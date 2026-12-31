@@ -810,6 +810,11 @@ mod tests {
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
+            (
+                "triage.js",
+                "TRI_TRACE_DAYS",
+                hub_core::intake_trace::DAYS_MAX.to_string(),
+            ),
         ]
         .into_iter()
         .chain(layout_consts())

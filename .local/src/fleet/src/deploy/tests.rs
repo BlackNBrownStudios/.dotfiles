@@ -220,7 +220,7 @@ fn crate_checkout(dir: &Path) -> std::path::PathBuf {
 /// A front stub at `p` that prints `name` and exits `rc` on `--version`.
 fn build(p: &Path, name: &str, rc: i32) {
     use std::os::unix::fs::PermissionsExt;
-    crate::test_util::write(
+    fleet_base::test_util::write(
         p,
         &format!("#!/bin/sh\n[ \"$1\" = --version ] && exit {rc}\necho {name}\n"),
     );
@@ -229,7 +229,7 @@ fn build(p: &Path, name: &str, rc: i32) {
 
 #[test]
 fn crate_borrow_keeps_a_build_that_runs_and_replaces_one_that_does_not() {
-    let s = crate::test_util::Scratch::new("crate-borrow");
+    let s = fleet_base::test_util::Scratch::new("crate-borrow");
     let (main, tree) = (s.0.join("main"), s.0.join("tree"));
     let main_bin = crate_checkout(&main);
     let tree_bin = crate_checkout(&tree);
@@ -312,7 +312,7 @@ fn bash_rule(lib: &str, f: &str, args: &[&str]) -> (bool, String) {
         .arg(&lib)
         .arg(f)
         .args(args);
-    let out = crate::output(&mut cmd).unwrap();
+    let out = fleet_base::output(&mut cmd).unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     (
         out.status.success(),
@@ -438,7 +438,7 @@ fn the_bootstrap_crate_link_lists_answer_as_stow_rs_does() {
         ]);
         cmd.args(args);
         assert!(
-            crate::output(&mut cmd).unwrap().status.success(),
+            fleet_base::output(&mut cmd).unwrap().status.success(),
             "git {args:?}"
         );
     };

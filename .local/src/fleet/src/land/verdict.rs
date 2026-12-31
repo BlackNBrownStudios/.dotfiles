@@ -12,7 +12,7 @@ const MARK: &str = "[body ";
 /// caused. A forge hands a body back with CRs and the shell trims its end, so neither counts as an edit.
 pub(super) fn body_mark(body: &str) -> String {
     let same = body.replace('\r', "");
-    let hash = crate::sha1::hex(same.trim_end().as_bytes());
+    let hash = fleet_base::sha1::hex(same.trim_end().as_bytes());
     format!("{MARK}{}]", &hash[..12])
 }
 

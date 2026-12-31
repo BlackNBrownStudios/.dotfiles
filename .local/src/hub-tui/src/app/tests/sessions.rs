@@ -966,12 +966,9 @@ fn hub_cards_is_the_widget_document_over_every_card_in_order() {
         .iter()
         .map(|s| s["id"].as_str().unwrap().to_string())
         .collect();
-    let mut want: Vec<_> = ["needs", "red"].map(String::from).to_vec();
-    want.extend(
-        hub_core::cards::grid(&Default::default())
-            .iter()
-            .map(|c| c.tab.to_string()),
-    );
+    // Every card but the Bar composite, which agent-web alone serves.
+    let mut want = hub_core::cards::ORDER.to_vec();
+    want.retain(|c| *c != "bar");
     assert_eq!(ids, want);
     // The queue read is in the document with the Queue card's unit.
     let queue = v["sections"]
