@@ -47,7 +47,7 @@ fn a_github_hosted_job_waits_but_is_never_stuck() {
 
 /// A hosted job asking for a label GitHub's runners do not hold (the quotes of `"ubuntu-24.04"`
 /// kept literal, 2026-12-08: 28 jobs waited 9h) reads stuck, with nobody to run it, and is a
-/// red line; the same label without the quotes, and a larger runner's own name, are GitHub's to run (ar-8386).
+/// red line; the same label without the quotes, and a larger runner's own name, are GitHub's to run.
 #[test]
 fn a_hosted_job_with_a_label_github_does_not_hold_reads_stuck() {
     let mut i = board();

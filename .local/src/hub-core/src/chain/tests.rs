@@ -425,7 +425,7 @@ fn three_running(unheld: Unheld) -> Chain {
 
 #[test]
 fn running_counts_live_sessions_and_says_the_ended_ones_return_to_the_queue() {
-    // 3 running items, 1 with a live session: Running reads 1, the other 2 beside it (ar-11644).
+    // 3 running items, 1 with a live session: Running reads 1, the other 2 beside it.
     let c = three_running(Unheld::Ended(2));
     let n = node(&c, "running");
     assert_eq!(n.count.as_deref(), Some("1"));
