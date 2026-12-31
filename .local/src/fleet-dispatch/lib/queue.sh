@@ -255,8 +255,7 @@ held_settle() {
 # lines: a session there that closes its item before then conflicts, as before ar-3439, so the window is the
 # round's slowest launch past its own (a launch is 15 to 60 s; a session takes minutes to close). Why waves in one
 # round, not a round a wave: a 9-start pass ran two rounds, and the second's push and pull cost 62 s of its 398 s
-# (razer 2026-12-14, ar-9668). The before push runs beside the launches of the picks placed here, which need no
-# sync, and a worker pick launches once it ended (ar-12689), so push_before holds only the fork and the wait shows in launches.
+# (razer 2026-12-14, ar-9668). The before push runs beside the local launches; a worker pick waits on it (ar-12689).
 start_round_run() {
   local d i a rc stop=0 h post='' push_pid='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
   local -a pids rcs pre=() todo
