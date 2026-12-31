@@ -104,10 +104,12 @@ impl Item {
     }
 
     /// Headers this builder has no setter for (`agent`, `trainee`), as agent-queue prints them.
-    pub fn headers(mut self, pairs: &[(&str, &str)]) -> Self {
-        for (key, value) in pairs {
-            self.extra.insert((*key).into(), Value::from(*value));
-        }
+    /// `headers` is a JSON object, `json!({"agent": "codex"})`.
+    pub fn headers(mut self, headers: Value) -> Self {
+        let Value::Object(map) = headers else {
+            panic!("headers takes a JSON object")
+        };
+        self.extra.extend(map);
         self
     }
 }
