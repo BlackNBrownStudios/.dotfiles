@@ -39,10 +39,11 @@ export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]
 export PR_CI_HOOK_CUT="${PR_CI_HOOK_CUT-^Executing the custom container implementation failed[.]( Please contact your self hosted runner administrator[.])?\$}"
 export PR_CI_HOOK_CUT_S="${PR_CI_HOOK_CUT_S-600}"
 # PR_CI_EXEC_CUT: an ERE over a red job's failure annotations, the container hook's line when its exec POST to the node's
-# kubelet got no answer, so the step's script never started. With nothing but PR_CI_HOOK_CUT's line beside it the job is
+# kubelet got no answer, or the job container was gone from its pod ("container not found (\"job\")": it ended under the
+# step, so no step of the job can run again; dotfiles run 52892898593, job 163750429854, ar-12680), so the step's script never started. With nothing but PR_CI_HOOK_CUT's line beside it the job is
 # a cut (pullCut true) at any length: a script that ran and failed says "command terminated with non-zero exit code".
 # Empty: off.
-export PR_CI_EXEC_CUT="${PR_CI_EXEC_CUT-^Error: failed to run script step: Internal error occurred: error sending request: Post \"https?://[^ \"/]+:10250/exec/}"
+export PR_CI_EXEC_CUT="${PR_CI_EXEC_CUT-^Error: failed to run script step: Internal error occurred: (error sending request: Post \"https?://[^ \"/]+:10250/exec/|unable to upgrade connection: container not found [(]\"job\"[)]\$)}"
 # PR_CI_HOOK_CUT_SLACK: how many seconds past a whole minute the failed step of a hook-only job may have run and still
 # read as cut at its own timeout-minutes, whatever the job's length (ar-11188: a checkout, a registry save).
 # measured: 2026-12-22, the 4 hook-only dotfiles jobs under 600 s in the ci-failures cache were each a checkout cut
