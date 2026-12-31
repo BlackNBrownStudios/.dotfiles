@@ -59,8 +59,8 @@ doc_states() {
 # guard (dispatch/adopt.rs `ready`, called with the verb's name).
 native_lease_verbs() {
   local v m
-  sed -nE 's/^ *\("([a-z-]+)", crate::dispatch::([a-z_]+)::verb\),?$/\1 \2/p' "$PUB/.local/src/fleet/src/dispatch/verbs.rs" |
-    while read -r v m; do if grep -qF -e '&["fleet-lease", "held"]' -e "ready(\"$v\")" "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
+  sed -nE 's/^ *\("([a-z-]+)", crate::dispatch::([a-z_]+)::[a-z_]*verb\),?$/\1 \2/p' "$PUB/.local/src/fleet/src/dispatch/verbs.rs" |
+    while read -r v m; do if grep -qF -e '&["fleet-lease", "held"]' -e "ready(\"$v\")" -e "lease_held(\"$v\")" -e "lease_gate(\"$v\"," "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
 }
 
 @test "Fleet lease: the fleet-dispatch verbs it names are the native verbs that check the lease" {
