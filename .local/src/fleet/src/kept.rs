@@ -11,20 +11,26 @@
 //! environment or makes one: the command-line tools, never hub-core's threads, whose reads are kept
 //! by queue/hub.rs.
 
-use std::ffi::{c_char, CStr, OsString};
+use std::ffi::OsString;
+#[cfg(target_os = "linux")]
+use std::ffi::{c_char, CStr};
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+#[cfg(target_os = "linux")]
+use std::os::fd::FromRawFd;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::Command;
 
 extern "C" {
     fn dup2(from: i32, to: i32) -> i32;
+    #[cfg(target_os = "linux")]
     fn memfd_create(name: *const c_char, flags: u32) -> i32;
 }
 
 /// A program the verb runs does not inherit the file.
+#[cfg(target_os = "linux")]
 const MFD_CLOEXEC: u32 = 1; // mechanism: the kernel's flag bit, linux/memfd.h
 
 /// A tool of this crate: its program's name and the `main` its front runs.
@@ -209,6 +215,7 @@ pub(crate) fn stub(name: &str) -> Option<PathBuf> {
 
 /// An open file in memory, only this process's to read. No directory has to exist or have room for
 /// it: a pass can outlive its TMPDIR, and a call that cannot start reads as a queue with no such item.
+#[cfg(target_os = "linux")]
 fn scratch() -> io::Result<File> {
     const NAME: &CStr = c"fleet-kept";
     // SAFETY: NAME is a C string for the whole program, and the call keeps no pointer to it.
@@ -217,6 +224,23 @@ fn scratch() -> io::Result<File> {
         // SAFETY: the kernel just opened it for this call, so nothing else owns it.
         fd => Ok(unsafe { File::from_raw_fd(fd) }),
     }
+}
+
+/// An open file with no name, only this process's to read. Only Linux has memfd_create (macOS links no such
+/// symbol, which kept every mac build red from 2026-12-22), so here it is a file in the temp dir, unlinked as
+/// soon as it is open. Rust opens it close-on-exec, so a program the verb runs does not inherit it.
+#[cfg(not(target_os = "linux"))]
+fn scratch() -> io::Result<File> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("fleet-kept.{}.{n}", std::process::id()));
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    std::fs::remove_file(&path)?;
+    Ok(file)
 }
 
 fn text(mut f: File) -> io::Result<String> {

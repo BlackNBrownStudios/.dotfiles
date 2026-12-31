@@ -591,6 +591,24 @@ rule_layers() {
   fi
 }
 
+# RULE 19: a Rust crate declares no Linux-only libc symbol (memfd_create, inotify_*, epoll_*, ...) outside a
+# cfg(target_os = "linux"). cargo check and every Linux run pass it, and the link on macOS then dies on `Undefined
+# symbols`: memfd_create in fleet's kept.rs held dotfiles-autopull on the mac-mini at 952c339d for 919 passes (hc-2521).
+# tests/lint-native-symbols.py holds the symbol list; its --self-test is the negative control.
+rule_native_symbols() {
+  if ! tests/lint-native-symbols.py --self-test; then
+    echo "house-rules: FAILED - the native-symbol lint's controls (tests/lint-native-symbols.py is broken)" >&2
+    rc=1
+  elif ! ns_hits=$(tests/lint-native-symbols.py); then
+    echo "house-rules: FAILED - a Linux-only libc symbol declared with no cfg(target_os = \"linux\"), which no macOS build links:" >&2
+    printf '%s\n' "$ns_hits" | sed 's/^/  /' >&2
+    echo "  Put #[cfg(target_os = \"linux\")] on the declaration and its uses, and give macOS its own path (kept.rs scratch)." >&2
+    rc=1
+  else
+    echo "house-rules: no Rust declares a Linux-only libc symbol outside cfg(target_os = \"linux\")"
+  fi
+}
+
 # ── shellcheck ───────────────────────────────────────────────────────────────
 # One batch, named by the index of its first file. With LINT_DEADLINE (epoch seconds; tests.yml's lint job sets it under
 # its timeout) a batch gets only the time left, and one that meets the deadline leaves a .stopped file: a stall then
@@ -640,7 +658,7 @@ py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
 rules dispatch-dir redirect-order fork-loop
-py_rules dead-code port-ratchet old-names layers
+py_rules dead-code port-ratchet old-names layers native-symbols
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

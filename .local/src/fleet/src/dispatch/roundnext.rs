@@ -9,30 +9,48 @@
 
 use super::op::{text_out, Ops};
 use crate::call::{need, say, Call};
+#[cfg(target_os = "linux")]
 use crate::clock::local_iso;
+#[cfg(target_os = "linux")]
 use crate::procs::ppid_of;
+#[cfg(target_os = "linux")]
 use crate::signals::{poll, PollFd};
+#[cfg(target_os = "linux")]
 use std::ffi::{c_char, CString, OsStr};
+#[cfg(target_os = "linux")]
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
+#[cfg(target_os = "linux")]
+use std::io::Read;
+#[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd};
+#[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
 extern "C" {
     fn syscall(number: i64, ...) -> i64;
     fn inotify_init1(flags: i32) -> i32;
     fn inotify_add_watch(fd: i32, path: *const c_char, mask: u32) -> i32;
 }
 
+#[cfg(target_os = "linux")]
 const SYS_PIDFD_OPEN: i64 = 434; // mechanism: the kernel's number for it, the same on every architecture
+#[cfg(target_os = "linux")]
 const POLLIN: i16 = 1; // mechanism: the kernel's flag bit, asm-generic/poll.h
+#[cfg(target_os = "linux")]
 const ESRCH: i32 = 3; // mechanism: the kernel's errno for no such process
+#[cfg(target_os = "linux")]
 const IN_FLAGS: i32 = 0o2_004_000; // mechanism: IN_CLOEXEC | IN_NONBLOCK, linux/inotify.h
                                    // No create event: a new wake file's write is a close_write, and the create before it would serve an empty file.
+#[cfg(target_os = "linux")]
 const IN_WRITTEN: u32 = 0x8 | 0x80; // mechanism: IN_CLOSE_WRITE | IN_MOVED_TO, linux/inotify.h
+#[cfg(target_os = "linux")]
 const EVENT_HEAD: usize = 16; // mechanism: struct inotify_event before its name, linux/inotify.h
+#[cfg(target_os = "linux")]
 const EVENTS: usize = 4096; // mechanism: a read's buffer, room for more than one longest event
 
 const FLAGS: &[&str] = &["--of", "--wake", "--served"];
@@ -59,6 +77,16 @@ fn op(c: &Call) -> Result<i32, String> {
     }
 }
 
+/// Only Linux has pidfd_open and inotify, which this waits on, so macOS reports it cannot watch (op says so, exit 2)
+/// rather than poll: the dispatcher kicks run on Linux hosts, and the mac-mini builds this crate and runs none.
+#[cfg(not(target_os = "linux"))]
+fn next(_: i32, _: &[i32], _: &Path, _: &str) -> io::Result<Vec<String>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "pidfd and inotify exist only on Linux",
+    ))
+}
+
 fn pid(word: &str) -> Result<i32, String> {
     word.parse()
         .ok()
@@ -66,6 +94,7 @@ fn pid(word: &str) -> Result<i32, String> {
         .ok_or_else(|| format!("round-next: no pid {word}"))
 }
 
+#[cfg(target_os = "linux")]
 fn next(shell: i32, pids: &[i32], wake: &Path, served: &str) -> io::Result<Vec<String>> {
     let Some(parent) = open(shell)? else {
         return Ok(Vec::new());
@@ -111,6 +140,7 @@ fn next(shell: i32, pids: &[i32], wake: &Path, served: &str) -> io::Result<Vec<S
     }
 }
 
+#[cfg(target_os = "linux")]
 fn wait(fds: &mut [PollFd], timeout: i32) -> io::Result<()> {
     // SAFETY: fds is a live array of that many pollfd, and each fd in it stays open past the call.
     while unsafe { poll(fds.as_mut_ptr(), fds.len() as u64, timeout) } == -1 {
@@ -122,6 +152,7 @@ fn wait(fds: &mut [PollFd], timeout: i32) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 /// A handle on the process, None when there is none of that pid (it ended and was reaped).
 fn open(pid: i32) -> io::Result<Option<File>> {
     // SAFETY: the call takes a pid and flags by value, and the kernel opens the fd for this call alone.
@@ -135,10 +166,12 @@ fn open(pid: i32) -> io::Result<Option<File>> {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn child_of(shell: i32, pid: i32) -> bool {
     ppid_of(Path::new("/proc"), &pid.to_string()).is_some_and(|p| p == shell.to_string())
 }
 
+#[cfg(target_os = "linux")]
 /// An inotify watch on the wake file's directory: the file may not be there yet, or be moved into place.
 fn watch(wake: &Path) -> io::Result<File> {
     let dir = CString::new(wake.parent().unwrap_or(wake).as_os_str().as_bytes())?;
@@ -156,6 +189,7 @@ fn watch(wake: &Path) -> io::Result<File> {
     }
 }
 
+#[cfg(target_os = "linux")]
 /// Read every event waiting; true when one was the wake file's, or events were dropped (no watch's, -1).
 fn written(watch: &mut File, wake: &Path) -> io::Result<bool> {
     let mut buf = [0; EVENTS];
@@ -178,6 +212,7 @@ fn written(watch: &mut File, wake: &Path) -> io::Result<bool> {
     }
 }
 
+#[cfg(target_os = "linux")]
 /// The file's mtime as `stat -c %y` prints it (dispatch-wake.sh dispatch_wake_mtime), empty for none.
 fn mtime(file: &Path) -> String {
     let Ok(m) = file.metadata() else {
@@ -188,7 +223,7 @@ fn mtime(file: &Path) -> String {
     format!("{day} {clock}.{:09} {zone}", m.mtime_nsec())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::io::Write;
