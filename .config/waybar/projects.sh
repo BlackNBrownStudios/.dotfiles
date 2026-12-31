@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress and the board.
-# The bar is the icon, then the agent rows not started, every org summed: `N:4 P:40 S:14 H:20 x2`,
-# next, planned (behind other agent work), scheduled and waiting on the human, with `xN` for stuck rows only when there are any. The human chose these and asked for H back after #7773 dropped it (2026-12-30): H counts the rows held up, the Needs you chip (needs.sh) what the human has to do, so neither replaces the other; rows of an off or draft project are not drawn. The hover leads with the Board, the open rows in
+# The bar is the icon, then `N:4 P:40 S:14 H:20 x2`: the agent rows next, planned (behind other agent work) and
+# scheduled, every org summed, then H, the one number about the human (Home's Needs you count: what they have to do,
+# not the rows that holds up), with `xN` for stuck rows only when there are any. The human chose these letters: H went once (#7773), and came back beside a
+# second Needs you chip (#7853); it is one number now, so never drop it or add another. Rows of an off or draft project are not drawn. The hover leads with Needs you and its kind split, then the Board:
 # those groups with why rows wait and which start next by date, then how many are worked on now, then the human's own
 # rows, because the dropdown shows about 25 lines before it scrolls. Then one line per running sprint, the projects in flight, each with
 # its running work by category, one line naming the rest, and last the open rows: agent and human per
@@ -31,8 +33,35 @@ title="<b>Projects</b>"
 
 # shellcheck source=retained.sh
 . "$here/retained.sh"
-retained_newest projects '.cards | type == "array"' 'projects document' ||
-  waybar_unknown "$ICON" "$title" "$RETAINED_WHY (the lease holder's agent-mqtt-publish sends hub projects --json; is it stopped, or does hub projects fail there?)"
+# H and its hover lines: the Needs you card (`hub_core::cards::needs`) as sent, in its level's colour. It rides
+# `hub phone --json`, sent retained as agents/<host>/summary/overview. No card or a stale one reads ?, never 0.
+needs_level=warn needs_class=warn
+if retained_newest overview '.needs != null' 'Needs you card'; then
+  # Joined on the unit separator: it is not IFS whitespace, so an empty split (count 0) keeps its place.
+  IFS=$'\x1f' read -r needs needs_level split unread < <(jq -r '
+    # A hub_core display::Shown as its uncut words; a plain string (an older host) as it is.
+    def words: if type == "object" then (.full // .text) else . end;
+    .doc.needs
+    | [(.big | words), .level, ([.parts[] | "\(.label | words) \(.value | words)"] | join(", ")), (.error | words // "")]
+    | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<< "$RETAINED")
+  needsblock="<b>Needs you</b>  $needs to do${split:+$'\n'"$(pango_esc "$split")"}"
+  if [ -n "$unread" ]; then
+    needsblock+=$'\n'"$(paint "$C_YEL" "$(pango_esc "not all read: $unread")")"
+  else
+    needs_class=ok
+  fi
+  needsblock+=$'\n'"$(paint "$C_DIM" "counted $(date -d "@$RETAINED_AS_OF" +%H:%M) on $(pango_esc "$RETAINED_HOST"); middle click for the list")"
+else
+  needs='?' needsblock="<b>Needs you</b>  not read: $(pango_esc "$RETAINED_WHY")"
+fi
+case "$needs_level" in ok) lv=0 ;; red) lv=2 ;; *) lv=1 ;; esac
+human="$(paint "$(label_colour)" H:)$(paint "${LEVEL_COLOUR[$lv]}" "$needs")"
+
+# An unread projects document costs the board counts, never H.
+if ! retained_newest projects '.cards | type == "array"' 'projects document'; then
+  emit "$(paint "$C_YEL" "$ICON ?") $human" "$needsblock"$'\n\n'"$title"$'\n'"$(pango_esc "$RETAINED_WHY (the lease holder's agent-mqtt-publish sends hub projects --json; is it stopped, or does hub projects fail there?)")" warn
+  exit 0
+fi
 raw="$(jq -c '.doc' <<< "$RETAINED")"
 
 # The hover body: one row per project in flight (running or waiting), in hub's order, with its
@@ -93,8 +122,8 @@ sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_
   .cards[] | select(.sprint_says != null)
   | ({"ok": $g, "warn": $y, "bad": $r}[.state_level // ""] // $d) as $h
   | "\(.name | esc)  \(.sprint_says | esc)  <span color=\"\($h)\">\(st | esc)</span>"' <<< "$raw")"
-read -r flying total errors next planned scheduled human stuck < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_lab_projects // "-"),
-  (.errors | length), (.board.sorted | .next // "-", .planned // "-", .scheduled // "-", .human // "-", .stuck // 0)] | @tsv' <<< "$raw")
+read -r flying total errors next planned scheduled stuck < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_lab_projects // "-"),
+  (.errors | length), (.board.sorted | .next // "-", .planned // "-", .scheduled // "-", .stuck // 0)] | @tsv' <<< "$raw")
 
 # The Board block: the agent rows nobody has started (what the OPEN columns add up to), then the groups that add
 # up to them, with the dated rows that start soonest, why the others wait, then the rows worked on now, which are not open. The human's own rows and the epics are outside that total, so they come after it.
@@ -145,13 +174,14 @@ openrows="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
     else empty end
 ' <<< "$raw")"
 head="$title  $flying in flight, $total total"
-# One letter per group of rows not started. Each reads ? in amber when dispatch has not sorted the rows.
+# One letter per group of rows not started, then H. Each reads ? in amber when dispatch has not sorted the rows.
 counts=""
-for pair in "N:$next" "P:$planned" "S:$scheduled" "H:$human"; do
+for pair in "N:$next" "P:$planned" "S:$scheduled"; do
   n="${pair#?:}"
   [ "$n" != - ] || n="$(paint "$C_YEL" '?')"
   counts+="${counts:+ }$(paint "$(label_colour)" "${pair:0:2}")$n"
 done
+counts+=" $human"
 # A stuck row is a fault to repair, so it has a place on the bar only while there is one.
 ((stuck == 0)) || counts+=" $(paint "$C_YEL" "x$stuck")"
 text="$ICON $counts"
@@ -159,6 +189,6 @@ if [ -n "$sprints" ]; then
   head+=$'\n\n'"<b>Sprint</b>"
   while IFS= read -r line; do head+=$'\n'"  $line"; done <<< "$sprints"
 fi
-class=ok
+class="$needs_class"
 ((errors == 0)) || class=warn
-emit "$text" "$boardblock"$'\n\n'"$head"$'\n\n'"<tt>$body</tt>${openrows:+$'\n\n<b>Open rows</b>\n'"$openrows"}" "$class"
+emit "$text" "$needsblock"$'\n\n'"$boardblock"$'\n\n'"$head"$'\n\n'"<tt>$body</tt>${openrows:+$'\n\n<b>Open rows</b>\n'"$openrows"}" "$class"

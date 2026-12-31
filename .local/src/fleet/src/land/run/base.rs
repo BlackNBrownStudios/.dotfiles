@@ -92,11 +92,7 @@ impl Land {
         if self.policy.is_none() {
             let lines = match self.c.nwo() {
                 None => String::new(),
-                Some(repo) => {
-                    self.c
-                        .op_shown("branch-policy", &[], &[repo, &self.c.base])
-                        .out
-                }
+                Some(repo) => self.c.branch_policy(repo, &self.c.base).out,
             };
             self.policy = Some(policy_of(&lines));
         }
@@ -220,7 +216,7 @@ impl Land {
 
     /// Take the PR out of the base's merge queue, whether it is in it or not (GH006 refuses a push to a queued head).
     pub(super) fn dequeue(&self) -> bool {
-        let got = self.queue_op("pr-dequeue", &[]);
+        let got = self.c.dequeue(&self.c.base);
         print!("{}", got.out);
         got.rc == 0
     }
