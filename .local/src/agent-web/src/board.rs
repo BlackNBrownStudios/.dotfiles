@@ -121,6 +121,7 @@ async fn joined_in(c: &Caches<'_>, run: Run, reads: Reads) -> Result<Arc<Feed>, 
 /// A write this server made: the next request is answered from the kept reads at once and both
 /// refresh behind it (`cache::ReadCache::clear`); their `ready` redraws the page with the write.
 pub fn clear() {
+    crate::task_page::PAGE.clear();
     KEPT.clear();
     STATS.clear();
 }

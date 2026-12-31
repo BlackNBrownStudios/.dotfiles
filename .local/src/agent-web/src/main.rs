@@ -617,7 +617,6 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         projects::written();
         board::clear();
         sprints::clear();
-        task_page::PAGE.clear();
     }
     res
 }
