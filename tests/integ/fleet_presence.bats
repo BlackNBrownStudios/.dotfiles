@@ -103,32 +103,32 @@ report() { mkdir -p "$HOME/.agent/presence"; echo "$(ago "$2") $3" > "$HOME/.age
 @test "a machine the human sits at counts everywhere, named by host" {
   socket hub
   "$SH" desktop idle 7200
-  report cachyos-rog 3 tmux
+  report razer-laptop 3 tmux
   STUB_CLIENTS="$(ago 180)\n" run "$SH"
-  assert_output 'here 3 cachyos-rog:tmux'
+  assert_output 'here 3 razer-laptop:tmux'
 }
 
 @test "a headless machine with no client reads the human from the store alone" {
-  report cachyos-rog 1 desktop
+  report razer-laptop 1 desktop
   STUB_PROCS=none run "$SH"
-  assert_output 'here 1 cachyos-rog:desktop'
+  assert_output 'here 1 razer-laptop:desktop'
 }
 
 @test "a published input ages like a local one: a machine that stopped publishing goes away" {
-  report cachyos-rog 45 tmux
+  report razer-laptop 45 tmux
   STUB_PROCS=none run "$SH"
-  assert_output 'away 45 cachyos-rog:tmux'
+  assert_output 'away 45 razer-laptop:tmux'
 }
 
 @test "local input newer than every file wins, and a newer file wins over it" {
   socket hub
   "$SH" desktop idle 7200
-  report cachyos-rog 20 tmux
+  report razer-laptop 20 tmux
   STUB_CLIENTS="$(ago 2)\n" run "$SH"
   assert_output 'here 2 tmux'
-  report cachyos-rog 1 desktop
+  report razer-laptop 1 desktop
   STUB_CLIENTS="$(ago 2)\n" run "$SH"
-  assert_output 'here 1 cachyos-rog:desktop'
+  assert_output 'here 1 razer-laptop:desktop'
 }
 
 # publish: store-sync is a stub that logs its call.
@@ -138,27 +138,27 @@ publish_fixture() {
 }
 
 @test "publish writes this machine's last input to the store and pushes it, then rewrites it only once it moved 5 minutes" {
-  publish_fixture cachyos-rog
+  publish_fixture razer-laptop
   socket hub
   "$SH" desktop idle 7200
   STUB_CLIENTS="$(ago 10)\n" run "$SH" publish
   assert_success
-  assert_equal "$(cat "$HOME/.agent/presence/cachyos-rog")" "$(ago 10) tmux"
+  assert_equal "$(cat "$HOME/.agent/presence/razer-laptop")" "$(ago 10) tmux"
   assert_equal "$(cat "$HOME/sync.log")" "store-sync --now --bg"
   # Four minutes later: the same source, under PUBLISH_STEP_S, so no write and no push.
   STUB_CLIENTS="$(ago 6)\n" run "$SH" publish
-  assert_equal "$(cat "$HOME/.agent/presence/cachyos-rog")" "$(ago 10) tmux"
+  assert_equal "$(cat "$HOME/.agent/presence/razer-laptop")" "$(ago 10) tmux"
   assert_equal "$(wc -l < "$HOME/sync.log")" 1
   # A changed source is written at once, and so is input 5 minutes on.
   STUB_CLIENTS="$(ago 180)\n" "$SH" desktop active
   STUB_CLIENTS="$(ago 180)\n" run "$SH" publish
-  assert_equal "$(cut -d' ' -f2 "$HOME/.agent/presence/cachyos-rog")" desktop
+  assert_equal "$(cut -d' ' -f2 "$HOME/.agent/presence/razer-laptop")" desktop
   assert_equal "$(wc -l < "$HOME/sync.log")" 2
   [ -z "$(find "$HOME/.agent/presence" -name '.*')" ] || fail "left a temp file in the store"
 }
 
 @test "publish writes nothing when a source is unread, or with no session at all" {
-  publish_fixture cachyos-rog
+  publish_fixture razer-laptop
   STUB_PROCS=hyprland run --separate-stderr "$SH" publish
   assert_success
   assert_equal "$stderr" "fleet-presence: hypridle is unreadable here, so nothing was published"

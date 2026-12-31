@@ -27,7 +27,7 @@ cmd_join() {
   # Not a clone, ahead of origin, or dirty: the remote's copy replaces it, the old one is kept, and carry_old merges
   # the old one's own writes in.
   local new="$STORE.peer-new-$stamp" clone_err
-  # The error names the clone's own last line: origin can answer and still fail the clone (cachyos-rog 2026-12-12,
+  # The error names the clone's own last line: origin can answer and still fail the clone (the ROG laptop, removed 2026-12-31, on 2026-12-12,
   # fetch-pack "invalid index-pack output"), and "origin unreachable" sent that one the wrong way (hc-2082).
   clone_err=$(net origin clone -q --single-branch -b "$BRANCH" "$url" "$new" 2>&1 | tail -n 1)
   [ -d "$new/.git" ] || { rm -rf "$new"; die "clone of $url failed${clone_err:+: $clone_err}"; }
@@ -55,7 +55,7 @@ cmd_join() {
 # files) into the new clone, on the base the two share, as a sync would have merged them. Left out first: a path
 # the old tree holds that the new tip lacks and that the tip's history deleted, and in a *.jsonl the old side
 # changed, a row the tip's history removed that the tip does not hold. Copied by hand or merged on the wrong base,
-# those come back as adds. Why: cachyos-rog joined by a fresh clone on 2026-12-11, and its old store's rows and
+# those come back as adds. Why: the ROG laptop (removed 2026-12-31) joined by a fresh clone on 2026-12-11, and its old store's rows and
 # sessions/agent, deleted on origin weeks before, landed again in ~/.agent fdf2dd4b853 (ar-9342). A conflict
 # carries nothing: the writes stay in <old dir>, and the log says so.
 carry_old() {

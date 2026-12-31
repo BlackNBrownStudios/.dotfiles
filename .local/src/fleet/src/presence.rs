@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn a_host_name_is_one_file_name() {
-        assert!(host_ok("cachyos-rog") && host_ok("mac.mini_2"));
+        assert!(host_ok("razer-laptop") && host_ok("mac.mini_2"));
         assert!(!host_ok("../x") && !host_ok(".hidden") && !host_ok("") && !host_ok("a/b"));
     }
 }
