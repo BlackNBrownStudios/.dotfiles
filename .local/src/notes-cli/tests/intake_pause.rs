@@ -76,7 +76,7 @@ impl Home {
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("AGENTCTL_NAME");
         as_writer(&mut c, env);
-        c.output().unwrap()
+        fleet_base::output(&mut c).unwrap()
     }
 
     /// `ptask demo --owner agent add` of a ready row: its brief passes the agent rows' door, so only the

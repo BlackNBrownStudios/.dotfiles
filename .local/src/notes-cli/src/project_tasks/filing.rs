@@ -373,18 +373,21 @@ pub(super) fn parent_argv() -> Vec<String> {
             .map(|a| String::from_utf8_lossy(a).into_owned())
             .collect();
     }
-    std::process::Command::new("ps")
-        .args(["-o", "args=", "-p", &ppid.to_string()])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .split_whitespace()
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    fleet_base::output(std::process::Command::new("ps").args([
+        "-o",
+        "args=",
+        "-p",
+        &ppid.to_string(),
+    ]))
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// The basename of the script a parent argv runs: its first word for a script run by its own

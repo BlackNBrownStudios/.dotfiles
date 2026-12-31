@@ -15,13 +15,13 @@
 //! - `alerts-held --watches DIR --now T [--keep]`: the check(alert) row keys a triage pass may not close yet,
 //!   a lone `*` for all of them (settle.rs); exits 1 when it cannot tell.
 //! - `watch-cleared --watch N --now T`: exits 0 when the row of watch N may close this pass, 1 when it stays (settle.rs).
-//! - `watch-keys STATE`, `triage-alerts`, `alert-trip KEY`, `runner-verdicts STATE_DIR` and
+//! - `watch-keys STATE`, `runner-verdicts STATE_DIR` and
 //!   `failed-units` (exits 1 when systemctl cannot list them).
 //! - `ci-moved`: the moved-repo map of the PR ledger.
 
 pub(super) mod gather;
 mod hold;
-pub(super) mod live;
+pub(crate) mod live;
 mod settle;
 
 use super::io;
@@ -42,7 +42,7 @@ pub(super) fn state() -> PathBuf {
     PathBuf::from(set("TRIAGE_WATCH_STATE"))
 }
 
-const OPS: [&str; 16] = [
+const OPS: [&str; 14] = [
     "triage-rows",
     "log-lines",
     "log-rows",
@@ -52,10 +52,8 @@ const OPS: [&str; 16] = [
     "hold-reds",
     "reds-live",
     "watch-keys",
-    "triage-alerts",
     "alerts-held",
     "watch-cleared",
-    "alert-trip",
     "runner-verdicts",
     "failed-units",
     "ci-moved",
@@ -130,7 +128,6 @@ fn run_live(c: &Call) -> Result<i32, String> {
             let state = c.word(0, "a watch state")?;
             shown(&live::watch_reds()?.keys(state))
         }
-        "triage-alerts" => shown(&live::alerts()),
         "alerts-held" => shown(&settle::alerts_held(
             fleet_base::call::need(c, "--watches")?,
             fleet_base::call::whole(c, "--now")?,
@@ -140,11 +137,6 @@ fn run_live(c: &Call) -> Result<i32, String> {
             fleet_base::call::need(c, "--watch")?,
             fleet_base::call::whole(c, "--now")?,
         )?,
-        "alert-trip" => shown(
-            &live::alert_trip(c.word(0, "a row key")?)
-                .map(|t| format!("{t}\n"))
-                .unwrap_or_default(),
-        ),
         "runner-verdicts" => shown(&live::runner_verdicts(std::path::Path::new(
             c.word(0, "a state dir")?,
         ))),

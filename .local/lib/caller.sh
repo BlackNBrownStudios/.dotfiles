@@ -32,12 +32,6 @@ caller_load() {
   [ -n "${CALLER_KIND:-}" ] || CALLER_KIND=unknown
 }
 
-# caller_kind -> the kind, on stdout.
-caller_kind() { caller_load; printf '%s\n' "$CALLER_KIND"; }
-
-# caller_is <kind>... -> the caller is one of these kinds.
-caller_is() { caller_load; local k; for k in "$@"; do [ "$CALLER_KIND" = "$k" ] && return 0; done; return 1; }
-
 # caller_headless -> a headless Claude run (`claude -p`): no human sits at it, with or without a queue item.
 caller_headless() { caller_load; [ "$CALLER_HEADLESS" = true ]; }
 

@@ -204,12 +204,13 @@ mod tests {
         std::fs::create_dir_all(&live).unwrap();
         // A stand-in run: its cmdline names run-bats.sh, and it blocks on stdin until dropped.
         // Its first line says bash has exec'd: before that, its cmdline is still this binary's.
-        let mut run = std::process::Command::new("bash")
-            .args(["-c", "echo up; read -r _", "run-bats.sh"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut run = fleet_base::spawn(
+            std::process::Command::new("bash")
+                .args(["-c", "echo up; read -r _", "run-bats.sh"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped()),
+        )
+        .unwrap();
         let mut up = String::new();
         std::io::BufRead::read_line(
             &mut std::io::BufReader::new(run.stdout.as_mut().unwrap()),

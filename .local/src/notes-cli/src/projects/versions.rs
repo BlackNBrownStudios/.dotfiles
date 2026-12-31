@@ -23,6 +23,10 @@ pub fn archive(p: &Profile, log: &Logger, name: &str) -> Result<()> {
         bail!("'{name}' is already archived at {}", dest.display());
     }
     let index = read_index(p)?; // before the move: an unreadable index stops it untouched
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the project dir into archived/"
+    )]
     fs::rename(&src, &dest)?;
     move_lane(p, index, "Current", "Archived", name, &front_page(&dest))?;
     log.info("projects", &format!("archived {name}"));
@@ -51,6 +55,10 @@ pub fn restore(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     }
     let index = read_index(p)?; // before the move: an unreadable index stops it untouched
     fs::create_dir_all(cur_root)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the project dir back into current/"
+    )]
     fs::rename(&src, &dest)?;
     move_lane(p, index, "Archived", "Current", name, &front_page(&dest))?;
     log.info("projects", &format!("restored {name}"));
@@ -94,6 +102,10 @@ pub(super) fn read_index(p: &Profile) -> Result<Option<(PathBuf, String)>> {
 /// [`move_to_profile`] with the profile lookup injected, so the refusals are testable
 /// without a config file. Every check runs before the first write: a refused move leaves
 /// both trees and both indexes exactly as they were.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: the project dir to its new lane's root"
+)]
 pub(super) fn move_with(
     src: &Profile,
     log: &Logger,
