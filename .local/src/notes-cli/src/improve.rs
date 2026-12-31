@@ -56,6 +56,10 @@ const HEALTH_EXIT: i32 = 3;
 /// needed; ar-7912); the human wants all of it done, so it never goes to
 /// `improvements.md` (2026-11-24: 100 such rows were moved there and restored by hand). A false
 /// positive keeps one row on the board; a false negative loses the work, so the lists lean wide.
+/// What [`health`] calls a missing test: test work, which the intake gate refuses from an agent
+/// whatever it names ([`kind_work`]).
+const ADDS_TEST: &str = "adds a test for shipped behaviour";
+
 fn health(text: &str) -> Option<&'static str> {
     // Phrases of whole words, a plural counting as the word (`test` is `tests`): `to standardize`
     // and `testimonial` are no stage criterion and no test.
@@ -97,7 +101,7 @@ fn health(text: &str) -> Option<&'static str> {
         return Some("closes a stage-standard criterion");
     }
     if TEST.iter().any(|p| has(p)) {
-        return Some("adds a test for shipped behaviour");
+        return Some(ADDS_TEST);
     }
     // A measured number is a digit run with a unit (`40s`, `200ms`, `12%`, `14 min`), not a bare
     // count, a date, or the digits in an id such as `ar-5401` or a `#c1124` tag.
@@ -136,6 +140,13 @@ fn after_deploy(text: &str) -> Option<&'static str> {
         .unwrap_or(&low)
         .starts_with("check(deploy):")
         .then_some("checks a merged change once it is live")
+}
+
+/// Whether `text` is owed work of a pull request: the step a merged PR left for after its deploy
+/// ([`after_deploy`]) or the landing of a named PR ([`land_pr`]). It is no agent's new work, so the
+/// intake kind check passes it (`gate::kind_refusal`), a `check(deploy):` step included.
+pub(crate) fn owed(text: &str) -> bool {
+    after_deploy(text).or_else(|| land_pr(text)).is_some()
 }
 
 /// Why `text` asks to land a named pull request (`land PR #42`, `fix(x): land o/r#42 ...`), or
@@ -437,15 +448,40 @@ fn alarm_row(text: &str) -> bool {
         .is_some_and(|w| ["check(alert):", "check(watch):"].contains(&w))
 }
 
+/// Whether `text`, a line or a row, is CI, test, build, deploy or marketing work, which the intake
+/// gate refuses from an agent whatever it names (`gate::kind_refusal`): by the gate's own words
+/// ([`crate::gate::human_only`]), or as a line triage would title `test(...)` or `ci(...)`: a
+/// missing test, or a measured fault of `ci`. Such a line is never board work, so this list keeps
+/// the line the gate refused; owed work of a PR ([`owed`]) is not such a line.
+fn kind_work(text: &str) -> bool {
+    if owed(text) {
+        return false;
+    }
+    let health = health_of(text);
+    crate::gate::human_only(None, text).is_some()
+        || health == Some(ADDS_TEST)
+        || (health.is_some()
+            && own_words(&one_line(text))
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|w| w == "ci"))
+}
+
 /// Why `text` belongs on the board and never in `improvements.md`: what the intake gate admits by
 /// its admission row, so a line the gate refuses is always kept here (`gate::refusal`). Health work
 /// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
 /// (`gate::evidenced`; ar-9020), or a verify gap while `notes-gate-verify-gap` is
 /// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
 /// A verify gap shelved leaves its epic landed with its verify spent (ar-6520). CI, test, build,
-/// deploy and marketing work never is ([`crate::gate::human_only`]).
+/// deploy and marketing work never is ([`kind_work`]).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
-    if crate::gate::human_only(None, text).is_some() {
+    // A verify gap passes the kind check too (gate::pass_admits), so it is read first.
+    if std::iter::once(text)
+        .chain(line)
+        .any(|t| crate::gate::verify_gap_of(p, t, text))
+    {
+        return Ok(Some("a gap a verify pass found in its epic"));
+    }
+    if kind_work(text) {
         return Ok(None);
     }
     if let Some(why) = admission::exempt(admission::GATE_HEALTH)
@@ -459,10 +495,7 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'st
             return Ok(Some("its #why/ reason is urgent or high"));
         }
     }
-    Ok(std::iter::once(text)
-        .chain(line)
-        .any(|t| crate::gate::verify_gap_of(p, t, text))
-        .then_some("a gap a verify pass found in its epic"))
+    Ok(None)
 }
 
 /// Whether `text` names a plan file: a `plans` directory inside a hidden one, as every plan store is
@@ -972,6 +1005,10 @@ mod tests {
             save(&p, &log, "demo", None, gap, None).unwrap(),
             HEALTH_EXIT
         );
+        // A gap that is test work too: the gate admits it as a verify gap, so it is board work.
+        let tested =
+            "test(views): no test covers the tab filter #of/ar-4819 #agent #from/verify-ar-4819-2";
+        assert!(board_work(&p, tested, None).unwrap().is_some(), "{tested}");
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
         assert!(!f.exists(), "a refusal writes nothing");
         // NEGATIVE CONTROLS: a verify pass's follow-up under no epic it verifies (the gate refuses

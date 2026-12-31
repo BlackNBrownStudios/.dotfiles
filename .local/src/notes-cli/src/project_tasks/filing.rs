@@ -479,14 +479,15 @@ pub(super) fn intake_refusal(
     if lane != Lane::Agent {
         return Ok(None);
     }
-    // The kind check first, which no pass lifts (gate::kind_refusal); dispatch's verify row and
-    // shepherd's shared-red row are their runners' alone and skip both.
+    // The kind check first (gate::kind_refusal), then the evidence gate; a plan phase's pass and a
+    // verify gap lift both. Dispatch's verify row and shepherd's shared-red row are their runners'
+    // alone and skip both.
     let gate = if writer.gated() && !writer.verifies_epic(row) && !writer.files_shared_red(row) {
-        match crate::gate::kind_refusal(canon, row, want) {
+        let why = match crate::gate::kind_refusal(canon, row, want) {
             Some(why) => Some(why),
-            None => crate::gate::refusal(canon, row, want)?
-                .filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row)),
-        }
+            None => crate::gate::refusal(canon, row, want)?,
+        };
+        why.filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row))
     } else {
         None
     };
@@ -537,15 +538,16 @@ pub(super) fn followup_refusal(
             continue;
         }
         // CI, test, build, deploy or marketing work, in the row or in the session's own line, is
-        // refused whatever the gate below would admit: health work and a pass lift nothing here.
-        if let Some(why) = crate::gate::kind_refusal(&canon, row, how.want)
+        // refused whatever reason it gives: health work lifts it no more than a critical `#why/`.
+        // A plan phase's pass and a verify pass's gap under its epic lift both checks
+        // (gate::pass_admits); a paused board holds both.
+        let why = match crate::gate::kind_refusal(&canon, row, how.want)
             .or_else(|| crate::gate::kind_refusal(&canon, &line.text, how.want))
         {
-            return Ok(Some(why));
-        }
-        // A plan phase's pass and a verify pass's gap under its epic pass the gate
-        // (gate::pass_admits); a paused board holds both.
-        if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !health) {
+            Some(why) => Some(why),
+            None => crate::gate::refusal(&canon, row, how.want)?.filter(|_| !health),
+        };
+        if let Some(why) = why {
             if !crate::gate::pass_admits(p, from.as_deref(), row) {
                 return Ok(Some(why));
             }

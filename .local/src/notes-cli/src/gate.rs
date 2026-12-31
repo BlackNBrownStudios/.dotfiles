@@ -23,8 +23,9 @@
 //!
 //! The kind check ([`kind_refusal`]) comes first on both doors: an agent's CI, test, build, deploy
 //! or marketing row is refused whatever reason it gives (the human, 2026-12-31), passing only the
-//! person's want, a carried origin (a plan's phases, a story row), dispatch's verify row of a landed
-//! epic and shepherd's one row for a test red on several branches at once (`notes-gate-shared-red`).
+//! person's want, a carried origin (a plan's phases, a story row), a plan phase's pass or verify gap
+//! ([`pass_admits`]), dispatch's verify row of a landed epic and shepherd's one row for a test red
+//! on several branches at once (`notes-gate-shared-red`).
 //!
 //! The per-project pause (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is a separate check ([`pause_refusal`]): a paused board takes no new agent row, gated
@@ -113,9 +114,9 @@ fn refusal_in(
 
 /// The work an agent may not start on its own, whatever reason it gives (the human, 2026-12-31: "ci
 /// work should be blocked from getting in on the agent system"): each kind, the words that name it
-/// as a row's type or scope only (`build:`, `fix(deploy):`, where the bare word is too common: "the
-/// api key is printed in the deploy output" is a security fault), and the words or phrases that name
-/// it anywhere in its own words (`ci`, `flaky`, `demo build`).
+/// as a row's type, scope or bare topic tag only (`test:`, `fix(ci):`, `#deploy`, where the bare word
+/// is too common: "the api key is printed in the deploy output" is a security fault, "the e2e probe
+/// shows 502" an outage), and the words or phrases that name it anywhere (`flaky`, `demo build`).
 struct Kind {
     name: &'static str,
     heads: &'static [&'static str],
@@ -125,9 +126,8 @@ struct Kind {
 const KINDS: [Kind; 5] = [
     Kind {
         name: "CI",
-        heads: &["cd", "workflow", "workflows"],
+        heads: &["ci", "cd", "workflow", "workflows", "actions"],
         words: &[
-            "ci",
             "flaky",
             "flake",
             "flakes",
@@ -136,19 +136,21 @@ const KINDS: [Kind; 5] = [
             "quarantined",
             "github actions",
             "merge queue",
+            "ci job",
+            "ci run",
+            "ci time",
         ],
     },
     Kind {
         name: "test",
-        heads: &[],
+        heads: &["test", "tests", "testing", "bats", "e2e", "coverage"],
         words: &[
-            "test",
-            "tests",
-            "testing",
             "untested",
-            "bats",
             "coverage",
-            "e2e",
+            "regression test",
+            "missing test",
+            "no test",
+            "add a test",
             "playtest suite",
         ],
     },
@@ -218,18 +220,23 @@ pub(crate) fn human_only(project: Option<&str>, row: &str) -> Option<&'static st
         .split_whitespace()
         .filter(|w| !(w.starts_with('#') && w.contains(['/', ':'])))
         .collect();
-    // The `type(scope):` head, its scope split on `,` and `/`: `fix(ci,build):`.
+    // The `type(scope):` head, its scope split on `,` and `/` (`fix(ci,build):`), and each bare
+    // topic tag (`#ci`): the words that say what the row is about.
     let heads: Vec<&str> = own
-        .first()
+        .iter()
+        .find(|w| !w.starts_with('#'))
         .filter(|w| w.ends_with(':'))
         .map(|w| {
             w.trim_end_matches(':')
                 .trim_end_matches('!')
                 .split(|c: char| matches!(c, '(' | ')' | ',' | '/'))
                 .filter(|h| !h.is_empty())
-                .collect()
+                .collect::<Vec<_>>()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .chain(own.iter().filter_map(|w| w.strip_prefix('#')))
+        .collect();
     let words: Vec<&str> = own
         .iter()
         .flat_map(|w| w.split(|c: char| !c.is_ascii_alphanumeric()))
@@ -276,9 +283,10 @@ pub(crate) fn shared_red_line(line: &str, row: &str, filer: &str) -> bool {
 
 /// Why an agent's `row` may not enter `project`'s board because it is CI, test, build, deploy or
 /// marketing work ([`human_only`]), or None. It comes before the evidence gate on both doors, and
-/// nothing that gate admits by (a critical reason, an epic, health work, a plan phase's pass) lifts
-/// it: only the person's `--want` on a human channel, here, and what a door lifts before it (a
-/// carried origin, dispatch's verify row of a landed epic, shepherd's shared-red row). It carries
+/// nothing that gate admits by (a critical reason, an epic, health work) lifts it: only the person's
+/// `--want` on a human channel, here, and what a door lifts (a carried origin, a plan phase's pass
+/// or a verify gap under its epic by [`pass_admits`], dispatch's verify row of a landed epic,
+/// shepherd's shared-red row): the plans the person approved. It carries
 /// [`GATE_MARK`], so inbox-triage keeps the line as an improvement like any gate refusal.
 pub(crate) fn kind_refusal(project: &str, row: &str, want: Option<&str>) -> Option<String> {
     if !crate::config::gated_in(&crate::config::intake_gated(), project) {
@@ -288,7 +296,8 @@ pub(crate) fn kind_refusal(project: &str, row: &str, want: Option<&str>) -> Opti
 }
 
 fn kind_refusal_in(t: &Table, project: &str, row: &str, want: Option<&str>) -> Option<String> {
-    if asked(t, admission::GATE_WANT, want) {
+    // A merged PR's after-deploy step and the landing of a named PR are owed work, no new idea.
+    if asked(t, admission::GATE_WANT, want) || crate::improve::owed(row) {
         return None;
     }
     human_only(Some(project), row).map(|kind| {
@@ -534,7 +543,7 @@ mod tests {
             ("fix(ui): the merge queue drops a PR", "CI"),
             ("test(parser): quoted heredoc lines", "test"),
             ("fix(ui): no coverage for the pause menu", "test"),
-            ("fix(ui): the menu e2e times out", "test"),
+            ("e2e(menu): the resume path", "test"),
             ("fix(build): the linker runs out of memory", "build"),
             ("perf(ui): cut the build time of the menu", "build"),
             ("fix(api): the nightly build fails", "build"),
@@ -545,6 +554,7 @@ mod tests {
             ("feat(ui): a trailer for the lobby", "marketing"),
             ("chore: draft the newsletter", "marketing"),
             ("fix(ui): menu colours #ci", "CI"),
+            ("#agent #from/ab12 fix(ci): the lint job", "CI"),
         ] {
             assert_eq!(human_only(None, row), Some(kind), "{row}");
         }
@@ -559,6 +569,9 @@ mod tests {
             "fix(notes): the intake gate refuses a fault",
             "fix(api): the export times out #size/s #why/runtime-fault",
             "feat(ui): the latest score",
+            "fix(hub): board is down, e2e probe shows 502 #urgent #why/outage",
+            "fix(security): key leaks into test fixtures",
+            "fix(api): export times out, found while landing, CI green",
         ] {
             assert_eq!(human_only(None, row), None, "{row}");
         }
@@ -591,6 +604,13 @@ mod tests {
             ),
             None
         );
+        // Owed work of a PR passes: its after-deploy step and its landing.
+        for owed in [
+            "- [ ] check(deploy): notes doctor (left by o/r#42 merge abc1234) #high",
+            "chore(ci): land o/r#42 #high",
+        ] {
+            assert_eq!(kind_refusal_in(&t, "scratch", owed, None), None, "{owed}");
+        }
         // With the want row gone from the table, no --want lifts it.
         let bare = Table::default();
         assert!(kind_refusal_in(&bare, "scratch", "fix(ci): x", Some("human")).is_some());
