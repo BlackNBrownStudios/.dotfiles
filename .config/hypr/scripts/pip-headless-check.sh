@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# pip-headless-check.sh [config-dir]: press the picture-in-picture chord (Super+Shift+P) on a
-# floating, maximized stand-in window in a throwaway Hyprland that shows on no screen, then switch
-# workspace with Super+2, and print `hyprctl clients` for the window before and after. After the
-# chord and again after the switch, the stand-in asks X11 for the full screen, as World of Warcraft
-# does each time it gains focus. Exit 0 when it stays pinned 640x360 in the top-right corner
-# throughout. The stand-in is an X11 window with the game's class and title, so the config's
-# window rules apply to it as to the game; a Wayland one cannot send that request (ar-12071).
+# pip-headless-check.sh [config-dir]: how games open and what the picture-in-picture chord
+# (Super+Shift+P) does to one, in a throwaway Hyprland that shows on no screen. X11 stand-ins take
+# the class and title of the Battle.net launcher and of World of Warcraft, so the config's window
+# rules apply to them; WoW's asks to float and to be maximized as it opens, and for the whole
+# screen by X11 request whenever told to, as the game does on focus (ar-12071). Exit 0 when:
+#   - the game opens as a tab in the launcher's stack, tiled, not maximized
+#   - the chord pins the game alone, 640x360 top right, and the launcher keeps its place and size
+#   - it stays pinned through its own requests, a config reload and a switch to workspace 2
+#   - the chord pressed there with another window focused puts the game back as it was, and goes there
+#   - with nothing else open, the chord twice gives the game its full size back, in Hyprland and in X11
 #
 # Hyprland 0.57 needs a DRM node (aquamarine builds its allocator on one), and nesting fails on
 # weston 16 and cage 0.3 (both offer xdg_wm_base 5, its Wayland backend asks for 6). So it runs on
@@ -15,15 +18,16 @@
 # the desktop's session. It loads only look-and-feel, rules and keybindings from config-dir
 # (default: the checkout this script is in), never autostart. Each bind's action is recorded as it is made, so
 # `hyprctl eval` runs the exact closure the chord runs; a real key press is not driven.
-# Needs Hyprland with XWayland, bwrap, kitty (the stand-in), xdotool and jq.
+# Needs Hyprland with XWayland, bwrap, python-xlib (the stand-ins), xdotool and jq.
 set -euo pipefail
 
 # Default: the config this script sits in, so a worktree's copy tests the worktree's binds.
 conf=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 [[ -f $conf/conf/keybindings.lua ]] || { echo "pip-headless-check: no conf/keybindings.lua under $conf" >&2; exit 2; }
-for bin in Hyprland hyprctl bwrap kitty xdotool jq; do
+for bin in Hyprland hyprctl bwrap python3 xdotool jq; do
   command -v "$bin" >/dev/null || { echo "pip-headless-check: $bin not on PATH" >&2; exit 2; }
 done
+python3 -c 'import Xlib' 2>/dev/null || { echo "pip-headless-check: python-xlib is missing" >&2; exit 2; }
 
 # A card with any connector "connected" drives a screen of the desktop: never use it.
 dark_card() {
@@ -43,13 +47,13 @@ fi
 
 run=$(mktemp -d "${TMPDIR:-/tmp}/pip-check.XXXXXX")
 mkdir -m 700 "$run/rt" "$run/cfg"
-hypr_pid='' inner_pid='' kitty_pid=''
+hypr_pid='' inner_pid='' x11_pids=()
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
   local pid
   # Killing bwrap leaves the Hyprland inside running, so it is killed by its own pid first.
   [[ -n $inner_pid ]] && kill "$inner_pid" 2>/dev/null || true
-  for pid in "$kitty_pid" "$hypr_pid"; do
+  for pid in "${x11_pids[@]}" "$hypr_pid"; do
     [[ -n $pid ]] && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; } || true
   done
   rm -rf "$run"
@@ -112,68 +116,128 @@ until_ok sh -c "hyprctl --instance 0 eval 'local f = assert(io.open(\"$run/displ
 export DISPLAY
 DISPLAY=$(<"$run/display")
 
-# The stand-in has the game's class and title under XWayland, as WoW has under Proton.
-CLASS=steam_app_0 TITLE='World of Warcraft'
-kitty --class "$CLASS" --title "$TITLE" -o linux_display_server=x11 sh -c 'sleep 600' >"$run/kitty.log" 2>&1 &
-kitty_pid=$!
-until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'any(.[]; .class == \"$CLASS\" and .xwayland)'"
-until_ok xdotool search --classname "^$CLASS\$"
-xid=$(xdotool search --classname "^$CLASS\$")
-xid=${xid%%$'\n'*}
-
-client() { hc -j clients | jq -c --arg c "$CLASS" '.[] | select(.class == $c) | {floating, fullscreen, pinned, at, size, workspace: .workspace.id}'; }
-ev() { hc eval "$1" >/dev/null; }
-# ask_full N: the stand-in asks for the whole screen at 0,0 with an X11 configure request, as the
-# game does on focus. xdotool cannot wait for a request Hyprland refuses, so a title change sent
-# after it marks the end: Hyprland reads X events in order, so once it shows the new title it has
-# answered the request.
-ask_full() {
-  xdotool windowmove "$xid" 0 0 windowsize "$xid" 1920 1080 set_window --name "$TITLE $1" "$xid"
-  until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'any(.[]; .title == \"$TITLE $1\")'"
+# x11_window CLASS TITLE [game]: an X11 stand-in; "game" adds what WoW does as it opens, a fixed
+# size (Hyprland floats those) and a maximize request.
+cat >"$run/x11.py" <<'EOF'
+import sys
+from Xlib import X, Xatom, Xutil, display
+cls, title, game = sys.argv[1], sys.argv[2], "game" in sys.argv[3:]
+d = display.Display()
+w = d.screen().root.create_window(0, 0, 800, 450, 0, X.CopyFromParent, background_pixel=0x336699, event_mask=X.StructureNotifyMask)
+w.set_wm_class(cls, cls)
+w.set_wm_name(title)
+w.set_wm_hints(flags=Xutil.InputHint | Xutil.StateHint, input=1, initial_state=Xutil.NormalState)
+if game:
+    w.set_wm_normal_hints(flags=Xutil.PMinSize | Xutil.PMaxSize, min_width=800, min_height=450, max_width=800, max_height=450)
+    state = [d.intern_atom("_NET_WM_STATE_MAXIMIZED_" + a) for a in ("VERT", "HORZ")]
+    w.change_property(d.intern_atom("_NET_WM_STATE"), Xatom.ATOM, 32, state)
+w.map()
+while d.next_event().type != X.MapNotify:
+    pass
+if game:
+    from Xlib.protocol import event
+    msg = event.ClientMessage(window=w, client_type=d.intern_atom("_NET_WM_STATE"), data=(32, [1, *state, 1, 0]))
+    d.screen().root.send_event(msg, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+    w.set_wm_normal_hints(flags=0)
+d.flush()
+while True:
+    d.next_event()
+EOF
+GAME='World of Warcraft'
+x11_window() {
+  python3 -I "$run/x11.py" "$@" >>"$run/x11.log" 2>&1 &
+  x11_pids+=($!)
+  until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'any(.[]; .initialTitle == \"$2\")'"
 }
 
-# Put the stand-in in World of Warcraft's state: floating and maximized (fullscreen 1).
-ev 'hl.dispatch(hl.dsp.window.float({ action = "enable" }))'
-ev 'hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 1, client = 0 }))'
+window() { # <initial title>
+  hc -j clients | jq -c --arg t "$1" '.[] | select(.initialTitle == $t)
+    | {floating, fullscreen, pinned, at, size, workspace: .workspace.id, stack: (.grouped | length), focused: (.focusHistoryID == 0)}'
+}
+# A failed eval prints its Lua error and still exits 0.
+ev() { local out; out=$(hc eval "$1"); [[ $out == ok ]] || { echo "pip-headless-check: eval: $out" >&2; exit 1; }; }
+press() { ev "PRESS(\"$1\")"; }
+# settle N: Hyprland reads one client's X events in order, so once it shows the title set last it
+# has answered everything the stand-in asked before.
+settle() {
+  xdotool set_window --name "$GAME $1" "$xid"
+  until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'any(.[]; .title == \"$GAME $1\")'"
+}
+ask_full() { xdotool windowmove "$xid" 0 0 windowsize "$xid" 1920 1080; settle "$1"; }
+# The size X11 holds for the game, which is the size the game draws at.
+x11_size() { xdotool getwindowgeometry --shell "$xid" | jq -Rnc '[inputs | capture("^(?<k>WIDTH|HEIGHT)=(?<v>.*)") | .v | tonumber]'; }
+
+snap='{}'
+note() { # <name> <json>: print it and keep it for the checks
+  printf '%-22s %s\n' "$1:" "$2"
+  snap=$(jq -c --arg k "$1" --argjson v "$2" '.[$k] = $v' <<<"$snap")  # bounded: one window's row from window()
+}
+
 echo "config errors: ${errors:-none}"
-echo "stand-in:      $(client)"
-# Control: Hyprland refuses a bare pin on a maximized window, as it did on the game.
-ev 'hl.dispatch(hl.dsp.window.pin({ action = "enable" }))'
-control=$(client)
-echo "bare pin:      $control"
-ev 'PRESS("SUPER + SHIFT + P")'
-before=$(client)
-echo "after chord:   $before"
+press "SUPER + 2"
+x11_window other Other
+x11_window steam_app_0 Battle.net
+note launcher_alone "$(window Battle.net)"
+press "SUPER + 2"
+x11_window steam_app_0 "$GAME" game
+xid=$(xdotool search --name "^$GAME\$")
+xid=${xid%%$'\n'*}
+settle open
+note opened "$(window "$GAME")"
+
+press "SUPER + SHIFT + P"
+note pinned "$(window "$GAME")"
+note launcher_pinned "$(window Battle.net)"
 ask_full 1
-before_ask=$(client)
-echo "after request: $before_ask"
-ws_before=$(hc -j activeworkspace | jq '.id')
-ev 'PRESS("SUPER + 2")'
-after=$(client)
-ws_after=$(hc -j activeworkspace | jq '.id')
-echo "workspace:     $ws_before -> $ws_after"
-echo "after switch:  $after"
+note pinned_asked "$(window "$GAME")"
+hc reload >/dev/null
+press "SUPER + 2"
 ask_full 2
-after_ask=$(client)
-echo "after request: $after_ask"
+note pinned_on_2 "$(window "$GAME")"
+# Hyprland refocuses what is under the pointer when it refuses a request, so the focus is set last.
+ev 'hl.dispatch(hl.dsp.focus({ window = "title:^Other$" }))'
+note other "$(window Other)"
+press "SUPER + SHIFT + P"
+settle back
+note back "$(window "$GAME")"
+note back_x11 "$(x11_size)"
+note workspace "$(hc -j activeworkspace | jq .id)"
+note other_after "$(window Other)"
+
+# Nothing else on the workspace.
+kill "${x11_pids[1]}"
+until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'all(.[]; .initialTitle != \"Battle.net\")'"
+note alone "$(window "$GAME")"
+press "SUPER + SHIFT + P"
+press "SUPER + SHIFT + P"
+settle alone
+note alone_back "$(window "$GAME")"
+note alone_x11 "$(x11_size)"
 
 # hyprctl reports at and size in layout units, the monitor in pixels: divide by its scale.
-mon=$(hc -j monitors | jq -c '.[0] | {x, y, scale, width: (.width / .scale), height: (.height / .scale)}')
-echo "monitor:       $mon"
-# Each check prints its name when it fails. A corner gap is 0 to 50 layout units from the
-# right and top edges, so a window pushed off screen fails too.
-fails=$(printf '{"control":%s,"before":%s,"before_ask":%s,"after":%s,"after_ask":%s,"mon":%s,"ws":[%s,%s]}' \
-  "$control" "$before" "$before_ask" "$after" "$after_ask" "$mon" "$ws_before" "$ws_after" | jq -r '
-  def corner(c): (.mon.x + .mon.width - c.at[0] - c.size[0]) as $r | (c.at[1] - .mon.y) as $t
-    | c.pinned and c.floating and c.fullscreen == 0 and c.size == [640, 360]
-      and $r >= 0 and $r <= 50 and $t >= 0 and $t <= 50;
-  [ (if .control.pinned == false and .control.fullscreen == 1 then empty else "control: the stand-in is not in the game state" end),
-    (if .ws[0] != .ws[1] and .ws[1] == 2 then empty else "the workspace did not switch to 2" end),
-    (if .after.workspace == .ws[1] then empty else "the window did not follow the switch" end),
-    (if corner(.before) then empty else "not pinned in the corner after the chord" end),
-    (if corner(.before_ask) then empty else "resized by its own request after the chord" end),
-    (if corner(.after) then empty else "not pinned in the corner after the switch" end),
-    (if corner(.after_ask) then empty else "resized by its own request after the switch" end) ] | .[]')
-if [[ -z $fails ]]; then echo "PASS: pinned 640x360 in the top-right corner before and after the switch, through its own resize requests"; exit 0; fi
-echo "FAIL: $fails"
+note monitor "$(hc -j monitors | jq -c '.[0] | {x, y, scale, width: (.width / .scale), height: (.height / .scale)}')"
+# Each check prints its name when it fails. A corner gap is 0 to 50 layout units from the right and
+# top edges, so a window pushed off screen fails too.
+fails=$(jq -r '
+  .monitor as $m
+  | def corner: ($m.x + $m.width - .at[0] - .size[0]) as $r | (.at[1] - $m.y) as $t
+      | .pinned and .floating and .fullscreen == 0 and .stack == 0 and .size == [640, 360]
+        and $r >= 0 and $r <= 50 and $t >= 0 and $t <= 50;
+  def check(ok; name): if ok then empty else name end;
+  [ check(.opened | .workspace == 10 and .stack == 2 and (.floating or .fullscreen != 0 | not); "the game did not open as a tab of the stack"),
+    check(.opened.at == .launcher_alone.at and .opened.size == .launcher_alone.size; "the stack changed size when the game opened"),
+    check(.pinned | corner; "not pinned in the corner after the chord"),
+    check(.launcher_pinned | .floating == false and .workspace == 10; "the chord moved the launcher too"),
+    check(.launcher_pinned.size == .launcher_alone.size; "the chord resized the launcher"),
+    check(.pinned_asked | corner; "resized by its own request after the chord"),
+    check(.pinned_on_2 | corner and .workspace == 2; "not pinned in the corner on workspace 2"),
+    check(.other.focused; "the other window did not have the focus on 2"),
+    check(.back == .opened; "not put back as it was"),
+    check(.back_x11 == .back.size; "X11 does not hold the size Hyprland gave the game"),
+    check(.workspace == 10; "the chord did not go back to workspace 10"),
+    check(.other_after.pinned == false and .other_after.size == .other.size; "the chord changed the focused window"),
+    check(.alone_back == .alone and .alone.pinned == false; "alone, not put back at full size"),
+    check(.alone_x11 == .alone.size; "alone, X11 does not hold the full size") ] | .[]' <<<"$snap")
+if [[ -z $fails ]]; then echo "PASS: the game opens in the stack, and the chord pins it alone and puts it back"; exit 0; fi
+printf 'FAIL: %s\n' "$fails"
 exit 1

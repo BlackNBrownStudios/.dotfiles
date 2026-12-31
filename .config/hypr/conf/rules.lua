@@ -1,4 +1,6 @@
 -- Window rules. match fields are regexes; each rule is named so `hyprctl` errors point here.
+local stack = require("conf.stack")
+
 local function rule(name, match, effects)
     effects.name  = name
     effects.match = match
@@ -40,11 +42,19 @@ rule("remote-screen-opaque", { class = "^([Rr]ustdesk|com\\.freerdp\\.client\\.s
 rule("steam-ws9",       { class = "^(steam)$", float = false }, { workspace = "9" })
 rule("steam-game-ws10", { class = "^(steam_app_.+)$" },         { workspace = "10" })
 rule("game-ws10",       { content = "game" },                   { workspace = "10" })
--- A pinned WoW (Super+Shift+P) asks X11 for its old full size each time it gains focus, and
--- Hyprland grants that to any floating X11 window; suppressing the request keeps it 640x360.
--- Only the game window: Battle.net's popups share the class and place themselves this way.
-rule("wow-keeps-size", { class = "^(steam_app_.+)$", initial_title = "^(World of Warcraft)$" },
-    { suppress_event = "x11configurerequest" })
+-- Games open as tabs of one stack, never over what is there: a game's own maximize and fullscreen
+-- requests are ignored, and Super+F still works. Popups float, so they match neither rule.
+rule("steam-game-stack", { class = "^(steam_app_.+)$", float = false },
+    { group = "set", suppress_event = "maximize fullscreen" })
+-- WoW would open floating. It also asks X11 for its old full size each time it gains focus, and
+-- Hyprland grants that to any floating X11 window, so a pinned one (Super+Shift+P) would refill
+-- the screen. Only the game window: Battle.net's popups share the class and place themselves this way.
+rule("wow-stack", { class = "^(steam_app_.+)$", initial_title = "^(World of Warcraft)$" },
+    { float = false, group = "set", suppress_event = "maximize fullscreen x11configurerequest" })
+-- Hyprland adds a new window to a stack only when that stack has the focus.
+hl.on("window.open", function(w)
+    if w and w.class:match("^steam_app_.") and not w.floating then stack.join(w) end
+end)
 
 -- The kblab panel (kblab-app): every Chromium app window of its kblab profile, app id
 -- chrome-<host>__<path>-kblab, drops into special:kblab, stacked in one group.

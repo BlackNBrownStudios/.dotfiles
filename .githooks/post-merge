@@ -78,6 +78,17 @@ if ! git diff --quiet ORIG_HEAD HEAD -- "$SKETCHYBAR" 2>/dev/null \
   sketchybar --reload || echo "post-merge: sketchybar reload failed; run it by hand" >&2
 fi
 
+# Hyprland reloads as the pull writes a config file, before dotfiles-autopull links a file the pull
+# added, so a `require` of a new module fails, takes the binds of the file asking for it down, and is
+# not retried. So the new file is linked here and the config loaded once more. No Hyprland, no reload.
+HYPR=".config/hypr"
+if [ -n "$(git diff --no-renames --diff-filter=A --name-only ORIG_HEAD HEAD -- "$HYPR" 2>/dev/null)" ] \
+  && command -v hyprctl >/dev/null && hyprctl --instance 0 version >/dev/null 2>&1; then
+  echo "post-merge: $HYPR gained a file, linking it and reloading Hyprland"
+  { env -u GIT_DIR .local/bin/dotfiles-deploy --apply --missing >/dev/null && hyprctl --instance 0 reload >/dev/null; } \
+    || echo "post-merge: link or reload failed; run dotfiles-deploy --apply --missing, then hyprctl reload" >&2
+fi
+
 # Codex reads a rendered copy of its hooks, not the stowed file, so a pulled hooks.json never reached it
 # until someone ran the sync: its old 600 s limit on the Stop hook would sit under the new 900 s check
 # limit in the scripts it runs, which are live at once (ar-11360).

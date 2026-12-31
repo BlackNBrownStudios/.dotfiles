@@ -1,11 +1,13 @@
--- hypr-lua-dump.lua <config-dir> <binds|registry|rules|press> [keys] [window]: load the real Hyprland Lua config under
+-- hypr-lua-dump.lua <config-dir> <binds|registry|rules|press|open> [keys] [window] [others]: load the real Hyprland Lua config under
 -- plain Lua with a stub `hl`, so tests read what it declares without a running Hyprland.
 --   binds     every hl.bind call as submap<TAB>keys<TAB>description, in call order
 --   rules     every hl.window_rule as name<TAB>match (key=value, sorted)<TAB>workspace<TAB>other
 --             effects (key=value, sorted), in call order
 --   registry  hypr_binds_json(), the registry hypr-binds reads over `hyprctl repl`
 --   press     what the global bind on [keys] dispatches, one call per line, with [window], a Lua
---             table, as the focused window
+--             table, as the focused window and [others], a list of them, as the rest; a window's
+--             group:add(w) prints as "group:add <address>"
+--   open      what opening [window] with [others] there dispatches, in the same form
 -- Any hl.* not stubbed below is a no-op that returns a value describing itself.
 local dir, mode = arg[1], arg[2]
 package.path = dir .. "/?.lua;" .. package.path
@@ -30,7 +32,8 @@ local function stub(path)
 end
 
 hl = stub("hl")
-local submap, out, rules, actions = "", {}, {}, {}
+local submap, out, rules, actions, events = "", {}, {}, {}, {}
+hl.on = function(event, fn) events[event] = fn end
 hl.dispatch = print
 hl.bind = function(keys, action, opts)
     if submap == "" then actions[keys] = action end
@@ -71,11 +74,26 @@ elseif mode == "registry" then
     print(hypr_binds_json())
 elseif mode == "rules" then
     for _, l in ipairs(rules) do print(l) end
-elseif mode == "press" then
-    local window = assert(load("return " .. (arg[4] or "nil")))()
+elseif mode == "press" or mode == "open" then
+    local function value(code) return assert(load("return " .. (code or "nil")))() end
+    local window, all = value(arg[4]), value(arg[5]) or {}
+    if window then table.insert(all, 1, window) end
+    for _, w in ipairs(all) do
+        if w.group then w.group.add = function(_, added) print("group:add " .. added.address) end end
+    end
     hl.get_active_window = function() return window end
-    assert(actions[arg[3]], "no global bind on " .. tostring(arg[3]))()
+    hl.get_windows = function(filter)
+        local hits = {}
+        for _, w in ipairs(all) do
+            local f = filter or {}
+            if (f.floating == nil or f.floating == w.floating)
+                and (f.workspace == nil or f.workspace == w.workspace.addressable_name) then hits[#hits + 1] = w end
+        end
+        return hits
+    end
+    if mode == "open" then events["window.open"](window)
+    else assert(actions[arg[3]], "no global bind on " .. tostring(arg[3]))() end
 else
-    io.stderr:write("usage: hypr-lua-dump.lua <config-dir> <binds|registry|rules|press> [keys] [window]\n")
+    io.stderr:write("usage: hypr-lua-dump.lua <config-dir> <binds|registry|rules|press|open> [keys] [window] [others]\n")
     os.exit(2)
 end
