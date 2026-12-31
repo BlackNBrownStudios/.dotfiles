@@ -78,7 +78,7 @@ pub(super) fn gatus(c: &Ctx, r: &mut Report) {
         return r.skip("CC_GATUS_URL is not set (env or ~/.config/command-center/env); cannot check app Gatus groups");
     }
     let q = format!("{url}/api/v1/endpoints/statuses?pageSize=1");
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("curl")
             .args(["-fsS", "--max-time", "10", &q])
             .stdin(Stdio::null())
@@ -109,9 +109,11 @@ pub(super) fn gatus(c: &Ctx, r: &mut Report) {
 
 /// CC_GATUS_URL from ~/.config/command-center/env, its last assignment, quotes dropped.
 pub(super) fn gatus_env() -> Option<String> {
-    let text =
-        std::fs::read_to_string(format!("{}/.config/command-center/env", crate::var("HOME")))
-            .ok()?;
+    let text = std::fs::read_to_string(format!(
+        "{}/.config/command-center/env",
+        fleet_base::var("HOME")
+    ))
+    .ok()?;
     let line = text
         .lines()
         .filter_map(|l| {

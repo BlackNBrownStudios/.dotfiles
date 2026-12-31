@@ -75,7 +75,7 @@ fn reg_of(json: &str) -> Registry {
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let out = crate::output(
+    let out = fleet_base::output(
         std::process::Command::new("git")
             .args([
                 "-c",
@@ -229,7 +229,7 @@ fn field_is_one_scalar_of_the_projects_own_entry() {
 #[test]
 fn release_version_is_the_projects_own_line_never_a_siblings() {
     use crate::release_state::version::shipped;
-    let s = crate::test_util::Scratch::new("project-release-version");
+    let s = fleet_base::test_util::Scratch::new("project-release-version");
     // (tags, project, want): each in its own checkout so no case reads another's tags
     let cases: &[(&[&str], &str, &str)] = &[
         (
@@ -313,8 +313,8 @@ const APPS: &str = r#"{"alpha": {"repo": "mono-canon", "path": "apps/alpha"},
 const ALPHA: &str = r#"{"alpha": {"repo": "mono-canon", "path": "apps/alpha"}}"#;
 
 /// A scratch monorepo with two apps and a package, and [`for_path`] at a dir under it.
-fn mono_repo(name: &str) -> (crate::test_util::Scratch, std::path::PathBuf) {
-    let s = crate::test_util::Scratch::new(name);
+fn mono_repo(name: &str) -> (fleet_base::test_util::Scratch, std::path::PathBuf) {
+    let s = fleet_base::test_util::Scratch::new(name);
     let mono = s.0.join("repos/mono");
     git_repo(&mono, &["apps/alpha/api", "apps/beta", "packages/shared"]);
     (s, mono)
@@ -421,7 +421,7 @@ fn for_path_resolves_a_worktree_to_its_repo_not_the_worktree_directory_name() {
 
 #[test]
 fn for_path_keeps_a_temp_dir_repo_and_with_no_registry_is_the_last_segment() {
-    let s = crate::test_util::Scratch::new("project-for-path-tmp");
+    let s = fleet_base::test_util::Scratch::new("project-for-path-tmp");
     // the temp dir is no special case: a registered repo there keeps its project
     let kept = s.0.join("tmp.AbC123xyZ");
     git_repo(&kept, &[]);
@@ -522,7 +522,8 @@ fn every_names_row_answers_through_canonical_and_of_repos_json() {
         assert_eq!(one(&r, "canonical", &[spelling]), *want, "{spelling}");
     }
     let names: Vec<&str> = rows.iter().map(|(s, _)| s.as_str()).collect();
-    let got = crate::json::parse(&one(&r, "of-repos-json", &names)).expect("of-repos-json is JSON");
+    let got =
+        fleet_base::json::parse(&one(&r, "of-repos-json", &names)).expect("of-repos-json is JSON");
     for (spelling, want) in &rows {
         assert_eq!(
             got.get(spelling).and_then(|v| v.as_str()),
@@ -611,7 +612,7 @@ fn every_visibility_project_row_and_keys_per_profile() {
 #[test]
 fn tag_scope_drops_a_siblings_build_tags() {
     use crate::release_state::{scope, tags};
-    let s = crate::test_util::Scratch::new("project-tag-scope");
+    let s = fleet_base::test_util::Scratch::new("project-tag-scope");
     let repo = s.0.join("infra");
     git_repo(&repo, &[]);
     git(&repo, &["tag", "v1.0.0"]);

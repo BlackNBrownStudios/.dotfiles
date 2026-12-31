@@ -9,7 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use super::Call;
-use crate::json::Value;
+use fleet_base::json::Value;
 
 mod agy;
 mod claude;
@@ -115,7 +115,7 @@ fn prompt(args: &[String]) -> (String, Vec<String>) {
 /// A file holding `text`, already unlinked, to stand as a process's stdin (as bash's `<<<` does).
 fn input(text: &str) -> std::io::Result<std::fs::File> {
     let dir = std::env::temp_dir();
-    let at = crate::clock::nanos();
+    let at = fleet_base::clock::nanos();
     let path = dir.join(format!("agentctl-run.{}.{at}", std::process::id()));
     let mut f = std::fs::OpenOptions::new()
         .read(true)
@@ -153,14 +153,14 @@ fn record(harness: &str, mut cmd: Command, fold: Option<&dyn Fn(&str) -> String>
 /// TERM, INT or HUP ends the whole group and reads as killed (143), and this process returns, so
 /// the caller's drops (a jail's settings file) still run.
 fn run_group(cmd: &mut Command, capture: bool) -> (i32, Vec<u8>) {
-    use crate::signals;
+    use fleet_base::signals;
     signals::catch(&[signals::SIGTERM, signals::SIGINT, signals::SIGHUP]);
     if capture {
         cmd.stdout(Stdio::piped());
     }
     cmd.process_group(0);
     let mut out = Vec::new();
-    let mut rc = match crate::spawn(cmd) {
+    let mut rc = match fleet_base::spawn(cmd) {
         Ok(mut child) => {
             signals::end_on_signal(child.id() as i32);
             if let Some(mut o) = child.stdout.take() {
@@ -190,7 +190,8 @@ fn recorded(harness: &str, run: impl FnOnce() -> (i32, String)) -> i32 {
     for (k, v) in super::RECORD_ENV.get().into_iter().flatten() {
         std::env::set_var(k, v);
     }
-    let (text, rc) = crate::calls::record(harness, &crate::var("AGENTCTL_CALL_ID"), ms, rc, &out);
+    let (text, rc) =
+        crate::calls::record(harness, &fleet_base::var("AGENTCTL_CALL_ID"), ms, rc, &out);
     if !text.is_empty() {
         println!("{text}");
     }

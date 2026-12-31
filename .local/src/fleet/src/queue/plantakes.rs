@@ -6,9 +6,9 @@ use super::owners::Item;
 use super::planrun::By;
 use super::story::{self, Notes};
 use super::waiting::waiting_gate;
-use crate::json::Value;
 use crate::plans;
 use agent_core::priority;
+use fleet_base::json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// One phase item that takes board rows or is marked `(urgent)`: the ids, the priority it carries, the

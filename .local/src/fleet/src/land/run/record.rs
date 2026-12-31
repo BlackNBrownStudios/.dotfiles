@@ -4,13 +4,13 @@
 use std::process::Command;
 
 use super::{Gate, Land};
-use crate::json::{self, Value};
 use crate::land::gate::ctx::{opt, run};
 use crate::land::gate::fail;
 use crate::land::plumb::lastline;
 use crate::plans;
 use crate::queue::rowverbs::row_id as is_row_id;
 use crate::queue::writers::row_id;
+use fleet_base::json::{self, Value};
 
 /// How far back a returned item of a row is looked for.
 const RETURNED_DAYS: &str = "30d"; // mechanism: a stranded PR is adopted within days of its item's return
@@ -165,7 +165,7 @@ impl Land {
         let row = self.row.as_ref()?;
         let merged = opt(" commit:", json::head(&self.oid, 12));
         let proof = format!("pr:{}{merged}", self.pr_name());
-        Some(crate::call::strs(
+        Some(fleet_base::call::strs(
             &[&row.sheet()[..], &["done", &row.key, "--proof", &proof]].concat(),
         ))
     }
@@ -576,10 +576,10 @@ mod tests {
     /// their PRs for weeks. Work with a record of its own still gets none.
     #[test]
     fn only_work_with_a_record_of_its_own_is_apart_from_a_landed_row() {
-        let c = crate::test_util::calls::Script::new();
+        let c = fleet_base::test_util::calls::Script::new();
         let apart = |it: &str| {
             let mut l = super::super::tests::scripted(&c, "");
-            l.c.it = crate::json::parse(it).unwrap();
+            l.c.it = fleet_base::json::parse(it).unwrap();
             l.apart()
         };
         for it in [

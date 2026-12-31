@@ -444,6 +444,28 @@ world_wt_private() {
   refute_output --partial 'shared    ~/.claude'
 }
 
+@test "a relinked settings.json wakes the sessions watching the file it left: new inode, same bytes (ar-12459)" {
+  # e7eeffde9e's layout: ~/.claude/settings.json still points at the repo's settings.json, which
+  # the pull already turned into the hook-less core. Claude Code watches that file, not the link.
+  world
+  printf '%s\n' '^/\.claude/settings\.json$' '^/\.claude/fleet$' >>"$PUB/.stow-local-ignore"
+  radd "$PUB" .claude/settings.json 'core'
+  radd "$PUB" .claude/fleet/settings.json 'fleet'
+  echo '.claude/settings.json -> .claude/fleet/settings.json' >"$PUB/.stow-local-links"
+  link .claude/settings.json "$PUB"
+  local core ino
+  core=$(readlink -f "$PUB/.claude/settings.json")
+  ino=$(stat -c %i "$core")
+  run "$DEPLOY" --apply --missing
+  assert_success
+  assert_output --partial "woke      the sessions watching $core"
+  [ "$(stat -c %i "$core")" != "$ino" ] || fail 'the old settings file kept its inode: no running session re-reads its hooks'
+  assert_equal "$(cat "$core")" 'core'
+  assert_equal "$(readlink -f "$HOME/.claude/settings.json")" "$(readlink -f "$PUB/.claude/fleet/settings.json")"
+  run git -C "$PUB" diff --stat -- .claude/settings.json
+  assert_output ''
+}
+
 @test "--missing: --check sees only MISSING, --apply links it and leaves a physical copy alone" {
   world
   radd "$PUB"  .local/bin/new-tool 'v1'

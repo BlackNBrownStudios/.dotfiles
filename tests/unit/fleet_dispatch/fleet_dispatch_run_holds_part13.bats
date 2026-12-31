@@ -4,7 +4,7 @@
 load 'fleet_dispatch_run_holds'
 
 # ar-4935: room is the starts that fit a runnable item. A worker's free unit is no room for an item that stays here
-# (cloud-ok, as stacked or red), so close_to_start_p90_s owes no start while this machine's units are full.
+# (cloud-ok, as red or a stack on another repo's PR), so close_to_start_p90_s owes no start while this machine's units are full.
 @test "room record: a worker's free unit is room only for an item it takes; an item that stays here on full units records room 0 (ar-4935)" {
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
@@ -104,8 +104,6 @@ load 'fleet_dispatch_run_holds'
   project game beta "$SANDBOX/repos/game"
   echo "1.00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug stopped-kick --priority high "stopped in its start" >/dev/null
-  # No .wake watch: a kick killed without its trap (the base) orphans it, holding run's output open.
-  stub inotifywait 'exit 1'
   # A stub the kick's start calls TERMs the kick's main shell, as its unit's stop does (the walk of ar-8757's test).
   stub wt 'p=$PPID; top=; while [ "$p" -gt 1 ] && ! tr "\0" " " < /proc/$p/cmdline | grep -q bats-exec; do tr "\0" " " < /proc/$p/cmdline | grep -q "fleet-dispatch kick" && top=$p; p=$(awk "{print \$4}" /proc/$p/stat); done; kill -TERM "${top:?no kick found}"; echo game-agent-1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick

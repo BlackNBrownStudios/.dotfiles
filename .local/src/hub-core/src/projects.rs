@@ -594,7 +594,6 @@ impl crate::table::Row for Card {
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Level)] = STATE_TONES;
 
     fn val(&self, col: &str) -> Val {
         let num = |n: Option<u32>| n.map_or(Val::None, |n| Val::Num(f64::from(n)));
@@ -1196,8 +1195,9 @@ pub fn flight_line(c: &Card) -> crate::count_line::CountLine {
     use crate::links::{Kind, Link};
     let n = c.running.len();
     crate::count_line::CountLine::new(
-        format!("In flight: {n} running -> Flow (project:{})", c.project),
+        "In flight",
         n,
+        format!("running -> Flow (project:{})", c.project),
         crate::vocab::Level::Neutral,
         Link::to(Kind::ProjectQueue, &c.project),
     )

@@ -4,7 +4,7 @@ use std::process::{Command, Output, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 use super::burn_scan::{COUNTERS, SUMS};
 // measured: the previous scanner took 26s and 39s on two peers for seven days, 2026-12-16.
@@ -26,7 +26,7 @@ pub fn start(start: f64, end: f64) -> Peers {
         + Duration::from_secs_f64(
             (PEER_BASE as f64 + PEER_PER_DAY * (end - start) / 86400.0).max(0.0),
         );
-    let paths = match crate::front::local() {
+    let paths = match fleet_base::checkout::local() {
         Ok(p) => p,
         Err(e) => {
             peers.unread.put("roster", Value::Str(e));
@@ -52,7 +52,7 @@ pub fn start(start: f64, end: f64) -> Peers {
 
 fn peer_names() -> Result<Vec<String>, String> {
     if let Some(lister) = std::env::var("BURN_PEERS").ok().filter(|s| !s.is_empty()) {
-        return roster(crate::output(
+        return roster(fleet_base::output(
             Command::new("timeout")
                 .arg(PEER_BASE.to_string())
                 .args(["sh", "-c", &lister])
@@ -101,14 +101,14 @@ fn launch(
                 "burn",
                 "--transcripts-json",
                 "--since",
-                &crate::clock::utc_iso(start as i64),
+                &fleet_base::clock::utc_iso(start as i64),
                 "--before",
-                &crate::clock::utc_iso(end as i64),
+                &fleet_base::clock::utc_iso(end as i64),
             ])
             .stdin(Stdio::null());
         peers.pending.push((
             host,
-            std::thread::spawn(move || crate::output(&mut command)),
+            std::thread::spawn(move || fleet_base::output(&mut command)),
         ));
     }
 }

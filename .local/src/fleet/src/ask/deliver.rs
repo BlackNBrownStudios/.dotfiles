@@ -112,7 +112,7 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
 }
 
 /// The `notes ptask` words that file an answer's row on `board`. The row carries its brief, a
-/// `goal:` and a `check:` line (README "The brief"): the agent board's door refuses a row without
+/// `goal:` and a `check:` line (notes-cli docs/board.md, "The brief"): the agent board's door refuses a row without
 /// one, so without it the row sat in the Inbox for good (once-our-board-is-melodic-spring P4,
 /// ar-12244). `want` is the want channel (`ask` for the human's answer): the daily intake cap never
 /// refuses a want, and without one it refused the human's answers once alert rows had used the day's
@@ -702,7 +702,7 @@ impl Watch {
             .saturating_duration_since(std::time::Instant::now())
             .as_secs()
             + 1;
-        let mut child = crate::spawn(
+        let mut child = fleet_base::spawn(
             Command::new("timeout")
                 .arg(secs.to_string())
                 .args([
@@ -854,7 +854,7 @@ mod tests {
     /// (ar-12461: 2SJFpI, ox203L and kTWhrv filed rows notes refused, logged "not delivered").
     #[test]
     fn a_merge_ask_is_carried_by_its_queue_item_and_an_ask_with_none_is_not() {
-        use crate::test_util::{logging_stub, Scratch};
+        use fleet_base::test_util::{logging_stub, Scratch};
         let s = Scratch::new("carried");
         let queue = logging_stub(&s.0, 0, "rev\tM1\t\tmerge_ask\nheld\tH1\tgo\n");
         let env = Env::for_test(s.0.join("asks"), &[("AGENT_ASK_QUEUE_CMD", &queue)]);

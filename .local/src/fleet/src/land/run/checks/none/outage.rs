@@ -7,7 +7,7 @@ use super::super::super::tests::{scripted, HEAD, TREE};
 use super::super::super::Land;
 use super::super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
 use super::{NONE, OUTAGE, WORKFLOWS};
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const INCIDENT: &str = "Actions delayed (major)\n";
 const REOPEN: &str = "pr-reopen";

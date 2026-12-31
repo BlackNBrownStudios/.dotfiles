@@ -5,7 +5,7 @@
 use super::burn_scan::timestamp;
 use super::burn_sources::{add, members, text, Groups, Item};
 use super::requests::rounded;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(super) type Lanes = Groups;

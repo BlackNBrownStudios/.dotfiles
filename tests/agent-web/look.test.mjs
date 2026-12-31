@@ -92,6 +92,7 @@ test("a KPI tile's unit sits inline beside its number, never on a line under it 
   const hits = ALL.filter(([, sel, body]) => (/kb-tile|stiles/.test(sel) && /flex-direction:\s*column/.test(body)) ||
     (/\.ts1\b/.test(sel) && /display:\s*(block|flex|grid)|flex(-basis)?:[^;]*\b100%|(?<![\w-])width:\s*100%/.test(body)));
   assert.equal(hits.length, 0, `keep the unit in the value's row:\n${where(hits)}`);
+  assert.match(kit("a.kb-tile[data-tone] .ts1"), /-webkit-line-clamp:\s*2\b/, "a linked state tile's reason stops at two lines");
   // tile() draws the unit as the value's next sibling, so the two share the row.
   assert.match(readFileSync(new URL("agent-web/static/ui.js", root), "utf8"), /<span class="tv">\$\{v\}<\/span>\$\{sub \? `<span class="ts1">/);
 });
@@ -121,4 +122,14 @@ test("a state word is a pill with a dot, never hand-hued text (rule 4)", () => {
       .filter(([op, h]) => !h.includes("statePill(") && (op === "levelClass(" ? STATE_FIELD : PRINTED).test(h))
       .slice(0, 1).map(([, h]) => `${f}:${n + 1}: ${h.trim()}`)));
   assert.equal(hits.length, 0, `draw it with statePill(word, level) from ui.js:\n${hits.join("\n")}`);
+});
+
+
+test("the shared opening figures use nine columns on a desk and three on a phone", () => {
+  const css = readFileSync(new URL("web-kit/components.css", root), "utf8");
+  assert.match(css, /\.kb-opening\s*\{[^}]*grid-template-columns:\s*repeat\(9, minmax\(0, 1fr\)\)/);
+  assert.match(css, /@media \(max-width: 899px\)\s*\{\s*\.kb-opening\s*\{[^}]*repeat\(3, minmax\(0, 1fr\)\)/);
+  const js = readFileSync(new URL("agent-web/static/opening.js", root), "utf8");
+  assert.match(js, /d \? openingStrip\(d.strip\)/, "the figures precede the lead and cards");
+  assert.match(js, /tile\(esc\(shownFull\(t.label\)\)/, "each figure uses the shared linked tile");
 });

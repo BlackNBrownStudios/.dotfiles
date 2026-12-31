@@ -1,6 +1,6 @@
 use super::*;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 use std::cell::Cell;
 
 const TYPES: &str = "game app infra";
@@ -130,7 +130,10 @@ fn git(dir: &Path, args: &[&str]) {
         .args(args);
     c.env("GIT_CONFIG_GLOBAL", "/dev/null")
         .stdout(Stdio::null());
-    assert!(crate::status(&mut c).unwrap().success(), "git {args:?}");
+    assert!(
+        fleet_base::status(&mut c).unwrap().success(),
+        "git {args:?}"
+    );
 }
 
 #[track_caller]

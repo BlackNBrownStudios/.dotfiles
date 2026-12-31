@@ -7,10 +7,10 @@
 //! PASS. Lines are `PASS  `, `FAIL  `, `WARN  ` or `SKIP  ` and a message; the exit is 1 when any
 //! check FAILed, else 0. Each section's comment names the incident or reader it protects.
 
-use crate::json::{self, set as nonempty, Value};
-use crate::jsonl::values as jsonl;
 use crate::release_state::{scope, tags, version};
 use agent_core::paths::base_name as file_name;
+use fleet_base::json::{self, set as nonempty, Value};
+use fleet_base::jsonl::values as jsonl;
 use project_map::Registry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

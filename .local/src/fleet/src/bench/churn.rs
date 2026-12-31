@@ -14,8 +14,8 @@ use super::events::origin_tag;
 use super::kpi::{ratio, round_to, Obj};
 use super::kpi_why::{read, values, Reads};
 use super::live::windows;
-use crate::clock;
-use crate::json::{self, set, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, set, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -340,11 +340,26 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
     Ok(out)
 }
 
+/// A landing follow-up (`under_way`) inherits at least its parent item's priority, so a finished
+/// high/urgent PR is never starved at `low` behind new normal work (ar-12598 / #7773).
+pub fn land_priority(dir: &Path, parent: &str, current: &str) -> Option<String> {
+    if parent.is_empty() {
+        return None;
+    }
+    let file = find_item(dir, parent).ok()??;
+    let p = super::store::field(&file, "priority");
+    let (pr, cur) = (
+        agent_core::priority::rank(&p)?,
+        agent_core::priority::rank(current)?,
+    );
+    (pr < cur).then_some(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::writers::fixture::{done, item, world};
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     /// A map with a dotfiles repo owned by agent-runtime (code ar), a game sharing no checkout (code gm),
     /// and a Unity checkout.
@@ -692,5 +707,39 @@ mod tests {
         let got = admit(&w, &a, || panic!("no land step, so its row is never asked")).unwrap();
         assert!(!got.under_way);
         assert!(!got.gates.is_empty(), "no signal: filed as its row");
+    }
+
+    #[test]
+    fn land_priority_raises_low_lander_to_parents_priority() {
+        let s = Scratch::new("addsteps-land-prio");
+        let w = world(&s);
+        item(&w, "running", "parent-high", "priority: high\n");
+        item(&w, "running", "parent-low", "priority: low\n");
+        assert_eq!(
+            land_priority(&w.dir, "parent-high", "low").as_deref(),
+            Some("high"),
+            "low lander rises to high parent"
+        );
+        assert_eq!(
+            land_priority(&w.dir, "parent-high", "normal").as_deref(),
+            Some("high"),
+            "normal lander rises to high parent"
+        );
+        assert_eq!(
+            land_priority(&w.dir, "parent-high", "high"),
+            None,
+            "same priority unchanged"
+        );
+        assert_eq!(
+            land_priority(&w.dir, "parent-high", "urgent"),
+            None,
+            "higher explicit priority never lowered"
+        );
+        assert_eq!(
+            land_priority(&w.dir, "parent-low", "normal"),
+            None,
+            "low parent never lowers normal lander"
+        );
+        assert_eq!(land_priority(&w.dir, "", "low"), None);
     }
 }

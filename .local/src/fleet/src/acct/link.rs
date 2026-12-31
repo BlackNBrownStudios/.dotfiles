@@ -2,8 +2,8 @@
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
 use super::accounts::Ctx;
-use crate::clock;
 use crate::deploy::is_link;
+use fleet_base::clock;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -259,18 +259,18 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
         return;
     }
     let text = String::from_utf8(text).unwrap_or_default();
-    let done = crate::json::parse(&text).is_some_and(|v| match v {
-        crate::json::Value::Obj(kv) => kv
+    let done = fleet_base::json::parse(&text).is_some_and(|v| match v {
+        fleet_base::json::Value::Obj(kv) => kv
             .iter()
             .rev()
             .find(|(k, _)| k == "hasCompletedOnboarding")
-            .is_some_and(|(_, v)| *v == crate::json::Value::Bool(true)),
+            .is_some_and(|(_, v)| *v == fleet_base::json::Value::Bool(true)),
         _ => false,
     });
     if done {
         return;
     }
-    let Some(new) = crate::json::set_top_key(&text, "hasCompletedOnboarding", "true") else {
+    let Some(new) = fleet_base::json::set_top_key(&text, "hasCompletedOnboarding", "true") else {
         eprintln!(
             "claude-acct: {name}: {} is not JSON, first-run left as is",
             f.display()
@@ -305,6 +305,26 @@ pub fn share_all(c: &Ctx) -> usize {
         }
     }
     failed
+}
+
+/// Rewrite `old`, the file a SHARED entry resolved to before a relink, with its own bytes and
+/// mode: a new inode, the same content. Claude Code watches the file its settings link resolved
+/// to at start, never the link, and a link swap sends that file no event, so each running session
+/// keeps what it last read there. On 2026-12-30 the pull turned the old target into the hook-less
+/// core before the relink, and every window outside a dotfiles worktree ran no Stop hook until
+/// restarted (ar-12459). The replaced inode makes each watcher re-read through its moved link.
+/// False when `old` is not a regular file (nothing to wake) or could not be rewritten.
+pub fn wake_watchers(old: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = fs::symlink_metadata(old) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    fs::read(old)
+        .and_then(|b| agent_core::files::replace_mode(old, &b, meta.permissions().mode() & 0o7777))
+        .is_ok()
 }
 
 /// `path` (under `$HOME`) is a SHARED entry of main, the link every account home follows.
@@ -392,7 +412,7 @@ fn park(name: &str, dir: &Path, e: &str, day: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn ctx(root: &Path) -> Ctx {
         Ctx {
@@ -451,12 +471,15 @@ mod tests {
         symlink(&real, c.home.join(".claude.json")).unwrap();
         first_run_done(&c, "main", "");
         assert!(is_link(c.home.join(".claude.json")));
-        let v = crate::json::parse(&fs::read_to_string(&real).unwrap()).unwrap();
+        let v = fleet_base::json::parse(&fs::read_to_string(&real).unwrap()).unwrap();
         assert_eq!(
             v.get("hasCompletedOnboarding"),
-            Some(&crate::json::Value::Bool(true))
+            Some(&fleet_base::json::Value::Bool(true))
         );
-        assert_eq!(v.get("numStartups"), Some(&crate::json::Value::Num(1.0)));
+        assert_eq!(
+            v.get("numStartups"),
+            Some(&fleet_base::json::Value::Num(1.0))
+        );
     }
 
     #[test]
@@ -583,6 +606,23 @@ mod tests {
         assert!(!shares(".claude/hooks/x.sh"));
         assert!(!shares(".claude/fleet/settings.json"));
         assert!(!shares(".config/settings.json"));
+    }
+
+    #[test]
+    fn wake_watchers_gives_the_old_file_a_new_inode_with_its_bytes_and_mode() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let s = Scratch::new("wake");
+        let old = s.0.join("core.json");
+        write(&old, "core");
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o640)).unwrap();
+        let ino = fs::metadata(&old).unwrap().ino();
+        assert!(wake_watchers(&old));
+        let m = fs::metadata(&old).unwrap();
+        assert_ne!(m.ino(), ino, "a watcher on the old inode gets no event");
+        assert_eq!(m.permissions().mode() & 0o7777, 0o640);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "core");
+        assert!(!wake_watchers(&s.0), "a directory has nothing to wake");
+        assert!(!wake_watchers(&s.0.join("gone.json")));
     }
 
     #[test]

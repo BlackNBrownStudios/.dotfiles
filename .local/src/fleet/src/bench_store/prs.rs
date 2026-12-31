@@ -2,7 +2,7 @@
 //! read of it (the Sentinel watches pr-stranded and pr-blocked run one hourly and half-hourly on the
 //! machine that holds the fleet lease) and read by dispatch's adopt-prs.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 const FILE: &str = "prs.json";
@@ -47,7 +47,7 @@ mod tests {
 
     #[test]
     fn a_report_reads_back_until_it_is_two_hours_old() {
-        let s = crate::test_util::Scratch::new("bench-store-prs");
+        let s = fleet_base::test_util::Scratch::new("bench-store-prs");
         let d = &s.0;
         assert!(read_in(d, 9000).is_err(), "no report yet");
         let r = json::parse(r#"{"as_of":9000,"prs":[{"ref":"o/a#1"}]}"#).unwrap();

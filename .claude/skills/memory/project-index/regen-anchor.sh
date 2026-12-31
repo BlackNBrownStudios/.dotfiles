@@ -110,7 +110,7 @@ LATEST_OUTCOMES=$(ls "$OUTCOMES_DIR" 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}\.
 # Lab facts: each lab project this key owns (itself, plus each project whose `repo` is this key,
 # `agent-core project lab-names`, so the dotfiles anchor carries notes-cockpit and agent-runtime and
 # bnb-platform carries its apps) is read as its project page, `notes projects <name> --json`:
-# the one JSON the web and hub project pages draw (notes-cli README, "The project page"). A
+# the one JSON the web and hub project pages draw (notes-cli docs/projects.md, "The JSON readers"). A
 # name with no lab project fails the call and is left out.
 LAB_NAMES="$(agent-core project lab-names "$PROJECT")"
 [ -n "$LAB_NAMES" ] || LAB_NAMES="$PROJECT"

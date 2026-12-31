@@ -4,9 +4,9 @@
 //! picked from their raw text and only those are parsed, and one row a session is kept. The pick may
 //! keep too much, never too little: a line counts for every session id it names, nested ones too.
 
-use crate::json::{self, Value};
-use crate::jsonl;
 use crate::outcomes::{self, Seen};
+use fleet_base::json::{self, Value};
+use fleet_base::jsonl;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};

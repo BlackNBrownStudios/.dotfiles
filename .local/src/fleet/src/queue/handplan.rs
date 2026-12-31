@@ -8,9 +8,9 @@ use super::moveverbs::{Move, Moved};
 use super::owners;
 use super::plan;
 use super::planscan::record;
-use crate::json;
 use crate::plans;
 use crate::store::set::{pair, write_header, Pair};
+use fleet_base::json;
 use std::fs;
 use std::path::Path;
 
@@ -27,7 +27,7 @@ pub(super) fn lookup(m: &Move, item: Option<&Path>) -> Vec<Pair> {
     header(
         &as_closed(&String::from_utf8_lossy(&text), m),
         &crate::planlinks::store(),
-        &crate::var("HOME"),
+        &fleet_base::var("HOME"),
     )
 }
 
@@ -169,7 +169,7 @@ fn open_phases(plan: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn item(extra: &str) -> String {
         format!(

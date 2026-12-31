@@ -2,7 +2,7 @@
 //! read from this machine's user journal, and the largest such peak any machine published.
 
 use super::{digits, go, md_hm, Ctx};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 /// The seconds in one CPU bucket.
@@ -82,7 +82,7 @@ fn live_runs(units: &[String], out: &mut String) {
         .collect();
     w.extend(units.iter().map(String::as_str));
     let s = go(&w, 30, false, &[]);
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let mut live = |m: &HashMap<&str, &str>| {
         let g = |k: &str| m.get(k).copied().unwrap_or("");
         let ns = g("CPUUsageNSec");
@@ -275,7 +275,7 @@ pub(crate) fn lease_cpu(c: &Ctx, lease: &str) -> Result<LeaseCpu, (i32, String)>
             format!("fleet-node: fleet-lease singletons --lease {lease} lists no units"),
         ));
     }
-    let since = crate::clock::now() - win as i64;
+    let since = fleet_base::clock::now() - win as i64;
     let log = ulog(since, &units);
     Ok(buckets(&units, &log, since))
 }
@@ -315,7 +315,7 @@ pub(crate) fn holder_need(
     extra: Option<(u64, i64, &str)>,
 ) -> Result<Option<Need>, ()> {
     let m = margin().ok_or(())?;
-    let since = crate::clock::now() - window_s().unwrap_or(86400) as i64;
+    let since = fleet_base::clock::now() - window_s().unwrap_or(86400) as i64;
     let mut rows: Vec<(f64, String, Need)> = Vec::new();
     let mut push = |peak: f64, at: i64, host: String| {
         let line = format!("{peak} {at} {host}");

@@ -34,7 +34,7 @@
 //! REPO alone, `{}` for index-json, nothing for the rest; visible says yes, the others with an exit say no.
 
 use super::{print_lines, usage};
-use crate::json::Value;
+use fleet_base::json::Value;
 use project_map::Registry;
 
 /// The lines `verb ARGS` prints against `reg` (None: no registry), or None for a bad call or a
@@ -55,7 +55,7 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
         ("map-file", []) => vec![project_map::map_path().display().to_string()],
         ("wt-root", []) => vec![crate::var_or(
             "WT_ROOT",
-            &format!("{}/.worktrees", crate::var("HOME")),
+            &format!("{}/.worktrees", fleet_base::var("HOME")),
         )],
         ("index-json", []) => vec![index_json(reg)],
         ("of-repos-json", names) => vec![of_repos_json(reg, names)],
@@ -255,7 +255,7 @@ fn timeline(args: &[String]) -> i32 {
             "project timeline [--days N] <project>: N is 1 to 30, the project a plain name",
         );
     };
-    let sync = match crate::var("SCHEDULES_SYNC") {
+    let sync = match fleet_base::var("SCHEDULES_SYNC") {
         s if s.is_empty() => "schedules-sync".to_string(),
         s => s,
     };

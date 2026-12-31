@@ -15,9 +15,9 @@ use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, prs, prs_view};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue::board as qboard;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::time::Instant;
 
 const USAGE: &str =
@@ -233,7 +233,7 @@ fn unowned(refs: &str, repo: &str, base: &str, prs: &Value) -> Vec<Value> {
             ("repo", Value::Str(repo.into())),
             ("branch", Value::Str(b.into())),
             ("sha", Value::Str(sha.into())),
-            ("commit", Value::Str(crate::clock::utc_z(t))),
+            ("commit", Value::Str(fleet_base::clock::utc_z(t))),
             ("kind", Value::Str(kind.into())),
         ]));
     }

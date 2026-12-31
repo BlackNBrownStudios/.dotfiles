@@ -7,7 +7,7 @@
 //! - `improve-live`, `improve-closes`, `improve-claim` and `improve-add`: fleet-triage's retro (src/triage/mod.rs).
 
 use super::io::Cache;
-use crate::call::Call;
+use fleet_base::call::Call;
 
 /// The op's exit code, or None for an op that is not one of these.
 pub fn answer(c: &Call) -> Option<i32> {
