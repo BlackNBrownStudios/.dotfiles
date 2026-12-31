@@ -8,6 +8,7 @@
 use super::family::{self, field};
 use crate::bench::native::{self, conf};
 use crate::bench::routes;
+use crate::defaults::Defaults;
 use crate::shepherd::sys::slurp;
 use crate::sms::read::last_line;
 use agent_core::files::replace;
@@ -37,12 +38,17 @@ pub(super) struct Set {
     pub routes: routes::Ctx,
 }
 
-/// The command a triage setting names, split into words; `default` when the setting is unset.
-pub(super) fn cmd(key: &str, default: &str) -> Result<Vec<String>, String> {
-    let set = conf::get(key);
-    let words = native::words(if set.is_empty() { default } else { &set });
+/// fleet-triage's defaults, each with its why: the commands triage runs, which the env overrides.
+pub(super) const DEFAULTS: Defaults = Defaults(include_str!("defaults.conf"));
+
+/// The command a triage setting names, split into words: the env when set and not empty, else
+/// defaults.conf's line, kept out of Rust as the crate names no crate tool as a program (tests/lint-layers.py).
+pub(super) fn cmd(key: &str) -> Result<Vec<String>, String> {
+    let words = native::words(&DEFAULTS.value(key));
     if words.is_empty() {
-        return Err(format!("{key} is unset"));
+        return Err(format!(
+            "{key} is unset: triage/defaults.conf has no line for it"
+        ));
     }
     Ok(words)
 }
@@ -55,7 +61,7 @@ impl Set {
         let fix_days = conf::whole("TRIAGE_FIX_DAYS")?;
         Ok(Set {
             now: native::now(),
-            ask: cmd("TRIAGE_ASK_CMD", "agent-ask")?,
+            ask: cmd("TRIAGE_ASK_CMD")?,
             board: conf::get("KPI_BOARD"),
             spent: conf::get("TRIAGE_SPENT_FILE").into(),
             held: conf::get("TRIAGE_HELD_FILE").into(),

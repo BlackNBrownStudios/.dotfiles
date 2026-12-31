@@ -76,8 +76,8 @@ impl Pass {
         Ok(Pass {
             set: Set::read()?,
             items_cmd: native::words(&conf::get("TRIAGE_ITEMS_CMD")),
-            notify: asks::cmd("TRIAGE_NOTIFY_CMD", "agent-notify")?,
-            promote: asks::cmd("TRIAGE_PROMOTE_CMD", "fleet-dispatch promote")?,
+            notify: asks::cmd("TRIAGE_NOTIFY_CMD")?,
+            promote: asks::cmd("TRIAGE_PROMOTE_CMD")?,
             cache: Some(fleet_base::var("BENCH_READ_CACHE"))
                 .filter(|c| !c.is_empty())
                 .map(PathBuf::from),
