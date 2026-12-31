@@ -12,7 +12,7 @@
 
 use crate::panel::{self, Palette, G_ATTN as ATTN, G_BUSY as BUSY, G_IDLE as IDLE, G_OK as OK};
 use agent_core::lines::clip;
-use fleet_base::systemd::{self, Props};
+use fleet_base::systemd::{self, unix, Props};
 use fleet_base::{clock, field};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -177,16 +177,12 @@ impl View {
             let mut detail = if state == "active" && !started.is_empty() {
                 format!(
                     "up {}",
-                    self.age(
-                        &systemd::unix(started)
-                            .map(|t| t.to_string())
-                            .unwrap_or_default()
-                    )
+                    self.age(&unix(started).map(|t| t.to_string()).unwrap_or_default())
                 )
             } else if !next.is_empty() {
                 format!(
                     "next {}",
-                    systemd::unix(next).map(clock::local_hm).unwrap_or_default()
+                    unix(next).map(clock::local_hm).unwrap_or_default()
                 )
             } else {
                 String::new()
