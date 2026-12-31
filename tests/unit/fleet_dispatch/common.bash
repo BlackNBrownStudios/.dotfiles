@@ -193,8 +193,9 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   # Fixtures seed the queue as dispatch's pull would; a test of the board-only rule unsets it.
   export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   # The launch env as stow deploys it, off the LAN (getent fails), so a start reads its defaults
-  # (dropped_tools) and adds no telemetry unless a test stubs getent to say it is on the LAN.
-  mkdir -p "$HOME/.config/shared-hooks"
+  # (dropped_tools) and adds no telemetry unless a test stubs getent to answer the home address (stub_on_lan).
+  mkdir -p "$HOME/.config/shared-hooks" "$HOME/.config/command-center"
+  echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
   ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
   mkdir -p "$HOME/.config/agentctl"
@@ -266,6 +267,8 @@ $2"; else stub_bin "$1" "$2"; fi
   agent-ask) export AGENT_ASK="$SANDBOX/bin/agent-ask" ;;
   esac
 }
+# stub_on_lan: getent answers hp-victus with the home address in setup's command-center env, so the launch env exports telemetry.
+stub_on_lan() { stub getent "echo '10.0.0.9        STREAM hp-victus.lan'"; }
 # stub_pr_files '<body>' -- gh's PR files read (`gh api repos/<owner/repo>/pulls/<N>/files ...`, which agent-core forge's
 # `files` runs in process) runs <body> ($1 the repo, $2 the number); every other gh call gets the stub's canned answers.
 # A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
