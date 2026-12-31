@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 /// table in `.local/src/tmux/README.md` names the same words; tests/unit/worktree/*.bats pins the two.
 pub const GC_STATES: [&str; 5] = ["landed", "husk", "claimed", "held", "not-a-worktree"];
 
-/// The panel name wt's bash warns under (panel-lib.sh's PANEL_NAME for worktree.sh).
+/// The panel name wt warns under.
 pub(crate) const PANEL: &str = "worktree";
 
 /// The server `$TMUX` points at, by name (`default` outside tmux).
@@ -335,7 +335,7 @@ pub fn occupied_reason(path: &str) -> Option<String> {
 
 /// Why `path` may NOT be reaped, None when it may: its work ([`work_reason`]), then whoever is in it
 /// ([`occupied_reason`]). The ONE place the reap policy lives, so the picker's glyph, `reap` and
-/// `gc` never disagree about what is safe. `reap` asks the work part after a fetch (worktree-fetch.sh).
+/// `gc` never disagree about what is safe. `reap` asks the work part after a fetch ([`super::reap`]).
 pub fn reap_reason(path: &str) -> Option<String> {
     match work_reason(path) {
         Work::Held(r) | Work::NotATree(r) => Some(r),
@@ -431,7 +431,7 @@ fn has_child(pid: &str) -> bool {
 }
 
 /// The reason of a git lock on linked worktree `path` that is not wt's own hold; None when it has no
-/// lock or only wt's. wt's is told by the prefix of `WT_HOLD_REASON` (up to its first colon), so
+/// lock or only wt's. wt's is told by the prefix of [`super::new::HOLD_REASON`] (up to its first colon), so
 /// rewording the rest of it, or a slot an older wt locked, still reads as wt's. agent-land's lock
 /// (fleet's land/run/place.rs) names its run, `agent-land pid <N>: ...`: one whose pid is gone was
 /// left by a run killed past its trap, so it reads as no lock and reap takes it off (ar-9822).
@@ -446,9 +446,7 @@ pub fn foreign_lock(path: &str) -> Option<String> {
     let gd = Path::new(path).join(gd);
     let reason = fs::read_to_string(gd.join("locked")).ok()?;
     let reason = reason.trim_end_matches('\n').to_string();
-    let hold = crate::env_set("WT_HOLD_REASON").unwrap_or_default();
-    let hold = format!("{}:", hold.split(':').next().unwrap_or_default());
-    if reason.starts_with(&hold) {
+    if is_wt_hold(&reason) {
         return None;
     }
     if let Some(pid) = agent_land_pid(&reason) {
@@ -457,6 +455,12 @@ pub fn foreign_lock(path: &str) -> Option<String> {
         }
     }
     Some(reason)
+}
+
+/// `reason` is wt's own hold: it starts with [`super::new::HOLD_REASON`]'s words up to its colon.
+pub(crate) fn is_wt_hold(reason: &str) -> bool {
+    let hold = super::new::HOLD_REASON;
+    reason.starts_with(&hold[..=hold.find(':').unwrap_or(0)])
 }
 
 /// The pid of an `agent-land pid <N>: ...` lock reason.

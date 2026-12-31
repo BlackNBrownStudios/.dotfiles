@@ -6,8 +6,8 @@
 //! hostile session can still start a claude of its own. Every
 //! tool that asks "is this the human, a session or a machine" (agent-queue admission, agent-land's
 //! `--admin`, the notes writer, agent-ask, agent-hold) asks `agent-panel caller --json`, which
-//! calls [`derive`]. Epic ar-6688 P2 deleted the ten copies of this test that read
-//! `CLAUDE_CODE_ENTRYPOINT`, `AGENT_QUEUE_ITEM`, `AGENT_QUEUE_PULL` and the parent's argv.
+//! calls [`derive`]. It is the one reader of `CLAUDE_CODE_ENTRYPOINT`, `AGENT_QUEUE_ITEM`,
+//! `AGENT_QUEUE_PULL` and the parent's argv.
 //!
 //! The kinds, in the order they are decided:
 //! - a claude ancestor decides first. With a queue item (`AGENT_QUEUE_ITEM` in claude's own
