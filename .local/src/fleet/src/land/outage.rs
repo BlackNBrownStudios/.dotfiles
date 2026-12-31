@@ -91,8 +91,10 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
     }
 }
 
-fn env_secs(key: &str, default: u64) -> u64 {
-    crate::var(key).parse().unwrap_or(default)
+/// The quiet time `AGENT_LAND_OUTAGE_QUIET` asks for, never under QUIET_S: the override can only wait
+/// longer, so no environment lands a head GitHub may still be about to run.
+fn quiet_secs(given: &str) -> u64 {
+    given.trim().parse().unwrap_or(QUIET_S).max(QUIET_S)
 }
 
 fn cut(sha: &str) -> &str {
@@ -218,7 +220,7 @@ fn quiet(pr: &Pr, remote: &str, head_ref: &str, open_runs: &str) -> Result<(), S
             "{open_runs} runs are open on the head {short}, so the gate judges it: agent-land {n} without --outage"
         ));
     }
-    let window = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
+    let window = quiet_secs(&crate::var("AGENT_LAND_OUTAGE_QUIET"));
     let head = git(&["rev-parse", "HEAD"])?;
     let tracking = format!("refs/remotes/{remote}/{head_ref}");
     let log = git(&["reflog", "--date=unix", "--format=%H %gd", &tracking]).unwrap_or_default();
@@ -377,29 +379,35 @@ fn gate(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     Ok((pick(pr, remote, base)?, inc))
 }
 
-/// The workers to try, and each one's checkouts: `AGENT_LAND_OUTAGE_WORKERS`, else the roster's peers.
-/// Never a `local` row, the workstation, where no test suite runs.
-fn workers(roster: &[Value], given: &str, me: &str) -> Vec<(String, Vec<String>)> {
-    let names: Vec<String> = if given.trim().is_empty() {
-        roster
-            .iter()
-            .filter(|h| h.at("name").text() != me && !h.at("local").truthy())
-            .map(|h| h.at("name").text())
-            .collect()
+/// The workers to try, and each one's checkouts: the roster's peers, or the ones of them
+/// `AGENT_LAND_OUTAGE_WORKERS` names. Never this host or a `local` row (the workstation, where no test
+/// suite runs), and never a name the roster lacks: a given name that is one refuses.
+fn workers(roster: &[Value], given: &str, me: &str) -> Result<Vec<(String, Vec<String>)>, String> {
+    let peers: Vec<&Value> = roster
+        .iter()
+        .filter(|h| h.at("name").text() != me && !h.at("local").truthy())
+        .collect();
+    let picked: Vec<&Value> = if given.trim().is_empty() {
+        peers
     } else {
-        given.split_whitespace().map(String::from).collect()
+        given
+            .split_whitespace()
+            .map(|w| {
+                peers.iter().copied().find(|h| h.at("name").text() == w).ok_or_else(|| {
+                    format!("AGENT_LAND_OUTAGE_WORKERS names {w}, which is not a roster peer (this host, a local row and a name the roster lacks never run the outage run)")
+                })
+            })
+            .collect::<Result<_, _>>()?
     };
-    names
+    Ok(picked
         .into_iter()
-        .map(|w| {
-            let repos = roster
-                .iter()
-                .find(|h| h.at("name").text() == w)
-                .map(|h| h.at("repos").items().iter().map(Value::text).collect())
-                .unwrap_or_default();
-            (w, repos)
+        .map(|h| {
+            (
+                h.at("name").text(),
+                h.at("repos").items().iter().map(Value::text).collect(),
+            )
         })
-        .collect()
+        .collect())
 }
 
 /// The test count on the run's last `outage-run: N tests` line.
@@ -418,7 +426,7 @@ fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> 
         &crate::hosts::roster(),
         &crate::var("AGENT_LAND_OUTAGE_WORKERS"),
         &crate::hosts::this_host(),
-    );
+    )?;
     first_of(&found, ssh, slug)
 }
 
@@ -577,7 +585,7 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
 
 /// The `--dry-run` line.
 pub(super) fn plan(pr: &str) -> String {
-    let quiet = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
+    let quiet = quiet_secs(&crate::var("AGENT_LAND_OUTAGE_QUIET"));
     let limit = RUN_TIMEOUT_S;
     let given = crate::var("AGENT_LAND_OUTAGE_WORKERS");
     let workers = if given.is_empty() {

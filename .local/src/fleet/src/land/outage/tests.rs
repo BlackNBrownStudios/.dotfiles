@@ -57,16 +57,26 @@ fn the_workers_are_the_roster_peers_that_are_not_local() {
     .filter_map(|l| json::parse(l))
     .collect();
     assert_eq!(
-        workers(&roster, "", "me"),
+        workers(&roster, "", "me").unwrap(),
         [("w1".to_string(), strs(&["/w1/a", "/w1/b"]))]
     );
     assert_eq!(
-        workers(&roster, " ws gone ", "me"),
-        [
-            ("ws".to_string(), strs(&["/ws"])),
-            ("gone".to_string(), vec![])
-        ]
+        workers(&roster, " w1 ", "me").unwrap(),
+        [("w1".to_string(), strs(&["/w1/a", "/w1/b"]))]
     );
+    for refused in ["ws", "me", "gone", "w1 ws"] {
+        let err = workers(&roster, refused, "me").unwrap_err();
+        assert!(err.contains("not a roster peer"), "{refused:?}: {err}");
+    }
+}
+
+#[test]
+fn the_quiet_override_only_lengthens_the_wait() {
+    assert_eq!(quiet_secs(""), QUIET_S);
+    assert_eq!(quiet_secs("0"), QUIET_S);
+    assert_eq!(quiet_secs("60"), QUIET_S);
+    assert_eq!(quiet_secs("junk"), QUIET_S);
+    assert_eq!(quiet_secs(" 7200 "), 7200);
 }
 
 #[test]
