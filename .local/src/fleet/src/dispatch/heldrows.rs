@@ -148,7 +148,6 @@ pub struct Queue<'a> {
     pause: Ere,
     pr: Ere,
     reviewed: Ere,
-    asked: Ere,
     file: Ere,
     /// The projects of the queued items whose rows go on a lab sheet (row_home).
     boarded: HashSet<String>,
@@ -184,7 +183,6 @@ impl<'a> Queue<'a> {
             pause: Ere::new(PAUSE),
             pr: Ere::new(OPEN_PR),
             reviewed: Ere::new(REVIEWED_PR),
-            asked: Ere::new(PENDING_ASK),
             file: Ere::new(FILE_HOLD),
             boarded: active
                 .iter()
@@ -411,15 +409,17 @@ impl<'a> Queue<'a> {
     /// (ar-13003: queue-held came back after three reap fixes on these two):
     /// - a land step on the PR its pair's validate reviewed (REVIEWED_PR): admit queues it held
     ///   (`queue_holds`), the reap leaves it (OPEN_PR), and that PR's merge starts it;
-    /// - a machine filer's item with no row that no return files one for (hold::files_row_kind, behind
-    ///   a pending ask on a boarded project only): its filer files it again when due, so a return
-    ///   would drop the gate it waits on.
+    /// - a machine filer's item with no row (no return files one, hold::files_row_kind) on a dated
+    ///   `at:` or a PR still open: the clock or the merge starts it, and a return would drop the gate
+    ///   its filer files it again without. Any other hold on one (a pause, an rbw entry, a file, an
+    ///   ask) waits on a person or a step, so it counts.
     fn queue_home(&self, it: &Value, why: &str) -> bool {
-        let from = key_text(it, "from");
-        let files_row = hold::files_row_kind(&from, self.asked.is_match(why))
-            && self.boarded.contains(&key_text(it, "project"));
-        self.reviewed.is_match(why)
-            || (key_text(it, "row").is_empty() && from.starts_with("auto:") && !files_row)
+        let self_clearing = matches!(Gate::parse(why), Some(Gate::Moment(_)))
+            || self.at.is_match(why)
+            || self.pr.is_match(why);
+        let rowless_auto =
+            key_text(it, "row").is_empty() && key_text(it, "from").starts_with("auto:");
+        self.reviewed.is_match(why) || (rowless_auto && self_clearing)
     }
 
     /// A line an item of `held` queued before `cut`: a reap step that failed (its log says why), a
@@ -935,7 +935,7 @@ mod tests {
             // a red triage files again: no return files it a row
             it("open", "pr:o/r#9 not merged", r#"{"row":"","from":"auto:red"}"#),
             // these count: a PR its validate reviewed closed unmerged, a machine filer's item whose hold
-            // never clears, one behind an ask whose return files it a row
+            // never clears, and one on a hold a person or a step clears (an ask, a pause, an rbw entry)
             it(
                 "closed",
                 "after v closed ok, but o/r#8, the PR it reviewed, closed unmerged, dead: it never releases; settle-after --all sends it back to its row",
@@ -947,13 +947,18 @@ mod tests {
                 epic,
             ),
             it("askepic", "ask:k=a+b (pending)", epic),
+            it("pausedauto", "hold:x (since 2026-12-28T15:54:28-0800 by x: paused)", epic),
+            it("rbwauto", "rbw:infra/k (not in rbw yet)", epic),
         ];
         let held: Vec<String> = q(&items)
             .held()
             .iter()
             .map(|it| key_text(it, "slug"))
             .collect();
-        assert_eq!(held, ["closed", "deadauto", "askepic"]);
+        assert_eq!(
+            held,
+            ["closed", "deadauto", "askepic", "pausedauto", "rbwauto"]
+        );
     }
 
     #[test]
