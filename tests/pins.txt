@@ -11,3 +11,5 @@
 # A <dir>/ key is every path under it. Why: #7458 changed agent-web page.js and kept two stale alerts.test.mjs regexes; its PR ran no node test, the merge queue did (ar-12194).
 .local/src/agent-web/static/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
 tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
+# Why: #7656 changed main-bins.yml's download step, its PR ran no test of it, and every queued PR failed on it (ar-12590).
+.github/  unit/artifact_download_action.bats
