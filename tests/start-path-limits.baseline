@@ -4,4 +4,3 @@
 .local/lib/fleet-hosts.sh FLEET_FETCH_SECS
 .local/lib/fleet-hosts.sh FLEET_SSH_TIMEOUT
 .local/lib/fleet-hosts.sh _FH_PANEL_SECS
-.local/src/tmux/lib/worktree-orphans.sh timeout

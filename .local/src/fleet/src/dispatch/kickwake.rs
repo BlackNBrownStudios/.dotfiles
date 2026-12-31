@@ -737,34 +737,17 @@ fn serve_queue(pass: &mut Pass, slugs: &[String]) -> Option<Vec<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::Scratch;
     use std::fs;
 
-    /// A scratch dir of the test's own, removed when it drops.
-    struct Tmp(std::path::PathBuf);
-
-    impl Tmp {
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Tmp {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn dir(tag: &str) -> Tmp {
-        let d = std::env::temp_dir().join(format!("kickwake-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        Tmp(d)
+    fn dir(tag: &str) -> Scratch {
+        Scratch::new(&format!("kickwake-{tag}"))
     }
 
     #[test]
     fn a_noted_wake_reads_unread_only_once_it_moves_and_only_for_the_run_that_noted_it() {
         let d = dir("note");
-        let p = d.path();
+        let p = &*d;
         // The note names this run, `-` by hand or a systemd unit's id.
         let id = invocation();
         // No note is no unread wake.
@@ -792,10 +775,10 @@ mod tests {
     fn the_wake_words_are_its_first_line_cut_to_160() {
         let d = dir("words");
         let long = "x".repeat(200);
-        fs::write(d.path().join(".wake"), format!("{long}\nsecond\n")).unwrap();
-        assert_eq!(wake_words(d.path()).len(), WAKE_WORDS);
-        fs::remove_file(d.path().join(".wake")).unwrap();
-        assert_eq!(wake_words(d.path()), "");
+        fs::write(d.join(".wake"), format!("{long}\nsecond\n")).unwrap();
+        assert_eq!(wake_words(&*d).len(), WAKE_WORDS);
+        fs::remove_file(d.join(".wake")).unwrap();
+        assert_eq!(wake_words(&*d), "");
     }
 
     /// A fake /proc: one process `pid` with its cmdline and a start `ticks` after boot at `btime`.
@@ -815,32 +798,26 @@ mod tests {
     #[test]
     fn a_pass_waits_only_when_its_mark_names_a_fleet_dispatch_started_before_it() {
         let (d, proc) = (dir("wait"), dir("proc"));
-        let mark = d.path().join(".pass-wait");
-        assert!(!waiting_in(d.path(), proc.path()), "no mark");
+        let mark = d.join(".pass-wait");
+        assert!(!waiting_in(&*d, &*proc), "no mark");
         let now = agent_core::now_secs();
         // Started 100 s before now, the mark written now: the pass that wrote it.
-        proc_with(
-            proc.path(),
-            42,
-            "bash /x/fleet-dispatch run",
-            now - 1000,
-            90_000,
-        );
+        proc_with(&*proc, 42, "bash /x/fleet-dispatch run", now - 1000, 90_000);
         fs::write(&mark, "42\n").unwrap();
-        assert!(waiting_in(d.path(), proc.path()));
+        assert!(waiting_in(&*d, &*proc));
         // A pid that is no fleet-dispatch.
-        proc_with(proc.path(), 43, "sleep 9", now - 1000, 90_000);
+        proc_with(&*proc, 43, "sleep 9", now - 1000, 90_000);
         fs::write(&mark, "43\n").unwrap();
-        assert!(!waiting_in(d.path(), proc.path()));
+        assert!(!waiting_in(&*d, &*proc));
         // A dead pid, and a mark that is no pid.
         fs::write(&mark, "44\n").unwrap();
-        assert!(!waiting_in(d.path(), proc.path()));
+        assert!(!waiting_in(&*d, &*proc));
         fs::write(&mark, "4x2\n").unwrap();
-        assert!(!waiting_in(d.path(), proc.path()));
+        assert!(!waiting_in(&*d, &*proc));
         // NEGATIVE CONTROL: a fleet-dispatch that took the pid after the mark was written is not the waiting pass.
-        proc_with(proc.path(), 45, "fleet-dispatch kick", now + 1000, 0);
+        proc_with(&*proc, 45, "fleet-dispatch kick", now + 1000, 0);
         fs::write(&mark, "45\n").unwrap();
-        assert!(!waiting_in(d.path(), proc.path()));
+        assert!(!waiting_in(&*d, &*proc));
     }
 
     #[test]
@@ -884,7 +861,7 @@ mod tests {
     fn a_kick_that_yielded_settles_only_when_it_started_and_settled_nothing() {
         let d = dir("yield");
         let mut pass = Pass {
-            dir: d.path().to_path_buf(),
+            dir: d.to_path_buf(),
             dry: true,
             ..Pass::default()
         };

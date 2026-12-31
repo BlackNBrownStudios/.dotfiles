@@ -397,6 +397,7 @@ impl St {
     /// The queue item (startload.rs), with a resume's harness, the project and the area.
     fn load_item(&mut self) -> Result<(), i32> {
         let a = &self.a;
+        // set-by: a test or a hand run sets the reap watch wait
         let wait = crate::env_set("REAP_WATCH_BUSY")
             .unwrap_or_else(|| crate::dispatch_constants::REAP_WATCH_WAIT_S.to_string());
         let (harnesses, run_types) = (sys::harnesses(), sys::run_types());

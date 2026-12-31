@@ -186,6 +186,7 @@ fn reap_pass(head: &Head) -> Result<Pass, String> {
         fleet_host: crate::hosts::this_host(),
         harnesses: sys::harnesses(),
         proc_dir: env("DISPATCH_PROC", "/proc").into(),
+        // set-by: a test or a hand run points claude-acct at another park dir
         parked_dir: crate::env_set("PARKED_DIR").map_or_else(
             || agent_core::store::env_dir("CLAUDE_ACCT_PARKED_DIR", "parked"),
             PathBuf::from,

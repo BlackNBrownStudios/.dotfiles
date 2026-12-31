@@ -246,14 +246,6 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
     // (rules_gates.rs)
     ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/fleet/src/dispatch/entry.rs .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
-    ("GATE_HOOKS_DIR", ".claude/hooks"),
-    // a line of its own, bash or Rust
-    ("GATE_MARKER_ERE", "^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$"),
-    // a hook file that holds one needs a marker
-    ("GATE_DENY_ERE", r#"permissionDecision.+deny|"?decision"?[: ]+"block"|exit 2"#),
-    // an added line in a tool that holds one needs a marker within GATE_NEAR lines above
-    ("GATE_REFUSE_ERE", "(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|(^|[^[:alnum:]_.])fail[(]|refuses |refused|permissionDecision|exit 2"),
-    ("GATE_NEAR", "6"),
     // a pending ask older than this is stale
     ("ASK_STALE_DAYS", "14"),
     // the registry systems, each with the skill that names it

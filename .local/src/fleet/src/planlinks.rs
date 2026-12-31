@@ -124,6 +124,7 @@ fn dispatch_record(env: &str, name: &str) -> String {
 
 /// reconcile_plans' filing record.
 pub(crate) fn filed() -> String {
+    // set-by: a test or a hand run names another filing record
     dispatch_record("PLANS_FILED", "plans-filed")
 }
 
