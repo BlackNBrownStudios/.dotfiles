@@ -444,68 +444,102 @@ pub fn queue(
         let n = r.failed_24h as usize;
         c = c.part("Failed 24h", n, lvl(n, Level::Warn));
     }
-    let item_link =
-        |i: &crate::queue::Item| Some(Link::to(crate::links::Kind::Queue, i.slug.clone()));
-    let said = |rows: Vec<First>, empty: &str| {
-        if rows.is_empty() {
-            vec![row(empty, String::new(), Level::Ok, None)]
-        } else {
-            rows
-        }
+    let c = queue_lists(c, q, &ready, queued, at);
+    queue_flow(c, q, &ready, pipeline.map(Result::as_ref))
+}
+
+/// The rows a list shows, or the one row saying it is empty.
+fn said(rows: Vec<First>, empty: &str) -> Vec<First> {
+    if rows.is_empty() {
+        vec![row(empty, String::new(), Level::Ok, None)]
+    } else {
+        rows
+    }
+}
+
+fn item_link(i: &crate::queue::Item) -> Option<Link> {
+    Some(Link::to(crate::links::Kind::Queue, i.slug.clone()))
+}
+
+/// A Running row: the item, its project and how long it has run.
+fn running_row(i: &crate::queue::Item, at: chrono::DateTime<chrono::Utc>) -> First {
+    let sub = format!(
+        "{} - {}",
+        i.project.trim(),
+        agent_core::fmt::dur_min(i.timing(at).in_state)
+    );
+    row(i.title(), sub, Level::Ok, item_link(i))
+}
+
+/// An On a PR row: the item and its PR, linked to the PR where it has a URL.
+fn parked_row(i: &crate::queue::Item) -> First {
+    let pr = i.pr_refs().next().and_then(crate::queue::pr_link_of);
+    let (sub, link) = match pr {
+        Some((label, Some(url))) => (label, Some(Link::Url(url))),
+        Some((label, None)) => (label, item_link(i)),
+        None => (i.project.trim().to_string(), item_link(i)),
     };
-    let working = q.in_state(State::Running).map(|i| {
-        let sub = format!(
-            "{} - {}",
-            i.project.trim(),
-            agent_core::fmt::dur_min(i.timing(at).in_state)
-        );
-        row(i.title(), sub, Level::Ok, item_link(i))
-    });
-    let parked = q.in_state(State::Review).map(|i| {
-        let pr = i.pr_refs().next().and_then(crate::queue::pr_link_of);
-        let (sub, link) = match pr {
-            Some((label, Some(url))) => (label, Some(Link::Url(url))),
-            Some((label, None)) => (label, item_link(i)),
-            None => (i.project.trim().to_string(), item_link(i)),
-        };
-        row(i.title(), sub, Level::Ok, link)
-    });
-    let next = ready.items.iter().map(|i| {
-        let sub = format!(
-            "{} - {} - {}",
-            i.priority,
-            i.project.trim(),
-            agent_core::fmt::dur_min(i.ready_min)
-        );
-        let link = Link::to(crate::links::Kind::Queue, i.slug.clone());
-        let what = match (i.kind.as_str(), i.area.as_str()) {
-            ("", _) => i.title.full().to_string(),
-            (k, "") => format!("{k}: {}", i.title.full()),
-            (k, a) => format!("{k}({a}): {}", i.title.full()),
-        };
-        row(what, sub, Level::Ok, Some(link))
-    });
-    c = c
-        .list(
-            "Running",
-            said(working.take(SHOWN_FIRST).collect(), "Nothing running"),
-        )
-        .list(
-            "On a PR",
-            said(parked.take(SHOWN_FIRST).collect(), "Nothing on a PR"),
-        )
-        .rows(
-            format!(
-                "Up next: {} ready, {} urgent, {} high",
-                queued.map_or("?".into(), |c| c.ready.to_string()),
-                ready.urgent,
-                ready.high
-            ),
-            said(
-                next.take(SHOWN_FIRST).collect(),
-                queued.map_or("The queue list was not read", |_| "Nothing ready"),
-            ),
-        );
+    row(i.title(), sub, Level::Ok, link)
+}
+
+/// An Up next row: the item as `kind(area): title`, its priority, project and wait.
+fn next_row(i: &crate::bar::BarItem) -> First {
+    let sub = format!(
+        "{} - {} - {}",
+        i.priority,
+        i.project.trim(),
+        agent_core::fmt::dur_min(i.ready_min)
+    );
+    let link = Link::to(crate::links::Kind::Queue, i.slug.clone());
+    let what = match (i.kind.as_str(), i.area.as_str()) {
+        ("", _) => i.title.full().to_string(),
+        (k, "") => format!("{k}: {}", i.title.full()),
+        (k, a) => format!("{k}({a}): {}", i.title.full()),
+    };
+    row(what, sub, Level::Ok, Some(link))
+}
+
+/// The Running, On a PR and Up next lists, each `SHOWN_FIRST` rows.
+fn queue_lists(
+    c: Card,
+    q: &crate::queue::Queue,
+    ready: &crate::bar::Ready,
+    queued: Option<crate::queue::Queued>,
+    at: chrono::DateTime<chrono::Utc>,
+) -> Card {
+    use crate::queue::State;
+    let working = q.in_state(State::Running).map(|i| running_row(i, at));
+    let parked = q.in_state(State::Review).map(parked_row);
+    let next = ready.items.iter().map(next_row);
+    c.list(
+        "Running",
+        said(working.take(SHOWN_FIRST).collect(), "Nothing running"),
+    )
+    .list(
+        "On a PR",
+        said(parked.take(SHOWN_FIRST).collect(), "Nothing on a PR"),
+    )
+    .rows(
+        format!(
+            "Up next: {} ready, {} urgent, {} high",
+            queued.map_or("?".into(), |c| c.ready.to_string()),
+            ready.urgent,
+            ready.high
+        ),
+        said(
+            next.take(SHOWN_FIRST).collect(),
+            queued.map_or("The queue list was not read", |_| "Nothing ready"),
+        ),
+    )
+}
+
+/// The verdict's room and level, the Flow rows, and the read errors.
+fn queue_flow(
+    mut c: Card,
+    q: &crate::queue::Queue,
+    ready: &crate::bar::Ready,
+    read: Option<Result<&Option<crate::pipeline::Pipeline>, &String>>,
+) -> Card {
     if let Some(v) = &q.verdict {
         c = room(c, v);
         let verdict = v.level();
@@ -514,8 +548,7 @@ pub fn queue(
             c.level = verdict;
         }
     }
-    let read = pipeline.map(Result::as_ref);
-    let flow = flow_rows(q.verdict.as_ref(), &ready, read);
+    let flow = flow_rows(q.verdict.as_ref(), ready, read);
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
     let pipe_err = match read {
