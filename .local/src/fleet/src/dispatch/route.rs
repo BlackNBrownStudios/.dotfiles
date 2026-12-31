@@ -673,13 +673,13 @@ pub(super) mod tests {
         p.t.set("room", "w2", "0 0 0 - its memory");
         let agent = p.host_agent();
         assert_eq!(agent.as_deref(), Some("claude"));
-        assert_eq!(p.place(agent.as_deref(), false).as_deref(), Some("w1"));
+        assert_eq!(p.place(agent.as_deref()).as_deref(), Some("w1"));
         // NEGATIVE CONTROL: a stack on another repo's PR has this machine alone as taker, so its
         // full slot holds it.
         p.own_repo = Box::new(|_, _, _| false);
         assert_eq!(p.host_agent(), None);
-        assert_eq!(p.takers(None, false), ["here"]);
-        assert_eq!(p.place(None, false), None);
+        assert_eq!(p.takers(None), ["here"]);
+        assert_eq!(p.place(None), None);
     }
 
     #[test]
