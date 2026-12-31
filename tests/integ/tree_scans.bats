@@ -133,13 +133,15 @@ setup() {
 # whose line is stale (ar-11685). The list holds paths, no counts: that a listed file does not grow is
 # tests/lint-port-ratchet.py rule 6, against the base, so a merge on main moves no queued PR's bar (ar-12511).
 GLUE_MAX=40
+# The scan's pathspec, shared with the test's own check that the scan reached every carrier in it.
+RUST_OR_BASH_PATHS=(':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*'
+  .local/bin .local/lib .claude/hooks .config/shared-hooks)
 rust_or_bash_gaps() {
   local root=$1 f n listed
   listed=$(grep -v '^#' "$root/tests/bash-oversize.baseline" 2>/dev/null | awk 'NF { print $1 }' || true)
   # Symlinks (mode 120000) point at a file listed under its own path; a submodule (160000, gungan)
   # has its own repo.
-  git -C "$root" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
-    .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
+  git -C "$root" ls-files -s -- "${RUST_OR_BASH_PATHS[@]}" | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
     while read -r f; do
       # A tracked file the checkout left out (CI's sparse fonts) has no text to scan.
       [ -f "$root/$f" ] || continue
@@ -164,11 +166,11 @@ rust_or_bash_gaps() {
 @test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
   run rust_or_bash_gaps "$REPO_ROOT"
   assert_success
-  # A scan that misses a dir is a broken read, not a clean tree: it reaches every tracked file that carries
-  # the line, wherever that is. No count, which the Rust port shrinks with every PR; build-run stays bash,
-  # so a listing without it read nothing.
+  # A scan that drops a file is a broken read, not a clean tree: it reaches every tracked file under its
+  # pathspec that carries the line. Files outside it carry one too, checked by the bash_left test below. No
+  # count, which the Rust port shrinks with every PR; build-run stays bash, so a listing without it read nothing.
   local carriers missed
-  carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' | sed 's/^/file:/')
+  carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' -- "${RUST_OR_BASH_PATHS[@]}" | sed 's/^/file:/')
   grep -qxF file:.local/bin/build-run <<<"$carriers" || fail "git grep found no verdict line in .local/bin/build-run"
   missed=$(grep -vxF -f <(printf '%s\n' "$output") <<<"$carriers" || true)
   [ -z "$missed" ] || fail "the scan did not reach: $missed"
@@ -198,6 +200,19 @@ rust_or_bash_gaps() {
   run rust_or_bash_gaps "$fix"
   assert_success
   assert_output 'file:.local/src/t/lib/good.sh'
+}
+
+# Outside the dirs rust_or_bash_gaps scans, every tracked bash file carries the line too: bash_left skips a file with none, so an
+# unmarked file would be bash the count hides (plan harmonic-moth P15 marked the last 122). The listing of
+# unmarked files is tests/lint-port-ratchet.py's, whose self-test plants one; a read that failed prints no
+# bash_left line, which fails here instead of passing.
+@test "every tracked bash file carries a verdict line, so bash_left counts or excludes each one" {
+  run "$REPO_ROOT/tests/lint-port-ratchet.py" --root "$REPO_ROOT" --bash-left HEAD
+  assert_success
+  assert_output --regexp '^bash_left=[0-9]+'
+  local unmarked
+  unmarked=$(grep '^unmarked ' <<<"$output" || true)
+  [ -z "$unmarked" ] || fail "give each bash file a last line '# Rust or bash: <verdict> | carried by: <owner> | system: <system>' (docs/architecture.md \"Rust or bash\"):"$'\n'"$unmarked"
 }
 
 # The negative control: bash one code line over the limit fails, whatever its verdict says; at the

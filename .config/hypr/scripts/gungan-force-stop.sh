@@ -30,3 +30,4 @@ rm -f "$STREAM_PID_FILE" "$REC.lock"
 "$HOME/.local/bin/desk" signal custom/gungan || true   # the bar's mic re-reads `gungan status`
 notify-send "Gungan" "Force killed"
 exit 0
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

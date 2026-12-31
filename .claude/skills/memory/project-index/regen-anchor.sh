@@ -379,3 +379,4 @@ if [ "$ROTATE" = "1" ]; then
     rm -f "$ROT_TMP" "$SIDE_TMP" "$SIDE_TMP.new"
   fi
 fi
+# Rust or bash: Rust: it writes the anchors store from the queue, the board and the plans | carried by: ar-13007 (moth P20) | system: notes

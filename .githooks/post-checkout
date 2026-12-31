@@ -33,3 +33,4 @@ ledger="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}"
 mkdir -p "$ledger" && printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$top" "$(git rev-parse HEAD)" "$actor" >> "$ledger/checkout-moves.tsv"
 echo "post-checkout: $top is off $default: every stowed script now runs this commit. Go back with: git -C $top switch $default" >&2
 exit 0
+# Rust or bash: Rust: it writes the checkout actor record the fleet-sessions CHECKOUT row reads | carried by: ar-13006 (moth P19) | system: sessions

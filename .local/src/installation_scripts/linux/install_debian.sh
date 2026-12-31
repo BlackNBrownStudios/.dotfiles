@@ -362,3 +362,4 @@ install_all() {
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     run_install
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
