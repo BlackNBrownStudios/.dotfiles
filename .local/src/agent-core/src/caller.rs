@@ -125,19 +125,12 @@ fn stat_of(proc_root: &Path, pid: u32) -> Option<(String, u32)> {
     Some((comm, ppid))
 }
 
-/// The command names of `pid` and its ancestors, nearest first, at most `hops` of them, ending
-/// with the first whose parent is init: the post-checkout record's chain (`shepherd::checkout`).
-/// Empty with no `/proc` (macOS).
-pub fn comm_chain(pid: u32, hops: usize) -> Vec<String> {
-    comm_chain_under(Path::new("/proc"), pid, hops)
-}
-
-fn comm_chain_under(proc_root: &Path, mut pid: u32, hops: usize) -> Vec<String> {
+/// The command names of `pid` and its ancestors under `proc_root`, nearest first, at most `hops`,
+/// ending with the first whose parent is init: the post-checkout record's chain
+/// (`shepherd::checkout`). Empty with no `/proc` (macOS).
+pub fn comm_chain(proc_root: &Path, mut pid: u32, hops: usize) -> Vec<String> {
     let mut chain = Vec::new();
-    for _ in 0..hops {
-        let Some((comm, ppid)) = stat_of(proc_root, pid) else {
-            break;
-        };
+    while let (true, Some((comm, ppid))) = (chain.len() < hops, stat_of(proc_root, pid)) {
         chain.push(comm);
         if ppid <= 1 {
             break;
@@ -1062,11 +1055,8 @@ mod tests {
         f.add(10, "systemd", 1, &["systemd"], SCOPE, &[]);
         f.add(11, "zsh", 10, &["zsh"], SCOPE, &[]);
         f.add(12, "git", 11, &["git"], SCOPE, &[]);
-        assert_eq!(
-            comm_chain_under(&f.proc(), 12, 5),
-            ["git", "zsh", "systemd"]
-        );
-        assert_eq!(comm_chain_under(&f.proc(), 12, 2), ["git", "zsh"]);
-        assert!(comm_chain_under(&f.proc(), 99, 5).is_empty());
+        assert_eq!(comm_chain(&f.proc(), 12, 5), ["git", "zsh", "systemd"]);
+        assert_eq!(comm_chain(&f.proc(), 12, 2), ["git", "zsh"]);
+        assert!(comm_chain(&f.proc(), 99, 5).is_empty());
     }
 }

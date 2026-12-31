@@ -14,7 +14,8 @@
 
 use agent_core::forge::remote::git;
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_branch};
-use agent_core::{caller, files, paths, store};
+use agent_core::{caller, files, paths, session, store};
+use std::path::Path;
 
 /// The moves record in the shepherd ledger dir: `at \t checkout \t head \t actor`, one line a move.
 pub const MOVES: &str = "checkout-moves.tsv";
@@ -26,60 +27,45 @@ const CHAIN_HOPS: usize = 5; // mechanism: the record's shape, git and the few s
 /// checkout, which moves nothing). Always exit 0: a record that cannot be written never fails the
 /// checkout.
 pub fn post_checkout(args: &[String]) -> i32 {
-    if args.get(2).map(String::as_str) != Some("1") {
-        return 0;
-    }
-    let Ok(top) = std::env::current_dir() else {
-        return 0;
-    };
-    let deployed = paths::env_path("DOTFILES")
-        .unwrap_or_else(|| agent_core::session::home().join(".dotfiles"));
-    if !fleet_base::same_file(&top, &deployed) {
+    let deployed = paths::env_path("DOTFILES").unwrap_or_else(|| session::home().join(".dotfiles"));
+    let top = std::env::current_dir().unwrap_or_default();
+    if args.get(2).map(String::as_str) != Some("1") || !fleet_base::same_file(&top, &deployed) {
         return 0;
     }
     let dir = top.to_string_lossy();
-    let default =
-        merge_proof_branch(&dir, &env_remote(), &env_branch()).unwrap_or_else(|| "main".into());
-    if git(&dir, &["symbolic-ref", "-q", "--short", "HEAD"]).as_deref() == Some(default.as_str()) {
+    let default = merge_proof_branch(&dir, &env_remote(), &env_branch()).unwrap_or("main".into());
+    if git(&dir, &["symbolic-ref", "-q", "--short", "HEAD"]) == Some(default.clone()) {
         return 0;
     }
+    let pid = std::os::unix::process::parent_id();
+    let actor = actor(
+        &|k| std::env::var(k).ok(),
+        &caller::comm_chain(Path::new("/proc"), pid, CHAIN_HOPS),
+    );
     let head = git(&dir, &["rev-parse", "HEAD"]).unwrap_or_default();
-    let chain = caller::comm_chain(std::os::unix::process::parent_id(), CHAIN_HOPS);
-    let line = format!(
-        "{}\t{dir}\t{head}\t{}\n",
-        super::sys::now(),
-        actor(&|k| std::env::var(k).ok(), &chain)
-    );
     let ledger = store::env_dir("FLEET_SHEPHERD_DIR", "shepherd");
-    let wrote =
-        std::fs::create_dir_all(&ledger).and_then(|()| files::append(&ledger.join(MOVES), line));
-    if let Err(e) = wrote {
-        eprintln!(
-            "post-checkout: cannot record the move in {}: {e}",
-            ledger.display()
-        );
-    }
-    eprintln!(
-        "post-checkout: {dir} is off {default}: every stowed script now runs this commit. Go back with: git -C {dir} switch {default}"
-    );
+    let (moves, at) = (ledger.join(MOVES), super::sys::now());
+    let line = format!("{at}\t{dir}\t{head}\t{actor}\n");
+    let wrote = std::fs::create_dir_all(&ledger).and_then(|()| files::append(&moves, line));
+    files::report_write(&moves, wrote);
+    eprintln!("post-checkout: {dir} is off {default}: every stowed script now runs this commit. Go back with: git -C {dir} switch {default}");
     0
 }
 
 /// Who moved it: the session (its id's first 8), queue item and tmux pane that are set, then the
 /// process chain from git up, `<-`-joined.
 fn actor(env: &dyn Fn(&str) -> Option<String>, chain: &[String]) -> String {
-    let set = |k: &str| env(k).filter(|v| !v.is_empty());
-    let mut out = String::new();
-    if let Some(sid) = set("CLAUDE_CODE_SESSION_ID") {
-        out += &format!("session {} ", sid.chars().take(8).collect::<String>());
-    }
-    if let Some(item) = set("AGENT_QUEUE_ITEM") {
-        out += &format!("item {item} ");
-    }
-    if let Some(pane) = set("TMUX_PANE") {
-        out += &format!("pane {pane} ");
-    }
-    out + &chain.join("<-")
+    let tags = [
+        ("session", "CLAUDE_CODE_SESSION_ID", 8),
+        ("item", "AGENT_QUEUE_ITEM", usize::MAX),
+        ("pane", "TMUX_PANE", usize::MAX),
+    ];
+    let set = tags.iter().filter_map(|&(tag, k, n)| {
+        env(k)
+            .filter(|v| !v.is_empty())
+            .map(|v| format!("{tag} {} ", v.chars().take(n).collect::<String>()))
+    });
+    set.collect::<String>() + &chain.join("<-")
 }
 
 #[cfg(test)]
