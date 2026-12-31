@@ -726,13 +726,13 @@ pub(super) mod tests {
         p.take(stacked("other"));
         assert_eq!((p.dir.as_str(), p.stray), ("/r/app", false));
         assert_eq!(p.host_agent(), Some("claude".into()));
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w1");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w1");
         p.t.set("missing", "w1", "/r/app");
-        assert_eq!(p.place(Some("claude"), false), None);
+        assert_eq!(p.place(Some("claude")), None);
         // NEGATIVE CONTROL: a repo the map gives no checkout goes to no worker.
         p.take(stacked("unmapped"));
         assert_eq!((p.dir.as_str(), p.stray), ("/r/dot", true));
-        assert_eq!(p.place(Some("claude"), false), None);
+        assert_eq!(p.place(Some("claude")), None);
     }
 
     #[test]
