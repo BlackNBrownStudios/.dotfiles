@@ -579,10 +579,6 @@ pub(crate) fn refuse_retired_tag(old: &str, new: &str) -> anyhow::Result<()> {
     }
 }
 
-/// The [`md::ROW_TYPES`] of new work, never a repair: a `feat`, `chore` or `docs` row that names a
-/// crash or a token is a feature about it, so `notes improve`'s fault class skips it (ar-7912).
-pub(crate) const NEW_WORK_TYPES: &[&str] = &["feat", "chore", "docs"];
-
 /// The channels a human's want enters by (`ptask add|file --want`), and THE list: the writer
 /// stamps `#requested` on a row that names one, and records it as the ingest event's `want`.
 pub(crate) const WANT_CHANNELS: &[&str] = &[

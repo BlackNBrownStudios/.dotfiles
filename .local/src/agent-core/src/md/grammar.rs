@@ -12,6 +12,10 @@ pub const ROW_TYPES: &[&str] = &[
     "design", "legal", "run", "decide", "check", "epic",
 ];
 
+/// The [`ROW_TYPES`] of new work, never a repair: a `feat`, `chore` or `docs` row that names a
+/// crash or a token is a feature about it, so `notes improve`'s fault class skips it (ar-7912).
+pub const NEW_WORK_TYPES: &[&str] = &["feat", "chore", "docs"];
+
 /// The `by_kind` key of a row with no well-formed `type(area):` prefix.
 pub const UNTYPED: &str = "untyped";
 
