@@ -35,6 +35,8 @@ const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]
 const SUITE: &str = "tests.yml"; // mechanism: the repo layout
 const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
+const LISTED_MOVES: usize = 100; // mechanism: GitHub's cap on activity?per_page
+const LISTED_COMPARED: usize = 300; // mechanism: GitHub's cap on compare's files
 
 /// GitHub answers 405 while it works a PR's mergeable state out again after another merge, and sends no event when it
 /// is done, so a merge is tried again after a wait.
@@ -440,6 +442,10 @@ struct Facts {
     unpassed: Vec<String>,
     /// The first file its head changes that tests every PR, read at the first look.
     ci: Option<String>,
+    /// When its checks began, the earliest start among them: they built the base as it stood then.
+    began: Option<String>,
+    /// The files its head changes, one a line, read at the first look.
+    files: String,
 }
 
 impl Facts {
@@ -464,8 +470,9 @@ impl Facts {
         f.never.extend(unsquashable(&f.head, &ans, &at.base));
         let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
         let each = ".[] | .filename, (.previous_filename // empty)";
-        let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
-        f.read_ci(at, &pr, changes_ci(&ans))?;
+        f.files = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
+        f.read_ci(at, &pr, changes_ci(&f.files))?;
+        f.read_base(at, &pr)?;
         Ok(f)
     }
 
@@ -477,6 +484,59 @@ impl Facts {
             None => None,
         };
         self.hold_ci(&at.repo, ci, suite);
+        Ok(())
+    }
+
+    /// Hold a PR when a commit the base took after its checks began changes a file it changes too: the two merge clean
+    /// and were never built together. #7645's checks ran at 11:47, #7589 changed planfile.rs at 12:15, and the forced
+    /// merge at 12:43 left main unable to compile for 28 minutes (ar-13043). The base's moves come from the activity
+    /// API, by when they landed: a queued commit carries the time the queue built it, not when it reached the base.
+    /// Each forced merge moves the base, so the re-read before the merge asks this again.
+    fn read_base(&mut self, at: &Place, pr: &Pr) -> Result<(), String> {
+        let Some(began) = self.began.as_deref() else {
+            return Ok(());
+        };
+        let path = format!(
+            "repos/{}/activity?ref=refs/heads/{}&per_page={LISTED_MOVES}",
+            at.repo, at.base
+        );
+        let each = ".[] | {timestamp, before, after}";
+        let ans = gh_text(&strs(&["api", &path, "--jq", each]), pr)?;
+        let moves = json::values(&ans);
+        let since: Vec<&Value> = moves
+            .iter()
+            .take_while(|m| m.at("timestamp").as_str().is_some_and(|t| t > began))
+            .collect();
+        let (Some(newest), Some(oldest)) = (since.first(), since.last()) else {
+            return Ok(());
+        };
+        let rebuild = format!("merge {} into its branch so its checks build both", at.base);
+        if since.len() >= LISTED_MOVES {
+            self.lacks.push(format!(
+                "{} moved more than {LISTED_MOVES} times since its checks began at {began}: {rebuild}",
+                at.base
+            ));
+            return Ok(());
+        }
+        let sha = |m: &Value, k: &str| m.at(k).as_str().unwrap_or_default().to_string();
+        let (from, to) = (sha(oldest, "before"), sha(newest, "after"));
+        let path = format!("repos/{}/compare/{from}...{to}", at.repo);
+        let each = ".files[] | .filename, (.previous_filename // empty)";
+        let theirs = gh_text(&strs(&["api", &path, "--jq", each]), pr)?;
+        let shared = theirs.lines().find(|f| self.files.lines().any(|g| g == *f));
+        let what = match shared {
+            Some(f) => format!("{f}, which it changes too"),
+            None if theirs.lines().count() >= LISTED_COMPARED => {
+                "more files than GitHub compares".into()
+            }
+            None => return Ok(()),
+        };
+        self.lacks.push(format!(
+            "{} changed {what} after its checks began at {began} ({}..{}): {rebuild}",
+            at.base,
+            &from[..from.len().min(8)],
+            &to[..to.len().min(8)]
+        ));
         Ok(())
     }
 
@@ -512,6 +572,7 @@ impl Facts {
             title: text("title"),
             state: text("state"),
             head: text("headRefOid"),
+            began: began(&v),
             ..Facts::default()
         };
         if f.head.is_empty() {
@@ -570,6 +631,16 @@ impl Facts {
         };
         format!("#{n} {}: {verdict}", self.title)
     }
+}
+
+/// When the head's checks began: the earliest start among them. GitHub writes year 1 for a check not started yet.
+fn began(pr: &Value) -> Option<String> {
+    let starts = pr.at("statusCheckRollup").items().iter();
+    let starts = starts.filter_map(|c| c.at("startedAt").as_str());
+    starts
+        .filter(|t| !t.starts_with("0001"))
+        .min()
+        .map(String::from)
 }
 
 /// Whether the head has a passed check NAME. A skipped one is no pass: GitHub takes it, but it tested nothing.
@@ -728,7 +799,10 @@ impl Force<'_> {
             if now.head != shown.head {
                 return Err("its head changed after it was shown".into());
             }
-            now.read_ci(self.at, &self.at.pr(&shown.n), shown.ci.clone())?;
+            let pr = self.at.pr(&shown.n);
+            now.read_ci(self.at, &pr, shown.ci.clone())?;
+            now.files.clone_from(&shown.files);
+            now.read_base(self.at, &pr)?;
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);
             }

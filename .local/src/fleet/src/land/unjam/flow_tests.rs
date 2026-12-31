@@ -54,6 +54,8 @@ struct Pr {
     status: &'static str,
     conclusion: &'static str,
     review: Option<&'static str>,
+    /// When its gate check began, None for a rollup that says no start.
+    began: Option<&'static str>,
 }
 
 impl Pr {
@@ -67,6 +69,7 @@ impl Pr {
             status: "COMPLETED",
             conclusion: "SUCCESS",
             review: Some("SUCCESS"),
+            began: None,
         }
     }
 
@@ -75,8 +78,11 @@ impl Pr {
         let status = self.review.map_or(String::new(), |s| {
             format!(r#",{{"context":"{review}","state":"{s}"}}"#)
         });
+        let began = self
+            .began
+            .map_or(String::new(), |t| format!(r#","startedAt":"{t}""#));
         format!(
-            r#"{{"number":{n},"title":"pr {n}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"}}{status}]}}"#,
+            r#"{{"number":{n},"title":"pr {n}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"{began}}}{status}]}}"#,
             self.state,
             self.draft,
             self.mergeable,
@@ -95,6 +101,9 @@ struct Repo {
     /// Each PR's own commits (one JSON object a line) and the files it changes, when not the plain default.
     commits: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, &'static str)>,
+    /// The base's moves the activity API lists, newest first, one JSON object a line, and the files they changed.
+    moves: &'static str,
+    compared: &'static str,
     /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else its
     /// own run alone, green.
     runs: Vec<(&'static str, Vec<Runs>)>,
@@ -119,6 +128,8 @@ impl Repo {
             prs: vec![("7", vec![Pr::of("7")]), ("8", vec![Pr::of("8")])],
             commits: vec![],
             files: vec![],
+            moves: "",
+            compared: "",
             runs: vec![],
             queued: vec![],
             place: FORCED.to_vec(),
@@ -190,6 +201,8 @@ impl Repo {
         for (bypass, actors) in &self.place {
             s.ok("bypassActors", &place(*bypass, actors));
         }
+        s.ok("/activity?ref=refs/heads/main&", self.moves)
+            .ok("/compare/", self.compared);
         s.ok("dequeuePullRequest", "{}").ok(PUT_ON, "");
         s.on(
             PUT_OFF,
@@ -737,4 +750,52 @@ fn a_bypass_that_does_not_close_is_said_loudly_with_the_command_that_closes_it()
     assert_eq!(s.count("tty "), 0);
     assert!(said(&s, "bypass: off"));
     assert_eq!(steps(&s), ["bypass off"]);
+}
+
+#[test]
+fn a_pr_whose_checks_began_before_the_base_changed_a_file_it_changes_is_skipped_and_anyway_lets_it_past(
+) {
+    // #7645 (ar-13043): green at 11:47, #7589 changed planfile.rs at 12:15, forced in at 12:43, main stopped compiling
+    let r = |compared: &'static str| {
+        let mut r = Repo::new().pr(
+            "7",
+            vec![Pr {
+                began: Some("2026-12-31T19:47:44Z"),
+                ..Pr::of("7")
+            }],
+        );
+        r.files = vec![("7", "fleet/src/queue/planfile.rs\nfleet/src/sync.rs")];
+        r.moves = concat!(
+            r#"{"timestamp":"2026-12-31T20:15:50Z","before":"base2","after":"base3"}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-31T19:40:00Z","before":"base1","after":"base2"}"#
+        );
+        r.compared = compared;
+        r
+    };
+    {
+        let s = r("fleet/src/queue/planfile.rs\nfleet/src/dispatch.rs").script();
+        assert_eq!(unjam(&["7"]), 1);
+        assert!(said(
+            &s,
+            "#7 pr 7: skipped, main changed fleet/src/queue/planfile.rs, which it changes too, after its checks began at 2026-12-31T19:47:44Z (base2..base3): merge main into its branch so its checks build both (to merge it all the same: --anyway 7)"
+        ), "{:?}", s.said());
+        // only the move after its checks began is compared
+        assert_eq!(s.count("/compare/base2...base3"), 1);
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = r("fleet/src/queue/planfile.rs").script();
+        assert_eq!(unjam(&["--anyway", "7"]), 0);
+        assert!(says(
+            &s,
+            "#7 pr 7: ready by --anyway, though main changed fleet/src/queue/planfile.rs"
+        ));
+        assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
+    }
+    // a move that changed none of its files leaves it ready
+    let s = r("fleet/src/dispatch.rs").script();
+    assert_eq!(unjam(&["7"]), 0);
+    assert!(said(&s, "#7 pr 7: ready"), "{:?}", s.said());
+    assert!(said(&s, "#7: merged"));
 }
