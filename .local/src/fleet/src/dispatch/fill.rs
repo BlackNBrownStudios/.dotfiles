@@ -674,7 +674,7 @@ fn row_tags(r: &Value) -> String {
 }
 
 /// The words a pass whose judge failed carries, with the judge's own reason.
-fn judge_failed(why: &str) -> String {
+pub(super) fn judge_failed(why: &str) -> String {
     let why = if why.is_empty() {
         "the open rows could not all be read: agentctl logs fleet-dispatch"
     } else {
@@ -764,17 +764,19 @@ fn reason_class(s: &str) -> String {
 /// is. starved reads it. 2026-12-08: 33 passes in a row held their fill from 04:54 while starts went
 /// on, so nothing paged and the queue drained to 5.
 fn held_record_op(c: &Call) -> Result<i32, String> {
+    fill_held_record(need(c, "--fresh")?);
+    Ok(0)
+}
+
+/// The fill-held record after a pass whose board read was `fresh` (FRESH_BOARD): the op's body, which the
+/// entry's run tail calls too (passentry.rs).
+pub(super) fn fill_held_record(fresh: &str) {
     let file = state_file("fill-held");
     let Some(prev) = crate::store::read_or_set_aside(&file) else {
-        return Ok(0);
+        return;
     };
-    let Some(next) = held_next(
-        &prev,
-        need(c, "--fresh")?,
-        fleet_base::clock::now(),
-        DISPATCH_STARVED_MIN,
-    ) else {
-        return Ok(0);
+    let Some(next) = held_next(&prev, fresh, fleet_base::clock::now(), DISPATCH_STARVED_MIN) else {
+        return;
     };
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -785,7 +787,6 @@ fn held_record_op(c: &Call) -> Result<i32, String> {
             &format!("fill: could not write {}", file.display()),
         );
     }
-    Ok(0)
 }
 
 /// The record after a pass: `<passes> <first epoch> <last epoch>`. A run whose last pass is over
