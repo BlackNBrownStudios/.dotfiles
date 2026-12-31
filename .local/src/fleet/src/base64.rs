@@ -1,6 +1,6 @@
 //! base64, RFC 4648: the standard alphabet with padding as `base64` prints it, the url alphabet with no
-//! padding as JOSE writes each part, and `base64 -d`. The one copy: agent-hold's `under:` line and the
-//! App Store Connect key both read it.
+//! padding as JOSE writes each part, and `base64 -d`. The one copy: agent-hold's `under:` line, the
+//! App Store Connect key and gh-app's JWT read it.
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
