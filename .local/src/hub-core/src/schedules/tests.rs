@@ -123,7 +123,7 @@ fn calendar_words_read_the_shapes_agentctl_and_systemd_write() {
     assert_eq!(calendar_words("*-*-* *:00,30:00"), "hourly at :00, :30");
     assert_eq!(calendar_words("*-*-* *:00/15:00"), "every 15m");
     assert_eq!(calendar_words("*-*-* 00/6:00:00"), "every 6h");
-    // P1's walk found these three left as written beside the worded rows.
+    // Three shapes that stay as written beside the worded rows.
     assert_eq!(calendar_words("*-*-* 00/6:17"), "every 6h at :17");
     assert_eq!(calendar_words("*-*-* 00/6:17:00"), "every 6h at :17");
     assert_eq!(calendar_words("*-*-* 02/6:00:00"), "every 6h from 02:00");

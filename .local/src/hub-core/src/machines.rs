@@ -765,7 +765,7 @@ fn kind_names(
     if crate::ci::forgejo_running(infra).is_some_and(|n| n > 0) {
         names.insert(crate::ci::FORGEJO_POOL.to_string());
     }
-    // Prometheus carries the local gates as pool="gates" too (home-config ar-5599); the row
+    // Prometheus carries the local gates as pool="gates" too; the row
     // `local_pool` adds is the one the table shows, so the series must not name a second.
     names.remove(LOCAL_POOL);
     names
@@ -1058,7 +1058,7 @@ pub(crate) mod tests {
         assert_eq!(machine(&ms, "raspberrypi").state, "up");
     }
 
-    /// ar-3326: each runner is one slot of its machine, and what it does is the kind it runs.
+    /// Each runner is one slot of its machine, and what it does is the kind it runs.
     #[test]
     fn each_runner_is_one_slot_of_its_machine() {
         let mut i = fleet();
@@ -1280,7 +1280,7 @@ pub(crate) mod tests {
         assert_eq!(s.links[0]["pool"], "#infra/pools/unity");
     }
 
-    /// ar-7062: Unity builds at `maxRunners` 0 read `other 19` with no word that none could start.
+    /// Unity builds at `maxRunners` 0 read `other 19` with no word that none could start.
     /// The exporter names the set by its kind and gives it 0 slots, so its row says it is off.
     #[test]
     fn a_kind_with_no_slots_says_off_and_its_waiting_jobs_never_start() {
