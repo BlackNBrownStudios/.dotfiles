@@ -4,6 +4,7 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
+use super::comeback::{came_back, instance, later};
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
@@ -165,28 +166,6 @@ fn cause(tags: &str) -> Value {
         from += i + 1;
     }
     Value::Null
-}
-
-/// How long after a fix its alert may be queued again and still be that fix settling: a rule keeps
-/// firing for up to 1h after its cause clears (`keep_firing_for`). measured: in the 7 days to
-/// 2026-12-31 the 7 such alert requeues came 0.5 to 0.8 h after the fix, the next alert one 19 h.
-const ALERT_SETTLE_S: f64 = 3600.0;
-
-/// What a red's title says is red, the same on every trip: an alert with its host or workload (and
-/// its kind, when alertmanager-fleet's key holds one), a log error with its signature, else `label` (a
-/// watch, runner or unit by name). Never the `cause:` tag, which a watch gets anew on each trip
-/// (ar-13085). A hand-worded alert title (`<name> <id>: why`) names the same instance as its key.
-fn instance(title: &str, label: &str) -> String {
-    if let Some(rest) = title.strip_prefix("check(alert): ") {
-        let w: Vec<&str> = rest.split_whitespace().take(4).collect();
-        let words = if w.get(3) == Some(&"firing") { 3 } else { 2 };
-        let key = w[..words.min(w.len())].join(" ");
-        return format!("alert {}", key.trim_end_matches(':'));
-    }
-    match title.strip_prefix("fix(logs): ") {
-        Some(rest) => format!("logs {}", rest.split(':').next().unwrap_or(rest)),
-        None => label.to_string(),
-    }
 }
 
 /// `{slug, ...}`: each key's value in the item, null when it has none.
@@ -389,44 +368,8 @@ fn p90(reds: &[Value], samples: f64) -> Option<f64> {
 }
 
 /// `(.k | ep) // 0`: an epoch, 0 for no time.
-fn ep0(row: &Value, k: &str) -> R<f64> {
+pub(super) fn ep0(row: &Value, k: &str) -> R<f64> {
     Ok(ep(row.at(k))?.unwrap_or(0.0))
-}
-
-/// A fixed red queued again after the fix finished came back, whether or not it is red at this
-/// moment (#4907), unless the fix was only settling (`settling`): that one lagged.
-fn came_back(reds: &mut [Value]) -> R<()> {
-    let mut again = Vec::with_capacity(reds.len());
-    for i in reds.iter() {
-        let later = later(i, reds)?;
-        again.push(if *i.at("outcome") != s("fixed") || later.is_empty() {
-            None
-        } else if settling(i, &later, reds)? {
-            Some("lagged")
-        } else {
-            Some("came back")
-        });
-    }
-    for (r, word) in reds.iter_mut().zip(again) {
-        if let (Some(word), Value::Obj(kv)) = (word, r) {
-            if let Some((_, o)) = kv.iter_mut().find(|(k, _)| k == "outcome") {
-                *o = s(word);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Whether alert fix `i` was only settling when it was queued again: every `later` item was queued
-/// within ALERT_SETTLE_S of it and closed with no fix of its own.
-fn settling(i: &Value, later: &[usize], reds: &[Value]) -> R<bool> {
-    let settled = ep0(i, "finished")? + ALERT_SETTLE_S;
-    let mut all = i.at("instance").text().starts_with("alert ");
-    for j in later.iter().map(|n| &reds[*n]) {
-        let empty = [s("cleared"), s("cancelled")].contains(j.at("outcome"));
-        all = all && empty && ep0(j, "queued")? <= settled;
-    }
-    Ok(all)
 }
 
 /// Who owns each miss (a still red or came back row), so reds_unfixed leaves it out (ar-9159):
@@ -457,20 +400,6 @@ fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
 /// The live key a red fix's title opens with, if its red is live.
 fn live_key<'a>(t: &str, f: &'a Facts) -> Option<&'a String> {
     f.live.iter().find(|k| t.starts_with(k.as_str()))
-}
-
-/// The indexes of the items queued for the same red (`instance`) after a finished red fix `i` finished.
-fn later(i: &Value, reds: &[Value]) -> R<Vec<usize>> {
-    let fin = ep0(i, "finished")?;
-    let mut out = Vec::new();
-    if fin > 0.0 {
-        for (n, j) in reds.iter().enumerate() {
-            if j.at("instance") == i.at("instance") && ep0(j, "queued")? > fin {
-                out.push(n);
-            }
-        }
-    }
-    Ok(out)
 }
 
 /// A red fix that can own a miss: one in hand (queued, fixing, a PR to merge) or merged, whose
@@ -1108,62 +1037,6 @@ not json
         );
         assert_eq!(got[0].at("red"), got[1].at("red"));
         assert_eq!(got[0].at("instance"), &s("alert Mem frigate"));
-    }
-
-    // the last three are titles the queue held: two worded by hand, and one whose key has no subject
-    #[test]
-    fn an_alerts_instance_is_its_name_subject_and_kind_however_its_title_goes_on() {
-        for (title, want) in [
-            ("Mem frigate firing since 2026-12-30", "Mem frigate"),
-            ("Down ns/web Deployment firing", "Down ns/web Deployment"),
-            (
-                "CronFailed analysis: preempted by league-61",
-                "CronFailed analysis",
-            ),
-            (
-                "Mismatch trader-web still fires after",
-                "Mismatch trader-web",
-            ),
-            ("CiJobQueued - firing, tripped since x", "CiJobQueued -"),
-        ] {
-            let got = instance(&format!("check(alert): {title}"), "alert label");
-            assert_eq!(got, format!("alert {want}"));
-        }
-    }
-
-    #[test]
-    fn an_alert_queued_again_while_its_fix_settles_lagged() {
-        let outcome = |title: &str, queued: &str, rest: &str| {
-            let items = v(&format!(
-                r#"[{{"slug":"a","tags":"red","title":"{title}","state":"done","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}},
-                {{"slug":"b","tags":"red","title":"{title}","queued":"{queued}",{rest}}}]"#
-            ));
-            let got = rows(&items, &facts(&[], "{}")).unwrap();
-            got[0].at("outcome").text()
-        };
-        let alert = "check(alert): Mem frigate firing since 2026-12-08";
-        let cleared = r#""state":"done","status":"ok""#;
-        assert_eq!(outcome(alert, "2026-12-08T11:40:00Z", cleared), "lagged");
-        let dropped = r#""state":"done","status":"cancelled""#;
-        assert_eq!(outcome(alert, "2026-12-08T11:40:00Z", dropped), "lagged");
-        // NEGATIVE CONTROLS: past the hour, one still in hand, one that took a fix of its own, and a
-        // watch, whose probe reads the fix at once
-        for (title, at, rest) in [
-            (alert, "2026-12-08T12:40:00Z", cleared),
-            (alert, "2026-12-08T11:40:00Z", r#""state":"running""#),
-            (
-                alert,
-                "2026-12-08T11:40:00Z",
-                r#""state":"done","merged":"m2""#,
-            ),
-            (
-                "check(watch): w tripped since x",
-                "2026-12-08T11:40:00Z",
-                cleared,
-            ),
-        ] {
-            assert_eq!(outcome(title, at, rest), "came back", "{title} {at} {rest}");
-        }
     }
 
     // a live miss is owned only by a later item on its own live key still in hand or merged: a
