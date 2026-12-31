@@ -337,6 +337,11 @@ fn reached(roster: &[Value], doc: &Value, me: &str) -> Vec<String> {
         .collect()
 }
 
+/// Seconds a worker has to mark its windows: the publish holds the document's lock, so a tmux that
+/// hangs there must not hold it past `write.rs`'s waiters. measured: max 51 ms over 20 runs on 128
+/// windows, and 115 ms of ssh, 2026-12-31.
+const MARK_SECS: u64 = 10;
+
 /// Every worker this pass reached gets the whole document as its own state.json, over the one ssh
 /// path (host_ssh::put): its rows lose their `<host>@` prefix and host, the holder's rows
 /// gain them, `host` names the worker and `written_by` the holder (views.rs worker_view). A worker's
@@ -359,7 +364,7 @@ fn workers(state: &Path, doc: &Value, roster: &str) {
                 let stale = ["fleet/holder-state.json"];
                 if crate::host_ssh::put(name, "fleet/state.json", &stale, &text, roster) {
                     let mark = ["fleet-sessions", "store", "windows"].map(String::from);
-                    crate::host_ssh::run_on(name, mark.into(), roster);
+                    crate::host_ssh::run_on(name, mark.into(), roster, MARK_SECS);
                 }
             });
         }
