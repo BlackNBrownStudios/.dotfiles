@@ -18,9 +18,9 @@
 
 use super::{print_lines, usage};
 use crate::ere::Ere;
+use crate::json::{self, Value};
 use crate::release_state::tags;
 use agent_core::forge::remote::{name_url, store_name, url_host, url_repo};
-use serde_json::Value;
 use std::io::Read;
 use std::process::{Command, Stdio};
 
@@ -101,16 +101,16 @@ fn open_prs(repo: &str, filt: &str, limit: usize) -> Vec<String> {
 /// none), the first `limit`; nothing for text that is no list.
 fn pr_lines(json: &str, filt: &str, limit: usize) -> Vec<String> {
     let re = (!filt.is_empty()).then(|| Ere::new(filt));
-    let Ok(Value::Array(prs)) = serde_json::from_str::<Value>(json) else {
+    let Some(Value::Arr(prs)) = json::parse(json) else {
         return Vec::new();
     };
     prs.iter()
-        .filter(|p| !p["draft"].as_bool().unwrap_or(false))
+        .filter(|p| !p.at("draft").truthy())
         .filter_map(|p| {
-            let title = p["title"].as_str().unwrap_or_default();
+            let title = p.str_at("title");
             re.as_ref()
                 .is_none_or(|re| re.is_match(title))
-                .then(|| format!("#{} {title}", p["number"]))
+                .then(|| format!("#{} {title}", p.at("number").text()))
         })
         .take(limit)
         .collect()
