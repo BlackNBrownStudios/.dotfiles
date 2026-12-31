@@ -39,20 +39,30 @@ pub(super) fn turn(l: &str) -> Option<Value> {
 }
 
 /// Whole transcript text. Empty on any read error. A byte that is not UTF-8 becomes U+FFFD, so it
-/// spoils its own line (which then parses as no event) and no other.
+/// changes its own line only: the line parses as no event, or keeps the replacement in its text.
 pub(super) fn read(path: &Path) -> String {
     fs::read(path).map_or_else(|_| String::new(), |b| lossy(path, b))
 }
 
-/// `bytes` as text, a bad byte replaced and reported once on stderr with the file's name.
+/// Says on stderr that `path` holds a byte that is not UTF-8, the first time only.
+fn warn_once(path: &Path) {
+    static SEEN: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.iter().any(|p| p == path) {
+        seen.push(path.to_path_buf());
+        eprintln!(
+            "transcript: {}: a byte is not UTF-8, replaced with U+FFFD",
+            path.display()
+        );
+    }
+}
+
+/// `bytes` as text, a bad byte replaced and reported on stderr once per file for the process.
 fn lossy(path: &Path, bytes: Vec<u8>) -> String {
     match String::from_utf8(bytes) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!(
-                "transcript: {}: a byte is not UTF-8, its line is skipped",
-                path.display()
-            );
+            warn_once(path);
             String::from_utf8_lossy(e.as_bytes()).into_owned()
         }
     }
@@ -67,7 +77,6 @@ pub(super) fn each_line(path: &Path, mut f: impl FnMut(&str)) -> bool {
     };
     let mut r = BufReader::new(file);
     let mut buf = Vec::new();
-    let mut warned = false;
     loop {
         buf.clear();
         match r.read_until(b'\n', &mut buf) {
@@ -80,13 +89,7 @@ pub(super) fn each_line(path: &Path, mut f: impl FnMut(&str)) -> bool {
         match std::str::from_utf8(line) {
             Ok(l) => f(l),
             Err(_) => {
-                if !warned {
-                    eprintln!(
-                        "transcript: {}: a byte is not UTF-8, its line is skipped",
-                        path.display()
-                    );
-                    warned = true;
-                }
+                warn_once(path);
                 f(&String::from_utf8_lossy(line));
             }
         }
