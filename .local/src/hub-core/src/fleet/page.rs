@@ -254,7 +254,7 @@ pub fn runners_page(f: &Fleet, view: &View, now: i64) -> Vec<Section> {
 /// A runner's row: its name opens its page, its state is the pill `Who::tone` colours, its cost
 /// opens Costs (`~` when part of it is estimated from tokens).
 fn who_row(w: &Who, page: Option<&String>, costs: &str, now: i64) -> Row {
-    let state = w.tone().map_or(Tone::Plain, |(_, l)| Tone::level(l));
+    let state = w.tone(&w.state).map_or(Tone::Plain, Tone::level);
     let cost = w.cost_24h.map_or_else(
         || Cell::new("-"),
         |c| Cell {
