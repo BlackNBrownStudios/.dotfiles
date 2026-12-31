@@ -5,8 +5,10 @@ sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.b
 sh-fn dispatch_events_mark  # private: .config/systemd/user/agentctl@fleet-dispatch-events.service.d/rewake.conf, its ExecStartPre
 sh-fn git_shipping_next  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
 sh-fn git_tag_date  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
+sh-fn git_version_ge  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn git_version_max  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
 sh-fn lab_feed_fields  # private: .claude/skills/memory/lab-status/regen-project-index.sh
+sh-fn lab_head_tag  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
 sh-fn proof_changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
 sh-fn proof_report  # private: .local/bin/agentctl-briefing, agentctl-docker-gc, agentctl-cache-scratch-scan and comms-run.sh

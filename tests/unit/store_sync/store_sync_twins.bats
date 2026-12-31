@@ -161,7 +161,7 @@ EOF
   grep -q 'merge: v was added on both hosts; keeping queue/queued/20261230-022320-v.md' "$SANDBOX/a/.sync/sync.log"
 }
 
-# A build that is missing or mid-rebuild fails every agent-core driver and `rs settle-twins`; merging without them
+# A build that is missing or mid-rebuild fails every store's merge drivers and `rs settle-twins`; merging without them
 # reads as a conflict or ends a peer's requeue unseen, so the merge waits for a round the build runs in (merge_ready),
 # its cause logged, never recorded as a conflict or reported as commit-tree failing.
 @test "a merge waits while agent-core cannot run, then lands when it can" {
