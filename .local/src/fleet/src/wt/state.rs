@@ -8,6 +8,7 @@
 //! tmux query on the server wt's calls go to, then on each other live one, and joins the answers.
 
 use super::claim;
+use super::clone;
 use super::merged::{self, Scan};
 use super::repo::{self, Masks};
 use std::fs;
@@ -248,8 +249,8 @@ pub fn work_reason(path: &str) -> Work {
         return Work::NotATree("no git, and it holds more than tool caches".into());
     }
     if !agent_core::forge::remote::is_linked_checkout(path) {
-        if is_root_clone(path, &super::rows::root()) {
-            return clone_reason(path);
+        if clone::is_root_clone(path) {
+            return clone::work(path);
         }
         return Work::NotATree("a main checkout, not a worktree".into());
     }
@@ -282,99 +283,6 @@ pub fn work_reason(path: &str) -> Work {
     }
 }
 
-/// `path` is a repo of its own sitting directly under the worktree root: a `git clone` made where a
-/// worktree belongs. gc skipped these as main checkouts, so nothing ever removed one (six had sat for a
-/// month on the workstation, 2026-12-31). A main checkout anywhere else is never one.
-fn is_root_clone(path: &str, root: &str) -> bool {
-    let (Ok(p), Ok(root)) = (fs::canonicalize(path), fs::canonicalize(root)) else {
-        return false;
-    };
-    p.parent() == Some(root.as_path())
-        && p.join(".git").is_dir()
-        && agent_core::forge::remote::main_checkout(path)
-            .and_then(|m| fs::canonicalize(m).ok())
-            .is_some_and(|m| m == p)
-}
-
-/// What `path` is when removing it is a plain `rm -rf`, since git holds no worktree entry for it: a husk or
-/// a clone under the root. None for a linked worktree, and for a main checkout anywhere else. It says
-/// nothing about the work in it: `reap` asks [`work_reason`] first.
-pub fn whole_dir(path: &str) -> Option<String> {
-    if repo::is_husk(path) {
-        return Some("no git, tool caches only".into());
-    }
-    is_root_clone(path, &super::rows::root()).then(|| "a clone, its work landed or pushed".into())
-}
-
-/// Why a bundle of `path` would not save all its work, None when it would: `wt archive` keeps such a tree.
-pub fn bundle_refusal(path: &str) -> Option<String> {
-    if is_root_clone(path, &super::rows::root()) {
-        return Some("a clone, and a bundle carries only its HEAD; push its branches".into());
-    }
-    repo::submodule_worktrees(path).map(|w| format!("a submodule worktree lives off it: {w}"))
-}
-
-/// Whether a clone ([`is_root_clone`]) still holds work. Removing it removes the whole repo, not one
-/// checkout, so every branch is asked about and not only HEAD, and a stash, a worktree cut from it or
-/// an ignored `.env` holds it. Remote refs count only after this run's pruned fetch (`WT_PRUNED_REPOS`),
-/// so a failed fetch holds it too.
-fn clone_reason(path: &str) -> Work {
-    let held = |r: String| Work::Held(format!("a clone: {r}"));
-    match repo::dirty_count(path, &Masks::default()) {
-        Err(e) => return held(format!("git status fails: {e}")),
-        Ok(n) if n > 0 => return held(format!("dirty ({n} uncommitted)")),
-        Ok(_) => {}
-    }
-    let Some(stash) = super::git(path, &["stash", "list"]) else {
-        return held("git stash list fails".into());
-    };
-    if !stash.is_empty() {
-        return held("it has a stash".into());
-    }
-    let Some(trees) = super::git(path, &["worktree", "list", "--porcelain"]) else {
-        return held("git worktree list fails".into());
-    };
-    if let Some(w) = trees
-        .lines()
-        .filter_map(|l| l.strip_prefix("worktree "))
-        .nth(1)
-    {
-        return held(format!("a worktree lives off it: {w}"));
-    }
-    if let Some(nested) = repo::submodule_worktrees(path) {
-        return held(format!("a submodule worktree lives off it: {nested}"));
-    }
-    let ignored = ["ls-files", "-oi", "--exclude-standard", "--directory"];
-    let Some(ignored) = super::git(path, &ignored) else {
-        return held("git ls-files fails".into());
-    };
-    let env_file = |f: &&str| {
-        let name = f.rsplit('/').next().unwrap_or(f);
-        name == ".env" || name.starts_with(".env.")
-    };
-    if let Some(f) = ignored.lines().find(env_file) {
-        return held(format!("it has an ignored {f}"));
-    }
-    let main = agent_core::forge::remote::main_checkout(path).map(|m| m.display().to_string());
-    let pruned = fleet_base::var("WT_PRUNED_REPOS");
-    if !main.is_some_and(|m| pruned.lines().any(|l| l == m)) {
-        return held("not fetched this run".into());
-    }
-    let refs = ["for-each-ref", "--format=%(refname:short)", "refs/heads"];
-    let Some(branches) = super::git(path, &refs) else {
-        return held("git for-each-ref fails".into());
-    };
-    let scan = Scan::from_env();
-    // HEAD too: a detached one is on no branch.
-    for b in branches.lines().chain(["HEAD"]) {
-        let name = if b == "HEAD" { "" } else { b };
-        if !repo::submodule_pushed(path, b) && !merged::in_merged_pr(path, name, b, &scan) {
-            return held(format!("{b} is on no remote and in no merged PR"));
-        }
-    }
-    Work::Safe
-}
-
 /// The branch `path`'s HEAD pushes to (`origin/<name>`), None when it has none.
 pub(crate) fn upstream(path: &str) -> Option<String> {
     super::git(
@@ -397,7 +305,9 @@ pub fn occupied_reason(path: &str) -> Option<String> {
     // every push, and a `gc` in that window would delete the tree out from under it mid-turn. This
     // is why wind-down and `done` reap only AFTER the kill, and gc closes a session that is only an
     // idle prompt ([`idle_prompt`]) before it asks here.
-    if session_server(&session_name(path)).is_some() {
+    // A clone's name is its repo's (`~/.worktrees/platform`), so a session of that name is the main
+    // checkout's own: only a pane inside, asked below, is the clone's.
+    if !clone::is_root_clone(path) && session_server(&session_name(path)).is_some() {
         return Some("its tmux session is live".into());
     }
     // Keyed by the slot name, as `wt new` claims it.
@@ -453,6 +363,10 @@ const SHELLS: [&str; 4] = ["zsh", "bash", "fish", "sh"];
 /// it: claude-acct names the ledger `<session>` or `<session>:<pane id>`, and its `pane=` line tells a
 /// live park from one of an older session.
 pub fn idle_prompt(path: &str) -> Option<(String, Vec<String>)> {
+    // Closed by name, and a clone's name is its main checkout's session.
+    if clone::is_root_clone(path) {
+        return None;
+    }
     let name = session_name(path);
     let srv = session_server(&name)?;
     if claim::queue_claim(path).is_some() {

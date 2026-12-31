@@ -967,10 +967,10 @@ root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
   [ -f "$MAIN/file.txt" ]
 }
 
-@test "gc holds a clone with an edit, a stash, an unpushed branch, a detached commit, a worktree or an ignored .env, and names why" {
+@test "gc holds a clone with an edit, a stash, an unpushed branch, a detached commit, a tag, a worktree, a submodule or an ignored .env, and names why" {
   make_repo
   local c
-  for c in edit stash branch detached linked env; do root_clone "$c"; done
+  for c in edit stash branch detached tag linked sub env; do root_clone "$c"; done
   printf 'x\n' > "$WT_ROOT/edit/file.txt"
   printf 'x\n' > "$WT_ROOT/stash/file.txt"
   git -C "$WT_ROOT/stash" stash --quiet
@@ -978,18 +978,43 @@ root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
   git -C "$WT_ROOT/branch" branch side "$(git -C "$WT_ROOT/branch" commit-tree -p HEAD -m side 'HEAD^{tree}')"
   git -C "$WT_ROOT/detached" checkout --quiet --detach
   git -C "$WT_ROOT/detached" commit --quiet --allow-empty -m loose
+  # The tag is all that still reaches the commit.
+  git -C "$WT_ROOT/tag" tag keep "$(git -C "$WT_ROOT/tag" commit-tree -p HEAD -m tagged 'HEAD^{tree}')"
+  mkdir -p "$WT_ROOT/sub/.git/modules/lib"
   git -C "$WT_ROOT/linked" worktree add --quiet "$SANDBOX/off-linked" -b off
-  printf '.env\n' > "$WT_ROOT/env/.git/info/exclude"
-  printf 'K=v\n' > "$WT_ROOT/env/.env"
+  # In a directory ignored whole, which git lists by its own name unless asked.
+  printf 'secrets/\n' > "$WT_ROOT/env/.git/info/exclude"
+  mkdir "$WT_ROOT/env/secrets"
+  printf 'K=v\n' > "$WT_ROOT/env/secrets/.env"
   run cmd_gc --tsv
   assert_success
   assert_line --regexp $'^held\tkept\tedit\t[^\t]+\ta clone: dirty'
   assert_line --regexp $'^held\tkept\tstash\t[^\t]+\ta clone: it has a stash'
-  assert_line --regexp $'^held\tkept\tbranch\t[^\t]+\ta clone: side is on no remote'
+  assert_line --regexp $'^held\tkept\tbranch\t[^\t]+\ta clone: refs/heads/side is on no remote'
   assert_line --regexp $'^held\tkept\tdetached\t[^\t]+\ta clone: HEAD is on no remote'
+  assert_line --regexp $'^held\tkept\ttag\t[^\t]+\ta clone: refs/tags/keep is on no remote'
+  assert_line --regexp $'^held\tkept\tsub\t[^\t]+\ta clone: it holds submodule repos'
   assert_line --regexp $'^held\tkept\tlinked\t[^\t]+\ta clone: a worktree lives off it'
-  assert_line --regexp $'^held\tkept\tenv\t[^\t]+\ta clone: it has an ignored .env'
-  for c in edit stash branch detached linked env; do [ -d "$WT_ROOT/$c" ] || fail "gc removed $c"; done
+  assert_line --regexp $'^held\tkept\tenv\t[^\t]+\ta clone: it has an ignored secrets/.env'
+  for c in edit stash branch detached tag linked sub env; do [ -d "$WT_ROOT/$c" ] || fail "gc removed $c"; done
+}
+
+@test "gc closes no session for a clone: one of its name is the main checkout's (idle a day, its panes elsewhere)" {
+  idle_slot 90000
+  root_clone repo
+  printf 'repo\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  cp "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1" "$NOTES_FIXTURE/tmux.session_panes.repo"
+  run agent-core wt idle-prompt "$WT_ROOT/repo"
+  assert_failure
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo\t'
+  grep -qx repo "$NOTES_FIXTURE/tmux.sessions.lab" || fail "gc closed the main checkout's session"
+  root_clone repo
+  run cmd_done "$WT_ROOT/repo"
+  assert_failure
+  assert_output --partial 'a clone is not one'
+  grep -qx repo "$NOTES_FIXTURE/tmux.sessions.lab" || fail "done closed the main checkout's session"
 }
 
 @test "gc holds a clone whose fetch fails" {

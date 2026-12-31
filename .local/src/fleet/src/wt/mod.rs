@@ -8,6 +8,7 @@
 //! `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
 
 pub mod claim;
+pub mod clone;
 pub mod merged;
 pub mod new;
 pub mod orphans;

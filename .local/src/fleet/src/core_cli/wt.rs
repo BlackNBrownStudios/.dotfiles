@@ -40,7 +40,7 @@ use crate::wt::merged::{self, Scan};
 use crate::wt::orphans;
 use crate::wt::repo::{self, Masks};
 use crate::wt::state::{self, Work};
-use crate::wt::{new, pane, recycle, rows, slots};
+use crate::wt::{clone, new, pane, recycle, rows, slots};
 
 fn yes(b: bool) -> i32 {
     i32::from(!b)
@@ -178,8 +178,8 @@ fn state_verb(a: &[&str]) -> Option<i32> {
         },
         ["occupied-reason", p] => reason(state::occupied_reason(p)),
         ["reap-reason", p] => reason(state::reap_reason(p)),
-        ["whole-dir", p] => one(state::whole_dir(p)),
-        ["bundle-refusal", p] => one(state::bundle_refusal(p)),
+        ["whole-dir", p] => one(clone::whole_dir(p)),
+        ["bundle-refusal", p] => one(clone::bundle_refusal(p)),
         ["foreign-lock", p] => one(state::foreign_lock(p)),
         ["idle-prompt", p] => one(state::idle_prompt(p).map(|(srv, pids)| {
             std::iter::once(srv)

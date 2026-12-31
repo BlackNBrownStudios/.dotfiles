@@ -67,8 +67,9 @@ cmd_done() {
   # you happened to cd to -- and from <worktree>/tests, basename gives "tests", so the kill
   # would miss and `git worktree remove` would simply error. wind-down learned this the same
   # way; --show-toplevel is the answer in both.
-  path="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null)" ||
-    panel_die "not inside a git worktree: $target"
+  # A main checkout and a clone stop here too: the kill below is by name, and a clone's is its repo's session.
+  path="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null)" && is_linked_checkout "$path" ||
+    panel_die "not inside a git worktree: $target (a main checkout or a clone is not one; wt reap removes a landed clone)"
   name="$(basename "$path")"
 
   # Ask about the WORK, not the session -- the session is the thing we are about to kill, so
