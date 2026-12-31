@@ -545,14 +545,15 @@ impl Group {
         self.names.iter().map(|n| title(n)).collect()
     }
 
-    /// The names, each without a closing `.`, joined by `; `, 100 characters.
+    /// The names whole, each without a closing `.`, joined by `; `: the row's goal, which a cut left ending
+    /// mid-word (ar-12921). The row's title is cut by its own rule (plans::phase_title).
     pub fn full(&self) -> String {
         let all: Vec<&str> = self
             .names
             .iter()
             .map(|n| n.strip_suffix('.').unwrap_or(n))
             .collect();
-        json::head(&all.join("; "), 100).to_string()
+        all.join("; ")
     }
 
     /// The group as plan_groups prints it, one JSON object.
