@@ -150,12 +150,13 @@ const AT_PROMPT: &str = "waiting on a prompt or permission";
 const PLAN_WAITING: &str = "plan awaiting approval";
 
 /// Who waits on the human now, over the document's answer from a pass ago: a live agent that has
-/// neither a dialog open nor a pending ask stops being NEEDS the moment it is answered, and one
-/// at a dialog is NEEDS the moment it opens, so every reader of this document agrees with the
-/// tmux status line. Only an open dialog makes a row NEEDS here: an ask held by a queue item is
-/// handed over and stays the pass's call, and so does a row whose every ask the human parked (agent-core
-/// skips a parked ask, ar-7872). A row with no live agent keeps what the pass said, which
-/// is every worker host's. A partial read applies to the agents it saw.
+/// left what made its row NEEDS ([`answered`]) stops being NEEDS the moment it is answered, and one
+/// at a dialog is NEEDS the moment it opens. Only an open dialog makes a row NEEDS here: an ask held
+/// by a queue item is handed over and stays the pass's call, and so does a row whose every ask the
+/// human parked (agent-core skips a parked ask, ar-7872). A row with no live agent keeps what the
+/// pass said, which is every other machine's: each machine sees only its own agents live, so a
+/// correction is only ever the pass's own read moved forward, never a rule of its own, or the
+/// machines count one state.json differently (ar-12959). A partial read applies to the agents it saw.
 fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
     if !gaps.is_empty() {
         unreadable(state, "agent-panel");
@@ -174,9 +175,7 @@ fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
                 s["activity"] = a.status.as_str().into();
             }
             Some(s)
-                if !a.needs_attention()
-                    && s["bucket"] == "NEEDS"
-                    && !crate::home::waits_on_parked(s) =>
+                if s["bucket"] == "NEEDS" && answered(s, a) && !crate::home::waits_on_parked(s) =>
             {
                 s["bucket"] = "WORKING".into();
                 s["reason"] = "answered, the next pass reads where it stands".into();
@@ -196,6 +195,21 @@ fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
             _ => {}
         }
     }
+}
+
+/// Whether the live agent `a` has left what made the pass call row `s` NEEDS. A dialog (the pass
+/// read it `waiting`) and a pending ask are both in the live read, so their end is seen; a row
+/// NEEDS on its own last turn (the fleet crate's `asked_bucket`: idle, no dialog, no ask) waits on
+/// a question only its transcript holds, so only the human's reply, the agent leaving the state the
+/// pass read, ends it. Undoing that row on the idle alone made the machine it runs on count one
+/// less than every other machine for as long as it waited (the bar read 14 on razer, the hub 11 on
+/// the workstation).
+fn answered(s: &Value, a: &Agent) -> bool {
+    if a.needs_attention() {
+        return false;
+    }
+    let seen_live = s["activity"] == "waiting" || s["asks"].as_u64().is_some_and(|n| n > 0);
+    seen_live || s["activity"] != a.status.as_str()
 }
 
 /// Each NEEDS session's open dialog, read live from the end of its transcript (`path`, by session

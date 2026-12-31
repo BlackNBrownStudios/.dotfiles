@@ -919,3 +919,55 @@ fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
     );
     assert_ne!(budget().parent(), fleet_state().parent());
 }
+
+/// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it.
+fn headline(mut doc: Value, agents: Vec<Agent>) -> i64 {
+    live_waits(&mut doc, (agents, vec![]));
+    let home = crate::home::build(Some(&doc), None, None, None, 0);
+    crate::widget_doc::figures(&[crate::cards::needs(&home)])["needs_headline"]
+}
+
+#[test]
+fn one_fleet_reads_one_needs_count_from_the_holder_and_from_a_worker() {
+    // Each machine has a session at a dialog, one holding a pending ask and one at work; the holder
+    // also has one whose last turn asked the human (idle, no dialog, no ask), as lab/home-config-agent-5
+    // did when the bar read 14 and the hub 11. The holder's state.json names its own rows bare and
+    // the worker's `w1@`, the copy it pushes to w1 the other way round (the fleet crate's
+    // worker_view). Each machine sees only its own agents live, each as the pass read it.
+    let row = |t: String, bucket: &str, activity: &str, asks: u64| json!({"target": t, "bucket": bucket, "activity": activity, "asks": asks});
+    let own = |m: &str, pre: &str| {
+        let mut v = vec![
+            row(format!("{pre}hub/{m}-dialog:1"), "NEEDS", "waiting", 0),
+            row(format!("{pre}hub/{m}-ask:1"), "NEEDS", "idle", 1),
+            row(format!("{pre}hub/{m}-busy:1"), "WORKING", "busy", 0),
+        ];
+        if m == "h" {
+            v.push(row(format!("{pre}hub/h-asked:1"), "NEEDS", "idle", 0));
+        }
+        v
+    };
+    let doc = |a: Vec<Value>, b: Vec<Value>| json!({ "sessions": [a, b].concat() });
+    let agent = |t: String, status: &str, ask: Option<&str>| Agent {
+        status: status.into(),
+        glyph: if status == "waiting" { '!' } else { '-' },
+        ..live(&t, '-', ask)
+    };
+    let agents = |m: &str| {
+        let mut v = vec![
+            agent(format!("hub/{m}-dialog:1"), "waiting", None),
+            agent(format!("hub/{m}-ask:1"), "idle", Some("id")),
+            agent(format!("hub/{m}-busy:1"), "busy", None),
+        ];
+        if m == "h" {
+            v.push(agent("hub/h-asked:1".into(), "idle", None));
+        }
+        v
+    };
+    let holder = headline(doc(own("h", ""), own("w", "w1@")), agents("h"));
+    let worker = headline(doc(own("w", ""), own("h", "h@")), agents("w"));
+    assert_eq!((holder, worker), (5, 5));
+    // negative control: the human replied to the asked turn, so the holder reads it moved on
+    let mut replied = agents("h");
+    replied[3].status = "busy".into();
+    assert_eq!(headline(doc(own("h", ""), own("w", "w1@")), replied), 4);
+}
