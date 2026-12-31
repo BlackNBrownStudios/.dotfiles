@@ -804,8 +804,8 @@ pub fn version_tag(line: &str) -> Option<String> {
     split_version(line).1
 }
 
-/// What a tag is for: `Task` tags are row state the system reads (the row grammar in the README,
-/// "The task row"), `Topic` tags say what something is about. One `#` syntax, so the kind comes
+/// What a tag is for: `Task` tags are row state the system reads (the row grammar in notes-cli
+/// docs/board.md, "The task row"), `Topic` tags say what something is about. One `#` syntax, so the kind comes
 /// from the name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
 pub enum TagKind {
