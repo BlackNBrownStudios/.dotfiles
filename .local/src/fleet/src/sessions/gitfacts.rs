@@ -655,7 +655,8 @@ pub fn worker_git_facts(p: &Pass, row: &str, clone: &str, own: &str) -> String {
         return format!("{g} 0 0 - - - 1 - - - - - 0 - -");
     }
     let branch = dash(cell(3));
-    let (head, up) = (cell(4), cell(5));
+    // The panel reads `origin/<branch>`; the local path reads the branch alone (`upstream`).
+    let (head, up) = (cell(4), crate::text::after_slash(cell(5)));
     let unpushed = cell(6).parse::<i64>().unwrap_or(0);
     let (ahead, based) = (cell(7), cell(8));
     let ahead = if ahead.is_empty() { "0" } else { ahead };
@@ -1187,7 +1188,7 @@ mod tests {
         assert_eq!(held("slot", "", "3"), "3 -");
         assert_eq!(held("slot", "", "2"), "2 -");
         assert_eq!(held("feat-mid", "", ""), "2 -");
-        assert_eq!(held("slot", "feat-mid", ""), "2 -");
+        assert_eq!(held("slot", "origin/feat-mid", ""), "2 -");
         // A HEAD that is the PR's head was pushed out from here under another name: it is the session's.
         let row = format!(
             r#"{{"host":"w1","git":{{"in":1,"origin":"https://github.com/o/r.git","branch":"slot","head":"{}","upstream":"","unpushed":0,"ahead":2,"dirty":[]}}}}"#,

@@ -263,9 +263,14 @@ pub fn handed_off(item: &str, pr: &str, dirty: &str, in_pr: &str, job: &str) -> 
 
 /// The open PR only holds this session's HEAD and another branch heads it (`held`), and nothing
 /// here is outside it: its red and conflict are the head-branch owner's (ar-12625: dotfiles #7589
-/// held four phase sessions STALLED whose parts were pushed to its shared branch).
+/// held four phase sessions STALLED whose parts were pushed to its shared branch). Not while its CI
+/// runs and it does not conflict: a stacked base still waits on the PR built on it (ar-82).
 fn held_off(f: &Facts) -> bool {
-    f.held() != "-" && f.dirty() == "0" && f.in_pr() == "1" && no_waiter(f.job())
+    f.held() != "-"
+        && (f.ci() != "PENDING" || f.or_dash(16) == "yes")
+        && f.dirty() == "0"
+        && f.in_pr() == "1"
+        && no_waiter(f.job())
 }
 
 /// An `own:<slugs>` answer without its lander slugs, `-` when none is left, any other answer as
@@ -1013,6 +1018,11 @@ pub(crate) mod tests {
             session_bucket(&next, &r),
             format!("LANDED {why}, next phase: P2")
         );
+        // NEGATIVE CONTROL: while the held PR's CI runs, the session still waits on it (ar-82).
+        let running = held("idle 0 0 0 60 1 0 0 7589 OPEN PENDING 1 - - - no");
+        assert!(!session_bucket(&running, &r).contains("holds this work"));
+        let green = held("idle 0 0 0 60 1 0 0 7589 OPEN PASS 1 - - - no");
+        assert_eq!(session_bucket(&green, &r), format!("DONE {why}"));
         // NEGATIVE CONTROLS: the owner (no held branch) stalls on the same PR, and work here
         // outside the PR keeps the red this session's.
         let own = red.with(29, "-");
