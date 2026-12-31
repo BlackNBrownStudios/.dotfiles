@@ -7,6 +7,7 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/sandbox'
   export HOME="$BATS_TEST_TMPDIR/home"
   BIN="$HOME/.local/bin"
   export PATH="$BIN:$PATH" # the runner unit declares ~/.local/bin on PATH; the script no longer does
@@ -14,7 +15,7 @@ setup() {
   # The runner is the fleet crate's front, which finds the tools beside it from its checkout: the copy
   # sits where a build puts it and its .local/bin link where the checkout has it, beside the stubs.
   mkdir -p "$HOME/.local/src/target/release"
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$HOME/.local/src/target/release/"
+  sandbox_share_built "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$HOME/.local/src/target/release/agentctl-docs-cleanup"
   ln -s ../src/target/release/agentctl-docs-cleanup "$BIN/agentctl-docs-cleanup"
   cp "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
   # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.

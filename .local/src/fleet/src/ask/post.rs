@@ -991,6 +991,10 @@ fn human_work_options(env: &Env, file: &Path) -> Res<()> {
 /// The judge's first pass: a verdict that joins another ask, a knowledge route, a standing
 /// answer, or a live answer settles the post here; `GO_ON` delivers it to the human.
 fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Out {
+    let rc = route::route_unjudged(env, file, kind, extra);
+    if rc != 1 {
+        return (String::new(), rc);
+    }
     if env.runner_off("ask-judge") {
         return (String::new(), GO_ON);
     }

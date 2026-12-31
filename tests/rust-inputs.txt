@@ -103,6 +103,7 @@
 .local/src/fleet       tests/fixtures/factory/
 .local/src/fleet       .claude/hooks/hooklib.py
 .local/src/fleet       .stow-local-ignore
+.local/src/fleet       .config/inbox-triage/rules/priority-reasons.tsv
 .local/src/fleet       .config/fleet-dispatch/run-types.json
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock

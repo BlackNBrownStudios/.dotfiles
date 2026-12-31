@@ -1,9 +1,7 @@
 # refs<TAB>heads<TAB>remote<TAB>override<TAB>ref<TAB>branch; `-` is the empty argument or the no-answer.
 # refs: the remote-tracking refs the repo holds (remote/branch, comma-separated); heads: each remote's HEAD
 # symref (remote=remote/branch); remote: MERGE_PROOF_REMOTE; override: MERGE_PROOF_BRANCH. Read by
-# tests/unit/agent_merge_proof_parity.bats (merge_proof_ref and merge_proof_branch in agent-merge-proof.sh)
-# and by the agent-core crate's cargo test (merge_proof::merge_proof_ref and merge_proof_branch), so the
-# shell and Rust answers cannot diverge.
+# the agent-core crate's cargo test (merge_proof::merge_proof_ref and merge_proof_branch).
 origin/develop,origin/main	origin=origin/main	-	-	origin/main	main
 origin/develop,origin/main	-	-	-	origin/develop	develop
 origin/main,origin/master	-	-	-	origin/main	main
