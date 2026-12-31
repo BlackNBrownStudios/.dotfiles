@@ -153,7 +153,8 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
 
 /// [`groups`] over the plan's phases as `vals` lists them.
 fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)> {
-    checklist(&vals).map_err(|e| {
+    let seq = std::fs::read_to_string(planf).is_ok_and(|t| plan::declares_sequence(&t));
+    checklist(&vals, seq).map_err(|e| {
         addops::die(format!(
             "--plan {planf}: could not read its Phases checklist: {e}"
         ))
@@ -162,8 +163,11 @@ fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)>
 
 /// The phases `vals` lists and their groups, or why add --plan refuses the checklist (a marker,
 /// two phases with one number); plan-standard holds a plan to it before the human approves it.
-pub fn checklist(vals: &[Value]) -> Result<(Vec<plan::Phase>, Vec<Group>), String> {
-    let list = plan::phases(&Value::Arr(vals.to_vec()).to_json())?;
+pub fn checklist(
+    vals: &[Value],
+    sequential: bool,
+) -> Result<(Vec<plan::Phase>, Vec<Group>), String> {
+    let mut list = plan::phases(&Value::Arr(vals.to_vec()).to_json())?;
     // A line kept on its board row leaves its gate tags to the row (ar-11450).
     let refused = list
         .iter()
@@ -171,6 +175,9 @@ pub fn checklist(vals: &[Value]) -> Result<(Vec<plan::Phase>, Vec<Group>), Strin
         .find_map(|(p, v)| plan::tag_refusal(p, v.at("row").truthy()));
     if let Some(e) = refused {
         return Err(e);
+    }
+    if sequential {
+        plan::sequence(&mut list);
     }
     let gs = plan::groups(&list)?;
     Ok((list, gs))

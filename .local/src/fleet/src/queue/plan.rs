@@ -625,6 +625,43 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
         .collect())
 }
 
+/// Whether the plan's `## Approach` says each phase lands before the next one starts, so a line
+/// with no marker is a chain link, not a parallel phase (ar-12691).
+pub fn declares_sequence(text: &str) -> bool {
+    let mut in_approach = false;
+    let mut approach = String::new();
+    for l in text.lines() {
+        if let Some(h) = l.strip_prefix("## ") {
+            in_approach = h.trim().eq_ignore_ascii_case("approach");
+        } else if in_approach {
+            approach.push_str(l);
+            approach.push(' ');
+        }
+    }
+    approach
+        .to_ascii_lowercase()
+        .split(['.', ';', ':'])
+        .any(|s| s.contains("each phase") && s.contains("before the next"))
+}
+
+/// `list` for a plan that declares its phases sequential: each open numbered line with no
+/// `(with)`, `(independent)` or `(after)` marker waits on the open phase above it.
+pub fn sequence(list: &mut [Phase]) {
+    let mut prev: Option<Label> = None;
+    for p in list.iter_mut() {
+        let Some(n) = n_label(&p.n).filter(|_| p.state == "open") else {
+            continue;
+        };
+        let marked = first(&p.name, with_at).is_some()
+            || first(&p.name, indep_at).is_some()
+            || first(&p.name, after_at).is_some();
+        if let Some(k) = prev.filter(|_| !marked) {
+            p.name = format!("{} (after {k}; needs phase {k} landed)", p.name);
+        }
+        prev = Some(n);
+    }
+}
+
 /// Why add --plan refuses an open numbered phase line's tags (plantags::refusal); `has_row` when
 /// the line is kept on a board row. None for any other line.
 pub fn tag_refusal(p: &Phase, has_row: bool) -> Option<String> {
@@ -965,6 +1002,42 @@ mod tests {
 
     fn g<T: ToString>(dep: &str, phases: &[T]) -> (String, Vec<String>) {
         (dep.to_string(), phases.iter().map(T::to_string).collect())
+    }
+
+    #[test]
+    fn a_sequential_plan_chains_each_unmarked_phase_on_the_one_above() {
+        let mut l = list(&[
+            ("done", "P1 a"),
+            ("open", "P5 five"),
+            ("open", "P6 six"),
+            ("open", "P7 seven"),
+            ("open", "P8 eight (independent)"),
+        ]);
+        sequence(&mut l);
+        let got: Vec<_> = groups(&l)
+            .unwrap()
+            .into_iter()
+            .map(|g| {
+                (
+                    g.dep,
+                    g.phases.iter().map(Label::to_string).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![g("base", &[5]), g("5", &[6]), g("6", &[7]), g("base", &[8])]
+        );
+    }
+
+    #[test]
+    fn only_an_approach_that_says_each_phase_lands_before_the_next_is_sequential() {
+        let yes = "# P\n## Approach\n\nEasiest first. Each phase lands before the next one starts.\n\n## Phases\n- [ ] P1 a\n";
+        assert!(declares_sequence(yes));
+        assert!(!declares_sequence(&yes.replace("Each phase", "Some phase")));
+        assert!(!declares_sequence(
+            "# P\n## Context\neach phase lands before the next\n## Phases\n- [ ] P1 a\n"
+        ));
     }
 
     #[test]

@@ -150,6 +150,22 @@ STUB
   assert_output --partial "game has no board row to file this on"
 }
 
+@test "add --plan chains the unmarked phases of a plan whose Approach lands each phase before the next; a plan that does not say so keeps them parallel (ar-12691)" {
+  story_notes
+  printf '# P\n\n## Approach\n\nEasiest first. Each phase lands before the next one starts.\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n' > "$SANDBOX/seq.md"
+  run "$AQ" add --plan "$SANDBOX/seq.md" --project level --dry-run
+  assert_success
+  assert_line --regexp '^would queue seq-p1	phases 1	after -'
+  assert_line --regexp '^would queue seq-p2	phases 2	after .*seq-p1'
+  assert_line --regexp '^would queue seq-p3	phases 3	after .*seq-p2'
+  # NEGATIVE CONTROL: the same phases under an Approach that says nothing of order wait on nothing.
+  sed -i 's/Each phase lands before the next one starts/Easiest repos go in first/' "$SANDBOX/seq.md"
+  run "$AQ" add --plan "$SANDBOX/seq.md" --project level --dry-run
+  assert_success
+  assert_line --regexp '^would queue seq-p2	phases 2	after -'
+  assert_line --regexp '^would queue seq-p3	phases 3	after -'
+}
+
 # ar-5605: a filer's plan used to go to the board as one "run the open phases of plan X" row, which sat
 # beside the phase rows or for plans nobody ran (97 rows, 93 dropped). NEGATIVE CONTROL: that row's
 # brief, "Run the open phases of the approved plan", is filed no more. The first phase is queued as an
