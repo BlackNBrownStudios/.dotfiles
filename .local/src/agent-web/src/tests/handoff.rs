@@ -1,5 +1,5 @@
 //! One sign-in on the front site covers every host (`signin::handoff`, `auth::Handoffs`): the
-//! negative controls of plan do-we-have-preorp-twinkly-squid P1.
+//! negative controls.
 
 use super::hosts::{app, send, OPS};
 use super::*;

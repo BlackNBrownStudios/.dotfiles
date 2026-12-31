@@ -62,7 +62,7 @@ pub fn get<'a>(text: &'a str, key: &str) -> &'a str {
 
 /// Whether a pane whose tmux session was created at `created` (epoch seconds, as tmux prints
 /// `#{session_created}`) came after a park at `parked`, so it cannot be the parked pane: the server
-/// restarted, and pane ids restart with it (ar-2679). A park with no time decides nothing.
+/// restarted, and pane ids restart with it. A park with no time decides nothing.
 pub fn made_after(created: &str, parked: u64) -> bool {
     created
         .parse::<u64>()

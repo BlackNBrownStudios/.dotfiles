@@ -1,4 +1,4 @@
-//! The built `hub --once` on a queue store of its own: it prints its page, never hangs (ar-11140).
+//! The built `hub --once` on a queue store of its own: it prints its page, never hangs.
 // coreutils `timeout` bounds the run, and the queue read is Linux's (memfd).
 #![cfg(target_os = "linux")]
 
