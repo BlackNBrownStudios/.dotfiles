@@ -661,3 +661,27 @@ fn each_tables_columns_are_its_rows_columns() {
         );
     }
 }
+
+#[test]
+fn every_table_with_no_view_has_a_lead_so_a_phone_draws_it_as_cards() {
+    // The web draws a view-less table as phone cards only when a column leads (`lead` or the
+    // role PhoneTable::roled gives), so one with none scrolls sideways on a phone.
+    let mut r = runner();
+    let mut page = runner_page(&r, &RunnerOpts::default(), NOW);
+    r.extras = Extras::AskJudge {
+        judge: Box::new(judge()),
+    };
+    page.extend(runner_page(&r, &RunnerOpts::default(), NOW));
+    page.extend(runners_page(&fleet(), &View::default(), NOW));
+    for t in tables(&page)
+        .iter()
+        .filter(|t| t.view.is_none() && !t.rows.is_empty())
+    {
+        let keys: Vec<&str> = t.cols.iter().map(|c| c.key).collect();
+        assert!(
+            t.cols.iter().any(|c| c.lead || c.role == "lead"),
+            "table {:?} (columns {keys:?}) has no view and no lead column",
+            t.id
+        );
+    }
+}

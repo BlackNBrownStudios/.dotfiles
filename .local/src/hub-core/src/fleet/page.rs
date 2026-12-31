@@ -949,7 +949,7 @@ fn dispatch_parts(d: &Dispatch, now: i64) -> Vec<Part> {
     }
     let rows = d.recent.iter().map(|v| dispatch_row(v, now)).collect();
     parts.push(Part::table(Table {
-        cols: vec![
+        cols: table::phone_table::<Verdict>().roled(vec![
             Col::new("when", "when", true, 0),
             Col::new("project", "project", false, 1).capped(20),
             Col::new("owner", "owner", false, 5),
@@ -958,7 +958,7 @@ fn dispatch_parts(d: &Dispatch, now: i64) -> Vec<Part> {
             Col::new("tier", "tier", true, 3),
             Col::new("defined", "defined", false, 4),
             Col::new("reason", "reason", false, 6).flex(20),
-        ],
+        ]),
         rows,
         more: older(total.saturating_sub(d.recent.len())),
         ..Table::default()
