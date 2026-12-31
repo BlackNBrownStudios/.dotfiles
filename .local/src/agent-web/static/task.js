@@ -25,12 +25,36 @@ const taskChip = (w) => `<span class="chip" style="--c:var(${TASK_STATE_HUE[w] |
 const taskParts = (d, title, label) => ((d.sections || []).find((s) => s.title === title)?.parts || []).filter((p) => p.label === label);
 const taskLink = (p) => (p.link ? `<a href="${esc(p.link)}"${p.link.startsWith("#") ? "" : ' target="_blank" rel="noopener"'}>${esc(shownFull(p.text))}</a>` : esc(shownFull(p.text)));
 
-// Board owns the dialogs and writes; this page supplies the exact row and its outcome line.
+// The row's actions on the head, in hub-core `Row::actions` order: each button it gives, as Board
+// drew them. A write runs at once with its outcome line; the rest open Board's dialog (board.js
+// bFormOpen). Board owns the dialogs and writes; this page supplies the exact row and its outcome line.
+const TASK_ACTIONS = {
+  start: { label: "Start", write: () => "Queued: it starts when you are away." },
+  done: { label: "Done...", form: "done" },
+  promote: { label: "Sooner", title: "one release sooner", write: () => "One release sooner." },
+  demote: { label: "Later", title: "one release later", write: () => "One release later." },
+  move: { label: "Move...", form: "move" },
+  edit: { label: "Edit...", form: "edit" },
+  prio: { label: "Priority...", form: "priority" },
+  tag: { label: "Tags...", form: "tag" },
+  lane: { label: "To AI lane", title: "onto the agent board, not started", write: (r) => `${r.id} is on the AI lane, not started.`, id: true },
+  drop: { label: "Drop...", form: "drop" },
+  reopen: { label: "Reopen...", form: "reopen" },
+};
 function taskActions(d) {
   if (!d.row) return "";
-  const labels = { start: "Start", done: "Done...", drop: "Drop...", reopen: "Reopen...", prio: "Priority..." };
-  return (d.actions || []).filter((a) => labels[a]).map((a) =>
-    `<button type="button" class="btn sm" data-task-action="${a}"${pendingAttrs(bPend(a, d.row))}>${labels[a]}</button>`).join("");
+  return (d.actions || []).filter((a) => TASK_ACTIONS[a]).map((a) => {
+    const t = TASK_ACTIONS[a];
+    return `<button type="button" class="btn sm" data-task-action="${a}"${t.title ? ` title="${esc(t.title)}"` : ""}${pendingAttrs(bPend(a, d.row))}>${esc(t.label)}</button>`;
+  }).join("");
+}
+
+// A move goes to a project the board feed lists (/api/board's `projects`, the read Board's own
+// dialogs used), read for the row's project; a read that fails is said on the line.
+async function taskMove(id, r, say) {
+  let feed;
+  try { feed = await query("/api/board?" + new URLSearchParams({ scope: r.profile + "/" + r.project })); } catch (e) { say(`Could not read the projects to move to: ${e.message}`, true); return; }
+  if (taskId() === id) bFormOpen("move", r, say, feed?.projects || []);
 }
 
 function taskSay(id, msg, bad = false) {
@@ -167,9 +191,11 @@ $("p-task").addEventListener("click", (e) => {
   if (button) {
     const id = taskId(), d = queryPeek(taskPath())?.data, verb = button.dataset.taskAction;
     if (!d?.row || !(d.actions || []).includes(verb)) return;
-    const say = (msg, bad) => taskSay(id, msg, bad);
-    if (verb === "start") bRowWrite(button, { verb }, d.row, "Queued: it starts when you are away.", say);
-    else bFormOpen(verb === "prio" ? "priority" : verb, d.row, say);
+    const say = (msg, bad) => taskSay(id, msg, bad), t = TASK_ACTIONS[verb];
+    if (!t) return;
+    if (t.write) bRowWrite(button, t.id ? { verb, id: d.row.id } : { verb }, d.row, t.write(d.row), say);
+    else if (t.form === "move") taskMove(id, d.row, say);
+    else bFormOpen(t.form, d.row, say);
     return;
   }
   const step = e.target.closest?.("[data-step]");

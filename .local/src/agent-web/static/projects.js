@@ -768,7 +768,7 @@ function pOpen(key, inner, dept, sprint = "") {
   bst.draft.key = key;
   if (c) { delete pst.page[c.name]; delete pst.flags[c.name]; pReadPage(c.name); }
   if (pDepts(c).length) deptRead(key);
-  bst.feed = null; bst.sel = null; bst.form = null; bst.msg = ""; bst.controlsKey = "";
+  bst.feed = null; bst.form = null; bst.msg = ""; bst.controlsKey = "";
   dst.data = null;
   pListsReset();
   paint($("p-deliv"), "");

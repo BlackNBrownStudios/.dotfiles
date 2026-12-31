@@ -9,8 +9,9 @@ What agent-web's two cross-tab record pages show and where each reads from. The 
 
 ## Task actions
 
-The task header offers Start, Done, Drop, Reopen and Priority when the row policy allows them. Start writes immediately. Done and Drop ask for proof or a reason, Reopen asks why the close was false, and Priority offers the existing priority list. These use Board's dialogs and `board-write` action with the exact row read by the page. An item without a row has no row actions. Each write refreshes the task page and Board counts.
+A Board row's line opens its task page (the link its id cell carries); Board has no inline row detail. The task header offers every action hub-core `Row::actions` gives the row: Start, Done, Sooner, Later, Move, Edit, Priority, Tags, To AI lane and Drop on an open row, Reopen on a closed one. Start, Sooner, Later and To AI lane write immediately. Done and Drop ask for proof or a reason, Reopen asks why the close was false, Priority offers the existing priority list, Move lists the projects the board feed (`/api/board`) names, read when Move is pressed, Edit takes new text, words to add or a detail line, and Tags adds or removes tags. These use Board's dialogs and `board-write` action with the exact row read by the page. An item without a row has no row actions. Each write refreshes the task page and Board counts.
 
 | Symptom | Cause and fix |
 |---|---|
+| Move says it could not read the projects to move to | The board feed (`/api/board`) failed. The line under the head gives why; fix the board or projects read it names, then press Move again. |
 | A task action refuses a row changed elsewhere | The exact raw line no longer matches. The page reads it again; review the current row before repeating the action. A refused dialog keeps the words typed. |
