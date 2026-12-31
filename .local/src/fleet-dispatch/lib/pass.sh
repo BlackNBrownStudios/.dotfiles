@@ -469,22 +469,16 @@ kick_serves() {
 # read flushed the round's line before those launches ended, so a read whose every pick was held wrote its room with held
 # null and, with the next read none, its closes read unserved (2026-12-30 17:08 to 17:11 on razer, ar-12677); and the
 # round's pick-backs came off the serve's line.
-kick_serve() {
-  local room_line='' room_picks='' room_base='' room_held='' rc
-  kick_serve_read; rc=$?
-  room_flush "$rc"
-  return "$rc"
-}
+kick_serve() { local room_line='' room_picks='' room_base='' room_held='' rc; kick_serve_read; rc=$?; room_flush "$rc"; return "$rc"; }
 
 # kick_serve_read -- kick_serve's reads and starts, its rc.
 kick_serve_read() {
   local live room items i words why   # live: pass_room's, kept out of the round's own
   # A launch of the round that failed before the serve gives its units back only once round_wait returns
   # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
-  local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: " room_reads=''   # round_of: the round it serves beside; room_reads: its own label's
   # The round's own per-pass state (pass_reset) is its, not the serve's.
-  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
+  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM='' slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local -a NO_ROUTE=()
   ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1

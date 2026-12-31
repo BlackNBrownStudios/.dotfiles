@@ -336,103 +336,88 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_dispatch_started_event_is_a_start_the_item_fields_lost_and_the_one_beside_a_field_is_not()
-    {
-        let room: Vec<Value> = [
-            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
-            r#"{"ts":"2026-12-19T10:05:00Z","runnable":1,"room":1}"#,
-            r#"{"ts":"2026-12-19T10:20:00Z","runnable":0,"room":2}"#,
-        ]
-        .into_iter()
-        .map(v)
-        .collect();
-        // a closed at 10:04; x was started three times, and its fields keep the first (09:00) and
-        // the last (10:30): the 10:07 start is only in the chain log
-        let done: Vec<Value> =
-            [r#"{"slug":"a","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:00Z"}"#]
-                .into_iter()
-                .map(v)
-                .collect();
-        let act: Vec<Value> = [
-            r#"{"slug":"x","first_started":"2026-12-19T09:00:00Z","started":"2026-12-19T10:30:00Z"}"#,
-        ]
-        .into_iter()
-        .map(v)
-        .collect();
-        let ev = |ts: &str| {
-            [
-                format!(r#"{{"ts":"{ts}","stage":"dispatch","action":"started","item":"x"}}"#),
-                // NEGATIVE CONTROL: another stage's started, and an event with no item
-                r#"{"ts":"2026-12-19T10:06:00Z","stage":"queue","action":"started","item":"y"}"#
-                    .into(),
-                r#"{"ts":"2026-12-19T10:06:00Z","stage":"dispatch","action":"started"}"#.into(),
-            ]
-            .iter()
-            .map(|l| v(l.as_str()))
-            .collect::<Vec<Value>>()
-        };
+    fn vals(lines: &[&str]) -> Vec<Value> {
+        lines.iter().map(|l| v(l)).collect()
+    }
+
+    /// close_start at 11:00 over these inputs, as JSON.
+    fn close_json(room: &[Value], done: &[Value], act: &[Value], ev: &[Value]) -> String {
         let t = at("2026-12-19T11:00:00");
-        let read = |ev: &[Value]| {
-            close_start(&CloseStart {
-                t,
-                since: t - 28 * 86400,
-                ten: None,
-                look: 600.0,
-                room: &room,
-                done: &done,
-                act: &act,
-                ev,
-            })
-            .to_json()
-        };
-        // the 10:07 event serves a, owed since 10:04: 180
-        assert_eq!(
-            read(&ev("2026-12-19T10:07:00Z")),
-            r#"{"close_to_start_p90_s":{"7d":180,"28d":180,"n":1,"held":0,"unserved":0}}"#
-        );
-        // NEGATIVE CONTROL: no event, the 10:20 line ends a unserved at 960
-        assert_eq!(
-            read(&[]),
-            r#"{"close_to_start_p90_s":{"7d":960,"28d":960,"n":1,"held":0,"unserved":1}}"#
-        );
-        // NEGATIVE CONTROL: an event 2 s past x's 10:30 field is that start, so a 10:07 field start
-        // of x with its 10:07:02 event serves one close, and a second close finds no start left
-        let act2: Vec<Value> = [
-            r#"{"slug":"x","first_started":"2026-12-19T10:07:00Z","started":"2026-12-19T10:30:00Z"}"#,
-        ]
-        .into_iter()
-        .map(v)
-        .collect();
-        let done2: Vec<Value> = done
-            .iter()
-            .cloned()
-            .chain([v(
-                r#"{"slug":"b","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:30Z"}"#,
-            )])
-            .collect();
-        let room2: Vec<Value> = [
-            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
-            r#"{"ts":"2026-12-19T10:05:00Z","runnable":2,"room":2}"#,
-            r#"{"ts":"2026-12-19T10:20:00Z","runnable":0,"room":2}"#,
-        ]
-        .into_iter()
-        .map(v)
-        .collect();
-        let got = close_start(&CloseStart {
+        let c = CloseStart {
             t,
             since: t - 28 * 86400,
             ten: None,
             look: 600.0,
-            room: &room2,
-            done: &done2,
-            act: &act2,
-            ev: &ev("2026-12-19T10:07:02Z"),
-        });
-        // a: 10:07 (180); b: no second start before 10:20, unserved at 930
+            room,
+            done,
+            act,
+            ev,
+        };
+        close_start(&c).to_json()
+    }
+
+    /// x's dispatch started event at `ts`, beside another stage's started and one with no item.
+    fn x_started(ts: &str) -> Vec<Value> {
+        let x = format!(r#"{{"ts":"{ts}","stage":"dispatch","action":"started","item":"x"}}"#);
+        vals(&[
+            x.as_str(),
+            r#"{"ts":"2026-12-19T10:06:00Z","stage":"queue","action":"started","item":"y"}"#,
+            r#"{"ts":"2026-12-19T10:06:00Z","stage":"dispatch","action":"started"}"#,
+        ])
+    }
+
+    const A_CLOSED: &str =
+        r#"{"slug":"a","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:00Z"}"#;
+
+    #[test]
+    fn a_dispatch_started_event_is_a_start_the_item_fields_lost() {
+        let room = vals(&[
+            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:05:00Z","runnable":1,"room":1}"#,
+            r#"{"ts":"2026-12-19T10:20:00Z","runnable":0,"room":2}"#,
+        ]);
+        // a closed at 10:04; x was started three times and its fields keep the first and the last:
+        // the 10:07 start is only in the chain log, and serves a: 180
+        let act = vals(&[
+            r#"{"slug":"x","first_started":"2026-12-19T09:00:00Z","started":"2026-12-19T10:30:00Z"}"#,
+        ]);
+        let done = vals(&[A_CLOSED]);
         assert_eq!(
-            got.to_json(),
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:07:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":180,"28d":180,"n":1,"held":0,"unserved":0}}"#
+        );
+        // NEGATIVE CONTROL: no event (and the other stage's, or one with no item, is none), so the
+        // 10:20 line ends a unserved at 960
+        assert_eq!(
+            close_json(&room, &done, &act, &x_started("2026-12-18T10:07:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":960,"28d":960,"n":1,"held":0,"unserved":1}}"#
+        );
+    }
+
+    #[test]
+    fn a_dispatch_started_event_beside_its_items_start_field_is_that_start() {
+        let room = vals(&[
+            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:05:00Z","runnable":2,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:20:00Z","runnable":0,"room":2}"#,
+        ]);
+        let act = vals(&[
+            r#"{"slug":"x","first_started":"2026-12-19T10:07:00Z","started":"2026-12-19T10:30:00Z"}"#,
+        ]);
+        let done = vals(&[
+            A_CLOSED,
+            r#"{"slug":"b","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:30Z"}"#,
+        ]);
+        // the 10:07:02 event is x's 10:07 start, so it serves a (180) and b finds no start before
+        // the 10:20 line: unserved at 930
+        assert_eq!(
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:07:02Z")),
             r#"{"close_to_start_p90_s":{"7d":930,"28d":930,"n":2,"held":0,"unserved":1}}"#
+        );
+        // NEGATIVE CONTROL: an event 2 min after the field is a start of its own, which serves b: 270
+        assert_eq!(
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:09:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":270,"28d":270,"n":2,"held":0,"unserved":0}}"#
         );
     }
 }
