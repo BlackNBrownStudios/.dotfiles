@@ -205,7 +205,7 @@ fn is_agent_branch(b: &str) -> bool {
     let tail = rest[digits..].as_bytes();
     let num = |s: &[u8]| s.iter().all(u8::is_ascii_digit);
     tail.is_empty()
-        || (tail.len() >= 15
+        || (tail.len() >= 14
             && tail[0] == b'-'
             && num(&tail[1..7])
             && tail[7] == b'-'
