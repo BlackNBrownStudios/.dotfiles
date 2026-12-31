@@ -261,7 +261,7 @@ impl Land {
             }
             own = own_files("HEAD", &onto).filter(|f| !f.is_empty())?;
         }
-        let list = self.c.op("pr-open-pending", &[], &[&self.c.base]).ok()?;
+        let list = self.c.open_pending(&self.c.base).ok()?;
         for line in list.lines() {
             let (n, oid) = (word(line, 0), word(line, 1));
             let here = git_ok(&["cat-file", "-e", &format!("{oid}^{{commit}}")]);
@@ -333,11 +333,9 @@ impl Land {
     fn await_mergeable(&self) {
         let head = self.here();
         for _ in 0..self.k.tries {
-            let view = self.c.op(
-                "pr-view",
-                &[],
-                &["headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#],
-            );
+            let view = self
+                .c
+                .view("headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#);
             let view = view.unwrap_or_default();
             if view
                 .strip_prefix(&head)
@@ -390,7 +388,7 @@ impl Land {
             if self.strict_checks() {
                 return false;
             }
-            let Ok(all) = self.c.op("pr-head-checks", &[], &[&self.here()]) else {
+            let Ok(all) = self.c.head_checks(&self.here()) else {
                 return true;
             };
             return super::checks::Ci::of_statuses(&all).live;

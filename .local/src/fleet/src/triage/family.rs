@@ -92,7 +92,8 @@ pub(super) struct Back {
     pub finished: String,
 }
 
-fn cell(v: &Value) -> String {
+/// A field as jq's `@tsv` writes it.
+pub(super) fn cell(v: &Value) -> String {
     json::tsv_cell(v).unwrap_or_default()
 }
 
