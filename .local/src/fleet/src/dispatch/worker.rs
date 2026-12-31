@@ -67,6 +67,7 @@ pub fn workflow_scope_held() -> bool {
     if let Some(dir) = Path::new(&file).parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // lossy: a kept answer; a lost one only asks gh again on the next call
     let _ = std::fs::write(&file, format!("{at} {}\n", if held { "yes" } else { "no" }));
     held
 }

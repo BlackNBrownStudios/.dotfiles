@@ -544,7 +544,9 @@ function qPanelHead() {
   const [e, isLink] = p, chip = qChipOf(e);
   const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
   const head = qIsChip(e.key) ? qChipHead(e.key) : railPanel(e, isLink, acts);
-  return head + (chip && chip !== "ready" && chip !== "held" ? qOnlyChips() : "");
+  // What hub-core lists under the state besides its items (`flow::figures::under`): the merge queue.
+  const under = qfl.data.under?.[e.key];
+  return head + (under ? `<div class="spanel kb-card">${viewParts(under, qst.open)}</div>` : "") + (chip && chip !== "ready" && chip !== "held" ? qOnlyChips() : "");
 }
 
 // The chips under the rail: each picked like a rail node (qRailPick), the same again shuts it.

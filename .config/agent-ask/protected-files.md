@@ -24,6 +24,4 @@ Name a file when a wrong edit stops shared work, or removes a view the human ask
 - `scripts/ci/check-scale-set-sizes.py`
 - `scripts/ci/render-ci-topology.py`
 - `github-runner-exporter/deployment.yaml`
-- `tests/shard.sh`
-- `tests/hosted-busy.sh`
 - `hub-tui/src/app/tests/kept_views.rs`
