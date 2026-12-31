@@ -406,9 +406,8 @@ fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
         q: "project:dotfiles".into(),
         ..View::default()
     };
-    let chips: Vec<(&str, usize)> = (kept(&rows, &view).chips.iter())
-        .map(|c| (&*c.state, c.n))
-        .collect();
+    let held = kept(&rows, &view);
+    let chips: Vec<(&str, usize)> = (held.chips.iter()).map(|c| (&*c.state, c.n)).collect();
     assert_eq!(
         chips,
         [
