@@ -476,7 +476,8 @@ impl<'a> Trees<'a> {
     /// The agent-core a tests.yml run on REV, the base tip or the PR's head built (queue-bin's `fleet-bin` artifact) from
     /// the inputs REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and
     /// each must be REV's (`same_inputs`), so a CI build of other inputs is never taken. Every run is tried in that order
-    /// and the first that fits is taken. Why: the overlay gate waited 5 to 34 minutes for the host's build slot after
+    /// and the first that fits is taken; with none, a landed tree behind a base tip whose own build fit takes the head's
+    /// run (`behind`). Why: the overlay gate waited 5 to 34 minutes for the host's build slot after
     /// green checks (#6887, #7164) to build what CI had built (ar-11875); and the landed tree `merged` writes has no run
     /// of its own, the head's run built the head with an older base, so it missed on the first input the base had moved
     /// since, while the base tip's merge-queue run fits it whenever the PR changes no input (#7631, #7639, #7644,
@@ -484,14 +485,22 @@ impl<'a> Trees<'a> {
     /// profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
         let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
+        let mut head_run = None;
         for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
             if shas.contains(&sha) {
                 continue;
             }
             shas.push(sha);
             match ci_run(self.conf, sha) {
-                Ok(Some(id)) if !ids.contains(&id) => ids.push(id),
-                Ok(_) => {}
+                Ok(Some(id)) => {
+                    if sha == self.c.head {
+                        head_run = Some(id.clone());
+                    }
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                Ok(None) => {}
                 // A failed read is said as such, never as a run CI did not make.
                 Err(e) => whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha))),
             }
@@ -517,7 +526,32 @@ impl<'a> Trees<'a> {
                 Err(e) => whys.push(format!("run {id}: {e}")),
             }
         }
+        if let Some(id) = head_run.filter(|_| self.behind(rev)) {
+            match self.fetched(id.as_str()) {
+                Ok((core, _)) => {
+                    self.conf.say(format!(
+                        "overlay: agent-core at {} is the head's tests.yml run {id}, built before main's newest commits, which {}'s own build covers, so it builds nothing here",
+                        cut(rev),
+                        cut(&self.base)
+                    ));
+                    return Ok(core);
+                }
+                Err(e) => whys.push(format!("the head's run {id}: {e}")),
+            }
+        }
         Err(whys.join("; "))
+    }
+
+    /// Whether REV is the head merged with a base tip whose own CI build fit (`core` keeps it as `core.<base>`), so the
+    /// head's run may stand for it. Why: a PR run builds the head merged with the main of its moment, and an input both
+    /// sides touch (the one `.local/src/fleet` tree) gets a new id in each merge-up, so on a main that keeps touching fleet
+    /// the merge-up was stale again by the time CI built it and #7854 failed 3 runs (ar-12798). What that build lacks is
+    /// main's newer commits, and each of those passed the merge queue, whose build of the base tip fit; the queue's own run
+    /// then tests the head and main together.
+    fn behind(&self, rev: &str) -> bool {
+        rev != self.c.head
+            && rev != self.base
+            && self.dir.join(format!("core.{}", self.base)).is_file()
     }
 
     /// What a refusal for REV, which no CI build fits, asks for. A base tip other than main's has no run of its own:
@@ -553,6 +587,13 @@ impl<'a> Trees<'a> {
 
     /// Run ID's agent-core, downloaded once a gate, when its fleet-bin.ids are REV's inputs and it runs here.
     fn fits(&self, rev: &str, id: &str) -> Result<PathBuf, String> {
+        let (core, ids) = self.fetched(id)?;
+        same_inputs(&self.path("pub"), rev, &ids)?;
+        Ok(core)
+    }
+
+    /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.
+    fn fetched(&self, id: &str) -> Result<(PathBuf, String), String> {
         let got = self.dir.join(format!("ci.{id}"));
         if !got.join("fleet-bin.ids").is_file() {
             let _ = std::fs::remove_dir_all(&got);
@@ -571,13 +612,20 @@ impl<'a> Trees<'a> {
         }
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
             .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
-        same_inputs(&self.path("pub"), rev, &ids)?;
+        let arch = ids
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or_default()
+            .trim();
+        if arch != std::env::consts::ARCH {
+            return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
+        }
         let core = got.join("agent-core");
         std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("its agent-core: {e}"))?;
         super::ctx::out_or_why(Command::new(&core).arg("--version"))
             .map_err(|e| format!("its agent-core --version failed: {e}"))?;
-        Ok(core)
+        Ok((core, ids))
     }
 }
 
@@ -595,15 +643,11 @@ fn gh(args: &[&str]) -> Result<String, String> {
     super::ctx::out_or_why(cmd.arg(CI_TIMEOUT).arg("gh").args(args))
 }
 
-/// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line, the first the script that lists the
-/// inputs, so a list REV has that the run did not is never passed unchecked) are REV's in the repo at DIR, on this
-/// machine: Err names the first that is not.
+/// Whether IDS (`fleet-bin.sh ids`: the machine, which `fetched` checks, then "<input> <git id>" a line, the first the
+/// script that lists the inputs, so a list REV has that the run did not is never passed unchecked) are REV's in the repo
+/// at DIR: Err names the first that is not.
 fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
-    let mut lines = ids.lines().filter(|l| !l.trim().is_empty());
-    let arch = lines.next().unwrap_or_default().trim();
-    if arch != std::env::consts::ARCH {
-        return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
-    }
+    let lines = ids.lines().filter(|l| !l.trim().is_empty()).skip(1);
     let mut pairs = Vec::new();
     for l in lines {
         match l.trim().rsplit_once(' ') {

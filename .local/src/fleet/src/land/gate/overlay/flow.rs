@@ -974,6 +974,73 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     assert_eq!(s.count("run download 11 "), 0);
 }
 
+/// The head adds `.local/src/fleet/head.rs` and main, moved on since, adds `main.rs` beside it, so the fleet tree of
+/// the tree that lands is neither side's (#7854 against a main that kept touching fleet, ar-12798). It returns the base
+/// tip, the head and the fleet ids of the base tip and the head.
+fn both_touch_fleet(f: &Fx) -> (String, String, String, String) {
+    core_head(f);
+    let public = f.public.clone();
+    f.head_has(".local/src/fleet/head.rs", "head\n");
+    g(&public, &["checkout", "-q", "main"]);
+    put(&format!("{public}/.local/src/fleet/main.rs"), "main\n");
+    g(&public, &["add", "-A"]);
+    g(&public, &["commit", "-qm", "main moves fleet"]);
+    g(&public, &["push", "-q", "origin", "main"]);
+    g(&public, &["checkout", "-q", "pr-42"]);
+    g(&public, &["fetch", "-q", "origin"]);
+    let base = g(&public, &["rev-parse", "origin/main"]);
+    let head = g(&public, &["rev-parse", "HEAD"]);
+    let ids = |rev: &str| g(&public, &["rev-parse", &format!("{rev}:.local/src/fleet")]);
+    (ids(&base), ids(&head), base, head)
+}
+
+#[test]
+fn a_head_behind_a_main_that_moved_fleet_again_lands_on_the_heads_run_when_the_base_tips_own_build_fits(
+) {
+    // ar-12798: #7854 failed 3 runs, each merge-up stale again by the time CI built it.
+    let mut f = Fx::new("ov-ci-stale");
+    let (base_fleet, head_fleet, base, head) = both_touch_fleet(&f);
+    let s = script();
+    ci_run_on(&s, &base, "12", base_fleet);
+    ci_run_on(&s, &head, "11", head_fleet);
+    s.ok("actions/workflows/tests.yml", "");
+    let said = f.passed();
+    assert!(said.contains("is behind origin/main"), "{said}");
+    assert!(
+        said.contains("is tests.yml run 12's build of the same inputs"),
+        "{said}"
+    );
+    assert!(
+        said.contains("is the head's tests.yml run 11, built before main's newest commits"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the queue doc suites pass with #42"),
+        "{said}"
+    );
+    assert_eq!(s.count("run download 11 "), 1);
+}
+
+#[test]
+fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() {
+    // ar-12798: the head's run stands in only for main's commits that a build of the base tip covers.
+    let mut f = Fx::new("ov-ci-stale-nobase");
+    let (_, head_fleet, base, head) = both_touch_fleet(&f);
+    let s = script();
+    ci_run_on(&s, &base, "12", "0".repeat(40));
+    ci_run_on(&s, &head, "11", head_fleet);
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.starts_with(&format!(
+            "overlay: agent-core at {} has no CI build",
+            short(&base)
+        )),
+        "{why}"
+    );
+    assert!(!why.contains("the head's run"), "{why}");
+}
+
 /// The PR goes onto port/x, a port branch that holds the fleet crate and the suite that runs agent-core (`core_head`),
 /// and the head is one commit on from its tip, which it returns. The first rule added answers, so a test adds the
 /// workflow_dispatch read before the tip's runs (`port_runs`).
