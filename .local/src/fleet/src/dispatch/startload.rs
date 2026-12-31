@@ -12,6 +12,7 @@
 use super::closers::{self, close_row, tell, Did};
 use super::headless::{self, Held, Land};
 use super::op::{item, text_out, Ops};
+use super::reapclose::red_retried;
 use super::routing::{agent, last_thread, tagged};
 use super::stuck::reap_stuck;
 use super::sys::{self, split_ref, TOOL};
@@ -410,7 +411,8 @@ fn waited(it: &Value) -> Value {
 /// A PR a headless agent-land can take (one GitHub ref, headless::takes) is not closed here: agent-land's finish files
 /// the merge's After deploy: and after-merge steps, and a close here skipped it. The merge queue merged
 /// .dotfiles#6834 while ar-11187 sat requeued, this closed it, and its After deploy: step was filed by hand a week on
-/// (ar-12298). So it goes to agent-land headless at its merge commit, gated by `held` (landed_merged).
+/// (ar-12298). So it goes to agent-land headless at its merge commit, gated by `held` (landed_merged). A red item reap
+/// requeued because that merge did not clear its red (red_retried) starts: its PR is the fix that did not hold.
 pub(super) fn start_merged(
     slug: &str,
     it: &Value,
@@ -419,7 +421,8 @@ pub(super) fn start_merged(
     held: &Held,
 ) -> Merged {
     let pr = key_text(it, "pr");
-    if pr.is_empty() || tagged(it, "validate") {
+    // A red item reap requeued because its merged fix did not hold (red_retried) starts for a new fix.
+    if pr.is_empty() || tagged(it, "validate") || red_retried(it) {
         return Merged::GoOn;
     }
     let read = match line {
@@ -619,6 +622,12 @@ mod tests {
                 Merged::GoOn
             ));
         }
+        // a red item reap requeued because this merged fix did not clear its red starts for a new fix (ar-13024)
+        let retried = v(r#"{"slug":"x","pr":"o/r#7","merged":"abc","red_retry":"o/r#7 abc"}"#);
+        assert!(matches!(
+            start_merged("x", &retried, merged, "0", &UNGATED),
+            Merged::GoOn
+        ));
         // a PR its caller read open, or merged with no commit, lets the start go on
         for line in ["OPEN", "MERGED", ""] {
             let it = v(r#"{"slug":"x","pr":"o/a#1"}"#);
@@ -649,6 +658,12 @@ mod tests {
     /// its merge commit, whose finish records it, files its steps and closes the item; nothing here closes it.
     #[test]
     fn a_queued_item_whose_github_pr_merged_goes_to_agent_land_not_a_bare_close() {
+        // NEGATIVE CONTROL for red_retried: a retry stamp of another PR's merge hands this one to agent-land as before
+        let (s, mut it) = merged_world(1, 0);
+        it.put("red_retry", Value::Str("o/r#6 abc".into()));
+        let got = start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED);
+        assert!(matches!(&got, Merged::Landing(Some(_))), "{:?}", s.log());
+        drop(s);
         let (s, it) = merged_world(1, 0);
         let got = start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED);
         assert!(

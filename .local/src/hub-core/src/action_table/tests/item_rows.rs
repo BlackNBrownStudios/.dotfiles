@@ -268,7 +268,7 @@ impl Runner for AsSession {
     }
 }
 
-/// ar-11240: no `--by`, so agent-queue records the session, and no pane is typed the note, though
+/// No `--by`, so agent-queue records the session, and no pane is typed the note, though
 /// the item is running with a live session: a typed line reads as the human's words.
 #[test]
 fn a_sessions_comment_is_recorded_as_its_own_and_typed_into_no_pane() {

@@ -290,6 +290,30 @@ pub fn own_tool() -> String {
 
 /// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
 /// bash's `|| :` did.
+/// The systemd-run words that start CMD in the transient user unit UNIT, collected when it ends, from `/`, with this
+/// PATH and each `NAME=value` of ENV: it returns once started and outlives the pass's oneshot cgroup, and a second
+/// start while UNIT runs fails.
+pub fn unit_words(unit: &str, env: &[String], cmd: &[&str]) -> Vec<String> {
+    let mut w: Vec<String> = [
+        "systemd-run",
+        "--user",
+        &format!("--unit={unit}"),
+        "--collect",
+        "--quiet",
+    ]
+    .map(String::from)
+    .into();
+    w.push("--property=WorkingDirectory=/".into());
+    w.push(format!(
+        "--setenv=PATH={}",
+        std::env::var("PATH").unwrap_or_default()
+    ));
+    w.extend(env.iter().map(|e| format!("--setenv={e}")));
+    w.push("--".into());
+    w.extend(cmd.iter().map(|c| c.to_string()));
+    w
+}
+
 pub fn logline(msg: &str) {
     run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
 }

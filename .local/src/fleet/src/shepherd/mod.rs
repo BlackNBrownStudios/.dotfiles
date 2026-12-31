@@ -10,6 +10,7 @@
 mod budget;
 pub(crate) mod capacity;
 mod check;
+pub mod checkout;
 mod checks;
 pub mod cli;
 pub use budget::size_of;

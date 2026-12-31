@@ -7,7 +7,7 @@
 use super::add::Setting;
 use super::addops::die;
 use super::addsteps::project_resolve;
-use super::setverbs::{exclusive, find, item_set, set_header, synced};
+use super::setverbs::{exclusive, find, help_asked, item_set, set_header, synced};
 use super::story::{self, Notes};
 use super::{gate, hold, lists, owners, setops, store};
 use crate::stdin;
@@ -234,8 +234,12 @@ fn edit_row(
 /// rewritten first, and the item's body is then the snapshot of the new task; a row that cannot be rewritten
 /// leaves both as they were.
 pub fn edit(args: &[String]) -> i32 {
+    const USAGE: &str = "usage: agent-queue edit <slug> [task...]";
+    if help_asked(args, USAGE) {
+        return 0;
+    }
     let Some((slug, words)) = args.split_first().filter(|(s, _)| !s.is_empty()) else {
-        return die("usage: agent-queue edit <slug> [task...]");
+        return die(USAGE);
     };
     let task = if !words.is_empty() {
         words.join(" ")
