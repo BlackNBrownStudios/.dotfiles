@@ -165,16 +165,22 @@ fn the_lead_keeps_runner_switches_controls_and_partial_read_errors() {
         })
         .collect();
     assert_eq!(controls, [("inbox-review", ""), ("inbox-switches", "")]);
-    let off = parts.iter().filter(|p| matches!(p, Part::Line { runs } if runs[0].text.full() == "#inbox/off:" && runs[1].text.full() == "lab, game" && runs[1].tone == Tone::Warn));
-    assert_eq!(off.count(), 1, "one line names every project that is off");
-    let Part::Line { runs } = &parts[0] else {
-        panic!("runner line")
+    let Part::Tiles { tiles } = &parts[0] else {
+        panic!("state tiles")
     };
     assert_eq!(
-        runs[1].href,
+        (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
+        ("Triage runner", "off", Tone::Warn)
+    );
+    assert_eq!(
+        tiles[0].href,
         Some(Link::to(Kind::Runner, "inbox-triage").href())
     );
-    assert_eq!(runs[2].text.full(), ": off");
+    assert_eq!(
+        (tiles[1].label.full(), tiles[1].value.full(), tiles[1].tone),
+        ("Inboxes off", "2", Tone::Warn)
+    );
+    assert_eq!(tiles[1].sub[0].text.full(), "lab, game");
     assert!(parts.iter().any(|p| matches!(p, Part::Line { runs }
         if runs.iter().any(|r| r.tone == Tone::Bad && r.text.full() == "not read: kept answers unread"))));
 }
