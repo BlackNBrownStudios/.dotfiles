@@ -283,10 +283,11 @@ const QUERY_READY = {
   "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],
-  "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "flow-counts", "home"],
+  "/api/opening": ["providers", "infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "flow-counts", "home"],
   "/api/home/waiting": ["home", "infra", "queue", "queue-stats", "board"],
   "/api/agents": ["agents"],
   "/api/queue/history": ["item-history"],
+  "/api/task/page": ["task-page"],
 };
 // A stage's list (`/api/tasks/<stage>`, Flow's tables) is the task list narrowed, made from its caches.
 const queryMadeOf = (k) => QUERY_READY[k] || (k.startsWith("/api/tasks/") ? QUERY_READY["/api/tasks"] : []);

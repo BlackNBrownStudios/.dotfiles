@@ -114,6 +114,14 @@ impl Tone {
         }
     }
 
+    /// A verdict's tone: ok is green, where a plain figure's ok (`level`) is not.
+    pub fn verdict(l: crate::vocab::Level) -> Tone {
+        match l {
+            crate::vocab::Level::Ok => Tone::Ok,
+            l => Tone::level(l),
+        }
+    }
+
     /// Warn when `on`, else `or`.
     pub fn warn_if(on: bool, or: Tone) -> Tone {
         if on {
@@ -448,15 +456,31 @@ impl Tile {
             label: Shown::name(name),
             value: Shown::name(&l.word().to_lowercase()),
             hue: "c-other",
-            tone: match l {
-                crate::home::Level::Ok => Tone::Ok,
-                l => Tone::level(l.into()),
-            },
+            tone: Tone::verdict(l.into()),
             sub: (!why.is_empty())
                 .then(|| Run::new(why, Tone::Dim))
                 .into_iter()
                 .collect(),
             href,
+        }
+    }
+
+    /// A figure: its name, its value in the verdict's tone, and a plain note under it.
+    pub fn figure(label: &str, value: &str, tone: Tone) -> Tile {
+        Tile {
+            label: Shown::name(label),
+            value: Shown::note_kept(value),
+            hue: "c-other",
+            tone,
+            ..Tile::default()
+        }
+    }
+
+    /// The same, with a note under the value.
+    pub fn noted(self, note: &str) -> Tile {
+        Tile {
+            sub: vec![Run::new(note, Tone::Dim)],
+            ..self
         }
     }
 
@@ -542,6 +566,10 @@ pub struct Col {
     /// A table with no view's title column: the web stamps its rows as phone cards under it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lead: bool,
+    /// How a phone card draws the column (`lead`, `status`, `glance`; empty waits for a tap), from the table's one
+    /// `PhoneTable` (`PhoneTable::roled`), so the web's card renderer reads it as it does a Summary column's `role`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub role: &'static str,
 }
 
 impl Col {

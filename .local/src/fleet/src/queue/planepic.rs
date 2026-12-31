@@ -140,7 +140,9 @@ fn propose_approved(n: &dyn Notes, g: &Gate, plan: &str, project: &str) -> Resul
 /// stands for the plan decides it, answered `drop` included, so nothing is proposed over one.
 fn unproposed(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     let mut state = "no approval of it in the last week is on record".to_string();
-    let approved = planlinks::approvals(PROPOSED_SEEN_DAYS).approved_for(plan);
+    let approved = planlinks::approvals()
+        .within(PROPOSED_SEEN_DAYS)
+        .approved_for(plan);
     let asked = open_ask(g.asks, plan).is_some();
     if asked {
         state = "the ask that stands for it decides".to_string();
@@ -188,11 +190,11 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     match line {
         "pending" => {
             close_moot_ask(g, plan, "waits in inbox-triage");
-            eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); nothing filed", plans::epic_tag(plan));
+            eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); its chain is not queued", plans::epic_tag(plan));
             Err(EX_HELD)
         }
         "unknown" => {
-            eprintln!("agent-queue: {plan}: the verdict on its epic: new proposal could not be read (notes log --trace failed); nothing filed");
+            eprintln!("agent-queue: {plan}: the verdict on its epic: new proposal could not be read (notes log --trace failed); its chain is not queued");
             Err(EX_HELD)
         }
         "none" => unproposed(n, g, plan),

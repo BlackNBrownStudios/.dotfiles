@@ -77,30 +77,20 @@ fn last(out: &str) -> &str {
         .unwrap_or("")
 }
 
-/// reconcile_plans ticks the phases each orphan's taken rows already closed (every orphan, old or new), then
-/// files, every pass and with no daily cap, the loose rows (reconcile_loose) and then each orphan of every plan
-/// approved since the cutover that no session holds, the newest first. plan-approved files a chain at
-/// approval, so the orphans that reach this are a plan whose epic: new proposal held that add, and a plan
-/// approved in a session the hook could not file from. A plan approved before the cutover files only by hand
-/// (agent-queue add --plan), and fleet-bench's plans_unqueued counts it until then (merry-wondering-gizmo P9).
+/// reconcile_plans ticks the phases each orphan's taken rows already closed, then files, every pass and with
+/// no daily cap, the loose rows (reconcile_loose) and then each orphan of every approved plan, of any age, that
+/// no session holds, the newest first. plan-approved files a chain at approval, so the orphans that reach this
+/// are a plan whose epic: new proposal held that add, and a plan approved in a session the hook could not file
+/// from. A filing that fails or is held writes its reason to plans-unfiled/<plan name>, which fleet-bench's
+/// plans_unqueued names beside the plan (ar-12392).
 pub fn reconcile_plans() {
     let home = crate::env_set("HOME").unwrap_or_default();
     let recent = planlinks::recent_transcripts(&home, planlinks::QUIET_MIN);
-    let Some(unheld) = planlinks::unheld(
-        &planlinks::approvals(planlinks::LEDGER_DAYS),
-        &Commands,
-        &recent,
-    ) else {
+    let ledger = planlinks::approvals();
+    let Some(unheld) = planlinks::unheld(&ledger, &Commands, &recent) else {
         return;
     };
     tick(&unheld);
-    let Some((ledger, cut)) = planlinks::window() else {
-        return;
-    };
-    let unheld: Vec<Value> = unheld
-        .into_iter()
-        .filter(|u| epoch(u) >= cut as f64)
-        .collect();
     if unheld.is_empty() {
         return;
     }
@@ -110,12 +100,14 @@ pub fn reconcile_plans() {
     if let Some(o) = &orphans {
         plan_fix_retire(&unheld, o);
     }
-    let loose_filed = reconcile_loose(&unheld, &ledger, cut, &home);
+    let loose_filed = reconcile_loose(&unheld, &ledger, &home);
     let Some(orphans) = orphans.filter(|o| !o.is_empty()) else {
         return;
     };
-    // Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
-    let Some(board) = Commands.board(&[]).filter(|b| !b.is_empty()) else {
+    // Blind when the board cannot be read: every orphan would look uncarried and be filed twice. A row in a
+    // sheet's ## Waiting or aimed at a later release carries its plan too (planlinks::CARRY_FLAGS).
+    let Some(board) = Commands
+        .board(&planlinks::CARRY_FLAGS.map(String::from)).filter(|b| !b.is_empty()) else {
         return;
     };
     let Some(rows) = planlinks::board_rows(&board) else {
@@ -149,10 +141,15 @@ fn file_orphan(plan: &str, project: &str) {
         ));
     } else if rc == EX_HELD {
         sys::logline(&format!("left {name} for next pass: {}", last(&out)));
+        unfiled_mark(plan, &format!("held: {}", last(&out)));
     } else if plan_fix_row(plan, project, &out) {
         plan_filed_mark(plan, &open);
     } else {
         say(TOOL, &format!("could not file the phases of {plan}: {out}"));
+        unfiled_mark(
+            plan,
+            &format!("agent-queue add --plan exited {rc}: {}", last(&out)),
+        );
     }
 }
 
@@ -182,11 +179,10 @@ fn tick(unheld: &[Value]) {
 fn reconcile_loose(
     unheld: &[Value],
     ledger: &planlinks::Ledger,
-    cut: i64,
     home: &str,
 ) -> HashSet<String> {
     let mut handed = HashSet::new();
-    let Some(loose) = planlinks::loose(Plans::Approved(ledger, cut), &Commands, home) else {
+    let Some(loose) = planlinks::loose(Plans::Approved(ledger), &Commands, home) else {
         return handed;
     };
     let mut by: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
@@ -204,6 +200,16 @@ fn reconcile_loose(
         handed.insert(plan);
     }
     handed
+}
+
+/// `<epoch>\t<why>` in plans-unfiled/<plan name>: the last filing of the plan that failed or was held.
+fn unfiled_mark(plan: &str, why: &str) {
+    let dir = planlinks::unfiled_dir();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let _ = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(format!("{dir}/{}", basename(plan)), format!("{now}\t{why}\n")));
 }
 
 /// plan_filed_mark: add reconcile_plans' filing record, `<plan><TAB><n,n>`, the phases open then
@@ -224,6 +230,7 @@ fn plan_filed_mark(plan: &str, open: &str) {
             &format!("could not record the filing of {plan} in {path}: {e}"),
         );
     }
+    let _ = std::fs::remove_file(format!("{}/{}", planlinks::unfiled_dir(), basename(plan)));
 }
 
 /// plan_file_loose: one unchecked `P<n> close out <row>: <title> (takes <row>) (independent)` phase appended to

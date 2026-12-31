@@ -160,8 +160,11 @@ fn once_flow(a: &mut App, section: Option<String>) {
     a.line.pipeline = Some(hub_core::pipeline::read());
     // The rail's inbox and Board counts: the board feed's, as the live app reads it.
     a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
-    // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
-    a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
+    // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, the lease holder's file.
+    a.candidates = Some(hub_core::queue::candidates(
+        &hub_core::session_actions::System,
+        &a.files.candidates,
+    ));
     // `--tab 'flow candidates'` opens the fold, as the tab request does.
     a.open_query(section);
     // `--tab 'flow inbox'` opens the INBOX fold, so it prints the read, never `reading`.

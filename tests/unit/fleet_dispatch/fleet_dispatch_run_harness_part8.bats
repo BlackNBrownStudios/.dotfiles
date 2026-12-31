@@ -2,6 +2,7 @@
 # A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
+load 'fleet_dispatch_refused'
 
 
 # 2026-11-26: ar-5957's trainee run ended on a provider refusal; requeued with agent: and routed: its trainee,
@@ -35,11 +36,13 @@ load 'fleet_dispatch_run_harness'
   [ -n "$(qitem queued t-pin)" ] || fail "the pinned row left the queue with no trainee lane"
   assert_not_called 'opencode run'
   # A harness the lane does not name is no trainee either.
+  retry_open_asks
   TRAINEE_LANE='{"candidates":[{"harness":"other","model":"glm"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}' \
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'or a trainee row, and gotrain is no trainee in lanes.yaml'
   assert_not_called 'opencode run'
   # Positive control: the same row with the lane on starts on the trainee, so each refusal came from the lane alone.
+  retry_open_asks
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item t-pin on gotrain (glm), the harness it is pinned to'
   assert_equal "$(qfield "$(qitem running t-pin)" trainee)" gotrain:glm

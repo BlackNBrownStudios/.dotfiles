@@ -3,7 +3,6 @@
 //! own text; `the_defaults_are_the_bash_entrys` pins each, so a changed default fails in one place.
 //! A default that is one bare name of bench/own_reads.rs is a read made in this process, no program.
 
-use crate::planlinks;
 use std::path::{Path, PathBuf};
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
@@ -74,6 +73,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
+    ("BENCH_UPSERT_LOCK_WAIT", "120"),
     ("BENCH_STOPPED_CMD", "dispatch_stopped"),
     (
         "BENCH_SCORECARD_DIR",
@@ -148,8 +148,6 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
 
 /// The settings the entry has no line for, as nothing in bash reads them.
 pub const OWN_DEFAULTS: &[(&str, &str)] = &[
-    // the moment approvals began filing their chains (planlinks.rs), which the fleet-dispatch entry set until P239c
-    ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
     // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
     // and why the document is stale or missing; not a --write pass of its own (ar-6797)
     ("BENCH_SESSIONS_CMD", "agent-core state rows"),
@@ -337,6 +335,13 @@ pub fn headroom() -> String {
 pub fn passes() -> String {
     env_or("BENCH_PASSES", || {
         agentctl_state("fleet-dispatch/passes.jsonl")
+    })
+}
+
+/// The board upsert's lock: one filer reads the board and writes its rows at a time.
+pub fn upsert_lock() -> String {
+    env_or("BENCH_UPSERT_LOCK", || {
+        agentctl_state("fleet-bench/board-upsert.lock")
     })
 }
 

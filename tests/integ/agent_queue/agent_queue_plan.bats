@@ -221,7 +221,7 @@ load 'common'
   refute_output --partial "unbound variable"
 }
 
-@test "add --plan: an epic: new proposal holds the chain in triage, refuses it dropped or unproposed, and is written into the plan once filed" {
+@test "add --plan: an epic: new proposal holds the chain in triage but not the phase --keep names, refuses it dropped or unproposed, and is written into the plan once filed (ar-12624)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
   sed -i '1a epic: new epic(ui): a lobby' "$SANDBOX/my-plan.md"
@@ -252,11 +252,14 @@ load 'common'
   assert_output --partial 'could not be read'
   rm "$NOTES_FIXTURE/trace.fail"
   echo '{"action":"added","text":"epic(ui): a lobby #plan/my-plan"}' > "$NOTES_FIXTURE/trace"
-  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  # The hand session builds phase 2 (plan-approved's --keep): the hold files that one running, no other.
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 2
   [ "$status" -eq 5 ]
   assert_output --partial 'waits on its epic: new proposal'
+  assert_output --partial 'phase 2 is kept on this session'
+  [ "$(field "$(item running my-plan-p2)" phases)" = 2 ]
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
-  ! grep -qF -- '--owner agent add' "$NOTES_FIXTURE/calls.log"
+  refute_output --partial 'my-plan-p4'
   echo '{"action":"dropped","text":"epic(ui): a lobby #plan/my-plan","why":"a fix, not a capability"}' >> "$NOTES_FIXTURE/trace"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
   assert_failure
@@ -265,9 +268,11 @@ load 'common'
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
   assert_success
   grep -q '^epic: new' "$SANDBOX/my-plan.md"
+  # The add after the verdict carries no --keep, and still never queues phase 2 beside its session.
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_success
-  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
+  [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
+  [ -n "$(item running my-plan-p2)" ]
   grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
 }
 

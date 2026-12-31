@@ -758,9 +758,12 @@ fn start_item_done(pass: &mut Pass, pick: &RoundPick, rc: i32, cause: &str) -> R
             item_skip(pass, &pick.it, "live", slug, "")?;
         }
         // Its hold:<resource> went pending after the pick: a planned wait, not a failed launch (ar-8741).
-        7 => {
+        // rc 4: the start found the item's PR merged (startload.rs MERGED), its close waiting on a land the start
+        // does not run: no session starts on it and no launch failed (ar-12558).
+        4 | 7 => {
             pass.round.late_held += 1;
-            say(sys::TOOL, &format!("queue item {slug} waits on its hold, set after the pick; it stays queued until that clears"));
+            let w = if rc == 7 { "its hold, set after the pick" } else { "a merged PR whose close lands elsewhere" };
+            say(sys::TOOL, &format!("queue item {slug} waits on {w}; it stays queued until that clears"));
         }
         // Every worktree slot of its repo was taken where it starts (startfresh.rs wt_failed): a wait for a slot,
         // not a failed launch (ar-9531). The rest of the pass starts no more of that repo there.

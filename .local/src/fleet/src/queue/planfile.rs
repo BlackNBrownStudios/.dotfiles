@@ -1,11 +1,11 @@
 //! The store ops of a plan file's own lines (plans.rs: its epic and rows),
 //! what bash callers call (add --plan reads phase titles and taken rows from plans.rs in
 //! process).
-//! The checklist reads: plan-phases, plan-left, plan-superseded, plan-pointer, plan-open
+//! The checklist reads: plan-phases, plan-left, plan-pointer, plan-open
 //! and plan-phase-list.
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (a plan-epic-propose that filed nothing: its sentence on stdout
-//! either way; a plan-row-follow that could not write a plan; plan-superseded's no); 64 a bad call.
+//! either way; a plan-row-follow that could not write a plan; plan-open's no); 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
@@ -15,7 +15,7 @@ use crate::json::{self, Value};
 use crate::plans;
 use agent_core::files::{flock_within, Mode};
 
-pub(crate) const OPS: [(&str, &[&str]); 13] = [
+pub(crate) const OPS: [(&str, &[&str]); 11] = [
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
     ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
@@ -23,12 +23,10 @@ pub(crate) const OPS: [(&str, &[&str]); 13] = [
     ("plan-rows", &[]),
     ("epic-plans", &["--dirs"]),
     ("plan-phases", &[]),
-    ("plan-superseded", &[]),
     ("plan-pointer", &[]),
     ("plan-open", &[]),
     ("plan-phase-list", &[]),
     ("plan-left", &[]),
-    ("plan-epic-line", &["--key"]),
 ];
 
 /// A file's text as `cat` gives it: nothing for one that cannot be read. Not plans::read, which takes
@@ -225,7 +223,6 @@ fn checklist(c: &Call) -> Result<i32, String> {
     Ok(match c.op.as_str() {
         "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
         "plan-left" => lines([left(&plans::counts(w(0, "a plan file")?))]),
-        "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),
         "plan-pointer" => lines(
             plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
         ),
@@ -257,11 +254,8 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows" => {
             lines(plans::read(w(0, "a plan file")?).map_or(Vec::new(), |t| plans::rows(&t)))
         }
-        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list"
-        | "plan-left" => checklist(c)?,
-        "plan-epic-line" => {
-            let key = c.flag("--key").unwrap_or("epic");
-            lines(plans::read(w(0, "a plan file")?).and_then(|t| plans::key_id(&t, key)))
+        "plan-phases" | "plan-pointer" | "plan-open" | "plan-phase-list" | "plan-left" => {
+            checklist(c)?
         }
         "epic-plans" => lines(
             super::epicplans::read(n, c.need("--dirs")?)

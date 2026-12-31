@@ -1196,8 +1196,9 @@ pub fn flight_line(c: &Card) -> crate::count_line::CountLine {
     use crate::links::{Kind, Link};
     let n = c.running.len();
     crate::count_line::CountLine::new(
-        format!("In flight: {n} running -> Flow (project:{})", c.project),
+        "In flight",
         n,
+        format!("running -> Flow (project:{})", c.project),
         crate::vocab::Level::Neutral,
         Link::to(Kind::ProjectQueue, &c.project),
     )

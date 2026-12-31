@@ -68,6 +68,7 @@ mod sprints;
 mod stages;
 mod suites;
 mod tab_hits;
+mod task_page;
 mod tasks;
 mod widget;
 mod worklog;
@@ -418,7 +419,7 @@ fn router(state: Shared) -> Router {
         .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
-        .merge(project_lists::routes())
+        .merge(project_lists::routes().merge(task_page::routes()))
         .route("/api/projects/{name}/departments", get(project_departments))
         .route("/api/coverage", get(departments::get))
         .route("/api/focus", get(focus::get).put(focus::save))
@@ -616,6 +617,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         projects::written();
         board::clear();
         sprints::clear();
+        task_page::PAGE.clear();
     }
     res
 }
@@ -1223,7 +1225,7 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
 fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
-        .route("/api/overview", get(cards::overview))
+        .route("/api/opening", get(cards::opening))
         .route("/api/directory", get(directory))
 }
 
