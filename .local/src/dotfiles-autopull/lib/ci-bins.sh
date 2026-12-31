@@ -10,7 +10,7 @@
 
 CI_BINS_WHY=''  # why the last ci_build failed
 CI_BINS_DIR=''  # where the last ci_build left it
-CI_BINS_MISS='' # the key this pass found no build of, so its other crates do not ask again
+CI_BINS_MISS='' # the key this pass found no build of, so its other staged crates do not ask again
 
 # ci_build <rev> -> 0 with CI_BINS_DIR the kept copy of CI's deploy build of <rev>, fetched when there is none; else 1, and
 # CI_BINS_WHY. Kept in $BUILD_DIR/ci/<key>, for the after round and each later <rev> with the same Rust; the touch marks it
@@ -98,6 +98,9 @@ ci_bins() {
 # shellcheck disable=SC2154 # build_at's locals
 ci_or_kept() {
   local b new=''
+  # An after crate builds minutes after the one before it, so a miss that one found is stale: razer-laptop's round of
+  # 4c746910 missed at 15:29, CI's build landed at 15:34, and the round still compiled hub at 15:35 (2026-12-30, ar-12463).
+  [ "$1" != after ] || CI_BINS_MISS=''
   # shellcheck disable=SC2086 # bins is a list of names
   if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" $bins; then
     # The stamp a cargo success leaves (build_crate): these files are the build at this key, so a served crate CI put in
@@ -117,14 +120,45 @@ ci_or_kept() {
 # ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing and
 # CI's build of <up> is not here or lacks a staged tool, so the checkout stays on its old head: moved without it, that
 # front refuses the new bash (exit 3). Only a workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing when local files are in the way. No count of
-# passes gets past it; the next landing's or shell's pass asks again.
+# passes gets past it; the pass ci_wake requests when CI's run ends asks again, as does the next landing's or shell's.
 ci_waits() {
-  local bins
+  local bins wake=''
   ! compiles_here || return 1
   bins=$(rust_crates "$4" staged | awk -F'\t' '$3 != "" { print $2 }')
   # shellcheck disable=SC2086 # bins is a list of names
   ! { ci_build "$4" && ci_has $bins; } || return 1
-  announce "$1: $2 stays at ${3:0:8} until CI's build of ${4:0:8} can be installed ($CI_BINS_WHY)"
+  ! ci_wake "$4" || wake="; a pass runs when CI's run $CI_WAKE_RUN ends"
+  announce "$1: $2 stays at ${3:0:8} until CI's build of ${4:0:8} can be installed ($CI_BINS_WHY)$wake"
+}
+
+# ci_wake <rev> -> 0 with CI_WAKE_RUN the run, when CI is still building <rev>: the open main-bins.yml run of main or
+# its merge queue of <rev> itself, else the oldest of a commit behind it, has a detached waiter (dotfiles-autopull --ci-wake) that requests a
+# pass once the run ends. Why: a held checkout moved only on the next landing's or shell's pass, so the day's last merge
+# stayed undeployed (ar-12566). One waiter a run (it holds ci-wake-<run>.lock); a pass it requests that still holds
+# starts the next open run's. The waiter holds bg.lock shared, as a --bg request does, so a caller can await it.
+CI_WAKE_RUN=''
+ci_wake() {
+  local slug runs id sha run='' own=''
+  can_detach && command -v flock >/dev/null 2>&1 || return 1
+  slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || return 1
+  # newest first, so the last match is the oldest; <rev>'s own run wins, so an older stuck run does not hold it
+  runs=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?per_page=30" --jq '.workflow_runs[]
+    | select(.status != "completed") | select(.head_repository.id == .repository.id)
+    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' 2>/dev/null) || return 1
+  while read -r id sha; do
+    [[ "$id" =~ ^[0-9]+$ ]] && git -C "${REPOS[0]}" merge-base --is-ancestor "$sha" "$1" 2>/dev/null && run=$id
+    [ "$sha" != "$1" ] || [ -n "$own" ] || own=$id
+  done <<<"$runs"
+  run=${own:-$run}
+  [ -n "$run" ] && mkdir -p "$CACHE_DIR" || return 1
+  # The waiter keeps only these two locks: fd 4, its run's, and fd 9, bg.lock. An open stdout would be the pass's
+  # $(pull) pipe, which would then wait for the run.
+  ( exec 4>>"$CACHE_DIR/ci-wake-$run.lock" 9>>"$CACHE_DIR/bg.lock" || exit 1
+    flock -n 4 || exit 0 # a waiter is on this run already
+    flock -s 9 || :
+    for fd in /dev/fd/*; do fd=${fd##*/}; [ "$fd" -gt 2 ] && [ "$fd" != 4 ] && [ "$fd" != 9 ] && eval "exec $fd>&-"; done
+    exec setsid -f bash "$AUTOPULL_SELF" --ci-wake "$run" "$slug" </dev/null >/dev/null 2>&1 ) 2>/dev/null || return 1
+  CI_WAKE_RUN=$run
 }
 
 # compiles_here -> false on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries

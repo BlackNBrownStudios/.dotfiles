@@ -110,11 +110,11 @@ jobs:
     name: deploy binaries
     needs: [key, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - *checkout
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        timeout-minutes: 5
+      - uses: ./.github/actions/artifact-download
+        timeout-minutes: 10   # both tries together: a composite step takes no per-step timeout
         with:
           pattern: deploy-half-*
           path: deploy-bin
