@@ -503,7 +503,7 @@ fn taken_rows(plan: &str) -> BTreeSet<String> {
 }
 
 /// The sentence add --plan's brief for a phase names it by.
-pub(crate) const PHASE_SENTENCE: &str = "Phases? [0-9]+( and [0-9]+)* of the plan ";
+pub(crate) const PHASE_SENTENCE: &str = "Phases? [0-9]+[a-z]?( and [0-9]+[a-z]?)* of the plan ";
 
 /// A row agent-queue add --plan filed for a plan's phase, or for a whole plan: its brief has one of
 /// these sentences. Such a row is the plan's own chain, never a loose row.

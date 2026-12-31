@@ -401,7 +401,7 @@ pub(super) fn brief_at(d: &str) -> Option<(String, &str)> {
         let mut end = 0;
         loop {
             let t = &r[end..];
-            let dg = t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len());
+            let dg = plan::Label::len_at_start(t);
             if dg == 0 {
                 break;
             }
@@ -594,6 +594,12 @@ mod tests {
             brief_at("Phase 12 of the plan /p/a.md"),
             Some(("12".into(), "/p/a.md"))
         );
+        assert_eq!(
+            brief_at("Phases 1b and 13a of the plan /p/a.md"),
+            Some(("1b 13a".into(), "/p/a.md")),
+            "a sub-phase is a phase (ar-12921)"
+        );
+        assert_eq!(brief_at("Phase 1bc of the plan /p/a.md"), None);
         assert_eq!(brief_at("xPhase 3 of the plan /p/a.md"), None);
         assert_eq!(brief_at("Phase 3 of /p/a.md"), None);
     }

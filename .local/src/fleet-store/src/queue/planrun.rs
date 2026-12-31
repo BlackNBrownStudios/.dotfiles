@@ -190,6 +190,18 @@ pub fn checklist(
     Ok((list, gs))
 }
 
+/// The items `planf` gives as it reads now, for a caller that needs their words: their slugs carry no prefix.
+pub(super) fn items(planf: &str) -> R<Vec<Row>> {
+    item_lines("", planf, &groups(planf)?.1)
+}
+
+fn item_lines(prefix: &str, planf: &str, gs: &[Group]) -> R<Vec<Row>> {
+    let gv = Value::Arr(gs.iter().map(Group::to_value).collect());
+    let lines = plan::item_rows(prefix, planf, &gv)
+        .map_err(|e| addops::die(format!("--plan {planf}: its item rows: {e}")))?;
+    Ok(lines.iter().map(|l| Row::from_line(l)).collect())
+}
+
 impl<'a> Run<'a> {
     pub(super) fn new(
         (s, caller, a, aq_by): (&'a add::Setting, &'a Caller, &'a Args, &'a str),
@@ -305,10 +317,7 @@ impl<'a> Run<'a> {
         if self.prefix.is_empty() {
             return Err(addops::die("could not derive a slug prefix; pass --slug"));
         }
-        let gv = Value::Arr(gs.iter().map(Group::to_value).collect());
-        let lines = plan::item_rows(&self.prefix, &planf, &gv)
-            .map_err(|e| addops::die(format!("--plan {planf}: its item rows: {e}")))?;
-        self.rows = lines.iter().map(|l| Row::from_line(l)).collect();
+        self.rows = item_lines(&self.prefix, &planf, &gs)?;
         self.list = list;
         self.unclash();
         let items: Vec<(String, String)> = self
@@ -1010,6 +1019,7 @@ impl<'a> Run<'a> {
         // A split row's brief is rewritten last, so a waiter its gates missed is seen by the next add (ar-12634).
         let keep = self.gate_split_waiters();
         let narrowed = self.write_narrows(&keep);
+        self.refresh_rows();
         queued?;
         narrowed?;
         self.start()
