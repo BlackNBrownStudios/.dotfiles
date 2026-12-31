@@ -55,3 +55,6 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
 # Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).
 .local/src/fleet/src/bench/native/ops.rs  unit/fleet_bench/fleet_bench_triage_rows.bats
+# Why: hub_kept_views_mod.bats reads the mod lines in app.rs and tests.rs; without a pin a PR that drops one goes green and only the merge queue fails it (ar-12471). The two ! files only name a fixture tests.rs.
+.local/src/hub-tui/src/app.rs  unit/hub_kept_views_mod.bats
+.local/src/hub-tui/src/app/tests.rs  unit/hub_kept_views_mod.bats !unit/lint_policy_defaults.bats !unit/shape_grow.bats

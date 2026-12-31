@@ -7,8 +7,9 @@
 //! - `board-upsert`: files the rows on stdin (upsert_run::run; TRIAGE_MEMBERS, board_members' lines,
 //!   in the environment) and prints what it did, one JSON object; exit 1 when the board cannot be read,
 //!   2 when the upsert lock stays held (its why the one failed key).
-//! - `upsert-report --rows <rows> [--more <did>] [--part <note>]`: given that object on stdin, says
-//!   the pass's line (its count of rows due) and records its outcome; exit 1 when a write failed.
+//! - `upsert-report --rows <rows> [--more <did>] [--part <note>] [--failed <ops>]`: given that object on
+//!   stdin, says the pass's line (its count of rows due) and records its one outcome; exit 1 when a write
+//!   or a `--failed` op failed, which it says last.
 //! - `upsert-why -- <key> <priority>`: the priority reason a triage row takes.
 //! - `key-rows -- <key>`: of the board_key_rows lines on stdin, the key's open rows.
 //! - `board-members`: of the board_key_rows lines on stdin, "id TAB key" for each member detail line.

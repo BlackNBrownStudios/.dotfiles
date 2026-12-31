@@ -9,7 +9,7 @@ mod human;
 mod lower;
 mod read;
 mod release;
-mod text;
+pub(crate) mod text;
 mod write;
 
 use fleet_store::store::caller::Caller;

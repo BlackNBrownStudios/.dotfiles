@@ -2,6 +2,7 @@
 //! Each check is local to this machine or asks one peer, store remote or the cluster, bounded.
 
 use super::{digits, first_line, go, md_hm, ok, pq, uid, Ctx};
+use crate::deploy::is_repo_root;
 use fleet_base::json::{self, Value};
 use std::path::Path;
 
@@ -82,31 +83,6 @@ fn codex_runs_here(c: &Ctx) -> bool {
             .items()
             .iter()
             .any(|h| h.text() == "codex"),
-    }
-}
-
-/// `dir` is the top of its own git checkout.
-fn is_repo_root(dir: &str) -> bool {
-    if !Path::new(dir).is_dir() {
-        return false;
-    }
-    let top = go(
-        &["git", "-C", dir, "rev-parse", "--show-toplevel"],
-        0,
-        false,
-        &[],
-    );
-    let top = top.out.trim();
-    top.is_empty()
-        .not_then(|| std::fs::canonicalize(top).ok() == std::fs::canonicalize(dir).ok())
-}
-
-trait NotThen {
-    fn not_then(self, f: impl FnOnce() -> bool) -> bool;
-}
-impl NotThen for bool {
-    fn not_then(self, f: impl FnOnce() -> bool) -> bool {
-        !self && f()
     }
 }
 
@@ -224,16 +200,8 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
     for repo in [&c.public, &c.private] {
         // Not a checkout of its own (missing, or a parent repo's), or no origin to fetch from: what it lacks
         // is another check's line.
-        let top = go(
-            &["git", "-C", repo, "rev-parse", "--show-toplevel"],
-            0,
-            false,
-            &[],
-        );
-        let own = std::fs::canonicalize(repo).ok() == std::fs::canonicalize(top.out.trim()).ok()
-            && !top.out.trim().is_empty();
         if !Path::new(&format!("{repo}/.git")).exists()
-            || !own
+            || !is_repo_root(repo)
             || !ok(&["git", "-C", repo, "remote", "get-url", "origin"], 0)
         {
             continue;

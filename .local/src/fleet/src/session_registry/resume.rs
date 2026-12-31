@@ -9,16 +9,6 @@ use std::process::{Command, Stdio};
 /// How many parents up from a Claude process its pane's shell is looked for.
 const PANE_DEPTH: usize = 8; // mechanism: claude sits a few processes under the pane's shell
 
-/// The parent of `pid`, read off status(5): stat's field 4 shifts when the comm has a space.
-fn ppid_of(pid: &str) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .unwrap_or_default()
-        .lines()
-        .find_map(|l| l.strip_prefix("PPid:"))
-        .map(|p| p.trim().to_string())
-        .unwrap_or_default()
-}
-
 /// `pane_pid session:window pane_id` of every pane of this tmux server; None outside tmux.
 fn panes() -> Option<String> {
     fleet_base::env_set("TMUX")?;
@@ -50,7 +40,7 @@ fn pane_of_pid(panes: &str, pid: &str) -> Option<(usize, String, String)> {
         }) {
             return Some(hit);
         }
-        p = ppid_of(&p);
+        p = crate::procs::ppid_of(std::path::Path::new("/proc"), &p).unwrap_or_default();
     }
     None
 }
