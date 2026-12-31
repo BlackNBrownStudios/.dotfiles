@@ -28,6 +28,12 @@ use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[
+    ("red-close", &[], 2, |c| {
+        Ok(red_close(
+            c.word(0, "the item's slug")?,
+            c.word(1, "its watch")?,
+        ))
+    }),
     ("reap-close-ok", &["--watch-wait"], 4, |c| {
         let w = |i, what| c.word(i, what);
         let (slug, sess, st, what) = (
@@ -309,29 +315,15 @@ fn red_close_due(p: &dyn redclose::Progs, st: &Path, it: &Value) -> Option<Strin
     (!watch_close_held(p, st, &w, redclose::json_errored(it), "")).then_some(w)
 }
 
-/// start_red_close: the item's close, agent-queue move done --status ok --if review, in its own transient unit,
-/// which returns once it started and outlives the pass's oneshot cgroup, with this PATH and the reap's actor name.
+/// start_red_close: the item's close (this binary's `store red-close`, red_close) in its own transient unit, which
+/// returns once it started and outlives the pass's oneshot cgroup.
 fn start_red_close(slug: &str, w: &str) {
-    let why = format!("reaped: its watch {w} reads OK, with no PR left to merge");
+    let me = sys::own_tool();
     let words = sys::unit_words(
         &format!("{RED_CLOSE_UNIT}{slug}"),
         // The close's red-close-check reads the state dir this pass judged it by.
-        &[
-            format!("AGENT_QUEUE_BY={REAP_BY}"),
-            format!("SENTINEL_STATE={}", sentinel_state().display()),
-        ],
-        &[
-            "agent-queue",
-            "move",
-            slug,
-            "done",
-            "--status",
-            "ok",
-            "--if",
-            "review",
-            "--why",
-            &why,
-        ],
+        &[format!("SENTINEL_STATE={}", sentinel_state().display())],
+        &[&me, "store", "red-close", slug, w],
     );
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     // A start that fails (that close still running from an earlier pass, or no user manager) is said, and the next pass tries again.
@@ -345,6 +337,20 @@ fn start_red_close(slug: &str, w: &str) {
             ran.err.trim().replace('\n', "; ")
         ));
     }
+}
+
+/// red_close: the close start_red_close runs in its unit, agent-queue move done --status ok --if review under the
+/// reap's actor name, whose red-close-check rechecks watch `w` live; its exit is the move's.
+fn red_close(slug: &str, w: &str) -> i32 {
+    let why = format!("reaped: its watch {w} reads OK, with no PR left to merge");
+    let ran = reap_move(&[
+        slug, "done", "--status", "ok", "--if", "review", "--why", &why,
+    ])
+    .run();
+    if ran.rc != 0 {
+        logline(&format!("reap: queue item {slug}: its close in unit {RED_CLOSE_UNIT}{slug} was refused (exit {}: {}); the next pass reads it again", ran.rc, ran.err.trim().replace('\n', "; ")));
+    }
+    ran.rc
 }
 
 /// The loop's own reading since reap's hold on the item began (its stuck marker's first epoch) still trips its watch.
@@ -973,12 +979,13 @@ mod tests {
             s.log()
         );
         assert_eq!(
-            s.count("--setenv=AGENT_QUEUE_BY=fleet-dispatch-reap --setenv=SENTINEL_STATE="),
+            s.count("--quiet --property=WorkingDirectory=/ --setenv=PATH="),
             1,
             "{:?}",
             s.log()
         );
-        assert_eq!(s.count(" -- agent-queue move t-rc-1 done --status ok --if review --why reaped: its watch spend reads OK, with no PR left to merge"), 1, "{:?}", s.log());
+        assert_eq!(s.count(" --setenv=SENTINEL_STATE="), 1, "{:?}", s.log());
+        assert_eq!(s.count(" store red-close t-rc-1 spend"), 1, "{:?}", s.log());
         assert_eq!(s.count("logger"), 1, "{:?}", s.log());
         // the close runs in the unit, never in the pass
         assert_eq!(
@@ -1001,6 +1008,33 @@ mod tests {
         start_red_close("t-rc-1", "spend");
         assert_eq!(s.count("its close did not start in unit fleet-red-close-t-rc-1 (exit 1: Unit fleet-red-close-t-rc-1.service already exists.)"), 1, "{:?}", s.log());
         assert_eq!(s.count("its close started"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn the_unit_closes_the_item_ok_from_review_and_says_a_refusal() {
+        let s = Script::new();
+        quiet(&s);
+        assert_eq!(red_close("t-rc-1", "spend"), 0);
+        let close = "agent-queue move t-rc-1 done --status ok --if review --why reaped: its watch spend reads OK, with no PR left to merge";
+        assert_eq!(s.count(close), 1, "{:?}", s.log());
+        assert_eq!(s.count("logger"), 0, "{:?}", s.log());
+        drop(s);
+        // NEGATIVE CONTROL: the live recheck still trips, so the close is refused and said; the item stays in review
+        let s = Script::new();
+        s.on(
+            "agent-queue move t-rc-1 done",
+            EX_WATCH_OPEN,
+            "",
+            "its watch still trips",
+        );
+        quiet(&s);
+        assert_eq!(red_close("t-rc-1", "spend"), EX_WATCH_OPEN);
+        assert_eq!(
+            s.count("was refused (exit 6: its watch still trips)"),
+            1,
+            "{:?}",
+            s.log()
+        );
     }
 
     const RETRIED: &str = r#"{"slug":"t-rc-1","project":"game","tags":"red watch","title":"check(watch): t-rc-none tripped since 2026-11-20","pr":"o/game#12","merged":"abc"}"#;
