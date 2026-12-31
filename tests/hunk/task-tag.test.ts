@@ -61,7 +61,7 @@ describe("route", () => {
 // The handler as Hunk calls it: a stub `hunk.on`, a fake ctx, and a stub `notes` on PATH
 // that records its argv, so the event -> CLI wiring is exercised without a TUI.
 describe("note_created handler", () => {
-  const { mkdtempSync, writeFileSync, readFileSync, chmodSync, existsSync } = require("node:fs");
+  const { mkdirSync, mkdtempSync, writeFileSync, readFileSync, chmodSync, existsSync } = require("node:fs");
   const { join } = require("node:path");
   const { tmpdir } = require("node:os");
 
@@ -72,7 +72,10 @@ describe("note_created handler", () => {
     chmodSync(join(dir, "notes"), 0o755);
     const saved = { PATH: process.env.PATH, HOME: process.env.HOME };
     process.env.PATH = `${dir}:${saved.PATH}`;
-    process.env.HOME = dir; // no project-name.sh here, so bare #task cannot resolve a board
+    // a map that lacks this repo, so bare #task cannot resolve a board
+    mkdirSync(join(dir, ".config/shared-hooks"), { recursive: true });
+    writeFileSync(join(dir, ".config/shared-hooks/project-map.json"), '{"trackers":{}}');
+    process.env.HOME = dir;
     const toasts: string[] = [];
     let handler: any;
     const mod = await import("../../.config/hunk/extensions/task-tag.ts");

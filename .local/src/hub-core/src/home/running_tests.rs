@@ -1,4 +1,4 @@
-//! The card's running rows title by a phase's words (ar-8062).
+//! The card's running rows title by a phase's words.
 use super::*;
 use crate::queue::fixture::task;
 use crate::queue::{Item, Queue, State};

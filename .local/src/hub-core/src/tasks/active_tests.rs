@@ -3,7 +3,7 @@ use crate::queue::State;
 use crate::table::View;
 
 // Flow's `active` chip is one preset over the one list: up next, running and on a PR
-// together, never a second list of rows (ar-8550). Its count is the sum of those three stages'.
+// together, never a second list of rows. Its count is the sum of those three stages'.
 #[test]
 fn the_active_preset_lists_every_in_progress_stage_and_counts_their_sum() {
     let today = "2026-12-10";

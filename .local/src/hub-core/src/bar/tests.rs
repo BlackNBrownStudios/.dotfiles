@@ -379,7 +379,7 @@ fn a_worker_row_reads_its_why_boot_alerts_and_failure_rate() {
     assert_eq!(old.rows[0].note(5000), None);
 }
 
-// ar-7915: a reason read 40 minutes ago, in a snapshot under SNAPSHOT_STALE_SECS, says how old it is.
+// A reason read 40 minutes ago, in a snapshot under SNAPSHOT_STALE_SECS, says how old it is.
 #[test]
 fn a_reason_from_a_probe_older_than_a_pass_names_its_age() {
     const { assert!(40 * 60 > PROBE_STALE_SECS && 40 * 60 < SNAPSHOT_STALE_SECS) };
@@ -400,7 +400,7 @@ fn a_reason_from_a_probe_older_than_a_pass_names_its_age() {
     assert_eq!(w.rows[2].note(now).unwrap(), "o: load");
 }
 
-// ar-7611: the lease holder's row counts its rate from its tenure, so the line names that age, not 7d.
+// The lease holder's row counts its rate from its tenure, so the line names that age, not 7d.
 #[test]
 fn a_holder_rate_since_its_tenure_names_that_age() {
     let w = Workers::parse(
@@ -600,7 +600,7 @@ fn the_document_carries_the_chain_from_the_one_rail() {
         ["inbox", "backlog", "queued", "running", "review", "done"]
     );
     let json = serde_json::to_value(&bar).unwrap();
-    // Running counts live sessions: "a" is running with none, so it reads 0 and says it is returning (ar-11644).
+    // Running counts live sessions: "a" is running with none, so it reads 0 and says it is returning.
     assert_eq!(json["chain"]["nodes"][3]["count"], "0");
     assert_eq!(
         bar.chain.nodes[3].sub.as_ref().map(Shown::full),
@@ -712,7 +712,7 @@ fn sent(host: &str, as_of: i64, hosts: &[&str]) -> String {
 
 #[test]
 fn a_machine_another_holds_the_lease_for_prints_the_holders_newest_bar() {
-    // ar-7610: the workstation printed hosts [] from its own 3-day-old state files.
+    // A machine that does not hold the lease prints the holder's bar, never hosts [] from its own stale state files.
     let lines = [
         sent(
             "razer_laptop",

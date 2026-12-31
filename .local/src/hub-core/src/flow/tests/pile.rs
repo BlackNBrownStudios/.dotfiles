@@ -1,4 +1,4 @@
-//! The head names where work piles up, and on a PR says its land failures by cause (ar-10157).
+//! The head names where work piles up, and on a PR says its land failures by cause.
 
 use super::*;
 

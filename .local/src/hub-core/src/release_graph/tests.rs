@@ -510,7 +510,7 @@ fn a_cut_run_name_names_the_tag_the_cut_makes() {
     assert_eq!(cut_version("Cut v0.5"), None);
 }
 
-/// cut.yml's run name (`Cut v<version>[ at <sha>]`, ucp#3567) joins the tag the cut made; a cut
+/// cut.yml's run name (`Cut v<version>[ at <sha>]`) joins the tag the cut made; a cut
 /// that made none (it failed) joins that tag of its repo's one release line, and none in a repo
 /// with several, where the line is unknown.
 #[test]
@@ -1258,8 +1258,8 @@ fn the_link_checks_skip_what_came_before_the_line_starts() {
 
 #[test]
 fn the_store_keeps_one_row_per_pr_the_newest_updated() {
-    // #2's OPEN row after its MERGED one is a peer's, put there by store-sync's union merge
-    // (ar-5949): kept as the last line, the merged PR read OPEN.
+    // #2's OPEN row after its MERGED one is a peer's, put there by store-sync's union merge:
+    // kept as the last line, the merged PR read OPEN.
     let d = std::env::temp_dir().join(format!("hub-prs-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(

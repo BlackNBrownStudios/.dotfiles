@@ -502,7 +502,7 @@ fn a_row_with_a_pending_ask_or_no_live_agent_keeps_what_the_pass_said() {
 
 #[test]
 fn a_row_whose_every_ask_is_parked_stays_needs_though_the_live_agent_has_no_ask() {
-    // agent-core skips a parked ask, so the live agent shows none; the pass's NEEDS stands (ar-7872).
+    // agent-core skips a parked ask, so the live agent shows none; the pass's NEEDS stands.
     let rows = json!([{"target": "hub/a:1", "bucket": "NEEDS", "asks": 1, "parked_asks": 1}]);
     let st = waits(rows.clone(), vec![live("hub/a:1", '~', None)], vec![]);
     assert_eq!(st["sessions"], rows);
@@ -640,7 +640,7 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
 }
 
 /// An approval is batched like any ask the judge levelled below critical; critical and unlevelled
-/// ones still page (ar-8001).
+/// ones still page.
 #[test]
 fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
     let ask = |lv: &str, audit_of: &str| Ask {
@@ -655,7 +655,7 @@ fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
     }
     assert!(!ask("critical", "").batchable());
     assert!(!ask("", "").batchable());
-    // One that takes something away waits a day like another human rule (ar-12410), but Take
+    // One that takes something away waits a day like another human rule, but Take
     // all picks never answers it, nor an approval.
     let ruled = |rule: &str, kind: &str| Ask {
         judge_rule: rule.into(),
@@ -752,7 +752,7 @@ fn parses_ask_rows() {
     assert!(!levelled("", "question").batchable());
     assert!(levelled("fleet", "approval").batchable());
     // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
-    // the title and the level, so a levelled question stays a decision (2026-11-30).
+    // the title and the level, so a levelled question stays a decision.
     let a = levelled("fleet", "question");
     let back: Ask = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
     assert_eq!(back.title, a.title);
@@ -799,7 +799,7 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
         armed.judge_words(),
         "Judge: assumes \"a\" at 14:30 unless you reply (taste) - cheap"
     );
-    // A deferral armed by a grace row (GRACE_RULES, ar-8710) says when its recommendation goes out.
+    // A deferral armed by a grace row (GRACE_RULES) says when its recommendation goes out.
     let mut grace = ask("human", "");
     grace.assume_at = "2026-11-06T14:30:00-0800".into();
     grace.judge_rule = "knowledge".into();
@@ -912,7 +912,7 @@ fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
 #[test]
 fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
     // The tools lease holder writes it and the fleet holder's Costs tab reads it: a per-machine
-    // file beside fleet-state left one of them stale (fleet-budget-pace, 2026-12-05).
+    // file beside fleet-state left one of them stale.
     assert_eq!(
         budget(),
         agent_core::store::root().join("budget").join("budget.json")

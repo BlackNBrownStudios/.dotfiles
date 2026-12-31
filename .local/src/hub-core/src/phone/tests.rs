@@ -364,7 +364,7 @@ fn disagree(
     }
     // Not checked: the phone's Agents head counts fleet-sessions' `counts` while the Sessions
     // card counts the live rows; one source for both is the outbox item "sessions figures
-    // from one source" (plan ar-4329).
+    // from one source".
     bad
 }
 

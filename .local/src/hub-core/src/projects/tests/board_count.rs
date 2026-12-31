@@ -56,8 +56,8 @@ fn clashes(
     out
 }
 
-// The Board card once showed every open task under the chain's word for the agent board
-// (ar-11139: `44 Board` on the chain line over `BOARD 262 open`).
+// The Board card counts the agent board, never every open task under the chain's word for it
+// (`44 Board` on the chain line over `BOARD 262 open` is the wrong shape).
 #[test]
 fn a_card_and_a_chain_node_of_one_name_show_one_figure() {
     let feed = feed();

@@ -1189,7 +1189,9 @@ fn a_version_line_sums_its_feature_epics_and_leaves_standing_ones_out() {
         }],
         ..Projects::default()
     });
-    assert_eq!(j["cards"][0]["version_lines"][1], words[1]);
+    // agent-web draws each version as a tile from the counts themselves.
+    assert_eq!(j["cards"][0]["versions"][1]["version"], "v0.10.0");
+    assert_eq!(j["cards"][0]["versions"][1]["total_weight"], 10);
 }
 
 #[test]
