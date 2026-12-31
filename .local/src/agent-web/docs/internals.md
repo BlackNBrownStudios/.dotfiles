@@ -45,7 +45,7 @@ A tab's server half is the route and its `src/` module, usually a thin wrapper o
 
 `src/index.html` is markup only. Every other file is under `static/`, compiled in with `include_bytes!` and served at `/static/<name>` with no sign-in (`src/assets.rs`): they are public code and carry no data. The scripts share one global scope and load in order without `defer`: `ui.js` (shared helpers and `mutate`), `query.js` (reads), `md.js` (markdown: escapes first, http(s) links only), `charts.js`, `app.js` (tab switch and event stream), `waiting.js`, then one file per tab. Each tab registers `TABS.<name> = { show(), onEvent(ev) }`; a tab opens by its name as the hash.
 
-Assets are linked as `?v=<hash of every asset>` and cached `immutable`; the page is `no-cache`. A CSP allows no inline script and nothing from another origin. Fonts and the shared shell come from `../web-kit/`. Responses but SSE, images and fonts are compressed (`main.rs` `compression`). While the tab is hidden, events only mark the page behind, and it reads once when it comes back.
+Assets are linked as `?v=<hash of every asset>` and cached `immutable`; the page is `no-cache`. A CSP allows no inline script and nothing from another origin. Fonts and the shared shell come from `.local/src/web-kit/`. Responses but SSE, images and fonts are compressed (`main.rs` `compression`). While the tab is hidden, events only mark the page behind, and it reads once when it comes back.
 
 ## Server reads
 

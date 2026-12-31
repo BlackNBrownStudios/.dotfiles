@@ -2,7 +2,7 @@
 //! 4060 Ti). Which gateway, model and key come from the agent-run route gateway-local (private
 //! overlay); that route has no fallback, so a down model fails here instead of spilling onto a paid
 //! one. The call is `agentctl-run --harness raw -p`, which owns the route, the key, the request and
-//! the error text (agent-run harnesses/raw.sh). `--free` tries one public call on the free route
+//! the error text (agentctl-run's raw harness). `--free` tries one public call on the free route
 //! when the local model is down, paced by the ledger in [`free`].
 //! Exit: 0 answered, 1 the call failed (down, refused, empty or bad JSON), 2 cannot start.
 

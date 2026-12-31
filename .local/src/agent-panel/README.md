@@ -35,7 +35,7 @@ In the chooser:
 
 ## Why a binary (replacing the old bash scripts)
 
-This replaces `../tmux/agent-chooser.sh` + `agent-preview.sh`, which only ran on
+This replaces the bash agent chooser and its preview script, which only ran on
 Linux. Two reasons they broke on macOS:
 
 - They used bash 4 associative arrays (`declare -A`); macOS ships bash 3.2.
