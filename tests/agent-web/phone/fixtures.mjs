@@ -397,89 +397,133 @@ const logIntake = {
 };
 logIntake.table.pager = { page: 1, pages: Math.ceil(INTAKE_TOTAL / INTAKE_SHOWN), per: INTAKE_SHOWN };
 
-// Sessions' Runners: hub_core::fleet::who, live-sized: 42 runners on 2026-11-12, a FOR up to 152
-// characters and a DOING NOW up to 390, so a row that wraps shows here as it does live.
+// Sessions' Runners: hub_core::fleet::page::runners_page, live-sized: 42 runners on 2026-11-12, a
+// FOR up to 152 characters and a DOING NOW up to 390, so a row that wraps shows here as it does live.
+// hub_core::view's parts as they serialize (`frun` and `fline`: the file's `run` is defined below).
+const frun = (text, tone = "plain", href) => ({ text: shown("note", text), tone, ...(href ? { href } : {}) });
+const fline = (text, tone = "plain") => ({ kind: "line", runs: [frun(text, tone)] });
+const fcols = (spec) => spec.map(([key, name, o]) => ({ key, name, ...o }));
+const fhead = (name, count, tone = "plain", says) => ({ name: shown("title", name), ...(count != null ? { count: String(count) } : {}), tone, ...(says ? { says: shown("note", says) } : {}) });
+const ftiles = (list) => ({ kind: "tiles", tiles: list.map(([label, value, hue, sub = []]) => ({ label: shown("note", label.toUpperCase()), value: shown("note", String(value)), hue, sub: sub.map((s) => frun(s, "dim")) })) });
+const ffold = (key, name, parts) => ({ kind: "fold", fold: { key }, name: shown("note", name), parts });
 const RUNNERS = 42;
-const fleet = {
-  table: table(RUNNERS, ["kind", "who", "state", "cost", "since", "for", "doing", "under"], ["all", "lead", "deliver", "observe", "learn", "maintain", "held", "failed", "working", "stalled"], { kind: ["deliver", "observe"], state: ["working", "held"] }),
-  who: rows(RUNNERS, (i) => ({ tier: i ? 2 : 1, kind: pick(["lead", "deliver", "observe", "maintain"], i), who: `${pick(SLUGS, i)}-${i}`, state: pick(["working", "held", "idle", "failed"], i), since: ago(20 + i * 15), cost_24h: i % 2 ? 1.2 * i : null, cost_estimated: false,
-    for: shown("note", pick(TEXT, i + 1)), doing: shown("note", i % 3 ? pick(TEXT, i) : `FAILED ${pick(TEXT, i)} why: ${pick(TEXT, i + 2)} (1 failed 24h)`), under: shown("sub", i % 5 ? "" : "4 sessions") })),
-  hidden: 0, legend: [], at: NOW, errors: [], workers: [],
-  // The judges' verdicts at live counts: hub_core::fleet reads the newest 30 dispatch verdicts
-  // (RECENT_VERDICTS) and the answer judge's newest 200, whose question and why run long. Their
-  // runner pages (below) show the first RUNNER_ROWS; /api/fleet sends both lists empty (FIXTURES).
-  dispatch: {
-    recent: rows(30, (i) => ({ at: iso(ago(5 + i * 9)), ts: ago(5 + i * 9), project: pick(PROJECTS, i), key: `ar-${1990 - i}`, verdict: pick(["dispatch", "skip", "failed"], i), tier: 1 + (i % 3), clear: i % 2 === 0, reason: shown("note", TEXT[i % TEXT.length]) })),
-    counts_24h: { dispatch: 12, skip: 9, failed: 9 }, counts_7d: { dispatch: 80, skip: 51, failed: 40 }, log_24h: { started: 12, reaped: 10 }, partial: false, eval: { rules: [], prompt_sha: "" },
-  },
-  judge: {
-    agree: 40, disagree: 5, deferred: 3, pending: 20, unscored: 2, precision: 88.9, kappa: 0.7, prompt: "", week: { live_pct: 40, coverage: 43.8, precision: 88.9 }, cells: [], eval: { rules: [], prompt_sha: "" },
-    verdicts: rows(200, (i) => ({ id: `v${i}`, at: ago(4 + i * 7), project: pick(PROJECTS, i), question: shown("note", `${TEXT[i % TEXT.length]}?`), type: pick(["credential_or_account", "agent_policy", "scope"], i), rule: pick(["knowledge", "policy"], i), said: pick(["passed", "answered", "would answer"], i), judge: shown("note", "human"), evidence: shown("note", TEXT[(i + 3) % TEXT.length]), reason: shown("note", `${TEXT[(i + 5) % TEXT.length]}; ${TEXT[(i + 6) % TEXT.length]}`), you: shown("note", pick(["pending", "a", "b"], i)), score: pick(["pending", "right", "wrong"], i) })),
-  },
-};
+const RUNNER_COLS = [["kind", "kind"], ["who", "who", { lead: true }], ["state", "state", { pill: true }], ["cost", "cost 24h", { num: true }], ["since", "since", { num: true }],
+  ["for", "for"], ["doing", "doing now", { flex: true }], ["under", "under it"]];
+const fleet = { page: [{ id: "runners", parts: [
+  { kind: "ctl", ctl: "runners-reload", target: "" },
+  ffold("kinds", "What each kind means", ["lead runs or watches the sessions", "deliver ships rows", "observe reports", "maintain keeps the machine"].map((t) => fline(t, "dim"))),
+  { kind: "table", pre: "r", id: "runners", hint: "search, or kind:lead state:failed -who:shepherd", head: fhead("Runners", RUNNERS, "plain", "$48.20 in 24h"),
+    view: table(RUNNERS, RUNNER_COLS.map(([k]) => k), ["all", "lead", "deliver", "observe", "learn", "maintain", "held", "failed", "working", "stalled"], { kind: ["deliver", "observe"], state: ["working", "held"] }),
+    cols: fcols(RUNNER_COLS),
+    rows: rows(RUNNERS, (i) => {
+      const who = `${pick(SLUGS, i)}-${i}`, state = pick(["working", "held", "idle", "failed"], i);
+      return { key: who, cells: [{ v: pick(["lead", "deliver", "observe", "maintain"], i), tone: "dim" }, { v: who, href: `#sessions/runners/${who}` },
+        { v: state, tone: { held: "warn", failed: "bad" }[state] || "plain" }, i % 2 ? { v: `$${(1.2 * i).toFixed(2)}`, href: "#costs" } : { v: "-" }, { v: `${20 + i * 15}m` },
+        { v: pick(TEXT, i + 1) }, { v: i % 3 ? pick(TEXT, i) : `FAILED ${pick(TEXT, i)} why: ${pick(TEXT, i + 2)} (1 failed 24h)` }, { v: i % 5 ? "" : "4 sessions", tone: "dim" }] };
+    }),
+    empty: shown("note", "No runner without a timer in ~/.config/agentctl/agents; scheduled ones are on Schedules.") },
+] }] };
 
-// One runner's page, hub_core::fleet::runner at the counts its reader sends (runs, activity and
-// calls at 20, an extras block's rows at 10, every conf line), sized from live inbox-triage and
-// shepherd on 2026-11-15, which read 4,955 and 3,310 px at 1400x900 before the page capped them.
-// `shown` is the cap agent-web sends beside them, read from its source.
+// One runner's page, hub_core::fleet::page::runner_page at the counts its reader sends (runs,
+// activity and calls at 20, an extras block's rows at 10, every conf line), sized from live
+// inbox-triage and shepherd on 2026-11-15, which read 4,955 and 3,310 px at 1400x900 before the
+// page capped them. Each list is its first page of RUNNER_ROWS rows, the cap agent-web sends,
+// read from its source, under a summary counting all.
 const RUNNER_ROWS = Number(readFileSync(new URL("../../../.local/src/agent-web/src/fleet.rs", import.meta.url), "utf8").match(/pub const RUNNER_ROWS: usize = (\d+);/)[1]);
 const ACTIVITY = ["moved 0 from the outbox, filed 0, left 0, refused 0, answered 0, asked you 0, batch 40", "2 due, none urgent, last pass 30m ago: no new pass"];
-const score = (rule, i) => ({ rule, verdicts: 6 + i, errors: 0, scored: i, precision: i ? 80 + i : null, false_defer_pct: null, live: i % 2 === 0 });
 // A lane's instructions at the live length (`judge-eval prompts ask-judge`, 360 lines on 2026-11-23); the page folds them.
 const instructions = (name) => `=== ${name} ===\nmodel: claude-opus-5-5\n\n--- PROMPT policy.md ---\n` + rows(120, (i) => `## Rule ${i}\n\n${TEXT[i % TEXT.length]}\n`).join("\n");
-// Each list leaves the record for `tables` (agent-web fleet.rs RUNNER_TABLES), its first page of
-// RUNNER_ROWS rows and a summary counting all, as infra.rs `paged` sends it: each Row's columns and
-// state chips (hub_core::jobs::Job for the runs, hub_core::fleet lists for the rest).
-const RUNNER_COLS = {
-  runs: [["state", "source", "name", "runs", "started", "took", "result", "host", "detail"], ["all", "running", "waiting", "done", "failed"]],
-  activity: [["when", "outcome", "text"], ["all", "passed", "failed", "blocked"]],
-  recent_calls: [["when", "took", "model", "cost", "tokens", "ok", "trace"], ["all", "ok", "error"]],
-  rules: [["rule", "calls", "scored", "precision", "false_defer", "live"], ["all", "live", "off"]],
-  cells: [["type", "level", "verdicts", "scored", "precision", "pending", "live", "audited", "raised"], ["all", "live", "off"]],
-  steps: [["when", "action", "project", "id", "line", "why", "lane", "by"], ["all", "filed", "dup", "planned", "left", "asked", "refused"]],
+// A list as page.rs `list` sends it: its first page of RUNNER_ROWS rows of `n`, under its keys.
+const runnerList = (pre, n, spec, states, cell, o = {}) => {
+  const t = table(n, spec.map(([k]) => k), states), pages = Math.ceil(n / RUNNER_ROWS);
+  return { kind: "table", pre, id: `runner-${pre}`, hint: "search", cols: fcols(spec), rows: rows(Math.min(n, RUNNER_ROWS), cell),
+    view: pages < 2 ? t : { ...t, pager: { page: 1, pages, per: RUNNER_ROWS } }, ...o };
 };
-const runnerList = (list, [cols, states]) => {
-  const t = table(list.length, cols, states), pages = Math.ceil(list.length / RUNNER_ROWS);
-  return pages < 2 ? { rows: list, table: t } : { rows: list.slice(0, RUNNER_ROWS), table: { ...t, pager: { page: 1, pages, per: RUNNER_ROWS } } };
+const kv = (list) => ({ kind: "table", pre: "", id: "", hint: "", cols: fcols([["key", "key", { lead: true }], ["value", "value", { flex: true }]]), rows: list.map(([k, v]) => ({ cells: [{ v: k }, { v, tone: "dim" }] })) });
+const CALL_COLS = [["when", "when", { num: true }], ["took", "took", { num: true }], ["model", "model"], ["cost", "$", { num: true }], ["tokens", "tokens", { num: true }], ["ok", "ok", { pill: true }], ["trace", "trace"]];
+const CELL_COLS = [["type", "type"], ["level", "level"], ["verdicts", "verdicts", { num: true }], ["scored", "scored", { num: true }], ["precision", "precision [95%]", { num: true, named: true }],
+  ["pending", "pending", { num: true }], ["live", "live", { named: true }], ["audited", "audited", { num: true }], ["raised", "raised", { num: true }]];
+const RULE_COLS = [["rule", "rule"], ["calls", "calls", { num: true }], ["scored", "scored", { num: true }], ["precision", "precision", { num: true }], ["false_defer", "false defer", { num: true }], ["live", "live", { named: true }]];
+const extrasSection = {
+  ingest: () => ({ id: "intake", head: fhead("Intake"), parts: [
+    ftiles([["moved", 40, "c1", ["in 7d"]], ["filed", 12, "c1", ["in 7d"]], ["planned", 9, "c1", ["in 7d"]], ["refused", 30, "c1", ["in 7d"]]]),
+    ffold("steps", "Intake steps in 7 days (10)", [runnerList("us", 10, [["when", "when", { num: true }], ["action", "action"], ["project", "from -> to"], ["line", "line", { flex: true }], ["why", "why"], ["by", "by"]],
+      ["all", "filed", "dup", "planned", "left", "asked", "refused"],
+      (i) => ({ cells: [{ v: "10:20" }, { v: pick(["refused", "planned"], i), tone: i % 2 ? "plain" : "warn", ...(i % 2 ? { more: [frun(`ucp-${2277 + i}`, "dim")] } : {}) }, { v: "unity-core-playground", tone: "dim" },
+        { v: TEXT[i % TEXT.length] }, { v: i % 2 ? "12 plan lines" : `no open task matches '- [ ] ${TEXT[i % TEXT.length]}'`, tone: "dim" }, { v: "inbox-plan", tone: "dim" }] }))]),
+    { kind: "line", runs: [frun("all on Log", "plain", "#log/actions?q=source:ingest&hours=168")] },
+  ] }),
+  dispatch: () => ({ id: "dispatch", head: fhead("Dispatch judge"), parts: [
+    ftiles([["dispatch", 12, "b-done", ["80 in 7d"]], ["failed", 9, "b-needs", ["40 in 7d"]], ["skip", 9, "c-other", ["51 in 7d"]], ["started", 12, "c1", ["sessions, 24h"]], ["reaped", 10, "c3", ["sessions, 24h"]], ["filled", 0, "c2", ["queue items, 24h"]]]),
+    { kind: "table", pre: "", id: "", hint: "", cols: fcols([["when", "when", { num: true }], ["project", "project"], ["owner", "owner"], ["row", "row"], ["verdict", "verdict", { pill: true }], ["tier", "tier", { num: true }], ["defined", "defined"], ["reason", "reason", { flex: true }]]),
+      rows: rows(RUNNER_ROWS, (i) => ({ cells: [{ v: "10:20" }, { v: pick(PROJECTS, i) }, { v: "-" }, { v: `ar-${1990 - i}` }, { v: pick(["dispatch", "skip", "failed"], i), tone: pick(["ok", "dim", "bad"], i) }, { v: String(1 + (i % 3)) }, { v: i % 2 ? "no" : "yes" }, { v: TEXT[i % TEXT.length], tone: "dim" }] })),
+      more: shown("note", `+${10 - RUNNER_ROWS} older`) },
+  ] }),
+  judge: () => ({ id: "judge", head: fhead("Answer judge"), parts: [
+    fline("prompt 3fa1c2d", "dim"),
+    ftiles([["agree", 40, "b-done", ["88.9% precision"]], ["disagree", 5, "b-needs", ["kappa 0.7"]], ["deferred", 3, "c-other", ["judge said: ask you"]], ["pending", 20, "b-stalled", ["judged, unanswered"]], ["unscored", 2, "c3", ["free text, no option named"]]]),
+    ffold("cells", "By type and level (self, repo, fleet), under the current prompt", [runnerList("uj", 8, CELL_COLS, ["all", "live", "off"],
+      (i) => ({ cells: [{ v: pick(["credential_or_account", "agent_policy", "scope", "(no type)"], i) }, { v: pick(["self", "repo", "fleet"], i) }, { v: String(4 + i) }, { v: String(i) }, { v: i ? "66.7% [20.8-93.9]" : "-" }, { v: "1" }, { v: i % 2 ? "no" : "yes", tone: i % 2 ? "dim" : "ok" }, { v: String(i) }, { v: i % 3 ? "25%" : "-" }] }))]),
+    fline("7d: 40% answered, 43.8% would answer, 88.9% right", "dim"),
+    runnerList("v", 200, [["when", "when", { num: true }], ["project", "project"], ["type", "type"], ["said", "said"], ["question", "question", { flex: 20, clamp: true }], ["why", "why", { flex: 20, clamp: true }], ["you", "you", { named: true }]],
+      ["all", "answered", "would answer", "passed", "wrong"],
+      (i) => ({ cells: [{ v: "10:20" }, { v: pick(PROJECTS, i) }, { v: pick(["credential_or_account", "agent_policy", "scope"], i) }, { v: pick(["answered", "passed"], i), more: [frun("a", "dim")] }, { v: `${TEXT[i % TEXT.length]}?` },
+        { v: `knowledge: "${TEXT[(i + 1) % TEXT.length]}" ${TEXT[(i + 2) % TEXT.length]}`, tone: "dim" }, { v: pick(["kept", "pending"], i) }] }), { id: "runner-v" }),
+  ] }),
 };
-function runnerPage(name, o) {
-  const { runs, activity, ...p } = runnerRecord(name, o);
-  const { recent, ...calls } = p.calls;
-  const lists = { runs, activity, recent_calls: recent, rules: p.registry.eval?.rules || [], cells: p.extras.judge?.cells || [], steps: p.extras.steps || [] };
-  if (p.registry.eval) { const { rules, ...e } = p.registry.eval; p.registry = { ...p.registry, eval: e }; }
-  if (p.extras.judge) { const { cells, ...j } = p.extras.judge; p.extras = { ...p.extras, judge: j }; }
-  if (p.extras.steps) { const { steps, ...x } = p.extras; p.extras = x; }
-  return { ...p, calls, tables: Object.fromEntries(Object.entries(lists).map(([k, l]) => [k, runnerList(l, RUNNER_COLS[k])])) };
+function runnerPage(name, { running, runs, older, calls, conf, rules = 0, extras, instructed = false }) {
+  const total = runs + older;
+  const page = [
+    { id: "runner", head: fhead(name, null, "plain", "agent"), parts: [
+      { kind: "keys", keys: "[ ] runner  Esc all runners" },
+      { kind: "line", runs: [{ text: shown("note", TEXT[7]), tone: "plain" }] },
+      { kind: "ctl", ctl: "runner-verbs", target: name },
+      ftiles([["state", running ? "running" : "idle", running ? "b-working" : "c1", running ? ["since 06:40"] : []], ["next", "-", "c1", ["no timer, no retry"]], ["runs_14d", total, "c1", ["0 failed"]], ["calls_24h", calls, "c1", ["0 errors, $4.86"]]]),
+      { kind: "line", runs: [frun("status:", "dim"), frun(ACTIVITY[0])] },
+    ] },
+    { id: "runs", head: fhead("Runs", total, "plain", "14 days of runs.jsonl"), parts: [
+      { kind: "keys", keys: "Enter log" },
+      ...(runs ? [{ kind: "line", runs: [frun("runs/failed by day:", "dim"), ...rows(14, (i) => frun(`11-${String(2 + i).padStart(2, "0")} ${3 + i}/0`, "plain"))] },
+        runnerList("ur", runs, [["started", "started", { num: true }], ["took", "took", { num: true }], ["result", "result", { pill: true }], ["detail", "detail", { flex: true }]], ["all", "running", "waiting", "done", "failed"],
+          (i) => ({ key: `agentctl|${name}|${ago(480 + i * 600)}`, cells: [{ v: "06:40" }, { v: "2m51s" }, running && !i ? { v: "running", tone: "plain" } : { v: pick(["NOOP", "WORKED"], i), tone: "ok" }, { v: `inv ${(0x35a8b1da + i).toString(16)}`, tone: "dim" }] }),
+          older ? { more: shown("note", `+${older} older`) } : {})]
+        : [fline("no run in 14 days", "dim")]),
+    ] },
+    { id: "status", head: fhead("Status and activity", null, "plain", "its status file, then activity.log"), parts: [
+      kv([["detail", ACTIVITY[0]], ["item", "unity-core-playground"], ["next", ""], ["project", ""], ["state", "working"], ["updated", "10:58"]]),
+      runnerList("ua", 20, [["when", "when", { num: true }], ["outcome", "outcome", { pill: true }], ["text", "text", { flex: true }]], ["all", "passed", "failed", "blocked"],
+        (i) => ({ cells: [{ v: "10:58" }, { v: pick(["NOOP", "WORKED"], i), tone: "ok" }, { v: pick(ACTIVITY, i), tone: "dim" }] })),
+    ] },
+    { id: "calls", head: fhead("Calls", null, "plain", "calls.jsonl"), parts: [
+      { kind: "table", pre: "", id: "", hint: "", cols: fcols([["span", "", { lead: true }], ["calls", "calls", { num: true }], ["errors", "errors", { num: true }], ["tokens", "tokens", { num: true }], ["cost", "$", { num: true }], ["p50", "p50", { num: true }]]),
+        rows: [["24h", calls, "634.6k", calls ? "$4.86" : "-"], ["7d", calls * 5, "3.0M", calls ? "$24.30" : "-"]].map(([s, n, t, c]) => ({ cells: [{ v: s }, { v: String(n) }, { v: "0" }, { v: t }, { v: c }, { v: "9.0s" }] })) },
+      ...(calls ? [runnerList("uc", calls, CALL_COLS, ["all", "ok", "error"], (i) => ({ cells: [{ v: "10:30" }, { v: "12.6s" }, { v: "claude-opus-5-5", tone: "dim" }, { v: "$0.73" }, { v: "89.9k" }, { v: "ok", tone: "ok" }, { v: "Langfuse", href: `https://langfuse.example/sessions/${i}` }] }))] : []),
+    ] },
+    { id: "registry", head: fhead("Registry"), parts: [
+      { kind: "line", runs: [frun("distill", "head"), frun("write no, task no, bash no, mcp none", "dim")] },
+      { kind: "line", runs: [frun("role:", "dim"), frun("reads and returns data", "dim")] },
+      fline("model claude-opus-5-5  prompt -  effect acts", "dim"),
+      fline(`trigger always on | 24h: ${calls} calls, 0 errors, $4.86, 634.6k tokens, p95 12.6s`),
+      ...(rules ? [ffold("rules", "Per rule, under its current prompt", [runnerList("ue", rules, RULE_COLS, ["all", "live", "off"],
+        (i) => ({ cells: [{ v: pick(["proceed_or_hold", "credential_or_account", "scope", "agent_policy"], i) }, { v: String(6 + i) }, { v: String(i) }, { v: i ? `${80 + i}%` : "-" }, { v: "-" }, { v: i % 2 ? "no" : "yes", tone: i % 2 ? "dim" : "ok" }] }))])] : []),
+    ] },
+    ...(extras ? [extrasSection[extras]()] : []),
+    { id: "conf", head: fhead("Conf", null, "plain", `~/.config/agentctl/agents/${name}.conf`), parts: [
+      ffold("conf", `${conf} settings`, [kv(rows(conf, (i) => [`KEY_${i}`, i % 5 ? `value-${pick(SLUGS, i)}` : TEXT[i % TEXT.length]]))]),
+      ...(instructed ? [ffold("instructions", "Instructions", [fline(`judge-eval prompts ${name}: its prompt files, schema and the gates it is held to`, "dim"), { kind: "pre", text: instructions(name) }])] : []),
+    ] },
+  ];
+  // The runs the page shows, beside it for their logs (fleet.rs `runner_json`).
+  const shownRuns = rows(Math.min(runs, RUNNER_ROWS), (i) => ({ source: "agentctl", job: name, state: running && !i ? "running" : "done", ok: running && !i ? null : true, result: running && !i ? "running" : pick(["NOOP", "WORKED"], i),
+    started: ago(480 + i * 600), finished: running && !i ? null : ago(470 + i * 600), secs: 171, detail: shown("note", `inv ${(0x35a8b1da + i).toString(16)}`), log: { kind: "runner", name, out: [0, 100], err: [0, 0] }, runs: 1 }));
+  return { name, page, runs: shownRuns, titles: shownRuns.map((j) => `${j.result} 06:40`) };
 }
-const runnerRecord = (name, { running, runs, older, calls, conf, rules = 0, extras = { kind: "none" }, instructed = false }) => ({
-  at: NOW, name, shown: RUNNER_ROWS, errors: [], lane: "agent", description: shown("note", TEXT[7]), enabled: true, state: running ? "running" : "idle", running_since: running ? ago(480) : null, next: null,
-  registry: { kind: "persistent", trigger: shown("sub", "always on"), role: "distill", role_desc: shown("note", "reads and returns data"), caps: shown("note", "write no, task no, bash no, mcp none"), model: "claude-opus-5-5", effect: "acts", prompt: "", calls: { n_24h: calls, errors_24h: 0, cost_24h: 4.86, tokens_24h: 634602, p95_ms: 12568, prompt_sha: "", recent: [] },
-    eval: rules ? { prompt_sha: "3fa1c2d", live: [], total: score("", rules), rules: rows(rules, (i) => score(pick(["proceed_or_hold", "credential_or_account", "scope", "agent_policy"], i) + (i >= 4 ? `_${i}` : ""), i)) } : null },
-  conf: rows(conf, (i) => ({ key: `KEY_${i}`, value: i % 5 ? `value-${pick(SLUGS, i)}` : TEXT[i % TEXT.length] })),
-  status: { detail: ACTIVITY[0], item: "unity-core-playground", next: "", project: "", state: "working", updated: String(ago(2)) },
-  activity: rows(20, (i) => ({ word: pick(["NOOP", "WORKED"], i), ok: true, at: ago(2 + i * 30), text: shown("note", pick(ACTIVITY, i)) })),
-  runs: rows(runs, (i) => ({ source: "agentctl", name, state: running && !i ? "running" : "done", ok: running && !i ? null : true, result: running && !i ? "running" : pick(["NOOP", "WORKED"], i), started: ago(480 + i * 600), finished: running && !i ? null : ago(470 + i * 600), secs: 171, detail: `inv ${(0x35a8b1da + i).toString(16)}`, log: { kind: "runner", name, out: [0, 100], err: [0, 0] }, runs: 1 })),
-  runs_total: runs + older, runs_older: older, failed_total: 0,
-  days: rows(14, (i) => ({ day: `11-${String(2 + i).padStart(2, "0")}`, runs: runs ? 3 + i : 0, failed: 0 })),
-  calls: { day: { calls, errors: 0, tokens: 634602, cost: calls ? 4.86 : null, p50_ms: 9000 }, week: { calls: calls * 5, errors: 0, tokens: 3e6, cost: calls ? 24.3 : null, p50_ms: 9000 }, partial: false,
-    recent: rows(calls, (i) => ({ id: `fac8221${i}`, at: ago(30 + i * 60), ms: 12568, ok: true, model: "claude-opus-5-5", cost: 0.73, tokens: 89929, link: `https://langfuse.example/sessions/${i}` })) },
-  extras,
-  instructions: instructed ? instructions(name) : "",
-});
-const ingest = { kind: "ingest", partial: false, counts_7d: { moved: 40, filed: 12, planned: 9, refused: 30 },
-  steps: rows(10, (i) => ({ ts: iso(ago(20 + i * 5)), action: pick(["refused", "planned"], i), from: "unity-core-playground", to: "", lane: "", text: shown("note", TEXT[i % TEXT.length]), id: i % 2 ? `ucp-${2277 + i}` : null, why: shown("note", i % 2 ? "12 plan lines" : `no open task matches '- [ ] ${TEXT[i % TEXT.length]}'`), row: null, by: "inbox-plan" })) };
-// The judges' pages at their live counts: the dispatch judge's newest 10 verdicts (runner::PAGE_ROWS), cut to RUNNER_ROWS by Dispatch::view and counted in `table`,
-// the answer judge's 8 cells and its newest RUNNER_ROWS verdicts, cut by Judge::view and counted in `table`.
-const dispatchVerdicts = { kind: "dispatch-verdicts", dispatch: { ...fleet.dispatch, recent: fleet.dispatch.recent.slice(0, RUNNER_ROWS), table: table(10, ["when", "project", "owner", "row", "verdict", "tier", "defined", "reason"], ["all", "dispatch", "skip", "failed"]) } };
-const askJudge = { kind: "ask-judge", judge: { ...fleet.judge, verdicts: fleet.judge.verdicts.slice(0, RUNNER_ROWS),
-  cells: rows(8, (i) => ({ type: pick(["credential_or_account", "agent_policy", "scope", ""], i), level: pick(["self", "repo", "fleet"], i), verdicts: 4 + i, scored: i, pending: 1, precision: i ? 66.7 : null, precision_lo: i ? 20.8 : null, precision_hi: i ? 93.9 : null, live: i % 2 === 0, audited: i, level_raised_pct: i % 3 ? 25 : null })),
-  table: table(200, ["when", "project", "type", "said", "question", "why", "you"], ["all", "answered", "would answer", "passed", "wrong"]) } };
 // The runner pages render.mjs measures, each `#sessions/runners/<name>`.
 export const RUNNER_PAGES = {
-  "inbox-triage": runnerPage("inbox-triage", { running: true, runs: 20, older: 12, calls: 20, conf: 20, extras: ingest }),
+  "inbox-triage": runnerPage("inbox-triage", { running: true, runs: 20, older: 12, calls: 20, conf: 20, extras: "ingest" }),
   shepherd: runnerPage("shepherd", { runs: 20, older: 1118, calls: 0, conf: 22 }),
-  "dispatch-judge": runnerPage("dispatch-judge", { runs: 0, older: 0, calls: 20, conf: 19, rules: 12, extras: dispatchVerdicts, instructed: true }),
-  "ask-judge": runnerPage("ask-judge", { runs: 0, older: 0, calls: 20, conf: 23, rules: 6, extras: askJudge, instructed: true }),
+  "dispatch-judge": runnerPage("dispatch-judge", { runs: 0, older: 0, calls: 20, conf: 19, rules: 12, extras: "dispatch", instructed: true }),
+  "ask-judge": runnerPage("ask-judge", { runs: 0, older: 0, calls: 20, conf: 23, rules: 6, extras: "judge", instructed: true }),
 };
 
 // GET /api/action: hub_core::action_table's Sentinel and pager rows, as Def serializes them.
@@ -530,6 +574,8 @@ const POOL_PAGE_COLS = ["pool", "state", "running", "waiting", "oldest", "done_1
 const SPACE_KEYS = ["machine", "state", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const SPACE_DRAWN = ["machine", "state", "cores", "free", "runaway", "c1", "c2", "other", "mem", "disk"];
 const named = (cols, keys) => cols.map((c) => (keys.includes(c.key) ? { ...c, named: true } : c));
+// A table with no view's phone roles (hub_core::view::Col::role), a glance fact worded by its header.
+const TAKEN_COLS = [["kind", "taken by"], ["pods", "pods"], ["each", "each"], ["units", "units"], ["share", "share"]];
 const ptile = (label, value, hue) => ({ label: shown("name", label), value: shown("figure", value), hue, sub: [] });
 infra.page = [
   { id: "machines", parts: [
@@ -548,7 +594,12 @@ infra.page = [
   ] },
   { id: "ci", head: { name: shown("title", "CI runners"), tone: "warn", says: infra.ci.glance.head }, parts: [
     { kind: "tiles", tiles: [fig("failed 24h", "4", "warn", "", "#infra/runs?bs=red"), fig("CI pool", "48", "", "units, 1 per CI core"), fig("taken", "28.0", "", "58%"), fig("free", "20.0", "", "42%"), fig("real use", "21.6", "", "45%")] },
-    { kind: "table", pre: "", id: "", head: { name: shown("title", "CI machines"), count: "2", tone: "plain" },
+    { kind: "table", pre: "", id: "infra-pool", hint: "",
+      cols: named(TAKEN_COLS.map(([key, name], i) => ({ key, name, ...(i ? { num: true } : {}) })), ["pods", "units", "share"]),
+      rows: [["arc-unity-test", "3", "6.25", "18.8", 0.39], ["arc-repo-dotfiles", "4", "1.00", "4.0", 0.08], ["free", "", "", "20.0", 0]].map(([k, p, e, u, f]) => vrow(f
+        ? [k, p, e, u, { v: `${Math.round(f * 100)}%`, meter: { frac: f, hue: "c1" } }]
+        : [k, p, e, u, "42%"].map((v) => ({ v, tone: "dim" })))) },
+    { kind: "table", pre: "", id: "infra-cm", head: { name: shown("title", "CI machines"), count: "2", tone: "plain" },
       cols: vcols(CI_MACH_COLS, ["units", "taken", "real", "mem", "jobs"]).map((c) => (c.key === "taken" ? { ...c, named: true } : c)), rows: [["workstation", "up", "32", "24 75%", "70%", "40G", "3", "[unity] game-core-playground x3"], ["asus-laptop", "up", "16", "4 25%", "20%", "8G", "1", "[light] platform"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, { v: r[1], tone: "ok" }, ...r.slice(2)])) },
     { kind: "fold", fold: { key: "ci-pods", hotkey: "e" }, name: shown("note", "4 jobs running, one per pod"), parts: [
       { kind: "table", pre: "r", id: "infra-r", hint: "search, or host:razer-laptop pool:unity", head: { name: shown("title", "Runners"), count: "4", tone: "plain" },
@@ -857,7 +908,7 @@ const settingsLive = {
   // hub_core::settings_view::switches: the mode and the lease, the line to Flow, the holds.
   page: [
     { id: "settings-switches", head: { name: shown("title", "Switches"), tone: "warn" }, parts: [
-      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", lead: true }, { key: "now", name: "in force", flex: 20 }],
+      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", role: "lead" }, { key: "now", name: "in force", flex: 20 }],
         rows: [vrow([{ v: "Machine mode", tone: "head" }, { v: "quiet", tone: "warn", more: [run("low load, set by hand", "dim")], ctl: { ctl: "live-mode", target: "", lead: true } }])] },
       { kind: "line", runs: [run("Set by hand: the clock wants full in the day (08:00-22:00). Auto gives it back.", "warn")] },
       { kind: "ctl", ctl: "live-lease", target: "" },
@@ -1008,7 +1059,7 @@ const tests = {
   flake,
 };
 
-// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/opening sends them by section (cards::overview).
+// Every card in hub_core::cards::ORDER, one per tab, a link as its href; /api/opening sends them by section (cards::overview).
 const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big: { role: "note", text: big }, unit, tone,
   bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label: { role: "name", text: label }, value: { role: "note", text: value }, tone: t })),
   lists: [{ head: { role: "name", text: first_head }, rows: first.map(([text, sub, t = "warn"]) => ({ text: { role: "name", text }, sub: { role: "sub", text: sub ?? "" }, tone: t, link: null })) }],
@@ -1069,9 +1120,9 @@ const CARD_ORDER = ids("ORDER");
 // The Overview (hub_core::cards::overview): each section's cards by cards::SECTION, here in ORDER, over the vitals and a Directory of two systems.
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const overview = [["work", "Work"], ["agents", "Agents"], ["ops", "Ops"]].map(([site, title]) => ({ site, title, cards: CARD_ORDER.filter((t) => SECTION.get(t) === site).map(byTab) }));
-const openingStrip = [
-  ["Health", "11 of 12", "bad", "#infra"], ["Providers", "2", "warn", "#infra/providers"], ["Needs you", "5", "warn", "#home"],
-  ["Inbox", "6", "ok", "#flow"], ["Projects", "-", "neutral", "#projects"], ["Up next", "9", "ok", "#flow"],
+export const openingStrip = [
+  ["Health", "11 of 12", "bad", "#infra"], ["Providers", "2", "warn", "#infra/providers"], ["Inbox", "6", "ok", "#flow"],
+  ["Needs you", "5", "warn", "#home"], ["Projects", "-", "neutral", "#projects"], ["Up next", "9", "ok", "#flow"],
   ["Running", "7", "ok", "#flow"], ["CI", "4", "bad", "#ci"], ["Done today", "62", "ok", "#flow"],
 ].map(([label, value, tone, link]) => ({label: shown("title", label), value: shown("note", value), sub: [], hue: "c-other", tone, href: link}));
 const opening = (site) => ({strip: openingStrip, sections: overview.filter((s) => site === "kblab" || s.site === site)});
@@ -1102,7 +1153,7 @@ export const FIXTURES = {
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/actions": actions, "/api/log/changes": logChanges,
-  "/api/fleet": { ...fleet, dispatch: { ...fleet.dispatch, recent: [] }, judge: { ...fleet.judge, verdicts: [] } }, "/api/schedules": schedules, "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
+  "/api/fleet": fleet, "/api/schedules": schedules, "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports, "/api/reports/today": reportsToday, "/api/reports/archive": reportsArchiveList,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),
 };

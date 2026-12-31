@@ -77,9 +77,9 @@ impl Env {
     fn new() -> Result<Env, String> {
         let root =
             agent_core::store_write_dir!("sessions").map_err(|e| format!("sessions: {e}"))?;
-        let me =
-            crate::front::own_exe().map_err(|e| format!("sessions: cannot find itself: {e}"))?;
-        let local = crate::front::local().map_err(|e| format!("sessions: {e}"))?;
+        let me = fleet_base::checkout::own_exe()
+            .map_err(|e| format!("sessions: cannot find itself: {e}"))?;
+        let local = fleet_base::checkout::local().map_err(|e| format!("sessions: {e}"))?;
         Ok(Env { root, me, local })
     }
 

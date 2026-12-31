@@ -76,7 +76,7 @@ fn timeline(args: &[String]) -> i32 {
             "project timeline [--days N] <project>: N is 1 to 30, the project a plain name",
         );
     };
-    let sync = match crate::var("SCHEDULES_SYNC") {
+    let sync = match fleet_base::var("SCHEDULES_SYNC") {
         s if s.is_empty() => "schedules-sync".to_string(),
         s => s,
     };

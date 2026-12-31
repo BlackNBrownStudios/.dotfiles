@@ -607,70 +607,16 @@ pub fn read_with(
         vec![]
     });
     let roadmap = own.roadmap.map_err(|e| p.errors.note(e)).ok();
-    p.ladder = own.ladder.unwrap_or_else(|e| {
-        p.errors.note(format!("notes projects --stages: {e}"));
-        vec![]
-    });
-    // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
-    p.next_says = Shown::sub(if p.ladder.iter().any(|s| s == stage) {
-        NO_NEXT
-    } else {
-        if !p.ladder.is_empty() {
-            p.errors
-                .note(format!("notes projects --stages: no stage {stage}"));
-        }
-        "next stage  not read"
-    });
-    if let Some((next, read)) = own.next {
-        p.next_says = Shown::sub(&format!("{next}  not read"));
-        match read {
-            Ok(o) => {
-                p.next_says = Shown::sub(&stage_line(&o));
-                p.gate = Some(Gate {
-                    stage: o.stage.clone(),
-                    met: o.met,
-                    total: o.total,
-                    fail: o.fail,
-                    human: o.human,
-                });
-                p.next_rows = o
-                    .requirements
-                    .into_iter()
-                    .filter(|r| r.result != "PASS")
-                    .collect();
-                p.next_rows.sort_by_key(Requirement::rank);
-            }
-            Err(e) => p
-                .errors
-                .note(format!("project-stage-check --stage {next}: {e}")),
-        }
-    }
+    next_stage(&mut p, own.ladder, own.next, stage);
     if let Some(v) = &roadmap {
         p.shipped = shipped(v);
     }
-    // One release-state read serves the badge, the checks, the timeline and the Releases tab;
-    // a failed read is said on the page and on the tab, a host with no snapshot on neither.
-    let OwnReleases {
-        rel,
-        channels,
-        timeline: (timeline, timeline_errors),
-    } = own.releases;
-    p.errors.extend(rel.errors.iter().cloned());
-    p.releases = crate::releases::project_badge(&channels, name);
-    p.release_tab = crate::project_releases::build(
-        name,
-        &rel,
-        &crate::version_page::labs(project_map::cached().as_deref(), name, &[]),
-        roadmap.as_ref(),
-    );
+    let (timeline, timeline_errors) = release_reads(&mut p, name, own.releases, roadmap.as_ref());
     p.sprint_past = own
         .sprints
         .map_err(|e| p.errors.note(e))
         .unwrap_or_default();
     p.alerts = crate::alerts::project_badge_here(name);
-    if !channels.is_empty() {
-        p.check_groups = crate::app_status::groups(name, &channels);
-    }
     p.timeline = timeline;
     timeline_errors.into_iter().for_each(|e| p.errors.note(e));
     p.space = own.space.map_err(|e| p.errors.note(e)).ok();
@@ -687,6 +633,82 @@ pub fn read_with(
     p.systems_says = systems_says(&p.systems, unlinked);
     p.shipped_says = Shown::sub(&shipped_says(p.shipped.len()));
     p
+}
+
+/// The ladder, the NEXT line, the next stage's gate and its failing rows.
+fn next_stage(
+    p: &mut Page,
+    ladder: Result<Vec<String>, String>,
+    next: Option<(String, Result<StageOut, String>)>,
+    stage: &str,
+) {
+    p.ladder = ladder.unwrap_or_else(|e| {
+        p.errors.note(format!("notes projects --stages: {e}"));
+        vec![]
+    });
+    // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
+    p.next_says = Shown::sub(if p.ladder.iter().any(|s| s == stage) {
+        NO_NEXT
+    } else {
+        if !p.ladder.is_empty() {
+            p.errors
+                .note(format!("notes projects --stages: no stage {stage}"));
+        }
+        "next stage  not read"
+    });
+    let Some((next, read)) = next else {
+        return;
+    };
+    p.next_says = Shown::sub(&format!("{next}  not read"));
+    match read {
+        Ok(o) => {
+            p.next_says = Shown::sub(&stage_line(&o));
+            p.gate = Some(Gate {
+                stage: o.stage.clone(),
+                met: o.met,
+                total: o.total,
+                fail: o.fail,
+                human: o.human,
+            });
+            p.next_rows = o
+                .requirements
+                .into_iter()
+                .filter(|r| r.result != "PASS")
+                .collect();
+            p.next_rows.sort_by_key(Requirement::rank);
+        }
+        Err(e) => p
+            .errors
+            .note(format!("project-stage-check --stage {next}: {e}")),
+    }
+}
+
+/// One release-state read serves the badge, the checks, the timeline and the Releases tab; a
+/// failed read is said on the page and on the tab, a host with no snapshot on neither. The
+/// timeline and its errors go back to the caller, which places them after the sprints read.
+fn release_reads(
+    p: &mut Page,
+    name: &str,
+    releases: OwnReleases,
+    roadmap: Option<&Value>,
+) -> (Option<crate::timeline::Timeline>, Vec<String>) {
+    let OwnReleases {
+        rel,
+        channels,
+        timeline: (timeline, timeline_errors),
+    } = releases;
+    p.errors.extend(rel.errors.iter().cloned());
+    p.releases = crate::releases::project_badge(&channels, name);
+    p.release_tab = crate::project_releases::build(
+        name,
+        &rel,
+        &crate::version_page::labs(project_map::cached().as_deref(), name, &[]),
+        roadmap,
+    );
+    if !channels.is_empty() {
+        p.check_groups = crate::app_status::groups(name, &channels);
+    }
+    (timeline, timeline_errors)
 }
 
 /// The SYSTEMS head: how many systems and open epics, and the rows that sit in no epic.

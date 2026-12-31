@@ -10,7 +10,7 @@
 use super::cli::NO_ANSWER;
 use super::pr::PR_FLAGS;
 use crate::ask::consent::{self, Change, Refused};
-use crate::call::{emit, Call};
+use fleet_base::call::{emit, Call};
 
 /// The flags the op takes.
 pub(super) fn takes(k: &str) -> bool {

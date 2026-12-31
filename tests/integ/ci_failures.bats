@@ -102,6 +102,15 @@ JSON
   assert_equal "$(sig 'Unit tests' signature | grep -c 'error sending request')" "1"
 }
 
+@test "a job whose container left its pod is infra with its own reason: the annotations of dotfiles job 163750429854 (ar-12680)" {
+  cat > "$SANDBOX/gone.json" <<'JSON'
+[{"annotation_level":"failure","message":"Executing the custom container implementation failed. Please contact your self hosted runner administrator."},{"annotation_level":"failure","message":"Process completed with exit code 1."},{"annotation_level":"failure","message":"Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found (\"job\")"}]
+JSON
+  kubelet_job "$SANDBOX/gone.json"
+  assert_equal "$(sig 'Unit tests' bucket)" "infra"
+  assert_equal "$(sig 'Unit tests' why)" "job container gone from its pod (container hook)"
+}
+
 @test "with only the generic exit-code annotation, the same job's log buckets it infra with the kubelet reason (ar-10238)" {
   echo '[{"annotation_level": "failure", "message": "Process completed with exit code 1."}]' > "$SANDBOX/generic.json"
   kubelet_job "$SANDBOX/generic.json" "$REPO_ROOT/tests/fixtures/ci-failures-kubelet-exec/log.txt"

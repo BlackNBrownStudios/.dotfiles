@@ -9,9 +9,9 @@ use super::promote::{to_agent_lane, Rules};
 use super::rowfacts::{sig, t3_skips, Holds};
 use super::walkload::row_kinds;
 use super::{covered, feed, sys, verbs, walk};
-use crate::call::say;
 use crate::dispatch_conf::Conf;
-use crate::json::{self, field, Value};
+use fleet_base::call::say;
+use fleet_base::json::{self, field, Value};
 use std::collections::HashSet;
 
 pub(super) const OPS: &Ops = &[("take-approved", &[], 0, |c| {
@@ -131,7 +131,7 @@ fn take(gates: &Gates) {
     };
     let doc = super::verbs::judge_files().map(|f| f.1).unwrap_or_default();
     let keys = agent_core::capabilities::keys(&doc);
-    let skip = crate::var("DISPATCH_T3_SKIP");
+    let skip = fleet_base::var("DISPATCH_T3_SKIP");
     let holds = Holds {
         skip: &skip,
         cleanup_not: "",

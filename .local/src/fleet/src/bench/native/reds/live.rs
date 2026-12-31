@@ -6,8 +6,8 @@
 use super::super::{conf, io};
 use super::{set, state};
 use crate::bench::{routes, triage, watch};
-use crate::ere::Ere;
-use crate::json;
+use fleet_base::ere::Ere;
+use fleet_base::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -240,7 +240,7 @@ pub fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
 /// run here writes a fresh one (ar-4272: nightly-measure reopened from a 12-02 FAILED after the
 /// workstation took `fleet` back on 2026-12-05).
 pub fn runner_verdicts(sd: &Path) -> String {
-    let settings = crate::front::settings().ok();
+    let settings = fleet_base::checkout::settings().ok();
     let mut out = String::new();
     for c in confs() {
         let Ok(text) = std::fs::read_to_string(&c) else {
@@ -278,7 +278,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
 /// `fleet-lease tenure` of the fleet lease, or with `--lane <lane>` of the lease that lane's conf names: its exit (127 with no fleet-lease) and the epoch this
 /// machine's tenure began, when it printed one.
 pub fn lease_tenure(of: &[&str]) -> (i32, Option<i64>) {
-    let ten = crate::output(
+    let ten = fleet_base::output(
         std::process::Command::new(crate::hosts::lease_tool())
             .arg("tenure")
             .args(of)
@@ -363,7 +363,7 @@ fn reaping_units(running: &Path, sd: &Path, owns: impl Fn(&str) -> bool) -> BTre
         .filter_map(|f| {
             let run = store::field(f, "run");
             let r = run.split_whitespace().next()?.to_string();
-            let started = crate::clock::epoch_of(&store::field(f, "started"))?;
+            let started = fleet_base::clock::epoch_of(&store::field(f, "started"))?;
             let (_, at) = last_outcome(&sd.join(&r).join("last-outcome"));
             (owns(&r) && at? >= started).then(|| format!("agentctl@{r}.service"))
         })
@@ -511,7 +511,7 @@ mod tests {
 
     #[test]
     fn a_running_job_item_holds_its_runners_failed_unit_until_the_reap() {
-        use crate::test_util::{write, Scratch};
+        use fleet_base::test_util::{write, Scratch};
         let (q, sd) = (Scratch::new("reaping-q"), Scratch::new("reaping-sd"));
         let item = |n: &str, head: &str| write(&q.0.join(n), &format!("{head}---\nbody\n"));
         let at = "started: 2000-01-01T00:00:00Z\n";

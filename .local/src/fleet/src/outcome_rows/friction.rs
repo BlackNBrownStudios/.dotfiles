@@ -5,7 +5,7 @@
 //! rework worth scoring. `tool_errors` stay out: failed commands are how work gets done. Minutes,
 //! cost and escalations stay on the card and out of the sum: they measure size, not friction.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// Each term's weight, the path of its count in the row, and its words. The sum and the words both
 /// come from this list, so they always agree.

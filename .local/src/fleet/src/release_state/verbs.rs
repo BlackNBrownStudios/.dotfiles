@@ -6,9 +6,9 @@ use super::prov::{epoch_value, Line};
 use super::scope;
 use super::tags;
 use super::view;
-use crate::call::emit;
 use crate::front::Verb;
-use crate::json::{str_or_null, Value};
+use fleet_base::call::emit;
+use fleet_base::json::{str_or_null, Value};
 
 pub const VERBS: &[(&str, Verb)] = &[
     ("refresh", super::refresh::verb),
@@ -495,7 +495,7 @@ fn released(args: &[String]) -> i32 {
     let Some(s) = scope::tag_scope(&reg, proj) else {
         return die(&format!("{proj} has no checkout, so no tags to read"));
     };
-    let short = crate::ere::Ere::new("^[0-9a-f]{7,40}$");
+    let short = fleet_base::ere::Ere::new("^[0-9a-f]{7,40}$");
     let (full, hits) = place(proj, &s, shas, &short);
     for sha in shas {
         let (hit, err) = if !short.is_match(sha) {
@@ -532,7 +532,7 @@ fn place<'a>(
     proj: &str,
     s: &scope::Scope,
     shas: &'a [String],
-    short: &crate::ere::Ere,
+    short: &fleet_base::ere::Ere,
 ) -> (Resolved<'a>, Option<Placed>) {
     let ok: Vec<&str> = shas
         .iter()

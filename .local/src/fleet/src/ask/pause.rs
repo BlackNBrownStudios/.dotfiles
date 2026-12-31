@@ -28,7 +28,7 @@ const PAUSE_ASK_SECS: i64 = 86_400; // mechanism: agent-hold's HOLD_UNTIL_MAX_SE
 /// Why ask `id` cannot stand for the human's pause on `res` asked by `caller` at `now`, or None.
 fn refusal(ask: &Ask, id: &str, res: &str, caller: &Caller, now: i64) -> Option<String> {
     let (answer, by) = (ask.get("answer"), ask.get("answered_by"));
-    let at = crate::clock::iso_epoch(ask.get("answered_at")).unwrap_or(0);
+    let at = fleet_base::clock::iso_epoch(ask.get("answered_at")).unwrap_or(0);
     let s = caller.session.as_str();
     let theirs = !s.is_empty() && (s == ask.get("claude_session") || s == ask.get("relayed_by"));
     let (k, was) = (&caller.kind, ask.get("paused"));
@@ -54,7 +54,7 @@ pub fn paused(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
         return Err((EX_BAD_CALL, USAGE.into()));
     };
     let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask paused: no ask '{id}'")))?;
-    let (caller, now) = (Caller::load(), crate::clock::now());
+    let (caller, now) = (Caller::load(), fleet_base::clock::now());
     let why = locked(&file, false, || {
         let ask = Ask::read(&file).unwrap_or_else(|| Ask::parse(""));
         let why = refusal(&ask, id, res, &caller, now);
@@ -77,7 +77,7 @@ mod tests {
     fn ask(answer: &str, by: &str, ago: i64, paused: &str) -> Ask {
         Ask::parse(&format!(
             "answer: {answer}\nanswered_by: {by}\nanswered_at: {}\nclaude_session: sid-1\nrelayed_by: sid-r\npaused: {paused}\n",
-            crate::clock::local_iso(NOW - ago)
+            fleet_base::clock::local_iso(NOW - ago)
         ))
     }
 

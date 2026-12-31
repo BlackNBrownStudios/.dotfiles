@@ -7,9 +7,9 @@ use super::plan;
 use super::planfile;
 use super::planhold::word_in;
 use super::planscan::{self, realpath_m};
-use crate::call::{emit, Call};
-use crate::json::Value;
 use crate::plans;
+use fleet_base::call::{emit, Call};
+use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -238,7 +238,7 @@ fn store_plans(old: &str, new: &str, epics: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     /// Two plans of one store: `a.md` with three open lines and a landed one, `b.md` with one.
     fn store(s: &Scratch, a: &str, b: &str) -> Vec<String> {
