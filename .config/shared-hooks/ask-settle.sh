@@ -1,8 +1,8 @@
 #!/bin/bash
 # ask-settle.sh answered - settle the pending asks of the Claude session in the hook payload
 # (UserPromptSubmit: the human typed into the session). Every pending ask leaves the list: one
-# naming an option is answered (so is a free-text ask given a statement), the rest are cancelled
-# (`agent-ask settle-session`). A session ending leaves its asks pending: the question keeps
+# naming an option is answered (so is a free-text ask given a statement), one a queue item or board
+# row waits on stays pending, the rest are cancelled (`agent-ask settle-session`). A session ending leaves its asks pending: the question keeps
 # its one home, the ask file, until the human answers or drops it.
 #
 # Without this an ask outlives what it asked about: 2026-10-28 an ask held its session open

@@ -119,7 +119,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       close every pending ask a Claude session owns (the
                                       UserPromptSubmit hook): answered when the text picks an
                                       option (ask/reply.rs picked_option) or the ask has none, pending when
-                                      it only names one, else cancelled
+                                      it only names one or a queue item or board row waits on it, else
+                                      cancelled
   agent-ask judge <id>                the answer judge: score a pending ask and record what it
                                       would answer (judge, judge_rule, judge_type, judge_reason,
                                       judge_evidence, judge_call), replacing any older verdict;

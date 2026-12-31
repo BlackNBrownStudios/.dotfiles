@@ -450,6 +450,17 @@ mod tests {
             line.contains("stays pending: the board could not be read"),
             "{line}"
         );
+        // A free-text ask given a question, which records no answer, stays as well.
+        let f = s.0.join("asks/demo/Q1.md");
+        write(&f, "id: Q1\nproject: demo\nstatus: pending\nclaude_session: sid-1\nquestion: which pool?\nanswer:\n");
+        let board_q = logging_stub(
+            &s.0.join("nq"),
+            0,
+            r#"{"rows":[{"id":"hc-3","state":"open","tags":["ask/q1"]}]}"#,
+        );
+        let (line, status) = settle(&board_q, &f);
+        assert_eq!(status, "pending");
+        assert!(line.contains("Q1 <their answer>"), "{line}");
         // NEGATIVE CONTROL: no open row waits on it (a done row's leftover tag gates nothing), so the
         // reply cancels as before.
         for id in ["F2", "D1"] {
