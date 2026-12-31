@@ -275,11 +275,11 @@ const versionTile = (v) => tile(esc(v.version), `${v.done_weight} of ${v.total_w
 // The chain's counts (epics::Flow), one tile each in chain order.
 const P_FLOW = ["ideas", "briefs", "plans", "epics", "rows", "landed", "verified"];
 const flowTiles = (f) => (f ? P_FLOW.map((k) => tile(TILE_WORD[k], String(f[k]), "var(--c-other)")) : []);
-// The next stage's gate: checks met of its total, its line under it, amber while one fails, opening
-// Stage; with no gate (the top stage, or not read) it is grey.
+// The next stage's gate: checks met of its total, its line under it, opening Stage; amber while one
+// fails, green only once every check is met, grey otherwise (some unmet, or no gate: the top stage).
 const nextTile = (pg) => {
   const g = pg.gate;
-  return tile(TILE_WORD.next_stage, g ? `${g.met} of ${g.total}` : "-", "var(--c-other)", esc(shownFull(pg.next_says)), hrefTo("project", pst.open + "/stage"), g ? (g.fail ? "warn" : "ok") : "");
+  return tile(TILE_WORD.next_stage, g ? `${g.met} of ${g.total}` : "-", "var(--c-other)", esc(shownFull(pg.next_says)), hrefTo("project", pst.open + "/stage"), g && g.fail ? "warn" : g && g.met === g.total ? "ok" : "");
 };
 // How many PRs merged today; a missing record says it was not read.
 const mergedTile = (m) => tile(TILE_WORD.merged_today, m ? String(m.total) : esc(NOT_READ), "var(--c-other)");

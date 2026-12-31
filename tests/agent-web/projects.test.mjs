@@ -238,6 +238,9 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(head, /<a class="kb-tile" href="#releases\/apps\/demo"[^>]*><span class="tl">checks<\/span><span class="tv">red<\/span><span class="ts1">Partial outage: api<\/span><\/a><a class="kb-tile" href="#alerts/);
   // The next stage's gate: checks met of the total, amber while one fails, opening Stage.
   assert.match(head, /<a class="kb-tile" href="#projects\/[^"]*stage" title="beta 4 of 12 met, 1 failing, 1 human, 6 not checkable yet" data-tone="warn"><span class="tl">next stage<\/span><span class="tv">4 of 12<\/span>/);
+  const gate = (g) => vm.runInContext(`nextTile(${JSON.stringify({ gate: g, next_says: "beta" })})`, ctx);
+  assert.doesNotMatch(gate({ stage: "beta", met: 4, total: 12, fail: 0, human: 1 }), /data-tone/, "unmet checks with none failing are grey, never green");
+  assert.match(gate({ stage: "beta", met: 12, total: 12, fail: 0, human: 0 }), /data-tone="ok"/, "green once every check is met");
   // NEGATIVE CONTROL: no figure is left in a line of small text (the page's read time is a sentence).
   const clines = (head.match(/<div class="cline[^>]*>.*?<\/div>/g) || []).filter((l) => /\d/.test(l) && !/page read/.test(l));
   assert.deepEqual(clines, [], "a figure in the head is a tile, never a .cline");
