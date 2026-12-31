@@ -69,7 +69,8 @@ fn gate(a: &Ask) -> Result<String, Refused> {
 fn conflict(dir: &str, base: &str, what: &str) -> Result<Option<String>, Refused> {
     match trial_merge(dir, "HEAD", base) {
         (0, _, _) => Ok(None),
-        (1, out, _) => Ok(Some(format!(
+        // A conflict prints its tree on stdout; a ref git cannot read exits 1 too, with nothing there.
+        (1, out, _) if !out.is_empty() => Ok(Some(format!(
             "{what}, and it conflicts with {base}{}, so the human is not asked: merge {base} in, resolve, push and run this landing again",
             paths_in(&conflicted_paths(&out))
         ))),
