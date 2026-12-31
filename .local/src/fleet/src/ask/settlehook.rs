@@ -10,7 +10,7 @@
 use super::settle::settle_session;
 use super::sys::{Env, CONF};
 use fleet_base::json::{self, Value};
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Read};
 use std::path::Path;
 
 /// What a notice line opens with: the only stdout that reaches the prompt as context.
@@ -51,18 +51,10 @@ pub fn settle_hook(args: &[String]) -> i32 {
     crate::store::sync_after(&env.root);
     // stdout is UserPromptSubmit context: the session is told which of its asks the reply
     // cancelled, so it stops calling them pending. Only those notice lines pass.
-    let notices: String = out
-        .lines()
-        .filter(|l| l.starts_with(NOTICE))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    let _ = std::io::stdout().lock().write_all(notices.as_bytes());
+    for l in out.lines().filter(|l| l.starts_with(NOTICE)) {
+        crate::out_line(l);
+    }
     0
-}
-
-/// Oniguruma's `\s`, which the jq trim this replaces matched on.
-fn space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
 }
 
 /// Whether the transcript at `tp` records `prompt` (trimmed) as a scheduled turn's text: a user
@@ -83,7 +75,7 @@ fn fired_before(tp: &Path, prompt: &str) -> bool {
     let Ok(values) = json::slurp(&lines.join("\n"), "transcript") else {
         return false;
     };
-    let want = prompt.trim_matches(space);
+    let want = prompt.trim_matches(crate::text::is_space);
     let mut said = Vec::new();
     for v in &values {
         if v.str_at("type") != "user" || v.str_at("turnOrigin") != "scheduled" {
@@ -95,7 +87,8 @@ fn fired_before(tp: &Path, prompt: &str) -> bool {
             Err(()) => return false,
         }
     }
-    said.iter().any(|s| s.trim_matches(space) == want)
+    said.iter()
+        .any(|s| s.trim_matches(crate::text::is_space) == want)
 }
 
 /// A scheduled turn's content as the prompt it stands for: a string as is, an array's text parts

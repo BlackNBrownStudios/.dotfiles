@@ -16,7 +16,6 @@ use super::{secs, sleep_s};
 use crate::ask::sys::{run as sh, Opt, Ran};
 use crate::node::Ctx;
 use fleet_base::json::{self, Value};
-use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -283,7 +282,7 @@ fn take(d: &mut Drill, t0: i64, lease_wait: i64) -> Result<(), i32> {
     Ok(())
 }
 
-/// Opt with the child's output muted.
+/// Opt with the child's stdout dropped.
 fn muted() -> Opt<'static> {
     let mut o = Opt::default();
     o.mute = true;
@@ -328,11 +327,10 @@ fn check_record(d: &Drill, c: &Ctx) -> Result<(), i32> {
     let get = "kubectl --context home-k3s --request-timeout=10s -n agents get endpoints agents -o";
     let mut words: Vec<&str> = get.split(' ').collect();
     words.push("jsonpath={.subsets[*].addresses[*].ip}");
-    let mut o = Opt::quiet();
-    o.env = if std::fs::File::open(&scoped).is_ok() {
-        &env
-    } else {
-        &[]
+    let set = usize::from(std::fs::File::open(&scoped).is_ok());
+    let o = Opt {
+        env: &env[..set],
+        ..Opt::quiet()
     };
     let rec = sh(&words, &o).out.trim_end_matches('\n').to_string();
     let words: Vec<&str> = rec.split_whitespace().collect();

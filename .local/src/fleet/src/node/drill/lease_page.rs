@@ -175,8 +175,8 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
     let lease_bin = crate::var_or("FLEET_LEASE_BIN", &c.bin("fleet-lease"));
     // fleet-lease's own notifier variable, so the drill reads the ledger of the notifier that paged.
     let notify = crate::var_or("FLEET_LEASE_NOTIFY", "agent-notify");
-    if let Err(code) = preconditions(c, &lease, &lease_bin, &notify) {
-        return code;
+    if let Some(why) = refusal(c, &lease, &lease_bin, &notify) {
+        return fail(&why);
     }
     crate::out_line(&format!(
         "PASS: preconditions: {me} renews the scratch pinned lease {lease} against drill-holder"
@@ -198,54 +198,44 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
     drill(&mut r, &me).err().unwrap_or(0)
 }
 
-/// Err(1) when the drill cannot run here: a real or bad lease name, no fleet-lease or notifier, no
-/// peer clone, or no store remote for the scratch holder.
-fn preconditions(c: &Ctx, lease: &str, lease_bin: &str, notify: &str) -> Result<(), i32> {
-    let me = c.me.as_str();
-    if !lease_name_ok(lease) {
-        return Err(fail(&format!(
-            "a lease name is lower-case letters and dashes: {lease}"
-        )));
-    }
-    if lease == "fleet" || lease == "tools" {
-        return Err(fail(&format!(
-            "the drill never touches the {lease} lease: name a scratch one"
-        )));
-    }
-    if me == HOLDER {
-        return Err(fail(&format!(
-            "this machine is named {HOLDER}, the scratch holder's name"
-        )));
-    }
-    if !agent_core::paths::executable(std::path::Path::new(lease_bin)) {
-        return Err(fail(&format!("no fleet-lease at {lease_bin}")));
-    }
-    if !found(notify) {
-        return Err(fail(&format!(
-            "no agent-notify at {notify}: the page has nowhere to go"
-        )));
-    }
+/// Why the drill cannot run here, the first that holds: a real or bad lease name, no fleet-lease or
+/// notifier, no peer clone, or no store remote for the scratch holder.
+fn refusal(c: &Ctx, lease: &str, lease_bin: &str, notify: &str) -> Option<String> {
     // renew pages only on a peer clone of the store; any other machine runs none of it.
     let root = agent_core::store::root();
-    if !root.join(".sync/peer").is_file() {
-        return Err(fail(&format!(
-            "{} is not a peer clone of the store (store-sync join), so its renew never pages",
-            root.display()
-        )));
-    }
     // The scratch holder has no store clone, so fleet-lease finds the remotes only in store.env (url_of).
-    let conf = std::env::var("CONF").unwrap_or_else(|_| {
-        crate::var_or(
-            "STORE_SYNC_CONF",
-            &c.under_home(".config/agentctl/store.env"),
-        )
-    });
-    if store_urls(&conf).is_empty() {
-        return Err(fail(&format!(
-            "{conf} names no store remote, so the scratch holder, which has no store clone to read one from, cannot take the lease"
-        )));
-    }
-    Ok(())
+    let store_env = c.under_home(".config/agentctl/store.env");
+    let conf =
+        crate::env_set("CONF").unwrap_or_else(|| crate::var_or("STORE_SYNC_CONF", &store_env));
+    let lease_ok = agent_core::paths::executable(std::path::Path::new(lease_bin));
+    let unpeered = format!(
+        "{} is not a peer clone of the store (store-sync join), so its renew never pages",
+        root.display()
+    );
+    let no_remote = format!("{conf} names no store remote, so the scratch holder, which has no store clone to read one from, cannot take the lease");
+    [
+        (
+            !lease_name_ok(lease),
+            format!("a lease name is lower-case letters and dashes: {lease}"),
+        ),
+        (
+            lease == "fleet" || lease == "tools",
+            format!("the drill never touches the {lease} lease: name a scratch one"),
+        ),
+        (
+            c.me == HOLDER,
+            format!("this machine is named {HOLDER}, the scratch holder's name"),
+        ),
+        (!lease_ok, format!("no fleet-lease at {lease_bin}")),
+        (
+            !found(notify),
+            format!("no agent-notify at {notify}: the page has nowhere to go"),
+        ),
+        (!root.join(".sync/peer").is_file(), unpeered),
+        (store_urls(&conf).is_empty(), no_remote),
+    ]
+    .into_iter()
+    .find_map(|(bad, why)| bad.then_some(why))
 }
 
 /// The page fires on the scratch lease within budget and clears when the holder comes back.
