@@ -3,7 +3,7 @@
 #
 # after-round.sh - dotfiles-autopull's after round: the crates no pass stages (agent-web, hub), built under after.lock
 # once the pass let the pass lock go (after_build). It uses dotfiles-autopull's globals and functions (REPOS, BUILD_DIR,
-# BUILD_NAMES, build_at, crate_built, ci_or_kept, install_built, unlinked_tools, steps, restart_built), so only that script sources it.
+# BUILD_NAMES, AFTER_SECS, build_at, build_slot_why, crate_built, ci_or_kept, install_built, unlinked_tools, steps, restart_built), so only that script sources it.
 
 # after_round -> what build_at (which installs and restarts each build as it ends, at the HEAD of that moment),
 # `agent-core autopull relink` (link the installer's unlinked tools, move links off a member's old target, prune those),
@@ -66,5 +66,17 @@ after_installed() {
   BUILT=$1 install_built
   steps relink </dev/null
   restart_built <<<"${1%$'\n'}"
+}
+
+# round_end_why <rc> <bins> [to] -> why an after round ends at this crate: it gave way to <to>, a staged build or the served
+# crates at a newer head (77; the pass that stopped it runs the next round once it lets the pass lock go, after_pass, or the
+# round's own loop does, served_preempt), or it waited past AFTER_SECS for a build job or room (75, 76), which each crate left
+# would wait again.
+round_end_why() {
+  if [ "$1" -eq 77 ]; then
+    echo "the build of $2 gave way to ${3:-a staged build}, and the next round finishes it"
+  else
+    echo "$(build_slot_why "$1") past ${AFTER_SECS}s, $2 not rebuilt and the round ends"
+  fi
 }
 # Rust or bash: Bash: glue, the order of autopull's own after builds, installs and unit restarts, with no store | carried by: stays | system: dispatch

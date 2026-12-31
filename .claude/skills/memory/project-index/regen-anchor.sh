@@ -11,7 +11,7 @@
 # that is not a file is today's date, which flips a beta/prod project's status to stale
 # once, 14 days after it was written.
 #
-# WIRED TO A STOP HOOK (stop-post.d/87-regen-anchor.sh). Before that it was wired to
+# WIRED TO A STOP HOOK (`sessions stop`, the fleet crate's stop_hook regen_anchor). Before that it was wired to
 # NOTHING -- its only caller was a skill a human had to invoke by hand, and the result
 # was an AUTO block two months stale: the dotfiles anchor advertised its latest eval as
 # 2026-06-08 while the directory held 2026-08-09. Nothing failed, because a stale
