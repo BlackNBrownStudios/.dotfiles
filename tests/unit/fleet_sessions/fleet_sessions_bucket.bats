@@ -129,7 +129,7 @@ SH
   [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
 }
 
-@test "end to end: a park ledger with no live claude is a PARKED row with its git facts; a live claude wins" {
+@test "end to end: a park ledger with no live claude, or a pane gone from a window another session holds, is a PARKED row; a live claude wins" {
   landed_fixture
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/agent-panel"
   mkdir -p "$HOME/.agent/parked"
@@ -155,6 +155,27 @@ SH
   panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
+
+  # ar-12715 (2026-12-30: %1280 read STALLED while its window dotfiles-agent-26:1 ran %4023):
+  # no ledger now, the row's pane %7 gone and its window s1:1 held by pane %8
+  rm "$HOME/.agent/parked/s2"
+  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
+  api_error_transcript "$SANDBOX/t.jsonl"
+  PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  printf '%s\n' '%8 s1:1' '%3 s3:1' > "$NOTES_FIXTURE/tmux.panes.lab"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = PARKED ]
+  [ "$(jq -r .activity <<<"$output")" = gone ]
+  [ "$(jq -r .reason <<<"$output")" = 'its pane is gone and its window holds another session; nothing to nudge or unpark' ]
+  # Negative controls: its pane still listed, or a gone pane on a window no live pane holds, read STALLED as before
+  printf '%s\n' '%7 s1:1' '%8 s1:1' > "$NOTES_FIXTURE/tmux.panes.lab"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  echo '%3 s3:1' > "$NOTES_FIXTURE/tmux.panes.lab"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .reason <<<"$output")" = 'turn ended on API Error 403' ]
 }
 
 @test "end to end: the default branch is GitHub's, not a stale origin/HEAD; the symref is the offline fallback" {

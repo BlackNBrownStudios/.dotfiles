@@ -198,7 +198,7 @@ fn fail_filed(env: &Env, name: &str) -> bool {
     if mtime(&env.outcome_file(name)).is_none_or(|m| m > at) {
         return false;
     }
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("agent-queue")
             .args(["show", slug, "--json"])
             .stdin(Stdio::null())
@@ -207,7 +207,7 @@ fn fail_filed(env: &Env, name: &str) -> bool {
     if rc != 0 {
         return false;
     }
-    crate::json::parse(&out)
+    fleet_base::json::parse(&out)
         .is_some_and(|v| v.str_at("state") != "done" || v.str_at("status") == "ok")
 }
 
@@ -241,7 +241,7 @@ fn fail_handoff(env: &Env, name: &str, a: &Agent, now: i64, peek: bool) -> bool 
         .unwrap_or_else(|| "no activity.log line".into());
     let title = format!(
         "fix(runner): {name} FAILED on {} and nothing will run it again: rerun it or close the row #high #size/s",
-        crate::clock::local_day(at)
+        fleet_base::clock::local_day(at)
     );
     let detail = format!(
         "agentctl liveness handed this off after {}h; last run: {why}; state {}",
@@ -249,7 +249,7 @@ fn fail_handoff(env: &Env, name: &str, a: &Agent, now: i64, peek: bool) -> bool 
         env.state_dir.join(name).display()
     );
     let cause = format!("runner-failed:{name}");
-    let rc = crate::status(
+    let rc = fleet_base::status(
         Command::new("notes")
             .args(["ptask", HANDOFF_BOARD, "--owner", "agent", "add", &title])
             .args([
@@ -467,7 +467,7 @@ fn unrun(st: &mut Streak, n: &str, f: &Path, fired: i64) {
     if fired - ran > FIRE_SLACK_S {
         let line = format!(
             "{n}: timer fired {} but no run since (last run {} ago, result={})",
-            crate::clock::local_hm(fired),
+            fleet_base::clock::local_hm(fired),
             fmt_dur(st.now - ran),
             result(n)
         );
@@ -698,9 +698,13 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
             continue;
         }
         let unit = unit::service(&n);
-        let ok =
-            crate::status(Command::new("systemctl").args(["--user", "start", "--no-block", &unit]))
-                .is_ok_and(|s| s.success());
+        let ok = fleet_base::status(Command::new("systemctl").args([
+            "--user",
+            "start",
+            "--no-block",
+            &unit,
+        ]))
+        .is_ok_and(|s| s.success());
         if ok {
             println!("catch-up: started {n}, its last start skipped by {d}");
             started += 1;

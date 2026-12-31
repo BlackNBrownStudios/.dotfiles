@@ -70,5 +70,5 @@ pub fn widget_figures() -> std::io::Result<Output> {
         .arg(format!("{base}/widget.json?figures=true"))
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    crate::output(&mut c)
+    fleet_base::output(&mut c)
 }
