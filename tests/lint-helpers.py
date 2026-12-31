@@ -22,7 +22,7 @@ sys.path[:0] = [HERE]  # python3 -I drops the script dir
 from rust_text import rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
 
 ROOT = '.local/src'
-CLOCK = re.compile(r'SystemTime\s*::\s*now\s*\(\s*\)\s*\.\s*duration_since\s*\(\s*(?:std\s*::\s*time\s*::\s*)?(?:SystemTime\s*::\s*)?UNIX_EPOCH')
+CLOCK = re.compile(r'SystemTime\s*::\s*now\s*\(\s*\)\s*\.\s*duration_since\s*\(\s*(?:\w+\s*::\s*)*UNIX_EPOCH')
 DAYS = re.compile(r'\bfn\s+days_from_civil\b')
 STDOUT = re.compile(r'\bfn\s+stdout_of\b')
 HOME = re.compile(r'env\s*::\s*var(?:_os)?\s*\(\s*"HOME"\s*\)\s*\.\s*unwrap_or_default')
@@ -45,16 +45,13 @@ def scan(root):
     for path in sorted(glob.glob(os.path.join(root, '*', 'src', '**', '*.rs'), recursive=True)):
         rel = os.path.relpath(path, root)
         text = open(path, encoding='utf-8').read()
-        # the HOME pattern holds a string, which rust_code blanks; the others hold none, so the blanked text drops a comment's mention
+        code, words = rust_code(text)[:2]  # words: comments blanked, strings kept, for the HOME pattern
         for name, pat, homes, why in RULES:
             if rel in homes:
                 continue
-            body = text if name == 'home' else rust_code(text)[0]
+            body = words if name == 'home' else code
             for m in pat.finditer(body):
-                line = body.count('\n', 0, m.start()) + 1
-                if name == 'home' and text[text.rfind('\n', 0, m.start()) + 1:m.start()].lstrip().startswith('//'):
-                    continue
-                hits.append(f'{path}:{line}: {why}')
+                hits.append(f'{path}:{body.count(chr(10), 0, m.start()) + 1}: {why}')
     return hits
 
 
