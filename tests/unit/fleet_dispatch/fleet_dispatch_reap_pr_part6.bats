@@ -20,8 +20,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries, .note] | join("|")')" "review|1 $h1|PR o/game#12 is worked by queue item a-land-fix-crash"
   # The session stopped: the step owns nothing, and the second lander starts
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
-  run cmd_reap
-  run cmd_reap  # the land unit fails to start (land-unit.rc), and a failed start is started headless once more before its lander (ar-12394)
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
 }
 
@@ -323,8 +322,7 @@ load 'fleet_dispatch_reap_pr'
   f=$(ls "$HOME"/.agent/asks/*/"$id2".md)
   sed -i -e '/^status: /d' -e '/^answer: /d' -e '/^answered_by: /d' "$f"
   printf 'status: answered\nanswer: approve\nanswered_by: human\n' >> "$f"
-  run cmd_reap
-  run cmd_reap  # the land unit fails to start (land-unit.rc), and a failed start is started headless once more before its lander (ar-12394)
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
   run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial "they approved its merge at ${h2:0:12} in ask $id2"
@@ -412,8 +410,7 @@ kept_returned_item() {
   # the row closed, so back-1 can never reopen and land the PR: nobody would, and it would strand unseen
   sed -i 's/^kept-1\t- \[ \]/kept-1\t- [x]/' "$NOTES_FIXTURE/rows.game.agent"
   fix_ended "$h1" PASS
-  run cmd_reap
-  run cmd_reap  # the land unit fails to start (land-unit.rc), and a failed start is started headless once more before its lander (ar-12394)
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   run grep -c "keeps PR o/game#12 green for back-1" "$FLEET_DISPATCH_JOURNAL"
   assert_output 0

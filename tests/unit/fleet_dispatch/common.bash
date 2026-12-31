@@ -160,8 +160,8 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
   # headless_land's transient unit (dispatch_land): land-unit.rc, when present, is its start's exit; with none the
-  # start fails, so a green PR goes to its lander unless a test is about the headless land, and no test starts a real
-  # unit or agent-land. Any other systemd-run (sys.rs no_inherit's scope) runs its command.
+  # start fails, so a green PR goes to its lander (reap_to_lander) unless a test is about the headless land, and no
+  # test starts a real unit or agent-land. Any other systemd-run (sys.rs no_inherit's scope) runs its command.
   stub systemd-run "$LAND_UNIT_STUB"'
 while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
 exec "$@"'
@@ -254,6 +254,13 @@ store_fails() {
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
 '
+
+# A green PR's first pass at a head starts its headless land, which fails with no land-unit.rc; a failed start is
+# started headless once more on the next pass, and only that one's failure goes to its lander (ar-12394).
+reap_to_lander() {
+  run cmd_reap
+  run cmd_reap
+}
 # fleet-dispatch runs agent-queue's and claude-acct's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to
 # the stub too. Its dir holds only the tools a test stubs, never $SANDBOX/bin's link to the real queue, so an unstubbed one is the in-process call.
 # Its asks post through $AGENT_ASK (ask/forqueue.rs), so a stubbed agent-ask is that program too.

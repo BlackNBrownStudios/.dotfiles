@@ -98,7 +98,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # the answered run ended with the PR open and green: the lander's count is its own
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .fix_human] | join("|")')" "queued|land|$h1 fix"
   run item_brief "$(agent-queue show fix-crash --json)"
@@ -155,7 +155,7 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial 'review queue item fix-crash'
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_success
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries, .pr_owner, .mode, .fix_tries // ""] | join("|")')" "queued|1 $h1|land|oneshot|"
