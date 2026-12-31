@@ -970,7 +970,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No cargo cache, as in queue-bin. A base that does not build is noted in `built`; a build cut at its guard
-      # fails the job, which pr-ci.sh reads as the runners' and not the code's (ar-11447).
+      # fails the job, which agent-core pr-ci (PR_CI_PULL_CUT) reads as the runners' and not the code's (ar-11447).
       - name: Build the merge base's fronts
         id: build
         timeout-minutes: 10

@@ -52,7 +52,7 @@ setup() {
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/src/tmux/panel-lib.sh"
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/forge-pr.sh"
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
 }
 
 # merged_in_store <head oid> [store key] [state] -- the PR store holds PR 7 from feat/x with that head, MERGED

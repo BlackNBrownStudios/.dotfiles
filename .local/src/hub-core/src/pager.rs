@@ -292,11 +292,7 @@ pub fn run(
     if needs.is_empty() && !complete {
         return Ok(None);
     }
-    let read = |f: &Path| match std::fs::read_to_string(f) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("{}: {e}", f.display())),
-    };
+    let read = crate::jobs::read_or_empty;
     let cfg = config(&read(&p.config)?).map_err(|e| format!("{}: {e}", p.config.display()))?;
     let paged: HashSet<String> = read(&p.paged)?
         .lines()

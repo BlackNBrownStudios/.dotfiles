@@ -246,7 +246,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   assert_output "$(printf '%s\n' $auto integ/dotfiles_drift.bats | sort)"
 }
 
-# A new test that names a pinned path (sources forge-pr.sh, runs forge-pr) and is not pinned to it would run
+# A new test that names a pinned path (sources a pinned lib, runs a pinned bin) and is not pinned to it would run
 # only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
 # path's basename as a word in its code is one of its targets, or a `!` one that only stubs it. A test that reaches it only through a helper is listed by hand.
 @test "every fast-tier file that names a pinned path is pinned to it" {
