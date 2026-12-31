@@ -493,8 +493,8 @@ fn live_read(pass: &mut Pass) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The reap a real pass runs first, as `fleet-dispatch reap` would (settle.sh cmd_reap), in this process.
-fn reap(pass: &mut Pass) {
+/// The reap a real pass runs first, and `fleet-dispatch reap` (entry.rs reap_verb): cmd_reap under its limits, its rc.
+pub(super) fn reap(pass: &mut Pass) -> i32 {
     let limits = super::reaploop::Limits {
         wait: env_num("REAP_WAIT_S", REAP_WAIT_S),
         watch_wait: env_num(
@@ -509,7 +509,7 @@ fn reap(pass: &mut Pass) {
             row_hours: crate::dispatch_constants::DISPATCH_ORPHAN_ROW_HOURS,
         },
     };
-    super::reaploop::cmd_reap(pass, &limits);
+    super::reaploop::cmd_reap(pass, &limits)
 }
 
 /// `agent-queue release-waiting`: a Waiting row whose gates all clear goes to the top of Tasks, so this pass

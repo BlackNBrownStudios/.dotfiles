@@ -1,14 +1,10 @@
-//! lib/settle.sh's reap, native (P231c of the switch-over, P295): `fleet-dispatch reap` is [`cmd_reap`], one reap at
+//! lib/settle.sh's reap, native (P231c of the switch-over, P295): `fleet-dispatch reap` (entry.rs) is [`cmd_reap`], one reap at
 //! a time under $DIR/.reap, and [`reap_once`] its body: the row, job and PR closes before the sessions (reap_steps),
 //! the witness ladder over each active item's session (reap_slot), and the closing reconcile (reap_reconcile). The
 //! witnesses are settle.rs's, the settles settle_tree.rs's; a step's failure is said and the reap goes on, as the
 //! bash did.
 //!
 //! Ops:
-//!   reap --marks <file> --wait <s> --watch-wait <s> --orphan-hours <h> --row-hours <h> --scratch <dir> <settings>
-//!                        cmd_reap; the steps it timed go to --marks, which the bash pass adds to its PASS_TIMES.
-//!                        <settings> are the reap's (SETTINGS) and the load ops' (--max, --settle-min,
-//!                        --loadavg, --proc-stat, --cpus, --samples, --ingest), which land_held reads.
 //!   reap-rows --grace <s> --orphan-hours <h> --row-hours <h>
 //!                        route_settle's row reap: settle_row for each done row, then unstart_orphans.
 //!   file-holders <path>  each process but this one that holds <path> open, "; "-joined (pass.sh lock_stale).
@@ -20,7 +16,7 @@ use super::hostlive::{self, reap_replays};
 use super::jobs::reap_job;
 use super::kickpace::{active_items, machine_why, room_sessions};
 use super::landed::{queued_merged, settle_after, settle_landed};
-use super::op::{flags, text_out, Ops};
+use super::op::{text_out, Ops};
 use super::orphans::{unstart_orphans, Limits as Orphans};
 use super::pass::mark;
 use super::reapepics::reconcile_epics;
@@ -32,22 +28,21 @@ use super::settle::{self as witness, launcher};
 use super::settle_tree::{
     fleet_paused, handoff_ended, land_started, reap_settle, settle_row, settle_sessionless,
 };
-use super::stats::REAP_BY;
 use super::switch::{reap_item, Pass};
 use super::{askhome, heldrows, key_text, partial, sys};
 use crate::agentctl::unit::{runners_held, Hold};
 use crate::ask::sys::{run, Opt};
-use crate::call::{say, whole, Call};
+use crate::call::{say, Call};
 use crate::dispatch_constants::{
     DISPATCH_ORPHAN_HOURS, DISPATCH_ORPHAN_ROW_HOURS, DISPATCH_REAP_GRACE, PR_STATE_JSON,
-    REAP_WATCH_WAIT_S, WORKER_PULL_SECS,
+    WORKER_PULL_SECS,
 };
 use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
 use agent_core::files::{flock_within, Mode};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The PR reads a reap runs at once (queued_merged, partial::snap). One at a time, about 0.7 s each, the reads of 53
 /// parked items took 41 s a pass (ar-9642).
@@ -121,20 +116,9 @@ pub(super) fn pass_of(c: &Call) -> Result<Pass, String> {
     Ok(pass)
 }
 
-const REAP_FLAGS: &[&str] = flags!(
-    SETTINGS,
-    &[
-        "--marks",
-        "--wait",
-        "--watch-wait",
-        "--orphan-hours",
-        "--row-hours"
-    ],
-);
 const ROWS_FLAGS: &[&str] = &["--grace", "--orphan-hours", "--row-hours"];
 
 pub(crate) const OPS: &Ops = &[
-    ("reap", REAP_FLAGS, 0, reap_op),
     ("reap-rows", ROWS_FLAGS, 0, reap_rows_op),
     ("file-holders", &[], 1, |c| {
         Ok(text_out(&file_holders(Path::new(c.word(0, "a path")?))))
@@ -164,22 +148,6 @@ fn orphans_of(c: &Call, grace: i64) -> Result<Orphans, String> {
         orphan_hours: num(c, "--orphan-hours", DISPATCH_ORPHAN_HOURS)?,
         row_hours: num(c, "--row-hours", DISPATCH_ORPHAN_ROW_HOURS)?,
     })
-}
-
-fn reap_op(c: &Call) -> Result<i32, String> {
-    let mut pass = pass_of(c)?;
-    pass.reap_by = REAP_BY.into();
-    pass.run.begun = Some(Instant::now());
-    let limits = Limits {
-        wait: whole(c, "--wait")?,
-        watch_wait: num(c, "--watch-wait", REAP_WATCH_WAIT_S)?,
-        orphans: orphans_of(c, pass.reap_grace.unwrap_or(DISPATCH_REAP_GRACE))?,
-    };
-    let rc = cmd_reap(&mut pass, &limits);
-    if let Some(m) = c.flag("--marks").filter(|m| !m.is_empty()) {
-        std::fs::write(m, &pass.run.times).map_err(|e| format!("reap: write {m}: {e}"))?;
-    }
-    Ok(rc)
 }
 
 fn reap_rows_op(c: &Call) -> Result<i32, String> {

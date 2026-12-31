@@ -225,7 +225,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 @test "reap closes a headless run's replay once its item leaves review, keeps it in review on its session, and settles a running item whose replay opened" {
   project game beta "$SANDBOX/repos/game"
   printf '%s\n' '{"harnesses": {"paid": {"launcher": "opencode", "sandbox": "pub"}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
   stub agent-panel 'exit 0'
   stub agent-ask 'exit 0'

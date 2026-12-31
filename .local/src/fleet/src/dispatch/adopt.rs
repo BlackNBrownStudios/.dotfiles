@@ -86,6 +86,13 @@ pub fn verb(args: &[String]) -> i32 {
 /// lease_guard and forge_ready: a verb that writes the queue or the boards runs on the lease holder alone,
 /// with a forge reader built; else the line to say and its exit.
 pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
+    lease_held(verb)?;
+    forge_ready(verb)
+}
+
+/// lease_guard: this machine holds the fleet lease; else the line to say and fleet-lease's rc (1 another machine
+/// holds it, 2 this machine cannot tell).
+pub(super) fn lease_held(verb: &str) -> Result<(), (String, i32)> {
     let lease = run(
         &["fleet-lease", "held"],
         &Opt {
@@ -99,6 +106,11 @@ pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
         let said = said.strip_prefix("fleet-lease: ").unwrap_or(said);
         return Err((format!("{verb}: {said}"), lease.code));
     }
+    Ok(())
+}
+
+/// forge_ready: the fleet-forge reader is built; else the line to say and exit 1.
+pub(super) fn forge_ready(verb: &str) -> Result<(), (String, i32)> {
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
     let forge = crate::front::own_exe().map_or_else(

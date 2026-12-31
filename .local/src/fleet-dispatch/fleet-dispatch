@@ -91,8 +91,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/row-facts.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/settle.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/hosts.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/adopt.sh"
@@ -123,7 +121,7 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "mem "* | "cpu-read "* | "restore --here") DISPATCH_WORKER_VERB=1; dispatch_constants_load ;;
+  "mem "* | "cpu-read "*) DISPATCH_WORKER_VERB=1; dispatch_constants_load ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
@@ -421,11 +419,6 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # time more (p50 15 s, p90 near 60 s), as a round launches them at once (start_items), so a kick ends well under it
 # (ar-5068).
 KICK_WAIT_S=${KICK_WAIT_S:-120}
-# The longest a reap waits for another to finish (cmd_reap); a reap takes seconds to minutes, so this
-# is the guard against a wedged holder, not a timing.
-REAP_WAIT_S=${REAP_WAIT_S:-300}
-# REAP_WATCH_WAIT_S (dispatch_constants.rs) is the longest a reap's close of a red watch item waits for the
-# Sentinel loop's lock (reap_close_ok); once one close found it busy, the rest of the reap's closes take it only if it is free.
 # The oldest a holder of the pass lock may be before a pass that finds it taken reads dispatch as wedged
 # (pass.rs pass_lock_busy): it fails and emits dispatch-blind, where a NOOP read green while one wedged holder blinded
 # dispatch for hours (ar-10011). Over twice the p99 and above the longest kick seen, so a slow kick never reads wedged.

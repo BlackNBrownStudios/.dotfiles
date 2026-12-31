@@ -56,7 +56,7 @@ load 'fleet_dispatch_reap_pr'
 @test "reap: a headless run's red PR parked in review on its replay gets a fix-ci owner and the replay closes; a live pane with no replay mark, or a report with no PR, keeps it" {
   pr_item OPEN
   printf '%s\n' '{"harnesses": {"paid": {"launcher": "opencode", "sandbox": "pub"}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
   stub agent-panel 'exit 0'
   sed -i 's/^agent: claude/agent: paid/' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
@@ -156,7 +156,7 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial 'fix-ci try 1 of 2'
   assert_output --partial 'run agent-queue move fix-crash review'
   refute_output --partial 'Run agent-land in the foreground'
-  echo '{"harnesses": {"opencode": {"headless": true}}}' > "$SANDBOX/h.json"; HARNESSES=$SANDBOX/h.json
+  echo '{"harnesses": {"opencode": {"headless": true}}}' > "$SANDBOX/h.json"; export DISPATCH_HARNESSES=$SANDBOX/h.json; HARNESSES=$DISPATCH_HARNESSES
   run item_brief "$(agent-queue show fix-crash --json)" opencode
   assert_line --index 0 'Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR o/game#12.'
   # the fix session pushed and it is red again: the second try

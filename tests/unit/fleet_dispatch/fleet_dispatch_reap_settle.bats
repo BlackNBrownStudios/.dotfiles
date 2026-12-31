@@ -106,7 +106,7 @@ exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
 @test "reap never moves a headless harness's item out of review on a stale ask from its lane" {
   project game beta "$SANDBOX/repos/game"
   jq -n '{harnesses: {agy: {launcher: "agy", headless: true, timeout_min: 30, models: {flash: "flash"}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   started_item t lab:game-agent-1 run '' human review
   sed -i 's/^agent: claude$/agent: agy/' "$AGENT_QUEUE_DIR"/review/*-t.md
   printf 'game-agent-%s\n' 1 > "$NOTES_FIXTURE/tmux.sessions.lab"

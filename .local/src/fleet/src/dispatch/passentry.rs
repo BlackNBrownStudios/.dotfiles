@@ -1,5 +1,5 @@
 //! The entry's pass verbs, native (P238c of the switch-over, P295): fleet-dispatch's head runs its lease and forge
-//! checks, then hands `run`, `kick`, `fill`, `headroom`, `route-settle` and `trainee-pool` to these ops with the
+//! checks, then hands `run`, `kick`, `fill`, `headroom` and `trainee-pool` to these ops with the
 //! settings it set (lib/core.sh `pass_store`). `entry-run` is lib/core.sh main's run arm: cmd_run, then the tail
 //! under the pass's lock (exits_pass, the adopt, the judge, the snapshots). A TERM the unit's RuntimeMaxSec sends
 //! ends the pass at its next step mark and records how far it got (pass_stopped). P239 builds the Pass itself.
@@ -10,7 +10,6 @@
 //!   entry-kick <settings>                  cmd_kick and its room line.
 //!   entry-fill <settings> -- <words>       cmd_fill.
 //!   entry-headroom <settings> --kept-min M -- <words>   the headroom readout (headroom.rs headroom).
-//!   entry-route-settle -- <words>          route_settle, the words its suffix.
 //!   entry-trainee-pool <settings> -- <words>  what the trainee floor draws from (trainee_pool.rs).
 //!
 //! <settings> are the reap's (reaploop.rs SETTINGS) and the rest of the head's: --state-file (FLEET_STATE_FILE),
@@ -62,13 +61,6 @@ pub(crate) const OPS: &Ops = &[
         restorepull::cmd_fill(&mut entry_pass(c)?, &words(c))
     }),
     ("entry-headroom", HEADROOM_FLAGS, usize::MAX, headroom_op),
-    ("entry-route-settle", &[], usize::MAX, |c| {
-        let mut pass = Pass {
-            dir: sys::dir(),
-            ..Pass::default()
-        };
-        pass::route_settle(&mut pass, &format!(" {}", c.words.join(" ")))
-    }),
     (
         "entry-trainee-pool",
         ENTRY_FLAGS,

@@ -8,7 +8,6 @@
 //! the bash. Two seams wait on other parts: `load_gates` (P231) fills `Pass::gates_out` and `gate_st`, and the machine
 //! table a start places on (`place_frame`, P237's host maps) is empty here, so a resume starts on this machine.
 
-use super::op::Ops;
 use super::restore::{newest_owner, panes_dir, restore_defer_op, restore_page_op};
 use super::switch::{load_gates, Pass};
 use super::sys::{last_line, logline, own_tool, queue_read, show, TOOL};
@@ -38,17 +37,6 @@ const MUTE: Opt = Opt {
     env: &[],
 };
 
-/// `fleet-dispatch pull-after` and `restore` run as store ops until the entry (P239) calls them in process: their words
-/// follow a `--`, and the pass state they read is a fresh one.
-pub(crate) const OPS: &Ops = &[
-    ("pull-after", &[], usize::MAX, |c| {
-        cmd_pull_after(&mut Pass::default(), &words(c))
-    }),
-    ("restore", &[], usize::MAX, |c| {
-        cmd_restore(&mut Pass::default(), &words(c))
-    }),
-];
-
 pub(super) fn words(c: &Call) -> Vec<&str> {
     c.words.iter().map(String::as_str).collect()
 }
@@ -70,8 +58,8 @@ pub(super) fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::
     )
 }
 
-/// lib/row-facts.sh:47 `walk_env`: the day a walk and judged_keys read, `DISPATCH_TODAY`. The conf's tuning the bash
-/// exported is no env a child needs: the store ops read it from the conf (dispatch_conf.rs). Answers the day, for a child's env.
+/// lib/row-facts.sh:47 `walk_env`: the day a walk and judged_keys read, `DISPATCH_TODAY`, for a child's env. The rest
+/// of what the bash exported the entry's head sets in this process (entry.rs head), so a child inherits it.
 pub fn walk_env(_pass: &mut Pass) -> Result<String, String> {
     Ok(crate::env_set("DISPATCH_TODAY").unwrap_or_else(crate::clock::today))
 }

@@ -357,8 +357,7 @@ main() {
   case "${1:-}" in
     run) dispatch_store entry-run-args -- "${@:2}" || { local rc=$?; [ "$rc" = 3 ] && { usage; return 0; }; [ "$rc" = 2 ] && usage 19 >&2; return "$rc"; }; lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    # reap off the holder runs there (holder_hop), never twice: a deploy step on the tools host failed on it (after-deploy-7260).
-    reap) lease_guard "$1" || { [ $? = 1 ] && [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 1; holder_hop "$@"; return; }; forge_ready || return 1 ;; start | fill | pull-after) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    start | fill) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run) shift; pass_store entry-run -- "$@" ;;   # cmd_run and main's tail (passentry.rs run_op)
@@ -366,14 +365,10 @@ main() {
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; pass_store entry-fill -- "$@" ;;
-    pull-after) shift; dispatch_store pull-after -- "$@" ;;   # restorepull.rs
-    route-settle) shift; dispatch_store entry-route-settle -- "$@" ;;   # routerows.rs's settle move (pass.rs route_settle)
-    reap) cmd_reap ;;
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     start) shift; start_session "$@" ;;
-    restore) shift; dispatch_store restore -- "$@" ;;   # restorepull.rs
     headroom) shift; pass_store entry-headroom --kept-min "$DISPATCH_KEPT_MIN" -- "$@" ;;
     trainee-pool) shift; pass_store entry-trainee-pool -- "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;

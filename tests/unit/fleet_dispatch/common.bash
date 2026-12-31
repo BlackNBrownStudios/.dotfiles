@@ -214,12 +214,14 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
 }
 
-# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs, routerows.rs, judging.rs), by the name a case calls: each
-# runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported.
+# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs, routerows.rs, judging.rs, entry.rs), by the name a case calls:
+# each runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported (the map as DISPATCH_HARNESSES).
 dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
 cmd_promote() { "$REPO_ROOT/.local/bin/fleet-dispatch" promote "$@"; }
 cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
 cmd_route() { "$REPO_ROOT/.local/bin/fleet-dispatch" route "$@"; }
+cmd_reap() { "$REPO_ROOT/.local/bin/fleet-dispatch" reap "$@"; }
+cmd_pull_after() { "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after "$@"; }
 # latest_verdicts -> the verdict in force on each row, a JSON line each (records.rs, the `verdicts` read).
 latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
 # policy_sig -> the sig a verdict made now carries; judge <rows> -- the judge's calls for those rows (judging.rs).
@@ -1036,7 +1038,7 @@ codex_end_item() {
   cp "$REPO_ROOT/.local/lib/codex-rollout.jq" "$HOME/.local/lib/codex-rollout.jq"
   CODEX_SESSIONS="$HOME/.codex/sessions"; CODEX_ROLLOUT_JQ="$HOME/.local/lib/codex-rollout.jq"
   jq -n '{harnesses: {codex: {source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   # bounded: a test fixture value
   jq -cn --argjson e "$2" --arg first "$(date -u -d @1794200000 +%FT%T.000Z)" --arg last "$(date -u -d "@$((1794200000 + ${3:-60}))" +%FT%T.000Z)" \
     '{timestamp: $first, type: "event_msg", payload: {type: "task_started"}},
@@ -1069,7 +1071,7 @@ oc_session() {
 oc_end_item() {
   oc_session "$@"
   jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", max_tier: 1, headless: true, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   project game beta "$SANDBOX/repos/game"
   started_item oc lab:game-agent-1 run
