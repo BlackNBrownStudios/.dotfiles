@@ -190,14 +190,17 @@ fn chat(input: &str) -> (i32, String) {
     reply(&code, resp.trim_end_matches('\n'), &key)
 }
 
+/// The refusal for route `route` setting no base URL.
+fn refusal_no_base_url(route: &str) -> String {
+    format!("agentctl-run: raw: route '{route}' set no LLM_BASE_URL")
+}
+
 /// The route's base URL, its key and the request body, or the exit a refusal takes.
 fn request(input: &str) -> Result<(String, String, String), i32> {
     let base = fleet_base::var("LLM_BASE_URL");
     if base.is_empty() {
-        eprintln!(
-            "agentctl-run: raw: route '{}' set no LLM_BASE_URL",
-            fleet_base::var("ROUTE_NAME")
-        );
+        // Route::apply leaves the resolved route name in ROUTE_NAME.
+        eprintln!("{}", refusal_no_base_url(&fleet_base::var("ROUTE_NAME")));
         return Err(69);
     }
     let key = fleet_base::var("LLM_API_KEY");
@@ -343,6 +346,12 @@ mod tests {
             std::fs::read_to_string(dir.0.join("body")).unwrap(),
             "secret"
         );
+    }
+
+    #[test]
+    fn the_no_base_url_refusal_names_the_route() {
+        let m = refusal_no_base_url("no-url-route");
+        assert!(m.contains("route 'no-url-route'"), "{m}");
     }
 
     #[test]
