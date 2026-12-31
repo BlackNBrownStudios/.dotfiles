@@ -231,6 +231,17 @@ load 'main'
   start ', "origin": "run"' --resume "$sid"
   assert_success
   assert_line --index 0 --partial "${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus"
+  # A dispatch.OPUS_MODEL window moves the Opus pin alone; past its end a start is back on the conf line (ar-5419).
+  local now; now=$(date +%s)
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  printf 'dispatch.OPUS_MODEL|claude-opus-5-6|%s|%s|test\n' "$((now - 3600))" "$((now + 3600))" > "$SETTINGS_OVERRIDES"
+  start ''
+  assert_success
+  assert_line --index 0 --partial "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-6 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
+  printf 'dispatch.OPUS_MODEL|claude-opus-5-6|%s|%s|test\n' "$((now - 7200))" "$((now - 3600))" > "$SETTINGS_OVERRIDES"
+  start ''
+  assert_success
+  assert_line --index 0 --partial "$PINNED_ENV"
   # Negative controls: the human's own conversation (no start gave its item an origin), and no conf line.
   start '' --resume "$sid"
   assert_success
