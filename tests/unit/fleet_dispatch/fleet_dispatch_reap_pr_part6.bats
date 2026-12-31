@@ -185,15 +185,17 @@ load 'fleet_dispatch_reap_pr'
   assert_output 1
 }
 
-# The validation of #5882: a reap started a unit for every green PR, past the dispatch hold and the load pace, and
-# agent-land's overlay_gate runs bats here, so a backlog of 11 green PRs ran 11 at once.
-@test "reap: a green PR's headless land waits, with no lander, under the dispatch hold, the load pace with no worker open, and the land units the load does not show yet" {
-  local h1=1111111111111111111111111111111111111111 it
+# The validation of #5882: a reap started a unit for every green PR, past the load pace, and agent-land's overlay_gate
+# runs bats here, so a backlog of 11 green PRs ran 11 at once. A dispatch hold stops new sessions only: a green PR's
+# land is finished work, so under one it lands; 36 green PRs sat with no lander under it (ar-13075).
+@test "reap: a green PR's headless land waits, with no lander, while this machine goes down, under the load pace with no worker open, and the land units the load does not show yet, and lands under a dispatch hold" {
+  local h1=1111111111111111111111111111111111111111 it host
+  host=$(hostname -s 2>/dev/null) || host=$(hostname)
   pr_item OPEN
   run cmd_reap
   echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   fix_ended "$h1" PASS
-  stub agent-hold '[ "$2" = dispatch ] && { echo "held: dispatch since 2026-12-16T09:00 by human: reboot"; exit 1; }; exit 0'
+  stub agent-hold '[ "$2" = "runners.'"$host"'" ] && { echo "held: runners.'"$host"' since 2026-12-16T09:00 by human: reboot"; exit 1; }; exit 0'
   run cmd_reap
   refute_output --partial 'fix-crash'
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: .*reboot" "$FLEET_DISPATCH_JOURNAL"
@@ -207,7 +209,8 @@ load 'fleet_dispatch_reap_pr'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   # A land unit this reap started holds a core the load does not show yet: settle_tree.rs land_started and load.rs
   # (their unit tests), since that count lives inside one native reap (ar-11873).
-  # NEGATIVE CONTROL: with every gate open the same reap starts it.
+  # NEGATIVE CONTROL: with this machine up and its load down the same reap starts it, the dispatch hold on.
+  stub agent-hold '[ "$2" = dispatch ] && { echo "held: dispatch since 2026-12-16T09:00 by human: queue backed up"; exit 1; }; exit 0'
   run cmd_reap
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
 }
