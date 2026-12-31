@@ -735,12 +735,12 @@ mod tests {
     /// are the store at `.1`; None reads as a store that could not be read.
     struct Fake(
         Vec<(&'static str, Result<String, String>)>,
-        Option<crate::boards::TestAsks>,
+        Option<agent_core::scratch::Scratch>,
     );
 
     /// A store with no asks in it.
-    fn no_asks() -> Option<crate::boards::TestAsks> {
-        Some(crate::boards::TestAsks::new("page", ""))
+    fn no_asks() -> Option<agent_core::scratch::Scratch> {
+        Some(crate::boards::test_asks("page", ""))
     }
 
     impl Runner for Fake {
@@ -792,7 +792,7 @@ mod tests {
                     Ok("Its title (6f296b73)\n  Time  1h".into()),
                 ),
             ],
-            Some(crate::boards::TestAsks::new("page", &asks)),
+            Some(crate::boards::test_asks("page", &asks)),
         )
     }
 

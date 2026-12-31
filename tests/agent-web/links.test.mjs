@@ -87,6 +87,48 @@ test("static/*.js builds no record link by hand: hub_core::links serves it", () 
   assert.ok(Object.values(ALLOW).every((a) => /^keeps: /.test(a.by)), "every entry says why it stays");
 });
 
+// A task drawn as plain text (plan why-cant-i-cliiick-lucky-kurzweil P4): a board row's id or a
+// queue item's slug written into the page as words, `${esc(r.id)}` or a fold's fact `["row",
+// i.row_id]`, outside an attribute. A task opens its page, `#projects/rows/<id or slug>`
+// (hub_core::links Kind::Row, task_page::read): the served link (tblLink(tblLinks(t, i).id, ..))
+// or hrefTo("row", key). The sites left are ids of something that is no task.
+const TASK = [
+  /(?<!=["'][^"'<>]*)\$\{\s*(?:esc|\w+Dash)\(\s*(?:\w+\??\.)+(?:id|slug|row_id|item|queue_item|waits_for)\s*\)\s*\}/g,
+  /\[\s*["'](?:row|slug|item|hold)["']\s*,\s*(?:\w+\??\.)+\w+\s*\]/g,
+];
+const TASK_ALLOW = {
+  "departments.js": { n: 1, by: "keeps: an outbound ledger item's own id beside its linked title, no row or slug" },
+  "task.js": { n: 1, by: "keeps: the task page's own id in its head" },
+  "waiting.js": { n: 1, by: "keeps: a parked ask's id beside its Unpark button" },
+};
+export const plainTasks = (text) => text.split("\n").flatMap((l, i) =>
+  /^\s*(\/\/|\/\*|\*\s|\*$)/.test(l) ? [] : TASK.flatMap((re) => Array.from(l.matchAll(re), () => i + 1)));
+
+test("the task sweep sees a plain row id, slug or row fact, and skips a link and an attribute", () => {
+  const src = [
+    "const a = (r) => `<td><code>${esc(r.id)}</code></td>`;",
+    "const b = (i) => `<b>${esc(i.slug)}</b>`;",
+    "const c = (i) => facts([[\"row\", i.row_id], [\"kind\", i.type]]);",
+    "const d = (r) => `<td>${bDash(r.id)}</td>`;",
+    "const e = (r, L) => `<td><code>${tblLink(L.id, r.id)}</code></td>`;",
+    "const f = (r) => `<tr data-epic=\"${esc(r.id)}\" id=\"sec-${esc(r.id)}\">`;",
+    "// `${esc(r.id)}` in a comment",
+    "const g = (i) => facts([[\"slug\", qTask(i.slug)]]);",
+  ].join("\n");
+  assert.deepEqual(plainTasks(src), [1, 2, 3, 4]);
+});
+
+test("static/*.js draws no task as plain text: it links to the task's page", () => {
+  const bad = [];
+  for (const f of files()) {
+    const lines = plainTasks(readFileSync(new URL(f, dir), "utf8"));
+    const want = TASK_ALLOW[f]?.n ?? 0;
+    if (lines.length !== want) bad.push(`${f}: ${lines.length} plain task id(s) at ${lines.join(",") || "-"}, ${want} allowed`);
+  }
+  assert.deepEqual(bad, [], 'link a row id or item slug: tblLink(served link, id) or tblLink(hrefTo("row", key), id)');
+  assert.ok(Object.values(TASK_ALLOW).every((a) => /^keeps: /.test(a.by)), "every entry says why it stays");
+});
+
 // ui.js `hrefTo` and `withQuery` as the page runs them: the empty-state words (TONE_WORD names
 // NO_DATA) through the end of withQuery, LINK_KINDS (hub_core::links written out) among them,
 // evaluated alone.

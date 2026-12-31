@@ -53,15 +53,7 @@ pub struct Progress {
     pub filed_weight_28d: u32,
 }
 
-/// The work standing before a targeted version ships, as notes-cli sums it (`TargetWork`
-/// there): the open version and every later one up to the target.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TargetWork {
-    pub open_weight: u32,
-    pub closed_weight_28d: u32,
-    pub filed_weight_28d: u32,
-}
+pub use agent_core::board_feed::{LastWindow, TargetWork};
 
 /// The open version's release window as notes-cli counts it against its `## Committed` snapshot
 /// (`window::OpenWindow` there): the sprint the card scores. `open` is the committed rows still
@@ -99,15 +91,6 @@ impl Window {
     pub fn open_weight(&self) -> u32 {
         self.open_weight.max(self.open)
     }
-}
-
-/// The last cut's window score, the `## Score` line of its `sprints/` file (`window::LastWindow`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LastWindow {
-    pub version: String,
-    #[serde(deserialize_with = "crate::display::read::note")]
-    pub line: Shown,
 }
 
 /// One row of `notes projects --stats --json`: the fields a card shows. agent-web keeps a read of
@@ -1162,7 +1145,7 @@ pub fn summary(c: &Card) -> Vec<String> {
     let window = match (&c.window, &c.last_window) {
         (Some(_), _) => format!("window {}", window_words(c)),
         (None, Some(l)) => {
-            let line = crate::text::cap(l.line.full(), LAST_CUT_CHARS);
+            let line = crate::text::cap(&l.line, LAST_CUT_CHARS);
             format!("{NO_WINDOW} (last {}: {line})", l.version)
         }
         (None, None) => NO_WINDOW.to_string(),

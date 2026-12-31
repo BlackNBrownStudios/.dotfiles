@@ -510,7 +510,7 @@ function pKnowledge(pg) {
   const asks = withQuery(hrefTo("tab", "home"), new URLSearchParams({ nq: `kind:ask project:${s.project}` }));
   html += secHead("p-space-work", "Open asks and queue", s.asks.length + s.queue.length) +
     `<div class="kb-card">${s.asks.length ? `<a href="${esc(asks)}">${s.asks.length} open ask${s.asks.length === 1 ? "" : "s"} on Home's Needs you</a>` : `<div class="muted">No open asks.</div>`}</div>` +
-    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${esc(i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
+    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${tblLink(hrefTo("row", i.slug), i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
   return html + errPanels(s.errors);
 }
 
@@ -908,6 +908,9 @@ $("projects").addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("a")) return; // a link (a project's name, a Coverage cell) navigates by itself
+  // A Ladder project's row opens its Stage page, a Coverage row its product (page.js data-key).
+  const row = e.target.closest("#p-lstages tr[data-key], #p-cov tr[data-key]");
+  if (row) { pGo(row.dataset.key, row.closest("#p-lstages") ? "stage" : "overview", ""); return; }
   const sys = e.target.closest("[data-psys]");
   if (sys) { pSys(sys.dataset.psys); return; }
   const o = e.target.closest("[data-open]");
@@ -919,8 +922,7 @@ function pSys(id) {
   pInner("deliverables");
 }
 // On the list a row's project opens, a deliverable's at Deliverables searched to its epic. On a
-// project's Deliverables an epic's row opens Rows filtered to that epic's rows (tag of/<epic>). A
-// Ladder row opens its project's Stage page (data-inner).
+// project's Deliverables an epic's row opens Rows filtered to that epic's rows (tag of/<epic>).
 function pOpenAt(o) {
   const epic = o.dataset.epic;
   if (pst.open && epic) {
@@ -929,9 +931,9 @@ function pOpenAt(o) {
     refreshBoard();
     return;
   }
-  pGo(o.dataset.open, epic ? "deliverables" : o.dataset.inner || "overview", epic ? tblSet("", { q: epic }, "d") : "");
+  pGo(o.dataset.open, epic ? "deliverables" : "overview", epic ? tblSet("", { q: epic }, "d") : "");
 }
-for (const id of ["p-deliv", "p-cards", "p-pane", "p-lstages", "p-cov"]) $(id).addEventListener("keydown", (e) => {
+for (const id of ["p-deliv", "p-cards", "p-pane"]) $(id).addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   if (e.target.matches?.("tr[data-open]")) pOpenAt(e.target);
   else if (e.target.matches?.("tr[data-psys]")) pSys(e.target.dataset.psys);

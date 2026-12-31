@@ -4,9 +4,9 @@
 
 load 'fleet_dispatch_run_holds'
 
-@test "fleet_first: a plain item goes to a worker that lists trainee, since workers fill first (ar-7338)" {
+@test "a plain item goes to a worker, since workers fill first (ar-7338)" {
   project game beta "$SANDBOX/repos/game"   # no board row: the queue item is the only one
-  worker '2.0 16 1 50' true '[trainee]'
+  worker '2.0 16 1 50' true
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success

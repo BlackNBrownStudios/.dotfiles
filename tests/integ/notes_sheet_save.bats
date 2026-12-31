@@ -10,7 +10,7 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  command -v nvim >/dev/null || skip "nvim not installed"
+  NVIM=$(command -v nvim) || skip "nvim not installed"
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   SPEC="$REPO_ROOT/.config/nvim/lua/kennethblack/plugins/markdown.lua"
   PLUGIN="$REPO_ROOT/.config/nvim/local-plugins/notes.nvim"
@@ -47,7 +47,8 @@ local n = vim.fn.search("ticked by hand")
 vim.api.nvim_buf_set_lines(0, n - 1, n, false, { "- [x] ticked by hand" })
 vim.cmd "silent write"
 EOF
-  PATH="$1" nvim --headless -u NONE -i NONE --cmd "set rtp^=$PLUGIN" \
+  # nvim by its full path: the negative control's PATH leaves out where the image installs it.
+  PATH="$1" "$NVIM" --headless -u NONE -i NONE --cmd "set rtp^=$PLUGIN" \
     -c "luafile $BATS_TEST_TMPDIR/t.lua" -c 'qa!' 2>&1
 }
 
