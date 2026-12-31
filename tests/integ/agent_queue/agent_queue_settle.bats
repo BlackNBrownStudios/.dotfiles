@@ -27,7 +27,17 @@ load 'common'
   assert_success
   run grep -- "-L default kill-session -t =game-agent-3" "$NOTES_FIXTURE/calls.log"
   assert_success
+  # An item with no host: ran wherever its starter did, so nothing is closed: returning two razer-laptop
+  # items from cachyos killed the same-named sessions there (2026-12-31, ar-13004).
+  "$AQ" add --project game --running --session lab:game-agent-6 --slug nohost "no host"
+  "$AQ" set nohost origin=run
+  run "$AQ" drop nohost --why "done another way"
+  assert_success
+  assert_output --partial "the item records no host:"
+  run grep -- "kill-session -t =game-agent-6" "$NOTES_FIXTURE/calls.log"
+  assert_failure
 }
+
 
 # 2026-11-24 22:45Z: dotfiles-agent-22 returned its own item, the return killed its session, and the
 # `add --after` it chained next never ran (ar-5293).
