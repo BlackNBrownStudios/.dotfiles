@@ -958,8 +958,9 @@ fn fact_lines(c: &Card, page: Option<&Page>, p: Palette, w: usize) -> Vec<Line<'
     let Some(pg) = page else {
         return out;
     };
-    if let Some(f) = &pg.flow_line {
-        out.extend(wrapped("  flow     ", f.full(), Default::default(), p, w));
+    if let Some(f) = &pg.flow {
+        let line = hub_core::epics::flow_line(f);
+        out.extend(wrapped("  flow     ", &line, Default::default(), p, w));
     }
     for (lead, band, opens) in [
         ("  releases ", &pg.releases, "R"),

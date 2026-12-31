@@ -265,7 +265,9 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' '- [/] fix crash'
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
-  agent-queue() { [ "$1 ${2-}" != 'show fix-crash' ] || echo show >> "$BATS_TEST_TMPDIR/shows"; command agent-queue "$@"; }
+  # The reap's queue reads are in process: a stubbed agent-queue (FLEET_TOOL_STUBS) counts them and runs the real one.
+  stub agent-queue '[ "$1 ${2-}" != "show fix-crash" ] || echo show >> "'"$BATS_TEST_TMPDIR"'/shows"
+exec "'"$REPO_ROOT"'/.local/bin/agent-queue" "$@"'
   run cmd_reap
   assert_success
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed

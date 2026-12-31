@@ -53,7 +53,7 @@ fn green_reap(
     Some(if start(&words) {
         format!("kick: a PR turned green, reap started in unit {UNIT} to land it")
     } else {
-        let _ = std::fs::write(marker, "");
+        agent_core::files::report_write(marker, std::fs::write(marker, ""));
         format!("kick: a PR turned green, but no reap started (unit {UNIT} runs already, or no user manager): the next kick tries again")
     })
 }

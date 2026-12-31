@@ -336,7 +336,7 @@ fn filter(plan: &Path, o: &Opts, rx: mpsc::Receiver<String>) -> Result<i32, Fail
             let floor = if last.is_empty() { &o.since } else { &last };
             if ts.as_str() > floor.as_str() {
                 last = ts.clone();
-                let _ = std::fs::write(cursor, format!("{ts}\n"));
+                let _ = std::fs::write(cursor, format!("{ts}\n")); // lossy: replays once
             }
         }
         let Some(hit) = hit else { continue };
@@ -371,7 +371,7 @@ fn log() -> PathBuf {
         .unwrap_or_else(|| agent_core::paths::home_state("notes/ingest.jsonl"))
 }
 
-/// store-sync feed_pulled writes it, local to this machine (the store's untracked .sync/).
+/// store-sync feed-pulled (store_sync::feed) writes it, local to this machine (the store's untracked .sync/).
 fn pulled() -> PathBuf {
     agent_core::paths::env_path("COORD_WATCH_PULLED")
         .unwrap_or_else(|| agent_core::store::root().join(".sync/pulled.jsonl"))
@@ -526,10 +526,8 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
     // The session's plan, kept past the watch's exit (the mark below goes with it), so the Stop
     // check can tell a ticked ledger from a missing watch. Coordinate step 6 removes it.
     if let Some(sid) = &sid {
-        let _ = std::fs::write(
-            state.join(format!("session-{sid}.plan")),
-            format!("{}\n", abs.display()),
-        );
+        let at = state.join(format!("session-{sid}.plan"));
+        agent_core::files::report_write(&at, std::fs::write(&at, format!("{}\n", abs.display())));
     }
     watchable(plan, &open)?;
     let _mark = arm(&state, sid.as_deref(), &abs);
@@ -584,7 +582,8 @@ fn arm(state: &Path, sid: Option<&str>, abs: &Path) -> Mark {
         return Mark(None);
     };
     let mark = state.join(format!("session-{sid}.pid"));
-    let _ = std::fs::write(&mark, format!("{} {}\n", std::process::id(), abs.display()));
+    let body = format!("{} {}\n", std::process::id(), abs.display());
+    agent_core::files::report_write(&mark, std::fs::write(&mark, body));
     Mark(Some(mark))
 }
 

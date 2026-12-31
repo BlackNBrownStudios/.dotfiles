@@ -66,7 +66,7 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", owner: "human
 
 # conf_keys <file>: the DISPATCH_* keys a conf sets, sorted; code_keys: fleet-dispatch's DISPATCH_CONF_KEYS
 conf_keys() { sed -n 's/^\(DISPATCH_[A-Z0-9_]*\)=.*/\1/p' "$1" | sort; }
-code_keys() { sed -n '/^DISPATCH_CONF_KEYS=(/,/^)/p' "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" | grep -oE 'DISPATCH_[A-Z0-9_]+' | grep -vx DISPATCH_CONF_KEYS | sort; }
+code_keys() { sed -n '/^const CONF_KEYS: /,/^];/p' "$REPO_ROOT/.local/src/fleet/src/dispatch/entry.rs" | grep -oE 'DISPATCH_[A-Z0-9_]+' | sort; }
 
 # age_sightings <minutes> -- every row sprint-stalled has seen unowned was first seen that long ago.
 age_sightings() {
@@ -82,6 +82,7 @@ pool_prom() {
   export CC_PROM_URL=http://prom.test
   stub curl 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/curl.log"
 case "$*" in
+  *component_status*) '"$(k3s_answer)"' ;;
   *github_pool_workflow*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\",\"repo\":\"game\"},\"value\":[0,\"3\"]}]}}" ;;
   *) if [ "$(cat "$NOTES_FIXTURE/busy")" -lt 7 ]; then r="{\"metric\":{\"pool\":\"unity\"},\"value\":[0,\"0.2\"]}"; else r=""; fi
      echo "{\"status\":\"success\",\"data\":{\"result\":[$r]}}" ;;

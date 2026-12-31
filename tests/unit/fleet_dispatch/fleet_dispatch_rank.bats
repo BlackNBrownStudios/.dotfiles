@@ -571,15 +571,14 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
     '{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"}' | dispatch_store rank-fields --today 2026-11-05; }
   cands=$(c urgent "$(fk 3 0 1)" 1 '#urgent' 0; c cleanup "$(fk 3 2 1)" 0 '#low' 3; c asked "$(fk 3 2 0)" 1 '#low #requested' 3
     c due "$(fk 1 1 1)" 1 '#high #due1105' 1; c lookalike "$(fk 3 1 1)" 1 '#requested-ish' 1)
-  run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
-  assert_output 'asked cleanup due urgent lookalike'
-  run jq -sr "$RANK_JQ"'rank[] | select(.key == "asked") | .why' <<<"$cands"
+  # The order is the binary's rank: suggest.rs a_requested_row_goes_first_then_cleanup_then_the_feed_rank (P239d).
+  run jq -r 'select(.key == "asked") | .why' <<<"$cands"
   assert_output 'requested, #low, beta'
-  run jq -sr "$RANK_JQ"'rank[] | select(.key == "due") | .why' <<<"$cands"
+  run jq -r 'select(.key == "due") | .why' <<<"$cands"
   assert_output 'due today, #high, beta'
-  run jq -sr "$RANK_JQ"'rank[] | select(.key == "lookalike") | .why' <<<"$cands"
+  run jq -r 'select(.key == "lookalike") | .why' <<<"$cands"
   assert_output '#high, beta'
-  run jq -sr "$RANK_JQ"'rank[] | select(.key == "cleanup") | .why' <<<"$cands"
+  run jq -r 'select(.key == "cleanup") | .why' <<<"$cands"
   assert_output --regexp '^cleanup, '
 }
 
@@ -623,7 +622,8 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   ranked game agent 'game high' "$(fk 3 1 1 2026-10-20)"
   run cmd_candidates
   assert_success
-  run jq -sr "$RANK_JQ"'rank[] | "\(.key): \(.why)"' <<<"$output"
+  # Each row's why; the order the binary ranks them in is suggest.rs's rank tests (P239d).
+  run jq -sr 'sort_by(.key)[] | "\(.key): \(.why)"' <<<"$output"
   assert_output "app due: due today, board, #normal, alpha
 app urgent: board, #urgent, alpha
 game high: board, #high, beta, 16d old
@@ -631,13 +631,7 @@ game high new: board, #high, beta, 1d old
 game low: board, #low, beta, 4d old"
 }
 
-@test "rank: at one feed rank, the order is worker, then stage; the row's own tags decide nothing" {
-  c() { jq -cn --arg k "$1" --argjson w "$2" --argjson pr "$3" --arg st "$4" \
-    '{key: $k, wrank: $w, prio: $pr, frank: 21000000, stage: $st, text: "- [ ] \($k)"}' | dispatch_store rank-fields --today 2026-11-05; }
-  cands=$(c alpha-urgent 1 0 alpha; c prod-high 1 1 prod; c beta-high 1 1 beta; c asked 0 2 alpha)
-  run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
-  assert_output 'asked prod-high beta-high alpha-urgent'
-}
+# P239d: "at one feed rank, the order is worker, then stage" is suggest.rs at_one_feed_rank_the_worker_orders_then_the_stage.
 
 @test "rank-fields --missing 1 ranks a row with no why and leaves one that has a why; a line that is no JSON fails the op" {
   run dispatch_store rank-fields --today 2026-11-05 --missing 1 <<<'{"text":"- [ ] a #due1105","stage":"beta","prio":1}
@@ -813,7 +807,7 @@ not json'
   # The judge calls the small row L and the large one S: the tags win.
   verdict game agent gm-1 dispatch L 1 one
   verdict game agent gm-2 dispatch S 1 two
-  run picks "$(VERDICTS=/dev/null cmd_candidates)" 2
+  run picks "$(all_open)" 2
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" gm-1
   run cmd_suggest --json
   assert_equal "$(jq -r 'select(.key == "gm-2") | .blocked | join("; ")' <<<"$output")" 'size/l: too big for a pick'

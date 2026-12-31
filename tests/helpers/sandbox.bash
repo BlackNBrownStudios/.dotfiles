@@ -64,8 +64,8 @@ export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN L
 export STORE_SYNC_FG=1
 unset AGENT_STORE_HOOK
 
-# The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct,
-# fleet-dispatch and token-expiry stop without it: every suite reads the public fixture copy, which
+# The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct
+# and fleet-dispatch stop without it: every suite reads the public fixture copy, which
 # settings_registry.bats keeps equal to the private file. Overrides and history default under HOME,
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
@@ -73,7 +73,7 @@ export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
 # without its pipeline and agent-land stops without its gates, so every suite reads the public fixture, which
 # flow_registry.bats and factory_definition.bats keep equal to the private file.
 export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
-unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
+unset SETTINGS_OVERRIDES SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the
 # human's dotfiles on hub. A test of routing itself writes its own.
@@ -261,7 +261,7 @@ sandbox_detach_env() {
 
   # The real registry, when a shell exports it, would beat the sandbox's $HOME and make
   # the resolver answer from this host's projects; a test that needs a map writes its own.
-  unset PROJECT_MAP_FILE
+  unset PROJECT_MAP_FILE AGENT_QUEUE_PROJECT_MAP
 
   # Detach from any inherited agentctl identity, for the same reason and with a worse
   # blast radius: rewriting $HOME is NOT enough to isolate agentctl state.
@@ -345,8 +345,10 @@ sandbox_detach_env() {
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
 
-# The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
-SANDBOX_REPO_BINS=(settings forge-pr fleet-host-run fleet-host-panel)
+# The repo's own bash bins every sandbox gets on PATH (sandbox_stubs says why). A Rust front never goes here: cp
+# copies the whole binary into each test's sandbox, and settings as one filled every full-suite shard's 1 GB /tmp
+# (run 52781732424, #7554); sandbox_stubs lays a front out by sandbox_split_tool, one hard-linked copy a run.
+SANDBOX_REPO_BINS=(forge-pr fleet-host-run fleet-host-panel)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
@@ -378,8 +380,10 @@ sandbox_stubs() {
   sandbox_split_tool agent-ask shared
   # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
   sandbox_split_tool ask-resume shared
-  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
+  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; the project registry verbs (`agent-core project`) are among them.
   sandbox_split_tool agent-core shared
+  # settings is a Rust front: the notes binary runs `settings get` by name (doctor's urgent bars), see above.
+  sandbox_split_tool settings shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
@@ -387,7 +391,6 @@ sandbox_stubs() {
   # And the panel palette, at ../src/tmux.
   [ -d "$SANDBOX/src" ] || mkdir -p "$SANDBOX/src"
   ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
   # The world resolver and the session closer are fleet fronts, found on PATH like agent-ask.
   sandbox_split_tool tmux-world shared

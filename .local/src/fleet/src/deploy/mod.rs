@@ -163,11 +163,7 @@ pub fn dirname(p: &str) -> String {
     }
 }
 
-/// `basename p`.
-pub fn basename(p: &str) -> String {
-    let t = p.trim_end_matches('/');
-    t.rsplit('/').next().unwrap_or(t).to_string()
-}
+pub use agent_core::names::basename;
 
 /// is_repo_root: `dir` is a checkout's toplevel, not a directory inside one.
 pub fn is_repo_root(dir: &str) -> bool {

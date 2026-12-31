@@ -30,6 +30,7 @@ pub fn gate(c: &Ctx, again: bool, left: u64, poll: u64, files: &str) -> Gate {
     let kept = again.then(|| std::fs::read_to_string(files).ok()).flatten();
     let changed = kept.map(Ok).unwrap_or_else(|| {
         c.files().inspect(|f| {
+            // lossy: a later read asks the forge again when the kept list is not there
             let _ = std::fs::write(files, f);
         })
     });

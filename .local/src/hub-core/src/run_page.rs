@@ -556,7 +556,7 @@ pub fn live_record(o: &Env, run: &Run) -> Result<Record, String> {
             }
         }
     }
-    // 30 a page, schedules-sync's JOBS_PAGE: GitHub 502s a 65-job attempt at 100 (ar-2940).
+    // 30 a page, schedules-sync's JOBS_PAGE: GitHub 502s a 65-job attempt at 100.
     let url = format!(
         "repos/{}/actions/runs/{}/attempts/{}/jobs?per_page=30",
         run.repo, run.id, run.attempt
