@@ -201,8 +201,7 @@
 #                                --by class splits each pairing by the task class on its outcome rows,
 #                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none),
 #                                each subagent run by its agent type and each runner's calls under its conf name,
-#                                --by lane by the model-lane lane its run logged under,
-#                                --by factory by the factory definition hash its last start ran on, or any of them together
+#                                --by lane by its run's model-lane lane, --by factory by its factory hash, or any together
 #   fleet-bench skills [--days N] [--json]
 #                                per skill, the queue items finished in the last N days (BENCH_QUEUE_DAYS)
 #                                whose sessions ran it, and how they turned out: landed rate, held
