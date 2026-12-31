@@ -36,7 +36,7 @@ alert_setup() {
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   watch alertmanager-fleet TRIP -25200 high
   # the probe's `page:` line (its trip's level, watch-companion-loop) is not an alert row, nor its
-  # `since:` lines (each row's firing start, alert_trip)
+  # `since:` lines (each row's firing start, live::alert_trip)
   local t=$((T0 - 25200))
   printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\nsince: %s ConvergenceDrift deskslim-1\nsince: %s ConvergenceDrift razer-laptop\nsince: %s HomelabCronJobFailed nas/bark-archive\nsince: %s TraderRunFailed trader-web walkforward\nsystems: ConvergenceDrift=deploy HomelabCronJobFailed=deploy,ci TraderRunFailed=Bad!\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' "$t" "$t" "$t" "$t" \
     > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"

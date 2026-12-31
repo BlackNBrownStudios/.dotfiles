@@ -56,9 +56,15 @@ pub fn initial_stage<'a>(def: &'a Factory, root: &'a Value) -> Result<&'a str, S
         .ok_or_else(|| "no factory entry rule takes the item".into())
 }
 
-/// Reserve the next run of the author's stage before handing it back to the queue.
-pub fn resume(root_slug: &str, def: &Factory, stage: &str) -> Result<(), String> {
-    stage::reserve(root_slug, def, stage)
+/// Reserve the next run of the author's stage before handing it back to the queue; `cause` is the
+/// move's `--cause` (a review's fail is `reject`).
+pub fn resume(
+    root_slug: &str,
+    def: &Factory,
+    stage: &str,
+    cause: Option<&str>,
+) -> Result<(), String> {
+    stage::reserve(root_slug, def, stage, cause)
 }
 
 /// `stage-finish ROOT STAGE OUTPUT [--pr REF --head SHA --why TEXT --facts JSON]`.
@@ -131,7 +137,7 @@ fn apply_next(
                     a.why
                 )],
             )?;
-            resume(root, def, &target)?;
+            resume(root, def, &target, None)?;
             Ok(format!("stage-finish: {root} resumes {target}"))
         }
         Next::Done if !a.pr.is_empty() => land_command(a, it),

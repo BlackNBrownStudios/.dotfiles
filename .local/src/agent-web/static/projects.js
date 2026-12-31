@@ -908,6 +908,9 @@ $("projects").addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("a")) return; // a link (a project's name, a Coverage cell) navigates by itself
+  // A Ladder project's row opens its Stage page, a Coverage row its product (page.js data-key).
+  const row = e.target.closest("#p-lstages tr[data-key], #p-cov tr[data-key]");
+  if (row) { pGo(row.dataset.key, row.closest("#p-lstages") ? "stage" : "overview", ""); return; }
   const sys = e.target.closest("[data-psys]");
   if (sys) { pSys(sys.dataset.psys); return; }
   const o = e.target.closest("[data-open]");
@@ -919,8 +922,7 @@ function pSys(id) {
   pInner("deliverables");
 }
 // On the list a row's project opens, a deliverable's at Deliverables searched to its epic. On a
-// project's Deliverables an epic's row opens Rows filtered to that epic's rows (tag of/<epic>). A
-// Ladder row opens its project's Stage page (data-inner).
+// project's Deliverables an epic's row opens Rows filtered to that epic's rows (tag of/<epic>).
 function pOpenAt(o) {
   const epic = o.dataset.epic;
   if (pst.open && epic) {
@@ -929,9 +931,9 @@ function pOpenAt(o) {
     refreshBoard();
     return;
   }
-  pGo(o.dataset.open, epic ? "deliverables" : o.dataset.inner || "overview", epic ? tblSet("", { q: epic }, "d") : "");
+  pGo(o.dataset.open, epic ? "deliverables" : "overview", epic ? tblSet("", { q: epic }, "d") : "");
 }
-for (const id of ["p-deliv", "p-cards", "p-pane", "p-lstages", "p-cov"]) $(id).addEventListener("keydown", (e) => {
+for (const id of ["p-deliv", "p-cards", "p-pane"]) $(id).addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   if (e.target.matches?.("tr[data-open]")) pOpenAt(e.target);
   else if (e.target.matches?.("tr[data-psys]")) pSys(e.target.dataset.psys);

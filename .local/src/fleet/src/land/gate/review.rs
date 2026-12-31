@@ -446,7 +446,12 @@ fn failed(
     let requeue = requeue && stage.is_some();
     if requeue {
         back = back.and_then(|()| {
-            crate::dispatch::stage_finish::resume(item, def, stage.unwrap_or_default())
+            crate::dispatch::stage_finish::resume(
+                item,
+                def,
+                stage.unwrap_or_default(),
+                Some("reject"),
+            )
         });
     }
     if let Err(e) = back {

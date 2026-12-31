@@ -120,7 +120,7 @@ fn stop(c: &Ctx, open: &[String], why: &str) -> Gate {
     die(format!("{} is open and {why}, which a full landing would close: land #{pr} --partial (agent-land {pr}{repo} --item {item} --partial), then {first} with the full flags (agent-land {n} --repo {of} --item {item}), any other listed first with --partial; if {first} is not {item}'s work, drop its \"Item: {item}\" line or its mention in the plan", open.join(" ")))
 }
 
-/// The item's own plan (the session plan one-shot writes, $PLAN_STORE/_live/<item>.md, and a --plan pointer stub) names
+/// The item's own plan (the session plan one-shot writes, <plans store>/_live/<item>.md, and a --plan pointer stub) names
 /// the PRs its work spans, and one still open on either forge refuses a full landing as an "Item:" line does, unless its
 /// body's first "Item:" line names another item (that one is another item's work the plan only mentions). Only a ref
 /// naming its repo counts: a bare #N is ambiguous across the repos one item spans, and the phase tick writes one from any

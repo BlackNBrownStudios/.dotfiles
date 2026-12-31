@@ -229,7 +229,7 @@ fn add_worker(
     let project = key_text(root, "project");
     let review = target == REVIEW;
     let tags = if review {
-        "validate".to_string()
+        review_tags(root).to_string()
     } else {
         format!("factory-stage:{target} factory-root:{}", a.slug)
     };
@@ -270,6 +270,15 @@ fn add_worker(
     Ok(())
 }
 
+/// The review's tags: it lands the author's PR, so it needs the workflow scope when the author's item did.
+fn review_tags(author: &Value) -> &'static str {
+    if super::pace::has_tag(author, "needs:workflow-scope") {
+        "validate needs:workflow-scope"
+    } else {
+        "validate"
+    }
+}
+
 pub fn record(slug: &str, pairs: &[&str]) -> Result<(), String> {
     let mut words = vec!["set", slug];
     words.extend_from_slice(pairs);
@@ -282,7 +291,7 @@ pub fn record(slug: &str, pairs: &[&str]) -> Result<(), String> {
 }
 
 /// A resume is another run too. Initial work existed before its first factory handoff.
-pub fn reserve(slug: &str, def: &Factory, target: &str) -> Result<(), String> {
+pub fn reserve(slug: &str, def: &Factory, target: &str, cause: Option<&str>) -> Result<(), String> {
     locked(|| {
         let root = show(slug).ok_or_else(|| format!("no queue item {slug}"))?;
         if key_text(&root, "state") == "queued" {
@@ -295,7 +304,9 @@ pub fn reserve(slug: &str, def: &Factory, target: &str) -> Result<(), String> {
         let root = show(slug).ok_or_else(|| format!("no queue item {slug}"))?;
         let n = super::stage_limit::next(slug, &root, def, target)?;
         record(slug, &[&format!("{key}={n}")])?;
-        let moved = call_ran(queue(&["move", slug, "queued"]));
+        let mut words = vec!["move", slug, "queued"];
+        words.extend(cause.into_iter().flat_map(|c| ["--cause", c]));
+        let moved = call_ran(queue(&words));
         if moved.ok() {
             Ok(())
         } else {
@@ -341,6 +352,18 @@ mod tests {
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_review_needs_the_workflow_scope_when_its_author_did() {
+        let of = |t: &str| {
+            review_tags(&fleet_base::json::parse(&format!(r#"{{"tags":"{t}"}}"#)).unwrap())
+        };
+        assert_eq!(
+            of("tier3 needs:workflow-scope"),
+            "validate needs:workflow-scope"
+        );
+        assert_eq!(of("tier3 needs:cluster"), "validate");
     }
 
     #[test]

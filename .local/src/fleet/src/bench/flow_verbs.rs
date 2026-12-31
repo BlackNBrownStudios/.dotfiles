@@ -72,8 +72,8 @@ fn run(r: Result<i32, i32>) -> i32 {
 
 fn waits_run(args: &[String]) -> Result<i32, i32> {
     let usage = "usage: fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]";
-    let mut repo = crate::var_or("BENCH_WAITS_REPO", "BlackNBrownStudios/.dotfiles");
-    let mut job = crate::var_or("BENCH_WAITS_JOB", "fast tier");
+    let mut repo = String::from("BlackNBrownStudios/.dotfiles");
+    let mut job = String::from("fast tier");
     let (mut from, mut to, mut json) = (None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {

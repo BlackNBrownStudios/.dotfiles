@@ -612,16 +612,16 @@ pub(crate) mod tests {
         s: &fleet_base::test_util::Scratch,
         wt: &std::path::Path,
     ) -> String {
-        use super::super::git::tests::sh;
+        use agent_core::git_fixture::git;
         let d = wt.to_str().unwrap();
         let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();
         let green = sha("HEAD");
-        sh(wt, &["commit", "-q", "--allow-empty", "-m", "feat: x (#7)"]);
+        git(wt, &["commit", "-q", "--allow-empty", "-m", "feat: x (#7)"]);
         let red = sha("HEAD");
-        sh(wt, &["push", "-q", "forgejo", "HEAD:master"]);
-        sh(wt, &["push", "-q", "origin", "HEAD:master"]);
-        sh(wt, &["fetch", "-q", "forgejo"]);
-        sh(wt, &["fetch", "-q", "origin"]);
+        git(wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(wt, &["push", "-q", "origin", "HEAD:master"]);
+        git(wt, &["fetch", "-q", "forgejo"]);
+        git(wt, &["fetch", "-q", "origin"]);
         // `schedules-sync runs` syncs the Forgejo repo only: the GitHub mirror is not in it (exit 3).
         let row = |id: u32, conclusion: &str, sha: &str| {
             format!(
