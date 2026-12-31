@@ -3,7 +3,7 @@
 #
 # forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
 # API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
-# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_pr_dir, project-name.sh.
+# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_pr_dir, agent-core on PATH.
 
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
@@ -237,12 +237,12 @@ so_gh_pr_files() {
 # A mapped checkout none of whose remotes has the ref's repo name prints nothing, so the ref is read
 # with gh -R: the map gives a project one checkout, and a sibling repo's ref read there got a
 # same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
-# may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
+# may differ from Forgejo's (so_pr_view). Needs agent-core on PATH.
 so_pr_dir() {
   local dir repo
-  [[ "$1" =~ ^([^/]+/)?[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
+  [[ "$1" =~ ^([^/]+/)?[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || agent-core project repo-path "$2"; return; }
   repo=${BASH_REMATCH[2],,}
-  dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[2]}" | jq -r '.[]')")
+  dir=$(agent-core project repo-path "$(agent-core project of-repos-json "${BASH_REMATCH[2]}" | jq -r '.[]')")
   [ -n "$dir" ] || return 0
   ! so_dir_repo "$dir" "$repo" || printf '%s\n' "$dir"
 }

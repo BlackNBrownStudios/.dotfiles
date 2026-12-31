@@ -14,11 +14,8 @@
 #   fetch <dir> <secs> [args...]           repo_fetch: one git fetch in its turn, on a failure its cause on stdout
 #   repo-remote <checkout> <owner/repo>    so_repo_remote: the remote of <checkout> that is that repo, exit 1 for none
 #   creds <command> [args...]              host_creds: one git command over this host's credentials
-# PROJECT_NAME_LIB names another project-name.sh (a test's).
 set -uo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/forge-pr.sh
 . "$HERE/../lib/forge-pr.sh"
 
