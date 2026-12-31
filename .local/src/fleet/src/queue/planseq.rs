@@ -19,29 +19,37 @@ pub fn declares_sequence(text: &str) -> bool {
         .any(|s| s.find(SEQUENCE_PHRASE).is_some_and(|i| !negated(&s[..i])))
 }
 
-/// Where a clause ends: a negation before one of these belongs to an earlier clause.
-const CLAUSE_BREAKS: [&str; 9] = [
-    ",", "\n", "(", ")", " - ", " so ", " and ", " but ", " then ",
-];
+/// Where a clause ends within a line: a negation before one of these belongs to an earlier clause.
+const CLAUSE_BREAKS: [&str; 8] = [",", "(", ")", " - ", " so ", " and ", " but ", " then "];
 
-/// How many words before the phrase a negation may sit and still govern it ("not the case that").
-const NEGATION_REACH: usize = 4;
-
-/// Whether a negation governs the phrase that follows `head`: one among the last few words of the
-/// phrase's own clause ("we do not require that each phase ..."), not one in an earlier clause ("Do
-/// not batch the work - each phase ...", a bullet above) or after the phrase ("..., not in parallel").
+/// Whether a negation governs the phrase that follows `head`: one anywhere in the phrase's own
+/// clause ("we do not think it is needed that each phase ...", wrapped lines included), not one in an
+/// earlier clause ("Do not batch the work - each phase ...", a bullet or paragraph above) or after
+/// the phrase ("..., not in parallel").
 fn negated(head: &str) -> bool {
     let from = CLAUSE_BREAKS
         .iter()
         .filter_map(|b| head.rfind(b).map(|i| i + b.len()))
+        .chain(std::iter::once(clause_line(head)))
         .max()
         .unwrap_or(0);
     head[from..]
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
-        .filter(|w| !w.is_empty())
-        .rev()
-        .take(NEGATION_REACH)
         .any(|w| matches!(w, "not" | "never") || w.ends_with("n't"))
+}
+
+/// Where the last line that starts a clause begins: a bullet, or the first line after a blank one.
+/// A lone line break is wrapped prose, so it continues the clause above.
+fn clause_line(head: &str) -> usize {
+    let (mut from, mut at, mut blank) = (0, 0, false);
+    for l in head.split_inclusive('\n') {
+        if blank || l.trim_start().starts_with(['-', '*', '+']) {
+            from = at;
+        }
+        blank = l.trim().is_empty();
+        at += l.len();
+    }
+    from
 }
 
 /// A lowercased Approach without its `Rejected:` values, cut by position as planrules::labelled
@@ -255,6 +263,12 @@ mod tests {
         )));
         assert!(!declares_sequence(&a(
             "It is not the case that each phase lands before the next."
+        )));
+        assert!(!declares_sequence(&a(
+            "We do not require\nthat each phase lands before the next."
+        )));
+        assert!(!declares_sequence(&a(
+            "We do not think it is necessary that each phase lands before the next."
         )));
         for s in [
             "We never overlap work so each phase lands before the next one starts.",
