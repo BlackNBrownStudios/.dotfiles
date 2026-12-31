@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace and underuse.
+# claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 
 bats_require_minimum_version 1.5.0
@@ -32,11 +32,9 @@ load 'common'
   touch -d '@1' "$XDG_CACHE_HOME/claude-acct/host-ws.failed"
   CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json
   [ "$(field codex .state <<<"$output")" = ok ]
-  # a name no row has is a fault, for usage-source and the underuse watch
+  # a name no row has is a fault for usage-source
   run --separate-stderr "$ACCT" usage-source nosuch
   assert_failure 3
-  CLAUDE_ACCT_HOST=razer run --separate-stderr "$ACCT" check underuse nosuch
-  assert_output 'not a paced source: nosuch'
   # the shipped file has razer-laptop ask the workstation for both agy rows
   run grep -cE '^agy(-3p)? .* host=cachyos-x8664-main( |$)' "$REPO_ROOT/.config/claude-acct/sources"
   assert_output 2

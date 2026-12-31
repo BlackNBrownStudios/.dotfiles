@@ -268,7 +268,7 @@ impl App {
         let m = if let Some(r) = inbox.filter(|_| arm.is_none() && (line.is_some() || on_inbox)) {
             Ok(queuetab::acts::inbox(r, line, &self.qv.approved))
         } else if let Some(i) = self.qv.selected(q, now) {
-            let acts = queuetab::acts::actions_of(&rail, i);
+            let acts = hub_core::flow::items::actions(&rail.actions, i);
             match arm {
                 Some(_) => queuetab::acts::cancel(i, &acts),
                 None => Ok(queuetab::acts::item(i, &acts)),
@@ -353,9 +353,9 @@ impl App {
     /// detail and goes to it. The page scrolls with PgUp/PgDn, space and g/G, and keeps
     /// the selected row in view while no detail is open.
     pub(super) fn sessions_key(&mut self, k: KeyEvent) -> bool {
-        let armed = |c: &Controls| c.confirm.is_some() || c.starting.is_some();
-        // Left/Right step the inner tabs from a list only: not while a query is typed, a confirm
-        // wants an account, or a session's detail or a runner's page is open.
+        let armed = |c: &Controls| c.menu.is_some();
+        // Left/Right step the inner tabs from a list only: not while a query is typed, the action
+        // menu is open, or a session's detail or a runner's page is open.
         let typing = self.controls.table.typing.is_some()
             || self.fleet_table.typing.is_some()
             || self.polls.lanes_table.typing.is_some();
@@ -383,12 +383,11 @@ impl App {
         match self.controls.key(k) {
             Ask::Pass => return false,
             Ask::Done => {}
-            Ask::Run(t, a, acct) => self.act(t, a, acct),
-            Ask::Start(name) => self.start_timer(name),
+            Ask::Run(label, name, args) => self.act(label, name, args),
         }
         self.read_page();
         // The detail draws under the whole table, so the view goes to it when it opens, changes
-        // row or a confirm is armed, and otherwise stays where the reader scrolled it.
+        // row or the action menu opens, and otherwise stays where the reader scrolled it.
         if self.controls.open {
             let now_armed = armed(&self.controls);
             if !was.0 || was.1 != self.controls.table.sel || (now_armed && !was.2) {
@@ -742,8 +741,8 @@ impl App {
         })
     }
 
-    /// Every card a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
-    /// read, then the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
+    /// The cards a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
+    /// read, with the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
     pub fn widget_cards(&self) -> Vec<hub_core::cards::Card> {
         let mut home = self.home_build();
         match &self.proposals {
@@ -755,7 +754,7 @@ impl App {
             hub_core::cards::main_red(&home),
         ];
         all.extend(self.grid_cards(&home, self.infra.as_ref()));
-        all
+        hub_core::cards::ordered(all)
     }
 
     /// On entering `t` and on `r`: what Home reads, and on the page that draws the cards every

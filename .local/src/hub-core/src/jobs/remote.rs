@@ -15,14 +15,6 @@ fn join(parts: &[&str]) -> String {
         .join(" ")
 }
 
-pub(super) fn conclusion_ok(c: &str) -> Option<bool> {
-    match c {
-        "success" => Some(true),
-        "failure" | "timed_out" | "startup_failure" => Some(false),
-        _ => None,
-    }
-}
-
 /// Local Unity gates running now. `runs.tsv` gets a gate only once it ends, so the running ones
 /// come from `cc:host_local_gate` (value: seconds running), as on the infra board.
 pub(super) fn gates(at: i64) -> Got {

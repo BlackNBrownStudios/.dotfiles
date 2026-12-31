@@ -99,9 +99,9 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     })
 }
 
-/// The three stores, each through the cache that already holds it, and the registry's actions
-/// when the rows are drawn (a count needs none). A board that cannot be read is an error the
-/// Tasks tab refuses on, and Flow serves the other sources' rows over `blank`, today's empty feed.
+/// The three stores, each through the cache that already holds it, and the registry's actions.
+/// A board that cannot be read is an error the Tasks tab refuses on, and Flow serves the other
+/// sources' rows over `blank`, today's empty feed.
 struct Got {
     feed: std::sync::Arc<Result<Feed, String>>,
     blank: Feed,
@@ -125,7 +125,7 @@ async fn actions() -> Result<BTreeMap<String, Vec<String>>, String> {
 }
 
 impl Got {
-    async fn read(s: &Shared, with_actions: bool) -> Got {
+    async fn read(s: &Shared) -> Got {
         let (feed, (items, items_err), inbox, cands) = tokio::join!(
             crate::board::kept(),
             s.queue.items(),
@@ -142,14 +142,10 @@ impl Got {
             errors.push(format!("candidates: {e}"));
             e
         });
-        let actions = if with_actions {
-            actions().await.unwrap_or_else(|e| {
-                errors.push(e);
-                Default::default()
-            })
-        } else {
+        let actions = actions().await.unwrap_or_else(|e| {
+            errors.push(e);
             Default::default()
-        };
+        });
         Got {
             feed,
             blank: Feed {
@@ -188,24 +184,23 @@ fn rows_of(r: &Read) -> Vec<Row> {
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
-    let got = Got::read(&s, true).await;
+    let got = Got::read(&s).await;
     if let Err(e) = got.feed.as_ref() {
         return Err(bad(StatusCode::BAD_GATEWAY, e.clone()));
     }
     Ok(Json(shown(&got.of(), &q)))
 }
 
-/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds, and the queue states' list totals (the inbox and backlog nodes read
-/// the kept board feed's two counts, done the shipped count).
+/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot and the stage
+/// registry with its holds (the inbox and backlog nodes read the kept board feed's two counts,
+/// done the shipped count).
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    // A queue node's count is its stage list's total (`tasks::counts`), the rows its table
-    // lists; done's, the inbox's and the backlog's are the bar's figures (shipped today, the feed's).
-    let (mut queue, verdict, counts, feed) = tokio::join!(
+    // A queue node's count is its stage list's total (`tasks::queue_counts`, in the Rail), the
+    // rows its table lists; done's, the inbox's and the backlog's are the bar's figures.
+    let (mut queue, verdict, feed) = tokio::join!(
         s.queue.queue(),
         crate::queue::verdict(),
-        counts(&s),
         crate::board::kept()
     );
     queue.verdict = Some(verdict);
@@ -216,14 +211,7 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
         // A queue stage with no count reads `-`, never another source's; done counts from the
         // queue, the inbox and the backlog from the board feed (`-` when it failed).
         let board = hub_core::flow::Board::of(feed.as_deref().ok().and_then(|f| f.as_ref().ok()));
-        let line = hub_core::flow::Rail::build_counted(
-            Some(&queue),
-            Some(&read),
-            board,
-            &stages,
-            now,
-            Some(&counts),
-        );
+        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), board, &stages, now);
         // The picked entry's figures, described once in hub-core (`flow::figures`) and drawn here by page.js.
         let figures: serde_json::Map<String, serde_json::Value> = line
             .walk()
@@ -243,15 +231,6 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
     .await
     .map(Json)
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
-}
-
-/// Each queue stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. Done,
-/// the inbox and the backlog are not here: their nodes read the shipped count and the board feed's
-/// two, the figures the bar, hub and tmux read.
-pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
-    let got = Got::read(s, false).await;
-    let r = got.of();
-    tasks::stage_counts(&rows_of(&r), &r.feed.day)
 }
 
 /// Flow's view keys for a stage's table: the inbox's and the backlog's sit under their own URL
@@ -314,7 +293,7 @@ fn staged(
         "stuck": stuck,
         "only": only,
         "needs_you": needs_you,
-        "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
+        "sel": sel_row.map(|x| detail(r, x, now)),
     });
     if stage == "inbox" {
         v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
@@ -456,6 +435,14 @@ fn paged(
     table::page(kept, table, page, per);
 }
 
+/// An item's opened view: its queue view and the rows it offers (`flow::items::actions`), which
+/// `queue.js` draws as they come.
+fn detail(r: &Read, x: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> Value {
+    let mut v = crate::queue::row_view(x, now);
+    v["actions"] = json!(items::actions(r.actions, x.item));
+    v
+}
+
 /// Each shown row as Flow draws it: the list's json plus `held` and `detail`, the record its opened
 /// view draws (the item's queue view, or the inbox line with its kept answer).
 fn rows_out(
@@ -471,7 +458,7 @@ fn rows_out(
             v["held"] = json!(t.held());
             let item = t.queue_item.as_deref().and_then(|s| by_slug.get(s));
             if let Some(&(_, x)) = item {
-                v["detail"] = crate::queue::row_view(x, now);
+                v["detail"] = detail(r, x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
                 if let Some(l) = lines.get(&(
@@ -536,7 +523,7 @@ pub async fn stage(
     let sessions = tokio::task::spawn_blocking(move || {
         hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp())
     });
-    let (got, recent, sessions) = tokio::join!(Got::read(&s, true), s.queue.recent(), sessions);
+    let (got, recent, sessions) = tokio::join!(Got::read(&s), s.queue.recent(), sessions);
     // The rows list today's items; a link may name one finished on an earlier day, which `sel`
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
@@ -648,6 +635,9 @@ mod tests {
             hash: None,
             says: None,
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }];
         let actions: BTreeMap<String, Vec<String>> =
             BTreeMap::from([("running".to_string(), vec!["interrupt".to_string()])]);
@@ -786,6 +776,9 @@ mod tests {
             hash: Some("h1".into()),
             says: Some(hub_core::display::Shown::note("file it")),
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 
@@ -859,7 +852,8 @@ mod tests {
         };
         let qrows = queue.rows(now);
         let inbox = [thought()];
-        let actions = BTreeMap::new();
+        let names = |n: &[&str]| n.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let actions = BTreeMap::from([("done".into(), names(&["item-reopen", "item-link"]))]);
         let r = Read {
             feed: &feed,
             items: &today,
@@ -906,6 +900,11 @@ mod tests {
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
         assert_eq!(items(&done), ["d1"], "done lists what closed today");
+        assert_eq!(
+            done["rows"][0]["detail"]["actions"],
+            json!(["item-link"]),
+            "the opened item offers what flow::items::actions keeps: no reopen on an ok close"
+        );
     }
 
     #[test]

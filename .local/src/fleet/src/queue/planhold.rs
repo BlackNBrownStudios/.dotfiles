@@ -18,6 +18,7 @@ use super::writers;
 use crate::ere::Ere;
 use crate::json::Value;
 use crate::plans;
+use std::collections::HashSet;
 use std::path::Path;
 
 pub(super) fn base(p: &str) -> String {
@@ -634,9 +635,9 @@ impl Run<'_> {
     }
 
     /// add_plan_narrow: each row row_split found split by the plan, or whose lines moved since it was filed,
-    /// gets the brief they built and its P label.
-    pub(super) fn narrow_rows(&mut self) -> R<()> {
-        let planf = self.planf.clone();
+    /// holds the phases they give it from here on; `rowfiled` keeps what it held before, which
+    /// [`Self::write_narrows`] and the split waiters read.
+    pub(super) fn narrow_rows(&mut self) {
         for (s, ph) in self.narrow.clone() {
             let Some(id) = self.rowof.get(&s).cloned() else {
                 continue;
@@ -647,6 +648,21 @@ impl Run<'_> {
                 .or_else(|| self.rowph.get(&id))
                 .cloned()
                 .unwrap_or_default();
+            self.rowfiled.insert(id.clone(), was);
+            self.rowph.insert(id, ph);
+        }
+    }
+
+    /// Each row [`Self::narrow_rows`] narrowed or moved gets the brief its lines built and its P label, once
+    /// the phases are filed and its waiters gated: the brief is what tells a later add the row was split.
+    /// A row in `keep` keeps its brief, so the next add sees the split again (ar-12634).
+    pub(super) fn write_narrows(&self, keep: &HashSet<String>) -> R<()> {
+        let planf = &self.planf;
+        for (s, ph) in &self.narrow {
+            let Some(id) = self.rowof.get(s) else {
+                continue;
+            };
+            let was = self.rowfiled.get(id).cloned().unwrap_or_default();
             let (was_and, ph_and) = (was.replace(' ', " and "), ph.replace(' ', " and "));
             let (verb, past, why) = if ph.split_whitespace().all(|p| word_in(&was, p)) {
                 ("narrow", "narrowed", "as the plan split them")
@@ -659,7 +675,11 @@ impl Run<'_> {
                 );
                 continue;
             }
-            let (proj, prof, lane) = self.row_where(&id);
+            if keep.contains(id) {
+                eprintln!("agent-queue: kept row {id} ({s}) at phases {was_and} of {planf}, whose rows outside the plan are not all gated on its parts: add the plan again to gate them and narrow it");
+                continue;
+            }
+            let (proj, prof, lane) = self.row_where(id);
             let proj = if proj.is_empty() {
                 "?".to_string()
             } else {
@@ -667,25 +687,22 @@ impl Run<'_> {
             };
             let brief = format!(
                 "--brief={}",
-                self.nbrief.get(&s).cloned().unwrap_or_default()
+                self.nbrief.get(s).cloned().unwrap_or_default()
             );
             let mut args: Vec<&str> = vec!["ptask", &proj];
             if lane == "agent" {
                 args.extend(["--owner", "agent"]);
             }
-            args.extend(["edit", &id, "--allow-unbriefed", &brief]);
+            args.extend(["edit", id, "--allow-unbriefed", &brief]);
             let (rc, out) = story::merged(self.n, &prof, &args);
             if rc != 0 {
                 return Err(addops::die(format!(
-                    "row {id} holds phases {was} of {planf}, which gives {s} phases {ph} now, and its brief was not {past}: {} (nothing was added)",
+                    "row {id} holds phases {was} of {planf}, which gives {s} phases {ph} now, and its brief was not {past}: {} (its phases are filed; add the plan again to {verb} it)",
                     story::last_line(&out)
                 )));
             }
-            self.rowph.insert(id.clone(), ph.clone());
-            self.retag_row(&id, &was, &ph, (&proj, &prof, &lane));
-            eprintln!(
-                "agent-queue: {past} row {id} ({s}) from phases {was_and} to {ph_and} of {planf}, {why}"
-            );
+            self.retag_row(id, &was, ph, (&proj, &prof, &lane));
+            eprintln!("agent-queue: {past} row {id} ({s}) from phases {was_and} to {ph_and} of {planf}, {why}");
         }
         Ok(())
     }

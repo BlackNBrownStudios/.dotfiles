@@ -361,35 +361,6 @@ fn check_pace_trips_on_unread_over_pace_and_a_pool_that_runs_out() {
 }
 
 #[test]
-fn check_underuse_finds_a_plan_that_loses_its_week_at_the_reset() {
-    let mut r = source("codex", "[]", true, "ok");
-    r.put("paced", Value::Bool(true));
-    r.put("week_used", Value::Num(20.5));
-    r.put("week_gone", Value::Num(80.0));
-    r.put("resets", Value::Num(NOW as f64 + 5.0 * 3600.0 + 60.0));
-    let want = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        check_underuse(std::slice::from_ref(&r), NOW, 12.0, 30.0, &[]),
-        (
-            "under-used near its reset: codex 20% used, 80% of its week gone, resets in 5h".into(),
-            1
-        )
-    );
-    assert_eq!(
-        check_underuse(std::slice::from_ref(&r), NOW, 4.0, 30.0, &[]),
-        ("no source under-used near its reset (1 sources)".into(), 0)
-    );
-    assert_eq!(
-        check_underuse(std::slice::from_ref(&r), NOW, 12.0, 30.0, &want(&["nope"])),
-        ("not a paced source: nope".into(), 1)
-    );
-    assert_eq!(
-        check_underuse(&[], NOW, 12.0, 30.0, &[]),
-        ("no sources read".into(), 1)
-    );
-}
-
-#[test]
 fn cost_rounds_each_session_to_the_cent_and_skips_one_with_no_id() {
     let answer = r#"{"status":"success","data":{"result":[
         {"metric":{"session_id":"s1"},"value":[1,"1.239"]},
@@ -644,35 +615,6 @@ fn check_pace_trips_on_an_unread_source_even_muted_but_leaves_a_claude_unread_to
     let mut claude = v(&ok_row("alt", 2, ""));
     claude.put("state", Value::Str("unread".into()));
     assert_eq!(check_pace(&[muted, claude], NOW), ("unread: res".into(), 1));
-}
-
-#[test]
-fn check_underuse_judges_only_paced_sources_by_default() {
-    let under = |name: &str, kind: &str, paced: bool| {
-        let mut r = source(name, "[]", true, "ok");
-        r.put("kind", Value::Str(kind.into()));
-        r.put("paced", Value::Bool(paced));
-        r.put("week_used", Value::Num(10.0));
-        r.put("week_gone", Value::Num(85.0));
-        r.put("resets", Value::Num((NOW + 24 * 3600) as f64));
-        r
-    };
-    let rows = [
-        under("codex", "codex", true),
-        under("res", "litellm-key", false),
-    ];
-    assert_eq!(
-        check_underuse(&rows, NOW, 48.0, 30.0, &[]),
-        (
-            "under-used near its reset: codex 10% used, 85% of its week gone, resets in 24h".into(),
-            1
-        )
-    );
-    let want = ["res".to_string()];
-    assert_eq!(
-        check_underuse(&rows, NOW, 48.0, 30.0, &want),
-        ("not a paced source: res".into(), 1)
-    );
 }
 
 #[test]

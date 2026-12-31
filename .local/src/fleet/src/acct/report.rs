@@ -1,5 +1,5 @@
 //! The read-only reports of claude-acct (fleet-line, status, textfile, room, room-source,
-//! check-usage, check-pace, check-underuse, cost, model-ids and gateway-snapshot), each as the
+//! check-usage, check-pace, cost, model-ids and gateway-snapshot), each as the
 //! function from usage rows to its output that the bash report verbs' jq programs were. The
 //! rows are the usage model's (usage.rs); a reader of the world (the sources, Prometheus, the
 //! gateway, the files a report writes) stays with the caller, so every function here is pure but
@@ -621,71 +621,6 @@ pub fn check_pace(rows: &[Value], now: i64) -> (String, i32) {
         parts.push(format!("over pace: {}", over_pace.join(", ")));
     }
     (parts.join("; "), 1)
-}
-
-/// `check underuse`: the other side of pace. A plan source (Codex) whose week resets within `hours`
-/// with its use `gap` points or more under the week gone loses that use at the reset. `want` names
-/// the sources to judge (default every paced source); an unread one is `check pace`'s, and a name
-/// not in the sources is nothing read, never a quiet green.
-pub fn check_underuse(
-    rows: &[Value],
-    now: i64,
-    hours: f64,
-    gap: f64,
-    want: &[String],
-) -> (String, i32) {
-    let judged: Vec<&Value> = rows
-        .iter()
-        .filter(|r| {
-            !is_claude(r)
-                && r.at("paced").truthy()
-                && (want.is_empty() || want.contains(&r.at("name").text()))
-        })
-        .collect();
-    let missing: Vec<&String> = want
-        .iter()
-        .filter(|n| !judged.iter().any(|r| r.at("name").text() == **n))
-        .collect();
-    let under: Vec<String> = judged
-        .iter()
-        .filter(|r| {
-            let (used, gone, resets) = (r.at("week_used"), r.at("week_gone"), r.at("resets"));
-            !unread(r)
-                && !is_null(resets)
-                && !is_null(used)
-                && !is_null(gone)
-                && resets.f() - now as f64 <= hours * 3600.0
-                && gone.f() - used.f() >= gap
-        })
-        .map(|r| {
-            format!(
-                "{} {}% used, {}% of its week gone, resets in {}h",
-                r.at("name").text(),
-                floor(r.at("week_used")),
-                floor(r.at("week_gone")),
-                num(((r.at("resets").f() - now as f64) / 3600.0).floor())
-            )
-        })
-        .collect();
-    let list = |v: Vec<&String>| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
-    if !missing.is_empty() {
-        (format!("not a paced source: {}", list(missing)), 1)
-    } else if judged.is_empty() {
-        ("no sources read".into(), 1)
-    } else if !under.is_empty() {
-        (
-            format!("under-used near its reset: {}", under.join("; ")),
-            1,
-        )
-    } else {
-        (
-            format!(
-                "no source under-used near its reset ({} sources)",
-                judged.len()
-            ),
-            0,
-        )
-    }
 }
 
 /// `cost`: Prometheus's answer to `sum by (session_id) (increase(...))` as `{"<session id>":

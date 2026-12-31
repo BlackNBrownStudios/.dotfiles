@@ -157,6 +157,37 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --regexp '"action":"planned".*"id":"sc-2".*twin of open row sc-2'
 }
 
+@test "a line that leaves the Inbox while the model plans it is skipped, not refused, and the pass does not fail (ar-12303)" {
+  # 2026-12-30: an 18-minute pass met lines another writer had taken; `file` exited 1 and the unit failed.
+  sheet '' '- a brand kit for the studio\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
+  mv "$SANDBOX/bin/model-stub" "$SANDBOX/bin/model-stub-real"
+  printf '#!/usr/bin/env bash\nnotes ptask scratch inbox drop --why "taken by another writer" -- "brand kit" >/dev/null || exit 9\nexec model-stub-real "$@"\n' >"$SANDBOX/bin/model-stub"
+  chmod +x "$SANDBOX/bin/model-stub"
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'left the Inbox while it was planned, not filed: a brand kit for the studio'
+  assert_not_equal "$(cat "$HOME/.local/state/agentctl/inbox-plan/last-outcome" 2>/dev/null)" FAILED
+  run record
+  refute_output --partial '"action":"refused"'
+  refute_output --partial '"action":"planned"'
+}
+
+@test "a session's line that leaves the Inbox while the model refuses it as needs info is not refused or failed (ar-12303)" {
+  sheet '' '- the menu lags #from/ar-1\n'
+  leave 'the menu' agent
+  answer '{"goal": "", "checks": [], "refuse": "no fault named"}'
+  mv "$SANDBOX/bin/model-stub" "$SANDBOX/bin/model-stub-real"
+  printf '#!/usr/bin/env bash\nnotes ptask scratch inbox drop --why "taken by another writer" -- "the menu" >/dev/null || exit 9\nexec model-stub-real "$@"\n' >"$SANDBOX/bin/model-stub"
+  chmod +x "$SANDBOX/bin/model-stub"
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'left the Inbox while it was planned, not refused: the menu lags'
+  run record
+  refute_output --partial '"action":"refused"'
+}
+
 # gated <stderr>: a notes whose `file` exits 6 (the board held it) saying <stderr>.
 gated() {
   rm -f "$SANDBOX/bin/notes"
@@ -780,7 +811,7 @@ hold_stubs() {
   assert_output --regexp 'outcome=BLOCKED .*why: scratch: not held: .*already finished ok'
 }
 
-# --backfill (README "The brief"): the feed's unbriefed agent rows get only their missing brief keys.
+# --backfill (notes-cli docs/board.md, "The brief"): the feed's unbriefed agent rows get only their missing brief keys.
 @test "--backfill briefs only the unbriefed agent rows, writes only the missing keys, and keeps the words" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}'
   agent_sheet '- [ ] fix(ui): the menu flickers #low <!-- id:sc-1 -->\n- [ ] fix(ui): half a brief #low <!-- id:sc-2 -->\n  goal: the menu stays put\n  ctx: MenuStack.push\n- [ ] fix(ui): briefed #low <!-- id:sc-3 -->\n  goal: g\n  check: c\n- [ ] epic(ui): the ui pass <!-- id:sc-4 -->\n- [ ] feat(ui): a #plan row #low #plan <!-- id:sc-5 -->\n'

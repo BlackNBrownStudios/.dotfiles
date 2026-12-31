@@ -4,7 +4,10 @@ description: >-
   ECONNRESET listing the artifacts redded a shard before any test ran (merge_group run 49479886951,
   ar-9753), so every download a job needs goes through here (ar-10352); tests/unit/artifact_download_action.bats
   fails a required actions/download-artifact step anywhere else. The retry has no continue-on-error, so
-  a download that fails twice still fails the job. An artifact drops the mode bits: the caller sets them.
+  a download that fails twice still fails the job. A download can also exit 0 short: fleet-bin came back
+  partial, day-log was missing and day_log.bats failed 127 (run 52890076763, job 163741047827, ar-12659). So
+  with manifest set, each try is checked against that sha256sum file inside the artifact, a short first try
+  takes the retry, and a short retry fails the job. An artifact drops the mode bits: the caller sets them.
 inputs:
   name:
     description: the artifact's name; empty with pattern set downloads every artifact the pattern matches
@@ -23,6 +26,11 @@ inputs:
     default: ${{ github.run_id }}
   github-token:
     description: a token that reads another run's artifacts; empty reads this run's
+    default: ''
+  manifest:
+    description: >-
+      a `sha256sum` file the uploader put in the artifact, relative to path; every file it names must be there
+      with its sum, and a missing manifest counts as short. Empty checks nothing
     default: ''
 runs:
   using: composite
@@ -44,7 +52,16 @@ runs:
         path: ${{ inputs.path }}
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
-    - if: steps.download.outcome == 'failure'
+    - id: check
+      if: inputs.manifest != '' && steps.download.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        DIR: ${{ inputs.path }}
+        MANIFEST: ${{ inputs.manifest }}
+      run: '"$GITHUB_ACTION_PATH/check.sh" warning "$DIR" "$MANIFEST"'
+    - id: retry
+      if: steps.download.outcome == 'failure' || steps.check.outcome == 'failure'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       with:
         name: ${{ inputs.name }}
@@ -53,3 +70,10 @@ runs:
         path: ${{ inputs.path }}
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
+    - id: recheck
+      if: inputs.manifest != '' && steps.retry.outcome == 'success'
+      shell: bash
+      env:
+        DIR: ${{ inputs.path }}
+        MANIFEST: ${{ inputs.manifest }}
+      run: '"$GITHUB_ACTION_PATH/check.sh" error "$DIR" "$MANIFEST"'

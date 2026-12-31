@@ -21,7 +21,7 @@ use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
 use super::routing::{agent, Pass, Router};
-use super::stack::stack_dir;
+use super::stack::{own_repo_stack, stack_dir};
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
 use crate::call::{emit, say, Call};
@@ -53,6 +53,8 @@ pub(super) struct Placer {
     scope: Box<dyn Fn() -> bool>,
     /// Whether this machine holds a checkout an open PR's worktree can be cut from.
     holds_pr: HoldsPr,
+    /// Whether the PR is provably of the checkout's own repo (stack.rs own_repo_stack).
+    own_repo: HoldsPr,
 }
 
 /// Why a machine (empty: this one) cannot push the item's change: it is tagged needs:workflow-scope
@@ -133,6 +135,7 @@ impl Placer {
             lease: Lease::load(),
             scope: Box::new(worker::workflow_scope_held),
             holds_pr: Box::new(|pr, project, dir| stack_dir(pr, project, dir).is_some()),
+            own_repo: Box::new(own_repo_stack),
             router,
             pass: Pass::load(),
             t,
@@ -160,9 +163,9 @@ impl Placer {
 
     /// The harness a start of the item runs, which a worker must run; none when only this machine
     /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok or
-    /// trainee-batch tag, a stack on an open PR (only a worktree here builds on it), a thread it
+    /// trainee-batch tag, a stack on an open PR of another repo (stacked_elsewhere), a thread it
     /// resumes here, or an item tied to a lease that this machine holds or no machine is known to.
-    /// A heavy item and a plan item go to a worker too.
+    /// A heavy item, a plan item and a stack on a PR of its own repo go to a worker too.
     pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
@@ -172,7 +175,7 @@ impl Placer {
         // A red stays here, unless another machine holds the lease it needs: its session found it
         // cannot fix the red here, and nowhere else may start it (ar-4554).
         if !tied && has_tag(it, "red")
-            || !key_text(it, "stacked_on").is_empty()
+            || self.stacked_elsewhere()
             || has_tag(it, "cloud-ok")
             || has_tag(it, "trainee-batch")
         {
@@ -195,6 +198,17 @@ impl Placer {
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     pub(super) fn own_checkout_why(&self) -> Option<String> {
         checkout_why(&self.it, &self.dir, &*self.holds_pr)
+    }
+
+    /// Whether the item is stacked on an open PR whose repo is not the checkout its project maps:
+    /// its worktree is cut in that repo's checkout here (stack.rs), which a worker's roster need not
+    /// list, so it starts here alone. A stack on a PR of its own repo goes to a worker like any item:
+    /// the worker's `wt new --base` fetches and cuts from the PR head. Why: every validate item was
+    /// held here, and with this machine's memory room at 0 they waited 1 to 2 hours while workers
+    /// started normal items (ar-11821).
+    pub(super) fn stacked_elsewhere(&self) -> bool {
+        let pr = stacked_pr(&self.it);
+        !pr.is_empty() && !(self.own_repo)(&pr, &project(&self.it), &self.dir)
     }
 
     pub(super) fn workflow_scope_why(&self, host: &str) -> Option<String> {
@@ -487,6 +501,14 @@ fn runnable(queue: Vec<Value>) -> Vec<Value> {
     queue.into_iter().filter(open).collect()
 }
 
+/// The PR of the item's `stacked_on` (`<item>=<pr>`), empty when it is not stacked.
+fn stacked_pr(it: &Value) -> String {
+    let on = key_text(it, "stacked_on");
+    on.split_once('=')
+        .map_or(on.as_str(), |(_, r)| r)
+        .to_string()
+}
+
 /// own_checkout_why for item `it` whose project maps checkout `dir`; `holds_pr` says whether a
 /// checkout here holds the open PR the item is stacked on.
 fn checkout_why(
@@ -500,12 +522,11 @@ fn checkout_why(
     if !Path::new(dir).is_dir() {
         return Some(format!("this machine has no checkout of {dir}"));
     }
-    let on = key_text(it, "stacked_on");
-    let pr = on.split_once('=').map_or(on.as_str(), |(_, r)| r);
-    if pr.is_empty() || holds_pr(pr, &project(it), dir) {
+    let pr = stacked_pr(it);
+    if pr.is_empty() || holds_pr(&pr, &project(it), dir) {
         return None;
     }
-    let (repo, n) = sys::split_ref(pr);
+    let (repo, n) = sys::split_ref(&pr);
     Some(format!(
         "this machine has no checkout of {repo}, whose open PR #{n} it is stacked on"
     ))
@@ -605,6 +626,7 @@ pub(super) mod tests {
             lanes: Box::new(|_| Value::Null),
             scope: Box::new(|| true),
             holds_pr: Box::new(|_, _, _| true),
+            own_repo: Box::new(|_, _, _| true),
         }
     }
 
@@ -635,7 +657,6 @@ pub(super) mod tests {
             r#"{"tags":"red"}"#,
             r#"{"tags":"cloud-ok"}"#,
             r#"{"tags":"trainee-batch"}"#,
-            r#"{"stacked_on":"x=o/r#1"}"#,
             r#"{"title":"kubectl get pods"}"#,
             r#"{"tags":"needs:cluster"}"#,
         ] {
@@ -652,6 +673,46 @@ pub(super) mod tests {
         let mut p = placer("{}");
         p.cached = cands(&[("codex", "sol", 0.0)]);
         assert_eq!(p.host_agent(), Some("codex".into()));
+    }
+
+    #[test]
+    fn a_stack_on_a_pr_of_its_own_repo_goes_to_a_worker_and_one_of_another_repo_stays_here() {
+        let stacked = |own: bool| {
+            let mut p = placer(r#"{"stacked_on":"x=o/r#1"}"#);
+            p.own_repo = Box::new(move |pr, _, dir| {
+                assert_eq!((pr, dir), ("o/r#1", "/r/dot"));
+                own
+            });
+            p.host_agent()
+        };
+        // Its own checkout provably holds the PR (ar-11821).
+        assert_eq!(stacked(true), Some("claude".into()));
+        // NEGATIVE CONTROL: another repo's PR, or one it cannot tell, keeps it on this machine.
+        assert_eq!(stacked(false), None);
+    }
+
+    #[test]
+    fn a_stacked_validate_starts_on_a_worker_when_this_machine_has_no_slot() {
+        // 2026-12-30: two ready reviews waited on the lease holder at load 5 (ar-12596). The
+        // worker's worktree is cut from the PR head: stack_base reads it, wt new --host forwards it
+        // as --base (tests/integ/worktree.bats, ar-11821).
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let mut p = placer(r#"{"stacked_on":"validate-x=o/r#1"}"#);
+        p.dir = dir.into();
+        for row in p.t.roster.iter_mut() {
+            row.put("repos", Value::Arr(vec![Value::Str(dir.into())]));
+        }
+        p.t.set("slot_full", ".", &format!("{dir}\n"));
+        p.t.set("room", "w2", "0 0 0 - its memory");
+        let agent = p.host_agent();
+        assert_eq!(agent.as_deref(), Some("claude"));
+        assert_eq!(p.place(agent.as_deref(), false).as_deref(), Some("w1"));
+        // NEGATIVE CONTROL: a stack on another repo's PR has this machine alone as taker, so its
+        // full slot holds it.
+        p.own_repo = Box::new(|_, _, _| false);
+        assert_eq!(p.host_agent(), None);
+        assert_eq!(p.takers(None, false), ["here"]);
+        assert_eq!(p.place(None, false), None);
     }
 
     #[test]
@@ -896,12 +957,15 @@ pub(super) mod tests {
         assert_eq!(fits(&plain, 99, "2"), free + 2);
         assert_eq!(fits(&plain, 3, "2"), 3);
         assert_eq!(fits(&plain, 0, "2"), 0);
-        // A stacked item starts here alone, so a worker's free unit is no start for it (ar-4935).
-        let stacked = vec![item(r#","stacked_on":"o/r#1""#); 4];
-        assert_eq!(fits(&stacked, 99, "0"), 0);
-        assert_eq!(fits(&stacked, 99, "1"), 1);
+        // An item that starts here alone gets no start from a worker's free unit (ar-4935).
+        let here = vec![item(r#","tags":"cloud-ok""#); 4];
+        assert_eq!(fits(&here, 99, "0"), 0);
+        assert_eq!(fits(&here, 99, "1"), 1);
+        // A stack on a PR of its own repo takes a worker's unit like any item (ar-11821).
+        let stacked = vec![item(r#","stacked_on":"o/r#1""#); free as usize + 4];
+        assert_eq!(fits(&stacked, 99, "0"), free);
         // A heavy item takes two units.
-        let heavy = vec![item(r#","weight":"heavy","stacked_on":"o/r#1""#); 4];
+        let heavy = vec![item(r#","weight":"heavy","tags":"cloud-ok""#); 4];
         assert_eq!(fits(&heavy, 99, "3"), 1);
     }
 
