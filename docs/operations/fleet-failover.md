@@ -59,7 +59,7 @@ No session is touched: a session needs no lease, and its Stop hook pushes to the
 The `fleet` lease does not need the workstation: it is pinned to razer-laptop, and the human can pin it to any lease-ready peer. The rest of what the workstation runs has no second home today, so it stops until the workstation is back (inventory 2026-12-05, plan `hc-1637-workstation-jobs-elsewhere`):
 
 - The `tools` lanes: no other machine passes `fleet-node tools`, so nobody takes the lease. `rg -l '^LEASE=tools' ~/.config/agentctl/agents/` lists them, and each conf's `LEASE=tools` comment says what it reads. The `lease: tools` Sentinel watches stop with them.
-- Provisioning: plays run from cachyos-rog when it is awake, otherwise nowhere (home-config `docs/ansible.md`, "Where plays run"). The in-cluster ansible-runner keeps its nightly check.
+- Provisioning: no other machine can run a play, so none runs (home-config `docs/ansible.md`, "Where plays run"). The in-cluster ansible-runner keeps its nightly check.
 - PXE: no host netboots, since `pxe-server.sh` serves from the workstation (home-config `infrastructure/pxe-server/`).
 - The `local (qwen3.5-9b)` model route: llama-server runs on the workstation GPU, and the route has no fallback, so its callers get an error instead of a cloud model.
 - Dictation: `parakeet-asr` and `whisper-asr` are user units on the workstation desk.

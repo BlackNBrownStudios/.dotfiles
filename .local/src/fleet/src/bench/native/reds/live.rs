@@ -379,7 +379,7 @@ pub fn triage_rows(now: i64, gone: &str, reds: Option<&triage::WatchReds>) -> St
     out
 }
 
-/// A triage pass's one read (`--read`, TRIAGE_LOG_READ, and its kept lines on stdin): Some(lines)
+/// A triage pass's one log read (triage/pass.rs makes it once and hands it on): Some(lines)
 /// to answer from, Some(None) when that read failed, None outside a pass.
 pub type Snap = Option<Option<String>>;
 

@@ -96,9 +96,6 @@ proof_outcome() {
   _proof_core outcome "$1" "$2" "${3:-}" || true
 }
 
-# proof_hold_end NAME - NAME's standing hold is over: NAME started work (a fleet-dispatch kick).
-proof_hold_end() { _proof_core hold-end "$1" || true; }
-
 # proof_start_args NAME - the arguments the start of runner NAME carried (`agentctl start NAME --
 # args`), one a line. Use: mapfile -t args < <(proof_start_args "$NAME").
 proof_start_args() { _proof_core start-args "$1" || true; }

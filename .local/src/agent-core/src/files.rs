@@ -1,12 +1,12 @@
 //! File writes the stores share, and the flock with a deadline they take.
 
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// A new empty directory under the temp dir, mode 0700, named `<prefix>.<pid>.<n>`.
 pub fn private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
@@ -180,7 +180,7 @@ pub fn flock(path: &Path) -> std::io::Result<File> {
 
 /// Flock `f` within `secs`. The flock blocks in a thread and this waits on its answer, so the
 /// timeout is the channel's, with no polling. A wait that runs out leaves that thread blocked
-/// until the process exits; the caller exits on Busy.
+/// until the process exits; the caller exits on Busy, or waits with [`flock_polled`] to go on (callers that go on after a timeout today: merge_proof, figure, hosts, park/sys).
 pub fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<File>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -196,9 +196,48 @@ pub fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<Fi
     }
 }
 
+/// How often [`flock_polled`] retries a held lock.
+const FLOCK_POLL: Duration = Duration::from_millis(50);
+
+/// Flock `f` within `secs` and leave no thread behind: for a caller that goes on after a timeout
+/// (a [`flock_within`] thread stays blocked and takes the lock later, briefly stalling the next locker). flock(2) has no
+/// timed form and nothing signals a release, so this retries a non-blocking lock every
+/// [`FLOCK_POLL`] until the deadline; the one loop, bounded by `secs`.
+pub fn flock_polled(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<File>> {
+    let deadline = Instant::now().checked_add(Duration::from_secs(secs));
+    loop {
+        let r = match mode {
+            Mode::Shared => f.try_lock_shared(),
+            Mode::Exclusive => f.try_lock(),
+        };
+        match r {
+            Ok(()) => return Ok(Some(f)),
+            Err(TryLockError::Error(e)) => return Err(e),
+            Err(TryLockError::WouldBlock) if deadline.is_some_and(|d| Instant::now() >= d) => {
+                return Ok(None)
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(FLOCK_POLL),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flock_polled_times_out_on_a_held_lock_and_takes_a_free_one() {
+        let dir = std::env::temp_dir().join(format!("flock-polled-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("l");
+        let held = flock(&path).unwrap();
+        let other = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        assert!(flock_polled(other, Mode::Exclusive, 0).unwrap().is_none());
+        drop(held);
+        let again = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        assert!(flock_polled(again, Mode::Exclusive, 0).unwrap().is_some());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn read_or_empty_is_empty_only_for_a_missing_file() {
