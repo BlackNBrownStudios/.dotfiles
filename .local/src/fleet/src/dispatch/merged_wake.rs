@@ -2,7 +2,7 @@
 //! recorded the merge. reap reads each review item's PRs every pass (partial.rs snap); the first read of a
 //! PR as MERGED writes one `pr-merged` chain event naming the item, its board row and the PR, which
 //! coord-watch passes (it matches on id, item and pr). The lander's own `merged` event comes only after its
-//! prove, go-live and store steps, or never when it died (2026-12-31: #7727 merged 03:53Z, hc-2466 sat in
+//! prove, go-live and store steps, or never when it died (#7727 merged 03:53Z, hc-2466 sat in
 //! review at 04:29Z, and the coordinator of #6928 waited 36 minutes on it, ar-12697).
 //!
 //! `pr-merged/<slug>` in the dispatch dir holds the refs already announced, so a pass says each merge once.
@@ -10,7 +10,7 @@
 use super::adopt::row_key;
 use super::sys;
 use crate::json::{self, Value};
-use crate::queue::itemevent::chain_event;
+use crate::queue::itemevent::chain_recorded;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -79,7 +79,8 @@ pub(super) fn announce(list: &str, lines: &[String]) {
     let due = pending(list, lines, &told);
     let _ = std::fs::create_dir_all(&dir);
     for m in &due {
-        chain_event(
+        // The mark follows a recorded event only: a refused or failed write is tried again next pass.
+        if !chain_recorded(
             "dispatch",
             "pr-merged",
             &m.project,
@@ -88,9 +89,11 @@ pub(super) fn announce(list: &str, lines: &[String]) {
                 ("--item", &m.slug),
                 ("--id", &m.row),
                 ("--pr", &m.pr),
-                ("--by", "fleet-dispatch"),
+                ("--by", sys::TOOL),
             ],
-        );
+        ) {
+            continue;
+        }
         let t = told.entry(m.slug.clone()).or_default();
         t.insert(m.pr.clone());
         let mut refs: Vec<&String> = t.iter().collect();
@@ -105,10 +108,8 @@ pub(super) fn announce(list: &str, lines: &[String]) {
         .filter(|it| it.str_at("state") == "review")
         .map(|it| it.str_at("slug").to_string())
         .collect();
-    if !held.is_empty() {
-        for slug in told.keys().filter(|s| !held.contains(*s)) {
-            let _ = std::fs::remove_file(dir.join(slug));
-        }
+    for slug in told.keys().filter(|s| !held.contains(*s)) {
+        let _ = std::fs::remove_file(dir.join(slug));
     }
 }
 
