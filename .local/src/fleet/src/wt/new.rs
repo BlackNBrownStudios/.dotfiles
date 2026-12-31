@@ -7,7 +7,7 @@
 //! (`WT_SELF_PID`), and it reads the globals cli sets: `WT_ROOT`, `WT_LOCK_DIR` and `WT_SERVER`. A
 //! pane runs the binary again as `wt _prepare`: a pane starts in the tmux server's environment.
 //!
-//! Network and checkout git calls run one at a time under `forge-pr creds` (origin-repo.sh's
+//! Network and checkout git calls run one at a time under `agent-core forge creds` (origin-repo.sh's
 //! host_creds, which keeps its one home in bash), so the credentials never reach the session's
 //! environment. A tree borrows the main checkout's crate builds with `deploy::stow::crate_borrow`.
 
@@ -63,11 +63,20 @@ pub(super) fn local_tool(rel: &str) -> String {
         .unwrap_or_else(|_| rel.rsplit('/').next().unwrap_or(rel).to_string())
 }
 
-/// `forge-pr creds <cmd...>`: one command over this host's credentials.
+/// `agent-core forge creds <cmd...>`: one command over this host's credentials
+/// ([`crate::forge_pr::creds_env`]).
 pub(super) fn creds(cmd: &[&str]) -> Command {
-    let mut c = Command::new(local_tool("bin/forge-pr"));
-    c.arg("creds").args(cmd).stdin(Stdio::null());
+    let mut c = Command::new(local_tool("bin/agent-core"));
+    c.args(["forge", "creds"]).args(cmd).stdin(Stdio::null());
     c
+}
+
+/// `agent-core forge fetch DIR SECS ARGS...` under [`creds`]: the one fetch (lock, retry, cause on stdout).
+pub(super) fn fetch_cmd(main: &str, secs: &str, args: &[&str]) -> Command {
+    let core = local_tool("bin/agent-core");
+    let mut cmd = vec![core.as_str(), "forge", "fetch", main, secs];
+    cmd.extend_from_slice(args);
+    creds(&cmd)
 }
 
 /// Send a command's stdout to stderr: this verb's stdout is the session name it prints.
@@ -398,7 +407,7 @@ pub fn prepare(main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
     true
 }
 
-/// The cause a failed `forge-pr creds repo_fetch` printed, as ` (<cause>)`, empty when it said none.
+/// The cause a failed `agent-core forge fetch` printed, as ` (<cause>)`, empty when it said none.
 pub(super) fn cause(r: std::io::Result<std::process::Output>) -> String {
     let cause = r
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -414,7 +423,7 @@ pub(super) fn cause(r: std::io::Result<std::process::Output>) -> String {
 /// a worktree, just off the last-known trunk.
 fn fetch(main: &str) {
     let remote = repo::trunk_remote(main);
-    match fleet_base::output(creds(&["repo_fetch", main, "0", &remote]).stderr(Stdio::inherit())) {
+    match fleet_base::output(fetch_cmd(main, "0", &[&remote]).stderr(Stdio::inherit())) {
         Ok(o) if o.status.success() => {}
         r => warn(&format!(
             "fetch failed{}; cutting off the local trunk",
