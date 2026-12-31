@@ -1,5 +1,7 @@
 //! The closes reap makes once an item's session is gone (plan P289 slice 1): an item whose PR merged or
-//! whose report stands closes done ok (reap_close_ok), a red one only once its watch reads OK; one whose
+//! whose report stands closes done ok (reap_close_ok), a red one only once its watch reads OK, and goes back to
+//! a session once its merged fix has not cleared the red in DISPATCH_ORPHAN_HOURS (red_retry); a red watch item in
+//! review with no PR closes in its own unit once its watch reads OK (no_pr_red); one whose
 //! PR closed unmerged fails, or is cancelled as done when it is an adopt item whose close cites a
 //! decision (settle_closed, adopt_close_decision). settle_item in lib/settle.sh calls them.
 //!
@@ -14,8 +16,9 @@ use super::mergeask::merge_ask_drop;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::startload::BUSY;
 use super::stats::REAP_BY;
-use super::stuck::reap_stuck;
+use super::stuck::{reap_stuck, stood};
 use super::sys::{self, forge_pr, logline, pr_dir};
+use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::kept::Call;
 use crate::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};
@@ -186,11 +189,18 @@ pub(super) fn reap_close_ok(
     if rc != EX_WATCH_OPEN {
         return (Shut::Not, None);
     }
-    still_red(slug, it, sess, st, what)
+    still_red(dir, slug, it, sess, st, what)
 }
 
 /// A close refused because the item is still red: it moves to review, noted, and reap_stuck's line for it.
-fn still_red(slug: &str, it: &Value, sess: &str, st: &str, what: &str) -> (Shut, Option<String>) {
+fn still_red(
+    dir: &Path,
+    slug: &str,
+    it: &Value,
+    sess: &str,
+    st: &str,
+    what: &str,
+) -> (Shut, Option<String>) {
     // A watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check).
     let still = match json_watch(it).filter(|w| !w.is_empty()) {
         Some(_) => "its watch still trips",
@@ -208,14 +218,140 @@ fn still_red(slug: &str, it: &Value, sess: &str, st: &str, what: &str) -> (Shut,
             ),
         );
     }
+    let title = format!("fix(red): {what} but red item {slug} is still red after {DISPATCH_ORPHAN_HOURS}h ({still}); fix what is still red or close the item failed");
+    if retry_due(dir, slug, it, st, &title) {
+        if let Some(line) = red_retry(dir, slug, it, what, still) {
+            return (Shut::Not, Some(line));
+        }
+    }
     let said = reap_stuck(
         slug,
         it,
         &format!("reaped {sess}: queue item {slug} in review: {what}, {still}"),
-        &format!("fix(red): {what} but red item {slug} is still red after {DISPATCH_ORPHAN_HOURS}h ({still}); fix what is still red or close the item failed"),
+        &title,
         true,
     );
     (Shut::Not, said)
+}
+
+/// red_retry: a red item whose merged fix reap has held in review DISPATCH_ORPHAN_HOURS with the red still there
+/// goes back to queued/ for a fresh session, stamped `red_retry: <pr> <merged>` (retry_of) so it goes once per merge:
+/// the fix did not hold, and that is work a session can do, where an ask sat unanswered (ar-6520 in review 19 days,
+/// ar-13024). A second hold on the same merge asks the human as before (reap_stuck). The stamp goes on before the
+/// move, so no start reads the requeued item without it: start_merged would hand its merged PR to agent-land again
+/// (red_retried). Its brief says the merged PR did not clear the red (brief.rs pr_line). None when the stamp or the
+/// move did not go (moved meanwhile): the hold goes on, the stamp put back. `dir` is the dispatch dir.
+fn red_retry(dir: &Path, slug: &str, it: &Value, what: &str, still: &str) -> Option<String> {
+    let set = |v: &str| sys::queue_quiet(sys::queue(&["set", slug, &format!("red_retry={v}")]));
+    if set(&retry_of(it)) != 0 {
+        return None;
+    }
+    if sys::queue_quiet(reap_move(&[slug, "queued", "--if", "review"])) != 0 {
+        set(&key_text(it, "red_retry"));
+        return None;
+    }
+    // The hold ends with the move, so a later hold on a new merge times from its own start.
+    let _ = std::fs::remove_file(dir.join("stuck").join(slug));
+    note_add(
+        slug,
+        it,
+        &format!("{what} but {still} after {DISPATCH_ORPHAN_HOURS}h, so the fix did not hold; requeued for a session to fix what is still red"),
+    );
+    logline(&format!(
+        "reap: queue item {slug} requeued: {what} but {still} after {DISPATCH_ORPHAN_HOURS}h"
+    ));
+    Some(format!(
+        "requeued queue item {slug} ({what}, {still} after {DISPATCH_ORPHAN_HOURS}h)"
+    ))
+}
+
+/// retry_due: a red item in review whose merged fix reap's watch hold (its stuck marker under `title` in `dir`) has
+/// held DISPATCH_ORPHAN_HOURS, not yet requeued for that merge (red_retry).
+fn retry_due(dir: &Path, slug: &str, it: &Value, st: &str, title: &str) -> bool {
+    st == "review"
+        && !key_text(it, "merged").is_empty()
+        && !red_retried(it)
+        && stood(dir, slug, title, DISPATCH_ORPHAN_HOURS)
+}
+
+/// The `red_retry:` stamp of the item's merged fix as it stands: its `pr:` and its `merged:`.
+fn retry_of(it: &Value) -> String {
+    format!("{} {}", key_text(it, "pr"), key_text(it, "merged"))
+}
+
+/// red_retried: reap requeued the item because the fix it records (`pr:` and `merged:`) did not clear its red. Its PR
+/// is merged but is not this run's work: start_merged starts it anyway, and its brief says to land a new fix. A PR a
+/// later run records changes `pr:`, so that one reads as its own again.
+pub(super) fn red_retried(it: &Value) -> bool {
+    !key_text(it, "merged").is_empty() && key_text(it, "red_retry") == retry_of(it)
+}
+
+/// The transient unit a no-PR red item's close runs in, one per item: systemd refuses a second start while one runs.
+const RED_CLOSE_UNIT: &str = "fleet-red-close-";
+
+/// no_pr_red: a red watch item in review with no PR and no report, its session gone (ar-13024: ar-10108 sat there
+/// 13 days with its watch reading OK). While the loop's own reading still trips (watch_close_held, no probe) it stays.
+/// Once it reads OK, its close (agent-queue move done --status ok, whose red-close-check rechecks the watch live and
+/// can pass 60 s with the Sentinel lock's wait) starts in the transient unit fleet-red-close-<slug>, so the reap never
+/// waits on that recheck; a close the recheck refuses leaves it in review for the next pass. Any other item: nothing.
+pub(super) fn no_pr_red(slug: &str, it: &Value) {
+    if let Some(w) = red_close_due(&redclose::Real, &sentinel_state(), it) {
+        start_red_close(slug, &w);
+    }
+}
+
+/// The watch of a red watch item whose close may start: the loop's reading under the Sentinel state dir `st` no
+/// longer holds it (watch_close_held: neither TRIP nor ERROR, or routed or quarantined). None for any other item.
+fn red_close_due(p: &dyn redclose::Progs, st: &Path, it: &Value) -> Option<String> {
+    let w = json_watch(it).filter(|w| !w.is_empty())?;
+    (!watch_close_held(p, st, &w, redclose::json_errored(it), "")).then_some(w)
+}
+
+/// start_red_close: the item's close, agent-queue move done --status ok --if review, in its own transient unit,
+/// which returns once it started and outlives the pass's oneshot cgroup, with this PATH and the reap's actor name.
+fn start_red_close(slug: &str, w: &str) {
+    let path = format!(
+        "--setenv=PATH={}",
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let unit = format!("--unit={RED_CLOSE_UNIT}{slug}");
+    let by = format!("--setenv=AGENT_QUEUE_BY={REAP_BY}");
+    // The close's red-close-check reads the state dir this pass judged it by.
+    let state = format!("--setenv=SENTINEL_STATE={}", sentinel_state().display());
+    let why = format!("reaped: its watch {w} reads OK, with no PR left to merge");
+    let words = [
+        "systemd-run",
+        "--user",
+        &unit,
+        "--collect",
+        "--quiet",
+        "--property=WorkingDirectory=/",
+        &path,
+        &by,
+        &state,
+        "--",
+        "agent-queue",
+        "move",
+        slug,
+        "done",
+        "--status",
+        "ok",
+        "--if",
+        "review",
+        "--why",
+        &why,
+    ];
+    // A start that fails (that close still running from an earlier pass, or no user manager) is said, and the next pass tries again.
+    let ran = run(&words, &Opt::silent());
+    if ran.ok() {
+        logline(&format!("reap: queue item {slug} in review with no PR: its watch {w} reads OK, so its close started in unit {RED_CLOSE_UNIT}{slug}"));
+    } else {
+        logline(&format!(
+            "reap: queue item {slug} in review with no PR: its watch {w} reads OK, but its close did not start in unit {RED_CLOSE_UNIT}{slug} (exit {}: {}); the next pass tries again",
+            ran.code,
+            ran.err.trim().replace('\n', "; ")
+        ));
+    }
 }
 
 /// The loop's own reading since reap's hold on the item began (its stuck marker's first epoch) still trips its watch.
@@ -796,6 +932,156 @@ mod tests {
         ));
         let watched = v(r#"{"tags":"red watch","title":"check(watch): queue-starved tripped"}"#);
         assert!(!held_for_watch(d, "t-rc-2", &watched));
+    }
+
+    /// Progs where triage routes no watch and the loop quarantines none.
+    struct NoRoutes;
+    impl redclose::Progs for NoRoutes {
+        fn on_path(&self, _: &str) -> bool {
+            true
+        }
+        fn run(&self, _: &str, _: &[&str], _: bool) -> (i32, String) {
+            (1, String::new())
+        }
+    }
+
+    #[test]
+    fn a_red_watch_item_with_no_pr_closes_once_its_loop_reading_leaves_trip() {
+        let scratch = Scratch::new("reapclose-nopr");
+        let st = &scratch.0;
+        let watched =
+            v(r#"{"tags":"red watch","title":"check(watch): spend tripped since 2026-11-20"}"#);
+        // the loop still reads TRIP: it stays in review, with no live recheck
+        write(&st.join("spend.state"), "TRIP\n");
+        assert_eq!(red_close_due(&NoRoutes, st, &watched), None);
+        write(&st.join("spend.state"), "ERROR\n");
+        assert_eq!(red_close_due(&NoRoutes, st, &watched), None);
+        // it reads OK: its close starts
+        write(&st.join("spend.state"), "OK\n");
+        assert_eq!(
+            red_close_due(&NoRoutes, st, &watched).as_deref(),
+            Some("spend")
+        );
+        // NEGATIVE CONTROL: an item with no watch never starts one
+        let plain = v(r#"{"tags":"red","title":"fix: y"}"#);
+        assert_eq!(red_close_due(&NoRoutes, st, &plain), None);
+    }
+
+    #[test]
+    fn the_close_of_a_red_item_with_no_pr_starts_in_its_own_unit_off_the_pass() {
+        let s = Script::new();
+        s.on("systemd-run", 0, "", "");
+        quiet(&s);
+        start_red_close("t-rc-1", "spend");
+        assert_eq!(
+            s.count("systemd-run --user --unit=fleet-red-close-t-rc-1 --collect --quiet"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("--setenv=AGENT_QUEUE_BY=fleet-dispatch-reap --setenv=SENTINEL_STATE="),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(s.count(" -- agent-queue move t-rc-1 done --status ok --if review --why reaped: its watch spend reads OK, with no PR left to merge"), 1, "{:?}", s.log());
+        assert_eq!(s.count("logger"), 1, "{:?}", s.log());
+        // the close runs in the unit, never in the pass
+        assert_eq!(
+            s.log()
+                .iter()
+                .filter(|l| l.starts_with("agent-queue"))
+                .count(),
+            0
+        );
+        drop(s);
+        // a start that fails (that close still running) is said, so a dead user manager never hides the item
+        let s = Script::new();
+        s.on(
+            "systemd-run",
+            1,
+            "",
+            "Unit fleet-red-close-t-rc-1.service already exists.",
+        );
+        quiet(&s);
+        start_red_close("t-rc-1", "spend");
+        assert_eq!(s.count("its close did not start in unit fleet-red-close-t-rc-1 (exit 1: Unit fleet-red-close-t-rc-1.service already exists.)"), 1, "{:?}", s.log());
+        assert_eq!(s.count("its close started"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_merged_red_item_still_red_past_its_hold_goes_back_to_a_session_once_per_merge() {
+        let scratch = Scratch::new("reapclose-retry");
+        let d = &scratch.0;
+        let it = v(
+            r#"{"slug":"t-rc-1","project":"game","tags":"red watch","title":"check(watch): t-rc-none tripped since 2026-11-20","pr":"o/game#12","merged":"abc"}"#,
+        );
+        let what = "PR o/game#12 merged";
+        let title = format!("fix(red): {what} but red item t-rc-1 is still red after {DISPATCH_ORPHAN_HOURS}h (its watch still trips); fix what is still red or close the item failed");
+        let mark = &d.join("stuck/t-rc-1");
+        let stale = fleet_base::clock::now() - (DISPATCH_ORPHAN_HOURS + 1) * 3600;
+        write(mark, &format!("{stale} 0\n{title}\n"));
+        let s = Script::new();
+        s.on(
+            "agent-queue move t-rc-1 done",
+            EX_WATCH_OPEN,
+            "",
+            "its watch still trips",
+        );
+        quiet(&s);
+        let (shut, said) = reap_close_ok(d, "t-rc-1", &it, "lab:s1", "review", what, "30");
+        assert!(matches!(shut, Shut::Not));
+        assert_eq!(
+            said.as_deref(),
+            Some(
+                "requeued queue item t-rc-1 (PR o/game#12 merged, its watch still trips after 72h)"
+            )
+        );
+        assert_eq!(
+            s.count("agent-queue move t-rc-1 queued --if review"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("agent-queue set t-rc-1 red_retry=o/game#12 abc"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        // stamped before the move, so no start reads it queued without the stamp
+        assert!(
+            s.span("red_retry=o/game#12 abc").0 < s.span("agent-queue move t-rc-1 queued").0,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(s.count("so the fix did not hold"), 1, "{:?}", s.log());
+        assert!(!mark.exists(), "the requeue left the hold's marker");
+        drop(s);
+        // the same item: due past its hold, and not inside it
+        write(mark, &format!("{stale} 0\n{title}\n"));
+        assert!(retry_due(d, "t-rc-1", &it, "review", &title));
+        // NEGATIVE CONTROL: requeued once for this merge, a hold that stood asks the human instead (reap_stuck)
+        let again = v(
+            r#"{"tags":"red watch","title":"check(watch): t-rc-none tripped","pr":"o/game#12","merged":"abc","red_retry":"o/game#12 abc"}"#,
+        );
+        assert!(!retry_due(d, "t-rc-1", &again, "review", &title));
+        // NEGATIVE CONTROL: a new merge after that retry is a new fix, due again once its own hold stood
+        let newer = v(
+            r#"{"tags":"red watch","title":"check(watch): t-rc-none tripped","pr":"o/game#12 o/game#13","merged":"abc def","red_retry":"o/game#12 abc"}"#,
+        );
+        assert!(retry_due(d, "t-rc-1", &newer, "review", &title));
+        // NEGATIVE CONTROL: no merge (a report close) never retries, and a running item is not held yet
+        let report =
+            v(r#"{"tags":"red watch","title":"check(watch): t-rc-none tripped","report":"r"}"#);
+        assert!(!retry_due(d, "t-rc-1", &report, "review", &title));
+        assert!(!retry_due(d, "t-rc-1", &it, "running", &title));
+        // NEGATIVE CONTROL: a hold inside DISPATCH_ORPHAN_HOURS waits, and one under another title starts anew
+        write(mark, &format!("{} 0\n{title}\n", fleet_base::clock::now()));
+        assert!(!retry_due(d, "t-rc-1", &it, "review", &title));
+        write(mark, &format!("{stale} 0\nchore(review): probe\n"));
+        assert!(!retry_due(d, "t-rc-1", &it, "review", &title));
     }
 
     #[test]
