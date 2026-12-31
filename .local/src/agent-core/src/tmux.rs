@@ -47,9 +47,27 @@ pub struct Pane {
 }
 
 /// The footer's mode as `Mode::mark` letters, `O` for the modes that ask nothing. tmux searches the
-/// screen itself (`C/r`), so reading every pane costs no capture. At most three spaces lead the
-/// line: a footer quoted in a tool's output sits deeper.
-const FOOTER_MODE: &str = "#{?#{C/r:^ ? ? ?⏸ plan mode on},P,}#{?#{C/r:^ ? ? ?⏸ manual mode on},M,}#{?#{C/r:^ ? ? ?⏵⏵ [a-z ]+ on},O,}"; // mechanism: Claude Code's own footer text
+/// screen itself (`C/r`, the first matching line's number), so reading every pane costs no capture.
+/// A match counts only in the pane's last `FOOTER_ROWS` lines: higher up it is a footer quoted in the
+/// conversation, and a real one below it then reads as none, never as the quote.
+fn footer_format() -> String {
+    // mechanism: Claude Code's own footer text
+    [
+        ("⏸ plan mode on", "P"),
+        ("⏸ manual mode on", "M"),
+        ("⏵⏵ [a-z ]+ on", "O"),
+    ]
+    .map(|(text, mark)| {
+        format!(
+            "#{{?#{{e|>:#{{C/r:^ ? ? ?{text}}},#{{e|-:#{{pane_height}},{FOOTER_ROWS}}}}},{mark},}}"
+        )
+    })
+    .concat()
+}
+
+/// mechanism: the footer's place in Claude Code's layout. measured: at most 3 lines above the last
+/// one in all 119 panes showing it, 2026-12-31.
+const FOOTER_ROWS: u32 = 5;
 
 fn footer_mode(marks: &str) -> Option<Mode> {
     match marks {
@@ -222,7 +240,7 @@ fn pane_format(now: u64, shepherd_home: (&str, &str)) -> String {
      #{&&:#{session_attached},#{window_active}}\t#{window_id}\t#{pane_title}\t\
      #{?@fav,fav ,}#{?@tag_important,important ,}#{?@tag_pinned,pinned ,}#{?@tag_agent,agent ,}#{?@tag_group,#{@tag_group} ,}#{?@dispatch,dispatch ,}\
      #{?#{||:#{e|<:NOW,#{@shepherd}},#{&&:#{==:#{session_name},HOME_SESSION},#{==:#{window_name},HOME_WINDOW}}},shepherd ,}\t#{@fleet_stage}\t#{@fleet_labels}\t#{?@dispatch,1,}\t#{pane_last_output_time}\tFOOTER_MODE"
-        .replace("FOOTER_MODE", FOOTER_MODE)
+        .replace("FOOTER_MODE", &footer_format())
         .replace("NOW", &now.to_string())
         .replace("HOME_SESSION", shepherd_home.0)
         .replace("HOME_WINDOW", shepherd_home.1)
@@ -397,14 +415,16 @@ mod tests {
 
     #[test]
     fn the_footer_mode_is_the_last_column_and_none_when_not_one() {
-        assert!(pane_format(0, ("hub", "shepherd")).ends_with(FOOTER_MODE));
+        assert!(pane_format(0, ("hub", "shepherd")).ends_with(&footer_format()));
         let mode = |m: &str| {
             parse_panes("hub", &format!("s\t0\t/\t1\t%1\t0\t@1\tt\t\t\t\t\t0\t{m}"))[0].mode
         };
         assert_eq!(mode("P"), Some(Mode::Plan));
         assert_eq!(mode("M"), Some(Mode::Manual));
         assert_eq!(mode("O"), Some(Mode::Other));
-        // No footer on screen, or a second one quoted above it, says nothing.
+        assert!(footer_format()
+            .starts_with("#{?#{e|>:#{C/r:^ ? ? ?⏸ plan mode on},#{e|-:#{pane_height},5}},P,}#{?"));
+        // No footer on screen, or two at once, says nothing.
         assert_eq!((mode(""), mode("PO")), (None, None));
     }
 
