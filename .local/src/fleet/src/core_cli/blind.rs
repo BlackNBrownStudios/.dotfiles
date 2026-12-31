@@ -32,7 +32,7 @@ type Out = Result<(i32, Vec<String>), String>;
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let home = Some(home()).filter(|_| !fleet_base::var("HOME").is_empty());
+    let home = (!fleet_base::var("HOME").is_empty()).then(home);
     let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
     verb(home.as_deref(), &sid, &a)
 }
@@ -91,11 +91,15 @@ fn snapshot(root: &Path, repo: &Path, rev: &str) -> Out {
         let tmp = root.join(format!(".partial-{}", std::process::id()));
         let tar = tmp.with_extension("tar");
         let _ = fs::remove_dir_all(&tmp);
-        let ok = fs::create_dir_all(&tmp).is_ok()
+        let extracted = fs::create_dir_all(&tmp).is_ok()
             && fleet_base::succeeds(git().args(["archive", "-o"]).arg(&tar).arg(&sha))
-            && fleet_base::succeeds(Command::new("tar").arg("-xf").arg(&tar).arg("-C").arg(&tmp))
-            // A parallel call that made the same copy first wins the rename; its copy is as good.
-            && (fs::rename(&tmp, &dir).is_ok() || dir.is_dir());
+            && fleet_base::succeeds(Command::new("tar").arg("-xf").arg(&tar).arg("-C").arg(&tmp));
+        // A parallel call that made the same copy first wins the rename; its copy is as good.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "moves the finished snapshot dir into place"
+        )]
+        let ok = extracted && (fs::rename(&tmp, &dir).is_ok() || dir.is_dir());
         let _ = fs::remove_file(&tar);
         if !ok {
             let _ = fs::remove_dir_all(&tmp);
