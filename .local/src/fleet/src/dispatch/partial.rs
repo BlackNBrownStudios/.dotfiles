@@ -171,7 +171,9 @@ fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
     });
     let mut done = done.into_inner().unwrap();
     done.sort();
-    done.into_iter().map(|(_, l)| l).collect()
+    let lines: Vec<String> = done.into_iter().map(|(_, l)| l).collect();
+    super::merged_wake::announce(list, &lines);
+    lines
 }
 
 /// `^OPEN( [^ ]+){3} UNKNOWN( |$)`: an open PR whose fifth word is UNKNOWN.
