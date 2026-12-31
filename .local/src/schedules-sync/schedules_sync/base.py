@@ -34,7 +34,8 @@ class GhConfig(GhError):
 
 
 class GhDeferred(GhShared):
-    """The gh wrapper held this read for the shared REST reserve (its exit 75). The repo keeps
+    """The gh wrapper held this read (its exit 75), for the user's REST reserve or for the GitHub App's
+    own budget, spent or backing off after a secondary limit; the error names which. The repo keeps
     its last state with this as its error, but the pass is not a failure: the wait is by design."""
 
 

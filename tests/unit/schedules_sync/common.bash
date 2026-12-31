@@ -39,6 +39,7 @@ fi
 while [ \$# -gt 1 ]; do case "\$1" in -i) inc=1 ;; -H) shift; inm="\${1#If-None-Match: }" ;; esac; shift; done
 echo "\$1\${inm:+ (conditional)}" >> "$GHD/calls"
 r="\$(echo "\$1" | cut -d/ -f2-3 | tr / _)"
+[ -s "$GHD/defer" ] && { cat "$GHD/defer" >&2; exit 75; }
 [ -e "$GHD/defer" ] && { echo "gh: 528 REST calls left, under the 1000 kept for gates and merges; schedules-sync waits for the reset at 21:00" >&2; exit 75; }
 [ -e "$GHD/fail-\$r" ] && { [ -s "$GHD/fail-\$r" ] && cat "$GHD/fail-\$r" >&2 || echo "HTTP 502" >&2; exit 1; }
 f="$GHD/\$(echo "\$1" | tr '/?&=' '____')"

@@ -6,6 +6,7 @@ A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a pa
 import base64
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -23,7 +24,9 @@ from .config import (
 )
 
 
-GH_DEFER_RC = 75  # .local/bin/gh: a read refused while the budget is under GH_BUDGET_RESERVE
+GH_DEFER_RC = 75  # .local/bin/gh: a read held for the user's REST reserve or for the GitHub App's own budget
+# The wrapper's line for a read held for the App (gh_wrap.rs app_overflow), not the user's reserve.
+GH_APP_HELD = re.compile(r"the GitHub App's budget for (\S+) (is rate limited, backing off until [0-9:]+|is spent until [0-9:]+|is rate limited)")
 
 
 def gh_fail(path, text, rc=None):
@@ -32,7 +35,9 @@ def gh_fail(path, text, rc=None):
     raw = text.strip()
     low = raw.lower()
     if rc == GH_DEFER_RC:
-        return GhDeferred("GitHub REST budget under the reserve: waits for the reset", f"gh api {path}: {raw}")
+        app = GH_APP_HELD.search(raw)
+        why = f"GitHub App budget for {app[1]} {app[2]}: waits for it" if app else "GitHub REST budget under the reserve: waits for the reset"
+        return GhDeferred(why, f"gh api {path}: {raw}")
     try:
         first = str(json.loads(raw).get("message") or "")
     except (ValueError, AttributeError):

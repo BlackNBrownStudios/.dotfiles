@@ -163,6 +163,18 @@ lrow() {
   assert_failure 1  # a deferred read moved no synced_at: 12:00 is past 30 minutes now
 }
 
+@test "a read the gh wrapper holds for the GitHub App's back-off names the App, not the user's reserve (ar-13061)" {
+  game_files
+  runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
+  run "$SUBJECT"
+  assert_success
+  echo "gh: the GitHub App's budget for o is rate limited, backing off until 14:31:27; schedules-sync waits, since only GH_RESERVE_CALLERS and a terminal without a pipe use your token" > "$GHD/defer"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -c '[.repos[].error] | unique' "$STATE"
+  assert_output '["GitHub App budget for o is rate limited, backing off until 14:31:27: waits for it"]'
+}
+
 @test "a pass starts no repo past SCHEDULES_PASS_BUDGET_S: the repos left keep their state, and fail the pass once past 30 minutes (ar-3605)" {
   game_files
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
