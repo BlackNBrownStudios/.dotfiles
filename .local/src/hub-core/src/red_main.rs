@@ -4,9 +4,11 @@
 //! With main red, every queue head fails in turn and each failure cancels and rebuilds the entries
 //! behind it (2026-12-17: two red mains made all 17 failed queue runs of the day). A test reads red
 //! when it failed on the queue runs of two different PRs built on one base sha, and clears when a
-//! later run on the base branch (a queue run, a push or the schedule) passed it. Any later run, not
-//! only one on a newer base: the fix PR's own queue run sits on the red base, and nothing else
-//! enqueues meanwhile; the schedule's full suite, every three hours, passes a test no queue run
+//! later run on the base branch (a queue run, a push or the schedule) passed it, or ran its file
+//! with no failure and no result of that name: the fix renamed, deleted or skipped it, so no run can
+//! ever pass it (2026-12-30: #7767 renamed the test it fixed, and the old name held every PR). Any
+//! later run, not only one on a newer base: the fix PR's own queue run sits on the red base, and
+//! nothing else enqueues meanwhile; the schedule's full suite, every three hours, passes a test no queue run
 //! picks. A queue entry is built on the group ahead of it, so the entries a broken head takes
 //! down each have their own base: two PRs on one base are two heads, each built on main itself
 //! (the ledger of 2026-12-17). A red the ledger never sees cleared ends with the window.
@@ -122,19 +124,35 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
             test: name,
             base: sha,
         })
-        .filter(|red| {
-            !rows.iter().any(|r| {
-                r.started > red.at
-                    && r.result == "passed"
-                    && on_base(r, base)
-                    && test_of(r) == (red.file.clone(), red.test.clone())
-            })
-        })
+        .filter(|red| !cleared(rows, red, base))
         .collect();
     // one red a test: the newest base's
     out.sort_by(|a, b| (&a.file, &a.test, b.at).cmp(&(&b.file, &b.test, a.at)));
     out.dedup_by(|b, a| a.file == b.file && a.test == b.test);
     out
+}
+
+/// Whether a run on `base` started after the red's last failure shows it over: it passed the test, or
+/// it ran the test's file with no failure. The ledger keeps no skipped case, so a clean run without a
+/// row of the test means the test was renamed, deleted or skipped.
+fn cleared(rows: &[Row], red: &Red, base: &str) -> bool {
+    // each later run of the file: whether all of it passed
+    let mut clean: BTreeMap<(u64, u32), bool> = BTreeMap::new();
+    for r in rows {
+        if r.started <= red.at || !on_base(r, base) {
+            continue;
+        }
+        let (file, name) = test_of(r);
+        if file != red.file {
+            continue;
+        }
+        let passed = r.result == "passed";
+        if passed && name == red.test {
+            return true;
+        }
+        *clean.entry((r.run, r.attempt)).or_insert(true) &= passed;
+    }
+    clean.into_values().any(|c| c)
 }
 
 fn stem(file: &str) -> String {
@@ -286,6 +304,39 @@ mod tests {
             0
         )
         .is_empty());
+    }
+
+    #[test]
+    fn a_later_clean_run_of_the_file_without_the_test_clears_a_renamed_one() {
+        let file = "fleet_bench_kpi.bats";
+        let red = [
+            kpi(6060, BASE, 100, file, "failed"),
+            kpi(5930, BASE, 200, file, "failed"),
+        ];
+        let with = |more: &[Row]| reds(&[&red[..], more].concat(), "main", 0).len();
+        let renamed = |t, result| queue(6070, NEWER, t, file, "kpi: its new name", result);
+        assert_eq!(
+            with(&[renamed(300, "passed")]),
+            0,
+            "the fix renamed the test"
+        );
+        assert_eq!(
+            with(&[renamed(150, "passed")]),
+            1,
+            "an earlier run says nothing"
+        );
+        assert_eq!(with(&[renamed(300, "failed")]), 1, "the file still fails");
+        let still = kpi(6070, NEWER, 300, file, "failed");
+        assert_eq!(
+            with(&[renamed(300, "passed"), still]),
+            1,
+            "the test is still there and red"
+        );
+        let other = queue(6070, NEWER, 300, "other.bats", "x", "passed");
+        assert_eq!(with(&[other]), 1, "a run that never ran the file");
+        let mut pr_run = renamed(300, "passed");
+        pr_run.event = "pull_request".into();
+        assert_eq!(with(&[pr_run]), 1, "a PR's own run is not main");
     }
 
     #[test]
