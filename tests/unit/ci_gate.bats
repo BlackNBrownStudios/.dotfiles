@@ -714,7 +714,7 @@ PY
 @test "every crate notes links pins every bats file that needs the real notes" {
   local crate files f missing=''
   cd "$BATS_TEST_DIRNAME/.."
-  files=$(shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats)
+  files=$(shopt -s nullglob && { ./needs.sh notes */*.bats */*/*.bats; grep -l '^ *if \[ -n "\${NOTES_BIN' */*.bats */*/*.bats; } | sort -u)
   [ -n "$files" ] || fail "needs.sh found no real-notes file"
   for crate in notes-cli $(sed -n 's/^\([a-z-]*\) *= *{ *path *= *"\.\.\/\([a-z-]*\)".*/\2/p' ../.local/src/notes-cli/Cargo.toml | sort -u); do
     for f in $files; do
