@@ -9,12 +9,11 @@
 
 use super::closers::{self, BoardRow};
 use super::key_text;
-use super::op::line;
 use crate::ask::due::SHEET_Q;
 use crate::ask::sys::{run, Opt};
 use crate::queue::asks::is_id;
 use fleet_base::ere::Ere;
-use fleet_base::json::{self, Value};
+use fleet_base::json::Value;
 use std::collections::HashMap;
 
 /// The sheet's options: recs takes each line's own recommendation.

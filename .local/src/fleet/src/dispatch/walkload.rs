@@ -34,7 +34,7 @@ pub struct Gates {
 pub fn hold() -> Result<String, String> {
     crate::env_set("DISPATCH_AGENT_HOLD")
         .or_else(|| {
-            let bin = crate::front::local().ok()?.join("bin/agent-hold");
+            let bin = fleet_base::checkout::local().ok()?.join("bin/agent-hold");
             Some(bin.to_string_lossy().into_owned())
         })
         .ok_or_else(|| "agent-hold is not found".into())

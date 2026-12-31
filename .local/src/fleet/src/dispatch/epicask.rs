@@ -8,7 +8,7 @@
 //! reapepics.rs asks it ([`spent`]) once gaps_live finds no gap of the epic live.
 
 use super::key_text;
-use super::op::{item, text_out};
+use super::op::text_out;
 use super::stuck::ask_post;
 use super::sys::{self, TOOL};
 use crate::queue::asktool::Post;

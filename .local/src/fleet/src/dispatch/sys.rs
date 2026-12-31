@@ -289,7 +289,8 @@ pub fn shown(words: &[&str]) -> i32 {
 /// `$SPLIT_BIN/fleet-dispatch`: a sandbox (CI's, a test's) has none on PATH, and a stowed one may be
 /// another build. The PATH copy only once a deploy removed this one.
 pub fn own_tool() -> String {
-    crate::front::own_exe().map_or_else(|_| TOOL.to_string(), |p| p.to_string_lossy().into_owned())
+    fleet_base::checkout::own_exe()
+        .map_or_else(|_| TOOL.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 /// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
