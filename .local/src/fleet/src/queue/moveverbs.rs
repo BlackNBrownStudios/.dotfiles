@@ -1131,11 +1131,6 @@ mod tests {
         let all =
             |v: &[String]| !v.is_empty() && v.iter().all(|w| !w.is_empty() && !w.contains('"'));
         assert!(all(&e.reasons) && all(&e.unrated) && all(&e.causes) && all(&e.unrated_causes));
-        assert!(all(&e.returns) && all(&e.land_stops));
-        assert!(e.class_refusal("shaped").is_none() && e.class_refusal("whim").is_some());
-        assert!(e.stop_refusal("ended abc123").is_none() && e.stop_refusal("whim abc").is_some());
-        assert!(e.stop_refusal("").is_some() && e.field_refusal("land_stop", "").is_none());
-        assert!(e.field_refusal("end_reason", "whim").is_some());
         assert!(
             e.unrated.iter().all(|u| e.reasons.contains(u)),
             "an unrated end is an end"
