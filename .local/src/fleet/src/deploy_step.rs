@@ -67,6 +67,7 @@ git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev
 /// One step line in the checkout: $1 the checkout, $2 the command line, $3 the epoch its GitHub reads wait out a
 /// rate limit to (`GH_APP_WAIT_UNTIL`, .local/bin/gh). A step runs with no session, so a back-off waits rather than
 /// failing it into one: an App back-off of minutes failed #7754's `watch-companion-loop resolve` (2026-12-30).
+/// The hour sits inside the runner's 4h RuntimeMaxSec (agentctl MAX_RUNTIME, unset in deploy-step.conf).
 const IN_DIR: &str = r#"cd "$1" && export GH_APP_WAIT_UNTIL="$3" && eval "$2""#; // mechanism: the host's shell script
 
 /// What the item's task asks for.
