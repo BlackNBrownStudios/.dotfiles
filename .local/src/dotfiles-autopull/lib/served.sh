@@ -41,7 +41,7 @@ served_again() {
 }
 # served_preempt -> after_build, finding a round running, stops that round's build when the round is a pass's (not
 # --build's, named), it compiles no served crate, and a served crate's last build or CI install is of another head's inputs
-# (built_key_file) and did not fail at HEAD (failed), so the round ends there (77) and the loop that runs it starts the next
+# (built_key) and did not fail at HEAD (failed), so the round ends there (77) and the loop that runs it starts the next
 # one at HEAD, served crates first, instead of at the end of this one. Why: razer-laptop's hub stayed the 08:59 build until
 # 09:30 although #7623 was checked out at 09:14, while the round compiled kblab (2026-12-30, ar-12390). A build stopped
 # AFTER_STOPS times in a row is left to end, so none starves, and after_turn puts the served crates ahead of the next crate
@@ -59,7 +59,7 @@ served_preempt() {
     for b in $bins; do [[ "$args" != *" --bin $b "* ]] || return 0; done
     rel=${crate#"${REPOS[0]}"/}
     ! grep -qsxF "$rev $rel $bins" "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" || continue
-    [ "$(cat "$(built_key_file "$BUILD_DIR/after/target/$rel" "${member:-$rel}")" 2>/dev/null)" = "$key $bins" ] || stale=1
+    [ "$(cat "$(built_key "${member:-$rel}" "$BUILD_DIR/after/target/$rel")" 2>/dev/null)" = "$key $bins" ] || stale=1
   done < <(rust_crates "$rev" after | served_crates)
   read -r now _ 2>/dev/null <"$AFTER_PID" && [ "$now" = "$pid" ] || return 0
   [ -z "$stale" ] || stop_after "$pid" 'the served crates at a newer head'

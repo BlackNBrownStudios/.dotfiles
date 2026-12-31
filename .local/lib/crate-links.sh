@@ -143,10 +143,6 @@ bin_build_dir() {
 # crate is a workspace member (timebox joined, ar-12375), so the workspace's one target
 bin_path() { printf '%s\n' "$1/.local/src/target/release/$3"; }
 
-# built_key_file <target dir> <build dir> -> the file dotfiles-autopull's build_crate (and ci-bins.sh's CI install) keeps the key of its last success in, one per build dir,
-# since the members share a target dir.
-built_key_file() { printf '%s\n' "$1/built-key.${2##*/}"; }
-
 # rust_paths <checkout> <rev> -> every tracked path a crate is built from at <rev>, one a line: each crate dir, and the
 # outside inputs tests/rust-inputs.txt lists (integ/tree_scans.bats keeps it whole); fails when <rev> has no such list.
 # The workspace root is no crate dir: it holds every bash tool and doc too, and that list names its manifest and lock.

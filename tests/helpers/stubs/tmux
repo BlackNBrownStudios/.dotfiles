@@ -221,12 +221,6 @@ case "$verb" in
       [ -f "$FIX/tmux.session" ] && cat "$FIX/tmux.session" || echo dotfiles
     fi
     ;;
-  select-window)
-    # refs.sh uses the exit status as "does this window already exist" and only creates
-    # one when it does not. Default 0 (exists) so nothing that merely selects a window
-    # has to opt in; a test wanting the create path sets STUB_SELECT_WINDOW_RC=1.
-    exit "${STUB_SELECT_WINDOW_RC:-0}"
-    ;;
   switch-client)
     # `switch-client -l` exits 1 when the client has no last session, which is exactly the
     # state a fresh attach after a cross-server hop is in. Default to that, so a test wanting

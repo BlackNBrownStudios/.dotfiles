@@ -498,7 +498,7 @@ build_in_tree() {
 crate_built() {
   local bin
   CRATE_NEED=$BUILD_NEED_MB
-  [ "$(cat "$(built_key_file "$2" "$1")" 2>/dev/null)" = "$3 $4" ] || return 1
+  [ "$(cat "$(built_key "$1" "$2")" 2>/dev/null)" = "$3 $4" ] || return 1
   CRATE_NEED=$BUILD_LIGHT_MB
   for bin in $4; do [ -f "$2/release/$bin" ] || return 1; done
 }
@@ -522,8 +522,8 @@ build_key() {
 # its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
 # that gave way returns 77.
 build_crate() {
-  local left=$AFTER_SECS built CRATE_NEED='' bin pkg rc args=() t0=$SECONDS
-  built=$(built_key_file "$2" "$1")
+  # shellcheck disable=SC2155 # built_key only prints
+  local left=$AFTER_SECS built=$(built_key "$1" "$2") CRATE_NEED='' bin pkg rc args=() t0=$SECONDS
   cd "$1" || return 1
   crate_built "$1" "$2" "$5" "$6" && return 0
   if [ "$3" = staged ]; then
