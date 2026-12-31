@@ -3,6 +3,7 @@
 //!   boot-cause sample          write the power and load sample the next boot reads (boot-cause-sample.timer)
 //!   boot-cause record          classify how the previous boot ended, append it to the record (boot-cause-record.service)
 //!   boot-cause last [--json]   the newest record: cause, evidence, the last log, what could not be checked
+//!   boot-cause tctl            the CPU temperature now, in C to one decimal, or - with no sensor (fleet-assess's read_tctl)
 //!
 //! A hard power loss leaves nothing on the dead host: the journal just stops. So the cause is built
 //! from what survives, in this order: a pstore dump or a kernel fault in the last kernel log, the last
@@ -33,6 +34,7 @@ const USAGE: &str = "boot-cause - every boot leaves a recorded cause for how the
   boot-cause sample          write the power and load sample the next boot reads (boot-cause-sample.timer)
   boot-cause record          classify how the previous boot ended, append it to the record (boot-cause-record.service)
   boot-cause last [--json]   the newest record: cause, evidence, the last log, what could not be checked
+  boot-cause tctl            the CPU temperature now, in C to one decimal, or - with no sensor (fleet-assess's read_tctl)
 ";
 
 /// The usage exit, as the bash had it.
@@ -115,8 +117,8 @@ impl Cfg {
             state,
             pstore: path("BOOT_CAUSE_PSTORE", "/var/lib/systemd/pstore"),
             power: path("BOOT_CAUSE_POWER", "/sys/class/power_supply"),
-            thermal: path("BOOT_CAUSE_THERMAL", "/sys/class/thermal"),
-            hwmon: path("BOOT_CAUSE_HWMON", "/sys/class/hwmon"),
+            thermal: sensor_root("BOOT_CAUSE_THERMAL", "/sys/class/thermal"),
+            hwmon: sensor_root("BOOT_CAUSE_HWMON", "/sys/class/hwmon"),
             boot_id: crate::env_set("BOOT_CAUSE_BOOT_ID")
                 .unwrap_or_else(|| cat(Path::new("/proc/sys/kernel/random/boot_id"))),
         })
@@ -127,7 +129,19 @@ impl Cfg {
     }
 }
 
+/// A sysfs root the temperature is read under; a test points it at a fixture tree.
+fn sensor_root(key: &str, default: &str) -> PathBuf {
+    PathBuf::from(crate::var_or(key, default))
+}
+
 pub fn cli(args: &[String]) -> i32 {
+    // tctl reads sysfs only, so it needs none of the record's store or state paths.
+    if args.first().map(String::as_str) == Some("tctl") {
+        let hwmon = sensor_root("BOOT_CAUSE_HWMON", "/sys/class/hwmon");
+        let thermal = sensor_root("BOOT_CAUSE_THERMAL", "/sys/class/thermal");
+        println!("{}", read_tctl(&hwmon, &thermal));
+        return 0;
+    }
     let cfg = match Cfg::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -210,7 +224,7 @@ fn glob(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     names.into_iter().map(|n| dir.join(n)).collect()
 }
 
-/// cpu-temp.sh's `read_tctl`: Tctl from the k10temp hwmon (AMD), else the hottest thermal zone,
+/// The one CPU temperature reader (`boot-cause tctl`, which cpu-temp.sh's `read_tctl` runs): Tctl from the k10temp hwmon (AMD), else the hottest thermal zone,
 /// else `-`, in C to one decimal. An AMD desktop has no thermal zones, only hwmon. A zone that answers
 /// a read with EINVAL reads as empty, and some ACPI zones report a negative sentinel: both are skipped.
 fn read_tctl(hwmon: &Path, thermal: &Path) -> String {

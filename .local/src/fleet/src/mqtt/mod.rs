@@ -181,9 +181,20 @@ fn conf_file() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// `k`'s value from the settings file, else from the environment, as sourcing the file after the
+/// environment gave it; None when unset or empty, the bash `${k:-...}` test.
+fn setting(file: &[(String, String)], k: &str) -> Option<String> {
+    file.iter()
+        .rev()
+        .find(|(n, _)| n == k)
+        .map(|(_, v)| v.clone())
+        .or_else(|| crate::env_set(k))
+        .filter(|v| !v.is_empty())
+}
+
 /// `$var`, else `$HOME/<rel>`.
-fn home_path(var: &str, home: &Path, rel: &str) -> PathBuf {
-    crate::env_set(var).map_or_else(|| home.join(rel), PathBuf::from)
+fn home_path(set: &dyn Fn(&str) -> Option<String>, var: &str, home: &Path, rel: &str) -> PathBuf {
+    set(var).map_or_else(|| home.join(rel), PathBuf::from)
 }
 
 /// `v` as a number when `ok(v)`, else `d`.
@@ -197,8 +208,11 @@ fn num_or<T: std::str::FromStr>(v: &str, ok: fn(&str) -> bool, d: T) -> T {
 
 /// The watch manifests and their state dir: WATCH_DIR or SENTINEL_WATCHES, else the watches store;
 /// WATCH_STATE_DIR or SENTINEL_STATE, else watch-companion's.
-fn watch_dirs(home: &Path) -> Result<(String, String), String> {
-    let env2 = |a: &str, b: &str| crate::env_set(a).or_else(|| crate::env_set(b));
+fn watch_dirs(
+    set: &dyn Fn(&str) -> Option<String>,
+    home: &Path,
+) -> Result<(String, String), String> {
+    let env2 = |a: &str, b: &str| set(a).or_else(|| set(b));
     let watches = match env2("WATCH_DIR", "SENTINEL_WATCHES") {
         Some(w) => w,
         None => agent_core::store::dir("watches")
@@ -302,22 +316,13 @@ fn tool_stats(tool: &str, key: &str) -> Option<Value> {
 impl Ctx {
     fn new(mode: Mode, quiet: bool, runner: String) -> Result<Ctx, String> {
         let file = conf_file();
-        // The conf file wins over the environment, as the bash sourced it after.
-        let get = |k: &str| -> String {
-            file.iter()
-                .rev()
-                .find(|(n, _)| n == k)
-                .map(|(_, v)| v.clone())
-                .unwrap_or_else(|| fleet_base::var(k))
-        };
-        let or = |k: &str, d: &str| {
-            Some(get(k))
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| d.to_string())
-        };
+        // Every setting reads the conf file first, as the bash sourced it before reading any.
+        let set = |k: &str| setting(&file, k);
+        let get = |k: &str| set(k).unwrap_or_default();
+        let or = |k: &str, d: &str| set(k).unwrap_or_else(|| d.to_string());
         let home = agent_core::session::home();
-        let (watches, wstate) = watch_dirs(&home)?;
-        let manifest_reader = match crate::env_set("SENTINEL_MANIFEST") {
+        let (watches, wstate) = watch_dirs(&set, &home)?;
+        let manifest_reader = match set("SENTINEL_MANIFEST") {
             Some(m) => PathBuf::from(m),
             None => fleet_base::checkout::local()?.join("bin/sentinel-manifest"),
         };
@@ -328,8 +333,8 @@ impl Ctx {
             mode,
             quiet,
             runner,
-            conf_dir: home_path("AGENTCTL_CONF_DIR", &home, ".config/agentctl/agents"),
-            state_dir: home_path("AGENTCTL_STATE_DIR", &home, ".local/state/agentctl"),
+            conf_dir: home_path(&set, "AGENTCTL_CONF_DIR", &home, ".config/agentctl/agents"),
+            state_dir: home_path(&set, "AGENTCTL_STATE_DIR", &home, ".local/state/agentctl"),
             watches,
             wstate,
             cache: home.join(".local/state/agent-mqtt"),
@@ -342,7 +347,7 @@ impl Ctx {
             backoff: num_or(&or("AGENT_MQTT_BACKOFF", "1"), digits, 1),
             host_id: slug(&host_name),
             host_name,
-            web: crate::var_or("AGENT_WEB_URL", "http://127.0.0.1:8790"),
+            web: or("AGENT_WEB_URL", "http://127.0.0.1:8790"),
             web_auth: web_auth(),
             held: OnceCell::new(),
         })
@@ -1362,6 +1367,20 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_reads_the_file_first_and_empty_is_unset() {
+        let file = vec![
+            ("MQTT_T_ONLY_FILE".to_string(), "/from/file".to_string()),
+            ("MQTT_T_EMPTY".to_string(), String::new()),
+        ];
+        assert_eq!(
+            setting(&file, "MQTT_T_ONLY_FILE").as_deref(),
+            Some("/from/file")
+        );
+        assert_eq!(setting(&file, "MQTT_T_EMPTY"), None);
+        assert_eq!(setting(&file, "MQTT_T_NOWHERE"), None);
+    }
 
     #[test]
     fn slug_lowercases_and_replaces_the_rest() {
