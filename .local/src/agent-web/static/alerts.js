@@ -90,9 +90,7 @@ Object.assign(VIEW_CTL, {
 // Resend now while pages wait; once none do, only what its last run said stays.
 function alFlush(count) {
   if (count) return `<div class="set-row">${alBar("alerts:flush", ["flush"], {}, alAfter, { invalidates: ["/api/alerts"] })}</div>`;
-  const m = AB.msg["alerts:flush"];
-  if (!m) return "";
-  return m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>${m.out ? `<pre class="joblog">${esc(m.out)}</pre>` : ""}`;
+  return abMsg("alerts:flush");
 }
 
 // A standing hold's one control (hub_core::action_table `hold-release`), on its opened row.

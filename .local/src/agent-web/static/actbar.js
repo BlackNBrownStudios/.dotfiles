@@ -67,7 +67,7 @@ function abInner(key) {
   if (!AB.rows) {
     return AB.err ? abErr() + `<button class="btn sm" data-abretry${AB.read ? " disabled>Retrying" : ">Retry"}</button>` : "";
   }
-  const busy = mutating(abPend(key)), a = AB.armed[key], m = AB.msg[key];
+  const busy = mutating(abPend(key)), a = AB.armed[key];
   const label = (r) => esc(abLabel(b, r));
   let h;
   if (a) {
@@ -87,8 +87,15 @@ function abInner(key) {
     h = b.names.map(abRow).filter((r) => r && (!b.opts.on || r.on === b.opts.on)).map((r) =>
       `<button class="btn sm${r.danger ? " danger" : ""}" data-abn="${esc(r.name)}" title="${esc(r.describe)}" ${busy ? "disabled" : ""}>${label(r)}</button>`).join(" ");
   }
-  if (m) h += m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>${m.out ? `<pre class="joblog">${esc(m.out)}</pre>` : ""}`;
-  return h;
+  return h + abMsg(key);
+}
+
+// What a bar last said: its error panel, or its message and the run output under it. A page that
+// shows the answer with no bar left (Resend once the spool is empty) draws it through this too.
+function abMsg(key) {
+  const m = AB.msg[key];
+  if (!m) return "";
+  return m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>${m.out ? `<pre class="joblog">${esc(m.out)}</pre>` : ""}`;
 }
 
 // A page's redraw of a part that holds a bar: an armed row's input being typed into keeps its
