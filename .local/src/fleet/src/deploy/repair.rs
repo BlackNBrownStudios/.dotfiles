@@ -262,7 +262,7 @@ impl State {
         if !is_link(l) || Path::new(l).exists() {
             return true;
         }
-        stop_gone_unit(path);
+        stop_gone_unit(path, "  ");
         if fs::remove_file(l).is_ok() || !present(l) {
             println!("  pruned    ~/{path} (dangling)");
             return self.ok();
@@ -381,9 +381,13 @@ fn move_entry(from: &str, to: &str) -> bool {
     true
 }
 
-/// A systemd user timer or path unit whose file the prune removes is stopped while it still runs,
-/// and noted so autopull starts it when the file is back (gone-units.sh).
-fn stop_gone_unit(path: &str) {
+/// A systemd user timer or path unit whose file is gone (`path` relative to $HOME) is stopped while it
+/// still runs, before a daemon-reload fails it (`Unit to trigger vanished`, ar-11101), and noted in the
+/// runtime dir's gone-units/ so autopull starts it when the file is back (autopull units.rs back_units).
+/// Left alone: a service, a unit whose file resolves, one not active, and one this user's manager loaded
+/// from another path, so a scratch $HOME never stops a live unit. Says a failed stop; never fails.
+/// The prune calls it, and the post-merge hook through `dotfiles-deploy stop-gone`.
+pub fn stop_gone_unit(path: &str, indent: &str) {
     let unit = basename(path);
     if path != format!(".config/systemd/user/{unit}")
         || !(unit.ends_with(".timer") || unit.ends_with(".path"))
@@ -414,7 +418,7 @@ fn stop_gone_unit(path: &str) {
         if fs::create_dir_all(&dir).is_ok() {
             let _ = fs::write(dir.join(&unit), "");
         }
-        println!("  stopped {unit}, its unit file is gone");
+        println!("{indent}stopped {unit}, its unit file is gone");
     } else {
         eprintln!(
             "{unit} lost its unit file and could not be stopped: systemctl --user stop {unit}"

@@ -108,6 +108,10 @@ pub mod web_check;
 pub mod wind_down;
 pub mod wt;
 
+/// How long a job's GitHub reads may wait out a rate limit (`GH_APP_WAIT_UNTIL`, .local/bin/gh): a spent budget
+/// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
+pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
+
 /// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
 pub(crate) fn die(tool: &str, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");
