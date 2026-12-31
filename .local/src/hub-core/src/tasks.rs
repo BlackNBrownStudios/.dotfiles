@@ -26,7 +26,7 @@ pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
 use agent_core::board_count::{
-    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK, UNSORTED,
+    unstarted, GROUPS, NEXT, OFF_BOARD, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK, UNSORTED,
 };
 
 pub use agent_core::board_count::RowGroup;
@@ -360,12 +360,12 @@ impl Row {
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board, one that cannot start
-    /// yet included.
+    /// yet included, unless its project is off.
     /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
-            "agent" => self.on_agent_board(),
+            "agent" => self.on_agent_board() && !self.group.as_ref().is_some_and(RowGroup::is_off),
             _ => false,
         }
     }
@@ -503,7 +503,7 @@ impl crate::table::Row for Row {
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
         "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, UNSORTED, STARTED, "epics",
-        TREE, "done",
+        TREE, "done", OFF_BOARD,
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
@@ -522,7 +522,7 @@ impl crate::table::Row for Row {
         (SCHEDULED, "it starts by itself on that day"),
         (
             ON_HUMAN,
-            "only you move it: your answer, a secret, or a project you switched off",
+            "only you move it: your answer, a secret, a start, or a project not set up for agents",
         ),
         (STUCK, "nothing will move it until an agent repairs it"),
         (UNSORTED, "filed since dispatch last looked"),
@@ -533,6 +533,10 @@ impl crate::table::Row for Row {
             "every open task, yours and the agents', under its epic",
         ),
         ("done", "closed tasks, newest first"),
+        (
+            OFF_BOARD,
+            "its project is off or a draft: not on the board, back when the project is on",
+        ),
     ];
     const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
         (ON_HUMAN, crate::vocab::Level::Warn),

@@ -45,7 +45,7 @@ async fn read_all() -> ApiResult<std::sync::Arc<Read>> {
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
-/// The tab's head: the day, the moved line and the unread count (the nav's badge). The tiles are
+/// The tab's head: the day, how many unread moved to the archive and the unread count (the nav's badge). The tiles are
 /// each table's own state tiles, and the rows its two routes.
 fn head(r: &Read) -> Value {
     let v = &r.view;

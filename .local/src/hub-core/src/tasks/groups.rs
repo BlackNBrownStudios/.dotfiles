@@ -107,6 +107,13 @@ fn recount(f: &mut Feed) {
             o.agent = open(&o.profile, None);
         }
         t.agent = t.board.as_ref().map_or(t.agent, |b| b.open);
+        // notes counted the rows of an off project as open, having no groups to know them by
+        let off = t
+            .board
+            .as_ref()
+            .and_then(|b| b.sorted.as_ref())
+            .map_or(0, |s| s.off);
+        t.open = t.open.saturating_sub(off);
         f.tiers = Some(tiers(t.sprint, t.agent, (t.epic_open, t.epic_backlog)));
     }
 }

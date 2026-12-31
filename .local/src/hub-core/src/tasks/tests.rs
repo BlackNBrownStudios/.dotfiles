@@ -1346,7 +1346,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
     };
     let chips = Row::STATES.join(" | ");
     let want =
-        "mine | open | next | planned | scheduled | human | stuck | unsorted | started | epics | tree | done";
+        "mine | open | next | planned | scheduled | human | stuck | unsorted | started | epics | tree | done | off";
     assert_eq!(chips, want);
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(
