@@ -460,9 +460,14 @@ impl Land {
             .unwrap_or_else(|_| "agent-land".into());
         let mut cmd = Command::new(bin);
         cmd.args(args).env("AGENT_LAND_RERUN", "1");
-        if Path::new(&self.start_dir).is_dir() {
-            cmd.current_dir(&self.start_dir).env("PWD", &self.start_dir);
-        }
+        // A start folder gone since (a reaped worktree) gives way to $HOME, outside any tree this run removes.
+        let home = crate::var("HOME");
+        let dir = if Path::new(&self.start_dir).is_dir() {
+            &self.start_dir
+        } else {
+            &home
+        };
+        cmd.current_dir(dir).env("PWD", dir);
         cmd
     }
 
