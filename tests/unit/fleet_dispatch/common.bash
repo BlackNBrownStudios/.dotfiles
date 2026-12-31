@@ -209,20 +209,13 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
   # capabilities.md's reader (capability_keys)
   source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
+  source_untraced "$REPO_ROOT/.local/lib/agent-store.sh"
+  fd_entry_env
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
 }
 
-# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs, routerows.rs, judging.rs, entry.rs), by the name a case calls:
-# each runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported (the map as DISPATCH_HARNESSES).
-dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
-cmd_promote() { "$REPO_ROOT/.local/bin/fleet-dispatch" promote "$@"; }
-cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
-cmd_route() { "$REPO_ROOT/.local/bin/fleet-dispatch" route "$@"; }
-cmd_reap() { "$REPO_ROOT/.local/bin/fleet-dispatch" reap "$@"; }
-cmd_pull_after() { "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after "$@"; }
-# latest_verdicts -> the verdict in force on each row, a JSON line each (records.rs, the `verdicts` read).
-latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
+
 # policy_sig -> the sig a verdict made now carries; judge <rows> -- the judge's calls for those rows (judging.rs).
 policy_sig() { dispatch_store policy-sig; }
 judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
@@ -243,6 +236,7 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
+source "${BASH_SOURCE[0]%/*}/entry_env.bash"   # the entry's env and the binary's verbs and store ops
 source "${BASH_SOURCE[0]%/*}/reap_steps.bash"   # the reap's steps one at a time, by their store ops
 source "${BASH_SOURCE[0]%/*}/ladder_ops.bash"   # the trainee ladder's store ops, as lib/trainee.sh called them
 
@@ -548,7 +542,8 @@ trainee_repo() {
 # sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
 # prints an ask; post writes a pending ask from its flags, a "Decision sheet:" question as sheet<N> and any other as
 # rep<N>, and prints its id (line and drop run agent-ask's code in process, sheet.rs, over the same files); answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
-# the human's answer alone. Every call but show, answer-names and decision is logged.
+# the human's answer alone; successor fails for an ask with no protected change's token and prints its successor_fixture:.
+# Every call but show, successor, answer-names and decision is logged.
 sheet_asks() {
   mkdir -p "$HOME/.agent/asks/game"
   stub agent-ask "$(cat <<'STUB'
@@ -556,6 +551,9 @@ d="$HOME/.agent/asks/game" L="$NOTES_FIXTURE/calls.log"
 case $1 in
 show) cat "$HOME"/.agent/asks/*/"$2".md 2>/dev/null ;;
 list) for f in "$d"/*.md; do grep -qx 'status: pending' "$f" 2>/dev/null && tr '\n' '\t' < "$f" && echo; done; exit 0 ;;
+successor) f=$(compgen -G "$HOME/.agent/asks/*/$2.md" | head -n 1)
+  [ -n "$f" ] && grep -Eq '^context: .*\(change [0-9a-f]{12} of [^ ]+\)$' "$f" || exit 1
+  sed -n 's/^successor_fixture: //p' "$f" ;;
 answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
 decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
     grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
@@ -884,7 +882,11 @@ codex_run() {
 # --- tier 3 behind the red-fix gate (dispatch/picks.rs) ---
 
 # t3_taken -> the tier-3 rows a session may take, a JSON line each, in rank order.
-t3_taken() { picks_store day-ranked '' | jq -c '.[]'; }
+t3_taken() {
+  local out
+  out=$(dispatch_store gates --hold "${DISPATCH_AGENT_HOLD:-$REPO_ROOT/.local/bin/agent-hold}") || out=''
+  printf '%s\x1d\x1d\x1d' "$out" | (export TRIAGE_ROUTES; dispatch_store day-ranked) | jq -c '.[]'
+}
 
 # picks <candidates> <room> -> the day rows a session may take, one an area, at most <room>, in rank order.
 picks() {
@@ -1423,9 +1425,6 @@ memory_moves() {
   stub memory-moves 'exec 8> "$DISPATCH_MEMINFO.lock"; flock 8
 awk -v n="$1" "/^MemAvailable/ {\$2 += n * 1048576} 1" "$DISPATCH_MEMINFO" > "$DISPATCH_MEMINFO.moved" && mv "$DISPATCH_MEMINFO.moved" "$DISPATCH_MEMINFO"'
 }
-
-# live_units -> the run units this machine's live runner sessions hold.
-live_units() { live_runs | units_on ''; }
 
 # mem_slots <n> -> a `mem` section with room for n sessions of the 1 GiB guess (none settled to measure): 10 GiB, the
 # 20% floor's 2 GiB, then n GiB and a half free.
