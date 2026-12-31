@@ -2,8 +2,8 @@
 //! machines table and the job kinds table, and Runners' waiting jobs, in `layout.rs`'s order. A
 //! word, a figure or a column of these sections is written here; hub-tui's `pagedraw.rs` and
 //! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`),
-//! Providers is its own read's (`providers_section`), a machine page's lists are `machine`'s and the
-//! CI runners section is `ci.rs`.
+//! Providers is its own read's (`providers_section`), a machine page's lists are `machine`'s, the
+//! CI runners section is `ci.rs`, and Local Unity is the jobs ledger's count as one tile.
 
 use crate::machine_page::GIB;
 use agent_core::fmt::{counted, dur_secs, pct};
@@ -49,7 +49,7 @@ pub use ci::{MACHINES, PODS};
 
 /// The sections this module describes, by layout id: the rest of Infra is drawn by its own code
 /// until its phase moves it here.
-pub const SECTIONS: [&str; 4] = ["machines", "pools", "ci", "waiting"];
+pub const SECTIONS: [&str; 5] = ["machines", "pools", "ci", "waiting", "local"];
 
 /// The named sections of Infra this module describes, in the given order; an id it does not
 /// describe is left out, so a hub passes its inner tab's sections as they are.
@@ -68,11 +68,27 @@ pub fn page_of(i: &Infra, o: &Opts, now: i64, ids: &[&'static str]) -> Vec<Secti
                         "Waiting for a runner",
                     ))],
                 ),
+                "local" => (
+                    None,
+                    vec![Part::Tiles {
+                        tiles: vec![local(i)],
+                    }],
+                ),
                 _ => return None,
             };
             Some(Section { id, head, parts })
         })
         .collect()
+}
+
+/// Local Unity: the day's failed local gates as one tile named for them, linking to the Jobs view
+/// of them (`jobs::unity_failed_line`, set by `infra::gather`); a ledger not read yet says so,
+/// never 0.
+fn local(i: &Infra) -> Tile {
+    i.ci.local
+        .clone()
+        .unwrap_or_else(crate::jobs::unity_unread)
+        .tile()
 }
 
 /// The element id of each table this module describes, by `TABLES` name: the web's bar routes its
