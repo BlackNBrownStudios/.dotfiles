@@ -225,6 +225,14 @@ pub fn percent(share: f64) -> String {
     format!("{:.0}%", share * 100.0)
 }
 
+/// `u`'s share of a pool of `total`, `-` with no total.
+fn share_of(u: f64, total: f64) -> String {
+    match total > 0.0 {
+        true => percent(u / total),
+        false => "-".into(),
+    }
+}
+
 /// The kind of the pods of other namespaces on a CI node, in `Units`.
 pub const OTHER: &str = "other";
 
@@ -255,12 +263,8 @@ pub struct Units {
     pub real: Option<f64>,
     /// The most units first, `other` last.
     pub by: Vec<Taken>,
-    /// `CI POOL 108 units (1 unit = 1 CI core)`.
-    pub head: Shown,
     /// `taken 72.4/108 units (67%)`: the clause the CI head lines print.
     pub brief: Shown,
-    /// `taken 72.4 of 108 (67%), free 35.6, real use 25.1 (23%)`.
-    pub line: Shown,
     /// The TAKEN BY rows as cells (`TAKEN_BY` heads them), a `free` row last.
     pub rows: Vec<Vec<String>>,
 }
@@ -277,32 +281,34 @@ impl Units {
         }
     }
 
+    /// The pool's figures, each its label, value and the words under it: the pool, taken, free
+    /// and real use. Real use with a node unread is no data, never 0.
+    pub fn figures(&self) -> [(&'static str, String, String); 4] {
+        let real = self
+            .real
+            .map_or(("-".into(), crate::reading::NO_DATA.into()), |r| {
+                (cores(r), share_of(r, self.total))
+            });
+        [
+            (
+                "CI pool",
+                format!("{:.0}", self.total),
+                "units, 1 per CI core".into(),
+            ),
+            ("taken", cores(self.taken), share_of(self.taken, self.total)),
+            ("free", cores(self.free), share_of(self.free, self.total)),
+            ("real use", real.0, real.1),
+        ]
+    }
+
     fn words(&mut self) {
-        let share = |u: f64| match self.total > 0.0 {
-            true => percent(u / self.total),
-            false => "-".into(),
-        };
-        self.head = Shown::sub(&format!(
-            "CI POOL {:.0} units (1 unit = 1 CI core)",
-            self.total
-        ));
+        let total = self.total;
+        let share = |u: f64| share_of(u, total);
         self.brief = Shown::note(&format!(
             "taken {}/{:.0} units ({})",
             cores(self.taken),
             self.total,
             share(self.taken)
-        ));
-        let real = self
-            .real
-            .map_or(format!("real use {}", crate::reading::NO_DATA), |r| {
-                format!("real use {} ({})", cores(r), share(r))
-            });
-        self.line = Shown::note(&format!(
-            "taken {} of {:.0} ({}), free {}, {real}",
-            cores(self.taken),
-            self.total,
-            share(self.taken),
-            cores(self.free)
         ));
         self.rows = self
             .by
@@ -688,6 +694,15 @@ pub(crate) mod tests {
     use crate::prom::Series;
     use serde_json::{json, Value};
 
+    /// The pool's figures as one line: each label, value and the words under it.
+    fn figures(u: &Units) -> String {
+        u.figures()
+            .iter()
+            .map(|(l, v, s)| format!("{l} {v} {s}"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     /// One pod's `job_pods` series and its two `job_requests` series. No node is a pod waiting
     /// for room; `phase` says whether its containers run.
     pub fn pod(
@@ -1051,11 +1066,10 @@ pub(crate) mod tests {
         assert_eq!(b["tuf-b550"].mem_cell(), "22G/63G");
         let u = units(&b, &pods, Some(16.0)).unwrap();
         assert_eq!((u.total, format!("{:.2}", u.taken)), (64.0, "23.10".into()));
-        assert_eq!(u.head, "CI POOL 64 units (1 unit = 1 CI core)");
         assert_eq!(u.brief, "taken 23.1/64 units (36%)");
         assert_eq!(
-            u.line,
-            "taken 23.1 of 64 (36%), free 40.9, real use 16.0 (25%)"
+            figures(&u),
+            "CI pool 64 units, 1 per CI core; taken 23.1 36%; free 40.9 64%; real use 16.0 25%"
         );
         let rows: Vec<String> = u.rows.iter().map(|r| r.join("|")).collect();
         assert_eq!(
@@ -1077,8 +1091,8 @@ pub(crate) mod tests {
         assert!((sum - u.total).abs() < 0.05, "{sum}");
         // No real reading on every node is no data, never 0.
         let blind = units(&b, &pods, None).unwrap();
-        let line = blind.line.full();
-        assert!(line.ends_with("real use no data"), "{line}");
+        let line = figures(&blind);
+        assert!(line.ends_with("real use - no data"), "{line}");
         // No CI node read is no pool.
         assert!(units(&BTreeMap::new(), &pods, None).is_none());
     }
@@ -1095,13 +1109,8 @@ pub(crate) mod tests {
             },
         )]);
         let u = units(&b, &[], None).unwrap();
-        assert!(
-            u.line
-                .full()
-                .starts_with("taken 46.1 of 108 (43%), free 61.9,"),
-            "{}",
-            u.line
-        );
+        let line = figures(&u);
+        assert!(line.contains("taken 46.1 43%; free 61.9 57%;"), "{line}");
         assert_eq!(u.rows.last().unwrap()[3], "61.9");
     }
 
