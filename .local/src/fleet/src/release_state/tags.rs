@@ -1,18 +1,13 @@
 //! The tag reads release-state's native verbs, fleet-bench's release link and `agent-core project`
-//! make. [`latest_tag`], [`tags`] and [`tags_since`] and the glob ladder under them are this
-//! file's alone since project-name.sh left bash, as are [`prev_tag`], [`tag_at`] and
-//! [`tag_changes`] since refresh did; `git_version_next_ok` and `_gr_subjects` keep a shell twin. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
-//! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
-//! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
-//! [`first_tags`], [`prev_tag`], [`tag_at`], [`tag_changes`] and [`tag_for_version`] have no shell
-//! twin, so their tests live here: the bash notes-roll was the last caller of the shell's
-//! `git_tag_for_version`.
+//! make, and the `agent-core git-release` verbs the shell reads them by (core_cli/git_release.rs). The
+//! rules here have no shell twin since git-release.sh left bash; tests/unit/release_state*.bats pin
+//! the verbs' output against fixtures of the same shape as the tests here.
 
 use crate::ere::{glob, Ere};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// `_GR_PRERELEASE`: a tag that is a prerelease (`-rc1`, `-beta`, a game build on a core).
+/// A tag that is a prerelease (`-rc1`, `-beta`, a game build on a core).
 pub const PRERELEASE: &str = r"(^|-)v[0-9]+(\.[0-9]+)+-|-(rc|beta|alpha|pre|dev|snapshot)";
 
 /// Whether `tag` is a prerelease by [`PRERELEASE`].
@@ -31,8 +26,8 @@ pub fn release(v: &str) -> bool {
 
 /// Whether `repo` is a checkout of its own, which every git-release read needs: its `.git` is a
 /// directory, or a submodule's file naming its git dir under the parent's `.git/modules/`. A
-/// worktree's `.git` file names `.git/worktrees/` and is none. git-release.sh's `git_checkout` is
-/// the same rule in the shell.
+/// worktree's `.git` file names `.git/worktrees/` and is none. The shell asks it by
+/// `agent-core git-release checkout`.
 pub fn has_git(repo: &str) -> bool {
     if repo.is_empty() {
         return false;
@@ -117,7 +112,7 @@ fn lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `git_tag_version`: the version a tag names, its product prefix (`<name>-v`, `<name>-web-v`)
+/// The version a tag names, its product prefix (`<name>-v`, `<name>-web-v`)
 /// and its `v` dropped: `shop-web-v1.4.0` is `1.4.0`.
 pub fn tag_version(tag: &str) -> &str {
     let digit = |s: &str| s.as_bytes().first().is_some_and(u8::is_ascii_digit);
@@ -131,7 +126,7 @@ pub fn tag_version(tag: &str) -> &str {
     v.strip_prefix('v').unwrap_or(v)
 }
 
-/// `git_version_ge a b`: a's version is b's or above, by GNU `sort -V` (the last line of the two
+/// Whether a's version is b's or above, by GNU `sort -V` (the last line of the two
 /// sorted is a's), ties of the version order broken as sort breaks them, by the locale's collation.
 pub fn version_ge(a: &str, b: &str) -> bool {
     sort_v(tag_version(a), tag_version(b)).is_ge()
@@ -142,7 +137,7 @@ pub fn sort_v(a: &str, b: &str) -> std::cmp::Ordering {
     filevercmp(a.as_bytes(), b.as_bytes()).then_with(|| crate::ere::collate(a, b))
 }
 
-/// `git_version_next_ok`: whether `v` is above `shipped` and a version the project could ship next,
+/// Whether `v` is above `shipped` and a version the project could ship next,
 /// the same major at most one minor up, or the next major at minor 0. The fields are read as the
 /// shell reads them: a minor is the second dot field (the whole version with no dot), and one that
 /// is no number is no next version.
@@ -466,7 +461,7 @@ fn ladder_tag(repo: &str, product: &str, version: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `_gr_subjects`: the squash subjects (`... (#N)`) of `git log <range> -- <pf or .>`, merges and
+/// The squash subjects (`... (#N)`) of `git log <range> -- <pf or .>`, merges and
 /// release or deploy branches left out, at most `limit`, newest first.
 pub fn subjects(
     repo: &str,
@@ -501,6 +496,53 @@ pub fn tag_changes(repo: &str, prev: &str, tag: &str, pf: &str, limit: usize) ->
         return Vec::new();
     }
     subjects(repo, &range(prev, tag), pf, limit, None)
+}
+
+/// What waits to ship: [`subjects`] over `<tag>..origin/<branch>` (the local branch when the
+/// remote has none), so a checkout behind its remote still sees what merged there. Empty with no
+/// checkout, no tag, or no such branch.
+pub fn shipping_next(repo: &str, tag: &str, branch: &str, pf: &str, limit: usize) -> Vec<String> {
+    if !has_git(repo) || tag.is_empty() {
+        return Vec::new();
+    }
+    let known = |r: &str| git(repo, &["rev-parse", "--verify", "-q", r]).0;
+    let remote = format!("origin/{branch}");
+    let to = if known(&remote) {
+        remote.as_str()
+    } else {
+        branch
+    };
+    if !known(to) {
+        return Vec::new();
+    }
+    subjects(repo, &format!("{tag}..{to}"), pf, limit, None)
+}
+
+/// The day (`YYYY-MM-DD`) of `tag`'s creatordate; empty with no checkout or no such tag.
+pub fn tag_date(repo: &str, tag: &str) -> String {
+    if !has_git(repo) || tag.is_empty() {
+        return String::new();
+    }
+    let rf = format!("refs/tags/{tag}");
+    let (_, out) = git(
+        repo,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(creatordate:short)",
+            &rf,
+        ],
+    );
+    out.trim_end().to_string()
+}
+
+/// The highest of `lines` by [`sort_v`] on each line less one leading `v`, as given; blanks skipped,
+/// ties broken by the whole line as `sort` breaks them.
+pub fn version_max<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    lines.into_iter().filter(|l| !l.is_empty()).max_by(|a, b| {
+        let key = |l: &'a str| l.strip_prefix('v').unwrap_or(l);
+        sort_v(key(a), key(b)).then_with(|| crate::ere::collate(a, b))
+    })
 }
 
 /// The range a tag shipped: `<prev>..<tag>`, all of `tag`'s history with no prev.
@@ -683,7 +725,7 @@ pub(super) mod tests {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    /// The line `git_release.bats` drew for git_first_tags: app tags out of version order by
+    /// A tag line for first_tags: app tags out of version order by
     /// creation, a sibling product's tag, a side line, a tree tag. Returns (base, sha, side, late).
     fn tag_line(r: &std::path::Path) -> (String, String, String, String) {
         let commit = |m: &str| {
@@ -796,6 +838,80 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn shipping_next_is_the_pr_subjects_on_the_remote_branch_since_the_tag() {
+        let s = crate::test_util::Scratch::new("shipping-next");
+        let (r, repo) = (&s.0, s.0.to_str().unwrap());
+        let commit = |m: &str, path: &str| {
+            let f = r.join(path);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, m).unwrap();
+            sh(r, None, &["add", "-A"]);
+            sh(r, None, &["commit", "-qm", m]);
+        };
+        sh(r, None, &["init", "-q", "-b", "develop"]);
+        commit("base", "f");
+        sh(r, None, &["tag", "v1.0.0"]);
+        commit("chore: no pr number here", "f");
+        commit("Merge branch release/1.1 (#20)", "f");
+        commit("feat: in scope (#41)", "apps/alpha/x");
+        commit("feat: out of scope (#42)", "apps/beta/y");
+        assert_eq!(
+            shipping_next(repo, "v1.0.0", "develop", "", 6),
+            ["feat: out of scope (#42)", "feat: in scope (#41)"]
+        );
+        assert_eq!(
+            shipping_next(repo, "v1.0.0", "develop", "apps/alpha", 6),
+            ["feat: in scope (#41)"]
+        );
+        assert_eq!(shipping_next(repo, "v1.0.0", "develop", "", 1).len(), 1);
+        assert!(shipping_next(repo, "", "develop", "", 6).is_empty());
+        assert!(shipping_next(repo, "v1.0.0", "nobranch", "", 6).is_empty());
+        // NEGATIVE CONTROL for a `..HEAD` read: the checkout falls behind origin/develop, which
+        // still holds the PR
+        let bare = s.0.join("bare.git");
+        sh(r, None, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        sh(
+            r,
+            None,
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+        );
+        commit("feat: pushed (#30)", "f");
+        sh(r, None, &["push", "-q", "origin", "develop"]);
+        sh(r, None, &["reset", "-q", "--hard", "HEAD~1"]);
+        assert_eq!(
+            shipping_next(repo, "v1.0.0", "develop", "", 1),
+            ["feat: pushed (#30)"]
+        );
+        assert_eq!(
+            sh(r, None, &["log", "-1", "--pretty=%s"]),
+            "feat: out of scope (#42)"
+        );
+    }
+
+    #[test]
+    fn tag_date_is_the_day_of_its_creatordate_and_a_missing_tag_has_none() {
+        let s = crate::test_util::Scratch::new("tag-date");
+        let (r, repo) = (&s.0, s.0.to_str().unwrap());
+        sh(r, None, &["init", "-q"]);
+        sh(r, None, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        sh(r, Some(86_400), &["tag", "-a", "-m", "v1.0.0", "v1.0.0"]);
+        assert_eq!(tag_date(repo, "v1.0.0"), "1970-01-02");
+        assert_eq!(tag_date(repo, "v9.9.9"), "");
+        assert_eq!(tag_date("/nonexistent/repo", "v1.0.0"), "");
+    }
+
+    #[test]
+    fn version_max_is_the_highest_as_given_with_blanks_skipped() {
+        assert_eq!(
+            version_max(["v1.9.3", "", "v1.10.0", "v1.2.0"]),
+            Some("v1.10.0")
+        );
+        assert_eq!(version_max(["0.9.0", "v0.10.0"]), Some("v0.10.0"));
+        assert_eq!(version_max([""]), None);
+        assert_eq!(version_max([]), None);
+    }
+
+    #[test]
     fn a_tag_version_drops_its_product_prefix_and_v() {
         for (t, v) in [
             ("v1.2.3", "1.2.3"),
@@ -827,8 +943,7 @@ pub(super) mod tests {
 
     #[test]
     fn version_next_ok_is_a_patch_a_minor_or_the_next_major() {
-        // the table tests/unit/git_release.bats holds the shell's git_version_next_ok to, read here and
-        // not embedded, so it is no input of the release binary
+        // the table tests/fixtures/version-next-ok.tsv, read here and not embedded, so it is no input of the release binary
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../tests/fixtures/version-next-ok.tsv"

@@ -184,7 +184,7 @@ fn parse<'a>(
     })
 }
 
-/// A strictly above B, by the one version compare (`git_version_ge`).
+/// A strictly above B, by the one version compare (`tags::version_ge`).
 fn above(a: &str, b: &str) -> bool {
     tags::tag_version(a) != tags::tag_version(b) && tags::version_ge(a, b)
 }

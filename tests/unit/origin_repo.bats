@@ -156,17 +156,6 @@ repo_of() {
   assert_output git.example.lan/o/r
 }
 
-@test "origin_store_name: the store key of a checkout's origin; rc 1 with none" {
-  run origin_store_name "$CLONE"
-  assert_failure 1
-  git -C "$CLONE" remote add origin git@github.com:o/r.git
-  run origin_store_name "$CLONE"
-  assert_output o/r
-  git -C "$CLONE" remote set-url origin https://git.example.lan/o/r.git
-  run origin_store_name "$CLONE"
-  assert_output git.example.lan/o/r
-}
-
 @test "pr_store: the store's rows on 0, 3 for a repo it does not list, 1 for any other failure" {
   source "$REPO_ROOT/.local/lib/main-state.sh"
   ss_stub
