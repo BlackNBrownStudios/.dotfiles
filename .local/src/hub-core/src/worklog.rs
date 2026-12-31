@@ -1,4 +1,4 @@
-//! Log's Work table: the finished agent tasks on the one task list (`tasks::finished`, ar-8180),
+//! Log's Work table: the finished agent tasks on the one task list (`tasks::finished`),
 //! narrowed by a day [`Window`], failed first and then the newest. A live task is Flow's, so none
 //! is a row here. The terminal's list adds the PRs no task claims ([`prs`]). [`page`] describes the
 //! section both hubs draw. This module stores nothing.

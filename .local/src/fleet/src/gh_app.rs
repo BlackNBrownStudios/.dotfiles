@@ -108,21 +108,6 @@ fn conf_value(text: &str, key: &str) -> Option<String> {
         .next_back()
 }
 
-/// Base64url with no padding, as `openssl base64 -A | tr '+/' '-_' | tr -d '='`.
-fn b64url(bytes: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::new();
-    for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16)
-            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*c.get(2).unwrap_or(&0));
-        for k in 0..=c.len() {
-            out.push(A[((n >> (18 - 6 * k)) & 63) as usize] as char);
-        }
-    }
-    out
-}
-
 impl App {
     fn from_env() -> App {
         let xdg = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", home()));
@@ -168,8 +153,8 @@ impl App {
     /// The App's own credential, valid 9 minutes (GitHub allows 10; iat is backdated for skew).
     fn jwt(&self) -> Result<String, No> {
         let t = now();
-        let head = b64url(br#"{"alg":"RS256","typ":"JWT"}"#);
-        let body = b64url(
+        let head = crate::base64::encode_url(br#"{"alg":"RS256","typ":"JWT"}"#);
+        let body = crate::base64::encode_url(
             format!(
                 r#"{{"iat":{},"exp":{},"iss":"{}"}}"#,
                 t - 60,
@@ -189,7 +174,7 @@ impl App {
             (o.status.success() && !o.stdout.is_empty()).then_some(o.stdout)
         });
         match sig {
-            Some(s) => Ok(format!("{signed}.{}", b64url(&s))),
+            Some(s) => Ok(format!("{signed}.{}", crate::base64::encode_url(&s))),
             None => Err(self.fail(format!("signing with {} failed", self.key))),
         }
     }

@@ -239,6 +239,11 @@ fn an_items_slug_opens_its_rows_page_and_one_with_no_row_its_own() {
     t.0[0].1 = item(None);
     let p = read(&t, "door-fix", NOW);
     assert_eq!(p.id, "door-fix");
+    assert!(p.row.is_none());
+    assert!(p.actions.is_empty());
+    let wire = serde_json::to_value(&p).unwrap();
+    assert!(wire["row"].is_null());
+    assert_eq!(wire["actions"], json!([]));
     assert_eq!(
         p.link.as_ref().map(Link::href).as_deref(),
         Some("#flow/door-fix")
@@ -307,4 +312,25 @@ fn a_batch_items_cost_says_it_is_shared() {
         cost(&[item]).text.full(),
         "$3.00 over 1 items, 0 sessions, 1 shared with other rows"
     );
+}
+
+#[test]
+fn the_page_carries_the_exact_write_target_and_the_boards_allowed_actions() {
+    for state in ["open", "doing", "done"] {
+        let mut value = open_row();
+        value["state"] = json!(state);
+        let runner = tools(value);
+        let page = read(&runner, "ar-7", NOW);
+        let row = tasks::row_by_id(&runner, None, "ar-7").unwrap().unwrap();
+        assert_eq!(page.row.as_ref(), Some(&row));
+        assert_eq!(page.actions, row.actions());
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(wire["row"]["raw"], "x");
+        assert_eq!(wire["row"]["profile"], "p");
+        assert_eq!(wire["row"]["project"], "agent-runtime");
+        assert_eq!(wire["row"]["owner"], "agent");
+    }
+    let page = read(&tools(open_row()), "ar-404", NOW);
+    assert!(page.row.is_none());
+    assert!(page.actions.is_empty());
 }

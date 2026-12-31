@@ -33,5 +33,5 @@ setup() {
     assert_output --partial "/.claude/hooks/$g"
   done
   run jq -r '.hooks.Stop[].hooks[].command' "$PUB/.config/codex/hooks.json"
-  assert_output "$(printf '%s\n' '$HOME/.local/bin/sessions stop --checks-only' 'bash $HOME/.claude/hooks/codex-item-stop.sh')"
+  assert_output "$(printf '%s\n' '$HOME/.local/bin/sessions stop --checks-only' '$HOME/.local/bin/agent-queue codex-stop')"
 }

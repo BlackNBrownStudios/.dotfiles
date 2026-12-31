@@ -39,7 +39,8 @@
 # fast-forward, so the checkout's bash and those binaries move together. One whose path has no binary
 # yet (a merge that moves where a tool builds) is installed before the fast-forward, and the checkout
 # stays on its old head while a tool that runs now would have none there (lost_tools), so no link
-# dangles. A build there the budget cuts short also holds the checkout, for the next pass to finish (hold). Every other crate (hub-core,
+# dangles. A build there the budget cuts short also holds the checkout, for the next pass to finish (hold), and so does one
+# that fails where CI's run of that head failed too, until a head that builds (ci_waits). Every other crate (hub-core,
 # agent-web) builds once the pass lets the lock go, under a lock of its own (after_build), and gives way
 # to a staged build that has something to compile (after_give_way). The pass
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
@@ -140,8 +141,6 @@ AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/ci-bins.sh"   # ci_bins, compiles_here
 # shellcheck source=../src/dotfiles-autopull/lib/after-round.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed, round_end_why
-# shellcheck source=../src/dotfiles-autopull/lib/serving.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/serving.sh"   # served_crates
 # shellcheck source=../src/dotfiles-autopull/lib/served.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/served.sh"   # served_first, after_turn, served_preempt
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
@@ -809,7 +808,9 @@ gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
 # until a later pass built them: ctl-hel1 moved past 14 cut pre-merge builds 2026-12-16..19 (8 with the
 # budget spent before the fleet build began, 6 out of time mid-build), and fleet-homes-ready named the
 # refusals (ar-10550). A compile failure still moves, so a breakage on one host cannot pin its
-# checkout, unless a tool that runs now would dangle (lost_tools), and so does a host that cannot detach the request (can_detach), whose backstop would run the
+# checkout, unless CI's run of the head failed too (ci_waits: the head is broken, so every host that moved would run its
+# bash against the old binaries; no count of passes gets past it, and the fix's landing moves it) or a tool that runs now
+# would dangle (lost_tools), and so does a host that cannot detach the request (can_detach), whose backstop would run the
 # next pass inside this one. $HELD holds how many passes in a row held the checkout at one head, the pid of the last and
 # that head; past HOLD_PASSES a pass moves without the build, and fleet-node ready names each binary it
 # left behind.
@@ -942,7 +943,8 @@ lost_tools() {
 
 # stays <name> <branch> <head> <up> <cut> <checkout> -> after pull's pre-merge build, succeeds, saying why, when the
 # checkout stays on its old head: a newer pass is waiting (gave_way); or the budget cut the build (<cut>), the
-# request can detach (can_detach) and the hold has room (hold_checkout); or the move would leave a tool
+# request can detach (can_detach) and the hold has room (hold_checkout); or CI holds it (ci_waits: CI is still
+# building <up>, or <up> failed to build here and on CI); or the move would leave a tool
 # dangling (lost_tools), which no count of passes gets past, and which files no request of its own, since a
 # failed build fails again until main changes. Else it says when the checkout moves without the build.
 stays() {

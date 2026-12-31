@@ -264,7 +264,7 @@ fn a_reworded_requirement_keeps_its_department_and_a_wrong_dept_does_not_count()
         build(&i, &paths(&root), &|_| panic!("nothing to probe"))
     };
     let due = |cov: &Coverage, id: &str| cov.products[0].dept(id).unwrap().due_at.clone();
-    // The Legal row's words start with nothing the old prefix list knew: its Dept cell is all.
+    // The Legal row's words start with no known prefix: its Dept cell is all.
     let mut r = reqs();
     r.requirements
         .iter_mut()

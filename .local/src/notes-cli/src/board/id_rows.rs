@@ -93,10 +93,11 @@ fn row_work(rows: &[FeedRow]) -> Work {
     let mut dup = None;
     for r in rows {
         let dropped = r
+            .wire
             .marker
             .as_deref()
             .is_some_and(|m| m.split_whitespace().any(|t| t == "dropped:"));
-        match (r.state, dropped, &r.dup) {
+        match (r.wire.state.as_str(), dropped, &r.wire.dup) {
             ("open" | "doing", _, _) | (_, false, None) => return Work::Kept,
             (_, false, Some(d)) => dup = dup.or_else(|| Some(d.to_lowercase())),
             (_, true, _) => {}

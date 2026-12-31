@@ -188,6 +188,8 @@ fn lab_names_are_the_repo_and_every_project_filed_under_it() {
     );
     // NEGATIVE CONTROL: the string-valued comment key is never a project
     assert!(!tool.iter().any(|k| k.starts_with("_comment")), "{tool:?}");
+    // an unmapped repo has no board: its own name here files a row on a board that does not exist
+    assert!(ask(Some(&r), "lab-names", &["unmapped"]).is_empty());
     assert_eq!(ask(None, "lab-names", &["toolrepo"]), ["toolrepo"]);
 }
 
