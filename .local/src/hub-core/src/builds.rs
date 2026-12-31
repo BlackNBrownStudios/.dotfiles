@@ -414,10 +414,6 @@ pub struct Builds {
     /// Why quarantine.json did not parse: Tests' red line, not the runs'.
     #[serde(default, deserialize_with = "crate::display::read::note_opt")]
     pub quarantine_error: Option<Shown>,
-    /// The `release-state show` read the join used (none without a join), kept so a run opened
-    /// from this read (`run_page`'s Chain) and a releases page drawn beside it use the same one.
-    #[serde(skip)]
-    pub snapshot: Option<Result<crate::releases::Snapshot, String>>,
 }
 
 /// Which runs a runs table lists: every CI run (Infra's) or the runs the graph tied to a release
@@ -654,7 +650,8 @@ pub fn read_text(p: &Path) -> Result<String, String> {
 }
 
 /// What a read joins its runs to beyond its own files: the queue's items (a run's PR -> item ->
-/// session) and the `release-state show` read (run -> release), which the read then keeps.
+/// session) and the `release-state show` read (run -> release), which a page that also draws the
+/// releases reads once and hands to both ([`crate::releases::from`]).
 pub struct Join<'a> {
     pub snapshot: Result<crate::releases::Snapshot, String>,
     pub items: &'a [crate::queue::Item],
@@ -698,7 +695,10 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     };
     let (prs, errors) = crate::release_graph::read_prs(&paths.prs);
     out.errors.extend(Shown::notes(errors));
-    let none = (vec![], HashMap::new());
+    let none: (
+        Vec<crate::releases::Release>,
+        HashMap<String, crate::release_graph::Line>,
+    ) = Default::default();
     let (channels, lines) = match join.as_ref().map(|j| &j.snapshot) {
         Some(Ok(s)) => (&s.rows, &s.releases),
         // No snapshot yet is a host release-state never refreshed on: no run has a release.
@@ -723,7 +723,6 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
         run_tags: &run_tags,
     })
     .join(&mut out.rows);
-    out.snapshot = join.map(|j| j.snapshot);
     // The quarantine is absent until a repo has one: no file is no table, not an error.
     if let Ok(text) = read_text(&paths.quarantine) {
         match quarantine::parse(&text) {

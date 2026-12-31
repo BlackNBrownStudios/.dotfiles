@@ -10,10 +10,10 @@
 //! | Tests   | the run's junit (`junit::load`, kept on disk), a workflow the repo declares in `testWorkflows` |
 //! | Jobs    | the job archive; a run it has not reached reads `gh api .../jobs` once per open (kept `LIVE_TTL_SECS`); the stages from the workflow file's `needs:` at the run's sha |
 //! | Artifacts | a workflow the repo declares in `buildWorkflows`: `gh api .../artifacts` plus, with an `artifactStore`, the home store's lister; kept on disk (a running run's `LIVE_TTL_SECS`) |
-//! | Chain   | the upstream run (`workflow_run`), the release graph's tag and the channels it reached, from the joined read's `release-state` snapshot (`Builds::snapshot`) |
+//! | Chain   | the upstream run (`workflow_run`), the release graph's tag and the channels it reached    |
 //!
-//! Everything outside the process (git, gh) goes through the `Runner`, so a test hands it canned
-//! answers; release-state is read once, by the builds read the run is opened from.
+//! Everything outside the process (git, gh, release-state) goes through the `Runner`, so a test
+//! hands it canned answers.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1093,11 +1093,9 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
         text: Shown::name(&format!("{} {}", rel.project, rel.tag)),
         href: crate::release_page::link(&rel.project, &rel.tag).href(),
     });
-    // The joined read's own snapshot, the one that tied this run to its release.
-    match &o.builds.snapshot {
-        None => c.note("channels not read: the runs were read with no releases join"),
-        Some(Err(e)) => c.note(&format!("channels not read: {e}")),
-        Some(Ok(s)) => {
+    match crate::releases::snapshot(o.runner) {
+        Err(e) => c.note(&format!("channels not read: {e}")),
+        Ok(s) => {
             let channels: Vec<_> = s
                 .rows
                 .iter()

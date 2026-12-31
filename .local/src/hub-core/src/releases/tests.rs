@@ -866,7 +866,7 @@ impl Runner for Counted {
 }
 
 #[test]
-fn one_page_build_reads_release_state_once_for_releases_runs_and_an_opened_run() {
+fn a_page_of_releases_and_runs_reads_release_state_once() {
     let dir = std::env::temp_dir().join(format!("hub-rel-once-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let paths = builds::Paths {
@@ -898,47 +898,34 @@ fn one_page_build_reads_release_state_once_for_releases_runs_and_an_opened_run()
             {"tag": "v0.5.0-game7", "version": "0.5.0-game7", "at": 1793990000}]}}}"#;
     let count = Counted(Default::default(), raw.into());
     let snap = snapshot(&count);
-    let r = from(&snap, &[]);
-    let b = builds::read(
-        &paths,
-        Some(builds::Join {
-            snapshot: snap,
-            items: &[],
-        }),
-        now.timestamp(),
-    );
+    let mut r = from(&snap, &[]);
+    let join = |snapshot| builds::Join {
+        snapshot,
+        items: &[],
+    };
+    let b = builds::read(&paths, Some(join(snap)), now.timestamp());
+    r.with_builds(&b.rows);
+    // One read: the releases and the runs' join are both drawn from it.
+    assert_eq!(count.0.get(), 1);
     assert!(r.errors.is_empty(), "{:?}", r.errors);
-    let key = b.rows[0].key();
+    assert!(b.errors.is_empty(), "{:?}", b.errors);
     assert_eq!(
         b.rows[0].release.as_ref().map(|x| x.tag.as_str()),
         Some("v0.5.0-game7")
     );
-    let cache = dir.join("cache");
-    let open = |b: &builds::Builds| {
-        let o = crate::run_page::Env {
-            builds: b,
-            paths: &paths,
-            cache: &cache,
-            runner: &count,
-            registry: None,
-            now: now.timestamp(),
-        };
-        builds::detail(&o, &key).unwrap().page.unwrap().chain
-    };
-    let chain = open(&b);
-    // The run's Chain says what the joined read's channels reached, asking nothing again.
-    assert_eq!(count.0.get(), 1);
-    assert!(!chain.reached.is_empty(), "{:?}", chain.notes);
-    assert!(chain.notes.iter().all(|n| !n.full().contains("channels")));
-    // negative control: a read with no join holds no snapshot, so the Chain says so.
-    let mut bare = b.clone();
-    bare.snapshot = None;
-    let chain = open(&bare);
-    assert!(chain.reached.is_empty());
-    assert!(chain
-        .notes
+    assert_eq!(r.apps[0].builds.len(), 1);
+    // negative control: the join reads the snapshot it is handed, so a failed one ties no run
+    // to a release and says why, asking nothing again.
+    let b = builds::read(
+        &paths,
+        Some(join(Err("release-state show: boom".into()))),
+        now.timestamp(),
+    );
+    assert_eq!(b.rows[0].release, None);
+    assert!(b
+        .errors
         .iter()
-        .any(|n| n.full().contains("channels not read")));
+        .any(|e| e.full().contains("run release: release-state show: boom")));
     assert_eq!(count.0.get(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }

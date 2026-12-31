@@ -909,7 +909,7 @@ impl Releases {
 /// `release-state show --json`: the collector's raw facts, before any join. A page that draws
 /// releases and build runs reads it once ([`snapshot`]) and hands it to both ([`from`],
 /// [`crate::builds::Join`]).
-#[derive(Deserialize, Default, Debug, Clone, PartialEq)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Snapshot {
     pub generated_epoch: i64,
