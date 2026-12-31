@@ -299,7 +299,7 @@ start_round_run() {
     for a in r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced; do unset "${a}[$i]"; done
   done
   pids=()
-  wait   # every launch ended: the push alone is left
+  [ -z "$push_pid" ] || wait "$push_pid" 2>/dev/null   # the before push alone: a bare wait would reap a serving round's outer launches
   [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" "its worker's pull below reads each one"
   round_mark push_after
   for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" "$d/pull.$h" & pids+=("$!"); done
