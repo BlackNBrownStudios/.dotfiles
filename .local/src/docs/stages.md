@@ -18,11 +18,11 @@ The deploy pipeline is built at dev -> alpha. A stage says what a project must h
 | `beta` | Versioned releases to testers, rollback proven, load tested | testers | TestFlight external, Play closed, Steam `beta`, a public preview URL | `beta` | As alpha |
 | `prod` | Public, watched, with runbooks | the public | stores, Steam `default`, the prod cluster | `prod` | As alpha |
 
-A project with no stage dispatches nothing, and `project-map-doctor` (check 6c) WARNs on it.
+A project with no stage dispatches nothing, and `project-map doctor` (check 6c) WARNs on it.
 
 ## Requirements
 
-Entering a stage means meeting its rows and every row of the stages below. In `Applies`, `base` is every type and `store` is every game plus any project with a `steam`, `play` or `testflight` target. `notes projects --stage <name> --set <s>` runs the gate on a move up and refuses on a blocking FAIL (a move down is never gated); `project-map-doctor` runs it for every staged project each night.
+Entering a stage means meeting its rows and every row of the stages below. In `Applies`, `base` is every type and `store` is every game plus any project with a `steam`, `play` or `testflight` target. `notes projects --stage <name> --set <s>` runs the gate on a move up and refuses on a blocking FAIL (a move down is never gated); `project-map doctor` runs it for every staged project each night.
 
 Enforced from: 2026-11-19
 
@@ -125,7 +125,7 @@ Human-only actions, store steps included: `capabilities.md`. Each `human` row is
 
 ## Games: one ladder per game
 
-A playground game's `status` (`Draft` to `Prod`) is this ladder (moving up: the playground's `docs/authoring/adding-a-game.md`). Per-game rows are judged on each game's project. `project-map-doctor` check 6d FAILs a game whose lab stage differs from its `status`.
+A playground game's `status` (`Draft` to `Prod`) is this ladder (moving up: the playground's `docs/authoring/adding-a-game.md`). Per-game rows are judged on each game's project. `project-map doctor` check 6d FAILs a game whose lab stage differs from its `status`.
 
 ## Changing this doc
 

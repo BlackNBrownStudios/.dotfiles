@@ -1,6 +1,6 @@
 # Settings
 
-A setting is one tunable number, switch or list the fleet reads at run time, such as claude-acct's pace slack or the load a machine may carry. Each one is a row in the registry, `~/.config/agentctl/settings.json` (private repo). `settings` (`.local/bin/settings`) lays a standing override or a time-bounded window over any key without a PR. `agent_core::settings` reads the value in force for every caller, in this order:
+A setting is one tunable number, switch or list the fleet reads at run time, such as claude-acct's pace slack or the load a machine may carry. Each one is a row in the registry, `~/.config/agentctl/settings.json` (private repo). `settings` (`.local/src/fleet/src/settings_cli/`) lays a standing override or a time-bounded window over any key without a PR. `agent_core::settings` reads the value in force for every caller, in this order:
 
 1. a window for the key that is in force now;
 2. else the key's standing override;
@@ -10,7 +10,7 @@ No timer resets a key: a window ends the next time anything reads it past its en
 
 ## Use
 
-The full usage is the header of `.local/bin/settings`. The common calls:
+The full usage is `.local/src/fleet/src/settings_cli/usage.txt`. The common calls:
 
 ```bash
 settings [--group pace] [--json]                          # every key: value in force, source, default, range (--json adds schedule and why)
@@ -24,7 +24,7 @@ settings why dispatch.MAX_LOAD                            # the comment block ab
 settings promote KEY [--dry-run]                          # make the standing override the default, by PR
 ```
 
-A `raise_needs_end` key takes a value above its default only with `--for` or `--until`. Times are what `date -d` reads. A window lasts at most the registry's `window_max_days` (7), and two windows of one key may not overlap. Ending a window in force ends it now; ending one that has not started removes it.
+A `raise_needs_end` key takes a value above its default only with `--for` or `--until`. Times are what the fleet's one time reader takes (`epoch_of`, `.local/src/fleet-base/src/clock.rs`). A window lasts at most the registry's `window_max_days` (7), and two windows of one key may not overlap. Ending a window in force ends it now; ending one that has not started removes it.
 
 ## The registry
 
@@ -63,7 +63,7 @@ A switch needs no registry row: a runner's budget and tunables are lines of its 
 
 ## Hooks
 
-Hooks, guards and stop scripts have no rows: each always runs, and a change is a PR to its file. `agent-core settings orphans` lists an old `hook.*.MODE` override, or any override with no row.
+Hooks, guards and stop scripts have no rows: each always runs, and a change is a PR to its file. `settings stale` lists an old `hook.*.MODE` override, or any override with no row.
 
 ## Readers
 
@@ -87,7 +87,7 @@ A non-Claude source's caps and `alert=off` have no rows: they are tokens on its 
 
 ## Dispatch, queue and intake
 
-Only `dispatch.MAX_LOAD` and `dispatch.YOUNG_SESSION_MIB` have rows, defaulting to their `DISPATCH_` lines in `~/.config/agentctl/agents/fleet-dispatch.conf`; `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`, and fleet's `dispatch_conf.rs`) puts each live override ahead of the conf lines, and a `DISPATCH_*` variable beats both. Every other `DISPATCH_` line is a conf line with no row. Dispatch's fixed values are `.local/src/fleet/src/dispatch_constants.rs` (shell: `fleet-dispatch store constants`); the class mix is `.config/fleet-dispatch/classes.json`.
+Only `dispatch.MAX_LOAD` and `dispatch.YOUNG_SESSION_MIB` have rows, defaulting to their `DISPATCH_` lines in `~/.config/agentctl/agents/fleet-dispatch.conf`; `dispatch_conf_pairs` (fleet's `dispatch_conf.rs`) puts each live override ahead of the conf lines, and a `DISPATCH_*` variable beats both. Every other `DISPATCH_` line is a conf line with no row. Dispatch's fixed values are `.local/src/fleet/src/dispatch_constants.rs` (shell: `fleet-dispatch store constants`); the class mix is `.config/fleet-dispatch/classes.json`.
 
 Session timers and retention bounds are not settings: each lives with its one reader (fleet `src/sessions/defaults.conf`, `src/shepherd/defaults.conf`, `src/defaults.rs`, `src/presence.rs`, `src/queue/handoffprune.rs`; the gh reserve in `.local/lib/gh-budget.sh`), and its env variable wins for a test or a hand run.
 
@@ -105,7 +105,7 @@ A conf line's default carries its reason in the comment block above it, written 
 
 ## Where the overrides live
 
-`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` from the hub's audited route, else `hand`. Only `settings_write` writes it, under a lock, whole; each set and end also appends to `history.jsonl` beside it.
+`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` from the hub's audited route, else `hand`. Only `agent_core::settings::write` writes it, under a lock, whole; each set and end also appends to `history.jsonl` beside it.
 
 The file syncs across hosts with the store (`store-sync`), row by row: a set on each host keeps both, a row one host ended stays ended, and a row both changed keeps the one that moved from the last common copy.
 

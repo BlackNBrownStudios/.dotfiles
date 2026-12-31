@@ -19,6 +19,7 @@ pub mod board_keys;
 pub mod budget;
 pub mod calls;
 pub mod checkout_work;
+pub mod checks;
 pub mod claude_end;
 pub mod claude_status;
 pub mod close_diff;
@@ -40,6 +41,9 @@ pub mod figure;
 pub mod fleet_agent;
 pub mod fleet_view;
 pub mod forge;
+pub mod gh_app;
+pub mod gh_run_wait;
+pub mod gh_wrap;
 pub mod hold;
 pub mod holder_file;
 pub mod host_ssh;
@@ -56,13 +60,16 @@ pub mod links_rules;
 pub mod live_sessions;
 pub mod lost_runner;
 pub mod machine;
+pub mod machine_mode_cli;
 pub mod moved;
+pub mod mqtt;
 pub mod node;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
 pub mod planlinks;
+pub mod planphase;
 pub mod planrules;
 pub mod plans;
 pub mod pmap;
@@ -80,6 +87,8 @@ pub mod queue;
 pub mod release_cut;
 pub mod release_state;
 pub mod request;
+pub mod requeue;
+pub mod research;
 pub mod retired;
 pub mod row_tags;
 pub mod run;
@@ -91,7 +100,9 @@ pub mod session_outcomes;
 pub mod session_registry;
 pub mod session_snapshot;
 pub mod sessions;
+pub mod settings_cli;
 pub mod shepherd;
+pub mod skill_drift;
 pub mod sms;
 pub mod stage_check;
 pub mod stage_hold;
@@ -100,6 +111,7 @@ pub mod stop_hook;
 pub mod stopped_line;
 pub mod store;
 pub mod store_fsck;
+pub mod store_sync;
 pub mod streaks;
 pub mod switches;
 pub mod termux_lease;
@@ -134,6 +146,13 @@ pub(crate) fn registry() -> Option<project_map::Registry> {
 /// The project map's path, its variables read through [`fleet_base::var`], so a test's scripted variables reach it.
 pub(crate) fn map_path() -> std::path::PathBuf {
     project_map::map_path_by(fleet_base::var)
+}
+
+/// A file as text, invalid UTF-8 replaced; None when it cannot be read.
+pub(crate) fn read_text(p: impl AsRef<std::path::Path>) -> Option<String> {
+    std::fs::read(p)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// When `p` last changed, None when it cannot be read.
@@ -178,6 +197,30 @@ pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Optio
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
     Some(fleet_base::var(name)).filter(|v| !v.is_empty())
+}
+
+/// A whole number from the environment, `default` when unset or not a number.
+pub(crate) fn env_i64(name: &str, default: i64) -> i64 {
+    env_set(name)
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+/// One line to stdout. A closed pipe or pane (EPIPE: Rust ignores SIGPIPE, so println! would panic)
+/// drops it, so the caller still finishes its work.
+pub(crate) fn out_line(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// `s` as a count when it is all ASCII digits, none when empty or anything else.
+pub(crate) fn count(s: &str) -> Option<i64> {
+    agent_core::digits(s).then(|| s.parse().ok()).flatten()
+}
+
+/// Item `i` of a row or an argv, empty past its last, as a bash function reads `$i`.
+pub(crate) fn nth(row: &[String], i: usize) -> &str {
+    row.get(i).map_or("", String::as_str)
 }
 
 /// The first executable `name` on PATH, as `command -v` finds it.
@@ -234,7 +277,6 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
-            "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-triage" => Some(env!("FLEET_BASH_HASH_FLEET_TRIAGE")),
             _ => None,
         }
@@ -484,9 +526,15 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["fleet-dispatch", "fleet-triage"] {
-            assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
-        }
+        assert_ne!(
+            Some(bash),
+            front::bash_hash("fleet-triage"),
+            "one hash a tool"
+        );
+        assert!(
+            front::version_line("fleet-dispatch").ends_with(" bash none"),
+            "fleet-dispatch is all Rust since P239c"
+        );
         assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),

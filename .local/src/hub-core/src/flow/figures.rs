@@ -271,6 +271,13 @@ pub fn head(r: &Rail, e: Pick) -> Vec<Part> {
     out
 }
 
+/// What a state lists under its panel besides its items: the merge queue, under "on a PR". The web
+/// draws it on Flow's Work, the terminal under the open entry's figures.
+pub fn under(n: &Node) -> Vec<Part> {
+    let queue = n.merge_queue.as_ref();
+    queue.map_or_else(Vec::new, |(q, now)| q.parts(*now))
+}
+
 /// Why it stopped, its question, its path and owner, its facts, the loops and exits that leave it
 /// and its problems. `marked` is the problem the terminal's cursor is on; the web has none.
 pub fn figures(e: Pick, marked: Option<usize>) -> Vec<Part> {

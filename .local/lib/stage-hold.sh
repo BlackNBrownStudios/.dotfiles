@@ -7,7 +7,7 @@
 # Alerts already show it (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 # The pipeline is what `agent-core factory show --json` loads: the definition in $AGENT_FACTORY_DIR, else
 # ~/.config/agentctl/factory, validated, as every Rust reader reads it (agent_core::stages). The check runs
-# $STAGE_HOLD_BIN, else the agent-hold on PATH (agent-land points it at its own HOLD_BIN).
+# the agent-hold on PATH, as stage_hold::HOLD_BIN does.
 #
 #   stage_held <stage> [agent-hold check flags...]   rc 0 while the stage is held, its hold line on stdout
 #       (`held: <resource> since <time> by <who>: <reason>`); rc 1 when it is free. A pipeline that cannot
@@ -32,7 +32,7 @@ stage_held() {
   res=$(stage_hold "$stage" 2>/dev/null) ||
     { echo "held: $stage since - by stage-registry: $(stage_source) names no hold for it, so its switch cannot be read"; return 0; }
   # agent-hold check: 0 free (or granted to the caller), 1 held, anything else a failed read, which holds too.
-  out=$("${STAGE_HOLD_BIN:-agent-hold}" check "$res" "$@" 2>/dev/null) && return 1
+  out=$(agent-hold check "$res" "$@" 2>/dev/null) && return 1
   printf '%s\n' "${out:-held: $res since - by agent-hold: agent-hold check $res failed, so the switch cannot be read}"
   return 0
 }

@@ -44,6 +44,10 @@ pub struct TaskPage {
     pub needs: Shown,
     /// When the item working it should land (`Item::lands_word`).
     pub eta: Option<Shown>,
+    /// The exact row for writes; absent on an item without a row or a failed row read.
+    pub row: Option<Row>,
+    /// Allowed verbs from the same row policy the Board uses.
+    pub actions: Vec<&'static str>,
     pub sections: Vec<Section>,
     /// Each record that could not be read, in words; the rest of the page still draws.
     pub errors: Vec<Shown>,
@@ -174,6 +178,8 @@ fn row_head(row: &Row, id: &str, items: &[Item], now: i64) -> TaskPage {
     TaskPage {
         id: id.to_string(),
         link: Some(Link::to(Kind::Row, id)),
+        row: Some(row.clone()),
+        actions: row.actions(),
         title: row.title.clone(),
         state: row.state_word().to_string(),
         since: row
@@ -210,6 +216,8 @@ fn item_page(item: Item, now: i64) -> TaskPage {
         since: item.finished.clone().or_else(|| item.filed.clone()),
         needs: Shown::name(&item.waits_for().unwrap_or_else(|| "nothing".into())),
         eta: item.lands_word(now).map(|w| Shown::name(&w)),
+        row: None,
+        actions: vec![],
         sections: vec![
             section(
                 "Origin",
