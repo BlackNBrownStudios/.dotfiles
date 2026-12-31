@@ -7,7 +7,7 @@ Config for [hunk](https://hunk.dev), the terminal diff viewer lazygit opens on `
 Review notes live only in the hunk session. `extensions/task-tag.ts` files the ones you tag through the `notes` CLI when you save a new note:
 
 - `#task:<project>` adds a row to that project's sheet: `notes ptask <project> add "<text> (<file>:<line>)"`.
-- `#task` alone resolves the repo to its project boards (`project_lab_names` in `~/.config/shared-hooks/project-name.sh`). Exactly one board gets the row; none or several send it to `notes inbox` instead, so use `#task:<project>` in a repo with more than one board (dotfiles has `agent-runtime` and `notes-cockpit`).
+- `#task` alone resolves the repo to its project boards (`agent-core project lab-names`). Exactly one board gets the row; none or several send it to `notes inbox` instead, so use `#task:<project>` in a repo with more than one board (dotfiles has `agent-runtime` and `notes-cockpit`).
 
 The tag is stripped from the row text. A board row is untagged, so triage's priority pass judges it by the rubric, unless the note carries a priority tag (`#urgent`, `#high`, `#normal`, `#low`). Only newly saved notes count: editing an old note to add `#task` does nothing, and agent comments are never filed. A toast says where the row went, or why it was not filed.
 
