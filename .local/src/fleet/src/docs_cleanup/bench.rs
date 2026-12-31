@@ -14,7 +14,7 @@
 //! it.
 
 use super::{Night, TOOL};
-use crate::json::{tsv_cell, Value};
+use fleet_base::json::{tsv_cell, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;
@@ -46,7 +46,7 @@ pub(super) fn history(n: &str) -> i32 {
 /// The TSV rows of the last `keep` nights: the last line of each night and host, by night then host.
 fn last_nights(text: &str, keep: usize) -> Vec<String> {
     let mut last: BTreeMap<(String, String), Value> = BTreeMap::new();
-    for v in text.lines().filter_map(crate::json::parse) {
+    for v in text.lines().filter_map(fleet_base::json::parse) {
         let night = match v.get("night") {
             None | Some(Value::Null) | Some(Value::Bool(false)) => continue,
             Some(n) => n.text(),
@@ -63,7 +63,7 @@ fn last_nights(text: &str, keep: usize) -> Vec<String> {
             [
                 v.get("night").map(cell).unwrap_or_default(),
                 v.get("host").map(cell).unwrap_or_default(),
-                crate::json::tsv_escape(&format!("knowledge {}", knowledge.text())),
+                fleet_base::json::tsv_escape(&format!("knowledge {}", knowledge.text())),
                 v.get("summary").map(cell).unwrap_or_default(),
             ]
             .join("\t")

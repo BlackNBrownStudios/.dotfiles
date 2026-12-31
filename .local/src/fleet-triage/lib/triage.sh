@@ -213,12 +213,15 @@ group_live() {
 # Reads triage_snap's snapshot, and takes the pass's row keys (the cut -f1 of every row it built,
 # its hold rows among them) rather than building them again. A row's key is read off its
 # fleet-bench cause (cause_key) and the row closed by its id, so a row someone retitled still retires
-# (ar-9808), on the human sheet as on the agent board. Leaves the count in
+# (ar-9808), on the human sheet as on the agent board. A row's open child rows move under its own #of/ parent
+# as it closes; with no parent it stays open, said, until they close (ar-12800). Leaves the count in
 # TRIAGE_RETIRED.
 triage_retire() {
   local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 held n
-  local sd verdicts=''
+  local sd verdicts='' err kids
   local merge='after cleanup merges? ([^ ]+) \('
+  # a row's parent tag, and notes' settle refusal: "<id> has N open child row(s) (<ids>); pass --children ..."
+  local of_tag=' #of/([^ ]+)' open_kids=' open child row\(s\) \((.*)\); pass --children'
   local marker_id='<!-- id:([^ ]+)'
   TRIAGE_RETIRED=0
   [ -d "$TRIAGE_WATCH_STATE" ] || return 0
@@ -263,11 +266,12 @@ triage_retire() {
       fi
     fi
     if [ "$dry" = 1 ]; then echo "retire: $key"; TRIAGE_RETIRED=$((TRIAGE_RETIRED + 1)); continue; fi
-    if $BENCH_NOTES_CMD ptask "$KPI_BOARD" ${scope:+--owner "$scope"} done "$row" --proof "run:fleet-bench-triage-$(date -d "@$t" +%F)" >/dev/null; then
-      TRIAGE_RETIRED=$((TRIAGE_RETIRED + 1))
-    else
-      say "retire: could not close $key"
-    fi
+    # Open child rows filed under the red (a fault its session found) are work of their own: they move up to
+    # the red's parent, and with no parent the red stays open until they close (ar-12800).
+    kids=(); [[ $raw =~ $of_tag ]] && kids=(--children "${BASH_REMATCH[1]}")
+    if err=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" ${scope:+--owner "$scope"} done "$row" --proof "run:fleet-bench-triage-$(date -d "@$t" +%F)" "${kids[@]}" 2>&1 >/dev/null); then TRIAGE_RETIRED=$((TRIAGE_RETIRED + 1))
+    elif [ ${#kids[@]} = 0 ] && [[ $err =~ $open_kids ]]; then say "retire: $key stays open until its child rows (${BASH_REMATCH[1]}) close, as it has no parent row to hand them to"
+    else say "retire: could not close $key${err:+: $err}"; fi
   done <<<"$TRIAGE_BOARD"
 }
 

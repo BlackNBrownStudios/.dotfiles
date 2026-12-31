@@ -2,8 +2,8 @@
 //! the few facts read off one (its AI title, last branch, working directory).
 
 use super::{file, Env};
-use crate::json::{self, Value};
 use crate::outcomes::Seen;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -133,13 +133,13 @@ pub(crate) fn lookup(env: &Env, id: &str, f: &str) -> String {
 fn roots(env: &Env) -> &'static [PathBuf] {
     static R: OnceLock<Vec<PathBuf>> = OnceLock::new();
     R.get_or_init(|| {
-        let (_, out) = crate::code_and_out(
+        let (_, out) = fleet_base::code_and_out(
             std::process::Command::new(env.local.join("bin/claude-recall"))
                 .arg("roots")
                 .stderr(std::process::Stdio::null()),
         );
         out.lines()
-            .map(|l| PathBuf::from(crate::field(l, 0)))
+            .map(|l| PathBuf::from(fleet_base::field(l, 0)))
             .filter(|p| !p.as_os_str().is_empty())
             .collect()
     })
@@ -309,7 +309,7 @@ pub(crate) fn ago(then: &str) -> String {
     } else {
         0
     };
-    agent_core::fmt::age_weeks(crate::clock::now() - then)
+    agent_core::fmt::age_weeks(fleet_base::clock::now() - then)
 }
 
 /// `s` with a leading home directory shown as `~`.
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn age_buckets_and_a_non_number() {
-        let now = crate::clock::now();
+        let now = fleet_base::clock::now();
         assert_eq!(ago(&now.to_string()), "now");
         assert_eq!(ago(&(now - 120).to_string()), "2m");
         assert_eq!(ago(&(now - 2 * 86_400).to_string()), "2d");

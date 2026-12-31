@@ -5,12 +5,12 @@
 //! the registry; no git fetch, so the branch is the checkout's last-fetched origin/<branch>. A
 //! source the project lacks is a note, one that failed an error, and the rest still prints.
 
-use crate::clock::{iso_epoch, utc_z};
-use crate::ere::{re_quote, Ere};
-use crate::json::{self, Value};
 use crate::release_state::{scope, tags};
 use agent_core::forge::remote::{name_url, origin_repo, url_host, url_repo};
 use agent_core::merge_proof::merge_proof_ref;
+use fleet_base::clock::{iso_epoch, utc_z};
+use fleet_base::ere::{re_quote, Ere};
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -24,7 +24,7 @@ const SOURCE_SECS: &str = "60"; // limit(fact): the record open waits on this, a
 /// `(exit code, stdout, the first line of stderr, else of stdout, else "exit N")` of a command
 /// held to SOURCE_SECS; 124 when it ran past that, 127 when it is not installed.
 fn run(argv: &[&str]) -> (i32, String, String) {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("timeout")
             .arg(SOURCE_SECS)
             .args(argv)

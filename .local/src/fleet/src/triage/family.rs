@@ -6,8 +6,8 @@
 use super::upsert::Row;
 use super::WRITER;
 use crate::bench::findings_text::field as col;
-use crate::clock::jq_epoch;
-use crate::json::{self, Value};
+use fleet_base::clock::jq_epoch;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 
 /// The title prefix of a firing alert's red.

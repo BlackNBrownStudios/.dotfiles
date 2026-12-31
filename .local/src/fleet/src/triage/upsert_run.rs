@@ -16,8 +16,8 @@
 use super::upsert::{self, Closed, Row, State};
 use super::{notes, WRITER};
 use crate::bench::native::{self, conf};
-use crate::call::Call;
-use crate::json::{self, Value};
+use fleet_base::call::Call;
+use fleet_base::json::{self, Value};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -53,7 +53,7 @@ pub(super) fn call(args: &[&str], name: Option<&str>) -> (i32, String, String) {
     if let Some(n) = name {
         cmd.env("AGENTCTL_NAME", n);
     }
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) => (
             crate::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -122,7 +122,7 @@ struct Pass<'a> {
 
 impl Pass<'_> {
     fn say(&mut self, msg: String) {
-        crate::call::say(WRITER, &msg);
+        fleet_base::call::say(WRITER, &msg);
         self.said.push(msg);
     }
 
@@ -327,7 +327,8 @@ impl Pass<'_> {
     ) {
         let tag = upsert::reason(p, hid, &self.bare);
         let moved = || {
-            crate::ere::Ere::new(" #why/[a-z-]+").replace(have, "", false) != text.to_lowercase()
+            fleet_base::ere::Ere::new(" #why/[a-z-]+").replace(have, "", false)
+                != text.to_lowercase()
         };
         if have.starts_with(&p.to_lowercase()) && (!tag.is_empty() || moved()) {
             if !have.contains(", ") {
@@ -554,7 +555,7 @@ pub const OPS: [&str; 6] = [
 
 /// The members bash read (TRIAGE_MEMBERS), which it hands over in the environment.
 pub(super) fn members_env() -> String {
-    crate::var("TRIAGE_MEMBERS")
+    fleet_base::var("TRIAGE_MEMBERS")
 }
 
 /// The op's exit code; `c.op` is one of OPS.
@@ -563,11 +564,11 @@ pub fn op(c: &Call) -> Result<i32, String> {
         "board-upsert" => upsert_op(c),
         "upsert-report" => report_op(c),
         "upsert-why" => {
-            crate::call::put(upsert::why(c.word(0, "a key")?, c.word(1, "a priority")?));
+            fleet_base::call::put(upsert::why(c.word(0, "a key")?, c.word(1, "a priority")?));
             Ok(0)
         }
         "key-rows" => {
-            crate::call::put(&key_rows_of(
+            fleet_base::call::put(&key_rows_of(
                 &c.stdin_text()?,
                 c.word(0, "a key")?,
                 &members_env(),
@@ -575,7 +576,7 @@ pub fn op(c: &Call) -> Result<i32, String> {
             Ok(0)
         }
         "board-members" => {
-            crate::call::put(&members(&c.stdin_text()?)?);
+            fleet_base::call::put(&members(&c.stdin_text()?)?);
             Ok(0)
         }
         _ => {
@@ -586,7 +587,7 @@ pub fn op(c: &Call) -> Result<i32, String> {
                 c.word(2, "a key")?,
             );
             if let Some(l) = upsert::rowless(kind, raw, key, &state.owned) {
-                crate::call::say(WRITER, &l);
+                fleet_base::call::say(WRITER, &l);
             }
             Ok(0)
         }
@@ -599,13 +600,13 @@ fn upsert_op(c: &Call) -> Result<i32, String> {
     let ctx = Ctx::from_env(members_env())?;
     match run(&ctx, &c.stdin_text()?, &native::profile) {
         Ok((state, _)) => {
-            crate::call::emit(state.to_json());
+            fleet_base::call::emit(state.to_json());
             Ok(0)
         }
         Err(Stop::Lock(why)) => {
-            crate::call::say(WRITER, &why);
+            fleet_base::call::say(WRITER, &why);
             native::outcome("FAILED", &why);
-            crate::call::emit(
+            fleet_base::call::emit(
                 State {
                     failed: vec![why],
                     ..State::default()
@@ -636,7 +637,7 @@ fn report_op(c: &Call) -> Result<i32, String> {
     );
     let (said, verdict, words) = upsert::report(&state, due, more, part);
     for l in &said {
-        crate::call::say(WRITER, l);
+        fleet_base::call::say(WRITER, l);
     }
     native::outcome(verdict, &words);
     Ok(i32::from(verdict == "FAILED"))

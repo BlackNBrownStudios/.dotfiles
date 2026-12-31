@@ -8,10 +8,10 @@
 //! a failed write leaves the registry as it was (ar-2779). It always exits 0: a Stop is never held.
 
 use super::{file, Env};
-use crate::json::{self, Value};
 use crate::store::text::cut;
 use agent_core::files::{self, Mode};
 use agent_core::forge::remote::git;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{IsTerminal, Read};
@@ -173,7 +173,7 @@ impl Hook {
 
 /// `agent-usage session <sid> --json` when it answers with an object.
 fn agent_usage(sid: &str) -> Option<Value> {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("agent-usage")
             .args(["session", sid, "--json"])
             .stdin(Stdio::null())

@@ -8,8 +8,8 @@
 //! - Cause::tried: the tries, oldest queued first.
 
 use super::reds::{each, tagged};
-use crate::clock::jq_epoch;
-use crate::json::Value;
+use fleet_base::clock::jq_epoch;
+use fleet_base::json::Value;
 
 /// `.k` as an epoch, 0 when it is no time.
 fn at(i: &Value, k: &str) -> i64 {
@@ -168,7 +168,7 @@ pub(crate) fn items_of<'a>(all: &'a Value, cause: &str) -> Result<Vec<&'a Value>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clock::utc_z;
+    use fleet_base::clock::utc_z;
 
     const NOW: i64 = 1_800_000_000;
 

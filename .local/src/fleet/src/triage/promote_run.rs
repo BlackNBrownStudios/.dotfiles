@@ -20,10 +20,10 @@ use crate::bench::causes::{items_of, Cause};
 use crate::bench::native::reds::live;
 use crate::bench::native::{self, conf};
 use crate::bench::{sources_read, triage};
-use crate::call::{say, Call};
-use crate::json::{self, Value};
 use crate::queue::order::strip_nl;
 use crate::triage_files::tab_read;
+use fleet_base::call::{say, Call};
+use fleet_base::json::{self, Value};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -71,12 +71,12 @@ struct Pass {
 
 impl Pass {
     fn read() -> Result<Pass, String> {
-        let snap = match crate::var("TRIAGE_LOG_READ").as_str() {
+        let snap = match fleet_base::var("TRIAGE_LOG_READ").as_str() {
             "" => None,
             // The pass's one log read comes on a file (triage_promote's fd 3), never in the
             // environment: a day of error lines can pass the 128 KB cap on one env string.
             "1" => {
-                let path = crate::var("TRIAGE_LOG_FILE");
+                let path = fleet_base::var("TRIAGE_LOG_FILE");
                 if path.is_empty() {
                     return Err("TRIAGE_LOG_READ is 1 but TRIAGE_LOG_FILE is unset".into());
                 }
@@ -96,7 +96,7 @@ impl Pass {
             items_cmd: native::words(&conf::get("TRIAGE_ITEMS_CMD")),
             notify: asks::cmd("TRIAGE_NOTIFY_CMD")?,
             promote: asks::cmd("TRIAGE_PROMOTE_CMD")?,
-            cache: Some(crate::var("BENCH_READ_CACHE"))
+            cache: Some(fleet_base::var("BENCH_READ_CACHE"))
                 .filter(|c| !c.is_empty())
                 .map(PathBuf::from),
             fix_tries: conf::whole("TRIAGE_FIX_TRIES")?,
@@ -197,13 +197,13 @@ impl Pass {
     /// triage_items: the queue items since `from` (the last TRIAGE_FIX_DAYS) as one array, plus each older fix
     /// still waiting on its CronJob's run, or a monthly job's red is queued again before it (ar-10954).
     fn items(&self, from: Option<i64>) -> Result<Value, String> {
-        let day = crate::clock::local_day(from.unwrap_or(self.now() - self.set.window));
-        let old = crate::clock::local_day(self.now() - self.longest);
+        let day = fleet_base::clock::local_day(from.unwrap_or(self.now() - self.set.window));
+        let old = fleet_base::clock::local_day(self.now() - self.longest);
         let mut all = self.read_items(&["--since", &day])?;
         if old < day {
-            let start = crate::clock::epoch_of(&day).unwrap_or(0);
+            let start = fleet_base::clock::epoch_of(&day).unwrap_or(0);
             let ran = self.now() - self.after;
-            let ep = |i: &Value, k: &str| crate::clock::jq_epoch(i.str_at(k)).unwrap_or(0);
+            let ep = |i: &Value, k: &str| fleet_base::clock::jq_epoch(i.str_at(k)).unwrap_or(0);
             all.extend(
                 self.read_items(&["--since", &old, "--keys", PROVES_KEYS])?
                     .into_iter()
@@ -638,7 +638,7 @@ fn promote(p: &Pass, rows: &str) -> u32 {
         rows,
         items,
         board,
-        state: upsert::State::parse(&crate::var("UPSERT_STATE")).unwrap_or_default(),
+        state: upsert::State::parse(&fleet_base::var("UPSERT_STATE")).unwrap_or_default(),
         members: upsert_run::members_env(),
         spent: Vec::new(),
         owners: Vec::new(),
@@ -910,7 +910,7 @@ fn queue(argv: &[String]) -> Result<(), String> {
     let Some((prog, args)) = argv.split_first() else {
         return Err(String::new());
     };
-    match crate::output(
+    match fleet_base::output(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())
@@ -937,8 +937,8 @@ fn spent_ask(c: &Call) -> Result<String, String> {
     let items = json::parse(&c.stdin_text()?).unwrap_or(Value::Arr(Vec::new()));
     let f = |k: &str| c.flag(k).unwrap_or("");
     let a = asks::Spent {
-        cause: crate::call::need(c, "--cause")?,
-        key: crate::call::need(c, "--key")?,
+        cause: fleet_base::call::need(c, "--cause")?,
+        key: fleet_base::call::need(c, "--key")?,
         slugs: f("--slugs"),
         items: &items,
         capability: f("--capability"),
@@ -954,7 +954,7 @@ fn spent_ask(c: &Call) -> Result<String, String> {
 /// cannot be read.
 fn backs(c: &Call) -> Result<i32, String> {
     let p = Pass::read()?;
-    let before: i64 = crate::call::need(c, "--before")?
+    let before: i64 = fleet_base::call::need(c, "--before")?
         .parse()
         .map_err(|_| "triage-backs: --before is no epoch")?;
     let Ok(items) = p.items(None) else {
@@ -967,7 +967,7 @@ fn backs(c: &Call) -> Result<i32, String> {
         );
         return Ok(1);
     };
-    let cause = crate::call::need(c, "--cause")?;
+    let cause = fleet_base::call::need(c, "--cause")?;
     let backs = family::backs(
         &items,
         cause,
@@ -976,7 +976,7 @@ fn backs(c: &Call) -> Result<i32, String> {
         before,
         p.now() - p.set.window,
     );
-    crate::call::put(
+    fleet_base::call::put(
         &backs
             .iter()
             .map(|b| format!("{}\t{}\t{}\n", b.slug, b.fix, b.finished))
@@ -987,7 +987,7 @@ fn backs(c: &Call) -> Result<i32, String> {
 
 /// The op's exit code; `c.op` is one of OPS.
 pub fn op(c: &Call) -> Result<i32, String> {
-    use crate::call::put;
+    use fleet_base::call::put;
     match c.op.as_str() {
         "triage-group" => put(&family::group(strip_nl(&c.stdin_text()?))),
         "triage-kind" => {

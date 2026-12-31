@@ -17,13 +17,13 @@ use super::op::Ops;
 use super::rowstate_facts::{over, report, Report};
 use super::stalled::answer;
 use super::{status, sys, verbs};
-use crate::call::{emit, say};
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::json::{self, field, Value};
 use crate::queue::itemevent::chain_event;
-use crate::var;
 use agent_core::files;
+use fleet_base::call::{emit, say};
+use fleet_base::clock;
+use fleet_base::json::{self, field, Value};
+use fleet_base::var;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -318,7 +318,7 @@ pub(super) fn append(file: &Path, line: &str, keep: usize) -> std::io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn one(text: &str) -> Value {
         json::parse(text).unwrap()

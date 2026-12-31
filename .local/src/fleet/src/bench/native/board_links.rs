@@ -18,8 +18,8 @@
 use super::conf;
 use super::io::Cache;
 use crate::bench::chain::rowkey;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The object as one compact JSON line, or None when the board feed cannot be read.

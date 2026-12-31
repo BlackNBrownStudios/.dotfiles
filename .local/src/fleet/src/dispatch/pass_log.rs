@@ -1,7 +1,7 @@
 //! A pass's step times (pass_lines.rs, stats.rs and hub-core's pass_health read them): how many
 //! passes in a row hit their deadline before any start, and the longest step of one.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// The newest records of `pass-steps.jsonl`, counted back over the newest line's host while each
 /// is a pass that stopped with `started` 0; another host's line between two stops ends neither. A log that does not
