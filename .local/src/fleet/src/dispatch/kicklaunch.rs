@@ -432,6 +432,28 @@ fn push_beside(pass: &Pass) -> Option<JoinHandle<()>> {
     }))
 }
 
+/// The picks of the next wave: the launches already running (launch_early), then as many of `todo` as the
+/// wave holds, launched now.
+fn begin_wave(
+    pass: &mut Pass,
+    w: &mut Wave,
+    running: &mut Vec<Launch>,
+    todo: &mut Vec<usize>,
+    fail_run: i64,
+) -> Result<Vec<usize>, String> {
+    let untrusted = pass.run.started == 0 && !launch_trusted(pass);
+    let left = todo.len() + running.len();
+    let wave = wave_size(left, untrusted, pass.round.fails, fail_run);
+    let mut now: Vec<usize> = running.iter().map(|l| l.i).collect();
+    let take = wave.saturating_sub(now.len()).min(todo.len());
+    let fresh: Vec<usize> = todo.drain(..take).collect();
+    now.extend(&fresh);
+    if !fresh.is_empty() {
+        running.extend(launch_wave(pass, &w.dir, &fresh, &mut w.push)?);
+    }
+    Ok(now)
+}
+
 fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
     w.push = push_beside(pass);
     w.mark("push_before");
@@ -443,21 +465,7 @@ fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
     todo.retain(|i| running.iter().all(|l| l.i != *i));
     let mut post: Vec<String> = Vec::new();
     while !todo.is_empty() || !running.is_empty() {
-        let untrusted = pass.run.started == 0 && !launch_trusted(pass);
-        let wave = wave_size(
-            todo.len() + running.len(),
-            untrusted,
-            pass.round.fails,
-            fail_run,
-        );
-        let mut now: Vec<usize> = running.iter().map(|l| l.i).collect();
-        let fresh: Vec<usize> = todo
-            .drain(..wave.saturating_sub(now.len()).min(todo.len()))
-            .collect();
-        now.extend(&fresh);
-        if !fresh.is_empty() {
-            running.extend(launch_wave(pass, &w.dir, &fresh, &mut w.push)?);
-        }
+        let now = begin_wave(pass, w, &mut running, &mut todo, fail_run)?;
         round_wait(pass, w, &mut running, &todo)?;
         w.done.extend(running.drain(..).map(|l| (l.i, l)));
         w.mark("launches");
