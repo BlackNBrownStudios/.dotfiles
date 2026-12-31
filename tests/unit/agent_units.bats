@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # .local/lib/agent-units.sh is the one list of agent batch units that the fleet-assess cap probe (assess/fleet.rs, through agent-core shlib)
-# and worktree.sh read; the Rust agent-hold keeps a copy, hold/lower.rs BATCH_UNITS, which the last test holds equal (ar-4869).
+# and wt read; the Rust agent-hold keeps a copy, hold/lower.rs BATCH_UNITS, which the last test holds equal (ar-4869).
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"

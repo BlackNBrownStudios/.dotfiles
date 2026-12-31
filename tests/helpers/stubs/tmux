@@ -84,7 +84,7 @@ done
 
 case "$verb" in
   list-panes)
-    # Per-server fixture first: worktree.sh asks every live server, and a test pinning a
+    # Per-server fixture first: wt asks every live server, and a test pinning a
     # pane on another server must be able to put it on only that one.
     # `=<sess>:` only: a target with no colon matches a window of that name first.
     if [[ "$target" == =*: ]] && s="${target#=}" && [ -f "$FIX/tmux.session_panes.${s%:}" ]; then
