@@ -120,8 +120,6 @@ A Rust tool runs another crate tool's verb in its own process: `crate::queue::TO
 
 fleet and fleet-base run no program for what std and their own modules do: a wait is `std::thread::sleep`, a time is read by `crate::clock::epoch_of` (every `date -d` form a caller passes), the machine's name is `crate::hosts::host_name`, and a fixed jq filter is code over `fleet_base::json`. jq stays only where the filter is data written in jq's language, in the three files `JQ_DATA` of `tests/lint-layers.py` names. `tests/lint.sh` rule 18 fails a new run of `sleep`, `date`, `uname`, `hostname` or `jq`.
 
-Every Rust tool runs git through one client: `agent_core::forge::remote::git_cmd` builds the command (`git`, `git_result` and `git_via` run it), and a test's throwaway repo uses `agent_core::git_fixture`. `tests/lint.sh` rule 20 fails a `Command::new("git")` anywhere else; project-map keeps one test helper, since agent-core depends on it.
-
 ### Placement and globals
 
 - A new `.local/lib/*.sh` needs two or more tools sourcing it; a helper one tool uses goes in that tool's folder.
