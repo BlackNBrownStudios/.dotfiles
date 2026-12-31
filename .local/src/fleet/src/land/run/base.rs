@@ -600,11 +600,7 @@ mod tests {
     fn a_trial_merge_is_1_on_a_content_conflict_and_0_when_clean() {
         let s = Scratch::new("land-trial-merge");
         let d = s.0.to_string_lossy().to_string();
-        let g = |args: &[&str]| {
-            let mut all = vec!["-C", &d, "-c", "user.name=t", "-c", "user.email=t@t"];
-            all.extend(args);
-            git(&all).unwrap()
-        };
+        let g = |args: &[&str]| agent_core::git_fixture::git(&d, args);
         g(&["init", "-q", "-b", "main"]);
         let commit = |text: &str, file: &str| {
             std::fs::write(format!("{d}/{file}"), text).unwrap();

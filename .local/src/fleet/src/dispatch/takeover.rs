@@ -271,8 +271,8 @@ fn announce(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as sh_git;
     use fleet_base::test_util::calls::Script;
-    use fleet_base::test_util::sub::git as sh_git;
     use fleet_base::test_util::Scratch;
 
     fn it(text: &str) -> Value {

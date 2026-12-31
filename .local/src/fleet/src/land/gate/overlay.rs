@@ -952,6 +952,7 @@ mod flow;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as sh;
 
     fn set(lines: &[&str]) -> BTreeSet<String> {
         lines.iter().map(|l| l.to_string()).collect()
@@ -1014,22 +1015,14 @@ mod tests {
         assert!(new_reds(&set(&["s: old"]), &set(&["s: old"])).is_empty());
     }
 
-    fn sh(dir: &str, args: &[&str]) -> String {
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        let mut all = vec!["-C", dir];
-        all.extend(id);
-        all.extend(args);
-        git(&all).unwrap()
-    }
-
     /// An origin, a clone of it on a PR branch that rewrites the file main has, and a forge-pr that fetches.
     fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
         use std::os::unix::fs::PermissionsExt;
         let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
         let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
-        git(&["init", "-q", "--bare", "-b", "main", &origin]).unwrap();
-        git(&["clone", "-q", &origin, &work]).unwrap();
+        sh(&top, &["init", "-q", "--bare", "-b", "main", &origin]);
+        sh(&top, &["clone", "-q", &origin, &work]);
         std::fs::write(format!("{work}/f"), "a\n").unwrap();
         sh(&work, &["add", "f"]);
         sh(&work, &["commit", "-qm", "base"]);
@@ -1056,7 +1049,7 @@ mod tests {
     fn main_moves(s: &fleet_base::test_util::Scratch) {
         let top = s.0.to_string_lossy().to_string();
         let other = format!("{top}/other");
-        git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
+        sh(&top, &["clone", "-q", &format!("{top}/origin"), &other]);
         std::fs::write(format!("{other}/f"), "x\n").unwrap();
         sh(&other, &["commit", "-qam", "main moves"]);
         sh(&other, &["push", "-q", "origin", "HEAD:main"]);
@@ -1067,7 +1060,7 @@ mod tests {
         let (s, work, c) = waiting("overlay-private-behind");
         let top = s.0.display().to_string();
         let other = format!("{top}/other");
-        git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
+        sh(&top, &["clone", "-q", &format!("{top}/origin"), &other]);
         std::fs::write(format!("{other}/g"), "fixed\n").unwrap();
         sh(&other, &["add", "g"]);
         sh(&other, &["commit", "-qm", "main fixes a row"]);

@@ -161,11 +161,6 @@ fn err_pipe() -> Stdio {
         .map_or_else(|_| Stdio::null(), Stdio::from)
 }
 
-/// `run` with nothing else set.
-pub fn plain(words: &[&str]) -> Ran {
-    run(words, &Opt::default())
-}
-
 /// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
 /// `.local`) as a program, so what stays bash keeps one home.
 pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
@@ -617,7 +612,10 @@ mod tests {
             },
         );
         assert_eq!((r.code, r.out.as_str()), (3, "hello\n"));
-        assert_eq!(plain(&["no-such-program-here"]).code, EX_NO_RUN);
+        assert_eq!(
+            run(&["no-such-program-here"], &Opt::default()).code,
+            EX_NO_RUN
+        );
     }
 
     #[test]

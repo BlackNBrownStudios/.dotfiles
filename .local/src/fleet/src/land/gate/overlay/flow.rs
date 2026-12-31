@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::land::gate::Stop;
+use agent_core::git_fixture::git as g;
 use fleet_base::test_util::calls::Script;
 use fleet_base::test_util::Scratch;
 use std::rc::Rc;
@@ -52,13 +53,6 @@ fn exe(path: &str, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// `git -C DIR ARGS` as a test user, its stdout.
-fn g(dir: &str, args: &[&str]) -> String {
-    let mut all = vec!["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"];
-    all.extend(args);
-    git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
-}
-
 /// A script for one case: a call through `fleet_base::output` to the sandbox repos' git, the real forge-pr fetch, the
 /// CI agent-core the gate copied in or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
 fn script() -> Script {
@@ -92,8 +86,8 @@ struct Fx {
 /// A bare repo at TOP/NAME.git, cloned to TOP/NAME with FILE holding BODY pushed as main; the clone's path.
 fn repo(top: &str, name: &str, file: &str, body: &str) -> String {
     let (bare, dir) = (format!("{top}/{name}.git"), format!("{top}/{name}"));
-    git(&["init", "-q", "--bare", "-b", "main", &bare]).unwrap();
-    git(&["clone", "-q", &bare, &dir]).unwrap();
+    g(top, &["init", "-q", "--bare", "-b", "main", &bare]);
+    g(top, &["clone", "-q", &bare, &dir]);
     put(&format!("{dir}/{file}"), body);
     g(&dir, &["add", "-A"]);
     g(&dir, &["commit", "-qm", "base"]);

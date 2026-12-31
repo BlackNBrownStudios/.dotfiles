@@ -3,7 +3,6 @@
 //! test reads it through a [`Script`] whose dir is the superproject and whose git variables keep the user's config out.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::calls::Script;
 use super::Scratch;
@@ -34,17 +33,10 @@ pub struct Sub {
     pub pre: String,
 }
 
-/// `git -C DIR ARGS`, which must exit 0; its stdout, trimmed.
-pub fn git(dir: &Path, args: &[&str]) -> String {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args).envs(ENV.iter().copied());
-    let o = crate::output(&mut cmd).unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
+/// `git -C DIR ARGS` in a fixture repo (agent_core::git_fixture) with ENV, which must exit 0; its stdout, trimmed.
+fn git(dir: &Path, args: &[&str]) -> String {
+    use agent_core::git_fixture::{command, run};
+    run(command(dir, args).envs(ENV.iter().copied()))
 }
 
 impl Sub {

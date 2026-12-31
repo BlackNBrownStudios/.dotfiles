@@ -526,17 +526,11 @@ mod tests {
 
     /// A repo and a worktree of it, as `wt` cuts one.
     fn trees(s: &Scratch) -> (String, String) {
+        use agent_core::git_fixture::git;
         let [main, wt] = ["main", "wt"].map(|d| s.0.join(d).display().to_string());
-        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        git(&["init", "-q", &main]).unwrap();
-        git(&[
-            &["-C", &main][..],
-            &who,
-            &["commit", "-q", "--allow-empty", "-m", "init"],
-        ]
-        .concat())
-        .unwrap();
-        git(&["-C", &main, "worktree", "add", "-q", "--detach", &wt]).unwrap();
+        git(&s.0, &["init", "-q", &main]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&main, &["worktree", "add", "-q", "--detach", &wt]);
         (main, wt)
     }
 

@@ -742,12 +742,12 @@ rule_helpers() {
 
 # RULE 22: Rust test code builds a throwaway git repo through agent_core::git_fixture (fleet-base's `fixtures` turns it
 # on for fleet), never a raw `Command::new("git")` of its own, which drops the identity, the no-signing config or the
-# GIT_DIR a pre-commit hook leaks (P34 of ar-12361 deleted fleet's session copies). It reads fleet's sessions tests;
-# P35 widens it to every crate. The match is tests/lint-test-copy.awk's `git` rule; the planted call is the control,
-# and the same call in production code after a `#[cfg(test)] mod tests;` line the good one.
+# GIT_DIR a pre-commit hook leaks (P34 and P35 of ar-12361 deleted the copies in fleet, agent-core, project-map and
+# hub-core). It reads every crate's Rust. The match is tests/lint-test-copy.awk's `git` rule; the planted call is the
+# control, and the same call in production code after a `#[cfg(test)] mod tests;` line the good one.
 rule_git_fixture() {
   local gf_hits gf_rc
-  gf_hits=$(git ls-files -z -- '.local/src/fleet/src/sessions/*.rs' | xargs -0 -r awk -v rule=git -f tests/lint-test-copy.awk)
+  gf_hits=$(git ls-files -z -- '.local/src/*.rs' | xargs -0 -r awk -v rule=git -f tests/lint-test-copy.awk)
   gf_rc=$?
   if ! grep -q . <<<"$(awk -v rule=git -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    fn sh() {\n        Command::new("git").arg("init");\n    }\n}')"; then
     echo "house-rules: FAILED - the git-fixture match missed its planted call (tests/lint.sh rule 22 is broken)" >&2
@@ -764,7 +764,7 @@ rule_git_fixture() {
     echo "  Use agent_core::git_fixture::{git, command, run}. See tests/lint.sh rule 22." >&2
     rc=1
   else
-    echo "house-rules: every fleet sessions test builds its git repos with agent_core::git_fixture"
+    echo "house-rules: every Rust test builds its git repos with agent_core::git_fixture"
   fi
 }
 

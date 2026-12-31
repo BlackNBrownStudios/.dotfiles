@@ -969,6 +969,7 @@ mod tests {
     }
 
     use super::*;
+    use agent_core::git_fixture::git;
 
     const FIXTURE_JSON: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1345,19 +1346,6 @@ mod tests {
         assert_eq!(bare_name("Kblack0610-lab/.dotfiles"), "dotfiles");
         assert_eq!(bare_name("Other"), "Other");
         assert_eq!(bare_name("owner/repo/"), "repo");
-    }
-
-    fn git(dir: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(["-c", "user.email=t@t", "-c", "user.name=t", "-C"])
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .expect("git runs")
-            .status
-            .success();
-        assert!(ok, "git {args:?} in {}", dir.display());
     }
 
     /// The monorepo `mono` under `repos` and its worktrees, one per branch rule the cases pin.

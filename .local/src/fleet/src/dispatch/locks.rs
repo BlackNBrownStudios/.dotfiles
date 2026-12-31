@@ -971,14 +971,8 @@ mod tests {
 
     /// git with a test identity, the reflog entries it writes dated `at`.
     fn git(dir: &Path, at: &str, args: &[&str]) {
-        let mut cmd = std::process::Command::new("git");
-        cmd.arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .env("GIT_COMMITTER_DATE", at);
-        let o = fleet_base::output(&mut cmd).unwrap();
-        assert!(o.status.success(), "git {args:?}");
+        use agent_core::git_fixture::{command, run};
+        run(command(dir, args).env("GIT_COMMITTER_DATE", at));
     }
 
     #[test]

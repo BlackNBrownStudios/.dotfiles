@@ -734,12 +734,7 @@ mod tests {
             &["add", "-A"],
             &["commit", "-qm", "base"],
         ] {
-            let mut git = std::process::Command::new("git");
-            git.args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(a);
-            let ok = fleet_base::status(&mut git).is_ok_and(|s| s.success());
-            assert!(ok, "git {a:?}");
+            agent_core::git_fixture::git(&r, a);
         }
         r
     }

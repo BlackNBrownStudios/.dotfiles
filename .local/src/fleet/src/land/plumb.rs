@@ -249,16 +249,7 @@ mod tests {
     fn origin_owner_reads_the_checkouts_origin() {
         let s = fleet_base::test_util::Scratch::new("land-owner");
         let dir = s.0.to_str().unwrap();
-        let git = |args: &[&str]| {
-            fleet_base::status(
-                Command::new("git")
-                    .arg("-C")
-                    .arg(dir)
-                    .args(args)
-                    .stdout(Stdio::null()),
-            )
-            .unwrap()
-        };
+        let git = |args: &[&str]| agent_core::git_fixture::git(dir, args);
         git(&["init", "-q"]);
         assert_eq!(origin_owner(dir, Forge::Any), None, "no origin");
         git(&["remote", "add", "origin", "git@github.com:kb/dotfiles.git"]);

@@ -62,25 +62,9 @@ pub(crate) fn git_fed(
 pub(crate) mod fixture {
     //! Throwaway repos for the unit tests: a bare origin and a clone that pushed one commit.
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
+    pub use agent_core::git_fixture::git as run;
     pub use fleet_base::test_util::Scratch;
-
-    pub fn run(dir: &Path, args: &[&str]) -> String {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(dir).args(args);
-        for k in ["GIT_AUTHOR", "GIT_COMMITTER"] {
-            c.env(format!("{k}_NAME"), "t")
-                .env(format!("{k}_EMAIL"), "t@example.com");
-        }
-        let out = fleet_base::output(&mut c).unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
-    }
 
     /// `<tmp>/origin.git` and `<tmp>/main`, a clone with one commit pushed to origin/main.
     pub fn repo(tmp: &Path) -> PathBuf {
