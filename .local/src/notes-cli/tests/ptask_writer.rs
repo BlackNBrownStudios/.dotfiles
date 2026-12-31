@@ -168,7 +168,7 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.cmd(args).output().unwrap()
+        fleet_base::output(&mut self.cmd(args)).unwrap()
     }
 
     /// `(action, id)` of every event written today.
@@ -571,17 +571,18 @@ fn concurrent_adds_mint_distinct_ids() {
     let h = Home::new("race");
     let kids: Vec<_> = (0..8)
         .map(|i| {
-            h.cmd(&[
-                "ptask",
-                "demo",
-                "--owner",
-                "agent",
-                "add",
-                &format!("chore(race{i}): writer number {i} #size/s"),
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
+            fleet_base::spawn(
+                h.cmd(&[
+                    "ptask",
+                    "demo",
+                    "--owner",
+                    "agent",
+                    "add",
+                    &format!("chore(race{i}): writer number {i} #size/s"),
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped()),
+            )
             .unwrap()
         })
         .collect();
@@ -1058,7 +1059,7 @@ fn add_as(h: &Home, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output 
     args.push(text);
     let mut c = h.cmd(&args);
     as_writer(&mut c, env);
-    c.output().unwrap()
+    fleet_base::output(&mut c).unwrap()
 }
 
 fn outbox(h: &Home) -> String {
@@ -1153,7 +1154,7 @@ fn add_from(
         };
     }
     as_writer(&mut c2, env);
-    c2.output().unwrap()
+    fleet_base::output(&mut c2).unwrap()
 }
 
 #[test]
@@ -1249,7 +1250,7 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         args.push(text);
         let mut c = h.cmd(&args);
         as_writer(&mut c, &[sess]);
-        c.output().unwrap()
+        fleet_base::output(&mut c).unwrap()
     };
     let before = h.sheet();
     assert_eq!(
@@ -1462,5 +1463,5 @@ const TRIAGE_OFF: (&str, &str) = ("NOTES_TEST_TRIAGE", "1");
 fn add_human(h: &Home, env: &[(&str, &str)], text: &str) -> Output {
     let mut c = h.cmd(&["ptask", "demo", "add", text]);
     as_writer(&mut c, env);
-    c.output().unwrap()
+    fleet_base::output(&mut c).unwrap()
 }

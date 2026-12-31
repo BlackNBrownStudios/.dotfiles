@@ -505,11 +505,12 @@ impl Plan {
             &["--", raw][..],
         ]
         .concat();
-        let o = Command::new(&self.notes)
-            .args(&argv)
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::piped())
-            .output();
+        let o = fleet_base::output(
+            Command::new(&self.notes)
+                .args(&argv)
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::piped()),
+        );
         // A failed edit is this pass's fault or the board's, not the row's: no refusal on the record.
         let failed = match o {
             Ok(o) if o.status.success() => None,

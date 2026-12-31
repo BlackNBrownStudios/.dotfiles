@@ -50,6 +50,10 @@ fn settings_bin() -> PathBuf {
             std::thread::current().id()
         ));
         agent_core::exec_stub::write_exec(&tmp, stub);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a real move: the stub, staged and probed past ETXTBSY, to its name"
+        )]
         fs::rename(&tmp, &agentctl).unwrap();
     }
     dir
