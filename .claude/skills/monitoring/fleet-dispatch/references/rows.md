@@ -11,7 +11,7 @@
 Who may take a row is `~/.config/fleet-dispatch/workers.json`, walked in file order; no worker lists projects. The `board` worker takes rows of either owner on the project's sheet, up to tier 2; the judge reads the tier, so no tag is needed.
 
 - A human-lane row the judge picks starts as an agent row does, and promote gives the row to the agent in place (`kblab board owner <p> <id> agent`, id kept). One it skips stays the human's, and that skip never expires.
-- An open human row the human approved (an `#ask/<id>/<option>` gate answered that option, every gate clear) goes to the agent each pass (`take_approved_rows`). A bare `#ask/<id>` approves nothing.
+- An open human row the human approved (an `#ask/<id>/<option>` gate answered that option, every gate clear) goes to the agent each pass (`take_approved_rows`). A bare `#ask/<id>` approves nothing. A row on the human-merge list (`DISPATCH_T3_SKIP`) stays the human's unless its answer is `start`, which takes that hold tag off before the retag.
 - An epic and a parent row (an open row names it in `#of/`) are never judged.
 
 ## Tiers

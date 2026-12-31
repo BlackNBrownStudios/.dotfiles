@@ -26,7 +26,7 @@ use super::verbs::held_line;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::{DISPATCH_ORPHAN_HOURS, PR_STATE_JSON};
 use crate::hosts;
-use crate::stage_hold::hold_bin;
+use crate::stage_hold::HOLD_BIN;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::cell::RefCell;
@@ -111,7 +111,7 @@ pub(super) fn live_validate(pass: &Pass, slug: &str, it: &Value) -> String {
 pub(super) fn fleet_paused() -> Option<String> {
     let host = format!("runners.{}", hosts::short_name());
     for r in ["runners", host.as_str()] {
-        let c = sys::read(&[&hold_bin(), "check", r, "--no-caller"], None);
+        let c = sys::read(&[HOLD_BIN, "check", r, "--no-caller"], None);
         if c.code == 1 {
             return Some(c.out);
         }

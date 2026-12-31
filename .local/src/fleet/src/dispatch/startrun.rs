@@ -668,7 +668,10 @@ impl St {
             self.target = pane.clone();
         }
         if let Some(file) = crate::env_set("START_PANE_FILE") {
-            let _ = fs::write(file, format!("{pane}\n"));
+            agent_core::files::report_write(
+                Path::new(&file),
+                fs::write(&file, format!("{pane}\n")),
+            );
         }
         let a = &self.a;
         if !a.item.is_empty() {

@@ -177,7 +177,8 @@ fn chat(input: &str) -> (i32, String) {
         code
     };
     if let Some(f) = crate::env_set("RAW_STATUS_FILE") {
-        let _ = std::fs::write(f, format!("{code}\n"));
+        let f = std::path::Path::new(&f);
+        agent_core::files::report_write(f, std::fs::write(f, format!("{code}\n")));
     }
     if code == "000" {
         eprintln!(
