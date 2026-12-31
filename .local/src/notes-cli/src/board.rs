@@ -448,7 +448,7 @@ struct FeedRow {
     profile: String,
     /// None for a Focus row: the daily cockpit belongs to the profile, not a project.
     project: Option<String>,
-    /// Who does the row, `human` or `agent`: its `#owner/` tag, else the human (README "The task
+    /// Who does the row, `human` or `agent`: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task
     /// row", owner). `None` on a Focus row, which belongs to the profile's day, not a sheet.
     owner: Option<&'static str>,
     version: Option<String>,

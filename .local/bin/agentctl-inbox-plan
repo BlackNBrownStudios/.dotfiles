@@ -28,7 +28,7 @@
 # model cannot brief from its words, details and code is refused as "needs info", never given an
 # invented check, and later passes skip it until its words or detail lines change. A doing row is
 # left alone: the session working it owns its brief. A hand run in a window the human opened
-# (README, "Proving the intake runners"): it reports no outcome for the runner, and a needs-info
+# (notes-cli docs/intake.md, "Proving the runners"): it reports no outcome for the runner, and a needs-info
 # refusal does not fail it.
 #
 # A line the person wrote (no #from/) is a want: its row gets #requested. One they typed #plan on with
@@ -255,8 +255,8 @@ split_refused() {
   refused "$(jq -r .from <<<"$1")" "$SPLIT_FAULT" "$(jq -r .text <<<"$1")"; return 1
 }
 
-# plan_brief <row json> <answer json>: the brief's detail lines into the caller's dets (README "The
-# brief"), or return 1 with BRIEF_FAULT set: the model's own refusal ("needs info", which goes to
+# plan_brief <row json> <answer json>: the brief's detail lines into the caller's dets (notes-cli
+# docs/board.md, "The brief"), or return 1 with BRIEF_FAULT set: the model's own refusal ("needs info", which goes to
 # the drop review, never an invented check), no goal, or no check. A backfill writes only the keys
 # the row lacks (edit --detail appends, so a key it has would be written twice).
 plan_brief() {
