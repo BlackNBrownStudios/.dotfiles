@@ -628,7 +628,14 @@ impl<'a> Trees<'a> {
         let got = self.dir.join(format!("ci.{id}"));
         if !got.join("fleet-bin.ids").is_file() {
             let _ = std::fs::remove_dir_all(&got);
-            gh(&[
+            // gh stages the artifact as gh-artifact.*.zip in $TMPDIR and leaves it there (41 zips, 6.6G in the tmpfs
+            // /tmp, which failed agent-land on #8020 with ENOSPC, ar-13054), so its TMPDIR is this gate's own dir,
+            // removed after the download and, at any other end, with the gate's dir (`Drop`, `sweep`).
+            let tmp = self.dir.join(format!("tmp.{id}"));
+            std::fs::create_dir_all(&tmp)
+                .map_err(|e| format!("making {} for its download: {e}", tmp.display()))?;
+            let got_dir = got.display().to_string();
+            let args = [
                 "run",
                 "download",
                 id,
@@ -637,9 +644,11 @@ impl<'a> Trees<'a> {
                 "-n",
                 "fleet-bin",
                 "-D",
-                &got.display().to_string(),
-            ])
-            .map_err(|e| format!("downloading its fleet-bin: {e}"))?;
+                &got_dir,
+            ];
+            let done = gh_in(Some(&tmp), &args);
+            let _ = std::fs::remove_dir_all(&tmp);
+            done.map_err(|e| format!("downloading its fleet-bin: {e}"))?;
         }
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
             .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
@@ -662,6 +671,11 @@ impl<'a> Trees<'a> {
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
 fn gh(args: &[&str]) -> Result<String, String> {
+    gh_in(None, args)
+}
+
+/// [`gh`] with its temp files in TMP when given, a dir the caller removes.
+fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
         return if r.rc == 0 {
@@ -670,8 +684,17 @@ fn gh(args: &[&str]) -> Result<String, String> {
             Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
         };
     }
+    super::ctx::out_or_why(&mut gh_cmd(tmp, args))
+}
+
+/// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
+fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
     let mut cmd = Command::new("timeout");
-    super::ctx::out_or_why(cmd.arg(CI_TIMEOUT).arg("gh").args(args))
+    cmd.arg(CI_TIMEOUT).arg("gh").args(args);
+    if let Some(tmp) = tmp {
+        cmd.env("TMPDIR", tmp);
+    }
+    cmd
 }
 
 /// Whether IDS (`fleet-bin.sh ids`: the machine, which `fetched` checks, then "<input> <git id>" a line, the first the
