@@ -218,6 +218,47 @@ pub fn candidates_write(pass: &mut Pass) -> Result<i32, String> {
     Ok(r.code)
 }
 
+/// lib/hosts.sh:239 `candidates_end_write`: the candidates snapshot again at a pass's end, only when its early write
+/// did not land (none, or one older than this pass) or the judge wrote verdicts since. The boards read again (26 s on
+/// 170 rows, 2026-12-10) only then.
+pub fn candidates_end_write(pass: &mut Pass) -> Result<i32, String> {
+    let file = crate::env_set("CANDIDATES")
+        .unwrap_or_else(|| format!("{}/candidates.jsonl", super::sys::state()));
+    let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let Some(at) = mtime(std::path::Path::new(&file)) {
+        let verdicts_newer = mtime(&crate::dispatch_conf::verdicts_file()).is_some_and(|v| v > at);
+        let age = at.elapsed().map_or(0, |d| d.as_secs());
+        if !verdicts_newer && age <= pass.run.secs() {
+            return Ok(0);
+        }
+    }
+    candidates_write(pass)
+}
+
+/// lib/hosts.sh:181 `hosts_end_write`: the hosts snapshot at a pass's end, on the starts' slots taken. Left when a
+/// kick beside the pass wrote since (the snapshot's mtime is not the one hosts_probe_write kept), as its probe is
+/// newer (ar-8793); a pass whose probe write did not land writes it whole.
+pub fn hosts_end_write(pass: &mut Pass) -> Result<i32, String> {
+    let snap = crate::env_set("HOSTS_SNAP")
+        .unwrap_or_else(|| format!("{}/hosts.json", super::sys::state()));
+    let at_file = format!("{snap}.pass");
+    let at = std::fs::read_to_string(&at_file).unwrap_or_default();
+    let at = at.trim();
+    let _ = std::fs::remove_file(&at_file);
+    if at.is_empty() {
+        return super::kickhosts::hosts_write(pass, "");
+    }
+    let now = std::fs::metadata(&snap)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| format!("{}.{:09}", d.as_secs(), d.subsec_nanos()));
+    if now.as_deref() != Some(at) {
+        return Ok(0);
+    }
+    super::kickhosts::hosts_write(pass, "--kick")
+}
+
 /// lib/core.sh:107 `head_skip` <gate> [queue]: the head of the runnable queue marked held on `gate` (item_skip).
 /// rc 1 is the unreadable queue alone: a stamp item_skip could not write fails no pass (ar-10502).
 pub fn head_skip(pass: &mut Pass, gate: &str, q: &str) -> Result<i32, String> {
@@ -243,7 +284,7 @@ pub fn hosts_probe_write(pass: &mut Pass) -> Result<i32, String> {
         .unwrap_or_else(|| format!("{}/hosts.json", super::sys::state()));
     let at = format!("{snap}.pass");
     let _ = std::fs::remove_file(&at);
-    if super::kickcycle::hosts_write(pass, "")? != 0 {
+    if super::kickhosts::hosts_write(pass, "")? != 0 {
         return Ok(1);
     }
     let Some(mtime) = std::fs::metadata(&snap)
@@ -373,11 +414,12 @@ fn row_state_read(pass: &mut Pass, args: &[&str]) -> Result<i32, String> {
     let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
     // walk_frame '': the idle pools read now when no step before read them (a dry or BLOCKED pass).
     let input = super::restorepull::frame(pass, "", true);
-    let r = super::restorepull::store(
-        args,
-        &input,
-        &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
-    );
+    let mut env = vec![
+        ("DISPATCH_TODAY", today.as_str()),
+        ("TRIAGE_ROUTES", routes.as_str()),
+    ];
+    env.extend(pass.row_env.pairs());
+    let r = super::restorepull::store(args, &input, &env);
     crate::call::put(&r.out);
     Ok(r.code)
 }

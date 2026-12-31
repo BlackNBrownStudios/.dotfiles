@@ -9,8 +9,10 @@
 //!
 //! P238b (ported): cmd_run and its steps (the reap, the scan, the gates, the triage, the room read and the
 //! starts), with the core.sh, hosts.sh and row-facts.sh helpers only it calls, and exits_pass and route_settle for
-//! main. A pass starts no trainee floor and no batch review. lib/pass.sh stays until P238c switches the entry's
-//! `run`, `kick` and `route-settle` to these and deletes it with lib/trainee.sh.
+//! main. A pass starts no trainee floor and no batch review.
+//!
+//! P238c: the entry's `run`, `kick` and `route-settle` call these through passentry.rs, which runs main's tail;
+//! lib/pass.sh and lib/trainee.sh are gone.
 
 use super::pass_lines::{self, Settled, Steps};
 pub use super::passreads::{
@@ -50,7 +52,7 @@ pub struct Run {
     /// PASS_TIMES and PASS_MARK: the steps marked so far, and the second of the last mark.
     pub times: String,
     pub mark: u64,
-    /// stop_work pass_stopped: the stop records how far the pass got until its end clears it.
+    /// pass_stopped on a stop: it records how far the pass got until its end clears it.
     pub stop_records: bool,
     /// room_parts: the parts of pass_room's read and their seconds, said in the room step.
     pub room_parts: String,
@@ -207,6 +209,8 @@ pub fn pass_begin(pass: &mut Pass) {
 /// last mark, to the pass's times; its end says the whole line, so a slow pass names its slow step
 /// (ar-4911).
 pub fn pass_mark(pass: &mut Pass, step: &str) -> Result<i32, String> {
+    // A TERM caught since the last mark ends the pass here, at a step's edge (passentry.rs runs pass_stopped).
+    crate::signals::stop_if_caught();
     let r = &mut pass.run;
     let now = r.secs();
     let sep = if r.times.is_empty() { "" } else { ", " };
@@ -366,7 +370,7 @@ pub(super) fn mark(pass: &mut Pass, step: &str) {
     said(pass_mark(pass, step));
 }
 
-/// lib/pass.sh:567 `cmd_run`; called by P239 (main): one timed pass under `$DIR/.lock`, its reap, triage, gates,
+/// lib/pass.sh:567 `cmd_run`; called by passentry.rs: one timed pass under `$DIR/.lock`, its reap, triage, gates,
 /// promote and starts. The lock stays held in `Run::lock` for main's tail (exits_pass, the judge, the snapshots).
 /// The usage `run_args` asks for (rc 1, rc 2) is main's to print.
 pub fn cmd_run(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
@@ -667,7 +671,7 @@ fn with_note(why: &str, fill_held: &str, floor_short: &str) -> String {
     w
 }
 
-/// lib/pass.sh:505 `run_args`; called by P239 (main) and cmd_run: the pass's flags, read before the lease, the lock
+/// lib/pass.sh:505 `run_args`; called by passentry.rs (`entry-run-args`) and cmd_run: the pass's flags, read before the lease, the lock
 /// or any start: sets `Pass::dry`. rc 0 runs the pass, 1 asked for --help, 2 is an unknown flag (said); main prints
 /// the usage for both. A flag the pass ignored once started a real pass on `run --help` (ar-7189).
 pub fn run_args(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
@@ -764,7 +768,7 @@ fn run_paused(pass: &mut Pass) -> bool {
     true
 }
 
-/// lib/pass.sh:154 `pass_stopped`; P239 (main) runs it as a real pass's stop work (`Run::stop_records`): the unit's
+/// lib/pass.sh:154 `pass_stopped`; passentry.rs runs it as a real pass's stop work (`Run::stop_records`): the unit's
 /// RuntimeMaxSec stops a pass that runs past it, so it says how far it got and records it. One that refused its
 /// config, or that a person's Ctrl-C or hangup ended (`rc` 78, 129, 130), is not stopped.
 pub fn pass_stopped(pass: &mut Pass, rc: i32) -> Result<i32, String> {
@@ -867,7 +871,7 @@ fn provider_hold_scan(pass: &mut Pass) {
     ));
 }
 
-/// lib/pass.sh:657 `exits_pass`; called by P239 (main) after the starts, under the pass's lock: the pass records
+/// lib/pass.sh:657 `exits_pass`; called by passentry.rs after the starts, under the pass's lock: the pass records
 /// each row's owner (row_state_write), and route's moves (routerows.rs) take each row's from that record unless
 /// promote is held, then each size L or #plan Inbox line gets its shaping item (inboxplan.rs). The KPI record is
 /// read after route-rows (routed_record), so a row the pass moved counts as moved (ar-8999). route-rows' rc is
@@ -882,8 +886,10 @@ pub fn exits_pass(pass: &mut Pass) -> Result<i32, String> {
         return Ok(0);
     }
     let today = super::restorepull::walk_env(pass)?;
-    let file = crate::env_set("ROW_STATE")
-        .unwrap_or_else(|| format!("{}/row-state.json", super::sys::state()));
+    let file = match pass.row_env.row_state.as_str() {
+        "" => format!("{}/row-state.json", super::sys::state()),
+        f => f.to_string(),
+    };
     let routed = super::restorepull::store(
         &["route-rows", "--file", &file],
         "",
@@ -907,7 +913,7 @@ pub fn exits_pass(pass: &mut Pass) -> Result<i32, String> {
     Ok(routed.code)
 }
 
-/// lib/pass.sh:676 `route_settle` <suffix>; called by P239 (main, routerows.rs's `route-settle`): the started rows
+/// lib/pass.sh:676 `route_settle` <suffix>; called by passentry.rs (`entry-route-settle`): the started rows
 /// no live item names go by reap's own rules now, not at the next pass's reap (reap-rows, reaploop.rs). Under the
 /// .reap lock, never waiting on it: a reap that holds it settles them itself. Its own process, so nothing a reap
 /// cached is read; it says and logs only the rows a sweep settled (ar-8999).

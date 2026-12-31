@@ -373,8 +373,12 @@ fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
         let untrusted = pass.run.started == 0 && !launch_trusted(pass);
         let wave = wave_size(todo.len(), untrusted, pass.round.fails, fail_run);
         let now: Vec<usize> = todo.drain(..wave).collect();
+        // Step edges for a TERM (passentry.rs guarded): no wave launches after one, and a wave whose starts the
+        // unit's TERM killed ends the pass before finish_wave settles them as failed launches.
+        crate::signals::stop_if_caught();
         let mut running = launch_wave(pass, &w.dir, &now)?;
         round_wait(pass, w, &mut running, &todo)?;
+        crate::signals::stop_if_caught();
         w.done.extend(running.into_iter().map(|l| (l.i, l)));
         w.mark("launches");
         finish_wave(pass, w, &now, fail_run, &mut post)?;

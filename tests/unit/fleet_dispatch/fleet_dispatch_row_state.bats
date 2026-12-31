@@ -924,29 +924,18 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   route_board
   row game agent gs-1 "- [/] fix(game): its item was cancelled $T <!-- id:gs-1 -->"
   row game agent gs-2 "- [/] fix(game): its item landed $T <!-- id:gs-2 -->"
-  local calls="$SANDBOX/settle.calls" held
-  # the sweeps are the store's reap-rows (reaploop.rs): faked here, every other op real
-  eval "real_$(declare -f dispatch_store)"
-  dispatch_store() { [ "$1" = reap-rows ] || { real_dispatch_store "$@"; return; }; echo "$*" >> "$calls"; echo "settled game: gs-2 (closed)"; }
+  local held
   run moves_of gs-1 gs-2
   assert_output $'gs-1 started false settle\ngs-2 started false settle'
   run cmd_route --dry-run
   assert_line $'settle\tgame\tgs-1\tstarted with no live queue item'
   assert_line $'settle\tgame\tgs-2\tstarted with no live queue item'
-  [ ! -s "$calls" ] || fail "the dry run settled: $(cat "$calls")"
-  # the settle move is the entry's route-settle (settle.sh route_settle), which route runs with the rows it settles
-  run route_settle ' game:gs-1 game:gs-2'
+  refute_output --partial 'route: settled'
+  # the settle move is the entry's route-settle (passentry.rs, pass.rs route_settle): reap's sweeps, run here
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" route-settle game:gs-1 game:gs-2
   assert_success
-  assert_line 'fleet-dispatch: route: settled 1 started row(s) no live item names'
-  assert_equal "$(cat "$calls")" "reap-rows --grace $DISPATCH_REAP_GRACE --orphan-hours $DISPATCH_ORPHAN_HOURS --row-hours $DISPATCH_ORPHAN_ROW_HOURS"
-  # A sweep that settles nothing (a row inside its grace) says nothing.
-  dispatch_store() { [ "$1" = reap-rows ] || { real_dispatch_store "$@"; return; }; echo "$*" >> "$calls"; }
-  : > "$calls"
-  run route_settle ' game:gs-1 game:gs-2'
-  assert_equal "$(cat "$calls")" "reap-rows --grace $DISPATCH_REAP_GRACE --orphan-hours $DISPATCH_ORPHAN_HOURS --row-hours $DISPATCH_ORPHAN_ROW_HOURS"
-  refute_output --partial 'settled'
+  refute_output --partial 'a reap holds '
   # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
-  : > "$calls"
   mkdir -p "$FLEET_DISPATCH_DIR"
   exec {held}>"$FLEET_DISPATCH_DIR/.reap"; flock -n "$held"
   run cmd_route
@@ -955,7 +944,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
   assert_line --partial 'a reap holds '
   assert_line --partial ' game:gs-1 game:gs-2'
-  [ ! -s "$calls" ] || fail "route settled under a held .reap: $(cat "$calls")"
+  refute_output --partial 'route: settled'
   # NEGATIVE CONTROL: an open row with no live item is no settle; a started row a live item names is owned.
   run moves_of gm-1
   assert_output 'gm-1 ready true -'

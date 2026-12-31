@@ -207,7 +207,7 @@ pub(super) fn place_rc(pass: &Pass, args: &[&str]) -> Result<i32, String> {
 }
 
 /// place_store's run: the op's own answers 0 and 1, with what it said on stderr passed on; any other exit is Err.
-fn place_ran(pass: &Pass, args: &[&str]) -> Result<crate::kept::Ran, String> {
+pub(super) fn place_ran(pass: &Pass, args: &[&str]) -> Result<crate::kept::Ran, String> {
     let ran = place_call(pass, args).run();
     if !matches!(ran.rc, 0 | 1) {
         return Err(format!(

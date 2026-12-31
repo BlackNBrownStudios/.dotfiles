@@ -471,18 +471,6 @@ trainee_killed() {
   it=$(agent-queue show t-one --json)
   assert_equal "$(jq -r .state <<<"$it")" review
   assert_equal "$(jq -r .note <<<"$it")" 'trainee paid:glm left a diff; the next trainee batch review lands it or sends the row back'
-  run trainee_waiting
-  assert_equal "$(jq -r .slug <<<"$output")" t-one
-  # The batch brief: the patch, its base and both verbs, for each waiting row.
-  run trainee_batch_task trainee-batch-x "$(trainee_waiting)"
-  assert_output --partial 'This is agent-queue item trainee-batch-x.'
-  assert_output --partial '## Queue item t-one'
-  assert_output --partial "on base $base of"
-  assert_output --partial "git apply --3way $patch"
-  assert_output --partial "fleet-dispatch trainee-reject t-one --why"
-  assert_output --partial "agent-land <N> --item t-one"
-  assert_output --partial "agent-queue set t-one review_fix=none"
-  assert_output --partial "review_fix=small"
   # The review rejects it: the row goes back on claude and the patch goes.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-one
   assert_failure 2
@@ -498,8 +486,6 @@ trainee_killed() {
   assert_equal "$(jq -r .note <<<"$it")" 'trainee paid:glm rejected: edits the wrong menu'
   assert_equal "$(jq -r .agent <<<"$it")" claude
   [ ! -e "$patch" ] && [ ! -e "${patch%.patch}.base" ] || fail "the rejected patch or its base is still there"
-  run trainee_waiting
-  assert_output ''
   # A row no trainee ran is refused by both verbs.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject fix-menu --why x
   assert_failure 2; assert_output --partial 'trainee-reject: no trainee ran fix-menu'
@@ -611,30 +597,6 @@ trainee_killed() {
   run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-diff"
   assert_success; assert_output --partial 'lanes.yaml names no trainee reviewer'
   refute_output --partial 'no diff'
-}
-
-@test "trainee_waiting fetches the patch a trainee run left on its fleet worker; a run here, or a worker with no patch, fetches nothing" {
-  trainee_start_ready
-  worker '2.0 16 1 50'
-  # The worker's fleet-dispatch, over ssh, reads its own state dir, which is not this one's.
-  stub fleet-dispatch "FLEET_DISPATCH_STATE=$(printf %q "$SANDBOX/remote") exec $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") \"\$@\""
-  for s in t-one t-here; do
-    [ "$s" = t-one ] || agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the save title #size/s" >/dev/null
-    agent-queue set "$s" agent=paid model=glm trainee=paid:glm >/dev/null; agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
-  done
-  agent-queue set t-one host=razer-laptop >/dev/null
-  # Negative control: the worker holds no patch yet, so neither row waits.
-  run trainee_waiting
-  assert_output ''
-  mkdir -p "$SANDBOX/remote/trainee"
-  printf 'abc123\n' > "$SANDBOX/remote/trainee/t-one.base"
-  printf -- '--- a/menu.txt\n+++ b/menu.txt\n@@ -1 +1 @@\n-a\n+b\n' > "$SANDBOX/remote/trainee/t-one.patch"
-  run trainee_waiting
-  assert_equal "$(jq -r .slug <<<"$output")" t-one
-  local d="$HOME/.local/state/agentctl/dispatch/trainee"
-  assert_equal "$(cat "$d/t-one.base")" abc123
-  assert_equal "$(cat "$d/t-one.patch")" "$(cat "$SANDBOX/remote/trainee/t-one.patch")"
-  [ ! -e "$d/t-here.patch" ] || fail "a row run here fetched a patch"
 }
 
 @test "a direct run is the sandboxed run stamped direct:, then its landing outside the sandbox; a verdict with no promotion is a trainee run, landed the same way" {

@@ -225,7 +225,7 @@ latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
 # policy_sig -> the sig a verdict made now carries; judge <rows> -- the judge's calls for those rows (judging.rs).
 policy_sig() { dispatch_store policy-sig; }
 judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
-lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
+lock_holders() { dispatch_store runnable --want holders --active <(dispatch_store active-items --scratch "${SCRATCH:-}") </dev/null; }
 # item_brief <item json> [harness] -> the start's whole brief for the item, by the store's item-brief op (brief.rs, the builder startrun.rs St::brief calls).
 item_brief() { route_store item-brief --harness "${2:-claude}" --tries "$DISPATCH_FIX_TRIES" --codex-sessions "$CODEX_SESSIONS" <<<"$1"; }
 
@@ -1475,7 +1475,28 @@ provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fle
 
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
 # and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
-trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
+trainee_why() { trainee_load; route_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
+
+# The ladder store ops a pass reads, called as the deleted lib/trainee.sh wrappers called them (P238c).
+# direct_why <item json> <harness> <model> [verdict json] -> why a direct run of the item on harness:model is refused, rc 1, or nothing (source_gate.rs).
+direct_why() { trainee_load; route_store direct-why --verdict "${4:-null}" -- "$2" "$3" <<<"$1"; }
+# ladder_open_why <harness> -> why the harness takes no more ladder rows, rc 1, or nothing (source_gate.rs).
+ladder_open_why() { trainee_load; route_store ladder-open "$1"; }
+# ladder_counts <harness> -> the ladder rows on the harness whose run ended and that wait to land (ladder.rs).
+ladder_counts() { dispatch_store active-items --scratch "${SCRATCH:-}" | dispatch_store ladder-counts --harness "$1"; }
+# trainee_queued_pick <harness> <item json lines>, trainee_board_pick <harness> <row json lines> [refused file] (trainee_pool.rs).
+trainee_queued_pick() { trainee_load; route_store trainee-queued-pick --harness "$1" <<<"$2"; }
+trainee_board_pick() { trainee_load; route_store trainee-board-pick --harness "$1" ${3:+--refused "$3"} <<<"$2"; }
+# trainee_harnesses -> the trainee harnesses, least recently started first by LANE_RUNS (trainee.rs).
+trainee_harnesses() { trainee_load; { cat "$LANE_RUNS" 2>/dev/null || :; } | dispatch_store trainee-harnesses --conf "$TRAINEE_CONF"; }
+# provider_hold_scan -- the pass's scan of ended runs for a provider hold (provscan.rs).
+provider_hold_scan() { end_store provider-hold-scan "$PROVIDER_ENDS" || :; }
+# trainee_rows -> the open agent rows a trainee draws from, in rank order (trainee_pool.rs).
+trainee_rows() {
+  load_gates >&2
+  (walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES
+   printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store trainee-rows --today "$DISPATCH_TODAY")
+}
 
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }

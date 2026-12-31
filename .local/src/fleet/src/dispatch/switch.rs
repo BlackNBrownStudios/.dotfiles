@@ -122,6 +122,40 @@ pub struct Pass {
     pub reap_watch_busy: Option<i64>,
     /// The kick group's state (P237d, kickwake.rs): the kick's round and wake, a yield, the pass's wake loop.
     pub kick: super::kickwake::Kick,
+    /// The row-state settings the entry set, which row_state_read hands its store op (P238c, passentry.rs).
+    pub row_env: RowEnv,
+}
+
+/// ROW_STATE, ROW_STATE_PREV, ROW_STATE_FAIL, UNOWNED_LOG, DISPATCH_GATES, DISPATCH_PLAN_RULES and
+/// DISPATCH_HUMAN_RULES as fleet-dispatch's head sets them: rowstate.rs reads each from its env.
+#[derive(Default)]
+pub struct RowEnv {
+    pub row_state: String,
+    pub prev: String,
+    pub fail: String,
+    pub unowned_log: String,
+    pub gates: String,
+    pub plan_rules: String,
+    pub human_rules: String,
+}
+
+impl RowEnv {
+    /// Each setting as its env name, an unset one left out so the op's own read of it says so.
+    pub fn pairs(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("ROW_STATE", &self.row_state),
+            ("ROW_STATE_PREV", &self.prev),
+            ("ROW_STATE_FAIL", &self.fail),
+            ("UNOWNED_LOG", &self.unowned_log),
+            ("DISPATCH_GATES", &self.gates),
+            ("DISPATCH_PLAN_RULES", &self.plan_rules),
+            ("DISPATCH_HUMAN_RULES", &self.human_rules),
+        ]
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| (k, v.as_str()))
+        .collect()
+    }
 }
 
 /// lib/row-facts.sh:22 `load_gates`: the gate states once a pass (walkload::gates), each gate tag's state and why in

@@ -50,12 +50,13 @@ load 'run'
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
-  picks_unread() { settings_unread; cmd_run; }
-  DRY=0 run picks_unread
+  settings_unread
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" FAILED
   grep -q 'outcome=FAILED why: could not judge the new rows (the open rows could not all be read' "$d/activity.log" ||
     fail "$(cat "$d/activity.log")"
-  DRY=0 run cmd_run
+  unset SETTINGS_OVERRIDES
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
 }
 

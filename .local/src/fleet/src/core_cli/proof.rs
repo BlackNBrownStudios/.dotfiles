@@ -7,7 +7,7 @@
 //! - `verdict LOG RC T0 PRE`: print the verdict word; exit 1 on FAILED and STALLED
 //! - `reasons [WHY...]`: the reasons as one line, no newline
 //! - `report NAME VERDICT DETAIL [WHY...]`, `outcome NAME VERDICT WORDS [WHY...]`
-//! - `hold-end NAME`, `start-args NAME`
+//! - `start-args NAME`
 
 use super::usage;
 use crate::proof::{self, Env, Watch};
@@ -59,10 +59,6 @@ pub fn run(args: &[String]) -> i32 {
         }
         ("outcome", [name, verdict, words, ..]) => {
             proof::outcome(&env(), name, verdict, words, &whys(3));
-            0
-        }
-        ("hold-end", [name]) => {
-            proof::hold_end(&env(), name);
             0
         }
         ("start-args", [name]) => {
