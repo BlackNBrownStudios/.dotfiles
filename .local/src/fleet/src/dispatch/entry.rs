@@ -199,10 +199,6 @@ fn reap_pass(head: &Head) -> Result<Pass, String> {
     Ok(pass)
 }
 
-fn strs(args: &[String]) -> Vec<&str> {
-    args.iter().map(String::as_str).collect()
-}
-
 /// `fleet-dispatch reap`: one reap at a time under $DIR/.reap (reaploop.rs cmd_reap). Off the lease holder it runs
 /// there (holder_hop), never twice: a deploy step on the tools host failed on it (after-deploy-7260).
 pub fn reap_verb(args: &[String]) -> i32 {
@@ -245,7 +241,7 @@ pub fn pull_after_verb(args: &[String]) -> i32 {
     }
     pass::said(restorepull::cmd_pull_after(
         &mut Pass::default(),
-        &strs(args),
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
     ))
 }
 
@@ -257,7 +253,10 @@ pub fn restore_verb(args: &[String]) -> i32 {
             return refused(&e);
         }
     }
-    pass::said(restorepull::cmd_restore(&mut Pass::default(), &strs(args)))
+    pass::said(restorepull::cmd_restore(
+        &mut Pass::default(),
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+    ))
 }
 
 /// `fleet-dispatch route-settle <words>`: routerows.rs's settle move (pass.rs route_settle), the words its suffix.
