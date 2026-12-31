@@ -34,7 +34,7 @@ What the cockpit is made of and how a key press reaches code. Panel authoring ru
 
 ```
 server   one per socket   hub, lab, ...      .config/tmux-servers/<world>.conf, tmx (fleet/src/tmx)
-  session                                     sessionizer.sh, worktree.sh (wt), editor.sh
+  session                                     sessionizer.sh, wt (fleet/src/wt), editor.sh
     window                                    tags.sh (tmux-tags), window-name.sh
       pane / popup                            panels bound in .tmux.conf
 ```

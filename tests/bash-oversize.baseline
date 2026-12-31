@@ -94,8 +94,4 @@
 .local/src/store-sync/merge-hold.sh
 .local/src/store-sync/renumber.sh
 .local/src/store-sync/twins.sh
-.local/src/tmux/lib/worktree-archive.sh
-.local/src/tmux/lib/worktree-done.sh
-.local/src/tmux/lib/worktree-reap.sh
 .local/src/tmux/panel-lib.sh
-.local/src/tmux/worktree.sh

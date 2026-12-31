@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# worktree.sh -- the verb contract, as a subprocess. Prefix+F runs `wt new`, Prefix+X runs
+# wt -- the verb contract, as a subprocess. Prefix+F runs `wt new`, Prefix+X runs
 # `wt done`, and the Stop hook runs `wt reap`. None of those callers can see a function, so
 # what they depend on is exactly this: exit codes, rows on stdout, and which tmux commands
 # get issued.
@@ -18,7 +18,8 @@ setup() {
   load '../helpers/git_repo'
   sandbox_init basic
 
-  WT="$REPO_ROOT/.local/src/tmux/worktree.sh"
+  sandbox_split_tool wt shared
+  WT="$SANDBOX/bin/wt"
   export WT
 
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com

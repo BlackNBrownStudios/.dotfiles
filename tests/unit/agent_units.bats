@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # .local/lib/agent-units.sh is the one list of agent batch units that agent-hold, fleet-assess
-# CAP_PROBE and worktree.sh read (ar-4869).
+# CAP_PROBE and wt read (ar-4869).
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
