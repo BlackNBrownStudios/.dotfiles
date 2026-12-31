@@ -49,7 +49,7 @@ pub(crate) const OPS: &Ops = &[
     }),
 ];
 
-fn words(c: &Call) -> Vec<&str> {
+pub(super) fn words(c: &Call) -> Vec<&str> {
     c.words.iter().map(String::as_str).collect()
 }
 

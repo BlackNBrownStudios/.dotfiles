@@ -373,12 +373,8 @@ fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
         let untrusted = pass.run.started == 0 && !launch_trusted(pass);
         let wave = wave_size(todo.len(), untrusted, pass.round.fails, fail_run);
         let now: Vec<usize> = todo.drain(..wave).collect();
-        // Step edges for a TERM (passentry.rs guarded): no wave launches after one, and a wave whose starts the
-        // unit's TERM killed ends the pass before finish_wave settles them as failed launches.
-        crate::signals::stop_if_caught();
         let mut running = launch_wave(pass, &w.dir, &now)?;
         round_wait(pass, w, &mut running, &todo)?;
-        crate::signals::stop_if_caught();
         w.done.extend(running.into_iter().map(|l| (l.i, l)));
         w.mark("launches");
         finish_wave(pass, w, &now, fail_run, &mut post)?;
@@ -425,6 +421,9 @@ fn finish_wave(
     fail_run: i64,
     post: &mut Vec<String>,
 ) -> Result<(), String> {
+    // A step edge for a TERM (passentry.rs guarded): starts the unit's TERM killed end the pass, never settled as
+    // failed launches.
+    crate::signals::stop_if_caught();
     for &i in now {
         let l = &w.done[&i];
         let (rc, cause) = (l.rc, l.cause.clone());
@@ -477,6 +476,7 @@ fn replay(dir: &Path, i: usize) {
 /// Start the launches of one wave, the machine table read once for all of them, as each was forked from the
 /// same pass state.
 fn launch_wave(pass: &mut Pass, dir: &Path, wave: &[usize]) -> Result<Vec<Launch>, String> {
+    crate::signals::stop_if_caught(); // a step edge for a TERM (passentry.rs guarded): no wave launches after one
     let (table, env) = place_input(pass);
     let input = dir.join("place");
     std::fs::write(&input, table)

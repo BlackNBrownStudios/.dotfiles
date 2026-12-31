@@ -21,9 +21,10 @@
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use super::op::{flags, Ops};
-use super::pass::{self, mark, pass_steps_end, room_flush};
+use super::pass::{self, mark, pass_steps_end, room_flush, said};
+use super::restorepull::{self, words};
 use super::switch::{Pass, RowEnv};
-use super::{kickcycle, kickpace, kickwake, reaploop, restorepull, sys};
+use super::{kickcycle, kickpace, kickwake, reaploop, sys};
 use crate::call::{say, Call};
 use crate::json::{self, Value};
 use crate::signals;
@@ -76,10 +77,6 @@ pub(crate) const OPS: &Ops = &[
     ),
 ];
 
-fn words(c: &Call) -> Vec<&str> {
-    c.words.iter().map(String::as_str).collect()
-}
-
 /// The pass the head's settings give: the reap's, the pace's and the row state's.
 fn entry_pass(c: &Call) -> Result<Pass, String> {
     let mut pass = reaploop::pass_of(c)?;
@@ -104,14 +101,6 @@ fn entry_pass(c: &Call) -> Result<Pass, String> {
         human_rules: flag("--human-rules"),
     };
     Ok(pass)
-}
-
-/// A step's failure, said, as rc 1.
-fn said(r: Result<i32, String>) -> i32 {
-    r.unwrap_or_else(|e| {
-        say(sys::TOOL, &e);
-        1
-    })
 }
 
 /// `f` under a TERM catch: its rc, or 128 + the signal when one ended it at a step edge (`stopped` runs then, as
@@ -300,20 +289,7 @@ fn trainee_pool_op(c: &Call) -> Result<i32, String> {
         );
     }
     let queued = pass.run.next_queued.clone().unwrap_or_default();
-    let mut passed = Vec::new();
-    for h in &hs {
-        let why = if super::kickprep::harness_sandbox(&mut pass, h)?.is_empty() {
-            Some(format!("{h} runs in no lane sandbox"))
-        } else {
-            let r = restorepull::store(&["ladder-open", h], "", &[]);
-            (!r.ok()).then(|| r.out.trim_end_matches('\n').to_string())
-        };
-        let why = why.map_or(Value::Null, |w| json::text(&w));
-        passed.push(Value::Obj(vec![
-            ("harness".into(), json::text(h)),
-            ("why".into(), why),
-        ]));
-    }
+    let passed = harnesses_passed(&mut pass, &hs)?;
     let rooms = kickpace::acct_rows(&pass);
     let has_trainee = !conf.at("candidates").items().is_empty();
     let floor_why = if has_trainee {
@@ -330,7 +306,7 @@ fn trainee_pool_op(c: &Call) -> Result<i32, String> {
     let today = restorepull::walk_env(&mut pass)?;
     let frame = restorepull::frame(&mut pass, "", true);
     let input = format!("{frame}\x1d{queued}\x1d{rooms}");
-    let pass_json = Value::Arr(passed).to_json();
+    let pass_json = passed.to_json();
     let mut args = vec![
         "trainee-pool",
         "--today",
@@ -348,4 +324,24 @@ fn trainee_pool_op(c: &Call) -> Result<i32, String> {
     let r = restorepull::store(&args, &input, &[("TRIAGE_ROUTES", &routes)]);
     crate::call::put(&r.out);
     Ok(r.code)
+}
+
+/// Why the trainee floor passes each harness over, `[{harness, why}]` (why null when it takes rows): no lane
+/// sandbox, or `store ladder-open`'s refusal.
+fn harnesses_passed(pass: &mut Pass, hs: &[String]) -> Result<Value, String> {
+    let mut passed = Vec::new();
+    for h in hs {
+        let why = if super::kickprep::harness_sandbox(pass, h)?.is_empty() {
+            Some(format!("{h} runs in no lane sandbox"))
+        } else {
+            let r = restorepull::store(&["ladder-open", h], "", &[]);
+            (!r.ok()).then(|| r.out.trim_end_matches('\n').to_string())
+        };
+        let why = why.map_or(Value::Null, |w| json::text(&w));
+        passed.push(Value::Obj(vec![
+            ("harness".into(), json::text(h)),
+            ("why".into(), why),
+        ]));
+    }
+    Ok(Value::Arr(passed))
 }

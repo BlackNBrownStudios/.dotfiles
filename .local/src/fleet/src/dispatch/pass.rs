@@ -359,7 +359,7 @@ fn env_num<T: std::str::FromStr>(name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
-fn said(r: Result<i32, String>) -> i32 {
+pub(super) fn said(r: Result<i32, String>) -> i32 {
     r.unwrap_or_else(|e| {
         say(super::sys::TOOL, &e);
         1
