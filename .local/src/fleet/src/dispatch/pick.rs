@@ -129,8 +129,8 @@ fn holds(p: &Placer, host: &str, r: &Reads, chit: &mut i64) -> Option<Hold> {
         return None;
     }
     if let Some(mut why) = p.own_checkout_why() {
-        // A stacked item is never placed (host_agent), so no worker could take it.
-        if key_text(&p.it, "stacked_on").is_empty() {
+        // An item stacked on a PR of an unmapped repo is no worker's to take.
+        if !p.stray {
             why += ", and no fleet worker with one takes it now";
         }
         return Some(Hold::new(why, "no checkout here", "checkout"));

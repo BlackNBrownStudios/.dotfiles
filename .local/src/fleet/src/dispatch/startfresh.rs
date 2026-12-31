@@ -124,6 +124,7 @@ impl St {
             told
         };
         if !self.a.host.is_empty() {
+            self.a.cwd = self.worker_cut(&project)?;
             self.worker_checks()?;
         }
         let (item, host) = (self.a.item.clone(), self.a.host.clone());
@@ -149,6 +150,16 @@ impl St {
                 Err(rc)
             }
         }
+    }
+
+    /// The checkout on the worker the item's worktree is cut in (stack.rs cut_dir): the lease holder may
+    /// have none of a stacked item's PR.
+    fn worker_cut(&self, project: &str) -> Result<String, i32> {
+        let cut = stack::cut_dir(&sys::project_map(), &self.it, &self.a.cwd);
+        cut.ok_or_else(|| {
+            let (item, on) = (&self.a.item, super::key_text(&self.it, "stacked_on"));
+            refuse(2, &format!("{item} stays queued: the project map gives no checkout of the repo of {on}, the open PR it is stacked on ({project})"))
+        })
     }
 
     /// A new worktree session for the queued item, recorded running on it. Err is the exit, said:

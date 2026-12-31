@@ -159,6 +159,16 @@ lane_event() {
   assert_output 0
 }
 
+# 293 of 295 validate items ran on the lease holder in three days, since a stacked item was never placed (ar-12597).
+@test "a run places a validate item stacked on an open PR on the roomiest worker, cut there from that PR's head (ar-12597)" {
+  stacked_pair
+  agent-queue drop second --why test >/dev/null
+  worker '2.0 16 1 50'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=review"
+}
+
 # ar-9037: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
 # cut in ~/.dotfiles, where wt found no such commit, and failed every pass.
 @test "start --item of an item stacked on a PR of a repo with no checkout here refuses it and cuts nothing (ar-9037)" {
