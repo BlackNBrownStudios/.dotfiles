@@ -15,7 +15,6 @@
 #   repo-remote <checkout> <owner/repo>    so_repo_remote: the remote of <checkout> that is that repo, exit 1 for none
 #   creds <command> [args...]              host_creds: one git command over this host's credentials
 #   ci-steps <owner/repo>                  pr_ci_steps: the PR JSON on stdin, each failed Actions job given its steps
-#   ci-regate <owner/repo> <red job ids>   pr_ci_regate: true when every red is a re-gate red, 2 no verdict
 set -uo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/forge-pr.sh
