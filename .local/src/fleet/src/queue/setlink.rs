@@ -125,14 +125,6 @@ const SETTABLE: &[&str] = &[
     "outside_cleared",
     "overlaps",
     "intake",
-    "factory_stage",
-    "factory_root",
-    "factory_head",
-    "factory_next",
-    "factory_facts",
-    "factory_output",
-    "factory_partial",
-    "factory_forgejo",
 ];
 
 /// The keys --file refuses: each one's check or row write reads the slug's own item (the PR claim, the
@@ -199,7 +191,7 @@ fn settable(kvs: &[String]) -> Result<(), String> {
         let Some((k, _)) = kv.split_once('=') else {
             return Err(format!("not key=value: {kv}"));
         };
-        if !SETTABLE.contains(&k) && !factory_fields::dynamic(k) {
+        if !SETTABLE.contains(&k) && !factory_fields::settable(k) {
             return Err(format!("not a settable field: {k}"));
         }
     }

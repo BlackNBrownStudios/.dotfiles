@@ -1,7 +1,22 @@
-//! The factory runner's indexed queue metadata. The literal fields are in setlink::SETTABLE.
+//! The factory runner's queue metadata: the keys `agent-queue set` takes for it, beyond setlink::SETTABLE.
 
-/// Stage names and PR heads index the runner's bounded counters and split-item handoffs.
-pub(super) fn dynamic(key: &str) -> bool {
+/// The factory runner's fixed keys.
+const FIELDS: &[&str] = &[
+    "factory_stage",
+    "factory_root",
+    "factory_head",
+    "factory_next",
+    "factory_facts",
+    "factory_output",
+    "factory_partial",
+    "factory_forgejo",
+];
+
+/// A factory key: a fixed one, or a stage name or PR head indexing the runner's bounded counters and split-item handoffs.
+pub(super) fn settable(key: &str) -> bool {
+    if FIELDS.contains(&key) {
+        return true;
+    }
     if let Some(stage) = key.strip_prefix("stage_runs_") {
         return crate::word(stage);
     }
