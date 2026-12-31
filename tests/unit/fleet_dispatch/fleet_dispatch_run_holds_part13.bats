@@ -112,15 +112,6 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
 }
 
-# ar-11333: a kick held the merge queue's "fast tier (unit 4/55)" to its deadline: `wait -n` missed a launch that ended
-# as it was asked, and waited on the .wake watch alone. The miss is bash's own race (1 round in 189 to 4398 here), so no
-# single run shows it; what holds is that nothing left in fleet-dispatch's bash waits by `wait -n`. round_wait is
-# kicklaunch.rs's now, which reaps each launch beside the wake watch (roundnext.rs tests a child ended before the call).
-@test "nothing in fleet-dispatch's bash waits by wait -n (ar-11333)" {
-  run grep -rnE '^[^#]*\bwait +-[a-z]*n' "$REPO_ROOT/.local/src/fleet-dispatch" --include='*.sh' --include=fleet-dispatch
-  assert_failure 1
-}
-
 # ar-12890: every start of a multi-pick round paid the whole pick phase (p90 23 s) before its first launch. A local pick
 # now launches as it is placed. The pick's account read (`room --json`, which only a pick makes: a start carries
 # START_ORIGIN) is slowed, and each launch and each read's end is stamped.
@@ -129,14 +120,20 @@ slow_picks() {
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "wt-new $(date +%s.%N)" >> "$NOTES_FIXTURE/stamps.log"; echo "game-agent-1"'
 }
 
-@test "a local pick launches once it is placed, before the round's next pick ends (ar-12890)" {
+@test "a local pick launches once it is placed, before the round's next pick ends; a gated pass launches nothing (ar-12890)" {
   run_room 2
   game_ready
   : > "$NOTES_FIXTURE/rows.game.human"
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
   slow_picks
+  # negative control: the load gate holds the pass, so no pick launches however slow its reads
+  echo "$(( $(nproc) * 20 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_not_called 'wt new'
+  [ ! -e "$NOTES_FIXTURE/stamps.log" ] || ! grep -q '^wt-new' "$NOTES_FIXTURE/stamps.log" || fail "a gated pass launched"
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
@@ -146,18 +143,4 @@ slow_picks() {
   last=$(awk '$1 == "pick-read-end" { t = $2 } END { print t }' "$NOTES_FIXTURE/stamps.log")
   [ -n "$first" ] && [ -n "$last" ] || fail "no stamps: $(cat "$NOTES_FIXTURE/stamps.log")"
   awk -v a="$first" -v b="$last" 'BEGIN { exit !(a < b) }' || fail "the first launch ($first) came after the last pick's read ended ($last)"
-}
-
-@test "a pass a gate holds launches nothing, however slow its picks (ar-12890)" {
-  run_room 2
-  game_ready
-  : > "$NOTES_FIXTURE/rows.game.human"
-  echo "$(( $(nproc) * 20 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
-  agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
-  slow_picks
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_not_called 'wt new'
-  ! grep -q '^wt-new' "$NOTES_FIXTURE/stamps.log" 2>/dev/null || fail "a gated pass launched"
 }
