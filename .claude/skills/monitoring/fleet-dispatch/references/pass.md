@@ -36,7 +36,7 @@ Reap settles each item whose session is gone (`fleet-dispatch reap`, `kblab disp
 - Green or in conflict with its base, after that: a lander. A green PR in GitHub's merge queue stays parked with no lander (`merge_queue_parked`).
 - `DISPATCH_FIX_TRIES` tries of each per head, then one gate ask (`ask_stuck`, options retry or close, keyed by the item's `cause:` tag, else the PR) that parks the item in `queued/` on that ask (`park_on_ask`) until the human answers.
 - When two live items share a PR, the one in review, else the older, owns it. Dispatch files no board row about its own items.
-- A stranded PR no item names (the `pr-stranded` watch) gets an item `pr-<owner>-<repo>-<N>` from `adopt-prs` after the pass, GitHub PRs only, never twice for one PR.
+- A stranded PR no item names (the `pr-stranded` watch) gets an item `pr-<owner>-<repo>-<N>` from `adopt-prs` after the pass, GitHub PRs only, never twice for one PR. A blocked PR (`pr-blocked`) whose item went back to its board row gets a keeper `pr-<owner>-<repo>-<N>-keep-<head>`, stamped `keeps: <that item>`: it fixes the conflict or red with fix-ci and parks, never lands, since the returned item lands it once its row clears; one per head (ar-12812).
 
 ### Stuck items and rows
 

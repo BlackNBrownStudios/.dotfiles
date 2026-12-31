@@ -63,6 +63,16 @@ pub fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
+/// A command's stdout as `$(cmd 2>/dev/null)` reads it: stdin and stderr shut, trailing newlines dropped, and None when it
+/// exits non-zero or cannot start. The one such read of the fleet crates; a caller that needs another rule (stderr passing,
+/// stdout untrimmed or strict UTF-8) names it in its own function.
+pub fn stdout_of(cmd: &mut std::process::Command) -> Option<String> {
+    cmd.stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let (rc, out) = code_and_out(cmd);
+    (rc == 0).then(|| out.trim_end_matches('\n').to_string())
+}
+
 /// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
 /// could not start.
 pub fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {

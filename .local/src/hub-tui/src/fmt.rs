@@ -2,8 +2,6 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
-pub use agent_core::fmt::pct;
-
 /// A bar's two runs, `width` cells in all: `#` for `percent` (rounded up, so any use shows), then
 /// `.`. `mark` puts a `|` in the cell that percent falls in. The caller adds brackets and styles.
 pub fn bar(percent: Option<u32>, mark: Option<u32>, width: usize) -> (String, String) {

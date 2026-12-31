@@ -114,6 +114,9 @@ pub struct Row {
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
     /// None on a row that is not an epic.
     pub children: Option<Children>,
+    /// On a split row (dispatch's reason `child`), the open rows under it by `of/<id>`, which
+    /// [`Row::when`] words; set by [`Feed::split_waits`].
+    pub under: Vec<Under>,
     /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
     /// project's tree (`tree_order`); set by [`Feed::titles`].
     pub depth: usize,
@@ -406,13 +409,16 @@ impl Row {
         g.filter(|_| self.on_agent_board())
     }
 
-    /// Why an agent row has not started, None on one that is worked or waits on nothing.
+    /// Why an agent row has not started, None on one that is worked or waits on nothing; a split
+    /// row goes on with where its open rows are.
     pub fn waits_on(&self) -> Option<String> {
         self.in_group()?;
-        self.group
-            .as_ref()
-            .map(RowGroup::words)
-            .filter(|w| !w.is_empty())
+        let words = (self.group.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty())?;
+        if self.under.is_empty() {
+            return Some(words);
+        }
+        let under: Vec<String> = self.under.iter().map(Under::words).collect();
+        Some(format!("{words}: {}", under.join("; ")))
     }
 
     /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the
@@ -1026,6 +1032,7 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
         chrono::Utc::now().timestamp(),
     );
     f.titles(&crate::plans::home());
+    f.split_waits();
     for r in focus {
         match f.focus.iter_mut().find(|c| c.profile == r.profile) {
             Some(c) => c.open += 1,
@@ -1473,4 +1480,6 @@ mod tagged_tests;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod under;
+pub use under::Under;
 pub mod waiting;
