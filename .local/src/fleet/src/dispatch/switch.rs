@@ -8,20 +8,6 @@ use crate::runtypes::RunTypes;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-/// One part's signature, its body a `todo!` naming the part until it ports the bash. The arguments are
-/// underscored so the stub is warning-free; the part drops the underscore as it uses one. The doc line
-/// above an invocation is an attribute the macro hands to the function.
-macro_rules! stub {
-    ($(#[$meta:meta])* $part:literal $name:ident($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        $(#[$meta])*
-        #[allow(clippy::too_many_arguments, reason = "a stub carries the bash function its part ports")]
-        pub fn $name($($arg: $ty),*) -> $ret {
-            todo!(concat!($part, " ", stringify!($name)))
-        }
-    };
-}
-pub(crate) use stub;
-
 /// What one pass or reap holds between its steps: the bash's globals, passed in so a part never reads
 /// a global of another. A part adds the field it needs in its own commit.
 #[derive(Default)]
@@ -228,18 +214,6 @@ pub fn reap_item(pass: &mut Pass, slug: &str) -> Result<Value, String> {
     }
     Ok(super::sys::show(slug).unwrap_or(Value::Null))
 }
-
-stub! {
-/// lib/core.sh:254 `rows`; implemented by P231; called by P231, P235, P237, P238.
-"P231" rows(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str) -> Result<i32, String> }
-
-stub! {
-/// lib/core.sh:203 `start_session`; implemented by P235; called by P235, P237.
-"P235" start_session(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
-
-stub! {
-/// lib/row-facts.sh:47 `walk_env`; implemented by P235; called by P235, P238.
-"P235" walk_env(_pass: &mut Pass) -> Result<String, String> }
 
 /// lib/hosts.sh:70 `host_free`; implemented by P237; called by P237, P238: the run units free on a placed
 /// machine, its room's slots less what this pass's starts there took since. A machine with no room read has 0.

@@ -27,7 +27,7 @@
 use super::op::Ops;
 use super::promote::{self, Rules};
 use super::sheet::{self, Page, Sheets};
-use super::{adopt, feed, key_text, movedgates, sys, verbs};
+use super::{adopt, feed, key_text, movedgates, sys};
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, need, say};
 use crate::json::{self, Value};
@@ -53,16 +53,9 @@ pub fn verb(args: &[String]) -> i32 {
         say(sys::TOOL, &why);
         return 1;
     }
-    let entry = match verbs::bash_entry() {
-        Ok(e) => e,
-        Err(why) => {
-            say(sys::TOOL, &format!("route: {why}"));
-            return 2;
-        }
-    };
-    let entry = entry.to_string_lossy();
+    // This binary's own row-state, never whatever `fleet-dispatch` the PATH names.
     let report = run(
-        &[&entry, "row-state", "--dry-run", "--json"],
+        &[&sys::own_tool(), "row-state", "--dry-run", "--json"],
         &Opt::default(),
     );
     if report.code == 2 {

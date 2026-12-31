@@ -203,19 +203,9 @@ fn picks_back(picks: &str, base: Option<&str>) -> Option<String> {
 /// lib/hosts.sh:231 `candidates_write`: `suggest --write`, the `suggest --json` lines in CANDIDATES for the hub's
 /// Candidates fold, over the pass's gates and idle pools.
 pub fn candidates_write(pass: &mut Pass) -> Result<i32, String> {
-    super::switch::load_gates(pass)?;
-    let today = super::restorepull::walk_env(pass)?;
-    let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
-    let input = super::restorepull::frame(pass, "", true);
     let file = crate::env_set("CANDIDATES")
         .unwrap_or_else(|| format!("{}/candidates.jsonl", super::sys::state()));
-    let r = super::restorepull::store(
-        &["suggest", "--", "--write", &file],
-        &input,
-        &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
-    );
-    crate::call::put(&r.out);
-    Ok(r.code)
+    super::boardreads::suggest_store(pass, &["--write", &file])
 }
 
 /// lib/hosts.sh:239 `candidates_end_write`: the candidates snapshot again at a pass's end, only when its early write
@@ -431,7 +421,7 @@ pub fn routed_record(pass: &mut Pass) -> Result<i32, String> {
 
 /// lib/row-facts.sh:7 `row_state_read` <op> [words]: a row-state op over the pass's gates and the idle pools it
 /// (walk_frame, read once a pass), the gates loaded once a pass.
-fn row_state_read(pass: &mut Pass, args: &[&str]) -> Result<i32, String> {
+pub(super) fn row_state_read(pass: &mut Pass, args: &[&str]) -> Result<i32, String> {
     super::switch::load_gates(pass)?;
     let today = super::restorepull::walk_env(pass)?;
     let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();

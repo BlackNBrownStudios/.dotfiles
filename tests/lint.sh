@@ -377,15 +377,15 @@ rule_retired_names() {
 # source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
 # time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
 # untraced, ar-9947). The planted lines are the controls: three bare sources it must catch (a .local/bin script, two
-# tools' own entries), one library it must pass. A tool with a Rust front (fleet-dispatch) keeps its bash entry at
+# tools' own entries), one library it must pass. A tool with a Rust front (fleet-triage) keeps its bash entry at
 # .local/src/<tool>/<tool>; its .local/bin link is an ELF, so a test sources the entry by that path.
 rule_untraced_source() {
   su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
   if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/skill-drift"'; then
     echo "house-rules: FAILED - the bare-source match missed its planted .local/bin line (tests/lint.sh rule 9 is broken)" >&2
     rc=1
-  elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"'; then
-    echo "house-rules: FAILED - the bare-source match missed its planted fleet-dispatch entry line (tests/lint.sh rule 9 is broken)" >&2
+  elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-triage/fleet-triage"'; then
+    echo "house-rules: FAILED - the bare-source match missed its planted fleet-triage entry line (tests/lint.sh rule 9 is broken)" >&2
     rc=1
   elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-bench/fleet-bench" && x)'; then
     echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
@@ -440,21 +440,6 @@ rule_mktemp_owner() {
     rc=1
   else
     echo "house-rules: every temp in ${#mk_files[@]} fleet or changed script(s) has an owner"
-  fi
-}
-
-# RULE 11: fleet-dispatch's lib reads its store as $DIR, never $FLEET_DISPATCH_DIR. That name is only the entry's
-# override (`DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}"`), unset on the timer, so under set -u a lib read of it
-# kills the pass; the test harness exports it (tests/unit/fleet_dispatch/common.bash), so no unit test sees it
-# (#6109: every reap died at after-rows until the fix).
-rule_dispatch_dir() {
-  if fd_hits=$(git grep -n 'FLEET_DISPATCH_DIR' -- .local/src/fleet-dispatch/lib); then
-    echo "house-rules: FAILED - fleet-dispatch's lib reads \$FLEET_DISPATCH_DIR, unset on the timer:" >&2
-    printf '%s\n' "$fd_hits" | sed 's/^/  /' >&2
-    echo "  Read \$DIR, which the entry resolves from it. See tests/lint.sh rule 11." >&2
-    rc=1
-  else
-    echo "house-rules: fleet-dispatch's lib reads its store as \$DIR"
   fi
 }
 
@@ -639,7 +624,7 @@ rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
-rules dispatch-dir redirect-order fork-loop
+rules redirect-order fork-loop
 py_rules dead-code port-ratchet old-names layers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))

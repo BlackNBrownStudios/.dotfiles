@@ -576,7 +576,7 @@ mod tests {
         ("agent-hold", &["../../bin/agent-hold"]),
         ("fleet-sessions", &["../fleet/src/sessions/usage.txt"]),
         ("sessions", &["../fleet/src/session_registry/mod.rs"]),
-        ("fleet-dispatch", &["../fleet-dispatch/fleet-dispatch"]),
+        ("fleet-dispatch", &["../fleet/src/dispatch/usage.txt"]),
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
         ("fleet-triage", &["../fleet-triage/fleet-triage"]),
         ("fleet-bench", &["../fleet-bench/fleet-bench"]),

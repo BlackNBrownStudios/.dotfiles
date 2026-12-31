@@ -194,13 +194,10 @@ impl Facts {
             .filter(|t| triage_files::route_of(&table, t) == Some("agent"))
             .map(str::to_string)
             .collect();
-        let spent = var("TRIAGE_SPENT_FILE");
-        let spent = triage_files::fresh(
-            Path::new(&spent),
-            triage_files::SPENT_STALE_MIN,
-            SystemTime::now(),
-        )
-        .unwrap_or_default();
+        // lib/triage-routes.sh's default, which the bash entry sourced for its walks.
+        let spent = agent_core::paths::state_dir("TRIAGE_SPENT_FILE", "agentctl/triage-spent");
+        let spent = triage_files::fresh(&spent, triage_files::SPENT_STALE_MIN, SystemTime::now())
+            .unwrap_or_default();
         let facts = Facts {
             sig: verbs::sig()?,
             rules: crate::judge::rules(&verbs::judge_files()?.0),

@@ -1,11 +1,11 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 44,
+  "extra_writers_pinned": 42,
   "no_writer_pinned": 0,
   "paths_pinned": 0,
   "stores": {
     "agent-web": {"writer": ".local/src/agent-web/src/push.rs", "holds": "the phones registered for widget push, shared so whichever machine holds the fleet lease pushes to them, made on use", "lazy": true},
-    "agy": {"writers": [".local/src/fleet/src/agent_agy.rs", ".local/src/fleet/src/run/harness/agy.rs", ".local/src/fleet-dispatch/lib/hosts.sh"], "holds": "agy run logs and sandbox settings"},
+    "agy": {"writers": [".local/src/fleet/src/agent_agy.rs", ".local/src/fleet/src/run/harness/agy.rs"], "holds": "agy run logs and sandbox settings"},
     "anchors": {"writer": ".claude/skills/memory/project-index/regen-anchor.sh", "holds": "each project's front-door anchor page"},
     "archive": {"writers": [".local/src/tmux/lib/worktree-archive.sh", "private:.local/bin/agentctl-worktree-gc"], "holds": "git bundles of reaped worktrees"},
     "ask-sweep": {"writer": ".local/bin/ask-sweep", "holds": "the ask sweep's per-board since cursors"},
@@ -17,7 +17,7 @@
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".local/src/fleet/src/core_cli/compact.rs", "holds": "this machine's pending-compaction markers"},
     "daylog": {"writers": [".local/src/fleet/src/day_log/settings.rs"], "holds": "day-log JSON records, daily and weekly"},
-    "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet/src/dispatch/judging.rs", ".local/src/fleet/src/dispatch/reapplans.rs", ".local/src/fleet/src/dispatch/restorepull.rs", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
+    "dispatch": {"writers": [".local/src/fleet/src/dispatch/judging.rs", ".local/src/fleet/src/dispatch/reapplans.rs", ".local/src/fleet/src/dispatch/restorepull.rs", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
     "dreams": {"writer": "private:.local/bin/agentctl-dream", "holds": "the nightly dream sweep's state per project"},
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project"},
     "evidence": {"writer": ".local/src/fleet/src/dispatch/reapepics.rs", "holds": "files a verify session keeps as an epic's proof (screenshots, a saved feed), named <epic>-<what>-<date>-<time>; reconcile_epics makes it and its brief names it, so the session saves there by hand", "lazy": true},

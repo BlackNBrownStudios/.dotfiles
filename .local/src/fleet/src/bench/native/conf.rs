@@ -135,7 +135,7 @@ pub const FIXED: &[(&str, &str)] = &[
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
-/// (board-keys, triage-routes, main-state) or fleet-dispatch's: `KEY` and its default as written there.
+/// (board-keys, triage-routes, main-state): `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
     (
@@ -144,11 +144,12 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
-    ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
 ];
 
 /// The settings the entry has no line for, as nothing in bash reads them.
 pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    // the moment approvals began filing their chains (planlinks.rs), which the fleet-dispatch entry set until P239c
+    ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
     // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
     // and why the document is stale or missing; not a --write pass of its own (ar-6797)
     ("BENCH_SESSIONS_CMD", "agent-core state rows"),
@@ -230,7 +231,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("RULES_CHANGED_GH_TIMEOUT", "60"),
     // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
     // (rules_gates.rs)
-    ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run"),
+    ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/fleet/src/dispatch/entry.rs .local/src/fleet/src/land/gate .local/src/fleet/src/land/run"),
     ("GATE_HOOKS_DIR", ".claude/hooks"),
     // a line of its own, bash or Rust
     ("GATE_MARKER_ERE", "^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$"),
@@ -580,7 +581,6 @@ mod tests {
             "../../lib/board-keys.sh",
             "../../lib/triage-routes.sh",
             "../../lib/main-state.sh",
-            "../fleet-dispatch/fleet-dispatch",
         ]
         .iter()
         .map(|f| std::fs::read_to_string(crate_dir.join(f)).unwrap())
@@ -593,9 +593,6 @@ mod tests {
                 "{key}: one lib line, with this default"
             );
         }
-        let plans = &libs[3];
-        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
-        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
         assert!(text.contains(&format!("\nDONE_KEYS_MODELS={DONE_KEYS_MODELS}\n")));
     }

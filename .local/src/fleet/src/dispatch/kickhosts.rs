@@ -38,11 +38,7 @@ pub fn hosts_write(pass: &mut Pass, arg: &str) -> Result<i32, String> {
     } else {
         host_fails(pass)
     };
-    let fails = match fails {
-        Value::Obj(_) => fails.to_json(),
-        _ => "{}".to_owned(),
-    };
-    let wrote = snapshot(pass, &fails)
+    let wrote = snapshot(pass, &fails_text(fails))
         .map(|rows| agent_core::files::replace(snap, Value::Arr(rows).to_json()));
     match wrote {
         Some(Ok(())) => Ok(0),
@@ -58,7 +54,7 @@ pub fn hosts_write(pass: &mut Pass, arg: &str) -> Result<i32, String> {
 
 /// The snapshot's rows: host_rows', with the holder's own added when the roster does not list this machine.
 fn snapshot(pass: &mut Pass, fails: &str) -> Option<Vec<Value>> {
-    let mut rows = host_rows(pass, fails).ok()?;
+    let mut rows = host_rows(pass, "", fails).ok()?;
     if !rows.contains("\"holder\":true") {
         match holder_row(pass, fails) {
             Ok(own) => {
@@ -74,10 +70,25 @@ fn snapshot(pass: &mut Pass, fails: &str) -> Option<Vec<Value>> {
     json::slurp(&rows, "hosts rows").ok()
 }
 
-/// lib/hosts.sh:22 `host_rows` '' <fails> -- one `hosts --json` line per machine in the table (hostrows.rs), from
-/// the probe this process holds; the lease holder's row takes holder_row's figures, or is the probe's alone when
-/// they do not build, which is said. With no queue, stuck is null.
-fn host_rows(pass: &mut Pass, fails: &str) -> Result<String, String> {
+/// lib/hosts.sh:137 `host_rows` <queue> -- `hosts --live`'s rows: host_rows over the active queue, with a week of
+/// each worker's failed starts.
+pub(super) fn live_rows(pass: &mut Pass, queue: &str) -> Result<String, String> {
+    let fails = fails_text(host_fails(pass));
+    host_rows(pass, queue, &fails)
+}
+
+/// A fails object as host-rows reads it: `{}` when it is none.
+fn fails_text(fails: Value) -> String {
+    match fails {
+        Value::Obj(_) => fails.to_json(),
+        _ => "{}".to_owned(),
+    }
+}
+
+/// lib/hosts.sh:137 `host_rows` <queue> <fails> -- one `hosts --json` line per machine in the table (hostrows.rs),
+/// from the probe this process holds; the lease holder's row takes holder_row's figures, or is the probe's alone
+/// when they do not build, which is said. With no queue (the snapshot's), stuck is null.
+fn host_rows(pass: &mut Pass, queue: &str, fails: &str) -> Result<String, String> {
     let me = pass.fleet_host.clone();
     let listed = crate::hosts::roster()
         .iter()
@@ -95,7 +106,7 @@ fn host_rows(pass: &mut Pass, fails: &str) -> Result<String, String> {
     };
     let pl = &mut pass.place;
     let kept = (
-        std::mem::take(&mut pl.queue),
+        std::mem::replace(&mut pl.queue, queue.to_owned()),
         std::mem::replace(&mut pl.fails, fails.to_owned()),
         std::mem::replace(&mut pl.own, own),
     );

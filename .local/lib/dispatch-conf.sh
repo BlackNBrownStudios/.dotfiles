@@ -1,24 +1,6 @@
 # shellcheck shell=bash
-# dispatch-conf.sh - the one reading of fleet-dispatch.conf, so every tool agrees on what a key holds:
-# fleet-dispatch's dispatch_conf_load reads live `dispatch.*` settings ahead of their conf lines through
-# dispatch_conf_pairs (fleet's dispatch_conf.rs reads the same for the native verbs). The off list is the project
-# pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off), which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
-
-
-# dispatch_conf_pairs <conf> -> one KEY=VALUE line per live dispatch.* override (`settings set dispatch.<NAME>`,
-# .local/src/docs/settings.md), then one per bare DISPATCH_* line of <conf>, in file order, its quotes taken off;
-# a line with a trailing comment sets nothing. A reader keeps the first line of a key, so an override beats
-# the conf line, and the conf stays the default. Exit 1, naming the row, on a malformed override (or an
-# unreadable registry): the override layer unread would run the conf's numbers as if none were set.
-dispatch_conf_pairs() {
-  local ov k v
-  ov=$(agent-core settings overrides dispatch) || return 1
-  while IFS=$'\t' read -r k v; do
-    [ -z "$k" ] || printf '%s=%s\n' "$(agent-core settings conf-name "$k")" "$v"
-  done <<<"$ov"
-  sed -n "s/^\(DISPATCH_[A-Z0-9_]*\)=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*$/\1=\2/p" "$1" 2>/dev/null
-  return 0
-}
+# dispatch-conf.sh - the project pages' #dispatch/off list for the bash readers (fleet's dispatch_conf.rs reads
+# fleet-dispatch.conf and its live `dispatch.*` settings). The off list is the project pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off), which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
 
 # dispatch_switches -- the project pages' tags as `notes projects --switches` prints them (`<project> <field>
 # <value>`, tab separated, sorted, a line two profiles share once; DISPATCH_SWITCHES_CMD for a test). A failed read is rc 1, never an empty

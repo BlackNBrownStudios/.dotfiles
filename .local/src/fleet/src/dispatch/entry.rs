@@ -1,15 +1,13 @@
-//! The P239 part of the fleet-dispatch switch-over (P295, branch `port/dispatch-switch`): the front, lib/core.sh,
-//! lib/row-facts.sh and what is left of lib/adopt.sh and lib/hosts.sh.
-//!
-//! [`head`] is the bash entry's head for a verb that dispatches: the conf and tier-3 checks (exit 78) and the
-//! defaults it exported for the ops it runs (`dispatch_conf_load`, `load_tier3_policy`, row-facts.sh `walk_env`).
-//! The verbs moved off the bash so far (P239a) run here after it: `reap` (lib/settle.sh cmd_reap), `pull-after`,
-//! `restore` and `route-settle`; P239b adds `run`, `kick`, `fill`, `headroom` and `trainee-pool`, which build their
-//! [`Pass`] from the head's settings ([`entry_pass`]). The stubs below are the bash verbs still to come (P239c).
+//! The verbs the bash entry ran (P239 of the fleet-dispatch switch-over, P295): each after [`head`], the old entry's
+//! conf and tier-3 checks (exit 78) and the defaults it exported for the ops it runs (`dispatch_conf_load`,
+//! `load_tier3_policy`, row-facts.sh `walk_env`). P239a moved `reap`, `pull-after`, `restore` and `route-settle`;
+//! P239b `run`, `kick`, `fill`, `headroom` and `trainee-pool`, which build their [`Pass`] from the head's settings
+//! ([`entry_pass`]); P239c the board and machine reads (`candidates`, `suggest`, `sprint-stalled`,
+//! `requested-stalled`, `row-state`, `starved`, `hosts --live`: boardreads.rs) and a hand `start`.
 
 use super::adopt::{forge_ready, lease_check, lease_held};
-use super::switch::{stub, Pass, RowEnv};
-use super::{hop, pass, passentry, restorepull, sys};
+use super::switch::{Pass, RowEnv};
+use super::{boardreads, hop, pass, passentry, restorepull, sys};
 use crate::call::say;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::runtypes::{check::check, RunTypes};
@@ -418,20 +416,21 @@ fn failed(r: Result<i32, String>) -> i32 {
     })
 }
 
-/// The bash entry's usage (its header, until P239c moves it): all of it for `--help`, the first lines on stderr
-/// with rc 2 for a bad call.
-fn usage(bad: bool) -> i32 {
-    let Ok(entry) = super::verbs::bash_entry() else {
-        return if bad { 2 } else { 0 };
-    };
-    let flag = if bad { "" } else { "--help" };
-    let rc = crate::status(std::process::Command::new(entry).arg(flag))
-        .ok()
-        .and_then(|s| s.code());
+/// fleet-dispatch's usage: each verb and what it answers.
+const USAGE: &str = include_str!("usage.txt");
+
+/// The lines of the usage a bad call gets: the verbs a session runs most, the rest is `--help`'s.
+const USAGE_SHORT: usize = 19; // mechanism: where usage.txt's common verbs end
+
+/// The usage: all of it on stdout for `--help` (rc 0), its first lines on stderr with rc 2 for a bad call.
+pub(super) fn usage(bad: bool) -> i32 {
     if bad {
+        let short: Vec<&str> = USAGE.lines().take(USAGE_SHORT).collect();
+        eprintln!("{}", short.join("\n"));
         2
     } else {
-        rc.unwrap_or(1)
+        crate::call::put(USAGE);
+        0
     }
 }
 
@@ -518,38 +517,109 @@ pub fn headroom_verb(args: &[String]) -> i32 {
 
 /// `fleet-dispatch trainee-pool [--json]`: what the trainee floor draws from (passentry.rs trainee_pool).
 pub fn trainee_pool_verb(args: &[String]) -> i32 {
+    read_verb(Read::default(), args, |pass, words| {
+        passentry::trainee_pool(std::mem::take(pass), words)
+    })
+}
+
+/// Where a read verb answers and what bounds it.
+#[derive(Default, Clone, Copy)]
+struct Read {
+    /// Its numbers are the lease holder's: answered there, one hop away (hop.rs), unless read here.
+    hop: Option<&'static str>,
+    /// It calls the workers, each call bounded (fleet_ssh_bound).
+    bound: bool,
+}
+
+/// A read verb: the head, its ssh bound, the hop to the lease holder when its numbers are there, then `body` on the entry pass.
+fn read_verb(
+    read: Read,
+    args: &[String],
+    body: fn(&mut Pass, &[&str]) -> Result<i32, String>,
+) -> i32 {
     let head = match head() {
         Ok(h) => h,
         Err(e) => return refused(&e),
     };
-    let guards = Guards::open();
+    // The bound goes first: the hop to the holder is a worker call, ended by FLEET_SSH_DEADLINE too.
+    let mut guards = Guards::open();
+    if read.bound {
+        guards.bound_ssh();
+    }
+    if let Some(verb) = read.hop {
+        if !hop::reads_here() {
+            return hop::holder_hop(verb, args);
+        }
+    }
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match pass_or_say(&head, &guards) {
-        Ok(pass) => failed(passentry::trainee_pool(pass, &words)),
+        Ok(mut pass) => failed(body(&mut pass, &words)),
         Err(rc) => rc,
     }
 }
 
-stub! {
-/// lib/row-facts.sh:81 `cmd_candidates`, a verb the bash entry runs.
-"P239" cmd_candidates(_pass: &mut Pass) -> Result<i32, String> }
+/// `fleet-dispatch candidates`: the open rows a worker takes that no verdict holds (boardreads.rs).
+pub fn candidates_verb(args: &[String]) -> i32 {
+    read_verb(Read::default(), args, boardreads::candidates)
+}
 
-stub! {
-/// lib/hosts.sh:200 `cmd_hosts`, a verb the bash entry runs.
-"P239" cmd_hosts(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
+/// `fleet-dispatch suggest [--json] [--write]`: the Candidates list, or its snapshot (boardreads.rs).
+pub fn suggest_verb(args: &[String]) -> i32 {
+    read_verb(Read::default(), args, boardreads::suggest)
+}
 
-stub! {
-/// lib/row-facts.sh:97 `cmd_requested_stalled`, a verb the bash entry runs.
-"P239" cmd_requested_stalled(_pass: &mut Pass) -> Result<i32, String> }
+/// `fleet-dispatch sprint-stalled` (boardreads.rs).
+pub fn sprint_stalled_verb(args: &[String]) -> i32 {
+    read_verb(Read::default(), args, boardreads::sprint_stalled)
+}
 
-stub! {
-/// lib/row-facts.sh:105 `cmd_row_state`, a verb the bash entry runs.
-"P239" cmd_row_state(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
+/// `fleet-dispatch requested-stalled` (boardreads.rs).
+pub fn requested_stalled_verb(args: &[String]) -> i32 {
+    read_verb(Read::default(), args, boardreads::requested_stalled)
+}
 
-stub! {
-/// lib/row-facts.sh:96 `cmd_sprint_stalled`, a verb the bash entry runs.
-"P239" cmd_sprint_stalled(_pass: &mut Pass) -> Result<i32, String> }
+/// `fleet-dispatch row-state --dry-run [--json]`, answered on the lease holder (boardreads.rs).
+pub fn row_state_verb(args: &[String]) -> i32 {
+    let read = Read {
+        hop: Some("row-state"),
+        ..Read::default()
+    };
+    read_verb(read, args, boardreads::row_state)
+}
 
-stub! {
-/// lib/hosts.sh:248 `cmd_suggest`, a verb the bash entry runs.
-"P239" cmd_suggest(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
+/// `fleet-dispatch starved`, answered on the lease holder (boardreads.rs).
+pub fn starved_verb(args: &[String]) -> i32 {
+    let read = Read {
+        hop: Some("starved"),
+        ..Read::default()
+    };
+    read_verb(read, args, boardreads::starved)
+}
+
+/// `fleet-dispatch hosts` read now (hosts.rs verb sends a call its snapshot cannot answer here): answered on the
+/// lease holder, each worker call bounded (boardreads.rs hosts_live).
+pub fn hosts_live_verb(args: &[String]) -> i32 {
+    let read = Read {
+        hop: Some("hosts"),
+        bound: true,
+    };
+    read_verb(read, args, boardreads::hosts_live)
+}
+
+/// `fleet-dispatch start <words>`: a session started by hand, on the lease holder alone, which it only reads
+/// (boardreads.rs start).
+pub fn start_verb(args: &[String]) -> i32 {
+    let head = match head() {
+        Ok(h) => h,
+        Err(e) => return refused(&e),
+    };
+    if let Err(rc) = lease_gate("start", false) {
+        return rc;
+    }
+    let guards = Guards::open();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match pass_or_say(&head, &guards) {
+        Ok(mut pass) => failed(boardreads::start(&mut pass, &words)),
+        Err(rc) => rc,
+    }
+}

@@ -134,8 +134,8 @@ pub mod routing;
 pub mod snap;
 pub mod source_gate;
 
-// The switch-over (P295, branch `port/dispatch-switch`): the six parts of the last bash port, one module each,
-// and the base they share. Signatures only until a part fills its module; P239 lands the one PR.
+// The switch-over (P295, branch `port/dispatch-switch`): the parts of the last bash port and the base they share.
+mod boardreads;
 pub mod entry;
 pub mod kickcycle;
 pub mod kickhosts;
