@@ -14,7 +14,7 @@ Selections survive pagination within the version. A refused task stops dispatch,
 
 ## Send a task to the AI lane, wire an item to its task
 
-On the Board, an open human-owned row with an id offers To AI lane: it runs `notes ptask <project> owner -- <id> agent`, which retags it `#owner/agent` in place, its id kept, without queuing it (Start also queues it). On the Flow tab, an opened item with no board row offers Wire to task (action-table row `item-link`): give it the row as `<project>:<id>` and it runs `agent-queue link <item> <row>`; the Board then shows that item on the row. An item that already has a row does not offer it, since `agent-queue link` refuses one.
+On the Board, an open human-owned row with an id offers To AI lane: it runs `notes ptask <project> owner -- <id> agent`, which retags it `#owner/agent` in place, its id kept, without queuing it (Start also queues it). On the Flow tab, an opened item with no board row offers Wire to task (action-table row `item-link`): give it the row as `<project>:<id>` and it runs `agent-queue link <item> <row>`; the Board then shows that item on the row. hub-core `flow::items::actions` offers it only on an item with no row, since `agent-queue link` refuses one.
 
 ## How it works
 
