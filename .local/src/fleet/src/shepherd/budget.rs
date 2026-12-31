@@ -5,9 +5,9 @@ use super::ledger::note;
 use super::rows::{clean, kept, s, tostring, Doc};
 use super::sys::{self, last_reason};
 use super::Ctx;
-use crate::json::{num, Value};
 use crate::{acct, queue};
 use agent_core::forge::pr_ref;
+use fleet_base::json::{num, Value};
 
 /// A task's size and the dollars one queue item of it may spend before its session is parked: by
 /// row_size_set's one size, and an xl or unsized item gets the unsized budget, having none of its own.
@@ -25,7 +25,9 @@ pub fn size_of(task: &str) -> (&'static str, u32) {
 
 fn show(slug: &str) -> Option<Value> {
     let r = sys::tool(queue::TOOL.call(&["show", slug, "--json"]));
-    (r.rc == 0).then(|| crate::json::parse(&r.out)).flatten()
+    (r.rc == 0)
+        .then(|| fleet_base::json::parse(&r.out))
+        .flatten()
 }
 
 fn busy(out: &str) -> bool {
@@ -44,7 +46,7 @@ pub fn budget_sample(ctx: &Ctx) -> i32 {
     if costs.rc != 0 || costs.out.is_empty() {
         return 0;
     }
-    let costs = crate::json::parse(&costs.out).unwrap_or(Value::Null);
+    let costs = fleet_base::json::parse(&costs.out).unwrap_or(Value::Null);
     if !sys::touch(&ctx.ledger.join(".budget")) {
         return 0;
     }
@@ -345,7 +347,8 @@ mod tests {
     fn pr_park_rows_take_a_quiet_own_session_on_a_pending_pr() {
         let base = r#""session_id":"s1","target":"hub/d:1","dispatch":"d: x","item":{"is":"own","slug":"x"},"bucket":"WORKING","pr_state":"OPEN","ci":"PENDING","idle_min":30"#;
         let doc = |extra: &str| Doc {
-            doc: crate::json::parse(&format!(r#"{{"sessions":[{{{base}{extra}}}]}}"#)).unwrap(),
+            doc: fleet_base::json::parse(&format!(r#"{{"sessions":[{{{base}{extra}}}]}}"#))
+                .unwrap(),
             fin: vec![],
         };
         let rows = |extra: &str| pr_park_rows(&doc(extra), 20);

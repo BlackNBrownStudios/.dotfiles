@@ -56,7 +56,7 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `request_to_live_h` | p50 hours from a human request queued to live (merged, or the first release tag holding it), over `BENCH_LEAD_DAYS` (28) |
 | `landed_unverified` | open epics whose every leaf is done, waiting on proof of the outcome; standing epics left out |
 | `epic_idle_h` | the most hours an open, unlanded epic with no running item has gone without a move |
-| `plan_rows_loose` | open agent rows an approved plan owns no phase for; `reconcile_plans` files a phase for each row of a plan no live session holds |
+| `plan_rows_loose` | open agent rows an approved plan owns no phase for; `reconcile_plans` files a phase for each such row, a held plan's too (ar-12660) |
 | `release_overdue` | projects a day past their target or due date with the version uncut. An alert watch: a trip files one ask |
 | `version_tag_drift` | projects whose sheet version is neither their newest vX.Y.Z tag nor a next version above it |
 | `doctor_fail` | `FAIL` lines in the last `notes doctor` run, less the stage-gate lines `project-stage-check` owns |

@@ -35,6 +35,16 @@ const QUEUED: &str = "main";
 /// The search for the open private PR whose first Item: line names the landing's item, under the owner given.
 pub type Search = Box<dyn Fn(&Ctx, &str) -> Result<Option<String>, String>>;
 
+/// Whether the PR is the public repo's, the one this gate checks.
+fn ours(c: &Ctx, conf: &Conf) -> bool {
+    c.pr_ref
+        .rsplit_once('#')
+        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
+}
+
+/// Whether the PR waits in its base's merge queue; Err is a failed read.
+pub type Queued = Box<dyn Fn(&Ctx) -> Result<bool, String>>;
+
 /// What one gate reads from where it runs: its checkout, the environment and the forge. Read once a landing
 /// (`Conf::from_env`), so a test gives each gate its own and runs them side by side.
 pub struct Conf {
@@ -51,22 +61,27 @@ pub struct Conf {
     pub fetch_timeout: String,
     pub suite_timeout: String,
     pub search: Search,
+    pub queued: Queued,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
 }
 
 impl Conf {
     pub fn from_env(c: &Ctx) -> Conf {
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         Conf {
             repo: crate::var_or("AGENT_LAND_OVERLAY_REPO", REPO),
             private: crate::var_or("AGENT_LAND_OVERLAY_PRIVATE", &c.priv_dir),
             dir: ".".into(),
             root: PathBuf::from(cache).join("agent-land"),
-            vendor: crate::var("AGENT_LAND_OVERLAY_VENDOR"),
+            vendor: fleet_base::var("AGENT_LAND_OVERLAY_VENDOR"),
             fetch_timeout: FETCH_TIMEOUT.into(),
             suite_timeout: SUITE_TIMEOUT.into(),
             search: Box::new(split::item_pr),
+            queued: Box::new(|c| crate::land::queue::in_queue(&c.pr_ref)),
             said: RefCell::default(),
         }
     }
@@ -131,7 +146,7 @@ fn cases(suite: &str, tap: &str) -> Vec<String> {
             continue;
         }
         let detail = lines[i + 1..].iter().take_while(|d| d.starts_with('#'));
-        let digest = crate::sha256::hex(failure(detail.copied()).as_bytes());
+        let digest = fleet_base::sha256::hex(failure(detail.copied()).as_bytes());
         out.push(format!("{suite}: {case} [detail {}]", &digest[..8]));
     }
     out
@@ -209,7 +224,7 @@ fn sweep(root: &Path) {
             continue;
         };
         let pid = rest.strip_prefix('.').and_then(|p| p.parse().ok());
-        if !pid.is_some_and(crate::signals::running) {
+        if !pid.is_some_and(fleet_base::signals::running) {
             // What cannot be removed is tried again by the next gate.
             let _ = std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path()));
         }
@@ -646,7 +661,7 @@ impl<'a> Trees<'a> {
 /// `gh ARGS` under the guard, its stdout or why it failed.
 fn gh(args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("gh", &crate::call::strs(args)) {
+    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
         return if r.rc == 0 {
             Ok(r.out)
         } else {
@@ -736,11 +751,7 @@ pub fn gate(c: &Ctx) -> Gate {
 
 /// [`gate`] with what it reads from where it runs in CONF.
 fn checked(c: &Ctx, conf: &Conf) -> Gate {
-    if !c
-        .pr_ref
-        .rsplit_once('#')
-        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
-    {
+    if !ours(c, conf) || queued(c, conf) {
         return Ok(());
     }
     let (pr, private, at) = (&c.pr, &conf.private, conf.dir.as_str());
@@ -792,6 +803,27 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         return Ok(());
     }
     private_first(&mut t, (&base, &landed), &main, &new)
+}
+
+/// Whether the PR waits in its base's merge queue, said either way it matters. A queued head passed this gate in the run
+/// that enqueued it, GitHub refuses a push to its branch, and the queue builds it merged with the base itself, so a
+/// re-run that waits on the queue is not refused on a check the queue already covers (dotfiles#7884, ar-12802). A
+/// failed read runs the gate.
+fn queued(c: &Ctx, conf: &Conf) -> bool {
+    let pr = &c.pr;
+    match (conf.queued)(c) {
+        Ok(true) => {
+            conf.say(format!("overlay: #{pr} is in the merge queue, which a run gated at this head and which builds it merged with {} itself, so it is not checked again", c.onto()));
+            true
+        }
+        Ok(false) => false,
+        Err(why) => {
+            conf.say(format!(
+                "overlay: whether #{pr} is in the merge queue could not be read ({why}), so the gate runs"
+            ));
+            false
+        }
+    }
 }
 
 /// The tree that lands: the head when it already holds BASE (the base tip), else the head merged with BASE, in the repo
@@ -987,9 +1019,9 @@ mod tests {
     }
 
     /// An origin, a clone of it on a PR branch that rewrites the file main has, and a forge-pr that fetches.
-    fn waiting(name: &str) -> (crate::test_util::Scratch, String, Ctx) {
+    fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
         use std::os::unix::fs::PermissionsExt;
-        let s = crate::test_util::Scratch::new(name);
+        let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
         let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
         git(&["init", "-q", "--bare", "-b", "main", &origin]).unwrap();
@@ -1017,7 +1049,7 @@ mod tests {
     }
 
     /// Main takes another line for the file, pushed from a second clone, as a landing ahead of the PR does.
-    fn main_moves(s: &crate::test_util::Scratch) {
+    fn main_moves(s: &fleet_base::test_util::Scratch) {
         let top = s.0.to_string_lossy().to_string();
         let other = format!("{top}/other");
         git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();

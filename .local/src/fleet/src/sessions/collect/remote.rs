@@ -26,7 +26,7 @@
 
 use super::append;
 use crate::hosts;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -52,7 +52,9 @@ pub(super) fn walk(
     panel_secs: &str,
     sink: &mut dyn FnMut(&str),
 ) -> Result<u64, String> {
-    let bin = crate::front::local()?.join("bin").join("fleet-host-panel");
+    let bin = fleet_base::checkout::local()?
+        .join("bin")
+        .join("fleet-host-panel");
     let roster = hosts::roster_text();
     let me = hosts::this_host();
     let peers: Vec<String> = json::values(&roster)
@@ -108,7 +110,7 @@ fn start<'s>(
     roster: &str,
 ) -> std::io::Result<Peer<'s>> {
     let t0 = Instant::now();
-    let mut ch = crate::spawn(
+    let mut ch = fleet_base::spawn(
         Command::new(bin)
             .arg(name)
             .env("FLEET_HOSTS_JSON", roster)

@@ -8,7 +8,7 @@
 //! way: ar-11799 started 23 hours early with its time only in prose (ar-11861).
 
 use super::tags::{queue_tag, time_tag};
-use crate::clock;
+use fleet_base::clock;
 
 /// The words that make the time after them a start no earlier than it, never a deadline ("done
 /// before X" is one), each ending in the space the time follows.
@@ -209,7 +209,7 @@ pub(super) fn refusal(n: &str, name: &str, marker: Option<&str>, has_row: bool) 
 #[cfg(test)]
 mod tests {
     use super::{line_tags, prose_at, refusal, LineTags};
-    use crate::clock;
+    use fleet_base::clock;
 
     #[test]
     fn waits_on_a_date_is_a_hold_and_an_unread_date_is_refused() {

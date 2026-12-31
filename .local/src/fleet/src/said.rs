@@ -11,14 +11,14 @@ thread_local! {
     static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
 }
 
-/// `<tool>: <msg>` on stderr ([`crate::call::say`]), or kept when this thread runs inside `kept`.
+/// `<tool>: <msg>` on stderr ([`fleet_base::call::say`]), or kept when this thread runs inside `kept`.
 pub fn say(tool: &str, msg: &str) {
     match SINK.with(|s| s.borrow().clone()) {
         Some(k) => k
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(format!("{tool}: {msg}")),
-        None => crate::call::say(tool, msg),
+        None => fleet_base::call::say(tool, msg),
     }
 }
 

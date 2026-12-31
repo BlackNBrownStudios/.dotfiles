@@ -98,7 +98,6 @@ const TASK = [
 ];
 const TASK_ALLOW = {
   "departments.js": { n: 1, by: "keeps: an outbound ledger item's own id beside its linked title, no row or slug" },
-  "fleet.js": { n: 1, by: "keeps: a model call's Langfuse trace id, drawn when the trace has no link" },
   "task.js": { n: 1, by: "keeps: the task page's own id in its head" },
   "waiting.js": { n: 1, by: "keeps: a parked ask's id beside its Unpark button" },
 };
