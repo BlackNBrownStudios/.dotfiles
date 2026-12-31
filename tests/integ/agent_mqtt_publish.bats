@@ -394,6 +394,15 @@ age_reads() {
   assert_output --partial "past 900s"
 }
 
+@test "broker down: a diff run with every line cached reached no broker, so it keeps the outage" {
+  run "$PUB" --quiet
+  assert_success
+  echo $(($(date +%s) - 60)) > "$HOME/.local/state/agent-mqtt/broker-down"
+  run "$PUB" --quiet
+  assert_success
+  [ -e "$HOME/.local/state/agent-mqtt/broker-down" ]
+}
+
 @test "broker down: a last miss older than EXPIRE_AFTER (the machine slept) starts a new outage" {
   echo $(($(date +%s) - 86400)) > "$HOME/.local/state/agent-mqtt/broker-down"
   touch -d '-1000 seconds' "$HOME/.local/state/agent-mqtt/broker-down"

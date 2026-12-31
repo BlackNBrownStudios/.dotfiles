@@ -39,7 +39,7 @@ none is recorded), and watch since_epoch.
 Triggers: agentctl after every status write (--runner), sentinel on a watch state change,
 agent-mqtt-publish.timer (--full, every 5 minutes) and agent-mqtt-bar.timer (--bar, every minute).
 A broker that cannot be reached exits 0 until it has been down past expire_after (15 minutes),
-then 1: the next run resends everything, so only an outage HA would show fails the unit.
+then 1: the next run resends everything, so only an outage HA shows fails the unit.
 Broker comes from ~/.config/agent-mqtt.env (private overlay); with none set this is a no-op.";
 
 /// The hidden mode a detached slow reader runs in: `--land-read <secs> <read file> <cmd...>`.
@@ -60,8 +60,9 @@ const LOCK_WAIT: u64 = 20; // mechanism: under the unit's TimeoutStartSec
 /// A --runner run's: two --runner runs back to back, well under agentctl's 5s hook budget (ar-8477).
 const RUNNER_LOCK_WAIT: u64 = 2; // mechanism: under agentctl's 5s budget
 /// The cache file of the current broker outage (broker_missed); a run that reaches the broker
-/// deletes it. A miss younger than EXPIRE_AFTER exits 0: the next tick republishes everything
-/// and HA has not yet lost a sensor, so only an outage HA would show turns the unit red. Two misses
+/// deletes it. A miss younger than EXPIRE_AFTER exits 0: the next tick republishes everything, and
+/// an outage that old is one HA shows (its expire_after counts from the last good send, up to a
+/// tick before the first miss, so the unit turns red up to a tick after HA does). Two misses
 /// in 14 days on razer (2026-12-30 20:10, 12-31 13:46) each cleared on the next tick (ar-13053).
 const BROKER_DOWN: &str = "broker-down";
 
@@ -1102,11 +1103,14 @@ impl Ctx {
             .is_err()
         {
             return self.broker_missed(&format!(
-                "publish failed ({}:{}; mosquitto_pub's error above, none for a timeout)",
+                "publish failed ({}:{}; a refusal prints mosquitto_pub's error above, a timeout nothing)",
                 self.host, self.port
             ));
         }
-        let _ = fs::remove_file(self.cache.join(BROKER_DOWN));
+        if sent > 0 {
+            // A run whose lines were all cached reached no broker, so it cannot end an outage.
+            let _ = fs::remove_file(self.cache.join(BROKER_DOWN));
+        }
         self.say(&format!("{}: {sent} message(s) sent", self.mode.word()));
         0
     }
@@ -1122,7 +1126,14 @@ impl Ctx {
             .filter(|f| young(f, EXPIRE_AFTER))
             .and_then(|f| cat(f).parse::<i64>().ok())
             .unwrap_or(now);
-        let _ = fs::write(&f, first.to_string());
+        if fs::write(&f, first.to_string()).is_err() {
+            // With no record every miss reads as the first, so the unit could never fail.
+            self.say(&format!(
+                "{why}; cannot record the outage in {}",
+                f.display()
+            ));
+            return 1;
+        }
         let down = now - first;
         if down < EXPIRE_AFTER {
             self.say(&format!(
