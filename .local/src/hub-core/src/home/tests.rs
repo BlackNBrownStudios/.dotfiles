@@ -1324,6 +1324,51 @@ fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
     assert_eq!(ids(&h.decisions), ["Ab2", "a4", "a5"]);
 }
 
+/// Dispatch's merge approval names no task or owner: the item names it, by `merge_ask:`. When
+/// that item works an access-hole or live-exposure row the ask is in Needs you and pages no more
+/// than before; an ordinary levelled merge ask stays a decision (ar-13025).
+#[test]
+fn a_merge_ask_on_a_security_row_needs_you_and_an_ordinary_one_waits_a_day() {
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "70JCeI", "project": "repo", "question": "Merge PR o/r#1 at 1ef8992?",
+         "kind": "approval", "judge_level": "fleet", "created": 1793894400},
+        {"id": "Plain1", "project": "repo", "question": "Merge PR o/r#2 at 2ab0000?",
+         "kind": "approval", "judge_level": "fleet", "created": 1793894400},
+    ]);
+    let review = |slug: &str, why: &str, ask: &str| {
+        let mut i = item(slug, State::Review, None);
+        i.item_text = format!("fix(net): close {slug} #why/{why} #high");
+        i.extra
+            .insert("merge_ask".into(), json!(format!("{ask} 1ef8992")));
+        i
+    };
+    let q = Queue {
+        items: vec![
+            review("ssh", "access-hole", "70JCeI"),
+            review("plain", "runtime-fault", "Plain1"),
+        ],
+        ..Default::default()
+    };
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&h.decisions), ["Plain1"], "{:?}", ids(&h.decisions));
+    let held = h
+        .needs
+        .iter()
+        .find(|n| n.id == "70JCeI")
+        .expect("70JCeI needs you");
+    assert_eq!(held.queue_item.as_deref(), Some("ssh"));
+    assert!(held.score.as_ref().unwrap().security);
+    assert!(!held.pages(), "a security row adds no page");
+    assert_eq!(h.decisions[0].queue_item.as_deref(), Some("plain"));
+    // live-exposure is the other security reason.
+    let mut q = q;
+    q.items[1].item_text = "fix(net): close plain #why/live-exposure #urgent".into();
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    assert!(h.decisions.is_empty(), "{:?}", ids(&h.decisions));
+}
+
 #[test]
 fn the_human_only_kinds_come_from_kinds_json() {
     for kind in ["run", "decide", "check"] {

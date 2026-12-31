@@ -171,13 +171,22 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
                 .worked
                 .insert(format!("{}:{task}", str_of(a, "project")));
         }
-        // Its queue item: the live owner's, else the one its `task` names, else the queued one it
-        // holds (`held_item`), so an ask whose owner died still stands for it: one decision, one row.
+        // Its queue item: the live owner's, else the one its `task` names, else the one whose
+        // `merge_ask:` names it (dispatch's merge approval has no owner or task), else the queued
+        // one it holds (`held_item`), so an ask whose owner died still stands for it: one
+        // decision, one row.
         let by_task = ctx.items.iter().copied().find(|i| i.slug == task);
         claimed.work(by_task);
+        let ask_id = str_of(a, "id");
         let item = ctx
             .item_of(session)
             .or(by_task)
+            .or_else(|| {
+                let by_merge = |i: &&Item| {
+                    i.state != State::Done && !ask_id.is_empty() && i.merge_ask() == Some(ask_id)
+                };
+                ctx.items.iter().copied().find(by_merge)
+            })
             .or_else(|| held_item(&ctx.items, a, &claimed.asked));
         claimed.asked.extend(item.map(|i| i.slug.clone()));
         let mut score = Score::new(
@@ -188,11 +197,15 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             ctx.age_min(since),
         );
         let mut idle = state["epic_holds"].as_array().into_iter().flatten();
-        if let Some(h) = idle.find(|h| str_of(h, "ask") == str_of(a, "id")) {
+        if let Some(h) = idle.find(|h| str_of(h, "ask") == ask_id) {
             score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
         }
-        let id = str_of(a, "id").to_lowercase();
-        score.rows = ctx.ask_rows.get(&id).copied().unwrap_or(0);
+        score.rows = ctx
+            .ask_rows
+            .get(&ask_id.to_lowercase())
+            .copied()
+            .unwrap_or(0);
+        score.security = item.is_some_and(Item::works_security_row);
         out.extend(has_decision(a).then(|| ask_need(a, item, target, since, score)));
     }
     out
