@@ -150,16 +150,36 @@ ci_running() {
   CI_BINS_WHY="CI's run $CI_RUN is still building it"
 }
 
+# ci_broke <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this pass's staged build of <up>
+# failed ($BUILD_TREE/failed, which build_at writes) and a main-bins.yml run of <up> itself, on main or its merge queue,
+# ended in failure with none of <up> a success: <up> builds nowhere, so the failure is the head's, not this host's, and
+# the checkout stays on its old head until a head that builds. Only where CI builds for this machine (ci_serves). Why:
+# razer's staged build of 3e154e60 failed on the compile error #8013 fixed, the checkout moved anyway, and store-sync's
+# new bash ran 19 minutes against the old agent-core, which lacked the merge drivers it called: git read each as a
+# conflict and git-sync-notes failed (ar-13044).
+ci_broke() {
+  local broke slug run
+  broke=$(awk -v r="$4" '$1 == r { $1 = $2 = ""; sub(/^ +/, ""); print }' "$BUILD_TREE/failed" 2>/dev/null | paste -sd ' ' -)
+  [ -n "$broke" ] && ci_serves && slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || return 1
+  run=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?head_sha=$4&status=completed&per_page=30" --jq "[.workflow_runs[]
+    | select(.head_sha == \"$4\") | select(.head_repository.id == .repository.id)
+    | select(.head_branch == \"main\" or (.head_branch | startswith(\"gh-readonly-queue/main/\")))]
+    | if any(.conclusion == \"success\") then empty else (map(select(.conclusion == \"failure\"))[0].id // empty) end" 2>/dev/null) || return 1
+  [[ "$run" =~ ^[0-9]+$ ]] || return 1
+  announce "$1: ${4:0:8} does not build ($broke), here or on CI (CI's run $run failed to build it), so $2 stays at ${3:0:8} until a head that builds"
+}
+
 # ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing, or
 # CI is still building <up> (ci_running, so the pre-merge build ran no cargo), and CI's build of <up> is not here or lacks
 # a staged tool, so the checkout stays on its old head: moved without it, that front refuses the new bash (exit 3). Only a
 # workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing
 # when local files are in the way. No count of passes gets past it; the pass ci_wake requests when CI's run ends asks
-# again, as does the next landing's or shell's. A machine that compiles records the hold in $CI_WAITED (this pass's pid),
+# again, as does the next landing's or shell's. First it asks ci_broke, whose hold the fix's landing ends. A machine that compiles records the hold in $CI_WAITED (this pass's pid),
 # so attach_rust runs no cargo on the old head while CI builds the new one.
 CI_WAITED="$CACHE_DIR/ci-waited"
 ci_waits() {
   local bins wake=''
+  ! ci_broke "$@" || return 0
   ! compiles_here || ci_serves || return 1
   bins=$(rust_crates "$4" staged | awk -F'\t' '$3 != "" { print $2 }')
   # shellcheck disable=SC2086 # bins is a list of names
