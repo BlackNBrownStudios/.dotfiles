@@ -112,17 +112,17 @@ gh_head() {
   # --lines reads the same diff with each file's count of lines added and deleted (fleet-dispatch's file locks)
   run agent-core forge files --lines o/game 23 "$SANDBOX/repos/game"
   assert_success
-  assert_output "$(printf '0\t.github/workflows/%b\n' ci.yml 'd\303\251ploy.yml')"
+  assert_output "$(printf '0\t.github/workflows/%s\n' ci.yml $'d\303\251ploy.yml')"
   # GitHub lists at most 3000 files and says nothing of the rest: a list that long is read from git too, and one under it is not
   stub gh 'case "$*" in "api repos/o/game/pulls/23/files "*) seq 3000 ;; "api repos/o/game/pulls/22/files "*) seq 2999 ;;
     "pr view 23 -R o/game --json baseRefOid,headRefOid "*) echo "'"$base $head"'" ;; *) exit 1 ;; esac'
   run agent-core forge files o/game 23 "$SANDBOX/repos/game"
   assert_success
-  assert_output "$(printf '.github/workflows/%b\n' ci.yml 'd\303\251ploy.yml')"
+  assert_output "$(printf '.github/workflows/%s\n' ci.yml $'d\303\251ploy.yml')"
   # With no checkout named it reads the project's own (dispatch's file locks name none)
   run agent-core forge files --lines o/game 23
   assert_success
-  assert_output "$(printf '0\t.github/workflows/%b\n' ci.yml 'd\303\251ploy.yml')"
+  assert_output "$(printf '0\t.github/workflows/%s\n' ci.yml $'d\303\251ploy.yml')"
   run agent-core forge files o/game 22 "$SANDBOX/repos/game"
   assert_success
   assert_line --index 2998 2999
