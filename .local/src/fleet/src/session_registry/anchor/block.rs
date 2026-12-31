@@ -336,28 +336,26 @@ fn lab(reg: Option<&Registry>, project: &str) -> Lab {
     if !crate::sandbox::on_path("notes") {
         return Lab::NoCli;
     }
-    let names = reg.map_or_else(|| vec![project.to_string()], |r| r.lab_names(project));
-    let (mut pages, mut types) = (Vec::new(), Vec::new());
-    for name in names.iter().filter(|n| !n.is_empty()) {
-        let mut c = Command::new("timeout");
-        c.args([READ_SECS, "notes", "projects", name, "--json"]);
-        let Ok(out) = fleet_base::output(c.stdin(Stdio::null())) else {
-            continue;
-        };
-        if !out.status.success() {
-            // A key that is no lab project fails quietly; a name two orgs hold is a fault to say.
-            let err = String::from_utf8_lossy(&out.stderr) + String::from_utf8_lossy(&out.stdout);
-            if err.contains("exists in") {
-                eprintln!("sessions anchor: {name}: {}", err.trim_end());
-            }
-            continue;
-        }
-        let Some(page) = json::parse(&String::from_utf8_lossy(&out.stdout)) else {
-            continue;
-        };
-        if page.kind() != "object" {
-            continue;
-        }
+    let names: Vec<String> = reg
+        .map_or_else(|| vec![project.to_string()], |r| r.lab_names(project))
+        .into_iter()
+        .filter(|n| !n.is_empty())
+        .collect();
+    // Every read at once, so the Stop step waits READ_SECS at most however many projects a key owns.
+    let (pages, cards) = std::thread::scope(|s| {
+        let cards = s.spawn(cards);
+        let reads: Vec<_> = names.iter().map(|n| s.spawn(move || page(n))).collect();
+        let pages: Vec<Value> = reads
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect();
+        (pages, cards.join().unwrap_or_default())
+    });
+    if pages.is_empty() {
+        return Lab::NoProject;
+    }
+    let mut types: Vec<(String, String)> = Vec::new();
+    for page in &pages {
         // The page names the canonical project, which an alias among the names is not.
         let canon = page.str_at("project").to_string();
         if !canon.is_empty() {
@@ -365,16 +363,28 @@ fn lab(reg: Option<&Registry>, project: &str) -> Lab {
             types.retain(|(n, _)| *n != canon);
             types.push((canon, ty));
         }
-        pages.push(page);
-    }
-    if pages.is_empty() {
-        return Lab::NoProject;
     }
     Lab::Pages {
         pages,
         types,
-        cards: cards(),
+        cards,
     }
+}
+
+/// One lab project's page (`notes projects <name> --json`), none for a name that is no lab project.
+fn page(name: &str) -> Option<Value> {
+    let mut c = Command::new("timeout");
+    c.args([READ_SECS, "notes", "projects", name, "--json"]);
+    let out = fleet_base::output(c.stdin(Stdio::null())).ok()?;
+    if !out.status.success() {
+        // A key that is no lab project fails quietly; a name two orgs hold is a fault to say.
+        let err = String::from_utf8_lossy(&out.stderr) + String::from_utf8_lossy(&out.stdout);
+        if err.contains("exists in") {
+            eprintln!("sessions anchor: {name}: {}", err.trim_end());
+        }
+        return None;
+    }
+    json::parse(&String::from_utf8_lossy(&out.stdout)).filter(|p| p.kind() == "object")
 }
 
 /// The hub's project cards (`hub projects --json`, about 1 s; `$HUB` names another hub), none when
