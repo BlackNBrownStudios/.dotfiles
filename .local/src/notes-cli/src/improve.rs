@@ -146,7 +146,8 @@ fn after_deploy(text: &str) -> Option<&'static str> {
 /// ([`after_deploy`]) or the landing of a named PR ([`land_pr`]). It is no agent's new work, so the
 /// intake kind check passes it (`gate::kind_refusal`), a `check(deploy):` step included.
 pub(crate) fn owed(text: &str) -> bool {
-    after_deploy(text).or_else(|| land_pr(text)).is_some()
+    let text = one_line(text);
+    after_deploy(&text).or_else(|| land_pr(&text)).is_some()
 }
 
 /// Why `text` asks to land a named pull request (`land PR #42`, `fix(x): land o/r#42 ...`), or

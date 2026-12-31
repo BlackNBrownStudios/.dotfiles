@@ -537,13 +537,20 @@ pub(super) fn followup_refusal(
         if ungated || crate::gate::shared_red_line(&line.text, row, SHARED_RED_FILER) {
             continue;
         }
+        // The blocker of a row its item was returned on passes the kind check too: refusing it
+        // leaves that row gated on a follow-up that never files (ar-9162).
+        let blocker = blocks_returned_row(dest, row, from.as_deref());
         // CI, test, build, deploy or marketing work, in the row or in the session's own line, is
         // refused whatever reason it gives: health work lifts it no more than a critical `#why/`.
         // A plan phase's pass and a verify pass's gap under its epic lift both checks
         // (gate::pass_admits); a paused board holds both.
-        let why = match crate::gate::kind_refusal(&canon, row, how.want)
-            .or_else(|| crate::gate::kind_refusal(&canon, &line.text, how.want))
-        {
+        let kind = (!blocker)
+            .then(|| {
+                crate::gate::kind_refusal(&canon, row, how.want)
+                    .or_else(|| crate::gate::kind_refusal(&canon, &line.text, how.want))
+            })
+            .flatten();
+        let why = match kind {
             Some(why) => Some(why),
             None => crate::gate::refusal(&canon, row, how.want)?.filter(|_| !health),
         };
@@ -559,6 +566,24 @@ pub(super) fn followup_refusal(
     Ok(rows
         .iter()
         .find_map(|row| crate::gate::pause_refusal(p, &canon, row, how.want)))
+}
+
+/// The row is triage's blocker row (`#why/blocks-work`, route.rs `blocker_row`) of an open row on
+/// the board that waits on the line's item (`#outbox/<item>`).
+fn blocks_returned_row(dest: &Path, row: &str, from: Option<&str>) -> bool {
+    let Some(from) = from else {
+        return false;
+    };
+    let gate = format!("outbox/{}", from.to_lowercase());
+    md::find_hashtags(row)
+        .iter()
+        .any(|t| t == "why/blocks-work")
+        && task_sheet(dest)
+            .and_then(|s| fs::read_to_string(s).ok())
+            .is_some_and(|c| {
+                c.lines()
+                    .any(|l| md::is_open_task(l) && md::find_hashtags(l).contains(&gate))
+            })
 }
 
 /// The row texts a filing writes: a standing link's rows, the line itself when it is filed as
