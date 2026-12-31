@@ -103,7 +103,10 @@ mod tests {
         let a = RunDir::under(&sub, "t").unwrap();
         let b = RunDir::under(&sub, "t").unwrap();
         assert_ne!(a.to_path_buf(), b.to_path_buf());
-        assert_eq!(std::fs::metadata(&*a).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            std::fs::metadata(&*a).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         let gone = a.to_path_buf();
         drop(a);
         assert!(!gone.exists() && b.is_dir());
