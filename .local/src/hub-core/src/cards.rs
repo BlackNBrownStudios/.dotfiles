@@ -1235,8 +1235,8 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 pub const ORDER: &[&str] = &[
     "health",
     "providers",
-    "needs",
     "inbox",
+    "needs",
     "projects",
     "queue",
     "ci",

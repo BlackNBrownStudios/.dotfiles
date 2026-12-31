@@ -1,6 +1,6 @@
 // The web opening pages use one nine-figure row, three across on a phone.
 export const OPENING_CONTROL_CSS = ".kb-opening { display: none !important; }";
-const LABELS = ["Health", "Providers", "Needs you", "Inbox", "Projects", "Up next", "Running", "CI", "Done today"];
+const LABELS = ["Health", "Providers", "Inbox", "Needs you", "Projects", "Up next", "Running", "CI", "Done today"];
 
 function figuresOf(site) {
   const root = document.getElementById(site), row = root.querySelector(".kb-opening");
