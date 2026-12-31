@@ -229,7 +229,7 @@ pub(crate) fn human_only(project: Option<&str>, row: &str) -> Option<&'static st
         .map(|w| {
             w.trim_end_matches(':')
                 .trim_end_matches('!')
-                .split(|c: char| matches!(c, '(' | ')' | ',' | '/'))
+                .split(['(', ')', ',', '/'])
                 .filter(|h| !h.is_empty())
                 .collect::<Vec<_>>()
         })
