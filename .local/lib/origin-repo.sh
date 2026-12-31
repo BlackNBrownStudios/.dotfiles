@@ -3,7 +3,7 @@
 #
 # origin-repo.sh - the one parse of a checkout's origin URL into <owner>/<repo>, for every script
 # that asks gh (or a cache keyed by repo) about a checkout: agent-land, fleet-sessions,
-# fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by tests/unit/origin_repo.bats.
+# fleet-bench and fleet-dispatch. Pinned by tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
 # and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
 # one with its bot token (so_forgejo_git_env: wt; the fleet bins use git_creds::forgejo_env), both at once for one command
@@ -13,7 +13,7 @@
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
-# from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh,
+# from a linked worktree) and is_linked_checkout (whether it is a linked worktree). sessionizer.sh,
 # tmx/worlds.rs, agent-ask, dotfiles-autopull, fleet-bench,
 # fleet-dispatch and fleet-worker-panel.sh read them here. fleet-worker-panel.sh runs on a worker
 # from text, so fleet_host_panel sends this file ahead of it.

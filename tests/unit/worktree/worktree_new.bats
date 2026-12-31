@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# worktree.sh, cutting a worktree: its name, slot numbering and recycling, the submodule fill and the trunk it is cut from.
+# wt, cutting a worktree: its name, slot numbering and recycling, the submodule fill and the trunk it is cut from.
 # One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 
 load 'common'
@@ -639,23 +639,30 @@ STUB
   assert_output 'timed out after 7s'
 }
 
-@test "wt_fetch_pruned fetches over the host's own credentials, and a failure names git's cause (ar-3218)" {
+@test "gc fetches each repo over the host's own credentials, and a failure names git's cause (ar-3218)" {
   make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
   git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
   export GIT_SSH_COMMAND='sh -c "echo refused-by-ssh >&2; exit 255"' # a broken wiring fails here
-  github_over_https() {
-    local n=${GIT_CONFIG_COUNT:-0}
-    export "GIT_CONFIG_KEY_$n=url.$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
-    export GIT_CONFIG_COUNT=$((n + 1))
-  }
-  so_forgejo_git_env() { :; }
-  gh_has_token() { true; }
-  wt_fetch_pruned "$MAIN"
-  grep -qxF "$MAIN" <<<"$(printf '%s\n' "$WT_PRUNED_REPOS")" || fail "the fetch did not go over the host's credentials"
-  # NEGATIVE CONTROL: with no gh token the URL stays on ssh, which refuses, and the warning says why
-  unset WT_FETCHED_REPOS WT_PRUNED_REPOS
-  gh_has_token() { false; }
-  run wt_fetch_pruned "$MAIN"
+  # The fetch runs as `agent-core forge creds agent-core forge fetch` (host_creds; its own tests: forge_pr's). This
+  # stand-in rewrites a URL only it can, so the fetch works only through it.
+  mv "$SANDBOX/bin/agent-core" "$SANDBOX/bin/agent-core.real"
+  cat >"$SANDBOX/bin/agent-core" <<STUB
+#!/usr/bin/env bash
+[ "\$1 \$2" = "forge creds" ] || exec "$SANDBOX/bin/agent-core.real" "\$@"
+shift 2
+printf '%s\n' "\$(basename "\$1") \$2 \$3" >>"$SANDBOX/creds-calls"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$ORIGIN.insteadOf" GIT_CONFIG_VALUE_0=gh.invalid:o/repo.git
+exec "\$@"
+STUB
+  chmod +x "$SANDBOX/bin/agent-core"
+  run wt gc -n
+  assert_success
+  refute_output --partial 'fetch --prune failed'
+  grep -qx 'agent-core forge fetch' "$SANDBOX/creds-calls" || fail "the fetch did not go over the host's credentials"
+  # NEGATIVE CONTROL: without the credentials the URL stays on ssh, which refuses, and the warning says why
+  mv -f "$SANDBOX/bin/agent-core.real" "$SANDBOX/bin/agent-core"
+  run wt gc -n
   assert_output --partial 'fetch --prune failed in'
   assert_output --partial 'Could not read from remote repository'
 }
