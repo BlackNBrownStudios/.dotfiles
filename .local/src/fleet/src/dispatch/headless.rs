@@ -66,16 +66,19 @@ pub(super) fn takes(pr: &str, it: &Value) -> bool {
 }
 
 /// headless_land: while the unit is active on this host, a later reap takes it here, so no lander starts
-/// on the PR it lands, even once its head moves (agent-land merging its base up). The unit gone with the
-/// stamp on this head (it ended without landing), or stamped on another host, which this host cannot read:
-/// Not, said in the log, and the lander requeue runs, so one headless try per head and no time limit. Also
-/// Not, with no start, for a Forgejo PR, a bare number, a multi-ref pr or a split item (agent-land clones only GitHub; a
-/// split item's final landing is settle_partial's), a forge it cannot read, and when the stamp or the
-/// unit's start fails. The stamp goes first, so a started unit always has one. Held, it is Taken and says
-/// why in the log: the PR stays parked with no lander, and the next pass or green wake asks again. Under
-/// this machine's load with a worker open, Not with no stamp. settle_item also calls it for a handed-off
-/// item whose PR merged, and start_merged for a queued one, `head` its merge commit: agent-land then only records,
-/// and it waits out the load.
+/// on the PR it lands, even once its head moves (agent-land merging its base up). Once it stops, its class
+/// (LAND_STOPS, lib/end-reasons.conf, on the item as `land_stop:`) decides what comes next (ar-12394): a run
+/// that ended on this host having said why is work to do, so it is Not and the one lander session it hands
+/// to is briefed with that reason (brief.rs land); one that ended saying nothing is the named fault
+/// `unknown`, said once, and a lander still takes it; a start that failed (the stamp or systemd-run) or a
+/// stamp on another host, which this host cannot read, is started again headless once per head (Taken,
+/// tried on the next pass, or here at once for another host's), then Not. Also Not, with no start, for a
+/// Forgejo PR, a bare number, a multi-ref pr or a split item (agent-land clones only GitHub; a split
+/// item's final landing is settle_partial's) and a forge it cannot read. The stamp goes first, so a started
+/// unit always has one. Held, it is Taken and says why in the log: the PR stays parked with no lander, and
+/// the next pass or green wake asks again. Under this machine's load with a worker open, Not with no stamp.
+/// settle_item also calls it for a handed-off item whose PR merged, and start_merged for a queued one,
+/// `head` its merge commit: agent-land then only records, and it waits out the load.
 pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: &Held) -> Land {
     if !takes(pr, it) {
         return Land::Not;
@@ -93,15 +96,24 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
         return Land::Taken(None);
     }
     let (at, on) = stamp.split_once(' ').unwrap_or((&stamp, &stamp));
-    if at == head {
-        ended(slug, pr, h, &unit, on);
-        // A stamp with no host word names no other host, so it reads as this one's.
-        let here = on == host || !stamp.contains(' ');
-        stopped(slug, it, if here { "ended" } else { "elsewhere" }, h);
+    // A stamp with no host word names no other host, so it reads as this one's.
+    if at == head && (on == host || !stamp.contains(' ')) {
+        ended(slug, it, pr, h, &unit);
         return Land::Not;
     }
+    if at == head && !again("elsewhere", it, h) {
+        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} is stamped on {on}, where this reap cannot see it, and was started again once already; a lander session takes it"));
+        return Land::Not;
+    }
+    // Held before the once is recorded, so a gate never spends it.
     if !held.why.is_empty() {
         return held_back(slug, it, pr, h, held);
+    }
+    if at == head {
+        if !stopped(slug, it, &format!("elsewhere {h}"), &[]) {
+            return Land::Not;
+        }
+        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} is stamped on {on}, where this reap cannot see it: started again headless here, once"));
     }
     if !set(
         slug,
@@ -110,14 +122,18 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
             &format!("note=PR {pr} green at {h}; landing headless (unit {unit} on {host})"),
         ],
     ) {
-        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} not started: its headless_land stamp did not write, so a lander session takes it"));
-        stopped(slug, it, "stamp", h);
-        return Land::Not;
+        return failed_start(
+            slug,
+            it,
+            pr,
+            h,
+            "stamp",
+            "its headless_land stamp did not write",
+        );
     }
     if !dispatch_land(&unit, pr, slug, it) {
-        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} did not start (systemd-run --user --unit {unit}), so a lander session takes it"));
-        stopped(slug, it, "start", h);
-        return Land::Not;
+        let what = format!("systemd-run --user --unit {unit} failed");
+        return failed_start(slug, it, pr, h, "start", &what);
     }
     logline(&format!("queue item {slug}: PR {pr} green at {h}, landing headless by agent-land in unit {unit}, no lander session"));
     Land::Taken(Some(format!(
@@ -125,41 +141,92 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
     )))
 }
 
-/// A stamp for this head with no unit running: the run ended without landing it, or runs on the host the
-/// stamp names; its unit's last journal line goes in the log, and a lander session takes it (its land_stop
-/// says which: ended here, or elsewhere).
-fn ended(slug: &str, pr: &str, h: &str, unit: &str, on: &str) {
+/// The stops that are started again headless once per head: a start that failed, and another host's run.
+const AGAIN: [&str; 3] = ["stamp", "start", "elsewhere"];
+
+/// Whether a landing that stopped as `stop` at head `h` is started headless again: a stop in AGAIN whose head
+/// has not had its once (its land_stop is not one of AGAIN at `h`). Every other stop goes to a lander.
+fn again(stop: &str, it: &Value, h: &str) -> bool {
+    let was = key_text(it, "land_stop");
+    let mut w = was.split_whitespace();
+    let spent =
+        matches!((w.next(), w.next()), (Some(s), Some(at)) if AGAIN.contains(&s) && at == h);
+    AGAIN.contains(&stop) && !spent
+}
+
+/// A start that failed (`stop`, stamp or start): the first at this head is recorded with the stamp cleared,
+/// so the next pass starts it headless again and does not read a run that never began as ended; Taken, no
+/// lander. The second, or a record that did not write (so the once could not hold), goes to a lander: Not.
+fn failed_start(slug: &str, it: &Value, pr: &str, h: &str, stop: &str, what: &str) -> Land {
+    let v = format!("{stop} {h}");
+    if again(stop, it, h) && stopped(slug, it, &v, &["headless_land="]) {
+        logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} not started ({what}); the next pass starts it headless once more, no lander session"));
+        return Land::Taken(None);
+    }
+    stopped(slug, it, &v, &[]);
+    logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} not started again ({what}), so a lander session takes it"));
+    Land::Not
+}
+
+/// A stamp for this head with no unit running here: the run ended without landing it. The last line its
+/// agent-land wrote is the reason the lander is briefed with (`land_stop: ended <head> <why>`); with none,
+/// it is the named fault `unknown <head>`, said in the log once per head.
+fn ended(slug: &str, it: &Value, pr: &str, h: &str, unit: &str) {
+    let field = format!("_SYSTEMD_USER_UNIT={unit}.service");
     let last = run(
         &[
             "journalctl",
             "--user",
-            "-u",
-            unit,
+            &field,
             "-n",
-            "1",
+            "5",
             "-o",
             "cat",
             "--no-pager",
         ],
         &Opt::quiet(),
     );
-    let last = last.out.lines().last().unwrap_or("");
-    logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} (unit {unit} on {on}) ended without landing it, or runs on that host where this reap cannot see it ({last}); a lander session takes it"));
-}
-
-/// Why the session-free landing stopped, on the item as `land_stop: <stop> <head>` (LAND_STOPS,
-/// lib/end-reasons.conf), so the lander start it hands to reads by its cause (ar-12393). A write that fails is
-/// said in the log; the lander still takes it. One already recorded is not written again on the next reap pass.
-fn stopped(slug: &str, it: &Value, stop: &str, h: &str) {
-    let v = format!("{stop} {h}");
-    if it.at("land_stop").as_str() == Some(v.as_str()) {
+    let why = said(&last.out);
+    if why.is_empty() {
+        let v = format!("unknown {h}");
+        if it.at("land_stop").as_str() != Some(v.as_str()) && stopped(slug, it, &v, &[]) {
+            logline(&format!("queue item {slug}: fault unknown: headless agent-land of PR {pr} at {h} (unit {unit}) ended without landing it and left no line saying why; a lander session takes it"));
+        }
         return;
     }
-    if !set(slug, &[&format!("land_stop={v}")]) {
+    logline(&format!("queue item {slug}: headless agent-land of PR {pr} at {h} (unit {unit}) ended without landing it ({why}); a lander session takes it, briefed with that"));
+    stopped(slug, it, &format!("ended {h} {why}"), &[]);
+}
+
+/// The last non-blank line of a unit's output, its control characters dropped and cut to 200 characters,
+/// so it is one header value.
+fn said(out: &str) -> String {
+    let line = out
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    line.chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
+/// Why the session-free landing stopped, on the item as `land_stop: <stop> <head>[ <why>]` (LAND_STOPS,
+/// lib/end-reasons.conf), with the `also` fields. True once it is recorded: one already recorded is not
+/// written again on the next reap pass (true, `also` unwritten). A write that fails is said in the log.
+fn stopped(slug: &str, it: &Value, v: &str, also: &[&str]) -> bool {
+    if it.at("land_stop").as_str() == Some(v) {
+        return true;
+    }
+    let field = format!("land_stop={v}");
+    let mut fields = vec![field.as_str()];
+    fields.extend_from_slice(also);
+    let ok = set(slug, &fields);
+    if !ok {
         logline(&format!(
-            "queue item {slug}: its land_stop ({stop} {h}) did not write"
+            "queue item {slug}: its land_stop ({v}) did not write"
         ));
     }
+    ok
 }
 
 /// The start gate holds it: under this machine's load with a worker open (and not yet merged) a lander
@@ -245,7 +312,7 @@ fn plan_words(args: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{one_repo_ref, plan_words};
+    use super::{again, one_repo_ref, plan_words, said};
     use fleet_base::json::Value;
 
     #[test]
@@ -263,5 +330,46 @@ mod tests {
             ["--plan", "/p/x.md", "--phase", "P2 it's done"]
         );
         assert!(plan_words("").is_empty());
+    }
+
+    fn stopped_at(v: &str) -> Value {
+        Value::obj(vec![("land_stop", Value::Str(v.into()))])
+    }
+
+    #[test]
+    fn a_failed_start_or_another_hosts_run_starts_again_once_per_head() {
+        let none = Value::obj(vec![]);
+        for stop in ["stamp", "start", "elsewhere"] {
+            assert!(again(stop, &none, "abc1234"), "{stop} first");
+            // its once spent at this head, by any stop of the three
+            assert!(
+                !again(stop, &stopped_at("start abc1234"), "abc1234"),
+                "{stop} second"
+            );
+            assert!(!again(stop, &stopped_at("elsewhere abc1234"), "abc1234"));
+            // a new head has its own once
+            assert!(again(stop, &stopped_at("start def5678"), "abc1234"));
+            // NEGATIVE CONTROL: a run that ended at this head does not spend it
+            assert!(again(stop, &stopped_at("ended abc1234 why"), "abc1234"));
+        }
+    }
+
+    #[test]
+    fn work_to_do_and_an_unknown_reason_go_to_a_lander_not_headless() {
+        let none = Value::obj(vec![]);
+        for stop in ["ended", "unknown"] {
+            assert!(!again(stop, &none, "abc1234"), "{stop}");
+        }
+    }
+
+    #[test]
+    fn said_is_the_last_line_with_words_cut_to_one_header_value() {
+        assert_eq!(
+            said("a\nmerge queue: checks failed\n\n  \n"),
+            "merge queue: checks failed"
+        );
+        assert_eq!(said(""), "");
+        assert_eq!(said("x\u{1b}[0my").as_str(), "x[0my");
+        assert_eq!(said(&"z".repeat(300)).len(), 200);
     }
 }

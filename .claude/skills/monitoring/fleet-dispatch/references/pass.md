@@ -32,7 +32,7 @@ Reap settles each item whose session is gone (`fleet-dispatch reap`, `kblab disp
 `own_parked_pr` gives a parked PR with nobody on it an owner, in this order:
 
 - Red checks: a `/fix-ci` item. A red of cancelled or timed-out jobs only, or of jobs that ran no step or failed only on the test-image pull (`PR_CI_PULL_CUT`), first gets its failed jobs rerun once per head (`rerun_tries:`).
-- Green: first a headless `kblab land merge` in the transient unit `fleet-land-<slug>` (`headless_land`, GitHub items with no `partial:`, once per head), so no session is spent only to merge. A head that turns green wakes a kick that runs the reap (`dispatch/greenreap.rs`).
+- Green: first a headless `kblab land merge` in the transient unit `fleet-land-<slug>` (`headless_land`, GitHub items with no `partial:`, once per head), so no session is spent only to merge. When it stops, its class (`land_stop`, LAND_STOPS in `lib/end-reasons.conf`) decides the next step: a run that ended saying why gets one lander session briefed with that line, a failed start or another host's run is started headless once more, and a run that ended saying nothing is the named fault `unknown`. A head that turns green wakes a kick that runs the reap (`dispatch/greenreap.rs`).
 - Green or in conflict with its base, after that: a lander. A green PR in GitHub's merge queue stays parked with no lander (`merge_queue_parked`).
 - `DISPATCH_FIX_TRIES` tries of each per head, then one gate ask (`ask_stuck`, options retry or close, keyed by the item's `cause:` tag, else the PR) that parks the item in `queued/` on that ask (`park_on_ask`) until the human answers.
 - When two live items share a PR, the one in review, else the older, owns it. Dispatch files no board row about its own items.
