@@ -266,6 +266,7 @@ impl Pass {
                 &last,
             ]);
         }
+        // lossy: a lost stamp only sends this backfill notice once more.
         let _ = std::fs::write(seen, format!("{last}\n"));
     }
 }

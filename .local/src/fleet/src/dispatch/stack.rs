@@ -135,7 +135,7 @@ pub(super) fn stack_base(
         let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
         return Err((2, format!("{stacked}, and this machine has no checkout of {repo} to cut its worktree in; it stays queued")));
     };
-    // With no checkout of it here, the project map names its forge (so_ref_forgejo with no dir).
+    // With no checkout of it here, the project map names its forge (agent-core forge ref-forge with no dir).
     let at = if Path::new(&dir).is_dir() {
         dir.as_str()
     } else {

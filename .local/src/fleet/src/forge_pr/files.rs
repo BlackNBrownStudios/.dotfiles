@@ -6,7 +6,7 @@ use crate::ask::sys::Ran;
 /// Every path PR N of REPO changes, a rename's old path too, one a line; with --lines
 /// each as `<lines added and deleted> TAB <path>` (`-` when the forge or git gives no count, a binary
 /// file). Read on the PR's own forge (over the checkout given, else [`pr_dir`]'s): Forgejo's API when
-/// its repo there is exactly REPO, else [`gh_files`]. The forge answers a ref no remote names with
+/// its repo there is exactly REPO (or REPO is that HOST/OWNER/REPO), else [`gh_files`]. The forge answers a ref no remote names with
 /// the repo the checkout lands on, where the same number is another PR, whose files would lock the
 /// wrong paths; asked of GitHub alone, a home-config PR was a 404 and its item locked by task text
 /// (ar-11166). A failure's reason is on stderr for Forgejo, on stdout for GitHub. One try at a proxy
@@ -25,7 +25,9 @@ pub(super) fn files(sys: &Sys, args: &[&str]) -> Ran {
         given.to_string()
     };
     match ref_forgejo(sys, &r, &checkout) {
-        Ok(fj) if fj.split_once('/').map(|(_, p)| p) == Some(repo) => forgejo(&fj, n, with),
+        Ok(fj) if fj == repo || fj.split_once('/').map(|(_, p)| p) == Some(repo) => {
+            forgejo(&fj, n, with)
+        }
         Ok(_) | Err(1) => gh_files(
             sys,
             Req {

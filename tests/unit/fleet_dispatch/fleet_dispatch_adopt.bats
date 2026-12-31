@@ -167,7 +167,7 @@ gh_head() {
   assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
 }
 
-@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read from its forge's API, never gh pr view; one whose bare ref resolves to no Forgejo repo is left alone (ar-9902)" {
+@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded with its forge host, its head read from its forge's API, never gh pr view; one on a host not listed is left alone (ar-9902, ar-12883)" {
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example/o/game.git
   project game beta "$SANDBOX/repos/game"
@@ -177,7 +177,7 @@ gh_head() {
   local h=fedcba9876543210fedcba9876543210fedcba98
   PR_HEAD=$h stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
   PR_HEAD=$h stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
-  # #11 lives on git.other, but its bare ref o/game#11 resolves by the checkout's remote to git.example, so it would read another forge.
+  # #11 names git.other, which is not a listed Forgejo host, so the forge lookup cannot confirm it.
   stranded git.other/o/game#11 SUCCESS UNKNOWN https://git.other/o/game/pulls/11
   gh_head
   # Forgejo's API answers #9 and #10 open at head h.
@@ -186,15 +186,55 @@ gh_head() {
 case "$url" in */pulls/9 | */pulls/10) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 ;; esac'
   run adopt_prs
   assert_success
-  assert_output "$(printf '%s\n' 'adopted o/game#9 as pr-o-game-9 (land)' 'adopted o/game#10 as pr-o-game-10 (fix-ci)')"
+  assert_output "$(printf '%s\n' 'adopted git.example/o/game#9 as pr-o-game-9 (land)' 'adopted git.example/o/game#10 as pr-o-game-10 (fix-ci)')"
   [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
   run cat "$FLEET_DISPATCH_JOURNAL"
-  assert_output --partial 'adopt-prs: PR git.other/o/game#11 is stranded, but neither a remote of'
-  assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|o/game#9|land|1 $h|adopt"
-  assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|o/game#10|fix|1 $h"
+  assert_output --partial 'adopt-prs: PR git.other/o/game#11 is stranded, but the forge lookup did not confirm'
+  assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|git.example/o/game#9|land|1 $h|adopt"
+  assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|git.example/o/game#10|fix|1 $h"
   run grep -qE '/repos/o/game/pulls/9([?]|$)' "$NOTES_FIXTURE/fj.urls"
   assert_success
   assert_not_called 'gh pr view'
+}
+
+@test "adopt-prs: a Forgejo PR keeps its host through a worker's mirror and merge proof (ar-12883)" {
+  local co="$SANDBOX/repos/game" ref=git.example.test/o/game#12 h=1111111111111111111111111111111111111111
+  git -c init.defaultBranch=main init -q "$co"
+  git -C "$co" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+  git -C "$co" remote add origin https://github.com/O/game.git
+  OID=$(git -C "$co" rev-parse HEAD)
+  project game beta "$co"
+  fj_checkout
+  fj_pr open
+  printf '[]' > "$NOTES_FIXTURE/fj.status"
+  : > "$SANDBOX/prs.jsonl"
+  PR_HEAD=$h stranded "$ref" SUCCESS MERGEABLE https://git.example.test/o/game/pulls/12
+  gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; echo OPEN'
+  run adopt_prs
+  assert_success
+  assert_output --partial "adopted $ref as pr-o-game-12"
+  local it
+  it=$(agent-queue show pr-o-game-12 --json)
+  assert_equal "$(jq -r .pr <<<"$it")" "$ref"
+  # A worker can lack the canonical marker and see the same repo only on GitHub.
+  rm -rf "$co/.forgejo"
+  git -C "$co" remote remove forgejo
+  gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; echo MERGED'
+  run agent-queue glue pr-state "$ref" --now
+  assert_success
+  assert_output OPEN
+  run item_brief "$it" claude
+  assert_output --partial 'Forgejo'
+  refute_output --partial 'gh pr view'
+  run bash -c 'printf "%s" "$1" | "$2/.local/bin/fleet-dispatch" store headless-land -- pr-o-game-12 "$3" "$4"' _ "$it" "$REPO_ROOT" "$ref" "$h"
+  assert_failure 1
+  assert_not_called 'gh pr view'
+  assert_equal "$(agent-queue show pr-o-game-12 --json | jq -r .state)" queued
+  # Once this PR merges, its own forge supplies the proof, with no mirror lookup.
+  fj_pr merged
+  run agent-queue glue pr-state "$ref" --now
+  assert_success
+  assert_output MERGED
 }
 
 @test "adopt-prs: pending checks, a PR on neither forge, an unmapped repo and a PR whose item closed are left alone" {

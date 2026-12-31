@@ -68,6 +68,22 @@ fn short(head: &str) -> String {
     head.chars().take(12).collect()
 }
 
+/// What the session-free landing at `head` said when it stopped (`land_stop: ended|unknown <head>[ <why>]`,
+/// headless.rs), as the lander's brief line: its reason is the work. None for another stop or head.
+fn land_stop_line(it: &Value, head: &str) -> Option<String> {
+    let v = key_text(it, "land_stop");
+    let mut w = v.splitn(3, ' ');
+    let (stop, at, why) = (w.next()?, w.next()?, w.next().unwrap_or(""));
+    if head.is_empty() || at != short(head) {
+        return None;
+    }
+    match stop {
+        "ended" => Some(format!("Its session-free landing (agent-land with no session) ran at {at} and stopped without landing it, saying: \"{why}\". Start from that: it is the work this session is for.")),
+        "unknown" => Some(format!("Its session-free landing (agent-land with no session) ran at {at} and stopped without landing it, leaving no line saying why: run agent-land as below and read what it says.")),
+        _ => None,
+    }
+}
+
 /// The first word of the tags that opens with `<name>:`, without it.
 fn tag_value<'a>(tags: &'a str, name: &str) -> &'a str {
     tags.split(' ')
@@ -194,7 +210,10 @@ fn number(pr: &str) -> &str {
 /// `<flag><owner/repo>` for a ref that names its repo, else nothing.
 fn repo_flag(pr: &str, flag: &str) -> String {
     if sys::is_repo_ref(pr) {
-        format!("{flag}{}", sys::split_ref(pr).0)
+        format!(
+            "{flag}{}",
+            agent_core::forge::remote::url_repo(sys::split_ref(pr).0)
+        )
     } else {
         String::new()
     }
@@ -712,6 +731,7 @@ impl Start<'_> {
         } else {
             format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).{moved}")
         }];
+        out.extend(land_stop_line(it, &t.head));
         if human_approves(&self.tags) {
             out.push(if let Some(id) = merge_approved(it, head) {
                 format!("This PR is the human's to approve, and they approved its merge at {} in ask {id}: land it as it stands; a change to it needs their approval again.", short(head))
@@ -1054,6 +1074,30 @@ mod tests {
         assert!(!out.contains("the human's to approve"));
         let conflict = r#"{"slug":"s","pr":"7","land_tries":"2 abc conflict"}"#;
         assert!(said(conflict, "claude", |s| s.land()).contains("in conflict with its base at abc"));
+    }
+
+    #[test]
+    fn a_land_try_is_briefed_with_why_its_headless_landing_stopped() {
+        let it = |stop: &str| {
+            format!(
+                r#"{{"slug":"s","pr":"7","land_tries":"1 0123456789abcdef","land_stop":"{stop}"}}"#
+            )
+        };
+        let out = said(
+            &it("ended 0123456789ab merge queue: required check failed"),
+            "claude",
+            |s| s.land(),
+        );
+        assert!(out.contains("saying: \"merge queue: required check failed\". Start from that"));
+        let out = said(&it("unknown 0123456789ab"), "claude", |s| s.land());
+        assert!(out.contains("leaving no line saying why"));
+        // NEGATIVE CONTROLS: a stop at another head, or one started again headless, adds no line
+        for stop in ["ended fedcba987654 old", "start 0123456789ab"] {
+            assert!(
+                !said(&it(stop), "claude", |s| s.land()).contains("session-free landing"),
+                "{stop}"
+            );
+        }
     }
 
     #[test]

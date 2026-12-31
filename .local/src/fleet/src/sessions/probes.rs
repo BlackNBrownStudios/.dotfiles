@@ -53,6 +53,7 @@ impl Snap {
         let (p, c) = take();
         if !prefix.is_empty() {
             for (text, ext) in [(&p, "ppid"), (&c, "cwd")] {
+                // lossy: a snapshot not kept is taken again by the next read
                 let _ = agent_core::files::replace(Path::new(&format!("{prefix}.{ext}")), text);
             }
         }

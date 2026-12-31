@@ -518,7 +518,7 @@ mod tests {
 
     #[test]
     fn a_partial_landing_on_a_two_ref_open_pr_takes_out_only_its_own() {
-        // NEGATIVE CONTROL: the bash partial record read "o/r#42 o/r#9" as one ref, so so_pr_dir died on '$2: unbound
+        // NEGATIVE CONTROL: the bash partial record read "o/r#42 o/r#9" as one ref, so the bash pr dir read died on '$2: unbound
         // variable' and open_pr= went out empty, clearing o/r#9 (ar-11107, ar-11487). The store's half, the edit
         // applied to the list, is openpr.rs's test.
         let x = fleet_base::test_util::calls::Script::new();

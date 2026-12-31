@@ -12,7 +12,7 @@
 //! report read (head_of) or one a live item has come to own since (unowned).
 //!
 //! A GitHub PR, or a Forgejo one, which fleet-bench names host/owner/repo#N: its item records the
-//! bare owner/repo#N, as every Forgejo item does (ar-9902). A PR on neither forge is left alone. A
+//! host/owner/repo#N, so a worker cannot read its GitHub mirror's same number. A PR on neither forge is left alone. A
 //! PR whose item (pr_item_slug) exists in any state has had its owner: it stays on the watch for a
 //! red session, never adopted twice. Once it queues any owner it rechecks each of ADOPT_WATCHES
 //! (recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt). The pass runs it once
@@ -228,14 +228,12 @@ fn keeper_owner(mergeable: &str, checks: &str) -> Option<(&'static str, &'static
     }
 }
 
-/// The ref an adopt item records: a GitHub PR's as it is, a Forgejo PR's bare owner/repo#N, as
-/// every Forgejo item records it (fleet-bench keeps the host, host/owner/repo#N, so the GitHub
-/// mirror's same number is a different PR); None for a PR on neither forge or no ref.
+/// The ref an adopt item records, including a Forgejo PR's host; None on neither forge.
 pub fn adopt_ref(full: &str, url: &str) -> Option<String> {
     let mut parts = full.splitn(3, '/');
     let (_, _, rest) = (parts.next(), parts.next(), parts.next());
     if rest.is_some_and(|r| r.contains('#')) {
-        return full.split_once('/').map(|(_, bare)| bare.to_string());
+        return Some(full.to_string());
     }
     url.starts_with("https://github.com/")
         .then(|| full.to_string())
@@ -256,7 +254,7 @@ pub fn owner_of(mergeable: &str, checks: &str) -> Option<(&'static str, &'static
 
 /// The project whose checkout here holds `repo` (owner/name); None when no project claims it.
 fn project_of(repo: &str) -> Option<String> {
-    let name = repo.split_once('/').map_or(repo, |(_, n)| n);
+    let name = repo.rsplit('/').next().unwrap_or(repo);
     let reg = project_map::Registry::from_path(&map_path())?;
     let project = reg.canonical(name);
     let mapped = reg.repo_path(&project).is_some_and(|p| !p.is_empty());
@@ -372,18 +370,14 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
     Some(project)
 }
 
-/// The head sha of a PR still open at the head the report read, for the report can be hours old and a
-/// push since makes its checks and mergeable another commit's. Read by agent-core forge view where ref-forge says, as the briefs and agent-land
-/// read the bare ref. A Forgejo PR whose bare ref no remote of the checkout or the project map
-/// resolves to its repo is not read: its owner would work the GitHub mirror's same-numbered PR,
-/// so it waits for the remote or the map to name it.
+/// The head of a PR still open at the report's head. A Forgejo ref must retain its host through
+/// the shared reader, including on a worker whose checkout only has the GitHub mirror.
 fn head_of(pr: &Pr, rf: &str, project: &str) -> Result<String, String> {
     let full = pr.full.as_str();
     let dir = pr_dir(rf, project);
-    if full != rf && ref_forge(rf, &dir).1 != split_ref(full).0 {
-        let at = if dir.is_empty() { "no checkout" } else { &dir };
+    if full.matches('/').count() == 2 && ref_forge(rf, &dir).1 != split_ref(full).0 {
         return Err(format!(
-            "neither a remote of {at} nor the project map names {}, so its bare ref would read another forge",
+            "the forge lookup did not confirm {}, so its ref could read another forge",
             split_ref(full).0
         ));
     }
@@ -562,6 +556,8 @@ fn recheck(watches: &str) {
 /// adopt-prs files for PR <N> of <owner>/<repo>, one per PR. Past 40 (agent-queue's slug cut) the
 /// name is cut and a hash of the repo keeps two repos apart, the number whole at the end.
 pub fn pr_item_slug(repo: &str, n: &str) -> String {
+    let repo = agent_core::forge::remote::url_repo(repo);
+    let repo = repo.as_str();
     let (owner, name) = repo.split_once('/').unwrap_or((repo, repo));
     let mut s = String::new();
     for ch in format!("pr-{owner}-{name}-{n}")
@@ -622,10 +618,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_forgejo_ref_records_its_bare_ref_and_a_github_one_itself() {
+    fn a_forgejo_ref_keeps_its_host_and_a_github_one_itself() {
         assert_eq!(
             adopt_ref("git.example/o/r#5", "https://git.example/o/r/pulls/5").as_deref(),
-            Some("o/r#5")
+            Some("git.example/o/r#5")
         );
         assert_eq!(
             adopt_ref("o/r#5", "https://github.com/o/r/pull/5").as_deref(),

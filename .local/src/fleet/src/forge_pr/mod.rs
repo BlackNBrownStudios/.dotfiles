@@ -244,13 +244,14 @@ pub fn pr_dir(sys: &Sys, r: &str, project: &str) -> String {
     dir
 }
 
-/// The repo name of a ref shaped `^[^/]+/([^/#]+)#[0-9]+$`, None for any other.
+/// The repo name of a ref shaped `^([^/]+/)?[^/]+/([^/#]+)#[0-9]+$` (an adopted ref keeps its host),
+/// None for any other.
 fn ref_repo_name(r: &str) -> Option<&str> {
     let (repo, n) = r.rsplit_once('#')?;
-    let (owner, name) = repo.split_once('/')?;
+    let parts: Vec<&str> = repo.split('/').collect();
     let digits = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-    let ok = digits && !owner.is_empty() && !name.is_empty() && !name.contains('/');
-    ok.then_some(name)
+    let ok = digits && matches!(parts.len(), 2 | 3) && parts.iter().all(|p| !p.is_empty());
+    ok.then(|| parts[parts.len() - 1])
 }
 
 /// The remotes of DIR, each with its URL (none for a remote with no readable URL).
@@ -309,77 +310,19 @@ fn forgejo_repo(checkout: &str) -> Result<String, i32> {
     }
 }
 
-/// ref-forge: HOST/OWNER/REPO to read REF on; Err 1 for gh, 2 or 3 a forge it could not read.
-/// A ref is the owner/repo of its PR's URL, case and all, so a remote of CHECKOUT whose URL names
-/// exactly that repo names the ref's forge, whichever forge the checkout lands on now:
-/// .dotfiles-private flipped to Forgejo and its GitHub-era ref Kblack0610/.dotfiles-private#1488 was
-/// read as Forgejo PR 1488 (ar-7566); a failover is the same in reverse. Only a remote on a listed
-/// Forgejo host or a GitHub host names a forge, so no token goes to a host not listed. Case is the
-/// forge's mark, so the match is exact. A ref no such remote names exactly, or one remotes on both
-/// forges name, and a bare number are read where the checkout lands. A GitHub-named ref on a
-/// Forgejo-canonical clone with no Forgejo remote is 2, unread: a mirror-only clone cannot tell a
-/// pre-flip PR from a mirror ref. With no checkout the project map names the forge
-/// ([`map_forgejo`]): audio is not cloned on razer-laptop, and gh could not resolve its PR (au-33).
+/// ref-forge: HOST/OWNER/REPO to read REF on; Err 1 for gh, 2 a forge it could not read. The one
+/// rule is agent-core's [`remote::ref_forge`]: an adopted `host/owner/repo#N` keeps its listed host,
+/// a bare ref goes by an exact remote match, else where the checkout lands, and with no checkout the
+/// project map names the forge (au-33).
 pub fn ref_forgejo(sys: &Sys, r: &str, checkout: &str) -> Result<String, i32> {
-    if is_repo_ref(r) && !checkout.is_empty() {
-        let want = split_ref(r).0;
-        let hosts = Hosts::from_env();
-        let (mut fj, mut gh) = (None, false);
-        let urls = sys
-            .git_out(checkout, &["config", "--get-regexp", "^remote\\..*\\.url$"])
-            .unwrap_or_default();
-        for url in urls
-            .lines()
-            .filter_map(|l| l.split_once(' ').map(|(_, u)| u.trim()))
-        {
-            if remote::url_repo(url) != want {
-                continue;
-            }
-            let host = remote::url_host(url);
-            if host.is_empty() {
-                continue;
-            }
-            if hosts.listed(&host) {
-                fj = Some(format!("{host}/{want}"));
-            } else if remote::host_is_github(&host) {
-                gh = true;
-            }
-        }
-        match (fj, gh) {
-            (Some(fj), false) => return Ok(fj),
-            (None, true) => {
-                return match forgejo_repo(checkout) {
-                    Ok(_) | Err(1) => Err(1),
-                    Err(2) => Err(2),
-                    Err(_) => Err(3),
-                }
-            }
-            _ => {}
-        }
-    }
-    if is_repo_ref(r) && checkout.is_empty() {
-        return map_forgejo(sys, split_ref(r).0).ok_or(1);
-    }
-    forgejo_repo(checkout)
-}
-
-/// HOST/OWNER/REPO when a tracker of the project map has REPO exactly as its `forgejo` repo, the map
-/// names a Forgejo host and that host is listed; None otherwise (gh). Exact, as ref_forgejo matches
-/// remotes: case is the forge's mark, and a ref differing only in case is a GitHub one.
-fn map_forgejo(sys: &Sys, repo: &str) -> Option<String> {
-    let map = sys.project_map();
-    let host = map
-        .at("forges")
-        .at("forgejo")
-        .as_str()
-        .filter(|h| !h.is_empty())?;
-    let trackers = map.at("trackers").entries();
-    trackers
-        .iter()
-        .find(|(_, t)| matches!(t, Value::Obj(_)) && t.at("forgejo").as_str() == Some(repo))?;
-    Hosts::from_env()
-        .listed(host)
-        .then(|| format!("{host}/{repo}"))
+    remote::ref_forge(
+        r,
+        checkout,
+        &Hosts::from_env(),
+        &remote::state_dir(),
+        &sys.map,
+    )
+    .map_err(|why| why as i32)
 }
 
 #[cfg(test)]
