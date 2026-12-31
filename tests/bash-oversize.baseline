@@ -31,7 +31,6 @@
 .local/bin/sessions
 .local/bin/skill-deploy
 .local/bin/skill-drift
-.local/bin/store-sync
 .local/lib/agent-proof.sh
 .local/lib/agent-store.sh
 .local/lib/board-keys.sh
@@ -52,7 +51,4 @@
 .local/src/fleet-triage/lib/triage.sh
 .local/src/project-map/lib/scaffold.sh
 .local/src/release-state/release-state
-.local/src/store-sync/backup-pace.sh
-.local/src/store-sync/fresh.sh
-.local/src/store-sync/join.sh
 .local/src/tmux/panel-lib.sh

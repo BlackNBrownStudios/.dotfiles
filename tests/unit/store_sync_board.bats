@@ -208,7 +208,7 @@ notes_append() {
   local want held
   want=$(grep -rhoE '"[.a-z_]+\.lock"|LOCK: &str = "[a-z_]+"' "$REPO_ROOT/.local/src/notes-cli/src" | sed -E 's/.*"([.a-z_]+)"$/\1/; /\.lock$/!s/$/.lock/' | sort -u)
   [ -n "$want" ]
-  held=$(sed -n '/^    WRITE_LOCKS=("/,/)$/p' "$BIN" | grep -oE '/[.a-z_]+\.lock"' | tr -d '/"' | sort -u)
+  held=$(sed -n '/^const NOTES_LOCKS/,/^];/p' "$REPO_ROOT/.local/src/fleet/src/store_sync/engine.rs" | grep -oE '"[.a-z_]+\.lock"' | tr -d '"' | sort -u)
   run comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$held")
   assert_output ""
 }

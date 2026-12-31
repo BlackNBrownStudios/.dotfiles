@@ -1,0 +1,25 @@
+store-sync - keep this machine's clone of a store and the shared remote one in step.
+
+  store-sync [--store agent|notes] [--now] [--bg] [--no-backup]  commit, merge origin, push it, then push backup a snapshot (not with --no-backup)
+  store-sync join                                  make this agent-store clone a peer (once per machine), carrying a replaced store's own writes
+  store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
+  store-sync [--store notes] fresh                 exit 0 once this clone holds origin as of now, merging with backup left out when it does not (fleet-dispatch fill and reap)
+  store-sync gc                                    turn git's auto gc off in this clone, then run its gc --auto in the foreground (store-gc.timer)
+  store-sync [--store notes] merge-<driver> <base> <ours> <theirs> <path>   git's merge driver of that name (apply_merge_drivers):
+      derived, item, note, lesson, plan, lease, mode, ask, hold, overrides, board, ids; each rule and its why is in
+      the fleet crate's store_sync (.local/src/fleet/src/store_sync)
+  store-sync --store notes follow-renumbered <merge>...  point each queue item on a row the merge renumbered at its new id (a sync does it)
+
+Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue, agent-ask and agent-hold run
+`--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
+file the merge also changes, and pushes at once; store-sync.timer runs the bulk pass, and a bulk
+pass that finds the lock busy leaves .sync/bulk-want for the next --now sync to carry. notes is
+~/.notes: `notes-sync` runs it for notes-watch (each saved note), notes-mqtt and notes-ntfy (a
+push from elsewhere) and git-sync-notes.timer. origin is Forgejo, the one remote a sync merges
+from. backup is GitHub, a write-only off-site copy: each sync pushes it a snapshot commit of HEAD's
+tree, less any file over its size limit, on its own `snapshot` branch (backup_snapshot), also when
+origin is unreachable or refuses the write. origin's commits come in by merge, never rebase, and a
+conflict stops with every local commit kept and pages once. COMPLETE in sync.log means origin
+holds HEAD, which store-sync-age reads. An unjoined agent clone never pushes.
+Design, rollout and troubleshooting: ~/.config/agentctl/QUEUE.md, "The store: every machine a
+peer"; the notes side: ~/.local/src/git/NOTES_SYNC_SETUP.md.

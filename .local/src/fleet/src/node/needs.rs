@@ -282,7 +282,7 @@ fn store_unreachable(c: &Ctx) -> Vec<String> {
             &c.under_home(".config/agentctl/store.env"),
         ),
     );
-    let urls = store_urls(&conf);
+    let urls = crate::store_sync::remote::urls(Path::new(&conf));
     let (primary, backup) = (urls.0.as_str(), urls.1.as_str());
     if primary.is_empty() && backup.is_empty() {
         return vec![format!(
@@ -308,75 +308,27 @@ fn store_unreachable(c: &Ctx) -> Vec<String> {
     v
 }
 
-/// STORE_PRIMARY_URL and STORE_BACKUP_URL from the store's env file (store-remote's load_conf), empty when
-/// it names none or cannot be read.
-fn store_urls(conf: &str) -> (String, String) {
-    let text = std::fs::read_to_string(conf).unwrap_or_default();
-    let get = |k: &str| {
-        text.lines()
-            .filter_map(|l| l.trim().strip_prefix("export ").or(Some(l.trim())))
-            .filter_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-            .next_back()
-            .map(|v| unquote(v.trim()))
-            .unwrap_or_default()
-    };
-    (get("STORE_PRIMARY_URL"), get("STORE_BACKUP_URL"))
-}
-
-/// A shell word as `printf %q` or a hand edit writes it: backslash escapes the next character, quotes group.
-fn unquote(w: &str) -> String {
-    let (mut out, mut q, mut esc) = (String::new(), None, false);
-    for ch in w.chars() {
-        match (esc, q, ch) {
-            (true, _, _) => {
-                out.push(ch);
-                esc = false;
-            }
-            (false, None | Some('"'), '\\') => esc = true,
-            (false, None, '"' | '\'') => q = Some(ch),
-            (false, Some(c), _) if c == ch => q = None,
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 /// `git ls-remote <url> HEAD` the way store-sync's `net` runs it: origin over ssh with the store's deploy
 /// key when this machine has one, backup (https) through git's credential helper; bounded by ssh's connect
 /// timeout and git's low-speed limit. The shared ssh connection (ControlMaster) is store-sync's speedup
 /// and is left out: one call here.
 fn store_reach(remote: &str, url: &str, key: &str) -> bool {
-    let mut ssh = String::from(
-        "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new",
+    let ssh = format!(
+        "core.sshCommand={}",
+        crate::store_sync::remote::ssh_cmd(remote, key, false)
     );
-    if remote == "origin" && Path::new(key).is_file() {
-        ssh.push_str(&format!(" -i '{key}' -o IdentitiesOnly=yes"));
-    }
-    let sshcmd = format!("core.sshCommand={ssh}");
-    let r = go(
-        &[
-            "git",
-            "-c",
-            "maintenance.reflog-expire.auto=0",
-            "-c",
-            "gc.reflogExpire=never",
-            "-c",
-            "gc.reflogExpireUnreachable=never",
-            "-c",
-            &sshcmd,
-            "-c",
-            "http.lowSpeedLimit=1",
-            "-c",
-            "http.lowSpeedTime=15",
-            "ls-remote",
-            url,
-            "HEAD",
-        ],
-        0,
-        false,
-        &[("GIT_TERMINAL_PROMPT", "0")],
-    );
-    r.code == 0
+    let mut w = vec!["git"];
+    w.extend(crate::store_sync::remote::NO_DETACHED_EXPIRE);
+    w.extend([
+        "-c",
+        &ssh,
+        "-c",
+        "http.lowSpeedLimit=1",
+        "-c",
+        "http.lowSpeedTime=15",
+    ]);
+    w.extend(["ls-remote", url, "HEAD"]);
+    go(&w, 0, false, &[("GIT_TERMINAL_PROMPT", "0")]).code == 0
 }
 
 /// The kubeconfig a worker's lanes read: the scoped one when it exists, else the default.
