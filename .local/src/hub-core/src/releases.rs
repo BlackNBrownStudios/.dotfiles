@@ -906,8 +906,10 @@ impl Releases {
     }
 }
 
-/// `release-state show --json`: the collector's raw facts, before any join.
-#[derive(Deserialize, Default)]
+/// `release-state show --json`: the collector's raw facts, before any join. A page that draws
+/// releases and build runs reads it once ([`snapshot`]) and hands it to both ([`from`],
+/// [`crate::builds::Join`]).
+#[derive(Deserialize, Default, Debug, Clone, PartialEq)]
 #[serde(default)]
 pub struct Snapshot {
     pub generated_epoch: i64,
@@ -1214,12 +1216,18 @@ fn show(runner: &dyn Runner, project: Option<&str>) -> Result<Snapshot, String> 
 /// release's PRs to their rows; none leaves the ROWS cell `-`. Each app's build runs are the
 /// builds read's rows, put on with [`Releases::with_builds`].
 pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
+    from(&snapshot(runner), items)
+}
+
+/// [`read`] over a snapshot already read, so a page that also joins its build runs to it asks
+/// `release-state` once.
+pub fn from(snapshot: &Result<Snapshot, String>, items: &[Item]) -> Releases {
     let question = layout::resolve("releases")
         .map(|t| Shown::sub(t.question))
         .unwrap_or_default();
-    match show(runner, None) {
+    match snapshot {
         Ok(s) => {
-            let rows = settle(s.rows);
+            let rows = settle(s.rows.clone());
             let registry = project_map::cached();
             let none = HashMap::new();
             let graph = Graph::new(Inputs {
@@ -1245,7 +1253,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
                 total.add(&a.coverage);
             }
             let coverage = Shown::note(&total.text(s.links.since, ""));
-            let versions = s.links.versions;
+            let versions = s.links.versions.clone();
             Releases {
                 at: s.generated_epoch,
                 question,
@@ -1257,13 +1265,14 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
                 versions,
                 errors: Shown::notes(
                     s.stages_error
+                        .as_ref()
                         .map(|e| format!("release-state stages: {}", e.full())),
                 ),
             }
         }
         Err(e) => Releases {
             question,
-            errors: vec![Shown::note(&e)],
+            errors: vec![Shown::note(e)],
             ..Default::default()
         },
     }

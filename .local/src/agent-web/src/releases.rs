@@ -138,7 +138,7 @@ fn render(s: &Releases, q: &Query) -> String {
 pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) -> String {
     let runs = crate::builds::current((items.clone(), None)).await;
     let read = move || {
-        let mut r = releases::read(&System, &items);
+        let mut r = beside(&runs, &items);
         r.errors
             .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
         r.with_checks(&tab_checks(&r.check_groups()));
@@ -178,7 +178,7 @@ pub struct LanesQuery {
 pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<String>)) -> String {
     let runs = crate::builds::current((items.clone(), None)).await;
     let read = move || {
-        let mut rel = releases::read(&System, &items);
+        let mut rel = beside(&runs, &items);
         rel.errors
             .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
         let b = runs.unwrap_or_else(|e| {
@@ -207,6 +207,15 @@ fn flow_failed(e: String) -> String {
     serde_json::to_string(&page::flow_read(flow, hub_core::jobs::now())).unwrap_or_default()
 }
 
+/// The releases a page draws beside the build `runs`: joined over the snapshot the runs' join
+/// read, so the page asks release-state once; a read of its own only when the runs did not read.
+fn beside(runs: &Result<Arc<hub_core::builds::Builds>, String>, items: &[Item]) -> Releases {
+    match runs.as_ref().ok().and_then(|b| b.snapshot.as_ref()) {
+        Some(snapshot) => releases::from(snapshot, items),
+        None => releases::read(&System, items),
+    }
+}
+
 /// A page's reads: the releases snapshot, the build runs (an empty read naming why when they
 /// failed), and every error either read, or the queue, gave.
 fn page_reads(
@@ -214,7 +223,7 @@ fn page_reads(
     queue_error: Option<String>,
     runs: Result<Arc<hub_core::builds::Builds>, String>,
 ) -> (Releases, Arc<hub_core::builds::Builds>, Vec<String>) {
-    let rel = releases::read(&System, items);
+    let rel = beside(&runs, items);
     let mut errors: Vec<String> = rel.errors.iter().map(|e| e.full().to_string()).collect();
     errors.extend(queue_error);
     let b = runs.unwrap_or_else(|e| {

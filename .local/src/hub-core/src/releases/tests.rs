@@ -794,7 +794,7 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
             {"tag": "v0.5.0-game7", "version": "0.5.0-game7", "at": 1793990000}]}}}"#;
     let fake = Fake(Ok(raw.into()));
     let join = || builds::Join {
-        runner: &fake,
+        snapshot: snapshot(&fake),
         items: &[],
     };
     let b = builds::read(&paths, Some(join()), now.timestamp());
@@ -851,6 +851,96 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
     r.with_builds(&b.rows);
     assert_eq!(r.apps[0].builds.len(), 0);
     assert!(!r.apps[0].released_text.full().contains("building"));
+}
+
+/// Answers `release-state show` with `.1` and counts it; refuses every other call (git, gh).
+struct Counted(std::cell::Cell<usize>, String);
+impl Runner for Counted {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        if argv.first().map(String::as_str) != Some("release-state") {
+            return Err(format!("no io in this test: {}", argv.join(" ")));
+        }
+        self.0.set(self.0.get() + 1);
+        Ok(self.1.clone())
+    }
+}
+
+#[test]
+fn one_page_build_reads_release_state_once_for_releases_runs_and_an_opened_run() {
+    let dir = std::env::temp_dir().join(format!("hub-rel-once-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = builds::Paths {
+        ledger: dir.join("runs.jsonl"),
+        sync: dir.join("sync.json"),
+        fleet: dir.join("state.json"),
+        prs: dir.join("prs"),
+        jobs: dir.join("jobs.jsonl"),
+        quarantine: dir.join("quarantine.json"),
+        run_tags: dir.join("run-tags.jsonl"),
+    };
+    let now = chrono::Utc::now();
+    let iso = |ago: i64| (now - chrono::Duration::seconds(ago)).to_rfc3339();
+    let run = serde_json::json!({"forge": "github", "repo": "Acme/game", "id": 10, "attempt": 1,
+        "workflow": "Release builds", "path": ".github/workflows/release.yml",
+        "title": "Release builds", "branch": "main", "event": "workflow_dispatch",
+        "status": "completed", "conclusion": "success", "created_at": iso(900),
+        "started_at": iso(900), "ended_at": iso(800),
+        "url": "https://github.com/Acme/game/actions/runs/10"});
+    std::fs::write(&paths.ledger, run.to_string()).unwrap();
+    std::fs::write(
+        &paths.run_tags,
+        "{\"repo\":\"Acme/game\",\"id\":10,\"tag\":\"v0.5.0-game7\"}\n",
+    )
+    .unwrap();
+    let raw = r#"{"generated_epoch": 7, "rows": [{"project": "game", "id": "game-steam",
+          "channel": "prod", "status": "ok", "live": {"value": "v0.5.0-game7"}}],
+          "releases": {"game": {"line": "build", "repo": "Acme/game", "tags": [
+            {"tag": "v0.5.0-game7", "version": "0.5.0-game7", "at": 1793990000}]}}}"#;
+    let count = Counted(Default::default(), raw.into());
+    let snap = snapshot(&count);
+    let r = from(&snap, &[]);
+    let b = builds::read(
+        &paths,
+        Some(builds::Join {
+            snapshot: snap,
+            items: &[],
+        }),
+        now.timestamp(),
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    let key = b.rows[0].key();
+    assert_eq!(
+        b.rows[0].release.as_ref().map(|x| x.tag.as_str()),
+        Some("v0.5.0-game7")
+    );
+    let cache = dir.join("cache");
+    let open = |b: &builds::Builds| {
+        let o = crate::run_page::Env {
+            builds: b,
+            paths: &paths,
+            cache: &cache,
+            runner: &count,
+            registry: None,
+            now: now.timestamp(),
+        };
+        builds::detail(&o, &key).unwrap().page.unwrap().chain
+    };
+    let chain = open(&b);
+    // The run's Chain says what the joined read's channels reached, asking nothing again.
+    assert_eq!(count.0.get(), 1);
+    assert!(!chain.reached.is_empty(), "{:?}", chain.notes);
+    assert!(chain.notes.iter().all(|n| !n.full().contains("channels")));
+    // negative control: a read with no join holds no snapshot, so the Chain says so.
+    let mut bare = b.clone();
+    bare.snapshot = None;
+    let chain = open(&bare);
+    assert!(chain.reached.is_empty());
+    assert!(chain
+        .notes
+        .iter()
+        .any(|n| n.full().contains("channels not read")));
+    assert_eq!(count.0.get(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
