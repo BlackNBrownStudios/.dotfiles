@@ -234,13 +234,10 @@ pub struct Past {
 }
 
 /// Rows of a real `notes board --json` (an open agent row, a closed one, a Focus row; names and paths replaced), every key the
-/// CLI writes kept, for a test on either side of the feed: `tests/fixtures/board-feed/rows.json`.
+/// CLI writes kept, for a test on either side of the feed: `agent-core/board-feed-rows.json`.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn row_fixture() -> Vec<serde_json::Value> {
-    serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/board-feed/rows.json"
-    ))
-    .expect("the row fixture is JSON")
+    serde_json::from_str(include_str!("../board-feed-rows.json")).expect("the row fixture is JSON")
 }
 
 /// The keys [`Row`] reads that `row` (one feed row as JSON) does not carry: a key the reader

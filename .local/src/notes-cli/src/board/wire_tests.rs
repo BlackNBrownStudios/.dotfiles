@@ -1,7 +1,7 @@
 use super::*;
 use agent_core::board_feed::missing_row_keys;
 
-fn origin(sheet: &std::path::Path, project: Option<&'static str>) -> Origin<'_> {
+fn origin<'a>(sheet: &'a std::path::Path, project: Option<&'static str>) -> Origin<'a> {
     Origin {
         profile: "p",
         project,
