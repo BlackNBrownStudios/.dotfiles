@@ -571,6 +571,9 @@ pub struct Col {
     /// A table with no view's title column: the web stamps its rows as phone cards under it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lead: bool,
+    /// A wrapping cell the web cuts at two lines, whole on hover; the terminal caps it (`cap`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clamp: bool,
 }
 
 impl Col {
@@ -616,6 +619,14 @@ impl Col {
         Col {
             flex: least,
             ..self
+        }
+    }
+
+    /// Wraps, cut at two lines on the web, never under `least`.
+    pub fn clamped(self, least: usize) -> Col {
+        Col {
+            clamp: true,
+            ..self.flex(least)
         }
     }
 }

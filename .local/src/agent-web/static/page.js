@@ -47,7 +47,8 @@ function viewCell(c, col) {
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
   const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : col.flex ? dotted(c.v) : esc(c.v);
-  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
+  // A clamped column (hub_core::view::Col::clamped) shows two lines, the whole on hover.
+  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : col.clamp ? clamp2(text, c.v) : text;
   const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
   const ctl = c.ctl ? viewCtl(c.ctl, true) : "";
   // A sole control (a setting's editor) shows the value itself; a lead one goes before it.

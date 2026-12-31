@@ -53,7 +53,7 @@ const st = vm.runInContext("st", ctx);
 // The Runners inner tab shown, its table and no runner page.
 const onRunners = () => { st.tab = "sessions"; st.arg = "runners"; st.page = ""; st.sel = null; };
 
-// The list: page::runners_page's one section, its reload, legend lines, then the table.
+// The list: page::runners_page's one section, its reload, the legend under a fold, then the table.
 const RCOLS = [["kind", "kind"], ["who", "who", { lead: true }], ["state", "state", { pill: true }], ["cost", "cost 24h", { num: true }], ["since", "since", { num: true }],
   ["for", "for"], ["doing", "doing now", { flex: true }], ["under", "under it"]];
 const wrow = (who, o = {}) => ({ key: who, cells: [cell(o.kind || "observe", { tone: "dim" }), cell(who, o.href === null ? {} : { href: `#sessions/runners/${who}` }),
@@ -68,7 +68,7 @@ const RUNNERS_VIEW = { states: [{ name: "all", n: 3 }, { name: "lead", n: 1 }, {
   facets: [{ key: "kind", on: [], clear: "", values: [{ value: "lead", n: 1, pct: 50, on: false, q: "kind:lead" }] }] };
 const runnersPage = (o = {}) => {
   const rows = o.rows || people;
-  const lead = o.lead || [line("lead runs or watches the sessions", "dim"), line("observe reports", "dim")];
+  const lead = o.lead || [{ kind: "fold", fold: { key: "kinds" }, name: shown("note", "What each kind means"), parts: [line("lead runs or watches the sessions", "dim"), line("observe reports", "dim")] }];
   const table = tablePart("r", "runners", RCOLS, rows, {
     hint: "search, or kind:lead state:failed -who:shepherd",
     head: { name: shown("title", "Runners"), count: String(rows.length), tone: "plain", says: shown("note", "$4.50 in 24h") },
@@ -120,7 +120,9 @@ test("the lines over the table are hub-core's: the legend, a read's error and th
   f.data = fleetData;
   doc.activeElement = null;
   ctx.renderRunners();
-  assert.match(box.innerHTML, /<div class="cline"><span class="muted">lead runs or watches the sessions<\/span><\/div>/);
+  // The legend is reference text, shut under its fold until opened.
+  assert.match(box.innerHTML, /<details class="cfold"[^>]*><summary>What each kind means<\/summary>.*<div class="cline"><span class="muted">lead runs or watches the sessions<\/span><\/div>/s);
+  assert.doesNotMatch(box.innerHTML, /<details class="cfold"[^>]* open[^>]*><summary>What each kind means/);
   assert.doesNotMatch(box.innerHTML, /sessions no lead oversees/);
   f.data = runnersPage({ lead: [line("agents dir unreadable", "warn"), { kind: "line", runs: [run("2 sessions no lead oversees", "warn", "#sessions/sessions")] }] });
   ctx.renderRunners();
@@ -331,13 +333,14 @@ test("a runner page's lists send their own view keys with the read; Runners' and
 });
 
 test("a judge's verdicts are a table under the v keys: a chip re-reads the page with its state", async () => {
-  const verdicts = tablePart("v", "runner-v", [["when", "when"], ["question", "question"]], [{ cells: [cell("09:00"), cell("land it?")] }], {
+  const verdicts = tablePart("v", "runner-v", [["when", "when"], ["question", "question", { flex: 20, clamp: true }]], [{ cells: [cell("09:00"), cell("land it?")] }], {
     hint: "search", view: summary(["when", "question"], 120, { states: [{ name: "all", n: 120 }, { name: "wrong", n: 7, tone: "bad" }] }),
   });
   const judge = runnerPage("ask-judge", { extra: [{ id: "judge", head: { name: shown("title", "Answer judge"), tone: "plain" }, parts: [verdicts] }] });
   const h = await openPage("ask-judge", { "ask-judge": judge });
   assert.match(h, /<div data-tbl="v">.*data-ts="wrong"/s);
-  assert.match(h, /land it\?/);
+  // A clamped column wraps at two lines, the whole on hover (hub_core::view::Col::clamped).
+  assert.match(h, /<td class="wrap"><div class="c2" title="land it\?">land it\?<\/div><\/td>/);
   asked = [];
   const t = { dataset: {}, closest: (sel) => (sel === "#ov-runners" ? box : sel === "[data-tbl]" ? { dataset: { tbl: "v" } } : sel === "[data-ts]" ? { dataset: { ts: "wrong" } } : null) };
   click({ type: "click", target: t });

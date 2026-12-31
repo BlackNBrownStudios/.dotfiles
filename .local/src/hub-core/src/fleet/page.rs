@@ -16,7 +16,7 @@ use crate::display::Shown;
 use crate::jobs::{self, Job, State};
 use crate::links::{Kind, Link};
 use crate::outbox::Step;
-use crate::table::{self, Keys, Row as _, Summary, View};
+use crate::table::{self, Keys, PhoneTable, Row as _, Summary, View};
 use crate::view::{clock, Cell, Col, Ctl, Fold, Head, Part, Row, Run, Section, Table, Tile, Tone};
 
 /// The Runners list: its view keys' prefix, its element id and its search box's hint.
@@ -99,6 +99,24 @@ fn view<'r, R: table::Row>(rows: &'r [R], name: &str, o: &RunnerOpts) -> (Vec<&'
     (shown, t)
 }
 
+/// A runner page's runs as a phone card draws them (the page shows four of `Job`'s columns):
+/// when it started leads, its result is the state.
+pub const RUNS: PhoneTable = PhoneTable {
+    columns: &["started", "took", "result", "detail"],
+    lead: "started",
+    glance: &["result", "took", "detail"],
+    status: "result",
+};
+
+/// An intake runner's steps as a phone card draws them: `Step`'s columns less `id` and `lane`,
+/// which the page shows inside action and line.
+pub const STEPS: PhoneTable = PhoneTable {
+    columns: &["when", "action", "project", "line", "why", "by"],
+    lead: "line",
+    glance: &["action", "when"],
+    status: "action",
+};
+
 /// List `name` as its table part under its keys and id, or `none` when it holds no row at all
 /// (no bar over nothing).
 fn list(name: &str, t: Table, none: Option<Part>) -> Option<Part> {
@@ -170,7 +188,16 @@ pub fn runners_page(f: &Fleet, view: &View, now: i64) -> Vec<Section> {
     let (shown, t) = view.summary(&f.who);
     let mut parts = vec![Part::Ctl(Ctl::new(RELOAD_CTL, ""))];
     parts.extend(f.errors.iter().map(|e| Part::line(e.full(), Tone::Warn)));
-    parts.extend(Part::lines(f.legend.iter().map(|l| l.full()), Tone::Dim));
+    // What each kind means is reference text: the web keeps it shut under a fold, the terminal
+    // draws it open.
+    let legend = Part::lines(f.legend.iter().map(|l| l.full()), Tone::Dim);
+    if !legend.is_empty() {
+        parts.push(Part::Fold {
+            fold: Fold::web("kinds"),
+            name: Shown::note_kept("What each kind means"),
+            parts: legend,
+        });
+    }
     if !f.unled.is_empty() {
         parts.push(Part::Line {
             runs: vec![Run {
@@ -281,7 +308,7 @@ fn summary(r: &Runner, now: i64) -> Section {
         parts.push(Part::Line {
             runs: vec![Run {
                 text: r.description.clone(),
-                tone: Tone::Dim,
+                tone: Tone::Plain,
                 href: None,
             }],
         });
@@ -372,7 +399,8 @@ fn summary_tiles(r: &Runner, now: i64) -> Part {
 fn runs(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
     let mut parts = vec![Part::Keys { keys: RUN_LOG_KEYS }];
     parts.extend(day_line(r));
-    let (shown, t) = view(&r.runs, "runs", o);
+    let (shown, mut t) = view(&r.runs, "runs", o);
+    t.drawn_as(&RUNS);
     let rows = shown
         .iter()
         .map(|j| Row {
@@ -420,7 +448,8 @@ fn runs(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
     }
 }
 
-/// Runs and failures by day, for each day with a run.
+/// Runs and failures by day, for each day with a run: the figures are body text (a day with a
+/// failure red), only the label is dim, so the line wraps as data on a phone.
 fn day_line(r: &Runner) -> Option<Part> {
     let days: Vec<Run> = r
         .days
@@ -429,7 +458,7 @@ fn day_line(r: &Runner) -> Option<Part> {
         .map(|x| {
             Run::new(
                 &format!("{} {}/{}", x.day, x.runs, x.failed),
-                if x.failed > 0 { Tone::Bad } else { Tone::Dim },
+                if x.failed > 0 { Tone::Bad } else { Tone::Plain },
             )
         })
         .collect();
@@ -1153,8 +1182,10 @@ fn verdicts(j: &Judge, now: i64) -> Part {
             Col::new("project", "project", false, 4).capped(20),
             Col::new("type", "type", false, 3).capped(20),
             Col::new("said", "said", false, 1),
-            Col::new("question", "question", false, 5).capped(40),
-            Col::new("why", "why", false, 6).flex(20),
+            Col::new("question", "question", false, 5)
+                .capped(40)
+                .clamped(20),
+            Col::new("why", "why", false, 6).clamped(20),
             Col::new("you", "you", false, 2).capped(16).named(),
         ],
         rows,
@@ -1180,7 +1211,8 @@ fn why(x: &AskVerdict) -> String {
 
 /// Intake's steps of the week, folded, and the way to every one on Log when the page holds fewer.
 fn steps_parts(steps: &[Step], o: &RunnerOpts, now: i64) -> Vec<Part> {
-    let (shown, t) = view(steps, "steps", o);
+    let (shown, mut t) = view(steps, "steps", o);
+    t.drawn_as(&STEPS);
     let (total, kept) = (t.total, shown.len());
     let rows = shown.iter().map(|s| step_row(s, now)).collect();
     let Some(table) = list(

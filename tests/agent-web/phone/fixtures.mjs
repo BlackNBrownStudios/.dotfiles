@@ -411,7 +411,7 @@ const RUNNER_COLS = [["kind", "kind"], ["who", "who", { lead: true }], ["state",
   ["for", "for"], ["doing", "doing now", { flex: true }], ["under", "under it"]];
 const fleet = { page: [{ id: "runners", parts: [
   { kind: "ctl", ctl: "runners-reload", target: "" },
-  fline("lead runs or watches the sessions; deliver ships rows; observe reports; maintain keeps the machine", "dim"),
+  ffold("kinds", "What each kind means", ["lead runs or watches the sessions", "deliver ships rows", "observe reports", "maintain keeps the machine"].map((t) => fline(t, "dim"))),
   { kind: "table", pre: "r", id: "runners", hint: "search, or kind:lead state:failed -who:shepherd", head: fhead("Runners", RUNNERS, "plain", "$48.20 in 24h"),
     view: table(RUNNERS, RUNNER_COLS.map(([k]) => k), ["all", "lead", "deliver", "observe", "learn", "maintain", "held", "failed", "working", "stalled"], { kind: ["deliver", "observe"], state: ["working", "held"] }),
     cols: fcols(RUNNER_COLS),
@@ -465,7 +465,7 @@ const extrasSection = {
     ffold("cells", "By type and level (self, repo, fleet), under the current prompt", [runnerList("uj", 8, CELL_COLS, ["all", "live", "off"],
       (i) => ({ cells: [{ v: pick(["credential_or_account", "agent_policy", "scope", "(no type)"], i) }, { v: pick(["self", "repo", "fleet"], i) }, { v: String(4 + i) }, { v: String(i) }, { v: i ? "66.7% [20.8-93.9]" : "-" }, { v: "1" }, { v: i % 2 ? "no" : "yes", tone: i % 2 ? "dim" : "ok" }, { v: String(i) }, { v: i % 3 ? "25%" : "-" }] }))]),
     fline("7d: 40% answered, 43.8% would answer, 88.9% right", "dim"),
-    runnerList("v", 200, [["when", "when", { num: true }], ["project", "project"], ["type", "type"], ["said", "said"], ["question", "question"], ["why", "why", { flex: true }], ["you", "you", { named: true }]],
+    runnerList("v", 200, [["when", "when", { num: true }], ["project", "project"], ["type", "type"], ["said", "said"], ["question", "question", { flex: 20, clamp: true }], ["why", "why", { flex: 20, clamp: true }], ["you", "you", { named: true }]],
       ["all", "answered", "would answer", "passed", "wrong"],
       (i) => ({ cells: [{ v: "10:20" }, { v: pick(PROJECTS, i) }, { v: pick(["credential_or_account", "agent_policy", "scope"], i) }, { v: pick(["answered", "passed"], i), more: [frun("a", "dim")] }, { v: `${TEXT[i % TEXT.length]}?` },
         { v: `knowledge: "${TEXT[(i + 1) % TEXT.length]}" ${TEXT[(i + 2) % TEXT.length]}`, tone: "dim" }, { v: pick(["kept", "pending"], i) }] }), { id: "runner-v" }),
@@ -476,14 +476,14 @@ function runnerPage(name, { running, runs, older, calls, conf, rules = 0, extras
   const page = [
     { id: "runner", head: fhead(name, null, "plain", "agent"), parts: [
       { kind: "keys", keys: "[ ] runner  Esc all runners" },
-      { kind: "line", runs: [{ text: shown("note", TEXT[7]), tone: "dim" }] },
+      { kind: "line", runs: [{ text: shown("note", TEXT[7]), tone: "plain" }] },
       { kind: "ctl", ctl: "runner-verbs", target: name },
       ftiles([["state", running ? "running" : "idle", running ? "b-working" : "c1", running ? ["since 06:40"] : []], ["next", "-", "c1", ["no timer, no retry"]], ["runs_14d", total, "c1", ["0 failed"]], ["calls_24h", calls, "c1", ["0 errors, $4.86"]]]),
       { kind: "line", runs: [frun("status:", "dim"), frun(ACTIVITY[0])] },
     ] },
     { id: "runs", head: fhead("Runs", total, "plain", "14 days of runs.jsonl"), parts: [
       { kind: "keys", keys: "Enter log" },
-      ...(runs ? [{ kind: "line", runs: [frun("runs/failed by day:", "dim"), ...rows(14, (i) => frun(`11-${String(2 + i).padStart(2, "0")} ${3 + i}/0`, "dim"))] },
+      ...(runs ? [{ kind: "line", runs: [frun("runs/failed by day:", "dim"), ...rows(14, (i) => frun(`11-${String(2 + i).padStart(2, "0")} ${3 + i}/0`, "plain"))] },
         runnerList("ur", runs, [["started", "started", { num: true }], ["took", "took", { num: true }], ["result", "result", { pill: true }], ["detail", "detail", { flex: true }]], ["all", "running", "waiting", "done", "failed"],
           (i) => ({ key: `agentctl|${name}|${ago(480 + i * 600)}`, cells: [{ v: "06:40" }, { v: "2m51s" }, running && !i ? { v: "running", tone: "plain" } : { v: pick(["NOOP", "WORKED"], i), tone: "ok" }, { v: `inv ${(0x35a8b1da + i).toString(16)}`, tone: "dim" }] }),
           older ? { more: shown("note", `+${older} older`) } : {})]
