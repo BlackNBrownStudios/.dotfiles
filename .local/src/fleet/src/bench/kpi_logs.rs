@@ -29,6 +29,9 @@ pub struct CloseStart<'a> {
     pub t: i64,
     pub since: i64,
     pub ten: Option<i64>,
+    /// Sentinel's fix watermark (`SENTINEL_SINCE`, 0 for none): a close before it is the fixed
+    /// red's, so neither window counts it (ar-9861).
+    pub fix: i64,
     pub look: f64,
     pub room: &'a [Value],
     pub done: &'a [Value],
@@ -191,7 +194,11 @@ pub fn close_start(c: &CloseStart) -> Value {
             }
         })
         .collect();
-    let win = |days: f64| gaps.iter().filter(move |g| g.0 > t - days * 86400.0);
+    let fix = c.fix as f64;
+    let win = |days: f64| {
+        gaps.iter()
+            .filter(move |g| g.0 > (t - days * 86400.0).max(fix))
+    };
     let week: Vec<_> = win(7.0).collect();
     let tenure_short = c.ten.unwrap_or(0) as f64 > t - 28.0 * 86400.0;
     let none = "no close left a start owed";
@@ -255,6 +262,7 @@ mod tests {
                 t,
                 since: t - 28 * 86400,
                 ten: None,
+                fix: 0,
                 look: 600.0,
                 room,
                 done: &done,
@@ -307,6 +315,7 @@ mod tests {
             t,
             since: t - 28 * 86400,
             ten: None,
+            fix: 0,
             look: 600.0,
             room: &room,
             done: &done,
@@ -320,6 +329,21 @@ mod tests {
             close_start(&c).to_json(),
             r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"held":0,"unserved":1}}"#
         );
+        // a fix merged at 10:10 leaves d alone: a and b closed before it, so neither window counts them
+        let fixed = CloseStart {
+            fix: at("2026-12-19T10:10:00"),
+            ..c
+        };
+        assert_eq!(
+            close_start(&fixed).to_json(),
+            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":1,"held":0,"unserved":1}}"#
+        );
+        // NEGATIVE CONTROL: a watermark before every close counts them all, as none does
+        let early = CloseStart {
+            fix: at("2026-12-19T09:00:00"),
+            ..c
+        };
+        assert_eq!(close_start(&early).to_json(), close_start(&c).to_json());
         let short = CloseStart {
             ten: Some(t - 86400),
             ..c
@@ -347,6 +371,7 @@ mod tests {
             t,
             since: t - 28 * 86400,
             ten: None,
+            fix: 0,
             look: 600.0,
             room,
             done,
