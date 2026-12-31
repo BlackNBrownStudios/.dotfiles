@@ -478,3 +478,29 @@ SH
     fi
   done
 }
+
+# install_apt_package swallowed apt's output, so a failed package in the fleet-agent image build
+# said "Failed to install" with no reason. It now prints apt's tail and still returns 0 (callers warn and go on).
+@test "install_apt_package prints apt's error on failure and still returns success" {
+  eval "$(sed -n '/^install_apt_package() {/,/^}/p' "$REPO_ROOT/.local/src/installation_scripts/linux/install_debian.sh")"
+  log_info() { :; }
+  log_warn() { echo "WARN $*"; }
+  dpkg-query() { return 1; }
+  sudo() { echo 'E: Unable to locate package nosuchpkg' >&2; return 100; }
+  run --separate-stderr install_apt_package nosuchpkg
+  assert_success
+  assert_output --partial 'Failed to install nosuchpkg'
+  [[ "$stderr" == *'E: Unable to locate package nosuchpkg'* ]]
+}
+
+@test "install_apt_package prints nothing extra when apt succeeds" {
+  eval "$(sed -n '/^install_apt_package() {/,/^}/p' "$REPO_ROOT/.local/src/installation_scripts/linux/install_debian.sh")"
+  log_info() { :; }
+  log_warn() { echo "WARN $*"; }
+  dpkg-query() { return 1; }
+  sudo() { echo 'Setting up pkg'; return 0; }
+  run --separate-stderr install_apt_package pkg
+  assert_success
+  assert_output ''
+  [ -z "$stderr" ]
+}
