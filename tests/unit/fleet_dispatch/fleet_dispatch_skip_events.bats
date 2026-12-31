@@ -16,6 +16,7 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   local ids id
   ids=$( {
     perl -0777 -ne 'print "$1\n" while /item_skip\(\s*pass,\s*[^,]+,\s*"([a-z-]+)"/g' .local/src/fleet/src/dispatch/*.rs
+    perl -0777 -ne 'print "$1\n" while /head_skip\(\s*pass,\s*"([a-z-]+)"/g' .local/src/fleet/src/dispatch/*.rs
     grep -hE '(item|head)_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
     grep -hoE 'item_skip "[^"]*" [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
     grep -hoE 'head_skip [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
