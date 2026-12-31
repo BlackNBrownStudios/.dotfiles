@@ -650,9 +650,9 @@ fn guard_hold(
         .or_else(|| stale_wait(ask, given, met, reason).map(|h| ("grounded", h)))
 }
 
-/// The line fleet-triage's spent ask puts before the watch's own output (`triage_watch_now`).
+/// The line fleet-triage's spent ask puts before the watch's own output (asks.rs `watch_now`).
 const WATCH_NOW: &str = "What the watch says now:";
-/// What `triage_watch_now` prints for a red whose watch has no output to quote.
+/// What asks.rs `watch_now` prints for a red whose watch has no output to quote.
 const NO_OUTPUT: &str = "(no watch output)";
 
 /// A `wait` on a triage red rests on the watch's output now, never on the owner's note of a past
