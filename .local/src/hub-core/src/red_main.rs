@@ -482,61 +482,16 @@ mod tests {
             kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
             kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
         ];
-        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-        assert_eq!(
-            held(
-                &rows,
-                "main",
-                0,
-                &set(&["docs/x.md", ".local/bin/agent-land"]),
-                "",
-                &none
-            )
-            .len(),
-            1
-        );
-        assert!(held(
-            &rows,
-            "main",
-            0,
-            &set(&["tests/unit/fleet_bench/fleet_bench_kpi.bats"]),
-            "",
-            &none
-        )
-        .is_empty());
-        assert!(held(
-            &rows,
-            "main",
-            0,
-            &set(&[".local/src/fleet-bench/fleet-bench"]),
-            "",
-            &none
-        )
-        .is_empty());
-        assert_eq!(
-            held(
-                &rows,
-                "main",
-                0,
-                &set(&[".local/src/fleet/src/lib.rs"]),
-                "",
-                &none
-            )
-            .len(),
-            1
-        );
-        assert_eq!(
-            held(
-                &rows,
-                "main",
-                0,
-                &set(&[".local/bin/fleet-benchmark"]),
-                "",
-                &none
-            )
-            .len(),
-            1
-        );
+        // the reds still held when the PR changes FILES
+        let n = |files: &[&str]| {
+            let set = files.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+            held(&rows, "main", 0, &set, "", &none).len()
+        };
+        assert_eq!(n(&["docs/x.md", ".local/bin/agent-land"]), 1);
+        assert_eq!(n(&["tests/unit/fleet_bench/fleet_bench_kpi.bats"]), 0);
+        assert_eq!(n(&[".local/src/fleet-bench/fleet-bench"]), 0);
+        assert_eq!(n(&[".local/src/fleet/src/lib.rs"]), 1);
+        assert_eq!(n(&[".local/bin/fleet-benchmark"]), 1);
         let named = Red {
             tiers: BTreeSet::new(),
             file: "pick_part3.bats".into(),
@@ -579,73 +534,97 @@ mod tests {
         assert!(!fixes(&reds(&red, "main", 0, &none)[0], fix));
     }
 
-    #[test]
-    fn a_red_whose_file_the_fix_deleted_or_renamed_clears_on_a_later_run_of_its_tier() {
-        let file = "artifact_download_action.bats";
+    const GONE_FILE: &str = "artifact_download_action.bats";
+
+    /// The reds left with a red of `GONE_FILE` in tier ui, `more` rows and `gone`.
+    fn gone_reds(more: &[Row], gone: Gone) -> usize {
         let red = [100, 200].map(|t| Row {
             tier: "ui".into(),
-            ..queue(t as u64, BASE, t, file, KPI, "failed")
+            ..queue(t as u64, BASE, t, GONE_FILE, KPI, "failed")
         });
-        // a later run of the tier that ran other files and none named `file`
-        let other = |t, tier: &str| Row {
+        reds(&[&red[..], more].concat(), "main", 0, gone).len()
+    }
+
+    /// A passing main run at `t` of a file other than `GONE_FILE` in `tier`.
+    fn other_file(t: i64, tier: &str) -> Row {
+        Row {
             tier: tier.into(),
             ..queue(6070, NEWER, t, "notes_find.bats", "x", "passed")
-        };
-        let later = [other(300, "ui")];
-        let n = |more: &[Row], gone: &dyn Fn(&str) -> BTreeSet<String>| {
-            reds(&[&red[..], more].concat(), "main", 0, gone).len()
-        };
-        let deleted =
-            gone_files("M\ttests/unit/lint.sh\nD\ttests/unit/ci/artifact_download_action.bats\n");
-        let renamed = gone_files("R087\ttests/unit/ci/artifact_download_action.bats\ttests/unit/ci/artifact_fetch.bats\n");
-        let by = |names: &BTreeSet<String>| {
-            let names = names.clone();
-            move |sha: &str| {
-                if sha == BASE {
-                    names.clone()
-                } else {
-                    BTreeSet::new()
-                }
+        }
+    }
+
+    /// The `gone` of a base that deleted or renamed, since BASE, the files `name_status` names.
+    fn gone_by(name_status: &str) -> impl Fn(&str) -> BTreeSet<String> {
+        let names = gone_files(name_status);
+        move |sha: &str| {
+            if sha == BASE {
+                names.clone()
+            } else {
+                BTreeSet::new()
             }
-        };
-        assert_eq!(n(&later, &by(&deleted)), 0, "the fix deleted the file");
-        assert_eq!(n(&later, &by(&renamed)), 0, "the fix renamed the file");
+        }
+    }
+
+    const DELETED: &str = "M\ttests/unit/lint.sh\nD\ttests/unit/ci/artifact_download_action.bats\n";
+
+    #[test]
+    fn a_red_whose_file_the_fix_deleted_or_renamed_clears_on_a_later_run_of_its_tier() {
+        let later = [other_file(300, "ui")];
         assert_eq!(
-            n(&later, &none),
+            gone_reds(&later, &gone_by(DELETED)),
+            0,
+            "the fix deleted the file"
+        );
+        let renamed =
+            "R087\ttests/unit/ci/artifact_download_action.bats\ttests/unit/ci/fetch.bats\n";
+        assert_eq!(
+            gone_reds(&later, &gone_by(renamed)),
+            0,
+            "the fix renamed the file"
+        );
+        assert_eq!(
+            gone_reds(&later, &none),
             1,
             "skipped, with no delete or rename in the fix"
         );
+        assert!(gone_files("M\ta.bats\nA\tb.bats\n").is_empty());
+    }
+
+    #[test]
+    fn a_deleted_file_stays_red_until_a_later_main_run_of_its_tier_ran_no_file_of_that_name() {
+        let deleted = gone_by(DELETED);
         assert_eq!(
-            n(&[], &by(&deleted)),
+            gone_reds(&[], &deleted),
             1,
-            "no later run shows the file gone from main"
+            "no later run shows it gone from main"
         );
+        let integ = [other_file(300, "integ")];
+        assert_eq!(gone_reds(&integ, &deleted), 1, "another tier says nothing");
+        let early = [other_file(150, "ui")];
         assert_eq!(
-            n(&[other(300, "integ")], &by(&deleted)),
+            gone_reds(&early, &deleted),
             1,
-            "another tier says nothing"
+            "an earlier run says nothing"
         );
-        let early = [other(150, "ui")];
-        assert_eq!(n(&early, &by(&deleted)), 1, "an earlier run says nothing");
-        let twin = [
-            other(300, "ui"),
-            Row {
-                tier: "ui".into(),
-                ..queue(6070, NEWER, 300, file, "y", "passed")
-            },
-        ];
+        let twin = Row {
+            tier: "ui".into(),
+            ..queue(6070, NEWER, 300, GONE_FILE, "y", "passed")
+        };
+        let twin = [other_file(300, "ui"), twin];
         assert_eq!(
-            n(&twin, &by(&deleted)),
+            gone_reds(&twin, &deleted),
             1,
             "a file of that name still ran in the tier"
         );
-        let pr_runs = later.clone().map(|r| Row {
+        let pr_run = Row {
             event: "pull_request".into(),
-            ..r
-        });
-        assert_eq!(n(&pr_runs, &by(&deleted)), 1, "a PR's own run is not main");
-        let moved = gone_files("M\ta.bats\nA\tb.bats\n");
-        assert!(moved.is_empty(), "{moved:?}");
+            ..other_file(300, "ui")
+        };
+        assert_eq!(
+            gone_reds(&[pr_run], &deleted),
+            1,
+            "a PR's own run is not main"
+        );
     }
 
     #[test]
