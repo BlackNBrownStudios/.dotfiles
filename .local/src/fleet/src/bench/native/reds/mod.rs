@@ -1,7 +1,6 @@
 //! What is red now, read natively: the watch, alert, failed-unit, runner, log and red-item rows
 //! (live.rs), the cleanup holds (hold.rs) and reds_json with the `reds`, `skills` and `landed` verbs
-//! (gather.rs). fleet-triage reads them through these store ops, each a one-line wrapper in
-//! fleet-bench's lib/core.sh:
+//! (gather.rs). fleet-triage's pass calls them in process, and `fleet-triage store` answers each as an op:
 //!
 //! - `triage-rows`: triage_rows' runner, failed-unit and watch rows, less the units `--gone` lists.
 //! - `log-lines [--read R]` and `log-rows [--read R]`: log_lines' lines and triage_log_rows' rows. With

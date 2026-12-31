@@ -260,7 +260,7 @@ BENCH_BIN=$SPLIT_BIN
 # shellcheck source=../lib/origin-repo.sh
 . "$BENCH_BIN/../lib/origin-repo.sh"   # forge_canonical, for the matrix
 # shellcheck source=../lib/board-keys.sh
-. "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys the triage retire pass (src/triage/retire.rs) closes by; board_key_rows
+. "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage's retire pass (src/triage/retire.rs) closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
 . "$BENCH_BIN/../lib/triage-routes.sh"   # triage_queues, triage_queued_rows: whether a routed red is queued
 # shellcheck source=../lib/sentinel-watch.sh

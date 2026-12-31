@@ -1054,7 +1054,7 @@ fn is_ask_row(line: &str) -> bool {
 }
 
 /// The rows fleet-triage files for a red: `check(watch)`, `check(alert)`, `fix(hold)`,
-/// `fix(logs)` and `fix(unit)` (its the triage retire pass list), or a watch `row:` titled
+/// `fix(logs)` and `fix(unit)` (its retire pass list), or a watch `row:` titled
 /// `<name> flipped red <day>, expected: ...`.
 fn is_triage_red(line: &str) -> bool {
     const RED_TYPES: &[(&str, &str)] = &[

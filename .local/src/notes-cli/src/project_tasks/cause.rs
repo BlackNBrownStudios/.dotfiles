@@ -12,8 +12,8 @@ pub(crate) const CAUSE: &str = "cause:";
 /// The marker key of the writer that filed a caused row: the one `ptask retire --origin` reads.
 pub(crate) const ORIGIN: &str = "origin:";
 
-/// The origin fleet-triage files a red's row under (`TRIAGE_WRITER` in its `lib/core.sh`).
-/// Its the triage retire pass (src/triage/retire.rs) closes the row once the red clears.
+/// The origin fleet-triage files a red's row under (`WRITER` in src/triage/mod.rs).
+/// Triage's retire pass (src/triage/retire.rs) closes the row once the red clears.
 const ORIGIN_RED: &str = "fleet-bench";
 
 /// The causes the retro files under the same origin: work to do once, no red, and its

@@ -165,7 +165,7 @@ without() { sed -i "/^$1:/d" "$M"; }
   run "$SM" validate --strict "$M"
   assert_failure
   assert_output --partial "row 'Fix tests' is not a <type>(<area>) prefix \`notes row parse\` reads"
-  # a prefix another row kind owns would be closed on that kind's signal (the triage retire pass (src/triage/retire.rs))
+  # a prefix another row kind owns would be closed on that kind's signal (retire, src/triage/retire.rs)
   sed -i 's/^row: .*/row: fix(logs)/' "$M"
   run "$SM" validate --strict "$M"
   assert_failure

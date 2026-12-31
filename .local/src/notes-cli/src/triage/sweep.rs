@@ -52,7 +52,7 @@ fn untagged_or_missed(o: &Value, missed: &[String]) -> bool {
 }
 
 /// Marks each line a session's or a `#plan` line. A key fleet-bench files a red row by is filed
-/// as written, never retitled by the model, so the triage retire pass (src/triage/retire.rs) closes the row by that title once its
+/// as written, never retitled by the model, so triage's retire pass (src/triage/retire.rs) closes the row by that title once its
 /// red clears (ar-8344).
 fn mark_lines(all: &mut [Line]) {
     let session = Ere::new(SESSION_RE);

@@ -280,20 +280,42 @@ impl<'a> Reads<'a> {
     }
 }
 
-/// Closes row `id` as recovered; whether it did.
-fn close(board: &str, scope: &str, id: &str, key: &str, t: i64) -> bool {
+/// Group 1 of `pat` in `text`.
+fn capture<'a>(pat: &str, text: &'a str) -> Option<&'a str> {
+    Ere::new(pat)
+        .captures(text)
+        .and_then(|g| g.get(1).copied().flatten())
+        .map(|(a, b)| &text[a..b])
+}
+
+/// Closes row `id` as recovered; whether it did. Open child rows filed under the red (a fault its
+/// session found) are work of their own: they move up to the red's parent (`#of/<parent>`), and with no
+/// parent the red stays open until they close (ar-12800).
+fn close(board: &str, scope: &str, id: &str, key: &str, raw: &str, t: i64) -> bool {
     let proof = format!("run:fleet-bench-triage-{}", fleet_base::clock::local_day(t));
+    let parent = capture(r" #of/([^ ]+)", raw);
     let mut args = vec!["ptask", board];
     if !scope.is_empty() {
         args.extend(["--owner", scope]);
     }
     args.extend(["done", id, "--proof", proof.as_str()]);
-    let (rc, _, err) = upsert_run::call(&args, None);
-    eprint!("{err}");
-    if rc != 0 {
-        say(WRITER, &format!("retire: could not close {key}"));
+    if let Some(p) = parent {
+        args.extend(["--children", p]);
     }
-    rc == 0
+    let (rc, _, err) = upsert_run::call(&args, None);
+    if rc == 0 {
+        return true;
+    }
+    let kids = capture(r" open child row\(s\) \((.*)\); pass --children", &err);
+    let why = match (parent, kids) {
+        (None, Some(k)) => format!(
+            "retire: {key} stays open until its child rows ({k}) close, as it has no parent row to hand them to"
+        ),
+        _ if err.is_empty() => format!("retire: could not close {key}"),
+        _ => format!("retire: could not close {key}: {}", err.trim_end()),
+    };
+    say(WRITER, &why);
+    false
 }
 
 /// The row's own key when it is one of this writer's, and a kind that closes on recovery.
@@ -370,7 +392,7 @@ pub(super) fn retire(c: &Ctx, s: &Snap) -> u32 {
         if c.dry {
             println!("retire: {key}");
             retired += 1;
-        } else if close(c.board, scope, id, &key, t) {
+        } else if close(c.board, scope, id, &key, raw, t) {
             retired += 1;
         }
     }
