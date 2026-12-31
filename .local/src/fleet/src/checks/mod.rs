@@ -20,7 +20,7 @@ pub(crate) const PROM_FALLBACK: &str = "https://prometheus.example.com";
 
 /// Each check's name, the `.local/bin` link it runs under, and its entry: the arguments after the
 /// name, and the exit code.
-pub const CHECKS: &[(&str, crate::front::Verb)] = &[
+pub const CHECKS: &[(&str, fleet_base::Verb)] = &[
     ("agent-web-exit", agent_web_exit::cli),
     ("boot-cause", boot_cause::cli),
     ("pool-test-failures", pool_failures::cli),
@@ -35,7 +35,7 @@ pub const CHECKS: &[(&str, crate::front::Verb)] = &[
 pub fn pick(
     arg0: &str,
     args: &[String],
-) -> Result<(&'static str, crate::front::Verb, usize), String> {
+) -> Result<(&'static str, fleet_base::Verb, usize), String> {
     let name = std::path::Path::new(arg0)
         .file_name()
         .and_then(|n| n.to_str())
