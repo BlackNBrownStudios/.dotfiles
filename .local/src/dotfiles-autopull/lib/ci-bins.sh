@@ -80,6 +80,10 @@ ci_download() {
   ls -1dt "$BUILD_DIR/ci"/* | tail -n +3 | while IFS= read -r old; do rm -rf "$old"; done
 }
 
+# built_key <dir> <target dir> -> the file build_crate (dotfiles-autopull) stamps the last build of <dir> in: one per member or crate, since
+# members share a target dir, so dropping one (ci_bins) leaves the others' builds current.
+built_key() { printf '%s/built-key.%s\n' "$2" "${1##*/}"; }
+
 # ci_bins <rev> <dir> <stamp> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>, and <stamp> (built_key
 # of the crate they are) gone; else 1, and CI_BINS_WHY.
 ci_bins() {
