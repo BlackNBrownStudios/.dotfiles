@@ -132,7 +132,6 @@ pub fn after_slash(s: &str) -> &str {
     s.split_once('/').map_or(s, |(_, rest)| rest)
 }
 
-/// ` (note)` after a line's main text, nothing for an empty note.
 /// The first `n` bytes of `s`, as `cut -c1-n` keeps them, ending on a whole character.
 pub fn cut_bytes(s: &str, n: usize) -> &str {
     let mut end = n.min(s.len());
@@ -142,6 +141,7 @@ pub fn cut_bytes(s: &str, n: usize) -> &str {
     &s[..end]
 }
 
+/// ` (note)` after a line's main text, nothing for an empty note.
 pub fn paren(note: &str) -> String {
     if note.is_empty() {
         String::new()
