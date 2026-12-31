@@ -11,7 +11,6 @@ use super::cli::{read_shared, QueueCall, EX_NO};
 use super::{hold, owners, story};
 use crate::machine::Machine;
 use fleet_base::call::Call;
-use fleet_base::clock;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 
