@@ -11,9 +11,6 @@
 .claude/hooks/stop-post.d/94-self-close.sh
 .config/shared-hooks/project-name.sh
 .local/bin/agentctl-docs-cleanup
-.local/bin/agentctl-inbox-plan
-.local/bin/agentctl-release-cut
-.local/bin/agentctl-wave-roll
 .local/bin/agent-hold
 .local/bin/agent-mqtt-publish
 .local/bin/agent-propose
@@ -64,7 +61,6 @@
 .local/lib/forge-pr.sh
 .local/lib/frontmatter.sh
 .local/lib/git-release.sh
-.local/lib/inbox-epics.sh
 .local/lib/lab-feed.sh
 .local/lib/machine-mode.sh
 .local/lib/md-splice.sh

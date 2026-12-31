@@ -11,7 +11,7 @@
 
 use super::op::Ops;
 use super::sys::{self, TOOL};
-use crate::planlinks::{self, epoch, Commands, Feeds, Plans};
+use crate::planlinks::{self, epoch_field as epoch, Commands, Feeds, Plans};
 use crate::queue::{addrun::EX_FINISHED, admit::EX_HELD};
 use agent_core::names::basename;
 use fleet_base::call::{emit, say};

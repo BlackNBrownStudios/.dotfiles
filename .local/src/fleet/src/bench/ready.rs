@@ -262,10 +262,7 @@ mod tests {
         let s = Scratch::new("ready-written");
         let f = s.0.join("row-state.json");
         write(&f, "{}");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
+        let now = agent_core::now();
         assert!(written_within(&f, now, 6600));
         assert!(!written_within(&f, now + 6600, 6600));
         assert!(!written_within(&s.0.join("none"), now, 6600));

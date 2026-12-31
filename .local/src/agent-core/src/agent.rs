@@ -143,59 +143,11 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
             continue;
         }
 
-        let jsonl_path = session::jsonl_path(&sess.session_id, &sess.cwd);
-        // Claude's pane title (the live session title) wins over the JSONL "say:" text filled in
-        // below; the row glyph already conveys status.
-        let summary = names::strip_title_glyph(&pane.title);
-
-        let project = project_map::project_for_path(&pane.current_path);
-        let repo_full = names::basename(&pane.current_path).to_string();
-        let short_target = names::short_target(&pane.session, &pane.window_index);
-
-        agents.push(Agent {
-            glyph: session::glyph(&sess.status),
-            target,
-            short_target,
-            project,
-            repo_full,
-            summary,
-            jsonl: jsonl_path.exists().then_some(jsonl_path),
-            tags: pane.tags.clone(),
-            stage: pane.stage.clone(),
-            labels: pane.labels.clone(),
-            dispatched: pane.dispatched,
-            pane: format!("{}/{}", pane.server, pane.pane_id),
-            session_id: sess.session_id.clone(),
-            cwd: sess.cwd.clone(),
-            status: sess.status.clone(),
-            mode: transcript::Mode::Other,
-            plan_slug: String::new(),
-            ask: asking.get(&sess.session_id).cloned(),
-            started_at: sess.started_at.map(|ms| ms / 1000),
-            server: pane.server.clone(),
-            tmux_session: pane.session.clone(),
-            window_id: pane.window_id.clone(),
-            pid: cpid,
-            attached: pane.attached,
-            account: account::of_pid(&proc_root, cpid, &home, &accounts),
-            parked: false,
-            harness: "",
-            rollout: None,
-            last_active: None,
-            // Its transcript dates a Claude, never the pane (a sibling split, or a redraw).
-            activity: 0,
-        });
+        let account = account::of_pid(&proc_root, cpid, &home, &accounts);
+        let ask = asking.get(&sess.session_id).cloned();
+        agents.push(claude_agent(&pane, target, cpid, sess, ask, account));
     }
-    // Side by side (par_map); each row streams its transcript, keeping only what it reads.
-    let infos = par_map(&agents, |a| a.jsonl.as_deref().map(transcript::row_info));
-    for (a, info) in agents.iter_mut().zip(infos) {
-        let Some(info) = info else { continue };
-        if a.summary.is_empty() {
-            a.summary = info.summary;
-        }
-        a.mode = info.mode;
-        a.plan_slug = info.plan_slug;
-    }
+    fill_from_transcripts(&mut agents);
     // After every Claude pane, so a window with a Claude in one split stays that Claude's row.
     let now = crate::now_secs();
     for (pane, target, xpid, harness) in others {
@@ -207,6 +159,74 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
         }
     }
     (agents, gaps)
+}
+
+/// The row for a window's Claude pane `pane` (its Claude process `cpid`, session `sess`), before
+/// its transcript is read.
+fn claude_agent(
+    pane: &tmux::Pane,
+    target: String,
+    cpid: u32,
+    sess: &session::Session,
+    ask: Option<String>,
+    account: String,
+) -> Agent {
+    let jsonl_path = session::jsonl_path(&sess.session_id, &sess.cwd);
+    // Claude's pane title (the live session title) wins over the JSONL "say:" text filled in
+    // by `fill_from_transcripts`; the row glyph already conveys status.
+    let summary = names::strip_title_glyph(&pane.title);
+
+    let project = project_map::project_for_path(&pane.current_path);
+    let repo_full = names::basename(&pane.current_path).to_string();
+    let short_target = names::short_target(&pane.session, &pane.window_index);
+
+    Agent {
+        glyph: session::glyph(&sess.status),
+        target,
+        short_target,
+        project,
+        repo_full,
+        summary,
+        jsonl: jsonl_path.exists().then_some(jsonl_path),
+        tags: pane.tags.clone(),
+        stage: pane.stage.clone(),
+        labels: pane.labels.clone(),
+        dispatched: pane.dispatched,
+        pane: format!("{}/{}", pane.server, pane.pane_id),
+        session_id: sess.session_id.clone(),
+        cwd: sess.cwd.clone(),
+        status: sess.status.clone(),
+        mode: transcript::Mode::Other,
+        plan_slug: String::new(),
+        ask,
+        started_at: sess.started_at.map(|ms| ms / 1000),
+        server: pane.server.clone(),
+        tmux_session: pane.session.clone(),
+        window_id: pane.window_id.clone(),
+        pid: cpid,
+        attached: pane.attached,
+        account,
+        parked: false,
+        harness: "",
+        rollout: None,
+        last_active: None,
+        // Its transcript dates a Claude, never the pane (a sibling split, or a redraw).
+        activity: 0,
+    }
+}
+
+/// Side by side (par_map), each row streams its transcript, keeping only what it reads: the
+/// summary when the pane title gave none, the mode and the plan.
+fn fill_from_transcripts(agents: &mut [Agent]) {
+    let infos = par_map(agents, |a| a.jsonl.as_deref().map(transcript::row_info));
+    for (a, info) in agents.iter_mut().zip(infos) {
+        let Some(info) = info else { continue };
+        if a.summary.is_empty() {
+            a.summary = info.summary;
+        }
+        a.mode = info.mode;
+        a.plan_slug = info.plan_slug;
+    }
 }
 
 /// A row for a run on another harness in `pane` (`xpid` its `harness` process), so the fleet's views
