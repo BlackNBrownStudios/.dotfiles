@@ -380,7 +380,7 @@ fn match_len(actual: &str, j: &WfJob) -> usize {
 fn state_of(j: &Job) -> &'static str {
     match j.result.as_deref() {
         Some("success") => "green",
-        Some("failure" | "timed_out" | "startup_failure") => "red",
+        Some(c) if agent_core::ci::failed(c) => "red",
         Some(_) => "other",
         None => match j.status.as_deref() {
             Some("in_progress") => "running",
@@ -395,7 +395,7 @@ fn stage_job(j: &Job) -> StageJob {
     let step = j
         .steps
         .iter()
-        .find(|s| matches!(s.result.as_deref(), Some("failure" | "timed_out")))
+        .find(|s| s.result.as_deref().is_some_and(agent_core::ci::failed))
         .map(|s| s.step.clone())
         .unwrap_or_default();
     StageJob {

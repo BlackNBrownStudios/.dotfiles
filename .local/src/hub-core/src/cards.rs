@@ -19,12 +19,14 @@ mod ci_unread;
 mod flow_card;
 mod health;
 mod need_card;
+mod provider_card;
 mod trader_card;
-pub use bar_card::{bar, with_bar};
+pub use bar_card::{bar, strip, with_bar};
 pub use flow_card::{flow, inbox};
 pub use health::health;
 use health::with_fleet;
 pub use need_card::needs;
+pub use provider_card::providers;
 pub use trader_card::trader;
 
 /// How many "where to look first" rows a card shows; the rest are on its tab.
@@ -222,7 +224,7 @@ fn opens(id: &str) -> &str {
         // A red nightly is CI's, on the ops site, like the CI card.
         "red" => "ci",
         "done" | "queue" | "inbox" => "flow",
-        "health" => "infra",
+        "health" | "providers" => "infra",
         // The paper accounts have no tab of their own: the widget's tap opens the Overview's Agents
         // section (`agents` is a retired name that lands there, `layout::section`).
         "trader" | "bar" => "agents",
@@ -984,7 +986,7 @@ pub fn releases(r: &crate::releases::Releases) -> Card {
     }
     c.big = Shown::note(&r.apps.len().to_string());
     c.unit = "apps tracked".into();
-    c.counted = Shown::note(&format!("release-state show: {}", r.summary.full()));
+    c.counted = Shown::note(&format!("release-state show: {}", r.says()));
     if !r.errors.is_empty() {
         c.error = Some(Shown::note(&crate::display::Shown::joined(&r.errors, "; ")));
     }
@@ -1010,7 +1012,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
     let n = |st: JobState| s.rows.iter().filter(|r| r.state == st).count();
     let (failing, stale, never) = (n(JobState::Failing), n(JobState::Stale), n(JobState::Never));
     // A row with no purpose is the tab's lint, not a fault: it joins no level here (its count is in
-    // the summary `counted` says).
+    // the line `counted` says).
     let look = stale + never;
     let mut c = Card::new("schedules", "Schedules", "")
         .bar(s.rows.len() - failing - look, look, failing)
@@ -1019,7 +1021,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         .part("Never ran", never, lvl(never, Level::Warn));
     c.big = Shown::note(&s.rows.len().to_string());
     c.unit = "scheduled things".into();
-    c.counted = Shown::note(s.summary.full());
+    c.counted = Shown::note(&s.says());
     // The fleet-bench red is Alerts' fact (dashboards rule 2): here it is a count that opens
     // Alerts, never the card's error line.
     let (reds, own): (Vec<&Shown>, Vec<&Shown>) = s
@@ -1244,6 +1246,7 @@ pub struct Reads<'a> {
     pub pipeline: Option<&'a Result<Option<crate::pipeline::Pipeline>, String>>,
     pub alerts: Got<'a, crate::alerts::Alerts>,
     pub infra: Got<'a, crate::infra::Infra>,
+    pub providers: Got<'a, crate::providers::Providers>,
     /// Whether the fleet is on (`fleet_switch`), the Health card's Fleet part; None leaves it out.
     pub fleet: Option<&'a crate::fleet_switch::FleetSwitch>,
     pub costs: Got<'a, crate::costs::Costs>,
@@ -1290,6 +1293,7 @@ pub const ORDER: &[&str] = &[
     "needs",
     "red",
     "health",
+    "providers",
     "flow",
     "inbox",
     "board",
@@ -1314,6 +1318,7 @@ pub const SECTION: &[(&str, &str)] = &[
     ("needs", "work"),
     ("red", "ops"),
     ("health", "ops"),
+    ("providers", "ops"),
     ("flow", "agents"),
     ("board", "work"),
     ("queue", "agents"),
@@ -1444,6 +1449,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.infra, "health", "Health", |i| {
             with_fleet(health(i), r.fleet)
         }),
+        one(r.providers, "providers", "Providers", providers),
         match r.rail {
             None => Card::reading("flow", "Flow"),
             Some(rail) => flow(rail, r.needs),
