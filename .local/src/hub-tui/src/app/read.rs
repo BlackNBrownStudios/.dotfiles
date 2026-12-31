@@ -881,6 +881,8 @@ impl App {
             std::thread::spawn(move || {
                 let stages = hub_core::stage_switch::Stages::read();
                 let _ = tx.send(Msg::Stages(Box::new(stages)));
+                let merges = hub_core::flow::merge_queue::Queues::read();
+                let _ = tx.send(Msg::Merges(merges));
                 let _ = tx.send(Msg::Pipeline(hub_core::pipeline::read()));
             });
         }
@@ -1254,7 +1256,7 @@ impl App {
     }
 
     /// The card `hub tab projects <q>` would open, resolved over scratch views: the real open
-    /// waits for the queue, which orders the cards and lists the sprint windows (ar-1140).
+    /// waits for the queue, which orders the cards and lists the sprint windows.
     pub fn card_for(&self, q: &str) -> Option<(String, String)> {
         let cards = self.cards().cards;
         let (mut pv, mut tv) = (ProjView::default(), TaskView::default());

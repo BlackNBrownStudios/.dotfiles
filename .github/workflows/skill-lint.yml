@@ -20,12 +20,21 @@ on:
         description: "true for a repo that tracks no skills on purpose; it fails on finding none otherwise"
         type: boolean
         default: false
+      fronts:
+        description: >-
+          where the skill-drift binary comes from. registry (the default): the LAN registry fleet-bin fills,
+          keyed on the public checkout, so the caller passes `secrets: inherit` (CI_REGISTRY_PASSWORD, with
+          the var CI_REGISTRY) and a runner that reaches it. artifact: this run's fleet-bin artifact, for
+          tests.yml here, whose skills job needs queue-bin. build: a cold dev build on the runner, for a
+          GitHub-hosted caller that reaches no LAN registry and holds no registry secret (game-engine).
+        type: string
+        default: registry
       runs-on:
         description: >-
           one runner label, a JSON string such as this repo's LINUX_RUNNER_LIGHT, or a JSON label list such as a Unity repo's.
           Any slot may take it, a warm Unity one too: on a self-hosted runner the first step
           sets that tree's untracked state aside (home-config roles/ci-host, ci-fresh-workspace). The private repo
-          passes ["self-hosted","light"], its ARC scale set arc-repo-dotfiles-private, since GitHub bills hosted minutes there.
+          passes ["self-hosted","light","linux-amd64"], its ARC scale set arc-repo-dotfiles-private, since GitHub bills hosted minutes there; linux-amd64 because the registry skill-drift build is x86_64 (tests/registry-runner.bats there).
         type: string
         default: ubuntu-24.04
 
@@ -42,7 +51,9 @@ jobs:
   skills:
     name: skill lint
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
-    timeout-minutes: 5
+    # build adds a cold dev build of skill-drift. measured: 73 s at 4 jobs plus a 4 s crate fetch on hp-victus
+    # (2026-12-30, at 167651ff); a hosted 4-vCPU runner is slower and pulls the rust image first, so 10.
+    timeout-minutes: ${{ inputs.fronts == 'build' && 10 || 5 }}
     steps:
       # Before the sparse checkout: on a Unity slot it sets the warm tree's untracked state aside and the
       # job hook puts it back. GitHub-hosted runners start empty and have no such script.
@@ -69,6 +80,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.claude/
+            /.github/actions/
             /tests/skill-lint.baseline
             /.config/shared-hooks/project-map.json
       - name: Say the first checkout failed
@@ -84,14 +96,14 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.claude/
+            /.github/actions/
             /tests/skill-lint.baseline
             /.config/shared-hooks/project-map.json
       # The linter comes from the public repo: its own commit when that repo is the caller,
       # so a PR is tested with the linter it changes, and main for everyone else. .claude/hooks
       # holds hand_methods.py, which owns what a valid metadata.replaces row is (BADMETA), and
       # .local/src/docs the systems.md registry metadata.system is checked against (SYSTEM), and
-      # .local/lib the dotfiles-repos.sh that skill-drift sources for PUB and PRIV, and
-      # .local/src/skill-drift its own function libs.
+      # .github/actions the fleet-bin action that fetches the skill-drift binary.
       # The caller's project map, when it has one (the private repo), adds the own system ids.
       # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -103,8 +115,47 @@ jobs:
             .local/bin
             .claude/hooks
             .local/src/docs
-            .local/lib
-            .local/src/skill-drift
+            .github/actions
+      # skill-drift is a Rust front: .local/bin/skill-drift links to .local/src/target/release, where
+      # these put the binary. On a self-hosted runner it comes prebuilt: from this run's queue-bin (the
+      # caller's root checkout is this repo, so its .github/actions has queue-bin), or from the LAN registry
+      # keyed on the public checkout's HEAD (fleet-bin.sh, ar-9054). A hosted runner builds it (build).
+      - name: skill-drift (this run's queue-bin build)
+        if: inputs.fronts == 'artifact'
+        uses: ./.github/actions/queue-bin
+        with:
+          path: .skill-lint/.local/src/target/release
+      - name: skill-drift (prebuilt, from the LAN registry)
+        if: inputs.fronts == 'registry'
+        uses: ./.skill-lint/.github/actions/fleet-bin
+        with:
+          path: .skill-lint
+          fronts: skill-drift
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # fleet's build reads files across the tree (build.rs, include_str!), so the sparse checkout is lifted
+      # whole rather than listing them. The dev profile: a release build of the fleet lib is several times longer.
+      # The toolchain is the official rust image at tests/rust-toolchain, run in docker, so the runner itself
+      # installs nothing (ci_gate.bats). Its gcc covers the cc crate, the build's one native dependency. bookworm
+      # (glibc 2.36): the binary runs on the host, so the image is no newer than ubuntu-24.04 (glibc 2.39).
+      - name: skill-drift (built in the rust image)
+        if: inputs.fronts == 'build'
+        working-directory: .skill-lint
+        run: |
+          git sparse-checkout disable
+          toolchain=$(cat tests/rust-toolchain)
+          docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/tmp/cargo -e CARGO_INCREMENTAL=0 \
+            -v "$PWD:/src" -w /src "rust:$toolchain-bookworm" \
+            cargo build --locked --manifest-path .local/src/fleet/Cargo.toml --bin skill-drift
+          mkdir -p .local/src/target/release
+          cp .local/src/target/debug/skill-drift .local/src/target/release/skill-drift
+      - name: Say an unknown fronts value
+        if: inputs.fronts != 'registry' && inputs.fronts != 'artifact' && inputs.fronts != 'build'
+        env:
+          FRONTS: ${{ inputs.fronts }}
+        run: |
+          echo "::error::skill-lint: fronts '$FRONTS' is none of registry, artifact, build"
+          exit 1
       # Exits 2 if it finds nothing at all, so a path change that silently empties the
       # input list fails the job instead of reporting success. allow-empty is the one exception.
       - name: Lint skills, commands and agents

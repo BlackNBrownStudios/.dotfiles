@@ -8,7 +8,7 @@ set -euo pipefail
 
 path=$(jq -r '.worktree_path' <<<"$(cat)")
 [ -d "$path" ] || exit 0
-wt="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/src/tmux/worktree.sh"
+wt="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/bin/wt"
 [ -x "$wt" ] || {
   echo "worktree-remove: no wt beside $0 ($wt)" >&2
   exit 1

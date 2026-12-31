@@ -1,11 +1,9 @@
 //! A board row's text as every tool reads it: the tag walker, the row's owner and the epic test,
 //! each defined once. notes-cli writes rows with them and reads its sheets through them; fleet
 //! reads a row's owner here and an epic from the board feed's `type` here, so the writer and its
-//! readers never disagree about who does a row or what is an epic (plan
-//! we-have-seriuos-isesu-woolly-ripple P9, ar-12399).
+//! readers never disagree about who does a row or what is an epic.
 
-/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row
-/// (plan ar-7683).
+/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row.
 pub const OWNER: &str = "owner/";
 
 /// The row type of an epic, as the board feed's `type` carries it and a row's text opens with
@@ -100,8 +98,8 @@ pub fn scan_start(line: &str) -> usize {
 /// of them would put the third quietly out of step.
 ///
 /// A backtick opens a code span only when another one closes it later on the line; an unpaired
-/// one is a literal character. Read as an open span, it hid every tag after it: ar-3263's title
-/// had one, so its `#urgent` and `#low` went past the one-priority writer and the doctor.
+/// one is a literal character. Read as an open span, it hid every tag after it: a title
+/// with one had its `#urgent` and `#low` go past the one-priority writer and the doctor.
 /// Backticks pair left to right, as in CommonMark, so with an odd count the last one is the
 /// literal.
 pub fn for_each_tag(line: &str, mut f: impl FnMut(usize, usize, usize, usize)) {

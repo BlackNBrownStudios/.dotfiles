@@ -103,7 +103,7 @@ pub(super) fn candidates(content: &str, text: &str) -> Vec<(usize, String)> {
 /// `<bin> <args>` run once: its exit code and stdout when the code is one of `ok`, else why not
 /// (the last line of its stderr, or why it could not start). Every question notes asks agent-queue.
 pub(super) fn ask_queue(bin: &str, args: &[String], ok: &[i32]) -> Result<(i32, String)> {
-    let out = std::process::Command::new(bin).args(args).output()?;
+    let out = fleet_base::output(std::process::Command::new(bin).args(args))?;
     match out.status.code().filter(|c| ok.contains(c)) {
         Some(c) => Ok((c, String::from_utf8_lossy(&out.stdout).into_owned())),
         None => {

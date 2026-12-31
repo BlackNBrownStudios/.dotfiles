@@ -33,7 +33,7 @@ pub fn queue_items(cache: &Cache, now: i64) -> Result<Vec<Value>, String> {
 /// keeps for the cap: a fix that merged before the owner retook the covers is the owner's, one that
 /// merged after still counts (ar-9156).
 fn quarantined(now: i64) -> Vec<String> {
-    let Some(dir) = live::quarantine_dir() else {
+    let Some(dir) = crate::bench::watch::quarantine_dir() else {
         return Vec::new();
     };
     let state = super::set("TRIAGE_WATCH_STATE");

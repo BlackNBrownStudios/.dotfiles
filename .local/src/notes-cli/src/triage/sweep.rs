@@ -565,10 +565,11 @@ impl Pass {
             self.say("notes ingest page failed");
         }
         // A row waits for its plan: the planner runs as its own unit, so intake never waits on it.
-        let _ = Command::new(NOTES)
-            .args(["inbox-plan", "--kick"])
-            .stdout(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            Command::new(NOTES)
+                .args(["inbox-plan", "--kick"])
+                .stdout(Stdio::null()),
+        );
         let handled =
             self.filed + self.routed + self.answered + self.asked + self.dropped + self.improved;
         if rc == fleet_base::EX_TEMPFAIL {
@@ -609,12 +610,13 @@ impl Pass {
 
     /// `agentctl report --name inbox-triage <fields>`, a best effort.
     pub(super) fn agentctl_report(&self, fields: &[&str]) {
-        let _ = Command::new("agentctl")
-            .args(["report", "--name", NAME])
-            .args(fields)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            Command::new("agentctl")
+                .args(["report", "--name", NAME])
+                .args(fields)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
     }
 
     /// `--answer <id>`: the human's answer to a which-project ask (ask-resume runs this, no model).

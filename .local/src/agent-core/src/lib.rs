@@ -9,7 +9,7 @@
 //! logger and SIGPIPE reset the one-shot CLIs share, and (feature `md`) [`md`], the board row and
 //! task-line grammar notes-cli writes and fleet reads. Its verbs a bash tool calls (the live
 //! sessions, a transcript, the state document's freshness) are the fleet crate's `agent-core` bin.
-// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
 
 pub mod account;

@@ -569,18 +569,42 @@ projmap() {
   assert_success
 }
 
-@test "project refuses an unknown name, another spelling of a project, a comment key and an empty value" {
+@test "strict project validation refuses an unknown name, another spelling and a comment key" {
   projmap
   for p in dotfils waybar _comment_lab; do
     base; echo "project: $p" >> "$M"
-    run "$SM" validate "$M"
+    run "$SM" validate --strict "$M"
     assert_failure
     assert_output --partial "project '$p' is not a canonical project"
   done
+}
+
+@test "an empty project is a manifest fault at runtime" {
   base; echo 'project:' >> "$M"
   run "$SM" validate "$M"
   assert_failure
   assert_output --partial 'project is empty'
+}
+
+@test "a project missing from a replaced map is unreadable at runtime (ar-12884)" {
+  projmap; base; echo 'project: dotfiles' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
+  printf '%s' '{"paths":{"/playground":"unity-core-playground"},"trackers":{}}' > "$AGENT_QUEUE_PROJECT_MAP"
+  run "$SM" validate "$M"
+  assert_failure 3
+  assert_output --partial 'unreadable:'
+  assert_output --partial "project 'dotfiles'"
+  refute_output --partial 'invalid:'
+}
+
+@test "a manifest fault still wins over an unreadable project registry" {
+  projmap; base
+  printf 'project: missing\nseverity: medium\n' >> "$M"
+  sed -i '/^severity: high$/d' "$M"
+  run "$SM" validate "$M"
+  assert_failure 1
+  assert_output --partial 'invalid: severity'
 }
 
 @test "project is not checked on a host with no project map, and an unreadable map fails" {
