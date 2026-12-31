@@ -234,12 +234,6 @@ impl Row for Schedule {
         (JobState::Off.word(), JobState::Off.means()),
         (JobState::Ok.word(), JobState::Ok.means()),
     ];
-    const TONES: &'static [(&'static str, Level)] = &[
-        (JobState::Failing.word(), JobState::Failing.level()),
-        (JobState::Stale.word(), JobState::Stale.level()),
-        (JobState::Never.word(), JobState::Never.level()),
-        (JobState::Ok.word(), JobState::Ok.level()),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -291,6 +285,11 @@ impl Row for Schedule {
         ]
         .join("\n")
         .to_lowercase()
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        let s = self.state;
+        (s != JobState::Off && s.word() == chip).then_some(s.level())
     }
 }
 
