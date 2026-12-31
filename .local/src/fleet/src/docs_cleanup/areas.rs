@@ -207,26 +207,28 @@ fn outboxed(board: &fleet_base::json::Value, slug: &str, filed: i64, a: &str) ->
             return Sent::Filed(row, kept);
         }
     }
-    let day = fleet_base::clock::local_day(filed);
-    let closed = |r: &Value| r.at("closed").as_str().is_some_and(|c| c >= day.as_str());
-    if list("done").iter().filter(names).any(closed) {
-        return Sent::Closed;
-    }
+    // A line still waiting wins over a closed row: that row may be an earlier pass of the area
+    // that closed the day this one was sent.
     let lines = board
         .at("inbox")
         .get("lines")
         .map(Value::items)
         .unwrap_or_default();
-    if !lines.iter().any(|l| names(&l)) {
-        return Sent::Gone;
+    if lines.iter().any(|l| names(&l)) {
+        let row = Row {
+            board: OUTBOX_LINE.into(),
+            id: slug.into(),
+            filed,
+            state: "open".into(),
+        };
+        return Sent::Waiting(row, format!("{OUTBOX_LINE}\t{slug}\t{filed}\t{a}"));
     }
-    let row = Row {
-        board: OUTBOX_LINE.into(),
-        id: slug.into(),
-        filed,
-        state: "open".into(),
-    };
-    Sent::Waiting(row, format!("{OUTBOX_LINE}\t{slug}\t{filed}\t{a}"))
+    let day = fleet_base::clock::local_day(filed);
+    let closed = |r: &Value| r.at("closed").as_str().is_some_and(|c| c >= day.as_str());
+    match list("done").iter().filter(names).any(closed) {
+        true => Sent::Closed,
+        false => Sent::Gone,
+    }
 }
 
 /// The words every pass's title starts with, which name its area: the row inbox-triage files from
@@ -559,6 +561,14 @@ mod tests {
         assert!(matches!(
             outboxed(&closed("2026-12-01"), SLUG, sent, "docs"),
             Sent::Gone
+        ));
+        // An earlier pass closed that day, and this one still waits in the inbox: waiting.
+        let both = feed(
+            r#"{"rows":[],"done":[{"text":"Docs-cleanup area docs: run it","closed":"2026-12-20"}],"inbox":{"lines":[{"text":"Docs-cleanup area docs: run it"}]}}"#,
+        );
+        assert!(matches!(
+            outboxed(&both, SLUG, sent, "docs"),
+            Sent::Waiting(..)
         ));
     }
 }
