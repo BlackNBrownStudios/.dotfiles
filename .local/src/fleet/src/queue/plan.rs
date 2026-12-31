@@ -98,6 +98,18 @@ impl Label {
             .filter(|l| l.n != u64::MAX)
     }
 
+    /// The bytes of the label `s` starts with, 0 with none.
+    pub fn len_at_start(s: &str) -> usize {
+        label_at(s.as_bytes(), 0).map_or(0, |(e, _)| e)
+    }
+
+    /// The labels of a brief's `2 and 3b`, None when one is no label.
+    pub fn joined(s: &str) -> Option<Vec<&str>> {
+        s.split(" and ")
+            .map(|x| Label::parse(x).map(|_| x))
+            .collect()
+    }
+
     /// The label as plan_phase_list writes its `n`: a number, or a sub-phase's string.
     fn to_value(self) -> Value {
         match self.sub {

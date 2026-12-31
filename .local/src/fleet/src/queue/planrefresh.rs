@@ -260,6 +260,22 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_phase_follows_its_line_too() {
+        let s = Scratch::new("planrefresh-sub");
+        let (planf, _) = world(&s, LONG, "the 12 functions", "open");
+        let relabel = |t: &str| t.replace("P1 ", "P1b ").replace("Phase 1 ", "Phase 1b ");
+        let text = std::fs::read_to_string(&planf).unwrap();
+        let (_, board) = world(&s, LONG, "the 12 functions", "open");
+        std::fs::write(&planf, relabel(&text)).unwrap();
+        let board = fleet_base::json::parse(&relabel(&board.to_json())).unwrap();
+        assert_eq!(plans_named(&board), BTreeSet::from([planf.clone()]));
+        let n = Fake::new(&[("edit", 0, "")]);
+        assert_eq!(pass(&n, &planf, &board, false).changed, 1);
+        assert!(n.saw("Phase 1b of the plan"), "{:?}", n.calls);
+        assert!(!n.saw("12 functions"), "{:?}", n.calls);
+    }
+
+    #[test]
     fn a_refused_edit_is_counted() {
         let s = Scratch::new("planrefresh-refused");
         let (planf, board) = world(&s, LONG, "the 12 functions", "open");
