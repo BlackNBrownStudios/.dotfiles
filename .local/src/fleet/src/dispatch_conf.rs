@@ -1,6 +1,6 @@
 //! The dispatch tuning a native verb reads, as the bash entry's `dispatch_conf_load` sets it: a
 //! `DISPATCH_*` value from the environment, else its live `dispatch.*` setting, else the first bare
-//! `KEY=value` line of fleet-dispatch.conf (.local/lib/dispatch-conf.sh holds the bash side). A key
+//! `KEY=value` line of fleet-dispatch.conf. A key
 //! the code needs and none of them sets is a refusal that names the conf, exit 78, never a default:
 //! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench and
 //! agent-queue's settle-after read both too.
