@@ -8,11 +8,11 @@
 //! P270's (promote.rs).
 
 use super::reads;
-use crate::call::say;
 use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
 use crate::stage_hold::{hold_bin, stage_held, stage_line, stages};
+use fleet_base::call::say;
 use std::path::PathBuf;
 
 pub const VERBS: &[(&str, Verb)] = &[
@@ -79,7 +79,7 @@ pub fn verdicts() -> Result<Vec<String>, i32> {
 /// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
 /// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
 pub fn bash_entry() -> Result<PathBuf, String> {
-    let exe = crate::front::own_path().map_err(|e| e.to_string())?;
+    let exe = fleet_base::checkout::own_path().map_err(|e| e.to_string())?;
     Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
 }
 
@@ -95,7 +95,7 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
-    let cut = Some((crate::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
+    let cut = Some((fleet_base::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
     super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
@@ -106,7 +106,7 @@ fn lines(r: Result<Vec<String>, i32>) -> i32 {
     match r {
         Ok(l) => {
             if !l.is_empty() {
-                crate::call::emit(l.join("\n"));
+                fleet_base::call::emit(l.join("\n"));
             }
             0
         }
@@ -157,7 +157,7 @@ pub(super) fn judge_files() -> Result<(PathBuf, PathBuf), i32> {
         .unwrap_or_default();
     let doc = match path_set(&c, "DISPATCH_CAPABILITIES_DOC") {
         Some(d) => PathBuf::from(d),
-        None => crate::front::local()
+        None => fleet_base::checkout::local()
             .map_err(|e| {
                 say("fleet-dispatch", &e);
                 EX_CONFIG
@@ -203,7 +203,7 @@ pub fn stopped_line(json: bool) -> Option<String> {
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
     crate::stopped_line::stopped(
         held.as_deref(),
-        crate::clock::now(),
+        fleet_base::clock::now(),
         DISPATCH_STARVED_MIN,
         json,
     )

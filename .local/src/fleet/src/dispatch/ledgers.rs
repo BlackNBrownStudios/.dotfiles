@@ -73,14 +73,14 @@ pub(super) fn mark_file(path: &Path, project: &str, short: &str) -> bool {
     let text = std::fs::read(path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    let Some(next) = shorts_mark(&text, project, short, crate::clock::now()) else {
+    let Some(next) = shorts_mark(&text, project, short, fleet_base::clock::now()) else {
         return false;
     };
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Err(e) = agent_core::files::replace(path, &next) {
-        crate::call::say("fleet-dispatch", &format!("{}: {e}", path.display()));
+        fleet_base::call::say("fleet-dispatch", &format!("{}: {e}", path.display()));
     }
     true
 }
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_shortfall_file_is_stamped_through_a_missing_directory_and_pruned() {
-        let s = crate::test_util::Scratch::new("shorts-file");
+        let s = fleet_base::test_util::Scratch::new("shorts-file");
         let f = s.0.join("a").join("floor-shorts.tsv");
         assert!(mark_file(&f, "alpha", "2"));
         assert!(mark_file(&f, "beta", "1"));

@@ -24,10 +24,10 @@ use super::routing::{agent, Pass, Router};
 use super::stack::{own_repo_stack, stack_dir};
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
-use crate::call::{emit, say, Call};
-use crate::json::{self, Value};
 use crate::queue::hold::has_word;
 use agent_core::fmt::noun;
+use fleet_base::call::{emit, say, Call};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -656,6 +656,30 @@ pub(super) mod tests {
         assert_eq!(stacked(true), Some("claude".into()));
         // NEGATIVE CONTROL: another repo's PR, or one it cannot tell, keeps it on this machine.
         assert_eq!(stacked(false), None);
+    }
+
+    #[test]
+    fn a_stacked_validate_starts_on_a_worker_when_this_machine_has_no_slot() {
+        // 2026-12-30: two ready reviews waited on the lease holder at load 5 (ar-12596). The
+        // worker's worktree is cut from the PR head: stack_base reads it, wt new --host forwards it
+        // as --base (tests/integ/worktree.bats, ar-11821).
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let mut p = placer(r#"{"stacked_on":"validate-x=o/r#1"}"#);
+        p.dir = dir.into();
+        for row in p.t.roster.iter_mut() {
+            row.put("repos", Value::Arr(vec![Value::Str(dir.into())]));
+        }
+        p.t.set("slot_full", ".", &format!("{dir}\n"));
+        p.t.set("room", "w2", "0 0 0 - its memory");
+        let agent = p.host_agent();
+        assert_eq!(agent.as_deref(), Some("claude"));
+        assert_eq!(p.place(agent.as_deref(), false).as_deref(), Some("w1"));
+        // NEGATIVE CONTROL: a stack on another repo's PR has this machine alone as taker, so its
+        // full slot holds it.
+        p.own_repo = Box::new(|_, _, _| false);
+        assert_eq!(p.host_agent(), None);
+        assert_eq!(p.takers(None, false), ["here"]);
+        assert_eq!(p.place(None, false), None);
     }
 
     #[test]

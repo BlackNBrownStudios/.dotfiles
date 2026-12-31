@@ -3,7 +3,7 @@
 //! the sources and one build of the verdicts; a null window's reason is in the KPI's `why`.
 
 use super::score::{keep, least, map, pct, tern, Build, RUNNERS};
-use crate::json::{num, Value};
+use fleet_base::json::{num, Value};
 
 /// judge_precision counts only rules with this many scored answers, and a false-defer percent only
 /// lanes with this many scored defers: below it one miss swings 10+ points.
@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn an_unread_source_leads_only_the_reasons_it_can_be_behind() {
-        let peers = crate::json::parse(r#"{"read":[],"unread":{"box-b":"x"}}"#).unwrap();
+        let peers = fleet_base::json::parse(r#"{"read":[],"unread":{"box-b":"x"}}"#).unwrap();
         let un = ["queue".to_string(), "review labels".to_string()];
         assert_eq!(
             unread_of("review_recall", &un, &peers),

@@ -8,7 +8,7 @@
 //! one `TABLES` line.
 
 use super::op::{route, Ops};
-use crate::call::{front, Call};
+use fleet_base::call::{front, Call};
 
 mod bash_fns;
 
@@ -16,7 +16,7 @@ mod bash_fns;
 use super::candidates::OPS as WALK_OPS;
 
 const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
-    crate::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
+    fleet_base::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
     Ok(0)
 })];
 
@@ -57,6 +57,8 @@ const TABLES: &[&Ops] = &[
     super::board::OPS,
     super::runend::OPS,
     super::provscan::OPS,
+    // pidfd and inotify are Linux's; elsewhere round-next is an op the table does not know (exit 64).
+    #[cfg(target_os = "linux")]
     super::roundnext::OPS,
     super::closers::OPS,
     super::profiles::OPS,

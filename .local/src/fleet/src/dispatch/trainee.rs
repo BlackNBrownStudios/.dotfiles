@@ -1,7 +1,7 @@
 //! What a trainee run is made of: the kind of no-diff a run declared, a run's brief and the pairs a
 //! route offers. Which rows a run takes is trainee_gate's; its verbs are trainee_verbs'.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashMap};
 
 /// The kind of no-diff a trainee declared on the first line of its worktree's .no-diff (`first`,
@@ -76,7 +76,7 @@ Before you stop, the worktree holds one of two things: your edits, or a file nam
 pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Value) -> Value {
     let class = v.at("class").as_str().filter(|c| !c.is_empty());
     let mut units: HashMap<String, [BTreeSet<[String; 2]>; 2]> = HashMap::new();
-    for r in runs.lines().filter_map(crate::json::parse) {
+    for r in runs.lines().filter_map(fleet_base::json::parse) {
         let s = |k: &str| r.at(k).as_str().unwrap_or("").to_string();
         let (pair, o) = (format!("{}:{}", s("harness"), s("ran")), s("outcome"));
         if s("lane") != "trainee" || class != Some(s("class").as_str()) || o.is_empty() {
@@ -102,7 +102,7 @@ pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Va
     let all = conf.at("candidates").items();
     let pool: Vec<&Value> = all.iter().filter(trains).collect();
     let mut out: Vec<Value> = Vec::new();
-    for g in crate::json::group_by(pool, |c| c.at("harness").clone()) {
+    for g in fleet_base::json::group_by(pool, |c| c.at("harness").clone()) {
         let most = g.iter().map(rank).max();
         let pick: Vec<&Value> = g.into_iter().filter(|c| Some(rank(c)) == most).collect();
         let mut c = pick[n.rem_euclid(pick.len() as i64) as usize].clone();
@@ -116,7 +116,7 @@ pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Va
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

@@ -10,8 +10,8 @@ use super::op::{verdict, Ops};
 use super::source_gate::{names, Sources};
 use super::trainee_gate::{cksum, Gate};
 use super::{key_text, ladder, launch, sys, trainee};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// A rank after every ranked source's, for a candidate whose source the rows do not hold.
@@ -120,8 +120,12 @@ pub(super) fn last_thread(
 
 impl Router {
     pub(super) fn load() -> Result<Router, String> {
-        let matrix_file = crate::env_set("BENCH_MATRIX")
-            .unwrap_or_else(|| format!("{}/.config/fleet-bench/matrix.json", crate::var("HOME")));
+        let matrix_file = crate::env_set("BENCH_MATRIX").unwrap_or_else(|| {
+            format!(
+                "{}/.config/fleet-bench/matrix.json",
+                fleet_base::var("HOME")
+            )
+        });
         Ok(Router {
             gate: Gate::load()?,
             sources: Sources::load(),
@@ -488,7 +492,7 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const MAP: &str = r#"{"capabilities":{"lane_sandbox":{"why":"no profile"},"code_review":{}},
         "harnesses":{

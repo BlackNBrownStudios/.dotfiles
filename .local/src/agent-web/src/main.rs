@@ -361,6 +361,7 @@ fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/intake", get(intake::get))
         .route("/api/intake/dropped", get(intake_dropped::get))
+        .route("/api/intake/twins", get(intake::twins))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
         .route("/api/log/changes", get(log_changes))

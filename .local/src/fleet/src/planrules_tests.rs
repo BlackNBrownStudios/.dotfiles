@@ -1,5 +1,5 @@
 use super::*;
-use crate::json;
+use fleet_base::json;
 
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()

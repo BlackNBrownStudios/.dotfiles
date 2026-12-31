@@ -9,9 +9,9 @@ use super::candidates::{self, Input, Mode};
 use super::op::{int, lines, Ops};
 use super::rank::{rank_fields, Regs, Today};
 use super::suggest::{by_row, rank, row_id, Facts};
-use crate::call::emit;
-use crate::json::{self, field, Value};
-use crate::var;
+use fleet_base::call::emit;
+use fleet_base::json::{self, field, Value};
+use fleet_base::var;
 
 pub(super) const OPS: &Ops = &[
     ("picks", &["--room"], 0, |c| {

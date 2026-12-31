@@ -482,10 +482,11 @@ REPOSED="$DIR/reposed"
 # waits), so that plan is tried again next pass. The daily cap never holds a plan's phases: the plan came in through
 # a row it already counted (notes `Writer::capped`). One still open after a pass shows in plans_unqueued, with the
 # reason its filing failed from the dispatch dir's plans-unfiled/<plan name> (reconcile_plans writes it).
-# `- [-]` is how a human drops a phase. Before the orphans, each plan no session holds that has loose rows (plans-loose: an
+# `- [-]` is how a human drops a phase. Before the orphans, each approved plan that has loose rows (plans-loose: an
 # open #of/<its epic> row while it has an open phase, or a row one of its items filed, that no phase takes), its chain in
-# flight or not, gets one `takes <row>` phase line a row, appended to its checklist, and an agent-queue add --plan files
-# them (reconcile_loose, plan_file_loose); a row so taken is no longer loose, so no later pass files it (ar-9122).
+# flight or not, gets one `takes <row>` phase line a row, appended to its checklist, and for a plan no session holds an
+# agent-queue add --plan files them (reconcile_loose, plan_file_loose); a held plan's holder builds them, or the orphan
+# pass files them once it lets go (ar-12660). A row so taken is no longer loose, so no later pass files it (ar-9122).
 PLANS_FILED="$DIR/plans-filed"
 PLAN_LEDGER="${PLAN_LEDGER:-$(store_dir plans)/approved.jsonl}" || exit 2   # plan-approved's record of each approval
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this

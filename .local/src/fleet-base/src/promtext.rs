@@ -7,7 +7,7 @@ use std::path::Path;
 /// The collector's directory as prom-textfile.sh's `prom_textfile_target` finds it with no dir
 /// given: PROM_TEXTFILE_DIR, else the first of PROM_TEXTFILE_DIRS (a PATH-style list) that exists,
 /// else the list's first; None when that is no directory, a machine with no collector.
-pub(crate) fn textfile_dir() -> Option<String> {
+pub fn textfile_dir() -> Option<String> {
     const DIRS: &str = "/var/lib/node_exporter/textfile:/var/lib/node-exporter-textfile";
     let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     let dir = set("PROM_TEXTFILE_DIR").unwrap_or_else(|| {
@@ -20,7 +20,7 @@ pub(crate) fn textfile_dir() -> Option<String> {
 }
 
 /// One series: its labels in order and its value.
-pub(crate) type Series = (Vec<(&'static str, Value)>, Value);
+pub type Series = (Vec<(&'static str, Value)>, Value);
 
 /// prom-textfile.sh `lbl`: a label value as the exposition format escapes it.
 fn lbl(v: &Value) -> String {
@@ -31,7 +31,7 @@ fn lbl(v: &Value) -> String {
 }
 
 /// prom-textfile.sh `gauge($name; $help; series)`.
-pub(crate) fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
+pub fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
     out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} gauge\n"));
     for (labels, v) in series {
         let v = match v {

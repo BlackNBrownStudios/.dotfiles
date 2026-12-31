@@ -2,8 +2,8 @@
 //! night's runner passes.
 
 use super::{epoch, filled, local, run_json, seam, settings};
-use crate::json::{self, count, Value};
 use agent_core::fmt::round_to;
+use fleet_base::json::{self, count, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 

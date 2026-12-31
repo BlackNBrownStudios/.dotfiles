@@ -1,6 +1,6 @@
 use super::upsert::{self, Closed, State};
 use super::upsert_run::{self, Ctx, Stop};
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const SPEND: &str = "check(watch): spend tripped since";
 const SPEND_CAUSE: &str = "cause:check.watch:spend+tripped+since origin:fleet-bench";

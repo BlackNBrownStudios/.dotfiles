@@ -169,7 +169,7 @@ pub fn reap(proc: &Path, root: &str, rule: Rule, now: i64) {
             "fleet-sessions: closed agent browser pid {} ({name}): {}",
             c.pid, c.why
         );
-        let _ = crate::status(
+        let _ = fleet_base::status(
             std::process::Command::new("kill")
                 .args(["-TERM", &c.pid])
                 .stderr(std::process::Stdio::null()),
@@ -180,7 +180,7 @@ pub fn reap(proc: &Path, root: &str, rule: Rule, now: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const RULE: Rule = Rule {
         idle_min: 60,

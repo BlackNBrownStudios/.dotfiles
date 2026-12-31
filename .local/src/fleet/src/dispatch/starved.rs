@@ -14,11 +14,11 @@ use super::route::here_checkout_why;
 use super::runnow::{runs_now, slurp, starved_items};
 use super::starve::{queue_twins, starve_record};
 use super::status::{kept, row_state_failing, stalled_most};
-use crate::call::{emit, need, Call};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::stopped_line::stopped;
-use crate::var;
+use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 use std::path::Path;
 
 /// A board read the probe makes only when a branch asks for it: its rows, or Err when it failed.
@@ -716,7 +716,7 @@ fn unjudged_json(frame: &str) -> Result<Vec<String>, ()> {
 
 fn starved_op(c: &Call) -> Result<i32, String> {
     let now = clock::now();
-    let min: i64 = crate::call::whole(c, "--min")?;
+    let min: i64 = fleet_base::call::whole(c, "--min")?;
     let frame = c.stdin_text()?;
     let env = crate::proof::Env::from_env();
     let proof = env.dir("fleet-dispatch");
@@ -730,7 +730,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let f = Facts {
         now,
         min,
-        fresh_h: crate::call::whole(c, "--fresh-h")?,
+        fresh_h: fleet_base::call::whole(c, "--fresh-h")?,
         queue,
         queue_rc: int_of(c, "--queue-rc").unwrap_or(1) as i32,
         dispatch_held: c.flag("--held") == Some("1"),
