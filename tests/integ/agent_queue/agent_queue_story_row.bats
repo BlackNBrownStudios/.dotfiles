@@ -500,7 +500,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run grep -c -- '--owner agent propose -- one (P1)$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   # The goal and check precede the phase instructions, which carry the row's words at the end.
-  run grep -c -- '--owner agent add --detail=goal: one (P1)' "$NOTES_FIXTURE/calls.log"
+  run grep -c -- '--owner agent add --detail=goal: one, merged as the plan lays out$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   run grep -c -- "^Phase 1 of the plan $SANDBOX/lv.md: one\. .* -- feat(level): one (P1) #high #of/lv-3$" "$NOTES_FIXTURE/calls.log"
   assert_output 1
