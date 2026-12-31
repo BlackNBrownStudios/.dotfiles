@@ -429,7 +429,7 @@ mod tests {
         let held =
             r#"{"slug":"it","state":"running","ask":"eD0bNA","started":"2026-12-31T01:06:52Z"}"#;
         assert_eq!(pr_wait(held, &p, "", &base, &dir), "ask eD0bNA, answered");
-        let tagged = r#"{"slug":"it","state":"running","tags":"x ask:eD0bNA=clear","started":"2026-12-31T01:06:52Z"}"#;
+        let tagged = r#"{"slug":"it","state":"running","tags":"x ask/eD0bNA/clear","started":"2026-12-31T01:06:52Z"}"#;
         assert_eq!(pr_wait(tagged, &p, "", &base, &dir), "ask eD0bNA, answered");
         // NEGATIVE CONTROLS: a pending ask reads NEEDS elsewhere, a merge approval is the go to land,
         // a red PR, a done item and an item with no ask are held by nothing.
