@@ -413,11 +413,13 @@ fn catch_up_at(have: &str, take: &[&str]) -> Option<usize> {
 /// imported line older than its offset is still read. Written under the record's lock.
 fn rewound(path: &std::path::Path, at: usize) -> std::io::Result<()> {
     let mark = path.with_extension("rewound");
-    let was = agent_core::files::read_or_empty(&mark)?
-        .trim()
-        .parse::<usize>()
-        .ok();
-    let at = was.map_or(at, |w| w.min(at));
+    // A mark that does not read or parse is 0, the whole record re-read: kept as `at` it could raise a
+    // lower mark it hid and lose lines, and an error would leave it unhealed and stop every import.
+    let at = match agent_core::files::read_or_empty(&mark) {
+        Ok(s) if s.is_empty() => at,
+        Ok(s) => s.trim().parse::<usize>().map_or(0, |w| w.min(at)),
+        Err(_) => 0,
+    };
     crate::md::write_atomic(&mark, &format!("{at}\n")).map_err(std::io::Error::other)
 }
 
@@ -525,17 +527,11 @@ pub struct Reject {
     pub reject: &'static str,
 }
 
-/// The record's bytes: none when there is no record. A record that does not read has none too,
-/// and says so on stderr: a reader has no error to return, and silence would read as no events.
-fn record_bytes(p: &Profile) -> Vec<u8> {
-    let path = path(p);
-    match fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
-        Err(e) => {
-            eprintln!("notes: the record {} does not read: {e}", path.display());
-            vec![]
-        }
+/// The record's bytes: none when there is no record; any other failure is the error.
+fn record_bytes(p: &Profile) -> std::io::Result<Vec<u8>> {
+    match fs::read(path(p)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        r => r,
     }
 }
 
@@ -551,7 +547,18 @@ fn record_lines(bytes: &[u8]) -> impl Iterator<Item = Result<&str, std::borrow::
 /// The record's lines that `keep` picks, as events, and the ones that do not read.
 fn read(p: &Profile, keep: impl Fn(&str) -> bool) -> (Vec<Event>, Vec<Reject>) {
     let (mut events, mut rejects) = (vec![], vec![]);
-    let bytes = record_bytes(p);
+    // A record that does not read is one reject `notes log` shows, and a line on stderr for the
+    // callers that keep only events: silence would read as a quiet record.
+    let bytes = record_bytes(p).unwrap_or_else(|e| {
+        let text = format!("{}: {e}", path(p).display());
+        eprintln!("notes: the record does not read: {text}");
+        rejects.push(Reject {
+            ts: String::new(),
+            text,
+            reject: "a record that does not read",
+        });
+        vec![]
+    });
     for line in record_lines(&bytes) {
         let (l, reject) = match &line {
             Ok(l) => (*l, "a record line that does not read as an event"),
@@ -712,8 +719,9 @@ fn add_elsewhere(
     // `ts` is its writer's zone and the ledger picks it by its local day (`intake_ledger::others`).
     let one = chrono::Duration::days(1);
     let (lo, hi) = ((from - one).to_string(), (to + one).to_string());
-    // The bytes `read` took: a line it could not take is in no event, so its ledger copy is added.
-    let bytes = record_bytes(p);
+    // The bytes `read` took: a line it could not take is in no event, so its ledger copy is added;
+    // a record that does not read gave no events, so every ledger line is new to them.
+    let bytes = record_bytes(p).unwrap_or_default();
     let held: std::collections::HashSet<&str> = record_lines(&bytes)
         .filter_map(Result::ok)
         .filter(|l| l.get(7..17).is_some_and(|d| d >= &lo[..] && d <= &hi[..]))
@@ -907,6 +915,27 @@ mod tests {
         assert_eq!(rejects.len(), 1);
         assert_eq!(rejects[0].reject, "a record line that is not UTF-8");
         assert_eq!(rejects[0].ts, ev.ts, "dated by the event before it");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A rewind mark that does not read heals to 0, a whole re-read, and never stops the import.
+    #[test]
+    fn a_bad_rewind_mark_heals_to_zero() {
+        let dir = std::env::temp_dir().join(format!("ingest-bad-mark-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let record = dir.join("ingest.jsonl");
+        let mark = record.with_extension("rewound");
+        rewound(&record, 50).unwrap();
+        rewound(&record, 80).unwrap();
+        assert_eq!(
+            fs::read_to_string(&mark).unwrap(),
+            "50\n",
+            "the lowest kept"
+        );
+        fs::write(&mark, b"4\xff\n").unwrap();
+        rewound(&record, 50).unwrap();
+        assert_eq!(fs::read_to_string(&mark).unwrap(), "0\n");
         let _ = fs::remove_dir_all(&dir);
     }
 
