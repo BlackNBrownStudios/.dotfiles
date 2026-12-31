@@ -207,7 +207,8 @@ build_admit() {
     elif [ "$st" = wait ]; then
       # A wait ticket's fourth field is its next mark.
       [ "$pr" != 1 ] || { [ "$nx" = 1 ] && [ "$t0" -ge "$since" ]; } || [ "${hub:-0}" -ge "$nd" ] || hub=$nd
-      if [ "$nx" != 1 ] && [ "$t0" -lt "$since" ] && [ $((now - t0)) -ge "$BUILD_TURN_SECS" ] && { [ -z "$old" ] || [ "$t0" -lt "${old% *}" ]; }; then
+      # A next waiter is kept as the hub's above, never a second time as the oldest.
+      if [ "$nx" != 1 ] && [ "$pr" != 1 ] && [ "$t0" -lt "$since" ] && [ $((now - t0)) -ge "$BUILD_TURN_SECS" ] && { [ -z "$old" ] || [ "$t0" -lt "${old% *}" ]; }; then
         old="$t0 $nd"
       fi
     fi

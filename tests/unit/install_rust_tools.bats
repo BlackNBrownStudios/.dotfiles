@@ -284,7 +284,14 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
   assert_failure 76
   assert_output --partial "s goes first"
-  exec {OLD}>&- {HELD}>&-
+  # A next build waiting past BUILD_TURN_SECS is kept its need once, as the hub's, not again as the oldest waiter.
+  exec {OLD}>&-
+  printf 'wait 1024 %s 1\n' $(($(date +%s) - BUILD_TURN_SECS - 60)) >"$T/build/runs/hub"
+  exec {HUB}>>"$T/build/runs/hub"
+  flock "$HUB"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1024))"
+  assert_success
+  exec {HUB}>&- {HELD}>&-
 }
 
 @test "two builds that fit run side by side and a third that does not waits, then starts when one ends (ar-12259)" {
