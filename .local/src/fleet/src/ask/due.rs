@@ -12,7 +12,7 @@ use crate::store::set;
 use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use fleet_base::{clock, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// What an op printed on stdout, and its exit.
@@ -838,9 +838,6 @@ struct Expiry {
     landed_rows: HashMap<String, Option<(i64, String)>>,
     /// Each task row read this pass: the drop's words when it is dropped with no hand-off.
     dropped_rows: HashMap<String, Option<String>>,
-    /// The asks an open board row is gated on, read once a pass when a drop needs it; None inside
-    /// when the board could not be read.
-    open_gates: Option<Option<HashSet<String>>>,
     reopen: String,
 }
 
@@ -882,7 +879,6 @@ impl Expiry {
             answers,
             landed_rows: HashMap::new(),
             dropped_rows: HashMap::new(),
-            open_gates: None,
             reopen: env.ctx.s("REOPEN_RESUME").to_string(),
         })
     }
@@ -948,7 +944,7 @@ impl Expiry {
             .entry(row.clone())
             .or_insert_with(|| board::row_dropped(notes, codes, &row))
             .clone()?;
-        (!self.gated(env, ask)?).then_some((row, why))
+        (!env.gated(ask.get("id"))?).then_some((row, why))
     }
 
     /// Unparks an ask the system parked that an open board row is now gated on, with its line in
@@ -963,7 +959,7 @@ impl Expiry {
         dry: bool,
         out: &mut String,
     ) -> bool {
-        if ask.get("parked_by").is_empty() || self.gated(env, ask) != Some(true) {
+        if ask.get("parked_by").is_empty() || env.gated(ask.get("id")) != Some(true) {
             return false;
         }
         *out += &format!(
@@ -975,17 +971,6 @@ impl Expiry {
             unpark_file(env, f);
         }
         true
-    }
-
-    /// Whether an open board row is gated on the ask; None when the board could not be read. The
-    /// board is read once a pass, and only when some ask needs it.
-    fn gated(&mut self, env: &Env, ask: &Ask) -> Option<bool> {
-        let notes = env.ctx.s("AGENT_ASK_NOTES_CMD");
-        let gates = self
-            .open_gates
-            .get_or_insert_with(|| board::open_gates(notes))
-            .as_ref()?;
-        Some(gates.contains(&ask.get("id").to_lowercase()))
     }
 
     /// What to do with the ask, and why: `cancel` or `park`; None to leave it. `(born, now)`.
@@ -1022,7 +1007,7 @@ impl Expiry {
         }
         // A row gated on it waits on the answer: a park would hide the row's blocker and a cancel
         // leave the row waiting on nothing. A board that cannot be read parks and closes nothing.
-        if self.gated(env, ask) != Some(false) {
+        if env.gated(ask.get("id")) != Some(false) {
             return None;
         }
         Some(if ask.get("parked_by") == "idle" {

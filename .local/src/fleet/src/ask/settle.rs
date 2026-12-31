@@ -9,7 +9,7 @@ use super::sys::Env;
 use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
 use crate::store::set::{self, locked, pair};
 use crate::store::text::oneline;
-use agent_core::asks::{files, named_options, Ask, Scope};
+use agent_core::asks::{files, named_options, pipe_fields, Ask, Scope};
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,7 +29,9 @@ fn has_line(file: &Path, line: &str) -> bool {
 /// recommend; any other message cancels it, recording no answer, and prints one line per ask
 /// cancelled (ask-settle.sh returns it to the session) telling the session to answer the human in
 /// chat and post again only when a later step changes the question (ar-7267). An ask a queue item
-/// waits on, or one whose options set a setting only the human applies, is not cancelled (ar-8743).
+/// or an open board row waits on, or one whose options set a setting only the human applies, is not
+/// cancelled (ar-8743, ar-13070); a waited-on one prints the line telling the session to record the
+/// human's answer in their words.
 /// A prompt the fleet typed (fleet_typed: a board's "Answer to ask <id>: ...", the shepherd's
 /// /wind-down, a restore, a dispatch brief, a park or wake resume) or a notice the harness submits
 /// (harness_text: a task notification, a peer's message, an idle notice) is not the human typing,
@@ -130,7 +132,7 @@ fn settle_one(
         return None;
     }
     if env.queue().waits(ask.get("id")) {
-        return None;
+        return Some(stays(&ask, "a queue item waits on its answer"));
     }
     unsettled(env, f, &ask, owner, &full, text, sessions)
 }
@@ -170,6 +172,19 @@ fn unsettled(
     if let Some(l) = pending_set(ask) {
         return Some(l);
     }
+    // A board row gated `#ask/<id>` waits on the answer: cancelled, fleet-dispatch posts it again,
+    // and the human is asked twice (IpH0t7 re-posed as GV6R61 for hc-2489, 2026-12-31, ar-13070).
+    // A board that cannot be read keeps it too, the side that loses no ask.
+    match env.gated(id) {
+        Some(true) => return Some(stays(ask, "an open board row is gated on its answer")),
+        None => {
+            return Some(stays(
+                ask,
+                "the board could not be read to tell whether a row waits on it",
+            ))
+        }
+        Some(false) => {}
+    }
     // What this prints is what ask-settle.sh hands the session: without it the session keeps saying
     // "this is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).
     let reason = format!(
@@ -183,6 +198,20 @@ fn unsettled(
         "names none of its options"
     };
     Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (the Stop hook's ask-filed step), not this one."))
+}
+
+/// The line for an ask a reply leaves pending because something waits on its answer (`why`): the
+/// session answers the human in chat and records their answer in their own words, so it is never
+/// posted again.
+fn stays(ask: &Ask, why: &str) -> String {
+    let (id, opts) = (ask.get("id"), ask.get("options"));
+    let q = crate::store::text::cut(ask.get("question"), 120);
+    let answer = if opts.is_empty() {
+        "<their answer>".to_string()
+    } else {
+        format!("<one of: {}>", pipe_fields(opts).join(", "))
+    };
+    format!("agent-ask: ask {id} (\"{q}\") stays pending: {why}, so a reply in chat does not cancel it. Answer the human in chat; when they answer this question, record it in their own words: agent-ask answer --by human --quote '<their words>' {id} {answer}")
 }
 
 /// The human's pick in the session answers the ask, unless the option sets a `who: human` key the

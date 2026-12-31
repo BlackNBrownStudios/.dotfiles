@@ -10,6 +10,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  # the board settle-session reads for #ask/<id> gates: empty, so no row waits on an ask (a missing one reads unreadable)
+  printf '{"rows":[]}\n' > "$NOTES_FIXTURE/board.json"
   SETTLE="$REPO_ROOT/.config/shared-hooks/ask-settle.sh"
   : > "$SANDBOX/t.jsonl"
 }

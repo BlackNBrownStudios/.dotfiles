@@ -7,7 +7,7 @@ use crate::store::{drop, set};
 use agent_core::asks::{find, Ask};
 use fleet_base::clock;
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -440,6 +440,8 @@ pub struct Env {
     pub ctx: Ctx,
     pub root: PathBuf,
     queue: OnceCell<Queue>,
+    /// The asks an open board row is gated on; None inside when the board could not be read.
+    gates: OnceCell<Option<HashSet<String>>>,
 }
 
 impl Env {
@@ -448,6 +450,7 @@ impl Env {
             ctx: Ctx::load(conf)?,
             root: agent_core::asks::root(),
             queue: OnceCell::new(),
+            gates: OnceCell::new(),
         })
     }
 
@@ -463,6 +466,7 @@ impl Env {
             },
             root,
             queue: OnceCell::new(),
+            gates: OnceCell::new(),
         }
     }
 
@@ -492,6 +496,16 @@ impl Env {
     pub fn queue(&self) -> &Queue {
         self.queue
             .get_or_init(|| Queue::load(self.ctx.s("AGENT_ASK_QUEUE_CMD")))
+    }
+
+    /// Whether an open board row is gated `#ask/<id>` on ask `id`; None when the board could not be
+    /// read. The board is read once per run, and only when some ask needs it.
+    pub fn gated(&self, id: &str) -> Option<bool> {
+        let gates = self
+            .gates
+            .get_or_init(|| super::board::open_gates(self.ctx.s("AGENT_ASK_NOTES_CMD")))
+            .as_ref()?;
+        Some(gates.contains(&id.to_lowercase()))
     }
 
     /// The ask in `file`; an empty one when it cannot be read.
