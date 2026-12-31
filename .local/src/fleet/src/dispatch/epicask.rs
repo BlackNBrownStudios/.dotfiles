@@ -5,7 +5,9 @@
 //! and five of them sat pending 10h, ar-11968): close it as it is, refile its gaps, or drop it, carried
 //! out by ask-resume. It carries a recommendation from the last check's note (refile when the note names
 //! a gap, else close) and quotes that note, so the judge reads what the check found.
-//! reapepics.rs asks it ([`spent`]) once gaps_live finds no gap of the epic live.
+//! reapepics.rs asks it ([`spent`]) once gaps_live finds no gap of the epic live. When that ask was answered
+//! and carried out and still no gap is live (a refiled gap dropped, or filed under another epic), it asks once
+//! more, close or drop, so the epic always has an owner (ar-6520: ucp-2079, bk-55).
 
 use super::key_text;
 use super::op::text_out;
@@ -45,32 +47,45 @@ struct Epic<'a> {
     title: &'a str,
 }
 
-/// The ask's id once posted. None while the last check is active (a
-/// check is still owed), or once any ask, answered or closed, asked it at this done count: the question's
-/// head is the key, so it asks once a landing round. An ask that could not be filed is said; the next
-/// pass tries again.
+/// The ask's id once posted. None while the last check is active (a check is still owed), or once the
+/// asks of this done count are spent. The question's head is the key, so it asks once a landing round,
+/// and once more ([`again_texts`]) when that ask was answered and carried out yet no gap is live: a
+/// refiled gap the human dropped, or one filed under another epic, left the epic with no check and no ask
+/// (ucp-2079, bk-55; ar-6520). An ask that could not be filed is said; the next pass tries again.
 fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
     if !closed(last) {
         return None;
     }
-    let key = key(e);
     let asks = root();
-    if asked(&asks, &key) {
-        return None;
-    }
+    let first = key(e);
+    let (question, options, recommend, why, context, resume) = match prior(&asks, &first) {
+        Prior::None => {
+            let note = key_text(last, "note");
+            let (context, resume) = texts(e, &key_text(last, "slug"), &note);
+            let (rec, why) = recommend(&note, key_text(last, "status") == "ok");
+            let q = format!("{first} and no gap open: close it, refile its gaps, or drop it?");
+            (q, OPTIONS, rec, why, context, resume)
+        }
+        Prior::Carried(id, answer) => {
+            let again = again_key(e);
+            if asked(&asks, &again) {
+                return None;
+            }
+            let (context, resume) = again_texts(e, &id, &answer);
+            let q = format!("{again}: close it as it is or drop it?");
+            (q, AGAIN_OPTIONS, "", String::new(), context, resume)
+        }
+        Prior::Open => return None,
+    };
     let map = sys::map_path();
     let board = project_map::Registry::from_path(&map)
         .map(|reg| project_board(&reg, e.project).0)
         .unwrap_or_else(|| e.project.to_string());
-    let note = key_text(last, "note");
-    let (context, resume) = texts(e, &key_text(last, "slug"), &note);
-    let (recommend, why) = recommend(&note, key_text(last, "status") == "ok");
-    let question = format!("{key} and no gap open: close it, refile its gaps, or drop it?");
     let posted = ask_post(&Post {
         project: &board,
         profile: e.profile,
         kind: "question",
-        options: OPTIONS,
+        options,
         recommend,
         why: &why,
         context: &context,
@@ -115,6 +130,63 @@ fn asked(root: &Path, key: &str) -> bool {
         .iter()
         .filter_map(|f| Ask::read(f))
         .any(|a| a.get("question").starts_with(key))
+}
+
+/// What the asks of one key say: none asked it; one answered and its resume ran with none pending,
+/// as its id and answer; or one still owed (pending, or closed unanswered).
+enum Prior {
+    None,
+    Carried(String, String),
+    Open,
+}
+
+fn prior(root: &Path, key: &str) -> Prior {
+    let asks: Vec<Ask> = files(root, Scope::All)
+        .iter()
+        .filter_map(|f| Ask::read(f))
+        .filter(|a| a.get("question").starts_with(key))
+        .collect();
+    if asks.is_empty() {
+        return Prior::None;
+    }
+    if asks.iter().any(|a| a.get("status") == "pending") {
+        return Prior::Open;
+    }
+    asks.iter()
+        .find(|a| a.get("status") == "answered" && !a.get("resumed_at").is_empty())
+        .map_or(Prior::Open, |a| {
+            Prior::Carried(a.get("id").to_string(), a.get("answer").to_string())
+        })
+}
+
+/// The follow-up ask's key: never a prefix match of [`key`], so each is asked once a done count.
+fn again_key(e: &Epic) -> String {
+    format!(
+        "Epic {} ({} leaves landed) still has no gap open after its answered ask",
+        e.id, e.done
+    )
+}
+
+/// The follow-up offers no refile: one was carried out and left nothing live.
+const AGAIN_OPTIONS: &str =
+    "close=close the epic as it is, your answer its proof|drop=drop the epic undelivered";
+
+/// The follow-up ask's context and resume, naming the first ask and its answer.
+fn again_texts(e: &Epic, first: &str, answer: &str) -> (String, String) {
+    let (p, id) = (e.project, e.id);
+    let pf = if e.profile.is_empty() {
+        String::new()
+    } else {
+        format!(" --profile {}", e.profile)
+    };
+    let context = format!(
+        "Every leaf of epic {id} (\"{}\") on the {p} board has landed and its verify items are spent. Ask {first} was answered {answer} and carried out, yet no open row, outbox or Inbox line carries #of/{id} now (a refiled gap was dropped, or it was filed under another epic), so nothing will check {id} again and it counts in landed_unverified until you close or drop it. agent-ask show {first} has the gaps and that answer.",
+        e.title
+    );
+    let resume = format!(
+        "Carry out the answer to this ask on epic {id} ({p}). close: notes{pf} ptask {p} done {id} --proof \"human: <their answer>\". drop: notes{pf} ptask {p} drop {id} --why \"human: <their answer>\". Any other answer: do what it says, on this epic only."
+    );
+    (context, resume)
 }
 
 /// How much of the last check's note the context quotes.
@@ -270,6 +342,49 @@ mod tests {
         .unwrap();
         assert!(asked(&dir, &key(&EPIC)));
         assert!(!asked(&dir, &key(&Epic { done: "3", ..EPIC })));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// ucp-2079 (ar-6520): the ask was answered refile and carried out, the human dropped the refiled
+    /// gap, and the epic sat with no check and no ask; a carried answer opens one follow-up, a pending or
+    /// unanswered one none.
+    #[test]
+    fn a_carried_answer_opens_one_follow_up_and_an_owed_one_none() {
+        let dir = std::env::temp_dir().join(format!("epicask-prior-{}", std::process::id()));
+        let proj = dir.join("game");
+        std::fs::create_dir_all(&proj).unwrap();
+        let first = key(&EPIC);
+        assert!(matches!(prior(&dir, &first), Prior::None));
+        let write = |status: &str, resumed: &str| {
+            std::fs::write(
+                proj.join("a1.md"),
+                format!("id: a1\nstatus: {status}\nanswer: refile\nresumed_at: {resumed}\nquestion: {first} and no gap open: close it?\n"),
+            )
+            .unwrap();
+        };
+        write("pending", "");
+        assert!(matches!(prior(&dir, &first), Prior::Open));
+        write("answered", "");
+        assert!(matches!(prior(&dir, &first), Prior::Open));
+        write("cancelled", "");
+        assert!(matches!(prior(&dir, &first), Prior::Open));
+        write("answered", "2026-12-30T15:10:25-0800");
+        assert!(
+            matches!(prior(&dir, &first), Prior::Carried(ref i, ref a) if i == "a1" && a == "refile")
+        );
+        let again = again_key(&EPIC);
+        assert!(!again.starts_with(&first) && !first.starts_with(&again));
+        assert!(!asked(&dir, &again));
+        std::fs::write(
+            proj.join("a2.md"),
+            format!("id: a2\nstatus: pending\nquestion: {again}: close it as it is or drop it?\n"),
+        )
+        .unwrap();
+        assert!(asked(&dir, &again));
+        let (context, resume) = again_texts(&EPIC, "a1", "refile");
+        assert!(context.contains("Ask a1 was answered refile"));
+        assert!(resume.contains("notes --profile work ptask game drop gm-8 --why"));
+        assert!(!resume.contains("refile"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
