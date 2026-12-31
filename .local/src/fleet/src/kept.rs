@@ -232,6 +232,7 @@ fn scratch() -> io::Result<File> {
 /// still only this process's and leaves nothing behind; here the temp dir must exist and have room.
 #[cfg(not(target_os = "linux"))]
 fn scratch() -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -241,6 +242,7 @@ fn scratch() -> io::Result<File> {
         .read(true)
         .write(true)
         .create_new(true)
+        .mode(0o600) // mechanism: owner-only, so no other user opens it before the unlink
         .open(&path)?;
     std::fs::remove_file(&path)?;
     Ok(f)
