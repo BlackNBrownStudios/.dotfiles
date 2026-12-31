@@ -22,8 +22,7 @@ This command holds no procedure. The sweep, Mnemosyne's voice and every gate liv
 if [[ " $ARGUMENTS " == *" --project"* ]]; then
   args=($ARGUMENTS)
 else
-  . ~/.dotfiles/.config/shared-hooks/project-name.sh
-  args=(--project "$(resolve_project_name "$PWD")" $ARGUMENTS)
+  args=(--project "$(agent-core project for-path "$PWD")" $ARGUMENTS)
 fi
 ~/.local/bin/agentctl-dream "${args[@]}"
 ```

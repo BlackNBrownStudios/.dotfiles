@@ -4,7 +4,6 @@
 # file over 40 code lines that is not here, or one here cut to 40 or fewer (drop its line), and
 # tests/lint-port-ratchet.py rule 6 fails a path added here, or a listed file with more code lines than it has at
 # the base. A port that deletes a file may leave its line, as it leaves no verdict to edit.
-.config/shared-hooks/project-name.sh
 .local/bin/agentctl-docs-cleanup
 .local/bin/agent-hold
 .local/bin/agent-propose
@@ -28,7 +27,6 @@
 .local/bin/notes-version-summary
 .local/bin/pr-land
 .local/bin/project-map
-.local/bin/project-map-doctor
 .local/bin/project-stage-check
 .local/bin/sessions
 .local/bin/skill-deploy
@@ -55,8 +53,6 @@
 .local/src/project-map/lib/scaffold.sh
 .local/src/release-state/release-state
 .local/src/store-sync/backup-pace.sh
-.local/src/store-sync/feed-pulled.sh
 .local/src/store-sync/fresh.sh
 .local/src/store-sync/join.sh
-.local/src/store-sync/renumber.sh
 .local/src/tmux/panel-lib.sh
