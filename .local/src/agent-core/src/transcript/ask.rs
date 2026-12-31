@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::read::{clip, own_turn, read, read_tail, str_of, tool_input};
+use super::read::{clip, iso_epoch, own_turn, read, read_tail, str_of, tool_input};
 
 /// The transcript at `path` ends on the session asking the human something: `asks_human`.
 /// The Stop check's ask-filed step (`sessions stop`, fleet `stop_hook`) reads it to make the
@@ -389,6 +389,45 @@ pub fn dialog_this_turn_at(path: &Path) -> bool {
     asked
 }
 
+/// When the turn the session is in now started (epoch seconds); None when it has handed the turn
+/// back. Running: the last main-thread entry is a call or a tool's result. Closing text, a prompt
+/// nothing has answered yet and an interrupt all mean no turn is under way. `settle-session`
+/// reads it: an ask posted since then is one the human has not had back from the session.
+pub fn running_turn_start_at(path: &Path) -> Option<u64> {
+    running_turn_start(&read(path))
+}
+
+fn running_turn_start(text: &str) -> Option<u64> {
+    let last = last_main_entry(text)?;
+    if !["tool_use", "tool_result"].iter().any(|t| holds(&last, t)) {
+        return None;
+    }
+    text.lines()
+        .rev()
+        .filter(|l| l.contains("\"type\":\"user\""))
+        .filter_map(super::read::turn)
+        .find(starts_turn)
+        .and_then(|v| iso_epoch(v.get("timestamp")?.as_str()?))
+}
+
+/// A user entry that starts a turn: on the main thread, and not a reminder, a tool's result or the
+/// summary a compaction writes mid-turn.
+fn starts_turn(v: &Value) -> bool {
+    let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+    v.get("type").and_then(Value::as_str) == Some("user")
+        && !["isMeta", "isSidechain", "isCompactSummary"]
+            .iter()
+            .any(|k| flag(k))
+        && !holds(v, "tool_result")
+}
+
+/// The entry has a content block of type `kind`.
+fn holds(v: &Value, kind: &str) -> bool {
+    super::read::content_blocks(v)
+        .iter()
+        .any(|b| b.get("type").and_then(Value::as_str) == Some(kind))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,6 +654,30 @@ mod tests {
         assert!(asks_human_at(&p));
         fs::remove_file(&p).ok();
         assert!(!asks_human_at(Path::new("/no/such/file.jsonl")));
+    }
+
+    #[test]
+    fn a_running_turn_starts_at_its_prompt_and_ends_with_its_text() {
+        const PROMPT: &str =
+            r#"{"type":"user","timestamp":"2026-12-31T18:40:00.000Z","message":{"content":"go"}}"#;
+        const CALL: &str = r#"{"type":"assistant","timestamp":"2026-12-31T18:44:41.441Z","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#;
+        const RESULT: &str = r#"{"type":"user","timestamp":"2026-12-31T18:44:56.538Z","message":{"content":[{"type":"tool_result","content":"A"}]}}"#;
+        const SUMMARY: &str = r#"{"type":"user","isCompactSummary":true,"timestamp":"2026-12-31T18:42:00.000Z","message":{"content":"so far"}}"#;
+        const INTERRUPT: &str = r#"{"type":"user","timestamp":"2026-12-31T18:45:00.000Z","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+        let closing = said("Done.");
+        let start = iso_epoch("2026-12-31T18:40:00.000Z");
+        let cases: [(&[&str], Option<u64>); 7] = [
+            (&[PROMPT, CALL], start),
+            (&[PROMPT, CALL, RESULT], start),
+            (&[PROMPT, SUMMARY, CALL], start),
+            (&[PROMPT, CALL, RESULT, closing.trim_end()], None),
+            (&[PROMPT, CALL, INTERRUPT], None),
+            (&[PROMPT], None),
+            (&[], None),
+        ];
+        for (lines, want) in cases {
+            assert_eq!(running_turn_start(&lines.join("\n")), want, "{lines:?}");
+        }
     }
 
     #[test]
