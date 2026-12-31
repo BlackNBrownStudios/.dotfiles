@@ -392,7 +392,7 @@ sync_tree() {
 # to the binaries (rust_targets paths, one a line) that built at <rev>, and CUT (pull's pre-merge build reads
 # it) when a staged one was cut short: its budget spent, spent waiting for a build job or for memory, or out
 # mid-build (exit 124), or the build killed for memory (build_oom); STAGED_FAILED gets the bins of each staged
-# build that failed to compile (pull's hold reads it too). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
+# workspace member's build that failed to compile (ci_waits' hold reads it; CI never builds a hand-made crate). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
 # $BUILD_TREE/src and each build root's target dir under $BUILD_TREE/target/<root path>, so a build for a head the checkout has not reached yet
 # (pull) never writes a binary the old head's bash refuses ("built against bash X", ar-9873);
 # install_built puts the result in place: a staged one's once the round ends (pull, attach_rust), an after one's as its build ends. cargo follows path dependencies (hub-core), so it rebuilds a
@@ -452,7 +452,7 @@ build_at() {
       return 0
     else
       printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$BUILD_TREE/failed"
-      [ "$2" != staged ] || STAGED_FAILED+="${STAGED_FAILED:+ }$bins"
+      [ "$2" != staged ] || [ -z "$member" ] || STAGED_FAILED+="${STAGED_FAILED:+ }$bins"
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi
@@ -635,7 +635,7 @@ install_built() {
 attach_rust() {
   local BUILT=''
   BUILD_DEADLINE=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
-  # A pass that gave way or held the checkout (its budget, or CI's open run: ci_waited) leaves the staged build tree to the
+  # A pass that gave way or held the checkout (its budget, or CI's open run or missing build: ci_waited) leaves the staged build tree to the
   # next pass: building HEAD here would set it back to the old head, and cargo would rebuild what the move touches twice.
   if gave_way || held_checkout || ci_waited; then return 0; fi
   build_at HEAD staged

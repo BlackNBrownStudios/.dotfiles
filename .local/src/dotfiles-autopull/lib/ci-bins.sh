@@ -158,9 +158,11 @@ ci_running() {
 # ci_waits <name> <branch> <head> <up> <cut> <checkout> <failed> -> stays' arguments: succeeds, saying so, when this machine
 # compiles nothing, or CI is still building <up> (ci_running, so the pre-merge build ran no cargo), and CI's build of <up>
 # is not here or lacks a staged tool, so the checkout stays on its old head: moved without it, that front refuses the new
-# bash (exit 3). Also when the staged build of <failed> did not compile and CI builds <up> for this machine (ci_serves,
-# ci_key): cargo ran only for want of CI's build (ci_or_kept), so main itself does not compile, and the move would run
-# the new bash against the old binaries; CI's build or a newer main ends it (stays' comment, ar-13049). Only a
+# bash (exit 3). Also when the staged build of <failed> (workspace members only) did not compile and CI says it has no
+# build of <up> (ci_serves, ci_build; a gh that fails holds nothing): cargo ran only for want of CI's build (ci_or_kept),
+# so main itself likely does not compile, and the move would run the new bash against the old binaries. Each pass forgets
+# its failures (pass_start) and builds again, so a local fault clears on the next; CI's build or a newer main that
+# compiles ends a broken main's (stays' comment, ar-13049). Recorded in $CI_WAITED, so attach_rust builds no old head. Only a
 # workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing
 # when local files are in the way. No count of passes gets past it; the pass ci_wake requests when CI's run ends asks
 # again, as does the next landing's or shell's. A machine that compiles records the hold in $CI_WAITED (this pass's pid),
@@ -168,7 +170,8 @@ ci_running() {
 CI_WAITED="$CACHE_DIR/ci-waited"
 ci_waits() {
   local bins wake=''
-  if [ -n "${7:-}" ] && ci_serves && ci_key "$4" >/dev/null; then
+  if [ -n "${7:-}" ] && ci_serves && ! ci_build "$4" && [ "$CI_BINS_WHY" = 'CI has no build of it yet' ]; then
+    echo "$$" >"$CI_WAITED" 2>/dev/null
     announce "$1: $7 did not compile at ${4:0:8} and CI has no build of it, so $2 stays at ${3:0:8} until CI's build or a newer main that compiles: moved, its bash would call the old binaries"
     return 0
   fi
