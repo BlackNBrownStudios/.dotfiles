@@ -96,7 +96,7 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
 /// log reads `git <args>`). A caller that pipes or streams the call builds on this one. This is the
 /// one place a tool's git command is built: tests/lint.sh rule 20 refuses a `Command::new("git")`
 /// anywhere else but `git_fixture`.
-pub fn git_cmd(dir: impl AsRef<Path>, args: &[&str]) -> Command {
+pub fn git_cmd(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Command {
     let dir = dir.as_ref();
     let mut c = Command::new("git");
     if !dir.as_os_str().is_empty() {
@@ -107,7 +107,7 @@ pub fn git_cmd(dir: impl AsRef<Path>, args: &[&str]) -> Command {
 }
 
 /// One git call in `dir`: its stdout without the trailing newline, or None when it fails.
-pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
+pub fn git(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Option<String> {
     stdout_of(&mut git_cmd(dir, args))
 }
 
@@ -116,7 +116,7 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
 /// else stdout, else why git did not start. The caller shapes it (its last line, a prefix).
 pub fn git_via(
     run: impl FnOnce(&mut Command) -> std::io::Result<Output>,
-    dir: impl AsRef<Path>,
+    dir: &(impl AsRef<Path> + ?Sized),
     args: &[&str],
 ) -> Result<String, String> {
     let out = run(git_cmd(dir, args).stdin(Stdio::null())).map_err(|e| format!("git: {e}"))?;
@@ -137,7 +137,7 @@ pub fn git_via(
 }
 
 /// [`git_via`] run directly.
-pub fn git_result(dir: impl AsRef<Path>, args: &[&str]) -> Result<String, String> {
+pub fn git_result(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Result<String, String> {
     git_via(|c| c.output(), dir, args)
 }
 

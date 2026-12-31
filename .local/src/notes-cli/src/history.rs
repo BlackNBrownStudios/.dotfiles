@@ -104,7 +104,7 @@ fn row_home(
     let scope = scope.strip_prefix(vault).unwrap_or(scope);
     let grep = ["grep", "-l", "--untracked", "-E", marker, "--"];
     let scope_arg = scope.to_string_lossy();
-    let found = git(&vault, &[&grep[..], &[&*scope_arg]].concat());
+    let found = git(vault, &[&grep[..], &[&*scope_arg]].concat());
     let Some(hit) = found.as_deref().and_then(|o| o.lines().next()) else {
         return (scope.to_path_buf(), None);
     };
@@ -216,7 +216,7 @@ fn item_slugs(store: &Path, id: &str) -> Vec<String> {
 
 /// `done:<status>` from the item file as commit `sha` added it, `done` when it names none.
 fn done_stage(store: &Path, sha: &str, path: &str) -> String {
-    git(&store, &["show", &format!("{sha}:{path}")])
+    git(store, &["show", &format!("{sha}:{path}")])
         .and_then(|f| {
             f.lines()
                 .find_map(|l| l.strip_prefix("status:"))

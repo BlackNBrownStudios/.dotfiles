@@ -147,7 +147,7 @@ fn row_key(line: &str) -> String {
 /// Empty when the project is not in git.
 fn checked_days(dir: &Path) -> HashMap<String, NaiveDate> {
     let log = agent_core::forge::remote::git(
-        &dir,
+        dir,
         &[
             "log",
             "-p",
@@ -400,7 +400,7 @@ fn commits_before(
 ) -> Result<BTreeMap<String, usize>> {
     let before = format!("--before={first}T00:00:00");
     let out = agent_core::forge::remote::git_result(
-        &repo,
+        repo,
         &["log", "--no-merges", "--format=%s", &before],
     )
     .map_err(|e| anyhow::anyhow!("git log in {}: {}", repo.display(), e.trim()))?;

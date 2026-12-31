@@ -206,7 +206,7 @@ mod tests {
     }
 
     fn sha(dir: &Path, rev: &str) -> String {
-        git(&dir, &["rev-parse", rev]).unwrap()
+        git(dir, &["rev-parse", rev]).unwrap()
     }
 
     const ROW: &str = "- [ ] fix(auth): block admin role on signup #security <!-- id:pmp-1 -->";
