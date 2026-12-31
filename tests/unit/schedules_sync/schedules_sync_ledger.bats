@@ -173,6 +173,8 @@ lrow() {
   assert_success
   run jq -c '[.repos[].error] | unique' "$STATE"
   assert_output '["GitHub App budget for o is rate limited, backing off until 14:31:27: waits for it"]'
+  run jq -c '.repos | map_values([.error_shared, .error_reset])' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '{"github:o/game":["app",null],"github:o/empty":["app",null]}'
 }
 
 @test "a pass starts no repo past SCHEDULES_PASS_BUDGET_S: the repos left keep their state, and fail the pass once past 30 minutes (ar-3605)" {

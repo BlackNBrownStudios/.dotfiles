@@ -36,8 +36,9 @@ def gh_fail(path, text, rc=None):
     low = raw.lower()
     if rc == GH_DEFER_RC:
         app = GH_APP_HELD.search(raw)
-        why = f"GitHub App budget for {app[1]} {app[2]}: waits for it" if app else "GitHub REST budget under the reserve: waits for the reset"
-        return GhDeferred(why, f"gh api {path}: {raw}")
+        if app:  # kind "app": the user's REST reset is not this hold's, so no error_reset is kept
+            return GhDeferred(f"GitHub App budget for {app[1]} {app[2]}: waits for it", f"gh api {path}: {raw}", kind="app")
+        return GhDeferred("GitHub REST budget under the reserve: waits for the reset", f"gh api {path}: {raw}")
     try:
         first = str(json.loads(raw).get("message") or "")
     except (ValueError, AttributeError):
