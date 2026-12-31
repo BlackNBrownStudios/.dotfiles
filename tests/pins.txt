@@ -11,10 +11,7 @@
 # A <dir>/ key is every path under it. Why: #7458 changed agent-web page.js and kept two stale alerts.test.mjs regexes; its PR ran no node test, the merge queue did (ar-12194).
 .local/src/agent-web/static/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
 tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
-# Why: #7656 changed main-bins.yml's download step, its PR ran no test of it, and every queued PR failed on it (ar-12590);
-# .github/ changes also tripped ci_gate.bats and ci_front_inputs.bats only in the merge queue (2026-12-30).
-.github/  unit/artifact_download_action.bats unit/ci_gate.bats unit/ci_front_inputs.bats unit/ci_cargo_cache.bats unit/ci_rust_runner.bats unit/ci_tier_uploads.bats
-# Why: sandbox_isolation.bats scans shepherd/launch.rs and run/*.rs exports; fleet_stages.bats scans sessions/bucket.rs reasons.
-.local/src/fleet/src/shepherd/  unit/sandbox_isolation.bats
-.local/src/fleet/src/run/  unit/sandbox_isolation.bats
+# Why: #7656 changed main-bins.yml's download step, its PR ran no test of it, and every queued PR failed on it (ar-12590); ci_gate.bats failed 3 PRs in the queue the same way (2026-12-30).
+.github/  unit/artifact_download_action.bats unit/ci_gate.bats
+# Why: fleet_stages.bats reads the reasons in bucket.rs; it failed 3 PRs only in the merge queue (2026-12-30).
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
