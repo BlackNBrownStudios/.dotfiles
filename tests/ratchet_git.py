@@ -30,14 +30,20 @@ BLOB_MAX = 1 << 20
 
 
 def texts_at(root, rev):
-    """(path, text) of each tracked file at <rev> up to BLOB_MAX bytes, links and submodules left out, read in one git call."""
-    blobs = []
-    for ln in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", "-l", "--full-tree", rev).splitlines():
+    """(path, text) of each tracked file at <rev> up to BLOB_MAX bytes, links and submodules left out, read in one git call.
+    Sizes come from cat-file, never `ls-tree -l`: in a partial clone (CI's blob:none sparse checkout) that needs every
+    blob and exits 128 on one the checkout left out, where cat-file names it missing."""
+    files = []
+    for ln in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", "--full-tree", rev).splitlines():
         meta, path = ln.split("\t", 1)
-        mode, _, sha, size = meta.split()
-        if mode in ("100644", "100755") and int(size) <= BLOB_MAX:
-            blobs.append((path, sha))
-    out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], check=True, capture_output=True,
+        mode, _, sha = meta.split()
+        if mode in ("100644", "100755"):
+            files.append((path, sha))
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}  # a left-out blob reads as missing, not a network fetch
+    sizes = subprocess.run(["git", "-C", root, "cat-file", "--batch-check=%(objectsize)"], check=True, capture_output=True,
+                           env=env, input="".join(f"{sha}\n" for _, sha in files).encode()).stdout.decode().splitlines()
+    blobs = [(p, sha) for (p, sha), size in zip(files, sizes) if size.isdigit() and int(size) <= BLOB_MAX]
+    out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], check=True, capture_output=True, env=env,
                          input="".join(f"{sha}\n" for _, sha in blobs).encode()).stdout
     i = 0
     for path, _ in blobs:
