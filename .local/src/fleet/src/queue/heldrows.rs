@@ -425,7 +425,13 @@ pub(super) fn return_held(s: &super::add::Setting, slug: &str) -> Result<bool, i
     };
     let back =
         format!("held in the queue ({why}): it waits on its board row, which carries its gate");
-    let args = vec![slug.into(), "--why".into(), back];
+    let args = vec![
+        slug.into(),
+        "--class".into(),
+        "wait".into(),
+        "--why".into(),
+        back,
+    ];
     match super::returnverbs::return_in(s, &args, true)? {
         0 => Ok(true),
         rc => Err(rc),

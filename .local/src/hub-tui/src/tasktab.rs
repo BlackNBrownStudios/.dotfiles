@@ -635,7 +635,7 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
     if !when.is_empty() {
         out.extend(field("about", &when, "  "));
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = hub_core::plans::home();
     let sheet = match r.sheet.strip_prefix(&home) {
         Some(rest) if !home.is_empty() => format!("~{rest}"),
         _ => r.sheet.clone(),

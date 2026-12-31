@@ -5,7 +5,7 @@
 //! claude-telemetry.sh is sourced once for its environment (`core_cli::telemetry::sourced`); the wake budget is agent_core::wake.
 
 use super::text::{dialog_choice, Dest, Shell};
-use crate::acct::accounts::{stdout_of, Ctx};
+use crate::acct::accounts::{stdout_utf8, Ctx};
 use crate::acct::{core, launch};
 use crate::core_cli::telemetry;
 use crate::dispatch_conf::{fleet_started, Conf};
@@ -15,7 +15,7 @@ use crate::queue;
 use crate::store::text::cut;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, or_empty as field, Value};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -103,7 +103,7 @@ fn tmux_cmd(server: &str, args: &[&str]) -> Command {
 
 /// The stdout of a tmux command that succeeded (stderr dropped), its trailing newlines cut.
 pub fn tmux_read(server: &str, args: &[&str]) -> Option<String> {
-    stdout_of(tmux_cmd(server, args).stderr(Stdio::null()))
+    stdout_utf8(tmux_cmd(server, args).stderr(Stdio::null()))
 }
 
 /// A tmux command whose output goes where the caller's goes; whether it succeeded.
@@ -166,7 +166,7 @@ pub fn leave_mode(libs: &Path, server: &str, pane: &str) -> bool {
 
 /// Every tmux server there is, one name a line (tmux-servers.sh in the shared bash `libs` dir).
 pub fn tmux_servers(libs: &Path) -> Vec<String> {
-    stdout_of(&mut program(&libs.join("tmux-servers.sh"), &["all"]))
+    stdout_utf8(&mut program(&libs.join("tmux-servers.sh"), &["all"]))
         .map(|o| o.lines().map(str::to_string).collect())
         .unwrap_or_default()
 }
@@ -280,13 +280,6 @@ pub struct Reg {
     pub sid: String,
     pub status: String,
     pub cwd: String,
-}
-
-fn field(v: &Value, key: &str) -> String {
-    match v.get(key) {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
-        Some(x) => x.text(),
-    }
 }
 
 impl Reg {

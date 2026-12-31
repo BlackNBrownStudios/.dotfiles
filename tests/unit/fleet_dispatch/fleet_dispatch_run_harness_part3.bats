@@ -11,15 +11,15 @@ load 'fleet_dispatch_run_harness'
   srcs codex:ok:5
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   # An older fleet-dispatch there has no kit verb: the worker takes nothing, and says why.
-  worker '2.0 16 1 50' true '[]' '[codex]' ''
+  worker '2.0 16 1 50' true '[codex]' ''
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial 'razer-laptop reports no harness it runs'
   # srt and ghwf are no harness: a kit of only those takes nothing either (ar-8572).
-  worker '2.0 16 1 50' true '[]' '[codex]' 'srt ghwf'
+  worker '2.0 16 1 50' true '[codex]' 'srt ghwf'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial 'razer-laptop reports no harness it runs'
   # 96 cores, so its memory is the bound and not its CPU.
-  worker '2.0 96 1 50' true '[]' '[codex]' 'codex'
+  worker '2.0 96 1 50' true '[codex]' 'codex'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial '47 sessions of 1024 MiB; has codex; runs codex'
@@ -47,7 +47,7 @@ load 'fleet_dispatch_run_harness'
   srcs codex:ok:5
   # The fixture board row is not under test: the early promote would queue it and start it with the item, so the board starts empty.
   : > "$NOTES_FIXTURE/rows.game.human"
-  worker '0.5 16 1 50' true '[]' '[]' 'claude srt'
+  worker '0.5 16 1 50' true '[]' 'claude srt'
   # The first pick has no verdict to place by: the worker takes it, route refuses codex there and caches the verdict.
   # The pass's next pick places it by that verdict's route, codex, which runs here and not on the worker.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -69,7 +69,7 @@ load 'fleet_dispatch_run_harness'
   srcs codex:ok:5
   export FLEET_HOST=razer-laptop
   # razer-laptop holds the lease and has no codex login; state is the workstation (ansible_connection: local) and a worker.
-  worker '0.5 16 1 50' true '[]' '[]' 'claude codex srt'
+  worker '0.5 16 1 50' true '[]' 'claude codex srt'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
   both_listed '[codex]' '[codex]' 'codex: not logged in here' 'ansible_connection: local'
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -88,7 +88,7 @@ load 'fleet_dispatch_run_harness'
   srcs codex:ok:5
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  worker '2.0 16 1 50' true '[]' '[codex]'
+  worker '2.0 16 1 50' true '[codex]'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
   # Negative control: its last thread's rollout is in this machine's ~/.codex, so no worker takes it.
   agent-queue add --project game --slug cx-resume --agent codex --priority urgent "Fix the map" >/dev/null

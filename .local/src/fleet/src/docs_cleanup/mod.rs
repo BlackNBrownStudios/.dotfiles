@@ -30,6 +30,7 @@ mod bench;
 mod counts;
 mod stock;
 
+use fleet_base::stdout_of;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -182,14 +183,6 @@ fn to_files(cmd: &mut Command, out: &Path, err: Option<&Path>) -> i32 {
     };
     cmd.stdin(Stdio::null()).stdout(o).stderr(e);
     fleet_base::status(cmd).map_or(127, crate::rc_of)
-}
-
-/// A command's stdout as `$(cmd 2>/dev/null)` reads it: trailing newlines dropped, and None when it
-/// exits non-zero or cannot start.
-fn stdout_of(cmd: &mut Command) -> Option<String> {
-    cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    let (rc, out) = fleet_base::code_and_out(cmd);
-    (rc == 0).then(|| out.trim_end_matches('\n').to_string())
 }
 
 /// `jq -e .` on a file: it holds JSON whose value is not null or false.
