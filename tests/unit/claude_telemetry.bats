@@ -3,7 +3,7 @@
 # both .ai-rc (interactive) and the agentctl systemd unit (headless).
 #
 # The guard here is a CONTENT-PRIVACY control, not a convenience: the OTEL_LOG_* vars send
-# real prompt and response text to self-hosted Langfuse, and `getent hosts hp-victus` is
+# real prompt and response text to self-hosted Langfuse, and hp-victus resolving to its home address is
 # the only thing keeping corporate-VDI sessions from exporting it. A regression is silent
 # in the worst direction — everything keeps working, it just also ships your prompts.
 
@@ -14,6 +14,10 @@ setup() {
   CORE="$BATS_TEST_DIRNAME/../../.local/bin/agent-core"
   FAKEBIN="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$FAKEBIN"
+  # The home address the guard compares hp-victus's answer with, as the private command-center env holds it.
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME/.config/command-center"
+  echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
   # claude-acct stops without the settings registry, which is private: the public fixture copy
   export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json"
   # The snippet gates on `timeout`, which is /usr/bin on Linux but Homebrew coreutils on
@@ -25,13 +29,29 @@ setup() {
   TIMEOUT_DIR="$(dirname "$TIMEOUT_BIN")"
 }
 
-# Source the snippet in a pristine env with a stubbed `getent`, and dump what it exported.
-# $1 = the exit code the fake getent returns (0 = on-LAN, 1 = off-LAN)
-telemetry_env() {
+# fake_getent_says <line>...: the fake getent prints these lines, whatever it is asked.
+fake_getent_says() {
+  { echo '#!/bin/sh'; printf "echo '%s'\n" "$@"; } > "$FAKEBIN/getent"
+  chmod +x "$FAKEBIN/getent"
+}
+
+# fake_getent <rc>: 0 answers hp-victus with the home address, as the LAN does; any other rc says nothing.
+fake_getent() {
+  if [ "$1" = 0 ]; then fake_getent_says '10.0.0.9        STREAM hp-victus.lan'; return; fi
   printf '#!/bin/sh\nexit %s\n' "$1" > "$FAKEBIN/getent"
   chmod +x "$FAKEBIN/getent"
-  env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" ${2:+"$2"} bash -c \
+}
+
+# Source the snippet in a pristine env with the getent already faked, and dump what it exported.
+exported() {
+  env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" ${1:+"$1"} bash -c \
     ". '$SNIP' >/dev/null 2>&1; env | grep -E '^(OTEL_|CLAUDE_CODE_ENABLE|CLAUDE_CODE_ENHANCED)' | sort"
+}
+
+# The same with a fake getent exiting $1 (0 = on-LAN, 1 = off-LAN).
+telemetry_env() {
+  fake_getent "$1"
+  exported "${2:-}"
 }
 
 @test "on-LAN it exports the full telemetry env" {
@@ -58,6 +78,35 @@ telemetry_env() {
   # nothing under any condition would pass this one.
   run telemetry_env 1
   assert_output ''
+}
+
+# ar-12654: the first answer counted whatever address it held, so a resolver on another network that
+# answers the name (a search domain, a wildcard record) turned the prompt export on.
+@test "a first answer with another address exports NOTHING; the home address turns the export on" {
+  fake_getent_says '10.0.0.98       STREAM hp-victus.example'
+  run exported
+  assert_output ''
+  fake_getent 0
+  run exported
+  assert_output --partial 'CLAUDE_CODE_ENABLE_TELEMETRY=1'
+  assert_output --partial 'OTEL_LOG_USER_PROMPTS=1'
+}
+
+@test "with no home address configured an answer exports NOTHING" {
+  rm "$HOME/.config/command-center/env"
+  run telemetry_env 0
+  assert_output ''
+}
+
+# On hp-victus the name lists every local address (nss-myhostname): `hosts` gives link-local IPv6 first,
+# `ahostsv4` the home address among the rest. Comparing the first `hosts` answer would turn it dark.
+@test "on hp-victus itself the home address among its own turns the export on" {
+  printf '%s\n' '#!/bin/sh' 'case $1 in' \
+    "ahostsv4) printf '%s\\n' '100.67.175.8    STREAM hp-victus' '10.0.0.9        STREAM' '172.17.0.1      STREAM' ;;" \
+    "*) echo 'fe80::1 hp-victus' ;;" 'esac' > "$FAKEBIN/getent"
+  chmod +x "$FAKEBIN/getent"
+  run exported
+  assert_output --partial 'CLAUDE_CODE_ENABLE_TELEMETRY=1'
 }
 
 @test "off-LAN it exports no prompt-content flag in particular" {
@@ -87,14 +136,14 @@ telemetry_env() {
   run telemetry_env 0
   assert_output --partial 'service.name=claude-code,'
 
-  printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
+  fake_getent 0
   run env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" CLAUDE_TELEMETRY_SERVICE=claude-agentctl \
     bash -c ". '$SNIP' >/dev/null 2>&1; echo \$OTEL_RESOURCE_ATTRIBUTES"
   assert_output --partial 'service.name=claude-agentctl,'
 }
 
 @test "a runner's name is a resource attribute, and only a runner has one" {
-  printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
+  fake_getent 0
   run env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" AGENTCTL_NAME=fleet-dispatch \
     bash -c ". '$SNIP' >/dev/null 2>&1; echo \$OTEL_RESOURCE_ATTRIBUTES"
   assert_output --partial 'agentctl.runner=fleet-dispatch'
@@ -122,7 +171,7 @@ attrs_in() {
   local home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$home/.config/shared-hooks"
   ln -sf "$BATS_TEST_DIRNAME/../../.config/shared-hooks/project-name.sh" "$home/.config/shared-hooks/project-name.sh"
-  printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
+  fake_getent 0
   (cd "$1" && env -i HOME="$home" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" OTEL_RESOURCE_ATTRIBUTES="$2" \
     bash -c ". '$SNIP' >/dev/null 2>&1; $3")
 }
@@ -172,9 +221,9 @@ attrs_in() {
   mkdir -p "$home/.config/shared-hooks" "$dir"
   ln -s "$SNIP" "$home/.config/shared-hooks/claude-telemetry.sh"
   ln -s "$(dirname "$SNIP")/project-name.sh" "$home/.config/shared-hooks/project-name.sh"
-  printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"
+  fake_getent 0
   printf '#!/bin/sh\necho "$OTEL_RESOURCE_ATTRIBUTES"\n' > "$FAKEBIN/claude"
-  chmod +x "$FAKEBIN/getent" "$FAKEBIN/claude"
+  chmod +x "$FAKEBIN/claude"
   cd "$dir"
   HOME="$home" PATH="$FAKEBIN:$PATH" AGENT_QUEUE_ITEM=fix-menu OTEL_RESOURCE_ATTRIBUTES= \
     run "$BATS_TEST_DIRNAME/../../.local/bin/claude-acct" run
@@ -184,8 +233,7 @@ attrs_in() {
 
 # The launch defaults sit outside the LAN guard: every launch gets them, on or off the LAN.
 connectors_env() {
-  printf '#!/bin/sh\nexit %s\n' "$1" > "$FAKEBIN/getent"
-  chmod +x "$FAKEBIN/getent"
+  fake_getent "$1"
   env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" ${2:+"$2"} bash -c \
     ". '$SNIP' >/dev/null 2>&1; echo \"connectors=\${ENABLE_CLAUDEAI_MCP_SERVERS-unset} artifact=\${CLAUDE_CODE_ARTIFACT-unset}\""
 }
@@ -202,7 +250,7 @@ connectors_env() {
     env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" "$@" bash -c \
       ". '$SNIP' >/dev/null 2>&1; echo \"drop=\${CLAUDE_AUTO_DROP_TOOLS-unset}\""
   }
-  printf '#!/bin/sh\nexit 2\n' > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
+  fake_getent 2
   run drops
   assert_output 'drop=Workflow,ScheduleWakeup,Artifact'
   run drops CLAUDE_AUTO_DROP_TOOLS=
@@ -237,8 +285,7 @@ core_launch_env() {
 
 # The launch-line prefix, with the fake getent exiting $1.
 launch_env() {
-  printf '#!/bin/sh\nexit %s\n' "$1" > "$FAKEBIN/getent"
-  chmod +x "$FAKEBIN/getent"
+  fake_getent "$1"
   core_launch_env "$HOME"
 }
 
@@ -318,10 +365,10 @@ CUT_THEN='[ "$n" -gt 1 ] || exec sleep 60; '
 }
 
 @test "the launch prefix runs a command with the parent's identity gone and the export set" {
-  printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"
+  fake_getent 0
   # claude-acct scope (claude_acct_launch.bats) is stubbed to run its command unscoped.
   printf '#!/bin/sh\nshift; exec "$@"\n' > "$FAKEBIN/claude-acct"
-  chmod +x "$FAKEBIN/getent" "$FAKEBIN/claude-acct"
+  chmod +x "$FAKEBIN/claude-acct"
   core_launch_env "$HOME" >/dev/null
   run env PATH="$FAKEBIN:$PATH" CLAUDE_CODE_SESSION_ID=parent CLAUDE_CODE_CHILD_SESSION=1 bash -c "eval \"\$(env -i HOME='$HOME' PATH='$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin' "$CORE" telemetry launch-env /tmp 2>/dev/null) printenv\""
   assert_success
@@ -331,7 +378,7 @@ CUT_THEN='[ "$n" -gt 1 ] || exec sleep 60; '
 }
 
 @test "agent-core telemetry launch-env labels a named directory and the queue item, and fails where the file cannot be sourced" {
-  printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
+  fake_getent 0
   local home="$BATS_TEST_TMPDIR/home" f="$BATS_TEST_TMPDIR/home/.config/shared-hooks/claude-telemetry.sh"
   core_launch_env "$home" >/dev/null
   prefix() { env -i HOME="$home" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" AGENT_QUEUE_ITEM=fix-menu "$CORE" telemetry launch-env "$BATS_TEST_TMPDIR/gone/.my-app"; }

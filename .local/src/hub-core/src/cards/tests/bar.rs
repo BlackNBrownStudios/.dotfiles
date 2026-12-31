@@ -12,6 +12,11 @@ fn fixture() -> Vec<Card> {
         card.big = Shown::note(&i.to_string());
         card.level = [Level::Ok, Level::Red, Level::Warn, Level::Nodata, Level::Ok][i];
     }
+    cards.push(crate::cards::providers(&crate::providers::parse(
+        1,
+        r#"[{"name":"GitHub","state":"incident","incidents":[{"name":"Actions","impact":"critical"}]}]"#,
+        10,
+    )));
     cards.push(crate::cards::flow(
         &crate::flow::tests::rail::fixture(),
         Some(0),
@@ -26,6 +31,7 @@ fn bar_pills_follow_waybar_order_and_keep_the_source_values_and_levels() {
     let flow = cards.iter().find(|c| c.tab == "flow").unwrap();
     let sources = [
         ("Health", "4", Level::Ok),
+        ("Providers", "1", Level::Red),
         ("Needs you", "3", Level::Nodata),
         ("Inbox", flow.parts[0].value.full(), flow.parts[0].level),
         ("Projects", "2", Level::Warn),
@@ -55,7 +61,15 @@ fn bar_pills_follow_waybar_order_and_keep_the_source_values_and_levels() {
 
 #[test]
 fn an_errored_bar_source_is_question_mark_at_warn_including_each_flow_stage() {
-    for tab in ["health", "needs", "flow", "projects", "ci", "trader"] {
+    for tab in [
+        "health",
+        "providers",
+        "needs",
+        "flow",
+        "projects",
+        "ci",
+        "trader",
+    ] {
         let mut cards = fixture();
         let source = cards.iter_mut().find(|c| c.tab == tab).unwrap();
         source.error = Some(Shown::note("source did not answer"));
@@ -78,7 +92,7 @@ fn bar_keeps_every_pill_when_sources_are_still_reading() {
     let mut cards = fixture();
     *cards.last_mut().unwrap() = Card::reading("flow", "Flow");
     let bar = crate::cards::bar(&cards);
-    assert_eq!(bar.parts.len(), 9);
+    assert_eq!(bar.parts.len(), 10);
     for label in ["Inbox", "Up next", "Running", "Done today"] {
         let p = bar.parts.iter().find(|p| p.label == label).unwrap();
         assert_eq!((p.value.full(), p.level), ("?", Level::Warn));
@@ -91,4 +105,28 @@ fn bar_is_the_last_order_entry_and_no_grid_card() {
     let tabs: Vec<_> = g.iter().map(|c| c.tab).collect();
     assert_eq!(tabs, ORDER[2..ORDER.len() - 1]);
     assert_eq!(ORDER.last(), Some(&"bar"));
+}
+
+#[test]
+fn opening_strip_and_widget_bar_share_every_value_colour_and_link() {
+    let cards = fixture();
+    let row = strip(&cards);
+    let bar = crate::cards::bar(&cards);
+    assert_eq!(row.len(), 9);
+    assert!(
+        row.iter().all(|p| p.link.is_some()),
+        "every figure opens its home"
+    );
+    assert_eq!(&bar.parts[..row.len()], row.as_slice());
+    assert_eq!(bar.parts.last().unwrap().label, "Trader");
+    assert_eq!(row[1].link.as_ref().unwrap().href(), "#infra/providers");
+    let figures = crate::widget_doc::figures(&cards);
+    assert_eq!(
+        figures["providers_headline"].to_string(),
+        row[1].value.full()
+    );
+    assert_eq!(
+        row[1].level,
+        cards.iter().find(|c| c.tab == "providers").unwrap().level
+    );
 }

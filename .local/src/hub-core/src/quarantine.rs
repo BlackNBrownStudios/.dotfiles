@@ -186,16 +186,21 @@ impl Lane {
             .unwrap_or(Level::Ok)
     }
 
-    /// One line: the count and its nearest end, then the nightly.
-    pub fn says(&self) -> String {
-        let name = project_map::canonical(&self.repo);
+    /// The repo by its canonical name.
+    pub fn name(&self) -> String {
+        project_map::canonical(&self.repo)
+    }
+
+    /// How many tests are quarantined, None until a report is read.
+    pub fn entries(&self) -> Option<u64> {
+        self.report.as_ref().map(|r| r.entries)
+    }
+
+    /// What the count leaves out: its owner rows, ended and nearest ends, then the nightly.
+    pub fn detail(&self) -> String {
         let mut out = match &self.report {
-            Some(r) => format!(
-                "{name}: {} quarantined over {} owner rows",
-                r.entries,
-                r.rows.len()
-            ),
-            None => format!("{name}: no report yet"),
+            Some(r) => format!("over {} owner rows", r.rows.len()),
+            None => "no report yet".into(),
         };
         let (ended, soon) = (self.ended(), self.soon());
         if ended > 0 {
@@ -495,9 +500,10 @@ mod tests {
         let l = &lanes[0];
         assert_eq!(l.rows()[1].row_id, "ucp-2");
         assert_eq!(l.level(), Level::Ok);
+        assert_eq!((l.name(), l.entries()), ("playground".into(), Some(5)));
         assert_eq!(
-            l.says(),
-            "playground: 5 quarantined over 2 owner rows, next end 11-17 (6d); nightly 11-11: 12 known red, 2 now pass"
+            l.detail(),
+            "over 2 owner rows, next end 11-17 (6d); nightly 11-11: 12 known red, 2 now pass"
         );
     }
 
@@ -514,12 +520,12 @@ mod tests {
         assert_eq!(levels, [Level::Bad, Level::Warn, Level::Ok]);
         let left: Vec<String> = l.rows().iter().map(OwnerRow::left).collect();
         assert_eq!(left, ["ended", "2d", "19d"]);
+        assert_eq!(l.entries(), Some(9));
         assert!(
-            l.says().contains(
-                "9 quarantined over 3 owner rows, 2 ended, 3 end within 3d, next end 11-13 (2d)"
-            ),
+            l.detail()
+                .starts_with("over 3 owner rows, 2 ended, 3 end within 3d, next end 11-13 (2d)"),
             "{}",
-            l.says()
+            l.detail()
         );
         l.report.as_mut().unwrap().rows.remove(0);
         assert_eq!(l.level(), Level::Warn, "near its end, not past it");
@@ -532,8 +538,8 @@ mod tests {
         let mut l = lane(vec![row("ucp-1", 1, "2026-11-30", 19)]);
         l.error = Some(Shown::note("gh: HTTP 502"));
         assert_eq!(l.level(), Level::Bad);
-        assert!(l.says().starts_with("playground: 1 quarantined"));
-        assert!(l.says().ends_with("; last read failed: gh: HTTP 502"));
+        assert_eq!(l.entries(), Some(1));
+        assert!(l.detail().ends_with("; last read failed: gh: HTTP 502"));
     }
 
     #[test]
@@ -541,12 +547,12 @@ mod tests {
         let mut l = lane(vec![]);
         l.nightly.as_mut().unwrap().now_passing = None;
         assert!(
-            l.says().ends_with("12 known red, now passing unread"),
+            l.detail().ends_with("12 known red, now passing unread"),
             "{}",
-            l.says()
+            l.detail()
         );
         l.nightly = None;
-        assert!(l.says().ends_with("no finished nightly with a summary"));
+        assert!(l.detail().ends_with("no finished nightly with a summary"));
     }
 
     fn held(test: &str, row: &str, days_left: i64) -> Held {
@@ -639,7 +645,7 @@ mod tests {
         let l = lane(vec![row("ucp-1", 4, "2026-11-30", 19)]);
         assert!(entries(std::slice::from_ref(&l)).is_empty());
         assert!(l.held().is_empty());
-        assert!(l.says().contains("4 quarantined"));
+        assert_eq!(l.entries(), Some(4));
     }
 
     #[test]
