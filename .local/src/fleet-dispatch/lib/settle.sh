@@ -404,8 +404,7 @@ MERGE_UNRECORDED='agent-land never recorded its merge'
 # queue_landed <slug> <state> <host> <live> <session> -- settles an item in review here whose landing left its PR in a merge
 # queue with its window still open, 1 for any other: its `headless_land:` names the head its PR reads now, or its merge
 # commit (pr_snap_line). A head pushed since is its session's again, and a hand-off's window is handoff_ended's to close.
-queue_landed() { local at; [ "$2$3$4" = review0 ] || return 1
-  at=$(reap_item "$1" | jq -r 'select(.end_reason != "handoff") | [.pr // "", (.headless_land // "" | split(" ")[0] // "")] | select(all(. != "")) | join("\u001f")') && [ -n "$at" ] || return 1
+queue_landed() { local at; [ "$2$3$4" = review0 ] || return 1; at=$(reap_item "$1" | jq -r 'select(.end_reason != "handoff") | [.pr // "", (.headless_land // "" | split(" ")[0] // "")] | select(all(. != "")) | join("\u001f")') && [ -n "$at" ] || return 1
   [[ " $(pr_snap_line "${at%$'\x1f'*}") " == *" ${at#*$'\x1f'} "* ]] || return 1; settle_item "$1" "$5" '' '' "$(reap_item "$1")" || :; }
 
 # handoff_ended <slug> <state> <server> <session> <host> <live> <started> <claude sessions> -- exit 0 for an item in
