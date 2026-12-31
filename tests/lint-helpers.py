@@ -34,8 +34,8 @@ QITEM = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*(?:crate\s*::\s*)?(?:queue\s*
                    r'(?:Item\s*\{[^{}]*\.\.\s*(?:Item|Default)\s*::\s*default\s*\(\s*\)|(?:crate\s*::\s*)?(?:queue\s*::\s*)?parse\s*\()')
 QFILE = re.compile(r'\b(?:write|file)\s*\([^;]*?"slug: (?:\{\w+\}|[^\s\\"]+)\\n[^";]*?---')
 QTEXT = re.compile(r'\blet\s+\w+\s*=\s*format!\s*\(\s*"slug: [^";]*?---')
-QOWNER = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*(?:owners\s*::\s*)?Item\s*\{'
-                    r'(?:(?!\n    \}).)*?(?:Item\s*::\s*parse\s*\(|Item\s*::\s*default\s*\()', re.S)
+QOWNER = re.compile(r'(?m)^(?P<indent>[ \t]*)fn\s+\w+\s*\([^)]*\)\s*->\s*(?:owners\s*::\s*)?Item\s*\{'
+                    r'(?:(?!\n(?P=indent)\}).)*?(?:Item\s*::\s*parse\s*\(|Item\s*::\s*default\s*\()', re.S)
 
 # rule name, pattern, the files that may hold it, what to say, the subtree it reads (None: all of .local/src)
 RULES = (
