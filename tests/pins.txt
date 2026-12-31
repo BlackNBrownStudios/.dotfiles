@@ -13,3 +13,5 @@
 tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
 # Why: #7656 changed main-bins.yml's download step, its PR ran no test of it, and every queued PR failed on it (ar-12590).
 .github/  unit/artifact_download_action.bats
+# Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).
+.local/src/fleet/src/bench/native/ops.rs  unit/fleet_bench/fleet_bench_triage_rows.bats
