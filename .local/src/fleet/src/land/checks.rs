@@ -256,7 +256,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     } else if c.words.is_empty() {
         return Err(format!("{} takes gh's arguments", c.op));
     }
-    let w = |i: usize| c.words[i].as_str();
     Ok(match c.op.as_str() {
         "gh" => gh_out(&c.words, None, &pr, true),
         "pr-checks-watch" => watch_live(c, &pr)?,
