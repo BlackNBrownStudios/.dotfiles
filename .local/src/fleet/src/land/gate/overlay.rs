@@ -1026,7 +1026,6 @@ mod tests {
 
     /// An origin, a clone of it on a PR branch that rewrites the file main has, and a forge-pr that fetches.
     fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
-        use std::os::unix::fs::PermissionsExt;
         let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
         let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
@@ -1040,8 +1039,10 @@ mod tests {
         std::fs::write(format!("{work}/f"), "b\n").unwrap();
         sh(&work, &["commit", "-qam", "pr"]);
         let tool = format!("{top}/forge-pr");
-        std::fs::write(&tool, "#!/bin/sh\ngit -C \"$2\" fetch -q \"$4\" \"$5\"\n").unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(
+            std::path::Path::new(&tool),
+            "#!/bin/sh\ngit -C \"$2\" fetch -q \"$4\" \"$5\"\n",
+        );
         let c = Ctx {
             land_bin: top,
             remote: "origin".into(),

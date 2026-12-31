@@ -22,7 +22,7 @@ workflow's `untested-reason` input). Wrappers (`timeout`, `nice`, `setsid`, `std
 walked through.
 Allowed: a re-send, `gh workflow run <release workflow> -f tag=<t>` (or `--ref <t>`) when every
 release tag it names is already on origin, `steam.yml -f run-id=<release run>` (an upload of a built tag), and
-`gh run rerun`. `phone-release.yml` and `ios-release.yml` also need `--ref <t>` naming that same tag,
+`gh run rerun`, and a branch pushed to a new name that looks like a release tag (`HEAD:fix-v1.2-bug`), which git makes a branch when the name is a tag neither here nor on origin. `phone-release.yml` and `ios-release.yml` also need `--ref <t>` naming that same tag,
 since their game job refuses any other ref. A release workflow dispatch that
 names no release tag is denied, since it could only cut.
 
@@ -129,8 +129,21 @@ def pushes_tag(d, side):
                 and not FORGE.git(d, "rev-parse", "-q", "--verify", "refs/tags/" + side))
 
 
+def branch_side(d, side):
+    """True when one side of a push refspec is a local branch: HEAD on a branch, refs/heads/<x>, or a
+    bare name that is a branch and no tag."""
+    if not d or not side:
+        return False
+    if side == "HEAD":
+        return bool(FORGE.git(d, "symbolic-ref", "-q", "HEAD"))
+    if side.startswith("refs/"):
+        return side.startswith("refs/heads/")
+    return bool(FORGE.git(d, "rev-parse", "-q", "--verify", "refs/heads/" + side)
+                and not FORGE.git(d, "rev-parse", "-q", "--verify", "refs/tags/" + side))
+
+
 def check_push(d, argv, i):
-    _, specs, flags = FORGE.push_argv(argv[i + 1 :])
+    remote, specs, flags = FORGE.push_argv(argv[i + 1 :])
     every = next((a for a in flags if a in PUSH_ALL_TAGS), None)
     if every:
         return deny("git push %s" % every, "push every local tag, release tags included")
@@ -138,25 +151,38 @@ def check_push(d, argv, i):
         # a glob refspec (`refs/tags/*`, `v*`) pushes every tag it matches: only a branch glob passes
         if any("*" in side and not side.startswith("refs/heads/") for side in spec.lstrip("+").split(":")):
             return deny("git push %s" % spec, "push every tag the pattern matches, release tags included")
+    pairs = []
     for k, spec in enumerate(specs):
         if spec == "tag" and k + 1 < len(specs):
             spec = specs[k + 1]
-        if any(pushes_tag(d, side) for side in spec.lstrip("+").split(":") if side):
+        pairs.append((spec,) + spec.lstrip("+").partition(":")[::2])
+    # git names a bare destination after its source's kind, so a branch pushed to a new name
+    # (`HEAD:fix-v1.2-bug`) makes a branch, unless that name is a tag here or on the remote pushed
+    # to, which git would write instead; one probe for every such name, and a remote that does not
+    # answer, or reads as an option, keeps the deny (ar-11899)
+    names = sorted({dst for _, src, dst in pairs if dst and release_tag(dst) and not dst.startswith("refs/")
+                    and branch_side(d, src) and not FORGE.git(d, "rev-parse", "-q", "--verify", "refs/tags/" + dst)})
+    has = origin_tags(d, None, names, remote) if names and remote and not remote.startswith("-") else None
+    branches = set(names) - has if has is not None else set()
+    for spec, src, dst in pairs:
+        if dst in branches:
+            dst = ""
+        if any(pushes_tag(d, side) for side in (src, dst) if side):
             return deny("git push %s" % spec, "push or delete a release tag")
     return None
 
 
-def origin_tags(cwd, slug, tags):
+def origin_tags(cwd, slug, tags, remote="origin"):
     """The subset of tags origin holds, or None when it cannot tell. One ls-remote for all of
     them, well under the hook's 10 s timeout. Origin is the clone of <owner>/<repo> project-map
-    lists, else its GitHub URL, else cwd's."""
+    lists, else its GitHub URL, else cwd's remote (a name or URL, origin unless given)."""
     if slug:
         clone = FORGE.clone_for(slug)
         where = (clone, "origin") if clone and os.path.isdir(clone) else (cwd, "https://github.com/%s.git" % slug)
     else:
-        where = (cwd, "origin")
+        where = (cwd, remote)
     try:
-        r = subprocess.run(["git", "-C", where[0] or "/", "ls-remote", "--tags", where[1]]
+        r = subprocess.run(["git", "-C", where[0] or "/", "ls-remote", "--tags", "--", where[1]]
                            + ["refs/tags/" + t for t in tags], capture_output=True, text=True, timeout=4)
     except (OSError, subprocess.SubprocessError):
         return None

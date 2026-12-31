@@ -2,7 +2,7 @@
 //! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The
 //! panel walk stays in that lib: it runs ssh and tmux; the ssh path is `host_ssh.rs`.
 //!
-//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and FLEET_FETCH_SECS) are [`DEFAULTS`];
+//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS and _FH_PANEL_SECS) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
 //! (fleet-bench's worktrees op) reads the roster with no bash. The lib keeps its own copies of the
 //! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
@@ -108,12 +108,14 @@ pub struct Timing {
 }
 
 /// Each roster setting's environment name and default.
-pub const DEFAULTS: [(&str, &str); 3] = [
+pub const DEFAULTS: [(&str, &str); 4] = [
     ("FLEET_HOSTS_GROUP", "fleet_workers"),
     // home-config's group of hosts that run CI
     ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
     // seconds a fetch may take before the roster stays as last fetched
     ("FLEET_FETCH_SECS", "20"),
+    // seconds a worker's panel read may run, which a `ran past` note names (fleet-hosts.sh's own line)
+    ("_FH_PANEL_SECS", "45"),
 ];
 
 /// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
@@ -126,6 +128,13 @@ const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
     crate::table_default(&DEFAULTS, name)
+}
+
+/// The seconds a worker's panel read may run: `_FH_PANEL_SECS` from the environment when set, else its
+/// default, so fleet-sessions' walk and a dispatch start bound it alike with no bash export.
+pub fn panel_secs() -> String {
+    crate::env_set("_FH_PANEL_SECS")
+        .unwrap_or_else(|| default_of("_FH_PANEL_SECS").unwrap_or_default().to_string())
 }
 
 /// What the roster verbs read from the environment.

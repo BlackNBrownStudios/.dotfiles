@@ -160,9 +160,11 @@ pub(super) fn reap_tree(path: &str, after_kill: bool) -> Result<String, String> 
         return Err(format!("kept {name}: an orphan daemon outlived SIGTERM"));
     }
     repo::srt_unmask(path, &repo::Masks::default());
-    if repo::is_husk(path) {
-        std::fs::remove_dir_all(path).map_err(|_| format!("could not remove {path}"))?;
-        return Ok(format!("reaped {name} (no git, tool caches only)"));
+    // A husk or a clone under the root has no worktree for git to remove, and the work and occupied
+    // reasons above have just proved nothing is only there and nobody is in it.
+    if let Some(what) = super::clone::whole_dir(path) {
+        super::clone::remove(path)?;
+        return Ok(format!("reaped {name} ({what})"));
     }
     let main = main_checkout(path)
         .map(|m| m.display().to_string())

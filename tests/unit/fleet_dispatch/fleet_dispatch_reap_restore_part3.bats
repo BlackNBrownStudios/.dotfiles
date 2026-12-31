@@ -47,7 +47,7 @@ load 'common'
 # 2026-11-26: 9 ocfree trainee runs ended on a provider refusal with no hold: a reject puts the item on claude, so the scan never read it (ar-4264).
 @test "provider hold: a trainee run sent back on a provider end holds the trainee's source, so the floor start is refused; a claude run's own end holds nothing (negative control)" {
   jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   started_item tr lab:game-agent-1 run '' human queued
   # sessions is no settable field (agent-queue claim writes it), so the test writes the front-matter line itself.
   tr_sessions() { f=$(qitem queued tr); sed -i '/^sessions: /d' "$f"; sed -i "s/^agent: .*\$/&\nsessions: $1/" "$f"; }
@@ -85,7 +85,7 @@ load 'common'
 # before any pass read it queued; the start cleared its end_reason, so no hold was written (ar-11966).
 @test "provider hold: a trainee provider end holds its source after the row is re-run on claude, once, from its ladder_provider_end stamp" {
   jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   started_item tr lab:game-agent-1 run '' human queued
   ended=$(date -u -d '-10 minutes' +%FT%TZ)
   agent-queue set tr trainee=go:glm end_reason=provider "ladder_provider_end=$ended" >/dev/null
@@ -113,7 +113,7 @@ load 'common'
   mkdir -p "${PROVIDER_ENDS%/*}"
   printf 'gone-run\tgo\t%s\n' "$(( $(date +%s) + 600 ))" > "$PROVIDER_ENDS"
   jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub agent-queue 'exit 1'
   provider_hold_scan
   run provider_hold_why go

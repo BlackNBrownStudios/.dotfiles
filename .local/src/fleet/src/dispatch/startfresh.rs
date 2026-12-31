@@ -5,7 +5,7 @@
 use super::claude_start::refuse;
 use super::hostlive::{on_host, Tmux};
 use super::op::Ops;
-use super::startrun::{detached, env, lock, St};
+use super::startrun::{detached, env, lock, start_wait, St};
 use super::sys::{self, TOOL};
 use super::{key_text, stack};
 use crate::ask::sys::{run, Opt, Ran};
@@ -296,7 +296,10 @@ impl St {
         // (ar-8162).
         self.host_lock = lock(&format!("host-{host}"));
         if self.host_lock.is_none() {
-            let why = format!("another hand start on {host} held its lock for {DISPATCH_START_WAIT}s; {item} stays queued");
+            let why = format!(
+                "another hand start on {host} held its lock for {}s; {item} stays queued",
+                start_wait()
+            );
             return Err(refuse(2, &why));
         }
         let need = i64::from(super::startrows::item_units(&self.it));
@@ -592,7 +595,7 @@ impl St {
 
 /// This store's full sync to origin, bounded by WORKER_PULL_SECS; true when it confirmed. A full sync,
 /// never `--now`, holding store-sync's one lock, so a round pushes once for all its worker starts.
-fn store_push() -> bool {
+pub(super) fn store_push() -> bool {
     run(
         &["timeout", &WORKER_PULL_SECS.to_string(), "store-sync"],
         &Opt::silent(),
@@ -619,7 +622,7 @@ fn worker_sync(host: &str) -> Ran {
 /// The worker's store pulls, then reads each item running, each miss said: a close there before its
 /// next sync conflicts. A hand start pulls once for its item, a pass's round once a worker for all of
 /// its starts there (queue.sh round_pull).
-fn worker_pull(host: &str, items: &[&str]) {
+pub(super) fn worker_pull(host: &str, items: &[&str]) {
     if !worker_sync(host).ok() {
         let all = items.join(" ");
         say(TOOL, &format!("start: {host} could not run its store sync, so its store may not hold {all} as running; a close there before its next sync conflicts"));

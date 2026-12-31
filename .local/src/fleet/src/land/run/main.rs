@@ -283,6 +283,11 @@ impl Land {
     // gate: none
     fn find_forge(&mut self) -> Gate {
         let found = self.c.fj_detect().or_else(die)?;
+        if !self.c.fj.is_empty()
+            && found.split_once(' ').map(|(_, fj)| fj) != Some(self.c.fj.as_str())
+        {
+            return die(format!("the item's PR is on {}, but fleet-forge names {found:?} canonical; run from its canonical Forgejo checkout", self.c.fj));
+        }
         if let Some((remote, fj)) = found.split_once(' ') {
             (self.c.remote, self.c.fj) = (remote.into(), fj.into());
             let own = fj.split_once('/').map_or("", |(_, r)| r);
@@ -353,7 +358,9 @@ impl Land {
         self.c.head_ref = next();
         self.head_wt()?;
         self.hold();
-        self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        if self.c.pr_ref.is_empty() {
+            self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        }
         Ok(())
     }
 
@@ -519,6 +526,27 @@ mod queued;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adopted_prs_host_must_match_the_canonical_forge_before_any_pr_read() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        l.c.dry = true;
+        l.c.repo = "o/r".into();
+        l.c.fj = "forgejo.example/o/r".into();
+        s.ok("fj-detect", "")
+            .ok("fj-detect", "origin other.example/o/r")
+            .ok("fj-detect", "forgejo forgejo.example/o/r");
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert_eq!(l.find_forge(), Ok(()));
+        assert_eq!(l.c.fj, "forgejo.example/o/r");
+        assert!(
+            s.log().iter().all(|c| c.contains("fj-detect")),
+            "{:?}",
+            s.log()
+        );
+    }
 
     #[test]
     fn a_pr_url_names_its_repo_on_either_forge() {
