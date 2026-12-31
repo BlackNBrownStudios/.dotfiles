@@ -483,24 +483,32 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
     a.handle(key('x'));
     let s = screen(&mut a, 140, 30);
     assert!(
-        s.contains("Stop lab/dotfiles-agent-3:2? It will type /exit and close its tmux window."),
+        s.contains("session lab/dotfiles-agent-3:2")
+            && s.contains("Stop session? This will type /exit and close its tmux window."),
         "{s}"
     );
     assert!(
-        s.lines().last().unwrap().contains("y/Enter yes  n/Esc no"),
+        s.lines().last().unwrap().contains(crate::actmenu::HINT),
         "{s}"
     );
-    // Tab is the confirm's while one is armed, not the next page.
+    // One y runs nothing: the action table says a stop asks twice.
+    a.handle(key('y'));
+    assert!(a.controls.running.is_none());
+    assert!(screen(&mut a, 140, 30).contains("Sure? Stop session?"));
+    // Tab is the menu's while it is open, not the next page.
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Tab))));
     assert_eq!(a.tab, Tab::Sessions);
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
-    assert!(a.controls.confirm.is_none());
-    assert!(!screen(&mut a, 140, 30).contains("Stop lab/"));
+    for _ in 0..2 {
+        a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
+    }
+    assert!(a.controls.menu.is_none());
+    assert!(a.controls.running.is_none());
+    assert!(!screen(&mut a, 140, 30).contains("Stop session?"));
 
     // A row fleet-sessions has but no live session here offers nothing.
     a.handle(key('j'));
     a.handle(key('x'));
-    assert!(a.controls.confirm.is_none());
+    assert!(a.controls.menu.is_none());
     assert!(
         screen(&mut a, 160, 30).contains("is not a live or parked session on this machine"),
         "{s}"

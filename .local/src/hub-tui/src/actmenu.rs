@@ -6,7 +6,8 @@
 //! hands the run back. It runs nothing itself.
 //!
 //! Keys: j/k or the arrows pick, Enter takes the entry, Esc closes. A field takes typed keys and
-//! Enter goes on to the next; Esc goes back to the list. The confirm takes y or Enter, and a row
+//! Enter goes on to the next; a field with choices (agent-web's `opts.pick`, a move's accounts)
+//! steps through them with Left/Right instead; Esc goes back to the list. The confirm takes y or Enter, and a row
 //! that asks twice asks `Sure?` once more; n or Esc goes back to the list.
 
 use hub_core::action_table::{Args, Confirm, Def};
@@ -39,8 +40,10 @@ pub struct Field {
     /// What the prompt asks.
     pub ask: String,
     pub required: bool,
-    /// What it holds: what it starts with, then what was typed.
+    /// What it holds: what it starts with, then what was typed or picked.
     pub value: String,
+    /// The values it may hold, stepped through in place of typing; empty for a typed field.
+    pub choices: Vec<String>,
 }
 
 impl Field {
@@ -50,7 +53,20 @@ impl Field {
             ask: ask.into(),
             required,
             value: String::new(),
+            choices: vec![],
         }
+    }
+
+    /// Step the picked choice by one, forward or back, wrapping.
+    fn step(&mut self, forward: bool) {
+        let n = self.choices.len();
+        let at = self.choices.iter().position(|c| *c == self.value);
+        let next = match (at, forward) {
+            (None, _) => 0,
+            (Some(i), true) => (i + 1) % n,
+            (Some(i), false) => (i + n - 1) % n,
+        };
+        self.value = self.choices[next].clone();
     }
 }
 
@@ -60,6 +76,9 @@ pub struct Entry {
     /// What it does, after "This will".
     pub describe: String,
     pub confirm: Confirm,
+    /// The confirm's words in place of the row's "<label>? This will <describe>." (agent-web's
+    /// `opts.ask`): a page's own question, as a stopped timer's part words its Reload.
+    pub ask: Option<String>,
     pub danger: bool,
     pub fields: Vec<Field>,
     pub run: Run,
@@ -81,6 +100,7 @@ impl Entry {
             label: def.label.into(),
             describe: def.describe.into(),
             confirm: def.confirm,
+            ask: None,
             danger: def.danger,
             fields,
             run: Run::Table {
@@ -89,6 +109,21 @@ impl Entry {
             },
             off: None,
         }
+    }
+
+    /// The entry with its confirm asked in these words.
+    pub fn asking(mut self, words: impl Into<String>) -> Entry {
+        self.ask = Some(words.into());
+        self
+    }
+
+    /// The entry with field `name` picked from `choices`, the first picked to start.
+    pub fn pick(mut self, name: &str, choices: Vec<String>) -> Entry {
+        if let Some(f) = self.fields.iter_mut().find(|f| f.name == name) {
+            f.value = choices.first().cloned().unwrap_or_default();
+            f.choices = choices;
+        }
+        self
     }
 
     /// The entry with this label.
@@ -232,7 +267,11 @@ impl Menu {
             self.step = Step::Pick;
             return Took::Done;
         };
+        let picked = !f.choices.is_empty();
         match code {
+            KeyCode::Right | KeyCode::Tab | KeyCode::Char('l') if picked => f.step(true),
+            KeyCode::Left | KeyCode::BackTab | KeyCode::Char('h') if picked => f.step(false),
+            KeyCode::Char(_) | KeyCode::Backspace if picked => {}
             KeyCode::Char(c) => f.value.push(c),
             KeyCode::Backspace => {
                 f.value.pop();
@@ -272,8 +311,13 @@ impl Menu {
     /// The menu as lines: its head, then each entry, then the field being typed or the confirm,
     /// then why the last Enter did nothing.
     pub fn lines(&self, p: Palette, w: usize) -> Vec<Line<'static>> {
+        let choosing = |at: usize| {
+            let f = self.selected().and_then(|e| e.fields.get(at));
+            f.is_some_and(|f| !f.choices.is_empty())
+        };
         let hint = match self.step {
             Step::Pick => "j/k pick  Enter takes  Esc closes",
+            Step::Type(at) if choosing(at) => "Left/Right choose  Enter next  Esc back",
             Step::Type(_) => "Enter next  Esc back",
             Step::Sure(_) => "y/Enter yes  n/Esc no",
         };
@@ -305,21 +349,22 @@ impl Menu {
         if let (Some(e), Step::Type(at)) = (self.selected(), self.step) {
             if let Some(f) = e.fields.get(at) {
                 let opt = if f.required { "" } else { " (optional)" };
+                let v = if f.choices.is_empty() {
+                    format!("{}_", f.value)
+                } else {
+                    format!("< {} >", f.value)
+                };
                 out.push(clip_line(
-                    Line::styled(format!("  {}{opt}: {}_", f.ask, f.value), p.head()),
+                    Line::styled(format!("  {}{opt}: {v}", f.ask), p.head()),
                     w,
                 ));
             }
         }
         if let (Some(e), Step::Sure(second)) = (self.selected(), self.step) {
             let sure = if second { "Sure? " } else { "" };
-            out.push(clip_line(
-                Line::styled(
-                    format!("{sure}{}? This will {}.", e.label, e.describe),
-                    p.warn(),
-                ),
-                w,
-            ));
+            let ask = (e.ask.clone())
+                .unwrap_or_else(|| format!("{}? This will {}.", e.label, e.describe));
+            out.push(clip_line(Line::styled(format!("{sure}{ask}"), p.warn()), w));
         }
         if let Some(n) = &self.note {
             out.push(clip_line(Line::styled(n.clone(), p.bad()), w));
@@ -375,6 +420,7 @@ mod tests {
             label: name.into(),
             describe: format!("do {name}"),
             confirm,
+            ask: None,
             danger: confirm == Confirm::Twice,
             fields,
             run: Run::Table {
@@ -501,6 +547,7 @@ mod tests {
             label: "Priority".into(),
             describe: "set it".into(),
             confirm: Confirm::No,
+            ask: None,
             danger: false,
             fields: vec![Field {
                 value: v.into(),
