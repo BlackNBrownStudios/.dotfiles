@@ -650,7 +650,7 @@ print(steps["tag"].get("working-directory"), steps["build"].get("working-directo
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./(base/)?\.github/actions/(test-image|cargo-cache|fleet-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 7 ] || fail "want the rust restore and save, queue-bin-save's fleet-bin restore and save, the pick jobs' (one step, anchored), and the pool handoff's save and restore (fleet-bin-base)"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 7 ] || fail "want the rust restore and save, queue-bin-save's fleet-bin restore and save, the image job's base fronts lookup, and the pool handoff's save and restore (fleet-bin-base)"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
