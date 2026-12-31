@@ -1,7 +1,7 @@
 //! `agent-core machine-mode <verb>`: the machine mode in force and what its level scales
 //! ([`agent_core::machine_mode`]), for fleet-dispatch's level and start limit
-//! (`tests/unit/machine_level.bats`). MACHINE_MODE_MODES, MACHINE_MODE_LEVELS and MACHINE_MODE_STATE
-//! name the files.
+//! (`tests/unit/machine_level.bats`). MACHINE_MODE_MODES and MACHINE_MODE_STATE name
+//! the files.
 //!
 //! - `mode`: the mode in force (the state file's, else the modes file's last row)
 //! - `level`: that mode's level, mid when its row names none

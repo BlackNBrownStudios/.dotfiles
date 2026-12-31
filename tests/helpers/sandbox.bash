@@ -73,7 +73,7 @@ export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
 # without its pipeline and agent-land stops without its gates, so every suite reads the public fixture, which
 # flow_registry.bats and factory_definition.bats keep equal to the private file.
 export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
-unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
+unset SETTINGS_OVERRIDES SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the
 # human's dotfiles on hub. A test of routing itself writes its own.

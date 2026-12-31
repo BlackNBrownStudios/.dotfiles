@@ -1,8 +1,8 @@
 //! The machine mode in force, the level it sets and the clock hours, for every reader: the
 //! `machine-mode` CLI (fleet's `machine_mode_cli`, the one writer of the mode), claude-acct's room
 //! in process, and fleet-dispatch through `agent-core machine-mode level` and `scale`. All read
-//! `.config/machine-mode/{modes,levels,hours}`, here built in (`MACHINE_MODE_MODES`,
-//! `MACHINE_MODE_LEVELS` and `MACHINE_MODE_HOURS` name another file). The mode is the state file's
+//! `.config/machine-mode/{modes,levels,hours}`, here built in (`MACHINE_MODE_MODES` and
+//! `MACHINE_MODE_HOURS` name another file). The mode is the state file's
 //! `MACHINE_MODE` (`MACHINE_MODE_STATE`, else the store's `machine-mode.env`), or the modes
 //! file's last row when none is set or the one set is no longer listed. Usage:
 //! `.local/src/docs/machine-mode.md`.
@@ -128,8 +128,7 @@ pub fn level() -> String {
 /// integer and a decimal at most 2 places; a nonzero value never comes back 0. A level the table
 /// does not list scales nothing and says so on stderr: a bad hand edit must not stop a start.
 pub fn level_scale(pairs: &[(&str, &str)]) -> Vec<String> {
-    let (levels, name) = table("MACHINE_MODE_LEVELS", LEVELS, "levels");
-    scale_with(&level(), &levels, &name, pairs)
+    scale_with(&level(), LEVELS, ".config/machine-mode/levels", pairs)
 }
 
 fn scale_with(level: &str, levels: &str, name: &str, pairs: &[(&str, &str)]) -> Vec<String> {

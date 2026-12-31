@@ -33,10 +33,9 @@ impl Paths {
             .map_or_else(|| ".".into(), |i| o[..i].to_string())
     }
 
-    /// SETTINGS_HISTORY, else `history.jsonl` beside the overrides: the record `settings history` reads.
+    /// `history.jsonl` beside the overrides: the record `settings history` reads.
     pub fn history(&self) -> PathBuf {
-        crate::paths::env_path("SETTINGS_HISTORY")
-            .unwrap_or_else(|| PathBuf::from(format!("{}/history.jsonl", self.dir())))
+        PathBuf::from(format!("{}/history.jsonl", self.dir()))
     }
 }
 
