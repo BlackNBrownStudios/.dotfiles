@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
-# The declarations that compile hub-tui's kept-view tests (src/app/tests/kept_views.rs, a protected
-# file) into its test build: app.rs `#[cfg(test)] mod tests;` and tests.rs `mod kept_views;`. Drop or
+# The declarations that compile hub-tui's kept-view tests (src/app/tests/kept_views.rs, the views
+# the human asked to keep) into its test build: app.rs `#[cfg(test)] mod tests;` and tests.rs `mod kept_views;`. Drop or
 # gate off either and the kept views lose their tests without kept_views.rs changing. tests.rs changes
-# too often to list as protected, so this file is listed instead (.config/agent-ask/protected-files.md).
+# too often to review each time, so the land rules in factory.json send this file to a second agent instead.
 # A #[test] inside either file could not hold the line: dropping it drops that test too.
 
 setup() {
