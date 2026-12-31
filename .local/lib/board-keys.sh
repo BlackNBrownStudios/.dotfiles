@@ -9,7 +9,7 @@
 #                   alert, hold, logs, unit, red and runner rows by theirs once their red is gone, and
 #                   retro's retire (src/triage/retro_run.rs) the lesson ones.
 #   WATCH_ROW_ERE   where a key holds a manifest's `row:`: one `x(y)` word. Whether that word is a row
-#                   type and area is `notes row parse`'s to say (the grammar's one home,
+#                   type and area is `notes row parse`'s to say (agent-core md, the grammar's one home,
 #                   tests/unit/row_grammar_pin.bats), once, when watch_row_ok admits the value.
 #                   WATCH_ROW_RESERVED_ERE: the prefixes other row kinds own (triage_retire closes each
 #                   on its own signal), which a `row:` may not take.
