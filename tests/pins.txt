@@ -39,6 +39,7 @@ tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_f
 tests/fixtures/admission/admission.json  @notes
 tests/fixtures/agent-board.tsv  @notes
 tests/fixtures/at-gates.tsv  @notes
+tests/fixtures/ci-failures-kubelet-exec/log.txt  @notes
 tests/fixtures/factory/factory/factory.json  @notes
 tests/fixtures/fix-human-stamp.tsv  @notes
 tests/fixtures/human-merges-pr.tsv  @notes
