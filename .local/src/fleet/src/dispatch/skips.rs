@@ -75,7 +75,9 @@ fn put(path: &Path, slug: &str, gate: Option<&str>, now: i64) {
         );
         return;
     };
-    let text = fs::read_to_string(path).unwrap_or_default();
+    let Some(text) = crate::store::read_back(path) else {
+        return;
+    };
     let _ = agent_core::files::replace(path, kept(&text, slug, gate, now));
 }
 
@@ -111,5 +113,19 @@ mod tests {
         put(&path, "b", Some("h"), 7);
         put(&path, "a", None, 7);
         assert_eq!(fs::read_to_string(&path).unwrap(), "b\th\t7\n");
+    }
+
+    #[test]
+    fn put_leaves_a_file_it_cannot_read_as_it_is() {
+        let s = Scratch::new("skips-bad");
+        let path = s.0.join("item-skips.tsv");
+        let bad = b"a\tg\t7\n\xff\n";
+        fs::write(&path, bad).unwrap();
+        put(&path, "b", Some("h"), 7);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            bad,
+            "not replaced by b's stamp alone"
+        );
     }
 }

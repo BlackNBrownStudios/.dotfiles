@@ -765,7 +765,9 @@ fn reason_class(s: &str) -> String {
 /// on, so nothing paged and the queue drained to 5.
 fn held_record_op(c: &Call) -> Result<i32, String> {
     let file = state_file("fill-held");
-    let prev = std::fs::read_to_string(&file).unwrap_or_default();
+    let Some(prev) = crate::store::read_back(&file) else {
+        return Ok(0);
+    };
     let Some(next) = held_next(
         &prev,
         need(c, "--fresh")?,

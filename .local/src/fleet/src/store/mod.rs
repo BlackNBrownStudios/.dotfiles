@@ -25,3 +25,32 @@ pub(crate) fn sync_after(dir: &std::path::Path) {
             .stderr(std::process::Stdio::null()),
     );
 }
+
+/// The text of a file the caller is about to write back: empty when there is none
+/// ([`agent_core::files::read_or_empty`]). None when it is there and unreadable (a disk error, one
+/// byte that is not UTF-8), with the file named on stderr: the caller skips its write and leaves the
+/// file as it is, since what it would write carries over what it read and an unread file would be
+/// replaced by only the new part.
+pub fn read_back(file: &std::path::Path) -> Option<String> {
+    agent_core::files::read_or_empty(file)
+        .inspect_err(|e| eprintln!("{}: unreadable, left as it is: {e}", file.display()))
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_back;
+    use fleet_base::test_util::Scratch;
+
+    #[test]
+    fn a_missing_file_reads_empty_and_an_unreadable_one_reads_none() {
+        let s = Scratch::new("store-read-back");
+        let f = s.0.join("f");
+        assert_eq!(read_back(&f).as_deref(), Some(""));
+        std::fs::write(&f, "a\n").unwrap();
+        assert_eq!(read_back(&f).as_deref(), Some("a\n"));
+        std::fs::write(&f, b"a\xff\n").unwrap();
+        assert_eq!(read_back(&f), None, "a bad byte is no empty file");
+        assert_eq!(read_back(&s.0), None, "nor is a directory");
+    }
+}

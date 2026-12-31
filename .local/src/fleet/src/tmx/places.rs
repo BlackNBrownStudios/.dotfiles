@@ -33,7 +33,9 @@ pub fn before(tty: &str) -> Option<(String, String, String)> {
 /// The file holds "now" then "before"; the caller holds the lock.
 fn mark_one(tty: &str, here: &str) -> bool {
     let f = place_file(tty);
-    let text = std::fs::read_to_string(&f).unwrap_or_default();
+    let Some(text) = crate::store::read_back(&f) else {
+        return false;
+    };
     let now = text.lines().next().unwrap_or("");
     now == here || replace(&f, format!("{here}\n{now}\n")).is_ok()
 }

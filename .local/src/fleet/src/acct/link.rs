@@ -253,12 +253,13 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
     };
     // Write through a symlinked config, never over the link; an empty file is a config not made yet.
     let Some(f) = readlink_f(&f) else { return };
-    let text = fs::read(&f).unwrap_or_default();
+    let Some(text) = crate::store::read_back(&f) else {
+        return;
+    };
     if text.is_empty() {
         let _ = fs::write(&f, "{\"hasCompletedOnboarding\": true}\n");
         return;
     }
-    let text = String::from_utf8(text).unwrap_or_default();
     let done = fleet_base::json::parse(&text).is_some_and(|v| match v {
         fleet_base::json::Value::Obj(kv) => kv
             .iter()

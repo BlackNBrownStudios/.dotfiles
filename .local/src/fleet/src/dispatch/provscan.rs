@@ -259,7 +259,8 @@ fn scan_op(c: &Call) -> Result<i32, String> {
         .iter()
         .filter_map(|it| scanned(&map, it))
         .collect();
-    let ledger = std::fs::read_to_string(file).unwrap_or_default();
+    let ledger = agent_core::files::read_or_empty(std::path::Path::new(file))
+        .map_err(|e| format!("provider-hold-scan: {file}: unreadable, left as it is: {e}"))?;
     let end = |it: &Value| item_end(it, &paths, &me);
     let out = scan(&ledger, &map, &items, now, (win, &mtime, &end));
     for line in &out.said {

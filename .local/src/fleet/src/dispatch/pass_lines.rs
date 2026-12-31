@@ -249,7 +249,9 @@ fn pass_steps(c: &Call) -> Result<i32, String> {
         ),
     ]);
     let file = Path::new(need(c, "--file")?);
-    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let Some(old) = crate::store::read_back(file) else {
+        return Ok(1);
+    };
     let log = newest(&old, &line.to_json(), STEPS_KEEP);
     let rc = said(c, file, files::replace(file, &log));
     // the second in a row only, once a streak: the third and later page nothing

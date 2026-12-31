@@ -302,7 +302,7 @@ fn sprint_stalled(input: &str) -> Result<i32, String> {
         return Err("notes board --json failed or has no sprints".into());
     }
     let open = sprint_open(&reads.board_text, input)?;
-    let before = std::fs::read_to_string(&seen_file).unwrap_or_default();
+    let before = agent_core::files::read_or_empty(&seen_file).map_err(cannot)?;
     let s = sight(
         &open,
         &reads.linked,

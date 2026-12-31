@@ -309,7 +309,10 @@ fn unstart_orphans(limits: &Limits) {
     let done = by_finished(done);
     let landed = landed(&done);
     let file = sys::dir().join("orphans.tsv");
-    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    // unreadable: no first sighting is reset to now, so no row's clock starts again
+    let Some(before) = crate::store::read_back(&file) else {
+        return;
+    };
     let (now, mut seen) = (clock::now(), String::new());
     for row in orphans(&board, &owners) {
         let id = (row.lane.clone(), format!("{}:{}", row.project, row.key));
