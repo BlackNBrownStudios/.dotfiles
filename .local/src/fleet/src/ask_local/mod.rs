@@ -382,9 +382,7 @@ impl Session<'_> {
         // the reply cap over-estimates prose and holds for most input; the gateway route still
         // refuses a real overrun.
         let need = messages_json(msgs).len() as u64 / 2 + self.o.max_tokens;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
+        let now = fleet_base::clock::now();
         if let Err(why) = free::admit(&free::ledger_path(), now, need) {
             eprintln!("ask-local: --free skipped, {why}");
             return Err(Stop::Failed(String::new()));

@@ -108,13 +108,16 @@ pub(super) fn boards() -> impl Fn(&str) -> bool {
     move |p| reg.as_ref().is_some_and(|r| humanwork::boarded(r, p))
 }
 
-/// A queued item a board row can stand in for: no red, validate or shaping tag (their own paths settle
-/// them, ar-10196). Its PR, branch or salvage, and the fields an item filed by another item carries
-/// (`run` included), stay on the returned item, which the row's promote reopens.
+/// A queued item a board row can stand in for: no validate or shaping tag (their own paths settle
+/// them, ar-10196). A red goes back too: no red path clears a gate, so a red gated on another PR sat
+/// queued and tripped the check (ar-11963 on pr 6928, ar-12801). A return closes it cancelled, which
+/// fleet-bench reds reads as cancelled, never a close ok, so it adds no came-back count. Its PR, branch
+/// or salvage, and the fields an item filed by another item carries (`run` included), stay on the
+/// returned item, which the row's promote reopens.
 fn may_stand_in(it: &Value) -> bool {
     !key_text(it, "tags")
         .split(' ')
-        .any(|t| matches!(t, "red" | "validate" | "shaping"))
+        .any(|t| matches!(t, "validate" | "shaping"))
 }
 
 /// The active items and what they say of each other.
@@ -536,7 +539,7 @@ mod tests {
                 "{}",
             ),
             it("norow", takes, r#"{"row":""}"#),
-            it("red", new, r#"{"tags":"x red"}"#),
+            it("validate", new, r#"{"tags":"x validate"}"#),
             it("shared", new, r#"{"row":"ar:sh"}"#),
             it("sharer", "", r#"{"row":"ar:sh"}"#),
         ];
@@ -754,14 +757,37 @@ mod tests {
         let items = [
             it("locked", file, "{}"),
             it("next", "after locked", r#"{"after":"locked"}"#),
-            // none of these: no row, a red, a shared row
+            // none of these: no row, a shaping item, a shared row
             it("norow", file, r#"{"row":""}"#),
-            it("red", file, r#"{"tags":"red"}"#),
+            it("shaped", file, r#"{"tags":"shaping"}"#),
             it("shared", file, r#"{"row":"ar:sh"}"#),
             it("sharer", "", r#"{"row":"ar:sh"}"#),
         ];
         assert_eq!(held(&items), ["locked", "next"]);
         assert_eq!(roots(&items), ["locked"]);
+    }
+
+    /// ar-11963, a red on its board row with its own PR, sat queued on another PR's gate (pr 6928) that
+    /// no step moved, so queue-held tripped until a hand cancel (ar-12801): its row carries the gate.
+    #[test]
+    fn a_red_on_its_row_gated_on_another_pr_returns_with_its_pr() {
+        let gate = "pr/o/r/6928 not merged";
+        let items = [
+            it(
+                "ar-11963",
+                gate,
+                r##"{"tags":"red watch pr/o/r/6928","pr":"o/r#7847"}"##,
+            ),
+            // none of these: a red with no row its return files, a validate's item
+            it(
+                "rowless",
+                gate,
+                r#"{"row":"","from":"auto:red","tags":"red"}"#,
+            ),
+            it("review", gate, r#"{"tags":"validate"}"#),
+        ];
+        assert_eq!(roots(&items), ["ar-11963"]);
+        assert_eq!(q(&items).roots()[0].1, gate);
     }
 
     #[test]

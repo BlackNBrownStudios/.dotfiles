@@ -12,7 +12,7 @@ use hub_core::infra::Infra;
 use hub_core::machine_page::{self, MachinePage};
 use hub_core::pool_page::{self, PoolPage};
 use hub_core::providers::Providers;
-use hub_core::table::{Keys, Row};
+use hub_core::table::Keys;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -71,13 +71,6 @@ impl Default for Cache {
     fn default() -> Self {
         Self(ReadCache::new("infra"))
     }
-}
-
-/// One list of a record page under the view its `pre` keys ask for, cut to their page of `per`
-/// rows: its rows and the controls that drew them.
-pub(crate) fn paged<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str, per: usize) -> Value {
-    let (rows, t) = Keys::of(q, pre).shown_page(rows, per);
-    json!({ "rows": rows, "table": t })
 }
 
 /// The answer as JSON less the CI lists, which ride only in `tables`: once per cache fill.
@@ -195,29 +188,6 @@ fn page_json(p: &MachinePage, q: &ViewQuery) -> String {
         // The page's parts say everything a live reading holds; the lists are in `page`.
         o.remove("live");
         o.insert("page".into(), json!(page));
-    }
-    v.to_string()
-}
-
-/// A page as JSON with each of `tables` in place of its own field of that name, and `also`
-/// for any other field a table replaces.
-pub(crate) fn with_tables<const N: usize>(
-    p: &impl Serialize,
-    tables: [(&str, Value); N],
-    also: impl FnOnce(&mut Map<String, Value>),
-) -> String {
-    let mut v = match serde_json::to_value(p) {
-        Ok(v) => v,
-        Err(e) => return json!({"error": e.to_string()}).to_string(),
-    };
-    if let Some(o) = v.as_object_mut() {
-        also(o);
-        let mut t = Map::new();
-        for (k, rows) in tables {
-            o.remove(k);
-            t.insert(k.into(), rows);
-        }
-        o.insert("tables".into(), Value::Object(t));
     }
     v.to_string()
 }

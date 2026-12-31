@@ -9,7 +9,7 @@ wt_land() {
   [ -d "$path" ] || panel_die "no such worktree: $path"
   name="$(basename "$path")"
   WT_SERVER=$(agent-core wt agent-world "$name" || printf %s "$WT_SERVER")
-  wt_ensure_session "$name" "$path" || panel_die "could not create session $name"
+  agent-core wt ensure-session "$name" "$path" || panel_die "could not create session $name"
   agent-core wt focus "$name"
 }
 
@@ -80,7 +80,7 @@ cmd_reap() {
   # already counts edits, untracked files and unpushed commits inside submodules, so a tree it
   # calls clean is safe to remove with --force; the count is taken again right before.
   #
-  # The policy passed above, so wt_hold's lock comes off here, and a refusal puts it back: the
+  # The policy passed above, so the hold's lock comes off here, and a refusal puts it back: the
   # tree is staying. A tree that never had one fails the unlock harmlessly. Another tool's lock
   # stays on even if it appeared after the policy check, so git refuses the removal below.
   local out dirty
@@ -96,7 +96,7 @@ cmd_reap() {
       ;;
     esac
     if [ -n "$out" ]; then
-      wt_hold "$path"
+      agent-core wt hold "$path"
       panel_fail "git worktree remove refused $path: $out" || return 1
     fi
   fi
@@ -175,7 +175,7 @@ cmd_revive() {
   ! agent-core wt slot-claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
   remote=$(agent-core wt trunk-remote "$main") || panel_die "cannot tell which remote $main lands on"
   cause=$(host_creds repo_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
-  # A registration that outlived its directory (`rm -rf` past wt_hold) would make git refuse the
+  # A registration that outlived its directory (`rm -rf` past the hold) would make git refuse the
   # add: wt's own hold comes off and prune drops it. Another tool's lock stays, and the add fails.
   local held
   held=$(git -C "$main" worktree list --porcelain 2>/dev/null | awk -v w="worktree $path" \
@@ -198,7 +198,7 @@ cmd_revive() {
     host_creds git -C "$main" worktree add --quiet "$path" -b "$branch" "$base" >&2 || panel_die "git worktree add failed: $path"
   fi
   agent-core wt heal-submodule-urls "$path"
-  wt_hold "$path"
+  agent-core wt hold "$path"
   printf 'revived %s on %s\n' "$name" "$branch"
 }
 # Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

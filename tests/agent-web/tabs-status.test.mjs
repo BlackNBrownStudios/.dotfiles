@@ -31,8 +31,9 @@ const cap = { parts: [], unlinked: 0, errors: [] };
 const watch = (word) => ({ state: { sessions: [] }, transitions: [{ ts: new Date().toISOString(), kind: "note", target: "hub/a:1", text: word, fields: [] }], lanes: { t0: 0, until: 1, lanes: [] } });
 // Log's Changes (hub_core::changes::feed as /api/log/changes serves it): one line holding the word.
 const changes = (word) => ({ page: [{ id: "changes", parts: [{ kind: "line", runs: [{ text: { role: "note", text: word }, tone: "plain" }] }] }] });
-// The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
-const fleet = (word) => ({ at: 1793942659, errors: [word], judge: null, workers: [], dispatch: { counts_24h: {}, counts_7d: {}, log_24h: {}, recent: [], partial: false, table } });
+// The fleet (hub_core::fleet::page as fleet.rs serves it: an error line over the table) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
+const fleet = (word) => ({ page: [{ id: "runners", parts: [{ kind: "line", runs: [{ text: { role: "note", text: word }, tone: "warn" }] },
+  { kind: "table", pre: "r", id: "runners", hint: "", cols: [{ key: "who", name: "who" }], rows: [], view: table }] }] });
 const shep = (word) => ({
   target: word, status: "idle", pass: null, stats: null, ledger: { due: [] },
   rundowns: [{ file: "r1.md", title: { role: "title", text: word }, stamp: "2026-11-12 12:00 UTC", body: "a sum-up" }], rundowns_table: { shown: 1, pager: { page: 1, pages: 1, per: 30 } },

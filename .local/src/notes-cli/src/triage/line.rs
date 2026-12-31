@@ -49,7 +49,7 @@ pub(super) fn opt_arg(flag: &str, args: &[String]) -> String {
 }
 
 /// The first row id a written row's marker carries in `ptask` output.
-fn row_id(out: &str) -> String {
+pub(super) fn row_id(out: &str) -> String {
     out.lines()
         .filter(|l| l.starts_with("  - [ ] "))
         .find_map(agent_core::sheet_rows::row_id)

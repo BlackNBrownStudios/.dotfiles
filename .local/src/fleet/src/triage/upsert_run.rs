@@ -32,7 +32,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    fn from_env(members: String) -> Result<Ctx, String> {
+    pub(super) fn from_env(members: String) -> Result<Ctx, String> {
         Ok(Ctx {
             board: conf::get("KPI_BOARD"),
             members,
@@ -594,53 +594,66 @@ pub fn op(c: &Call) -> Result<i32, String> {
     }
 }
 
+/// board_upsert in process: the pass's state; Err(status) after saying why and recording FAILED,
+/// 2 when the lock is held (with that state, its one failure), 1 when the board did not read.
+pub(super) fn upsert_rows(ctx: &Ctx, rows: &str) -> Result<State, (i32, Option<State>)> {
+    match run(ctx, rows, &native::profile) {
+        Ok((state, _)) => Ok(state),
+        Err(Stop::Lock(why)) => {
+            fleet_base::call::say(WRITER, &why);
+            native::outcome("FAILED", &why);
+            let state = State {
+                failed: vec![why],
+                ..State::default()
+            };
+            Err((2, Some(state)))
+        }
+        Err(Stop::Board(why)) => {
+            native::outcome("FAILED", &why);
+            Err((1, None))
+        }
+    }
+}
+
 /// board-upsert: the pass's state on stdout; 2 when the lock is held (that state's one failure),
 /// 1 when the board did not read.
 fn upsert_op(c: &Call) -> Result<i32, String> {
     let ctx = Ctx::from_env(members_env())?;
-    match run(&ctx, &c.stdin_text()?, &native::profile) {
-        Ok((state, _)) => {
+    match upsert_rows(&ctx, &c.stdin_text()?) {
+        Ok(state) => {
             fleet_base::call::emit(state.to_json());
             Ok(0)
         }
-        Err(Stop::Lock(why)) => {
-            fleet_base::call::say(WRITER, &why);
-            native::outcome("FAILED", &why);
-            fleet_base::call::emit(
-                State {
-                    failed: vec![why],
-                    ..State::default()
-                }
-                .to_json(),
-            );
-            Ok(2)
-        }
-        Err(Stop::Board(why)) => {
-            native::outcome("FAILED", &why);
-            Ok(1)
+        Err((rc, state)) => {
+            if let Some(state) = state {
+                fleet_base::call::emit(state.to_json());
+            }
+            Ok(rc)
         }
     }
+}
+
+/// upsert_report in process: says the pass's lines for `rows` and records its outcome; 1 when a
+/// write failed.
+pub(super) fn report_rows(state: &State, rows: &str, more: &str, part: &str) -> i32 {
+    let due = rows.lines().filter(|l| !l.is_empty()).count();
+    let (said, verdict, words) = upsert::report(state, due, more, part);
+    for l in &said {
+        fleet_base::call::say(WRITER, l);
+    }
+    native::outcome(verdict, &words);
+    i32::from(verdict == "FAILED")
 }
 
 /// upsert-report: says the pass's lines and records its outcome; 1 when a write failed.
 fn report_op(c: &Call) -> Result<i32, String> {
     let state = State::parse(&c.stdin_text()?)?;
-    let due = c
-        .flag("--rows")
-        .unwrap_or("")
-        .lines()
-        .filter(|l| !l.is_empty())
-        .count();
-    let (more, part) = (
+    Ok(report_rows(
+        &state,
+        c.flag("--rows").unwrap_or(""),
         c.flag("--more").unwrap_or(""),
         c.flag("--part").unwrap_or(""),
-    );
-    let (said, verdict, words) = upsert::report(&state, due, more, part);
-    for l in &said {
-        fleet_base::call::say(WRITER, l);
-    }
-    native::outcome(verdict, &words);
-    Ok(i32::from(verdict == "FAILED"))
+    ))
 }
 
 /// key-rows: the board_key_rows lines of `input` that are `key`'s, as bash wrote them.

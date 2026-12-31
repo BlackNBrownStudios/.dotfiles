@@ -6,7 +6,8 @@
 //! start it (run units free); one line owes at most min(runnable, room) closes, the earliest.
 //! The gap runs from when the room opened: the latest of the close, the room line before that one (it
 //! showed none) and the wake that line's kick served. Closes take starts one each, in order (a start is any
-//! item's started or first_started); a close no start serves before a later line shows no room or no work is
+//! item's started or first_started, or a dispatch `started` event in the holder's chain log not within a
+//! minute of one, since an item started three times keeps two fields, ar-12677); a close no start serves before a later line shows no room or no work is
 //! counted to that line, else to now. Of the closes of the 7d window that ended that way, at a line and not
 //! at a start, `held` counts those whose line names what held its picks (room.jsonl `held`) and `unserved`
 //! the rest, an older line with no `held` among them (ar-9918, ar-10368). A line whose room is null (a serve read beside its round's launches,
@@ -26,8 +27,8 @@
 use super::io::{self, Cache};
 use super::reds::live::lease_tenure;
 use super::{conf, reads};
-use crate::bench::board;
 use crate::bench::kpi_logs::{self, CloseStart};
+use crate::bench::{board, events};
 use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::json::Value;
@@ -49,8 +50,8 @@ fn tenure() -> Result<Option<i64>, ()> {
     }
 }
 
-/// `{close_to_start_p90_s: {...}}` at `t` over the room log `--room` names and the queue; none when either
-/// is unreadable, or off the lease holder.
+/// `{close_to_start_p90_s: {...}}` at `t` over the room log `--room` names, the queue and the chain log;
+/// none when any is unreadable, or off the lease holder.
 pub fn close_to_start(c: &Call, t: i64) -> Option<Value> {
     let log = crate::outcomes::read(Path::new(c.flag("--room")?)).ok()?;
     if log.is_empty() {
@@ -65,6 +66,7 @@ pub fn close_to_start(c: &Call, t: i64) -> Option<Value> {
     let act = io::words(&conf::get("BENCH_ITEMS_CMD"));
     let (done, act) = (items(&cache, &done)?, items(&cache, &act)?);
     let room = board::values_in(&log, "room").ok()?;
+    let ev = events::dispatch_starts(&reads::ingest_path(&cache)).ok()?;
     Some(kpi_logs::close_start(&CloseStart {
         t,
         since,
@@ -73,6 +75,7 @@ pub fn close_to_start(c: &Call, t: i64) -> Option<Value> {
         room: &room,
         done: &done,
         act: &act,
+        ev: &ev,
     }))
 }
 
