@@ -12,7 +12,8 @@
 // "Stop and cancel" }); opts.on keeps only the rows on that record (a page that names a state's
 // rows before they are read); opts.pick a param's choices, drawn as a select in place of its input
 // (a move's accounts); opts.draw the page's own redraw of the part holding the bar, run in place of
-// redrawing the bar alone (a part drawn differently while armed). A row's other params are inputs
+// redrawing the bar alone (a part drawn differently while armed); opts.draft the typed params a row
+// starts armed with (Resolve's PR); opts.invalidates the reads its run drops (mutate's). A row's other params are inputs
 // while it is armed, and its Yes stays disabled until every required one is typed. The bar keeps
 // its state by key (a stable id of the record, never its changing text), so a page that redraws it
 // mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.
@@ -142,7 +143,7 @@ async function abRun(key) {
   const given = { ...(AB.vals[key] || {}), ...b.fixed }, body = { confirm: true };
   for (const p of r.params) if (String(given[p.name] || "").trim()) body[p.name] = given[p.name];
   const what = `${abLabel(b, r)}${body.target ? ` (${body.target})` : ""}`;
-  const run = mutate({ action: r.name, params: body, pending: abPend(key), throws: true });
+  const run = mutate({ action: r.name, params: body, pending: abPend(key), invalidates: b.opts.invalidates, throws: true });
   AB.msg[key] = { text: `${what}: running.` };
   abRedraw(key);
   try {
@@ -172,6 +173,7 @@ function abPress(key, d) {
     if (!r) return;
     delete AB.msg[key];
     AB.armed[key] = { name: r.name, twice: false };
+    if (AB.bars[key].opts.draft && !AB.vals[key]) AB.vals[key] = { ...AB.bars[key].opts.draft };
     // A row that asks nothing runs on the press, unless it needs a param the record does not
     // give: then it arms, so the reader can type it (Add label).
     const typed = r.params.some((p) => p.required && !(p.name in AB.bars[key].fixed));

@@ -33,6 +33,7 @@ const ctx = vm.createContext({
   document: doc,
   window: { addEventListener() {} },
   URLSearchParams,
+  CSS: { escape: (s) => s },
   setInterval: () => 0,
   clearInterval() {},
   location: { pathname: "/", hash: "" },
@@ -307,22 +308,24 @@ test("an error body with no page shows its error, not a blank tab", () => {
 });
 
 // hub_core::action_table's rows as GET /api/action lists them (only what the page reads).
+const prm = (name, required = false) => ({ name, required });
 const ACTION_ROWS = [
-  { name: "recheck", label: "Recheck", describe: "Probe the watch now.", confirm: "no", on: "watch" },
-  { name: "resolve", label: "Resolve", describe: "Count from the fix's merge.", confirm: "once", on: "watch" },
-  { name: "sentinel-run", label: "Run a pass", describe: "One Sentinel pass.", confirm: "once", on: "sentinel" },
-  { name: "flush", label: "Resend now", describe: "Resend the spooled pages.", confirm: "no", on: "pager" },
+  { name: "recheck", label: "Recheck", describe: "Probe the watch now.", confirm: "no", on: "watch", params: [prm("target")] },
+  { name: "resolve", label: "Resolve", describe: "Count from the fix's merge.", confirm: "once", on: "watch", params: [prm("target", true), prm("pr", true)] },
+  { name: "sentinel-run", label: "Run a pass", describe: "One Sentinel pass.", confirm: "once", on: "sentinel", params: [] },
+  { name: "flush", label: "Resend now", describe: "Resend the spooled pages.", confirm: "no", on: "pager", params: [] },
 ];
-// A click on the element `b` carries: its data-* as attributes and dataset, as the browser builds them.
-const press = (attrs) => {
-  const b = { disabled: false, dataset: {}, hasAttribute: (k) => k in attrs };
-  for (const [k, v] of Object.entries(attrs)) b.dataset[k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] = v;
-  fire("click", { target: { closest: (sel) => (sel.includes("[data-act]") ? b : null), dataset: {} } });
-};
-
-test("Sentinel's and the pager's controls draw where the page marks them, each posted with its confirm after the asks it words", async () => {
+// The action bars start clean: nothing armed, typed or said from an earlier test.
+const freshBars = () => {
   ctx.actionRowsSet = ACTION_ROWS;
-  run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  run("AB.rows = actionRowsSet; for (const o of [AB.armed, AB.vals, AB.msg, AB.bars]) for (const k of Object.keys(o)) delete o[k]");
+};
+// A press on bar `key`'s button, as actbar.js's click listener hands it over.
+const abPress = (key, d) => run(`abPress(${JSON.stringify(key)}, ${JSON.stringify(d)})`);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test("Sentinel's and the pager's controls draw where the page marks them, each an actBar posting its confirm", async () => {
+  freshBars();
   const nightly = "sentinel\x1fplayground-nightly\x1f";
   const opened = { key: nightly, parts: [{ kind: "ctl", ...ctl("watch", "playground-nightly", { pr: "Kblack0610-lab/.dotfiles#1170" }) }] };
   const page = data({ pending: 1 });
@@ -332,88 +335,77 @@ test("Sentinel's and the pager's controls draw where the page marks them, each p
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (o?.method === "POST" ? { output: "spend OK" } : page) };
   };
   let h = show(page);
-  assert.match(h, /data-act="recheck" data-at="disk"/, "each watch has its Recheck");
-  assert.match(h, /data-al-open="w:disk" data-pr="">Resolve</, "and its Resolve, which opens a form");
-  assert.match(h, /Recheck tripped<\/button>/);
-  assert.match(h, /data-act="sentinel-run" data-at=""/);
-  assert.match(h, /1 page waiting for ntfy<\/span><\/div><div class="set-row"><button class="btn sm" data-act="flush"/);
+  assert.match(h, /data-abar="alert:disk"><button class="btn sm" data-abn="recheck"[^>]*>Recheck<\/button> <button class="btn sm" data-abn="resolve"/, "each watch has its Recheck and Resolve");
+  assert.match(h, /data-abar="alerts:sentinel"><button class="btn sm" data-abn="recheck"[^>]*>Recheck tripped<\/button> <button class="btn sm" data-abn="sentinel-run"/);
+  assert.match(h, /1 page waiting for ntfy<\/span><\/div><div class="set-row"><span class="abar" data-abar="alerts:flush"><button class="btn sm" data-abn="flush"/);
   assert.match(h, /Sentinel: spend/);
-  assert.doesNotMatch(show(data()), /data-act="flush"/, "nothing waiting, no Resend");
+  assert.doesNotMatch(show(data()), /data-abar="alerts:flush"/, "nothing waiting, no Resend");
 
-  // Recheck asks nothing: one click posts it.
+  // Recheck asks nothing: one press posts it.
   show(page);
-  press({ "data-act": "recheck", "data-at": "disk" });
-  await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(posted.shift(), ["/api/action/recheck", { target: "disk" }]);
+  abPress("alert:disk", { abn: "recheck" });
+  await tick();
+  assert.deepEqual(posted.shift(), ["/api/action/recheck", { target: "disk", confirm: true }]);
 
-  // Run a pass asks once: the first click only asks.
-  press({ "data-act": "sentinel-run", "data-at": "" });
+  // Run a pass asks once: the first press only asks, the Yes posts.
+  abPress("alerts:sentinel", { abn: "sentinel-run" });
   assert.equal(posted.length, 0);
-  h = box.innerHTML;
-  assert.match(h, /Sure\? <span class="muted">One Sentinel pass.<\/span>/);
-  press({ "data-act": "sentinel-run", "data-at": "" });
-  await new Promise((r) => setTimeout(r, 0));
+  assert.match(run('abInner("alerts:sentinel")'), /Run a pass\? This will One Sentinel pass\./);
+  abPress("alerts:sentinel", { abgo: "" });
+  await tick();
   assert.deepEqual(posted.shift(), ["/api/action/sentinel-run", { confirm: true }]);
 
-  // A firing watch's Resolve fills the fix PR the page names; the form posts the PR typed or kept.
+  // A firing watch's Resolve fills the fix PR the page names; the Yes posts the PR typed or kept,
+  // and the Watches table, which names none, does not take the draft away.
   show(data({ pending: 1, open: opened }));
-  assert.match(box.innerHTML, /data-al-open="f:playground-nightly" data-pr="Kblack0610-lab\/.dotfiles#1170"/);
-  press({ "data-al-open": "f:playground-nightly", "data-pr": "Kblack0610-lab/.dotfiles#1170" });
-  assert.match(box.innerHTML, /data-al-pr value="Kblack0610-lab\/.dotfiles#1170"/);
-  assert.equal(box.innerHTML.match(/data-al-pr /g).length, 1, "Watches draws no second form for the same watch");
-  press({ "data-act": "resolve", "data-at": "playground-nightly" });
-  press({ "data-act": "resolve", "data-at": "playground-nightly" });
-  await new Promise((r) => setTimeout(r, 0));
+  abPress("alert:playground-nightly", { abn: "resolve" });
+  assert.equal(run('AB.vals["alert:playground-nightly"].pr'), "Kblack0610-lab/.dotfiles#1170");
+  abPress("alert:playground-nightly", { abgo: "" });
+  await tick();
   assert.deepEqual(posted.shift(), ["/api/action/resolve", { target: "playground-nightly", pr: "Kblack0610-lab/.dotfiles#1170", confirm: true }]);
-  assert.equal(run("alAct.open"), "", "a sent Resolve closes its form");
+  assert.equal(run('AB.armed["alert:playground-nightly"]'), undefined, "a sent Resolve closes its form");
   run("AB.rows = null");
 });
 
-test("a refused action shows the server's words under its control, and Keep it drops an ask", async () => {
-  ctx.actionRowsSet = ACTION_ROWS;
-  run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+test("a refused action shows the server's words under its control, and Cancel drops an ask", async () => {
+  freshBars();
   ctx.fetch = async (url, o) => (o?.method === "POST"
     ? { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "watch-companion-loop: no watch named gone" }
     : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() });
   show(data());
-  press({ "data-act": "recheck", "data-at": "disk" });
-  await new Promise((r) => setTimeout(r, 0));
-  assert.match(run("alAct.msg['recheck:disk'].text"), /no watch named gone/);
-  press({ "data-act": "sentinel-run", "data-at": "" });
-  assert.equal(run("alAct.ask"), "sentinel-run:");
-  press({ "data-al-keep": "" });
-  assert.equal(run("alAct.ask"), "");
+  abPress("alert:disk", { abn: "recheck" });
+  await tick();
+  assert.match(run('AB.msg["alert:disk"].text'), /no watch named gone/);
+  assert.equal(run('AB.msg["alert:disk"].err'), true);
+  abPress("alerts:sentinel", { abn: "sentinel-run" });
+  assert.equal(run('AB.armed["alerts:sentinel"].name'), "sentinel-run");
+  abPress("alerts:sentinel", { abno: "" });
+  assert.equal(run('AB.armed["alerts:sentinel"]'), undefined);
   // With the table unread, no control is drawn.
   run("AB.rows = null");
-  assert.doesNotMatch(show(data()), /data-act=/);
+  assert.doesNotMatch(show(data()), /data-abn=/);
 });
 
-test("Resolve with no PR typed neither asks nor posts: it says what to give and keeps the form open", async () => {
-  ctx.actionRowsSet = ACTION_ROWS;
-  run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+test("Resolve with no PR typed does not post: it says what to type and keeps the confirm open", async () => {
+  freshBars();
   const posted = [];
   ctx.fetch = async (url, o) => {
     if (o?.method === "POST") posted.push([url, JSON.parse(o.body)]);
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() };
   };
   show(data());
-  press({ "data-al-open": "w:disk", "data-pr": "" });
-  run("alAct.pr = '   '");
-  press({ "data-act": "resolve", "data-at": "disk" });
-  assert.equal(run("alAct.ask"), "", "a blank PR is refused before the ask");
-  press({ "data-act": "resolve", "data-at": "disk" });
-  await new Promise((r) => setTimeout(r, 0));
+  abPress("alert:disk", { abn: "resolve" });
+  abPress("alert:disk", { abgo: "" });
+  await tick();
   assert.deepEqual(posted, [], "nothing is posted");
-  assert.equal(run("alAct.open"), "w:disk", "the form stays open");
-  assert.match(run("alAct.msg['resolve:disk'].text"), /owner\/repo#N/);
-  assert.match(box.innerHTML, /class="err">Give the merged fix PR as owner\/repo#N\./);
-  // NEGATIVE CONTROL: a typed PR asks, then posts.
-  run("alAct.pr = 'o/r#7'");
-  press({ "data-act": "resolve", "data-at": "disk" });
-  press({ "data-act": "resolve", "data-at": "disk" });
-  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(run('AB.armed["alert:disk"].name'), "resolve", "the confirm stays open");
+  assert.match(run('AB.msg["alert:disk"].text'), /Type pr first/);
+  // NEGATIVE CONTROL: a typed PR posts.
+  run('AB.vals["alert:disk"] = { pr: "o/r#7" }');
+  abPress("alert:disk", { abgo: "" });
+  await tick();
   assert.deepEqual(posted, [["/api/action/resolve", { target: "disk", pr: "o/r#7", confirm: true }]]);
-  run("AB.rows = null; alAct.open = ''; alAct.pr = ''");
+  run("AB.rows = null");
 });
 
 test("a failed read of the action table says so once in the head, where every button needs it; a good read takes it off", () => {
@@ -421,7 +413,7 @@ test("a failed read of the action table says so once in the head, where every bu
   const h = show(data());
   assert.equal((h.match(/Actions not read: Could not read action \(HTTP 502\): gone/g) || []).length, 1, "said once, never per row");
   assert.match(h.slice(0, h.indexOf('<div id="al-stale">')), /Actions not read/, "in the head, seen on every inner tab, not only over Watches");
-  assert.doesNotMatch(h, /data-act="recheck"/, "no button without its row");
+  assert.doesNotMatch(h, /data-abn="recheck"/, "no button without its row");
   // NEGATIVE CONTROL: with the rows read, nothing is said.
   ctx.actionRowsSet = ACTION_ROWS;
   run("AB.rows = actionRowsSet; AB.err = null");
