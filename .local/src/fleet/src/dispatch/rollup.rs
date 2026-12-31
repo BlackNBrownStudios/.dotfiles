@@ -557,7 +557,7 @@ mod tests {
         let got = ends(items, "2026-12-01T00:00:00", &stamps("{}"), |_| false).unwrap();
         assert!(got
             .iter()
-            .any(|l| l.contains("end on failed") && l.contains("e failed on no account")));
+            .any(|l| l.contains("end on failed") && l.contains("g failed on no account")));
     }
 
     #[test]
