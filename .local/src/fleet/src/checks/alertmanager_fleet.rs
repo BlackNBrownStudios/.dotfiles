@@ -222,7 +222,7 @@ fn row(a: &Value) -> Result<String, String> {
     let name = json::index(labels, "alertname")?.text();
     let subj = match subject(labels) {
         Value::Str(s) => spaces_to(&s, "_"),
-        v => return Err(not_string(v)),
+        v => return Err(not_string(&v)),
     };
     let kind = match labels.at("kind") {
         Value::Str(k) => format!(" {k}"),

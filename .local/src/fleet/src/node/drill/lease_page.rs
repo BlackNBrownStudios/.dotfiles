@@ -18,7 +18,7 @@
 //! Design: the plan pasted-content-id-6936-still-missing-golden-lecun, P2; runbook
 //! docs/operations/fleet-failover.md.
 
-use super::{secs, sleep_s};
+use super::sleep_s;
 use crate::ask::sys::{run as sh, Opt, Ran};
 use crate::node::Ctx;
 use fleet_base::json::{self, Value};
@@ -306,8 +306,8 @@ fn holder_takes(r: &Run, start: i64) -> Result<i64, i32> {
 
 /// 3. This machine renews on the timer's cadence until it pages; Ok is the seconds that took.
 fn wait_page(r: &mut Run, renewed: i64) -> Result<i64, i32> {
-    let renew_s = secs("DRILL_RENEW_S", RENEW_S);
-    let max_renews = secs("DRILL_MAX_RENEWS", BUDGET_S / renew_s.max(1));
+    let renew_s = crate::env_i64("DRILL_RENEW_S", RENEW_S);
+    let max_renews = crate::env_i64("DRILL_MAX_RENEWS", BUDGET_S / renew_s.max(1));
     let (mut paged, mut out) = (0, String::new());
     for k in 1..=max_renews {
         sleep_s(renewed + k * renew_s - agent_core::now());

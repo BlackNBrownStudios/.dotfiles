@@ -12,10 +12,11 @@
 //! Design and results: the plan how-do-we-fully-twinkling-wirth, P2, and the pin from the plan
 //! pasted-content-id-6936-still-missing-golden-lecun, P1; runbook docs/operations/fleet-failover.md.
 
-use super::{secs, sleep_s};
+use super::sleep_s;
 use crate::ask::sys::{run as sh, Opt, Ran};
 use crate::node::Ctx;
 use fleet_base::json::{self, Value};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -161,7 +162,7 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
         taker: val.unwrap_or_default(),
         away: false,
         evidence: None,
-        poll: secs("DRILL_POLL_S", POLL_S),
+        poll: crate::env_i64("DRILL_POLL_S", POLL_S),
     };
     if let Err(code) = human_on_holder(&d).and_then(|()| pick_taker(&mut d)) {
         return code;
@@ -181,8 +182,8 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
         return 0;
     }
     let t0 = agent_core::now();
-    let lease_wait = secs("DRILL_LEASE_WAIT_S", LEASE_WAIT_S);
-    let pass_wait = secs("DRILL_PASS_WAIT_S", PASS_WAIT_S);
+    let lease_wait = crate::env_i64("DRILL_LEASE_WAIT_S", LEASE_WAIT_S);
+    let pass_wait = crate::env_i64("DRILL_PASS_WAIT_S", PASS_WAIT_S);
     let checks = take(&mut d, t0, lease_wait)
         .and_then(|()| wait_pass(&d, t0, pass_wait))
         .and_then(|()| check_record(&d, c))
