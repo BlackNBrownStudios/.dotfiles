@@ -437,7 +437,7 @@ impl Coverage {
             parts.push(cells(self.amber, "amber"));
         }
         parts.push(cells(self.off, "off"));
-        parts.join("  |  ")
+        parts.join(" | ")
     }
 }
 
@@ -1260,6 +1260,8 @@ fn yaml_scalar(text: &str, key: &str) -> Option<String> {
         (!v.is_empty()).then(|| v.to_string())
     })
 }
+
+pub mod page;
 
 #[cfg(test)]
 mod tests;

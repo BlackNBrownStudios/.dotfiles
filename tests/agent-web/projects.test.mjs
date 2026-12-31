@@ -44,7 +44,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "convo.js", "task.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "page.js", "actions.js", "board.js", "convo.js", "task.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
@@ -883,56 +883,52 @@ test("a page read that gets no answer says agent-web did not answer, never a bar
   delete ctx.answers["/api/projects/game/page?x=1"];
 });
 
-// Ladder: hub_core::stages' two tables (/api/stages, /api/stages/requirements), as the server sends them.
-const ladTable = (cols, total, states) => ({
-  q: "", state: "", sort: "", dir: "desc", total, shown: total, states,
-  columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), facets: [],
-});
-const ladder = (o = {}) => ({
-  rows: [
-    { name: "busy", profile: "bnb", type: "game", stage: "dev", next: shown("next", "alpha"), met: 3, total: 5, fail: 2, todo: 4, human: 1, filed_open: 2, filed_closed: 1, error: null, state: "failing", met_says: shown("chip", "3/5"), filed_says: shown("chip", "2/1") },
-    { name: "odd", profile: "personal", type: null, stage: "beta", next: shown("next", ""), met: 0, total: 0, fail: 0, todo: 0, human: 0, filed_open: 0, filed_closed: 0, error: shown("note", "no such stage"), state: "not read", met_says: shown("chip", ""), filed_says: shown("chip", "") },
-  ],
-  says: shown("note", ""), gate_says: shown("note", "report only until 2026-11-19 (in 6 days)"), gate_level: "warn",
-  filer_says: shown("note", "last 04:30 today: 2 filed"), filer_level: "bad", kinds_says: shown("note", "on fix feat; off legal"), kinds_level: "ok",
-  failing: 2, doc: "stages.md", filer_href: "#schedules?q=name:=project-index",
-  table: ladTable(["project", "type", "stage", "next", "met", "failing", "filed"], 2, [{ name: "all", n: 2 }, { name: "failing", n: 1 }]),
-  ...o,
-});
-const reqs = () => ({
-  rows: [{ stage: "dev", applies: ["base"], requirement: shown("note", "CI runs on <every> PR"), check: shown("note", "`ci-green`"), kind: "predicate", skills: ["fix-ci"], check_kind: "test" },
-    { stage: "prod", applies: ["game", "store"], requirement: shown("note", "Store page signed off"), check: shown("note", "human"), kind: "human", skills: [], check_kind: "human" }],
-  says: shown("note", ""), table: ladTable(["stage", "applies", "requirement", "check", "by"], 2, [{ name: "all", n: 2 }]),
-});
+// Ladder: hub_core::stages::page's two pages (/api/stages, /api/stages/requirements), as the server
+// sends them (hub_core::view's JSON). What each row and tile says is tested in Rust; this checks the
+// wiring: the page head, where a row opens, the reads.
+const vrun = (text, tone = "plain") => ({ text: shown("note", text), tone });
+const vsum = (keys, n, states = [{ name: "all", n }]) => ({ q: "", state: "", sort: "", dir: "desc", total: n, shown: n, states, facets: [],
+  columns: keys.map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })) });
+const vtable = (pre, id, name, keys, rows, o = {}) => ({ kind: "table", pre, id, hint: "search", head: { name: shown("title", name), count: String(rows.length), tone: o.tone || "plain" },
+  cols: keys.map((key) => ({ key, name: key })), rows, view: vsum(keys, rows.length, o.states), ...(o.empty ? { empty: shown("note", o.empty) } : {}) });
+const LAD_KEYS = ["project", "type", "stage", "next", "met", "failing", "filed"];
+const ladRow = (key, fail) => ({ key, cells: [{ v: key.split("/")[1], href: `#projects/${encodeURIComponent(key + "/stage")}` }, { v: "game" }, { v: "dev" }, { v: "alpha" }, { v: "3/5" },
+  { v: String(fail), tone: fail ? "bad" : "plain", more: fail ? [vrun("4 todo", "dim")] : [] }, { v: "2/1" }] });
+const ladder = (o = {}) => ({ failing: o.failing ?? 1, page: [{ id: "stages", parts: [
+  { kind: "tiles", tiles: [{ label: shown("name", "GATE"), value: shown("name", "warn"), hue: "c-other", tone: "warn", sub: [vrun("report only until 2026-11-19 (in 6 days)", "dim")] }] },
+  { kind: "line", runs: [vrun("Read from", "dim"), vrun("stages.md")] },
+  vtable("l", "p-lad", "Projects by stage", LAD_KEYS, o.rows || [ladRow("bnb/busy", 2), ladRow("personal/odd", 0)], { tone: (o.failing ?? 1) ? "bad" : "plain", states: [{ name: "all", n: 2 }, { name: "failing", n: 1 }] }),
+] }] });
+const reqs = () => ({ page: [{ id: "requirements", parts: [
+  vtable("r", "p-req", "Requirements", ["stage", "applies", "requirement", "check", "by"],
+    [{ cells: [{ v: "dev" }, { v: "base" }, { v: "CI runs on <every> PR" }, { v: "test", tip: "`ci-green`" }, { v: "fix-ci" }] }]),
+] }] });
 const drawLadder = async (l) => {
   ctx.answers = { "/api/stages": l, "/api/stages/requirements": reqs(), "/api/projects": list() };
   vm.runInContext(`pCount.ladder = null; st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; ladst.data = null; reqst.data = null; queryStale("/api/stages"); queryStale("/api/stages/requirements"); renderProjects(); pRead();`, ctx);
   await settle(); await settle();
   return { stages: box("p-lstages").innerHTML, reqs: box("p-lreqs").innerHTML };
 };
+// A click on the row `key` inside the box `id` (projects.js's click handler).
+const clickRow = (id, key) => {
+  const tr = { id: "", dataset: { key }, closest: (sel) => (sel.includes(" tr[data-key]") ? tr : sel === `#${id}` ? {} : null) };
+  for (const f of box("projects").on.click) f({ type: "click", target: tr, preventDefault() {} });
+};
 
-test("Ladder: the gate, filer and kinds lines, projects failing in red, a check that could not run, the requirements", async () => {
+test("Ladder: the page head over hub-core's tiles, Projects by stage and the Requirements, the strip counting what fails", async () => {
   const { stages, reqs: r } = await drawLadder(ladder());
-  assert.match(stages, /^<div id="p-lad-head"><div class="kb-phead"><h2 class="sec">Ladder<\/h2><\/div><h2 class="sec bad" id="sec-stages">/, "the page head, then the stages section's");
-  assert.match(stages, /<h2 class="sec bad" id="sec-stages">Projects by stage <span class="n">2<\/span><\/h2>/, "a failing project reddens the head");
-  // The gate, filer and kinds are state tiles, never small lines (ui.md rule 8).
-  assert.match(stages, /<div class="kb-tile" data-tone="warn"><span class="tl">gate<\/span><span class="tv">warn<\/span><span class="ts1">report only until 2026-11-19 \(in 6 days\)<\/span><\/div>/);
-  assert.match(stages, /<a class="kb-tile" href="#schedules\?q=name:=project-index" title="last 04:30 today: 2 filed" data-tone="bad"><span class="tl">filer<\/span><span class="tv">red<\/span><span class="ts1">last 04:30 today: 2 filed<\/span><\/a>/);
-  // A clean kinds.json read is Ok (Ladder::default), so the tile says ok, never "no data".
-  assert.match(stages, /<div class="kb-tile" data-tone="ok"><span class="tl">kinds<\/span><span class="tv">ok<\/span><span class="ts1">on fix feat; off legal<\/span><\/div>/);
-  assert.doesNotMatch(stages, /cline vital/, "no state is a small line");
-  assert.match(stages, /<code>stages.md<\/code>/, "the doc by its name, no local path");
-  assert.match(stages, /data-open="bnb\/busy" data-inner="stage">.*<td class="n bad"[^>]*>2 <span class="muted">4 todo<\/span><\/td>/s, "failing is red, not-yet rows are a TODO");
-  assert.match(stages, /<td class="n bad" title="no such stage">not read<\/td>/, "a check that could not run says so, never zero");
-  assert.match(box("p-strip").innerHTML, /data-itab="ladder" class="on"[^>]*>Ladder <span class="muted">2<\/span>/);
-  assert.match(r, /<h2 class="sec" id="sec-requirements">Requirements <span class="n">2<\/span><\/h2>/);
-  assert.match(r, /<td title="`ci-green`">test<\/td><td>fix-ci<\/td>/);
-  assert.match(r, /<td>game store<\/td>.*<td class="warn" title="human">human<\/td><td>-<\/td>/s);
+  assert.match(stages, /^<div id="p-lad-head"><div class="kb-phead"><h2 class="sec">Ladder<\/h2><\/div>/, "the page head, then hub-core's parts");
+  assert.match(stages, /<span class="tl">GATE<\/span><span class="tv">warn<\/span>/, "the gate is a state tile");
+  assert.match(stages, /Read from.*stages\.md/s);
+  assert.match(stages, /<h3 class="sec bad">Projects by stage <span class="n">2<\/span>/, "a failing project reddens the head");
+  assert.match(stages, /<tr class="click" data-key="bnb\/busy"><td><a href="#projects\/bnb%2Fbusy%2Fstage">busy<\/a><\/td>/, "a project opens its Stage page");
+  assert.match(box("p-strip").innerHTML, /data-itab="ladder" class="on"[^>]*>Ladder <span class="muted">1<\/span>/);
+  assert.match(r, /Requirements <span class="n">1<\/span>/);
   assert.match(r, /CI runs on &lt;every&gt; PR/);
-  // NEGATIVE CONTROL: nothing failing, a plain head and no red cell.
-  const calm = await drawLadder(ladder({ failing: 0, rows: [{ ...ladder().rows[0], fail: 0, todo: 0, state: "met" }] }));
-  assert.match(calm.stages, /<h2 class="sec" id="sec-stages">/);
-  assert.doesNotMatch(calm.stages, /class="n bad"/);
+  // NEGATIVE CONTROL: nothing failing, a plain head and a zero on the strip.
+  const calm = await drawLadder(ladder({ failing: 0, rows: [ladRow("bnb/busy", 0)] }));
+  assert.match(calm.stages, /<h3 class="sec">Projects by stage/);
+  assert.match(box("p-strip").innerHTML, /data-itab="ladder" class="on"[^>]*>Ladder <span class="muted">0<\/span>/);
 });
 
 test("Ladder: a project row opens its Stage page; a new stages.json re-reads both tables only while they show", async () => {
@@ -942,7 +938,7 @@ test("Ladder: a project row opens its Stage page; a new stages.json re-reads bot
   await settle(); await settle();
   assert.deepEqual(ctx.sent.map((s) => s.u).sort(), ["/api/stages", "/api/stages/requirements"]);
   ctx.answers["/api/projects/busy/page"] = "not read here";
-  vm.runInContext(`pOpenAt({ dataset: { open: "bnb/busy", inner: "stage" } });`, ctx);
+  clickRow("p-lstages", "bnb/busy");
   assert.equal(vm.runInContext(`st.arg`, ctx), "bnb/busy/stage");
   ctx.sent = [];
   vm.runInContext(`TABS.projects.onEvent({ kind: "stages" });`, ctx);
@@ -1103,20 +1099,16 @@ test("the list's project names are links to their pages, and a click on one is l
   assert.equal(vm.runInContext(`pst.open`, ctx), null, "the href navigates; the row's own open does not run too");
 });
 
-// hub_core::departments' grid, as /api/coverage sends it.
-const coverage = () => ({
-  rows: [
-    { key: "bnb/demo", profile: "bnb", name: "demo", type: "game", stage: "beta", cells: { product: "off", engineering: "off", ops: "off", design: "off", analytics: "off", marketing: "off", legal: "red", support: "amber", money: "ok" },
-      tones: { product: "neutral", engineering: "neutral", ops: "neutral", design: "neutral", analytics: "neutral", marketing: "neutral", legal: "bad", support: "warn", money: "ok" } },
-    { key: "personal/home-config", profile: "personal", name: "home-config", type: "infra", stage: "beta", cells: { engineering: "ok", ops: "amber" }, tones: { engineering: "ok", ops: "warn" } },
-  ],
-  head: "1 red cell  |  2 amber cells  |  8 off cells", says: [], red: 1, amber: 2, off: 8, failing: 1,
-  departments: [["product", "Product"], ["engineering", "Engineering"], ["ops", "Ops"], ["design", "Design"], ["analytics", "Analytics"], ["marketing", "Marketing"], ["legal", "Legal"], ["support", "Support"], ["money", "Money"]],
-  table: { ...listTable([]), total: 2, shown: 2, legend: shown("note", "red: a required department has a gap"), links: [{ project: "#projects/bnb%2Fdemo", legal: "#projects/bnb%2Fdemo%2Fdepartments%2Flegal" }, { project: "#projects/personal%2Fhome-config" }],
-    columns: ["project", "type", "stage", "product", "engineering", "ops", "design", "analytics", "marketing", "legal", "support", "money"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })) },
-});
+// hub_core::departments::page's Coverage, as /api/coverage sends it.
+const COV_KEYS = ["project", "type", "stage", "product", "engineering", "ops", "design", "analytics", "marketing", "legal", "support", "money"];
+const coverage = () => ({ page: [{ id: "coverage", parts: [
+  { ...vtable("c", "p-cv", "Coverage", COV_KEYS, [
+    { key: "bnb/demo", cells: [{ v: "demo", href: "#projects/bnb%2Fdemo" }, { v: "game" }, { v: "beta" }, ...Array(6).fill({ v: "off", tone: "dim" }),
+      { v: "red", tone: "bad", href: "#projects/bnb%2Fdemo%2Fdepartments%2Flegal" }, { v: "amber", tone: "warn" }, { v: "ok", tone: "ok" }] },
+  ], { tone: "bad" }), cols: COV_KEYS.map((key, i) => ({ key, name: key, ...(i > 2 ? { pill: true } : {}) })), head: { name: shown("title", "Coverage"), count: "1", tone: "bad", says: shown("note", "1 red cell | 1 amber cell | 6 off cells") } },
+] }] });
 
-test("Coverage, under the Ladder's tables, is one row per typed project, a cell its department's word linked to that tab, infra with only its own cells, the head red when one is", async () => {
+test("Coverage, under the Ladder's tables, is hub-core's grid: a cell its department's word linked to that tab, a row opening the product", async () => {
   ctx.answers = { "/api/coverage": coverage(), "/api/stages": ladder(), "/api/stages/requirements": reqs(), "/api/projects": list() };
   ctx.sent = [];
   // The Ladder tests above read Coverage too: mark that kept read stale so this show reads again.
@@ -1124,11 +1116,15 @@ test("Coverage, under the Ladder's tables, is one row per typed project, a cell 
   await settle(); await settle();
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while the Ladder shows");
-  assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/, "a section head under the Ladder's page head, not a page head of its own");
-  assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<td><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a><\/td><td><span class="cchip state warn">Amber<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><\/tr>/);
-  assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td><span class="cchip state neutral">Off<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><td><span class="cchip state warn">Amber<\/span><\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
-  assert.match(cov, /red: a required department has a gap/);
+  assert.match(cov, /Coverage <span class="n">1<\/span>/, "a section head under the Ladder's page head, not a page head of its own");
+  assert.match(cov, /1 red cell \| 1 amber cell \| 6 off cells/);
+  assert.match(cov, /<tr class="click" data-key="bnb\/demo"><td><a href="#projects\/bnb%2Fdemo">demo<\/a><\/td>/);
+  assert.match(cov, /<a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a>/, "a department cell is its state pill, linked to its tab");
   assert.doesNotMatch(box("p-strip").innerHTML, /data-itab="coverage"/, "no inner tab of its own: one home, the Ladder");
+  ctx.answers["/api/projects/demo/page"] = "not read here";
+  clickRow("p-cov", "bnb/demo");
+  assert.equal(vm.runInContext(`st.arg`, ctx), "bnb/demo", "a Coverage row opens the product's page");
+  vm.runInContext(`pGo(null);`, ctx);
   // NEGATIVE CONTROL: on another inner tab Coverage is not read.
   ctx.sent = [];
   vm.runInContext(`st.arg = ""; renderProjects(); pRead();`, ctx);
