@@ -12,13 +12,15 @@ use fleet_base::json::{self, Value};
 /// The keys of an item that hold PR refs.
 const REF_KEYS: [&str; 3] = ["pr", "open_pr", "closing_pr"];
 
-/// `<owner>/<repo>#<n>` as its two halves; None for a bare number.
+/// `[host/]<owner>/<repo>#<n>` as its two halves; None for a bare number.
 pub(super) fn split_ref(r: &str) -> Option<(&str, &str)> {
     let (repo, n) = r.rsplit_once('#')?;
-    let (owner, name) = repo.split_once('/')?;
+    let (owner, name) = repo.rsplit_once('/')?;
     let ok = !owner.is_empty()
         && !name.is_empty()
         && !name.contains(['/', '#'])
+        && owner.split('/').all(|p| !p.is_empty())
+        && owner.matches('/').count() <= 1
         && n.parse::<u64>().is_ok();
     ok.then_some((repo, n))
 }
