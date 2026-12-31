@@ -75,4 +75,4 @@ else
 fi
 
 exit 0
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: telemetry
+# Rust or bash: Bash: bootstrap, enroll.sh fetches it by URL onto a bare host or phone with no checkout and no Rust binary, and it stays that host's heartbeat | carried by: stays | system: telemetry
