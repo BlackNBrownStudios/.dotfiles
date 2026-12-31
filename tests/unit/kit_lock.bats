@@ -86,6 +86,15 @@ serve() {
   assert_output 1
 }
 
+@test "bump refuses when the Dockerfile beside the lock and the root's both carry the ADD line" {
+  cp "$SITE/Dockerfile" "$SITE/web/Dockerfile"
+  cp "$SITE/web/kit.lock" "$SANDBOX/before"
+  run "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1"
+  assert_failure
+  assert_output --partial "--dockerfile"
+  cmp "$SANDBOX/before" "$SITE/web/kit.lock"
+}
+
 @test "bump with --dockerfile that has no fetch-kit.py ADD line refuses before it moves the lock" {
   printf 'FROM scratch\n' > "$SANDBOX/Other.Dockerfile"
   cp "$SITE/web/kit.lock" "$SANDBOX/before"

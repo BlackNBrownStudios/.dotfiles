@@ -6,8 +6,8 @@
 #       gets its sha256 from `git show <commit>:<path>/<file>` in the kit repo; to add a kit file
 #       to a site, add its name with any hash and bump. The site's Dockerfile line
 #       `ADD --checksum=sha256:<h> <url>/<commit>/<path>/fetch-kit.py` gets the same commit and
-#       fetch-kit.py's hash there. The Dockerfile is --dockerfile, else the first with that line of the one beside
-#       the lock and the one at the lock's repo root; a site with no such line is told so and only its lock moves.
+#       fetch-kit.py's hash there. The Dockerfile is --dockerfile, else whichever of the one beside the lock and
+#       the one at the lock's repo root has that line (both is refused); a site with no such line is told so and only its lock moves.
 #   kit-lock status
 #       One line per site in the sites file: its pinned commit, the kit commits since, and
 #       whether README.md (the markup contract) changed in between. A site's lock is read from
@@ -68,13 +68,16 @@ lock_bump() {
   # Dockerfile on the same commit.
   local re='--checksum=sha256:[0-9a-f]{64}( +[^ ]*/)[0-9a-f]{40}(/[^ ]*fetch-kit\.py)' df_h=""
   if [ "$df_given" = 0 ]; then
-    # The first of these two that carries the ADD line; a beside-lock Dockerfile without one
-    # (a frontend build) must not hide the root's.
-    local top cand
+    # The one of these two that carries the ADD line; a beside-lock Dockerfile without one
+    # (a frontend build) must not hide the root's. Both carrying it is refused: rewriting one
+    # would leave the other fetching the old commit.
+    local top cand hit=""
     top=$(git -C "$(dirname "$lock")" rev-parse --show-toplevel 2>/dev/null) || top=$(dirname "$lock")
     df=$top/Dockerfile
     for cand in "$(dirname "$lock")/Dockerfile" "$top/Dockerfile"; do
-      if [ -f "$cand" ] && grep -Eq -- "$re" "$cand"; then df=$cand; break; fi
+      [ -f "$cand" ] && grep -Eq -- "$re" "$cand" || continue
+      [ -n "$hit" ] && ! [ "$cand" -ef "$hit" ] && die "$hit and $cand both carry the fetch-kit.py ADD line; name one with --dockerfile"
+      hit=$cand df=$cand
     done
   fi
   if [ -f "$df" ] && grep -Eq -- "$re" "$df"; then
