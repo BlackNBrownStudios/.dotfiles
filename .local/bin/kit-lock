@@ -10,7 +10,7 @@
 #       the one at the lock's repo root has that line (both is refused); a site with no such line is told so and only its lock moves.
 #   kit-lock status
 #       One line per site in the sites file: its pinned commit, the kit commits since, and
-#       whether README.md (the markup contract) changed in between. A site's lock is read from
+#       whether CONTRACT.md (the markup contract) changed in between. A site's lock is read from
 #       its fetched default branch (origin/HEAD), the branch its CI builds, so a clone checked out behind it or on
 #       another branch reads the pin that ships; a repo with no origin/HEAD reads its working tree.
 #       Exit 1 when a contract changed, with a `reason:` line naming those sites, or when a site
@@ -106,6 +106,18 @@ site_ref() {
   echo "$ref"
 }
 
+# contract_same <pin> <tip> <kit path>: CONTRACT.md reads the same at both. A pin from before the
+# commit that added CONTRACT.md had its contract in README.md, so it compares that README with the one
+# just before the split, and CONTRACT.md from the split on.
+contract_same() {
+  local split
+  if has_blob "$1" "$3/CONTRACT.md" || ! split=$(kit log -1 --diff-filter=A --format=%H "$2" -- "$3/CONTRACT.md") || [ -z "$split" ]; then
+    kit diff --quiet "$1" "$2" -- "$3/CONTRACT.md"
+  else
+    kit diff --quiet "$1" "$split^" -- "$3/README.md" && kit diff --quiet "$split" "$2" -- "$3/CONTRACT.md"
+  fi
+}
+
 sites_status() {
   [ -f "$KIT_SITES" ] || die "no sites file at $KIT_SITES (one '<repo dir> <lock path in it>' a line)"
   local tip line dir lock site ref json from pin path behind contract
@@ -133,14 +145,14 @@ sites_status() {
       printf '%-24s %-10s %s\n' "$site" "${pin:0:9}" "pin not in $KIT_REPO"; unread+=("$site (pin not in the kit repo)"); continue
     fi
     behind=$(kit rev-list --count "$pin..$tip" -- "$path")
-    if kit diff --quiet "$pin" "$tip" -- "$path/README.md"; then contract=same; else contract="README changed"; lagged+=("$site"); fi
+    if contract_same "$pin" "$tip" "$path"; then contract=same; else contract="contract changed"; lagged+=("$site"); fi
     printf '%-24s %-10s %-7s %s\n' "$site" "${pin:0:9}" "$behind" "$contract"
   done < "$KIT_SITES"
   # A lagging pin is the finding even when another site could not be read, so `reason:` wins.
   local list
   if [ ${#lagged[@]} -gt 0 ]; then
     printf -v list '%s, ' "${lagged[@]}"
-    echo "reason: ${list%, } pinned before a kit README change; run kit-lock bump on each"
+    echo "reason: ${list%, } pinned before a kit contract change; run kit-lock bump on each"
   elif [ ${#unread[@]} -gt 0 ]; then
     printf -v list '%s, ' "${unread[@]}"
     echo "unreadable: the kit pin of ${list%, }"
