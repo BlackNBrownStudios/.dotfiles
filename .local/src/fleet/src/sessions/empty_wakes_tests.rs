@@ -2,7 +2,7 @@
 //! ledger 58 times over 29h.
 
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 use std::cell::Cell;
 
 thread_local! {
@@ -90,14 +90,7 @@ impl Sb {
             max: 3,
             notify: page,
         };
-        let out = run.check("sid-1", &self.tx, "/r/dotfiles")?;
-        let v = json::parse(&out).unwrap();
-        assert_eq!(v.str_at("decision"), "block");
-        assert!(
-            out.contains("\"decision\": \"block\""),
-            "pre-stop-checks greps the pretty form"
-        );
-        Some(v.str_at("reason").to_string())
+        run.check("sid-1", &self.tx, "/r/dotfiles")
     }
 }
 

@@ -20,8 +20,8 @@ pub(super) fn plan_slug(file: &str) -> String {
 /// (`plans_carried`): it works the plan it lands, copied to or ticks, whichever came last
 /// (2026-11-11, unity-core-playground-agent-82 landed every phase of a copy and read the 2/4
 /// plan-mode file; 2026-11-12, hub/dotfiles:7 copied its plan to binks-gtm.md, ticked every phase
-/// there and read 0/6 from the plan-mode file, ar-2067; 2026-11-20, a takeover that resumed an
-/// older plan wrote its own and ticked it there while the older one read 5/6, ar-201). Only a
+/// there and read 0/6 from the plan-mode file; 2026-11-20, a takeover that resumed an
+/// older plan wrote its own and ticked it there while the older one read 5/6). Only a
 /// landing, a copy, or a Write or `>` followed by another write of that plan moves it, so
 /// editing another plan, or drafting one it never ticks (a follow-up for a queued row, a backup),
 /// does not, and writing the plan-mode file again takes it back. Else the plan
@@ -33,7 +33,7 @@ pub(super) fn plan_slug(file: &str) -> String {
 /// A session whose last plan-mode entry is an exit with `planExists: false` left plan mode
 /// without writing the file, so the plan-mode path is not its plan (a reminder while it drafts
 /// carries the same flag and still is). Why: a chat that only toggled out of plan mode read
-/// STALLED "its plan file is missing" and was told to restore it (2026-11-18, ar-3088).
+/// STALLED "its plan file is missing" and was told to restore it (2026-11-18).
 /// Only the lines `plan_line` keeps are read, so a caller may hand in just those.
 pub(super) fn plan_file(text: &str) -> String {
     const REATTACHED: &str = "\"type\":\"plan_file_reference\"";
@@ -519,8 +519,8 @@ mod tests {
         assert!(fleet_info(&p).plan_file.ends_with("/.claude/plans/mine.md"));
         fs::remove_file(&p).ok();
 
-        // 2026-11-03, dotfiles-c2: the human's session grepped, listed and read another
-        // session's finished plan; naming it in its own tool calls and text is not writing it.
+        // A session that grepped, listed and read another
+        // session's finished plan: naming it in its own tool calls and text is not writing it.
         let p = tmpfile(
             "grepped",
             &[
@@ -558,16 +558,16 @@ mod tests {
         assert!(fleet_info(&p).plan_file.ends_with("/.claude/plans/mine.md"));
         fs::remove_file(&p).ok();
 
-        // A plan-mode session that copied its plan and landed against the copy works the copy
-        // (ar-201), and a compaction re-attaching the plan-mode file does not undo that; editing
+        // A plan-mode session that copied its plan and landed against the copy works the copy,
+        // and a compaction re-attaching the plan-mode file does not undo that; editing
         // another plan after plan mode does not move it.
         let mode = r#"{"type":"user","message":{"content":"ok"},"planFilePath":"/h/.claude/plans/mode-file.md"}"#;
         let copied = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cp ~/.claude/plans/mode-file.md ~/.claude/plans/copy.md && agent-land 9 --item x --plan ~/.claude/plans/copy.md --phase 1"}}]}}"#;
         let reattached = r#"{"type":"attachment","attachment":{"type":"plan_file_reference","planFilePath":"/h/.claude/plans/mode-file.md"}}"#;
         let edited = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"~/.claude/plans/sibling.md","old_string":"","new_string":""}}]}}"#;
         let other_mode = r#"{"type":"user","message":{"content":"ok"},"planFilePath":"/h/.claude/plans/other-mode.md"}"#;
-        // 2026-11-12, hub/dotfiles:7 (ar-2067): plan mode wrote an account's copy, the session
-        // copied it to a name of its own and ticked every phase there.
+        // Plan mode wrote an account's copy; the session copied it to a name of its own
+        // and ticked every phase there.
         let personal_mode = r#"{"type":"attachment","attachment":{"type":"plan_mode"},"planFilePath":"/h/.claude-personal/plans/lazy-soaring-babbage.md"}"#;
         let reattached_personal = r#"{"type":"attachment","attachment":{"type":"plan_file_reference","planFilePath":"/h/.claude-personal/plans/lazy-soaring-babbage.md"}}"#;
         let cp_to_own = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cp ~/.claude-personal/plans/lazy-soaring-babbage.md ~/.claude/plans/binks-gtm.md 2>/dev/null || true; ls -la ~/.claude/plans/binks-gtm.md"}}]}}"#;
@@ -660,8 +660,8 @@ mod tests {
         assert_eq!(fleet_info(&p).plan_file, "");
         fs::remove_file(&p).ok();
 
-        // 2026-10-28, dotfiles-4c: a pasted screen quoting a shepherd nudge to another
-        // session named its plan; once the session has replied without touching it, it is not its plan.
+        // A pasted screen quoting a shepherd nudge to another
+        // session names its plan; once the session has replied without touching it, it is not its plan.
         let p = tmpfile(
             "pasted",
             &[
@@ -673,7 +673,7 @@ mod tests {
         fs::remove_file(&p).ok();
     }
 
-    // 2026-11-20 (ar-201): a takeover resumed an older plan-mode plan, wrote its own and ticked it
+    // A takeover resumed an older plan-mode plan, wrote its own and ticked it
     // there; the plan it created and ticked is its plan until it takes the plan-mode file back. A
     // plan it only drafts (a follow-up, a backup), or appends to or sed-s without having created
     // it, is not.

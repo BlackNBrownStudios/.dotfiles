@@ -301,7 +301,7 @@ pub fn drop_line(p: &Profile, log: &Logger, pick: &Pick, why: &str) -> Result<i3
     let Some((file, content, line)) = find(p, pick)? else {
         return line_store::no_match("capture line", pick);
     };
-    let by = line_store::who();
+    let by = agent_core::caller::stamp();
     let stamp = line_store::stamp_today(&why, &by);
     let (out, gone) = line_store::drop(&content, sheet::LEAD, |l| l.line == line.line, &stamp)
         .expect("find named a line of this section");
@@ -358,6 +358,10 @@ pub fn dropped(p: &Profile, json: bool) -> Result<i32> {
 /// `notes inbox archive [target] [--stale] [--before DATE]` — the drain.
 /// Move triaged captures into `captures/_archive/`. Exactly one selector applies:
 /// a filename, `--stale` (age ≥ STALE_DAYS), or `--before <YYYY-MM-DD>`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: an inbox file into its archive dir"
+)]
 pub fn archive(
     p: &Profile,
     log: &Logger,

@@ -46,7 +46,7 @@ pub fn read(runner: &dyn hub_core::session_actions::Runner) -> Read {
     )
 }
 
-/// Fleet's view, its own query, chip and sort, as agent-web keeps it under the view keys `f`. The page scrolls as before: the tables keep no selection, since nothing
+/// Fleet's view, its own query, chip and sort, as agent-web keeps it under the view keys `f`. The page scrolls: the tables keep no selection, since nothing
 /// is set from the hub.
 #[derive(Debug, Default)]
 pub struct Tables {

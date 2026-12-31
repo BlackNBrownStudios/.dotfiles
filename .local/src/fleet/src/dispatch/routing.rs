@@ -10,8 +10,8 @@ use super::op::{verdict, Ops};
 use super::source_gate::{names, Sources};
 use super::trainee_gate::{cksum, Gate};
 use super::{key_text, ladder, launch, sys, trainee};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// A rank after every ranked source's, for a candidate whose source the rows do not hold.
@@ -32,8 +32,6 @@ pub(super) struct Pass {
     pub account_room: bool,
     pub account_dir: String,
     pub gateway_down: Option<String>,
-    /// The trainee floor's harness, empty when it names none; None off the floor.
-    pub floor: Option<String>,
 }
 
 impl Pass {
@@ -43,8 +41,6 @@ impl Pass {
             account_room: is("ACCT_RC", "0"),
             account_dir: crate::env_set("ACCT_DIR").unwrap_or_default(),
             gateway_down: crate::env_set("GATEWAY_DOWN"),
-            floor: is("TRAINEE_PASS", "1")
-                .then(|| crate::env_set("TRAINEE_HARNESS").unwrap_or_default()),
         }
     }
 }
@@ -124,8 +120,12 @@ pub(super) fn last_thread(
 
 impl Router {
     pub(super) fn load() -> Result<Router, String> {
-        let matrix_file = crate::env_set("BENCH_MATRIX")
-            .unwrap_or_else(|| format!("{}/.config/fleet-bench/matrix.json", crate::var("HOME")));
+        let matrix_file = crate::env_set("BENCH_MATRIX").unwrap_or_else(|| {
+            format!(
+                "{}/.config/fleet-bench/matrix.json",
+                fleet_base::var("HOME")
+            )
+        });
         Ok(Router {
             gate: Gate::load()?,
             sources: Sources::load(),
@@ -419,26 +419,9 @@ impl Router {
     /// a skipped item says what would have to change.
     pub(super) fn route(&self, it: &Value, v: &Value, pass: &Pass) -> Routed {
         let pinned = pinned(it);
-        let mut cands = self.candidates(it, v, pinned);
-        // A trainee-floor start takes the floor's harness as a trainee, nothing else.
-        if let Some(floor) = &pass.floor {
-            let own = |c: &&Value| {
-                c.at("fit").as_f64() == Some(-1.0) && c.at("harness").as_str() == Some(floor)
-            };
-            let kept: Vec<Value> = cands.items().iter().filter(own).cloned().collect();
-            if kept.is_empty() {
-                let who = if floor.is_empty() { "a trainee" } else { floor };
-                return Routed {
-                    ok: Vec::new(),
-                    why: format!("the trainee floor starts {who} as a trainee only, and it is none for this item"),
-                    claude_only: false,
-                    lasting: false,
-                };
-            }
-            cands = Value::Arr(kept);
-        }
+        let cands = self.candidates(it, v, pinned);
         let (mut ok, mut why, mut excluded) = (Vec::new(), Vec::new(), None);
-        let mut lasting = pinned && pass.floor.is_none();
+        let mut lasting = pinned;
         for (h, m) in self.ordered(&cands, &pass.account_dir) {
             let (no, model) = if h == "claude" {
                 lasting = false; // mechanism: claude's refusal is an account's room, which a later pass changes
@@ -474,7 +457,7 @@ impl Router {
                 && excluded != Some(Excluded::Unread),
             ok,
             why: why.join("; "),
-            claude_only: pass.floor.is_none() && launch::claude_only(&cands),
+            claude_only: launch::claude_only(&cands),
         }
     }
 }
@@ -509,7 +492,7 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const MAP: &str = r#"{"capabilities":{"lane_sandbox":{"why":"no profile"},"code_review":{}},
         "harnesses":{
@@ -537,7 +520,6 @@ mod tests {
             account_room: true,
             account_dir: String::new(),
             gateway_down: None,
-            floor: None,
         }
     }
 
@@ -587,23 +569,6 @@ mod tests {
             )
             .claude_only
         );
-    }
-
-    #[test]
-    fn the_floor_starts_its_harness_as_a_trainee_only() {
-        let floor = |h: &str| Pass {
-            floor: Some(h.into()),
-            ..pass()
-        };
-        let (ok, why) = routed(&router(), ITEM, &[("boxed", 0)], &floor("boxed"));
-        assert!(ok.is_empty());
-        assert_eq!(
-            why,
-            "the trainee floor starts boxed as a trainee only, and it is none for this item"
-        );
-        assert!(routed(&router(), ITEM, &[], &floor(""))
-            .1
-            .contains("starts a trainee as"));
     }
 
     #[test]

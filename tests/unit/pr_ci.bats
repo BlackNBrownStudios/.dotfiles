@@ -278,6 +278,28 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3'
 }
 
+# ar-12680: run 52892898593 job 163750429854 (2026-12-31): the job container left its pod under the checkout-again step, so the
+# step's script never started and no step of the job could run again. Its annotations are the real ones, three times over.
+@test "pr_ci_steps: a job whose container vanished from its pod (container not found) is a rerunnable infra cut" {
+  local pr gone hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
+  gone='Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("job")'
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'notes bats (real notes binary, triage)' FAILURE 7 16 2026-12-31T03:23:46Z 2026-12-31T03:23:57Z)")
+  steps 16 skipped failure skipped skipped skipped skipped failure
+  ann 16 "$hook" "$gone" "$hook" "$gone" "$hook" "$gone"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 7'
+  # NEGATIVE CONTROL: with the reading off, the job reads as a code red
+  PR_CI_EXEC_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+  # NEGATIVE CONTROL: another container, or a test's failure beside the cut, is the code's
+  ann 16 "$hook" 'Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("sidecar")'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+  ann 16 "$hook" "$gone" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+}
+
 # ar-11188: a step with its own timeout-minutes cut in a short pool job ends with the hook's line alone too (the
 # ContainerHookManager wraps the timeout, no "has timed out" line), so the failed step's run of whole minutes is the cut.
 @test "pr_ci_steps: a hook-only job under the shard guard whose failed step ran its whole timeout is a cut" {
@@ -311,21 +333,21 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 2'
 }
 
-# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build, upload or save step of a
+# The cut line is the runner's for a test step of tests.yml's fast job, or the build, upload or save step of a
 # binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
 # A continue-on-error step is left out: its cut never reds the job (the JUnit upload, ar-11057).
 @test "PR_CI_PULL_CUT names the test, build, upload and save steps cut at their own timeout-minutes, and no other step" {
   local lines line
   lines=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
+for j in ("fast", "queue-bin", "queue-bin-base"):
     for s in jobs[j]["steps"]:
         does = s.get("run", "") + s.get("uses", "")
         saves = s.get("with", {}).get("mode") == "save"
-        if (saves or any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact"))) and "timeout-minutes" in s and not s.get("continue-on-error"):
+        if (saves or any(w in does for w in ("test-files", "cargo build", "upload-artifact"))) and "timeout-minutes" in s and not s.get("continue-on-error"):
             # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
             print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
-  assert_equal "$(wc -l <<<"$lines")" 8   # queue-bin's upload alone: its build has the job's guard, hosted (ar-11145)
+  assert_equal "$(wc -l <<<"$lines")" 6   # queue-bin's notes build and uploads: its fronts build has the job's guard, hosted (ar-11145)
   while IFS= read -r line; do
     run jq -rn --arg m "$line" '$m | test($ENV.PR_CI_PULL_CUT)'
     assert_output true

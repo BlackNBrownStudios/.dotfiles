@@ -447,45 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn the_fleet_headers_are_hub_cores_columns() {
-        // Rule 8: the Runners table draws the columns hub_core::fleet::who sorts and filters.
-        use hub_core::table::Row;
-        let at = FLEET_JS
-            .find("const FLEET_COLS = {")
-            .expect("no FLEET_COLS");
-        let body = &FLEET_JS[at..at + FLEET_JS[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        assert_eq!(keys, hub_core::fleet::who::Who::COLUMNS);
-    }
-
-    #[test]
-    fn the_runner_page_headers_are_hub_cores_columns() {
-        // Rule 8: each list on a runner's page draws the columns hub_core sorts and filters, in
-        // its order; the runs leave out what every row of one runner shares (its name, source, host).
-        use hub_core::fleet::{Call, Cell, Outcome, Score};
-        use hub_core::table::Row;
-        let keys = |name: &str| col_keys(FLEET_JS, &format!("const {name} = {{"));
-        assert_eq!(keys("ACT_COLS"), Outcome::COLUMNS);
-        assert_eq!(keys("CALL_COLS"), Call::COLUMNS);
-        assert_eq!(keys("EVAL_COLS"), Score::COLUMNS);
-        assert_eq!(keys("CELL_COLS"), Cell::COLUMNS);
-        let runs = keys("RUNS_COLS");
-        let job: Vec<&str> = hub_core::jobs::Job::COLUMNS
-            .iter()
-            .copied()
-            .filter(|c| runs.contains(c))
-            .collect();
-        assert_eq!(
-            runs, job,
-            "every run column is the Job table's, in its order"
-        );
-    }
-
-    #[test]
     fn the_project_headers_are_hub_cores_columns() {
         // Rule 8, as above; `"7d"` is a quoted key, so quotes come off each key here.
         use hub_core::table::Row;
@@ -618,8 +579,7 @@ mod tests {
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: Work keeps the rail, that table, the
         // inbox's waiting lines, the candidates, the intake and dispatch link panels and the
-        // intake trace under the intake panel; Stats the figures (P2 of
-        // we-ned-stats-on-composed-thunder.md).
+        // intake trace under the intake panel; Stats the figures.
         let tab = hub_core::layout::resolve("flow").expect("flow");
         let work = [
             "flow",
@@ -810,6 +770,11 @@ mod tests {
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
+            (
+                "triage.js",
+                "TRI_TRACE_DAYS",
+                hub_core::intake_trace::DAYS_MAX.to_string(),
+            ),
         ]
         .into_iter()
         .chain(layout_consts())
@@ -887,7 +852,7 @@ mod tests {
             (
                 "fleet.js",
                 "RUNNER_TABLES",
-                prefixes(&crate::fleet::RUNNER_TABLES),
+                prefixes(&hub_core::fleet::page::RUNNER_TABLES),
             ),
         ]
     }
@@ -910,7 +875,7 @@ mod tests {
 
     #[test]
     fn the_mirrored_declarations_are_what_hub_core_writes() {
-        // docs/dashboards.md rule 8: hub_core::layout's tabs, retired names and moved sections,
+        // docs/dashboards.md rule 8: hub_core::layout's tabs, old names and moved sections,
         // and hub_core::links' address shapes, are written into app.js and ui.js by this test.
         // `AGENT_WEB_REGEN=1 cargo test the_mirrored_declarations` rewrites them; without it a
         // declaration that differs fails, so a change in hub-core is one command in the PR.
@@ -1062,16 +1027,6 @@ mod tests {
                 assert!(drawn, "no script draws {s}");
             }
         }
-    }
-
-    #[test]
-    fn the_coverage_headers_are_hub_cores_columns() {
-        // Rule 8: Coverage draws every column hub_core::departments::Product sorts and filters.
-        use hub_core::table::Row;
-        assert_eq!(
-            col_keys(include_str!("../static/departments.js"), "const C_COLS = {"),
-            hub_core::departments::Product::COLUMNS
-        );
     }
 
     /// Each section of a tab with inner tabs is put in its inner tab's group by the tab's page.
@@ -1262,7 +1217,13 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        for script in ["/alerts.js", "/triage.js", "/intake.js", "/dispatch.js"] {
+        for script in [
+            "/alerts.js",
+            "/triage.js",
+            "/intake.js",
+            "/dispatch.js",
+            "/fleet.js",
+        ] {
             assert!(at("/page.js") < at(script), "page.js must precede {script}");
         }
     }

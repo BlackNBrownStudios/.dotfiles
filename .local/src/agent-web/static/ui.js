@@ -33,6 +33,9 @@ const hrefTo = (kind, id) => {
   const seg = nested ? String(id).split("/").map(encodeURIComponent).join("/") : encodeURIComponent(id);
   return slot.replace(nested ? "{/}" : "{}", () => seg);
 };
+// A board row's id, `<code>-<n>` (`ar-6518`): what a page may link as a task when the field
+// can hold other words too (a sheet need's id, an item's hold).
+const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 // An address with search words added: `?` when it has none yet, `&` after one. `view` is a query
 // string, a URLSearchParams or empty, for the page that keeps its tab's view when it opens another.
 const withQuery = (href, view) => {
@@ -130,8 +133,6 @@ function missingParams(name, params) {
   return blank.length ? `${row.label} needs ${blank.join(" and ")}.` : "";
 }
 
-// A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
-const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
@@ -369,7 +370,9 @@ const labelCell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` cl
 // A tile with an href is a link to that page; the href is passed raw and escaped here.
 // A tone (ok, warn, bad) hues it by verdict in place of c.
 const tile = (l, v, c, sub, href, tone) => {
-  const [open, close] = href ? [`<a class="kb-tile" href="${esc(href)}"`, "</a>"] : ['<div class="kb-tile"', "</div>"];
+  // The kit cuts a linked state tile's reason at two lines, so its title holds the whole of it.
+  const whole = tone && sub ? ` title="${sub.replace(/<[^>]*>/g, "")}"` : "";
+  const [open, close] = href ? [`<a class="kb-tile" href="${esc(href)}"${whole}`, "</a>"] : ['<div class="kb-tile"', "</div>"];
   return `${open} ${tone ? `data-tone="${tone}"` : `style="--c:${c}"`}><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 
@@ -433,10 +436,11 @@ const pfold = (k, summary, inner, head = false) =>
   fold(`pfold${head ? " hfold" : ""}`, summary, inner, { attrs: ` data-pf="${esc(k)}"`, open: pfoldOpen(k) });
 // Crossing the width: every drawn fold, on every tab, takes the state for the new side.
 const pfoldFit = () => document.querySelectorAll("details.pfold").forEach((d) => { d.open = pfoldOpen(d.dataset.pf); });
-// The facts (text) that have a value, as a name/value grid for a fold.
+// The facts that have a value, as a name/value grid for a fold: text, or `{ html }` a page drew
+// (a record's link).
 function facts(rows) {
   const r = rows.filter(([, v]) => v);
-  return r.length ? `<dl>${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
+  return r.length ? `<dl>${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v.html ?? esc(v)}</dd>`).join("")}</dl>` : "";
 }
 // A session's estimate from its plan phases (fleet-bench through fleet-sessions): "ETA 14:30",
 // or "overdue 2h" (how long its open phase has run) when fleet-sessions' verdict `p.overdue` is set:

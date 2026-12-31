@@ -115,13 +115,11 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// The deployed homes; `DEPARTMENTS_CATALOG` moves the catalog and `AGENTCTL_STATE_DIR`
-    /// the runner state, as their writers read them.
+    /// The deployed homes; `AGENTCTL_STATE_DIR` moves the runner state, as its writers read it.
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        let home = agent_core::paths::home_or_empty();
         Paths {
-            catalog: agent_core::paths::env_path("DEPARTMENTS_CATALOG")
-                .unwrap_or_else(|| home.join(".config/agentctl/departments.tsv")),
+            catalog: home.join(".config/agentctl/departments.tsv"),
             agents: home.join(".config/agentctl/agents"),
             state: agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl"),
             skills: home.join(".claude/skills"),
@@ -356,11 +354,6 @@ impl Row for Product {
             "nothing of the product's own feeds it, and nothing is due",
         ),
     ];
-    const TONES: &'static [(&'static str, Level)] = &[
-        ("red", Level::Bad),
-        ("amber", Level::Warn),
-        ("ok", Level::Ok),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -397,6 +390,11 @@ impl Row for Product {
             )),
             _ => None,
         }
+    }
+
+    /// Amber needs a look; red and off read `vocab::tone`.
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "amber").then_some(Level::Warn)
     }
 }
 
@@ -437,7 +435,7 @@ impl Coverage {
             parts.push(cells(self.amber, "amber"));
         }
         parts.push(cells(self.off, "off"));
-        parts.join("  |  ")
+        parts.join(" | ")
     }
 }
 
@@ -1260,6 +1258,8 @@ fn yaml_scalar(text: &str, key: &str) -> Option<String> {
         (!v.is_empty()).then(|| v.to_string())
     })
 }
+
+pub mod page;
 
 #[cfg(test)]
 mod tests;

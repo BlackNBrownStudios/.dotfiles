@@ -27,7 +27,7 @@ pub use report::cli;
 
 /// `$HOME`, as the bash tools read it.
 pub fn home() -> String {
-    crate::var("HOME")
+    fleet_base::var("HOME")
 }
 
 /// The public checkout: `$DOTFILES`, else `~/.dotfiles`.
@@ -49,10 +49,10 @@ pub fn skills_dir() -> String {
 /// `$DOTFILES_MACHINE_ENV`, default `~/.config/dotfiles/machine.env`). Err when the role cannot
 /// be read: no checkout beside the binary, or machine-role failed.
 pub fn is_work() -> Result<bool, String> {
-    let local = crate::front::local()?;
+    let local = fleet_base::checkout::local()?;
     let mut cmd = Command::new(local.join("bin/machine-role"));
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    match crate::code_and_out(&mut cmd) {
+    match fleet_base::code_and_out(&mut cmd) {
         (0, out) => Ok(out.trim() == "work"),
         (rc, _) => Err(format!("machine-role exited {rc}")),
     }
@@ -82,7 +82,7 @@ pub fn git(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => Some(o.stdout),
         _ => None,
     }
@@ -182,7 +182,7 @@ pub fn is_repo_root(dir: &str) -> bool {
 
 /// `sort` of lines in the locale's collation.
 pub fn sorted(mut v: Vec<String>) -> Vec<String> {
-    v.sort_by(|a, b| crate::ere::collate(a, b));
+    v.sort_by(|a, b| fleet_base::ere::collate(a, b));
     v
 }
 

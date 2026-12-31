@@ -10,8 +10,8 @@
 
 use super::planafter::unread_after;
 use super::plantags::{self, line_tags};
-use crate::ere::word_char;
-use crate::json::{self, Value};
+use fleet_base::ere::word_char;
+use fleet_base::json::{self, Value};
 
 /// One checklist line as plan_phase_list gives it.
 #[derive(Debug, Clone)]
@@ -23,6 +23,9 @@ pub struct Phase {
     pub n: Value,
     /// The board row its line names (`<!-- row:<id> -->`): the phase's identity, whatever its words.
     pub row: Option<String>,
+    /// The open phase above it a sequential plan chains it on (sequence), when its line has no
+    /// marker of its own; read as its `(after)` without touching its words, which name its line.
+    pub chain: Option<Label>,
 }
 
 impl Phase {
@@ -32,6 +35,7 @@ impl Phase {
             name,
             n,
             row: None,
+            chain: None,
         }
     }
 }
@@ -104,7 +108,7 @@ impl Label {
 }
 
 /// A phase's label from plan_phase_list's `n`: a whole number, or a sub-phase's `<digits><letter>`.
-fn n_label(n: &Value) -> Option<Label> {
+pub(super) fn n_label(n: &Value) -> Option<Label> {
     match n {
         Value::Num(f) | Value::Lit(f, _) if f.fract() == 0.0 && *f >= 0.0 => Some(Label {
             n: *f as u64,
@@ -169,7 +173,7 @@ fn tail_close(b: &[u8], i: usize) -> Option<usize> {
 }
 
 /// `\(with <label>([;,][^)]*)?\)` at `i` (label_at): its end and the phase it names.
-fn with_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
+pub(super) fn with_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
     if !lit(b, i, "(with ") {
         return None;
     }
@@ -201,7 +205,7 @@ fn bare_at(b: &[u8], i: usize, open: &str) -> Option<usize> {
 }
 
 /// `\(independent([;,][^)]*)?\)` at `i`: its end.
-fn indep_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn indep_at(b: &[u8], i: usize) -> Option<usize> {
     bare_at(b, i, "(independent")
 }
 
@@ -223,13 +227,13 @@ fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
 }
 
 /// `\(urgent([;,][^)]*)?\)` at `i`, outside a code span (a line may name the marker): its end.
-fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
     let end = bare_at(b, i, "(urgent")?;
     (b[..i].iter().filter(|&&c| c == b'`').count() % 2 == 0).then_some(end)
 }
 
 /// The first match of a marker anywhere in `s` (jq's `capture`/`test` of it).
-fn first<T>(s: &str, m: impl Fn(&[u8], usize) -> Option<T>) -> Option<T> {
+pub(super) fn first<T>(s: &str, m: impl Fn(&[u8], usize) -> Option<T>) -> Option<T> {
     let b = s.as_bytes();
     (0..b.len()).find_map(|i| m(b, i))
 }
@@ -403,7 +407,7 @@ pub(super) fn before_semicolon(s: &str) -> &str {
 /// after_marker: the phase labels a line's `(after N[, M]; needs <result>)` names (`1b` too), none without
 /// one. A marker that gives no consumed result, names a shared file, or does not parse is an error:
 /// the wait must be a result the phase uses, never a file two phases edit (a merge to resolve).
-fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
+pub(super) fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     let b = p.name.as_bytes();
     let mut found = Vec::new();
     let mut i = 0;
@@ -464,6 +468,15 @@ struct Line<'a> {
     /// The `size/<x>` of its `#size/` tag (plantags).
     size: Option<String>,
     urgent: bool,
+}
+
+impl Line<'_> {
+    /// Whether its marker gives its item's wait. A chain link is unmarked: phases-resolve keeps the
+    /// after: it was filed with. An (urgent) line is off the chain (planseq), so its filed wait is
+    /// rewritten too.
+    fn marked(&self) -> bool {
+        self.indep || self.urgent || (!self.after.is_empty() && self.p.chain.is_none())
+    }
 }
 
 /// One queue item of the plan's open phases: the phases it carries and what it waits on.
@@ -614,7 +627,7 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
         .into_iter()
         .map(|(dep, ls)| Group {
             dep,
-            marked: ls[0].indep || !ls[0].after.is_empty(),
+            marked: ls[0].marked(),
             phases: ls.iter().filter_map(|l| n_label(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
@@ -657,7 +670,12 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
             with: first(&p.name, with_at).map(|(_, w)| w),
             indep: first(&p.name, indep_at).is_some(),
             after: if open_num {
-                after_marker(p)?
+                let a = after_marker(p)?;
+                if a.is_empty() {
+                    p.chain.into_iter().collect()
+                } else {
+                    a
+                }
             } else {
                 Vec::new()
             },

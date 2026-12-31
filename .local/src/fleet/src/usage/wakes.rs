@@ -16,8 +16,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use super::burn_scan::without_reminders;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 const USAGE: &str = "wakes [--since 24h] [--project SUBSTR] [--json]";
 const FAIL: &str =
@@ -326,8 +326,11 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("agent-usage: bad --since '{since}' (use 90m, 24h, 7d)");
         return 2;
     };
-    let start = crate::clock::now() - secs;
-    let iso = format!("{}.000Z", crate::clock::utc_z(start).trim_end_matches('Z'));
+    let start = fleet_base::clock::now() - secs;
+    let iso = format!(
+        "{}.000Z",
+        fleet_base::clock::utc_z(start).trim_end_matches('Z')
+    );
     let files = transcripts(&super::projects_root(), start, a.value("--project", ""));
     let verdicts = Verdicts::new();
     let mut w = Vec::new();

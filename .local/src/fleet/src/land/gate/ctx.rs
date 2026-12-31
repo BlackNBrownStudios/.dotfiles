@@ -6,16 +6,13 @@ use std::process::{Command, Stdio};
 use super::Stop;
 use crate::dispatch::adopt::row_key;
 pub(crate) use crate::dispatch::key_text as text;
-use crate::json::{self, Value};
-use crate::kept::{Call, Ran, Tool};
+use crate::kept::Ran;
 use crate::land::plumb::lastline;
-use crate::land::pr::{Pr, PR_FLAGS};
+use crate::land::pr::Pr;
 pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
 use crate::rc_of;
-
-/// This crate's own `agent-land store` ops, run in this process, each with its token, its retries and its words.
-const STORE: Tool = Tool::new("agent-land-store", crate::land::cli::run);
+use fleet_base::json::{self, Value};
 
 /// The land steps whose failure is no landing that stopped: a wrong checkout, an unfinished body and
 /// a refused --outage gate never began one, nor did a protected file waiting on the human's yes.
@@ -136,8 +133,8 @@ impl Ctx {
                 |c, (k, v)| c.env(k, v),
             );
             let r = call.run();
-            crate::signals::stop_if_caught();
-            if r.rc != crate::EX_TEMPFAIL || n >= self.tries {
+            fleet_base::signals::stop_if_caught();
+            if r.rc != fleet_base::EX_TEMPFAIL || n >= self.tries {
                 return r;
             }
             n += 1;
@@ -170,93 +167,16 @@ impl Ctx {
         let r = self.aq(&args);
         match r.rc {
             0 => Some(String::new()),
-            3 => Some(crate::field(r.out.trim_end(), 1).to_string()),
+            3 => Some(fleet_base::field(r.out.trim_end(), 1).to_string()),
             _ => None,
         }
-    }
-
-    /// The store op OP with the landing's PR: its stdout, or the last line saying why not.
-    pub fn op(&self, op: &str, flags: &[&str], words: &[&str]) -> Result<String, String> {
-        let r = self.op_ran(op, flags, words);
-        if r.rc == 0 {
-            Ok(r.out.trim_end_matches('\n').to_string())
-        } else {
-            Err(last(&r))
-        }
-    }
-
-    /// [`Ctx::op`] with its exit, for an op whose exits differ.
-    pub fn op_ran(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run();
-        crate::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] with the op's stderr shown as it goes.
-    pub fn op_shown(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run_shown();
-        crate::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] with the op's stdout shown as it goes: a wait's progress.
-    pub fn op_live(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run_live();
-        crate::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] of an op that reads TEXT after the token's line.
-    pub fn op_fed(&self, op: &str, text: &str) -> Ran {
-        let r = self
-            .op_call(op, &[], &[])
-            .stdin(&format!("{}\n{text}", self.token))
-            .run();
-        crate::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] on another PR, OF its `--pr --repo --fj --pr-ref`, with each of ENV set while it runs: the
-    /// overlay gate asks whether the item's private PR can land now.
-    pub fn op_about(
-        &self,
-        of: [&str; 4],
-        (op, flags, words): (&str, &[&str], &[&str]),
-        env: &[(&'static str, &str)],
-    ) -> Ran {
-        let call = env
-            .iter()
-            .fold(self.call_of(of, op, flags, words), |c, (k, v)| c.env(k, v));
-        let r = call.run();
-        crate::signals::stop_if_caught();
-        r
-    }
-
-    /// OP's call, with those of the landing's own flags it takes: fj-detect runs before the PR's repo is known.
-    fn op_call(&self, op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let own = [&self.pr, &self.repo, &self.fj, &self.pr_ref].map(String::as_str);
-        self.call_of(own, op, flags, words)
-    }
-
-    /// OP's call with those of the PR flags OF it takes.
-    fn call_of(&self, of: [&str; 4], op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let mut args = vec![op];
-        for (flag, value) in PR_FLAGS.iter().zip(of) {
-            if crate::land::cli::takes(op, flag) {
-                args.extend([*flag, value]);
-            }
-        }
-        args.extend(flags);
-        args.push("--");
-        args.extend(words);
-        STORE.call(&args).stdin(&format!("{}\n", self.token))
     }
 
     /// The PR's changed paths, one a line, a rename's old path too; Err says why they cannot be read.
     /// GitHub's reads a diff too big for GitHub from this checkout (forge-pr gh-files).
     pub fn files(&self) -> Result<String, String> {
         if !self.fj.is_empty() {
-            return self.op("pr-files", &[], &[]);
+            return self.fj_files();
         }
         let repo = self.nwo().unwrap_or(&self.pr_ref);
         self.forge_pr(&["gh-files", repo, &self.pr, ".", &self.remote])
@@ -312,8 +232,8 @@ impl Ctx {
     /// the item still runs (ar-3368), a final one by a coordinator that is not its worker (ar-8585). `session:` is
     /// `<server>:<session>`; one this landing cannot name (no tmux) is not known to be another's.
     pub fn other_session(&self) -> bool {
-        let sid = crate::var("CLAUDE_CODE_SESSION_ID");
-        if sid.is_empty() || self.implied || self.item == crate::var("AGENT_QUEUE_ITEM") {
+        let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
+        if sid.is_empty() || self.implied || self.item == fleet_base::var("AGENT_QUEUE_ITEM") {
             return false;
         }
         let ids = self.of("sessions");
@@ -324,12 +244,13 @@ impl Ctx {
         if session.is_empty() {
             return !ids.is_empty();
         }
-        let tmux = crate::var("TMUX");
+        let tmux = fleet_base::var("TMUX");
         if tmux.is_empty() {
             return false;
         }
         let args = ["display-message", "-p", "#{session_name}"];
-        let (rc, name) = crate::code_and_out(Command::new("tmux").args(args).stderr(Stdio::null()));
+        let (rc, name) =
+            fleet_base::code_and_out(Command::new("tmux").args(args).stderr(Stdio::null()));
         let name = name.trim_end_matches('\n');
         let sock = tmux.split(',').next().unwrap_or("");
         let server = sock.rsplit('/').next().unwrap_or("");
@@ -338,7 +259,7 @@ impl Ctx {
 
     /// The item's own session, and no dry run, so it may move the item.
     pub fn own_run(&self) -> bool {
-        !self.item.is_empty() && !self.dry && crate::var("AGENT_QUEUE_ITEM") == self.item
+        !self.item.is_empty() && !self.dry && fleet_base::var("AGENT_QUEUE_ITEM") == self.item
     }
 
     /// The repo a re-run's checkout is of: `--repo`, else the Forgejo PR's `OWNER/REPO`.
@@ -426,6 +347,15 @@ pub fn opt(lead: &str, value: &str) -> String {
     }
 }
 
+/// A call's stdout without its trailing newlines, or the last line saying why not.
+pub fn told(r: Ran) -> Result<String, String> {
+    if r.rc == 0 {
+        Ok(r.out.trim_end_matches('\n').to_string())
+    } else {
+        Err(last(&r))
+    }
+}
+
 /// The last line a call left, stdout then stderr: `lastline "$(cmd 2>&1)"`.
 pub fn last(r: &Ran) -> String {
     lastline(format!("{}{}", r.out, r.err).trim_end_matches('\n')).to_string()
@@ -433,12 +363,12 @@ pub fn last(r: &Ran) -> String {
 
 /// The first eight characters of a sha.
 pub fn cut(sha: &str) -> &str {
-    crate::json::head(sha, 8)
+    fleet_base::json::head(sha, 8)
 }
 
 /// CMD's exit code (128 + the signal that killed it, which is no program's own "no", and 127 when it could not start), stdout and stderr, less the trailing newlines.
 pub fn run(cmd: &mut Command) -> (i32, String, String) {
-    let got = crate::output(cmd);
+    let got = fleet_base::output(cmd);
     answer(cmd, got)
 }
 
@@ -462,13 +392,13 @@ fn answer(cmd: &Command, got: std::io::Result<std::process::Output>) -> (i32, St
 /// exit is the answer.
 pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
     #[cfg(test)]
-    if let Some(o) = crate::test_util::calls::ran(cmd) {
+    if let Some(o) = fleet_base::test_util::calls::ran(cmd) {
         return answer(cmd, Ok(o));
     }
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let got = crate::spawn(cmd).and_then(|mut child| {
+    let got = fleet_base::spawn(cmd).and_then(|mut child| {
         if let Some(mut w) = child.stdin.take() {
             let _ = w.write_all(text.as_bytes());
         }
@@ -487,7 +417,7 @@ pub fn out_or_why(cmd: &mut Command) -> Result<String, String> {
 
 /// `git <args>`: its stdout, or the last line of its error.
 pub fn git(args: &[&str]) -> Result<String, String> {
-    agent_core::forge::remote::git_via(crate::output, "", args)
+    agent_core::forge::remote::git_via(fleet_base::output, "", args)
         .map_err(|e| lastline(&e).to_string())
 }
 

@@ -238,7 +238,7 @@ EOF
 
 @test "a failing check never reaches the body score (negative control)" {
   printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.out"
-  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  printf '%s\n' '["Checks"]' >"$NOTES_FIXTURE/checks.failed"
   run "$LAND" 42 --item ship
   assert_failure 1
   run grep -c 'comms-lint' "$LOG"
@@ -247,7 +247,7 @@ EOF
 
 @test "a stopped landing is on the record with its step and cause; a refusal and a dry run are not" {
   printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.out"
-  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  printf '%s\n' '["Checks"]' >"$NOTES_FIXTURE/checks.failed"
   run "$LAND" 42 --item ship
   assert_failure 1
   run grep -- '--action land-failed' "$LOG"

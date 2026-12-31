@@ -118,7 +118,7 @@ pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
         return usage("settings: no verb");
     };
-    let repo = crate::front::local()
+    let repo = fleet_base::checkout::local()
         .map(|l| settings::checkout(&l))
         .unwrap_or_default();
     let paths = Paths::from_env(&repo);
@@ -199,7 +199,8 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
         "why" => Answer::some(s().why(a(0))),
         "runner-enabled" => {
             let conf = if a(1).is_empty() { "/dev/null" } else { a(1) };
-            Answer::text(s().runner_enabled(a(0), Path::new(conf)))
+            let s = Settings::load_or_empty(paths.clone());
+            Answer::text(s.runner_enabled(a(0), Path::new(conf)))
         }
         "meta" => Answer::some(s().meta(a(0), a(1))),
         "conf-meta" => match s().conf_meta(a(0), a(1)) {
@@ -296,9 +297,9 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["--as", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["set", "a"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["--as", "x"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["set", "a"]), fleet_base::EX_USAGE);
     }
 
     #[test]
@@ -333,7 +334,9 @@ mod tests {
             a.text
         };
         assert_eq!(read(Some("NAME=x\nENABLED=no\n")), "no\n");
-        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "yes\n");
+        // as sourcing the conf sets it: a later line wins, a comment is no part of the value
+        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "no\n");
+        assert_eq!(read(Some("ENABLED=yes # note\n")), "yes\n");
         assert_eq!(read(Some("ENABLED=' no '\n")), "no\n");
         assert_eq!(read(Some("NAME=x\n")), "");
         assert_eq!(read(None), "");

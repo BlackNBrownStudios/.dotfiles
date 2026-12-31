@@ -39,7 +39,7 @@ struct Cfg {
 
 impl Cfg {
     fn from_env() -> Cfg {
-        let cores = crate::output(Command::new("nproc").stdin(Stdio::null()))
+        let cores = fleet_base::output(Command::new("nproc").stdin(Stdio::null()))
             .ok()
             .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
             .unwrap_or(1);
@@ -91,14 +91,14 @@ fn docker(args: &[&str]) -> Command {
 
 /// A docker call's exit, its output dropped.
 fn quiet(args: &[&str]) -> i32 {
-    crate::status(docker(args).stdout(Stdio::null()).stderr(Stdio::null()))
+    fleet_base::status(docker(args).stdout(Stdio::null()).stderr(Stdio::null()))
         .map(crate::rc_of)
         .unwrap_or(127)
 }
 
 /// A docker call's stdout, its trailing newline cut; None when it fails.
 fn read(args: &[&str]) -> Option<String> {
-    let o = crate::output(docker(args).stderr(Stdio::null())).ok()?;
+    let o = fleet_base::output(docker(args).stderr(Stdio::null())).ok()?;
     o.status.success().then(|| {
         String::from_utf8_lossy(&o.stdout)
             .trim_end_matches('\n')
@@ -133,7 +133,7 @@ fn settings(c: &Cfg) -> Result<i64, i32> {
 /// Pulls the image, or falls back to a local copy; Err is the exit when there is neither.
 fn pull(c: &Cfg) -> Result<(), i32> {
     // A box offline, or an image only built here (the smoke's), runs the local copy, and says so.
-    let pull = crate::output(docker(&["pull", "-q", &c.image]).stdout(Stdio::null()));
+    let pull = fleet_base::output(docker(&["pull", "-q", &c.image]).stdout(Stdio::null()));
     if !pull.as_ref().is_ok_and(|o| o.status.success()) {
         let err = pull.map_or_else(
             |e| e.to_string(),
@@ -209,7 +209,7 @@ fn create(c: &Cfg, cpus: i64, spec: &str) -> i32 {
         "-v", &keys,
         &c.image,
     ];
-    let rc = crate::status(docker(&args).stdout(Stdio::null()))
+    let rc = fleet_base::status(docker(&args).stdout(Stdio::null()))
         .map(crate::rc_of)
         .unwrap_or(127);
     if rc != 0 {
@@ -224,7 +224,7 @@ fn create(c: &Cfg, cpus: i64, spec: &str) -> i32 {
 
 fn status(name: &str) -> i32 {
     let filter = format!("name=^{name}$");
-    let _ = crate::status(&mut docker(&[
+    let _ = fleet_base::status(&mut docker(&[
         "ps",
         "-a",
         "--filter",
@@ -232,7 +232,7 @@ fn status(name: &str) -> i32 {
         "--format",
         "{{.Names}}  {{.Status}}  {{.Image}}  {{.Ports}}",
     ]));
-    let _ = crate::status(&mut docker(&[
+    let _ = fleet_base::status(&mut docker(&[
         "exec",
         "-u",
         USER,
@@ -242,7 +242,7 @@ fn status(name: &str) -> i32 {
         "PATH=$HOME/.local/bin:$PATH fleet-node signin",
     ]));
     // The user's manager runs every unit a lease peer needs; running or degraded means it is up.
-    let units = crate::output(&mut docker(&[
+    let units = fleet_base::output(&mut docker(&[
         "exec",
         "-u",
         USER,
@@ -270,7 +270,7 @@ pub fn main(args: &[String]) -> i32 {
     match args.first().map(String::as_str).unwrap_or("") {
         "up" => up(&c),
         "down" => {
-            if crate::status(docker(&["rm", "-f", &c.name]).stdout(Stdio::null()))
+            if fleet_base::status(docker(&["rm", "-f", &c.name]).stdout(Stdio::null()))
                 .is_ok_and(|s| s.success())
             {
                 println!("{TOOL}: removed the container; volumes kept");

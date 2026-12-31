@@ -12,16 +12,16 @@
 use super::super::{percent, whole_days};
 use super::{sigs, Lesson, PART};
 use crate::ask::sys::{run, Opt};
-use crate::call;
-use crate::clock;
 use crate::env_set;
-use crate::json::{self, count, Value};
-use crate::jsonl;
 use crate::outcome_rows::{DAY, NAME};
 use crate::outcomes;
 use crate::session_outcomes::env::Env;
 use crate::session_registry::file;
 use agent_core::files;
+use fleet_base::call;
+use fleet_base::clock;
+use fleet_base::json::{self, count, Value};
+use fleet_base::jsonl;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -256,12 +256,13 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
-/// `lessons --cached --json`, made in this process: the JSON fleet-bench's ledger reads (bench/own_reads.rs).
-pub fn lessons_cached_json() -> Result<String, String> {
+/// `lessons --cached --json [--seen]`, made in this process: the JSON fleet-bench's ledger and
+/// fleet-triage's retro read (bench/own_reads.rs).
+pub fn lessons_cached_json(with_seen: bool) -> Result<String, String> {
     report(&Ask {
         days: DAYS,
         as_json: true,
-        with_seen: false,
+        with_seen,
         only_cached: true,
     })
 }

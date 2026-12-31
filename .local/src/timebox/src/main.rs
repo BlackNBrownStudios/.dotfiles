@@ -182,7 +182,21 @@ fn main() -> Result<()> {
         None => Local::now(),
     };
 
-    let mut snap = store::load_snapshot(&cfg.state_path);
+    // Held to the exit, past the save: another run at once waits rather than load a stale copy.
+    let _held = store::lock(&cfg.state_path)
+        .with_context(|| format!("locking snapshot {}", cfg.state_path.display()))?;
+    let loaded = store::load_snapshot(&cfg.state_path)
+        .with_context(|| format!("reading snapshot {}", cfg.state_path.display()))?;
+    if let Some(aside) = &loaded.set_aside {
+        let msg = format!(
+            "state file did not parse ({}); moved it to {} and started with no timers",
+            aside.why,
+            aside.to.display()
+        );
+        log.warn("load", &msg);
+        notify::notify("timebox: state reset", "high", &msg);
+    }
+    let mut snap = loaded.snap;
 
     // Global lap catch-up: flush every boundary that came due up to `now`, BEFORE the
     // command applies. Fires notifications, appends lap events, marks state dirty. This is

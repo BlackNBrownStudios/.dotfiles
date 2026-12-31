@@ -1,6 +1,6 @@
 name: cargo cache
 description: >-
-  The cargo cache of tests.yml's rust job and the notes-bin action (.cargo-ci's registry and git, every crate's
+  The cargo cache of tests.yml's rust job (.cargo-ci's registry and git, every crate's
   target): restore it, save it, or look up whether it exists. On a home-pool runner it lives in the
   LAN registry (cargo-cache.sh), elsewhere (GitHub-hosted, a fork) in the Actions cache, and one
   never stands in for the other. The registry is used only when both inputs registry (host:port, a
@@ -9,7 +9,7 @@ description: >-
   ~500 MB cache failed on one stalled 4 MiB GET after the Azure SDK's 100 s timeout, and the job
   compiled cold (ar-5867; home-config apps/actions-runner-controller README, Troubleshooting).
   Inputs name and paths make it another cache: queue-bin-save keeps the fleet fronts under fleet-bin.
-  notes-bin and queue-bin-base hand their binaries to later jobs of the run that way (ar-11057).
+  queue-bin-base hands its binaries to a later job of the run that way (ar-11057).
 inputs:
   mode:
     description: restore (the default), lookup (whether the exact key exists, nothing fetched) or save

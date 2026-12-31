@@ -230,7 +230,7 @@ fn child_of(typed: &str, parent: &str, id: &str, shared: &[String]) -> Result<Ch
     );
     if !projects::is_typed(&text) {
         bail!(
-            "'{text}' is not `type(area): title` (README \"The task row\"), so nothing was split"
+            "'{text}' is not `type(area): title` (notes-cli docs/board.md, \"The task row\"), so nothing was split"
         );
     }
     if crate::epics::parent_of(&text).is_none() {

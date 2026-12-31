@@ -8,9 +8,9 @@
 //! event API names a session's processes, so these read /proc.
 
 use super::{git, tasks, waits};
-use crate::json::{self, Value};
 use crate::procs::ppid_of;
 use crate::text::records;
+use fleet_base::json::{self, Value};
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -347,7 +347,9 @@ fn ps_ages(pids: &[&str]) -> Vec<(u64, String)> {
     let mut ps = Command::new("ps");
     ps.args(["-o", "etimes=,pid=", "-p", &pids.join(",")]);
     // ps exits 1 when one of the pids is gone, and still prints the others
-    let out = crate::output(&mut ps).map(|o| o.stdout).unwrap_or_default();
+    let out = fleet_base::output(&mut ps)
+        .map(|o| o.stdout)
+        .unwrap_or_default();
     records(&String::from_utf8_lossy(&out))
         .filter_map(|l| {
             let mut w = l.split_whitespace();
@@ -533,8 +535,10 @@ pub fn queue_wait(gate: Option<QueueGate>, own: impl FnOnce() -> String) -> [Str
 
 #[cfg(test)]
 mod tests {
+    use super::super::fills::tests::clone_of;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::{write, Scratch};
 
     const GATES: &str = "land-gate.sh|gate-run.sh|agent-land|line-wait.py --recheck";
 
@@ -559,14 +563,6 @@ mod tests {
             idle,
             tx: "-",
             wait,
-        }
-    }
-
-    fn git_init(dir: &std::path::Path, origin: Option<&str>) {
-        let git = |a: &[&str]| crate::status(Command::new("git").arg("-C").arg(dir).args(a));
-        git(&["init", "-q"]).unwrap();
-        if let Some(o) = origin {
-            git(&["remote", "add", "origin", o]).unwrap();
         }
     }
 
@@ -674,7 +670,7 @@ mod tests {
         let wt = s.0.join("wt");
         fs::create_dir_all(wt.join("scripts")).unwrap();
         fs::create_dir_all(s.0.join("other")).unwrap();
-        git_init(&wt, None);
+        git(&wt, &["init", "-q"]);
         let w = wt.to_string_lossy().into_owned();
         let me = format!(r#"{{"target":"lab/s1:1","cwd":"{w}"}}"#);
         let other = |cwd: &str| format!("{me}\n{{\"target\":\"lab/s2:1\",\"cwd\":\"{cwd}\"}}");
@@ -723,7 +719,7 @@ mod tests {
         let wt = s.0.join("wt");
         fs::create_dir_all(&wt).unwrap();
         fs::create_dir_all(s.0.join("other")).unwrap();
-        git_init(&wt, None);
+        git(&wt, &["init", "-q"]);
         let w = wt.to_string_lossy().into_owned();
         let panel = s.0.join("panel");
         write(&panel, &format!(r#"{{"target":"lab/s1:1","cwd":"{w}"}}"#));
@@ -808,7 +804,7 @@ mod tests {
         let s = Scratch::new("probes-log");
         let wt = s.0.join("wt");
         write(&wt.join("Logs/gate.txt"), "line\n");
-        git_init(&wt, None);
+        git(&wt, &["init", "-q"]);
         let w = wt.to_string_lossy().into_owned();
         let now = fs::metadata(wt.join("Logs/gate.txt"))
             .map(|m| std::os::unix::fs::MetadataExt::mtime(&m))
@@ -863,10 +859,8 @@ mod tests {
         // fleet_sessions_waits.bats "queue_gate_of: the oldest gate's minutes, the repo it lands
         // in and the PR agent-land names" (ar-4303)
         let s = Scratch::new("probes-lander");
-        let wt = s.0.join("wt");
-        fs::create_dir_all(&wt).unwrap();
-        git_init(&wt, Some("https://github.com/o/ucp.git"));
-        let (w, q) = (wt.to_string_lossy().into_owned(), s.0.join("qall"));
+        let w = clone_of(&s.0, "wt", "https://github.com/o/ucp.git");
+        let q = s.0.join("qall");
         let qs = q.to_string_lossy().into_owned();
         let l = |cmd: &str| lander(cmd, &w, &qs);
         let pair = |r: &str, p: &str| (r.to_string(), p.to_string());
@@ -890,7 +884,7 @@ mod tests {
         // agent-land as part of a path is not the lander's word
         assert_eq!(l("x /bin/agent-land-x 5 agent-land 7 "), pair("o/ucp", "7"));
         // a checkout with no origin has no repo; a worker's process has no dir
-        fs::remove_dir_all(wt.join(".git")).unwrap();
+        fs::remove_dir_all(s.0.join("wt/.git")).unwrap();
         assert_eq!(l("x agent-land 7 "), pair("-", "7"));
         assert_eq!(lander("agent-land 7 ", "", &qs), pair("-", "7"));
     }
@@ -930,7 +924,7 @@ mod tests {
         fs::create_dir_all(&wt).unwrap();
         // spawn can return before the kernel sets the new argv (cmdline reads empty), so wait
         // for cat to echo a line: then it runs its own code and its argv is set
-        let mut child = crate::spawn(
+        let mut child = fleet_base::spawn(
             Command::new("cat")
                 .current_dir(&wt)
                 .stdin(std::process::Stdio::piped())

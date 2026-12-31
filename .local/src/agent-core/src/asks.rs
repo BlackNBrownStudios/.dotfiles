@@ -14,8 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// `$AGENT_ASK_ROOT` when set and not empty, else `~/.agent/asks`: the Rust twin of
-/// `.local/lib/ask-store.sh` `ask_root`, which every shell reader calls.
+/// `$AGENT_ASK_ROOT` when set and not empty, else `~/.agent/asks`.
 pub fn root() -> PathBuf {
     crate::store::env_dir("AGENT_ASK_ROOT", "asks")
 }
@@ -264,8 +263,8 @@ pub fn find(root: &Path, id: &str) -> Option<PathBuf> {
 /// approve-with-edits names one option, not approve as well. A one-letter option counts only as a
 /// token of its own, followed by punctuation, the end, or a list word ("a", "b: ...", "a (note)",
 /// "go with b", "a or b"), never by a word: "a new problem" is the article, which read "in
-/// session: New problem found: a ..." as option a (2026-11-07, ar-65). The port of the bash
-/// `named_options_into`, its tests' cases kept.
+/// session: New problem found: a ..." as option a. The bash
+/// `named_options_into` has the same cases.
 pub fn named_options(options: &str, text: &str) -> Vec<String> {
     let t: Vec<char> = text.to_lowercase().trim().chars().collect();
     let opts = pipe_fields(options);
@@ -513,7 +512,7 @@ mod tests {
 
     #[test]
     fn a_one_letter_option_counts_only_as_a_token_of_its_own() {
-        // The article is not option a (ar-65).
+        // The article is not option a.
         assert!(named("a|b|c", "a new problem found").is_empty());
         for t in [
             "b",

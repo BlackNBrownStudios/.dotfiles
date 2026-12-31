@@ -164,7 +164,7 @@ pub fn stats(fresh: bool, _log: &Logger) -> Result<()> {
         match &c.stats_bin {
             Some(bin) if bin.exists() => {
                 // Inherits stdout: comms-stats.py's default mode prints the live dashboard.
-                Command::new(bin).status()?;
+                fleet_base::status(&mut Command::new(bin))?;
                 return Ok(());
             }
             _ => {

@@ -12,8 +12,8 @@ use std::path::Path;
 
 use super::ctx::{opt, text, Ctx};
 use super::{die, hold, pair, Gate};
-use crate::json::Value;
 use crate::land::open_prs::{self, Live};
+use fleet_base::json::Value;
 
 // gate: al-split-gate
 pub fn gate(c: &Ctx) -> Gate {
@@ -120,7 +120,7 @@ fn stop(c: &Ctx, open: &[String], why: &str) -> Gate {
     die(format!("{} is open and {why}, which a full landing would close: land #{pr} --partial (agent-land {pr}{repo} --item {item} --partial), then {first} with the full flags (agent-land {n} --repo {of} --item {item}), any other listed first with --partial; if {first} is not {item}'s work, drop its \"Item: {item}\" line or its mention in the plan", open.join(" ")))
 }
 
-/// The item's own plan (the session plan one-shot writes, $PLAN_STORE/_live/<item>.md, and a --plan pointer stub) names
+/// The item's own plan (the session plan one-shot writes, <plans store>/_live/<item>.md, and a --plan pointer stub) names
 /// the PRs its work spans, and one still open on either forge refuses a full landing as an "Item:" line does, unless its
 /// body's first "Item:" line names another item (that one is another item's work the plan only mentions). Only a ref
 /// naming its repo counts: a bare #N is ambiguous across the repos one item spans, and the phase tick writes one from any
@@ -240,7 +240,7 @@ fn line_refs(line: &str) -> Vec<String> {
 mod tests {
     use super::super::Stop;
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn pr(repo: &str, n: u32, forge: &str, body: &str) -> Value {
         json::parse(&format!(r#"{{"number":{n},"repository":{{"nameWithOwner":"{repo}"}},"body":"{body}","forge":"{forge}"}}"#)).unwrap()
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_plan_with_a_stray_byte_keeps_its_refs_and_one_unread_refuses() {
-        let s = crate::test_util::Scratch::new("gate-split");
+        let s = fleet_base::test_util::Scratch::new("gate-split");
         let plan = s.0.join("plan.md").to_string_lossy().to_string();
         std::fs::write(&plan, b"caf\xe9 log\nhome-config #1665\n").unwrap();
         assert_eq!(refs(&plan_text(&[&plan]).unwrap()), ["home-config#1665"]);

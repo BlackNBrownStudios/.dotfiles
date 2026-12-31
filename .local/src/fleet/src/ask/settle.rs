@@ -182,7 +182,7 @@ fn unsettled(
     } else {
         "names none of its options"
     };
-    Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (88-ask-filed), not this one."))
+    Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (the Stop hook's ask-filed step), not this one."))
 }
 
 /// The human's pick in the session answers the ask, unless the option sets a `who: human` key the
@@ -365,23 +365,13 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
 /// hold of a routed one. The stored status stays `cancelled`, which every reader and board keys on.
 pub fn drop(env: &Env, args: &[String]) -> state::Said {
     let id = args.first().map_or("", String::as_str);
-    let by = who(&agent_core::caller::current());
+    let by = agent_core::caller::stamp();
     unroute::close(
         env,
         "cancelled",
         (id, &by),
         args.get(1..).unwrap_or_default(),
     )
-}
-
-/// Who a drop is stamped by: `human` at a terminal, else the queue item the caller works, else
-/// `agent` (the notes line stores stamp theirs the same way).
-fn who(c: &agent_core::caller::Caller) -> String {
-    match c.kind {
-        agent_core::caller::Kind::Human => "human".into(),
-        _ if !c.item.is_empty() => c.item.clone(),
-        _ => "agent".into(),
-    }
 }
 
 #[cfg(test)]
