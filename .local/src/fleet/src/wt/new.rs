@@ -13,8 +13,9 @@
 //! environment. A tree borrows the main checkout's crate builds with `deploy::stow::crate_borrow`.
 
 use super::recycle::warn;
-use super::{git, repo, rows, slots, state};
+use super::{repo, rows, slots, state};
 use agent_core::conf::shell_quote;
+use agent_core::forge::remote::git;
 use agent_core::forge::remote::main_checkout;
 use agent_core::paths::base_name;
 use std::os::fd::AsFd;
