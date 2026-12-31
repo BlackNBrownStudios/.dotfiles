@@ -97,6 +97,17 @@ pub fn page(
     let Some(l) = l else {
         return (vec![head(TITLE, READING, p, w), Line::raw("")], None);
     };
+    let mut out = head_lines(l, pv, p, w);
+    let mut at = None;
+    projects_section(&mut out, &mut at, l, pv, p, w);
+    out.push(Line::raw(""));
+    requirements_section(&mut out, &mut at, l, pv, p, w);
+    out.push(Line::raw(""));
+    (out, at)
+}
+
+/// The head with its count and key hint, then the Gate, Filer, Kinds and Doc lines.
+fn head_lines(l: &Ladder, pv: &ProjView, p: Palette, w: usize) -> Vec<Line<'static>> {
     let hint = match (pv.lreqs, pv.cfocus) {
         (true, _) => "  t coverage",
         (_, true) => "  t projects",
@@ -122,7 +133,18 @@ pub fn page(
     ] {
         out.extend(wrapped(lead, says, tone(level, p), p, w));
     }
-    let mut at = None;
+    out
+}
+
+/// The projects table under the head, the selected row marked.
+fn projects_section(
+    out: &mut Vec<Line<'static>>,
+    at: &mut Option<usize>,
+    l: &Ladder,
+    pv: &ProjView,
+    p: Palette,
+    w: usize,
+) {
     let rows: Vec<Vec<Cell>> = pv
         .lv
         .view
@@ -146,8 +168,8 @@ pub fn page(
         ..Default::default()
     };
     section(
-        &mut out,
-        &mut at,
+        out,
+        at,
         &pv.lv,
         pv.lv.status(&l.projects, p),
         rows,
@@ -157,7 +179,17 @@ pub fn page(
         p,
         w,
     );
-    out.push(Line::raw(""));
+}
+
+/// The Requirements head and its table.
+fn requirements_section(
+    out: &mut Vec<Line<'static>>,
+    at: &mut Option<usize>,
+    l: &Ladder,
+    pv: &ProjView,
+    p: Palette,
+    w: usize,
+) {
     out.push(head(
         "Requirements",
         &format!(
@@ -194,8 +226,8 @@ pub fn page(
         ..Default::default()
     };
     section(
-        &mut out,
-        &mut at,
+        out,
+        at,
         &pv.rv,
         pv.rv.status(&l.requirements, p),
         rows,
@@ -205,8 +237,6 @@ pub fn page(
         p,
         w,
     );
-    out.push(Line::raw(""));
-    (out, at)
 }
 
 /// `n` or `n of total`, the way every head counts what the view keeps.

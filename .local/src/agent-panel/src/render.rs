@@ -89,6 +89,35 @@ pub fn open_col(now: u64, started_at: Option<u64>) -> String {
 /// since no group header carries it. `now` (epoch seconds) dates the time column: how long
 /// open, or under the recent sort how long since the last activity. Returns `(rows, map_lines)`.
 pub fn build(agents: &[Agent], sort: Sort, now: u64) -> (Vec<Row>, Vec<String>) {
+    let (flat, vocab) = (sort.key != Key::Project, Vocab::read());
+
+    let mut rows = Vec::new();
+    let mut map = Vec::new();
+
+    for (title, group) in groups(agents, sort) {
+        let statuses: String = group.iter().map(|a| colorize(a.glyph)).collect();
+        let count = group.len();
+        rows.push(Row {
+            target: String::new(),
+            text: format!("\t{TITLE}━━━ {title}{RESET} {statuses} {DIM}({count}){RESET}"),
+        });
+
+        for a in group {
+            let display = row_text(a, sort, now, flat, &vocab);
+            rows.push(Row {
+                target: a.target.clone(),
+                text: format!("{}\t{display}", a.target),
+            });
+
+            map.push(Facts::of(a).line(&a.target));
+        }
+    }
+
+    (rows, map)
+}
+
+/// The agents under their group headers: a header per project (the shepherd first), per plan, or one for the flat sort.
+fn groups(agents: &[Agent], sort: Sort) -> Vec<(String, Vec<&Agent>)> {
     let mut groups: Vec<(String, Vec<&Agent>)> = Vec::new();
     if sort.key == Key::Project {
         let mut projects: Vec<&str> = agents
@@ -134,71 +163,53 @@ pub fn build(agents: &[Agent], sort: Sort, now: u64) -> (Vec<Row>, Vec<String>) 
         sort.order(&mut all);
         groups.push((format!("all, {}", sort.label()), all));
     }
-    let (flat, vocab) = (sort.key != Key::Project, Vocab::read());
+    groups
+}
 
-    let mut rows = Vec::new();
-    let mut map = Vec::new();
-
-    for (title, group) in groups {
-        let statuses: String = group.iter().map(|a| colorize(a.glyph)).collect();
-        let count = group.len();
-        rows.push(Row {
-            target: String::new(),
-            text: format!("\t{TITLE}━━━ {title}{RESET} {statuses} {DIM}({count}){RESET}"),
-        });
-
-        for a in group {
-            let g = colorize(a.glyph);
-            // Mode (plan, manual) and pending-ask markers, each in its own column, blank
-            // otherwise, so targets stay aligned.
-            let mode = match a.mode {
-                Mode::Plan => format!("{MAGENTA}P{RESET}"),
-                Mode::Manual => format!("{WHITE}M{RESET}"),
-                Mode::Other => " ".to_string(),
-            };
-            let ask = if a.ask.is_some() {
-                format!("{BLUE}A{RESET}")
-            } else {
-                " ".to_string()
-            };
-            // The recent sort dates the column by the last activity; every other by the open time.
-            let since = if sort.key == Key::Recent {
-                a.last_active
-            } else {
-                a.started_at
-            };
-            let open = format!("{DIM}{}{RESET}", open_col(now, since));
-            let target = if flat {
-                format!("{} {}", a.project, a.short_target)
-            } else {
-                a.short_target.clone()
-            };
-            // Window tags (Prefix+t) sit between the target and the summary so
-            // the row still reads target-first when a window is untagged.
-            let tags = if a.tags.is_empty() {
-                String::new()
-            } else {
-                format!(" {ORANGE}[{}]{RESET}", a.tags.replace(' ', ","))
-            };
-            let tags = format!("{}{tags}{}", stage(&a.stage, &vocab), labels(&a.labels));
-            let display = if a.summary.is_empty() {
-                format!(" {g} {mode}{ask} {open} {target}{tags}")
-            } else {
-                format!(
-                    " {g} {mode}{ask} {open} {target}{tags} {DIM}{}{RESET}",
-                    a.summary
-                )
-            };
-            rows.push(Row {
-                target: a.target.clone(),
-                text: format!("{}\t{display}", a.target),
-            });
-
-            map.push(Facts::of(a).line(&a.target));
-        }
-    }
-
-    (rows, map)
+/// One agent's row text after its target: status, mode and ask markers, age, target, tags, summary.
+fn row_text(a: &Agent, sort: Sort, now: u64, flat: bool, vocab: &Vocab) -> String {
+    let g = colorize(a.glyph);
+    // Mode (plan, manual) and pending-ask markers, each in its own column, blank
+    // otherwise, so targets stay aligned.
+    let mode = match a.mode {
+        Mode::Plan => format!("{MAGENTA}P{RESET}"),
+        Mode::Manual => format!("{WHITE}M{RESET}"),
+        Mode::Other => " ".to_string(),
+    };
+    let ask = if a.ask.is_some() {
+        format!("{BLUE}A{RESET}")
+    } else {
+        " ".to_string()
+    };
+    // The recent sort dates the column by the last activity; every other by the open time.
+    let since = if sort.key == Key::Recent {
+        a.last_active
+    } else {
+        a.started_at
+    };
+    let open = format!("{DIM}{}{RESET}", open_col(now, since));
+    let target = if flat {
+        format!("{} {}", a.project, a.short_target)
+    } else {
+        a.short_target.clone()
+    };
+    // Window tags (Prefix+t) sit between the target and the summary so
+    // the row still reads target-first when a window is untagged.
+    let tags = if a.tags.is_empty() {
+        String::new()
+    } else {
+        format!(" {ORANGE}[{}]{RESET}", a.tags.replace(' ', ","))
+    };
+    let tags = format!("{}{tags}{}", stage(&a.stage, vocab), labels(&a.labels));
+    let display = if a.summary.is_empty() {
+        format!(" {g} {mode}{ask} {open} {target}{tags}")
+    } else {
+        format!(
+            " {g} {mode}{ask} {open} {target}{tags} {DIM}{}{RESET}",
+            a.summary
+        )
+    };
+    display
 }
 
 /// What the preview needs of a row, written to the map file when the panel opens so the preview
