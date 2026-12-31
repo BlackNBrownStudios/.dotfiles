@@ -12,6 +12,7 @@
 pub mod archive;
 pub mod claim;
 pub mod cli;
+pub mod clone;
 pub mod done;
 pub mod merged;
 pub mod new;

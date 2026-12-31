@@ -926,15 +926,115 @@ pushed_candidate() {
   assert_success
 }
 
-@test "gc a main checkout and an unresolvable .git are not-a-worktree, not held" {
-  mkdir -p "$WT_ROOT/clone/.git" "$WT_ROOT/broken"
-  git init --quiet "$WT_ROOT/clone"
+@test "gc an unresolvable .git is not-a-worktree, not held" {
+  mkdir -p "$WT_ROOT/broken"
   printf 'gitdir: %s/no/such/dir\n' "$SANDBOX" > "$WT_ROOT/broken/.git"
   run wt gc -n
   assert_success
   assert_line --regexp '^skipped +broken +not-a-worktree'
-  assert_line --regexp '^skipped +clone +not-a-worktree +a main checkout'
-  assert_output --partial 'held 0, not-a-worktree 2'
+  assert_output --partial 'held 0, not-a-worktree 1'
+}
+
+# -- a clone under the root: judged over all its branches, since reaping it removes the whole repo --
+
+# root_clone <name> -- a clone of $ORIGIN directly under $WT_ROOT.
+root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
+
+@test "gc reaps a landed clone under the root, a pushed second branch included" {
+  make_repo
+  root_clone clone
+  git -C "$WT_ROOT/clone" checkout --quiet -b feat
+  git -C "$WT_ROOT/clone" commit --quiet --allow-empty -m work
+  git -C "$WT_ROOT/clone" push --quiet origin feat
+  # A tag on a tree reaches no commit, so it holds none.
+  git -C "$WT_ROOT/clone" tag tree-tag 'HEAD^{tree}'
+  run wt gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\tclone\t'
+  [ ! -e "$WT_ROOT/clone" ]
+  [ -f "$MAIN/file.txt" ]
+}
+
+@test "gc holds a clone with an edit, a stash, an unpushed branch, a detached commit, a tag, a worktree, a submodule, an ignored .env or an ignored repo, and names why" {
+  make_repo
+  local c
+  for c in edit stash branch detached tag linked sub env nested; do root_clone "$c"; done
+  printf 'vendor/\n' > "$WT_ROOT/nested/.git/info/exclude"
+  git init --quiet "$WT_ROOT/nested/vendor/lib"
+  printf 'x\n' > "$WT_ROOT/edit/file.txt"
+  printf 'x\n' > "$WT_ROOT/stash/file.txt"
+  git -C "$WT_ROOT/stash" stash --quiet
+  # HEAD is on main and landed: only the branch beside it holds work.
+  git -C "$WT_ROOT/branch" branch side "$(git -C "$WT_ROOT/branch" commit-tree -p HEAD -m side 'HEAD^{tree}')"
+  git -C "$WT_ROOT/detached" checkout --quiet --detach
+  git -C "$WT_ROOT/detached" commit --quiet --allow-empty -m loose
+  # The tag is all that still reaches the commit.
+  git -C "$WT_ROOT/tag" tag keep "$(git -C "$WT_ROOT/tag" commit-tree -p HEAD -m tagged 'HEAD^{tree}')"
+  mkdir -p "$WT_ROOT/sub/.git/modules/lib"
+  git -C "$WT_ROOT/linked" worktree add --quiet "$SANDBOX/off-linked" -b off
+  # In a directory ignored whole, which git lists by its own name unless asked.
+  printf 'secrets/\n' > "$WT_ROOT/env/.git/info/exclude"
+  mkdir "$WT_ROOT/env/secrets"
+  printf 'K=v\n' > "$WT_ROOT/env/secrets/.env"
+  run wt gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\tedit\t[^\t]+\ta clone: dirty'
+  assert_line --regexp $'^held\tkept\tstash\t[^\t]+\ta clone: it has a stash'
+  assert_line --regexp $'^held\tkept\tbranch\t[^\t]+\ta clone: refs/heads/side is on no remote'
+  assert_line --regexp $'^held\tkept\tdetached\t[^\t]+\ta clone: HEAD is on no remote'
+  assert_line --regexp $'^held\tkept\ttag\t[^\t]+\ta clone: refs/tags/keep is on no remote'
+  assert_line --regexp $'^held\tkept\tsub\t[^\t]+\ta clone: it holds submodule repos'
+  assert_line --regexp $'^held\tkept\tlinked\t[^\t]+\ta clone: a worktree lives off it'
+  assert_line --regexp $'^held\tkept\tenv\t[^\t]+\ta clone: it has an ignored secrets/.env'
+  assert_line --regexp $'^held\tkept\tnested\t[^\t]+\ta clone: it has an ignored vendor/lib/.git'
+  for c in edit stash branch detached tag linked sub env nested; do [ -d "$WT_ROOT/$c" ] || fail "gc removed $c"; done
+}
+
+@test "gc closes no session for a clone: one of its name is the main checkout's (idle a day, its panes elsewhere)" {
+  idle_slot 90000
+  root_clone repo
+  printf 'repo\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  cp "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1" "$NOTES_FIXTURE/tmux.session_panes.repo"
+  run agent-core wt idle-prompt "$WT_ROOT/repo"
+  assert_failure
+  run wt gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo\t'
+  grep -qx repo "$NOTES_FIXTURE/tmux.sessions.lab" || fail "gc closed the main checkout's session"
+  root_clone repo
+  run wt done "$WT_ROOT/repo"
+  assert_failure
+  assert_output --partial 'is a clone, not a worktree'
+  grep -qx repo "$NOTES_FIXTURE/tmux.sessions.lab" || fail "done closed the main checkout's session"
+}
+
+@test "gc holds a clone whose fetch fails" {
+  make_repo
+  root_clone clone
+  git -C "$WT_ROOT/clone" remote set-url origin "$SANDBOX/no-such-origin.git"
+  run wt gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\tclone\t[^\t]+\ta clone: its fetch failed'
+  [ -d "$WT_ROOT/clone" ]
+}
+
+@test "a clone outside the root is a main checkout: reap refuses it, landed or not" {
+  make_repo
+  git clone --quiet "$ORIGIN" "$SANDBOX/elsewhere"
+  run wt reap "$SANDBOX/elsewhere"
+  assert_failure
+  assert_output --partial 'a main checkout, not a worktree'
+  [ -d "$SANDBOX/elsewhere" ]
+}
+
+@test "archive keeps a held clone: a bundle would carry only its HEAD" {
+  make_repo
+  root_clone clone
+  printf 'x\n' > "$WT_ROOT/clone/file.txt"
+  run wt archive "$WT_ROOT/clone"
+  assert_failure 1
+  assert_output --partial 'a clone'
+  [ -d "$WT_ROOT/clone" ]
 }
 
 # -- an idle prompt is not a claim: gc closes it, then judges the tree --

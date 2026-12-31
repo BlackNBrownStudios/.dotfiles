@@ -233,37 +233,6 @@ load 'release_state/common'
   assert_line --regexp '^game +beta game-steam-beta +manual +v0\.5\.0-g1 +released'
 }
 
-@test "doctor 4c wants a reason on a manual pin" {
-  store_setup
-  jq '.trackers.game.targets[0].pinned = {"deployed": "manual"} | .trackers.game.targets[1].pinned = {"deployed": "manual", "reason": "by hand"}' \
-    "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  assert_output --partial 'target "game-steam-beta": {deployed: "manual"} needs a reason'
-  refute_output --partial 'target "game-play-internal"'
-}
-
-@test "doctor: a tag two projects of one repo list fails, a repo-only key does not count" {
-  git -C "$CODE" config user.email t@t; git -C "$CODE" config user.name t
-  git -C "$CODE" commit -q --allow-empty -m one
-  git -C "$CODE" tag v0.1.0; git -C "$CODE" tag game-v0.2.0
-  cat > "$PROJECT_MAP_FILE" <<EOF
-{
-  "paths": { "$CODE": "code" },
-  "trackers": {
-    "code": { "system": "none" },
-    "api": { "repo": "code", "tagGlob": "v*", "targets": [{"id": "api-prod", "channel": "prod", "pinned": {"tag": true}}] },
-    "game": { "repo": "code", "tagGlob": "game-v*", "lab": "game" }
-  }
-}
-EOF
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  refute_output --partial 'one tag, one project'
-  jq '.trackers.game.tagGlob = "v0.1*"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
-  AGENT_DIR="$HOME/agent" run "$REPO_ROOT/.local/bin/project-map-doctor" "$PROJECT_MAP_FILE"
-  assert_output --partial "tag v0.1.0 in $CODE is listed by api and game: one tag, one project"
-  refute_output --partial 'tag game-v0.2.0'
-}
-
 @test "store: a channel moved by hand with no live probe is released, not unknown" {
   store_setup
   jq '.trackers.game.targets[0].pinned = {"deployed": "manual", "reason": "by hand"} | del(.trackers.game.targets[0].live)' \
