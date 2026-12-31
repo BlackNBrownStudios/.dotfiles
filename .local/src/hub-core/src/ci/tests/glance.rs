@@ -37,7 +37,7 @@ const GLANCE_KEYS: &[&str] = &[
     "waiting_more",
 ];
 
-/// ar-3326: the glance every surface renders counts each slot once and names what the slots
+/// The glance every surface renders counts each slot once and names what the slots
 /// are doing.
 #[test]
 fn the_glance_counts_each_slot_once() {
@@ -138,7 +138,7 @@ fn the_day_counts_runs_since_midnight_by_outcome_and_a_cancel_or_skip_is_no_pass
     );
 }
 
-/// ar-6344: the shards of one workflow are one queue row, over the runs they belong to.
+/// The shards of one workflow are one queue row, over the runs they belong to.
 #[test]
 fn the_shards_of_one_workflow_are_one_queue_row_with_their_runs() {
     let mut i = board();
@@ -169,7 +169,7 @@ fn the_shards_of_one_workflow_are_one_queue_row_with_their_runs() {
     assert_eq!((soak.n, soak.runs), (1, 1));
 }
 
-/// ar-6344: an org-scoped pool takes no job of an owner that has repo-scoped pools of its own.
+/// An org-scoped pool takes no job of an owner that has repo-scoped pools of its own.
 #[test]
 fn an_org_pool_is_not_named_for_a_personal_owners_job() {
     let mut i = board();
@@ -251,7 +251,7 @@ fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
     assert!(ok.ci.glance.units.is_some());
 }
 
-/// ar-6344: a scale-set runner GitHub still lists after its pod is gone has no row and no slot,
+/// A scale-set runner GitHub still lists after its pod is gone has no row and no slot,
 /// so no machine named `unknown` appears.
 #[test]
 fn a_listed_runner_whose_pod_is_gone_has_no_row_and_no_host() {
@@ -398,7 +398,7 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
     );
 }
 
-/// ar-7062: a pool switched off never drains, so its waiting jobs give the head no ETA or reason.
+/// A pool switched off never drains, so its waiting jobs give the head no ETA or reason.
 #[test]
 fn a_pool_that_is_off_is_left_out_of_the_drain() {
     let cc = |n: &str, p: &str, v: &'static str| (json!({"__name__": n, "pool": p}), v);
@@ -592,7 +592,7 @@ fn a_matrix_job_folds_to_its_base_its_word_and_its_shard_count() {
     );
 }
 
-/// ar-6081: a machine's work is one line per scale set, repo, ref and job, the shards of a
+/// A machine's work is one line per scale set, repo, ref and job, the shards of a
 /// matrix counted with their total, the longest one's time and the usual.
 #[test]
 fn work_folds_a_runs_shards_on_one_machine_the_most_first() {
@@ -729,7 +729,7 @@ fn a_unity_tree_resource_with_no_series_is_unread_not_zero() {
     );
 }
 
-/// ar-6081: the 1h and 5h pass rates are each kind's weighed by its count in the window, as
+/// The 1h and 5h pass rates are each kind's weighed by its count in the window, as
 /// the day's is, and the head prints each beside its count; a window no kind reports a pass
 /// for prints its count alone.
 #[test]
@@ -794,7 +794,7 @@ fn unity_pods(i: &mut Infra, placed: usize, node: &str) {
     i.derive();
 }
 
-/// ar-7399: a Unity test pod pending while every test tree is taken waits for a tree, not for
+/// A Unity test pod pending while every test tree is taken waits for a tree, not for
 /// room: "waiting for room: arc-unity-test (3.75 cpu 11G)" hid that the trees, not the nodes,
 /// held it. A light pod beside it still waits for room.
 #[test]
@@ -849,7 +849,7 @@ fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
     assert_eq!(i.ci.glance.pending_line.as_ref().map(Shown::full), room);
 }
 
-/// ar-8796: an ARC scale set registers no runner, so a pool whose only holder is a scale set
+/// An ARC scale set registers no runner, so a pool whose only holder is a scale set
 /// read 0 slots and 0 runners while its pods ran and waited. Its pods are counted, and the rows
 /// name the sets; with the pods unread the rows say nothing of pods.
 #[test]

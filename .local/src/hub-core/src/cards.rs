@@ -329,7 +329,7 @@ fn session_first(r: &crate::session_table::SessionRow, waiting: bool) -> First {
 /// Sessions: the live sessions by fleet-sessions bucket, need-you first. Need you is Home's: the
 /// live rows whose target a Needs you row stands for (`Home::waiting_sessions`, `waits`), so it
 /// reads what the Needs you card's Sessions part reads, never the raw NEEDS bucket, which keeps a
-/// session Home has seen answered or parked (ar-8059). A Home that could not be read leaves Need
+/// session Home has seen answered or parked. A Home that could not be read leaves Need
 /// you unknown: its part reads NOT_READ and the card says why.
 pub fn sessions(
     rows: &[crate::session_table::SessionRow],
@@ -1319,7 +1319,7 @@ pub const SECTION: &[(&str, &str)] = &[
     ("schedules", "ops"),
 ];
 
-/// Cards only the phone widget draws: Bar's status pills, Trader's paper P&L (ar-7320 P4) and
+/// Cards only the phone widget draws: Bar's status pills, Trader's paper P&L and
 /// Inbox, the Chain view's card (the web and TUI show the inbox count on the Flow card).
 pub const WIDGET_ONLY: &[&str] = &["inbox", "trader", "bar"];
 

@@ -305,7 +305,9 @@ pub(super) fn record_steps(s: &Steps, held: &str) -> i32 {
                 .unwrap_or(Value::Null),
         ),
     ]);
-    let old = std::fs::read_to_string(s.file).unwrap_or_default();
+    let Some(old) = crate::store::read_or_set_aside(s.file) else {
+        return 1;
+    };
     let log = newest(&old, &line.to_json(), STEPS_KEEP);
     let rc = said("pass-steps", s.file, files::replace(s.file, &log));
     // the second in a row only, once a streak: the third and later page nothing
