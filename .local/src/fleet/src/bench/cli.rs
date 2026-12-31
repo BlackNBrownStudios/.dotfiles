@@ -73,9 +73,9 @@
 mod band2;
 mod bash_fns;
 use super::{board, churn, flow, kpi, live, native, pipeline, progress, queue, routes, sample};
-use crate::call::Call;
-use crate::json;
 use crate::queue::requests;
+use fleet_base::call::Call;
+use fleet_base::json;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -87,7 +87,7 @@ mod models_cmd;
 mod report;
 mod sources_cmd;
 
-pub use crate::call::EX_USAGE;
+pub use fleet_base::call::EX_USAGE;
 
 pub(super) enum Fail {
     Usage(String),
@@ -119,7 +119,7 @@ pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
-pub(super) use crate::call::{need, whole};
+pub(super) use fleet_base::call::{need, whole};
 
 /// The one JSON value on stdin (a board report).
 pub(super) fn stdin_value() -> Result<json::Value, Fail> {
@@ -237,7 +237,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         }
         _ if findings_cmd::op(c)? => {}
         _ if sample_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
-        _ if super::causes::op(c)? || super::reds_ops::op(c)? || report::op(c)? => {}
+        _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
         "sources-brief" | "sizes" => return sources_cmd::op(c),
@@ -627,7 +627,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())

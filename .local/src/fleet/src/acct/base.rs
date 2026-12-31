@@ -7,7 +7,7 @@
 //! (ar-9334, ar-10060).
 
 use super::lives::{Life, Mark};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -119,11 +119,17 @@ pub fn load(path: &Path) -> Option<Base> {
 /// the read's seconds appended as one line to `<path>.reads`, the round's count of input reads that
 /// fleet-dispatch's queue step names. A failed write is no fault: the next pick reads live again.
 pub fn save(path: &Path, base: &Base, secs: f64) {
+    // lossy: a base not saved is no fault, the next pick reads live again (see above).
     let _ = agent_core::files::replace(path, base.to_value().to_json());
     let mut reads = path.as_os_str().to_owned();
     reads.push(".reads");
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(reads) {
-        let _ = writeln!(f, "{secs:.2}");
+    let reads = std::path::PathBuf::from(reads);
+    if let Ok(mut f) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&reads)
+    {
+        agent_core::files::report_write(&reads, writeln!(f, "{secs:.2}"));
     }
 }
 

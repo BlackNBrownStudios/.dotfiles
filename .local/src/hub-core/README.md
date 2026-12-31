@@ -10,6 +10,8 @@ Flow's waiting panel is described by `flow::inbox`: both hubs draw its columns, 
 Flow's intake panel is described by `flow::gates`: the hours table and the Gates section (a `settings-group` control for the registry rows, then one table of boards whose intake and inbox cells carry `gate-intake` and `gate-inbox` switches). Both hubs draw it; the registry rows stay the Settings tab's own.
 Flow's dispatch panel is described by `flow::controls`: Dispatch now (the last pass, its hold, the queue's counts, a Limits table with the binding limit marked, and the projects dispatch leaves waiting, each with a `dispatch-find` control) and the Controls section (a `settings-group` control for the registry rows, then the projects table whose cells carry the `gate-dispatch` switch and the `project-focus` pick, its choices in `Ctl.opts`). Both hubs draw it.
 
+The CI readers separate pool counts and machine rows (`ci`), pipeline triggers, schedules and history (`pipelines`), run tests, artifacts and release channels (`run_page`), and release consistency checks (`release_graph`). The run page checks declared workflows in one helper before loading tests or builds. Case ingestion reads each artifact through `cases/load.rs`; `hub-cases` keeps scoring separate from writing and printing its result. These boundaries preserve the existing outputs and test assertions.
+
 ## Writes
 
 Board edits, project focus and switches, and queue add and priority changes run through `action_table::run` in the web and TUI. The `board-write` row uses `tasks::Write` validation and exact row matching; `project-focus` uses `projects::prio_argv`. Each execution writes one audit entry through the action table. The CLI exposes the same rows as `kblab board write` and `kblab project focus`.
@@ -32,7 +34,7 @@ Each module's first `//!` line says what it reads and for which part; this map g
 | Part | Modules |
 |---|---|
 | Overview | `vitals`, `money`, `sites` |
-| Home | `home`, `opening`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
+| Home | `home`, `home_view`, `opening`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `intake_dropped`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `changes`, `day`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `fleet_switch`, `flow`, `pipeline`, `dispatch_now`, `dispatch_snapshot`, `pass_health` |

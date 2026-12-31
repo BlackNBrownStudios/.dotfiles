@@ -49,6 +49,38 @@ gh_head() {
   assert_output --partial '/fix-ci o/game#2'
 }
 
+# ar-12812: 21 of the 29 PRs pr-blocked named on 2026-12-31 sat in conflict owned by an item returned to its board row,
+# which waits on that row's gate, and adopt-prs took no PR with an owner. Each now gets a keeper that fixes it, lands nothing.
+@test "adopt-prs: a blocked PR of an item returned to its row gets a fix-ci keeper for that item, once per head" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  local h=0123456789abcdef0123456789abcdef01234567 back='{"slug":"ar-1","state":"done","returned":"agent-runtime:ar-1"}'
+  # owned <ref> <checks> <mergeable> <owner> -- stranded()'s blocked PR, owned as fleet-bench's owners reads it
+  owned() { stranded "$1" "$2" "$3" "" blocked; jq -c --argjson o "$4" 'if .ref == $r then .owner = $o else . end' --arg r "$1" "$SANDBOX/prs.jsonl" > "$SANDBOX/prs.tmp"; mv "$SANDBOX/prs.tmp" "$SANDBOX/prs.jsonl"; }
+  owned o/game#4 SUCCESS CONFLICTING "$back"
+  owned o/game#5 FAILURE MERGEABLE "$back"
+  # NEGATIVE CONTROLS: a live owner works its PR, and a held returned item's PR stays parked
+  owned o/game#6 FAILURE CONFLICTING '{"slug":"ar-2","state":"running"}'
+  owned o/game#7 FAILURE CONFLICTING '{"slug":"ar-3","state":"done","returned":"agent-runtime:ar-3","held":"hold/x"}'
+  gh_head
+  run adopt_prs
+  assert_success
+  assert_output --partial 'adopted o/game#4 as pr-o-game-4-keep-0123456 (fix-ci for ar-1)'
+  assert_equal "$(agent-queue show pr-o-game-4-keep-0123456 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries, .keeps, .from] | join("|")')" "queued|o/game#4|fix|1 $h conflict|ar-1|auto:adopt"
+  assert_equal "$(agent-queue show pr-o-game-5-keep-0123456 --json | jq -r '[.state, .pr_owner, .fix_tries, .keeps] | join("|")')" "queued|fix|1 $h|ar-1"
+  refute_output --partial 'o/game#6'
+  refute_output --partial 'o/game#7'
+  # Its session fixes the conflict and is told the returned item lands it, never a lander
+  run item_brief "$(agent-queue show pr-o-game-4-keep-0123456 --json)" claude
+  assert_output --partial '/fix-ci o/game#4'
+  assert_output --partial 'its item ar-1 went back to its board row'
+  assert_output --partial 'Never close the PR either: ar-1 lands it'
+  refute_output --partial 'the human merges it'
+  # once per head: the same report adopts nothing more
+  run adopt_prs
+  refute_output --partial 'adopted'
+}
+
 @test "adopt-prs: a stranded PR that changes .github/workflows is stamped needs:workflow-scope, one too big for GitHub's files list from the checkout, one that does not is not (ar-8572)" {
   # #23's diff is too big for GitHub to list (422 not_available): so_gh_pr_files reads base...head from the project's
   # clone, whose remote is named o/game so so_pr_dir trusts it; its head adds a workflow.
@@ -135,31 +167,71 @@ gh_head() {
   assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
 }
 
-@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read by so_pr_view, never gh pr view; one whose bare ref resolves to no Forgejo repo is left alone (ar-9902)" {
+@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded with its forge host, its head read by so_pr_view, never gh pr view; one whose forge cannot confirm the host is left alone (ar-9902)" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
   local h=fedcba9876543210fedcba9876543210fedcba98
   PR_HEAD=$h stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
   PR_HEAD=$h stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
-  # #11's bare ref resolves to no Forgejo repo (no remote or map names it), so it would be read on the GitHub mirror.
+  # A forge lookup that cannot confirm #11's host must not queue its landing.
   stranded git.example/o/game#11 SUCCESS UNKNOWN https://git.example/o/game/pulls/11
   gh_head
   # forge-pr's ref-forge and view answer for the Forgejo host; every other verb is the repo's own.
   stub forge-pr "case \"\$1\" in
-    ref-forge) r=\$2; [ \"\${r##*#}\" = 11 ] || echo \"git.example/\${r%#*}\" ;;
+    ref-forge) r=\${2#git.example/}; [ \"\${r##*#}\" = 11 ] || echo \"git.example/\${r%#*}\" ;;
     view) echo \"so_pr_view \$2 \$4 \$5\" >> '$NOTES_FIXTURE/calls.log'; echo fedcba9876543210fedcba9876543210fedcba98 ;;
     *) exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\" ;;
   esac"
   run adopt_prs
   assert_success
-  assert_output "$(printf '%s\n' 'adopted o/game#9 as pr-o-game-9 (land)' 'adopted o/game#10 as pr-o-game-10 (fix-ci)')"
+  assert_output "$(printf '%s\n' 'adopted git.example/o/game#9 as pr-o-game-9 (land)' 'adopted git.example/o/game#10 as pr-o-game-10 (fix-ci)')"
   [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
   run cat "$FLEET_DISPATCH_JOURNAL"
-  assert_output --partial 'adopt-prs: PR git.example/o/game#11 is stranded, but neither a remote of'
-  assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|o/game#9|land|1 $h|adopt"
-  assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|o/game#10|fix|1 $h"
-  assert_called 'so_pr_view o/game#9 state,headRefOid '
+  assert_output --partial 'adopt-prs: PR git.example/o/game#11 is stranded, but the forge lookup did not confirm'
+  assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|git.example/o/game#9|land|1 $h|adopt"
+  assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|git.example/o/game#10|fix|1 $h"
+  assert_called 'so_pr_view git.example/o/game#9 state,headRefOid '
   assert_not_called 'gh pr view'
+}
+
+@test "adopt-prs: a Forgejo PR keeps its host through a worker's mirror and merge proof (ar-12883)" {
+  local co="$SANDBOX/repos/game" ref=git.example.test/o/game#12 h=1111111111111111111111111111111111111111
+  git -c init.defaultBranch=main init -q "$co"
+  git -C "$co" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+  git -C "$co" remote add origin https://github.com/O/game.git
+  OID=$(git -C "$co" rev-parse HEAD)
+  project game beta "$co"
+  fj_checkout
+  fj_pr open
+  printf '[]' > "$NOTES_FIXTURE/fj.status"
+  : > "$SANDBOX/prs.jsonl"
+  PR_HEAD=$h stranded "$ref" SUCCESS MERGEABLE https://git.example.test/o/game/pulls/12
+  gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; echo OPEN'
+  run adopt_prs
+  assert_success
+  assert_output --partial "adopted $ref as pr-o-game-12"
+  local it
+  it=$(agent-queue show pr-o-game-12 --json)
+  assert_equal "$(jq -r .pr <<<"$it")" "$ref"
+  # A worker can lack the canonical marker and see the same repo only on GitHub.
+  rm -rf "$co/.forgejo"
+  git -C "$co" remote remove forgejo
+  gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; echo MERGED'
+  run agent-queue glue pr-state "$ref" --now
+  assert_success
+  assert_output OPEN
+  run item_brief "$it" claude
+  assert_output --partial 'Forgejo'
+  refute_output --partial 'gh pr view'
+  run bash -c 'printf "%s" "$1" | "$2/.local/bin/fleet-dispatch" store headless-land -- pr-o-game-12 "$3" "$4"' _ "$it" "$REPO_ROOT" "$ref" "$h"
+  assert_failure 1
+  assert_not_called 'gh pr view'
+  assert_equal "$(agent-queue show pr-o-game-12 --json | jq -r .state)" queued
+  # Once this PR merges, its own forge supplies the proof, with no mirror lookup.
+  fj_pr merged
+  run agent-queue glue pr-state "$ref" --now
+  assert_success
+  assert_output MERGED
 }
 
 @test "adopt-prs: pending checks, a PR on neither forge, an unmapped repo and a PR whose item closed are left alone" {

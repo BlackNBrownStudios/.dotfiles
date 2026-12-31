@@ -27,7 +27,7 @@ pub struct Body {
     params: Args,
 }
 
-/// The routes; `main.rs` merges them, and `audit::ROUTES` names the POST.
+/// The routes; `routes.rs` merges them, and `audit::ROUTES` names the POST.
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/action", get(rows))

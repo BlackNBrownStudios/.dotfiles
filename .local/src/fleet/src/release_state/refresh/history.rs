@@ -2,10 +2,10 @@
 //! release branch holds past the newest one (what a cut would ship).
 
 use super::{txt, Run};
-use crate::ere::Ere;
-use crate::json::{self, str_or_null, text, Value};
 use crate::release_state::{scope, tags};
 use agent_core::forge::remote;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, str_or_null, text, Value};
 
 /// How many tags a project's history lists.
 const HISTORY_TAGS: usize = 20; // mechanism: a display length, the opened row's list
@@ -288,8 +288,8 @@ mod tests {
         sh(r, None, &["merge", "-q", "--no-ff", "-m", m, "train/t1"]);
     }
 
-    fn repo(name: &str) -> crate::test_util::Scratch {
-        let s = crate::test_util::Scratch::new(name);
+    fn repo(name: &str) -> fleet_base::test_util::Scratch {
+        let s = fleet_base::test_util::Scratch::new(name);
         sh(&s.0, None, &["init", "-q", "-b", "main"]);
         commit(&s.0, "base", "f.txt");
         sh(&s.0, None, &["tag", "v1.0.0"]);

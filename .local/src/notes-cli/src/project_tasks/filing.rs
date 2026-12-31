@@ -141,16 +141,6 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// The one word a `## Dropped` stamp names this writer by: `human` at a terminal, else the
-    /// vouched runner, else `agent`.
-    pub(crate) fn stamp_name(self) -> String {
-        if self.person {
-            "human".into()
-        } else {
-            self.name.unwrap_or_else(|| "agent".into())
-        }
-    }
-
     /// This process's writer, from its environment and its parent's argv.
     pub fn from_env(origin: Option<&str>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
@@ -383,18 +373,21 @@ pub(super) fn parent_argv() -> Vec<String> {
             .map(|a| String::from_utf8_lossy(a).into_owned())
             .collect();
     }
-    std::process::Command::new("ps")
-        .args(["-o", "args=", "-p", &ppid.to_string()])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .split_whitespace()
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    fleet_base::output(std::process::Command::new("ps").args([
+        "-o",
+        "args=",
+        "-p",
+        &ppid.to_string(),
+    ]))
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// The basename of the script a parent argv runs: its first word for a script run by its own
@@ -575,7 +568,7 @@ pub(super) fn filing_texts(
         })
         .collect();
     if let Some(bad) = texts.iter().find(|t| !projects::is_typed(t)) {
-        bail!("'{bad}' is not `type(area): title` (README \"The task row\"), so nothing was filed");
+        bail!("'{bad}' is not `type(area): title` (notes-cli docs/board.md, \"The task row\"), so nothing was filed");
     }
     Ok(texts)
 }
@@ -1395,8 +1388,16 @@ pub(super) fn note_ids(proj_dir: &Path, lines: &[String]) -> Result<()> {
             .and_then(|(c, n)| Some((c.to_string(), n.parse::<u64>().ok()?)))
     };
     let path = proj_dir.join(IDS);
-    let mut top: std::collections::BTreeMap<String, u64> = fs::read_to_string(&path)
-        .unwrap_or_default()
+    // The sheet is already written, so an unreadable record is reported and left as it is:
+    // stopping here would half-file the row, and a rewrite from nothing would lower the mark.
+    let held = match md::read_or_empty(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("notes: id record not raised: {e:#}");
+            return Ok(());
+        }
+    };
+    let mut top: std::collections::BTreeMap<String, u64> = held
         .lines()
         .filter_map(|l| l.trim().strip_prefix("id:").and_then(split))
         .collect();

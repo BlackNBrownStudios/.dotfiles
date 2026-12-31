@@ -8,6 +8,7 @@ sh-fn lab_feed_fields  # private: .claude/skills/memory/lab-status/regen-project
 sh-fn lab_head_tag  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
 sh-fn proof_changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
+sh-fn proof_report  # private: .local/bin/agentctl-briefing, agentctl-docker-gc, agentctl-cache-scratch-scan and comms-run.sh
 sh-fn proof_watch  # private: .local/bin/agentctl-nightly-sync, agentctl-project-index and agentctl-lab-sync
 bin rbw-put  # private: the vendor-accounts and store-console skills
 bin tailnet-key-expiry  # private: .config/agentctl/triage-routes

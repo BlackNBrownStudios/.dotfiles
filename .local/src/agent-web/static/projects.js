@@ -19,7 +19,7 @@
 // The read is the tab's own (refreshProjects): with something open it reads every card.
 const pst = tblTab({
   tab: "projects", id: "projects", el: "p-cards", refresh: () => refreshProjects(),
-  shown: () => st.tab === "projects" && !pst.open && pTab() === "list", wait: "Reading notes projects...", hint: "search, or stage:alpha profile:personal -prio:focus",
+  shown: () => st.tab === "projects" && !pst.open && pTab() === "list" && !taskId(), wait: "Reading notes projects...", hint: "search, or stage:alpha profile:personal -prio:focus",
   state: { open: null, inner: "overview", dept: "", sprint: "", unlinked: true, page: {}, folds: {}, viewed: "", cl: { project: null, tag: "", data: null, err: null } },
   head: (t) => pageHead("cards", "Projects", tblCount(t.data.table), t.data.focus?.all.length ? dialogButton(P_FOCUS_DLG, "Focus a project") : "") + pFocus(t.data.focus) + errPanels(t.data.errors),
   body: () => pList(),
@@ -156,7 +156,7 @@ function pClTake(p, path) {
 // The list's and the rows' reads: the list (or every card, under an opened project), the
 // shown scope's rows and the opened project's changelog. Inner tabs not on query.js read themselves (pRead).
 const projQ = queryTab("projects", {
-  reads: () => [pTab() === "list" && pPath(), bPath(), pClPath()],
+  reads: () => [pTab() === "list" && !taskId() && pPath(), bPath(), pClPath()],
   keys: ["/api/projects", "/api/board"],
   got(p, path) {
     if (p.key === "/api/projects") pTake(p, path);
@@ -510,7 +510,7 @@ function pKnowledge(pg) {
   const asks = withQuery(hrefTo("tab", "home"), new URLSearchParams({ nq: `kind:ask project:${s.project}` }));
   html += secHead("p-space-work", "Open asks and queue", s.asks.length + s.queue.length) +
     `<div class="kb-card">${s.asks.length ? `<a href="${esc(asks)}">${s.asks.length} open ask${s.asks.length === 1 ? "" : "s"} on Home's Needs you</a>` : `<div class="muted">No open asks.</div>`}</div>` +
-    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${esc(i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
+    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${tblLink(hrefTo("row", i.slug), i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
   return html + errPanels(s.errors);
 }
 
@@ -814,6 +814,7 @@ function pClose() {
 // Read what shows: the list (or an opened project's card), the rows, Deliverables, Coverage.
 function pRead() {
   projQ.show();
+  if (taskId()) taskQ.show();
   if (dShown()) dQ.show();
   if (sprShown()) sprShow();
   cRead();
@@ -839,8 +840,12 @@ function renderProjects() {
   innerHide("projects", "requirements", $("p-lreqs"));
   innerHide("projects", "coverage", $("p-cov"));
   $("p-rows").hidden = !pst.open;
+  // A task's page (task.js, `#projects/rows/<id>`) shows on the list inner tab in place of the list.
+  $("p-task").hidden = pst.open || !taskId();
+  if (!taskId() && taskShown) taskLeave();
   if (!pst.open) {
     const top = pOn = pTab();
+    if (top === "list" && taskId()) { $("p-cards").hidden = true; taskRender(); return; }
     if (top === "sprints") {
       paint($("p-sprints"), sprData() ? pSprints(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
       sprRender();
@@ -903,6 +908,9 @@ $("projects").addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("a")) return; // a link (a project's name, a Coverage cell) navigates by itself
+  // A Ladder project's row opens its Stage page, a Coverage row its product (page.js data-key).
+  const row = e.target.closest("#p-lstages tr[data-key], #p-cov tr[data-key]");
+  if (row) { pGo(row.dataset.key, row.closest("#p-lstages") ? "stage" : "overview", ""); return; }
   const sys = e.target.closest("[data-psys]");
   if (sys) { pSys(sys.dataset.psys); return; }
   const o = e.target.closest("[data-open]");
@@ -914,8 +922,7 @@ function pSys(id) {
   pInner("deliverables");
 }
 // On the list a row's project opens, a deliverable's at Deliverables searched to its epic. On a
-// project's Deliverables an epic's row opens Rows filtered to that epic's rows (tag of/<epic>). A
-// Ladder row opens its project's Stage page (data-inner).
+// project's Deliverables an epic's row opens Rows filtered to that epic's rows (tag of/<epic>).
 function pOpenAt(o) {
   const epic = o.dataset.epic;
   if (pst.open && epic) {
@@ -924,9 +931,9 @@ function pOpenAt(o) {
     refreshBoard();
     return;
   }
-  pGo(o.dataset.open, epic ? "deliverables" : o.dataset.inner || "overview", epic ? tblSet("", { q: epic }, "d") : "");
+  pGo(o.dataset.open, epic ? "deliverables" : "overview", epic ? tblSet("", { q: epic }, "d") : "");
 }
-for (const id of ["p-deliv", "p-cards", "p-pane", "p-lstages", "p-cov"]) $(id).addEventListener("keydown", (e) => {
+for (const id of ["p-deliv", "p-cards", "p-pane"]) $(id).addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   if (e.target.matches?.("tr[data-open]")) pOpenAt(e.target);
   else if (e.target.matches?.("tr[data-psys]")) pSys(e.target.dataset.psys);
@@ -955,6 +962,7 @@ TABS.projects = {
   pin: (id) => { if (pst.open) pInner(id); },
   onEvent(ev) {
     projQ.onEvent(ev);
+    taskQ.onEvent(ev);
     dQ.onEvent(ev);
     ladQ.onEvent(ev);
     if (st.tab !== "projects") return;

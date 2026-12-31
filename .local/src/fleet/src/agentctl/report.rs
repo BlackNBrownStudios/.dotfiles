@@ -16,7 +16,6 @@
 use super::{liveness, read_trim, Env};
 use crate::proof;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -39,19 +38,19 @@ pub(crate) struct Exit {
 impl Exit {
     fn stop() -> Exit {
         Exit {
-            result: crate::var("SERVICE_RESULT"),
-            status: crate::var("EXIT_STATUS"),
-            code: crate::var("EXIT_CODE"),
-            invocation: crate::var("INVOCATION_ID"),
+            result: fleet_base::var("SERVICE_RESULT"),
+            status: fleet_base::var("EXIT_STATUS"),
+            code: fleet_base::var("EXIT_CODE"),
+            invocation: fleet_base::var("INVOCATION_ID"),
         }
     }
 
     /// The OnFailure= handler's view: the failed unit's result, status and invocation.
     fn missed() -> Exit {
         Exit {
-            result: crate::var("MONITOR_SERVICE_RESULT"),
-            status: crate::var("MONITOR_EXIT_STATUS"),
-            invocation: crate::var("MONITOR_INVOCATION_ID"),
+            result: fleet_base::var("MONITOR_SERVICE_RESULT"),
+            status: fleet_base::var("MONITOR_EXIT_STATUS"),
+            invocation: fleet_base::var("MONITOR_INVOCATION_ID"),
             ..Exit::stop()
         }
     }
@@ -82,7 +81,7 @@ fn merge(old: &str, kvs: &[String], now: i64) -> Result<String, String> {
     for l in old.lines().filter(|l| !l.is_empty()) {
         let (k, v) = l.split_once('=').unwrap_or((l, l));
         if KEYS.contains(&k) {
-            crate::json::put_key(&mut vals, k, v.to_string());
+            fleet_base::json::put_key(&mut vals, k, v.to_string());
         }
     }
     for kv in kvs {
@@ -103,9 +102,9 @@ fn merge(old: &str, kvs: &[String], now: i64) -> Result<String, String> {
                 STATES.join(" ")
             ));
         }
-        crate::json::put_key(&mut vals, k, v);
+        fleet_base::json::put_key(&mut vals, k, v);
     }
-    crate::json::put_key(&mut vals, "updated", now.to_string());
+    fleet_base::json::put_key(&mut vals, "updated", now.to_string());
     let get = |k: &str| vals.iter().find(|(n, _)| n == k).map_or("", |(_, v)| v);
     Ok(KEYS.iter().map(|k| format!("{k}={}\n", get(k))).collect())
 }
@@ -119,7 +118,7 @@ fn status_write(env: &Env, name: &str, kvs: &[String], publish_async: bool) -> R
     let text = merge(
         &fs::read_to_string(&f).unwrap_or_default(),
         kvs,
-        crate::clock::now(),
+        fleet_base::clock::now(),
     )?;
     agent_core::files::replace(&f, text)
         .map_err(|e| format!("cannot replace {}: {e}", f.display()))?;
@@ -146,7 +145,7 @@ fn publish(name: &str, background: bool) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    match crate::spawn(&mut cmd) {
+    match fleet_base::spawn(&mut cmd) {
         Ok(mut child) if !background => drop(child.wait()),
         _ => {}
     }
@@ -198,10 +197,9 @@ fn ledger_start(env: &Env, name: &str, invocation: &str) {
     let (out, err) = (offset(m.next(), out, out), offset(m.next(), err, err));
     if fs::create_dir_all(&d).is_ok() {
         let inv = Exit::or(invocation, "-");
-        let _ = fs::write(
-            d.join("run"),
-            format!("{} {inv} {out} {err}\n", crate::clock::now()),
-        );
+        let run = d.join("run");
+        let body = format!("{} {inv} {out} {err}\n", fleet_base::clock::now());
+        agent_core::files::report_write(&run, fs::write(&run, body));
     }
 }
 
@@ -241,19 +239,15 @@ fn ledger_stop(env: &Env, name: &str, exit: &Exit) {
         "{{\"name\":\"{}\",\"invocation\":\"{}\",\"started\":{started},\"finished\":{},\"result\":\"{}\",\"exit\":\"{}\",\"outcome\":\"{}\",\"out\":[{so},{eo}],\"err\":[{se},{ee}]}}\n",
         clean(name),
         clean(inv),
-        crate::clock::now(),
+        fleet_base::clock::now(),
         clean(&exit.result),
         clean(&exit.status),
         clean(&outcome),
     );
-    if let Ok(mut f) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(env.state_dir.join("runs.jsonl"))
-    {
-        let _ = f.write_all(line.as_bytes());
-    }
-    let _ = fs::write(d.join("log-mark"), format!("{eo} {ee}\n"));
+    let runs = env.state_dir.join("runs.jsonl");
+    agent_core::files::report_write(&runs, agent_core::files::append(&runs, line.as_bytes()));
+    let mark = d.join("log-mark");
+    agent_core::files::report_write(&mark, fs::write(&mark, format!("{eo} {ee}\n")));
     let _ = fs::remove_file(d.join("run"));
 }
 
@@ -263,7 +257,7 @@ fn outcome_seed(env: &Env, name: &str) {
     let f = env.outcome_file(name);
     if f.parent().is_some_and(|d| fs::create_dir_all(d).is_ok()) {
         proof::streak_carry(&proof::Env::from_env(), name);
-        let _ = fs::write(f, "PENDING");
+        agent_core::files::report_write(&f, fs::write(&f, "PENDING"));
     }
 }
 
@@ -299,7 +293,7 @@ fn outcome_promote(env: &Env, name: &str, exit: &Exit) {
 /// a kick for the next job once the status is written (ar-12166).
 fn stop(env: &Env, name: &str, exit: &Exit, kvs: &mut Vec<String>) -> bool {
     if exit.skipped() {
-        // a runners hold, a held stage or a lease held elsewhere: no fault, and not a run
+        // a runners hold or a lease held elsewhere: no fault, and not a run
         kvs.extend(liveness::skip_kvs(env, name));
     } else if exit.sigpipe() {
         kvs.push("state=error".into());
@@ -333,7 +327,8 @@ fn stop_args(env: &Env, name: &str, exit: &Exit) -> bool {
     let freed = !exit.skipped() && args.exists();
     let _ = fs::remove_file(args);
     if !exit.invocation.is_empty() {
-        let _ = fs::write(env.state(name, "stopped"), format!("{}\n", exit.invocation));
+        let f = env.state(name, "stopped");
+        agent_core::files::report_write(&f, fs::write(&f, format!("{}\n", exit.invocation)));
     }
     freed
 }
@@ -356,7 +351,7 @@ struct Ask {
 
 fn parse(args: &[String]) -> Result<Ask, String> {
     let mut a = Ask {
-        name: crate::var("AGENTCTL_NAME"),
+        name: fleet_base::var("AGENTCTL_NAME"),
         lifecycle: String::new(),
         kvs: Vec::new(),
     };
@@ -406,7 +401,7 @@ pub(crate) fn report(env: &Env, args: &[String]) -> i32 {
             for f in ["skip_streak", "lease_skip", "skip_since"] {
                 let _ = fs::remove_file(env.state(&name, f));
             }
-            ledger_start(env, &name, &crate::var("INVOCATION_ID"));
+            ledger_start(env, &name, &fleet_base::var("INVOCATION_ID"));
         }
         "missed" => {
             let exit = Exit::missed();

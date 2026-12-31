@@ -12,10 +12,10 @@
 use super::key_text;
 use super::op::{item_is, text_out, verdict, Ops};
 use super::sys;
-use crate::call::{emit, need, Call};
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 
 /// A number as awk's `-v` hands it to arithmetic: its value, 0 for a text that is none (`inf` and
@@ -53,25 +53,16 @@ pub fn short_item(it: &Value) -> bool {
     it.at("short") == &Value::Bool(true)
 }
 
-/// The values of an array or an object, jq's `.[]?`.
-fn each(v: &Value) -> Vec<&Value> {
-    match v {
-        Value::Arr(a) => a.iter().collect(),
-        Value::Obj(kv) => kv.iter().map(|(_, v)| v).collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// Whether a source some harness of the map spends (its `source`) has room in the `claude-acct room
 /// --json` answer (`rows`): a source of the answer whose `room.ok` is true and whose name a harness
 /// names. A map or an answer that does not parse has none.
 pub fn other_room(rows: &Value, map: &Value) -> bool {
-    let spent: Vec<&Value> = each(map.at("harnesses"))
+    let spent: Vec<&Value> = json::each(map.at("harnesses"))
         .into_iter()
         .map(|h| h.at("source"))
         .filter(|s| s.truthy())
         .collect();
-    each(rows.at("sources")).into_iter().any(|s| {
+    json::each(rows.at("sources")).into_iter().any(|s| {
         s.at("room").at("ok") == &Value::Bool(true) && spent.iter().any(|n| *n == s.at("name"))
     })
 }
@@ -314,7 +305,7 @@ fn acct_pick_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
@@ -420,6 +411,27 @@ mod tests {
         assert_eq!(gate_id("load 9, and no other source has room; x"), "room");
         assert_eq!(gate_id("the lock is taken"), "machine");
         assert_eq!(gate_id(""), "machine");
+    }
+
+    #[test]
+    fn the_default_cluster_words_name_a_sops_command_or_ansible_playbook_not_the_word_in_prose() {
+        let w = crate::dispatch_constants::SETTINGS
+            .iter()
+            .find(|(k, _)| *k == "DISPATCH_CLUSTER_WORDS")
+            .unwrap()
+            .1;
+        for t in [
+            "run sops --decrypt x",
+            "sops set vault.sops.yaml",
+            "edit vault.sops.yaml",
+            "ansible-playbook site.yml",
+            "kubectl get pods",
+        ] {
+            let it = v(&format!(r#"{{"title":"{t}","task":null}}"#));
+            assert!(cluster_login(&it, "home-config", w), "{t}");
+        }
+        let it = v(r#"{"title":"Explain what sops is for","task":null}"#);
+        assert!(!cluster_login(&it, "home-config", w));
     }
 
     #[test]

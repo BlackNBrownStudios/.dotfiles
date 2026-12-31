@@ -1,12 +1,11 @@
 //! The systemd --user side of the steps: the manager reload, the wanted units a stow after boot left
 //! inactive, the units whose file is back, and the restart of a running unit older than what it runs.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{base, capped, quiet, Ctx};
-use crate::queue::closerows::kv as get;
+use fleet_base::systemd;
 
 /// A guard on a hung user bus; `show '*'` measured 0.4s.
 const MANAGER_SECS: u64 = 30; // mechanism: a guard, not a budget
@@ -22,20 +21,6 @@ fn systemctl(args: &[&str]) -> (bool, String) {
     quiet(&mut capped(MANAGER_SECS, "systemctl", &a))
 }
 
-/// `show` output, blank-line separated blocks of `Prop=value`, as one map per unit.
-fn blocks(out: &str) -> Vec<HashMap<String, String>> {
-    let block = |b: &str| -> HashMap<String, String> {
-        b.lines()
-            .filter_map(|l| l.split_once('='))
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect()
-    };
-    out.split("\n\n")
-        .map(block)
-        .filter(|m| !m.is_empty())
-        .collect()
-}
-
 /// The deploy report linked a user unit or an environment.d file.
 fn linked_unit(report: &str) -> bool {
     report.lines().any(|l| {
@@ -49,10 +34,10 @@ fn linked_unit(report: &str) -> bool {
 /// The loaded units whose file or drop-in changed since systemd read it: the first three, then
 /// "and N more" (a template edit marks every instance); empty when none did.
 fn stale_of(show: &str) -> String {
-    let ids: Vec<String> = blocks(show)
+    let ids: Vec<String> = systemd::show(show)
         .iter()
-        .filter(|b| get(b, "NeedDaemonReload") == "yes" && !get(b, "Id").is_empty())
-        .map(|b| get(b, "Id").to_string())
+        .filter(|b| b.get("NeedDaemonReload") == "yes" && !b.get("Id").is_empty())
+        .map(|b| b.get("Id").to_string())
         .collect();
     let mut out = ids.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
     if ids.len() > 3 {
@@ -88,7 +73,7 @@ pub(super) fn manager(c: &Ctx, report: &str) {
     }
 }
 
-/// One line per unit `.local/lib/gone-units.sh` stopped (an empty note file named after it in
+/// One line per unit `dotfiles-deploy stop-gone` stopped (an empty note file named after it in
 /// `<runtime dir>/gone-units`) whose file is back, started now or failed to. A unit that moves between
 /// the checkouts loses its file for a while, and systemd may still hold its old start time once it is
 /// back, so nothing else would start it (ar-11101). The note goes either way, and for one already
@@ -123,7 +108,8 @@ fn note_stop_reason(unit: &str, reason: &str) {
         .or_else(|| Some(crate::runtime_dir().join("unit-stop-reason")));
     if let Some(dir) = dir {
         if std::fs::create_dir_all(&dir).is_ok() {
-            let _ = std::fs::write(dir.join(unit), format!("{reason}\n"));
+            let f = dir.join(unit);
+            agent_core::files::report_write(&f, std::fs::write(&f, format!("{reason}\n")));
         }
     }
 }
@@ -131,17 +117,16 @@ fn note_stop_reason(unit: &str, reason: &str) {
 /// The wanted units never started since this user manager came up: loaded, inactive, never left
 /// inactive, and never tried or whose start condition failed.
 fn never_started(show: &str) -> Vec<String> {
-    blocks(show)
+    systemd::show(show)
         .iter()
         .filter(|p| {
-            get(p, "LoadState") == "loaded"
-                && get(p, "ActiveState") == "inactive"
-                && get(p, "InactiveExitTimestampMonotonic") == "0"
-                && (get(p, "ConditionTimestampMonotonic") == "0"
-                    || get(p, "ConditionResult") == "no")
-                && !get(p, "Id").is_empty()
+            p.get("LoadState") == "loaded"
+                && p.get("ActiveState") == "inactive"
+                && p.get("InactiveExitTimestampMonotonic") == "0"
+                && (p.get("ConditionTimestampMonotonic") == "0" || p.get("ConditionResult") == "no")
+                && !p.get("Id").is_empty()
         })
-        .map(|p| get(p, "Id").to_string())
+        .map(|p| p.get("Id").to_string())
         .collect()
 }
 
@@ -188,10 +173,10 @@ pub(super) fn wanted(c: &Ctx, target: &str, suffix: &str) {
     }
     let mut show = vec!["show", "-p", "Id", "-p", "ActiveState", "--"];
     show.extend(todo.iter().map(String::as_str));
-    let up: Vec<String> = blocks(&systemctl(&show).1)
+    let up: Vec<String> = systemd::show(&systemctl(&show).1)
         .iter()
-        .filter(|b| !matches!(get(b, "ActiveState"), "inactive" | "") && !get(b, "Id").is_empty())
-        .map(|b| get(b, "Id").to_string())
+        .filter(|b| !matches!(b.get("ActiveState"), "inactive" | "") && !b.get("Id").is_empty())
+        .map(|b| b.get("Id").to_string())
         .collect();
     if !up.is_empty() {
         c.announce(&format!(

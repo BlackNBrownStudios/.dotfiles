@@ -8,8 +8,8 @@ use super::routes::{self, Table};
 use super::score::{self, short};
 use super::stats::{self, Reader};
 use super::{budget, check, close, due, ghost, launch, ledger, sys, takeover, Ctx};
-use crate::ere::Ere;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::ere::Ere;
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 
@@ -173,6 +173,11 @@ fn close_early(ctx: &Ctx) {
         );
         return;
     }
+    close_samples(ctx);
+}
+
+/// The closing samples over the document as it stands, each only for the lease holder.
+fn close_samples(ctx: &Ctx) {
     let samples: [fn(&Ctx) -> i32; 3] = [
         budget::pr_park_sample,
         close::close_sample,
@@ -185,11 +190,50 @@ fn close_early(ctx: &Ctx) {
     }
 }
 
+/// The run lock's file, opened (and its ledger made) for a try or a wait.
+fn open_lock(ctx: &Ctx) -> Result<(File, std::path::PathBuf), i32> {
+    if ledger::mkdir_ledger(ctx).is_err() {
+        return Err(ledger::die(&format!(
+            "cannot create {}",
+            ctx.ledger.display()
+        )));
+    }
+    let path = ctx.ledger.join(".run.lock");
+    match File::options().create(true).append(true).open(&path) {
+        Ok(f) => Ok((f, path)),
+        Err(e) => Err(ledger::die(&format!("cannot open {}: {e}", path.display()))),
+    }
+}
+
+/// `close`: the closing samples over the document as it stands, for the fleet-state tick that has
+/// just written it (fleet-shepherd-close.service). A pass or check holding the run lock closes at
+/// its own check, so this one stands down rather than wait; the lock keeps a second closer off the
+/// same claims. Why: a requeued item's finished session held it until the next 15-minute check,
+/// then the start came under it (ar-12664).
+pub fn close_locked(ctx: &Ctx) -> i32 {
+    let (f, path) = match open_lock(ctx) {
+        Ok(l) => l,
+        Err(rc) => return rc,
+    };
+    match f.try_lock() {
+        Ok(()) => close_samples(ctx),
+        Err(TryLockError::WouldBlock) => eprintln!(
+            "{}: a run or a check holds the run lock: it closes what is closable",
+            ctx.name
+        ),
+        Err(TryLockError::Error(e)) => {
+            return ledger::die(&format!("cannot lock {}: {e}", path.display()))
+        }
+    }
+    0
+}
+
 /// `run` or `check`, one at a time. Two runs (the timer and a hand run) would each read the same
 /// .pass and start a pass, and a check beside a run rewrites the samples' ledgers under it and can
 /// park or page twice. The lock file is opened close-on-exec, so nothing the run starts (a tmux
-/// server, a page sent in the background) holds it past the run. A run that loses starts nothing;
-/// a check waits CHECK_WAIT for it, since its caller wants the due lines, then exits 75. A run that
+/// server, a page sent in the background) holds it past the run. A run or a check waits CHECK_WAIT for it (a `close` holds it for the seconds it
+/// types closes, and a run dropped for that would leave 15 minutes with no pass), then a check exits
+/// 75 and a run starts nothing. A run that
 /// hangs holding it shows as `stuck` (no pass started in stats.rs STUCK_MIN).
 pub fn run_locked(ctx: &Ctx, run: bool) -> i32 {
     let table = match routes::require(ctx) {
@@ -199,20 +243,15 @@ pub fn run_locked(ctx: &Ctx, run: bool) -> i32 {
     if run && ctx.server.is_empty() {
         return ledger::die(&format!("no world declares session {}", ctx.session));
     }
-    if ledger::mkdir_ledger(ctx).is_err() {
-        return ledger::die(&format!("cannot create {}", ctx.ledger.display()));
-    }
-    let path = ctx.ledger.join(".run.lock");
-    let f = match File::options().create(true).append(true).open(&path) {
-        Ok(f) => f,
-        Err(e) => return ledger::die(&format!("cannot open {}: {e}", path.display())),
+    let (f, path) = match open_lock(ctx) {
+        Ok(l) => l,
+        Err(rc) => return rc,
     };
     let held = match f.try_lock() {
         Ok(()) => Some(f),
         Err(TryLockError::Error(e)) => {
             return ledger::die(&format!("cannot lock {}: {e}", path.display()))
         }
-        Err(TryLockError::WouldBlock) if run => None,
         Err(TryLockError::WouldBlock) => {
             let wait = ctx.check_wait.max(0) as u64;
             match flock_within(f, Mode::Exclusive, wait) {
@@ -343,7 +382,8 @@ fn hand_over(ctx: &Ctx, r: &Reader, new: &str) -> (Replaced, Option<PathBuf>) {
     if !pass.id.is_empty() {
         let turns = score::conversation(&pass.id, pass.start.parse().unwrap_or(0));
         if !turns.is_empty() {
-            let _ = std::fs::write(&hand, format!("# Pass {}\n\n{turns}\n\n", short(&pass.id)));
+            let body = format!("# Pass {}\n\n{turns}\n\n", short(&pass.id));
+            agent_core::files::report_write(&hand, std::fs::write(&hand, body));
         }
         rep = replace_pass(ctx, r, &pass);
         let _ = std::fs::remove_file(ctx.ledger.join(".pass"));

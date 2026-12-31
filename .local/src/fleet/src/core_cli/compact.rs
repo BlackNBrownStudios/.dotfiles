@@ -16,7 +16,7 @@
 use std::path::PathBuf;
 
 use super::usage;
-use crate::json;
+use fleet_base::json;
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -111,16 +111,16 @@ fn marker_text(payload: &str, ts: &str) -> String {
     )
 }
 
-/// Writes the marker; a failure is ignored, since nothing may block a compaction.
+/// Writes the marker; a failure is said and passed, since nothing may block a compaction.
 fn precompact(marker: &std::path::Path, payload: &str) {
-    let ts: String = crate::clock::utc_z(agent_core::now())
+    let ts: String = fleet_base::clock::utc_z(agent_core::now())
         .chars()
         .filter(|c| *c != '-' && *c != ':')
         .collect();
     if let Some(d) = marker.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(marker, marker_text(payload, &ts));
+    agent_core::files::report_write(marker, std::fs::write(marker, marker_text(payload, &ts)));
 }
 
 #[cfg(test)]
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn precompact_writes_the_marker_and_clear_removes_it() {
-        let s = crate::test_util::Scratch::new("compact-marker");
+        let s = fleet_base::test_util::Scratch::new("compact-marker");
         let m = s.0.join("compact/p.pending");
         precompact(&m, r#"{"reason":"manual"}"#);
         let shown = show(&m);

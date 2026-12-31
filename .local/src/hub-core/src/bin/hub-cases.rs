@@ -289,9 +289,27 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
         println!("hub-cases: flake.json still stands, not rescored");
         return ExitCode::SUCCESS;
     }
+    let (scores, score_failed) = score_tables(&root, &tables, &a.opts, now);
+    failed |= score_failed;
+    if causes_only {
+        for s in &scores {
+            print!("{}", flake::causes_table(s));
+        }
+        return ExitCode::from(failed as u8);
+    }
+    score_output(&a, &scores, now, whole, failed, key.as_deref())
+}
+
+fn score_tables(
+    root: &Path,
+    tables: &[(String, Option<flake::Causes>)],
+    opts: &flake::Opts,
+    now: i64,
+) -> (Vec<flake::Score>, bool) {
+    let mut failed = false;
     let mut scores = vec![];
-    for (repo, c) in &tables {
-        match flake::score_repo(&root, repo, a.opts.clone(), c.as_ref(), now) {
+    for (repo, c) in tables {
+        match flake::score_repo(root, repo, opts.clone(), c.as_ref(), now) {
             Ok(s) => scores.push(s),
             Err(e) => {
                 eprintln!("hub-cases: {repo}: {e}");
@@ -299,12 +317,17 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
             }
         }
     }
-    if causes_only {
-        for s in &scores {
-            print!("{}", flake::causes_table(s));
-        }
-        return ExitCode::from(failed as u8);
-    }
+    (scores, failed)
+}
+
+fn score_output(
+    a: &ScoreArgs,
+    scores: &[flake::Score],
+    now: i64,
+    whole: bool,
+    failed: bool,
+    key: Option<&str>,
+) -> ExitCode {
     let doc = if scores.len() == 1 && a.repo.is_some() {
         serde_json::to_value(&scores[0])
     } else {
@@ -337,12 +360,12 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
             eprintln!("hub-cases: {e}");
             return ExitCode::from(1);
         }
-        write_score_key(&path, key.as_deref());
+        write_score_key(&path, key);
     }
     if a.json {
         println!("{doc}");
     } else {
-        for s in &scores {
+        for s in scores {
             print!("{}", flake::summary(s));
         }
     }
@@ -739,16 +762,7 @@ mod tests {
         "runtime":{"repo":"dotfiles"},"plain":{"github":"acme/plain"}}}"#;
 
     fn git(dir: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(["-c", "user.email=t@t", "-c", "user.name=t", "-C"])
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .expect("git runs")
-            .status
-            .success();
-        assert!(ok, "git {args:?} in {}", dir.display());
+        agent_core::git_fixture::git(dir, args);
     }
 
     #[test]

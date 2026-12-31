@@ -15,15 +15,15 @@ use super::rowfacts::{cleanup_of, sprint_rows, Holds};
 use super::walkload::{self, row_kinds, Kinds};
 use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, walk};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say, Call};
-use crate::clock;
 use crate::dispatch_conf::Conf;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::planlinks::BOARD_GATED_RE;
 use crate::queue::{addcheck, addrun, itemevent::chain_event};
 use crate::store::caller::Caller;
 use agent_core::caller::base;
+use fleet_base::call::{emit, say, Call};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::Path;
 
@@ -300,7 +300,7 @@ fn by_the_human() -> bool {
 }
 
 /// The promote stage's hold. It is read first, so it stops every automatic path: a pass's fill, pull-after,
-/// triage's promote, the trainee floor and a hand `fleet-dispatch fill`. The human's own Start passes it and
+/// triage's promote and a hand `fleet-dispatch fill`. The human's own Start passes it and
 /// the log says so. Each refusal is the ledger's promote `held` for the row.
 fn past_hold(r: &Row, hand: bool) -> Option<()> {
     let Some(why) = verbs::held_line("promote") else {
@@ -375,7 +375,7 @@ fn read_gates(tags: &[String], pass: &str) -> Result<Gates, String> {
         }
     }
     let hold = crate::env_set("DISPATCH_AGENT_HOLD").or_else(|| {
-        let bin = crate::front::local().ok()?.join("bin/agent-hold");
+        let bin = fleet_base::checkout::local().ok()?.join("bin/agent-hold");
         Some(bin.to_string_lossy().into_owned())
     });
     let g = walkload::gates(&hold.ok_or("agent-hold is not found")?)?;
@@ -752,6 +752,18 @@ pub(super) fn to_agent_lane(prof: &str, project: &str, id: &str, what: &str, own
     say(
         sys::TOOL,
         &format!("{what}, but notes would not retag {id} #owner/agent"),
+    );
+    false
+}
+
+/// Takes one hold tag (`needs/human-merge`, no `#`) off a human row, saying so when notes will not.
+pub(super) fn lift_hold(prof: &str, project: &str, id: &str, tag: &str, what: &str) -> bool {
+    if notes_both(prof, &["ptask", project, "tag", "--remove", tag, id]).is_ok() {
+        return true;
+    }
+    say(
+        sys::TOOL,
+        &format!("{what}, but notes would not take #{tag} off {id}"),
     );
     false
 }

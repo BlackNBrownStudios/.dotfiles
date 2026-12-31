@@ -5,9 +5,8 @@
 //! - `hosts`: so_forgejo_hosts, the listed hosts as one line with no newline.
 //! - `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
 //!   forge-remote fails 1 for GitHub, 2 for Forgejo-canonical with no remote on a listed host.
+//! - `ref-forge REF CHECKOUT`: the PR's HOST/OWNER/REPO, rc 1 on GitHub, 2 when unlisted.
 //! - `marked`, `canonical CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
-//! - `checkout-key MAP CHECKOUT`: so_checkout_store_key, the key the PR store lists the checkout's repo
-//!   under, rc 1 when it has none. MAP is the project map whose `forges.forgejo` names the store's Forgejo host.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
 //! - `pages REPO PATH [MAX]`: every item, one JSON array.
@@ -20,15 +19,15 @@
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
 //! in no environment), else forgejo-token beside this checkout.
 
-use crate::EX_USAGE;
+use fleet_base::EX_USAGE;
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, checkout-key, auth, get, pages, pr, pr-files, pr-lines, checks, comments)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, ref-forge, marked, canonical, repo-name, failover-file, auth, get, pages, pr, pr-files, pr-lines, checks, comments)");
     EX_USAGE
 }
 
@@ -36,10 +35,50 @@ fn usage(msg: &str) -> i32 {
 /// `<checkout>/.local/src/target/release/fleet-forge`, resolved from the binary itself so a
 /// CI artifact built in one checkout reads the token tool of the one it runs in.
 fn token_bin() -> PathBuf {
-    crate::front::own_path()
+    fleet_base::checkout::own_path()
         .ok()
         .and_then(|exe| exe.ancestors().nth(4).map(|d| d.join("bin/forgejo-token")))
         .unwrap_or_else(|| PathBuf::from("forgejo-token"))
+}
+
+/// so_forgejo_git_env: with a bot token on file (`$FORGEJO_TOKEN_FILE`, else `~/.config/forgejo/token`),
+/// the `GIT_CONFIG_*` pairs, after the caller's, that clear each of HOSTS' credential helpers and set
+/// one asking this checkout's forgejo-token; none without a token. Readers: stage_check's mirror fetch
+/// and wave-roll's tag fetch.
+pub(crate) fn token_git_env(hosts: &[&str]) -> Vec<(String, String)> {
+    let home = fleet_base::var("HOME");
+    let token = crate::var_or(
+        "FORGEJO_TOKEN_FILE",
+        &format!("{home}/.config/forgejo/token"),
+    );
+    let has_token = std::fs::metadata(&token).is_ok_and(|m| m.len() > 0);
+    let Ok(local) = fleet_base::checkout::local() else {
+        return Vec::new();
+    };
+    if hosts.is_empty() || !has_token {
+        return Vec::new();
+    }
+    let bin = local
+        .join("bin/forgejo-token")
+        .to_string_lossy()
+        .replace('\'', "'\\''");
+    let helper = format!("!f() {{ [ \"$1\" = get ] || return 0; t=$(FORGEJO_TOKEN_RBW=false '{bin}') || return 1; printf 'username=token\\npassword=%s\\n' \"$t\"; }}; f");
+    let n: usize = fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let pairs = hosts.iter().flat_map(|h| {
+        let key = format!("credential.https://{h}.helper");
+        [(key.clone(), String::new()), (key, helper.clone())]
+    });
+    let mut env: Vec<(String, String)> = (n..)
+        .zip(pairs)
+        .flat_map(|(i, (k, v))| {
+            [
+                (format!("GIT_CONFIG_KEY_{i}"), k),
+                (format!("GIT_CONFIG_VALUE_{i}"), v),
+            ]
+        })
+        .collect();
+    env.push(("GIT_CONFIG_COUNT".into(), (n + env.len() / 2).to_string()));
+    env
 }
 
 /// A failed forge read: its why on stderr (newline-ended), its exit code.
@@ -140,6 +179,19 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
                 },
             )
         }
+        "ref-forge" => {
+            need(verb, rest, 2)?;
+            let repo = remote::ref_forge(
+                &rest[0],
+                &rest[1],
+                &Hosts::from_env(),
+                &state(),
+                &crate::map_path(),
+            )
+            .map_err(|why| why as i32)?;
+            println!("{repo}");
+            Ok(0)
+        }
         "marked" => one().map(|()| ok(remote::marked(&rest[0]))),
         "canonical" => one().map(|()| ok(remote::canonical(&rest[0], &state()))),
         "repo-name" => {
@@ -157,27 +209,8 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
             println!("{}", remote::failover_file(&rest[0], &state()).display());
             Ok(0)
         }
-        _ => store_verb(verb, rest),
+        _ => api_verb(verb, rest),
     }
-}
-
-/// A verb that reads a PR-store key off the project map MAP (its first argument); any other goes
-/// to [`api_verb`].
-fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
-    if verb != "checkout-key" {
-        return api_verb(verb, rest);
-    }
-    need(verb, rest, 2)?;
-    let (map, arg) = (Path::new(&rest[0]), &rest[1]);
-    let hosts = Hosts::from_env();
-    let found = remote::checkout_store_key(arg, &hosts, &remote::state_dir(), map);
-    Ok(match found {
-        Some(k) => {
-            println!("{k}");
-            0
-        }
-        None => 1,
-    })
 }
 
 /// A verb that calls the API for `REPO` (its first argument); any other is a usage error.

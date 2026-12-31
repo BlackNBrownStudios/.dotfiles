@@ -129,8 +129,10 @@ impl Agent {
 pub(crate) fn enabled_check(name: &str) -> Result<(), Exit> {
     let conf = Confs::from_env().path(name);
     use agent_core::settings::{checkout, Paths, Settings};
-    let paths = Paths::from_env(&checkout(&crate::front::local().unwrap_or_default()));
-    let s = Settings::load(paths.clone()).unwrap_or_else(|_| Settings::empty(paths));
+    let paths = Paths::from_env(&checkout(
+        &fleet_base::checkout::local().unwrap_or_default(),
+    ));
+    let s = Settings::load_or_empty(paths);
     let on = s.runner_enabled(name, &conf);
     let why = match on.as_str() {
         "no" => format!("{name} is off (runner.{name}.ENABLED=no); not calling. agentctl enable {name} turns it on"),
@@ -138,7 +140,7 @@ pub(crate) fn enabled_check(name: &str) -> Result<(), Exit> {
         _ => return Ok(()),
     };
     eprintln!("agentctl-run: {why}");
-    Err(Exit(crate::EX_TEMPFAIL, String::new()))
+    Err(Exit(fleet_base::EX_TEMPFAIL, String::new()))
 }
 
 impl Agent {
@@ -224,7 +226,7 @@ impl Agent {
         ] {
             std::env::set_var(k, v);
         }
-        let otel = crate::var("OTEL_RESOURCE_ATTRIBUTES");
+        let otel = fleet_base::var("OTEL_RESOURCE_ATTRIBUTES");
         if !otel.is_empty() {
             let a = crate::core_cli::telemetry::set_attr(&otel, "agentctl.runner", &self.name);
             std::env::set_var("OTEL_RESOURCE_ATTRIBUTES", a);

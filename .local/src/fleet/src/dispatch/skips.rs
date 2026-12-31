@@ -5,8 +5,8 @@
 
 use super::op::Ops;
 use super::sys::TOOL;
-use crate::call::{say, Call};
 use agent_core::files::{flock_within, Mode};
+use fleet_base::call::{say, Call};
 use std::fs::{self, File, OpenOptions};
 use std::path::Path;
 
@@ -76,13 +76,16 @@ fn put(path: &Path, slug: &str, gate: Option<&str>, now: i64) {
         return;
     };
     let text = fs::read_to_string(path).unwrap_or_default();
-    let _ = agent_core::files::replace(path, kept(&text, slug, gate, now));
+    agent_core::files::report_write(
+        path,
+        agent_core::files::replace(path, kept(&text, slug, gate, now)),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_put_drops_the_slugs_old_stamp_and_any_a_month_old() {

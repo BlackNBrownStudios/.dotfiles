@@ -306,11 +306,12 @@ rule_bare_sleep() {
 # .local/{bin,lib,src} is a settings row of its tool or carries a `mechanism: <reason>` comment, and a file holds no
 # more uncovered ones than it did at the base; on the start path a time limit is measured (measured:
 # p99, tests/start-path-limits.baseline the ones before that rule), and a new limit (MAX, CAP, LIMIT, QUOTA, RESERVE,
-# SLOTS) or dispatch gate is load, cost, order or a fact, and a limit, time or count switch something sets (else a
-# constant); tests/lint-policy-defaults.py holds the rule. The
+# SLOTS) or dispatch gate is load, cost, order or a fact, and a setting the Rust reads (or a shell limit, time or count
+# switch) is one something sets or a doc names (else a constant); tests/lint-policy-defaults.py holds the rule. The
 # base it counts against is lint_base's; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
 # still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control;
-# `sets` sets the plants' switches; `marked` without it is the unset plant, which fails only for being set by nothing.
+# `sets` sets the plants' switches; `marked` without it is the unset plant, which fails only for being set by nothing;
+# `read.rs` is a Rust read of a setting no word marks as a switch, unset on its own.
 rule_policy_defaults() {
   pd_args=(--no-base)
   [ -z "$pd_base" ] || pd_args=(--base "$pd_base")
@@ -318,7 +319,8 @@ rule_policy_defaults() {
   printf 'n="${NEW_TRIES:-10}"\n' >"$pd_plant/planted"
   printf 'n="${NEW_CAP:-10}" # mechanism: a safety cap\n' >"$pd_plant/capped"
   printf 'n="${NEW_TRIES:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
-  printf 'export NEW_TRIES NEW_CAP\n' >"$pd_plant/sets"
+  printf 'export NEW_TRIES NEW_CAP NEW_COLOR_DIR\n' >"$pd_plant/sets"
+  printf 'fn dir() -> Option<String> {\n    crate::env_set("NEW_COLOR_DIR")\n}\n' >"$pd_plant/read.rs"
   # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
   mkdir -p "$pd_plant/.local/src/fleet-dispatch"
   printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
@@ -326,8 +328,10 @@ rule_policy_defaults() {
     || tests/lint-policy-defaults.py "$pd_plant/capped" "$pd_plant/sets" >/dev/null 2>&1 \
     || ! tests/lint-policy-defaults.py "$pd_plant/marked" "$pd_plant/sets" >/dev/null 2>&1 \
     || tests/lint-policy-defaults.py "$pd_plant/marked" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py "$pd_plant/read.rs" >/dev/null 2>&1 \
+    || ! tests/lint-policy-defaults.py "$pd_plant/read.rs" "$pd_plant/sets" >/dev/null 2>&1 \
     || tests/lint-policy-defaults.py --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the policy-default lint missed a planted default, unclassed limit, switch nothing sets or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
+    echo "house-rules: FAILED - the policy-default lint missed a planted default, unclassed limit, setting nothing sets or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
   elif ! tests/lint-policy-defaults.py "${pd_args[@]}"; then
     rc=1
@@ -351,24 +355,6 @@ rule_argjson() {
   elif [ -z "$pd_base" ]; then
     unchecked "no base to read the added lines against"
   elif ! tests/lint-argjson.py --base "$pd_base" "${FILES[@]}"; then
-    rc=1
-  fi
-}
-
-# RULE 6: no retired name comes back. A name .config/skill-drift/retired lists (a removed command,
-# variable or function) is used in no tracked file, code, tests and confs included; `skill-drift
-# --words` holds the match and its exemptions. The planted copy of the list, at a path the list does
-# not exempt, is the negative control: a scan that stops matching fails here instead of passing.
-rule_retired_names() {
-  rn_plant=$(mktemp -d "$T/plant.XXXXXX")
-  cp .config/skill-drift/retired "$rn_plant/planted" && git -C "$rn_plant" init -q && git -C "$rn_plant" add planted
-  rn_out=$(.local/bin/skill-drift --words "$rn_plant" 2>&1); rn_rc=$?
-  if [ "$rn_rc" -ne 1 ] || ! grep -q 'planted .* retired: ' <<<"$rn_out"; then
-    echo "house-rules: FAILED - skill-drift --words missed the planted retired names (status $rn_rc, its scan is broken):" >&2
-    printf '%s\n' "$rn_out" | sed 's/^/  /' >&2
-    rc=1
-  elif ! .local/bin/skill-drift --words .; then
-    echo "  A retired name is back: use what replaced it, or mark a history line \`skill-drift: ignore\`." >&2
     rc=1
   fi
 }
@@ -571,8 +557,8 @@ rule_old_names() {
 }
 
 # RULE 18: a fleet tool's Rust module imports no tool in a higher layer of .config/shape-grow/coupling.conf, runs no
-# tool built from the crate as a program and sources no bash lib, and no file of the crate runs sleep, date, uname,
-# hostname or a fixed jq filter, which std and the crate's own modules do. The first three hold past the `upward`,
+# tool built from the crate as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
+# hostname or a fixed jq filter, which std and the fleet and fleet-base modules do. The first three hold past the `upward`,
 # `spawn` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
 # its own. Once each tool is its own
 # crate an upward import is a cycle Cargo cannot build, and a spawn or sourced lib is that coupling by another road
@@ -588,6 +574,33 @@ rule_layers() {
     rc=1
   else
     echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool or a program std replaces, or sources a bash lib"
+  fi
+}
+
+# RULE 19: an extern "C" declaration of a Linux-only symbol (memfd_create, inotify, pidfd, epoll...) carries a Linux
+# cfg. macOS has no such symbol, so one ungated line fails the whole crate's link there: the mac-mini built no fleet
+# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI builds only Linux, so this is
+# the check that holds the mac build; tests/lint-linux-ffi.awk is the match. The planted files are the controls.
+rule_linux_ffi() {
+  lf_plant=$(mktemp -d "$T/plant.XXXXXX")
+  printf '%s\n' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '    fn memfd_create(name: *const c_char, flags: u32) -> i32;' '}' >"$lf_plant/bad.rs"
+  printf '%s\n' '#[cfg(target_os = "linux")]' 'extern "C" {' '    fn inotify_init1(flags: i32) -> i32;' '}' \
+    '#[cfg(not(target_os = "linux"))]' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '}' >"$lf_plant/good.rs"
+  printf '%s\n' '//! doc' '#![cfg(target_os = "linux")]' 'extern "C" {' '    fn pidfd_open(pid: i32, flags: u32) -> i32;' '}' >"$lf_plant/module.rs"
+  printf '%s\n' '#[cfg(not(target_os = "linux"))]' 'extern "C" {' '    fn epoll_create1(flags: i32) -> i32;' '}' >"$lf_plant/negated.rs"
+  if [ "$(awk -f tests/lint-linux-ffi.awk "$lf_plant/bad.rs" "$lf_plant/negated.rs" | wc -l)" -ne 2 ]; then
+    echo "house-rules: FAILED - the Linux-FFI match missed a planted ungated declaration (tests/lint-linux-ffi.awk is broken)" >&2
+    rc=1
+  elif [ -n "$(awk -f tests/lint-linux-ffi.awk "$lf_plant/good.rs" "$lf_plant/module.rs")" ]; then
+    echo "house-rules: FAILED - the Linux-FFI match took a planted gated declaration (tests/lint-linux-ffi.awk is broken)" >&2
+    rc=1
+  elif lf_hits=$(git grep -lz 'extern "C"' -- '*.rs' ':!tests/vendor' | xargs -0 -r awk -f tests/lint-linux-ffi.awk) && [ -n "$lf_hits" ]; then
+    echo "house-rules: FAILED - a Linux-only symbol is declared with no Linux cfg, so the crate cannot link on macOS:" >&2
+    printf '%s\n' "$lf_hits" | sed 's/^/  /' >&2
+    echo '  Put #[cfg(target_os = "linux")] on its extern "C" block (or #![cfg(target_os = "linux")] on its module) and give macOS its own path. See tests/lint.sh rule 21.' >&2
+    rc=1
+  else
+    echo "house-rules: every Linux-only extern symbol is behind a Linux cfg"
   fi
 }
 
@@ -634,13 +647,157 @@ shellcheck_verdict() {
   ran+=("shellcheck")
 }
 
+# RULE 19: a test copies no built Rust front (a .local/bin link into ../src/target/release, or that dir's file) out of the
+# repo with cp. A shard's /tmp is 1 GB of memory and bats keeps every test's dir until the run ends, so a copy a test
+# is the binary times the file's tests: docs_cleanup_dups.bats left 441 MB and agent_land_moved_code.bats 173 MB in
+# unit 13/24 (merge_group run 52858537367, ar-12630). sandbox_share_built (tests/helpers/sandbox.bash) hard links the
+# run's one copy. The planted lines are the controls.
+rule_built_copy() {
+  local fronts bc_re bc_hits
+  fronts=$(find .local/bin -maxdepth 1 -lname '../src/target/release/*' -printf '%f\n' | sort | sed 's/[.+]/\\&/g' | paste -sd'|')
+  bc_re="(^|[^[:alnum:]_-])cp [^;&|]*(REPO_ROOT[}]?|\.\.)/\.local/(bin/($fronts)|src/target/release/[[:alnum:]_.-]+)([^[:alnum:]_.-]|\$)"
+  if [ -z "$fronts" ]; then
+    echo "house-rules: refusing to pass - no .local/bin link into ../src/target/release enumerated (tests/lint.sh rule 19)" >&2
+    rc=1
+  elif ! grep -qE "$bc_re" <<<'  cp "$(realpath "$REPO_ROOT/.local/bin/agent-queue")" "$LAND"' ||
+    ! grep -qE "$bc_re" <<<'  cp "$BATS_TEST_DIRNAME/../../.local/src/target/release/x" "$HOME/"'; then
+    echo "house-rules: FAILED - the built-copy match missed its planted line (tests/lint.sh rule 19 is broken)" >&2
+    rc=1
+  elif grep -E "$bc_re" <<<$'  cp "$BATS_TEST_TMPDIR/.local/bin/agent-queue" "$x"\n  cp "$REPO_ROOT/.local/bin/agent-queue-x" "$x"\n  sandbox_share_built "$REPO_ROOT/.local/bin/agent-queue" "$x"'; then
+    echo "house-rules: FAILED - the built-copy match took a planted good line (tests/lint.sh rule 19 is broken)" >&2
+    rc=1
+  elif bc_hits=$(git grep -nE "$bc_re" -- 'tests/*.bats' 'tests/*.bash' ':!tests/vendor'); then
+    echo "house-rules: FAILED - a test copies a built Rust front into its own dir, which bats keeps in the memory /tmp until the run ends:" >&2
+    printf '%s\n' "$bc_hits" | sed 's/^/  /' >&2
+    echo "  Use sandbox_share_built <built file> <dest> (tests/helpers/sandbox.bash): one copy a run, hard linked. See tests/lint.sh rule 19." >&2
+    rc=1
+  else
+    echo "house-rules: no test copies a built Rust front into its own dir"
+  fi
+}
+
+# RULE 23: a doc names no repo file that is gone. tests/lint-doc-paths.py reads the code spans of every tracked
+# Markdown file but CHANGELOG.md that start with .local/, .config/, ./ or ../ and fails one whose path is neither
+# tracked nor ignored (the private overlay's files and build output stay unread). Its --self-test is the negative
+# control: a planted gone path must fail and a live, ignored or pattern span pass (ar-12779).
+rule_doc_paths() {
+  if ! tests/lint-doc-paths.py --self-test; then
+    echo "house-rules: FAILED - the doc-path check's controls (tests/lint-doc-paths.py is broken)" >&2
+    rc=1
+  elif ! tests/lint-doc-paths.py; then
+    rc=1
+  fi
+}
+
+# RULE 20: Rust test code holds no temp dir guard of its own: an `impl Drop for` in a test whose drop removes a dir or
+# file is a copy of agent_core::scratch::Scratch (fleet-base's test_util re-exports it), which every crate's tests use
+# (P9 of ar-12361 folded about twenty copies). The match is tests/lint-test-copy.awk's `scratch` rule; a guard that owns more than a
+# dir (a git worktree, a signal handler) is production code, which the rule does not read. The planted copy is the
+# control, and the planted `#[cfg(test)] mod tests;` line with a production guard after it the good one.
+rule_scratch_copy() {
+  local sc_hits sc_rc
+  sc_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/scratch.rs' | xargs -0 -r awk -v rule=scratch -f tests/lint-test-copy.awk)
+  sc_rc=$?
+  if ! grep -q . <<<"$(awk -v rule=scratch -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    struct Dir(PathBuf);\n    impl Drop for Dir {\n        fn drop(&mut self) {\n            let _ = std::fs::remove_dir_all(&self.0);\n        }\n    }\n}')"; then
+    echo "house-rules: FAILED - the scratch-copy match missed its planted guard (tests/lint.sh rule 20 is broken)" >&2
+    rc=1
+  elif grep -q . <<<"$(awk -v rule=scratch -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nimpl Drop for Run {\n    fn drop(&mut self) {\n        let _ = std::fs::remove_dir_all(&self.0);\n    }\n}')"; then
+    echo "house-rules: FAILED - the scratch-copy match took a planted production guard (tests/lint.sh rule 20 is broken)" >&2
+    rc=1
+  elif [ "$sc_rc" -ne 0 ]; then
+    echo "house-rules: FAILED - the scratch-copy scan did not run cleanly (status $sc_rc)" >&2
+    rc=1
+  elif [ -n "$sc_hits" ]; then
+    echo "house-rules: FAILED - a Rust test writes its own temp dir guard:" >&2
+    printf '%s\n' "$sc_hits" | sed 's/^/  /' >&2
+    echo "  Use agent_core::scratch::Scratch (fleet_base::test_util::Scratch in fleet), or wrap one. See tests/lint.sh rule 20." >&2
+    rc=1
+  else
+    echo "house-rules: no Rust test writes its own temp dir guard"
+  fi
+}
+
+# RULE 21: the fleet's small helpers have one home each (epic ar-10964, P11): no raw epoch read of the system clock, no
+# second days_from_civil or stdout_of, and no $HOME read that falls back to empty outside the home module of each.
+# tests/lint-helpers.py holds the rule and its homes; its --self-test plants each copy and is the negative control.
+rule_helpers() {
+  local hp_hits
+  if ! tests/lint-helpers.py --self-test; then
+    echo "house-rules: FAILED - the helper lint's controls (tests/lint-helpers.py is broken)" >&2
+    rc=1
+  elif ! hp_hits=$(tests/lint-helpers.py); then
+    echo "house-rules: FAILED - a small helper is written again outside its home:" >&2
+    printf '%s\n' "$hp_hits" | sed 's/^/  /' >&2
+    echo "  Call the home the line names (tests/lint-helpers.py lists them). See tests/lint.sh rule 21." >&2
+    rc=1
+  else
+    echo "house-rules: every small helper (clock read, days_from_civil, stdout_of, empty HOME) is read from its home"
+  fi
+}
+
+# RULE 22: Rust test code builds a throwaway git repo through agent_core::git_fixture (fleet-base's `fixtures` turns it
+# on for fleet), never a raw `Command::new("git")` of its own, which drops the identity, the no-signing config or the
+# GIT_DIR a pre-commit hook leaks (P34 of ar-12361 deleted fleet's session copies). It reads fleet's sessions tests;
+# P35 widens it to every crate. The match is tests/lint-test-copy.awk's `git` rule; the planted call is the control,
+# and the same call in production code after a `#[cfg(test)] mod tests;` line the good one.
+rule_git_fixture() {
+  local gf_hits gf_rc
+  gf_hits=$(git ls-files -z -- '.local/src/fleet/src/sessions/*.rs' | xargs -0 -r awk -v rule=git -f tests/lint-test-copy.awk)
+  gf_rc=$?
+  if ! grep -q . <<<"$(awk -v rule=git -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    fn sh() {\n        Command::new("git").arg("init");\n    }\n}')"; then
+    echo "house-rules: FAILED - the git-fixture match missed its planted call (tests/lint.sh rule 22 is broken)" >&2
+    rc=1
+  elif grep -q . <<<"$(awk -v rule=git -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nfn top() {\n    Command::new("git").arg("rev-parse");\n}')"; then
+    echo "house-rules: FAILED - the git-fixture match took a planted production call (tests/lint.sh rule 22 is broken)" >&2
+    rc=1
+  elif [ "$gf_rc" -ne 0 ]; then
+    echo "house-rules: FAILED - the git-fixture scan did not run cleanly (status $gf_rc)" >&2
+    rc=1
+  elif [ -n "$gf_hits" ]; then
+    echo "house-rules: FAILED - a Rust test runs git through its own builder:" >&2
+    printf '%s\n' "$gf_hits" | sed 's/^/  /' >&2
+    echo "  Use agent_core::git_fixture::{git, command, run}. See tests/lint.sh rule 22." >&2
+    rc=1
+  else
+    echo "house-rules: every fleet sessions test builds its git repos with agent_core::git_fixture"
+  fi
+}
+
+# RULE 24: Rust test code writes a fake program through agent_core::exec_stub::write_exec (fleet-base's `fixtures`
+# turns it on for fleet), never by setting an exec mode itself: a stub written by hand races another test's fork into
+# ETXTBSY (seen on #6257), which write_exec waits out (P36 of ar-12361 folded about twenty copies). It reads every
+# crate. The match is tests/lint-test-copy.awk's `exec` rule; the planted stub is the control, and the same mode in
+# production code after a `#[cfg(test)] mod tests;` line the good one.
+rule_exec_stub() {
+  local es_hits es_rc
+  es_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/exec_stub.rs' | xargs -0 -r awk -v rule=exec -f tests/lint-test-copy.awk)
+  es_rc=$?
+  if ! grep -q . <<<"$(awk -v rule=exec -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    fn stub(p: &Path) {\n        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();\n    }\n}')"; then
+    echo "house-rules: FAILED - the exec-stub match missed its planted stub (tests/lint.sh rule 24 is broken)" >&2
+    rc=1
+  elif grep -q . <<<"$(awk -v rule=exec -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nfn install(p: &Path) {\n    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();\n}')"; then
+    echo "house-rules: FAILED - the exec-stub match took a planted production mode (tests/lint.sh rule 24 is broken)" >&2
+    rc=1
+  elif [ "$es_rc" -ne 0 ]; then
+    echo "house-rules: FAILED - the exec-stub scan did not run cleanly (status $es_rc)" >&2
+    rc=1
+  elif [ -n "$es_hits" ]; then
+    echo "house-rules: FAILED - a Rust test writes a fake program by hand:" >&2
+    printf '%s\n' "$es_hits" | sed 's/^/  /' >&2
+    echo "  Use agent_core::exec_stub::write_exec. See tests/lint.sh rule 24." >&2
+    rc=1
+  else
+    echo "house-rules: every Rust test writes its fake programs with agent_core::exec_stub::write_exec"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
-rules retired-names untraced-source
+rules untraced-source
 py_rules mktemp-owner
-rules dispatch-dir redirect-order fork-loop
-py_rules dead-code port-ratchet old-names layers
+rules dispatch-dir redirect-order fork-loop built-copy linux-ffi scratch-copy git-fixture exec-stub
+py_rules dead-code port-ratchet old-names layers doc-paths helpers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

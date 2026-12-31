@@ -24,7 +24,7 @@ fn read_sessions_now_fills_everything_the_tab_draws() {
 #[test]
 fn o_on_the_queue_tab_opens_the_agents_overview_through_the_shared_grafana_path() {
     // `o` is not a Queue key (queuetab::key passes it), so the app-wide `o` handles it;
-    // Queue was the only tab with trends in Grafana and no dashboard named.
+    // Queue has trends in Grafana and no dashboard named.
     assert_eq!(Tab::Flow.dashboard(), Some("kb-agents-overview"));
     let mut a = app(Tab::Flow);
     assert_eq!(
@@ -106,7 +106,7 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
         &Default::default(),
     ))));
     // The six states on one row, the links on theirs. An amber verdict line heads nothing
-    // (ar-10157): it is said under the links, and the first state opens.
+    // it is said under the links, and the first state opens.
     let top = |a: &mut App| {
         a.page_lines(180)
             .iter()
@@ -966,12 +966,9 @@ fn hub_cards_is_the_widget_document_over_every_card_in_order() {
         .iter()
         .map(|s| s["id"].as_str().unwrap().to_string())
         .collect();
-    let mut want: Vec<_> = ["needs", "red"].map(String::from).to_vec();
-    want.extend(
-        hub_core::cards::grid(&Default::default())
-            .iter()
-            .map(|c| c.tab.to_string()),
-    );
+    // Every card but the Bar composite, which agent-web alone serves.
+    let mut want = hub_core::cards::ORDER.to_vec();
+    want.retain(|c| *c != "bar");
     assert_eq!(ids, want);
     // The queue read is in the document with the Queue card's unit.
     let queue = v["sections"]

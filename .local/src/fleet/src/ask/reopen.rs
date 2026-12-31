@@ -244,7 +244,7 @@ enum Item {
 fn item_field(env: &Env, slug: &str, key: &str) -> String {
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let r = sys::run(&sys::with(q, &["show", slug, "--json"]), &Opt::quiet());
-    crate::json::parse(&r.out)
+    fleet_base::json::parse(&r.out)
         .and_then(|v| v.at(key).as_str().map(str::to_string))
         .unwrap_or_default()
 }
@@ -260,7 +260,7 @@ fn asker_row(env: &Env, ask: &Ask) -> Option<String> {
     }
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let r = sys::run(&sys::with(q, &["show", task, "--json"]), &Opt::quiet());
-    let Some(v) = crate::json::parse(&r.out).filter(|_| r.ok()) else {
+    let Some(v) = fleet_base::json::parse(&r.out).filter(|_| r.ok()) else {
         let is_row = row_named(&project_codes(), task).as_deref() == Some(task);
         return is_row.then(|| format!("{}:{task}", board_of_row(ask, task)));
     };
@@ -544,12 +544,22 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed>
     if item.is_empty() {
         return Err(Missed::Ended);
     }
+    queue_for_fresh(env, id, sid, &item)
+}
+
+/// A session that did not reopen: its item queued again, classed `blocked`, for a fresh session to take.
+fn queue_for_fresh(env: &Env, id: &str, sid: &str, item: &str) -> Result<Option<String>, Missed> {
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let o = Opt {
         mute: true,
         ..Opt::default()
     };
-    if sys::run(&sys::with(q, &["move", &item, "queued"]), &o).ok() {
+    if sys::run(
+        &sys::with(q, &["move", item, "queued", "--cause", "blocked"]),
+        &o,
+    )
+    .ok()
+    {
         eprintln!("{id}: session {sid} did not reopen; its queue item {item} is queued for a fresh session");
         return Ok(None);
     }
@@ -572,7 +582,7 @@ mod tests {
     /// free and a fill promoted it as a second item beside it, which tripped queue-held.
     #[test]
     fn the_answers_item_takes_its_askers_row_and_a_closed_or_rowless_asker_gives_none() {
-        use crate::test_util::{logging_stub, stub_last_call, Scratch};
+        use fleet_base::test_util::{logging_stub, stub_last_call, Scratch};
         let last = |task: &str, shown: &str| {
             let s = Scratch::new("askrow");
             let queue = logging_stub(&s.0, 0, shown);

@@ -55,7 +55,12 @@ fn row(r: &Row, today: &str) -> ViewRow {
     let at = super::at(r).unwrap_or("");
     ViewRow::of(vec![
         Cell::tone(r.r#type.as_deref().unwrap_or(""), Tone::Dim),
-        Cell::new(&r.title.full().replace(['\t', '\n'], " ")),
+        Cell {
+            href: r
+                .task_key()
+                .map(|k| crate::links::Link::to(crate::links::Kind::Row, k).href()),
+            ..Cell::new(&r.title.full().replace(['\t', '\n'], " "))
+        },
         Cell::new(r.project.as_deref().unwrap_or("")),
         pr(r),
         state(r),
@@ -155,6 +160,11 @@ mod tests {
         assert_eq!((cell(0, 4), cell(1, 4)), ("failed", "done"), "failed leads");
         assert_eq!(t.rows[0].cells[4].tone, Tone::Bad);
         assert!(cell(0, 3).ends_with("#7"), "{}", cell(0, 3));
+        assert_eq!(
+            t.rows[0].cells[1].href.as_deref(),
+            Some("#projects/rows/bad"),
+            "the title opens the task's page, by its item's slug when it works no row"
+        );
         assert!(cell(0, 7).starts_with("11-08 "), "{}", cell(0, 7));
         assert!(
             !cell(1, 7).contains('-'),

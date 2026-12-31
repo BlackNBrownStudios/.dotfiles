@@ -122,7 +122,7 @@ pub fn verb(args: &[String]) -> i32 {
             crate::proof::outcome(&env, &env.name, verdict, &words, &[]);
         }
         if verdict == "FAILED" {
-            crate::call::say("agent-queue", &words);
+            fleet_base::call::say("agent-queue", &words);
             return 1;
         }
         println!("{words}");
@@ -133,7 +133,7 @@ pub fn verb(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn aged(p: &Path, days: u64) {
         let t = SystemTime::now() - Duration::from_secs(days * 86_400);

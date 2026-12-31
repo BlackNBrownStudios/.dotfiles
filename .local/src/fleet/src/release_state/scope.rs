@@ -2,7 +2,7 @@
 //! `project_map::Registry` answers itself (`field`, `repo_name`): its checkout (`agent-core project repo-path`),
 //! and the tags it owns (`project_tag_scope`); and the release-cut lane's registry.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 use project_map::Registry;
 
 /// The registry at `project_map::map_path()` (`$PROJECT_MAP_FILE`), an empty one when it is
@@ -13,11 +13,28 @@ pub fn registry() -> Registry {
         .expect("an empty registry parses")
 }
 
+/// The registry for a pass that acts (release-cut, wave-roll), or why it cannot be read: absent or
+/// not valid JSON at `map_path()`. Each caller stops on the Err and publishes it as its own STALLED.
+/// Read as empty, every project looked unmapped: release-cut failed each one as "no GitHub origin"
+/// and wave-roll backfilled a sheet off a registry with no parents (2026-12-31, ar-11373).
+pub fn registry_required() -> Result<Registry, String> {
+    let path = project_map::map_path();
+    Registry::from_path(&path).ok_or_else(|| {
+        format!(
+            "the project registry {} is absent or not valid JSON; nothing done",
+            path.display()
+        )
+    })
+}
+
 /// The release-cut lane's registry: `$RELEASE_CUT_CONF`, else `~/.config/release-cut/projects.json`.
 pub fn cut_conf() -> String {
-    match crate::var("RELEASE_CUT_CONF") {
+    match fleet_base::var("RELEASE_CUT_CONF") {
         c if !c.is_empty() => c,
-        _ => format!("{}/.config/release-cut/projects.json", crate::var("HOME")),
+        _ => format!(
+            "{}/.config/release-cut/projects.json",
+            fleet_base::var("HOME")
+        ),
     }
 }
 
@@ -32,7 +49,7 @@ pub fn cut_state() -> std::path::PathBuf {
 pub fn cut_rows() -> Value {
     std::fs::read_to_string(cut_conf())
         .ok()
-        .and_then(|t| crate::json::parse(&t))
+        .and_then(|t| fleet_base::json::parse(&t))
         .unwrap_or(Value::Null)
 }
 

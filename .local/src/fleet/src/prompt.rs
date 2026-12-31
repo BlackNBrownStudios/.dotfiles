@@ -67,7 +67,7 @@ fn expand_at(file: &Path, depth: usize) -> Result<Vec<u8>, String> {
 pub fn blob_sha(bytes: &[u8]) -> String {
     let mut b = format!("blob {}\0", bytes.len()).into_bytes();
     b.extend_from_slice(bytes);
-    crate::sha1::hex(&b)
+    fleet_base::sha1::hex(&b)
 }
 
 /// The prompt version of `file`: the blob hash of its expanded text.
@@ -192,7 +192,7 @@ pub fn values(input: &[u8]) -> Vec<(&str, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn fill(file: &Path, vals: &[(&str, &str)]) -> Result<String, String> {
         render(file, |n| {

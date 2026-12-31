@@ -30,6 +30,29 @@ pub struct Post<'a> {
     pub question: &'a str,
 }
 
+impl<'a> Post<'a> {
+    /// A post to this ask root and project map, every other field empty: each caller fills in its own
+    /// with `..Post::to(root, map)`, so no caller spells out the fields it leaves unset.
+    pub fn to(root: &'a Path, map: &'a Path) -> Self {
+        Post {
+            root,
+            map,
+            project: "",
+            profile: "",
+            kind: "",
+            options: "",
+            recommend: "",
+            why: "",
+            context: "",
+            resume: "",
+            task: "",
+            blocker: "",
+            agent: "",
+            question: "",
+        }
+    }
+}
+
 /// The ask tool's side.
 pub struct AskTool {
     /// Ok when the human typed `quote` in this attended session since `since` (epoch seconds), else

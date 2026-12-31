@@ -124,6 +124,7 @@ planned upgrade (a systemd user timer, or the Phase-2 daemon).
   Every start/stop/pause/resume/lap/switch is recorded, so any future stat is a fold over
   this log with no migration.
 - `~/.local/state/timebox/state.json` - the live snapshot (a rebuildable cache).
+  A snapshot that does not parse is moved to `state.json.corrupt-<stamp>` beside it, and the run says so (a WARN in `timebox.log` and a desktop notification) and starts with no timers; recover a timer from that file or the event log.
 - `~/.local/state/timebox/timebox.log` - diagnostics.
 
 ## Config

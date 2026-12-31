@@ -4,8 +4,8 @@
 //! overlay, so every setting is an environment variable with the mechanism default it had in the entry.
 
 use crate::ask::sys::{self, Opt};
-use crate::call::say;
-use crate::clock;
+use fleet_base::call::say;
+use fleet_base::clock;
 use std::path::Path;
 
 use super::sys::TOOL;
@@ -22,7 +22,7 @@ pub(super) fn setting(k: &str, fallback: impl FnOnce() -> String) -> String {
 
 pub(super) fn state_dir() -> String {
     setting("FLEET_DISPATCH_STATE", || {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         format!("{home}/.local/state/agentctl/dispatch")
     })
 }
@@ -67,6 +67,7 @@ pub fn workflow_scope_held() -> bool {
     if let Some(dir) = Path::new(&file).parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // lossy: a kept answer; a lost one only asks gh again on the next call
     let _ = std::fs::write(&file, format!("{at} {}\n", if held { "yes" } else { "no" }));
     held
 }
@@ -90,7 +91,7 @@ fn scopes_hold_workflow(out: &str) -> bool {
 /// token holds the workflow scope. probe_hosts and start --host ask it on each worker, so a worker
 /// takes an item on the harness it has, and a sandboxed start only where srt is.
 pub fn kit(_: &[String]) -> i32 {
-    let local = match crate::front::local() {
+    let local = match fleet_base::checkout::local() {
         Ok(l) => l,
         Err(e) => {
             say(TOOL, &e);
@@ -114,7 +115,7 @@ pub fn kit(_: &[String]) -> i32 {
         }
     }
     let lazer_key = setting("CLAUDE_LAZER_KEY", || {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         format!("{home}/.local/state/claude-lazer/key")
     });
     if on_path("claude-lazer") && std::fs::File::open(lazer_key).is_ok() {
@@ -126,7 +127,7 @@ pub fn kit(_: &[String]) -> i32 {
     if workflow_scope_held() {
         kit.push("ghwf");
     }
-    crate::call::emit(kit.join(" "));
+    fleet_base::call::emit(kit.join(" "));
     0
 }
 

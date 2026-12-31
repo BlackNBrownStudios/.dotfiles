@@ -7,10 +7,10 @@
 //! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
 use crate::queue::moveverbs::Ends;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -96,7 +96,7 @@ impl EndPaths {
             run_types: run_types(),
             claude_projects: or_home("DISPATCH_CLAUDE_PROJECTS", ".claude*/projects"),
             codex_sessions: or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"),
-            codex_jq: or_home("DISPATCH_CODEX_ROLLOUT_JQ", ".local/lib/codex-rollout.jq"),
+            codex_jq: under_home(".local/lib/codex-rollout.jq"),
             oc_db: or_home("DISPATCH_OPENCODE_DB", ".local/share/opencode/opencode.db"),
             oc_jq: or_home(
                 "DISPATCH_OPENCODE_SESSION_JQ",
@@ -126,7 +126,7 @@ pub fn agy_runs() -> String {
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (fleet-dispatch sets the same).
 pub fn run_types() -> String {
     crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("../.config/fleet-dispatch/run-types.json"))
             .unwrap_or_default()
             .display()
@@ -136,18 +136,13 @@ pub fn run_types() -> String {
 
 /// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
 pub(crate) fn end_lists() -> Result<Ends, String> {
-    let p = crate::front::local()?.join("lib/end-reasons.conf");
+    let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
     std::fs::read_to_string(&p)
         .map(|t| Ends::parse(&t))
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
 pub use agent_core::store::dispatch_dir as dir;
-
-/// TRAINEE_DIR: each trainee run's patch and base.
-pub fn trainee_dir() -> String {
-    format!("{}/trainee", state())
-}
 
 /// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
 pub fn lane_cache() -> String {
@@ -333,9 +328,9 @@ pub fn map_path() -> PathBuf {
 }
 
 /// The project map (project-map.json), null when unreadable.
-pub(crate) fn project_map() -> crate::json::Value {
+pub(crate) fn project_map() -> fleet_base::json::Value {
     let text = std::fs::read_to_string(map_path()).unwrap_or_default();
-    crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+    fleet_base::json::parse(&text).unwrap_or(fleet_base::json::Value::Null)
 }
 
 /// The project's checkout (`agent-core project repo-path`), None when the map names none.
@@ -400,7 +395,7 @@ mod tests {
 
     #[test]
     fn a_start_path_is_the_environment_else_its_default() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("LANE_CACHE", "/c/lanes")
             .env("ITEM_SKIPS", "")
             .env("FLEET_DISPATCH_STATE", "/st")

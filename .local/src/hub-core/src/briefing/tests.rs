@@ -570,6 +570,33 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     assert!(b.markdown().contains("## Decisions\n\n- nothing\n"));
 }
 
+/// A cut is a decision (ar-12410), but Take all picks skips it, so its line says to answer it
+/// by name; an approval says so too, and a plain pick still reads Take.
+#[test]
+fn a_decision_take_all_skips_says_to_answer_it_by_name() {
+    let line = |rule: &str, kind: &str| {
+        let mut n = need(Kind::Ask, "cut001", "Cut the CI slots?");
+        n.ask = Some(crate::boards::Ask {
+            judge_rule: rule.into(),
+            kind: kind.into(),
+            ..levelled("fleet")
+        });
+        n.recommend = Some(Shown::note("yes"));
+        let d = decisions(&[n], NOW);
+        assert_eq!(d.len(), 2, "{d:?}");
+        let f = grader::grade(&["--channel", "ui", "--role", "next"], &d[0]);
+        assert!(f.is_empty(), "{}: {f:?}", d[0]);
+        d[0].clone()
+    };
+    let cut = line("takes-away", "question");
+    assert!(
+        cut.starts_with("Answer by name (yes picked): Cut the CI slots?"),
+        "{cut}"
+    );
+    assert!(line("gate", "approval").starts_with("Answer by name (yes picked):"));
+    assert!(line("fleet-scope", "question").starts_with("Take yes on:"));
+}
+
 #[test]
 fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
     let rows: Vec<Need> = (0..9)
@@ -1391,28 +1418,9 @@ fn briefing_detail_facts_are_ui_notes_and_the_document_keeps_its_layout() {
 }
 
 #[test]
-fn the_api_sends_the_areas_table_head_so_a_phone_draws_row_cards() {
-    let page = NightPage::from(Night::default());
-    let v = serde_json::to_value(&page).unwrap();
-    let roles: Vec<(String, String)> = v["table"]["columns"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| {
-            (
-                c["key"].as_str().unwrap().into(),
-                c["role"].as_str().unwrap().into(),
-            )
-        })
-        .collect();
-    let want = [
-        ("area", "lead"),
-        ("state", "status"),
-        ("what", "glance"),
-        ("fix", "glance"),
-        ("details", ""),
-    ];
-    assert_eq!(roles, want.map(|(k, r)| (k.to_string(), r.to_string())));
+fn the_api_sends_the_night_section_beside_the_nights_own_fields() {
+    let v = serde_json::to_value(NightPage::from(Night::default())).unwrap();
+    assert_eq!(v["page"][0]["id"], "night");
     assert!(
         v["rows"].is_array() && v["since_label"].is_object(),
         "the night's own fields stay at the top level"

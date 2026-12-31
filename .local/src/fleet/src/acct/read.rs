@@ -25,8 +25,8 @@
 //! none, makes the source unread, so it blocks instead of being paced on a guess. A window whose
 //! reset has passed reads as unused, with no reset until a rollout says when.
 
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -416,7 +416,7 @@ pub fn refused_since(dir: &Path, cache: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::time::Duration;
 
     const NOW: f64 = 1_800_000_000.0;
@@ -518,6 +518,19 @@ mod tests {
         let unspent = json::parse(r#"{"spend":null,"max_budget":5}"#).unwrap();
         assert_eq!(budget(&unspent, &Value::Null), None);
         assert_eq!(budget(&Value::Arr(vec![]), &Value::Null), None);
+    }
+
+    #[test]
+    fn a_codex_week_whose_reset_has_passed_reads_as_unused() {
+        let s = Scratch::new("acct-read-codex-reset");
+        log(
+            &s.0.join("2026/12/rollout-a.jsonl"),
+            &reading(100, 0, NOW - 7200.0),
+            NOW - 60.0,
+        );
+        assert!(read(&s.0)
+            .unwrap()
+            .contains("\"seven_day\":{\"utilization\":0,\"resets_at\":null}"));
     }
 
     #[test]
@@ -789,11 +802,12 @@ mod tests {
             &reading(40, 10, NOW + 7200.0),
             NOW - 60.0,
         );
+        let was = fs::metadata(&d).unwrap().permissions();
         fs::set_permissions(&d, fs::Permissions::from_mode(0o000)).unwrap();
         // root lists any dir, so the check holds only where the mode is enforced
         let enforced = fs::read_dir(&d).is_err();
         let out = read(&s.0);
-        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&d, was).unwrap();
         if enforced {
             assert_eq!(out.unwrap_err(), format!("cannot list {}", s.0.display()));
         }

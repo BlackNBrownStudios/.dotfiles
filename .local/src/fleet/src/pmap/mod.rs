@@ -1,5 +1,5 @@
 //! project-map: add a project to the registry in one step, check the registry's integrity, and
-//! list the forge each registered checkout lands on. Usage: notes-cli README, "Projects".
+//! list the forge each registered checkout lands on. Usage: notes-cli docs/projects.md, "Project verbs".
 //!
 //! `add`: `--repo` makes the project part of a registered repo, `--repo-dir` makes it that
 //! checkout; with neither, a key `paths` already holds gains its type and lab, or the project has
@@ -15,7 +15,7 @@
 //! `forge_remote`, the rule agent-land uses), that repo, whether it commits the GitHub mirror
 //! workflow, and every remote ([`forges`]).
 
-mod add;
+pub(crate) mod add;
 mod doctor;
 mod forges;
 mod scaffold;
@@ -35,7 +35,7 @@ fn die(msg: &str) -> i32 {
 
 /// `<path>` in this binary's checkout, where its config and the anchors writer live.
 fn checkout_file(path: &str) -> Result<std::path::PathBuf, String> {
-    crate::front::local().map(|l| agent_core::settings::checkout(&l).join(path))
+    fleet_base::checkout::local().map(|l| agent_core::settings::checkout(&l).join(path))
 }
 
 /// The usage on stdout, and `code`.

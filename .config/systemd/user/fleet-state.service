@@ -23,6 +23,8 @@ ExecStart=%h/.local/bin/fleet-sessions tick
 # Then one page for what is new on hub Home's NEEDS YOU list (hub-needs-page.service), after the
 # document is written and outside this timeout: the needs read costs seconds of its own (ar-646).
 ExecStartPost=-/usr/bin/systemctl --user start --no-block hub-needs-page.service
+# Then the close of each session whose verdict that document reads now (fleet-shepherd-close.service), in its own unit: typing a close costs seconds per session (ar-12664).
+ExecStartPost=-/usr/bin/systemctl --user start --no-block fleet-shepherd-close.service
 # Home Assistant hears from agent-mqtt-publish.timer (--full, every 5 minutes) and the agentctl
 # and sentinel triggers, not from this pass: a publish per pass cost about 15 CPU-hours a day.
 StandardOutput=null

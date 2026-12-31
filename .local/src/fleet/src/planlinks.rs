@@ -5,12 +5,12 @@
 //! numbers (days, quiet minutes) are fleet-dispatch's: it passes them to the store ops, and the native
 //! callers take the mirrors here.
 
-use crate::ere::Ere;
-use crate::json::{self, text_at, Value};
 use crate::links_rules::LEAD;
 use crate::plans;
 use crate::queue::owners::Item;
 use agent_core::names::basename;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, text_at, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -60,13 +60,13 @@ pub const BOARD_ARGV: [&str; 3] = ["notes", "board", "--json"];
 /// The reads as commands off PATH.
 pub struct Commands;
 
-/// ARGV's stdout, None when it failed. A test's held script answers it through `crate::output` (test_util::calls).
-fn stdout_of(argv: &[&str]) -> Option<String> {
+/// ARGV's stdout, None when it failed. A test's held script answers it through `fleet_base::output` (test_util::calls).
+fn stdout_untrimmed(argv: &[&str]) -> Option<String> {
     let mut cmd = Command::new(argv[0]);
     cmd.args(&argv[1..])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let out = crate::output(&mut cmd).ok()?;
+    let out = fleet_base::output(&mut cmd).ok()?;
     out.status.success().then(|| {
         String::from_utf8(out.stdout)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
@@ -75,21 +75,21 @@ fn stdout_of(argv: &[&str]) -> Option<String> {
 
 impl Feeds for Commands {
     fn queue(&self, state: &str) -> Option<String> {
-        stdout_of(&["agent-queue", "list", "--json", "--state", state])
+        stdout_untrimmed(&["agent-queue", "list", "--json", "--state", state])
     }
 
     fn board(&self, args: &[String]) -> Option<String> {
         let mut argv = BOARD_ARGV.to_vec();
         argv.extend(args.iter().map(String::as_str));
-        stdout_of(&argv)
+        stdout_untrimmed(&argv)
     }
 
     fn log(&self) -> Option<String> {
-        stdout_of(&LOG_ARGV)
+        stdout_untrimmed(&LOG_ARGV)
     }
 
     fn live_sessions(&self) -> Option<String> {
-        stdout_of(&["agent-ask", "live-sessions"])
+        stdout_untrimmed(&["agent-ask", "live-sessions"])
     }
 }
 
@@ -97,10 +97,9 @@ impl Feeds for Commands {
 /// tests pin it to its line there.
 pub const QUIET_MIN: i64 = 60; // mechanism: fleet-dispatch's number
 
-/// `$PLAN_STORE`, as fleet-dispatch's caller sets it: else the registry's `plans` store.
+/// The registry's `plans` store.
 pub fn store() -> String {
-    crate::env_set("PLAN_STORE")
-        .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
+    agent_core::store::path("plans").display().to_string()
 }
 
 /// The approved-plan ledger, every approval on it: a plan counts until its phases close or drop, at
@@ -149,7 +148,7 @@ impl Ledger {
     /// The same ledger read over its last `days` only.
     pub(crate) fn within(self, days: i64) -> Ledger {
         Ledger {
-            since: Some(crate::clock::now() - days * 86400),
+            since: Some(fleet_base::clock::now() - days * 86400),
             ..self
         }
     }
@@ -190,7 +189,7 @@ pub(crate) fn slurp(text: &str, what: &str) -> Option<Vec<Value>> {
         .ok()
 }
 
-fn epoch(v: &Value) -> f64 {
+fn epoch_field(v: &Value) -> f64 {
     v.at("epoch").as_f64().unwrap_or(0.0)
 }
 
@@ -208,7 +207,7 @@ fn by_plan(entries: Vec<Value>) -> Vec<Vec<Value>> {
 fn newest(group: Vec<Value>) -> Option<Value> {
     group
         .into_iter()
-        .max_by(|a, b| epoch(a).total_cmp(&epoch(b)))
+        .max_by(|a, b| epoch_field(a).total_cmp(&epoch_field(b)))
 }
 
 /// The file names of the transcripts written to inside `quiet_min`, under every `~/.claude*/projects`,
@@ -436,7 +435,7 @@ fn failure(note: &str) -> Option<String> {
     (!why.is_empty()).then(|| {
         let day = at
             .parse()
-            .map_or_else(|_| "?".to_string(), crate::clock::local_day);
+            .map_or_else(|_| "?".to_string(), fleet_base::clock::local_day);
         format!("{why} ({day})")
     })
 }
@@ -461,7 +460,7 @@ pub fn unfiled(
         .map(|o| Unfiled {
             plan: text_at(o, "plan"),
             project: text_at(o, "project"),
-            approved: epoch(o).floor() as i64,
+            approved: epoch_field(o).floor() as i64,
             why: String::new(),
         })
         .filter(|u| !carried(&u.plan, &rows, filed))
@@ -504,7 +503,7 @@ fn taken_rows(plan: &str) -> BTreeSet<String> {
 }
 
 /// The sentence add --plan's brief for a phase names it by.
-pub(crate) const PHASE_SENTENCE: &str = "Phases? [0-9]+( and [0-9]+)* of the plan ";
+pub(crate) const PHASE_SENTENCE: &str = "Phases? [0-9]+[a-z]?( and [0-9]+[a-z]?)* of the plan ";
 
 /// A row agent-queue add --plan filed for a plan's phase, or for a whole plan: its brief has one of
 /// these sentences. Such a row is the plan's own chain, never a loose row.
@@ -690,7 +689,7 @@ fn plan_files(which: Plans) -> Option<Vec<String>> {
                 .into_iter()
                 .filter_map(newest)
                 .collect();
-            kept.sort_by(|a, b| epoch(b).total_cmp(&epoch(a)));
+            kept.sort_by(|a, b| epoch_field(b).total_cmp(&epoch_field(a)));
             kept.iter().map(|e| text_at(e, "plan")).collect()
         }
     })
@@ -801,7 +800,7 @@ fn worked_rows(listing: &str) -> Option<HashSet<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     struct Fake {
         queue: &'static str,

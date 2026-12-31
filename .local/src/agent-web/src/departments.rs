@@ -1,5 +1,5 @@
-//! Projects > Coverage and a product's department tabs, from `hub_core::departments` (the grid
-//! and words the hub TUI draws). `/api/coverage` is the grid (`cq`, `cs`, `csort`, `cdir`);
+//! Projects > Coverage and a product's department tabs, from `hub_core::departments`: the grid as
+//! `departments::page` describes it (the page the hub TUI draws). `/api/coverage` is the grid (`cq`, `cs`, `csort`, `cdir`);
 //! `/api/projects/{name}/departments` is one product's department tabs (the ones its type gets). Both narrow one kept read.
 
 use std::collections::BTreeMap;
@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use axum::extract::{Path, Query};
 use axum::Json;
-use hub_core::departments::{self, Coverage, Paths, Product};
+use hub_core::departments::{self, page, Coverage, Paths, Product};
 use hub_core::page::NeedGroup;
-use hub_core::table::{links, Summary, View};
+use hub_core::table::View;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{off, ReadCache};
@@ -18,7 +18,7 @@ use crate::cache::{off, ReadCache};
 /// of clicks from re-probing them, and the TUI reads on its own.
 const CACHE_SECS: u64 = 300;
 /// Kept across a restart and warmed at start (`warm::kept`, `warm::rest`): cold, Coverage waited
-/// 5.4 s on its URL probes after each landing (ar-8373).
+/// 5.4 s on its URL probes after each landing.
 pub(crate) static READ: ReadCache<Coverage, CACHE_SECS> = ReadCache::new("departments");
 
 #[derive(Deserialize, Default)]
@@ -30,70 +30,9 @@ pub struct CoverageQuery {
     cdir: String,
 }
 
-/// A grid row: the product and its five cells, not the tabs behind them.
-#[derive(Serialize)]
-struct GridRow<'a> {
-    key: String,
-    profile: &'a str,
-    name: &'a str,
-    #[serde(rename = "type")]
-    kind: &'a str,
-    stage: &'a str,
-    cells: BTreeMap<&'a str, &'static str>,
-    /// Each cell's tone, by department (`Cell::tone`).
-    tones: BTreeMap<&'a str, hub_core::vocab::Level>,
-}
-
-#[derive(Serialize)]
-struct Grid<'a> {
-    rows: Vec<GridRow<'a>>,
-    head: String,
-    says: &'a [hub_core::display::Shown],
-    red: usize,
-    amber: usize,
-    off: usize,
-    departments: Vec<[&'a str; 2]>,
-    table: Summary,
-}
-
 fn grid(c: &Coverage, q: &CoverageQuery) -> serde_json::Value {
     let view = View::new::<Product>(&q.cq, &q.cs, &q.csort, &q.cdir);
-    let (rows, mut table) = view.summary(&c.products);
-    table.links = links(&rows);
-    serde_json::to_value(Grid {
-        rows: rows
-            .iter()
-            .map(|p| GridRow {
-                key: p.key(),
-                profile: &p.profile,
-                name: &p.project,
-                kind: &p.kind,
-                stage: &p.stage,
-                cells: p
-                    .depts
-                    .iter()
-                    .map(|d| (d.id.as_str(), d.cell.word()))
-                    .collect(),
-                tones: p
-                    .depts
-                    .iter()
-                    .map(|d| (d.id.as_str(), d.cell.tone()))
-                    .collect(),
-            })
-            .collect(),
-        head: c.head(),
-        says: &c.says,
-        red: c.red,
-        amber: c.amber,
-        off: c.off,
-        departments: c
-            .departments
-            .iter()
-            .map(|d| [d.id.as_str(), d.title.text()])
-            .collect(),
-        table,
-    })
-    .unwrap_or_default()
+    serde_json::json!({ "page": [page::coverage_page(c, &view)] })
 }
 
 #[derive(Serialize)]
@@ -173,6 +112,7 @@ mod tests {
     use super::*;
     use hub_core::departments::{Cell, Department, Dept};
     use hub_core::display::Shown;
+    use hub_core::table::Row as _;
 
     fn coverage() -> Coverage {
         let departments: Vec<Department> = [
@@ -215,24 +155,21 @@ mod tests {
     #[test]
     fn the_grid_narrows_by_state_and_links_each_cell_to_its_tab() {
         let c = coverage();
-        let all = grid(&c, &CoverageQuery::default());
+        let t = |q: &CoverageQuery| grid(&c, q)["page"][0]["parts"][0].clone();
+        let all = t(&CoverageQuery::default());
         assert_eq!(all["rows"].as_array().unwrap().len(), 2);
-        assert_eq!(all["head"], "1 red cell  |  9 off cells");
-        assert_eq!(all["rows"][0]["cells"]["legal"], "red");
-        assert_eq!(all["rows"][0]["tones"]["legal"], "bad");
-        assert_eq!(all["departments"][2], serde_json::json!(["legal", "Legal"]));
-        let red = grid(
-            &c,
-            &CoverageQuery {
-                cs: "red".into(),
-                ..Default::default()
-            },
-        );
+        assert_eq!(all["head"]["says"]["text"], "1 red cell | 9 off cells");
+        let legal = Product::COLUMNS.iter().position(|c| *c == "legal").unwrap();
+        assert_eq!(all["rows"][0]["cells"][legal]["v"], "red");
+        assert_eq!(all["rows"][0]["cells"][legal]["tone"], "bad");
+        let red = t(&CoverageQuery {
+            cs: "red".into(),
+            ..Default::default()
+        });
         assert_eq!(red["rows"].as_array().unwrap().len(), 1);
-        let links = red["table"]["links"].to_string();
-        assert!(
-            links.contains("#projects/bnb%2Flisted%2Fdepartments%2Flegal"),
-            "{links}"
+        assert_eq!(
+            red["rows"][0]["cells"][legal]["href"],
+            "#projects/bnb%2Flisted%2Fdepartments%2Flegal"
         );
     }
 

@@ -6,11 +6,11 @@
 //!   checklist, or leaves open a phase already ticked there (a new plan on a used path gets a fresh name).
 //! The rules themselves are crate::planrules. Fails open: a tool or file it cannot read allows.
 
-use super::planrun;
-use crate::json::{self, Value};
+use super::{planrun, planseq};
 use crate::planrules as rules;
 use crate::plans;
 use crate::store::text::cut;
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,7 +38,7 @@ const SIMILAR_TIMEOUT: &str = "5"; // seconds: a stuck notes must not hold the p
 pub fn main(_args: &[String]) -> i32 {
     let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
     let run = |a: &[&str]| {
-        let o = crate::output(Command::new(a[0]).args(&a[1..])).ok()?;
+        let o = fleet_base::output(Command::new(a[0]).args(&a[1..])).ok()?;
         o.status
             .success()
             .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -81,7 +81,7 @@ pub fn hook_out(event: &str, kv: &[(&str, &str)]) -> String {
 fn record(home: &str, reason: &str, input: &str) {
     use std::io::Write;
     let hooklib = format!("{home}/.claude/hooks/hooklib.py");
-    let child = crate::spawn(
+    let child = fleet_base::spawn(
         Command::new("python3")
             .args([hooklib.as_str(), "record", reason])
             .stdin(std::process::Stdio::piped())
@@ -236,7 +236,9 @@ pub fn plan_project(text: &str, reg: &Registry) -> Option<String> {
 
 /// The Phases checklist error add --plan would refuse the plan text with, if any.
 fn marker_error(text: &str) -> Option<String> {
-    planrun::checklist(&plans::phase_list_text(text)).err()
+    planseq::declares_sequence(text)
+        .and_then(|seq| planrun::checklist(&plans::phase_list_text(text), seq))
+        .err()
 }
 
 /// Each gap of the plan in ExitPlanMode against planning.md's rules, in the doc's order.
@@ -326,7 +328,7 @@ fn epic_gaps(plan: &str, w: &World, board: &str, multi: bool, mine: bool) -> Vec
             "epic: {epic} is not an epic( row on any sheet under ~/.notes/lab"
         )];
     };
-    let standing = crate::ere::Ere::new(
+    let standing = fleet_base::ere::Ere::new(
         "epic\\([^)]*\\):[[:space:]]*[^[:space:]]+ to standard([[:space:]]|$)",
     );
     (multi && standing.is_match(&row)).then(|| format!("epic: {epic} is a standing \"to standard\" epic, and a plan with more than one phase is a feature: propose its own as epic: new epic(<system>): <outcome>")).into_iter().collect()
@@ -341,9 +343,9 @@ fn lab_row(home: &str, id: &str) -> Option<String> {
         &mut files,
     )
     .ok()?;
-    let re = crate::ere::Ere::new(&format!(
+    let re = fleet_base::ere::Ere::new(&format!(
         "[[:space:]]id:{}([[:space:]]|-->)",
-        crate::ere::re_quote(id)
+        fleet_base::ere::re_quote(id)
     ));
     files.sort();
     files
@@ -400,7 +402,8 @@ fn new_epic_gaps(plan: &str, w: &World, board: &str, t: &str, mine: bool) -> Vec
 fn edit(input: &Value, tool: &str, w: &World) -> Option<Said> {
     let ti = input.at("tool_input");
     let p = ti.at("file_path").as_str().unwrap_or("");
-    if !(crate::ere::glob("*/.agent/plans/*.md", p) || crate::ere::glob("*/.claude*/plans/*.md", p))
+    if !(fleet_base::ere::glob("*/.agent/plans/*.md", p)
+        || fleet_base::ere::glob("*/.claude*/plans/*.md", p))
     {
         return None;
     }

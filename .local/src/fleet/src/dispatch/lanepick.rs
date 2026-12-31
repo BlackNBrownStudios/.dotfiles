@@ -11,10 +11,10 @@ use super::sys::{self, logline};
 use super::trainee_gate::kind_or;
 use super::walkload::{row_heads, RowHead};
 use super::{key_text, launch};
-use crate::call::need;
-use crate::json::{self, Value};
 use crate::queue::store::headline;
 use crate::row_tags;
+use fleet_base::call::need;
+use fleet_base::json::{self, Value};
 
 const NO_KEY: i32 = 3; // mechanism: model-lane classify's exit for a missing gateway key
 
@@ -169,6 +169,7 @@ fn kept(dir: Option<&str>, slug: &str, harness: &str, floor: &str) -> Option<Opt
 fn keep(dir: Option<&str>, slug: &str, harness: &str, floor: &str, v: &Option<Value>) {
     if let Some(dir) = dir {
         let text = v.as_ref().map(Value::to_json).unwrap_or_default();
+        // lossy: a round's kept answer; a later pick without it classifies again
         let _ = std::fs::write(kept_file(dir, slug, harness, floor), text);
     }
 }

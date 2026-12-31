@@ -3,10 +3,12 @@
 # (.local/bin/agent-queue -> ../src/target/release/agent-queue, the fleet crate's front). Stow
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
-# ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
-# build) borrow them (crate_borrow).
+# ready checks them. tests/fail-before.sh borrows them from the base's own build (crate_borrow; `wt new`
+# borrows from the main checkout with its Rust twin, deploy::stow::crate_borrow).
 # crate_target is the one bash home of the link's shape (shape-grow reads it at a ref, in Python: RUST_FRONT).
 # Sourcing it has no side effects; the installer, which runs before the stow, sources it from the checkout.
+# crate_target, is_crate_link, crate_link_builds and bin_crate are the bootstrap twin of fleet's deploy/stow.rs, the
+# one copy every built tool uses; deploy/tests.rs (the_bootstrap_crate_links_answer_as_stow_rs_does) holds them equal.
 
 # crate_target <link text> -> succeeds when a .local/bin link's text points into a crate's release build, in
 # whichever dir under .local its target/ sits. A pull runs the script from before the merge, so it must know a

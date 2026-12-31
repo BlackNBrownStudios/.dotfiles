@@ -9,8 +9,6 @@ pub const DISPATCH_ORPHAN_HOURS: i64 = 72;
 pub const DISPATCH_ORPHAN_ROW_HOURS: i64 = 24;
 // mechanism: fixed lifetime of a cached judge skip.
 pub const DISPATCH_SKIP_TTL_HOURS: i64 = 12;
-// mechanism: fixed age that files a partial trainee review batch.
-pub const DISPATCH_TRAINEE_REVIEW_HOURS: i64 = 6;
 // mechanism: fixed history window for repeated failure causes.
 pub const DISPATCH_ROLLUP_DAYS: i64 = 7;
 // mechanism: fixed recurrence count before filing a cause.
@@ -73,10 +71,13 @@ pub const SETTINGS: &[(&str, &str)] = &[
     // gate held every start, Unity included.
     ("DISPATCH_CLUSTER_PROJECTS", "home-config"),
     // ERE, case-blind: an item whose title or task names one needs the cluster login (rbw lives only
-    // where the login is) with no needs:cluster tag (lease.rs).
+    // where the login is) with no needs:cluster tag (lease.rs). sops and ansible-playbook are here as
+    // rbw is: a worker keeps no age key, so a row rotating a secret into a *.sops.yaml started on
+    // hp-victus and could not decrypt (ar-8848). The word "sops" alone in prose does not match: only a
+    // sops command or a *.sops.yaml file does (a prose mention of the file is held too).
     (
         "DISPATCH_CLUSTER_WORDS",
-        "kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)",
+        r"kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)|sops (-[a-z]|--[a-z-]+|set|edit|decrypt|encrypt|updatekeys|rotate|exec-env|exec-file|publish)|\.sops\.ya?ml|ansible-playbook",
     ),
     // ERE, case-blind: an item whose title or task names one needs a host that trusts only
     // fleet_clients (a run on the Android emulator too, not a CI row about its job: no fleet worker has
@@ -125,10 +126,6 @@ const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     (
         stringify!(DISPATCH_SKIP_TTL_HOURS),
         &DISPATCH_SKIP_TTL_HOURS,
-    ),
-    (
-        stringify!(DISPATCH_TRAINEE_REVIEW_HOURS),
-        &DISPATCH_TRAINEE_REVIEW_HOURS,
     ),
     (stringify!(DISPATCH_ROLLUP_DAYS), &DISPATCH_ROLLUP_DAYS),
     (stringify!(DISPATCH_ROLLUP_MIN), &DISPATCH_ROLLUP_MIN),
@@ -198,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_setting_is_the_environment_else_its_default() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("DISPATCH_FORGE_BOT", "bot-x")
             .env("DISPATCH_START_WT_S", "");
         assert_eq!(setting("DISPATCH_FORGE_BOT"), "bot-x");

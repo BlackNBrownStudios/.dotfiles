@@ -22,8 +22,9 @@ setup() {
   REPO="$SANDBOX/demoapp"
   git init -q "$SANDBOX/origin.git" --bare
   git init -q "$REPO"
-  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
-  hooks ''
+  git -C "$REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  export PROJECT_MAP_FILE="$SANDBOX/map.json" RELEASE_NOTES_SINCE=2026-01-01
+  map
 
   export AGENTCTL_INBOX="$AGENTCTL_STATE_DIR/wave-roll"
   OUTCOME="$AGENTCTL_STATE_DIR/wave-roll/last-outcome"
@@ -50,6 +51,17 @@ setup() {
   assert_output --partial "(fatal: '$SANDBOX/missing.git' does not appear to be a git repository): comparing against local tags"
 }
 
+@test "a project registry that is absent or not valid JSON publishes STALLED and rolls nothing (ar-11373)" {
+  # Read as empty, the 2026-12-31 pass fetched no tags and backfilled a sheet off a registry with no parents.
+  git -C "$REPO" remote add origin "$SANDBOX/origin.git"
+  printf '{"paths": {' > "$PROJECT_MAP_FILE"
+  run "$WAVE_ROLL"
+  assert_failure
+  assert_output --partial "wave-roll: the project registry $PROJECT_MAP_FILE is absent or not valid JSON; nothing done"
+  run cat "$OUTCOME"
+  assert_output STALLED
+}
+
 @test "the tag fetch reads the remote the repo lands on, not origin (ar-7456)" {
   # razer-laptop's home-config has only its forge remote, `forgejo`: `fetch origin` failed every pass.
   git -C "$REPO" remote add forgejo "$SANDBOX/origin.git"
@@ -59,9 +71,16 @@ setup() {
   assert_output STALLED
   run cat "$AGENTCTL_INBOX/activity.log"
   assert_output --partial "(fatal: 'origin' does not appear to be a git repository)"
-  # so_forge_remote names `forgejo` (the real rule needs a Forgejo host; the fixture remote is a path).
-  printf '. "%s"\nso_forge_remote() { printf '"'"'forgejo git.example.test/o/demoapp\\n'"'"'; }\n' "$REPO_ROOT/.local/lib/origin-repo.sh" > "$SANDBOX/origin-repo.sh"
-  ORIGIN_REPO_LIB="$SANDBOX/origin-repo.sh" run "$WAVE_ROLL"
+  # On a listed Forgejo host the forge rule names `forgejo`; git reads that host's URL as the fixture path.
+  git -C "$REPO" remote set-url forgejo https://git.example.test/o/demoapp
+  export SO_FORGEJO_HOSTS=git.example.test
+  local real_git
+  real_git="$(command -v git)"
+  # Only the fetch: `remote get-url` expands insteadOf too, and the rule reads the host from it.
+  printf '#!/usr/bin/env bash\ncase " $* " in *" fetch "*) set -- -c "url.%s/origin.git.insteadOf=https://git.example.test/o/demoapp" "$@" ;; esac\nexec "%s" "$@"\n' \
+    "$SANDBOX" "$real_git" > "$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/git"
+  run "$WAVE_ROLL"
   assert_success
   run cat "$OUTCOME"
   assert_output NOOP
@@ -108,20 +127,15 @@ setup() {
   [ ! -e "$OUTCOME" ]
 }
 
-# A registry with the repo (CHECKOUT, else REPO) as demoapp's checkout and its type (TYPE), there to prove
-# `agent-core project version-owner` does not read it; agent-core is the real one but for the two tag reads,
-# the shipped tag ($1, empty for none) and the tags since the notes began (SINCE_TAGS).
-hooks() {
-  jq -n --arg c "${CHECKOUT:-$REPO}" --arg t "${TYPE:-}" '{paths: {($c): "demoapp"}, trackers: {demoapp: ({repo: "demoapp"} + (if $t == "" then {} else {type: $t} end))}}' > "$PROJECT_MAP_FILE"
-  cat > "$SANDBOX/bin/agent-core" <<CORE
-#!/usr/bin/env bash
-case "\$1 \$2" in
-  "project release-version") printf '%s' '$1' ;;
-  "project release-tags-since") printf '%s\\n' '${SINCE_TAGS:-}' ;;
-  *) exec "$SANDBOX/src/target/release/agent-core" "\$@" ;;
-esac
-CORE
-  chmod +x "$SANDBOX/bin/agent-core"
+# The registry: demoapp's checkout (CHECKOUT, else REPO) and its type (TYPE), there to prove the owner does not read it.
+map() {
+  jq -n --arg r "${CHECKOUT:-$REPO}" --arg t "${TYPE:-}" \
+    '{paths: {($r): "demoapp"}, trackers: {demoapp: (if $t == "" then {} else {type: $t} end)}}' > "$PROJECT_MAP_FILE"
+}
+
+# tag NAME [DATE]: an annotated release tag in the checkout, created on DATE (after RELEASE_NOTES_SINCE by default).
+tag() {
+  GIT_COMMITTER_DATE="${2:-2026-06-01T12:00:00Z}" git -C "$REPO" -c user.name=t -c user.email=t@t tag -a -m "$1" "$1"
 }
 
 # -- which version a roll opens --
@@ -131,7 +145,7 @@ CORE
 
 shipped_at() { # $1=tag the app shipped; the sheet's open version is the same, so it rolls
   printf 'demoapp\t%s/summary.md\tactive\t%s\n' "$LAB" "$1" > "$NOTES_FIXTURE/projects.personal"
-  hooks "$1"
+  tag "$1"
   git -C "$REPO" remote add origin "$SANDBOX/origin.git"
 }
 
@@ -234,7 +248,7 @@ due() { # $1=due $2=backlog $3=bump [$4=cut]: the project's `release` facts in `
   due true false minor v1.1.0
   export RELEASE_CUT_CONF="$SANDBOX/release-cut.json"
   echo '{"demoapp": {}}' > "$RELEASE_CUT_CONF"
-  CHECKOUT="$SANDBOX/not-cloned-here" hooks ''
+  CHECKOUT="$SANDBOX/not-cloned-here" map
   run "$WAVE_ROLL" --dry-run demoapp
   assert_success
   refute_output --partial 'would roll'
@@ -255,12 +269,12 @@ due() { # $1=due $2=backlog $3=bump [$4=cut]: the project's `release` facts in `
   refute_output STALLED
   # NEGATIVE CONTROL: the same due project with its checkout here is cut on its cadence.
   due true false minor v1.1.0
-  hooks ''
+  map
   run "$WAVE_ROLL" --dry-run demoapp
   assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.1.1 (cadence 7d, minor, cut as v1.1.0'
   # NEGATIVE CONTROL: with no clone here, a project release-window does not cut is the sheet's and rolls.
   echo '{}' > "$RELEASE_CUT_CONF"
-  CHECKOUT="$SANDBOX/not-cloned-here" hooks ''
+  CHECKOUT="$SANDBOX/not-cloned-here" map
   run "$WAVE_ROLL" --dry-run demoapp
   assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.1.1 (cadence 7d, minor, cut as v1.1.0'
 }
@@ -345,12 +359,12 @@ due() { # $1=due $2=backlog $3=bump [$4=cut]: the project's `release` facts in `
   # uncut for weeks. A game that still carries its own `Version:` line is still cut this way.
   due true false patch
   for TYPE in game app; do
-    hooks ''
+    map
     run "$WAVE_ROLL" --dry-run demoapp
     assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.0.1 (cadence 7d, patch'
   done
   # NEGATIVE CONTROL: the same game not yet due is not cut.
-  TYPE=game hooks ''
+  TYPE=game map
   due false false patch
   run "$WAVE_ROLL" --dry-run demoapp
   refute_output --partial 'would roll'
@@ -388,10 +402,12 @@ due() { # $1=due $2=backlog $3=bump [$4=cut]: the project's `release` facts in `
 # -- one note per tag, named from the tag --
 
 tags_since() { # $1=sheet version, $2=newest tag, $3..=tags since RELEASE_NOTES_SINCE
-  local sheet="$1" newest="$2"; shift 2
+  local sheet="$1" newest="$2" t; shift 2
   printf '# demoapp\nVersion: %s #beta\n' "$sheet" > "$LAB/README.md"
   printf 'demoapp\t%s/summary.md\tactive\t%s\n' "$LAB" "$sheet" > "$NOTES_FIXTURE/projects.personal"
-  SINCE_TAGS="$(printf '%s\n' "$@")" hooks "$newest"
+  for t in "$@"; do tag "$t"; done
+  # The newest tag, when it is not one of those, is from before the notes began.
+  git -C "$REPO" rev-parse -q --verify "refs/tags/$newest" >/dev/null || tag "$newest" 2025-06-01T12:00:00Z
   git -C "$REPO" remote add origin "$SANDBOX/origin.git"
 }
 

@@ -1,7 +1,7 @@
 //! A machine-filed row's cause: the stable key of the fault it is about, in the row's marker
 //! (`<!-- id:ar-142 cause:<id> origin:<writer> -->`), where no title edit reaches it. `ptask add
 //! --cause` stamps it, intake twins a row by it before its title, and `ptask retire` closes the
-//! rows of one writer whose cause left that writer's live set (README "The task row", cause).
+//! rows of one writer whose cause left that writer's live set (notes-cli docs/board.md, "The task row", cause).
 
 use super::*;
 use crate::admission;
@@ -12,7 +12,7 @@ pub(crate) const CAUSE: &str = "cause:";
 /// The marker key of the writer that filed a caused row: the one `ptask retire --origin` reads.
 pub(crate) const ORIGIN: &str = "origin:";
 
-/// The origin fleet-triage files a red's row under (`TRIAGE_WRITER` in its `lib/improve.sh`).
+/// The origin fleet-triage files a red's row under (`TRIAGE_WRITER` in its `lib/core.sh`).
 /// Its triage_retire closes the row once the red clears.
 const ORIGIN_RED: &str = "fleet-bench";
 

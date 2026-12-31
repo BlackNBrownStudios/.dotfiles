@@ -36,7 +36,7 @@ pub const DOMAINS: [&str; 12] = [
     "home", "other",
 ];
 /// Is `kind` a row type only the human can do: its `human_only` in fleet-dispatch's kinds.json,
-/// the home of the row kinds (notes-cli README, "The task row"). A human-sheet row of another type
+/// the home of the row kinds (notes-cli docs/board.md, "The task row"). A human-sheet row of another type
 /// is work an agent can take, so it never needs the human.
 pub fn human_only(kind: &str) -> bool {
     crate::text::human_only_kinds().iter().any(|k| k == kind)
@@ -377,6 +377,12 @@ impl Need {
             Kind::Ask => !self.levelled() && !self.held().is_empty(),
             _ => !self.is_decision(),
         }
+    }
+
+    /// Its key, `<kind>:<id>`, as the pages key the rows they have open.
+    pub fn key(&self) -> String {
+        let kind = serde_json::to_value(self.kind).unwrap_or_default();
+        format!("{}:{}", kind.as_str().unwrap_or_default(), self.id)
     }
 
     /// What the score holds without the board rows, or a sheet row's `#priority`.

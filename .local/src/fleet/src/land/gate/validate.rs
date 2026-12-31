@@ -9,10 +9,11 @@ use super::review::{self, covers, head_of, live, own_validate, reread, worked_it
 use super::{fail, Gate, Stop};
 use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::validate::{validate_slug, verb};
-use crate::json::Value;
 use crate::judge;
 use crate::kept::Tool;
+use crate::land::protected::Ask;
 use crate::land::verdict::{hold, marked, Hold};
+use fleet_base::json::Value;
 
 /// `fleet-dispatch validate`, which files the validate item and starts its session.
 const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
@@ -207,9 +208,16 @@ fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
 pub fn protected(c: &Ctx) -> Gate {
     let list = protected_list(c);
     let project = c.of("project");
-    let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
-    flags.extend(["--item", &c.item, "--project", &project, "--list", &list]);
-    let r = c.op_ran("protected-gate", &flags, &[]);
+    let ask = Ask {
+        pr: &c.pr,
+        pr_ref: &c.pr_ref,
+        base: &c.base,
+        remote: &c.remote,
+        item: &c.item,
+        project: &project,
+        list: &list,
+    };
+    let r = c.protected_gate(c.own(), &ask, &[]);
     // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
     eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
@@ -236,14 +244,14 @@ pub fn protected_list(c: &Ctx) -> String {
 
 /// This session is the validate item's.
 fn reviewing(c: &Ctx) -> bool {
-    crate::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&c.item, ""))
+    fleet_base::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&c.item, ""))
 }
 
 /// This session is the author's unless it is the validate item's: on the item now, so a later verdict from it reads as
 /// the author's (a hand start may not have claimed it yet). A lander that is not the item's worker is not the author
 /// (ar-8585).
 fn claim(c: &mut Ctx) -> Gate {
-    if crate::var("CLAUDE_CODE_SESSION_ID").is_empty() || reviewing(c) || c.other_session() {
+    if fleet_base::var("CLAUDE_CODE_SESSION_ID").is_empty() || reviewing(c) || c.other_session() {
         return Ok(());
     }
     if c.aq(&["claim", &c.item]).rc != 0 {

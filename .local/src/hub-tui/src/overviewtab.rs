@@ -24,7 +24,7 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
 }
 
 /// Each section of `cards` (`hub_core::cards::overview`) with its heading, the whole vitals
-/// leading AGENTS (the Agents root tab is gone, P4 of after-teh-kblab-refafotdc-cached-teacup.md);
+/// leading AGENTS;
 /// a section with no card says so. Then the Directory, or why there is none.
 fn page_of(
     infra: Option<&Infra>,

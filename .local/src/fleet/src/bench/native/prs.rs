@@ -15,9 +15,9 @@ use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, prs, prs_view};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue::board as qboard;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::time::Instant;
 
 const USAGE: &str =
@@ -233,7 +233,7 @@ fn unowned(refs: &str, repo: &str, base: &str, prs: &Value) -> Vec<Value> {
             ("repo", Value::Str(repo.into())),
             ("branch", Value::Str(b.into())),
             ("sha", Value::Str(sha.into())),
-            ("commit", Value::Str(crate::clock::utc_z(t))),
+            ("commit", Value::Str(fleet_base::clock::utc_z(t))),
             ("kind", Value::Str(kind.into())),
         ]));
     }
@@ -342,7 +342,7 @@ const RETURNED_KEYS: &str =
     "slug state status end_reason pr open_pr pr_owner tags merge_ask row profile";
 
 /// The items returned to a board row that is still open, finished within the PR window (`window_d`;
-/// an older PR is aged whatever owns it): each still owns its PR (`prs::returned`, ar-12038). A row
+/// an older PR is aged whatever owns it): each still owns its PR (`queue::returned`, ar-12038). A row
 /// closed or dropped since will never reopen its item, so that item owns nothing and its PR strands. A
 /// done queue or a board that cannot be read fails the answer, as the live queue does: read as no
 /// owner, their PRs would go to adopt-prs.
@@ -358,7 +358,7 @@ fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, 
     let at = |i: &Value, k: &str| i.at(k).as_str().unwrap_or("").to_owned();
     let mut back: Vec<Value> = board::values_in(&done, "the done queue items")?
         .into_iter()
-        .filter(|i| prs::returned(i) && at(i, "row").contains(':'))
+        .filter(|i| crate::queue::returned::returned(i) && at(i, "row").contains(':'))
         .collect();
     let mut open: Vec<String> = Vec::new();
     let mut profiles: Vec<String> = back.iter().map(|i| at(i, "profile")).collect();
@@ -413,7 +413,7 @@ fn asked(items: &mut [Value]) {
 /// parked-PR owner judges it (queue::hold::resource_held): that owner leaves its PR parked with no lander
 /// until the hold frees, so the PR waits on the hold, not an agent (`prs::orphan`, ar-12197).
 fn held(items: &mut [Value]) {
-    let bin = crate::stage_hold::hold_bin();
+    let bin = crate::stage_hold::HOLD_BIN;
     for i in items.iter_mut() {
         let tags = i.str_at("tags").to_string();
         if i.at("state").as_str() != Some("review")
@@ -423,7 +423,7 @@ fn held(items: &mut [Value]) {
         {
             continue;
         }
-        if let Some(why) = crate::queue::hold::resource_held(&bin, &tags, i.str_at("file")) {
+        if let Some(why) = crate::queue::hold::resource_held(bin, &tags, i.str_at("file")) {
             i.put("held", Value::Str(why));
         }
     }

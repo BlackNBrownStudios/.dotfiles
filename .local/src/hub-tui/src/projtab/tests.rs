@@ -1195,7 +1195,7 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
     let mut pr = fixture();
     pr.cards[0].last_window = Some(projects::LastWindow {
         version: "v0.2.0".into(),
-        line: Shown::note("delivered 3 of 4"),
+        line: "delivered 3 of 4".into(),
     });
     let pv = ProjView {
         sfocus: true,

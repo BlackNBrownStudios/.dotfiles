@@ -86,8 +86,6 @@ impl Row for Step {
         ("asked", "the sweep asked the human about the line"),
         ("refused", "the line was turned away, and says why"),
     ];
-    const TONES: &'static [(&'static str, Level)] =
-        &[("left", Level::Warn), ("refused", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -109,6 +107,10 @@ impl Row for Step {
 
     fn link(&self, col: &str) -> Option<Link> {
         (col == "project" && !self.to.is_empty()).then(|| Link::to(Kind::Project, &self.to))
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        matches!(chip, "left" | "refused").then_some(Level::Warn)
     }
 }
 

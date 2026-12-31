@@ -436,10 +436,10 @@ reconcile_plans() {
   local unheld orphans c plan project out rc board rows open loose_filed=""
   unheld=$(agent-queue store plan-unheld --ledger "$PLAN_LEDGER" --quiet-min "$PLAN_QUIET_MIN") || return 0
   agent-queue store plan-orphaned <<<"$unheld" | agent-queue store plan-tick-taken | while IFS= read -r c; do logline "$c"; echo "$c"; done
-  [ -n "$unheld" ] || return 0
   # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
-  # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
-  if orphans=$(agent-queue store plan-orphaned <<<"$unheld"); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
+  # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one. With
+  # no plan unheld there is no orphan, but a held plan's loose rows still go to reconcile_loose (ar-12660).
+  if [ -n "$unheld" ] && orphans=$(agent-queue store plan-orphaned <<<"$unheld"); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
   reconcile_loose "$unheld"
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice. A row in a sheet's
@@ -472,26 +472,28 @@ reconcile_plans() {
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
 }
 
-# reconcile_loose <plan-unheld lines> -- hand each of those plans its loose rows (plans-loose, read once) to
-# plan_file_loose, an open plan or a finished one, its chain in flight or not, the newest plan first: a row a plan's
-# epic or items found is that plan's work until a phase takes it (2026-12-11: 12 loose rows, all under plans with an
-# open phase, which only a finished plan's rows ever reached, ar-9122). plans-loose names only plans
-# with a `## Phases` section to add to, so this can file every row the KPI (plan_rows_loose) counts. Loose rows that
-# cannot be read file nothing. Each plan handed on is added to the caller's loose_filed, one path a line.
+# reconcile_loose <plan-unheld lines> -- hand every approved plan its loose rows (plans-loose, read once) to
+# plan_file_loose, an open plan or a finished one, its chain in flight or not, held by a session or not, in plans-loose's
+# order (the newest approval first): a row a plan's epic or items found is that plan's work until a phase takes it
+# (2026-12-11: 12 loose rows, all under plans with an open phase, which only a finished plan's rows ever reached,
+# ar-9122; 2026-12-30: hc-2394 sat loose under a plan its session held, ar-12660). plans-loose names only plans with a
+# `## Phases` section to add to, so this can file every row the KPI (plan_rows_loose) counts. A plan not on the
+# plan-unheld lines is held: it gets its phases but no add. Loose rows that cannot be read file nothing. Each unheld
+# plan handed on is added to the caller's loose_filed, one path a line.
 reconcile_loose() {
-  local loose plan project rows
+  local loose plan held project rows
   loose=$(agent-queue store plans-loose --ledger "$PLAN_LEDGER" 2>/dev/null) &&
     [ -n "$loose" ] || return 0
-  # three lines for each plan with loose rows: its path, its project, its rows as one JSON array (@tsv would escape
-  # the backslashes in a title), so a plan with none costs no fork
-  while IFS= read -r plan && IFS= read -r project && IFS= read -r rows; do
-    plan_file_loose "$plan" "$project" "$(jq -c '.[]' <<<"$rows")"
-    loose_filed+="$plan"$'\n'
+  # four lines for each plan with loose rows: its path, held or unheld, its project, its rows as one JSON array (@tsv
+  # would escape the backslashes in a title), so a plan with none costs no fork
+  while IFS= read -r plan && IFS= read -r held && IFS= read -r project && IFS= read -r rows; do
+    plan_file_loose "$plan" "$project" "$(jq -c '.[]' <<<"$rows")" "$held"
+    [ "$held" = held ] || loose_filed+="$plan"$'\n'
   done < <(jq -rn --slurpfile u <(printf '%s\n' "$1") --slurpfile l <(printf '%s\n' "$loose") '
-    ($l | group_by(.plan | split("/") | last)
-      | map({key: (.[0].plan | split("/") | last), value: map({row, project, title})}) | from_entries) as $by
-    | $u | sort_by(-(.epoch // 0))[] | ($by[.plan | split("/") | last] // empty) as $rows
-    | (.plan, (.project // ""), ($rows | tojson))')
+    ($u | map({key: (.plan | split("/") | last), value: (.project // "")}) | from_entries) as $unheld
+    | reduce $l[].plan as $p ([]; if index([$p]) then . else . + [$p] end) | .[] as $plan | ($plan | split("/") | last) as $b
+    | ($plan, (if $unheld | has($b) then "unheld" else "held" end), ($unheld[$b] // ""),
+       ([$l[] | select(.plan == $plan) | {row, project, title}] | tojson))')
 }
 
 # plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
@@ -500,15 +502,18 @@ reconcile_loose() {
 plan_filed_mark() { mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && rm -f "$DIR/plans-unfiled/${1##*/}"; }
 
 
-# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
+# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> <held|unheld> -- append one unchecked
 # `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan-take-loose) to the plan's checklist for each loose row, then file them:
 # agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
 # landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
-# before the add, so a failed add leaves an open phase the next pass files (reconcile_plans, plan-carried).
+# before the add, so a failed add leaves an open phase the next pass files (reconcile_plans, plan-carried). A held
+# plan gets the lines and no add: an add on it would queue its holder's own phases a second time (planlinks::unheld),
+# so its holder builds them or, once it lets go, the orphan pass files them.
 plan_file_loose() {
   local plan="$1" project="$2" taken rows=() out rc open
   taken=$(agent-queue store plan-take-loose -- "$plan" <<<"$3" 2>&1) || { say "could not add the phases for its loose rows to $plan: $taken"; return 0; }
   mapfile -t rows < <(cut -f2 <<<"$taken")
+  [ "$4" = unheld ] || { logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); its session holds it, so none is filed"; return 0; }
   open=$(agent-queue store plan-phase-list -- "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
   out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then

@@ -19,8 +19,6 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc; JQ_EPOCH reads createdDate ("2026-11-14T09:30:00-08:00")
 # A createdDate JQ_EPOCH cannot read fails the count, so the row says so instead of dropping the review.
 ASC_AT=' def at: epoch // error("createdDate is no time");'
-# shellcheck source=../lib/store-auth.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/prom-textfile.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
 # shellcheck source=../lib/agent-proof.sh
@@ -151,9 +149,11 @@ APPS="$(store_apps)" || die "could not read the store targets from $(agent-core 
 # error for each of its apps.
 has() { grep -q "\"store\":\"$1\"" <<<"$APPS"; }
 need=()
-has play && need+=(play "$RBW_APP_PLAY" "$PLAY_SCOPE")
-has app_store && need+=(asc "$RBW_APP_ASC")
-[ "${#need[@]}" -eq 0 ] || store_tokens "${need[@]}" || true
+has play && need+=(play)
+has app_store && need+=(asc)
+[ "${#need[@]}" -eq 0 ] || store_creds --app "${need[@]}"
+PLAY_TOKEN="$(cred .play.token)" PLAY_WHY="$(cred_why play)" ASC_TOKEN="$(cred .asc.token)" ASC_WHY="$(cred_why asc)"
+CREDS=""
 
 # Stores run side by side; one store's apps run in turn. The store name is its reader function.
 grep -n . <<<"$APPS" > "$TMP/apps"

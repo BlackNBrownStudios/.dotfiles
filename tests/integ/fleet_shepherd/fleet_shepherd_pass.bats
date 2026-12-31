@@ -200,15 +200,28 @@ aged() {
   [ ! -e "$HOME/trust.calls" ] || fail "trust ran with no ready to wait for: $(cat "$HOME/trust.calls")"
 }
 
-@test "a run while another holds the run lock starts nothing and touches no tmux; with the lock free it starts a pass" {
-  doc "[$(row a STALLED false false)]"
-  # flock holds the lock while the run inside it runs, so that run is the second one.
-  run flock -n "$FLEET_SHEPHERD_DIR/.run.lock" "$SH" run
+@test "a run or a close while another holds the run lock starts nothing, types nothing and touches no tmux; with the lock free each does its work" {
+  doc "[$(row a STALLED false false), $(crow 1 DONE now)]"
+  # flock holds the lock while the run inside it runs, so that run is the second one. It waits FLEET_SHEPHERD_CHECK_WAIT
+  # (120 s by default) for the lock; none here, so the refusal is not waited out (the check case below covers the wait itself).
+  FLEET_SHEPHERD_CHECK_WAIT=0 run flock -n "$FLEET_SHEPHERD_DIR/.run.lock" "$SH" run
   assert_success
   assert_output --partial 'a run or a check holds the run lock now: no second pass'
   [ ! -e "$HOME/tmux.calls" ]
   [ ! -e "$FLEET_SHEPHERD_DIR/.pass" ]
-  # Negative control: the lock free, the same run starts one.
+  # A close (fleet-shepherd-close.service, each tick) stands down with exit 0 rather than wait, and
+  # claims and types nothing: the run or check holding the lock closes at its own check (ar-12664).
+  STUB_PANE="$IDLE" run flock -n "$FLEET_SHEPHERD_DIR/.run.lock" "$SH" close
+  assert_success
+  assert_output 'shepherd-test: a run or a check holds the run lock: it closes what is closable'
+  assert_equal "$(typed)" ''
+  assert_equal "$(claims)" ''
+  [ ! -e "$FLEET_SHEPHERD_DIR/.closed/1" ]
+  # Negative control: the lock free, the same close types /wind-down auto, and the same run starts one.
+  STUB_PANE="$IDLE" run "$SH" close
+  assert_success
+  assert_equal "$(typed)" 'send --wait 0 --pane lab/%1 /wind-down auto'
+  assert_equal "$(claims)" 'close 1'
   run "$SH" run
   assert_success
   assert_output --partial 'started pass'

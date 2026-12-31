@@ -160,8 +160,8 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
   # headless_land's transient unit (dispatch_land): land-unit.rc, when present, is its start's exit; with none the
-  # start fails, so a green PR goes to its lander unless a test is about the headless land, and no test starts a real
-  # unit or agent-land. Any other systemd-run (sys.rs no_inherit's scope) runs its command.
+  # start fails, so a green PR goes to its lander (reap_to_lander) unless a test is about the headless land, and no
+  # test starts a real unit or agent-land. Any other systemd-run (sys.rs no_inherit's scope) runs its command.
   stub systemd-run "$LAND_UNIT_STUB"'
 while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
 exec "$@"'
@@ -253,6 +253,13 @@ store_fails() {
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
 '
+
+# A green PR's first pass at a head starts its headless land, which fails with no land-unit.rc; a failed start is
+# started headless once more on the next pass, and only that one's failure goes to its lander (ar-12394).
+reap_to_lander() {
+  run cmd_reap
+  run cmd_reap
+}
 # fleet-dispatch runs agent-queue's and claude-acct's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to
 # the stub too. Its dir holds only the tools a test stubs, never $SANDBOX/bin's link to the real queue, so an unstubbed one is the in-process call.
 # Its asks post through $AGENT_ASK (ask/forqueue.rs), so a stubbed agent-ask is that program too.
@@ -1259,7 +1266,7 @@ harness_sandboxed() {
 trainee_item() {
   trainee_repo "$SANDBOX/repos/game"
   sonnet_lane
-  export TRAINEE_LANE="{\"candidates\":[{\"harness\":\"$2\",\"model\":\"$3\"}],\"sizes\":[\"s\"],\"reviewer\":\"opus\",\"reviewer_model\":\"opus\"}"
+  export TRAINEE_LANE="{\"candidates\":[{\"harness\":\"$2\",\"model\":\"$3\"}],\"sizes\":[\"s\"]}"
   agent-queue set "$1" tags=tier1 size=s >/dev/null
 }
 
@@ -1349,11 +1356,11 @@ EOF
   stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
 }
 
-# worker <load cores ready mem% [conflict [notes]]> [place] [first] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
+# worker <load cores ready mem% [conflict [notes]]> [place] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer); ssh.wedge, a dest the run marks wedged after the probe answers.
-# first is its fleet_first, a YAML list such as "[trainee]"; harnesses its fleet_harnesses, such as "[ocfree]";
+# harnesses is its fleet_harnesses, a YAML list such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
 # WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
 # the 1 GiB guess); mem_slots <n> writes one with room for n; "" is an older worker with no mem verb.
@@ -1379,13 +1386,12 @@ all:
       hosts:
         razer-laptop:
           ${WORKER_AGENT_CPUS:+agent_cpus: $WORKER_AGENT_CPUS}
-          fleet_first: ${3:-[]}
-          fleet_harnesses: ${4:-[]}
+          fleet_harnesses: ${3:-[]}
           fleet_repos:
             - dest: "$SANDBOX/repos/game"
               repo: game
 EOF
-  printf '%s\n' "${5-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
+  printf '%s\n' "${4-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
   { tr ' ' '\n' <<<"$1"; echo mem; printf '%s\n' "${WORKER_MEM-mem 67108864 62914560 - - - 0}"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 [ ! -e "$NOTES_FIXTURE/ssh.rc" ] || { [ -e "$NOTES_FIXTURE/ssh.up" ] && [[ " $* " == *" $(cat "$NOTES_FIXTURE/ssh.up") "* ]]; } || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
@@ -1466,7 +1472,7 @@ trainee_ready() {
   harness_sandboxed gotrain
   trainee_repo "$SANDBOX/repos/game"
   srcs go:ok:0.1 codex:ok:5
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"]}'
 }
 
 # provider_hold_why <source> -- why the source takes no start (the provider-holds verb, under the map HARNESSES names); fails for none.
@@ -1478,11 +1484,3 @@ trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
-
-# Use real lock contention without spending the production wait in a test.
-start_locks_now() {
-  local real_flock
-  printf -v real_flock '%q' "$(command -v flock)"
-  stub flock 'if [ "${1-}" = -w ]; then shift 2; set -- -n "$@"; fi
-exec '"$real_flock"' "$@"'
-}

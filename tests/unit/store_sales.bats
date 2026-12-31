@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # store-sales: what each app store and Steam made on a day. rbw and curl are the store stubs
-# (helpers/store.bash), the client .local/lib/store-auth.sh; this file routes each sales URL to its
+# (helpers/store.bash), the client .local/lib/store-apps.sh with its credentials from `release-state creds`; this file routes each sales URL to its
 # reply.
 
 setup() {
@@ -91,7 +91,7 @@ src() { jq -c --arg n "$1" '.sources[] | select(.name == $n)' <<<"$output"; }
 }
 
 # A report not out yet is pending, not a fault, so `hub briefing` does not exit 1 on it (ar-7987);
-# past its publish time the same 404 is a fault again. now_epoch is store-auth.sh's clock seam.
+# past its publish time the same 404 is a fault again. now_epoch is store-apps.sh's clock seam.
 @test "app store: a 404 before 06:00 Pacific the next day is pending; after it, not read" {
   asc_key
   printf '%s' '{"errors":[{"status":"404","detail":"Report is not available yet."}]}' > "$SANDBOX/e.json"
@@ -162,6 +162,32 @@ src() { jq -c --arg n "$1" '.sources[] | select(.name == $n)' <<<"$output"; }
   assert_failure
   run grep -F 'Bearer play-token' "$SANDBOX/curl.config"
   assert_success
+}
+
+@test "release-state creds hands back each entry without its private key" {
+  asc_key; play_key; steam_key
+  run "$REPO_ROOT/.local/bin/release-state" creds play store_sales_play https://www.googleapis.com/auth/devstorage.read_only \
+    asc store_sales_asc key store_sales_steam
+  assert_success
+  assert_equal "$(jq -c '[.play.token, .play.entry.bucket, (.play.entry | has("private_key")), .asc.entry.vendor_number, (.asc.entry | has("p8")), .key.value]' <<<"$output")" \
+    '["play-token","pubsite_prod_rev_42",false,"8812345",false,"STEAMFINKEY123"]'
+  assert_equal "$(jq -r '.asc.token | split(".") | length' <<<"$output")" 3
+  # NEGATIVE CONTROL: a store word with no entry is a usage error
+  run "$REPO_ROOT/.local/bin/release-state" creds asc
+  assert_failure 2
+}
+
+@test "a release-state with no creds verb is each store's why, naming the rebuild" {
+  mkdir -p "$SANDBOX/rs/lib" "$SANDBOX/rs/bin"
+  cp "$REPO_ROOT/.local/lib/store-apps.sh" "$SANDBOX/rs/lib/"
+  printf '#!/usr/bin/env bash\nexit 2\n' > "$SANDBOX/rs/bin/release-state"; chmod +x "$SANDBOX/rs/bin/release-state"
+  . "$SANDBOX/rs/lib/store-apps.sh"
+  store_creds key store_sales_steam
+  assert_equal "$(cred_why key)" "release-state has no creds verb: rebuild the fleet crate"
+  # NEGATIVE CONTROL: no binary at all says so
+  rm "$SANDBOX/rs/bin/release-state"
+  store_creds key store_sales_steam
+  assert_equal "$(cred_why key)" "release-state is not built (fleet crate)"
 }
 
 @test "a malformed day is a usage error" {

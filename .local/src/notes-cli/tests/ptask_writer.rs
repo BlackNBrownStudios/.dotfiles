@@ -2,6 +2,7 @@
 //! every verb writes one event naming its row's id, an agent row is refused untyped,
 //! size-less and near-duplicate rows, and concurrent writers mint distinct ids under the lock.
 
+use agent_core::scratch::Scratch;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -11,8 +12,6 @@ mod brief_limit;
 mod caller;
 #[path = "ptask_writer/epics.rs"]
 mod epics;
-#[path = "support/exec_stub.rs"]
-mod exec_stub;
 #[path = "ptask_writer/gate.rs"]
 mod gate;
 #[path = "ptask_writer/hand.rs"]
@@ -27,7 +26,7 @@ mod show;
 mod waiting;
 use caller::as_writer;
 
-struct Home(PathBuf);
+struct Home(Scratch);
 
 #[test]
 fn sweep_keeps_footers_out_of_tasks_and_reports() {
@@ -67,17 +66,10 @@ fn sweep_keeps_footers_out_of_tasks_and_reports() {
     assert_eq!(h.sheet(), swept);
 }
 
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 impl Home {
     /// A HOME holding one profile with one project, `demo`, whose tracker code is `dm`.
     fn new(tag: &str) -> Home {
-        let root = std::env::temp_dir().join(format!("ptask-writer-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = Scratch::new(&format!("ptask-writer-{tag}"));
         let proj = root.join("notes/projects/current/demo");
         fs::create_dir_all(&proj).unwrap();
         fs::write(
@@ -128,7 +120,7 @@ impl Home {
         let bin = self.0.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let stub = bin.join(name);
-        exec_stub::write_exec(&stub, body);
+        agent_core::exec_stub::write_exec(&stub, body);
     }
 
     fn sheet(&self) -> String {
@@ -152,7 +144,7 @@ impl Home {
     fn bare_cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_notes"));
         c.args(args)
-            .env("HOME", &self.0)
+            .env("HOME", self.0.as_os_str())
             .env("NOTES_CONFIG", self.0.join("config.toml"))
             .env("NOTES_PROFILE", "personal")
             .env("PROJECT_MAP_FILE", self.0.join("map.json"))
@@ -176,7 +168,7 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.cmd(args).output().unwrap()
+        fleet_base::output(&mut self.cmd(args)).unwrap()
     }
 
     /// `(action, id)` of every event written today.
@@ -579,17 +571,18 @@ fn concurrent_adds_mint_distinct_ids() {
     let h = Home::new("race");
     let kids: Vec<_> = (0..8)
         .map(|i| {
-            h.cmd(&[
-                "ptask",
-                "demo",
-                "--owner",
-                "agent",
-                "add",
-                &format!("chore(race{i}): writer number {i} #size/s"),
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
+            fleet_base::spawn(
+                h.cmd(&[
+                    "ptask",
+                    "demo",
+                    "--owner",
+                    "agent",
+                    "add",
+                    &format!("chore(race{i}): writer number {i} #size/s"),
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped()),
+            )
             .unwrap()
         })
         .collect();
@@ -1066,7 +1059,7 @@ fn add_as(h: &Home, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output 
     args.push(text);
     let mut c = h.cmd(&args);
     as_writer(&mut c, env);
-    c.output().unwrap()
+    fleet_base::output(&mut c).unwrap()
 }
 
 fn outbox(h: &Home) -> String {
@@ -1142,7 +1135,7 @@ fn add_from(
     if !stub.exists() {
         fs::create_dir_all(&dir).unwrap();
         // `exit $?` after the call keeps the shell from exec'ing notes in its own place.
-        exec_stub::write_exec(&stub, "#!/bin/sh\n\"$NOTES_BIN\" \"$@\"\nexit $?\n");
+        agent_core::exec_stub::write_exec(&stub, "#!/bin/sh\n\"$NOTES_BIN\" \"$@\"\nexit $?\n");
     }
     let mut args = vec!["ptask", "demo"];
     args.extend_from_slice(lane);
@@ -1161,7 +1154,7 @@ fn add_from(
         };
     }
     as_writer(&mut c2, env);
-    c2.output().unwrap()
+    fleet_base::output(&mut c2).unwrap()
 }
 
 #[test]
@@ -1257,7 +1250,7 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         args.push(text);
         let mut c = h.cmd(&args);
         as_writer(&mut c, &[sess]);
-        c.output().unwrap()
+        fleet_base::output(&mut c).unwrap()
     };
     let before = h.sheet();
     assert_eq!(
@@ -1470,5 +1463,5 @@ const TRIAGE_OFF: (&str, &str) = ("NOTES_TEST_TRIAGE", "1");
 fn add_human(h: &Home, env: &[(&str, &str)], text: &str) -> Output {
     let mut c = h.cmd(&["ptask", "demo", "add", text]);
     as_writer(&mut c, env);
-    c.output().unwrap()
+    fleet_base::output(&mut c).unwrap()
 }

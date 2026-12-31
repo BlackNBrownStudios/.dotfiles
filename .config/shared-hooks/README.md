@@ -8,7 +8,7 @@ The cross-tool session hooks. Claude Code is the main consumer, but nothing here
 | `knowledge-hint.conf` | read by `sessions preflight` | The first prompt's hub-page hint tuning: the score cut-off, query words, page count, summary length and kblab timeout. Without it the hint is off. |
 | `worktree-create.sh` / `worktree-remove.sh` | WorktreeCreate / WorktreeRemove | Put harness-made worktrees (Agent `isolation: "worktree"`, `--worktree`, background sessions) at `~/.worktrees/<repo>-<name>` instead of `<repo>/.claude/worktrees/`. Remove never forces, so a dirty tree survives. |
 
-The Stop side lives in `.claude/hooks/` (`pre-stop-checks.sh` plus `stop-checks.d/` and `stop-post.d/`), not here.
+The Stop side is `sessions stop` (the fleet crate's `stop_hook/`), not here.
 
 ## Deploying: merged is not live
 

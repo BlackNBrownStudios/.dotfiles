@@ -9,7 +9,6 @@
 # Adding a row is not enough - the module's exec must also be wrapped in
 # `modules.sh gate <id>` and given a "signal" in config.base / config.pin-full (10, unless it owns one).
 
-needs|Needs you: what only you can do|custom/needs
 inbox|Chain In: inbox lines per project|custom/chain-inbox
 projects|Projects: progress per project|custom/projects
 queue|Chain Q: up next and held|custom/chain-queued
