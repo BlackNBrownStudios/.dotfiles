@@ -1,8 +1,0 @@
-# shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_trainee*.bats (five files) all load, so CI shards can spread them.
-
-load 'common'
-bats_require_minimum_version 1.5.0
-
-# over_pace_here -- this machine's 1-minute load is twice its cores, over any MAX_LOAD pace.
-over_pace_here() { echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"; }

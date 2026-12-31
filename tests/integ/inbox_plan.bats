@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-plan: an Inbox line triage left for the planner is filed as its planned row, through
+# notes inbox-plan: an Inbox line triage left for the planner is filed as its planned row, through
 # `notes ptask --exact file --as` and `ptask add` only.
 #
 # The real notes against a sandbox vault, as tests/integ/inbox_triage/*.bats: the CI rust job builds notes
@@ -15,7 +15,7 @@ setup() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the tools this drives ask `agent-hold` by name (stage and runners holds), on the sandbox HOME; notes reads none
-  PLAN="$REPO_ROOT/.local/bin/agentctl-inbox-plan"
+  PLAN=plan
   PROJ="$HOME/.notes/lab/projects/current"
   SHEET="$PROJ/scratch/README.md"
   mkdir -p "$PROJ/scratch" "$HOME/.config/notes" "$SANDBOX/code/scratch"
@@ -31,6 +31,8 @@ setup() {
 
 # sheet <task lines> [<inbox lines>]: scratch's sheet, its `## Inbox` holding <inbox lines>, the agent's rows
 # (agent_sheet) after its tasks.
+# plan <flags>: the planner on the repo's prompt, which the sandbox HOME does not stow.
+plan() { notes inbox-plan --prompt "$REPO_ROOT/.config/inbox-plan/prompt.md" "$@"; }
 sheet() { lab_sheet "${2:-}" "$1" "${AGENT_SHEET:-}"; }
 answer() { { echo INBOX-PLAN-START; echo "$1"; echo INBOX-PLAN-END; } >"$NOTES_FIXTURE/model.out"; }
 # answers <json>...: one answer per model call, in order; a call past the list gets answer's.

@@ -98,7 +98,7 @@ pub async fn current(
     READ.get((), async {
         off(move || {
             let join = builds::Join {
-                runner: &System,
+                snapshot: hub_core::releases::snapshot(&System),
                 items: &items,
             };
             let mut b = builds::read(&Paths::from_env(), Some(join), now());

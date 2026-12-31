@@ -60,21 +60,18 @@ load 'main'
   refute_output --partial 'gm-2 ('
 }
 
-@test "starved ends its evidence on the dead gate it trips on, after a dry trainee pool's line and the held-by-load line (ar-5747)" {
+@test "starved ends its evidence on the dead gate it trips on, after the held-by-load line (ar-5747)" {
   project game beta "$SANDBOX/repos/game"
   # a date written as #after/ is dead with a fix its why names, so route has no move for it and it trips at once
   row game agent gm-3 "- [ ] feat(game): waits on a date written as a row $T #after/2026-11-23 <!-- id:gm-3 -->"
-  mkdir -p "$(dirname "$TRAINEE_DRY")"
-  printf 'gotrain\t%s\n' "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))" > "$TRAINEE_DRY"
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
-  # line (fleet-bench's watch red lines), so that line is the dead row, not the held or the dry line.
+  # line (fleet-bench's watch red lines), so that line is the dead row, not the held line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   run row_state_write; assert_success
   run starved_run
   assert_failure
-  assert_output --partial 'trainee pool dry since '
   assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/2026-11-23 never clears: after 2026-11-23: no board row has that id; a date is an at gate: #at/2026-11-23/HHMM'
-  # Negative control: with the gate gone (and the next pass's record), the dry pool alone trips nothing.
+  # Negative control: with the gate gone (and the next pass's record), nothing trips.
   notes ptask game --owner agent tag --remove after/2026-11-23 gm-3
   run row_state_write; assert_success
   run starved_run
@@ -477,8 +474,7 @@ load 'main'
 
   run walk_store t3 ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pay null,pg-3 true,schema null'
-  run dispatch_off_project "$DISPATCH_OFF_PROJECTS" finance
-  assert_success
+  [[ " $DISPATCH_OFF_PROJECTS " == *" finance "* ]]
 }
 
 @test "tier3 gate: a tier-3 row is never a day pick, even with a dispatch verdict: the tier-3 gate queues it" {

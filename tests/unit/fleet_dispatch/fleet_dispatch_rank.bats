@@ -981,7 +981,6 @@ resumable() {
   [[ "$b" == *'Your last run on it'* ]] || fail "not the resume brief: $b"
   marked "$b"
   marked "$(item_brief '{"slug": "s", "agent": "codex", "sessions": "th-1"}' codex)"
-  marked "$(trainee_batch_task trainee-batch-1 '{"slug": "s", "task": "x", "trainee": "trn"}')"
   # Negative control: the raw task alone is the human's words, unmarked.
   run marked "plain task"
   assert_failure

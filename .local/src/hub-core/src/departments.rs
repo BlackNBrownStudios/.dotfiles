@@ -118,7 +118,7 @@ impl Paths {
     /// The deployed homes; `DEPARTMENTS_CATALOG` moves the catalog and `AGENTCTL_STATE_DIR`
     /// the runner state, as their writers read them.
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        let home = agent_core::paths::home_or_empty();
         Paths {
             catalog: agent_core::paths::env_path("DEPARTMENTS_CATALOG")
                 .unwrap_or_else(|| home.join(".config/agentctl/departments.tsv")),

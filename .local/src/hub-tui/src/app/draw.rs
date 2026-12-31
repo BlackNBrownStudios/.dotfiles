@@ -11,21 +11,7 @@ impl App {
         ])
         .areas(f.area());
         f.render_widget(Paragraph::new(self.tab_bar(bar.width as usize)), bar);
-        // One project's rows get the selected row in full underneath, under a rule, in at
-        // most a third of the window; a short window keeps every line for the rows.
-        let preview = self.preview(body.width as usize);
-        let body = match preview {
-            Some(lines) if body.height >= PREVIEW_MIN_HEIGHT => {
-                let h = (lines.len() as u16 + 1).min(body.height / 3);
-                let [list, pane] =
-                    Layout::vertical([Constraint::Min(1), Constraint::Length(h)]).areas(body);
-                let mut l = vec![Line::styled("-".repeat(pane.width as usize), self.p.dim())];
-                l.extend(lines);
-                f.render_widget(Paragraph::new(l), pane);
-                list
-            }
-            _ => body,
-        };
+        let body = self.split_preview(f, body);
         self.page = body.height.saturating_sub(2) as usize;
         if self.tab == Tab::Infra && self.infra_open == Some(Opened::Jobs) {
             self.draw_jobs(f, body);
@@ -38,64 +24,87 @@ impl App {
         } else if self.tab == Tab::Home && self.prv.open {
             self.draw_proposals(f, body);
         } else if !self.draw_history(f, body) {
-            let (lines, sections) = self.body(
-                body.width as usize,
-                Some((self.scroll, body.height as usize)),
-            );
-            // Clamped first, so a jump to the end (G) is the last page before the selection is
-            // kept in view on it.
-            let max = lines.len().saturating_sub(body.height as usize);
-            self.scroll = self.scroll.min(max);
-            // Projects', Tasks' and Flow's one section is the selected card or row, kept in view.
-            if let (Tab::Projects | Tab::Tasks | Tab::Flow, Some(&(_, at))) =
-                (self.tab, sections.first())
-            {
-                let h = (body.height as usize).max(1);
-                if at < self.scroll {
-                    self.scroll = at.saturating_sub(2);
-                } else if at >= self.scroll + h {
-                    self.scroll = at + 1 - h;
-                }
-            }
-            // The selected row (Alerts, Infra) is kept in view after a key moved it, and is no
-            // section for n/N.
-            let mut sections = sections;
-            let pick = match self.tab {
-                Tab::Alerts => Some((crate::datatable::ROW, &mut self.av.follow)),
-                Tab::Infra => Some((crate::datatable::ROW, &mut self.itab.follow)),
-                Tab::Sessions if self.sessions_inner == "runners" => {
-                    Some((crate::datatable::ROW, &mut self.fleet_follow))
-                }
-                _ => None,
-            };
-            if let Some((row, follow)) = pick {
-                if let Some(i) = sections.iter().position(|s| s.0 == row) {
-                    let (_, at) = sections.remove(i);
-                    let h = (body.height as usize).max(1);
-                    if std::mem::take(follow) {
-                        if at < self.scroll {
-                            self.scroll = at.saturating_sub(2);
-                        } else if at >= self.scroll + h {
-                            self.scroll = (at + 1 - h).min(max);
-                        }
-                    }
-                }
-            }
-            // A section asked for (`hub --tab ci`, a fold opened) is scrolled to once the page has it.
-            if let Some(want) = self.seek {
-                if let Some((_, at)) = sections.iter().find(|s| s.0 == want) {
-                    self.scroll = *at;
-                    self.seek = None;
-                }
-            }
-            self.sections = sections;
-            self.scroll = self.scroll.min(max);
-            f.render_widget(Paragraph::new(lines).scroll((self.scroll as u16, 0)), body);
+            self.draw_scrolled(f, body);
         }
         f.render_widget(
             Paragraph::new(Line::styled(self.hints(), self.p.dim())),
             foot,
         );
+    }
+
+    /// One project's rows get the selected row in full underneath, under a rule, in at most a
+    /// third of the window; a short window keeps every line for the rows. The area left for the body.
+    fn split_preview(&mut self, f: &mut Frame, body: Rect) -> Rect {
+        let preview = self.preview(body.width as usize);
+        match preview {
+            Some(lines) if body.height >= PREVIEW_MIN_HEIGHT => {
+                let h = (lines.len() as u16 + 1).min(body.height / 3);
+                let [list, pane] =
+                    Layout::vertical([Constraint::Min(1), Constraint::Length(h)]).areas(body);
+                let mut l = vec![Line::styled("-".repeat(pane.width as usize), self.p.dim())];
+                l.extend(lines);
+                f.render_widget(Paragraph::new(l), pane);
+                list
+            }
+            _ => body,
+        }
+    }
+
+    /// The scrolling body: clamped, the selected card or row kept in view, a wanted section sought.
+    fn draw_scrolled(&mut self, f: &mut Frame, body: Rect) {
+        let (lines, sections) = self.body(
+            body.width as usize,
+            Some((self.scroll, body.height as usize)),
+        );
+        // Clamped first, so a jump to the end (G) is the last page before the selection is
+        // kept in view on it.
+        let max = lines.len().saturating_sub(body.height as usize);
+        self.scroll = self.scroll.min(max);
+        // Projects', Tasks' and Flow's one section is the selected card or row, kept in view.
+        if let (Tab::Projects | Tab::Tasks | Tab::Flow, Some(&(_, at))) =
+            (self.tab, sections.first())
+        {
+            let h = (body.height as usize).max(1);
+            if at < self.scroll {
+                self.scroll = at.saturating_sub(2);
+            } else if at >= self.scroll + h {
+                self.scroll = at + 1 - h;
+            }
+        }
+        // The selected row (Alerts, Infra) is kept in view after a key moved it, and is no
+        // section for n/N.
+        let mut sections = sections;
+        let pick = match self.tab {
+            Tab::Alerts => Some((crate::datatable::ROW, &mut self.av.follow)),
+            Tab::Infra => Some((crate::datatable::ROW, &mut self.itab.follow)),
+            Tab::Sessions if self.sessions_inner == "runners" => {
+                Some((crate::datatable::ROW, &mut self.fleet_follow))
+            }
+            _ => None,
+        };
+        if let Some((row, follow)) = pick {
+            if let Some(i) = sections.iter().position(|s| s.0 == row) {
+                let (_, at) = sections.remove(i);
+                let h = (body.height as usize).max(1);
+                if std::mem::take(follow) {
+                    if at < self.scroll {
+                        self.scroll = at.saturating_sub(2);
+                    } else if at >= self.scroll + h {
+                        self.scroll = (at + 1 - h).min(max);
+                    }
+                }
+            }
+        }
+        // A section asked for (`hub --tab ci`, a fold opened) is scrolled to once the page has it.
+        if let Some(want) = self.seek {
+            if let Some((_, at)) = sections.iter().find(|s| s.0 == want) {
+                self.scroll = *at;
+                self.seek = None;
+            }
+        }
+        self.sections = sections;
+        self.scroll = self.scroll.min(max);
+        f.render_widget(Paragraph::new(lines).scroll((self.scroll as u16, 0)), body);
     }
 
     pub(super) fn tab_bar(&self, w: usize) -> Line<'static> {
@@ -1123,7 +1132,7 @@ impl App {
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
-        // The strip, then the apps (`h` rows under the table's header), the app's pane under them when it is open.
+        // The strip, then the apps, the app's pane under them when it is open.
         let (list, pane) = if self.rv.open {
             let [a, b] = Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .areas(area);
@@ -1131,6 +1140,20 @@ impl App {
         } else {
             (area, None)
         };
+        self.draw_release_apps(f, list, strip, now);
+        let Some(area) = pane else { return };
+        if let Some(lines) = self.release_pane_lines(area.width as usize, now) {
+            let max = lines.len().saturating_sub(area.height as usize);
+            self.rv.down = self.rv.down.min(max);
+            let shown: Vec<Line> = lines.into_iter().skip(self.rv.down).collect();
+            f.render_widget(Paragraph::new(shown), area);
+        }
+    }
+
+    /// The strip, then the apps table (`h` rows under its header) in `list`.
+    fn draw_release_apps(&mut self, f: &mut Frame, list: Rect, strip: Line<'static>, now: i64) {
+        let Some(s) = &self.releases else { return };
+        let w = list.width as usize;
         let mut lines = vec![strip];
         let [top, grid, under] = self
             .rv
@@ -1143,55 +1166,44 @@ impl App {
         lines.extend(self.rv.table.window(grid, h));
         lines.extend(under);
         f.render_widget(Paragraph::new(lines), list);
-        let Some(area) = pane else { return };
-        if let Some(r) = self.rv.shown(s).get(self.rv.table.sel).copied() {
-            let cl = self
-                .rv
-                .cl
-                .read
-                .as_ref()
-                .filter(|_| self.rv.cl.project == r.project);
-            let st = self
-                .rv
-                .st
-                .read
-                .as_ref()
-                .filter(|_| self.rv.st.project == r.project);
-            let mut lines = match hub_core::release_page::split(&self.rv.rel.project) {
-                Some((app, _)) if app == r.project => releases::release(
-                    &self.rv.rel.project,
-                    self.rv.rel.read.as_ref(),
-                    self.p,
-                    area.width as usize,
-                ),
-                _ => Vec::new(),
-            };
-            if let Some((project, _)) = hub_core::release_page::split(&self.rv.ver.project) {
-                if project == r.owner() {
-                    let mut ver = releases::version(
-                        &self.rv.ver.project,
-                        self.rv.ver.read.as_ref(),
-                        self.p,
-                        area.width as usize,
-                    );
-                    ver.append(&mut lines);
-                    lines = ver;
-                }
+    }
+
+    /// The selected app's pane: its release page and version page when they are its own, then
+    /// its detail. None when no app is selected.
+    fn release_pane_lines(&self, w: usize, now: i64) -> Option<Vec<Line<'static>>> {
+        let r = self
+            .rv
+            .shown(self.releases.as_ref()?)
+            .get(self.rv.table.sel)
+            .copied()?;
+        let cl = self
+            .rv
+            .cl
+            .read
+            .as_ref()
+            .filter(|_| self.rv.cl.project == r.project);
+        let st = self
+            .rv
+            .st
+            .read
+            .as_ref()
+            .filter(|_| self.rv.st.project == r.project);
+        let mut lines = match hub_core::release_page::split(&self.rv.rel.project) {
+            Some((app, _)) if app == r.project => {
+                releases::release(&self.rv.rel.project, self.rv.rel.read.as_ref(), self.p, w)
             }
-            lines.extend(releases::detail(
-                r,
-                self.rv.others,
-                self.p,
-                now,
-                area.width as usize,
-                cl,
-                st,
-            ));
-            let max = lines.len().saturating_sub(area.height as usize);
-            self.rv.down = self.rv.down.min(max);
-            let shown: Vec<Line> = lines.into_iter().skip(self.rv.down).collect();
-            f.render_widget(Paragraph::new(shown), area);
+            _ => Vec::new(),
+        };
+        if let Some((project, _)) = hub_core::release_page::split(&self.rv.ver.project) {
+            if project == r.owner() {
+                let mut ver =
+                    releases::version(&self.rv.ver.project, self.rv.ver.read.as_ref(), self.p, w);
+                ver.append(&mut lines);
+                lines = ver;
+            }
         }
+        lines.extend(releases::detail(r, self.rv.others, self.p, now, w, cl, st));
+        Some(lines)
     }
 
     /// Infra's runs table (`runs`) under its `title`, with the opened run's detail and log in a

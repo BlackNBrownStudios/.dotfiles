@@ -1,30 +1,18 @@
 # Trainee and direct runs, rollup, replays
 
-The model ladder: a cheaper harness and model earns work by its record. Trainee runs are reviewed before they land; direct runs land on green checks alone. Model-lane owns the scores (`model-lane score`, `model-lane report`); dispatch owns the starts. Code: `src/dispatch/trainee*.rs`, `direct.rs`, `ladder.rs`, `gateway.rs`, `rollup*.rs`; tests: `tests/unit/fleet_dispatch/fleet_dispatch_run_trainee*.bats` and `fleet_dispatch_start_harness.bats`.
+The model ladder: a cheaper harness and model earns work by its record. Trainee runs are reviewed before they land; direct runs land on green checks alone. Model-lane owns the scores (`model-lane score`, `model-lane report`); dispatch owns the starts. Code: `src/dispatch/trainee*.rs`, `direct.rs`, `ladder.rs`, `gateway.rs`, `rollup*.rs`; tests: `tests/unit/fleet_dispatch/fleet_dispatch_trainee_ladder.bats` and `fleet_dispatch_start_harness.bats`.
 
 ## Who a trainee takes
 
 - A queued row is offered first to the `trainee:` candidates in `lanes.yaml` when it is in a size band of `trainee: sizes` and either at a tier in `trainee: tiers` (default tier 1) or a tier-3 row the cleanup verdict accepts whose slug's cksum is a multiple of `tier3_share`; its kind opens a PR (not a plan, verify or review item); it has no model of its own and no ladder run before.
 - One model per harness gets it: of its pairs short of the promotion bar's sample in the row's class, the one with the most rated runs, so one pair reaches the bar.
 - Each harness is bound by its `projects` allowlist, its source's room (`kblab acct room --source`) and `max_waiting` waiting diffs (2 when unset). An approved diff waiting on CI holds no place.
-- A trainee's provider is a free key, so the public check (`public_why` in `trainee_gate.rs`) refuses a row whose repo is not in `DISPATCH_TRAINEE_REPOS`, whose words match that repo's `.githooks/sensitive-tokens.txt`, or that names a file the repo does not track. In a repo with a Cargo.toml or package.json it also refuses a row that names no file the sandbox can work (markdown, or shell and bats outside a cargo or npm tree), because the gateway sandbox builds no cargo or npm. `trainee-review` rejects a diff that touches such a file.
+- A trainee's provider is a free key, so the public check (`public_why` in `trainee_gate.rs`) refuses a row whose repo is not in `DISPATCH_TRAINEE_REPOS`, whose words match that repo's `.githooks/sensitive-tokens.txt`, or that names a file the repo does not track. In a repo with a Cargo.toml or package.json it also refuses a row that names no file the sandbox can work (markdown, or shell and bats outside a cargo or npm tree), because the gateway sandbox builds no cargo or npm. `direct-land` rejects a diff that touches such a file.
 - The run is stamped `trainee: <harness>:<model>`, logs under lane `trainee`, and cannot commit. Its tail, `fleet-dispatch direct-land <slug> --rc <exit>` outside the sandbox, commits the diff and opens a PR, which the land rule `unproven` holds on a validate item until a second agent passes it. A run that left no diff is a reject.
-
-## The trainee floor
-
-The floor runs each pass, past full run units. Its gate is `floor_gate` on the trainee's own resources (`TRAINEE_GATE=1`): the `dispatch` hold and, while the cluster reads red, the gateway; never the Claude accounts or this machine's load. Why: a trainee spends its own source, and placement judges the load of the host it lands on.
-
-- First it starts a trainee PR's queued lander or fix-ci item (`trainee_land_start`). Only one trainee review, batch or lander, runs at a time.
-- It files and starts one `trainee-batch-<stamp>` review item (`--from trainee`, tags `trainee-review trainee-batch`, claude on the `reviewer` lane's model, or `reviewer_fallback` while no Claude account has room) once `review_batch` diffs wait, a trainee holds its `max_waiting`, or the oldest has waited `DISPATCH_TRAINEE_REVIEW_HOURS` (6). The review records `kblab item set <slug> review_fix=none|small` before it lands each diff.
-- Then each trainee harness with a free slot, oldest last start first, starts the first queued row it takes, else promotes and starts the top open agent-board row it takes, one board row a harness a pass.
-- A waiting row whose fix already landed on origin/main (a squash commit whose subject is the row's title, 5 words or more) is dropped as done before a batch counts it (`trainee_drop_landed`).
-- Each pass that starts no trainee run says why in the journal (`journalctl --user -t fleet-dispatch`). `candidates: []` turns the floor off.
-- A harness with a slot and no row it takes is marked dry in `trainee-dry`; `starved` prints each one dry past an hour.
-- `fleet-dispatch trainee-pool [--json]` prints the rows the floor reads, how many a trainee takes, how many each refusal turns away, the floor's gate now, and per source its slots, busy count and the next row each harness takes.
 
 ## Rejects
 
-- The review lands each row with `kblab land merge <N> --item <slug>` or runs `fleet-dispatch trainee-reject <slug> --why "<why>"`, which sends the row back to the queue on claude as a redo on the trainee's run.
+- The PR review lands each row with `kblab land merge <N> --item <slug>` or runs `fleet-dispatch trainee-reject <slug> --why "<why>"`, which sends the row back to the queue on claude as a redo on the trainee's run.
 - A run that left no diff is a reject unless it wrote `already-fixed` or `blocked` on the first line of `.no-diff` in its worktree: then `trainee-reject --cause already-fixed|blocked` files the run unrated, no miss for the model.
 - A run that ended for a reason outside the model (`UNRATED_ENDS` in `.local/lib/end-reasons.conf`: refused, limit, provider, cut and the like) goes back through `trainee-reject --end <reason>`, filed unrated, never a redo.
 

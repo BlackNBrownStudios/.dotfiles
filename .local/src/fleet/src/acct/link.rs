@@ -57,7 +57,7 @@ pub fn readlink_f(p: &Path) -> Option<PathBuf> {
 }
 
 /// `ln -sfn target at`: the link replaces whatever non-dir is at `at`.
-fn link_over(target: &Path, at: &Path) -> std::io::Result<()> {
+pub(crate) fn link_over(target: &Path, at: &Path) -> std::io::Result<()> {
     if is_link(at) || at.is_file() {
         fs::remove_file(at)?;
     }
@@ -100,7 +100,7 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// `plans-store [--init]`: Claude Code writes plans to `~/.claude/plans`; the one store is `_live`
 /// in the plans store, which store-sync versions and carries to peers, and `~/.claude/plans` is a
 /// link to it. A project's entry in `<plans store>/<project>/` is a relative link `../_live/<name>`
-/// (85-sync-plans.sh), so it resolves in every clone. A machine links only once `_live` exists,
+/// (stop_hook/plans.rs), so it resolves in every clone. A machine links only once `_live` exists,
 /// which on a peer means git brought it; the first machine passes `--init`. Two machines each
 /// creating `_live` would collide on every plan name in the merge. Exit 1 when it cannot.
 pub fn plans_store(c: &Ctx, init: bool) -> i32 {

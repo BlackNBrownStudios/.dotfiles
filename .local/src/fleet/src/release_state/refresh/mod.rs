@@ -12,7 +12,7 @@ mod history;
 mod live;
 mod pin;
 mod row;
-mod stores;
+pub(super) mod stores;
 
 use super::prov::Line;
 use super::{facts, scope, tags};

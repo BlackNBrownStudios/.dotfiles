@@ -182,7 +182,7 @@ fn unsettled(
     } else {
         "names none of its options"
     };
-    Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (88-ask-filed), not this one."))
+    Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (the Stop hook's ask-filed step), not this one."))
 }
 
 /// The human's pick in the session answers the ask, unless the option sets a `who: human` key the
