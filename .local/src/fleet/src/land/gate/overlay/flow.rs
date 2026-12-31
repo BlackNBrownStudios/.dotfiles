@@ -1029,6 +1029,7 @@ fn a_non_main_base_tip_with_no_build_of_its_own_gets_one_manual_run_started_and_
     let [base, _, head, fleet_head] = onto_port(&mut f);
     let s = script();
     s.on("event=workflow_dispatch", 0, "", "");
+    s.ok("git/ref/heads/port", &base);
     s.on("workflow run tests.yml -R o/r --ref port", 0, "", "");
     ci_run_on(&s, &base, "13", "0".repeat(40));
     ci_run_on(&s, &head, "11", fleet_head);
@@ -1058,6 +1059,37 @@ fn a_non_main_base_tip_with_no_build_of_its_own_gets_one_manual_run_started_and_
         "{why}"
     );
     assert_eq!(s.count("workflow run"), 0);
+}
+
+#[test]
+fn a_non_main_base_starts_no_run_after_a_failed_read_or_once_its_branch_has_moved() {
+    // ar-12603 review: a run started on a moved branch builds another sha, so the next landing would start one more,
+    // and a failed read is no proof that the tip has no build.
+    let mut f = Fx::new("ov-port-moved");
+    let [base, ..] = onto_port(&mut f);
+    let s = script();
+    s.on("event=workflow_dispatch", 0, "", "");
+    s.ok("git/ref/heads/port", &"1".repeat(40));
+    ci_run_on(&s, &base, "13", "0".repeat(40));
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.contains("and port has moved to 11111111: merge it into the head and re-run"),
+        "{why}"
+    );
+    assert_eq!(s.count("workflow run"), 0);
+    drop(s);
+    let s = script();
+    s.on("event=workflow_dispatch", 0, "", "");
+    s.on(&format!("runs?head_sha={base}&per_page"), 1, "", "HTTP 502");
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.contains("the gate starts none after a failed read: re-run"),
+        "{why}"
+    );
+    assert_eq!(s.count("workflow run"), 0);
+    assert_eq!(s.count("git/ref/heads"), 0);
 }
 
 #[test]

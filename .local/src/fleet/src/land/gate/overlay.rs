@@ -480,6 +480,7 @@ impl<'a> Trees<'a> {
     /// profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
         let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
+        let mut read = true;
         for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
             if shas.contains(&sha) {
                 continue;
@@ -494,7 +495,10 @@ impl<'a> Trees<'a> {
                     }
                 }
                 // A failed read is said as such, never as a run CI did not make.
-                Err(e) => whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha))),
+                Err(e) => {
+                    read = false;
+                    whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha)));
+                }
             }
         }
         if ids.is_empty() {
@@ -519,7 +523,7 @@ impl<'a> Trees<'a> {
             }
         }
         if rev == self.base {
-            whys.extend(self.build_base());
+            whys.extend(self.build_base(read));
         }
         Err(whys.join("; "))
     }
@@ -527,8 +531,10 @@ impl<'a> Trees<'a> {
     /// Why no build fits a non-main base tip, and what the gate did about it; None for main, whose tip the schedule and
     /// the merge queue build. tests.yml has no push trigger and the base branch's own PR runs build it merged with main,
     /// so only a manual run builds the tip itself: the gate starts one when the tip has none, else names the one there is.
-    /// Why: every PR onto port/dispatch-switch was refused here with no run that could ever fit (#7745, ar-12603).
-    fn build_base(&self) -> Option<String> {
+    /// It starts none after a failed read (READ false) or when the branch has moved past the base it read, since that run
+    /// would build another sha and the next landing, finding none on this one, would start another. Why: every PR onto
+    /// port/dispatch-switch was refused here with no run that could ever fit (#7745, ar-12603).
+    fn build_base(&self, read: bool) -> Option<String> {
         let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
         if branch == "main" {
             return None;
@@ -539,18 +545,46 @@ impl<'a> Trees<'a> {
             "--jq",
             r#".workflow_runs[] | "\(.id) \(.status) \(.conclusion)""#,
         ]);
-        let started = |e: String| {
-            format!("{branch} is not main, so only a manual tests.yml run builds its tip {tip}, and starting one failed ({e}): gh workflow run tests.yml -R {repo} --ref {branch}, then re-run")
+        let line = match manual {
+            Ok(line) => line,
+            Err(e) => return Some(format!("reading the manual tests.yml runs on {tip}: {e}")),
         };
-        Some(match manual.as_deref().map(str::split_whitespace).map(|mut w| (w.next(), w.next(), w.next())) {
-            Ok((None, ..)) => match gh(&["workflow", "run", "tests.yml", "-R", repo, "--ref", branch]) {
-                Ok(_) => format!("{branch} is not main, so only a manual tests.yml run builds its tip {tip}: the gate started one, re-run agent-land once it has finished"),
-                Err(e) => started(e),
-            },
-            Ok((Some(id), Some("completed"), end)) => format!("manual tests.yml run {id} on {branch}'s tip {tip} ended {} with no build that fits: gh run rerun {id} -R {repo}, then re-run", end.unwrap_or("unknown")),
-            Ok((Some(id), ..)) => format!("manual tests.yml run {id} is building {branch}'s tip {tip}: re-run agent-land once it has finished"),
-            Err(e) => format!("reading the manual tests.yml runs on {tip}: {e}"),
+        let mut w = line.split_whitespace();
+        Some(match (w.next(), w.next(), w.next()) {
+            (Some(id), Some("completed"), end) => format!("manual tests.yml run {id} on {branch}'s tip {tip} ended {} with no build that fits: gh run rerun {id} -R {repo}, then re-run", end.unwrap_or("unknown")),
+            (Some(id), ..) => format!("manual tests.yml run {id} is building {branch}'s tip {tip}: re-run agent-land once it has finished"),
+            (None, ..) if !read => format!("{branch} is not main, so only a manual tests.yml run builds its tip {tip}; the gate starts none after a failed read: re-run"),
+            (None, ..) => self.start_base(),
         })
+    }
+
+    /// Starts the manual tests.yml run on the base branch when its tip on the forge is still the base read here; what it
+    /// did, as a reason the base has no build yet.
+    fn start_base(&self) -> String {
+        let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
+        let why =
+            format!("{branch} is not main, so only a manual tests.yml run builds its tip {tip}");
+        match gh(&[
+            "api",
+            &format!("repos/{repo}/git/ref/heads/{branch}"),
+            "--jq",
+            ".object.sha",
+        ]) {
+            Ok(now) if now.trim() == self.base => {}
+            Ok(now) => {
+                return format!(
+                    "{why}, and {branch} has moved to {}: merge it into the head and re-run",
+                    cut(now.trim())
+                )
+            }
+            Err(e) => {
+                return format!("{why}, and reading its tip on the forge failed ({e}): re-run")
+            }
+        }
+        match gh(&["workflow", "run", "tests.yml", "-R", repo, "--ref", branch]) {
+            Ok(_) => format!("{why}: the gate started one, re-run agent-land once it has finished"),
+            Err(e) => format!("{why}, and starting one failed ({e}): gh workflow run tests.yml -R {repo} --ref {branch}, then re-run"),
+        }
     }
 
     /// Run ID's agent-core, downloaded once a gate, when its fleet-bin.ids are REV's inputs and it runs here.
