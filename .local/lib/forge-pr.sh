@@ -82,7 +82,7 @@ so_pr_view() {
 # clone cannot tell a pre-flip PR from a mirror ref (agent_queue_job_front.bats, "a Forgejo-canonical PR").
 # With no checkout there is no remote, so the project map names the forge (fleet-forge ref-forge): audio is not
 # cloned on razer-laptop, and its kblack0610/audio#20 went to gh, "Could not resolve to a Repository" (au-33).
-so_ref_forgejo() { fleet_forge ref-forge "$1" "$2"; }
+so_ref_forgejo() { fleet_forge ref-forge "$1" "$2" || { local rc=$?; return "$(( rc > 2 ? 3 : rc ))"; }; }
 
 # so_forgejo_pages <repo> <path?query> <pages> -> the pages of a list, up to <pages>, each a JSON array on its own
 # line; fails when a page cannot be read. Page 1 first, and when it is full the rest at once: one at a time,
