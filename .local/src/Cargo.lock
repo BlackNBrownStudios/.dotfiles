@@ -38,6 +38,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
+ "fleet-base",
  "hub-core",
  "notify",
  "project-map",
@@ -926,6 +927,7 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "chrono",
+ "fleet-base",
  "hub-core",
  "notify",
  "ratatui",
@@ -1098,6 +1100,7 @@ name = "kblab"
 version = "0.1.0"
 dependencies = [
  "fleet",
+ "fleet-base",
  "hub-core",
  "project-map",
  "serde_json",

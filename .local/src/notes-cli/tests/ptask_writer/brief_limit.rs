@@ -19,7 +19,7 @@ fn brief(n: usize) -> String {
 fn ptask(h: &Home, env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut c = h.bare_cmd(&[&["ptask", "demo"], args].concat());
     as_writer(&mut c, env);
-    c.output().unwrap()
+    fleet_base::output(&mut c).unwrap()
 }
 
 fn agent(h: &Home, args: &[&str]) -> Output {

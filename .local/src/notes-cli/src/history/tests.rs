@@ -116,6 +116,10 @@ fn the_stores_history_follows_the_rows_items_through_the_queue_dirs() {
     );
     write(&q.join("queued").join(a), &item(""));
     sync(&store, "razer-laptop", "2026-12-01T10:00:30-08:00");
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the queue item from queued/ to running/, as a start moves it"
+    )]
     fs::rename(q.join("queued").join(a), {
         fs::create_dir_all(q.join("running")).unwrap();
         q.join("running").join(a)

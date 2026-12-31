@@ -392,30 +392,25 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
         let _ = fs::remove_file(p);
     };
     clear(&tmp);
-    let is_dir = git(&["cat-file", "-t", &id])
-        .output()
+    let is_dir = fleet_base::output(&mut git(&["cat-file", "-t", &id]))
         .is_ok_and(|o| o.stdout.starts_with(b"tree"));
     let extract = || -> std::io::Result<bool> {
         fs::create_dir_all(parent)?;
         if is_dir {
             fs::create_dir_all(&tmp)?;
-            let mut archive = git(&["archive", "--format=tar", &id])
-                .stdout(Stdio::piped())
-                .spawn()?;
-            let tar = Command::new("tar")
-                .arg("-x")
-                .arg("-C")
-                .arg(&tmp)
-                .stdin(
+            let mut archive =
+                fleet_base::spawn(git(&["archive", "--format=tar", &id]).stdout(Stdio::piped()))?;
+            let tar = fleet_base::status(
+                Command::new("tar").arg("-x").arg("-C").arg(&tmp).stdin(
                     archive
                         .stdout
                         .take()
                         .ok_or(std::io::ErrorKind::BrokenPipe)?,
-                )
-                .status()?;
+                ),
+            )?;
             Ok(archive.wait()?.success() && tar.success())
         } else {
-            let blob = git(&["cat-file", "blob", &id]).output()?;
+            let blob = fleet_base::output(&mut git(&["cat-file", "blob", &id]))?;
             fs::write(&tmp, &blob.stdout)?;
             Ok(blob.status.success())
         }
@@ -427,13 +422,18 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
     // The old export moves aside and is deleted only once the new one is in place, so a
     // failed swap puts it back rather than leaving no export at all.
     let had = dest.exists();
-    let swapped = (!had || fs::rename(&dest, &old).is_ok()) && {
-        let in_place = fs::rename(&tmp, &dest).is_ok();
-        if !in_place && had {
-            let _ = fs::rename(&old, &dest);
-        }
-        in_place
-    };
+    let swapped = (!had || fs::rename(&dest, &old).is_ok())
+        && {
+            let in_place = fs::rename(&tmp, &dest).is_ok();
+            if !in_place && had {
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "a real move: the old export aside and the extracted one (a file or a dir) in its place"
+                )]
+                let _ = fs::rename(&old, &dest);
+            }
+            in_place
+        };
     clear(&tmp);
     clear(&old);
     swapped

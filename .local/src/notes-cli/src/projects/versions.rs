@@ -22,6 +22,10 @@ pub fn archive(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     if dest.exists() {
         bail!("'{name}' is already archived at {}", dest.display());
     }
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the project dir into archived/"
+    )]
     fs::rename(&src, &dest)?;
     move_lane(p, "Current", "Archived", name, &front_page(&dest))?;
     log.info("projects", &format!("archived {name}"));
@@ -49,6 +53,10 @@ pub fn restore(p: &Profile, log: &Logger, name: &str) -> Result<()> {
         bail!("'{name}' already exists in current/");
     }
     fs::create_dir_all(cur_root)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the project dir back into current/"
+    )]
     fs::rename(&src, &dest)?;
     move_lane(p, "Archived", "Current", name, &front_page(&dest))?;
     log.info("projects", &format!("restored {name}"));
@@ -134,6 +142,10 @@ pub(super) fn move_with(
     });
 
     fs::create_dir_all(&dest_root)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the project dir to its new lane's root"
+    )]
     fs::rename(&from, &to)?;
     for (idx, content) in src_index.iter().chain(dest_index.iter()) {
         md::write_atomic(idx, content)?;

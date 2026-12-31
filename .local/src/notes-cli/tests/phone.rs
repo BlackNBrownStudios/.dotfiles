@@ -62,7 +62,7 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.cmd(args).output().unwrap()
+        fleet_base::output(&mut self.cmd(args)).unwrap()
     }
 
     fn items(&self) -> serde_json::Value {
@@ -164,11 +164,7 @@ fn two_adds_started_together_both_land() {
     let h = Home::new("race");
     h.write_note(&Home::today(), NOTE);
     let mut kids: Vec<_> = (0..8)
-        .map(|i| {
-            h.cmd(&["phone", "add", &format!("item {i}")])
-                .spawn()
-                .unwrap()
-        })
+        .map(|i| fleet_base::spawn(&mut h.cmd(&["phone", "add", &format!("item {i}")])).unwrap())
         .collect();
     for k in &mut kids {
         assert!(k.wait().unwrap().success());

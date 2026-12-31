@@ -22,12 +22,13 @@ pub(crate) const AGENTCTL_PREFIX: &str = "agentctl@";
 /// is never held whole: a week of journald's run records is over 100 MB (the Schedules read, 400
 /// MB of agent-web's heap per refresh before, agent-web-bug-bash-1207).
 fn run_lines(cmd: &str, args: &[&str], mut f: impl FnMut(&str)) -> Result<(), String> {
-    let mut child = Command::new(cmd)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{cmd}: {e}"))?;
+    let mut child = fleet_base::spawn(
+        Command::new(cmd)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| format!("{cmd}: {e}"))?;
     let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(format!("{cmd}: no pipe"));
     };

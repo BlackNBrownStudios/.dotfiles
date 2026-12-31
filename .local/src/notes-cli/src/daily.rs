@@ -815,9 +815,7 @@ fn read_bounded(
 ) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let name = cmd.get_program().to_string_lossy().into_owned();
-    let mut child = cmd
-        .stdout(std::process::Stdio::piped())
-        .spawn()
+    let mut child = fleet_base::spawn(cmd.stdout(std::process::Stdio::piped()))
         .map_err(|e| format!("{name}: {e}"))?;
     let mut stdout = child.stdout.take().expect("stdout is piped");
     let (tx, rx) = std::sync::mpsc::channel();
