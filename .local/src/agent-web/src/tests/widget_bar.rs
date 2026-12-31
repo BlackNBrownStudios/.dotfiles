@@ -78,8 +78,8 @@ fn assert_bar_document(document: &serde_json::Value) {
         [
             ("Health", "-", "neutral"),
             ("Providers", "-", "neutral"),
-            ("Needs you", "-", "neutral"),
             ("Inbox", "?", "warn"),
+            ("Needs you", "-", "neutral"),
             ("Projects", "-", "neutral"),
             ("Up next", "?", "warn"),
             ("Running", "?", "warn"),

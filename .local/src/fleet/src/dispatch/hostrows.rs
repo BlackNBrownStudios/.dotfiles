@@ -80,7 +80,7 @@ fn stuck(items: &[Vec<String>], find: impl Fn(&[String]) -> Option<String>) -> O
 /// The transcripts of those names on the worker: one find over main's projects dir and every
 /// account's own, for one not linked yet. -H follows a start point that is that shared link.
 fn transcripts(host: &str, names: &[String]) -> Option<String> {
-    let home = std::env::var("HOME").unwrap_or_default() + "/";
+    let home = agent_core::paths::home_or_empty_string() + "/";
     let own = agent_core::account::load().into_iter().map(|a| a.dir);
     let own = own.filter(|d| !d.is_empty());
     let dirs: BTreeSet<String> = own

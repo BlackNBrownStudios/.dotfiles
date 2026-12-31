@@ -194,19 +194,22 @@ async function propDecide(verb, id) {
 }
 
 const needKey = (n) => `${n.kind}:${n.id}`;
+// A sheet row's task page (hub_core::links Kind::Row), "" for a need that is no row.
+const needTask = (n) => (n.kind === "sheet" && ROW_ID.test(n.id) ? hrefTo("row", n.id) : "");
 
 // A row with no answer card: what it is (`what`, hub_core::home::Kind::what), how long it has waited,
 // what it holds, and a way to it.
 function needCard(n) {
   const k = n.need;
-  const id = n.kind === "stopped" || [shownFull(n.text), n.target, n.project].includes(n.id) ? "" : esc(n.id);
+  const task = needTask(n);
+  const id = n.kind === "stopped" || [shownFull(n.text), n.target, n.project].includes(n.id) ? "" : task ? tblLink(task, n.id) : esc(n.id);
   const band = needBand(n.label, [esc(n.project), esc(n.what), id, n.since ? waited(n.since) : "", esc(n.holds_line)]);
   const live = n.target && st.agents.find((a) => a.target === n.target);
   const btn = live ? `<div class="opts"><button class="btn sm" data-open="${esc(n.target)}">Open session</button></div>`
     : n.kind === "sheet" ? sheetClose(n)
     : NEED_ACTS[n.kind] ? needAction(n) : "";
   const close = n.kind === "sheet" && ROW_ID.test(n.id) ? ` data-close="${esc(n.id)}" data-closeproj="${esc(n.project)}"` : "";
-  return `<div class="kb-card need k-${k}"${close} title="${esc(n.target || n.id)}">${band}<div class="ntitle">${esc(shownFull(n.text))}</div>${btn}</div>`;
+  return `<div class="kb-card need k-${k}"${close} title="${esc(n.target || n.id)}">${band}<div class="ntitle">${task ? tblLink(task, shownFull(n.text)) : esc(shownFull(n.text))}</div>${btn}</div>`;
 }
 
 // The control a hold's or a stopped runner's card carries, the one its text names
@@ -256,7 +259,6 @@ function needActClick(box, t) {
 // choice, text and error live in hst.close by row id, so a refresh redraws them (keepTyping keeps
 // the focus); its write, the row's read included, is mutate's pending `close:<id>`. A row with no id (hub_core::home sends its text) is opened on the
 // Tasks table instead, since only an id finds it there again.
-const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 const SHEET_CLOSE = ["drop", "done"].flatMap((verb) => CLOSE_HOW[verb].map(([how, l]) => [`${verb}:${how}`, `${verb}, ${l}`]));
 function sheetClose(n) {
   if (!ROW_ID.test(n.id)) return `<div class="opts"><a class="btn sm" href="${hrefTo("tab", "tasks")}">Open Tasks</a></div>`;

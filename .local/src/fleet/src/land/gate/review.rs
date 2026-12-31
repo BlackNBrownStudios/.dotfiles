@@ -34,11 +34,7 @@ pub fn gate(c: &Ctx) -> Gate {
 /// `gate_label`. Labels that cannot be read: Err and why.
 pub fn gate_label(c: &Ctx) -> Result<Option<String>, String> {
     let labels = c
-        .op(
-            "pr-view",
-            &[],
-            &["labels", r#"[.labels[].name] | join(" ")"#],
-        )
+        .view("labels", r#"[.labels[].name] | join(" ")"#)
         .map_err(|e| format!("could not read #{}'s labels ({e})", c.pr))?;
     if labels.is_empty() {
         return Ok(None);
@@ -62,9 +58,9 @@ pub fn sample(item: &str) -> Result<u32, String> {
 }
 
 /// The newest review status on SHA as (state, description), None when there is none. Forgejo's own list, not the
-/// pr-head-checks op, which reads a warning as a pass.
+/// head_checks read, which reads a warning as a pass.
 pub fn status(c: &Ctx, sha: &str) -> Result<Option<(String, String)>, String> {
-    let raw = c.op("pr-statuses", &[], &[sha])?;
+    let raw = c.statuses(sha)?;
     let all = json::parse(raw.trim()).ok_or("the statuses are not JSON")?;
     Ok(newest(&all, &c.review))
 }
@@ -136,7 +132,7 @@ pub fn covers(c: &Ctx, head: &str, sha: &str) -> bool {
 
 /// The PR's body as the forge has it now, or why it could not be read.
 pub fn body_now(c: &Ctx) -> Result<String, String> {
-    c.op("pr-view", &[], &["body", ".body"])
+    c.view("body", ".body")
 }
 
 /// The part of a validate item's name that says which head it reviews.
