@@ -471,7 +471,7 @@ impl Facts {
     }
 
     /// For a head that changes CI, what its runs of the suite lack. Its own run must have passed, read apart from the
-    /// checks: a run by hand reports under the same check names but skips the secret scan and a PR's other checks.
+    /// checks, at the first look and again before the merge: a run by hand reports under the same check names but skips the secret scan and a PR's other checks.
     fn hold_suite(&mut self, at: &Place, pr: &Pr) -> Result<(), String> {
         let Some(what) = self.ci.as_ref().filter(|_| !self.ungated) else {
             return Ok(());
@@ -574,8 +574,9 @@ fn passed(pr: &Value, name: &str) -> bool {
     })
 }
 
-/// HEAD's runs of the suite: whether its own newest pull request run passed (true when it has none, so the required
-/// check alone speaks), and whether a full run, one started by hand, did. None in a repo with no such workflow.
+/// HEAD's runs of the suite: whether its own newest pull request run passed, and whether a full run, one started by
+/// hand, did. With neither run the required check alone speaks; with only the full one, that check is the full run's, so
+/// the head has not passed its own. None in a repo with no such workflow.
 fn suite_runs(at: &Place, pr: &Pr, head: &str) -> Result<Option<(bool, bool)>, String> {
     let path = format!(
         "repos/{}/actions/workflows/{SUITE}/runs?head_sha={head}&per_page=100",
@@ -592,8 +593,9 @@ fn suite_runs(at: &Place, pr: &Pr, head: &str) -> Result<Option<(bool, bool)>, S
         runs.filter(move |r| r.at("event").as_str() == Some(event))
             .map(|r| r.at("conclusion").as_str() == Some("success"))
     };
-    let own = of("pull_request").next().unwrap_or(true);
-    Ok(Some((own, of("workflow_dispatch").any(|ok| ok))))
+    let full = of("workflow_dispatch").any(|ok| ok);
+    let own = of("pull_request").next().unwrap_or(!full);
+    Ok(Some((own, full)))
 }
 
 /// The first of FILES, one path a line, that tests every other PR. Merging one red stops the queue for all of them
@@ -691,6 +693,7 @@ impl Force<'_> {
                 return Err("its head changed after it was shown".into());
             }
             now.hold_ci(shown.ci.clone());
+            now.hold_suite(self.at, &self.at.pr(&shown.n))?;
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);
             }
