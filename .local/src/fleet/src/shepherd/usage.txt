@@ -79,6 +79,10 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          ghost; a delete GitHub answers 403 "Could not delete the workflow run" is undeletable, asked again
                          only after GHOST_AGE_H; else it is logged as would-cancel (dry run).
                          Every run calls it first; exit 1 when the exporter is unreadable
+  fleet-shepherd post-checkout <old> <new> <flag>
+                         git's post-checkout hook (.githooks/post-checkout links here, and a call by that
+                         name runs it): a branch checkout that leaves ~/.dotfiles off its default branch
+                         appends who moved it to $LEDGER/checkout-moves.tsv, the CHECKOUT row's actor
   fleet-shepherd lease   record that this session is the shepherd pass running now and tag its
                          tmux pane @shepherd; every pass calls it first (fleet-lead, pass step 0)
   fleet-shepherd holds   exit 0 when this session may act for the shepherd, 3 naming the pass

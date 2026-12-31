@@ -54,6 +54,15 @@ pub fn busy_retry<T>(
     }
 }
 
+/// `[ a -ef b ]`: the same file, by device and inode; false when either cannot be read.
+pub fn same_file(a: impl AsRef<std::path::Path>, b: impl AsRef<std::path::Path>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    }
+}
+
 /// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
