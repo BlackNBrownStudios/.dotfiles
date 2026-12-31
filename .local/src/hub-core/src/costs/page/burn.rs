@@ -25,7 +25,11 @@ pub(super) fn burn(b: &Board) -> Built {
     let time = |t: i64| clock(t, u.at);
     let mut out = vec![
         drip(u),
-        Part::labelled("Back on pace ", &u.pace_text(&time), Tone::Plain),
+        tiles(vec![Tile::figure(
+            "Back on pace",
+            &u.pace_text(&time),
+            Tone::Plain,
+        )]),
     ];
     let top: Vec<_> = u.accounts.iter().filter(|a| !a.nested).collect();
     let mut rows: Vec<Row> = top
@@ -152,14 +156,13 @@ fn burn_cols() -> Vec<Col> {
 /// Each source's note, then the Keys line pointing at Consumers.
 fn burn_lines(top: &[&crate::burn::Account], keys: Option<&crate::burn::Keys>) -> Vec<Part> {
     let mut out = vec![];
-    for a in top.iter().filter(|a| !a.note.is_empty()) {
-        let tone = Tone::level(a.note_level);
-        out.push(Part::Line {
-            runs: vec![
-                Run::new(&a.account, Tone::Head),
-                Run::new(a.note.full(), tone),
-            ],
-        });
+    let notes: Vec<Tile> = top
+        .iter()
+        .filter(|a| !a.note.is_empty())
+        .map(|a| Tile::figure(&a.account, a.note.full(), Tone::level(a.note_level)))
+        .collect();
+    if !notes.is_empty() {
+        out.push(tiles(notes));
     }
     // The keys inside a pool are Consumers rows, so Burn only points there.
     if let Some(k) = keys {
@@ -186,18 +189,15 @@ fn burn_lines(top: &[&crate::burn::Account], keys: Option<&crate::burn::Keys>) -
 
 /// The dispatch drip, and a link to Sessions when dispatch is held.
 fn drip(u: &crate::burn::Burn) -> Part {
-    let mut drip = vec![
-        Run::new("Drip ", Tone::Dim),
-        Run::new(u.drip_line.full(), Tone::Plain),
-    ];
+    let mut tile = Tile::figure("Drip", u.drip_line.full(), Tone::Plain);
     if u.drip.held.is_some() {
-        drip.push(Run {
+        tile.sub = vec![Run {
             tone: Tone::Warn,
             ..Run::link(
-                &format!("   dispatch held -> {}", crate::burn::hold_badge()),
+                &format!("dispatch held -> {}", crate::burn::hold_badge()),
                 Link::tab("sessions").href(),
             )
-        });
+        }];
     }
-    Part::Line { runs: drip }
+    tiles(vec![tile])
 }

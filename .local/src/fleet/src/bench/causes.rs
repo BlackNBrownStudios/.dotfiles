@@ -61,9 +61,9 @@ impl Cause {
 
     /// When a closed fix's patience ends: `after` (what a low red gets before it is filed, given to a merge to
     /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
-    /// first read it, its fixer's or for a CronJob's alert the job's next run, which agent-queue stamps at the close
-    /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215), or `longest` when the close stamped a
-    /// CronJob's run beside it (proves_run): a weekly job starts past a day, and its fixer names a later run than the
+    /// first read it, its fixer's or one agent-queue stamps at the close: a CronJob's alert's next run (ar-10954), any
+    /// other alert's rule range window past the close (ar-12512). A proves_at counts at most `most` after the close
+    /// (ar-4215), or `longest` when the close stamped its time beside it (proves_run): a weekly job starts past a day, and its fixer names a later run than the
     /// stamped one when that starts before the deploy or is past its startingDeadlineSeconds. A later trip does not end
     /// the hold: an Alertmanager restart gives each firing alert a new start (ar-10954).
     fn holds_until(&self, i: &Value) -> i64 {
@@ -130,8 +130,8 @@ impl Cause {
     /// Every row triage reads is red now, so an item that closed cancelled or failed, or merged with its red still here
     /// on an agent route, did not hold. So did one closed with a PR it records no merge for: a red fix merges itself
     /// (agent-land) and one parked on its PR waits in review, so nothing merges a closed item's PR. Read as an owner, a
-    /// stale record held a cause unowned for good (playground-train-stuck: ar-3447 closed 2026-11-22 recording #3091,
-    /// merged by ar-2940's landing, and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
+    /// stale record held a cause unowned for good (ar-3447 closed 2026-11-22 recording #3091, merged by
+    /// ar-2940's landing, and the watch's next trip went 17h with no item, ar-5294).
     fn tries(&self, items: &[&Value]) -> i64 {
         let stands = |i: &Value| {
             i.str_at("state") != "done"
@@ -253,6 +253,25 @@ mod tests {
                 proves.map_or(Value::Null, |p| Value::Str(utc_z(NOW + p))),
             ),
         ])
+    }
+
+    /// A merged alert fix whose close stamped its rule's 1h window (redclose.rs alert_clears) stands past the 30m
+    /// patience a merge alone gets, until the window plus that patience has passed (ar-12512).
+    #[test]
+    fn an_alert_rules_window_stamped_at_the_close_holds_past_the_patience() {
+        let stamped = |ago: i64| {
+            let mut i = closed(ago, "abc", Some(3600 - ago));
+            i.put("proves_run", Value::Str(utc_z(NOW + 3600 - ago)));
+            i
+        };
+        for (item, tries, why) in [
+            (stamped(1860), -1, "the window, at 31m"),
+            (closed(1860, "abc", None), 1, "no stamp, at 31m"),
+            (stamped(5460), 1, "the window and the patience past"),
+        ] {
+            assert_eq!(cause().tries(&[&item]), tries, "{why}");
+            assert_eq!(cause().proving(&[&item]), tries < 0, "{why}");
+        }
     }
 
     #[test]

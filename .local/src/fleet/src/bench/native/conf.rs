@@ -74,6 +74,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
+    ("BENCH_UPSERT_LOCK_WAIT", "120"),
     ("BENCH_STOPPED_CMD", "dispatch_stopped"),
     (
         "BENCH_SCORECARD_DIR",
@@ -336,6 +337,13 @@ pub fn headroom() -> String {
 pub fn passes() -> String {
     env_or("BENCH_PASSES", || {
         agentctl_state("fleet-dispatch/passes.jsonl")
+    })
+}
+
+/// The board upsert's lock: one filer reads the board and writes its rows at a time.
+pub fn upsert_lock() -> String {
+    env_or("BENCH_UPSERT_LOCK", || {
+        agentctl_state("fleet-bench/board-upsert.lock")
     })
 }
 

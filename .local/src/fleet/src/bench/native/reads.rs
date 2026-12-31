@@ -70,10 +70,7 @@ pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
         cache: Some(&cache.dir),
     };
     let text = sources_read::attr(&r)?.to_json();
-    let part = held.with_extension(format!("json.{}", std::process::id()));
-    if std::fs::write(&part, &text).is_ok() && std::fs::rename(&part, &held).is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
+    let _ = agent_core::files::replace(&held, &text);
     Ok(text)
 }
 
@@ -254,13 +251,9 @@ pub fn ingest_path(cache: &Cache) -> PathBuf {
     if !f.exists() && !failed.exists() {
         match holder_ingest(&holder, &own.display().to_string()) {
             Some(bytes) => {
-                let part = cache
-                    .dir
-                    .join(format!("ingest.holder.{}", std::process::id()));
-                if fs::write(&part, bytes).is_ok() && fs::rename(&part, &f).is_ok() {
+                if agent_core::files::replace(&f, bytes).is_ok() {
                     return f;
                 }
-                let _ = fs::remove_file(&part);
                 let _ = fs::write(&failed, "");
             }
             None => {
@@ -308,6 +301,10 @@ mod tests {
 
     // ar-7871: the newest sample's file alone, a sealed one included, with the estimate's lateness
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test seals a progress file into a segment"
+    )]
     fn live_now_reads_the_newest_sample_from_its_file_alone() {
         let t = crate::test_util::Scratch::new("live-now");
         let dir = &t.0;

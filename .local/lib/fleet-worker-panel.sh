@@ -65,7 +65,7 @@ wp_git() {
 
 # Files under a session's worktree a running gate writes to: a write within the transcript's idle minutes is
 # activity (probes.rs gate_log_idle, ar-42). Here so a worker reads the same list (wp_wait).
-: "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}"
+: "${FLEET_GATE_LOGS:=Logs/gate.txt}"
 
 # proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd, each
 # moved into place whole and .cwd last, so a reader that sees .cwd (wp_procs, in another row shard) sees both. Its twin on
@@ -142,7 +142,7 @@ gate_log_min() {
 # fleet-sessions reads on this machine from /proc, read where the session runs: {procs: [[pid, seconds running,
 # command line], ...] (wp_procs, each line cut at 500 characters), alone (checkout_alone), log_min (gate_log_min, or
 # null)}. A worker row's gate was never seen without them: 2026-11-29 razer unity-core-playground-agent-10 read STALLED
-# 1.7h while its gate-and-land.sh ran (ar-7461).
+# 1.7h while its local gate ran (ar-7461).
 wp_wait() {
   local cwd="$1" root="" alone=false lines="" pids
   if [ -n "$cwd" ] && [ -d "$cwd" ]; then

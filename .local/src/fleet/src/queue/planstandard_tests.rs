@@ -263,6 +263,9 @@ fn the_chain_check_counts_open_phases_as_the_queue_does() {
 fn a_phase_marker_add_plan_would_refuse_is_denied_and_one_it_accepts_passes() {
     let ok = "\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs the parser from P1)\n- [ ] P3 three (after 1, 2; needs both outputs)\n";
     assert_eq!(untyped(&with(ok)), "");
+    // A run of one phase's sub-phases is read, not denied (ar-12455).
+    let run = "\n## Phases\n\n- [ ] P1 one\n- [ ] P1a a\n- [ ] P1b b\n- [ ] P2 two (after 1a-1b; needs both)\n";
+    assert_eq!(untyped(&with(run)), "");
     for (bad, want) in [
         (
             "- [ ] P2 two (after 1)\n",
@@ -275,6 +278,11 @@ fn a_phase_marker_add_plan_would_refuse_is_denied_and_one_it_accepts_passes() {
         (
             "- [ ] P2 one\n- [ ] P3 three (after 1 and 2)\n",
             "(after 1 and 2) does not parse",
+        ),
+        // ar-12455: a range this cannot read is denied with how to write it.
+        (
+            "- [ ] P2 two\n- [ ] P3 three (after 1-2; needs both)\n",
+            "holds a range this cannot read",
         ),
     ] {
         let out = untyped(&with(&format!("\n## Phases\n\n- [ ] P1 one\n{bad}")));
