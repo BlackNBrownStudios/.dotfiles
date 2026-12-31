@@ -802,7 +802,7 @@ jobs:
           jq -e --argjson idle "$idle" '(if .image.outputs["fail-before"] == "true" then $idle else $idle + ["fail-before"] end) as $idle
             | length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS"
 
-  # On a pull request and in the merge queue it runs as two jobs at once: `tests` (cargo test and the two
+  # On a pull request and in the merge queue it runs as two pods at once: `tests` (cargo test and the two
   # steps that reuse its build) and `lint` (clippy of each member alone, and fmt). One target/ runs one
   # cargo at a time, so in one pod clippy waited for the tests, and the job's p90 of 12 min passed the
   # gate's 9.5 min budget (ar-10888). Main runs one part, `all`: only main saves the cargo cache, and
