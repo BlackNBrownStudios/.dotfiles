@@ -24,7 +24,7 @@
 use super::add::{self, Setting};
 use super::addops::die;
 use super::reads::own_session;
-use crate::hosts::{lease_holder, this_host};
+use crate::hosts::lease_holder;
 use fleet_base::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
