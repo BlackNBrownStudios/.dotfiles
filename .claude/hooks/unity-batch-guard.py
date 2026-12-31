@@ -48,24 +48,27 @@ def unity_argv(head, argv):
     return argv[i:] if head.lower() in UNITY else None
 
 
-def check(head, argv, env, cwd):
+def batch_start(head, argv, env, cwd):
+    """The deny for one simple command that starts a batch or test editor, else None."""
     u = unity_argv(head, argv) or []
     flag = next((a for a in u[1:] if a.lower() in BATCH_FLAGS), None)
     return MSG.format(what="%s %s" % (os.path.basename(u[0]), flag)) if flag else None
 
 
-def host():
-    """This host's name; UNITY_BATCH_GUARD_HOST stands in for it in tests."""
-    return os.environ.get("UNITY_BATCH_GUARD_HOST") or socket.gethostname().split(".")[0]
+def on_workstation():
+    """True on a WORKSTATIONS host; UNITY_BATCH_GUARD_HOST stands in for this host's name in tests."""
+    return (os.environ.get("UNITY_BATCH_GUARD_HOST") or socket.gethostname().split(".")[0]) in WORKSTATIONS
 
 
 # gate: hook-unity-batch-guard
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
+    global FORGE
     cmd = hooklib.bash_command(data)
-    if cmd is None or "unity" not in cmd.lower() or host() not in WORKSTATIONS:
+    if cmd is None or "unity" not in cmd.lower() or not on_workstation():
         return None
-    return hooklib.forge_reason(globals(), cmd, data)
+    FORGE = FORGE or hooklib.load("forge-guard")
+    return FORGE.reason(cmd, hooklib.cwd_of(data), batch_start)
 
 
 if __name__ == "__main__":
