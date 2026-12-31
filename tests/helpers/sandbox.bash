@@ -197,6 +197,17 @@ sandbox_real_tools() {
   export REAL_TMUX REAL_FZF
 }
 
+# sandbox_share_built <built file> <dest> -> <dest> a hard link of the run's one copy of <built file> (copied on a
+# filesystem that cannot link), so N tests hold one inode, not N copies, in the memory-backed /tmp (unit 13/24 passed
+# its 80% limit with 441 MB of per-test copies in docs_cleanup_dups.bats, 2026-12-30). The copy is atomic: parallel jobs share the run dir.
+sandbox_share_built() {
+  local master="${BATS_RUN_TMPDIR:-${SANDBOX:-$BATS_TEST_TMPDIR}}/front-$(basename "$1")"   # front-*: tests/run-bats.sh charges these masters, not a test dir, in its /tmp report
+  [ -e "$1" ] || { echo "sandbox_share_built: built file missing: $1 (cargo build --release -p fleet, in .local/src)" >&2; return 127; }
+  # Read-only: the dest is the shared inode, so a write through it would reach every test in the run.
+  [ -x "$master" ] || { cp "$1" "$master.$$" && chmod a-w "$master.$$" && mv -f "$master.$$" "$master"; }
+  ln -f "$master" "$2" 2>/dev/null || cp "$master" "$2"
+}
+
 # sandbox_split_tool <tool> [shared] -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
@@ -226,9 +237,7 @@ sandbox_split_tool() {
       # ran it out at test 542, unit 2/52 at about 128 tests): one copy a run, hard linked into each sandbox. A hard
       # link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a link to it: a test that restubs the
       # tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
-      local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
-      [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
-      ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
+      sandbox_share_built "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
       printf '#!/bin/sh\nexec "%s/src/%s" "$@"\n' "$SANDBOX" "$front" > "$SANDBOX/bin/$1"
     fi
     chmod +x "$SANDBOX/bin/$1"
