@@ -216,6 +216,8 @@ fn item_page(item: Item, now: i64) -> TaskPage {
         since: item.finished.clone().or_else(|| item.filed.clone()),
         needs: Shown::name(&item.waits_for().unwrap_or_else(|| "nothing".into())),
         eta: item.lands_word(now).map(|w| Shown::name(&w)),
+        row: None,
+        actions: vec![],
         sections: vec![
             section(
                 "Origin",

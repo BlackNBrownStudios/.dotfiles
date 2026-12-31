@@ -239,6 +239,11 @@ fn an_items_slug_opens_its_rows_page_and_one_with_no_row_its_own() {
     t.0[0].1 = item(None);
     let p = read(&t, "door-fix", NOW);
     assert_eq!(p.id, "door-fix");
+    assert!(p.row.is_none());
+    assert!(p.actions.is_empty());
+    let wire = serde_json::to_value(&p).unwrap();
+    assert!(wire["row"].is_null());
+    assert_eq!(wire["actions"], json!([]));
     assert_eq!(
         p.link.as_ref().map(Link::href).as_deref(),
         Some("#flow/door-fix")
