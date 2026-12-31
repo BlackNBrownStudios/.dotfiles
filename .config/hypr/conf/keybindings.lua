@@ -2,6 +2,7 @@
 -- and tests/unit/hypr_keys_doc.bats fails on one without.
 local k = require("conf.keys")
 local p = require("conf.programs")
+local pip = require("conf.pip")
 local dsp, win = hl.dsp, hl.dsp.window
 local S = "SUPER + "
 local SCRIPTS = "~/.config/hypr/scripts/"
@@ -27,26 +28,9 @@ k.exec(S .. "O", "show or hide the kblab panel", "~/.local/bin/kblab site toggle
 k.exec(S .. "ALT + O", "kblab panel view: side, wide, full", "~/.local/bin/kblab site view cycle")
 k.exec(S .. "P", "display mode", SCRIPTS .. "display-mode.sh")
 
--- Picture in picture: float, 640x360, pinned into a top corner; pressed again, unpinned and
--- tiled. Hyprland refuses to pin a tiled, fullscreen or maximized window, so each state is set,
--- never toggled: World of Warcraft runs floating and maximized.
-local function pip(keys, desc, side)
-    local on = k.run(
-        win.fullscreen_state({ internal = 0, client = 0 }),
-        win.float({ action = "enable" }),
-        win.resize({ x = 640, y = 360 }),
-        win.move({ direction = side }),
-        win.move({ direction = "up" }),
-        win.pin({ action = "enable" }))
-    local off = k.run(win.pin({ action = "disable" }), win.float({ action = "disable" }))
-    k.bind(keys, desc, function()
-        local w = hl.get_active_window()
-        if not w then return end
-        if w.pinned then off() else on() end
-    end, "pip " .. side)
-end
-pip(S .. "SHIFT + P", "picture-in-picture top right", "right")
-pip(S .. "SHIFT + O", "picture-in-picture top left", "left")
+-- Picture in picture (conf/pip.lua)
+k.bind(S .. "SHIFT + P", "picture-in-picture top right, or put it back", function() pip.toggle("right") end, "pip right")
+k.bind(S .. "SHIFT + O", "picture-in-picture top left, or put it back", function() pip.toggle("left") end, "pip left")
 
 -- Pin bar and notifications
 k.exec(S .. "SHIFT + M", "show or hide the pin bar", "~/.config/waybar/pin.sh toggle")
