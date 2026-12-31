@@ -25,7 +25,7 @@ A tab's server half is the route and its `src/` module, usually a thin wrapper o
 | Live screen, typing, keys | `/api/screen` is `tmux capture-pane` on the agent's pane id. `/api/send` is `load-buffer` plus `paste-buffer -p` (bracketed), then Enter once the paste is drawn. Keys are a fixed list: Enter, Escape, arrows, Tab, Space, 1-9 |
 | Session actions | the action table's session rows, mapped to their commands by hub-core `session_actions` |
 | Action table | `POST /api/action/<name>` (`src/action.rs`) runs one row of `hub_core::action_table`, the typed table of controls the hub TUI and `kblab <noun> <verb>` run too; `GET` lists them for `static/actbar.js`. Every write is audited (`src/audit.rs`) |
-| Runners, Shepherd, Lanes | `/api/fleet` (`src/fleet.rs`, hub-core `fleet`, `static/fleet.js`); `/api/shepherd` (`src/shepherd.rs`, `static/shepherd.js`); `/api/lanes` (`src/agent_lanes.rs`, `hub_core::agent_lanes`, `static/lanes.js`) |
+| Runners, Shepherd, Lanes | `/api/fleet` and `/api/fleet/runner` (`src/fleet.rs`): the list and a runner's page are `hub_core::fleet::page` sections, drawn by `static/page.js` as the hub's `pagedraw.rs` draws them; `static/fleet.js` keeps routing, the run log pane and clicks; `/api/shepherd` (`src/shepherd.rs`, `static/shepherd.js`); `/api/lanes` (`src/agent_lanes.rs`, `hub_core::agent_lanes`, `static/lanes.js`) |
 | Log | inner tabs Work (`src/worklog.rs`, `static/work.js`), Day (`/api/log`), Actions (`/api/actions`, `src/feed.rs`, `hub_core::actions::gather`, `static/actions.js`) and Changes (`/api/log/changes`); `static/log.js` |
 | Costs | `/api/costs` (`src/costs.rs`); `static/costs.js` |
 | Scorecard | `/api/scorecard` (`src/scorecard.rs`), `hub_core::scorecard::page`; `static/scorecard.js` through `page.js` |

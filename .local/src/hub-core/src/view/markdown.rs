@@ -52,6 +52,7 @@ fn parts(list: &[Part], out: &mut Vec<String>) {
                     .collect(),
             ),
             Part::Table(t) => block(out, table(t)),
+            Part::Pre { text } => block(out, vec![format!("```\n{text}\n```")]),
             Part::Fold { name, parts: p, .. } => {
                 block(out, vec![format!("### {}", name.full())]);
                 parts(p, out);

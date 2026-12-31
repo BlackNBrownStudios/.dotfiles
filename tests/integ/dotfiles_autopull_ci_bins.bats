@@ -216,6 +216,19 @@ ci_open() {
   assert_line '~: rebuilt agent-queue (cargo build --release)'
 }
 
+@test "CI's build of an after tool leaves the stamp of its key, so a served crate CI installed reads current (ar-12390)" {
+  rust_tool hub hub 500
+  inputs
+  setup_gh
+  merge pub v2
+  ci_built hub
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line "~: installed hub (CI's build)"
+  run cat "$(build_dir)/after/target/.local/src/built-key.hub"
+  assert_output --regexp '^[^ ]+ hub$'
+}
+
 @test "CI's build of one member drops only that member's stamp, so a later pass at the same Rust compiles no other" {
   rust_tool fleet agent-queue 500 front
   rust_tool zed zq 500 front
@@ -228,7 +241,8 @@ ci_open() {
   assert_line '~: rebuilt agent-queue (cargo build --release)'
   assert_line "~: installed zq (CI's build)"
   assert [ -s "$(build_dir)/target/.local/src/built-key.fleet" ]
-  assert [ ! -e "$(build_dir)/target/.local/src/built-key.zed" ]
+  run cat "$(build_dir)/target/.local/src/built-key.zed"
+  assert_output --regexp '^[^ ]+ zq$'
   : >"$NOTES_FIXTURE/calls.log"
   add_upstream pub other x
   run "$PULL" --now "$PUB"

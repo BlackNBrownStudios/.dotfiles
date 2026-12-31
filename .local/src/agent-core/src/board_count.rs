@@ -622,10 +622,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("board-count-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("row-state.json");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
+        let now = crate::now();
         assert!(Record::read(&file, now).is_err(), "missing");
         let with = |group: &str| {
             let row = format!(

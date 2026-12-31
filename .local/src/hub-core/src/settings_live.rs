@@ -48,7 +48,7 @@ pub struct Paths {
 impl Paths {
     pub fn from_env() -> Paths {
         let (watches, state) = crate::alerts::watch_dirs();
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         Paths {
             holds: holds::dir(),
             watches,

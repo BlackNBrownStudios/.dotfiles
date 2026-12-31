@@ -111,6 +111,9 @@ fn main() -> Result<()> {
     if let Cmd::InboxTriage(a) = &cli.cmd {
         std::process::exit(triage::run(a));
     }
+    if let Cmd::InboxPlan(a) = &cli.cmd {
+        std::process::exit(triage::plan::run(a));
+    }
     if let Some(done) = profile_free(&cli.cmd) {
         return done;
     }
