@@ -1296,7 +1296,7 @@ pub fn head_word(level: Level) -> String {
 
 /// Sentinel's watch and state directories as this process's environment says.
 pub fn watch_dirs() -> (std::path::PathBuf, std::path::PathBuf) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::plans::home();
     runner::watch_dirs(&home, |k| std::env::var(k).unwrap_or_default())
 }
 

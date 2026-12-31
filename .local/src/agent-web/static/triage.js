@@ -149,7 +149,7 @@ function triTwins(l) {
   return triLoaded(triTwinsPath(l), (d) => {
     const t = d.twins || [];
     if (!t.length) return `<span class="muted">No open row in ${esc(l.from)} comes close.</span>`;
-    return t.map((w) => `<div>${w.id ? `<a class="wl" href="${hrefTo("row", w.id)}">${esc(w.id)}</a>` : `<span class="muted">no id</span>`} <span class="muted">${esc(w.percent)}%, ${esc(w.owner)}</span> ${esc(shownFull(w.text))}</div>`).join("");
+    return t.map((w) => `<div>${w.id ? tblLink(hrefTo("row", w.id), w.id, "wl") : `<span class="muted">no id</span>`} <span class="muted">${esc(w.percent)}%, ${esc(w.owner)}</span> ${esc(shownFull(w.text))}</div>`).join("");
   }, "its twins");
 }
 

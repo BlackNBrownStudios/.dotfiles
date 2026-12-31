@@ -427,8 +427,7 @@ pub struct Effective {
 pub fn dir() -> PathBuf {
     match std::env::var_os("AGENT_FACTORY_DIR").filter(|v| !v.is_empty()) {
         Some(d) => PathBuf::from(d),
-        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join(".config/agentctl/factory"),
+        None => crate::paths::home_or_empty().join(".config/agentctl/factory"),
     }
 }
 

@@ -107,7 +107,6 @@ The other passes:
 
 - `--priority [--project <p>]` gives each untriaged row on both boards a priority and reason (`ptask tag --why`).
 - `--link` puts each open typed leaf with no `#of/` under an open feature epic, a new `#new` one, or its standing epic (`ptask edit --link`). A `--dry-run` keeps its answers in `<state>/inbox-triage/link-<project>.jsonl`, and the apply reuses those for rows still byte for byte the same.
-- `--blocked-by <text>` prints `<project> <id>` of the open row waiting on the line's item (board JSON on stdin), for agentctl-inbox-plan.
 
 One model call a batch, through `INBOX_TRIAGE_CMD` (default `agentctl-run --agent inbox-triage`), prompt rendered by `fleet::prompt`. Exit 0 ok, 1 a batch or read failed, 75 the budget or the runner's switch stopped it. Code: `src/triage/`.
 
@@ -124,7 +123,7 @@ A later sweep replays a kept answer too. The agent-web Intake view is the human'
 
 ## The planner
 
-`agentctl-inbox-plan` (`inbox-plan.conf`, Opus) plans upstream of the board. A line the triager answers `plan`, or one carrying `#plan`, stays in its project's `## Inbox`, recorded `left` with `plan: lane <lane>`, and the sweep kicks the planner (`agentctl-inbox-plan --kick`).
+`notes inbox-plan [--dry-run] [--project <p>] [--kick] [--backfill [--max <n>]] [--prompt <file>]` (Opus) plans upstream of the board. A line the triager answers `plan`, or one carrying `#plan`, stays in its project's `## Inbox`, recorded `left` with `plan: lane <lane>`, and the sweep kicks the planner (`notes inbox-plan --kick` starts its unit once).
 
 - Per line, oldest first, one model call reads the line, its board's open rows and, read-only, the project's code, and writes the row with `goal:`, `approach:` and `check:` lines and a size. `ptask file --as` files it under the epic the plan names; work of more than one PR becomes rows under it.
 - A plan it cannot write, or a row the gate refuses, is recorded refused and not asked again until its words change. A session's line refused by the door, the gate and `notes improve`, or briefless (`needs info`), is dropped from the Inbox as `refused: <why>`.
@@ -136,7 +135,7 @@ A later sweep replays a kept answer too. The agent-web Intake view is the human'
 
 Both intake runners are refused by `agentctl-run` (exit 75) while `runner.<id>.ENABLED` is no. To prove one: run the deployed script, open a window (`kblab setting set runner.<id>.ENABLED value=yes until=<time>`, ended with `kblab setting end runner.<id>.ENABLED`), and read `notes projects --switches` first.
 
-- `kblab intake propose` is the sweep; `agentctl-inbox-plan --dry-run` the planner; `notes inbox-triage (--priority | --link) --dry-run --project <small board>` the rest, one board at a time, since each call costs budget.
+- `kblab intake propose` is the sweep; `notes inbox-plan --dry-run` the planner; `notes inbox-triage (--priority | --link) --dry-run --project <small board>` the rest, one board at a time, since each call costs budget.
 - Dry runs leave answers in the state dir that an apply or the next sweep would write: delete them unless a person reviewed them.
 - Then `kblab runner enable <name>`, one runner at a time; no PR is needed.
 

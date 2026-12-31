@@ -113,7 +113,6 @@ mod take_epic;
 mod takeover;
 pub mod trainee;
 pub mod trainee_gate;
-pub mod trainee_pool;
 pub mod trainee_verbs;
 pub mod verbs;
 pub mod verdicts;

@@ -138,7 +138,7 @@ impl Land {
     fn prove(&mut self) -> Gate {
         self.oid = self
             .c
-            .op("pr-view", &[], &["mergeCommit", ".mergeCommit.oid"])
+            .view("mergeCommit", ".mergeCommit.oid")
             .or_else(|e| fail("proof", format!("{} pr view: {e}", self.api())))?;
         self.c.merged = true;
         // gate: none

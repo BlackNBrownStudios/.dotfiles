@@ -51,11 +51,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("direct-land", crate::dispatch::direct::direct_land_verb),
     ("promote", crate::dispatch::promote::verb),
     ("route", crate::dispatch::routerows::verb),
-    ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
-    (
-        "trainee-review",
-        crate::dispatch::trainee_verbs::review_verb,
-    ),
     (
         "trainee-reject",
         crate::dispatch::trainee_verbs::reject_verb,

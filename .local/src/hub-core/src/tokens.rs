@@ -486,18 +486,10 @@ mod tests {
         from_snapshots(&crate::costs::snapshots(dir, 30, errors), now)
     }
 
-    struct Dir(std::path::PathBuf);
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use agent_core::scratch::Scratch;
 
-    fn dir(tag: &str) -> Dir {
-        let d = std::env::temp_dir().join(format!("hub-tokens-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Dir(d)
+    fn dir(tag: &str) -> Scratch {
+        Scratch::new(&format!("hub-tokens-{tag}"))
     }
 
     fn stamp(age: i64) -> String {
@@ -506,7 +498,7 @@ mod tests {
             .to_rfc3339()
     }
 
-    fn day(d: &Dir, date: &str, age: i64, bash: u64, sed: u64) {
+    fn day(d: &Scratch, date: &str, age: i64, bash: u64, sed: u64) {
         let doc = serde_json::json!({
             "generated_at": stamp(age),
             "errors": [],
