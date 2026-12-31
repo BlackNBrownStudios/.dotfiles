@@ -17,7 +17,8 @@ setup() {
   mkdir -p "$HOME/.local/src/target/release"
   sandbox_share_built "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$HOME/.local/src/target/release/agentctl-docs-cleanup"
   ln -s ../src/target/release/agentctl-docs-cleanup "$BIN/agentctl-docs-cleanup"
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
+  sandbox_share_built "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BIN/lessons"
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
   # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.
   ln -s "$BATS_TEST_DIRNAME/../../.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   # shape-grow is a stub. --stock: STOCK_OUT is its answer, STOCK_RC its exit, and it records its arguments.
