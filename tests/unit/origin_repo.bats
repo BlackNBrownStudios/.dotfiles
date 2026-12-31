@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # origin-repo.sh: the one origin URL -> <owner>/<repo> parse. Before it, agent-land, fleet-sessions,
-# forge-pr.sh and tmux/worktree.sh each had their own, and they disagreed
+# forge-pr.sh and the bash wt each had their own, and they disagreed
 # on a trailing slash, an ssh:// URL and which host counts. Each URL form gets a case.
 
 bats_require_minimum_version 1.5.0
