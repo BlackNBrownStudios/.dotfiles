@@ -865,10 +865,9 @@ impl Runner for Counted {
     }
 }
 
-#[test]
-fn a_page_of_releases_and_runs_reads_release_state_once() {
-    let dir = std::env::temp_dir().join(format!("hub-rel-once-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+/// A ledger in `dir` of one Acme/game release run, #10, tagged `v0.5.0-game7`.
+fn one_release_run(dir: &std::path::Path) -> builds::Paths {
+    std::fs::create_dir_all(dir).unwrap();
     let paths = builds::Paths {
         ledger: dir.join("runs.jsonl"),
         sync: dir.join("sync.json"),
@@ -892,6 +891,14 @@ fn a_page_of_releases_and_runs_reads_release_state_once() {
         "{\"repo\":\"Acme/game\",\"id\":10,\"tag\":\"v0.5.0-game7\"}\n",
     )
     .unwrap();
+    paths
+}
+
+#[test]
+fn a_page_of_releases_and_runs_reads_release_state_once() {
+    let dir = std::env::temp_dir().join(format!("hub-rel-once-{}", std::process::id()));
+    let paths = one_release_run(&dir);
+    let now = chrono::Utc::now();
     let raw = r#"{"generated_epoch": 7, "rows": [{"project": "game", "id": "game-steam",
           "channel": "prod", "status": "ok", "live": {"value": "v0.5.0-game7"}}],
           "releases": {"game": {"line": "build", "repo": "Acme/game", "tags": [

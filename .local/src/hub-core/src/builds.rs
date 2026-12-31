@@ -657,6 +657,25 @@ pub struct Join<'a> {
     pub items: &'a [crate::queue::Item],
 }
 
+/// The channels and tag histories the join's snapshot holds, none without one. A failed read says
+/// why in `errors`, except on a host release-state never refreshed on: there no run has a release.
+fn joined_facts(
+    join: Option<&Join>,
+    errors: &mut Vec<Shown>,
+) -> (
+    Vec<crate::releases::Release>,
+    HashMap<String, crate::release_graph::Line>,
+) {
+    match join.map(|j| &j.snapshot) {
+        Some(Ok(s)) => (s.rows.clone(), s.releases.clone()),
+        Some(Err(e)) if !crate::releases::unrefreshed(e) => {
+            errors.note(format!("run release: {e}"));
+            Default::default()
+        }
+        _ => Default::default(),
+    }
+}
+
 /// The section: every run in the window, or what stopped the read. The rows that did read are
 /// kept beside the errors, and nothing is carried over from an earlier read. With no `join` a
 /// run's owner is the live session on its branch only, and it has no release.
@@ -695,25 +714,13 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     };
     let (prs, errors) = crate::release_graph::read_prs(&paths.prs);
     out.errors.extend(Shown::notes(errors));
-    let none: (
-        Vec<crate::releases::Release>,
-        HashMap<String, crate::release_graph::Line>,
-    ) = Default::default();
-    let (channels, lines) = match join.as_ref().map(|j| &j.snapshot) {
-        Some(Ok(s)) => (&s.rows, &s.releases),
-        // No snapshot yet is a host release-state never refreshed on: no run has a release.
-        Some(Err(e)) if !crate::releases::unrefreshed(e) => {
-            out.errors.note(format!("run release: {e}"));
-            (&none.0, &none.1)
-        }
-        _ => (&none.0, &none.1),
-    };
+    let (channels, lines) = joined_facts(join.as_ref(), &mut out.errors);
     let registry = project_map::cached();
     let (run_tags, errors) = crate::release_graph::read_run_tags(&paths.run_tags);
     out.errors.extend(Shown::notes(errors));
     crate::release_graph::Graph::new(crate::release_graph::Inputs {
-        lines,
-        channels,
+        lines: &lines,
+        channels: &channels,
         items: join.as_ref().map_or(&[], |j| j.items),
         prs: &prs,
         live: &live,
