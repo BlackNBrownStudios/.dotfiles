@@ -441,12 +441,10 @@ kick_start() {
 }
 
 # kick_serves -- rc 0 when round_wait reads a wake beside a round's launches (kick_serve): in a kick that is no dry
-# run, not inside a serve (whose own launches are waited plainly; a wake during them is the round's next serve),
-# not in a floor's round (FLOOR_QUIET: it starts past the gates on units of its own).
+# run, not inside a serve (whose own launches are waited plainly; a wake during them is the round's next serve).
 kick_serves() {
   [ "${KICK:-0}" = 1 ] || return 1   # mechanism: KICK is cmd_kick's own mark, never a setting
-  [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ] || return 1
-  [ "${FLOOR_QUIET:-0}" != 1 ]   # mechanism: a floor's own mark (start_items), never a setting
+  [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ]
 }
 
 # kick_serve -- round_wait's read of a wake that landed while its round's launches run: the same reads as a kick
@@ -596,15 +594,7 @@ cmd_run() {
   unpark_pr_waits
   pass_room; pass_mark "room$(room_said)"; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
   early_promote; pass_mark promote   # the one promote, before the queue pass reads the queue
-  # The trainee floor starts past a full fleet before the queue order buries what it holds: each trainee's row
-  # and a due batch review (trainee_floor_start, queued or promoted from the board in the same step). With room,
-  # each start takes one of it, so the pass starts no more than before; a park, a hold or an error ends the pass
-  # here. An open sprint's urgent rows, reds and chain successors start first in pass_order, through the full gate.
-  local frc fbefore=${STARTED:-0}
-  trainee_floor_start; frc=$?
-  case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
-  room=$(( room - ${STARTED:-0} + fbefore )); [ "$room" -ge 0 ] || room=0
-  pass_mark floors
+  # An open sprint's urgent rows, reds and chain successors start first in pass_order, through the full gate.
   if [ "$room" -le 0 ]; then
     local full="$live run units held, none free (this machine's memory room $(host_free "$FLEET_HOST"))$([ -z "$(probed_workers)" ] || echo ', every fleet worker full')"
     # No red, chain or sprint floor goes past a full fleet: their items start first once room frees (pass_order),

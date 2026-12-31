@@ -1,6 +1,5 @@
-//! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and the route
-//! (routing.rs) ask (row_why and, for a trainee, its size, kind, project and the files its words
-//! name). Whether a harness is open is the ladder gate's, source_gate.rs.
+//! Whether a trainee or a direct run takes a row: the gate the route (routing.rs) asks (row_why
+//! and, for a trainee, its size, kind, project and the files its words name). Whether a harness is open is the ladder gate's, source_gate.rs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
@@ -95,7 +94,7 @@ pub(crate) fn manifests(repo: &str) -> Vec<String> {
 }
 
 /// Whether the gateway sandbox can build what a change to `file` needs: a .md file anywhere, since
-/// editing markdown needs no cargo or npm (the batch review and CI build a tree whose code embeds
+/// editing markdown needs no cargo or npm (the PR's review and CI build a tree whose code embeds
 /// one); or a .sh, .bash, .zsh or .bats file, or one with no extension whose first line is a sh,
 /// bash or zsh shebang, in no directory a manifest sits in or above.
 pub(crate) fn file_ok(repo: &str, file: &str, manifests: &[String]) -> bool {
@@ -390,7 +389,7 @@ impl Gate {
         share: u64,
     ) -> Option<String> {
         let tags = format!(" {} ", first_text(it, &["tags"]));
-        let reviewed = [" trainee-review ", " verify ", " validate "];
+        let reviewed = [" verify ", " validate "];
         if reviewed.iter().any(|t| tags.contains(t)) {
             return Some("it is a verify, validate or review item".into());
         }

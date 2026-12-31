@@ -155,7 +155,7 @@ bats_require_minimum_version 1.5.0
 
 @test "a start's wt new on a worker runs under the measured start deadline, never the pass's, and one here drops it" {
   two_items
-  worker '2.0 16 1 50' true '[]' '[]'
+  worker '2.0 16 1 50' true '[]'
   stub wt 'echo "wt $* deadline=${FLEET_SSH_DEADLINE:-none}" >> "$NOTES_FIXTURE/calls.log"; echo game-agent-1'
   # The pass's own bound (fleet_ssh_bound, SSH_DEADLINE 90) set 7 here: the start's wt new does not take it.
   FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-game --host razer-laptop

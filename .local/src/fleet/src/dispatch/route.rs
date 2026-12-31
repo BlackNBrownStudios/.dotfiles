@@ -159,8 +159,8 @@ impl Placer {
     }
 
     /// The harness a start of the item runs, which a worker must run; none when only this machine
-    /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok or
-    /// trainee-batch tag, a stack on an open PR (only a worktree here builds on it), a thread it
+    /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok
+    /// tag, a stack on an open PR (only a worktree here builds on it), a thread it
     /// resumes here, or an item tied to a lease that this machine holds or no machine is known to.
     /// A heavy item and a plan item go to a worker too.
     pub(super) fn host_agent(&self) -> Option<String> {
@@ -174,18 +174,12 @@ impl Placer {
         if !tied && has_tag(it, "red")
             || !key_text(it, "stacked_on").is_empty()
             || has_tag(it, "cloud-ok")
-            || has_tag(it, "trainee-batch")
         {
             return None;
         }
-        let on = match self.pass.floor.as_deref() {
-            Some(floor) if !floor.is_empty() => floor.to_string(),
-            _ => {
-                let routed = self.router.route(it, &self.cached, &self.pass);
-                let first = routed.ok.into_iter().next();
-                first.map_or_else(|| agent(it), |(h, _)| h)
-            }
-        };
+        let routed = self.router.route(it, &self.cached, &self.pass);
+        let first = routed.ok.into_iter().next();
+        let on = first.map_or_else(|| agent(it), |(h, _)| h);
         (!self.resumes(&on)).then_some(on)
     }
 
@@ -221,38 +215,25 @@ impl Placer {
 
     /// The machines provisioned for the item, in the inventory's order, this one last when the
     /// roster does not list it, for a start on `agent` (host_agent). An item tied to a lease has one
-    /// taker at most, its holder. With `first`, only the machines whose `first` names a class of the
-    /// item: a trainee floor start.
-    fn takers(&self, agent: Option<&str>, first: bool) -> Vec<String> {
-        self.takers_with(agent, first, false)
+    /// taker at most, its holder.
+    fn takers(&self, agent: Option<&str>) -> Vec<String> {
+        self.takers_with(agent, false)
     }
 
     /// takers, and with `may` also a placed worker that lists the repo but the last probe could
     /// not reach: it may take the item once back, so oom_ask raises no ask while one is only offline.
-    fn takers_with(&self, agent: Option<&str>, first: bool, may: bool) -> Vec<String> {
+    fn takers_with(&self, agent: Option<&str>, may: bool) -> Vec<String> {
         let (t, me) = (&self.t, &self.t.me);
-        let classes = self.first_classes();
-        if first && classes.is_empty() {
-            return vec![];
-        }
         let ties = self.lease.ties(&self.it);
         let holder = match ties.causes.is_empty() {
             true => String::new(),
             false => self.lease.host().unwrap_or_default(),
-        };
-        let wants = |row: &Value| {
-            let named = row.at("first").items();
-            !first
-                || named
-                    .iter()
-                    .any(|c| c.as_str().is_some_and(|c| classes.contains(&c)))
         };
         let mut rows = t.roster.clone();
         if t.row(me).is_none() {
             rows.push(Value::obj(vec![("name", Value::Str(me.clone()))]));
         }
         rows.iter()
-            .filter(|row| wants(row))
             .filter(|row| match row.str_at("name") {
                 name if name == me => self.own_takes(&ties, agent),
                 name => {
@@ -264,14 +245,6 @@ impl Placer {
             })
             .map(|row| row.str_at("name").to_string())
             .collect()
-    }
-
-    /// The classes a roster row's `first` may name that the item is of.
-    fn first_classes(&self) -> Vec<&'static str> {
-        match self.pass.floor {
-            Some(_) => vec!["trainee"],
-            None => vec![],
-        }
     }
 
     /// Whether this machine may take the item: it has a checkout here, a harness it runs (it alone
@@ -305,19 +278,18 @@ impl Placer {
     /// inventory's order on a tie; none when no machine takes it. Passed over: a machine an earlier
     /// run of the item was OOM-killed on (`oom:`, ar-9741), and one this pass found no free worktree
     /// slot on (`slot_full`). A `local` machine (the workstation) ranks below every other, whichever
-    /// machine holds the lease, and `first` never names it: it runs the human's sessions, and it was
+    /// machine holds the lease: it runs the human's sessions, and it was
     /// the roomiest worker and took 211 of 580 starts in three days (ar-7609).
-    pub(super) fn place(&self, agent: Option<&str>, first: bool) -> Option<String> {
+    pub(super) fn place(&self, agent: Option<&str>) -> Option<String> {
         let t = &self.t;
         let need = i64::from(item_units(&self.it));
         let oom = key_text(&self.it, "oom");
         let mut best: Option<(i64, String)> = None;
-        for name in self.takers(agent, first) {
+        for name in self.takers(agent) {
             let slot = if name == t.me { "." } else { &name };
             let full = t.get("slot_full", slot).unwrap_or("");
             let local = t.row(&name).is_some_and(|r| r.at("local").truthy());
             if has_word(&oom, &name)
-                || (first && local)
                 || t.why(&name, need).is_some()
                 || (!self.dir.is_empty() && full.lines().any(|d| d == self.dir))
             {
@@ -334,7 +306,7 @@ impl Placer {
     /// The one step that puts a start on a machine: route picks the harnesses by cost alone, and
     /// this takes the first a machine runs. Where the pick placed it (`at`, empty for here) keeps it
     /// when that machine runs the harness; else the roomiest that does, unless the item stays here
-    /// by design, resumes a thread here, is a trainee floor start or no worker was probed. A pinned
+    /// by design, resumes a thread here or no worker was probed. A pinned
     /// item moves too. Before it, a cached verdict was routed against this machine and dropped
     /// before its fresh one could move it, so no codex item left a lease holder with no codex login
     /// (ar-11070).
@@ -348,9 +320,8 @@ impl Placer {
                 ..Placed::default()
             };
         }
-        let movable = t.workers().next().is_some()
-            && self.pass.floor.is_none()
-            && (!at.is_empty() || self.host_agent().is_some());
+        let movable =
+            t.workers().next().is_some() && (!at.is_empty() || self.host_agent().is_some());
         let from = match (at, t.me.as_str()) {
             ("", "") => "this machine",
             ("", me) => me,
@@ -379,7 +350,7 @@ impl Placer {
                 format!("placed on {at}, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)")
             };
             if movable && !self.resumes(&h) {
-                if let Some(host) = self.place(Some(&h), false) {
+                if let Some(host) = self.place(Some(&h)) {
                     say(sys::TOOL, &format!("queue item {slug} moves from {from} to {host}: its lane verdict runs it on {h}, and {why}"));
                     return placed(if host == t.me { "" } else { &host });
                 }
@@ -404,7 +375,7 @@ impl Placer {
     /// reason; a gap in the workers' repo lists or a harness none runs is.
     fn gap(&self) -> Option<String> {
         let agent = self.host_agent()?;
-        let mut takers = self.takers(Some(&agent), false).into_iter();
+        let mut takers = self.takers(Some(&agent)).into_iter();
         if takers.any(|n| n != self.t.me) || self.dir.is_empty() {
             return None;
         }
@@ -468,7 +439,7 @@ impl Placer {
             let open = |name: &String| {
                 left.get(name).is_some_and(|u| *u >= need) && self.t.why(name, need).is_none()
             };
-            if let Some(name) = self.takers(agent.as_deref(), false).into_iter().find(open) {
+            if let Some(name) = self.takers(agent.as_deref()).into_iter().find(open) {
                 *left.entry(name).or_default() -= need;
                 n += 1;
             }
@@ -528,7 +499,7 @@ pub(crate) const OPS: &Ops = &[
     ("host-takers", &["--may"], 0, |c| {
         let p = Placer::load(c)?;
         let may = c.flag("--may") == Some("may");
-        lines(p.takers_with(p.host_agent().as_deref(), false, may))
+        lines(p.takers_with(p.host_agent().as_deref(), may))
     }),
     ("workflow-scope-why", &["--host"], 0, |c| {
         let host = c.flag("--host").unwrap_or("");
@@ -634,7 +605,6 @@ pub(super) mod tests {
         for here in [
             r#"{"tags":"red"}"#,
             r#"{"tags":"cloud-ok"}"#,
-            r#"{"tags":"trainee-batch"}"#,
             r#"{"stacked_on":"x=o/r#1"}"#,
             r#"{"title":"kubectl get pods"}"#,
             r#"{"tags":"needs:cluster"}"#,
@@ -645,7 +615,7 @@ pub(super) mod tests {
         let mut p = placer(r#"{"tags":"red","title":"kubectl"}"#);
         p.lease = Lease::held_by(Some("w1"));
         assert_eq!(p.host_agent(), Some("claude".into()));
-        assert_eq!(p.takers(Some("claude"), false), ["w1"]);
+        assert_eq!(p.takers(Some("claude")), ["w1"]);
         p.lease = Lease::held_by(None);
         assert_eq!(p.host_agent(), None);
         // The cached verdict routes it.
@@ -666,22 +636,19 @@ pub(super) mod tests {
         };
         p.t.roster = vec![row("w1"), row("w2")];
         // This machine, unlisted, comes last.
-        assert_eq!(p.takers(Some("claude"), false), ["w1", "w2", "here"]);
-        assert_eq!(p.takers(Some("codex"), false), ["w1", "w2"]);
-        assert_eq!(p.takers(None, false), ["here"]);
+        assert_eq!(p.takers(Some("claude")), ["w1", "w2", "here"]);
+        assert_eq!(p.takers(Some("codex")), ["w1", "w2"]);
+        assert_eq!(p.takers(None), ["here"]);
         p.t.set("missing", "w1", &format!("/x\n{}", p.dir));
-        assert_eq!(p.takers(Some("claude"), false), ["w2", "here"]);
+        assert_eq!(p.takers(Some("claude")), ["w2", "here"]);
         // An unreachable worker that lists the repo may take it once back.
         p.t.set("probe", "w1", UNREACHABLE);
-        assert_eq!(p.takers(Some("claude"), false), ["w2", "here"]);
-        assert_eq!(
-            p.takers_with(Some("claude"), false, true),
-            ["w1", "w2", "here"]
-        );
+        assert_eq!(p.takers(Some("claude")), ["w2", "here"]);
+        assert_eq!(p.takers_with(Some("claude"), true), ["w1", "w2", "here"]);
         // NEGATIVE CONTROL: work that stays here (no harness for a worker) names no offline one.
-        assert_eq!(p.takers_with(None, false, true), ["here"]);
+        assert_eq!(p.takers_with(None, true), ["here"]);
         p.dir = "/nowhere".into();
-        assert!(p.takers(Some("claude"), false).is_empty());
+        assert!(p.takers(Some("claude")).is_empty());
         assert_eq!(
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of /nowhere"
@@ -693,7 +660,7 @@ pub(super) mod tests {
         let mut p = placer(r#"{"tags":"needs:workflow-scope"}"#);
         p.scope = Box::new(|| false);
         p.t.set("kit", "w1", "claude");
-        assert_eq!(p.takers(Some("claude"), false), ["w2"]);
+        assert_eq!(p.takers(Some("claude")), ["w2"]);
         assert!(p
             .workflow_scope_why("")
             .unwrap()
@@ -704,15 +671,6 @@ pub(super) mod tests {
             .ends_with("and w1 has none"));
         assert_eq!(p.workflow_scope_why("w2"), None);
         assert_eq!(placer("{}").workflow_scope_why("w1"), None);
-    }
-
-    #[test]
-    fn only_a_first_machine_of_the_item_s_class_is_offered_ahead() {
-        let mut p = placer("{}");
-        p.t.roster[2].put("first", v(r#"["trainee"]"#));
-        assert!(p.takers(Some("claude"), true).is_empty());
-        p.pass.floor = Some(String::new());
-        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
     }
 
     #[test]
@@ -754,19 +712,19 @@ pub(super) mod tests {
         // Same room, but w2 is busier; then w1 loses a slot's share for each start it took.
         p.t.set("probe", "w2", "9.0 24 1 60 0 1 55.0 1 2");
         assert_eq!(host_share(&p.t, "w1"), 50);
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w1");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w1");
         p.t.set("taken", "w1", "3");
         assert_eq!(host_share(&p.t, "w1"), 12);
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w2");
         p.t.roster[2].put("local", Value::Bool(true));
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w1");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w1");
         // A machine it was OOM-killed on, and one with no free worktree slot, are passed over.
         p.it = v(r#"{"oom":"w1"}"#);
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w2");
         p.t.set("slot_full", "w2", "/r/dot\n");
-        assert_eq!(p.place(Some("claude"), false), None);
+        assert_eq!(p.place(Some("claude")), None);
         p.t.set("slot_full", "w2", "/r/do\n");
-        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w2");
     }
 
     #[test]

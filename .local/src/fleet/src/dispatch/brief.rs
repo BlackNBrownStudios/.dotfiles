@@ -457,17 +457,6 @@ fn plan_stage(slug: &str, tags: &str) -> Vec<String> {
     ]
 }
 
-/// What a batch review on a headless harness (the reviewer_fallback, trainee_reviewer_pin) adds to its
-/// brief: no slash commands, so the one-shot skill is read, and a tier-3 row stops at its open PR, since
-/// agent-land's review gate wants the Review line /code-review high writes. own_parked_pr gives that
-/// green PR a claude lander.
-fn batch_headless(slug: &str) -> [String; 2] {
-    [
-        String::new(),
-        format!("You run headless: no slash commands and no human at the pane. Where a row says to take it to landed by the one-shot skill, read ~/.claude/skills/one-shot/SKILL.md and follow it from step 3a. A tier-3 row cannot land from here: agent-land wants the Review line that /code-review high writes, which you cannot run, and you never write that line yourself. Approve one as far as its open PR (the one-shot skill's --pr-only), then `agent-queue set <slug> review_fix=<none|small> pr=<owner>/<repo>#<N>` and leave its item in review: once its checks are green, dispatch starts a Claude lander that reviews and lands it. A row at its open PR counts as done for this batch, so close {slug} as above once each row is landed, at its open PR, or sent back."),
-    ]
-}
-
 /// The extra brief of an item whose PR the human approves whatever its tier (fill.sh promote tags it
 /// from the judge's rule): it stops at its PR, and own_parked_pr asks them once it is green (merge_ask).
 fn human_pr(what: &str) -> &'static str {
@@ -555,12 +544,8 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if self.tagged("trainee-review") || self.tagged("validate") {
-            let mut out = vec![self.task()];
-            if self.tagged("trainee-batch") && self.headless() {
-                out.extend(batch_headless(&self.slug));
-            }
-            return Ok(out);
+        if self.tagged("validate") {
+            return Ok(vec![self.task()]);
         }
         if self
             .map

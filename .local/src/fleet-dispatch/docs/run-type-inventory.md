@@ -26,15 +26,14 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | File | Function | Kind | What it decides | Field | Phase |
 |---|---|---|---|---|---|
 | `.local/src/fleet/src/dispatch/source_gate.rs` | `route_held` | branch | a claude-cloud launcher has no route to ask, so its source is never held by a route | harnesses | keep |
-| `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee tuning keys | item_match | keep |
+| `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: the Codex, opencode and agy record paths, the worker-verb list, and the DISPATCH_CONF_KEYS trainee tuning keys | item_match | keep |
 | `.local/src/fleet/src/dispatch/adopt.rs` | `stamp` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet/src/dispatch/parked.rs` | `requeue` | branch | a tier-3 land owner item is reset to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/asks.sh` | `oom_ask` | branch | a trainee pass asks nobody, as its marks are its own | item_match | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `end_store` | branch | passes the Codex, opencode, agy and Claude record paths to the item-end and provider-hold-scan store ops, which decide (runend.rs) | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_pinned` | branch | an item is pinned when its agent is neither claude nor claude-cloud nor its routed one | default | keep |
-| `.local/src/fleet-dispatch/lib/core.sh` | `main` | name | the verb trainee-pool | item_match | keep |
-| `.local/src/fleet/src/dispatch/route.rs` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS; any other on route's pick from its cached verdict, else the item's own agent, claude when it names none | harnesses | keep |
+| `.local/src/fleet/src/dispatch/route.rs` | `host_agent` | branch | a cloud-ok item has no agent pin; any other on route's pick from its cached verdict, else the item's own agent, claude when it names none | harnesses | keep |
 | `.local/src/fleet/src/dispatch/place.rs` | `runs` | branch | a worker takes a launcher in its kit, and a non-claude harness by assignment | host_tool | keep |
 | `.local/src/fleet/src/dispatch/place.rs` | `start_why` | branch | a worker runs an item only when its launcher is in the kit | host_tool | keep |
 | `.local/src/fleet/src/dispatch/route.rs` | `takers` | branch | classes a host takes: trainee | item_match | keep |
@@ -67,13 +66,11 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/routing.rs` | `resume_thread` | branch | a resume takes the item's agent, claude when none | default | keep |
 | `.local/src/fleet/src/dispatch/routing.rs` | `route` | branch | routes an item to a harness: the trainee ladder, pinned runs, claude by default | harnesses | keep |
 | `.local/src/fleet/src/dispatch/routing.rs` | `sandbox_why` | branch | a sandboxed harness takes only a promoted class or a trainee row | item_match | keep |
-| `.local/src/fleet/src/dispatch/gateway.rs` | `wrap` | branch | a trainee run is followed by trainee-review, a direct one by direct-land | judged_by | ar-3981 |
+| `.local/src/fleet/src/dispatch/gateway.rs` | `wrap` | branch | a trainee or direct run is followed by direct-land | judged_by | ar-3981 |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `gate` | branch | a trainee pass skips the gate that holds the others | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass runs the trainee floor | item_match | keep |
 | `.local/src/fleet/src/dispatch/provscan.rs` | `scanned` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason, ladder_provider_end | ar-3981, ar-11966 |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the NO_ROUTE list a trainee floor sets | item_match | keep |
-| `.local/src/fleet-dispatch/lib/queue.sh` | `claude_only_skip` | branch | drops the claude_only_of items while no account has room, never on the trainee floor (ar-8640) | item_match | keep |
-| `.local/src/fleet-dispatch/lib/queue.sh` | `pick_item` | branch | a trainee or batch pass names the trainee floor in its wait text and skips the machine read | item_match | keep |
+| `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the pass's NO_ROUTE list | item_match | keep |
+| `.local/src/fleet-dispatch/lib/queue.sh` | `claude_only_skip` | branch | drops the claude_only_of items while no account has room (ar-8640) | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `prep_floor` | branch | names the floor a start runs on: the claude floors, a trainee run on a sandboxed harness, the trainee and batch passes | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_done` | branch | a start routed off claude records `routed=<harness>`; a claude start on a floor marks the pass a floor pass | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_launch` | branch | a claude start runs on its account, another harness with its model | harnesses | keep |
@@ -98,7 +95,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/startfresh.rs` | `trainee` | branch | a sandboxed harness's launch reads the trainee block, any other does not | harnesses | keep |
 | `.local/src/fleet/src/dispatch/lanepick.rs` | `route` | branch | claude logs its lane, a trainee or direct run lane trainee, a routed one its lane, claude-cloud nothing | harnesses | keep |
 | `.local/src/fleet/src/dispatch/startrun.rs` | `brief` | default | a brief asked for with no harness is claude's | harnesses | keep |
-| `.local/src/fleet/src/dispatch/brief.rs` | `brief` | branch | a trainee-review or validate item gets its own brief | item_match | keep |
+| `.local/src/fleet/src/dispatch/brief.rs` | `brief` | branch | a trainee or validate item gets its own brief | item_match | keep |
 | `.local/src/fleet/src/dispatch/lanepick.rs` | `words` | branch | the model lane picks only for a queued claude item | default | keep |
 | `.local/src/fleet/src/dispatch/stack.rs` | `host_why` | branch | a harness other than claude must be in the worker's list | host_tool | keep |
 | `.local/src/fleet/src/dispatch/startload.rs` | `live_why`, `remote_why` | branch | an item is live while a Claude conversation its sessions: lists runs here or on its `ran_on:` host (the host its last run was on, asked over fleet-host-run, ar-11526), or, for a run type whose liveness is `process` (run_liveness), while its process holds it (ar-8533) | liveness | keep |
@@ -153,6 +150,6 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/dispatch/ready.rs` | `prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
 | `.local/src/fleet/src/dispatch/ready.rs` | `why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage and its model list), or a sandboxed opencode harness | harnesses | done |
 | `.local/src/fleet/src/dispatch/held.rs` | `claude_only_items` | branch | the items claude alone may run, those pinned to another harness left out (`store claude-only-items`, queue.sh `claude_only_of`) (ar-8640) | harnesses | keep |
-| `.local/src/fleet/src/dispatch/launch.rs` | `claude_only` | branch | an item whose one candidate is claude; routing.rs `route` keeps it off the trainee floor (ar-8640) | harnesses | keep |
+| `.local/src/fleet/src/dispatch/launch.rs` | `claude_only` | branch | an item whose one candidate is claude; claude_only_skip holds it while no account has room (ar-8640) | harnesses | keep |
 | `.local/src/fleet/src/dispatch/launch.rs` | `pin` | default | a claude item with no session, or one whose start ran its pin or a `--model` (`pin:`), carries its model pin (`store claude-pin`) | default | keep |
 | `.local/src/fleet/src/dispatch/start.rs` | `routed` | branch | a harness other than claude records its routed model (`store start-routed`) | default | keep |

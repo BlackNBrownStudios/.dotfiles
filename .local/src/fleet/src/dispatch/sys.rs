@@ -144,11 +144,6 @@ pub(crate) fn end_lists() -> Result<Ends, String> {
 
 pub use agent_core::store::dispatch_dir as dir;
 
-/// TRAINEE_DIR: each trainee run's patch and base.
-pub fn trainee_dir() -> String {
-    format!("{}/trainee", state())
-}
-
 /// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
 pub fn lane_cache() -> String {
     crate::env_set("LANE_CACHE").unwrap_or_else(|| dir().join("lane-cache").display().to_string())

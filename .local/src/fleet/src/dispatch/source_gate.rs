@@ -1,11 +1,10 @@
 //! Whether a source, a model's own route or a ladder harness takes a start now: the one answer the
-//! route, the trainee floor and a direct run read, so what would refuse a start
+//! route and a direct run read, so what would refuse a start
 //! skips the pick instead of failing on every pass.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
 //! ladder-open H                          why H takes no more ladder rows, exit 1, or nothing and exit 0 (trainee.sh)
-//! trainee-route-holds H...               a JSON object, source -> why, of each source one of whose trainee routes is refused (trainee.sh)
 //! direct-why --verdict V H M             why the pair cannot run the item on stdin directly, exit 1, or nothing and exit 0 (trainee.sh)
 
 use super::ladder;
@@ -13,7 +12,6 @@ use super::op::{answer, item, Ops};
 use super::sys;
 use super::trainee_gate::Gate;
 use crate::ask::sys::Ran;
-use crate::call::emit;
 use crate::json::{self, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -133,9 +131,9 @@ impl Sources {
     }
 
     /// The first refusal of a route among the harness's trainee models (lanes.yaml candidates). One
-    /// refused route shuts the harness: route picks its model by the slug, so a row the floor promoted
-    /// could draw the refused one and wait in the queue. Go's monthly limit refused every go route
-    /// while trainee-pool read go open (ar-7867).
+    /// refused route shuts the harness: route picks its model by the slug, so a row it offers could
+    /// draw the refused one and wait in the queue. Go's monthly limit refused every go route while the
+    /// ladder read go open (ar-7867).
     fn ladder_route(&self, conf: &Value, h: &str) -> Option<String> {
         let src = self.text(h, "source");
         conf.at("candidates")
@@ -273,19 +271,6 @@ pub(crate) const OPS: &Ops = &[
         let conf = Gate::load()?.conf;
         let h = c.word(0, "a harness")?;
         Ok(answer(Sources::load().ladder_shut(&conf, h)))
-    }),
-    ("trainee-route-holds", &[], usize::MAX, |c| {
-        let (s, conf) = (Sources::load(), Gate::load()?.conf);
-        let mut held = Value::Obj(vec![]);
-        for h in &c.words {
-            let src = s.text(h, "source");
-            if let Some(why) = s.ladder_route(&conf, h).filter(|_| !src.is_empty()) {
-                let own = why.strip_prefix(&format!("{src}: ")).unwrap_or(&why);
-                held.put(&src, json::text(own));
-            }
-        }
-        emit(held.to_json());
-        Ok(0)
     }),
     ("direct-why", &["--verdict"], 2, |c| {
         let it = item(c)?;
