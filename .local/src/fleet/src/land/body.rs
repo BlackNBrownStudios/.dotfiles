@@ -557,23 +557,41 @@ pub fn alert_watch_steps(body: &str, watch: &str) -> Vec<String> {
     steps(body)
         .iter()
         .filter_map(|s| s.rsplit('\x1f').next())
-        .filter(|step| {
-            let words: Vec<String> = bare_words(step)
-                .split_whitespace()
-                .map(String::from)
-                .collect();
-            let at = words
-                .iter()
-                .position(|w| w.rsplit('/').next() == Some("watch-companion-loop"));
-            at.is_some_and(|i| {
-                matches!(
-                    words.get(i + 1).map(String::as_str),
-                    Some("resolve" | "recheck")
-                ) && words[i + 2..].iter().any(|w| w == watch)
-            })
-        })
+        .filter(|step| !watch.is_empty() && calls_watch(step, watch))
         .map(String::from)
         .collect()
+}
+
+/// STEP runs `watch-companion-loop resolve|recheck` naming WATCH in any of its commands: quotes are dropped, not their
+/// text, and `;`, `&`, `|` and parens end a command, so `"alertmanager-fleet"`, `alertmanager-fleet;` and a second call
+/// after `&&` all count; the verb is the call's first word that is no option.
+fn calls_watch(step: &str, watch: &str) -> bool {
+    let plain: String = step
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"'))
+        .map(|c| {
+            if matches!(c, ';' | '&' | '|' | '(' | ')') {
+                '\n'
+            } else {
+                c
+            }
+        })
+        .collect();
+    plain.lines().any(|cmd| {
+        let words: Vec<&str> = cmd
+            .split_whitespace()
+            .take_while(|w| !w.starts_with('#'))
+            .collect();
+        words.iter().enumerate().any(|(i, w)| {
+            let rest = &words[i + 1..];
+            w.rsplit('/').next() == Some("watch-companion-loop")
+                && matches!(
+                    rest.iter().find(|r| !r.starts_with('-')),
+                    Some(&"resolve" | &"recheck")
+                )
+                && rest.contains(&watch)
+        })
+    })
 }
 
 /// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both. A FIRST with a `/` is a script
@@ -986,7 +1004,8 @@ mod tests {
                     After deploy: at:09:30 ~/.local/bin/watch-companion-loop recheck alertmanager-fleet\n\
                     After deploy: watch-companion-loop resolve gw-errors --pr o/r#5\n\
                     After deploy: watch-companion-loop list alertmanager-fleet\n\
-                    After deploy: echo 'watch-companion-loop resolve alertmanager-fleet'\n\
+                    After deploy: watch-companion-loop resolve \"alertmanager-fleet\"; true\n\
+                    After deploy: watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet\n\
                     After deploy: watch-companion-loop resolve\n\
                     ```\nAfter deploy: watch-companion-loop recheck alertmanager-fleet\n```\n";
         assert_eq!(
@@ -994,6 +1013,8 @@ mod tests {
             [
                 "watch-companion-loop resolve alertmanager-fleet --pr o/r#2837",
                 "~/.local/bin/watch-companion-loop recheck alertmanager-fleet",
+                "watch-companion-loop resolve \"alertmanager-fleet\"; true",
+                "watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet",
             ]
         );
         assert!(alert_watch_steps(body, "").is_empty());
