@@ -797,4 +797,78 @@ mod tests {
         assert!(calls.lines().any(|l| l == rec), "{calls}");
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    fn twin_board(p: &mut Plan) {
+        let r = |id: &str, state: &str, text: &str| json!({"id": id, "project": "scratch", "owner": "agent", "state": state, "text": text});
+        p.board = json!({"rows": [
+            r("sc-7", "open", "fix(deploy): a compiling host waits for CI #owner/agent"),
+            r("sc-8", "open", "the rollout page shows the wrong version"),
+            r("sc-2", "done", "fix the deploy flake #owner/agent"),
+        ]});
+    }
+
+    #[test]
+    fn a_twin_the_board_confirms_is_joined_and_planned_never_refused() {
+        let (mut p, dir) = stubbed(0, "");
+        twin_board(&mut p);
+        let line = row("fix(deploy): a compiling host waits for CI build #owner/agent #agent");
+        assert_eq!(
+            p.twin_named(&line, &json!({"twin": "sc-7"})).as_deref(),
+            Some("sc-7")
+        );
+        assert_eq!(p.join_twin(&line, "sc-7"), 0);
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let file = "ptask scratch --exact file --dup sc-7 --why inbox-plan: twin of open row sc-7 --owner agent -- - [ ] red";
+        let rec = "ingest record --action planned --from scratch --id sc-7 --why twin of open row sc-7 -- fix(deploy): a compiling host waits for CI build #owner/agent #agent";
+        assert!(calls.lines().any(|l| l == file), "{calls}");
+        assert!(calls.lines().any(|l| l == rec), "{calls}");
+        assert!(!calls.contains("--action refused"), "{calls}");
+        assert_eq!(twin_of("filed\n  twin of open row sc-7\n"), "sc-7");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_twin_the_board_does_not_confirm_or_a_held_line_is_never_joined() {
+        let (mut p, dir) = stubbed(0, "");
+        twin_board(&mut p);
+        let line = row("fix the deploy flake #owner/agent");
+        assert_eq!(
+            p.twin_named(&line, &json!({"twin": "sc-8"})),
+            None,
+            "other words"
+        );
+        assert_eq!(
+            p.twin_named(&line, &json!({"twin": "sc-2"})),
+            None,
+            "a done row"
+        );
+        assert_eq!(
+            p.twin_named(&line, &json!({"twin": "sc-404"})),
+            None,
+            "no such row"
+        );
+        let mut held = row("fix(deploy): a compiling host waits for CI build #owner/agent");
+        held["hold"] = json!(true);
+        assert_eq!(
+            p.twin_named(&held, &json!({"twin": "sc-7"})),
+            None,
+            "a held line"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_join_the_board_refuses_is_on_the_record() {
+        let (mut p, dir) = stubbed(1, "sc-7 is not an open row");
+        assert_eq!(p.join_twin(&row("fix the deploy flake"), "sc-7"), 1);
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(
+            calls.lines().any(
+                |l| l.starts_with("ingest record --action refused --from scratch")
+                    && l.contains("sc-7 is not an open row")
+            ),
+            "{calls}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
