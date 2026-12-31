@@ -210,7 +210,10 @@ fn number(pr: &str) -> &str {
 /// `<flag><owner/repo>` for a ref that names its repo, else nothing.
 fn repo_flag(pr: &str, flag: &str) -> String {
     if sys::is_repo_ref(pr) {
-        format!("{flag}{}", sys::split_ref(pr).0)
+        format!(
+            "{flag}{}",
+            agent_core::forge::remote::url_repo(sys::split_ref(pr).0)
+        )
     } else {
         String::new()
     }
