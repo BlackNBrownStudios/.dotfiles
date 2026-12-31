@@ -675,10 +675,11 @@ cmd_sync() {
   apply_remotes
   apply_merge_drivers
   apply_local_excludes
-  exclude_nested_checkouts "${paths[@]}"
   tidy_git_dir
   clear_stale_lock
   heal_head
+  # After clear_stale_lock: its git rm --cached needs the index lock free.
+  exclude_nested_checkouts "${paths[@]}"
   commit_paths "$HOST_TAG store-sync $mode $(date '+%Y-%m-%d_%H:%M:%S')" "${paths[@]}" \
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
   bulk_done
