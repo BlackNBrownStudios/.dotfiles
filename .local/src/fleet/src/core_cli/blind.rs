@@ -9,7 +9,8 @@
 //! - `clean`: delete this session's snapshots
 //!
 //! Exit 2 is a tool error (no session id, no such commit, a transcript that is missing or will not
-//! parse): the audit never reads an unchecked transcript as clean.
+//! parse, `HOME` unset): the audit never reads an unchecked transcript as clean. A bad call is the
+//! usage error, as every `agent-core` group's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,13 +32,20 @@ type Out = Result<(i32, Vec<String>), String>;
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let home = home();
-    let out = match a.as_slice() {
-        ["snapshot", repo, rev] => {
-            session_root(&home).and_then(|r| snapshot(&r, Path::new(repo), rev))
-        }
-        ["audit", id, live @ ..] => audit(&home, id, live),
-        ["clean"] => session_root(&home).and_then(|r| clean(&r)),
+    let home = Some(home()).filter(|_| !fleet_base::var("HOME").is_empty());
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
+    verb(home.as_deref(), &sid, &a)
+}
+
+/// [`run`] with the home folder (`None` when `HOME` is unset) and the session id given.
+fn verb(home: Option<&Path>, sid: &str, a: &[&str]) -> i32 {
+    let root = || session_root(home, sid);
+    let out = match a {
+        ["snapshot", repo, rev] => root().and_then(|r| snapshot(&r, Path::new(repo), rev)),
+        ["audit", id, live @ ..] => home
+            .ok_or_else(|| "HOME is not set".to_string())
+            .and_then(|h| audit(h, id, live)),
+        ["clean"] => root().and_then(|r| clean(&r)),
         _ => return usage(USAGE),
     };
     match out {
@@ -53,12 +61,10 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// This session's snapshot folder. The id is a name, never a path: `clean` removes the folder.
-fn session_root(home: &Path) -> Result<PathBuf, String> {
-    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
+fn session_root(home: Option<&Path>, sid: &str) -> Result<PathBuf, String> {
+    let home = home.ok_or("HOME is not set")?;
     if sid.is_empty() || sid.contains('/') || sid.starts_with('.') {
-        return Err(format!(
-            "CLAUDE_CODE_SESSION_ID is not a session id: '{sid}'"
-        ));
+        return Err(format!("not a session id: '{sid}'"));
     }
     Ok(home.join(".cache/blind-review").join(sid))
 }
@@ -88,7 +94,8 @@ fn snapshot(root: &Path, repo: &Path, rev: &str) -> Out {
         let ok = fs::create_dir_all(&tmp).is_ok()
             && fleet_base::succeeds(git().args(["archive", "-o"]).arg(&tar).arg(&sha))
             && fleet_base::succeeds(Command::new("tar").arg("-xf").arg(&tar).arg("-C").arg(&tmp))
-            && fs::rename(&tmp, &dir).is_ok();
+            // A parallel call that made the same copy first wins the rename; its copy is as good.
+            && (fs::rename(&tmp, &dir).is_ok() || dir.is_dir());
         let _ = fs::remove_file(&tar);
         if !ok {
             let _ = fs::remove_dir_all(&tmp);
@@ -133,10 +140,11 @@ fn tool_calls(text: &str) -> Result<Vec<String>, String> {
 
 /// The ERE a forbidden call matches: a plans folder of any account, `~/.agent` and `~/.notes`, any
 /// git verb that reads history (after any global options), and each live path, absolute or from `~`
-/// or `$HOME`. A path ends at a separator, a quote, a space or the end, so `~/.dotfiles` never
-/// matches `~/.dotfiles-private`.
+/// or `$HOME`.
 fn forbidden(home: &Path, live: &[&str]) -> String {
-    let end = r#"([/"' ]|$)"#;
+    // Any character no path name continues with (`;`, `)`, a JSON escape's `\`), so `~/.dotfiles`
+    // never matches `~/.dotfiles-private`.
+    let end = "([^[:alnum:]_.-]|$)";
     let h = re_quote(&home.to_string_lossy());
     let mut pat = format!(r#"\.claude[^/" ]*/plans|(~|\$HOME|{h})/\.(agent|notes){end}"#);
     pat += r"|(^|[^[:alnum:]_])git( +-[^ ]+( +[^- ][^ ]*)?)* +(log|show|blame|reflog|diff|rev-list|shortlog|whatchanged|cat-file)([^[:alnum:]_]|$)";
@@ -150,7 +158,7 @@ fn forbidden(home: &Path, live: &[&str]) -> String {
         // As given and with its links resolved, each also spelt from the home folder.
         let abs = std::path::absolute(&given).unwrap_or(given);
         for p in [abs.canonicalize().unwrap_or_else(|_| abs.clone()), abs] {
-            let mut forms = vec![p.to_string_lossy().into_owned()];
+            let mut forms = vec![p.to_string_lossy().trim_end_matches('/').to_string()];
             if let Ok(rest) = p.strip_prefix(home) {
                 forms.extend(["~", "$HOME"].map(|r| {
                     format!("{r}/{}", rest.display())
@@ -252,6 +260,23 @@ mod tests {
     }
 
     #[test]
+    fn the_exit_codes_are_the_skills_contract() {
+        let home = Scratch::new("blind-codes");
+        let v = |sid: &str, a: &[&str]| verb(Some(&home), sid, a);
+        transcript(&home, "ok", &["ls /snap"]);
+        transcript(&home, "leak", &["ls ~/.agent"]);
+        assert_eq!(v("s", &["audit", "ok"]), 0);
+        assert_eq!(v("s", &["audit", "leak"]), 1);
+        assert_eq!(v("s", &["audit", "missing"]), FAIL);
+        assert_eq!(v("s", &["snapshot", "/no/such/repo", "HEAD"]), FAIL);
+        assert_eq!(v("", &["clean"]), FAIL, "no session id");
+        assert_eq!(v("../x", &["clean"]), FAIL, "an id is never a path");
+        assert_eq!(v("s", &["clean"]), 0);
+        assert_eq!(verb(None, "s", &["audit", "ok"]), FAIL, "HOME unset");
+        assert_eq!(verb(None, "s", &["clean"]), FAIL);
+    }
+
+    #[test]
     fn a_snapshot_is_the_tree_at_the_commit_with_no_git_and_a_neutral_name() {
         let s = Scratch::new("blind-snap");
         let repo = s.join("plan-x-repo");
@@ -332,6 +357,10 @@ mod tests {
         for c in [
             "cat ~/.claude-max4/plans/x.md".to_string(),
             "ls ~/.agent".into(),
+            "cd ~/.agent; ls plans".into(),
+            "(cd ~/.notes)".into(),
+            "cat \"$HOME/.agent\"".into(),
+            "cd ~/.dotfiles\nls".into(),
             "ls $HOME/.agent/queue".into(),
             format!("cd {h}/.notes && cat a"),
             "git log --oneline".into(),
