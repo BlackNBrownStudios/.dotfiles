@@ -613,7 +613,7 @@ fn errored(title: &str) -> bool {
 }
 
 /// json_errored: errored of a queue item's JSON title, for watch_close_held.
-pub(crate) fn json_errored(item: &Value) -> bool {
+pub fn json_errored(item: &Value) -> bool {
     errored(&json_red(item).1)
 }
 

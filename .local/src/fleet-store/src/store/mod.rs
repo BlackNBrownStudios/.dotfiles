@@ -7,7 +7,7 @@ pub mod text;
 
 /// A write under `dir` goes to the other machines: it is the store's, and no write under the
 /// store hook's own sync.
-pub(crate) fn shared(dir: &std::path::Path) -> bool {
+pub fn shared(dir: &std::path::Path) -> bool {
     std::env::var_os("AGENT_STORE_HOOK").is_none_or(|v| v.is_empty())
         && dir.starts_with(agent_core::store::root())
 }
