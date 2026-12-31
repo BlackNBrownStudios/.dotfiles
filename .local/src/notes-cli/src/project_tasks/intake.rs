@@ -264,8 +264,8 @@ fn board_or_nothing(
 
 /// Send `d`'s row, stamped as `block`, to the outbox: a session's row is no row yet, and
 /// inbox-triage checks it there against the board. Only the writers `Writer` lets through file now;
-/// a `--want` rides on the outbox line and lets no automated writer past. A brief over the judge's
-/// limit is said here, since its writer is gone when triage files the row.
+/// a `--want` rides on the outbox line, and triage files it as that want (`gate::carried_want`). A
+/// brief over the judge's limit is said here, since its writer is gone when triage files the row.
 fn outboxed(
     p: &Profile,
     log: &Logger,

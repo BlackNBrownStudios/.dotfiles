@@ -54,9 +54,10 @@ pub(crate) fn refuse_carried_tags(text: &str) -> Result<()> {
     Ok(())
 }
 
-/// `text` without any `#origin/...` tag: a row on the board never carries one.
-pub(crate) fn without_origin(text: &str) -> String {
-    without_tags(text, "origin/")
+/// `text` without the tags only notes carries on a waiting line ([`refuse_carried_tags`]):
+/// `#origin/...` and `#want/...`. A row on the board, and its `was:` line, never carries one.
+pub(crate) fn without_carried_tags(text: &str) -> String {
+    without_tags(&without_tags(text, "origin/"), "want/")
 }
 
 /// `text` without any tag whose name starts `prefix` (like `origin/`), in any case.
@@ -566,7 +567,7 @@ pub(super) fn filing_texts(
     // A text that names its own owner keeps it: the line's `#agent` only fills a row with none.
     let texts: Vec<String> = texts
         .iter()
-        .map(|t| without_origin(&md::without_agent_tag(&md::without_comments(t))))
+        .map(|t| without_carried_tags(&md::without_agent_tag(&md::without_comments(t))))
         .map(|t| match owner {
             Some(o) if agent_core::rows::owner_words(&t).is_empty() => {
                 md::add_tag(&t, &o.owner_tag())
@@ -597,7 +598,7 @@ pub(super) fn inbox_followup(
     details: &[String],
 ) -> Result<i32> {
     overlap(p, name, text, writer);
-    let text = &crate::reasons::priced(&without_origin(text))?;
+    let text = &crate::reasons::priced(&without_carried_tags(text))?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
@@ -1012,7 +1013,7 @@ pub(super) fn files_as_written(how: &How) -> bool {
 /// The detail lines every filing of `line` carries: the human's words as `was: <words>` (none
 /// when filed as written), then the line's own detail lines.
 pub(super) fn filing_details(line: &sheet::InboxLine, as_is: bool) -> Vec<String> {
-    let was = (!as_is).then(|| format!("was: {}", without_origin(&line.text)));
+    let was = (!as_is).then(|| format!("was: {}", without_carried_tags(&line.text)));
     was.into_iter()
         .chain(line.details.iter().cloned())
         .collect()
