@@ -902,14 +902,17 @@ impl Ctx {
     fn projects_changed(&self) -> bool {
         let record = agent_core::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
             .join("row-state.json");
-        let Some(written) = mtime(&record) else {
+        let Some(written) = crate::mtime(&record) else {
             return false;
         };
         let as_of = json::parse(&cat(self.tfile(&self.summary("projects"))))
             .and_then(|d| d.dig(&["board", "sorted", "as_of"]).as_f64())
             .unwrap_or(0.0)
             .floor() as i64;
-        secs(written) > as_of
+        written
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+            > as_of
     }
 
     /// The run's lines: under --bar the lease holder's summary/bar, read fresh, plus summary/projects
