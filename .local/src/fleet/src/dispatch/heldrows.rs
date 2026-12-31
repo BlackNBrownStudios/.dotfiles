@@ -787,7 +787,7 @@ mod tests {
             ),
             it("out", "", r##"{"open_pr":"o/r#4"}"##),
             // no row, but the return behind the ask files one (ar-12008): a session's item, or an
-            // adopt or validate item; another machine filer's is its filer's to file again
+            // adopt, validate or epic check item; another machine filer's is its filer's to file again
             it("session", ask, r#"{"row":"","from":"session"}"#),
             it("adopt", ask, r#"{"row":"","from":"auto:adopt"}"#),
             it("red", ask, r#"{"row":"","from":"auto:red"}"#),

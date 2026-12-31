@@ -307,11 +307,13 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
-/// The machine filers whose item a return may file a row for while an ask holds it: each files one
-/// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
-/// the item's only home while the human decides (ar-12008). An epic's verify check is one too: an open
-/// story row refuses epic_verify_slug's next add, so the row holds it (verify-ucp-2079-35-t2 sat queued
-/// on ask J6myoM and tripped queue-held, ar-12626).
+/// The machine filers whose item a return may file a row for while an ask holds it. adopt and validate
+/// file one item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the
+/// row is the item's only home while the human decides (ar-12008). An epic's verify check is refiled
+/// by epic_verify_slug while tries remain, but an open story row refuses that add, so the row holds it
+/// too (verify-ucp-2079-35-t2 sat queued on ask J6myoM and tripped queue-held, ar-12626). The epic
+/// filer's other items (a plan chain, an answer follow-up) carry their own rows, so only a rowless one
+/// reaches this rule.
 const ASK_ROW_FILERS: [&str; 3] = ["auto:adopt", "auto:validate", "auto:epics"];
 
 /// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
@@ -1040,6 +1042,18 @@ pub(super) mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_machine_filer_files_a_row_only_behind_an_ask_where_its_item_has_no_other_home() {
+        for from in ["auto:adopt", "auto:validate", "auto:epics"] {
+            assert!(
+                files_row_kind(from, true) && !files_row_kind(from, false),
+                "{from}"
+            );
+        }
+        assert!(!files_row_kind("auto:red", true));
+        assert!(files_row_kind("session", false));
+    }
 
     /// A program at `p` that runs `body` under sh.
     pub(in crate::queue) fn script(p: &Path, body: &str) -> String {
