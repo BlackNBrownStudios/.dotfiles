@@ -645,9 +645,7 @@ mod tests {
         std::fs::write(c.join(MARKERS[0]), "").unwrap();
         let (dir, state) = (c.to_str().unwrap(), root.join("state"));
         let hosts = Hosts("elsewhere.example".into());
-        let git_ok = |args: &[&str]| {
-            crate::git_fixture::git(dir, args);
-        };
+        let git_ok = |args: &[&str]| crate::git_fixture::git(dir, args);
         git_ok(&["init", "-q"]);
         git_ok(&["remote", "add", "origin", "https://github.com/o/hc.git"]);
         assert_eq!(forge_remote(dir, &hosts, &state), Err(NotForgejo::Unlisted));
@@ -676,9 +674,7 @@ mod tests {
         std::fs::write(&map, "{\"forges\":{\"forgejo\":\"store.example\"}}\n").unwrap();
         let (dir, state) = (c.to_str().unwrap(), root.join("state"));
         let hosts = Hosts("store.example alias.example".into());
-        let git_ok = |args: &[&str]| {
-            crate::git_fixture::git(dir, args);
-        };
+        let git_ok = |args: &[&str]| crate::git_fixture::git(dir, args);
         git_ok(&["init", "-q"]);
         git_ok(&["remote", "add", "origin", "https://alias.example/o/r.git"]);
         let key = || checkout_store_key(dir, &hosts, &state, &map);
