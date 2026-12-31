@@ -1141,4 +1141,22 @@ mod tests {
         // A plan that says nothing of order keeps its unmarked phases parallel.
         assert_eq!(deps(&plan("Easiest first.")), ["base", "base", "base"]);
     }
+
+    #[test]
+    fn a_sequential_plan_keeps_each_phase_name_so_every_line_takes_its_row_id_ar_12691() {
+        let text = "# P\n## Approach\nEach phase lands before the next one starts.\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n";
+        let (list, _) = checklist(&plans::phase_list_text(text), true).unwrap();
+        let marks: Vec<plans::Mark> = list
+            .iter()
+            .map(|p| plans::Mark {
+                n: p.n.text(),
+                name: p.name.clone(),
+                id: format!("ar-{}", p.n.text()),
+            })
+            .collect();
+        let out = plans::marked(text, &marks).expect("every line takes its row id");
+        for id in ["ar-1", "ar-2", "ar-3"] {
+            assert!(out.contains(&format!("<!-- row:{id} -->")), "{out}");
+        }
+    }
 }

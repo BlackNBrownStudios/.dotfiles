@@ -23,6 +23,9 @@ pub struct Phase {
     pub n: Value,
     /// The board row its line names (`<!-- row:<id> -->`): the phase's identity, whatever its words.
     pub row: Option<String>,
+    /// The open phase above it a sequential plan chains it on (sequence), when its line has no
+    /// marker of its own; read as its `(after)` without touching its words, which name its line.
+    pub chain: Option<Label>,
 }
 
 impl Phase {
@@ -32,6 +35,7 @@ impl Phase {
             name,
             n,
             row: None,
+            chain: None,
         }
     }
 }
@@ -614,7 +618,8 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
         .into_iter()
         .map(|(dep, ls)| Group {
             dep,
-            marked: ls[0].indep || !ls[0].after.is_empty(),
+            // A chain link is unmarked: phases-resolve keeps the after: it was filed with.
+            marked: ls[0].indep || (!ls[0].after.is_empty() && ls[0].p.chain.is_none()),
             phases: ls.iter().filter_map(|l| n_label(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
@@ -642,10 +647,11 @@ pub fn declares_sequence(text: &str) -> bool {
         .to_ascii_lowercase()
         .split(['.', ';', ':'])
         .any(|s| {
-            s.contains("each phase")
-                && s.contains("before the next")
-                && !s.contains(" not ")
-                && !s.contains("n't")
+            // Only a negation before "before the next" turns it: "..., not in parallel" still chains.
+            s.find("before the next").is_some_and(|i| {
+                let head = &s[..i];
+                head.contains("each phase") && !head.contains(" not ") && !head.contains("n't")
+            })
         })
 }
 
@@ -660,9 +666,7 @@ pub fn sequence(list: &mut [Phase]) {
         let marked = first(&p.name, with_at).is_some()
             || first(&p.name, indep_at).is_some()
             || first(&p.name, after_at).is_some();
-        if let Some(k) = prev.filter(|_| !marked) {
-            p.name = format!("{} (after {k}; needs phase {k} landed)", p.name);
-        }
+        p.chain = prev.filter(|_| !marked);
         // An (independent) line is off the chain: the next line waits on the phase before it.
         if first(&p.name, indep_at).is_none() {
             prev = Some(n);
@@ -702,7 +706,12 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
             with: first(&p.name, with_at).map(|(_, w)| w),
             indep: first(&p.name, indep_at).is_some(),
             after: if open_num {
-                after_marker(p)?
+                let a = after_marker(p)?;
+                if a.is_empty() {
+                    p.chain.into_iter().collect()
+                } else {
+                    a
+                }
             } else {
                 Vec::new()
             },
@@ -1044,6 +1053,9 @@ mod tests {
         assert!(declares_sequence(yes));
         assert!(!declares_sequence(&yes.replace("Each phase", "Some phase")));
         assert!(!declares_sequence(&yes.replace("lands", "does not land")));
+        assert!(declares_sequence(
+            &yes.replace("one starts.", "one starts, not in parallel.")
+        ));
         assert!(!declares_sequence(
             "# P\n## Context\neach phase lands before the next\n## Phases\n- [ ] P1 a\n"
         ));
