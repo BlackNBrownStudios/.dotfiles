@@ -188,15 +188,11 @@ pub fn fed(cmd: &mut Command, input: &str) -> String {
     }
 }
 
-/// The fleet hosts but this one, empty when the roster does not read; a held test names them in
-/// `TEST_PEERS`.
+/// The fleet hosts but this one, empty when the roster does not read; a held test reads none.
 pub fn peers() -> Vec<String> {
     #[cfg(test)]
     if fleet_base::test_util::calls::held() {
-        return fleet_base::var("TEST_PEERS")
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
+        return Vec::new();
     }
     crate::hosts::peers(&crate::hosts::Cfg::from_env()).unwrap_or_default()
 }

@@ -1262,13 +1262,6 @@ pub fn issues(md: &str) -> Vec<String> {
         .collect()
 }
 
-fn env_dir(k: &str, home: &Path, d: &str) -> PathBuf {
-    std::env::var_os(k)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(d))
-}
-
 /// Each project's drill-down as the Projects line ends it: a wiki link to its lab summary
 /// (`lab-status`). A project with none ends its line with no link: its anchor is the agents'
 /// front door, and its path means nothing on the Daily page. A summary in both lab roots is the
@@ -1378,10 +1371,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         state,
         queue: Some(queue),
         watches,
-        host: host_issues(
-            &env_dir("BRIEFING_HEALTH_DIR", &home_dir, ".cache/system-health"),
-            since,
-        ),
+        host: host_issues(&home_dir.join(".cache/system-health"), since),
         runs: Some(runs),
         calls,
         days: past_days(now),

@@ -17,6 +17,7 @@
 //! - `current-server`, `live-sessions`, `session-server <name>` (1: none), `pane-inside <path>`: tmux on
 //!   every server; wt's own calls go to `WT_SERVER`, else `$TMUX`'s
 //! - `orphans-inside <path>`, `end-orphans <path>`, `end-leftovers <path>`, `await-exit <pid>...`
+//! - `orphans [-n]`: end every orphan on this node, a Unity daemon with no editor and what a closed pane left ([`crate::wt::orphans`])
 //! - `work-reason <path>` (0 safe, 1 held, 2 no worktree), `occupied-reason <path>`, `reap-reason <path>`
 //!   (1 with the reason), `foreign-lock <path>` (0 with its reason), `idle-prompt <path>` (`<server> <pid>...`)
 //! - `state <path>` (`<state> TAB <reason>`), `gc-states`: the gc state words
@@ -34,6 +35,7 @@
 
 use super::{print_lines, usage};
 use crate::wt::merged::{self, Scan};
+use crate::wt::orphans;
 use crate::wt::repo::{self, Masks};
 use crate::wt::state::{self, Work};
 use crate::wt::{new, pane, recycle, rows, slots};
@@ -61,7 +63,7 @@ const USAGE: &str =
     "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
      submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
      heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
-     current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
+     current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, orphans, end-leftovers, \
      await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state, gc-states, list, \
      preview, scan-repos, worktrees-of, lock, repo-lock, repo-unlock, slot-take, slot-claim, slot-drop, \
      slot-claimed, slot-candidates, next-slot, recycle, agent-world, focus, pane-cmd, run, new, prepare, prepare-pane, \
@@ -155,6 +157,9 @@ fn state_verb(a: &[&str]) -> Option<i32> {
         ["pane-inside", p] => yes(state::pane_inside(p)),
         ["orphans-inside", p] => print_lines(state::orphans_inside(p)),
         ["end-orphans", p] => yes(state::end_orphans(p)),
+        ["orphans", opts @ ..] => {
+            orphans::run(&opts.iter().map(|o| o.to_string()).collect::<Vec<_>>())
+        }
         ["end-leftovers", p] => yes(state::end_leftovers(p)),
         ["await-exit", pids @ ..] => {
             state::await_exit(&pids.iter().map(|p| p.to_string()).collect::<Vec<_>>());
