@@ -113,6 +113,15 @@ gh_head() {
   run so_gh_pr_files --lines o/game 23 "$SANDBOX/repos/game"
   assert_success
   assert_output "$(printf '0\t.github/workflows/ci.yml')"
+  # GitHub lists at most 3000 files and says nothing of the rest: a list that long is read from git too, and one under it is not
+  stub gh 'case "$*" in "api repos/o/game/pulls/23/files "*) seq 3000 ;; "api repos/o/game/pulls/22/files "*) seq 2999 ;;
+    "pr view 23 -R o/game --json baseRefOid,headRefOid "*) echo "'"$base $head"'" ;; *) exit 1 ;; esac'
+  run so_gh_pr_files o/game 23 "$SANDBOX/repos/game"
+  assert_success
+  assert_output .github/workflows/ci.yml
+  run so_gh_pr_files o/game 22 "$SANDBOX/repos/game"
+  assert_success
+  assert_line --index 2998 2999
 }
 
 @test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {

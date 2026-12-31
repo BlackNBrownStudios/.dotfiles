@@ -613,9 +613,9 @@ trainee_killed() {
   land d-hook
   assert_success; assert_output --partial 'its diff touches hook or CI paths (.githooks/pre-commit)'
   # A protected file waits on the human, whom no direct run can wait for (its PR was closed under the ask).
-  mkdir -p "$w/.claude/hooks" && printf 'x\n' > "$w/.claude/hooks/release-guard.py"
+  mkdir -p "$w/.config/agent-ask" && printf 'x\n' > "$w/.config/agent-ask/protected-files.md"
   land d-held
-  assert_success; assert_output --partial 'd-held is back in the queue, on claude: its diff changes a protected file (.claude/hooks/release-guard.py)'
+  assert_success; assert_output --partial 'd-held is back in the queue, on claude: its diff changes a protected file (.config/agent-ask/protected-files.md)'
   assert_equal "$(git -C "$w" status --porcelain)" ''
   assert_not_called 'gh pr create'
   # The deployed pre-commit scans the staged diff: a relative hooks path (the workers' clones) is the main checkout's,

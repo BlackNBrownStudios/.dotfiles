@@ -397,7 +397,7 @@ fn the_land_rules_say_which_landing_waits_on_a_review() {
     }
 }
 
-/// Critical work and a GitHub workflow change cannot reach done unreviewed, and a head the review passed lands;
+/// Critical work, a GitHub workflow change and a change to a merge gate cannot reach done unreviewed, and a head the review passed lands;
 /// other review rules can go.
 #[test]
 fn a_definition_that_lands_critical_or_workflow_work_unreviewed_is_refused() {
@@ -407,53 +407,78 @@ fn a_definition_that_lands_critical_or_workflow_work_unreviewed_is_refused() {
     let crit = json!({"stage": "review", "when": {"work_level": ["critical"]}});
     let wf =
         json!({"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}});
+    let gates = [
+        ".local/src/fleet/src/land/protected.rs",
+        ".local/src/fleet/src/ask/consent.rs",
+        ".claude/hooks/release-guard.py",
+        ".config/agentctl/factory/",
+        ".local/src/hub-tui/src/app/tests/kept_views.rs",
+        "tests/unit/hub_kept_views_mod.bats",
+    ];
+    let own = json!({"stage": "review", "when": {"paths": gates}});
     let done = json!({"stage": "done"});
     assert!(
-        with(land(json!([red, passed, crit, wf, done]))).is_ok(),
+        with(land(json!([red, passed, crit, wf, own, done]))).is_ok(),
         "the label and the sample may go"
     );
     refused(
-        land(json!([red, passed, wf, done])),
+        land(json!([red, passed, wf, own, done])),
         "critical work reaches done with no review",
     );
     refused(
-        land(json!([red, passed, crit, done])),
+        land(json!([red, passed, crit, own, done])),
         "a GitHub .github/workflows change reaches done with no review",
     );
     let small = json!({"stage": "done", "when": {"tier": [1]}});
     refused(
-        land(json!([red, passed, small, crit, wf, done])),
+        land(json!([red, passed, small, crit, wf, own, done])),
         "critical work reaches done",
     );
     let narrow = json!({"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/ci.yml"]}});
     refused(
-        land(json!([red, passed, crit, narrow, done])),
+        land(json!([red, passed, crit, narrow, own, done])),
         "workflows change reaches done",
     );
     let wide = json!({"stage": "review", "when": {"paths": [".github/"]}});
-    assert!(with(land(json!([red, passed, crit, wide, done]))).is_ok());
+    assert!(with(land(json!([red, passed, crit, wide, own, done]))).is_ok());
     refused(
-        land(json!([red, crit, passed, wf, done])),
+        land(json!([red, crit, passed, wf, own, done])),
         "critical work the review passed goes back to review",
     );
     refused(
-        land(json!([red, crit, wf, done])),
+        land(json!([red, crit, wf, own, done])),
         "critical work the review passed goes back to review",
     );
     let unproven = json!({"stage": "review", "when": {"unproven": true}});
-    assert!(with(land(json!([red, passed, crit, wf, unproven, done]))).is_ok());
+    assert!(with(land(json!([red, passed, crit, wf, unproven, own, done]))).is_ok());
     let sampled = json!({"stage": "review", "when": {"tier": [3], "sample": 10}});
     refused(
-        land(json!([red, sampled, passed, crit, wf, done])),
+        land(json!([red, sampled, passed, crit, wf, own, done])),
         "the review passed goes back to review, by a rule to review",
     );
     refused(
-        land(json!([red, passed, {"stage": "done", "when": {"kind": ["fix"]}}, crit, wf, done])),
+        land(
+            json!([red, passed, {"stage": "done", "when": {"kind": ["fix"]}}, crit, wf, own, done]),
+        ),
         "reads kind, which agent-land does not know",
     );
     refused(
         json!({"stages": {"land": {"outputs": ["ok", "red"], "to": [red, passed, crit, wf, {"stage": "done"}]}}}),
         "no output \"ready\"",
+    );
+    // Each file that left the protected list needs its own rule, on every forge.
+    for gone in gates {
+        let rest: Vec<&str> = gates.into_iter().filter(|p| *p != gone).collect();
+        let less = json!({"stage": "review", "when": {"paths": rest}});
+        refused(
+            land(json!([red, passed, crit, wf, less, done])),
+            "reaches done with no review",
+        );
+    }
+    let one_forge = json!({"stage": "review", "when": {"forge": ["github"], "paths": gates}});
+    refused(
+        land(json!([red, passed, crit, wf, one_forge, done])),
+        "a change to the protected-file gate reaches done with no review",
     );
 }
 

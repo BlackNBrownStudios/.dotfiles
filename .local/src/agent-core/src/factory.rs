@@ -86,21 +86,47 @@ pub const LAND_FACTS: &[&str] = &[
 
 /// The work no definition may let reach done before a second agent passed it: a ready landing with these facts
 /// and any others must meet a rule to [`REVIEW`] before one to [`DONE`]. Critical work: ask nkhNK3, answered
-/// 2026-12-28. A GitHub workflow change: rule al-workflow-gate, the human, 2026-12-07.
+/// 2026-12-28. A GitHub workflow change: rule al-workflow-gate, the human, 2026-12-07. The files that decide what
+/// merges, and the tests of the views the human asked to keep: the human, 2026-12-31, when these left the protected
+/// list (ar-13100).
 const MUST_REVIEW: &[(&str, MustReview)] = &[
     ("critical work", MustReview::Level(WorkLevel::Critical)),
     // gate: al-workflow-gate
     (
         "a GitHub .github/workflows change",
-        MustReview::Path(Forge::Github, ".github/workflows/"),
+        MustReview::Path(Some(Forge::Github), ".github/workflows/"),
+    ),
+    (
+        "a change to the protected-file gate",
+        MustReview::Path(None, ".local/src/fleet/src/land/protected.rs"),
+    ),
+    (
+        "a change to the human's merge approval",
+        MustReview::Path(None, ".local/src/fleet/src/ask/consent.rs"),
+    ),
+    (
+        "a change to the release guard",
+        MustReview::Path(None, ".claude/hooks/release-guard.py"),
+    ),
+    (
+        "a change to the factory definition",
+        MustReview::Path(None, ".config/agentctl/factory/"),
+    ),
+    (
+        "a change to the kept views' tests",
+        MustReview::Path(None, ".local/src/hub-tui/src/app/tests/kept_views.rs"),
+    ),
+    (
+        "a change to the kept views' declaration test",
+        MustReview::Path(None, "tests/unit/hub_kept_views_mod.bats"),
     ),
 ];
 
 /// A landing that must be reviewed, by what it is known to be.
 enum MustReview {
     Level(WorkLevel),
-    /// It changes a path under the prefix on that forge.
-    Path(Forge, &'static str),
+    /// It changes a path under the prefix, on that forge or, with none named, on any.
+    Path(Option<Forge>, &'static str),
 }
 
 /// The briefs a stage's `prompt` may name.
@@ -549,11 +575,15 @@ fn must_facts(must: &MustReview) -> (Facts, &'static [&'static str]) {
         ),
         MustReview::Path(forge, p) => (
             Facts {
-                forge: Some(*forge),
+                forge: *forge,
                 paths: vec![(*p).to_string()],
                 ..Facts::default()
             },
-            &["forge", "paths"],
+            if forge.is_some() {
+                &["forge", "paths"]
+            } else {
+                &["paths"]
+            },
         ),
     }
 }

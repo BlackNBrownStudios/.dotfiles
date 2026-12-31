@@ -196,8 +196,8 @@ so_pr_files() {
 
 # so_gh_pr_files [--lines] <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old
 # path too, one a line (--lines: so_pr_files'). GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
-# diff too big to render, so that one answer reads the same list from git in <checkout>: the base...head diff
-# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, with the API's error body
+# diff too big to render, and lists at most 3000 files with no error, which would hide the rest from a merge gate.
+# In both cases the same list is read from git in <checkout>: the base...head diff GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, with the API's error body
 # on stdout; a too-big diff with no checkout, a failed `gh pr view` and a failed git read fail the same way, each
 # with a one-line reason on stdout, so a caller that logs the last line never logs an empty one. Why: a train
 # carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24), a large workflows PR
@@ -207,7 +207,8 @@ so_gh_pr_files() {
   local out oids base head diff err why cause lines='' pre='""'
   [ "${1:-}" != --lines ] || { lines=1; pre='(.additions + .deletions | tostring) + "\t"'; shift; }
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
-  out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq ".[] | ($pre) as \$p | \$p + .filename, (.previous_filename // empty | \$p + .)") && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
+  out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq ".[] | ($pre) as \$p | \$p + .filename, (.previous_filename // empty | \$p + .)") &&
+    if [ "$(wc -l <<<"$out")" -ge 3000 ]; then out=not_available; else printf '%s' "${out:+$out$'\n'}"; return 0; fi # limit(fact): GitHub's cap; a rename is two lines, so a shorter list is whole
   case $out in *not_available*) ;; '') echo "gh api failed for $1#$2 with no error body on stdout"; return 1 ;; *) printf '%s\n' "$out"; return 1 ;; esac
   why="the diff of $1#$2 is too big for GitHub to list"
   [ -n "${3:-}" ] || { echo "$why and no checkout was given to read it from"; return 1; }
@@ -222,8 +223,7 @@ so_gh_pr_files() {
   [ -z "$lines" ] || stat=(--numstat --no-renames)
   diff=$(git -C "$3" diff "${stat[@]}" "$base...$head" 2>"$err") ||
     { echo "$why, and git diff $base...$head in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
-  rm -f "$err"
-  [ -z "$diff" ] && return 0
+  rm -f "$err"; [ -n "$diff" ] || return 0
   if [ -n "$lines" ]; then
     awk -F'\t' '{ print ($1 == "-" ? "-" : $1 + $2) "\t" $3 }' <<<"$diff"
   else
