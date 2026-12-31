@@ -252,7 +252,7 @@ fn bash_rule(lib: &str, f: &str, args: &[&str]) -> (bool, String) {
         .arg(&lib)
         .arg(f)
         .args(args);
-    let out = crate::output(&mut cmd).unwrap();
+    let out = fleet_base::output(&mut cmd).unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     (
         out.status.success(),
