@@ -26,14 +26,11 @@ const KEPT_OUT: &str =
 /// 0 when the paths are staged; 1 when the add failed ADD_TRIES times, or a nested checkout could not be kept out
 /// (staged, it would be the gitlink), with the cause in sync.log.
 fn stage(ctx: &Ctx, paths: &[&str]) -> i32 {
-    match keep_out(ctx, paths) {
-        Ok(nested) => nested
-            .iter()
-            .for_each(|p| ctx.log(true, &format!("WARN: {p} {KEPT_OUT}"))),
-        Err(e) => {
-            ctx.log(true, &format!("ERROR: {e}, so nothing is staged"));
-            return 1;
-        }
+    let nested =
+        keep_out(ctx, paths).map_err(|e| ctx.log(true, &format!("ERROR: {e}, so nothing staged")));
+    let Ok(nested) = nested else { return 1 };
+    for p in nested {
+        ctx.log(true, &format!("WARN: {p} {KEPT_OUT}"));
     }
     let add = [&["add", "-A", "--"][..], paths].concat();
     i32::from(!(0..ADD_TRIES).any(|_| ctx.run(&add, None).is_some()))
