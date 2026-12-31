@@ -292,6 +292,14 @@ build_slot() {
   done
 }
 
+# build_slot_end: let go of the turn build_slot gave this shell, for a caller that holds it in a shell that lives on past
+# its build (dotfiles-autopull's after round). A no-op when the shell holds none.
+build_slot_end() {
+  [ -n "$BUILD_SLOT_HELD" ] || return 0
+  [ -z "$BUILD_TICKET" ] || { exec 7>&- && rm -f "$BUILD_TICKET"; }
+  BUILD_SLOT_HELD='' BUILD_TICKET='' BUILD_UNIT='' BUILD_ROOM_MB='' BUILD_ROOM_NEED='' BUILD_SLOT_JOBS=''
+}
+
 # build_oom <rc> <output>: a build that failed was killed for memory, its own scope's cap included, which says
 # nothing of its sources: SIGKILL or systemd's stop of the scope ended cargo, or cargo says a SIGKILL ended its rustc.
 build_oom() { [ "$1" -eq 137 ] || [ "$1" -eq 143 ] || { [ "$1" -ne 0 ] && grep -qF 'signal: 9, SIGKILL' <<<"$2"; }; }

@@ -442,7 +442,7 @@ pub mod tests {
     }
 
     #[test]
-    fn the_tests_section_lists_each_quarantined_test_under_its_repos_line() {
+    fn the_tests_section_lists_each_quarantined_test_under_its_repos_tile() {
         let p = Palette { no_color: true };
         let all: Vec<String> = quarantine(&quarantined(), p, 200, 2)
             .iter()
@@ -450,8 +450,7 @@ pub mod tests {
             .collect();
         assert_eq!(all[0], "QUARANTINE (3)", "{all:?}");
         assert!(
-            all[1].starts_with("play: 3 quarantined over 2 owner rows")
-                && all[1].ends_with("nightly"),
+            all[1].starts_with("play quarantined 3 over 2 owner rows"),
             "{all:?}"
         );
         assert!(all[2].starts_with("test"), "{all:?}");
