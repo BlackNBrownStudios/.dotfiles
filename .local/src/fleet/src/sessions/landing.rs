@@ -403,7 +403,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("landing-ask-hold-{}", std::process::id()));
         let f = dir.join("demo").join("eD0bNA.md");
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(&f, "id: eD0bNA\nstatus: answered\nanswer: clear\n").unwrap();
+        std::fs::write(
+            &f,
+            "id: eD0bNA\nstatus: answered\nanswer: clear\nanswered_at: 2026-12-30T23:26:49-0800\n",
+        )
+        .unwrap();
         std::fs::write(f.with_file_name("pend.md"), "id: pend\nstatus: pending\n").unwrap();
         let base = Base {
             cache: "",
@@ -422,9 +426,10 @@ mod tests {
             islugs: "it",
             health: "-",
         };
-        let held = r#"{"slug":"it","state":"running","ask":"eD0bNA"}"#;
+        let held =
+            r#"{"slug":"it","state":"running","ask":"eD0bNA","started":"2026-12-31T01:06:52Z"}"#;
         assert_eq!(pr_wait(held, &p, "", &base, &dir), "ask eD0bNA, answered");
-        let tagged = r#"{"slug":"it","state":"running","tags":"x ask:eD0bNA=clear"}"#;
+        let tagged = r#"{"slug":"it","state":"running","tags":"x ask:eD0bNA=clear","started":"2026-12-31T01:06:52Z"}"#;
         assert_eq!(pr_wait(tagged, &p, "", &base, &dir), "ask eD0bNA, answered");
         // NEGATIVE CONTROLS: a pending ask reads NEEDS elsewhere, a merge approval is the go to land,
         // a red PR, a done item and an item with no ask are held by nothing.
@@ -434,7 +439,12 @@ mod tests {
         assert_eq!(pr_wait(merge, &p, "", &base, &dir), "");
         let red = OpenPr { ci: "FAIL", ..p };
         assert_eq!(pr_wait(held, &red, "", &base, &dir), "");
-        let done = r#"{"slug":"it","state":"done","ask":"eD0bNA"}"#;
+        // An answer given before the item started released a start gate: nothing is held.
+        let before =
+            r#"{"slug":"it","state":"running","ask":"eD0bNA","started":"2026-12-31T09:00:00Z"}"#;
+        assert_eq!(pr_wait(before, &p, "", &base, &dir), "");
+        let done =
+            r#"{"slug":"it","state":"done","ask":"eD0bNA","started":"2026-12-31T01:06:52Z"}"#;
         assert_eq!(pr_wait(done, &p, "", &base, &dir), "");
         assert_eq!(
             pr_wait(r#"{"slug":"it","state":"running"}"#, &p, "", &base, &dir),

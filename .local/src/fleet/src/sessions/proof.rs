@@ -279,7 +279,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
 /// tag; never `merge_ask`, whose answer is the approval to land) that is answered. Its answer is the
 /// human's word on a hold or a choice the session has not carried out, so a green PR is no one's to
 /// nudge to merge (ar-12811: #7677 sat green, held by answered ask eD0bNA until #6928, and was nudged
-/// twice). A live item only; a pending ask reads NEEDS before any PR fact. `slugs` is the row's
+/// twice). A live item only, and an answer given after its start; a pending ask reads NEEDS before any PR fact. `slugs` is the row's
 /// comma list of items, `ask_root` the asks store.
 pub fn ask_hold(q: &str, slugs: &str, ask_root: &Path) -> Option<String> {
     if slugs.is_empty() || slugs == "-" {
@@ -293,10 +293,18 @@ pub fn ask_hold(q: &str, slugs: &str, ask_root: &Path) -> Option<String> {
             let st = rec.at("state").as_str().unwrap_or_default();
             crate::queue::store::ACTIVE.contains(&st)
         })
-        .flat_map(crate::queue::asks::item_asks_held)
-        .find_map(|id| {
-            let ask = crate::queue::asks::read(ask_root, &id)?;
-            (ask.get("status") == "answered").then(|| format!("ask {id}, answered"))
+        .find_map(|rec| {
+            // An answer that came before the item's start released it (a start gate) or was acted on:
+            // only one that arrived while the item ran is a hold it has not yet carried out.
+            let started = crate::clock::epoch_of(rec.at("started").as_str().unwrap_or_default());
+            crate::queue::asks::item_asks_held(rec)
+                .into_iter()
+                .find_map(|id| {
+                    let ask = crate::queue::asks::read(ask_root, &id)?;
+                    let at = crate::clock::epoch_of(ask.get("answered_at"))?;
+                    (ask.get("status") == "answered" && at > started?)
+                        .then(|| format!("ask {id}, answered"))
+                })
         })
 }
 

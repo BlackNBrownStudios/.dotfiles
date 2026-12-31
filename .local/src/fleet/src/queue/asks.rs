@@ -47,11 +47,7 @@ pub fn item_asks_held(i: &Value) -> Vec<String> {
         .next()
         .map(String::from);
     let mut v = item_asks(i);
-    if let Some(m) = merge {
-        if let Some(at) = v.iter().rposition(|a| *a == m) {
-            v.remove(at);
-        }
-    }
+    v.retain(|a| Some(a) != merge.as_ref());
     v
 }
 
