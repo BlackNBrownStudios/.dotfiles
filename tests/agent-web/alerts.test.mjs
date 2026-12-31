@@ -354,6 +354,7 @@ test("Sentinel's and the pager's controls draw where the page marks them, each a
   abPress("alerts:sentinel", { abgo: "" });
   await tick();
   assert.deepEqual(posted.shift(), ["/api/action/sentinel-run", { confirm: true }]);
+  assert.match(run('abInner("alerts:sentinel")'), /<pre class="joblog">spend OK<\/pre>/, "a run's output keeps its line breaks in a pre");
 
   // A firing watch's Resolve fills the fix PR the page names; the Yes posts the PR typed or kept,
   // and the Watches table, which names none, does not take the draft away.

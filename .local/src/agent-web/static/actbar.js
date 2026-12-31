@@ -87,7 +87,7 @@ function abInner(key) {
     h = b.names.map(abRow).filter((r) => r && (!b.opts.on || r.on === b.opts.on)).map((r) =>
       `<button class="btn sm${r.danger ? " danger" : ""}" data-abn="${esc(r.name)}" title="${esc(r.describe)}" ${busy ? "disabled" : ""}>${label(r)}</button>`).join(" ");
   }
-  if (m) h += m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>`;
+  if (m) h += m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>${m.out ? `<pre class="joblog">${esc(m.out)}</pre>` : ""}`;
   return h;
 }
 
@@ -148,7 +148,7 @@ async function abRun(key) {
   abRedraw(key);
   try {
     const out = await run;
-    AB.msg[key] = { text: `${what}: done.${out && out.output ? "\n" + out.output : ""}` };
+    AB.msg[key] = { text: `${what}: done.`, out: out && out.output };
     delete AB.armed[key];
     delete AB.vals[key];
   } catch (e) {
