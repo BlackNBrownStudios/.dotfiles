@@ -397,6 +397,47 @@ fn the_land_rules_say_which_landing_waits_on_a_review() {
     }
 }
 
+/// The files that left the protected list for a second agent's review (ar-13100).
+const GATE_FILES: [&str; 6] = [
+    ".local/src/fleet/src/land/protected.rs",
+    ".local/src/fleet/src/ask/consent.rs",
+    ".claude/hooks/release-guard.py",
+    ".config/agentctl/factory/",
+    ".local/src/hub-tui/src/app/tests/kept_views.rs",
+    "tests/unit/hub_kept_views_mod.bats",
+];
+
+/// A land rule that sends a change to any of `paths` to review.
+fn review_of(paths: &[&str]) -> Value {
+    json!({"stage": "review", "when": {"paths": paths}})
+}
+
+/// Each of those files needs the rule, on every forge.
+#[test]
+fn a_definition_that_lands_a_gate_file_unreviewed_is_refused() {
+    let land = |own: Value| {
+        json!({"stages": {"land": {"to": [
+            {"stage": "build", "when": {"verdict": ["red"]}},
+            {"stage": "done", "when": {"reviewed": true}},
+            {"stage": "review", "when": {"work_level": ["critical"]}},
+            review_of(&[".github/workflows/"]),
+            own,
+            {"stage": "done"},
+        ]}}})
+    };
+    assert!(with(land(review_of(&GATE_FILES))).is_ok());
+    for gone in GATE_FILES {
+        let rest: Vec<&str> = GATE_FILES.into_iter().filter(|p| *p != gone).collect();
+        refused(land(review_of(&rest)), "reaches done with no review");
+    }
+    let mut one_forge = review_of(&GATE_FILES);
+    one_forge["when"]["forge"] = json!(["github"]);
+    refused(
+        land(one_forge),
+        "a change to the protected-file gate reaches done with no review",
+    );
+}
+
 /// Critical work, a GitHub workflow change and a change to a merge gate cannot reach done unreviewed, and a head the review passed lands;
 /// other review rules can go.
 #[test]
@@ -407,16 +448,7 @@ fn a_definition_that_lands_critical_or_workflow_work_unreviewed_is_refused() {
     let crit = json!({"stage": "review", "when": {"work_level": ["critical"]}});
     let wf =
         json!({"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}});
-    let gates = [
-        ".local/src/fleet/src/land/protected.rs",
-        ".local/src/fleet/src/ask/consent.rs",
-        ".claude/hooks/release-guard.py",
-        ".config/agentctl/factory/",
-        ".local/src/hub-tui/src/app/tests/kept_views.rs",
-        "tests/unit/hub_kept_views_mod.bats",
-    ];
-    let own = json!({"stage": "review", "when": {"paths": gates}});
-    let done = json!({"stage": "done"});
+    let (own, done) = (review_of(&GATE_FILES), json!({"stage": "done"}));
     assert!(
         with(land(json!([red, passed, crit, wf, own, done]))).is_ok(),
         "the label and the sample may go"
@@ -457,28 +489,12 @@ fn a_definition_that_lands_critical_or_workflow_work_unreviewed_is_refused() {
         "the review passed goes back to review, by a rule to review",
     );
     refused(
-        land(
-            json!([red, passed, {"stage": "done", "when": {"kind": ["fix"]}}, crit, wf, own, done]),
-        ),
+        land(json!([red, passed, {"stage": "done", "when": {"kind": ["fix"]}}, crit, wf, done])),
         "reads kind, which agent-land does not know",
     );
     refused(
         json!({"stages": {"land": {"outputs": ["ok", "red"], "to": [red, passed, crit, wf, {"stage": "done"}]}}}),
         "no output \"ready\"",
-    );
-    // Each file that left the protected list needs its own rule, on every forge.
-    for gone in gates {
-        let rest: Vec<&str> = gates.into_iter().filter(|p| *p != gone).collect();
-        let less = json!({"stage": "review", "when": {"paths": rest}});
-        refused(
-            land(json!([red, passed, crit, wf, less, done])),
-            "reaches done with no review",
-        );
-    }
-    let one_forge = json!({"stage": "review", "when": {"forge": ["github"], "paths": gates}});
-    refused(
-        land(json!([red, passed, crit, wf, one_forge, done])),
-        "a change to the protected-file gate reaches done with no review",
     );
 }
 
