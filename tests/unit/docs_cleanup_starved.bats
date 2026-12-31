@@ -291,6 +291,24 @@ STUB
   INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_failure 1
   assert_output --partial 'pass docs-cleanup-pass-docs starved: sent to the outbox'
+  # Triage dropped the line (found nowhere): the night sends it again, counted from its first night.
+  printf '{"rows":[],"done":[]}\n' > "$HOME/board.json"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_failure 1
+  assert_output --partial 'pass docs-cleanup-pass-docs sent to the outbox every night since'
+  assert [ -e "$ADD_LOG" ]
+}
+
+@test "negative control: an outboxed pass found nowhere is sent again, and before the limit the night is WORKED (ar-13028)" {
+  mkdir -p "$AGENTCTL_INBOX"
+  printf 'outbox\tdocs-cleanup-pass-docs\t%s\tdocs\n' "$(date -d '1 hour ago' +%s)" > "$AGENTCTL_INBOX/row"
+  printf '{"rows":[],"done":[]}\n' > "$HOME/board.json"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
+  assert_output WORKED
+  run cut -f1,2,4 "$AGENTCTL_INBOX/row"
+  assert_output "$(printf 'outbox\tdocs-cleanup-pass-docs\tdocs')"
 }
 
 @test "an outboxed pass follows the board row triage filed for it: open starves, doing is open, a closed one files again (ar-13028)" {
