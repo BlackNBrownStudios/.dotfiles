@@ -1,11 +1,11 @@
 //! The feed's chain into Prometheus, probed link by link, so a missing dispatch summary names the
-//! link that broke instead of the publisher every time (ar-10348): the query's `probe` counts,
+//! link that broke instead of the publisher every time: the query's `probe` counts,
 //! read by `nofeed_says` for `Verdict::from_series`.
 
 use crate::prom::Series;
 
 /// Each link of the feed's chain into Prometheus as a count, 0 when the link is down, so a missing
-/// summary names the link that broke (ar-10348): `mqtt`, the series mqtt2prom exports; `fresh`, the
+/// summary names the link that broke: `mqtt`, the series mqtt2prom exports; `fresh`, the
 /// agents topics that changed in 20 min (`cc:agents_topic_live`'s own expression); `live`, that
 /// rule's series. Content, so a renamed series is one edit here.
 pub(super) const PROBES: &[(&str, &str)] = &[

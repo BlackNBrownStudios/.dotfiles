@@ -419,6 +419,9 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
     }
     let typed = matches!(ty, "credential_or_account" | "human_physical_action");
     let person = !typed && person_action(&ask);
+    if (ty == "human_physical_action" || person) && refused_asleep(env, &ask) {
+        return 2;
+    }
     if (typed || person) && refused_unkeyed(env, &ask) {
         return 2;
     }
@@ -566,6 +569,59 @@ pub fn route_unjudged(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
         return 2;
     }
     1
+}
+
+/// The hosts an Ansible inventory marks `offline_by_design`: each is the nearest `name:` line above
+/// the mark that is indented less than it.
+fn asleep_hosts(inventory: &str) -> Vec<String> {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let lines: Vec<&str> = inventory
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with("offline_by_design:"))
+        .filter_map(|(at, mark)| {
+            let host = lines[..at]
+                .iter()
+                .rev()
+                .find(|l| indent(l) < indent(mark))?;
+            Some(host.trim().trim_end_matches(':').to_string())
+        })
+        .collect()
+}
+
+/// The host of `inventory` that is offline by design and that `said` names as a whole word.
+fn asleep_named(inventory: &str, said: &str) -> Option<String> {
+    asleep_hosts(inventory)
+        .into_iter()
+        .find(|h| has_word(said, h))
+}
+
+/// Refuse an action ask that names a host which is offline by design (a laptop that roams and
+/// sleeps): `ansible/play` leaves it out while it sleeps and it takes the change when it is next
+/// up, so nothing waits on the human waking it (the human, 2026-12-31: J1jz97, hc-2506).
+fn refused_asleep(env: &Env, ask: &Ask) -> bool {
+    let inventory = env.ctx.s("AGENT_ASK_INVENTORY");
+    let Ok(text) = std::fs::read_to_string(inventory) else {
+        eprintln!("agent-ask post: {inventory} unreadable; an ask to wake a host that is offline by design is not refused (HOME_CONFIG)");
+        return false;
+    };
+    let Some(host) = asleep_named(&text, &ask_text(ask)) else {
+        return false;
+    };
+    let held = format!("{host} is offline by design, so nobody is asked to wake it");
+    if !env.closed(
+        "cancelled",
+        ask.get("id"),
+        &format!("refused at post: {held}"),
+    ) {
+        return false;
+    }
+    eprintln!("agent-ask post: no ask filed: {held}. Leave it out and finish the rest; it takes the change when it is next up. If work needs it awake, `agent-queue return` the item with an at/ gate. Ask for any other machine in an ask that does not name {host}.");
+    true
 }
 
 /// Refuse at post an ask for a capability the human-only table does not hold: the ask is closed
@@ -1000,6 +1056,22 @@ mod tests {
                 ("Forgejo".to_string(), "forgejo admin".to_string()),
                 ("GitHub".to_string(), "gh api".to_string())
             ]
+        );
+    }
+
+    #[test]
+    fn a_host_offline_by_design_is_the_one_its_mark_sits_under() {
+        let inventory = "all:\n  hosts:\n    desk:\n      ansible_host: 10.0.0.1\n    # roams\n    roamer:\n      host_power: {start: manual}\n      extra:\n        - dest: x\n\n      offline_by_design: it sleeps\n    pi:\n      ansible_host: 10.0.0.2\n";
+        assert_eq!(asleep_hosts(inventory), ["roamer"]);
+        // J1jz97: the question says "the laptop" and only the context names the host
+        let said = "Can you wake the laptop?\nboth missed the apply: pi and roamer";
+        assert_eq!(asleep_named(inventory, said).as_deref(), Some("roamer"));
+        // negative controls: a host with no mark, and a longer word that holds the name
+        assert_eq!(asleep_named(inventory, "Can you power on the pi?"), None);
+        assert_eq!(asleep_named(inventory, "is roamers down?"), None);
+        // negative control: no mark, or one in a comment, names no host
+        assert!(
+            asleep_hosts("hosts:\n  desk:\n    # offline_by_design: no\n    a: b\n").is_empty()
         );
     }
 

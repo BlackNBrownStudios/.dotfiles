@@ -22,4 +22,4 @@ rc=0
 build_run '' '' "$BUILD_TEST_NEED_MB" "$@" || rc=$?
 case $rc in 75 | 76) echo "build-run: $(build_slot_why "$rc"), not run: $*" >&2 ;; esac
 exit "$rc"
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Bash: build-scope.sh's program block (remote-build-guard sends hand and ssh builds to it), moved with build-scope | carried by: bash-glue-after-ports | system: dispatch

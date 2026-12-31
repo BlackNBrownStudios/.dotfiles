@@ -206,8 +206,8 @@ impl Ctx {
     }
 
     /// (KNOB_CONF, KNOB_DEF), read once: the value each agentctl conf sets (every setting counts, so
-    /// two confs at one number are two values), and the `: "${NAME:=N}"` default in this checkout's
-    /// scripts (one value however many copies); "" for a knob with two.
+    /// two confs at one number are two values), and the default in this checkout's code
+    /// (`script_defaults`) (one value however many copies); "" for a knob with two.
     fn knobs(&mut self) -> &(HashMap<String, String>, HashMap<String, String>) {
         if self.knobs.is_none() {
             let src = format!("{}/.local/src", self.checkout);
@@ -816,8 +816,8 @@ fn fence_cmds(fence: &[&str]) -> Vec<String> {
     cmds
 }
 
-/// Each `: "${NAME:=N}"` default in the text files under `roots`: the value, or "" for a knob
-/// with two.
+/// Each numeric default in the text files under `roots`, a script's `: "${NAME:=N}"` or a Rust table's
+/// `("NAME", "N")` row: the value, or "" for a knob with two.
 fn script_defaults(roots: &[String]) -> HashMap<String, String> {
     let mut files = Vec::new();
     walk(
@@ -826,7 +826,10 @@ fn script_defaults(roots: &[String]) -> HashMap<String, String> {
         &["target", "node_modules", ".git"],
         &mut files,
     );
-    let def_re = Ere::new("^[[:space:]]*: \"\\$\\{([A-Z][A-Z0-9_]*):=([0-9]+)\\}\"");
+    let def_res = [
+        Ere::new("^[[:space:]]*: \"\\$\\{([A-Z][A-Z0-9_]*):=([0-9]+)\\}\""),
+        Ere::new("^[[:space:]]*\\(\"([A-Z][A-Z0-9_]*)\", \"([0-9]+)\"\\),"),
+    ];
     let mut vals: HashMap<String, HashSet<String>> = HashMap::new();
     let mut done = HashSet::new();
     for f in files {
@@ -838,7 +841,7 @@ fn script_defaults(roots: &[String]) -> HashMap<String, String> {
             continue;
         }
         for l in lines(&String::from_utf8_lossy(&b)) {
-            if let Some(g) = def_re.captures(l) {
+            if let Some(g) = def_res.iter().find_map(|re| re.captures(l)) {
                 if let (Some((a, b)), Some((c, d))) = (g[1], g[2]) {
                     vals.entry(l[a..b].to_string())
                         .or_default()

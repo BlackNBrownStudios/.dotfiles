@@ -1,0 +1,50 @@
+fleet-lease - the one machine that runs the fleet's singleton lanes, chosen by a lease in the agent store.
+
+  fleet-lease <lane>           exit 0 when this machine may run <lane> now: the units' ExecCondition
+  fleet-lease renew            renew each lease when held, take it when free, and start or stop the
+                               persistent singleton units to match (fleet-lease.timer, every machine);
+                               a machine another holds a lease from removes that lease's textfiles,
+                               and pages urgent when the holder of a pinned lease stopped renewing it;
+                               exit 1, with the reason on stderr, when the lease lock stays busy or no
+                               remote takes the renewal of a lease this machine's record names it holder of
+  fleet-lease pin <host> [--lease L]  the human's hand, never an agent's: write <host> as the holder of the
+                               lease (fleet by default) on both remotes, then renew on the old holder and
+                               on <host> so the singletons move now. The only way a pinned lease moves.
+  fleet-lease held [--lease L] what this machine last read, no network: exit 0 it holds the lease,
+                               1 another machine does (or this one never may), 2 no holder known
+  fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
+  fleet-lease tenure [--lease L | --lane N]  held's answer, and on the holder of a singleton lease the epoch
+                               this machine's tenure of it began (since-<lease>), nothing when unread; 1, not 2,
+                               when the lapsed record it read last names another machine
+  fleet-lease holder [--lease L]  the holder held reads (this machine's or another's name, alone),
+                               no network: exit 0 a live holder known, 2 none
+  fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
+  fleet-lease units [--lease L]  the systemd user units its holder runs as the lease's singletons, one a line
+                               (fleet-dispatch mem keeps memory for them on the holder)
+  fleet-lease singletons [--lease L]  every systemd user unit its holder runs as the lease's singletons,
+                               one a line: `units`, each oneshot singleton agentctl lane, and each unit in
+                               UNIT_DIR whose ExecCondition or ExecStart asks `fleet-lease <lane>` of a lane on
+                               this lease (fleet-node size sums their CPU time on the holder)
+  fleet-lease log [--lease L]  each change of holder and each pin in the last LOG_DAYS, oldest first, read
+                               from the lease branch on origin: who moved the lease and when ("pinned by
+                               <host>" is a pin, "handed over by" a move by code, a bare line a take)
+  fleet-lease homes            HOMES_FILE's machines, the hosts the human pins `fleet` to, the usual pin
+                               first (fleet-node ready checks it can log in to each; peers --homes that
+                               each is ready to be pinned)
+  fleet-lease check [--lease L]  the watch probe, from any machine: exit 0 the remote that decides
+                               names a holder with more than MARGIN_S left, and this machine's record
+                               agrees on whether it is that holder; 1 a line per fault; 2 `unreadable:`
+                               no remote answered
+
+Any peer of the store may hold a lease. Singleton lanes share one of two: `fleet` (the portable
+lanes) and `tools` (the lanes that need rbw, codex, the sops age key, ansible-playbook or the admin
+cluster contexts: only a machine `fleet-node tools` passes takes it). A lane's conf says SCOPE=singleton
+or every-node and LEASE=fleet|tools; no conf, no SCOPE or no LEASE is a singleton on `fleet`. A
+lease is the branch lease/<name> on the store's remotes, taken by a push without force, so exactly
+one of two takers lands. <lane> exits 0 run, 1 another machine holds its lease, 2 cannot tell;
+systemd skips on 1 and 2. A pinned lease (PINNED, `fleet`) never moves by itself: only the holder it
+names renews it, a lapsed one included, and every other machine reads it and waits. A holder that
+is down leaves the singletons down until it is back or the human runs `fleet-lease pin`. Moves made
+by code (a home order, a takeover of a lapsed lease) swapped razer and the workstation 18 times from
+2026-11-25 to 12-15, each with a drain that held dispatch up to 250 min (ar-9816).
+Design and runbook: ~/.config/agentctl/QUEUE.md, "The fleet lease".

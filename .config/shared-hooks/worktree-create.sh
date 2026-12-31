@@ -48,4 +48,4 @@ else
 fi
 
 emit
-# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: dispatch
+# Rust or bash: Rust: a wt verb reads the WorktreeCreate payload, once #7570 and #7806 free shared-hooks/README.md | carried by: bash-glue-after-ports | system: dispatch

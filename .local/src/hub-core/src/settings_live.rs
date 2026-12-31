@@ -1,9 +1,9 @@
 //! The Settings tab's live switches: the fleet's state that already has a writer of its own, so the
 //! page reads it and calls that writer instead of keeping a registry row. Holds (`agent-hold`, the
 //! `runners` hold included; a stage's hold is its switch on the Flow tab's connector, so Settings
-//! names it there and lists only the rest, ar-7723) and the machine mode (`machine-mode`); and the checks
+//! names it there and lists only the rest) and the machine mode (`machine-mode`); and the checks
 //! behind a Sentinel watch's pause and quarantine (`watch-companion-loop pause|resume|quarantine|unquarantine`),
-//! whose buttons are on Alerts > Watches (Settings' Watches until 2026-12-18). Each section is
+//! whose buttons are on Alerts > Watches. Each section is
 //! read on its own and carries its own error, so one unreadable store never hides the rest; a write is checked here against what was just
 //! read (a hold that exists and is not a claim, a mode the modes file lists, a watch that is there)
 //! before an argv is built. The page is drawn once for agent-web and the hub TUI.
