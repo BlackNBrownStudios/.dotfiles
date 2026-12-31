@@ -440,20 +440,20 @@ mod tests {
 
     #[test]
     fn handing_the_human_a_step_asks() {
-        // agent-27, 2026-10-28: no `?`, and it waited on the human.
+        // No `?`, and it waited on the human.
         let agent27 = "This step needs you. It's a terminal command, not a click, and you can run it from here (it will ask for the M1's password):\n\n```\n! ssh -t m1 'sudo mkdir -p \"/Library/Application Support/Unity\"'\n```\n\nWhen that's done, I'll re-run the job.";
         for msg in [
             agent27,
             "Run this in the prompt:\n\n```\n! gcloud auth login\n```",
             "The token is in rbw. Let me know when the secret is set and I'll re-run the deploy.",
             "Once you\u{2019}ve approved it on the phone I will merge.",
-            // modernize-bar-ci-chip, 2026-11-17: a bare fence and "tell me when", no `?` and no `! `.
+            // A bare fence and "tell me when", no `?` and no `! `.
             "Ask qAlEej is cancelled, so run this in your terminal:\n\n```\nagent-ask answer qAlEej a\n```\n\nTell me when it is done and I will close the chip.",
             "Paste this into a shell:\n\n```\nrbw sync\n```",
             // The hand-off sentence alone, closing line carries no cue.
             "Run this in your terminal:\n\n```\nagent-ask answer qAlEej a\n```\n\nThen the chip closes.",
             "Please tell me when the key is in rbw.",
-            // hub %1014 slippi, 2026-12-22: the request sits one paragraph before a closing note.
+            // The request sits one paragraph before a closing note.
             SLIPPI,
         ] {
             assert!(asks_human(&said(msg)), "should ask: {msg}");
@@ -478,7 +478,7 @@ mod tests {
         }
     }
 
-    /// The closing of hub %1014 slippi's last turn on 2026-12-22, which read STALLED for 14h.
+    /// The closing of a turn that read STALLED for 14h (2026-12-22).
     const SLIPPI: &str = "**You can install Slippi now.** Run this (it asks for your sudo password):\n\n```\n~/.worktrees/dotfiles-slippi-setup/.local/src/installation_scripts/install.sh --only slippi\n```\n\nThis path is different from the one I gave you earlier, because PR #6927 hasn't merged yet.\n\n**Then, to play:**\n1. Open **Slippi Launcher** from the app menu.\n2. Press **Play**.\n\nI still haven't been able to test opening the launcher. Tell me once the install finishes, or paste any error, and I'll check that everything is in place.\n\nThe PR should merge by itself when its turn comes. I'm no longer watching it, so I'll check it when you're back.";
 
     const ASK: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"AskUserQuestion","input":{"questions":[{"question":"Which key?","options":[{"label":"mint-key"},{"label":"stay-off"}]}]}}]}}"#;
@@ -555,7 +555,7 @@ mod tests {
     }
 
     /// The one rule: closing text that hands the turn back without asking is no question, and a
-    /// subagent's text is not the session's. hub-core read both as questions before ar-252.
+    /// subagent's text is not the session's. hub-core read both as questions.
     #[test]
     fn a_turn_handed_back_or_a_subagents_text_is_no_question() {
         assert_eq!(open_question(&said("Done. PR #12 merged.")), None);

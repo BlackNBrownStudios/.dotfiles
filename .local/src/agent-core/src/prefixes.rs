@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn harness_text_knows_every_notice_and_not_the_human() {
-        // Each opened a prompt that settle-session took as the human (ar-3487: JC28Rf, PaIYoy).
+        // Each opened a prompt that settle-session took as the human.
         for p in [
             "[Cross-session idle notice] \"dotfiles-0b\", which you asked to be notified about, is idle now",
             "[Cross-session delivery notice] Your message to another session was held",

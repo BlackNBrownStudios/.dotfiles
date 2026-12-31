@@ -26,7 +26,7 @@ mod prompt;
 mod proof;
 mod sandbox;
 mod session;
-mod settings;
+pub(crate) mod settings;
 pub mod state;
 pub mod telemetry;
 mod wake;

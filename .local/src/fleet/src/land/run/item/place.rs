@@ -169,22 +169,26 @@ fn supersedes_reads_when_the_prs_opened_and_merged_offset_or_not() {
 fn repo_names_the_repo_in_every_gh_call_and_a_checkout_of_another_repo_is_refused_before_anything_is_touched(
 ) {
     let s = checkout();
-    s.ok("gh ", "").ok("pr-merge", "");
+    s.ok("gh ", "").ok("pr-disarm", "");
     let mut l = on_item(&s, "ship", "{}");
     (l.c.repo, l.c.pr_ref, l.repo_from) = ("o/p".into(), "o/p#42".into(), "--repo".into());
     let (step, why) = failed(l.repo_is("o/r"));
     assert_eq!(step, "repo");
     assert_eq!(why, "#42 is o/p#42 (--repo), but this checkout's origin is o/r: run from a checkout of o/p, or pass --repo o/r for o/r#42");
     assert!(s.log().is_empty(), "{:?}", s.log());
-    // A checkout of the repo, in any case, lands it, and gh and the merge op each name the repo.
+    // A checkout of the repo, in any case, lands it, and gh and a queue write each name the repo.
     assert_eq!(l.repo_is("O/P"), Ok(()));
     l.pr_checks("state", "");
     l.gh_r(&["run", "list"], &["--json", "status"]);
-    let _ = l.c.op("pr-merge", &[], &[]);
+    let _ = l.c.disarm("main");
     let log = s.log();
     assert_eq!(log[0], "gh pr checks 42 -R o/p --json state");
     assert_eq!(log[1], "gh run list -R o/p --json status");
-    assert!(log[2].contains("pr-merge --pr 42 --repo o/p"), "{}", log[2]);
+    assert!(
+        log[2].contains("pr-disarm --pr 42 --repo o/p"),
+        "{}",
+        log[2]
+    );
 }
 
 /// ar-2371

@@ -9,7 +9,7 @@
 # one with its bot token (so_forgejo_git_env: wt; the fleet bins use git_creds::forgejo_env), both at once for one command
 # (host_creds: wt, dotfiles-autopull), the one fetch of wt and agent-land (repo_fetch), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
-# The forge rules (forge_*, so_forgejo_hosts, so_forge_remote, so_forgejo_repo/auth/get) are one-line calls of
+# The forge rules (forge_*, so_forgejo_hosts, so_forge_remote, so_forgejo_auth/get) are one-line calls of
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
@@ -174,16 +174,6 @@ so_forgejo_hosts() { fleet_forge hosts; }
 # marker, forge_canonical, or its name_remote is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
 # other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
 so_forge_remote() { fleet_forge forge-remote "$1"; }
-
-# so_forgejo_repo CHECKOUT - HOST/OWNER/REPO of the Forgejo remote CHECKOUT lands on, by so_forge_remote.
-# rc 1: it lands on GitHub, or no checkout was named. rc 2: Forgejo-canonical, but no remote is on a
-# listed host.
-so_forgejo_repo() {
-  local r
-  [ -n "$1" ] || return 1
-  r="$(so_forge_remote "$1")" || return
-  printf '%s\n' "${r#* }"
-}
 
 # so_forgejo_auth HOST/OWNER/REPO - may the token go to this repo's host, and is it read? Sets
 # SO_FORGEJO_TOKEN (once per process, from forgejo-token; fleet_forge hands it to every later call) and,

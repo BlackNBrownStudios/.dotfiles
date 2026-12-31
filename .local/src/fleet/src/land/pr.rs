@@ -1,20 +1,20 @@
-//! The forge adapter's PR reads and writes, as `agent-land store` ops. GitHub is read
-//! through gh, Forgejo through agent-core's client (`forge::client_for`, the token on stdin or the landing's own).
-//! Every op takes the landing as `--pr N --repo OWNER/REPO --fj HOST/OWNER/REPO --pr-ref OWNER/REPO#N`
-//! (`--repo` is gh's `-R`, empty for the checkout's own; `--fj` empty on a GitHub landing), and every
-//! failure is exit 1 with the forge's reason last on stderr, never a usage exit, so the caller reads it as
-//! the op's own "no".
+//! The forge adapter's PR reads and writes, functions a landing calls (`gate::facts`, `gate::writes`). GitHub is
+//! read through gh, Forgejo through agent-core's client (`forge::client_for`, the token on stdin or the landing's
+//! own). Each takes the landing's PR (`Pr`: `--repo` is gh's `-R`, empty for the checkout's own; `fj` empty on a
+//! GitHub landing), and every failure is exit 1 with the forge's reason last on stderr, so the caller reads it as
+//! the write's own "no".
 //!
-//! - `fj-detect`: `REMOTE HOST/OWNER/REPO` when this checkout lands on Forgejo, nothing for GitHub, exit 1
+//! The writes, each printing its answer on stdout:
+//! - `detect`: `REMOTE HOST/OWNER/REPO` when this checkout lands on Forgejo, nothing for GitHub, exit 1
 //!   with the line saying why for a Forgejo-canonical checkout with no remote on a listed host.
-//! - `pr-edit-body`: stdin (after the token line) becomes the PR body.
-//! - `pr-post-status -- SHA STATE CONTEXT DESCRIPTION`: one commit status on SHA.
-//! - `branch-policy -- REPO BASE`: `KEY VALUE` lines for what BASE asks of a head's checks (strict,
+//! - `edit_body BODY`: BODY becomes the PR body.
+//! - `post_status SHA STATE CONTEXT DESCRIPTION`: one commit status on SHA.
+//! - `branch_policy REPO BASE`: `KEY VALUE` lines for what BASE asks of a head's checks (strict,
 //!   required, required_names, queue), only those it sets.
-//! - `mirror-sync --tries N --poll S -- OWNER/REPO MERGED BASE`: the line saying whether the mirror has
+//! - `mirror_sync OWNER/REPO MERGED BASE TRIES POLL`: the line saying whether the mirror has
 //!   the merge; always exit 0.
 //!
-//! The PR's reads are functions a landing calls (`gate::facts`), not ops, each returning what a call left (`Ran`):
+//! The PR's reads, each returning what a call left (`Ran`):
 //! - `view FIELDS JQ`: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field names
 //!   (agent-core `forge::api::Pr`, the shape fleet-forge's pr prints too), so one query reads both
 //!   (`read_query`); a PR the forge lost exits 3, as fleet-forge's pr does.
@@ -44,7 +44,7 @@
 //! - After a GitHub merge the mirror is asked to sync, so a job that reads it sees the merge now, not
 //!   at its next pull, up to 10 minutes on: the private repo's queue-doc reads public main there
 //!   (.dotfiles-private#358 after #5320, ar-8672). The POST only queues the pull, so the mirror is read
-//!   for the merge commit, `--tries` times `--poll` seconds apart. The landing is done, so a refusal or
+//!   for the merge commit, TRIES times POLL seconds apart. The landing is done, so a refusal or
 //!   a slow pull is a line, never a failure, and a proxy refusal is tried once.
 
 use std::io::Write;
@@ -57,29 +57,11 @@ use agent_core::forge::remote::{self, Hosts, NotForgejo};
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use crate::kept::Ran;
-use fleet_base::call::{emit, strs, whole, Call};
+use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
 
-/// The landing flags every PR op takes.
+/// The landing flags that name a PR.
 pub(super) const PR_FLAGS: [&str; 4] = ["--pr", "--repo", "--fj", "--pr-ref"];
-
-/// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 5] = [
-    ("fj-detect", 0),
-    ("pr-edit-body", 0),
-    ("pr-post-status", 4),
-    ("branch-policy", 2),
-    ("mirror-sync", 3),
-];
-
-/// The flags OP takes.
-pub(super) fn takes(op: &str, k: &str) -> bool {
-    match op {
-        "fj-detect" => false,
-        "mirror-sync" => k == "--tries" || k == "--poll",
-        _ => super::cli::arity(&OPS, op).is_some() && PR_FLAGS.contains(&k),
-    }
-}
 
 /// The landing's PR.
 pub(super) struct Pr {
@@ -90,13 +72,13 @@ pub(super) struct Pr {
 }
 
 impl Pr {
-    pub(super) fn of(c: &Call) -> Pr {
-        let flag = |k: &str| c.flag(k).unwrap_or("").to_string();
+    /// The PR `--pr --repo --fj --pr-ref` name, in that order.
+    pub(super) fn new([n, repo, fj, pr_ref]: [&str; 4]) -> Pr {
         Pr {
-            n: flag("--pr"),
-            repo: flag("--repo"),
-            fj: flag("--fj"),
-            pr_ref: flag("--pr-ref"),
+            n: n.into(),
+            repo: repo.into(),
+            fj: fj.into(),
+            pr_ref: pr_ref.into(),
         }
     }
 
@@ -460,7 +442,7 @@ fn joined(pages: &str) -> Value {
 
 /// What a base asks of a head's checks, each `None` where the read sets nothing.
 #[derive(Debug, Default, PartialEq)]
-struct Policy {
+pub(super) struct Policy {
     strict: Option<&'static str>,
     required: Option<&'static str>,
     required_names: Option<String>,
@@ -468,7 +450,7 @@ struct Policy {
 }
 
 impl Policy {
-    fn lines(&self) -> Vec<String> {
+    pub(super) fn lines(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (k, v) in [
             ("strict", self.strict.map(str::to_string)),
@@ -612,7 +594,7 @@ fn gh_protection(mut p: Policy, read: Result<&str, &str>) -> Policy {
 
 /// branch-policy: the base's policy on the PR's forge; a read that fails sets nothing but `queue unread`
 /// on GitHub, so agent-land's exit still disarms a PR there (`disarm` in queue.rs).
-fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
+pub(super) fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
     if !pr.fj.is_empty() {
         let Ok(mut cl) = client(&pr.fj) else {
             return Policy::default();
@@ -725,8 +707,8 @@ fn sync<N: Net>(
     format!("mirror: {m} not synced ({why}); it pulls on its own interval")
 }
 
-/// fj-detect: the Forgejo remote of the checkout, nothing on GitHub.
-fn detect() -> i32 {
+/// The Forgejo remote of the checkout, nothing on GitHub.
+pub(super) fn detect() -> i32 {
     let state = remote::state_dir();
     let hosts = Hosts::from_env();
     match remote::forge_remote(".", &hosts, &state) {
@@ -786,23 +768,17 @@ pub(super) fn view(pr: &Pr, token: &str, fields: &str, query: &str) -> Ran {
     gh_read(&pr_args(pr, "view", &["--json", fields, "-q", query]), pr)
 }
 
-/// pr-edit-body: the body is stdin after the token line.
-fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
-    // The token line first on either forge, so the body is the rest of stdin.
-    let token = crate::forge::held_token();
-    let body = c.stdin_bytes()?;
+/// BODY becomes the PR's body, written with TOKEN on Forgejo.
+pub(super) fn edit_body(pr: &Pr, token: &str, body: &str) -> i32 {
     if pr.fj.is_empty() {
         let a = pr_args(pr, "edit", &["--body-file", "-"]);
-        return Ok(gh_out(&a, Some(&body), pr, true));
+        return gh_out(&a, Some(body.as_bytes()), pr, true);
     }
-    let mut cl = match crate::forge::client_for(&pr.fj, &token) {
+    let mut cl = match crate::forge::client_for(&pr.fj, token) {
         Ok(cl) => cl,
-        Err(f) => return Ok(no(f)),
+        Err(f) => return no(f),
     };
-    let data = Value::obj(vec![(
-        "body",
-        Value::Str(String::from_utf8_lossy(&body).into_owned()),
-    )]);
+    let data = Value::obj(vec![("body", Value::Str(body.into()))]);
     let sent = send(
         &mut cl,
         &pr.fj,
@@ -812,7 +788,11 @@ fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
     );
     let (Ok(err) | Err(err)) = &sent;
     eprint!("{err}");
-    Ok(if sent.is_ok() { 0 } else { NO_ANSWER })
+    if sent.is_ok() {
+        0
+    } else {
+        NO_ANSWER
+    }
 }
 
 /// The PR's changed paths on Forgejo, one a line.
@@ -845,8 +825,8 @@ pub(super) fn statuses(pr: &Pr, token: &str, sha: &str) -> Ran {
     }
 }
 
-/// pr-post-status SHA STATE CONTEXT DESCRIPTION.
-fn post_status(pr: &Pr, sha: &str, fields: [(&str, &str); 3]) -> i32 {
+/// One commit status on SHA, of FIELDS state, context and description.
+pub(super) fn post_status(pr: &Pr, sha: &str, fields: [(&str, &str); 3]) -> i32 {
     if !pr.fj.is_empty() {
         let data = Value::obj(
             fields
@@ -893,42 +873,14 @@ pub(super) fn pause(secs: u64) {
     fleet_base::signals::stop_if_caught();
 }
 
-/// mirror-sync REPO SHA BASE: wait for the tracker's mirror to hold the merge.
-fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, String> {
+/// Wait for REPO's tracker mirror to hold the merge SHA on BASE, read TRIES times POLL seconds apart.
+pub(super) fn mirror_sync(repo: &str, sha: &str, base: &str, (tries, poll): (u32, u64)) {
     let Some(m) = mirror_of(repo) else {
-        return Ok(0);
+        return;
     };
-    let tries: u32 = whole(c, "--tries")?;
-    let poll: u64 = whole(c, "--poll")?;
     // Forgejo sends no event when a queued mirror pull ends, so the mirror is read again after
     // a wait.
     emit(sync(client(&m), &m, sha, base, (tries, poll), pause));
-    Ok(0)
-}
-
-/// One op of this module.
-pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
-    super::cli::words(c, n)?;
-    let w = |i: usize| c.words[i].as_str();
-    let pr = Pr::of(c);
-    Ok(match c.op.as_str() {
-        "fj-detect" => detect(),
-        "pr-edit-body" => edit_body(c, &pr)?,
-        "pr-post-status" => post_status(
-            &pr,
-            w(0),
-            [("state", w(1)), ("context", w(2)), ("description", w(3))],
-        ),
-        "branch-policy" => {
-            for l in branch_policy(&pr, w(0), w(1)).lines() {
-                emit(l);
-            }
-            0
-        }
-        "mirror-sync" => mirror_sync(c, w(0), w(1), w(2))?,
-        op => return Err(format!("no op {op}")),
-    })
 }
 
 #[cfg(test)]
@@ -1263,18 +1215,9 @@ mod tests {
     }
 
     #[test]
-    fn each_op_takes_its_own_flags_and_words() {
-        let call = |a: &[&str]| {
-            Call::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[]).unwrap()
-        };
-        assert!(takes("pr-post-status", "--pr") && takes("branch-policy", "--fj"));
-        assert!(!takes("fj-detect", "--fj"));
-        assert!(takes("mirror-sync", "--tries") && !takes("mirror-sync", "--pr"));
-        assert!(dispatch(&call(&["pr-post-status", "--", "state"])).is_err());
-        assert!(dispatch(&call(&["fj-detect", "--", "x"])).is_err());
-        let gh_landing = Pr::of(&call(&["fj-detect", "--pr", "7"]));
+    fn a_forgejo_read_of_a_github_landing_has_no_answer() {
+        let gh_landing = Pr::new(["7", "", "", ""]);
         assert_eq!(files(&gh_landing, "").rc, NO_ANSWER);
         assert_eq!(head_checks(&gh_landing, "", "abc").rc, NO_ANSWER);
-        assert!(dispatch(&call(&["pr-view", "--", "state", ".state"])).is_err());
     }
 }

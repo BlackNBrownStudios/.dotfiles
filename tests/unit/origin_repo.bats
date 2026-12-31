@@ -329,7 +329,7 @@ checkout_fixture() {
   git -C "$CLONE" remote add origin https://github.com/o/r.git
   printf 'tok\n' > "$BATS_TEST_TMPDIR/token"
   # A GitHub PR ref on a GitHub clone, then a token file, as autopull's fetch of the private repo has.
-  local ref_rc='. "$1/origin-repo.sh"; rc=0; so_forgejo_repo "$2" >/dev/null || rc=$?; echo "repo rc=$rc"'
+  local ref_rc='. "$1/origin-repo.sh"; rc=0; so_forge_remote "$2" >/dev/null || rc=$?; echo "repo rc=$rc"'
   local env_rc='. "$1/origin-repo.sh"; rc=0; FORGEJO_TOKEN_FILE=$3 so_forgejo_git_env || rc=$?; echo "env rc=$rc keys=${GIT_CONFIG_COUNT:-none}"'
   # NEGATIVE CONTROL: the built lib reads the clone as GitHub's (rc 1) and lists the host's helper keys
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$REPO_ROOT/.local/lib" "$CLONE" "$BATS_TEST_TMPDIR/token"

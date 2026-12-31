@@ -73,7 +73,7 @@ export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
 # without its pipeline and agent-land stops without its gates, so every suite reads the public fixture, which
 # flow_registry.bats and factory_definition.bats keep equal to the private file.
 export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
-unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
+unset SETTINGS_OVERRIDES SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the
 # human's dotfiles on hub. A test of routing itself writes its own.
@@ -345,8 +345,10 @@ sandbox_detach_env() {
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
 
-# The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
-SANDBOX_REPO_BINS=(settings fleet-host-run fleet-host-panel)
+# The repo's own bash bins every sandbox gets on PATH (sandbox_stubs says why). A Rust front never goes here: cp
+# copies the whole binary into each test's sandbox, and settings as one filled every full-suite shard's 1 GB /tmp
+# (run 52781732424, #7554); sandbox_stubs lays a front out by sandbox_split_tool, one hard-linked copy a run.
+SANDBOX_REPO_BINS=(fleet-host-run fleet-host-panel)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
@@ -380,6 +382,8 @@ sandbox_stubs() {
   sandbox_split_tool ask-resume shared
   # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
   sandbox_split_tool agent-core shared
+  # settings is a Rust front: the notes binary runs `settings get` by name (doctor's urgent bars), see above.
+  sandbox_split_tool settings shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.

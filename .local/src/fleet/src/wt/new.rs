@@ -8,7 +8,7 @@
 //! `WT_HOLD_REASON`, `WT_SERVER` and `WT_SELF` (worktree.sh's own path, which a pane runs as
 //! `wt _prepare` so it gets those globals too: a pane starts in the tmux server's environment).
 //!
-//! Network and checkout git calls run one at a time under `forge-pr creds` (origin-repo.sh's
+//! Network and checkout git calls run one at a time under `agent-core forge creds` (origin-repo.sh's
 //! host_creds, which keeps its one home in bash), so the credentials never reach the session's
 //! environment. A tree borrows the main checkout's crate builds with `deploy::stow::crate_borrow`.
 
