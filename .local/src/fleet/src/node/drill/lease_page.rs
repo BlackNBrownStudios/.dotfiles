@@ -18,7 +18,7 @@
 //! Design: the plan pasted-content-id-6936-still-missing-golden-lecun, P2; runbook
 //! docs/operations/fleet-failover.md.
 
-use super::{chomp, say, secs, sleep_s};
+use super::{secs, sleep_s};
 use crate::ask::sys::{run as sh, Opt, Ran};
 use crate::node::Ctx;
 use fleet_base::json::{self, Value};
@@ -80,7 +80,9 @@ impl Run {
     /// This machine's renew of the scratch lease, everything it said (`2>&1`).
     fn on_me_renew(&self) -> String {
         let r = self.lease_run(&["renew"], false);
-        chomp(&format!("{}{}", r.out, r.err))
+        format!("{}{}", r.out, r.err)
+            .trim_end_matches('\n')
+            .to_string()
     }
 }
 
@@ -98,7 +100,7 @@ impl Drop for Run {
 
 /// One result line; a FAIL is the drill's exit 1.
 fn fail(msg: &str) -> i32 {
-    say(&format!("FAIL: {msg}"));
+    crate::out_line(&format!("FAIL: {msg}"));
     1
 }
 
@@ -173,39 +175,63 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
     let lease_bin = crate::var_or("FLEET_LEASE_BIN", &c.bin("fleet-lease"));
     // fleet-lease's own notifier variable, so the drill reads the ledger of the notifier that paged.
     let notify = crate::var_or("FLEET_LEASE_NOTIFY", "agent-notify");
-    let renew_s = secs("DRILL_RENEW_S", RENEW_S);
-    let max_renews = secs("DRILL_MAX_RENEWS", BUDGET_S / renew_s.max(1));
+    if let Err(code) = preconditions(c, &lease, &lease_bin, &notify) {
+        return code;
+    }
+    crate::out_line(&format!(
+        "PASS: preconditions: {me} renews the scratch pinned lease {lease} against drill-holder"
+    ));
+    if dry {
+        crate::out_line("DONE: dry run, nothing paged or written");
+        return 0;
+    }
+    let Some(scratch) = scratch_dir() else {
+        return fail("no scratch dir");
+    };
+    let mut r = Run {
+        lease,
+        lease_bin,
+        notify,
+        scratch,
+        cleared: true,
+    };
+    drill(&mut r, &me).err().unwrap_or(0)
+}
 
-    if !lease_name_ok(&lease) {
-        return fail(&format!(
+/// Err(1) when the drill cannot run here: a real or bad lease name, no fleet-lease or notifier, no
+/// peer clone, or no store remote for the scratch holder.
+fn preconditions(c: &Ctx, lease: &str, lease_bin: &str, notify: &str) -> Result<(), i32> {
+    let me = c.me.as_str();
+    if !lease_name_ok(lease) {
+        return Err(fail(&format!(
             "a lease name is lower-case letters and dashes: {lease}"
-        ));
+        )));
     }
     if lease == "fleet" || lease == "tools" {
-        return fail(&format!(
+        return Err(fail(&format!(
             "the drill never touches the {lease} lease: name a scratch one"
-        ));
+        )));
     }
     if me == HOLDER {
-        return fail(&format!(
+        return Err(fail(&format!(
             "this machine is named {HOLDER}, the scratch holder's name"
-        ));
+        )));
     }
-    if !agent_core::paths::executable(std::path::Path::new(&lease_bin)) {
-        return fail(&format!("no fleet-lease at {lease_bin}"));
+    if !agent_core::paths::executable(std::path::Path::new(lease_bin)) {
+        return Err(fail(&format!("no fleet-lease at {lease_bin}")));
     }
-    if !found(&notify) {
-        return fail(&format!(
+    if !found(notify) {
+        return Err(fail(&format!(
             "no agent-notify at {notify}: the page has nowhere to go"
-        ));
+        )));
     }
     // renew pages only on a peer clone of the store; any other machine runs none of it.
     let root = agent_core::store::root();
     if !root.join(".sync/peer").is_file() {
-        return fail(&format!(
+        return Err(fail(&format!(
             "{} is not a peer clone of the store (store-sync join), so its renew never pages",
             root.display()
-        ));
+        )));
     }
     // The scratch holder has no store clone, so fleet-lease finds the remotes only in store.env (url_of).
     let conf = std::env::var("CONF").unwrap_or_else(|_| {
@@ -215,32 +241,17 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
         )
     });
     if store_urls(&conf).is_empty() {
-        return fail(&format!(
+        return Err(fail(&format!(
             "{conf} names no store remote, so the scratch holder, which has no store clone to read one from, cannot take the lease"
-        ));
+        )));
     }
+    Ok(())
+}
 
-    let key = format!("fleet-lease-lapsed:{lease}");
+/// The page fires on the scratch lease within budget and clears when the holder comes back.
+fn drill(r: &mut Run, me: &str) -> Result<(), i32> {
+    let (lease, notify) = (r.lease.clone(), r.notify.clone());
     let title = format!("Fleet lease holder down: {HOLDER}");
-    say(&format!(
-        "PASS: preconditions: {me} renews the scratch pinned lease {lease} against drill-holder"
-    ));
-    if dry {
-        say("DONE: dry run, nothing paged or written");
-        return 0;
-    }
-
-    let Some(scratch) = scratch_dir() else {
-        return fail("no scratch dir");
-    };
-    let mut r = Run {
-        lease: lease.clone(),
-        lease_bin,
-        notify: notify.clone(),
-        scratch,
-        cleared: true,
-    };
-
     let body = format!(
         "Drill from {me}, no action needed. An urgent page '{title}' follows within {} min and clears itself; it drills the scratch lease {lease} and leaves the fleet lease alone.",
         BUDGET_S / 60
@@ -252,24 +263,61 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
         &Opt::silent(),
     );
     let start = agent_core::now();
-
-    // 2. The holder takes the lease, and origin must name it live before anything waits on its lapse.
+    let renewed = holder_takes(r, start)?;
+    let took = wait_page(r, renewed)?;
+    let since = format!("@{}", start - 1);
+    let list = sh(&[&notify, "list", "--since", &since], &Opt::quiet()).out;
+    let Some(line) = ledger_line(&list, &title) else {
+        return Err(fail(&format!(
+            "fleet-lease said it paged, but agent-notify's ledger has no urgent '{title}' since the drill began"
+        )));
+    };
+    crate::out_line(&format!(
+        "PASS: {me} paged urgent {took} s after {HOLDER}'s last renew (budget {BUDGET_S} s): {line}"
+    ));
+    // 4. The holder comes back; the next renew here clears the page.
     r.on_holder(&["renew"]);
-    let st = r.on_holder(&["status", "--json", "--lease", &lease]);
+    let out = r.on_me_renew();
+    if !out.contains(&format!("cleared the holder-down page: {HOLDER}")) {
+        let said = crate::text::or_none(&out);
+        return Err(fail(&format!(
+            "{HOLDER} renewed, but the next renew did not clear the page: {said}"
+        )));
+    }
+    r.cleared = true;
+    crate::out_line(&format!(
+        "PASS: {HOLDER} renewed and {me}'s next renew cleared the page (fleet-lease-lapsed:{lease})"
+    ));
+    crate::out_line(&format!(
+        "DONE: the holder-down page fired and cleared on the scratch lease {lease}"
+    ));
+    Ok(())
+}
+
+/// 2. The holder takes the lease, and origin must name it live before anything waits on its lapse;
+/// Ok is when it renewed.
+fn holder_takes(r: &Run, start: i64) -> Result<i64, i32> {
+    let lease = &r.lease;
+    r.on_holder(&["renew"]);
+    let st = r.on_holder(&["status", "--json", "--lease", lease]);
     let (h, e) = json::parse(&st.out).map_or((String::new(), 0), |v| holder_expiry(&v));
     if h != HOLDER || e <= start {
         let shown = if h.is_empty() { "none" } else { h.as_str() };
-        return fail(&format!(
+        return Err(fail(&format!(
             "{HOLDER} did not take the {lease} lease (the store reads holder {shown}): FLEET_LEASE_NAMES={lease} fleet-lease status --lease {lease}"
-        ));
+        )));
     }
-    let renewed = agent_core::now();
-    say(&format!(
+    crate::out_line(&format!(
         "PASS: {HOLDER} holds the {lease} lease until {} and stops renewing it",
         fleet_base::clock::local_clock_s(e)
     ));
+    Ok(agent_core::now())
+}
 
-    // 3. This machine renews on the timer's cadence until it pages.
+/// 3. This machine renews on the timer's cadence until it pages; Ok is the seconds that took.
+fn wait_page(r: &mut Run, renewed: i64) -> Result<i64, i32> {
+    let renew_s = secs("DRILL_RENEW_S", RENEW_S);
+    let max_renews = secs("DRILL_MAX_RENEWS", BUDGET_S / renew_s.max(1));
     let (mut paged, mut out) = (0, String::new());
     for k in 1..=max_renews {
         sleep_s(renewed + k * renew_s - agent_core::now());
@@ -281,46 +329,19 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
         }
     }
     if paged == 0 {
-        let said = super::or_nothing(&out);
-        return fail(&format!(
+        let said = crate::text::or_none(&out);
+        return Err(fail(&format!(
             "no page after {max_renews} renews ({} s); the last renew said: {said}",
             max_renews * renew_s
-        ));
+        )));
     }
     let took = paged - renewed;
     if took > BUDGET_S {
-        return fail(&format!(
+        return Err(fail(&format!(
             "paged {took} s after {HOLDER}'s renew, past the {BUDGET_S} s budget"
-        ));
+        )));
     }
-    let since = format!("@{}", start - 1);
-    let list = sh(&[&notify, "list", "--since", &since], &Opt::quiet()).out;
-    let Some(line) = ledger_line(&list, &title) else {
-        return fail(&format!(
-            "fleet-lease said it paged, but agent-notify's ledger has no urgent '{title}' since the drill began"
-        ));
-    };
-    say(&format!(
-        "PASS: {me} paged urgent {took} s after {HOLDER}'s last renew (budget {BUDGET_S} s): {line}"
-    ));
-
-    // 4. The holder comes back; the next renew here clears the page.
-    r.on_holder(&["renew"]);
-    let out = r.on_me_renew();
-    if !out.contains(&format!("cleared the holder-down page: {HOLDER}")) {
-        let said = super::or_nothing(&out);
-        return fail(&format!(
-            "{HOLDER} renewed, but the next renew did not clear the page: {said}"
-        ));
-    }
-    r.cleared = true;
-    say(&format!(
-        "PASS: {HOLDER} renewed and {me}'s next renew cleared the page ({key})"
-    ));
-    say(&format!(
-        "DONE: the holder-down page fired and cleared on the scratch lease {lease}"
-    ));
-    0
+    Ok(took)
 }
 
 #[cfg(test)]

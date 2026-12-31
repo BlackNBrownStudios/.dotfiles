@@ -80,26 +80,19 @@ fn is_transient(unit: &str) -> bool {
     out.trim_end_matches('\n') == "yes"
 }
 
-/// `$(cmd 2>&1)`: the exit code and both streams in the order written, trailing newlines cut; a
-/// command that cannot start is bash's 127 (or 126) with the error as its text.
+/// `$(cmd 2>&1)`: the exit code and stdout then stderr, trailing newlines cut; a command that
+/// cannot start is bash's 127 (or 126) with the error as its text.
 fn both_streams(c: &mut Command) -> (i32, String) {
-    let pipe = std::io::pipe().and_then(|(r, w)| Ok((r, w.try_clone()?, w)));
-    let Ok((mut r, w2, w)) = pipe else {
-        return (126, String::new());
-    };
-    c.stdin(Stdio::null()).stdout(w).stderr(w2);
-    let child = fleet_base::spawn(c);
-    // drop the parent's write ends, or the read below never ends
-    c.stdout(Stdio::null()).stderr(Stdio::null());
-    let mut child = match child {
-        Ok(ch) => ch,
-        Err(e) => return (crate::exec_rc(&e), format!("systemctl: {e}")),
-    };
-    let mut b = Vec::new();
-    let _ = std::io::Read::read_to_end(&mut r, &mut b);
-    let rc = child.wait().map(crate::rc_of).unwrap_or(1);
-    let text = String::from_utf8_lossy(&b);
-    (rc, text.trim_end_matches('\n').to_string())
+    match c.stdin(Stdio::null()).output() {
+        Ok(o) => {
+            let text = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+            (
+                crate::rc_of(o.status),
+                text.trim_end_matches('\n').to_string(),
+            )
+        }
+        Err(e) => (crate::exec_rc(&e), format!("systemctl: {e}")),
+    }
 }
 
 #[cfg(test)]

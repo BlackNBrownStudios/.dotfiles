@@ -12,7 +12,7 @@
 //! Design and results: the plan how-do-we-fully-twinkling-wirth, P2, and the pin from the plan
 //! pasted-content-id-6936-still-missing-golden-lecun, P1; runbook docs/operations/fleet-failover.md.
 
-use super::{chomp, say, secs, sleep_s};
+use super::{secs, sleep_s};
 use crate::ask::sys::{run as sh, Opt, Ran};
 use crate::node::Ctx;
 use fleet_base::json::{self, Value};
@@ -45,7 +45,7 @@ impl Drill {
     /// Say it, and once the drill moves anything append it, timestamped, to the evidence file in the
     /// drills store, so any peer, and a session that cannot run the drill, reads how the last one went.
     fn say(&self, msg: &str) {
-        say(msg);
+        crate::out_line(msg);
         if let Some(f) = &self.evidence {
             let line = format!("{} {msg}\n", fleet_base::clock::utc_z(agent_core::now()));
             let mut o = std::fs::OpenOptions::new();
@@ -157,70 +157,17 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
         Ok(f) => f,
         Err(code) => return code,
     };
-    let taker = val.unwrap_or_default();
-    let lease_wait = secs("DRILL_LEASE_WAIT_S", LEASE_WAIT_S);
-    let pass_wait = secs("DRILL_PASS_WAIT_S", PASS_WAIT_S);
     let mut d = Drill {
         me: c.me.clone(),
-        taker,
+        taker: val.unwrap_or_default(),
         away: false,
         evidence: None,
         poll: secs("DRILL_POLL_S", POLL_S),
     };
-    let me = d.me.clone();
-
-    // Exit 1 is the only "no agent session": a verb that fails otherwise (no agent-core on PATH) refuses too.
-    let who = sh(
-        &["agent-core", "settings", "agent-session"],
-        &Opt::default(),
-    );
-    if who.code == 0 {
-        return d.fail(&format!(
-            "an agent session ({}) never moves the lease: the human runs the drill (ask with capability: fleet-lease-pin)",
-            chomp(&who.out)
-        ));
+    if let Err(code) = human_on_holder(&d).and_then(|()| pick_taker(&mut d)) {
+        return code;
     }
-    if who.code != 1 {
-        return d.fail(&format!(
-            "cannot tell whether this is an agent session (agent-core settings agent-session exit {}), so the drill moves nothing",
-            who.code
-        ));
-    }
-    let h = holder();
-    if h != me {
-        return d.fail(&format!(
-            "this machine ({me}) does not hold the lease: run the drill on the holder ({h})"
-        ));
-    }
-    let ready = super::super::peers::ready_names().unwrap_or_else(|| {
-        eprintln!("fleet-node: the lease-ready store is not registered");
-        Vec::new()
-    });
-    if d.taker.is_empty() {
-        d.taker = ready
-            .iter()
-            .find(|n| **n != me)
-            .cloned()
-            .unwrap_or_default();
-    }
-    let taker = d.taker.clone();
-    if taker.is_empty() {
-        return d.fail("no other lease-ready peer: fleet-node peers");
-    }
-    if !ready.contains(&taker) {
-        return d.fail(&format!("{taker} is not lease-ready: fleet-node peers"));
-    }
-    if !crate::hosts::roster()
-        .iter()
-        .any(|r| r.at("name").text() == taker)
-    {
-        return d.fail(&format!(
-            "{taker} is not in the fleet roster, so the drill cannot reach it"
-        ));
-    }
-    if sh(&["pgrep", "-f", "(^|/)agent-land [0-9]"], &Opt::silent()).ok() {
-        return d.fail("an agent-land is running: wait for the landing to finish");
-    }
+    let (me, taker) = (d.me.clone(), d.taker.clone());
     if !dry {
         d.evidence = agent_core::store_write_dir!("drills").ok().and_then(|dir| {
             let stamp = file_stamp(&fleet_base::clock::utc_z(agent_core::now()));
@@ -234,60 +181,137 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
     if dry {
         return 0;
     }
-
     let t0 = agent_core::now();
+    let lease_wait = secs("DRILL_LEASE_WAIT_S", LEASE_WAIT_S);
+    let pass_wait = secs("DRILL_PASS_WAIT_S", PASS_WAIT_S);
+    let checks = take(&mut d, t0, lease_wait)
+        .and_then(|()| wait_pass(&d, t0, pass_wait))
+        .and_then(|()| check_record(&d, c))
+        .and_then(|()| test_page(&d))
+        .and_then(|()| pin_back(&mut d, t0, lease_wait));
+    checks.err().unwrap_or(0)
+}
+
+/// Err(1) unless a human runs the drill on the lease holder.
+fn human_on_holder(d: &Drill) -> Result<(), i32> {
+    // Exit 1 is the only "no agent session": a verb that fails otherwise (no agent-core on PATH) refuses too.
+    let who = sh(
+        &["agent-core", "settings", "agent-session"],
+        &Opt::default(),
+    );
+    if who.code == 0 {
+        return Err(d.fail(&format!(
+            "an agent session ({}) never moves the lease: the human runs the drill (ask with capability: fleet-lease-pin)",
+            who.out.trim_end_matches('\n')
+        )));
+    }
+    if who.code != 1 {
+        return Err(d.fail(&format!(
+            "cannot tell whether this is an agent session (agent-core settings agent-session exit {}), so the drill moves nothing",
+            who.code
+        )));
+    }
+    let (h, me) = (holder(), &d.me);
+    if h != *me {
+        return Err(d.fail(&format!(
+            "this machine ({me}) does not hold the lease: run the drill on the holder ({h})"
+        )));
+    }
+    Ok(())
+}
+
+/// The taker (the first other lease-ready peer when none was named), Err(1) when it cannot take the lease.
+fn pick_taker(d: &mut Drill) -> Result<(), i32> {
+    let ready = super::super::peers::ready_names().unwrap_or_else(|| {
+        eprintln!("fleet-node: the lease-ready store is not registered");
+        Vec::new()
+    });
+    if d.taker.is_empty() {
+        d.taker = ready
+            .iter()
+            .find(|n| **n != d.me)
+            .cloned()
+            .unwrap_or_default();
+    }
+    let taker = d.taker.clone();
+    if taker.is_empty() {
+        return Err(d.fail("no other lease-ready peer: fleet-node peers"));
+    }
+    if !ready.contains(&taker) {
+        return Err(d.fail(&format!("{taker} is not lease-ready: fleet-node peers")));
+    }
+    if !crate::hosts::roster()
+        .iter()
+        .any(|r| r.at("name").text() == taker)
+    {
+        return Err(d.fail(&format!(
+            "{taker} is not in the fleet roster, so the drill cannot reach it"
+        )));
+    }
+    if sh(&["pgrep", "-f", "(^|/)agent-land [0-9]"], &Opt::silent()).ok() {
+        return Err(d.fail("an agent-land is running: wait for the landing to finish"));
+    }
+    Ok(())
+}
+
+/// Pin the lease to the taker and wait until it, and its own gate, say it holds it.
+fn take(d: &mut Drill, t0: i64, lease_wait: i64) -> Result<(), i32> {
+    let taker = d.taker.clone();
     d.away = true;
     if !pin(&taker) {
-        return d.fail(&format!(
+        return Err(d.fail(&format!(
             "fleet-lease pin {taker} failed: fleet-lease status"
-        ));
+        )));
     }
     d.say(&format!("pinned the lease to {taker}"));
     if !d.wait_holder(&taker, lease_wait) {
-        return d.fail(&format!(
+        return Err(d.fail(&format!(
             "{taker} did not take the lease within {lease_wait}s (holder: {})",
             holder()
-        ));
+        )));
     }
     d.pass(&format!(
         "{taker} holds the lease after {}s",
         agent_core::now() - t0
     ));
-
-    let mut muted = Opt::default();
-    muted.mute = true;
-    if !d.on_taker(&["fleet-lease", "held"], &muted).ok() {
-        return d.fail(&format!(
+    if !d.on_taker(&["fleet-lease", "held"], &muted()).ok() {
+        return Err(d.fail(&format!(
             "{taker}'s own gate says it does not hold the lease"
-        ));
+        )));
     }
     d.pass(&format!("{taker}'s gate agrees"));
+    Ok(())
+}
 
+/// Opt with the child's output muted.
+fn muted() -> Opt<'static> {
+    let mut o = Opt::default();
+    o.mute = true;
+    o
+}
+
+/// Wait for a dispatch pass on the taker: its hosts.json written since the pin.
+fn wait_pass(d: &Drill, t0: i64, pass_wait: i64) -> Result<(), i32> {
+    let taker = &d.taker;
     let end = Instant::now() + Duration::from_secs(pass_wait.max(0).unsigned_abs());
-    let mut pass_ok = false;
+    let stat = r#"stat -c %Y "$HOME/.local/state/agentctl/dispatch/hosts.json""#;
     while Instant::now() < end {
-        let r = d.on_taker(
-            &[
-                "bash",
-                "-c",
-                r#"stat -c %Y "$HOME/.local/state/agentctl/dispatch/hosts.json""#,
-            ],
-            &Opt::quiet(),
-        );
+        let r = d.on_taker(&["bash", "-c", stat], &Opt::quiet());
         let at = r.out.trim().parse::<i64>().ok().filter(|_| r.ok());
         if at.unwrap_or(0) >= t0 {
-            pass_ok = true;
-            break;
+            d.pass(&format!("a dispatch pass ran on {taker}"));
+            return Ok(());
         }
         sleep_s(d.poll);
     }
-    if !pass_ok {
-        return d.fail(&format!(
-            "no dispatch pass ran on {taker} within {pass_wait}s (its hosts.json is older than the pin)"
-        ));
-    }
-    d.pass(&format!("a dispatch pass ran on {taker}"));
+    Err(d.fail(&format!(
+        "no dispatch pass ran on {taker} within {pass_wait}s (its hosts.json is older than the pin)"
+    )))
+}
 
+/// The agents Endpoints record names only the taker's addresses.
+fn check_record(d: &Drill, c: &Ctx) -> Result<(), i32> {
+    let taker = &d.taker;
     // iproute2, not hostname -I: that flag is net-tools', and an Arch taker's hostname is inetutils'.
     let ipr = d.on_taker(
         &["ip", "-o", "addr", "show", "scope", "global"],
@@ -295,49 +319,62 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
     );
     let ips = addrs(if ipr.ok() { &ipr.out } else { "" });
     // The credential agent-web-record patches the record with, so a worker reads it through its scoped kubeconfig.
-    let kc = super::kubeconfig(c);
+    // Unreadable, kubectl's own default ($KUBECONFIG, else ~/.kube/config) is fleet_kubeconfig's.
+    let scoped = crate::var_or(
+        "FLEET_KUBECONFIG_SCOPED",
+        &c.under_home(".config/schedules-sync/kubeconfig"),
+    );
+    let env = [("KUBECONFIG", scoped.as_str())];
     let get = "kubectl --context home-k3s --request-timeout=10s -n agents get endpoints agents -o";
     let mut words: Vec<&str> = get.split(' ').collect();
     words.push("jsonpath={.subsets[*].addresses[*].ip}");
-    let env = [("KUBECONFIG", kc.as_str())];
     let mut o = Opt::quiet();
-    o.env = &env;
-    let rec = chomp(&sh(&words, &o).out);
+    o.env = if std::fs::File::open(&scoped).is_ok() {
+        &env
+    } else {
+        &[]
+    };
+    let rec = sh(&words, &o).out.trim_end_matches('\n').to_string();
     let words: Vec<&str> = rec.split_whitespace().collect();
     if !record_ok(&words, &ips) {
-        let shown = super::or_nothing(&rec);
-        return d.fail(&format!(
+        let shown = crate::text::or_none(&rec);
+        return Err(d.fail(&format!(
             "the agents Endpoints name '{shown}', not only addresses of {taker} ({})",
             ips.join(" ")
-        ));
+        )));
     }
     d.pass(&format!("the agents Endpoints name {taker} ({rec})"));
+    Ok(())
+}
 
+/// A low test page sent from the taker.
+fn test_page(d: &Drill) -> Result<(), i32> {
+    let taker = &d.taker;
     let page = format!(
         "Test page from {taker}, which holds the fleet lease for the drill. Nothing to do."
     );
-    if !d
-        .on_taker(
-            &["agent-notify", "-p", "low", "-t", "Failover drill", &page],
-            &muted,
-        )
-        .ok()
-    {
-        return d.fail(&format!("agent-notify failed on {taker}"));
+    let w = ["agent-notify", "-p", "low", "-t", "Failover drill", &page];
+    if !d.on_taker(&w, &muted()).ok() {
+        return Err(d.fail(&format!("agent-notify failed on {taker}")));
     }
     d.pass(&format!(
         "a test page left {taker}: confirm it reached the phone"
     ));
+    Ok(())
+}
 
+/// Pin the lease back here and wait until this machine holds it again.
+fn pin_back(d: &mut Drill, t0: i64, lease_wait: i64) -> Result<(), i32> {
+    let me = d.me.clone();
     d.say(&format!("pin back: the lease returns to {me}"));
     if !pin(&me) {
-        return d.fail(&format!("fleet-lease pin {me} failed: fleet-lease status"));
+        return Err(d.fail(&format!("fleet-lease pin {me} failed: fleet-lease status")));
     }
     if !d.wait_holder(&me, lease_wait) {
-        return d.fail(&format!(
+        return Err(d.fail(&format!(
             "{me} does not hold the lease again within {lease_wait}s (holder: {})",
             holder()
-        ));
+        )));
     }
     d.away = false;
     d.pass(&format!(
@@ -345,7 +382,7 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> i32 {
         agent_core::now() - t0
     ));
     d.say("DONE: both moves held");
-    0
+    Ok(())
 }
 
 #[cfg(test)]

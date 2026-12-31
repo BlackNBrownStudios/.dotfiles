@@ -15,8 +15,8 @@ const FIX: &str = "fix: sign each node in again (tailscale up on it), turn off k
 /// `--help`: the bash header, as `sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'` printed it.
 pub const HELP: &str = include_str!("tailnet_key_expiry.txt");
 
-/// The check as `.local/bin/tailnet-key-expiry` runs it: `args` after the name, the exit code.
-pub fn cli(args: &[String]) -> i32 {
+/// The `--days` window from the arguments; Err is the exit code (0 after `--help`).
+fn days_arg(args: &[String]) -> Result<String, i32> {
     let mut days = DAYS.to_string();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -26,23 +26,32 @@ pub fn cli(args: &[String]) -> i32 {
                 // bash's `${2:?--days needs a number}`: the shell's own exit 1
                 None => {
                     eprintln!("{ME}: --days needs a number");
-                    return 1;
+                    return Err(1);
                 }
             },
             "-h" | "--help" => {
                 print!("{HELP}");
-                return 0;
+                return Err(0);
             }
             other => {
                 eprintln!("{ME}: unknown argument {other}");
-                return 2;
+                return Err(2);
             }
         }
     }
     if !agent_core::digits(&days) {
         eprintln!("{ME}: --days takes a whole number");
-        return 2;
+        return Err(2);
     }
+    Ok(days)
+}
+
+/// The check as `.local/bin/tailnet-key-expiry` runs it: `args` after the name, the exit code.
+pub fn cli(args: &[String]) -> i32 {
+    let days = match days_arg(args) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
     let host = crate::hosts::host_name();
     if crate::which("tailscale").is_none() {
         println!("unreadable: tailscale is not installed on {host}");

@@ -538,15 +538,13 @@ mod tests {
         ]);
         assert_eq!(live_wait(&m, GATES, c), Some("marked"));
         assert!(queue_gates(&m, GATES).is_empty());
-        assert_eq!(
-            live_wait(
-                &p(&["fleet-sessions gate-run 6h x", "agent-land 5"]),
-                GATES,
-                c
-            ),
-            Some("queue")
-        );
-        // Only argv[0] fleet-sessions with argv[1] gate-run marks: not a grep, a pager or another verb.
+        let both = p(&["fleet-sessions gate-run 6h x", "agent-land 5"]);
+        assert_eq!(live_wait(&both, GATES, c), Some("queue"));
+    }
+
+    #[test]
+    fn only_argv_fleet_sessions_gate_run_is_marked() {
+        // Not a grep, a pager or another verb.
         for cmd in [
             "cat fleet-sessions gate-run",
             "rg gate-run fleet-sessions",
@@ -554,9 +552,9 @@ mod tests {
             "fleet-sessions-x gate-run 6h x",
             "fleet-sessions gate-runner 6h x",
         ] {
-            assert_eq!(live_wait(&p(&[cmd]), GATES, c), None, "{cmd}");
+            assert!(!marked_run(cmd), "{cmd}");
         }
-        assert!(marked_run("fleet-sessions gate-run 6h x "));
+        assert!(marked_run("/h/bin/fleet-sessions gate-run 6h x "));
     }
 
     /// `(pid, argv)` pairs from argv texts, each ending in the space a /proc cmdline read leaves.
