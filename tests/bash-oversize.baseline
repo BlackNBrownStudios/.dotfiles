@@ -55,7 +55,6 @@
 .local/bin/store-sync 857
 .local/bin/store-sync-age 96
 .local/bin/token-expiry 55
-.local/lib/agent-merge-proof.sh 99
 .local/lib/agent-proof.sh 54
 .local/lib/agent-store.sh 56
 .local/lib/board-keys.sh 56
