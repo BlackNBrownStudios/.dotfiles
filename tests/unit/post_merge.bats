@@ -30,7 +30,7 @@ setup() {
   echo one > "$REPO/.config/sketchybar/sketchybarrc"
   mkdir -p "$REPO/.config/hypr/conf" "$REPO/.local/bin"
   echo one > "$REPO/.config/hypr/conf/rules.lua"
-  printf '#!/bin/sh\necho "deploy $*" >> "$FX/calls.log"\n' > "$REPO/.local/bin/dotfiles-deploy"
+  printf '#!/bin/sh\necho "deploy $*" >> "$FX/calls.log"\nexit "${DEPLOY_RC:-0}"\n' > "$REPO/.local/bin/dotfiles-deploy"
   chmod +x "$REPO/.local/bin/dotfiles-deploy"
   mkdir -p "$REPO/.config/codex" "$HOME/.codex"
   unset CODEX_HOME
@@ -203,7 +203,8 @@ theme_switch_stub() {
 }
 
 # The live config required conf/pip.lua before anything had linked it into ~/.config (ar-1292).
-@test "a merge that adds a Hyprland module links it, then reloads Hyprland" {
+@test "a merge that adds a Hyprland module links it, then reloads Hyprland, a failed link elsewhere included" {
+  export DEPLOY_RC=1
   run merge_change .config/hypr/conf/pip.lua
   assert_success
   run grep -E '^(deploy|hyprctl .* reload)' "$FX/calls.log"

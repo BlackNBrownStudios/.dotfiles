@@ -6,7 +6,7 @@
 --   registry  hypr_binds_json(), the registry hypr-binds reads over `hyprctl repl`
 --   press     what the global bind on [keys] dispatches, one call per line, with [window], a Lua
 --             table, as the focused window and [others], a list of them, as the rest; a window's
---             group:add(w) prints as "group:add <address>"
+--             group:add(w) prints as "group:add <address> to the stack of <address>"
 --   open      what opening [window] with [others] there dispatches, in the same form
 -- Any hl.* not stubbed below is a no-op that returns a value describing itself.
 local dir, mode = arg[1], arg[2]
@@ -79,7 +79,7 @@ elseif mode == "press" or mode == "open" then
     local window, all = value(arg[4]), value(arg[5]) or {}
     if window then table.insert(all, 1, window) end
     for _, w in ipairs(all) do
-        if w.group then w.group.add = function(_, added) print("group:add " .. added.address) end end
+        if w.group then w.group.add = function(_, added) print("group:add " .. added.address .. " to the stack of " .. w.address) end end
     end
     hl.get_active_window = function() return window end
     hl.get_windows = function(filter)
@@ -90,6 +90,9 @@ elseif mode == "press" or mode == "open" then
                 and (f.workspace == nil or f.workspace == w.workspace.addressable_name) then hits[#hits + 1] = w end
         end
         return hits
+    end
+    hl.get_window = function(selector)
+        for _, w in ipairs(all) do if "address:" .. w.address == selector then return w end end
     end
     if mode == "open" then events["window.open"](window)
     else assert(actions[arg[3]], "no global bind on " .. tostring(arg[3]))() end

@@ -37,7 +37,7 @@ setup() {
   run hypr_dump rules
   assert_success
   assert_line $'steam-game-stack\tclass=^(steam_app_.+)$ float=false\t\tgroup=set suppress_event=maximize fullscreen'
-  assert_line $'wow-stack\tclass=^(steam_app_.+)$ initial_title=^(World of Warcraft)$\t\tfloat=false group=set suppress_event=maximize fullscreen x11configurerequest'
+  assert_line $'wow-stack\tclass=^(steam_app_.+)$ initial_title=^(World of Warcraft)$\t\tfloat=false group=set no_max_size=true suppress_event=maximize fullscreen x11configurerequest'
 }
 
 @test "a game joins the stack on its workspace; a popup, another app or an empty workspace adds nothing" {
@@ -45,7 +45,7 @@ setup() {
   stack="{ { address = \"0xb\", floating = false, group = {}, $ws } }"
   run hypr_dump open '' '' "{ address = \"0xa\", class = \"steam_app_0\", floating = false, $ws }" "$stack"
   assert_success
-  assert_output "group:add 0xa"
+  assert_output "group:add 0xa to the stack of 0xb"
   run hypr_dump open '' '' "{ address = \"0xa\", class = \"steam_app_0\", floating = true, $ws }" "$stack"
   assert_output ""
   run hypr_dump open '' '' "{ address = \"0xa\", class = \"kitty\", floating = false, $ws }" "$stack"

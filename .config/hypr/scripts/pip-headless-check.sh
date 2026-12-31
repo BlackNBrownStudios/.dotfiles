@@ -138,7 +138,6 @@ if game:
     from Xlib.protocol import event
     msg = event.ClientMessage(window=w, client_type=d.intern_atom("_NET_WM_STATE"), data=(32, [1, *state, 1, 0]))
     d.screen().root.send_event(msg, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
-    w.set_wm_normal_hints(flags=0)
 d.flush()
 while True:
     d.next_event()

@@ -7,17 +7,24 @@ local dsp, win = hl.dsp, hl.dsp.window
 local M = {}
 
 -- What to go back to is a tag on the window, because a config reload clears Lua variables and
--- keeps tags: pip:<float>:<stacked>:<fullscreen>:<client fullscreen>:<x>:<y>:<w>:<h>:<workspace>
-local FORMAT = "pip:%d:%d:%d:%d:%d:%d:%d:%d:%s"
-local PATTERN = "^pip:(%d):(%d):(%d):(%d):(%-?%d+):(%-?%d+):(%d+):(%d+):(.+)$"
+-- keeps tags: pip:<float>:<stacked>:<the stack's other windows>:<fullscreen>:<client fullscreen>
+-- :<x>:<y>:<w>:<h>:<workspace>
+local FORMAT = "pip:%d:%d:%s:%d:%d:%d:%d:%d:%d:%s"
+local PATTERN = "^pip:(%d):(%d):([%w,]*):(%d):(%d):(%-?%d+):(%-?%d+):(%d+):(%d+):(.+)$"
 
 local function bit(v) return v and 1 or 0 end
 
+local function tag_of(w)
+    for _, tag in ipairs(w.tags or {}) do
+        if tag:match(PATTERN) then return tag end
+    end
+end
+
+-- A window unpinned by something else keeps its tag, so the tag alone does not make it the one.
 local function pinned()
     for _, w in ipairs(hl.get_windows()) do
-        for _, tag in ipairs(w.tags or {}) do
-            if tag:match(PATTERN) then return w, tag end
-        end
+        local tag = w.pinned and tag_of(w)
+        if tag then return w, tag end
     end
 end
 
@@ -25,7 +32,9 @@ end
 -- floats its whole stack, so each state is set, never toggled, and the window leaves its stack first.
 local function pin(w, side)
     local id = "address:" .. w.address
-    local tag = FORMAT:format(bit(w.floating), bit(w.group), w.fullscreen or 0, w.fullscreen_client or 0,
+    local stale = tag_of(w)
+    if stale then hl.dispatch(win.tag({ tag = "-" .. stale, window = id })) end
+    local tag = FORMAT:format(bit(w.floating), bit(w.group), table.concat(stack.peers(w), ","), w.fullscreen or 0, w.fullscreen_client or 0,
         w.at.x, w.at.y, w.size.x, w.size.y, w.workspace.addressable_name)
     k.run(
         win.tag({ tag = "+" .. tag, window = id }),
@@ -41,7 +50,7 @@ end
 
 local function put_back(w, tag)
     local id = "address:" .. w.address
-    local float, stacked, internal, client, x, y, width, height, ws = tag:match(PATTERN)
+    local float, stacked, peers, internal, client, x, y, width, height, ws = tag:match(PATTERN)
     k.run(
         win.tag({ tag = "-" .. tag, window = id }),
         win.pin({ action = "disable", window = id }),
@@ -54,7 +63,9 @@ local function put_back(w, tag)
     else
         hl.dispatch(win.float({ action = "disable", window = id }))
     end
-    if stacked == "1" and not stack.join(w) then hl.dispatch(dsp.group.toggle({ window = id })) end
+    if stacked == "1" and not stack.rejoin(w, peers) and (float == "1" or not stack.join(w)) then
+        hl.dispatch(dsp.group.toggle({ window = id }))
+    end
     if internal ~= "0" or client ~= "0" then
         hl.dispatch(win.fullscreen_state({ internal = tonumber(internal), client = tonumber(client), window = id }))
     end

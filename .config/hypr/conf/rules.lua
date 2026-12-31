@@ -46,11 +46,12 @@ rule("game-ws10",       { content = "game" },                   { workspace = "1
 -- requests are ignored, and Super+F still works. Popups float, so they match neither rule.
 rule("steam-game-stack", { class = "^(steam_app_.+)$", float = false },
     { group = "set", suppress_event = "maximize fullscreen" })
--- WoW would open floating. It also asks X11 for its old full size each time it gains focus, and
+-- WoW would open floating: its rule tiles it, and no_max_size keeps it tiled when it opens with a
+-- largest size below the tile's, which Hyprland otherwise floats again. It also asks X11 for its old full size each time it gains focus, and
 -- Hyprland grants that to any floating X11 window, so a pinned one (Super+Shift+P) would refill
 -- the screen. Only the game window: Battle.net's popups share the class and place themselves this way.
 rule("wow-stack", { class = "^(steam_app_.+)$", initial_title = "^(World of Warcraft)$" },
-    { float = false, group = "set", suppress_event = "maximize fullscreen x11configurerequest" })
+    { float = false, no_max_size = true, group = "set", suppress_event = "maximize fullscreen x11configurerequest" })
 -- Hyprland adds a new window to a stack only when that stack has the focus.
 hl.on("window.open", function(w)
     if w and w.class:match("^steam_app_.") and not w.floating then stack.join(w) end
