@@ -138,7 +138,7 @@ pub struct Run {
     /// It failed and every failed step of its complete job record is a setup step (a checkout
     /// fetch, a runner hook: `.config/ci/run-classes.toml` `[setup]`), so no code of the branch's
     /// is red; stamped by `schedules-sync`, false until then. A reader of a branch's state passes
-    /// over it as over a cancelled run (ar-8046).
+    /// over it as over a cancelled run.
     pub setup_only: bool,
     /// The PRs it ran for (`release_graph::Graph::run_prs`): joined on read, never stored.
     pub prs: Vec<u64>,
