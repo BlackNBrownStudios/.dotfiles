@@ -134,12 +134,12 @@ wt_claim_slot() {
   panel_die "could not claim a $1 slot: a reap held each one picked"
 }
 
-# wt_new_remote <host> <dir> <commit> -- `new` on a fleet worker (fleet-hosts.sh): the same verb runs
+# wt_new_remote <host> <dir> [<commit>] -- `new` on a fleet worker (fleet-hosts.sh): the same verb runs
 # there over ssh, detached (a remote session has no client here to focus), on the same tmux
-# server, with WT_NEW_CMD passed as its environment. <dir> is a path on the worker, and
-# <commit>, when given, its --base there. Prints the session name the worker printed.
+# server, with WT_NEW_CMD passed as its environment. <dir> is a path on the worker; <commit> is
+# `--base`, which the worker's own fetch must reach. Prints the session name the worker printed.
 wt_new_remote() {
-  local host="$1" dir="$2" pin="$3" out args=(new --detach -c "$dir")
+  local host="$1" dir="$2" pin="${3:-}" out args=(new --detach -c "$dir")
   # shellcheck source=../../lib/fleet-hosts.sh
   . "${FLEET_HOSTS_LIB:-${SELF%/*}/../../lib/fleet-hosts.sh}" || exit 1
   [ -z "${WT_SERVER:-}" ] || args+=(--server "$WT_SERVER")

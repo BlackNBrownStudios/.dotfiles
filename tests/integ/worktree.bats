@@ -923,7 +923,7 @@ EOS
   [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "the worktree should still have been removed"
 }
 
-@test "new --base hands the commit to the pane's _prepare, and refuses no commit (ar-3852)" {
+@test "new --base hands the commit to the pane's _prepare, and to the worker's new with --host (ar-3852, ar-11821)" {
   make_repo
   export TMUX=/tmp/tmux-stub/default,1,0
   run "$WT" new --detach --base 0123456789abcdef0123456789abcdef01234567 -c "$MAIN"
@@ -933,4 +933,17 @@ EOS
   run "$WT" new --base
   assert_failure
   assert_output --partial '--base needs a commit'
+  # A worker cuts a stacked validate item from the PR head too, so the pin rides the ssh call.
+  printf '%s\n' 'fleet_host_run() { printf "%s\n" "$*" > "$BATS_TEST_TMPDIR/host.call"; echo w1-agent-1; }' \
+    > "$BATS_TEST_TMPDIR/fleet-hosts.sh"
+  FLEET_HOSTS_LIB="$BATS_TEST_TMPDIR/fleet-hosts.sh" run "$WT" new --host w1 --base abc -c /w/repo
+  assert_success
+  assert_equal "${lines[-1]}" w1-agent-1
+  run cat "$BATS_TEST_TMPDIR/host.call"
+  assert_output --regexp '^w1 WT_NEW_CMD= wt new --detach -c /w/repo( --server [^ ]+)? --base abc$'
+  # NEGATIVE CONTROL: no --base, none forwarded.
+  FLEET_HOSTS_LIB="$BATS_TEST_TMPDIR/fleet-hosts.sh" run "$WT" new --host w1 -c /w/repo
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/host.call"
+  refute_output --partial -- '--base'
 }

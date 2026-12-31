@@ -4,7 +4,7 @@
 load 'fleet_dispatch_run_holds'
 
 # ar-4935: room is the starts that fit a runnable item. A worker's free unit is no room for an item that stays here
-# (cloud-ok, as stacked or red), so close_to_start_p90_s owes no start while this machine's units are full.
+# (cloud-ok, as red), so close_to_start_p90_s owes no start while this machine's units are full.
 @test "room record: a worker's free unit is room only for an item it takes; an item that stays here on full units records room 0 (ar-4935)" {
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units

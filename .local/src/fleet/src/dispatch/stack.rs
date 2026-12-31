@@ -76,14 +76,20 @@ pub(super) struct Base {
     pub why: String,
 }
 
+/// The PR of the item's `stacked_on` (`<item>=<pr>`), empty when it is not stacked.
+pub(super) fn stacked_pr(it: &Value) -> String {
+    let on = key_text(it, "stacked_on");
+    on.split_once('=')
+        .map_or(on.as_str(), |(_, pr)| pr)
+        .to_string()
+}
+
 /// The checkout an item's worktree is cut in, by the project map alone (its paths are the same on
 /// every machine): the PR's repo's for an item stacked on an open PR, else `own`, its project's. None
 /// when the map gives the PR's repo no checkout. The repo is named by a tracker's slug, else by the
 /// checkout's own directory name.
 pub(super) fn cut_dir(map: &Value, it: &Value, own: &str) -> Option<String> {
-    let on = key_text(it, "stacked_on"); // <item>=<pr>
-    let pr = on.split_once('=').map_or(on.as_str(), |(_, pr)| pr);
-    let Some(repo) = repo_of(pr) else {
+    let Some(repo) = repo_of(&stacked_pr(it)) else {
         return Some(own.to_string());
     };
     let named = |s: &str| s.rsplit('/').next().unwrap_or(s).to_lowercase() == repo;
@@ -104,10 +110,10 @@ pub(super) fn cut_dir(map: &Value, it: &Value, own: &str) -> Option<String> {
 /// src/queue/hold.rs), the base its worktree is cut from, and that PR's checkout when it is another
 /// repo than `cwd`: the head is a commit of the PR's repo, and a validate item lands the PR from its
 /// worktree. On a worker (`host`) `cwd` is already that checkout (startfresh.rs, cut_dir). None for an
-/// item that is not stacked. Exit 1, and the item stays queued, when the head
-/// cannot be read, and 2 when no checkout here holds that PR's repo, which a run pass holds before a
-/// start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was
-/// cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
+/// item that is not stacked. Exit 1, and the item stays queued, when the head cannot be read, and 2 when
+/// no checkout here holds that PR's repo, which a run pass holds before a start (own_checkout_why). A
+/// worker's `wt new --base` cuts from the head read here. Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was cut in its
+/// project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 pub(super) fn stack_base(
     slug: &str,
     project: &str,
@@ -295,6 +301,7 @@ mod tests {
     #[test]
     fn an_unstacked_item_has_no_base_on_a_worker_either() {
         let it = json::parse("{}").unwrap();
+        assert!(matches!(stack_base("v", "p", &it, "/x", ""), Ok(None)));
         assert!(matches!(stack_base("v", "p", &it, "/x", "razer"), Ok(None)));
     }
 

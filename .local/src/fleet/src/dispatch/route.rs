@@ -21,7 +21,7 @@ use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
 use super::routing::{agent, Pass, Router};
-use super::stack::{cut_dir, stack_dir};
+use super::stack::{cut_dir, stack_dir, stacked_pr};
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
 use crate::call::{emit, say, Call};
@@ -499,12 +499,11 @@ fn checkout_why(
     if !Path::new(dir).is_dir() {
         return Some(format!("this machine has no checkout of {dir}"));
     }
-    let on = key_text(it, "stacked_on");
-    let pr = on.split_once('=').map_or(on.as_str(), |(_, r)| r);
-    if pr.is_empty() || holds_pr(pr, &project(it), dir) {
+    let pr = stacked_pr(it);
+    if pr.is_empty() || holds_pr(&pr, &project(it), dir) {
         return None;
     }
-    let (repo, n) = sys::split_ref(pr);
+    let (repo, n) = sys::split_ref(&pr);
     Some(format!(
         "this machine has no checkout of {repo}, whose open PR #{n} it is stacked on"
     ))
@@ -910,7 +909,7 @@ pub(super) mod tests {
         let fits = |items: &[Value], room, own: &str| {
             let mut p = placer("{}");
             // A checkout this machine has, which the workers list too.
-            p.router.gate.projects = v(r#"{"paths":{"/":"p"}}"#);
+            p.router.gate.projects = v(r#"{"paths":{"/":"p"},"trackers":{"p":{"github":"o/r"}}}"#);
             for row in &mut p.t.roster {
                 row.put("repos", v(r#"["/"]"#));
             }
@@ -923,12 +922,15 @@ pub(super) mod tests {
         assert_eq!(fits(&plain, 99, "2"), free + 2);
         assert_eq!(fits(&plain, 3, "2"), 3);
         assert_eq!(fits(&plain, 0, "2"), 0);
-        // A red starts here alone, so a worker's free unit is no start for it (ar-4935).
-        let red = vec![item(r#","tags":"red""#); 4];
-        assert_eq!(fits(&red, 99, "0"), 0);
-        assert_eq!(fits(&red, 99, "1"), 1);
+        // An item that starts here alone gets no start from a worker's free unit (ar-4935).
+        let here = vec![item(r#","tags":"cloud-ok""#); 4];
+        assert_eq!(fits(&here, 99, "0"), 0);
+        assert_eq!(fits(&here, 99, "1"), 1);
+        // A stacked item takes a worker's unit like any item (ar-11821).
+        let stacked = vec![item(r#","stacked_on":"o/r#1""#); free as usize + 4];
+        assert_eq!(fits(&stacked, 99, "0"), free);
         // A heavy item takes two units.
-        let heavy = vec![item(r#","weight":"heavy","tags":"red""#); 4];
+        let heavy = vec![item(r#","weight":"heavy","tags":"cloud-ok""#); 4];
         assert_eq!(fits(&heavy, 99, "3"), 1);
     }
 
