@@ -4,11 +4,6 @@
 # file over 40 code lines that is not here, or one here cut to 40 or fewer (drop its line), and
 # tests/lint-port-ratchet.py rule 6 fails a path added here, or a listed file with more code lines than it has at
 # the base. A port that deletes a file may leave its line, as it leaves no verdict to edit.
-.claude/hooks/pre-stop-checks.sh
-.claude/hooks/stop-checks.d/10-git-workflow.sh
-.claude/hooks/stop-post.d/85-sync-plans.sh
-.claude/hooks/stop-post.d/89-coord-watch.sh
-.claude/hooks/stop-post.d/94-self-close.sh
 .config/shared-hooks/project-name.sh
 .local/bin/agentctl-docs-cleanup
 .local/bin/agent-hold
@@ -85,7 +80,6 @@
 .local/src/store-sync/twins.sh
 .local/src/tmux/lib/worktree-archive.sh
 .local/src/tmux/lib/worktree-done.sh
-.local/src/tmux/lib/worktree-new.sh
 .local/src/tmux/lib/worktree-orphans.sh
 .local/src/tmux/lib/worktree-reap.sh
 .local/src/tmux/panel-lib.sh
