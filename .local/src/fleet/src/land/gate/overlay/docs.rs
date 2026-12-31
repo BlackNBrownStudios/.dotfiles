@@ -330,10 +330,7 @@ mod tests {
     #[test]
     fn a_shared_file_name_is_read_by_its_path_and_a_coined_one_by_its_name() {
         // ar-12879: #7554 deleted skill-drift/lib/run.sh, and docs naming another repo's run.sh blocked it.
-        let left = [
-            ".local/src/fleet/src/main.rs",
-            ".claude/skills/x/lib/run.sh",
-        ];
+        let left = [".claude/skills/x/lib/run.sh"];
         let names: BTreeSet<String> = names_of(".local/src/skill-drift/lib/run.sh", &left)
             .into_iter()
             .collect();
@@ -357,6 +354,11 @@ mod tests {
                 .collect::<BTreeSet<_>>(),
             [1, 2].into()
         );
+    }
+
+    #[test]
+    fn a_file_is_named_by_its_tool_tail_and_a_coined_name_unless_a_left_file_shares_it() {
+        let left = [".local/src/fleet/src/main.rs"];
         assert_eq!(
             names_of(".local/src/x/canary_return.py", &left),
             vec![
