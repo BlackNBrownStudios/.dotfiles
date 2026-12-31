@@ -82,6 +82,7 @@ pool_prom() {
   export CC_PROM_URL=http://prom.test
   stub curl 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/curl.log"
 case "$*" in
+  *component_status*) '"$(k3s_answer)"' ;;
   *github_pool_workflow*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\",\"repo\":\"game\"},\"value\":[0,\"3\"]}]}}" ;;
   *) if [ "$(cat "$NOTES_FIXTURE/busy")" -lt 7 ]; then r="{\"metric\":{\"pool\":\"unity\"},\"value\":[0,\"0.2\"]}"; else r=""; fi
      echo "{\"status\":\"success\",\"data\":{\"result\":[$r]}}" ;;

@@ -178,7 +178,7 @@ exec "$@"'
 [ ! -e "$NOTES_FIXTURE/hub.rc" ] || { echo "hub booked: http://prom.test did not answer (curl exit status: 7)" >&2; exit "$(cat "$NOTES_FIXTURE/hub.rc")"; }
 cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub fleet-triage 'exit 0'
-  stub fleet-shepherd 'exit 1'
+  k3s_prom   # the cluster reads green; cluster_red and k3s_nodes turn it red
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
@@ -735,7 +735,7 @@ two_items() {
 # (the hold scoped to a project).
 cluster_red() {
   export DISPATCH_CLUSTER_PROJECTS="$1"
-  stub fleet-shepherd 'echo "infra: k3s nodes red"'
+  k3s_nodes 1
 }
 
 # held_game_app_row: a game queue item a red cluster holds, and an app board row it does not
@@ -1470,7 +1470,7 @@ provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fle
 trainee_why() { trainee_load; route_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
-gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
+gateway_up() { echo '{"status":"healthy","db":"connected"}' > "$NOTES_FIXTURE/gateway"; }
 
 # Use real lock contention without spending the production wait in a test.
 start_locks_now() {

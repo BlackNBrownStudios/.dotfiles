@@ -7,8 +7,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee-pool: the floor line is the one a pass says, shut with the gateway reason on a red cluster, open once the gateway answers" {
   trainee_ready
   fleet_state 8
-  stub fleet-shepherd 'echo "infra: k3s nodes red"'
-  stub curl 'exit 7'
+  k3s_nodes 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_success
   assert_equal "$(jq -c '.floor' <<<"$output")" '{"state":"shut","why":"infra: k3s nodes red, and the gateway is not ready (https://gw.test/health/readiness: no answer)"}'
@@ -58,8 +57,7 @@ load 'fleet_dispatch_run_trainee'
   [ ! -e "$TRAINEE_DRY" ] || fail "a start left the dry mark: $(cat "$TRAINEE_DRY")"
   # A shut floor is no dry pool: its gate is what starved names.
   printf 'gotrain\t1\n' > "$TRAINEE_DRY"
-  stub fleet-shepherd 'echo "infra: k3s nodes red"'
-  stub curl 'exit 7'
+  k3s_nodes 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: shut, infra: k3s nodes red'
   [ ! -e "$TRAINEE_DRY" ] || fail "a shut floor left the dry mark: $(cat "$TRAINEE_DRY")"

@@ -220,19 +220,8 @@ fn lane_cache(slug: &str, claude_only: bool, verdict: &str) {
 /// pinned model, or nothing; in a round of picks, the verdicts of the first <ahead> items of its pool too,
 /// asked beside it and kept in PICK_SHARE (lanepick.rs).
 fn lane_pick(pass: &Pass, slug: &str, harness: &str, ahead: i64) -> String {
-    let floor = crate::dispatch_constants::setting("DISPATCH_LANE_FLOOR");
     let ahead = ahead.to_string();
-    let args = [
-        "lane-pick",
-        "--floor",
-        &floor,
-        "--harness",
-        harness,
-        "--ahead",
-        &ahead,
-        "--",
-        slug,
-    ];
+    let args = lane_pick_args(slug, harness, &ahead);
     let pool: Vec<String> = pass.round.pool.iter().map(Value::to_json).collect();
     let share = pass
         .round
@@ -246,6 +235,23 @@ fn lane_pick(pass: &Pass, slug: &str, harness: &str, ahead: i64) -> String {
         eprint!("{}", ran.err);
     }
     ran.out.trim_end_matches('\n').to_owned()
+}
+
+/// The `store lane-pick` words: the floor is the start's own (startrun.rs lock_item), a constant the entry
+/// exported, never a setting (`setting` read it as empty, so a pick asked model-lane with `--floor ''`).
+fn lane_pick_args<'a>(slug: &'a str, harness: &'a str, ahead: &'a str) -> [&'a str; 9] {
+    let floor = crate::dispatch_constants::DISPATCH_LANE_FLOOR;
+    [
+        "lane-pick",
+        "--floor",
+        floor,
+        "--harness",
+        harness,
+        "--ahead",
+        ahead,
+        "--",
+        slug,
+    ]
 }
 
 /// What route_place answers: ROUTE_HARNESS, ROUTE_MODEL (empty for claude, which runs the verdict's model),
@@ -552,5 +558,15 @@ mod tests {
         assert!(known_gate(gates, "files"));
         assert!(!known_gate(gates, "# id"));
         assert!(!known_gate(gates, "room"));
+    }
+
+    // P239d: the round's lane pick read DISPATCH_LANE_FLOOR as a setting, which it is not, and asked
+    // model-lane with no floor (fleet_dispatch_run_part8.bats, the model-lane pick carries the item's kind).
+    #[test]
+    fn a_rounds_lane_pick_asks_at_the_starts_floor() {
+        let args = lane_pick_args("fix-menu", "", "2");
+        assert_eq!(&args[..3], ["lane-pick", "--floor", "sonnet"]);
+        assert_eq!(args[2], crate::dispatch_constants::DISPATCH_LANE_FLOOR);
+        assert_eq!(&args[7..], ["--", "fix-menu"]);
     }
 }

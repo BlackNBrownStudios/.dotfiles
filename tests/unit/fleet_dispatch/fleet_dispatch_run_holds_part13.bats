@@ -88,7 +88,7 @@ load 'fleet_dispatch_run_holds'
   row game human 'fix crash' "- [ ] fix crash $T"
   echo 'not the schema object' > "$NOTES_FIXTURE/judge.out"
   project home-config beta "$SANDBOX/repos/home-config"; mkdir -p "$SANDBOX/repos/home-config"
-  stub fleet-shepherd 'echo "infra: k3s nodes red"'   # holds cluster work at its pick, past every gate
+  k3s_nodes 1   # holds cluster work at its pick, past every gate
   agent-queue add --project home-config --slug fix-hc --priority high "fix the cluster janitor" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'could not judge the new rows'

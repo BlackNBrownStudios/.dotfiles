@@ -10,7 +10,7 @@ load 'fleet_dispatch_run_trainee'
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
   run_room 1
-  stub fleet-shepherd 'echo "infra: k3s nodes red"'
+  k3s_nodes 1
   gateway_up
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   harness_set '.harnesses.gotrain.launcher = "codex"'

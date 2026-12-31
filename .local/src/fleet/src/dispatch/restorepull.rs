@@ -203,6 +203,7 @@ fn fill_args(
     words: &[&str],
 ) -> Vec<String> {
     let env = |k: &str| crate::env_set(k).unwrap_or_default();
+    let judge_rc = pass.run.judge_rc.map(|r| r.to_string()).unwrap_or_default();
     let pull = crate::env_set("WORKER_PULL_SECS")
         .unwrap_or_else(|| crate::dispatch_constants::WORKER_PULL_SECS.to_string());
     let wake = crate::env_set("DISPATCH_PROMOTE_WAKE").unwrap_or_else(|| {
@@ -220,7 +221,7 @@ fn fill_args(
         "--fresh",
         &pass.fresh_board,
         "--judge-rc",
-        &pass.judge_rc,
+        &judge_rc,
         "--pull-secs",
         &pull,
         "--wake-file",
@@ -245,7 +246,8 @@ fn fill_args(
     a
 }
 
-/// What a fill op left in its state file lands in the pass's fields.
+/// What a fill op left in its state file lands in the pass's fields; its judge's exit and reason land in the
+/// pass's run, the one home settle reads them from (lib/pass.sh had one JUDGE_RC and JUDGE_WHY).
 fn fill_land(pass: &mut Pass, text: &str) {
     let f: Vec<&str> = text.trim_end_matches('\n').split(US).collect();
     let at = |i: usize| f.get(i).copied().unwrap_or("");
@@ -259,10 +261,10 @@ fn fill_land(pass: &mut Pass, text: &str) {
         pass.fresh_board = at(7).into();
     }
     if !at(5).is_empty() {
-        pass.judge_rc = at(5).into();
+        pass.run.judge_rc = at(5).parse().ok();
     }
     if !at(6).is_empty() {
-        pass.judge_why = at(6).into();
+        pass.run.judge_why = at(6).into();
     }
     if !at(8).is_empty() {
         pass.queue_moved = true;
@@ -1288,5 +1290,25 @@ mod tests {
         // negative control: no panes dir is nothing owed
         assert!(!unwalked_lost(&dir.join("gone"), &[]));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // P239d: fill_op kept its judge's exit and reason in fields settle never read, so a judge budget stop
+    // settled NOOP and a failed judge named no reason (fleet_dispatch_run_part6.bats).
+    #[test]
+    fn a_fill_lands_its_judges_exit_and_reason_in_the_run_settle_reads() {
+        let mut pass = Pass::default();
+        let text =
+            ["1", "0", "", "", "", "75", "stopped at its budget", "", ""].join(&US.to_string());
+        fill_land(&mut pass, &text);
+        assert_eq!(pass.run.judge_rc, Some(crate::EX_TEMPFAIL));
+        assert_eq!(pass.run.judge_why, "stopped at its budget");
+        let args = fill_args(&pass, "fill-day", "s", &[], &[]);
+        let at = args.iter().position(|a| a == "--judge-rc").unwrap();
+        assert_eq!(args[at + 1], "75");
+        // negative control: a fill whose judge did not run leaves the run's judge unset
+        let mut idle = Pass::default();
+        fill_land(&mut idle, &["1", "0"].join(&US.to_string()));
+        assert_eq!((idle.run.judge_rc, idle.run.judge_why.as_str()), (None, ""));
+        assert_eq!(fill_args(&idle, "fill-day", "s", &[], &[])[at + 1], "");
     }
 }

@@ -154,8 +154,7 @@ load 'fleet_dispatch_run_trainee'
   run grep -c 'trainee floor:' "$FLEET_DISPATCH_JOURNAL"
   assert_output 0
   # A shut floor names its gate.
-  stub fleet-shepherd 'echo "infra: k3s nodes red"'
-  stub curl 'exit 7'
+  k3s_nodes 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run grep -c 'trainee floor: shut, infra: k3s nodes red' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1

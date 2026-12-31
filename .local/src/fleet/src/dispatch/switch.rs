@@ -75,9 +75,6 @@ pub struct Pass {
     pub fill_held: String,
     pub floor_short: String,
     pub fill_drained: String,
-    /// JUDGE_RC and JUDGE_WHY: the last judge that ran (P235 fill_op).
-    pub judge_rc: String,
-    pub judge_why: String,
     /// FRESH_BOARD: the board read of origin, once a process (P235 fill_op).
     pub fresh_board: String,
     /// FRESH_QUEUE: whether the agent store held origin when a reap first asked, once a reap (reaploop.rs stores_fresh).
