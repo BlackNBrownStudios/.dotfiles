@@ -243,6 +243,25 @@ mod tests {
     }
 
     #[test]
+    fn a_gateway_rpd_must_be_a_whole_number_over_0_and_alert_knows_only_off() {
+        let text = "free litellm-key /k rpd=0\nfree2 litellm-key /k rpd=1.5 alert=maybe\n";
+        let (rows, warn) = parse(text, &conf(&[]));
+        assert_eq!((rows[0].rpd.as_str(), rows[1].rpd.as_str()), ("", ""));
+        assert_eq!(
+            rows[1].alert, "on",
+            "an unknown alert value is never read as off"
+        );
+        assert_eq!(
+            warn,
+            [
+                "claude-acct: /c/sources: free: rpd is not a whole number over 0",
+                "claude-acct: /c/sources: free2: unknown option 'alert=maybe'",
+                "claude-acct: /c/sources: free2: rpd is not a whole number over 0",
+            ]
+        );
+    }
+
+    #[test]
     fn a_value_that_fails_its_check_reads_empty_with_a_warning() {
         let text = "x codex /r reserve=a rpd=5 run_usd=0.0 rpm=5\nacct codex /r\nbad! codex /r\nshort codex\n";
         let accounts = ["acct".to_string()];

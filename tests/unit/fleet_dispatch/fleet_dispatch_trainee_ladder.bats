@@ -90,7 +90,7 @@ bats_require_minimum_version 1.5.0
 }
 
 # trainee-steady-queue P3: a harness's slots are its source's room (claude-acct room --source), which counts
-# every item live on the source, canaries too (claude_acct_sources.bats "a source with canaries live gets the smaller cap").
+# every item live on the source (fleet crate: acct::lives a_source_counts_the_running_and_pending_harnesses_mapped_to_it, acct::usage the_reserve_the_week_the_five_hour_and_the_slots_each_refuse_in_order).
 @test "ladder: a harness's ladder slots are its source's room: refused with the source's why, open with room; no source, refused" {
   trainee_ready
   local conf='{"candidates":[{"harness":"gotrain","model":"glm"}],"max_waiting":5}'
