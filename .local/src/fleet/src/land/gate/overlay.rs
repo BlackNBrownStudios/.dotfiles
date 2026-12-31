@@ -804,7 +804,8 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
 
 /// Whether the PR waits in its base's merge queue, said either way it matters. A queued head passed this gate in the run
 /// that enqueued it, GitHub refuses a push to its branch, and the queue builds it merged with the base itself, so a
-/// re-run that waits on the queue asks no merge-up it cannot push (dotfiles#7884, ar-12802). A failed read runs the gate.
+/// re-run that waits on the queue is not refused on a check the queue already covers (dotfiles#7884, ar-12802). A
+/// failed read runs the gate.
 fn queued(c: &Ctx, conf: &Conf) -> bool {
     let pr = &c.pr;
     match (conf.queued)(c) {

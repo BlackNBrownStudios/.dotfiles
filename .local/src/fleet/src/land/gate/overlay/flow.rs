@@ -867,10 +867,9 @@ fn core_head_behind(f: &Fx) -> Script {
 }
 
 #[test]
-fn a_queued_head_behind_main_is_not_checked_again_so_no_merge_up_is_asked_and_an_unqueued_one_still_is(
-) {
-    // ar-12802: #7884 waited in main's merge queue, and a re-run asked it to merge main and push, which the queue's
-    // branch lock refuses.
+fn a_queued_head_behind_main_is_not_checked_again_and_an_unqueued_one_still_is() {
+    // ar-12802: #7884 waited in main's merge queue, and a re-run refused it at this gate, though the run that enqueued it
+    // had gated that head and the queue's branch lock refuses any push to it.
     let mut f = Fx::new("ov-queued");
     let _s = core_head_behind(&f);
     f.tweak = |c| c.queued = Box::new(|_| Ok(true));
@@ -879,10 +878,7 @@ fn a_queued_head_behind_main_is_not_checked_again_so_no_merge_up_is_asked_and_an
     assert!(!f.root().exists());
     f.tweak = |_| {};
     let why = f.refused();
-    assert!(
-        why.contains("a head behind origin/main merges it and pushes first"),
-        "{why}"
-    );
+    assert!(why.contains("has no CI build of the same inputs"), "{why}");
 }
 
 #[test]
@@ -892,7 +888,7 @@ fn a_queue_read_that_fails_runs_the_gate() {
     f.tweak = |c| c.queued = Box::new(|_| Err("HTTP 502".into()));
     let (got, said) = f.land();
     assert!(
-        matches!(got, Err(Stop::Die(ref why)) if why.contains("merges it and pushes first")),
+        matches!(got, Err(Stop::Die(ref why)) if why.contains("has no CI build of the same inputs")),
         "{got:?}"
     );
     assert_eq!(
