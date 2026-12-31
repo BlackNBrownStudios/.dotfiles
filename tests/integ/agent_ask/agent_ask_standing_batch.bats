@@ -216,7 +216,7 @@ batch_ask() {
   refute_output --partial "$late"
 }
 
-@test "batch --take answers each pending pick with its recommendation and skips an ask with none" {
+@test "batch --take answers each pending pick with its recommendation, stamps it batch_taken, and skips an ask with none" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a b
   a="$(batch_ask demo repo 'pick a?' yes)"
@@ -226,6 +226,10 @@ batch_ask() {
   assert_success
   assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" answered
   assert_equal "$("$AGENT_ASK" show "$b" | sed -n 's/^status: //p')" pending
+  # the stamp is column 35 of list, what fleet-bench's human_answered_per_day leaves out (ar-13062)
+  assert_equal "$("$AGENT_ASK" list --all | awk -F'\t' -v id="$a" '$1 == id {print ($35 != "")}')" 1
+  # negative control: the ask it skipped carries no stamp
+  assert_equal "$("$AGENT_ASK" show "$b" | sed -n 's/^batch_taken: //p')" ''
 }
 
 @test "batch --take leaves a batched cut pending, judged before or after the cut, and one raised to critical leaves the batch" {

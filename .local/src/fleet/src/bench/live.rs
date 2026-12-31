@@ -49,15 +49,15 @@ fn ask(line: &str) -> Option<Ask> {
         a: epoch(or(8)),
         x: epoch(or(13)),
         chat: or(23).starts_with("in session") || or(14).contains("replied in session"),
-        // The daily batch's own test: an approval the judge levelled is listed there and answered
-        // in that sitting, so it is no one-at-a-time touch.
-        batched: crate::ask::list::batched(line),
+        // Taken in the daily batch's sitting (`agent-ask batch --take` stamps batch_taken): one pick
+        // of many, no one-at-a-time touch. A batched ask answered alone, relayed or by name, is one.
+        batched: !or(34).is_empty(),
     })
 }
 
 /// ask_kpi: human_answered_per_day, the human's touches a day on the asks that reach them one at
-/// a time (answered by the human or in the asking session, outside the daily Decisions batch),
-/// dated by answered_at, else closed_at.
+/// a time (answered by the human or in the asking session, but not taken in a daily Decisions batch
+/// sitting), dated by answered_at, else closed_at.
 fn asks(text: &str, t: i64) -> Obj {
     let r: Vec<Ask> = text
         .split('\n')

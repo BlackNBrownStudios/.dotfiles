@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// The row's columns, in order (append new ones at the end only). `parked_until` is filled only
 /// while the ask is parked, so no reader compares it with the clock.
-pub const COLUMNS: [&str; 34] = [
+pub const COLUMNS: [&str; 35] = [
     "id",
     "project",
     "profile",
@@ -42,6 +42,7 @@ pub const COLUMNS: [&str; 34] = [
     "previews",
     "audit_of",
     "judge_level",
+    "batch_taken",
 ];
 
 /// Which asks a listing keeps.
@@ -175,7 +176,7 @@ mod tests {
     /// fleet-bench, the hub and agent-web cut by number, so a column never moves.
     #[test]
     fn the_columns_readers_cut_by_number_stay_in_place() {
-        assert_eq!(COLUMNS.len(), 34);
+        assert_eq!(COLUMNS.len(), 35);
         for (n, name) in [
             (1, "id"),
             (2, "project"),
@@ -196,6 +197,7 @@ mod tests {
             (32, "previews"),
             (33, "audit_of"),
             (34, "judge_level"),
+            (35, "batch_taken"),
         ] {
             assert_eq!(COLUMNS[n - 1], name, "column {n}");
         }
