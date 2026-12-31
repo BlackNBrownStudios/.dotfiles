@@ -78,7 +78,7 @@ pub trait Progs {
     }
 }
 
-pub(crate) struct Real;
+pub struct Real;
 
 impl Progs for Real {
     fn on_path(&self, prog: &str) -> bool {
@@ -166,7 +166,7 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
 /// The pass's red causes list `f` a red close of `item` reads (fleet-dispatch reap's RED_CAUSES_FILE): None
 /// for an item whose close reads no cause, else whether the list was read (written now, or by an earlier close
 /// of this pass); a list that could not be read leaves `f` empty.
-pub(crate) fn causes_file(item: &Value, f: &Path) -> Result<Option<bool>, String> {
+pub fn causes_file(item: &Value, f: &Path) -> Result<Option<bool>, String> {
     if json_cause_needs(item).is_empty() {
         return Ok(None);
     }

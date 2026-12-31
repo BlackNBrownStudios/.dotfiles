@@ -92,7 +92,7 @@ pub struct Ends {
 }
 
 impl Ends {
-    pub(crate) fn parse(text: &str) -> Ends {
+    pub fn parse(text: &str) -> Ends {
         let home = env("HOME");
         let kv = agent_core::conf::kv(
             text,
@@ -143,27 +143,27 @@ impl Ends {
     }
 
     /// unrated_end: an end that says nothing about the model (no end is none).
-    pub(crate) fn unrated_end(&self, end: &str) -> bool {
+    pub fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 
     /// UNRATED_ENDS: the ends that say nothing about the model.
-    pub(crate) fn unrated(&self) -> &[String] {
+    pub fn unrated(&self) -> &[String] {
         &self.unrated
     }
 
     /// END_SAID_<end>: the words for an end in a reject reason.
-    pub(crate) fn said(&self, end: &str) -> Option<&str> {
+    pub fn said(&self, end: &str) -> Option<&str> {
         self.said.get(end).map(String::as_str)
     }
 
     /// MOVE_CAUSES: the causes a move's --cause may name.
-    pub(crate) fn causes(&self) -> &[String] {
+    pub fn causes(&self) -> &[String] {
         &self.causes
     }
 
     /// unrated_cause: a cause whose run is counted and never scored (no cause is none).
-    pub(crate) fn unrated_cause(&self, cause: &str) -> bool {
+    pub fn unrated_cause(&self, cause: &str) -> bool {
         !cause.is_empty() && self.unrated_causes.iter().any(|u| u == cause)
     }
 

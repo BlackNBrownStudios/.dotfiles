@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::process::{Command, Stdio};
 
 /// The program that reads the board: on the PATH, as the bash verbs call it.
-pub(crate) const NOTES: &str = "notes";
+pub const NOTES: &str = "notes";
 
 /// How many times a dup-closed row is followed to the row it was folded into (rows_state).
 pub const DUP_HOPS: usize = 4; // mechanism: a fold chain longer than this is a loop the board should not hold

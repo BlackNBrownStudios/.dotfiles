@@ -261,7 +261,7 @@ fn files_row(reg: &project_map::Registry, f: &str, asked: bool) -> bool {
 }
 
 /// Whether the project's rows go on a lab sheet, so a return can file one (dispatch row_home reads it too).
-pub(crate) fn boarded(reg: &project_map::Registry, project: &str) -> bool {
+pub fn boarded(reg: &project_map::Registry, project: &str) -> bool {
     !super::story::project_board(reg, project).1.is_empty()
 }
 

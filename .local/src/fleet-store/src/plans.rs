@@ -46,7 +46,7 @@ fn named(words: &str) -> (String, Option<String>) {
 
 /// The file's text, or nothing for a path that is not a file. Bytes that are not UTF-8 read as
 /// U+FFFD, as jq reads them.
-pub(crate) fn read(file: &str) -> Option<String> {
+pub fn read(file: &str) -> Option<String> {
     let p = Path::new(file);
     if !p.is_file() {
         return None;

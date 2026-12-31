@@ -320,7 +320,7 @@ const ASK_ROW_FILERS: [&str; 3] = ["auto:adopt", "auto:validate", "auto:epics"];
 /// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
 /// unless it is one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
 /// not a stale `ask:` tag). The one home of that rule, which dispatch's row_home reads too.
-pub(crate) fn files_row_kind(from: &str, asked: bool) -> bool {
+pub fn files_row_kind(from: &str, asked: bool) -> bool {
     !from.starts_with("auto:") || (asked && ASK_ROW_FILERS.contains(&from))
 }
 

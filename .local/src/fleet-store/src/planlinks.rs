@@ -105,7 +105,7 @@ pub fn store() -> String {
 
 /// The approved-plan ledger, every approval on it: a plan counts until its phases close or drop, at
 /// any age (a 30-day window hid 99 unfinished plans, ar-12392).
-pub(crate) fn approvals() -> Ledger {
+pub fn approvals() -> Ledger {
     Ledger {
         file: fleet_base::env_set("PLAN_LEDGER")
             .unwrap_or_else(|| format!("{}/approved.jsonl", store())),

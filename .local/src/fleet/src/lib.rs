@@ -214,6 +214,7 @@ pub mod front {
         std::process::exit(run(&args))
     }
 
+    #[cfg(feature = "front")]
     use fleet_base::Verb;
 
     /// What a native verb returns for arguments the bash entry still answers: the call goes on to it.
