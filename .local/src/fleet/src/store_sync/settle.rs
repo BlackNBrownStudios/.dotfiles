@@ -461,36 +461,19 @@ fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-    use std::process::Command;
+    use agent_core::git_fixture::{command, git};
+    use fleet_base::test_util::Scratch;
 
-    struct Repo(PathBuf);
-
-    impl Drop for Repo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    struct Repo(Scratch);
 
     impl Repo {
         fn new(tag: &str) -> Repo {
-            let d = std::env::temp_dir().join(format!("settle-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&d);
-            std::fs::create_dir_all(&d).unwrap();
-            let r = Repo(d);
+            let r = Repo(Scratch::new(&format!("settle-{tag}")));
             r.git(&["init", "-q", "-b", "master"]);
-            r.git(&["config", "user.email", "t@t"]);
-            r.git(&["config", "user.name", "t"]);
             r
         }
         fn git(&self, a: &[&str]) -> String {
-            let o = fleet_base::output(Command::new("git").arg("-C").arg(&self.0).args(a)).unwrap();
-            assert!(
-                o.status.success(),
-                "git {a:?}: {}",
-                String::from_utf8_lossy(&o.stderr)
-            );
-            String::from_utf8_lossy(&o.stdout).trim().to_string()
+            git(&*self.0, a)
         }
         fn write(&self, p: &str, s: &str) {
             let f = self.0.join(p);
@@ -508,7 +491,7 @@ mod tests {
         }
         fn ctx(&self) -> Ctx {
             Ctx {
-                store: self.0.clone(),
+                store: self.0.to_path_buf(),
                 sync_dir: self.0.join(".git/sync"),
                 host: "t".into(),
                 name: "agent".into(),
@@ -516,15 +499,15 @@ mod tests {
         }
         /// merge-tree of HEAD and `rf`, as the engine runs it.
         fn merge_tree(&self, rf: &str) -> String {
-            let o = fleet_base::output(Command::new("git").arg("-C").arg(&self.0).args([
+            let a = [
                 "merge-tree",
                 "--write-tree",
                 "--name-only",
                 "--no-messages",
                 "HEAD",
                 rf,
-            ]))
-            .unwrap();
+            ];
+            let o = command(&*self.0, &a).output().unwrap();
             String::from_utf8_lossy(&o.stdout).into_owned()
         }
     }

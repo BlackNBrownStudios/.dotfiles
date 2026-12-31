@@ -10,7 +10,7 @@ use super::feed::args;
 use super::Ctx;
 use crate::queue::planfollow::{follow, store_plans, Rows};
 use fleet_base::ere::Ere;
-use fleet_base::json::Value;
+use fleet_base::json::{text_at, Value};
 
 /// The verbs this module answers, `None` for any other.
 pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
@@ -304,15 +304,6 @@ fn active(aq: &Path) -> Option<Vec<Value>> {
         .filter(|v| v.iter().all(|i| matches!(i, Value::Obj(_))))
 }
 
-/// The text of a key as jq's `.k // ""` interpolates it.
-fn text_of(v: Option<&Value>) -> String {
-    match v {
-        None | Some(Value::Null | Value::Bool(false)) => String::new(),
-        Some(Value::Str(s)) => s.clone(),
-        Some(o) => o.to_json(),
-    }
-}
-
 /// The lowercased words of three or more letters and digits, sorted and unique.
 fn words_of(s: &str) -> Vec<String> {
     let mut w = Ere::new("[a-z0-9]{3,}").each(&s.to_ascii_lowercase());
@@ -330,21 +321,21 @@ fn followers<'a>(items: &'a [Value], r: &Moved) -> Vec<&'a str> {
     items
         .iter()
         .filter(|i| {
-            let on = match text_of(i.get("row")) {
+            let on = match text_at(i, "row") {
                 r if r.is_empty() && !matches!(i.get("row"), Some(Value::Str(_))) => {
-                    text_of(i.get("from"))
+                    text_at(i, "from")
                 }
                 r => r,
             };
             let on = on.strip_prefix("board:").unwrap_or(&on);
             // jq splits an empty task into no lines, so its first line interpolates as "null".
-            let task = text_of(i.get("task"));
+            let task = text_at(i, "task");
             let first = if task.is_empty() {
                 "null"
             } else {
                 task.split('\n').next().unwrap_or("")
             };
-            let w = words_of(&format!("{} {first}", text_of(i.get("title"))));
+            let w = words_of(&format!("{} {first}", text_at(i, "title")));
             on.to_ascii_lowercase() == row && shared(&w, &o) > shared(&w, &t)
         })
         .filter_map(|i| i.get("slug")?.as_str())
@@ -355,11 +346,11 @@ fn followers<'a>(items: &'a [Value], r: &Moved) -> Vec<&'a str> {
 /// ar-10810). Nothing on the item says which host's row it meant, and both rows exist, so the choice is said,
 /// never guessed.
 fn waits_on(ctx: &Ctx, r: &Moved, items: &[Value]) {
-    let slug = |i: &Value| text_of(i.get("slug"));
+    let slug = |i: &Value| text_at(i, "slug");
     if items.iter().any(|i| slug(i) == r.old) {
         return;
     }
-    let after = |i: &&Value| text_of(i.get("after")).split(' ').any(|w| w == r.old);
+    let after = |i: &&Value| text_at(i, "after").split(' ').any(|w| w == r.old);
     let w: Vec<String> = items.iter().filter(after).map(slug).collect();
     if !w.is_empty() {
         let (p, x, y, w) = (&r.proj, &r.old, &r.new, w.join(" "));
