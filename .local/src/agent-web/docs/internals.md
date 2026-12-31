@@ -48,7 +48,7 @@ Assets are linked as `?v=<hash of every asset>` and cached `immutable`; the page
 
 ## Server reads
 
-Every slow source (agent-queue, fleet-bench, Prometheus, `notes board`, the session gather) goes through `src/cache.rs`, so a request is answered from memory. A kept read goes stale on its TTL or on one of its event kinds; a stale read is answered at once and one refresh runs behind it, after which the server sends `{"kind":"ready","of":"<cache>"}` and the open tab reads again. A write through this server outdates the caches it changes (`main.rs` `wrote`), so no read waits on a write. File events arrive once per burst (`watcher.rs` `Burst`).
+Every slow source (agent-queue, fleet-bench, Prometheus, the board feed, the session gather) goes through `src/cache.rs`, so a request is answered from memory. A kept read goes stale on its TTL or on one of its event kinds; a stale read is answered at once and one refresh runs behind it, after which the server sends `{"kind":"ready","of":"<cache>"}` and the open tab reads again. A write through this server outdates the caches it changes (`main.rs` `wrote`), so no read waits on a write. File events arrive once per burst (`watcher.rs` `Burst`).
 
 - Not kept, on purpose: `/api/focus` and `/api/outbox` are an editor's base hash, and a stale copy would merge back as a deletion.
 - Kept across restarts: the caches `warm.rs` `kept` lists write `~/.cache/agent-web/kept/<cache>.json` and load it at start (`src/cache/kept.rs`: `RESTART_GAP`, `LOADED_FOR`, `MAX_AGE`). A file that does not read back as this build's type is deleted. A type is listed only when it reads back the same (hub-core `assert_reads_back`).

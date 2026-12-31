@@ -59,7 +59,7 @@ cargo build --release      # the dotfiles installer does this (build_local_rust_
 systemctl --user enable --now agent-web   # unit lives in the private overlay
 ```
 
-It runs on the fleet lease holder (`fleet-lease holder`), not on every machine. `AGENT_WEB_ADDR` sets the listen address (default `0.0.0.0:8790`); the cluster ingress in front of it is home-config `apps/agents`. A stop (SIGTERM) answers requests in flight for up to 30 s. The journal gets one `agent-web: <METHOD> <path> ua=...` line per request that failed, took over 2 s (`slow`), or was dropped before it answered.
+It runs only on the fleet lease holder (`fleet-lease holder`). `AGENT_WEB_ADDR` sets the listen address (default `0.0.0.0:8790`); the cluster ingress in front of it is home-config `apps/agents`. A stop (SIGTERM) answers requests in flight for up to 30 s. The journal gets one `agent-web: <METHOD> <path> ua=...` line per request that failed, took over 2 s (`slow`), or was dropped before it answered.
 
 After a rebuild, `dotfiles-autopull` runs `agent-web-deploy-check`, which times every tab against `deploy-check.conf`; the hourly watch `agent-web-seat` does the same between deploys and trips on a web command whose audit outcome is not ok.
 
@@ -114,7 +114,7 @@ Add `select(.at > now - 30*86400) |` before the `[` for the last 30 days. There 
 | Sign-in fails at Forgejo with a redirect-URI error | Add `https://<front host>/oauth/callback` to the Forgejo OAuth app. With no list read yet, the base host signs in alone: fix the list read (`could not read the site list`) |
 | `This browser did not keep this site's sign-in cookie` | Allow cookies for the host and serve it over https (`__Host-`) |
 | `That sign-in link was used or has expired` | Open the host again: the front mints a new code |
-| Sign-in lands on Home, not the page you came from | The link had no `?next=`, `auth::next_path` refused it, or the next cookie expired before Forgejo returned |
+| Sign-in lands on Home instead of the page you came from | The link had no `?next=`, `auth::next_path` refused it, or the next cookie expired before Forgejo returned |
 | The sign-in page has no key form | `login.key` is missing or under 32 characters: mint it as in the Auth table |
 | Wave dispatch stops on a changed task | Read the error, refresh the Board, clear the selection and select the remaining open tasks again |
 | A tab says `agent-web did not answer /api/...` | `journalctl --user -u agent-web -n 200 \| grep 'agent-web: '`: `dropped before it answered` is a cut request, `failed` carries the error, `slow` the time; no line means it never arrived (home-config `apps/agents` ingress logs) |
