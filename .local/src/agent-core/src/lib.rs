@@ -21,6 +21,7 @@ pub mod board_count;
 pub mod board_feed;
 pub mod caller;
 pub mod capabilities;
+pub mod ci;
 #[cfg(feature = "cli")]
 pub mod cli;
 pub mod cmd;
