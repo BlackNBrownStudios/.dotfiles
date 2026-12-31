@@ -15,7 +15,7 @@ pub(crate) mod reload;
 pub(crate) mod report;
 pub(crate) mod unit;
 
-pub(crate) use crate::acct::route::digits as count;
+pub(crate) use crate::count;
 use crate::dispatch::ledgers::ledger_value;
 pub(crate) use crate::sessions::browsers::mtime;
 use agent_core::settings::{self, Paths, Settings};

@@ -130,7 +130,7 @@ pub(crate) fn first_line(s: &str, n: usize) -> String {
 
 /// A setting that must be whole digits, as bash's `[[ $v =~ ^[0-9]+$ ]]` reads it (acct::route's count).
 pub(crate) fn digits(s: &str) -> Option<u64> {
-    crate::acct::route::digits(s).and_then(|n| u64::try_from(n).ok())
+    crate::count(s).and_then(|n| u64::try_from(n).ok())
 }
 
 /// `date -d @t '+%m-%d %H:%M'`, local time.

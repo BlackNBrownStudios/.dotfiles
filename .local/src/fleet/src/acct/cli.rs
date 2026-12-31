@@ -162,6 +162,7 @@ impl Env {
             cache: cache_dir(&home),
             ttl: seconds("CLAUDE_ACCT_TTL", TTL).map_err(fail)?,
             harnesses: env_set("CLAUDE_ACCT_HARNESSES").map_or_else(
+                // set-by: the login session, per the XDG base dir spec (XDG_CONFIG_HOME)
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
                 PathBuf::from,
             ),
