@@ -26,8 +26,31 @@ LINUX_ONLY = {
     'gettid', 'memrchr', 'sendfile64', 'fopen64', 'open64', 'lseek64', 'stat64', 'fstat64', 'readdir64',
 }
 EXTERN = re.compile(r'^\s*(?:unsafe\s+)?extern\s+"C"\s*\{')
-DECL = re.compile(r'^\s*(?:pub(?:\([a-z]+\))?\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(')
-GATE = re.compile(r'#\[cfg\((?:[^\]]*\b)?target_os\s*=\s*"linux"')
+DECL = re.compile(r'(?:^|[;{\s])(?:pub(?:\([a-z]+\))?\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+GATE = re.compile(r'#\[cfg\((?!.*\bnot\()[^\]]*\btarget_os\s*=\s*"linux"')
+ATTR = re.compile(r'^\s*(?:#\[|//|$)')
+
+
+def gated(lines, at):
+    """True when an attribute directly above line `at` (attributes, comments and blanks only) gates it to Linux."""
+    k = at - 1
+    while k >= 0 and ATTR.match(lines[k]):
+        if GATE.search(lines[k]):
+            return True
+        k -= 1
+    return False
+
+
+def enclosed(lines, at):
+    """True when a block that holds line `at` (a less indented line before it, ending in `{`) is gated to Linux."""
+    indent = len(lines[at]) - len(lines[at].lstrip())
+    for k in range(at - 1, -1, -1):
+        cur = len(lines[k]) - len(lines[k].lstrip())
+        if lines[k].strip() and not ATTR.match(lines[k]) and cur < indent:
+            if lines[k].rstrip().endswith('{') and gated(lines, k):
+                return True
+            indent = cur
+    return False
 
 
 def offenders(text):
@@ -39,17 +62,20 @@ def offenders(text):
         if not EXTERN.match(lines[i]):
             i += 1
             continue
-        block_gated = any(GATE.search(l) for l in lines[max(0, i - 3):i])
+        block_gated = gated(lines, i) or enclosed(lines, i)
         depth = lines[i].count('{') - lines[i].count('}')
-        j = i + 1
-        while j < len(lines) and depth > 0:
-            m = DECL.match(lines[j])
-            if m and m.group(1) in LINUX_ONLY and not block_gated:
-                if not any(GATE.search(l) for l in lines[max(0, j - 3):j]):
+        j = i
+        while j < len(lines):
+            line = lines[j] if j > i else lines[j].split('{', 1)[1]
+            for m in DECL.finditer(line):
+                if m.group(1) in LINUX_ONLY and not block_gated and not gated(lines, j):
                     out.append((j + 1, m.group(1)))
-            depth += lines[j].count('{') - lines[j].count('}')
+            if j > i:
+                depth += lines[j].count('{') - lines[j].count('}')
+            if depth <= 0:
+                break
             j += 1
-        i = j
+        i = j + 1
     return out
 
 
@@ -57,8 +83,11 @@ def negative_control():
     bad = 'extern "C" {\n    fn memfd_create(name: *const c_char, flags: u32) -> i32;\n}\n'
     gated = 'extern "C" {\n    #[cfg(target_os = "linux")]\n    fn memfd_create(name: *const c_char, flags: u32) -> i32;\n}\n'
     block = '#[cfg(target_os = "linux")]\nextern "C" {\n    fn inotify_init1(flags: i32) -> i32;\n}\n'
+    neg = '#[cfg(not(target_os = "linux"))]\nextern "C" {\n    fn memfd_create(n: i32) -> i32;\n}\n'
+    neighbour = 'extern "C" {\n    #[cfg(target_os = "linux")]\n    fn inotify_init1(f: i32) -> i32;\n    fn memfd_create(n: i32) -> i32;\n}\n'
+    oneline = 'extern "C" { fn memfd_create(n: i32) -> i32; }\n'
     other = 'extern "C" {\n    fn dup2(from: i32, to: i32) -> i32;\n}\n'
-    ok = (bool(offenders(bad)) and not offenders(gated) and not offenders(block) and not offenders(other))
+    ok = (all(offenders(t) for t in (bad, neg, neighbour, oneline)) and not offenders(gated) and not offenders(block) and not offenders(other))
     if not ok:
         print('lint-native-symbols self-test: the planted ungated symbol passed, or a gated one failed', file=sys.stderr)
     return 0 if ok else 1
