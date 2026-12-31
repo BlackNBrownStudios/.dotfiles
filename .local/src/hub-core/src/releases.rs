@@ -1044,37 +1044,13 @@ fn app(
     stage: Option<&StageFacts>,
     since: i64,
 ) -> App {
-    channels.sort_by(|a, b| {
-        let key = |r: &Release| (r.unread(), r.level, rank(&r.status));
-        (env_rank(&a.channel), key(a), &a.id).cmp(&(env_rank(&b.channel), key(b), &b.id))
-    });
-    let head = channels::headline(&channels);
-    let live_text = channels::live_text(&channels, head);
-    let lead_env = head
-        .or(channels.first())
-        .map(|r| r.channel.clone())
-        .unwrap_or_default();
-    // The headline env leads; the rest keep env order behind it.
-    channels.sort_by_key(|r| r.channel != lead_env);
-    let lead = channels.iter().filter(|r| r.channel == lead_env).count();
+    let (live_text, lead) = channels::order(&mut channels);
     let read: Vec<&Release> = channels.iter().filter(|r| !r.unread()).collect();
     let (status, level) = channels::status_of(&read, &channels);
     let unread = channels.len() - read.len();
-    let last = channels
-        .iter()
-        .filter(|r| r.deploys.error.is_none())
-        .filter_map(|r| r.deploys.last.as_ref().map(|d| (d.at, r)))
-        .max_by_key(|(at, _)| *at)
-        .map(|(_, r)| r);
-    // The sort keeps an env's channels together, so each run of one env is one entry.
+    let last = channels::last_deployed(&channels);
     let history = history(project, graph, line, &channels);
-    let others: Vec<String> = channels[lead..]
-        .chunk_by(|a, b| a.channel == b.channel)
-        .map(|env| {
-            let words = counts(env.iter().map(|x| x.status.as_str()));
-            format!("{} {words}", env[0].channel)
-        })
-        .collect();
+    let others = channels::others_text(&channels[lead..]);
     let (stage, stage_text, stage_level) = staged(stage);
     let coverage = Coverage::of(&channels, &history, since);
     let undeployed = channels::undeployed_text(&channels);
@@ -1092,7 +1068,7 @@ fn app(
         unread,
         last_deploy_text: last.map_or(Shown::note(no_deploy), |r| r.last_deploy_text.clone()),
         deploy_level: last.map_or(Level::Ok, |r| r.deploy_level),
-        others_text: Shown::note(&others.join("; ")),
+        others_text: Shown::note(&others),
         lead,
         released_text: released_text(kind, &history, &[], no_release, &waiting_text),
         waiting_text: Shown::note(&waiting_text),
