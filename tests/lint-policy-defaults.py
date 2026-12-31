@@ -67,7 +67,7 @@ import re
 import subprocess
 import sys
 
-from ratchet_git import ratchet_git
+from ratchet_git import ratchet_git, renamed_since
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
 from rust_tests import heads_test_module  # noqa: E402
@@ -324,22 +324,12 @@ def head_texts(root, files, whole):
         yield path, rel, text
 
 
-def renames(root, base):
-    """{old path: new path} for each file git pairs as renamed between BASE and the work tree."""
-    out = {}
-    for line in ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-status", "-M", base).splitlines():
-        status, *paths = line.split("\t")
-        if status.startswith("R") and len(paths) == 2:
-            out[paths[0]] = paths[1]
-    return out
-
-
 def base_texts(root, base, head):
     """(path, rel, text) for each file to scan at BASE: one changed since BASE read at BASE, the rest as
     the work tree has them (unchanged, they read the same), so only the changed files cost a git call. A file
     renamed since BASE is counted under its new path, so a move (a module to another crate) adds no default."""
     changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base).splitlines())
-    moved = renames(root, base)
+    moved = renamed_since(root, base)
     now = {path: (rel, text) for path, rel, text in head}
     for entry in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", base, "--", *SCOPE).splitlines():
         meta, path = entry.split("\t", 1)
