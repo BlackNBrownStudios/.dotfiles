@@ -14,13 +14,19 @@ const SEQUENCE_PHRASE: &str = "each phase lands before the next";
 /// design the plan turned down, so its words never declare the order (planning.md, "Rejected").
 pub fn declares_sequence(text: &str) -> bool {
     let approach = chosen(&rules::section(text, "Approach").to_ascii_lowercase());
-    approach.split(['.', ';', ':']).any(|s| {
-        // Only a negation before the phrase turns it: "..., not in parallel" still chains.
-        s.find(SEQUENCE_PHRASE).is_some_and(|i| {
-            let head = &s[..i];
-            !head.contains(" not ") && !head.contains("n't")
-        })
-    })
+    approach
+        .split(['.', ';', ':'])
+        .any(|s| s.find(SEQUENCE_PHRASE).is_some_and(|i| !negated(&s[..i])))
+}
+
+/// Whether a negation governs the phrase that follows `head`: one in the phrase's own comma clause
+/// ("we do not require that each phase ..."), not one in an earlier clause ("Do not batch the work,
+/// each phase ...") or after the phrase ("..., not in parallel").
+fn negated(head: &str) -> bool {
+    let clause = head.rsplit(',').next().unwrap_or(head);
+    clause
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+        .any(|w| matches!(w, "not" | "never" | "no" | "nor") || w.ends_with("n't"))
 }
 
 /// A lowercased Approach without its `Rejected:` values, cut by position as planrules::labelled
@@ -31,7 +37,8 @@ fn chosen(approach: &str) -> String {
     let mut bare = false;
     for l in approach.lines() {
         let t = l.trim_start();
-        if bare && t.starts_with(['-', '*', '+']) {
+        // A blank line keeps a bare label open, as planrules::labelled reads it.
+        if bare && (t.is_empty() || t.starts_with(['-', '*', '+'])) {
             continue;
         }
         bare = false;
@@ -208,5 +215,28 @@ mod tests {
         ));
         let chosen = "# P\n## Approach\nEach phase lands before the next. Rejected: parallel phases, which race.\n## Phases\n- [ ] P1 a\n";
         assert!(declares_sequence(chosen));
+    }
+
+    #[test]
+    fn a_blank_line_under_a_bare_rejected_label_keeps_its_bullets_rejected() {
+        let p = "# P\n## Approach\nRun phases in parallel.\n**Rejected:**\n\n- each phase lands before the next one starts, which idles them.\n## Phases\n- [ ] P1 a\n";
+        assert!(!declares_sequence(p));
+    }
+
+    #[test]
+    fn only_a_negation_in_the_phrases_own_clause_turns_it() {
+        let a = |s: &str| format!("# P\n## Approach\n{s}\n## Phases\n- [ ] P1 a\n");
+        assert!(declares_sequence(&a(
+            "Do not batch the work, each phase lands before the next one starts."
+        )));
+        assert!(declares_sequence(&a(
+            "Don't rush, each phase lands before the next."
+        )));
+        assert!(!declares_sequence(&a(
+            "We do not require that each phase lands before the next."
+        )));
+        assert!(!declares_sequence(&a(
+            "It isn't needed that each phase lands before the next."
+        )));
     }
 }
