@@ -8,9 +8,9 @@
 //! The verdict vocabulary and its classes stay as lines in agent-proof.sh, read here through
 //! [`agent_core::verdicts`].
 
-use crate::ere::Ere;
 use crate::text::cat;
 use agent_core::verdicts::{is_bad as bad, is_verdict};
+use fleet_base::ere::Ere;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -97,7 +97,7 @@ impl Watch {
             .map(|f| format!("{}={}\n", f.as_ref().display(), stamp(f.as_ref())))
             .collect();
         Watch {
-            t0: crate::clock::now().to_string(),
+            t0: fleet_base::clock::now().to_string(),
             pre,
         }
     }
@@ -260,7 +260,7 @@ pub fn report(env: &Env, name: &str, verdict: &str, detail: &str, whys: &[String
     hold_write(env, name, &dir, verdict, &why);
     let line = format!(
         "[{}] outcome={verdict} {detail}\n",
-        crate::clock::local_is(crate::clock::now())
+        fleet_base::clock::local_is(fleet_base::clock::now())
     );
     let _ = fs::OpenOptions::new()
         .create(true)
@@ -277,16 +277,17 @@ pub fn report(env: &Env, name: &str, verdict: &str, detail: &str, whys: &[String
 fn streak_write(env: &Env, name: &str, dir: &Path, verdict: &str) {
     if bad(verdict) {
         let given = &env.bad_streak;
-        let streak = if !given.starts_with('0') && !given.is_empty() && crate::ere::digits(given) {
-            given.clone()
-        } else {
-            streak_carry(env, name);
-            let old = cat(dir.join("bad_streak"))
-                .filter(|s| crate::ere::digits(s))
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(0);
-            (old + 1).to_string()
-        };
+        let streak =
+            if !given.starts_with('0') && !given.is_empty() && fleet_base::ere::digits(given) {
+                given.clone()
+            } else {
+                streak_carry(env, name);
+                let old = cat(dir.join("bad_streak"))
+                    .filter(|s| fleet_base::ere::digits(s))
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                (old + 1).to_string()
+            };
         let _ = fs::write(dir.join("bad_streak"), streak);
     } else if verdict != "BLOCKED" {
         let _ = fs::remove_file(dir.join("bad_streak"));
@@ -301,7 +302,7 @@ fn hold_write(env: &Env, name: &str, dir: &Path, verdict: &str, why: &str) {
         "BLOCKED" => {
             let since = dir.join("held_since");
             if fs::metadata(&since).map(|m| m.len()).unwrap_or(0) == 0 {
-                let _ = fs::write(&since, format!("{}\n", crate::clock::now()));
+                let _ = fs::write(&since, format!("{}\n", fleet_base::clock::now()));
             }
             let held = if why.is_empty() { "unrecorded" } else { why };
             let _ = fs::write(dir.join("held_why"), held);
@@ -478,7 +479,7 @@ mod tests {
         fs::write(d.join("asks/p/c.md"), "agent: nightly\nstatus: pending\n").unwrap();
         assert_eq!(w.verdict(Some(&quiet), "0", STALL_RE, &e).0, "BLOCKED");
         let old = Watch {
-            t0: (crate::clock::now() + 60).to_string(),
+            t0: (fleet_base::clock::now() + 60).to_string(),
             ..w.clone()
         };
         assert!(!old.blocked("nightly", &e.ask_root));

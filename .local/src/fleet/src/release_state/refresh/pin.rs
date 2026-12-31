@@ -3,9 +3,9 @@
 //! the commit that set it and the value before it.
 
 use super::{txt, Run};
-use crate::ere::Ere;
-use crate::json::{self, str_or_null, text, Value};
 use crate::release_state::{scope, tags};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, str_or_null, text, Value};
 
 /// `{value, source, ...}` of the target's pin; `d` is its deploys block, `tag` the project's
 /// newest release tag.

@@ -15,15 +15,15 @@ use super::closers::unstuck;
 use super::key_text;
 use super::op::{item, text_out, Ops};
 use super::sys::{self, TOOL};
-use crate::call::{need, say};
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
-use crate::json::Value;
 use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
 use agent_core::asks::root;
 use agent_core::lines::one_line;
+use fleet_base::call::{need, say};
+use fleet_base::clock;
+use fleet_base::json::Value;
 
 pub(crate) const OPS: &Ops = &[
     ("reap-stuck", &["--reason", "--title"], 2, |c| {
@@ -297,22 +297,7 @@ pub(super) fn posting() -> Post<'static> {
     use std::sync::OnceLock;
     static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
     let (root, map) = PATHS.get_or_init(|| (root(), sys::map_path()));
-    Post {
-        root,
-        map,
-        project: "",
-        profile: "",
-        kind: "",
-        options: "",
-        recommend: "",
-        why: "",
-        context: "",
-        resume: "",
-        task: "",
-        blocker: "",
-        agent: "",
-        question: "",
-    }
+    Post::to(root, map)
 }
 
 /// ask_post: the id of the ask one headless `agent-ask post` took (ask/forqueue.rs, an action included: the

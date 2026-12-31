@@ -19,8 +19,8 @@
 //! the count removes `spinning`. Always exits 0.
 
 use super::conf::Conf;
-use crate::json::{self, Value};
 use crate::shepherd::marks::{Ledger, Live};
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::io::{IsTerminal, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -64,14 +64,14 @@ pub fn main() -> i32 {
         notify,
     };
     if let Some(block) = run.check(sid, transcript, p.str_at("cwd")) {
-        crate::call::emit(block);
+        fleet_base::call::emit(block);
     }
     0
 }
 
 /// `agent-notify -p high`; false when it is not installed.
 fn notify(title: &str, body: &str) -> bool {
-    crate::status(
+    fleet_base::status(
         Command::new("agent-notify")
             .args(["-p", "high", "-t", title, body])
             .stdin(Stdio::null())

@@ -5,7 +5,7 @@
 //! runner's.
 
 use crate::calls;
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::collections::{BTreeMap, HashMap};
 
 /// The due sessions that are a runner's, and why the ledger was read in part: what it did read and the
@@ -47,7 +47,7 @@ fn named(due: &[Value], made: &[Value]) -> HashMap<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn rows(text: &str) -> Vec<Value> {
         json::slurp(text, "rows").unwrap()

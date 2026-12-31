@@ -8,7 +8,7 @@ use super::flow::{
     ROLLUP, STALE_READ, WATCH,
 };
 use crate::land::checks::TIMED_OUT;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 /// The failed checks' names (after_red_watch).
 const FAILED: &str = "--json name,bucket -q";

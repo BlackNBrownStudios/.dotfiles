@@ -7,10 +7,10 @@
 //! Delivery).
 
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
-use crate::clock::{iso_epoch, local_iso};
 use crate::store::set::{self, locked, pair, Pair};
 use crate::store::text::oneline;
 use agent_core::asks::{find, Ask};
+use fleet_base::clock::{iso_epoch, local_iso};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -398,7 +398,7 @@ pub fn defer_delivery(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::fs;
 
     const NOW: i64 = 1_733_605_205;
@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn cancel_pending_closes_a_pending_ask_and_never_an_answered_one() {
-        let s = crate::test_util::Scratch::new("cancel-pending");
+        let s = fleet_base::test_util::Scratch::new("cancel-pending");
         let (root, f) = ask(&s, "id: A1\nstatus: pending\n");
         let why = ["moot".to_string()];
         assert_eq!(

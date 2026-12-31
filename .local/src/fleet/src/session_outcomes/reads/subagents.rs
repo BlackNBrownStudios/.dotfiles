@@ -2,8 +2,8 @@
 //! `fleet-bench models --by role` counts a run under its agent type with no session logging it.
 
 use super::walk;
-use crate::json::{self, Value};
-use crate::jsonl;
+use fleet_base::json::{self, Value};
+use fleet_base::jsonl;
 use std::io::ErrorKind;
 use std::ops::ControlFlow;
 use std::path::Path;

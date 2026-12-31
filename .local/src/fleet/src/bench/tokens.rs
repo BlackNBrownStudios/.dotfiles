@@ -4,7 +4,7 @@
 use super::kpi::{ratio, tot};
 use super::kpi_why::{read, Reads};
 use super::vals::{add, items};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 fn is_day_file(n: &str) -> bool {
@@ -161,7 +161,7 @@ pub(super) fn sessions(tw: &[&Value]) -> Reads {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_day_that_does_not_read_is_marked_and_every_other_day_is_cut_to_its_inputs() {

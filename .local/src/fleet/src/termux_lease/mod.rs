@@ -12,7 +12,8 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{output, rc_of, var, var_or};
+use crate::{rc_of, var_or};
+use fleet_base::{output, var};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -241,7 +242,7 @@ fn nothing(out: &mut dyn Write) -> i32 {
 /// `termux-lease install`: the Termux:Widget shortcuts lease-status and lease-pin, each running this binary, so
 /// a `termux-bins` fetch updates what they do; then the hosts they will ask.
 fn install(out: &mut dyn Write) -> i32 {
-    let exe = match crate::front::own_exe() {
+    let exe = match fleet_base::checkout::own_exe() {
         Ok(p) => p,
         Err(e) => return fail(&format!("cannot find this binary: {e}")),
     };

@@ -2,7 +2,7 @@
 //! writers waiting untriaged in its inbox. A row id's state is read through the dup-closed rows it was
 //! folded into (rows_state). Pure over the parsed JSON; only `read` runs `notes`.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::process::{Command, Stdio};
 
@@ -163,7 +163,7 @@ pub fn read_with(notes: &str, profile: &str, ids: &[String], flags: &[&str]) -> 
     for id in ids {
         cmd.args(["--id", id]);
     }
-    let out = crate::output(cmd.stdin(Stdio::null()).stderr(Stdio::null())).ok()?;
+    let out = fleet_base::output(cmd.stdin(Stdio::null()).stderr(Stdio::null())).ok()?;
     if !out.status.success() || out.stdout.is_empty() {
         return None;
     }
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn rows_state_keeps_the_open_rows_it_read_through_a_fold() {
         use crate::queue::writers::fixture::script;
-        let s = crate::test_util::Scratch::new("rows-state");
+        let s = fleet_base::test_util::Scratch::new("rows-state");
         let notes = script(
             &s.0.join("notes"),
             r#"case "$*" in

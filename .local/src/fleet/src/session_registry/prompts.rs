@@ -3,7 +3,7 @@
 
 use super::reg;
 use super::Env;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::io::IsTerminal;
 use std::process::{Command, Stdio};
 
@@ -125,8 +125,8 @@ fn rows(text: &str, harness: &[String]) -> Vec<Prompt> {
             let p = typed(&v, harness)?;
             let ts = v.str_at("timestamp");
             let head = ts.get(..19).unwrap_or(ts);
-            let when =
-                crate::clock::iso_epoch(&format!("{head}Z")).map(crate::clock::local_md_hm)?;
+            let when = fleet_base::clock::iso_epoch(&format!("{head}Z"))
+                .map(fleet_base::clock::local_md_hm)?;
             Some(Prompt {
                 utc: head.replacen('T', " ", 1),
                 row: format!("{when}  {}", reg::chars(&collapse(&p), 160)),
@@ -204,7 +204,7 @@ pub(crate) fn prompts(env: &Env, args: &[String]) -> i32 {
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::null());
-    if let Ok(mut child) = crate::spawn(&mut cmd) {
+    if let Ok(mut child) = fleet_base::spawn(&mut cmd) {
         if let Some(mut stdin) = child.stdin.take() {
             std::thread::spawn(move || {
                 let _ = std::io::Write::write_all(&mut stdin, body.as_bytes());
@@ -225,7 +225,7 @@ pub(crate) fn read(id: &str, utc: &str) -> i32 {
         id,
         utc,
     ]);
-    crate::status(&mut cmd).map_or(1, crate::rc_of)
+    fleet_base::status(&mut cmd).map_or(1, crate::rc_of)
 }
 
 /// `_jump <id> <utc> <needle>`: for a session open in a pane of this tmux server, go to the pane,

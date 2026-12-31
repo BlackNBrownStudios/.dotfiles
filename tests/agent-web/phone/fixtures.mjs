@@ -525,24 +525,38 @@ const MACH_PAGE_COLS = ["machine", "state", "booked", "cpu", "6h", "load", "mem"
 const QUEUED_PAGE_COLS = ["job", "pool", "ref", "n", "wait", "needs", "can", "starts"];
 const CI_MACH_COLS = ["machine", "state", "units", "taken", "real", "mem", "jobs", "running"];
 const RUN_PAGE_COLS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"];
-const POOL_PAGE_COLS = ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"];
+const POOL_PAGE_COLS = ["pool", "state", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"];
+// Space's keys are hub_core::workload::HostSpace's COLUMNS; a class slot no class fills (c3 on) is not drawn.
+const SPACE_KEYS = ["machine", "state", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
+const SPACE_DRAWN = ["machine", "state", "cores", "free", "runaway", "c1", "c2", "other", "mem", "disk"];
+const named = (cols, keys) => cols.map((c) => (keys.includes(c.key) ? { ...c, named: true } : c));
+// A table with no view's phone roles (hub_core::view::Col::role), a glance fact worded by its header.
+const TAKEN_COLS = [["kind", "taken by"], ["pods", "pods"], ["each", "each"], ["units", "units"], ["share", "share"]];
 const ptile = (label, value, hue) => ({ label: shown("name", label), value: shown("figure", value), hue, sub: [] });
 infra.page = [
   { id: "machines", parts: [
     { kind: "tiles", tiles: [ptile("machines up", "2 of 2", "ok"), ptile("CI jobs", "73 running", "plain")] },
+    { kind: "table", pre: "sp", id: "infra-sp", hint: "search, or state:runaway", head: { name: shown("title", "Space"), count: "2", tone: "plain" },
+      view: table(2, SPACE_KEYS, ["all", "runaway", "no split"]), cols: named(vcols(SPACE_DRAWN, ["cores", "free", "c1", "c2", "other", "mem", "disk"]), ["free"]),
+      rows: [["workstation", { v: "runaway", tone: "warn" }, "24", "6.5", { v: "hub tmux 4.5c", tone: "warn" }, "9.0", "4.2", "0.3", "40/64G", "120/500G"], ["asus-laptop", "ok", "16", "13.5", "-", "1.2", "0.8", "0.5", "8.8/16G", "200/500G"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, ...r.slice(1)])) },
     { kind: "table", pre: "m", id: "infra-m", hint: "search machines", head: { name: shown("title", "Machines"), count: "2", tone: "plain" },
       view: table(2, MACH_PAGE_COLS, ["all", "busy", "down"]), cols: vcols(MACH_PAGE_COLS, ["load", "temp"]),
       rows: ["workstation", "asus-laptop"].map((h, i) => vrow([{ v: h, href: `#infra/machines/${h}` }, { v: "up", tone: "ok" }, `${2 - i} of 4`, { v: `${70 - i * 50}%`, meter: { frac: 0.7 - i / 2 } }, "55%", "12", "50%", "71C", "40 of 500G", i ? "-" : "[unity] game-core-playground", "-", "3d"])) },
   ] },
   { id: "pools", parts: [
     { kind: "table", pre: "p", id: "infra-p", hint: "search job kinds", head: { name: shown("title", "Job kinds"), count: "2", tone: "plain" },
-      view: table(2, POOL_PAGE_COLS), cols: vcols(POOL_PAGE_COLS, ["running", "waiting", "done_1h", "done_5h", "done"]),
-      rows: [["unity", "3", "3", "2h28m", "2", "9", "72", "21m", "24%", "workstation 2"], ["default", "1", "0", "-", "4", "11", "40", "2m", "80%", "asus-laptop 1"]].map((r) => vrow([{ v: r[0], href: `#infra/pools/${r[0]}` }, ...r.slice(1)])) },
+      view: table(2, POOL_PAGE_COLS), cols: named(vcols(POOL_PAGE_COLS, ["running", "waiting", "done_1h", "done_5h", "done"]), ["waiting"]),
+      rows: [["unity", { v: "waiting", tone: "warn" }, "3", "3", "2h28m", "2", "9", "72", "21m", "24%", "workstation 2"], ["default", "running", "1", "0", "-", "4", "11", "40", "2m", "80%", "asus-laptop 1"]].map((r) => vrow([{ v: r[0], href: `#infra/pools/${r[0]}` }, ...r.slice(1)])) },
   ] },
   { id: "ci", head: { name: shown("title", "CI runners"), tone: "warn", says: infra.ci.glance.head }, parts: [
     { kind: "tiles", tiles: [fig("failed 24h", "4", "warn", "", "#infra/runs?bs=red"), fig("CI pool", "48", "", "units, 1 per CI core"), fig("taken", "28.0", "", "58%"), fig("free", "20.0", "", "42%"), fig("real use", "21.6", "", "45%")] },
-    { kind: "table", pre: "", id: "", head: { name: shown("title", "CI machines"), count: "2", tone: "plain" },
-      cols: vcols(CI_MACH_COLS, ["units", "taken", "real", "mem", "jobs"]), rows: [["workstation", "up", "32", "24 75%", "70%", "40G", "3", "[unity] game-core-playground x3"], ["asus-laptop", "up", "16", "4 25%", "20%", "8G", "1", "[light] platform"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, { v: r[1], tone: "ok" }, ...r.slice(2)])) },
+    { kind: "table", pre: "", id: "infra-pool", hint: "",
+      cols: named(TAKEN_COLS.map(([key, name], i) => ({ key, name, ...(i ? { num: true } : {}) })), ["pods", "units", "share"]),
+      rows: [["arc-unity-test", "3", "6.25", "18.8", 0.39], ["arc-repo-dotfiles", "4", "1.00", "4.0", 0.08], ["free", "", "", "20.0", 0]].map(([k, p, e, u, f]) => vrow(f
+        ? [k, p, e, u, { v: `${Math.round(f * 100)}%`, meter: { frac: f, hue: "c1" } }]
+        : [k, p, e, u, "42%"].map((v) => ({ v, tone: "dim" })))) },
+    { kind: "table", pre: "", id: "infra-cm", head: { name: shown("title", "CI machines"), count: "2", tone: "plain" },
+      cols: vcols(CI_MACH_COLS, ["units", "taken", "real", "mem", "jobs"]).map((c) => (c.key === "taken" ? { ...c, named: true } : c)), rows: [["workstation", "up", "32", "24 75%", "70%", "40G", "3", "[unity] game-core-playground x3"], ["asus-laptop", "up", "16", "4 25%", "20%", "8G", "1", "[light] platform"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, { v: r[1], tone: "ok" }, ...r.slice(2)])) },
     { kind: "fold", fold: { key: "ci-pods", hotkey: "e" }, name: shown("note", "4 jobs running, one per pod"), parts: [
       { kind: "table", pre: "r", id: "infra-r", hint: "search, or host:razer-laptop pool:unity", head: { name: shown("title", "Runners"), count: "4", tone: "plain" },
         view: table(4, RUN_PAGE_COLS), cols: vcols(RUN_PAGE_COLS, ["ran", "usual"]),
@@ -850,7 +864,7 @@ const settingsLive = {
   // hub_core::settings_view::switches: the mode and the lease, the line to Flow, the holds.
   page: [
     { id: "settings-switches", head: { name: shown("title", "Switches"), tone: "warn" }, parts: [
-      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", lead: true }, { key: "now", name: "in force", flex: 20 }],
+      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", role: "lead" }, { key: "now", name: "in force", flex: 20 }],
         rows: [vrow([{ v: "Machine mode", tone: "head" }, { v: "quiet", tone: "warn", more: [run("low load, set by hand", "dim")], ctl: { ctl: "live-mode", target: "", lead: true } }])] },
       { kind: "line", runs: [run("Set by hand: the clock wants full in the day (08:00-22:00). Auto gives it back.", "warn")] },
       { kind: "ctl", ctl: "live-lease", target: "" },
@@ -1001,7 +1015,7 @@ const tests = {
   flake,
 };
 
-// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/opening sends them by section (cards::overview).
+// Every card in hub_core::cards::ORDER, one per tab, a link as its href; /api/opening sends them by section (cards::overview).
 const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big: { role: "note", text: big }, unit, tone,
   bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label: { role: "name", text: label }, value: { role: "note", text: value }, tone: t })),
   lists: [{ head: { role: "name", text: first_head }, rows: first.map(([text, sub, t = "warn"]) => ({ text: { role: "name", text }, sub: { role: "sub", text: sub ?? "" }, tone: t, link: null })) }],
@@ -1072,8 +1086,23 @@ const vital = (question, tone, part) => ({ question: shown("title", question), t
 const vitals = { grafana: "", vitals: { head: shown("sub", "1 of 2 off target"), line: shown("note", "1 of 2 off target: Outcome"), all_ok: false, rows: [vital("Cost", "ok", "$12.54 per merged item"), vital("Outcome", "warn", "Oldest request 340h, limit 72h")] } };
 const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name), section: shown("title", "Ops"), host: `${name.toLowerCase()}.example`, url: `https://${name.toLowerCase()}.example` }));
 const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(systems.length, ["system", "section", "host"], ["all"], { section: ["Ops"] }), links: systems.map((s) => ({ system: s.url })) } };
+// Scorecard: /api/scorecard as scorecard.rs serves it, the page hub_core::scorecard::page describes. Its Bottlenecks, Queue and
+// Models are page tables with no view, so their phone roles come from hub-core (scorecard::BOTTLENECKS, QUEUE, agent_lanes::Lane).
+const scTable = (id, keys, nums, rs, named = []) => ({ kind: "table", pre: "", id, hint: "", cols: vcols(keys, nums).map((c) => (named.includes(c.key) ? { ...c, named: true } : c)), rows: rs, empty: shown("note", "none") });
+const scSection = (id, name, parts) => ({ id, head: { name: shown("title", name), count: "4", tone: "plain" }, parts });
+const scorecard = {
+  at: NOW,
+  page: [
+    scSection("bottlenecks", "Bottlenecks", [scTable("scorecard-bottlenecks", ["what", "h", "unit", "detail"], ["h"],
+      rows(4, (i) => vrow([`${pick(["CI wait", "Red reruns", "Queue wait", "Review"], i)} ${SLUGS[i]}`, `${(4.2 - i).toFixed(1)}`, pick(["runs", "items"], i), TEXT[i]])), ["h"])]),
+    scSection("queue", "Queue", [scTable("scorecard-queue", ["project", "done", "ok", "failed", "cancelled", "prs", "wait", "to_pr"], ["done", "ok", "failed", "cancelled", "prs", "wait", "to_pr"],
+      rows(4, (i) => vrow([pick(PROJECTS, i), `${20 - i}`, `${18 - i}`, `${i}`, "0", `${15 - i}`, `${3 + i}m`, `${9 + i}m`])), ["done", "failed", "wait"])]),
+    scSection("models", "Models", [scTable("scorecard-models", ["harness", "model", "items", "landed", "redo", "per_pr"], ["items", "landed", "redo", "per_pr"],
+      rows(4, (i) => vrow(["claude", `claude-opus-5-${i}`, `${30 - i}`, `${25 - i}`, `${i}`, `$${(1.5 + i).toFixed(2)}`])), ["landed"])]),
+  ],
+};
 export const FIXTURES = {
-  "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
+  "/api/scorecard": scorecard, "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
   "/api/home": home, "/api/opening?site=kblab": opening("kblab"), "/api/opening?site=agents": opening("agents"), "/api/opening?site=ops": opening("ops"), "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),

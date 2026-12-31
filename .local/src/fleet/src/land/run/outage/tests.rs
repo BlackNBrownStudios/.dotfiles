@@ -7,7 +7,7 @@ use super::super::checks::flow::OPEN_COUNT;
 use super::super::tests::{scripted, HEAD, TREE};
 use super::super::Land;
 use crate::land::gate::fail;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const TIP: &str = "git rev-parse origin/main";
 const BASE: &str = "fedcba9876543210";
