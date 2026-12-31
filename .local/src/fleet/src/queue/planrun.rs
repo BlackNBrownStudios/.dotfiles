@@ -128,6 +128,9 @@ pub(super) struct Run<'a> {
     pub filed: Vec<String>,
     pub added: Vec<String>,
     pub pend: Vec<String>,
+    /// The epic gate held the chain (exit 5) while --keep names the phase the caller builds: only that
+    /// phase is filed, so the add after the verdict finds it held and never queues it a second time (ar-12624).
+    pub epic_held: bool,
 }
 
 /// What landed a phase: a done item, or a done board row whose item here says otherwise or is gone.
@@ -218,6 +221,7 @@ impl<'a> Run<'a> {
             fresh: Vec::new(),
             filed: Vec::new(),
             added: Vec::new(),
+            epic_held: false,
             pend: Vec::new(),
         }
     }
@@ -263,7 +267,7 @@ impl<'a> Run<'a> {
         let (list, gs) = groups_of(&planf, self.settle_closed(&planf))?;
         self.settle_project()?;
         let asks = agent_core::asks::root();
-        planepic::gate(
+        let gated = planepic::gate(
             self.n,
             &planepic::Gate {
                 asks: &asks,
@@ -272,7 +276,12 @@ impl<'a> Run<'a> {
                 dry: self.a.dry,
             },
             &planf,
-        )?;
+        );
+        self.epic_held = match gated {
+            Ok(()) => false,
+            Err(admit::EX_HELD) if !self.a.keep.is_empty() && !self.a.dry => true,
+            Err(rc) => return Err(rc),
+        };
         if gs.is_empty() {
             return Err(Self::no_phases(&list, &planf));
         }
@@ -643,6 +652,11 @@ impl<'a> Run<'a> {
         v.into_iter().cloned().collect::<Vec<_>>().join(" ")
     }
 
+    /// Whether `r` holds the phase --keep names: filed running under the caller, never started.
+    fn kept(&self, r: &Row) -> bool {
+        !self.a.keep.is_empty() && word_in(&r.phases, &self.a.keep)
+    }
+
     /// The args of one phase's add, as add_plan_queue wrote them.
     fn phase_args(
         &self,
@@ -662,8 +676,7 @@ impl<'a> Run<'a> {
             }
         };
         put("--project", &self.project);
-        let running =
-            !a.keep.is_empty() && format!(" {} ", r.phases).contains(&format!(" {} ", a.keep));
+        let running = self.kept(r);
         let pwhy = plantakes::phase_why(pprio, &a.priority, &a.why);
         put("--priority", pprio);
         put("--why", &pwhy);
@@ -700,8 +713,15 @@ impl<'a> Run<'a> {
         let pepic = planfile::epic(self.n, &self.planf).unwrap_or_default();
         let heading = plans::heading(&plans::read(&self.planf).unwrap_or_default());
         let rows = self.rows.clone();
-        for r in &rows {
+        for r in rows.iter().filter(|r| !self.epic_held || self.kept(r)) {
             self.queue_row(r, &mut t, &pepic, heading.as_deref())?;
+        }
+        if self.epic_held {
+            eprintln!(
+                "agent-queue: phase {} is kept on this session; the rest of {} waits on its epic: new verdict",
+                self.a.keep, self.planf
+            );
+            return Err(admit::EX_HELD);
         }
         self.raise_rows();
         if t.skipped >= t.total {
@@ -892,14 +912,7 @@ impl<'a> Run<'a> {
         let rc = add::add_with(args, self.s, phase, self.aq_by.to_string());
         Self::clear_phase_env();
         let said = addrun::take_held().unwrap_or_default();
-        let ok = format!(" {ph} ").contains(&format!(
-            " {} ",
-            if self.a.keep.is_empty() {
-                "x"
-            } else {
-                &self.a.keep
-            }
-        ));
+        let ok = self.kept(r);
         let head = format!("queued {} of {} items from {planf}", t.n, t.total);
         if rc == 0 {
             if !ok {
