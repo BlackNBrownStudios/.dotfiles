@@ -48,7 +48,7 @@
     "reviews": {"writer": ".local/bin/review-findings", "holds": "the code-review findings log"},
     "sessions": {"writers": [".local/src/fleet/src/wind_down/mod.rs", ".local/src/fleet/src/session_registry/mod.rs", ".local/src/fleet/src/usage/backfill.rs"], "holds": "the session registry and wind-down notes"},
     "settings": {"writers": [".local/src/agent-core/src/settings/write.rs", ".claude/hooks/hooklib.py"], "holds": "setting overrides, their history and the report-mode hook lines"},
-    "shepherd": {"writers": [".local/src/fleet/src/shepherd/marks.rs", ".local/src/fleet/src/shepherd/ledger.rs", ".githooks/post-checkout"], "holds": "the shepherd ledger, logs, labels and rundowns"},
+    "shepherd": {"writers": [".local/src/fleet/src/shepherd/marks.rs", ".local/src/fleet/src/shepherd/ledger.rs", ".githooks/post-checkout"], "holds": "the shepherd ledger, logs, labels, rundowns and chat answers"},
     "spin-down": {"writers": [".local/src/fleet/src/wind_down/mod.rs"], "holds": "this machine's spin-down requests, fired markers and fire.log"},
     "telemetry": {"writers": ["private:.local/bin/agentctl-worktree-gc", "private:.local/bin/agentctl-log-rotate"], "holds": "worktree-gc logs"},
     "token-usage": {"writer": ".local/src/fleet/src/usage/tokens/snapshot.rs", "holds": "nightly token-usage snapshots, one a day"},

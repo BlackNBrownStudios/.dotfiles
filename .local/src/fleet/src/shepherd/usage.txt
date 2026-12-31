@@ -91,11 +91,15 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          one `- <time>: <line>` per stdin line, so a pass logs its moves
                          in one call
   fleet-shepherd log --rundown <title> < body
-                         keep a rundown or a chat answer as its own record,
+                         keep a rundown as its own record,
                          $LEDGER/rundowns/<date>T<hhmm>Z.md, and point at it from log.md.
-                         What the human asked for in chat survives compaction and restarts,
-                         and agent-web's Shepherd tab lists these records. Each one leads with
-                         the human's open requests, read from the queue and written here so no answer can leave it out
+                         agent-web's Shepherd tab lists these records. Each one leads with
+                         the human's open requests, read from the queue and written here so no rundown can leave it out
+  fleet-shepherd log --answer <title> < body
+                         keep an answer to a chat question as its own record,
+                         $LEDGER/answers/<date>T<hhmm>Z.md, and point at it from log.md.
+                         It survives compaction and restarts, but is not a rundown: it carries
+                         no requests, is not linted as one, and does not move the requests window
 
 A pass starts with a fresh context (about 60k), where one long /loop chat re-read 100k+ on every
 tick and compacted 12 times on 2026-11-03. There is one pass window, and each pass replaces the
