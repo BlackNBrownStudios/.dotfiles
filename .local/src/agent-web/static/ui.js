@@ -130,8 +130,6 @@ function missingParams(name, params) {
   return blank.length ? `${row.label} needs ${blank.join(" and ")}.` : "";
 }
 
-// A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
-const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or

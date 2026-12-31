@@ -811,7 +811,7 @@ hold_stubs() {
   assert_output --regexp 'outcome=BLOCKED .*why: scratch: not held: .*already finished ok'
 }
 
-# --backfill (README "The brief"): the feed's unbriefed agent rows get only their missing brief keys.
+# --backfill (notes-cli docs/board.md, "The brief"): the feed's unbriefed agent rows get only their missing brief keys.
 @test "--backfill briefs only the unbriefed agent rows, writes only the missing keys, and keeps the words" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}'
   agent_sheet '- [ ] fix(ui): the menu flickers #low <!-- id:sc-1 -->\n- [ ] fix(ui): half a brief #low <!-- id:sc-2 -->\n  goal: the menu stays put\n  ctx: MenuStack.push\n- [ ] fix(ui): briefed #low <!-- id:sc-3 -->\n  goal: g\n  check: c\n- [ ] epic(ui): the ui pass <!-- id:sc-4 -->\n- [ ] feat(ui): a #plan row #low #plan <!-- id:sc-5 -->\n'

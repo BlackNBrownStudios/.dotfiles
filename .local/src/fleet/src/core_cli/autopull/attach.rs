@@ -199,7 +199,7 @@ fn dangling_front(c: &Ctx) -> Option<String> {
         .filter_map(|f| std::fs::read_to_string(f).ok())
         .collect::<Vec<_>>()
         .join("\n");
-    super::crates::crate_links_at(&c.public, rev)
+    crate::deploy::stow::crate_links_at(&c.public, rev)
         .into_iter()
         .find(|(_, t)| !t.exists() && { !failed_at(&rows, rev, &super::base(t)) })
         .map(|(name, _)| name)
