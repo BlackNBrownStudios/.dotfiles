@@ -5,7 +5,7 @@
 //! A removal counts when it came after the head reached the forge: its first check suite's createdAt (the push), else
 //! its committedDate. One removal whose merge_group runs (one per workflow) failed or timed out no job, so only
 //! cancelled ones or jobs that never got past checkout (a GitHub fetch stall, ar-12081: #7345 run 52595474957, job
-//! 162749126405), both the runner's fault, gets one more enqueue, as a PR's infra red gets one rerun per head. A read that fails holds nothing, with a line.
+//! 162749126405), both the runner's fault, and no `fast` shard `fail-fast` cut beside such a stall, gets one more enqueue, as a PR's infra red gets one rerun per head. A read that fails holds nothing, with a line.
 
 use super::{graphql_vars, lastline, merge_group_runs, pull, run_jobs};
 use crate::land::pr::Pr;
@@ -75,15 +75,25 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
 
 /// The failed or timed-out jobs of a run (`gh run view --json jobs -q .jobs`) that got past checkout, joined by
 /// ", ". A job whose first step that did not succeed is the checkout never ran the code, so it
-/// is no red of it; a failed job with no steps read stays one.
+/// is no red of it; a failed job with no steps read stays one. Beside such a job, a cancelled `fast tier (` shard
+/// counts too when the stalled job is a `fast tier (` shard: in a queue run tests.yml's `fail-fast` cut it there, so whether its code is red is unknown.
 fn code_red_jobs(jobs: &str) -> Result<String, String> {
     let Some(Value::Arr(list)) = json::parse(jobs) else {
         return Err("the jobs are not a JSON list".into());
     };
+    let failed = |j: &Value| matches!(j.at("conclusion").as_str(), Some("failure" | "timed_out"));
+    let shard = |j: &Value| {
+        j.at("name")
+            .as_str()
+            .is_some_and(|n| n.starts_with("fast tier ("))
+    };
+    let stalled = list
+        .iter()
+        .any(|j| shard(j) && failed(j) && stopped_at_checkout(j));
+    let cut_shard = |j: &Value| shard(j) && j.at("conclusion").as_str() == Some("cancelled");
     Ok(list
         .iter()
-        .filter(|j| matches!(j.at("conclusion").as_str(), Some("failure" | "timed_out")))
-        .filter(|j| !stopped_at_checkout(j))
+        .filter(|j| (failed(j) && !stopped_at_checkout(j)) || (stalled && cut_shard(j)))
         .filter_map(|j| j.at("name").as_str())
         .collect::<Vec<_>>()
         .join(", "))
@@ -153,4 +163,44 @@ fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
         .map(str::to_string)
         .collect();
     Some((pushed, reds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::code_red_jobs;
+
+    /// A job as `gh run view --json jobs` lists it: NAME, its CONCLUSION, and the first step that did not succeed.
+    fn job(name: &str, concl: &str, step: &str) -> String {
+        format!(
+            r#"{{"name":"{name}","conclusion":"{concl}","steps":[{{"name":"Set up job","conclusion":"success"}},{{"name":"{step}","conclusion":"{concl}"}}]}}"#
+        )
+    }
+
+    fn reds(jobs: &[String]) -> String {
+        code_red_jobs(&format!("[{}]", jobs.join(","))).unwrap()
+    }
+
+    #[test]
+    fn a_shard_cut_beside_a_checkout_stall_counts_as_red_since_its_code_is_unread() {
+        let stall = job(
+            "fast tier (unit 3/24)",
+            "failure",
+            "Run actions/checkout@v4",
+        );
+        let cut = job("fast tier (unit 4/24)", "cancelled", "Run the shard");
+        let lint_cut = job("lint", "cancelled", "Run lint");
+        assert_eq!(
+            reds(&[stall.clone(), cut.clone(), lint_cut.clone()]),
+            "fast tier (unit 4/24)"
+        );
+        // Negative control: with no stall, a cancelled shard is the queue's cut, not a red.
+        assert_eq!(reds(&[cut.clone(), lint_cut]), "");
+        // The stall alone never ran the code.
+        assert_eq!(reds(&[stall.clone()]), "");
+        // A stall outside the fast tier sets off no fail-fast there, so a cancelled shard beside it is the queue's cut.
+        let rust_stall = job("rust crates (tests)", "failure", "Run actions/checkout@v4");
+        assert_eq!(reds(&[rust_stall, cut.clone()]), "");
+        let red = job("fast tier (unit 5/24)", "failure", "Run the shard");
+        assert_eq!(reds(&[red, cut]), "fast tier (unit 5/24)");
+    }
 }

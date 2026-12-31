@@ -143,8 +143,6 @@ for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
 EOF
 }
 
-# The picker, its weights and its runner router grew by about 120 commits a month and a wide pull request ran 67
-# jobs. A pull request's list is written in the file, so it cannot grow with the change.
 @test "a merge queue run stops its other fast shards at the first red one, and every other run names every red" {
   run python3 -I - "$WF" <<'EOF'
 import sys, types, yaml
@@ -155,6 +153,8 @@ EOF
   assert_output "$(printf '%s\n' 'merge_group True' 'pull_request False' 'schedule False' 'workflow_dispatch False')"
 }
 
+# The picker, its weights and its runner router grew by about 120 commits a month and a wide pull request ran 67
+# jobs. A pull request's list is written in the file, so it cannot grow with the change.
 @test "a pull request runs one fixed job list: no matrix is computed, and the fast tier is three jobs" {
   run matrices "$WF" pull_request
   assert_success
