@@ -1,6 +1,5 @@
 //! Shared persistence and reads below the fleet actors.
 
-pub mod accounts;
 pub mod caller;
 pub mod drop;
 pub mod set;
