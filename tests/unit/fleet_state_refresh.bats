@@ -80,6 +80,9 @@ inline_riders() {
   local u="$REPO_ROOT/.config/systemd/user/fleet-state.service"
   grep -qx 'ExecStartPre=-/usr/bin/systemctl --user start --no-block agent-ask-due.service' "$u"
   grep -qx 'ExecStartPost=-/usr/bin/systemctl --user start --no-block hub-needs-page.service' "$u"
+  # ar-12664: the close of a finished session whose item went back to the queue follows each tick, in its own unit.
+  grep -qx 'ExecStartPost=-/usr/bin/systemctl --user start --no-block fleet-shepherd-close.service' "$u"
+  grep -qx 'ExecStart=%h/.local/bin/fleet-shepherd close' "$REPO_ROOT/.config/systemd/user/fleet-shepherd-close.service"
   grep -qx 'ExecStart=%h/.local/bin/agent-ask assume-due' "$REPO_ROOT/.config/systemd/user/agent-ask-due.service"
   grep -qx 'ExecStart=%h/.local/bin/hub needs --page' "$REPO_ROOT/.config/systemd/user/hub-needs-page.service"
   # Negative control: the 2026-12-07 unit ran both inside the timeout, and a hand-off to a unit with no

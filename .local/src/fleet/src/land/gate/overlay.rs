@@ -35,6 +35,16 @@ const QUEUED: &str = "main";
 /// The search for the open private PR whose first Item: line names the landing's item, under the owner given.
 pub type Search = Box<dyn Fn(&Ctx, &str) -> Result<Option<String>, String>>;
 
+/// Whether the PR is the public repo's, the one this gate checks.
+fn ours(c: &Ctx, conf: &Conf) -> bool {
+    c.pr_ref
+        .rsplit_once('#')
+        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
+}
+
+/// Whether the PR waits in its base's merge queue; Err is a failed read.
+pub type Queued = Box<dyn Fn(&Ctx) -> Result<bool, String>>;
+
 /// What one gate reads from where it runs: its checkout, the environment and the forge. Read once a landing
 /// (`Conf::from_env`), so a test gives each gate its own and runs them side by side.
 pub struct Conf {
@@ -51,6 +61,7 @@ pub struct Conf {
     pub fetch_timeout: String,
     pub suite_timeout: String,
     pub search: Search,
+    pub queued: Queued,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
 }
@@ -70,6 +81,7 @@ impl Conf {
             fetch_timeout: FETCH_TIMEOUT.into(),
             suite_timeout: SUITE_TIMEOUT.into(),
             search: Box::new(split::item_pr),
+            queued: Box::new(|c| crate::land::queue::in_queue(&c.pr_ref)),
             said: RefCell::default(),
         }
     }
@@ -191,6 +203,8 @@ struct Trees<'a> {
     suites: BTreeSet<String>,
     /// The command paths the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
+    /// The files and functions the landing deletes (`docs::gone`), read for docs that still name them at every pair.
+    gone: docs::Gone,
     seen: HashMap<(String, String), BTreeSet<String>>,
     /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
     base_fit: std::cell::Cell<bool>,
@@ -233,10 +247,11 @@ impl<'a> Trees<'a> {
     fn new(
         c: &'a Ctx,
         conf: &'a Conf,
-        base: &str,
         suites: BTreeSet<String>,
-        changed: Vec<String>,
+        (base, landed): (&str, &str),
     ) -> Gate<Trees<'a>> {
+        let changed = calls::changed(&conf.dir, base, landed)?;
+        let gone = docs::gone(&conf.dir, base, landed)?;
         let dir = conf.root.join(format!("overlay.{}", std::process::id()));
         sweep(&conf.root);
         if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
@@ -253,6 +268,7 @@ impl<'a> Trees<'a> {
             vendor: PathBuf::new(),
             suites,
             changed,
+            gone,
             seen: HashMap::new(),
             base_fit: std::cell::Cell::new(false),
         };
@@ -402,11 +418,9 @@ impl<'a> Trees<'a> {
             .iter()
             .flat_map(|s| self.suite(s, &rows))
             .collect();
-        reds.extend(calls::missing(
-            &self.dir.join("pub"),
-            &self.dir.join("priv"),
-            &self.changed,
-        )?);
+        let (public, private) = (self.dir.join("pub"), self.dir.join("priv"));
+        reds.extend(calls::missing(&public, &private, &self.changed)?);
+        reds.extend(docs::named(&public, &private, &self.gone, &self.changed)?);
         self.seen.insert(key, reds.clone());
         Ok(reds)
     }
@@ -739,11 +753,7 @@ pub fn gate(c: &Ctx) -> Gate {
 
 /// [`gate`] with what it reads from where it runs in CONF.
 fn checked(c: &Ctx, conf: &Conf) -> Gate {
-    if !c
-        .pr_ref
-        .rsplit_once('#')
-        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
-    {
+    if !ours(c, conf) || queued(c, conf) {
         return Ok(());
     }
     let (pr, private, at) = (&c.pr, &conf.private, conf.dir.as_str());
@@ -781,7 +791,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &c.head,
         &base,
     )?;
-    let mut t = Trees::new(c, conf, &base, suites, calls::changed(at, &base, &landed)?)?;
+    let mut t = Trees::new(c, conf, suites, (&base, &landed))?;
     // Both cores, and their downloads, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
@@ -794,7 +804,29 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         ));
         return Ok(());
     }
+    docs::public(pr, &new)?;
     private_first(&mut t, (&base, &landed), &main, &new)
+}
+
+/// Whether the PR waits in its base's merge queue, said either way it matters. A queued head passed this gate in the run
+/// that enqueued it, GitHub refuses a push to its branch, and the queue builds it merged with the base itself, so a
+/// re-run that waits on the queue is not refused on a check the queue already covers (dotfiles#7884, ar-12802). A
+/// failed read runs the gate.
+fn queued(c: &Ctx, conf: &Conf) -> bool {
+    let pr = &c.pr;
+    match (conf.queued)(c) {
+        Ok(true) => {
+            conf.say(format!("overlay: #{pr} is in the merge queue, which a run gated at this head and which builds it merged with {} itself, so it is not checked again", c.onto()));
+            true
+        }
+        Ok(false) => false,
+        Err(why) => {
+            conf.say(format!(
+                "overlay: whether #{pr} is in the merge queue could not be read ({why}), so the gate runs"
+            ));
+            false
+        }
+    }
 }
 
 /// The tree that lands: the head when it already holds BASE (the base tip), else the head merged with BASE, in the repo
@@ -879,7 +911,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
     })?;
     let Some(ppr) = found else {
         // gate: al-overlay-gate
-        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, or a private file still calls a command it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
+        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, a private file still calls a command it deletes, or a private doc still names what it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
     };
     let (of, n) = ppr.rsplit_once('#').unwrap_or((&ppr, ""));
     let own = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
@@ -913,6 +945,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 }
 
 mod calls;
+mod docs;
 mod ready;
 
 #[cfg(test)]

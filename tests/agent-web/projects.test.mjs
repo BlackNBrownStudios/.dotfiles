@@ -292,7 +292,7 @@ test("Knowledge draws the project's docs, notes, asks and queue, says so for a p
   // Home's Needs you is the one list of asks: the space counts the project's and links there.
   assert.match(k, /<a href="#home\?nq=kind%3Aask\+project%3Ademo">1 open ask on Home's Needs you<\/a>/);
   assert.doesNotMatch(k, /pick one/, "no copy of the ask");
-  assert.match(k, /<b>ar-1<\/b> <span class="muted">running<\/span> <\/div>/, "an untitled item is not 'undefined'");
+  assert.match(k, /<b><a class="tl" href="#projects\/rows\/ar-1">ar-1<\/a><\/b> <span class="muted">running<\/span> <\/div>/, "an untitled item is not 'undefined', and its slug opens its task page");
   assert.match(k, /<div class="kb-card err">agent-queue list: down<\/div>/);
   assert.doesNotMatch(k, /undefined/);
   assert.match(ctx.pKnowledge({ space: null }), /could not be read/);

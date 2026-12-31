@@ -305,10 +305,7 @@ fn tmx_path() -> PathBuf {
             .map(|d| d.join("tmx"))
             .find(|c| c.is_file())
     });
-    on_path.unwrap_or_else(|| {
-        let home = std::env::var_os("HOME").unwrap_or_default();
-        PathBuf::from(home).join(".local/bin/tmx")
-    })
+    on_path.unwrap_or_else(|| crate::paths::home_or_empty().join(".local/bin/tmx"))
 }
 
 #[cfg(test)]

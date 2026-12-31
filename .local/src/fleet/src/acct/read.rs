@@ -521,6 +521,19 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_week_whose_reset_has_passed_reads_as_unused() {
+        let s = Scratch::new("acct-read-codex-reset");
+        log(
+            &s.0.join("2026/12/rollout-a.jsonl"),
+            &reading(100, 0, NOW - 7200.0),
+            NOW - 60.0,
+        );
+        assert!(read(&s.0)
+            .unwrap()
+            .contains("\"seven_day\":{\"utilization\":0,\"resets_at\":null}"));
+    }
+
+    #[test]
     fn codex_reads_the_newest_windowed_record_from_the_end() {
         let s = Scratch::new("acct-read-codex");
         let premium =

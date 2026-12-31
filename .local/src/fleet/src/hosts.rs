@@ -526,7 +526,7 @@ fn aslist(y: Option<&Yaml>) -> Vec<Value> {
 
 /// `~` and `~/...` under HOME, as `os.path.expanduser` reads them; `~user` is kept as written.
 fn expand_home(p: &str) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     match p.strip_prefix('~') {
         Some("") => home,
         Some(r) if r.starts_with('/') => format!("{home}{r}"),
@@ -921,7 +921,7 @@ all:
 
     #[test]
     fn a_worker_reads_its_merged_vars_in_inventory_order() {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         let hs = parse(INV, "fleet_workers").unwrap();
         assert_eq!(names(&hs), ["razer-laptop", "mini", "here"]);
         assert_eq!(

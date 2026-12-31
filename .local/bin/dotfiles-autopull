@@ -139,9 +139,11 @@ AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 # shellcheck source=../src/dotfiles-autopull/lib/ci-bins.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/ci-bins.sh"   # ci_bins, compiles_here
 # shellcheck source=../src/dotfiles-autopull/lib/after-round.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed, round_end_why
+# shellcheck source=../src/dotfiles-autopull/lib/serving.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/serving.sh"   # served_crates
 # shellcheck source=../src/dotfiles-autopull/lib/served.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/served.sh"   # served_first, after_turn
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/served.sh"   # served_first, after_turn, served_preempt
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-named.sh"   # --build: installer_tools, staged_round, build_named
 # shellcheck source=../src/dotfiles-autopull/lib/stuck.sh
@@ -443,7 +445,7 @@ build_at() {
     elif build_oom "$rc" "$out"; then
       build_killed "$2" "$rc" "$out" "$rev $rel $bins"
     elif [ "$rc" -ge 75 ] && [ "$rc" -le 77 ]; then
-      announce "~: $(round_end_why "$rc" "$bins")"
+      announce "~: $(round_end_why "$rc" "$bins" "$(tail -n 1 <<<"$out")")"
       [ "$rc" -ne 77 ] || YIELDED=1
       return 0
     else
@@ -544,12 +546,14 @@ build_crate() {
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
     build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
     timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
-    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) $BUILD_TICKET"
+    # The round's kind (a --build round's, named, is no pass's to stop: served_preempt) before the ticket, which may be empty.
+    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) ${BUILD_NAMES:+named}${BUILD_NAMES:-full} $BUILD_TICKET"
     # A staged build that began its wait before that pid was written stopped nothing, so this build stops its own child.
     ! staged_waits || stop_after "$!"
     wait "$!"
     rc=$?
-    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_PID" "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
+    # Its last line names what it gave way to (stop_after), for round_end_why.
+    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { cat "$AFTER_YIELD"; rm -f "$AFTER_PID" "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
     rm -f "$AFTER_PID" "$AFTER_YIELD" "$built.stops"
   else
     building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
@@ -557,17 +561,6 @@ build_crate() {
   fi
   [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5 $6" >"$built"; }
   return "$rc"
-}
-
-# round_end_why <rc> <bins> -> why an after round ends at this crate: it gave way to a staged build (77; the pass that
-# stopped it runs the next round once it lets the pass lock go, after_pass), or it waited past AFTER_SECS for a build job or
-# room (75, 76), which each crate left would wait again.
-round_end_why() {
-  if [ "$1" -eq 77 ]; then
-    echo "the build of $2 gave way to a staged build, and the next round finishes it"
-  else
-    echo "$(build_slot_why "$1") past ${AFTER_SECS}s, $2 not rebuilt and the round ends"
-  fi
 }
 
 # staged_waits: a staged build that has something to compile is waiting for its turn now (its pid is alive).
@@ -583,16 +576,16 @@ staged_waits() {
 # (2026-12-29, ar-12119).
 after_give_way() {
   local pid stops ticket
-  read -r pid stops ticket 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  read -r pid stops _ ticket 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
   [ "${stops:-0}" -lt "$AFTER_STOPS" ] || [ -z "$ticket" ] || ! flock -w "$((BUILD_SECS / 2))" "$ticket" true || return 0
   grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" <<<"$(ps -o args= -p "$pid" 2>/dev/null)" || return 0
   stop_after "$pid"
 }
 
-# stop_after <pid> -> marks the after build's stop as giving way and sends TERM to <pid>, its timeout.
+# stop_after <pid> [to] -> marks the after build's stop as giving way to <to> (a staged build) and sends TERM to <pid>, its timeout.
 stop_after() {
-  : >"$AFTER_YIELD"
-  if kill -TERM "$1" 2>/dev/null; then log "~: the after build gave way to a staged build"; else rm -f "$AFTER_YIELD"; fi
+  printf '%s\n' "${2:-a staged build}" >"$AFTER_YIELD"
+  if kill -TERM "$1" 2>/dev/null; then log "~: the after build gave way to ${2:-a staged build}"; else rm -f "$AFTER_YIELD"; fi
 }
 
 # install_built [new [gone]] -> one line per tool whose binary it put in place, setting REBUILT; with new,
@@ -666,7 +659,8 @@ restart_built() {
 # go, so no pass waits on a build it does not need. A round that is running takes the request instead:
 # the request's stamp ($CACHE_DIR/after-asked) is newer than the start of the last full round that ended
 # ($CACHE_DIR/after-served), so the running one goes round once more and builds the head this pass moved
-# to; no request waits on the lock. A missing or failing flock runs the round here. A work machine builds
+# to; no request waits on the lock, and one whose build compiles a crate no process runs while a served crate is stale
+# stops that build, so the next round goes now (served_preempt). A missing or failing flock runs the round here. A work machine builds
 # no fleet crate in a pass. --build runs its own rounds (after_named) and serves no request.
 after_build() {
   local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked rc
@@ -680,7 +674,7 @@ after_build() {
     rc=$?
     case $rc in
       0 | 77) ;; # a round that gave way: the pass that stopped it asks for the next one
-      75) return 0 ;;
+      75) served_preempt; return 0 ;;
       *) after_round; return 0 ;;
     esac
     asked=$(cat "$f" 2>/dev/null)

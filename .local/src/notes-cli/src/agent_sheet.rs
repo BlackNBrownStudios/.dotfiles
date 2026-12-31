@@ -348,8 +348,7 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
 /// inside it) never overwrite each other's export. False when git, tar or the swap fails; an
 /// earlier export then stays.
 fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
-    use std::process::{Command, Stdio};
-    let git = |args: &[&str]| agent_core::forge::remote::git_cmd(checkout, args);
+    let dir = checkout.to_string_lossy();
     let rev = |spec: &str| {
         agent_core::forge::remote::git(checkout, &["rev-parse", "--verify", "-q", spec])
     };
@@ -383,58 +382,70 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
         ))
     };
     let (tmp, old) = (side("tmp"), side("old"));
-    let clear = |p: &Path| {
-        let _ = fs::remove_dir_all(p);
-        let _ = fs::remove_file(p);
-    };
-    clear(&tmp);
-    let is_dir = git(&["cat-file", "-t", &id])
-        .output()
-        .is_ok_and(|o| o.stdout.starts_with(b"tree"));
-    let extract = || -> std::io::Result<bool> {
-        fs::create_dir_all(parent)?;
-        if is_dir {
-            fs::create_dir_all(&tmp)?;
-            let mut archive = git(&["archive", "--format=tar", &id])
-                .stdout(Stdio::piped())
-                .spawn()?;
-            let tar = Command::new("tar")
-                .arg("-x")
-                .arg("-C")
-                .arg(&tmp)
-                .stdin(
-                    archive
-                        .stdout
-                        .take()
-                        .ok_or(std::io::ErrorKind::BrokenPipe)?,
-                )
-                .status()?;
-            Ok(archive.wait()?.success() && tar.success())
-        } else {
-            let blob = git(&["cat-file", "blob", &id]).output()?;
-            fs::write(&tmp, &blob.stdout)?;
-            Ok(blob.status.success())
-        }
-    };
-    if !matches!(extract(), Ok(true)) || read_only(&tmp).is_err() {
-        clear(&tmp);
+    clear_path(&tmp);
+    if !matches!(extract_object(&dir, &id, parent, &tmp), Ok(true)) || read_only(&tmp).is_err() {
+        clear_path(&tmp);
         return false;
     }
+    swap_in(&dest, &tmp, &old)
+        && fs::create_dir_all(root.join(".stamps")).is_ok()
+        && fs::write(&stamp, format!("{id}\n")).is_ok()
+}
+
+/// Remove `p`, a directory or a file, ignoring a miss.
+fn clear_path(p: &Path) {
+    let _ = fs::remove_dir_all(p);
+    let _ = fs::remove_file(p);
+}
+
+/// Write git object `id` of the checkout at `dir` to `tmp`: a tree untarred into it, a blob as
+/// the file. True when git and tar both succeeded.
+fn extract_object(dir: &str, id: &str, parent: &Path, tmp: &Path) -> std::io::Result<bool> {
+    use std::process::{Command, Stdio};
+    let git = |args: &[&str]| agent_core::forge::remote::git_cmd(dir, args);
+    let is_dir = git(&["cat-file", "-t", id])
+        .output()
+        .is_ok_and(|o| o.stdout.starts_with(b"tree"));
+    fs::create_dir_all(parent)?;
+    if is_dir {
+        fs::create_dir_all(tmp)?;
+        let mut archive = git(&["archive", "--format=tar", id])
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let tar = Command::new("tar")
+            .arg("-x")
+            .arg("-C")
+            .arg(tmp)
+            .stdin(
+                archive
+                    .stdout
+                    .take()
+                    .ok_or(std::io::ErrorKind::BrokenPipe)?,
+            )
+            .status()?;
+        Ok(archive.wait()?.success() && tar.success())
+    } else {
+        let blob = git(&["cat-file", "blob", id]).output()?;
+        fs::write(tmp, &blob.stdout)?;
+        Ok(blob.status.success())
+    }
+}
+
+/// Put `tmp` in place at `dest`, the old export parked at `old` until then. True when it moved.
+fn swap_in(dest: &Path, tmp: &Path, old: &Path) -> bool {
     // The old export moves aside and is deleted only once the new one is in place, so a
     // failed swap puts it back rather than leaving no export at all.
     let had = dest.exists();
-    let swapped = (!had || fs::rename(&dest, &old).is_ok()) && {
-        let in_place = fs::rename(&tmp, &dest).is_ok();
+    let swapped = (!had || fs::rename(dest, old).is_ok()) && {
+        let in_place = fs::rename(tmp, dest).is_ok();
         if !in_place && had {
-            let _ = fs::rename(&old, &dest);
+            let _ = fs::rename(old, dest);
         }
         in_place
     };
-    clear(&tmp);
-    clear(&old);
+    clear_path(tmp);
+    clear_path(old);
     swapped
-        && fs::create_dir_all(root.join(".stamps")).is_ok()
-        && fs::write(&stamp, format!("{id}\n")).is_ok()
 }
 
 /// Mark `path`, or every file under it, read-only. Symlinks are skipped.

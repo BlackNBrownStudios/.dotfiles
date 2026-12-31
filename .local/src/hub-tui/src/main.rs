@@ -796,7 +796,9 @@ fn releases_cmd(args: Vec<String>) -> i32 {
     {
         ["--json"] => {
             let (items, queue_error) = hub_core::actions::queue_items();
-            let mut r = hub_core::releases::read(&sys, &items);
+            // One release-state read for the releases and the runs' join.
+            let snapshot = hub_core::releases::snapshot(&sys);
+            let mut r = hub_core::releases::from(&snapshot, &items);
             let groups = r.check_groups();
             r.with_checks(&hub_core::app_status::badges(
                 &sys,
@@ -804,7 +806,7 @@ fn releases_cmd(args: Vec<String>) -> i32 {
                 hub_core::jobs::now(),
             ));
             let join = hub_core::builds::Join {
-                runner: &sys,
+                snapshot,
                 items: &items,
             };
             let paths = hub_core::builds::Paths::from_env();
@@ -954,13 +956,15 @@ fn scorecard(args: Vec<String>) -> i32 {
     i32::from(!c.errors().is_empty())
 }
 
-/// The CI runs ledger, joined to the PR store, these queue items and the releases snapshot, as
+/// The CI runs ledger, joined to the PR store, these queue items and the releases `snapshot`, as
 /// the live app's `read_builds` reads it.
-fn read_runs(a: &App, items: &[hub_core::queue::Item], now: i64) -> hub_core::builds::Builds {
-    let join = hub_core::builds::Join {
-        runner: &hub_core::session_actions::System,
-        items,
-    };
+fn read_runs(
+    a: &App,
+    items: &[hub_core::queue::Item],
+    snapshot: Result<hub_core::releases::Snapshot, String>,
+    now: i64,
+) -> hub_core::builds::Builds {
+    let join = hub_core::builds::Join { snapshot, items };
     hub_core::builds::read(&a.files.builds, Some(join), now)
 }
 
@@ -983,12 +987,13 @@ fn die(msg: &str) -> ! {
 fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl Write) -> i32 {
     let sys = hub_core::session_actions::System;
     let (items, queue_error) = hub_core::actions::queue_items();
-    let mut s = hub_core::releases::read(&sys, &items);
+    let snapshot = hub_core::releases::snapshot(&sys);
+    let mut s = hub_core::releases::from(&snapshot, &items);
     let now = hub_core::jobs::now();
     s.with_checks(&hub_core::app_status::badges(&sys, &s.check_groups(), now));
     a.tab = Tab::Releases;
     a.open_query(section);
-    let mut b = read_runs(a, &items, now);
+    let mut b = read_runs(a, &items, snapshot, now);
     s.with_builds(&b.rows);
     s.errors.extend(
         queue_error
