@@ -271,6 +271,57 @@ fn a_board_file_change_reads_the_boards_only_where_they_are_drawn() {
 }
 
 #[test]
+fn a_session_or_ask_change_reads_the_watch_alone_at_most_once_per_gap() {
+    // A Claude session writes its status file every few seconds, and the whole boards read
+    // (18 MB of day records) ran back to back on those writes: half a core while idle.
+    let mut a = app(Tab::Home);
+    a.boards = Some(boards());
+    a.handle(Msg::SessionFiles);
+    assert!(a.watch_read.busy && !a.boards_read.busy, "the watch alone");
+    a.handle(Msg::Watch(Box::new(boards().watch)));
+    assert!(!a.watch_read.busy, "the read landed");
+    // Changes inside the gap arm one wake and start nothing.
+    a.handle(Msg::FleetFiles);
+    a.handle(Msg::SessionFiles);
+    assert!(!a.watch_read.busy && a.watch_read.armed, "held to the gap");
+    // The wake, once the gap has passed, reads once.
+    a.watch_read.last = a.watch_read.last.and_then(|t| t.checked_sub(WATCH_GAP));
+    a.handle(Msg::WatchDue);
+    assert!(
+        a.watch_read.busy && !a.watch_read.armed,
+        "read at the gap's end"
+    );
+    // Negative control: a page that draws no boards reads nothing and catches up on showing.
+    let mut r = runners_app();
+    r.boards = Some(boards());
+    r.handle(Msg::FleetFiles);
+    assert!(!r.watch_read.busy && !r.boards_read.busy && r.boards_stale);
+}
+
+#[test]
+fn the_fleet_state_and_asks_route_to_the_watch_and_day_records_to_the_boards() {
+    let f = BoardFiles {
+        state: "/s/state.json".into(),
+        asks: "/a/asks".into(),
+        shepherd: "/sh".into(),
+        daylog: "/d".into(),
+        ..BoardFiles::from_env()
+    };
+    for p in ["/s/state.json", "/sh/watch.log", "/a/asks/dotfiles/x1.md"] {
+        assert!(
+            f.is_fleet_file(Path::new(p)) && !f.is_board_file(Path::new(p)),
+            "{p}"
+        );
+    }
+    for p in ["/d/2026-12-31.json", "/sh/rundowns/r.md"] {
+        assert!(
+            f.is_board_file(Path::new(p)) && !f.is_fleet_file(Path::new(p)),
+            "{p}"
+        );
+    }
+}
+
+#[test]
 fn entering_alerts_reads_the_reds_then_draws_the_join() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Home, tx);
