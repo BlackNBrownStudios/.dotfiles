@@ -78,6 +78,14 @@ serve() {
   assert_output 1
 }
 
+@test "bump skips a Dockerfile beside the lock with no fetch-kit.py ADD line and rewrites the root's" {
+  printf 'FROM node\n' > "$SITE/web/Dockerfile"
+  run "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1"
+  assert_success
+  run grep -c "/o/kit/$PIN1/.local/src/web-kit/fetch-kit.py" "$SITE/Dockerfile"
+  assert_output 1
+}
+
 @test "bump with --dockerfile that has no fetch-kit.py ADD line refuses before it moves the lock" {
   printf 'FROM scratch\n' > "$SANDBOX/Other.Dockerfile"
   cp "$SITE/web/kit.lock" "$SANDBOX/before"
