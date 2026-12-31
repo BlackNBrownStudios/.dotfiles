@@ -364,3 +364,25 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries] | join("|")')" "queued|1 $h1 conflict"
 }
+
+# ar-12812: a keeper adopt-prs filed for an item returned to its row lands nothing while that item waits on its row's gate.
+@test "reap: a keeper's green PR stays parked for the item returned to its row, and its conflict goes to fix-ci, not a lander" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  AGENT_QUEUE_START=0 agent-queue add --project game --slug back-1 "fix(game): kept work" >/dev/null
+  agent-queue return back-1 --why 'waits on its gate' >/dev/null
+  agent-queue set fix-crash keeps=back-1 >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  assert_not_called '--unit fleet-land-fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // ""] | join("|")')" "review|"
+  run grep -c "queue item fix-crash: keeps PR o/game#12 green for back-1, returned to its row: it stays parked" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  fix_ended "$h1" "NONE CONFLICTING"
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .fix_tries] | join("|")')" "queued|fix|1 $h1 conflict"
+}

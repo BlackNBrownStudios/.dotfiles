@@ -8,6 +8,7 @@ use super::rollup;
 use super::vals::n;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
+use crate::queue::owners::returned;
 use crate::queue::store::headline;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -90,16 +91,6 @@ pub(super) fn canon_ref(r: &str, forgejo: &[String]) -> String {
 /// An item a session works or will start on.
 fn live(i: &Value) -> bool {
     matches!(i.at("state").as_str(), Some("running" | "queued"))
-}
-
-/// A done item dispatch handed back to its board row (cancelled, `end_reason: returned`): the row waits
-/// on its gate (an ask, a hold) and its promote reopens this item with its PR (addrun returned_work), so
-/// it still owns that PR while the row is open (native/prs.rs returned_items reads the row). Read as no owner, #7086 (ar-11496, waiting on the human's ask XIurjr) went
-/// stranded and adopt-prs would have started a second lander on it (ar-12038).
-pub(crate) fn returned(i: &Value) -> bool {
-    i.at("state").as_str() == Some("done")
-        && i.at("status").as_str() == Some("cancelled")
-        && i.at("end_reason").as_str() == Some("returned")
 }
 
 /// The refs of the open PRs whose body names the live item `i` on an `Item:` line. An item records its
@@ -207,10 +198,13 @@ fn human_merges(i: &Value) -> bool {
 
 /// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
 /// (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`), the pending approval ask filed for a review
-/// item (native/prs.rs asked), and the agent-hold in force a hold: tag of one names (native/prs.rs held).
+/// item (native/prs.rs asked), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
+/// the returned item a keeper keeps the PR mergeable for (`keeps`, fleet-dispatch adopt.rs).
 fn waits_on(i: &Value, who: &mut Value) {
-    if !crate::json::field(i, "merge_ask").is_empty() {
-        who.put("merge_ask", i.at("merge_ask").clone());
+    for k in ["merge_ask", "keeps"] {
+        if !crate::json::field(i, k).is_empty() {
+            who.put(k, i.at(k).clone());
+        }
     }
     for k in ["asked", "held"] {
         if let Value::Str(_) = i.at(k) {
@@ -246,11 +240,15 @@ fn ran_h(p: &Value, t: i64) -> Value {
 /// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
 /// review item a pending approval ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
 /// home-config#2736 waiting on ask HXlnO2). So does a review item a hold: tag holds (`held`): dispatch
-/// leaves its PR parked until the hold frees (ar-12197).
+/// leaves its PR parked until the hold frees (ar-12197). So does a keeper (`keeps`): its green PR waits
+/// for the returned item it keeps to land it from its row (ar-12812).
 fn orphan(p: &Value) -> bool {
     let o = p.at("owner");
     let merges = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
-    let asked = merges || *o.at("asked") != Value::Null || *o.at("held") != Value::Null;
+    let asked = merges
+        || ["asked", "held", "keeps"]
+            .iter()
+            .any(|k| *o.at(k) != Value::Null);
     *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
 }
 
@@ -647,6 +645,11 @@ mod tests {
             class(
                 r#"{"slug":"i","state":"review","pr":"o/a#1","held":"hold:rewrites (since x by human: paused)"}"#
             ),
+            Value::Str("none".into())
+        );
+        // a keeper waits on the returned item it keeps, which lands the PR from its row (ar-12812)
+        assert_eq!(
+            class(r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}"#),
             Value::Str("none".into())
         );
     }

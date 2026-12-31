@@ -643,9 +643,11 @@ impl Start<'_> {
 
     /// The brief of an item own_parked_pr requeued red, or in conflict when the human merges it: its work
     /// is its open PR at the head `fix_tries:` names, so the session owns that red or conflict through the
-    /// fix-ci skill on the PR's own branch. It never merges: a green one gets a lander (land).
+    /// fix-ci skill on the PR's own branch. It never merges: a green one gets a lander (land), except a
+    /// keeper's (`keeps:`, adopt.rs), which the item it keeps lands from its board row (ar-12812).
     fn fix_ci(&self) -> Vec<String> {
         let slug = &self.slug;
+        let keeps = key_text(self.it, "keeps");
         let t = Try::of(self.it, "fix_tries");
         let (pr, n, tries) = (&t.pr, &t.n, self.tries);
         let checkout = match Forge::of(self.it, pr) {
@@ -657,9 +659,14 @@ impl Start<'_> {
             Forge::GitHub => format!("{} here", gh_checkout(pr)),
         };
         let at = at_head(&t.head);
+        let whose = if keeps.is_empty() {
+            ", the human merges it,".to_string()
+        } else {
+            format!(", its item {keeps} went back to its board row to wait on that row's gate,")
+        };
         let (state, what, first) = if t.conflict {
             (
-                format!("in conflict with its base{at}, the human merges it,"),
+                format!("in conflict with its base{at}{whose}"),
                 "conflict",
                 " Merge its base into its branch and resolve the conflicts first, then fix any red.",
             )
@@ -675,7 +682,11 @@ impl Start<'_> {
             String::new(),
             format!("This is agent-queue item {slug}. Its PR {pr} is {state} and the session that opened it has ended, so this session owns the {what}: fix-ci try {n} of {tries}.{}{first}", t.moved_line()),
             format!("Work on the PR's own branch, never a new one: {checkout} (when git says another worktree has the branch, work in that one: git worktree list), fix the red checks at their cause as /fix-ci says, and push to that branch. Never open a second PR."),
-            format!("Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move {slug} review and end. Once its checks are green, the next pass gives it a lander (own_parked_pr)."),
+            format!("Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move {slug} review and end. {}", if keeps.is_empty() {
+                "Once its checks are green, the next pass gives it a lander (own_parked_pr).".to_string()
+            } else {
+                format!("Never close the PR either: {keeps} lands it once its row's gate clears, and this item closes when it merges.")
+            }),
             if self.headless() { no_human(slug) } else { ask_rule("") },
         ]
     }

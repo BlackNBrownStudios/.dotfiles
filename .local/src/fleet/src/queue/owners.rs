@@ -774,6 +774,16 @@ pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
     store::newest_done(named.collect::<Vec<_>>())
 }
 
+/// A done item dispatch handed back to its board row (cancelled, `end_reason: returned`): the row waits
+/// on its gate (an ask, a hold) and its promote reopens this item with its PR (addrun returned_work), so
+/// it still owns that PR while the row is open (bench/native/prs.rs returned_items reads the row; fleet-dispatch's own_parked_pr reads it of a keeper's `keeps:`). Read as no owner, #7086 (ar-11496, waiting on the human's ask XIurjr) went
+/// stranded and adopt-prs would have started a second lander on it (ar-12038).
+pub fn returned(i: &Value) -> bool {
+    i.at("state").as_str() == Some("done")
+        && i.at("status").as_str() == Some("cancelled")
+        && i.at("end_reason").as_str() == Some("returned")
+}
+
 /// Whether a returned item holds what a new item filed from its row would lose, so the row's promote
 /// reopens it (addrun returned_work): a PR, a pushed branch, a salvage, a reviewed PR (a validate item's
 /// work, with its verdict), a command (`run`: a job's, admitted once, which a row cannot carry), or the
