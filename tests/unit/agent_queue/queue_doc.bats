@@ -18,7 +18,6 @@ setup() {
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
   AQ_STORE="$PUB/.local/src/fleet/src/queue/store.rs"
   AQ_ADMIT="$PUB/.local/src/fleet/src/queue/admit.rs"
-  FDS=("$PUB/.local/src/fleet-dispatch/fleet-dispatch" "$PUB"/.local/src/fleet-dispatch/lib/*.sh)
   LAND="$PUB/.local/bin/agent-land"
   FL="$PUB/.local/bin/fleet-lease"
 }
@@ -64,13 +63,10 @@ native_lease_verbs() {
     while read -r v m; do if grep -qF -e '&["fleet-lease", "held"]' -e "ready(\"$v\")" "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
 }
 
-@test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard or a native verb covers" {
+@test "Fleet lease: the fleet-dispatch verbs it names are the native verbs that check the lease" {
   local code doc
-  # One line may carry several case arms (core.sh main's reap and start arms), so each arm is read on its own.
-  code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "${FDS[@]}" |
-    sed 's/;;/\n/g' | grep -F 'lease_guard "$1"' | sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
-  # A native verb (fleet src/dispatch/verbs.rs) checks the lease in its own module.
-  code=$(printf '%s\n' "$code" $(native_lease_verbs) | sort)
+  # A verb (fleet src/dispatch/verbs.rs) checks the lease in its own module.
+  code=$(native_lease_verbs | sort)
   [ -n "$code" ]
   doc=$(section 'The fleet lease' | grep -m1 -oE '`fleet-dispatch run`[^(]*check the same lease' |
     grep -oE '`[a-z -]+`' | tr -d '`' | sed 's/^fleet-dispatch //' | sort)
