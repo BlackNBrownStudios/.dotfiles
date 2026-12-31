@@ -702,7 +702,7 @@ attach_all() {
   attach_recall
   attach_rust
   [ -z "$REBUILT" ] || attach_missing
-  steps attach wanted skills runners timers
+  steps attach wanted skills runners timers ai-config
   attach_bench
   backstop
 }
