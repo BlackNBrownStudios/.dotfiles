@@ -273,29 +273,48 @@ pub fn trace(p: &Profile, target: &str, today: NaiveDate, json: bool) -> Result<
         .into_iter()
         .chain(backfill_days(p, &done, floor))
         .collect();
-    let read = |d: NaiveDate| fs::read_to_string(log_path(p, d)).ok();
     if let Ok(d) = NaiveDate::parse_from_str(target, "%Y-%m-%d") {
-        let t = match read(d) {
-            Some(c) => {
-                let (lines, rebuilt) = dispositions_of(&c);
-                let moves = knowledge_mv::moves(p);
-                Traced {
-                    lines: lines
-                        .iter()
-                        .map(|l| moved_note(l, &moves, &p.root))
-                        .collect(),
-                    rebuilt,
-                    ..Traced::bare(d, Status::Logged)
-                }
-            }
-            None if owed.contains(&d) => Traced::bare(d, Status::Pending),
-            None => Traced::bare(d, Status::None),
-        };
-        let code = i32::from(t.status == Status::None);
-        print_traced(&[t], json)?;
-        return Ok(code);
+        return trace_day(p, d, &owed, json);
     }
+    trace_path(p, target, done, &owed, json)
+}
 
+/// The knowledge log of one night, if it was written.
+fn read_log(p: &Profile, d: NaiveDate) -> Option<String> {
+    fs::read_to_string(log_path(p, d)).ok()
+}
+
+/// `trace` of one day: its log's lines, or pending or no log. Exit 1 when it has no log.
+fn trace_day(p: &Profile, d: NaiveDate, owed: &HashSet<NaiveDate>, json: bool) -> Result<i32> {
+    let t = match read_log(p, d) {
+        Some(c) => {
+            let (lines, rebuilt) = dispositions_of(&c);
+            let moves = knowledge_mv::moves(p);
+            Traced {
+                lines: lines
+                    .iter()
+                    .map(|l| moved_note(l, &moves, &p.root))
+                    .collect(),
+                rebuilt,
+                ..Traced::bare(d, Status::Logged)
+            }
+        }
+        None if owed.contains(&d) => Traced::bare(d, Status::Pending),
+        None => Traced::bare(d, Status::None),
+    };
+    let code = i32::from(t.status == Status::None);
+    print_traced(&[t], json)?;
+    Ok(code)
+}
+
+/// `trace` of one source path: every log line that names it, newest log first.
+fn trace_path(
+    p: &Profile,
+    target: &str,
+    done: BTreeSet<NaiveDate>,
+    owed: &HashSet<NaiveDate>,
+    json: bool,
+) -> Result<i32> {
     // A path: a log links a vault file by its path with no `.md`, and backticks one outside it.
     let root = format!("{}/", p.root.display());
     let raw = target
@@ -311,33 +330,13 @@ pub fn trace(p: &Profile, target: &str, today: NaiveDate, json: bool) -> Result<
         .map(|k| format!("[[{k}]]"))
         .chain([format!("[[{key}]]"), format!("`{raw}`")])
         .collect();
-    let hit = |l: &String| needles.iter().any(|n| l.contains(n.as_str()));
     // The day in the path first (a ref is compiled the night of its date), then every log.
     let dated = rel
         .split(['/', '.'])
         .find_map(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
     let mut days: Vec<NaiveDate> = dated.into_iter().collect();
     days.extend(done.into_iter().rev().filter(|d| Some(*d) != dated));
-    let mut found = Vec::new();
-    for d in days {
-        // Most logs never name the target; only one that does is worth parsing.
-        let Some(c) = read(d).filter(|c| needles.iter().any(|n| c.contains(n.as_str()))) else {
-            continue;
-        };
-        let (lines, rebuilt) = dispositions_of(&c);
-        let lines: Vec<String> = lines
-            .into_iter()
-            .filter(hit)
-            .map(|l| moved_note(&l, &moves, &p.root))
-            .collect();
-        if !lines.is_empty() {
-            found.push(Traced {
-                lines,
-                rebuilt,
-                ..Traced::bare(d, Status::Logged)
-            });
-        }
-    }
+    let found = logged_hits(p, days, &needles, &moves);
     if found.is_empty() {
         if let Some(d) = dated.filter(|d| owed.contains(d)) {
             print_traced(&[Traced::bare(d, Status::Pending)], json)?;
@@ -352,4 +351,36 @@ pub fn trace(p: &Profile, target: &str, today: NaiveDate, json: bool) -> Result<
     }
     print_traced(&found, json)?;
     Ok(0)
+}
+
+/// The lines of each of `days`' logs that name one of `needles`, one entry per log with any.
+fn logged_hits(
+    p: &Profile,
+    days: Vec<NaiveDate>,
+    needles: &[String],
+    moves: &HashMap<String, (String, bool)>,
+) -> Vec<Traced> {
+    let hit = |l: &String| needles.iter().any(|n| l.contains(n.as_str()));
+    let mut found = Vec::new();
+    for d in days {
+        // Most logs never name the target; only one that does is worth parsing.
+        let Some(c) = read_log(p, d).filter(|c| needles.iter().any(|n| c.contains(n.as_str())))
+        else {
+            continue;
+        };
+        let (lines, rebuilt) = dispositions_of(&c);
+        let lines: Vec<String> = lines
+            .into_iter()
+            .filter(hit)
+            .map(|l| moved_note(&l, moves, &p.root))
+            .collect();
+        if !lines.is_empty() {
+            found.push(Traced {
+                lines,
+                rebuilt,
+                ..Traced::bare(d, Status::Logged)
+            });
+        }
+    }
+    found
 }
