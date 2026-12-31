@@ -565,6 +565,14 @@ mod tests {
         (s, it)
     }
 
+    /// The unit starts, counted as calls: a log line that names systemd-run is not one.
+    fn started(s: &fleet_base::test_util::calls::Script) -> usize {
+        s.log()
+            .iter()
+            .filter(|l| l.starts_with("systemd-run "))
+            .count()
+    }
+
     const FREE: Held = Held {
         why: "",
         remote: false,
@@ -597,7 +605,7 @@ mod tests {
             s.log()
         );
         // NEGATIVE CONTROL: no headless start again
-        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+        assert_eq!(started(&s), 0, "{:?}", s.log());
     }
 
     #[test]
@@ -614,7 +622,7 @@ mod tests {
             s.log()
         );
         assert_eq!(s.count("fault unknown"), 1, "{:?}", s.log());
-        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+        assert_eq!(started(&s), 0, "{:?}", s.log());
     }
 
     #[test]
@@ -632,7 +640,7 @@ mod tests {
             Land::Not
         ));
         assert_eq!(s.count("journalctl"), 0, "{:?}", s.log());
-        assert_eq!(s.count("systemd-run"), 1, "{:?}", s.log());
+        assert_eq!(started(&s), 1, "{:?}", s.log());
         assert!(
             s.count("land_stop=start abc123456789 again") > 0,
             "{:?}",
@@ -649,7 +657,7 @@ mod tests {
             headless_land("x", &it, "o/r#7", HEAD, &FREE),
             Land::Not
         ));
-        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+        assert_eq!(started(&s), 0, "{:?}", s.log());
     }
 
     #[test]
@@ -686,14 +694,14 @@ mod tests {
             "{:?}",
             s.log()
         );
-        assert_eq!(s.count("systemd-run"), 1, "{:?}", s.log());
+        assert_eq!(started(&s), 1, "{:?}", s.log());
         // live there: no second agent-land
         let (s, it) = world(&other, 0, "", 0);
         assert!(matches!(
             headless_land("x", &it, "o/r#7", HEAD, &FREE),
             Land::Taken(None)
         ));
-        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+        assert_eq!(started(&s), 0, "{:?}", s.log());
         // started again once already: a lander
         let (s, it) = world(
             &format!(r#"{other},"land_stop":"elsewhere abc123456789""#),
@@ -705,6 +713,6 @@ mod tests {
             headless_land("x", &it, "o/r#7", HEAD, &FREE),
             Land::Not
         ));
-        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+        assert_eq!(started(&s), 0, "{:?}", s.log());
     }
 }
