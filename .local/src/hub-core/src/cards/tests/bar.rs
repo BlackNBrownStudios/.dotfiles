@@ -165,3 +165,28 @@ fn opening_strip_and_widget_bar_share_every_value_colour_and_link() {
         cards.iter().find(|c| c.tab == "providers").unwrap().level
     );
 }
+
+#[test]
+fn the_cards_that_stand_in_for_flow_figures_say_the_bars_numbers() {
+    use crate::flow::{tests as flow, Rail};
+    const NOW: i64 = 1_800_000_000;
+    let q = flow::shipped(flow::queue(), NOW);
+    let (st, read) = (flow::stages(), Ok(Some(flow::pipe(0.5))));
+    let rail = Rail::build(Some(&q), Some(&read), flow::fed(), &st, NOW);
+    let bar = crate::cards::bar(&[crate::cards::flow(&rail, Some(0))]);
+    let pill = |l: &str| {
+        bar.parts
+            .iter()
+            .find(|p| p.label == l)
+            .unwrap()
+            .value
+            .full()
+    };
+    let queue = queue(&q, None, NOW);
+    let on_deck = queue.parts.iter().find(|p| p.label == "On deck").unwrap();
+    let done = done(crate::phone::Done::read(Some(&q), None, NOW).as_ref(), None);
+    assert_eq!(pill("Inbox"), crate::cards::inbox(&rail).big.full());
+    assert_eq!(pill("Up next"), on_deck.value.full());
+    assert_eq!(pill("Running"), queue.big.full());
+    assert_eq!(pill("Done today"), done.big.full());
+}

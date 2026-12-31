@@ -480,22 +480,6 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         crate::cards::ORDER,
         "every card is in the check"
     );
-    // The bar's Flow figures and the cards that lead the widget in their place say one number.
-    let st = crate::flow::tests::stages();
-    let read = Ok(Some(crate::flow::tests::pipe(0.5)));
-    let fed = crate::flow::tests::fed();
-    let rail = crate::flow::Rail::build(Some(&q), Some(&read), fed, &st, NOW);
-    let bar = crate::cards::bar(&[crate::cards::flow(&rail, Some(0))]);
-    let pill = |label: &str| {
-        let p = bar.parts.iter().find(|p| p.label == label).unwrap();
-        p.value.full().to_string()
-    };
-    let card = |tab: &str| cards.iter().find(|c| c.tab == tab).unwrap();
-    let on_deck = card("queue").parts.iter().find(|p| p.label == "On deck");
-    assert_eq!(pill("Running"), card("queue").big.full());
-    assert_eq!(pill("Up next"), on_deck.unwrap().value.full());
-    assert_eq!(pill("Done today"), card("done").big.full());
-    assert_eq!(pill("Inbox"), crate::cards::inbox(&rail).big.full());
     let doc = crate::widget_doc::document(&cards, &[], NOW, None);
     let figs = crate::widget_doc::figures(&cards);
     let p = build(
