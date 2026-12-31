@@ -19,3 +19,12 @@ trainee_rows() {
   (walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES
    printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store trainee-rows --today "$DISPATCH_TODAY")
 }
+# route_place <item json> <verdict json> -> ROUTE_HARNESS, ROUTE_MODEL and ROUTE_WHY of the item's start here, the op's rc (route.rs route-place).
+route_place() {
+  local r
+  trainee_load
+  mapfile -d '' -t r < <(export ACCT_ROWS ACCT_RC ACCT_DIR; printf 'var\0item\0%s\0' "$1" | route_store route-place --verdict "$2" --host "${PLACE_HOST:-}")
+  [ "${#r[@]}" = 5 ] || fail "store route-place answered ${#r[@]} fields, not 5"
+  ROUTE_HARNESS=${r[1]} ROUTE_MODEL=${r[2]} ROUTE_WHY=${r[4]}
+  return "${r[0]}"
+}
