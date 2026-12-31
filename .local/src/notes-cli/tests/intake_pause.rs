@@ -719,7 +719,6 @@ fn sweep_file(h: &Home, q: (&str, &str), raw: &str) -> Output {
 #[test]
 fn on_a_paused_board_the_sweep_files_a_live_items_follow_up_and_leaves_a_new_want_in_the_inbox() {
     let h = Home::new();
-    h.pause();
     plant_item(&h, "running", "dm-20");
     plant_item(&h, "done/2020-01-01", "dm-21");
     let queue = h.0.join(".agent/queue").to_string_lossy().to_string();
@@ -736,6 +735,8 @@ fn on_a_paused_board_the_sweep_files_a_live_items_follow_up_and_leaves_a_new_wan
         format!("# demo\nVersion: v0.1.0\n\n## Inbox\n\n{inbox}\n## Tasks\n"),
     )
     .unwrap();
+    // Paused only now: the pause is a head tag on this README, which the write above replaces.
+    h.pause();
     // A running item's follow-up continues work under way: notes passes it by `notes-continue`, the
     // item read off the line's `#from/`, so it never waits in the inbox for the pause to lift.
     ok(&sweep_file(&h, q, &lines[0]));
