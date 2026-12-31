@@ -2,6 +2,7 @@
 //! every verb writes one event naming its row's id, an agent row is refused untyped,
 //! size-less and near-duplicate rows, and concurrent writers mint distinct ids under the lock.
 
+use agent_core::scratch::Scratch;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -27,7 +28,7 @@ mod show;
 mod waiting;
 use caller::as_writer;
 
-struct Home(PathBuf);
+struct Home(Scratch);
 
 #[test]
 fn sweep_keeps_footers_out_of_tasks_and_reports() {
@@ -67,17 +68,10 @@ fn sweep_keeps_footers_out_of_tasks_and_reports() {
     assert_eq!(h.sheet(), swept);
 }
 
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 impl Home {
     /// A HOME holding one profile with one project, `demo`, whose tracker code is `dm`.
     fn new(tag: &str) -> Home {
-        let root = std::env::temp_dir().join(format!("ptask-writer-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = Scratch::new(&format!("ptask-writer-{tag}"));
         let proj = root.join("notes/projects/current/demo");
         fs::create_dir_all(&proj).unwrap();
         fs::write(
@@ -152,7 +146,7 @@ impl Home {
     fn bare_cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_notes"));
         c.args(args)
-            .env("HOME", &self.0)
+            .env("HOME", self.0.as_os_str())
             .env("NOTES_CONFIG", self.0.join("config.toml"))
             .env("NOTES_PROFILE", "personal")
             .env("PROJECT_MAP_FILE", self.0.join("map.json"))

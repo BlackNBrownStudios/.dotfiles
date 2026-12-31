@@ -2,16 +2,16 @@
 //! the exit 3 miss that leaves the note byte-identical, two adds started together, carry-over by
 //! `notes today` and the `notes doctor` lines (phone section, daily headings).
 
+use agent_core::scratch::Scratch;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-struct Home(PathBuf);
+struct Home(Scratch);
 
 impl Home {
     fn new(tag: &str) -> Home {
-        let root = std::env::temp_dir().join(format!("phone-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = Scratch::new(&format!("phone-{tag}"));
         fs::create_dir_all(root.join("notes/journal/daily")).unwrap();
         fs::write(
             root.join("config.toml"),
@@ -46,7 +46,7 @@ impl Home {
     fn cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_notes"));
         c.args(args)
-            .env("HOME", &self.0)
+            .env("HOME", self.0.as_os_str())
             .env("NOTES_CONFIG", self.0.join("config.toml"))
             .env("NOTES_PROFILE", "personal")
             .env(
@@ -73,12 +73,6 @@ impl Home {
             String::from_utf8_lossy(&out.stderr)
         );
         serde_json::from_slice(&out.stdout).unwrap()
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

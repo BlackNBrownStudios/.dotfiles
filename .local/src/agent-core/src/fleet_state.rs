@@ -179,17 +179,9 @@ mod tests {
         assert_eq!(FleetState::default().sessions(), None);
     }
 
-    struct Dir(std::path::PathBuf);
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    fn dir(tag: &str) -> Dir {
-        let d = std::env::temp_dir().join(format!("fleet-state-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Dir(d)
+    use crate::scratch::Scratch;
+    fn dir(tag: &str) -> Scratch {
+        Scratch::new(&format!("fleet-state-{tag}"))
     }
 
     #[test]
