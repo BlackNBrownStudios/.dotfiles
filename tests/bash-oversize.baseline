@@ -16,9 +16,7 @@
 .local/bin/dotfiles-drift
 .local/bin/fleet-assess
 .local/bin/fleet-close-diff
-.local/bin/fleet-failover-drill
 .local/bin/fleet-lease
-.local/bin/fleet-lease-page-drill
 .local/bin/fleet-node
 .local/bin/forge-failover
 .local/bin/gh

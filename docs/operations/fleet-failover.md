@@ -16,7 +16,7 @@ The lease names its holder in the file `lease` on the branch `lease/fleet` of bo
 
 - See it from any machine with the store: `fleet-lease status` (who, until when, on each remote) or `fleet-lease holder` (the name alone, no network). From the phone, the `lease-status` shortcut runs it on the first fleet machine that answers (`docs/phone.md`, "The fleet lease from the phone").
 - Move it: the human runs `fleet-lease pin <host>` on any machine with the store. It writes `<host>` on origin, then over backup, then runs `fleet-lease renew` on the old holder and on `<host>` over the fleet ssh path. The old holder's renew reads origin, sees another name, and stops its persistent singletons and removes its textfiles. The new one renews the lease as its own and starts them. A machine that ssh could not reach picks the pin up at its next `fleet-lease.timer` run, a minute after it is back. It refuses a host with no `lease-ready/<host>` record (a typo) or one marked never to hold the lease, and pins one that is not ready with a warning naming its first need, since in an emergency a half-ready holder beats none.
-- An agent session never moves it: `fleet-lease pin` and `fleet-failover-drill` refuse when any variable in `SETTINGS_AGENT_ENV` (`agent-core settings shell`) is set. A session that needs the lease moved asks the human with `capability: fleet-lease-pin`, its key in the human-only table of `.local/src/docs/capabilities.md`. `fleet-lease` never moves it either: no home order, no drain and no takeover of a lapsed lease. Those moves swapped razer and the workstation 18 times from 2026-11-25 to 12-15, each with a drain that held dispatch for up to 250 minutes, because razer counted itself not ready for the few minutes its checkout lagged a merge (ar-9816).
+- An agent session never moves it: `fleet-lease pin` and `fleet-node drill failover` refuse when any variable in `SETTINGS_AGENT_ENV` (`agent-core settings shell`) is set. A session that needs the lease moved asks the human with `capability: fleet-lease-pin`, its key in the human-only table of `.local/src/docs/capabilities.md`. `fleet-lease` never moves it either: no home order, no drain and no takeover of a lapsed lease. Those moves swapped razer and the workstation 18 times from 2026-11-25 to 12-15, each with a drain that held dispatch for up to 250 minutes, because razer counted itself not ready for the few minutes its checkout lagged a merge (ar-9816).
 - `lease-homes` in the private overlay (`FLEET_LEASE_HOMES_FILE`) lists the machines the human pins to, the usual pin first: razer-laptop, then the workstation. It moves nothing. `fleet-homes-ready` checks each is ready to be pinned, and `fleet-node ready` checks each can log in to the others. The list also feeds `peer_lost` (a second home must confirm a worker is down before its live items are re-queued), `peer_reach` and the pass-cut page: with two homes, the holder has no witness for the other one, so a dead workstation's or razer-laptop's items stay `running` until the human acts (ctl-hel1, a house-off home that could not resolve the `.lan` worker names, was no witness for them either; ar-10619).
 - `tools` is not pinned (`FLEET_LEASE_PINNED`, default `fleet`): it stays where the tools are, and a lapsed one is taken by any machine `fleet-node tools` passes.
 
@@ -29,7 +29,7 @@ The singleton lanes run under one of two leases, named by `LEASE=` in the lane's
 - `fleet-lease held|tenure|holder|status|check --lease tools` reads that lease (`tenure` also prints when this machine's hold began, so fleet-bench triage skips a runner verdict from an older tenure; a lapsed record that names another machine reads as off the holder there, not as unknown, so a lapse does not count the old verdicts of a machine that has read the new holder); with no `--lease` they read `fleet`. `fleet-node peers --tools` counts the lease-ready machines that also pass the tools check; `fleet-node ready tools` is `ready` plus the tools needs.
 - Today only the workstation passes `fleet-node tools`: the human kept rbw (ask AV2AXA) and codex (ask LCLhHi) there. Giving a peer the tools makes it a `tools` candidate with no other change.
 - A machine that may not take `tools` still records who holds it (`fleet-lease renew` reads the lease without writing), so `held --lease tools` there says another holds it, not that nobody does.
-- `fleet-failover-drill` drills the `fleet` lease only; it does not prove another machine takes `tools`. A `.sync/no-lease` marker blocks both leases on its machine.
+- `fleet-node drill failover` drills the `fleet` lease only; it does not prove another machine takes `tools`. A `.sync/no-lease` marker blocks both leases on its machine.
 
 ## What every machine keeps
 
@@ -66,7 +66,7 @@ The `fleet` lease does not need the workstation: it is pinned to razer-laptop, a
 
 ## The drill
 
-The human runs `fleet-failover-drill` on the holder; it moves the lease both ways by pin and prints PASS or FAIL for each step:
+The human runs `fleet-node drill failover` on the holder; it moves the lease both ways by pin and prints PASS or FAIL for each step:
 
 1. Preconditions, each a refusal: not an agent session; this machine holds the lease; the taker (`--taker`, else the first other lease-ready peer) is lease-ready and in the fleet roster; no `agent-land` is running. `--dry-run` stops here.
 2. It pins the lease to the taker, which must hold it within 3 minutes.
@@ -80,7 +80,7 @@ Negative control: `tests/unit/fleet_node.bats` ("peers trips when a peer's ready
 
 ## The page drill
 
-`fleet-lease-page-drill` proves the holder-down page from step 1 of "Losing a machine" without touching the `fleet` or `tools` lease, so any peer runs it, an agent session included. It drills a scratch pinned lease (`--lease`, default `drill`, the branch `lease/drill` on both remotes) held by a scratch holder, `drill-holder`, whose renews run from a scratch store dir, while this machine renews the scratch lease against its real store:
+`fleet-node drill lease-page` proves the holder-down page from step 1 of "Losing a machine" without touching the `fleet` or `tools` lease, so any peer runs it, an agent session included. It drills a scratch pinned lease (`--lease`, default `drill`, the branch `lease/drill` on both remotes) held by a scratch holder, `drill-holder`, whose renews run from a scratch store dir, while this machine renews the scratch lease against its real store:
 
 1. A heads-up page at high says an urgent drill page follows, so the page reaches the phone as no surprise.
 2. `drill-holder` takes the scratch lease once and stops renewing.

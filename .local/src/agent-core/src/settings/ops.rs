@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn a_glob_takes_any_run_for_a_star() {
-        assert!(glob("hook.*", "hook.ask-settle"));
+        assert!(glob("hook.*", "hook.settle-hook"));
         assert!(glob("runner.*.ARCHIVE_DIR", "runner.foo.ARCHIVE_DIR"));
         assert!(!glob("runner.*.ARCHIVE_DIR", "runner.foo.NOPE"));
         assert!(glob("a*b*c", "a-b-c"));

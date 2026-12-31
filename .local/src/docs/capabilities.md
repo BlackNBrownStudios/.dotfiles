@@ -41,7 +41,7 @@ An action only the human can do is a row on the human sheet, and a choice is an 
 | `delete-account` | delete an account that holds data or keys | `vendor-accounts` Gates |
 | `physical` | be somewhere, or wear, press or plug in hardware that nothing an agent reaches can stand in for | no agent has a body |
 | `security-click` | a phone sign-in prompt whose device, place or time does not match the sign-in the agent started | `store-console` Gates |
-| `fleet-lease-pin` | move the fleet lease: `fleet-lease pin <host>`, or `fleet-failover-drill`, which pins it away and back (the human's word, 2026-12-15, row ar-9816) | `cmd_pin` in `.local/bin/fleet-lease` and `.local/bin/fleet-failover-drill` refuse any session `settings_agent_session` names |
+| `fleet-lease-pin` | move the fleet lease: `fleet-lease pin <host>`, or `fleet-node drill failover`, which pins it away and back (the human's word, 2026-12-15, row ar-9816) | `cmd_pin` in `.local/bin/fleet-lease` and `fleet-node drill failover` (`.local/src/fleet/src/node/drill/failover.rs`) refuse any session `settings_agent_session` names |
 
 A playtest and a phone, screen or gamepad check are never asked of the human (the human, 2026-12-22, row ar-9410). An agent runs them on an emulator, a virtual gamepad, scripted clients or a fleet machine, and writes down what that could not show. Why: they sat on the human's sheet as `physical` rows nobody would do.
 

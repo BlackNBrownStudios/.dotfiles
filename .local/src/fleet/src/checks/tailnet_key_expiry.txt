@@ -1,0 +1,13 @@
+tailnet-key-expiry - has any tailnet node key expired, or will one within N days?
+
+  tailnet-key-expiry [--days N]
+
+A node joined by hand carries a key that expires (180 days by default); when it does, tailscaled
+goes to NeedsLogin and the node drops off the tailnet with no warning. On 2026-12-16 the workstation's
+key expired and its ~/.agent and ~/.notes syncs could no longer reach Forgejo (ar-10030).
+Reads `tailscale status --json` on this machine: this node and every peer it sees. Exit 1, one line
+per node, when a key has expired or expires within N days (default 14); exit 0 otherwise. A node with
+key expiry disabled (no KeyExpiry) is skipped. An offline node is still read: a laptop closed for a
+week is the one that expires unseen, and a retired node is removed from the tailnet, not ignored here.
+This machine logged out of the tailnet is red too.
+No tailscale, or status that does not parse, prints `unreadable: ...` (Sentinel: could not check).

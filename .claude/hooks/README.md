@@ -6,7 +6,7 @@ One Stop entry, one program: `~/.local/bin/sessions stop`, the fleet crate's `.l
 
 | File | Job |
 |------|-----|
-| `~/.claude/hooks/codex-item-stop.sh` | Block a fleet Codex run's first Stop while its queue item is still running with no PR; the item-open step of `sessions stop` is the Claude one |
+| `agent-queue codex-stop` (`.local/src/fleet/src/queue/codexstop.rs`) | Block a fleet Codex run's first Stop while its queue item is still running with no PR; the item-open step of `sessions stop` is the Claude one |
 
 It runs the git check, then the post steps in order, and writes everything it did to `$XDG_CACHE_HOME/claude-stop-hook/last-stop-<project>.log`. A failed git check exits 2 with its lines on stderr; a post step that blocks prints one `{"decision":"block","reason":...}` on stdout, and a later step that also blocks is only logged.
 
