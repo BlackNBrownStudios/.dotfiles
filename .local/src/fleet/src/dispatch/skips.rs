@@ -29,6 +29,12 @@ fn put_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The slug's stamp set to <gate>: the skipped event for it went out (kickprep.rs item_skip).
+pub(super) fn stamp(slug: &str, gate: &str) {
+    let path = super::sys::item_skips();
+    put(Path::new(&path), slug, Some(gate), agent_core::now());
+}
+
 /// The item started: a later hold is a new gate. A slug with no stamp writes nothing.
 pub(super) fn clear(slug: &str) {
     let path = super::sys::item_skips();
@@ -76,7 +82,10 @@ fn put(path: &Path, slug: &str, gate: Option<&str>, now: i64) {
         return;
     };
     let text = fs::read_to_string(path).unwrap_or_default();
-    let _ = agent_core::files::replace(path, kept(&text, slug, gate, now));
+    agent_core::files::report_write(
+        path,
+        agent_core::files::replace(path, kept(&text, slug, gate, now)),
+    );
 }
 
 #[cfg(test)]

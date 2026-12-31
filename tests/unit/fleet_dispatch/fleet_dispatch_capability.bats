@@ -55,7 +55,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   # the human takes the recommendation: the row itself becomes the human's (ptask owner), id kept, saying which step is the
   # person's (ar-7495): no copy, no drop
   sheet_answer sheet1 recs
-  run settle_answered_gates
+  run dispatch_store answered-gates </dev/null
   assert_success
   grep -qxF 'notes --profile bnb ptask game owner gc-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" ||
     fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
@@ -113,7 +113,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   export DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
   printf '%s\n' '# caps' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' '| `pay` | money |' \
     '## Agents' '| `ssh` | not the human'"'"'s |' > "$SANDBOX/caps.md"
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
   # capability_names -> the names the call's schema lets a verdict's capability take
   capability_names() { jq -c '.properties.verdicts.items.properties.capability.enum' "$NOTES_FIXTURE/schema.json"; }
   v() { printf '{"project":"game","owner":"agent","key":"%s","verdict":"skip","rule":"unclear","area":"a","agent_only":false,"capability":"%s"}' "$1" "$2"; }
@@ -132,7 +132,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
     grep -q "^- ($cl) " <<<"$(sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md")" || fail "no ($cl) in the ask policy's The human's"
   done
   # a doc that cannot be read leaves the classes, so the judge can still name a person
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
   run judge "$(c a; c b; c c)"
   assert_equal "$(capability_names)" '["","external","knowledge","taste"]'
 }
@@ -204,7 +204,7 @@ approved_fixture() {
   approved_fixture
   row game human gh-6 "- [ ] feat(game): plug in the cable #ask/ok1/a <!-- id:gh-6 -->"
   printf '%s\n' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' > "$SANDBOX/caps.md"
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
   verdict game human gh-6 skip
   jq -c 'if .key == "gh-6" then .rule = "needs-person" | .agent_only = false | .capability = "physical" else . end' \
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"

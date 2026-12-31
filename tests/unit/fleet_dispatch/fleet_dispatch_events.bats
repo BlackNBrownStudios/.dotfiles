@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch serve-events: what the queue asked dispatch for (fleet src/queue/events.rs), run on the write by
-# fleet-dispatch-events.path and by a timed pass as the resync (serve_events, lib/pass.sh; ar-11080, ar-11126).
+# fleet-dispatch-events.path and by a timed pass as the resync (serve_events, kickwake.rs; ar-11080, ar-11126).
 # Before it, agent-queue ran fleet-dispatch itself, a call up a layer.
 
 load 'common'
