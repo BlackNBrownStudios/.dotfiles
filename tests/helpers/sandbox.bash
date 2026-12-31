@@ -261,7 +261,7 @@ sandbox_detach_env() {
 
   # The real registry, when a shell exports it, would beat the sandbox's $HOME and make
   # the resolver answer from this host's projects; a test that needs a map writes its own.
-  unset PROJECT_MAP_FILE
+  unset PROJECT_MAP_FILE AGENT_QUEUE_PROJECT_MAP
 
   # Detach from any inherited agentctl identity, for the same reason and with a worse
   # blast radius: rewriting $HOME is NOT enough to isolate agentctl state.
@@ -380,7 +380,7 @@ sandbox_stubs() {
   sandbox_split_tool agent-ask shared
   # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
   sandbox_split_tool ask-resume shared
-  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
+  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; the project registry verbs (`agent-core project`) are among them.
   sandbox_split_tool agent-core shared
   # settings is a Rust front: the notes binary runs `settings get` by name (doctor's urgent bars), see above.
   sandbox_split_tool settings shared
@@ -391,7 +391,6 @@ sandbox_stubs() {
   # And the panel palette, at ../src/tmux.
   [ -d "$SANDBOX/src" ] || mkdir -p "$SANDBOX/src"
   ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
   # The world resolver and the session closer are fleet fronts, found on PATH like agent-ask.
   sandbox_split_tool tmux-world shared
