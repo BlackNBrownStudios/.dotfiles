@@ -41,7 +41,7 @@ pub struct Pace {
     pub cpus_allowed: String,
     pub cpu_samples: String,
     /// LEVEL, NOTES_INGEST, HEADROOM, DISPATCH_STARVED_MIN, LANE_CACHE and LANE_FALLBACK_TTL: the rest of
-    /// what headroom_store hands the headroom ops.
+    /// what headroom_ran hands the headroom ops.
     pub level: String,
     pub notes_ingest: String,
     pub headroom: String,
@@ -205,15 +205,8 @@ pub fn pace_cores() -> String {
     }
 }
 
-/// headroom_store <op> [args] -> a headroom op (headroom.rs) over the pass's machine table (place_store)
-/// and this pass's settings: the load ops', live-held's, the level and the snapshot.
-pub(crate) fn headroom_store(pass: &mut Pass, op: &str, rest: &[&str]) -> Result<String, String> {
-    let args = headroom_args(pass, op, rest);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    place_store(pass, &args)
-}
-
-/// headroom_store's run whole, for a caller that reads its rc 0 or 1 too (headroom-write: 1 wrote nothing).
+/// headroom_ran <op> [args] -> a headroom op (headroom.rs) over the pass's machine table (place_ran) and this pass's
+/// settings: the load ops', live-held's, the level and the snapshot; its rc 0 or 1 too (headroom-write: 1 wrote nothing).
 pub(crate) fn headroom_ran(
     pass: &mut Pass,
     op: &str,
