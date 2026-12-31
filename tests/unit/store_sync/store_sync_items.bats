@@ -1179,7 +1179,7 @@ hold() {
   grep -qxF 'dispatch/.kick' "$SANDBOX/a/.git/info/exclude"
   mkdir -p "$SANDBOX/a/dispatch"
   echo 1 > "$SANDBOX/a/dispatch/.wake"; : > "$SANDBOX/a/dispatch/.kick"; echo 1 > "$SANDBOX/a/dispatch/log.md"
-  run on a
+  run on a --bulk
   assert_success
   run git -C "$SANDBOX/a" ls-files dispatch
   assert_line 'dispatch/log.md'
@@ -1187,7 +1187,7 @@ hold() {
   refute_line 'dispatch/.kick'
   mkdir -p "$SANDBOX/a/bench"
   : > "$SANDBOX/a/bench/chain.ready.lock"; : > "$SANDBOX/a/bench/chain.ready.42.tmp"; echo 1 > "$SANDBOX/a/bench/chain.ready.tsv"
-  run on a
+  run on a --bulk
   assert_success
   run git -C "$SANDBOX/a" ls-files bench
   assert_line 'bench/chain.ready.tsv'

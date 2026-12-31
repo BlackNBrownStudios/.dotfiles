@@ -87,16 +87,16 @@ SH
   # Before a's clone: a file and a row origin adds and then drops, which a still holds by hand later.
   mkdir -p "$SANDBOX/b/gone" && echo early > "$SANDBOX/b/gone/early.md"
   printf '{"n":0}\n{"n":"old"}\n' > "$SANDBOX/b/queue/events.jsonl"
-  on b >/dev/null
+  on b --bulk >/dev/null
   rm -r "$SANDBOX/b/gone"
   printf '{"n":0}\n{"n":1}\n' > "$SANDBOX/b/queue/events.jsonl"
   mkdir -p "$SANDBOX/b/sessions/agent" && printf '{"s":1}\n' > "$SANDBOX/b/sessions/agent/sessions.jsonl"
-  on b >/dev/null
+  on b --bulk >/dev/null
   git clone -q "$ORIGIN" "$SANDBOX/a"
   # After it: origin deletes sessions/agent and a row, and appends one.
   rm -r "$SANDBOX/b/sessions/agent"
   printf '{"n":0}\n{"n":2}\n' > "$SANDBOX/b/queue/events.jsonl"
-  on b >/dev/null
+  on b --bulk >/dev/null
   local before; before=$(tip "$ORIGIN")
   # The stale store: the dropped file and rows back as dirty and untracked leftovers, beside its own writes.
   mkdir -p "$SANDBOX/a/gone" && echo early > "$SANDBOX/a/gone/early.md"
@@ -107,7 +107,7 @@ SH
   assert_success
   assert_output --partial "fresh peer clone"
   assert_output --partial "left out 2 path(s) and 2 row(s) origin had deleted"
-  run on a
+  run on a --bulk
   assert_success
   assert_output --partial "COMPLETE"
   # Since origin's deletions, the first sync's commits add only a's own file and row.
@@ -259,8 +259,8 @@ SH
   # Lines far apart would merge hunk by hunk as text; a snapshot must never mix two passes.
   sed -i 's/"head": 0/"head": "a"/' "$SANDBOX/a/daylog/d.json"
   sed -i 's/"tail": 0/"tail": "b"/' "$SANDBOX/b/daylog/d.json"
-  on a
-  run on b
+  on a --bulk
+  run on b --bulk
   assert_success
   assert_output --partial "COMPLETE"
   run show "$ORIGIN" daylog/d.json
@@ -284,7 +284,7 @@ SH
     printf '1\np:%s-1\t1\n' $m > "$SANDBOX/$m/bench/chain.orphans.tsv"
     printf '1\np:%s-1\t1\n' $m > "$SANDBOX/$m/bench/chain.ready.tsv"
   done
-  run on a
+  run on a --bulk
   assert_success
   git -C "$SANDBOX/b" commit -qam "b pass"
   git -C "$SANDBOX/b" fetch -q origin
@@ -294,7 +294,7 @@ SH
   assert_failure 1
   assert_line 'shepherd/.due'
   # b does not hold the lease, so it takes the holder's copy whole.
-  LEASE_RC=1 run on b
+  LEASE_RC=1 run on b --bulk
   assert_success
   assert_output --partial "COMPLETE"
   [ ! -e "$SANDBOX/b/.sync/conflict" ]
@@ -311,22 +311,22 @@ SH
   assert_output ''
   # The holder keeps its own copy when it merges a peer's.
   printf 'due a2\n' > "$SANDBOX/a/shepherd/.due"; printf 'due b2\n' > "$SANDBOX/b/shepherd/.due"
-  LEASE_RC=1 on b >/dev/null
-  run on a
+  LEASE_RC=1 on b --bulk >/dev/null
+  run on a --bulk
   assert_success
   [ ! -e "$SANDBOX/a/.sync/conflict" ]
   assert_equal "$(show "$ORIGIN" shepherd/.due)" 'due a2'
   # A machine that cannot tell who holds it (held exits 2) keeps its own copy, still with no conflict.
   printf 'due a3\n' > "$SANDBOX/a/shepherd/.due"; printf 'due b3\n' > "$SANDBOX/b/shepherd/.due"
-  on a >/dev/null
-  LEASE_RC=2 run on b
+  on a --bulk >/dev/null
+  LEASE_RC=2 run on b --bulk
   assert_success
   [ ! -e "$SANDBOX/b/.sync/conflict" ]
   assert_equal "$(show "$ORIGIN" shepherd/.due)" 'due b3'
   # The shepherd's own log still keeps both sides' lines.
   echo 'pass a' >> "$SANDBOX/a/shepherd/log.md"; echo 'pass b' >> "$SANDBOX/b/shepherd/log.md"
-  on a >/dev/null
-  LEASE_RC=1 run on b
+  on a --bulk >/dev/null
+  LEASE_RC=1 run on b --bulk
   assert_success
   run show "$ORIGIN" shepherd/log.md
   assert_line 'pass a'
@@ -498,11 +498,11 @@ mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > 
   mkdir -p "$SANDBOX/a/prs"
   echo 'prs/sync.json merge=derived' >> "$SANDBOX/a/.gitattributes"
   printf '{"repos":{"o/x":"t0","o/y":"t0"}}\n' > "$SANDBOX/a/prs/sync.json"
-  on a >/dev/null
-  LEASE_RC=1 on b >/dev/null
+  on a --bulk >/dev/null
+  LEASE_RC=1 on b --bulk >/dev/null
   printf '{"repos":{"o/x":"t1","o/y":"t1"}}\n' > "$SANDBOX/a/prs/sync.json"
   printf '{"repos":{"o/x":"t0","o/y":"t2"}}\n' > "$SANDBOX/b/prs/sync.json"
-  on a >/dev/null
+  on a --bulk >/dev/null
   # Negative control: under the tracked `derived` line alone the worker keeps its own copy whole.
   git -C "$SANDBOX/b" commit -qam "b sync-prs"
   git -C "$SANDBOX/b" fetch -q origin
@@ -514,7 +514,7 @@ mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > 
   assert_success
   assert_equal "$(git -C "$SANDBOX/b" show "${lines[0]}:prs/sync.json")" '{"repos":{"o/x":"t0","o/y":"t2"}}'
   # With the lease driver the worker takes the holder's pass, and so does the store.
-  LEASE_RC=1 run on b
+  LEASE_RC=1 run on b --bulk
   assert_success
   assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- prs/sync.json)" "prs/sync.json: merge: lease"
   [ ! -e "$SANDBOX/b/.sync/conflict" ]
@@ -526,8 +526,8 @@ mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > 
   peer a; peer b
   sed -i -e 's/^- d1$/- d1\n- d2/' -e 's/^hand$/hand\nhand a/' -e 's/^gen 0$/gen a/' "$SANDBOX/a/anchors/p.md"
   sed -i 's/^gen 0$/gen b/' "$SANDBOX/b/anchors/p.md"
-  on a
-  run on b
+  on a --bulk
+  run on b --bulk
   assert_success
   run show "$ORIGIN" anchors/p.md
   assert_line -- '- d2'
@@ -542,8 +542,8 @@ mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > 
   peer a; peer b
   sed -i 's/^hand$/hand a/' "$SANDBOX/a/anchors/p.md"
   sed -i 's/^hand$/hand b/' "$SANDBOX/b/anchors/p.md"
-  on a
-  run on b
+  on a --bulk
+  run on b --bulk
   assert_failure
   assert_output --partial "conflicts in anchors/p.md"
   assert_equal "$(git -C "$SANDBOX/b" show HEAD:anchors/p.md | grep '^hand')" "hand b"
@@ -737,7 +737,7 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
   run git -C "$ORIGIN" cat-file -e master:bench/progress.jsonl
   assert_failure
-  run on a
+  run on a --bulk
   assert_success
   assert_equal "$(show "$ORIGIN" bench/progress.jsonl)" '{"x":1}'
 }
@@ -948,18 +948,22 @@ EOF
   # flock keeps no turn order: on 2026-12-08 every 15-minute pass lost the lock to 80 s --now syncs,
   # and the paths outside NOW_PATHS sat uncommitted for an hour.
   peer a
-  mkdir -p "$SANDBOX/a/sessions/p" "$SANDBOX/a/.sync"
-  echo 'bulk 1' > "$SANDBOX/a/sessions/p/note.md"
+  mkdir -p "$SANDBOX/a/shepherd" "$SANDBOX/a/.sync"
+  echo 'bulk 1' > "$SANDBOX/a/shepherd/watch.log"
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
   # Negative control: with no bulk pass waiting, a --now sync leaves a bulk path uncommitted.
   run on a --now
   assert_success
   assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
-  run show "$ORIGIN" sessions/p/note.md
+  run show "$ORIGIN" shepherd/watch.log
   assert_failure
   exec 7>"$SANDBOX/a/.sync/lock"
   flock 7
+  # A plain sync that finds the lock busy asks for no turn: only the bulk pass carries the bulk paths (ar-12658).
   STORE_SYNC_LOCK_WAIT_S=1 run on a
+  assert_success
+  assert [ ! -e "$SANDBOX/a/.sync/bulk-want" ]
+  STORE_SYNC_LOCK_WAIT_S=1 run on a --bulk
   assert_success
   assert_output --partial "the first sync through it carries this pass's paths"
   assert [ -e "$SANDBOX/a/.sync/bulk-want" ]
@@ -967,20 +971,48 @@ EOF
   echo 'state: review' > "$SANDBOX/a/queue/item.md"
   run on a --now
   assert_success
-  assert_equal "$(show "$ORIGIN" sessions/p/note.md)" 'bulk 1'
+  assert_equal "$(show "$ORIGIN" shepherd/watch.log)" 'bulk 1'
   assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: review'
   assert [ ! -e "$SANDBOX/a/.sync/bulk-want" ]
-  # A full sync that gets the lock takes its own request, so the next --now stays narrow.
-  echo 'bulk 2' > "$SANDBOX/a/sessions/p/note.md"
+  # A bulk pass that gets the lock takes its own request, so the next --now stays narrow.
+  echo 'bulk 2' > "$SANDBOX/a/shepherd/watch.log"
   : > "$SANDBOX/a/.sync/bulk-want"
-  run on a
+  run on a --bulk
   assert_success
   assert [ ! -e "$SANDBOX/a/.sync/bulk-want" ]
-  echo 'bulk 3' > "$SANDBOX/a/sessions/p/note.md"
+  echo 'bulk 3' > "$SANDBOX/a/shepherd/watch.log"
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
   run on a --now
   assert_success
-  assert_equal "$(show "$ORIGIN" sessions/p/note.md)" 'bulk 2'
+  assert_equal "$(show "$ORIGIN" shepherd/watch.log)" 'bulk 2'
+}
+
+@test "a plain sync leaves the growing logs to the bulk pass, and makes no commit when only they changed (ar-12658)" {
+  # fleet-dispatch pushes the store with a plain sync on each start round and on each worker, and each one
+  # committed every growing log whole: about 13k commits and 90 GB of blobs a day (2026-12-30).
+  peer a
+  mkdir -p "$SANDBOX/a/shepherd" "$SANDBOX/a/sessions/p"
+  echo 'line 1' > "$SANDBOX/a/shepherd/watch.log"
+  echo '{"a":1}' > "$SANDBOX/a/sessions/p/sessions.jsonl"
+  local before
+  before=$(tip "$SANDBOX/a")
+  run on a
+  assert_success
+  assert_equal "$(tip "$SANDBOX/a")" "$before"
+  run show "$ORIGIN" shepherd/watch.log
+  assert_failure
+  # A path outside the bulk list still goes with a plain sync, and the logs stay out of its commit.
+  echo 'a note' > "$SANDBOX/a/sessions/p/note.md"
+  run on a
+  assert_success
+  assert_equal "$(show "$ORIGIN" sessions/p/note.md)" 'a note'
+  run show "$ORIGIN" sessions/p/sessions.jsonl
+  assert_failure
+  # The timer's bulk pass commits them.
+  run on a --bulk
+  assert_success
+  assert_equal "$(show "$ORIGIN" shepherd/watch.log)" 'line 1'
+  assert_equal "$(show "$ORIGIN" sessions/p/sessions.jsonl)" '{"a":1}'
 }
 
 @test "a full sync pushes its write though a --now one waits, so a caller that needs origin to hold it gets it (ar-3439)" {
@@ -1338,7 +1370,7 @@ EOF
   assert_success
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
   assert_equal "$(grep -c '> 1700000000 ' "$reflog")" 150
-  run on a
+  run on a --bulk
   assert_success
   assert_equal "$(grep -c '> 1700000000 ' "$reflog")" 0
 }
