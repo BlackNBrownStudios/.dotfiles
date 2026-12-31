@@ -612,11 +612,9 @@ mod tests {
         .unwrap();
         assert_eq!(said, "held\n");
         let out = file_holders(&path);
-        let named = out.starts_with(&format!(
-            "{} sh (parent {} ",
-            child.id(),
-            std::process::id()
-        ));
+        // Any line, not the first: a parallel test's child forked but not yet exec'd also holds the fd for a moment.
+        let mine = format!("{} sh (parent {} ", child.id(), std::process::id());
+        let named = out.split("; ").any(|l| l.starts_with(&mine));
         drop(child.stdin.take());
         child.wait().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
