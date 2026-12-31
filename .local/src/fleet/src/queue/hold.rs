@@ -309,8 +309,10 @@ pub fn item_grant_names(f: &str) -> String {
 
 /// The machine filers whose item a return may file a row for while an ask holds it: each files one
 /// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
-/// the item's only home while the human decides (ar-12008).
-const ASK_ROW_FILERS: [&str; 2] = ["auto:adopt", "auto:validate"];
+/// the item's only home while the human decides (ar-12008). An epic's verify check is one too: an open
+/// story row refuses epic_verify_slug's next add, so the row holds it (verify-ucp-2079-35-t2 sat queued
+/// on ask J6myoM and tripped queue-held, ar-12626).
+const ASK_ROW_FILERS: [&str; 3] = ["auto:adopt", "auto:validate", "auto:epics"];
 
 /// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
 /// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,

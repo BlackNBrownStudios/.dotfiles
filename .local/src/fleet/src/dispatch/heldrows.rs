@@ -791,6 +791,7 @@ mod tests {
             it("session", ask, r#"{"row":"","from":"session"}"#),
             it("adopt", ask, r#"{"row":"","from":"auto:adopt"}"#),
             it("red", ask, r#"{"row":"","from":"auto:red"}"#),
+            it("epic", ask, r#"{"row":"","from":"auto:epics"}"#),
             // a project with no lab sheet: the return files no row, so it stays queued on the ask
             it(
                 "nosheet",
@@ -801,7 +802,10 @@ mod tests {
         // led goes back with next, which has its own row and keeps its PR on its item (ar-12003)
         assert_eq!(
             held(&items),
-            ["next", "both", "asked", "board", "owned", "branched", "led", "session", "adopt"]
+            [
+                "next", "both", "asked", "board", "owned", "branched", "led", "session", "adopt",
+                "epic"
+            ]
         );
         assert_eq!(roots(&items), ["next", "both"]);
     }
