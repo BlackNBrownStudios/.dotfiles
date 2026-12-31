@@ -38,11 +38,7 @@ pub fn human_said_at(path: &Path, since: &str) -> Option<Vec<HumanSaid>> {
 /// `toolUseResult.answers`, which no tool output can write.
 fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
     let mut out = Vec::new();
-    let mut shown: Vec<String> = Vec::new();
-    // What the last entry saw, until the session's next entry: a prompt sent right after another
-    // (a paste, then "yes") answers that same text, not nothing; one after a turn of tool calls
-    // only answers nothing, so an old ask is never carried forward (ar-12586).
-    let mut last_seen = String::new();
+    let mut shown = Shown::default();
     for line in text.lines() {
         let assistant = line.contains("\"type\":\"assistant\"");
         let queued = if assistant { None } else { queued_prompt(line) };
@@ -52,8 +48,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
         if assistant {
             if let Ok(v) = serde_json::from_str::<Value>(line) {
                 if own_turn(&v) {
-                    last_seen.clear();
-                    shown.extend(shown_blocks(&v));
+                    shown.session(shown_blocks(&v));
                 }
             }
             continue;
@@ -78,10 +73,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
             .and_then(|v| v.get("timestamp").and_then(Value::as_str).map(String::from))
             .unwrap_or_default();
         let after = iso_epoch(&at).is_some_and(|t| t > since);
-        if !shown.is_empty() {
-            last_seen = std::mem::take(&mut shown).join("\n");
-        }
-        let seen = &last_seen;
+        let seen = shown.seen();
         if !after {
             continue;
         }
@@ -106,6 +98,33 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
         }
     }
     out
+}
+
+/// What a human entry answered. Each entry sees the session's text since the last one; one sent
+/// right after another, with no session entry between (a paste, then "yes"), sees what that one
+/// saw, not nothing. A session entry ends that, so an old ask is never carried forward (ar-12586).
+#[derive(Default)]
+struct Shown {
+    /// The session's text since the last human entry.
+    pending: Vec<String>,
+    /// What the last human entry saw, until the session's next entry.
+    last: String,
+}
+
+impl Shown {
+    /// The session wrote an entry, `blocks` its text (none for a turn of tool calls only).
+    fn session(&mut self, blocks: Vec<String>) {
+        self.last.clear();
+        self.pending.extend(blocks);
+    }
+
+    /// A human entry: what it saw.
+    fn seen(&mut self) -> &str {
+        if !self.pending.is_empty() {
+            self.last = std::mem::take(&mut self.pending).join("\n");
+        }
+        &self.last
+    }
 }
 
 /// The text blocks of an assistant entry and the questions of a dialog it asked.
