@@ -35,7 +35,7 @@ fn goal_of(lines: &[String]) -> Option<&str> {
         .find(|l| l.starts_with("goal: ") && plan::goal_check_line(l))
 }
 
-/// Each open row of `board` whose goal is not the one its phases in `items` give now, briefed again. A row
+/// Each open row of `board` whose generated brief differs in words or ordering, briefed again. A row
 /// in `skip` was briefed by this same add. A row filed under other phase numbers is left to `add --plan`,
 /// which moves its P label with its brief.
 pub(super) fn refresh(
@@ -61,10 +61,12 @@ pub(super) fn refresh(
         let task = it.task();
         let want = task.lines().find(|l| l.starts_with("goal: "));
         let lines = planscan::detail_lines(row.at("details"));
-        let Some(was) = goal_of(&lines).filter(|g| Some(*g) != want) else {
+        let Some(was) = goal_of(&lines) else {
             continue;
         };
-        let Some(brief) = planhold::narrowed(row.at("details"), &base(planf), &task) else {
+        let Some(brief) = planhold::narrowed(row.at("details"), &base(planf), &task)
+            .filter(|b| *b != lines.join("\n"))
+        else {
             continue;
         };
         let (id, want) = (&pr.id, want.unwrap_or_default());
@@ -224,6 +226,34 @@ mod tests {
             n.calls
         );
         assert!(!n.saw("12 functions"), "{:?}", n.calls);
+    }
+
+    #[test]
+    fn an_unchanged_goal_after_instructions_is_moved_before_the_judges_cut() {
+        let s = Scratch::new("planrefresh-order");
+        let (planf, mut board) = world(&s, LONG, LONG, "open");
+        let item = planrun::items(&planf).unwrap().remove(0);
+        let old = format!(
+            "{}\n{}",
+            item.text,
+            plan::goal_check(&item.phases, &item.title)
+        );
+        assert!(old.find("goal: ").unwrap() > crate::dispatch_constants::DISPATCH_DETAIL_CHARS);
+        let mut row = board.at("rows").items()[0].clone();
+        row.put(
+            "details",
+            Value::Arr(old.lines().map(|l| Value::Str(l.into())).collect()),
+        );
+        board.put("rows", Value::Arr(vec![row.clone()]));
+        let n = Fake::new(&[("edit", 0, "")]);
+        assert_eq!(pass(&n, &planf, &board, true).changed, 1);
+        assert_eq!(n.count("edit"), 0);
+        assert_eq!(pass(&n, &planf, &board, false).changed, 1);
+        assert!(n.saw(&format!("--brief={}", item.task())), "{:?}", n.calls);
+        row.put("details", Value::Str(item.task()));
+        board.put("rows", Value::Arr(vec![row]));
+        assert_eq!(pass(&n, &planf, &board, false), Done::default());
+        assert_eq!(n.count("edit"), 1);
     }
 
     #[test]

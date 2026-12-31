@@ -67,12 +67,12 @@ impl Row {
         }
     }
 
-    /// The task its add carries: the phase brief line, then its goal: and check: lines.
+    /// Goal and check precede the phase instructions so the dispatch judge sees them before its cut.
     pub fn task(&self) -> String {
         format!(
             "{}\n{}",
-            self.text,
-            plan::goal_check(&self.phases, &self.title)
+            plan::goal_check(&self.phases, &self.title),
+            self.text
         )
     }
 }
@@ -1075,6 +1075,29 @@ mod tests {
         };
         file_story(&n, &reg(), &free, &f);
         n.calls.into_inner()
+    }
+
+    #[test]
+    fn the_judges_detail_cut_keeps_the_goal_and_check_before_instructions() {
+        for phases in [
+            vec![("open", "P1 restore the failed feed", 1.0)],
+            vec![
+                ("open", "P1 restore the failed feed", 1.0),
+                ("open", "P2 verify its rows (with 1)", 2.0),
+            ],
+        ] {
+            let r = first_row(&phases);
+            let task = r.task();
+            let visible: String = task
+                .chars()
+                .take(crate::dispatch_constants::DISPATCH_DETAIL_CHARS)
+                .collect();
+            let goal_check = plan::goal_check(&r.phases, &r.title);
+            assert!(visible.starts_with(&goal_check), "{visible}");
+            assert_eq!(task, format!("{goal_check}\n{}", r.text));
+            let old = format!("{}\n{goal_check}", r.text);
+            assert!(old.find("goal: ").unwrap() > crate::dispatch_constants::DISPATCH_DETAIL_CHARS);
+        }
     }
 
     #[test]
