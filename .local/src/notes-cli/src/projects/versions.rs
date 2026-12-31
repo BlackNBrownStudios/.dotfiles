@@ -133,7 +133,7 @@ pub(super) fn move_with(
     // cannot be read. The link names the same file the source lane did (sheet, else
     // summary), re-rooted under the destination.
     let target = to.join(front_page(&from).file_name().unwrap_or_default());
-    let src_index = read_index(&src)?.and_then(|(idx, c)| {
+    let src_index = read_index(src)?.and_then(|(idx, c)| {
         let c = remove_from_lane(&c, lane, name)?;
         Some((idx, ensure_lane_placeholder(&c, lane)))
     });
