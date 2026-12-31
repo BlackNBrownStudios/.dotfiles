@@ -469,10 +469,12 @@ mod tests {
         assert_eq!((r.rc, r.err.as_str()), (5, ""));
         assert_eq!(r.out, "own shown\nchild\nno newline");
 
+        // stdout live, stderr kept: the path Local::run_seen(Seen::Out) takes
         let r = TOOL
             .call(&["6"])
             .env("KEPT_ONE", "live")
-            .run_seen(Seen::Out);
+            .ran(true, Stderr::Kept)
+            .unwrap_or_else(unstarted);
         assert_eq!((r.rc, r.out.as_str()), (6, ""));
         assert_eq!(r.err, "own err\nchild err\n");
 
@@ -495,7 +497,7 @@ mod tests {
         assert!(out.contains("1 passed"), "it ran: {out}");
         assert!(out.contains("the process's own stdout"), "{out}");
         assert!(err.contains("the process's own stderr"), "{err}");
-        // run_seen(Seen::Out)'s one call wrote its stdout here; the kept ones did not.
+        // the live call wrote its stdout here; the kept ones did not.
         assert_eq!(
             out.matches("own live\nchild\nno newline").count(),
             1,
