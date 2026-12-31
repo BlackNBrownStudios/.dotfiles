@@ -672,12 +672,12 @@ print(steps["tag"].get("working-directory"), steps["build"].get("working-directo
   assert_output "1"
 }
 
-# notes_bin_faults <wf> <tests dir>: why a bats case that skips without NOTES_BIN (the real notes binary)
-# would run nowhere, one a line: agent_queue_story_row.bats's end to end case once never ran in CI
-# (ar-3030). queue-bin builds notes and uploads it as test-bin; every fast shard downloads that before
-# its step and passes it as NOTES_BIN, so each such file runs once, in its shard. A file that needs it
-# outside the tiers the shards run is named. tests/needs.sh reads the guard, in the file and the helpers
-# it loads: a guard in a helper function counts only for its callers.
+# notes_bin_faults <wf>: why a bats case that skips without NOTES_BIN (the real notes binary) would run
+# nowhere, one a line: agent_queue_story_row.bats's end to end case once never ran in CI (ar-3030).
+# queue-bin builds notes and uploads it as test-bin; every fast shard downloads that before its step and
+# passes it as NOTES_BIN, so each such file runs once, in its shard. notes_bin_strays names the files that
+# need it outside those tiers. The two are apart so the workflow's negative controls do not rescan every
+# bats file: six scans took 242s and pushed fast unit 2/24 past its shard deadline (ar-12815).
 notes_bin_faults() {
   python3 -I - "$1" <<'PY'
 import sys, yaml
@@ -709,36 +709,45 @@ for s in jobs["fail-before"]["steps"]:
 if "needs.image.outputs.fail-before-notes != 'true'" not in jobs["fail-before"]["if"]:
     print("fail-before: a notes-flagged fix may run without queue-bin's success")
 PY
-  (cd "$2" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) | grep -vE '^(unit|integ)/' | sed 's/$/: outside the tiers the shards run/' || true
+}
+
+# notes_bin_strays <tests dir>: each bats file that needs the real notes outside the tiers the shards run.
+# tests/needs.sh reads the guard, in the file and the helpers it loads: a guard in a helper function
+# counts only for its callers.
+notes_bin_strays() {
+  (cd "$1" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) | grep -vE '^(unit|integ)/' | sed 's/$/: outside the tiers the shards run/' || true
 }
 
 @test "every bats file with a case that needs the real notes runs in a fast shard, which has it" {
-  run notes_bin_faults "$WF" "$BATS_TEST_DIRNAME/.."
+  run notes_bin_faults "$WF"
+  assert_success
+  assert_output ''
+  run notes_bin_strays "$BATS_TEST_DIRNAME/.."
   assert_success
   assert_output ''
   # Negative controls: a shard step with no NOTES_BIN, a fast job that downloads no test-bin, and a
   # queue-bin whose upload leaves notes out.
   sed 's#tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES=#tests/docker.sh test-files FILES=#' "$WF" >"$BATS_TEST_TMPDIR/nobin.yml"
-  run notes_bin_faults "$BATS_TEST_TMPDIR/nobin.yml" "$BATS_TEST_DIRNAME/.."
+  run notes_bin_faults "$BATS_TEST_TMPDIR/nobin.yml"
   assert_output 'fast: the shard step passes no NOTES_BIN'
   sed '/^  fast:$/,/^  ui:$/ {/^      - &test-bin$/,/^          path: /d}' "$WF" | sed 's/^      - \*test-bin$/      - uses: .\/.github\/actions\/queue-bin\n        with:\n          name: test-bin\n          path: .local\/src\/target\/debug/' >"$BATS_TEST_TMPDIR/nodl.yml"
-  run notes_bin_faults "$BATS_TEST_TMPDIR/nodl.yml" "$BATS_TEST_DIRNAME/.."
+  run notes_bin_faults "$BATS_TEST_TMPDIR/nodl.yml"
   assert_output 'fast: no test-bin download before the shard step'
   sed '\#^            .local/src/target/debug/notes$#d' "$WF" >"$BATS_TEST_TMPDIR/noup.yml"
-  run notes_bin_faults "$BATS_TEST_TMPDIR/noup.yml" "$BATS_TEST_DIRNAME/.."
+  run notes_bin_faults "$BATS_TEST_TMPDIR/noup.yml"
   assert_output 'queue-bin: uploads no notes as test-bin'
   # fail-before: a notes-flagged fix downloads test-bin before it passes NOTES_BIN, and waits on queue-bin.
   sed "s#if: needs.image.outputs.fail-before-notes == 'true'#if: false#" "$WF" >"$BATS_TEST_TMPDIR/nofb.yml"
-  run notes_bin_faults "$BATS_TEST_TMPDIR/nofb.yml" "$BATS_TEST_DIRNAME/.."
+  run notes_bin_faults "$BATS_TEST_TMPDIR/nofb.yml"
   assert_output 'fail-before: no flagged test-bin download before the step that passes NOTES_BIN'
   sed "s#needs.image.outputs.fail-before-notes != 'true'#true#" "$WF" >"$BATS_TEST_TMPDIR/nofbq.yml"
-  run notes_bin_faults "$BATS_TEST_TMPDIR/nofbq.yml" "$BATS_TEST_DIRNAME/.."
+  run notes_bin_faults "$BATS_TEST_TMPDIR/nofbq.yml"
   assert_output "fail-before: a notes-flagged fix may run without queue-bin's success"
   # A file in a tier no shard runs is named (the ui tier runs on its own, with no NOTES_BIN).
   mkdir -p "$BATS_TEST_TMPDIR/t/ui"
   cp "$BATS_TEST_DIRNAME/../needs.sh" "$BATS_TEST_TMPDIR/t/"
   printf '@test "a" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$BATS_TEST_TMPDIR/t/ui/x.bats"
-  run notes_bin_faults "$WF" "$BATS_TEST_TMPDIR/t"
+  run notes_bin_strays "$BATS_TEST_TMPDIR/t"
   assert_output 'ui/x.bats: outside the tiers the shards run'
 }
 
