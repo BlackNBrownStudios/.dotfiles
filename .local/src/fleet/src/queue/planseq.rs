@@ -30,16 +30,16 @@ pub fn declares_sequence(text: &str) -> bool {
 }
 
 /// `list` for a plan that declares its phases sequential: each open numbered line with no
-/// `(with)`, `(independent)` or `(after)` marker waits on the open phase above it. A marked line
-/// whose marker names a phase below it stays off the chain, since the next line waiting on it would
-/// close a circle the plan never wrote.
+/// `(with)`, `(independent)` or `(after)` marker waits on the open phase above it. A line is settled
+/// when it is closed, or open and every phase it names is settled; only a settled line may be the next
+/// line's link, so the chain never closes a circle the plan never wrote.
 pub fn sequence(list: &mut [Phase]) {
     let mut prev: Option<Label> = None;
-    let mut above: Vec<Label> = Vec::new();
+    let mut settled: Vec<Label> = Vec::new();
     for p in list.iter_mut() {
         let label = n_label(&p.n);
         let Some(n) = label.filter(|_| p.state == "open") else {
-            above.extend(label);
+            settled.extend(label);
             continue;
         };
         let with = first(&p.name, with_at).map(|(_, w)| w);
@@ -51,11 +51,13 @@ pub fn sequence(list: &mut [Phase]) {
             .into_iter()
             .chain(after_marker(p).unwrap_or_default())
             .collect();
-        // An (independent) line is off the chain: the next line waits on the phase before it.
-        if first(&p.name, indep_at).is_none() && names.iter().all(|l| above.contains(l)) {
-            prev = Some(n);
+        if names.iter().all(|l| settled.contains(l)) {
+            settled.push(n);
+            // An (independent) line is off the chain: the next line waits on the phase before it.
+            if first(&p.name, indep_at).is_none() {
+                prev = Some(n);
+            }
         }
-        above.push(n);
     }
 }
 
@@ -116,6 +118,21 @@ mod tests {
         assert_eq!(l[1].chain, None);
         assert_eq!(l[2].chain, Some(Label::num(1)));
         assert!(groups(&l).is_ok());
+    }
+
+    #[test]
+    fn a_line_waiting_on_an_off_chain_line_is_not_the_next_lines_link() {
+        for p2 in ["P2 b (after 4; needs x)", "P2 b (with 4)"] {
+            let mut l = list(&[
+                ("open", "P1 a"),
+                ("open", p2),
+                ("open", "P3 c (after 2; needs y)"),
+                ("open", "P4 d"),
+            ]);
+            sequence(&mut l);
+            assert_eq!(l[3].chain, Some(Label::num(1)), "{p2}");
+            assert!(groups(&l).is_ok(), "{p2}");
+        }
     }
 
     #[test]
