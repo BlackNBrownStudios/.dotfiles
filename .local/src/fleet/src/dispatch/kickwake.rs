@@ -544,7 +544,7 @@ fn kick_first_reads(pass: &mut Pass) -> Result<(), String> {
 fn green_reap(pass: &mut Pass) -> Result<(), String> {
     store_shown(&["green-reap", "--bin", &sys::own_tool()]);
     let step = format!("{}green reap", pass.kick.round);
-    pass_mark(pass, &step)
+    pass_mark(pass, &step).map(drop)
 }
 
 /// lib/pass.sh:446 `kick_serves`; round_wait (P237c) calls it: rc 0 when a wake beside a round's launches is
