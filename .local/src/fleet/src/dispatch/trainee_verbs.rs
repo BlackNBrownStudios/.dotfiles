@@ -17,9 +17,6 @@ use fleet_base::call::say;
 use fleet_base::clock;
 use fleet_base::json::Value;
 
-/// The `judged_by` of the run type a trainee's run is (run-types.json).
-const JUDGE: &str = "trainee-review";
-
 /// The end a provider refusal records (END_REASONS), the one whose reject stamps ladder_provider_end:.
 const PROVIDER_END: &str = "provider";
 
@@ -179,10 +176,7 @@ fn cause_of(
             return Err(("--end and --cause name the same thing: give one".into(), 2));
         }
         let types = RunTypes::load(&sys::run_types()).map_err(|e| (e, 1))?;
-        let Some(kind) = types.by_judge(JUDGE) else {
-            return Err((format!("no run type is judged by '{JUDGE}'"), 1));
-        };
-        let outside = types.outside_ends(kind);
+        let outside = types.outside_ends("trainee");
         if !outside.contains(&end) {
             let all = outside.join(" ");
             return Err((format!("--end is one of {all}, not {end}"), 2));

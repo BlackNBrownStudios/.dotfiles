@@ -305,3 +305,11 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   ready; assert_output --partial "wombat: it is neither codex, agy nor an opencode harness"
   run process_gone w2 wombat 2020-01-01T00:00:00Z; assert_failure
 }
+
+@test "trainee runs use the PR judge and have no batch-review judge or lookup" {
+  real_file
+  run jq -e '.run_types.trainee.judged_by == "pr" and (.schema.judged_by | index("trainee-review") == null)' "$DISPATCH_RUN_TYPES"
+  assert_success
+  run rg -n 'trainee-review|by_judge' "$REPO_ROOT/.local/src/fleet/src/runtypes" "$REPO_ROOT/.local/src/fleet/src/dispatch/trainee_verbs.rs" "$REPO_ROOT/.local/src/fleet/src/session_outcomes/index"
+  assert_failure 1
+}
