@@ -1,16 +1,16 @@
-//! lib/lane-runs.jq's fold of a run log, shared by fleet-bench and fleet-dispatch.
+//! The fold of a run log, shared by fleet-bench and fleet-dispatch.
 
 use crate::json::{self, Value};
 use std::collections::HashMap;
 
-/// lib/lane-runs.jq's `lane_runs` over a run log's text: one row per run id, the newest `rated`
+/// The fold over a run log's text: one row per run id, the newest `rated`
 /// stamp winning, then a rated row over an unrated one, then the later line; a run keeps the place
 /// of its first line. A line that is no JSON object with an id and a ts (a torn append) is skipped.
 pub fn lane_runs(log: &str) -> Vec<Value> {
     fold_runs(log, false)
 }
 
-/// `lane_runs` as the jq has it: a row with no id is a run of its own, not a torn append.
+/// `lane_runs` keeping every run: a row with no id is a run of its own, not a torn append.
 pub fn lane_runs_each(log: &str) -> Vec<Value> {
     fold_runs(log, true)
 }
