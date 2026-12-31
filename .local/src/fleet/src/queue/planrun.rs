@@ -157,10 +157,10 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
 
 /// [`groups`] over the plan's phases as `vals` lists them.
 fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)> {
-    let seq = match std::fs::read_to_string(planf) {
-        Ok(t) => planseq::declares_sequence(&t),
-        Err(e) => return Err(addops::die(format!("--plan {planf}: {e}"))),
-    };
+    let seq = std::fs::read_to_string(planf)
+        .map_err(|e| e.to_string())
+        .and_then(|t| planseq::declares_sequence(&t))
+        .map_err(|e| addops::die(format!("--plan {planf}: {e}")))?;
     checklist(&vals, seq).map_err(|e| {
         addops::die(format!(
             "--plan {planf}: could not read its Phases checklist: {e}"
@@ -1124,22 +1124,20 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_that_lands_each_phase_before_the_next_queues_phases_two_and_three_gated_ar_12691() {
+    fn a_phases_run_sequential_plan_queues_phases_two_and_three_gated_ar_12691() {
         let plan = |approach: &str| {
             format!("# P\n## Approach\n{approach}\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n")
         };
         let deps = |text: &str| -> Vec<String> {
             let (_, gs) = checklist(
                 &plans::phase_list_text(text),
-                planseq::declares_sequence(text),
+                planseq::declares_sequence(text).unwrap(),
             )
             .unwrap();
             gs.into_iter().map(|g| g.dep).collect()
         };
         assert_eq!(
-            deps(&plan(
-                "Easiest first. Each phase lands before the next one starts."
-            )),
+            deps(&plan("Easiest first.\nPhases run: sequential")),
             ["base", "1", "2"]
         );
         // A plan that says nothing of order keeps its unmarked phases parallel.
@@ -1148,7 +1146,7 @@ mod tests {
 
     #[test]
     fn a_sequential_plan_keeps_each_phase_name_so_every_line_takes_its_row_id_ar_12691() {
-        let text = "# P\n## Approach\nEach phase lands before the next one starts.\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n";
+        let text = "# P\n## Approach\nPhases run: sequential\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n";
         let (list, _) = checklist(&plans::phase_list_text(text), true).unwrap();
         let marks: Vec<plans::Mark> = list
             .iter()

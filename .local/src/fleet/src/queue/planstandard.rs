@@ -236,11 +236,9 @@ pub fn plan_project(text: &str, reg: &Registry) -> Option<String> {
 
 /// The Phases checklist error add --plan would refuse the plan text with, if any.
 fn marker_error(text: &str) -> Option<String> {
-    planrun::checklist(
-        &plans::phase_list_text(text),
-        planseq::declares_sequence(text),
-    )
-    .err()
+    planseq::declares_sequence(text)
+        .and_then(|seq| planrun::checklist(&plans::phase_list_text(text), seq))
+        .err()
 }
 
 /// Each gap of the plan in ExitPlanMode against planning.md's rules, in the doc's order.
