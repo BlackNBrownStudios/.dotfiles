@@ -86,10 +86,33 @@ fn started(row: &Value, gates: &Gates) -> bool {
     })
 }
 
-/// The hold tag (no `#`) a start answer takes off the row, given what `t3_skips` matched: a tag on the human-merge
-/// list lifts on start, a kind on it never does, and any other answer keeps the row the human's.
-fn lifted(skip: &str, started: bool) -> Option<&str> {
-    skip.strip_prefix('#').filter(|_| started)
+/// What `t3_skips` matched does to an answered row: no match lets it through as is (`Some(None)`), a tag on the
+/// human-merge list lifts on a start answer (`Some(Some(tag))`, no `#`), and a kind, or any other answer, keeps it
+/// the human's (`None`).
+fn lifted(skip: &str, started: bool) -> Option<Option<&str>> {
+    match skip {
+        "" => Some(None),
+        s => s.strip_prefix('#').filter(|_| started).map(Some),
+    }
+}
+
+/// Hands one answered human row to the agent lane, taking the hold a start answer lifted off it first.
+fn hand_over(row: &Value, lift: Option<&str>) {
+    let (id, project, prof) = (
+        field(row, "id"),
+        field(row, "project"),
+        field(row, "profile"),
+    );
+    let what = match lift {
+        Some(tag) => format!("take_approved_rows: human row {id} is answered start, #{tag} lifted"),
+        None => format!("take_approved_rows: human row {id} is answered"),
+    };
+    if lift.is_some_and(|tag| !lift_hold(prof, project, id, tag, &what)) {
+        return;
+    }
+    if to_agent_lane(prof, project, id, &what, "human") {
+        sys::logline(&format!("{what}, now #owner/agent on {project}"));
+    }
 }
 
 /// The capability a current skip names that only the human has (capabilities.md): an answer settles a decision,
@@ -154,38 +177,18 @@ fn take(gates: &Gates) {
         repo: "",
     };
     for ((row, raw), kind) in rows.into_iter().zip(&raws).zip(&kinds) {
-        let (id, project, prof) = (
-            field(row, "id"),
-            field(row, "project"),
-            field(row, "profile"),
-        );
+        let (id, project) = (field(row, "id"), field(row, "project"));
+        let Some(lift) = lifted(&t3_skips(raw, kind, &holds), started(row, gates)) else {
+            continue;
+        };
         if !eligible.contains(project) {
             continue;
         }
-        let skip = t3_skips(raw, kind, &holds);
-        let lift = match skip.as_str() {
-            "" => None,
-            s => match lifted(s, started(row, gates)) {
-                Some(tag) => Some(tag),
-                None => continue,
-            },
-        };
         if let Some(cap) = capability(row, raw, &verdicts, &keys) {
             sys::logline(&format!("take_approved_rows: human row {id} stays on the sheet: the judge names capability: {cap}, which only the human can do"));
             continue;
         }
-        let what = match lift {
-            Some(tag) => {
-                format!("take_approved_rows: human row {id} is answered start, #{tag} lifted")
-            }
-            None => format!("take_approved_rows: human row {id} is answered"),
-        };
-        if lift.is_some_and(|tag| !lift_hold(prof, project, id, tag, &what)) {
-            continue;
-        }
-        if to_agent_lane(prof, project, id, &what, "human") {
-            sys::logline(&format!("{what}, now #owner/agent on {project}"));
-        }
+        hand_over(row, lift);
     }
 }
 
@@ -227,7 +230,11 @@ mod tests {
         };
         let skip = t3_skips(raw, "", &holds);
         assert!(answered(&held, &g));
-        assert_eq!(lifted(&skip, started(&held, &g)), Some("needs/human-merge"));
+        assert_eq!(
+            lifted(&skip, started(&held, &g)),
+            Some(Some("needs/human-merge"))
+        );
+        assert_eq!(lifted("", false), Some(None));
         // NEGATIVE CONTROL: a non-start answer and a bare ask stay held, and a kind on the list never lifts
         let no = row(r#""ask/y/no","needs/human-merge""#);
         assert!(answered(&no, &g));
