@@ -431,7 +431,7 @@ type ShownKey = (
 
 /// What the view reads of the ledger: its pickable runs and its quarantine, by value. The ledger
 /// is written on each collector pass, a new read with a new `at` and mostly the same runs, and
-/// keyed on the read's identity the tab redrew on every `builds` event (agent-web P7d: 479 ms
+/// keyed on the read's identity the tab redrew on every `builds` event (479 ms
 /// warm, 3.3 s on a second pass). `at` rides each answer instead (`with_at`). Derived once per
 /// ledger read (`FROM`): `junit::pickable` walks the whole ledger. A run's `store` (a clone on disk)
 /// is read then too, so a clone made or removed shows on the next ledger read, not the next request.

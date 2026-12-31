@@ -15,7 +15,7 @@ setup() {
   ST="$REPO_ROOT/.local/bin/settings"
   CONF="$REPO_ROOT/.config/claude-acct/pace.conf"
   DEFAULT=$(sed -n 's/^RESERVE_PCT=//p' "$CONF")
-  # a suite run from an agent session would be one to `agent-core settings refusal`: each case sets the env it tests
+  # a suite run from an agent session would be one `Settings::refusal` refuses: each case sets the env it tests
   eval "$(agent-core settings shell)"
   unset $SETTINGS_AGENT_ENV
 }
@@ -525,7 +525,7 @@ promote_split() {
   run --separate-stderr "$ST" promote $K --dry-run
   assert_success
   assert_output --partial "RESERVE_PCT=$DEFAULT -> RESERVE_PCT=27"
-  # the scratch copy is gone with no exit trap left behind (one fired under set -u: "tmp: unbound variable")
+  # the check is made in memory and prints nothing
   assert_equal "$stderr" ""
   [ ! -e "$SANDBOX/wts" ]
   run "$ST" promote $K

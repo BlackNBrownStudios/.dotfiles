@@ -122,7 +122,15 @@ fn fetch(dir: &Path, run: &PickRun, runner: &dyn Runner) -> Result<bool, String>
     }
     // GitHub's none, replaced by the store's results: moved aside first so a rename lands whole.
     let old = part.with_extension("old");
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the run's old results dir aside"
+    )]
     let replaced = dir.is_dir() && std::fs::rename(dir, &old).is_ok();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the fetched results dir to its name, whole"
+    )]
     let landed = std::fs::rename(&part, dir);
     if replaced {
         let _ = std::fs::remove_dir_all(&old);
@@ -219,10 +227,7 @@ pub(super) fn told(code: Option<i32>, stderr: &str) -> Result<Download, String> 
 }
 
 fn gh(args: &[String]) -> Result<Download, String> {
-    let out = Command::new("gh")
-        .args(args)
-        .output()
-        .map_err(|e| format!("gh: {e}"))?;
+    let out = fleet_base::output(Command::new("gh").args(args)).map_err(|e| format!("gh: {e}"))?;
     told(out.status.code(), &String::from_utf8_lossy(&out.stderr))
 }
 

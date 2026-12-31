@@ -12,6 +12,7 @@ pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
+pub mod base64;
 pub mod bench;
 pub mod bench_store;
 pub mod board_keys;
@@ -39,6 +40,10 @@ pub mod figure;
 pub mod fleet_agent;
 pub mod fleet_view;
 pub mod forge;
+pub mod gh_app;
+pub mod gh_run_wait;
+pub mod gh_wrap;
+pub mod hold;
 pub mod holder_file;
 pub mod host_ssh;
 pub mod hosts;
@@ -54,6 +59,7 @@ pub mod links_rules;
 pub mod live_sessions;
 pub mod lost_runner;
 pub mod machine;
+pub mod machine_mode_cli;
 pub mod moved;
 pub mod node;
 pub mod outcome_rows;
@@ -71,6 +77,7 @@ pub mod procs;
 pub mod projects_finder;
 pub mod prompt;
 pub mod proof;
+pub mod propose;
 pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
@@ -88,7 +95,9 @@ pub mod session_outcomes;
 pub mod session_registry;
 pub mod session_snapshot;
 pub mod sessions;
+pub mod settings_cli;
 pub mod shepherd;
+pub mod skill_drift;
 pub mod sms;
 pub mod stage_check;
 pub mod stage_hold;
@@ -133,6 +142,13 @@ pub(crate) fn map_path() -> std::path::PathBuf {
     project_map::map_path_by(fleet_base::var)
 }
 
+/// A file as text, invalid UTF-8 replaced; None when it cannot be read.
+pub(crate) fn read_text(p: impl AsRef<std::path::Path>) -> Option<String> {
+    std::fs::read(p)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
 /// When `p` last changed, None when it cannot be read.
 pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
@@ -175,6 +191,30 @@ pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Optio
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
     Some(fleet_base::var(name)).filter(|v| !v.is_empty())
+}
+
+/// A whole number from the environment, `default` when unset or not a number.
+pub(crate) fn env_i64(name: &str, default: i64) -> i64 {
+    env_set(name)
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+/// One line to stdout. A closed pipe or pane (EPIPE: Rust ignores SIGPIPE, so println! would panic)
+/// drops it, so the caller still finishes its work.
+pub(crate) fn out_line(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// `s` as a count when it is all ASCII digits, none when empty or anything else.
+pub(crate) fn count(s: &str) -> Option<i64> {
+    agent_core::digits(s).then(|| s.parse().ok()).flatten()
+}
+
+/// Item `i` of a row or an argv, empty past its last, as a bash function reads `$i`.
+pub(crate) fn nth(row: &[String], i: usize) -> &str {
+    row.get(i).map_or("", String::as_str)
 }
 
 /// The first executable `name` on PATH, as `command -v` finds it.

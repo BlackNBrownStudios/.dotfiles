@@ -1,5 +1,5 @@
-//! `GET /healthz/phone`: how the HA token fared since the start (ar-9033), and `GET /healthz/restarts`:
-//! the stop record and the cgroup oom_kill count (ar-9579), both read with no key.
+//! `GET /healthz/phone`: how the HA token fared since the start, and `GET /healthz/restarts`:
+//! the stop record and the cgroup oom_kill count, both read with no key.
 
 use super::phone_routes::{app, app_without_token, bearer, call, LAN, TOKEN};
 use super::*;
