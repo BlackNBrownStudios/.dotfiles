@@ -18,6 +18,7 @@ mod tests;
 pub use helpers::context_budget;
 
 use agent_core::forge::remote::git;
+use agent_core::scratch::RunDir;
 use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
@@ -163,7 +164,7 @@ fn run(args: &[String]) -> R<i32> {
     c.check_dir = if !c.mirror && !c.root.is_empty() && Path::new(&c.root).is_dir() {
         c.root.clone()
     } else {
-        scratch.path()
+        scratch.path()?
     };
     if c.a.list {
         return systems::list(&c);
@@ -183,12 +184,17 @@ impl Scratch {
         Scratch(std::cell::RefCell::new(None))
     }
 
-    fn path(&self) -> String {
+    fn path(&self) -> R<String> {
         let mut slot = self.0.borrow_mut();
-        let p = slot.get_or_insert_with(|| {
-            RunDir::new("project-stage-check").unwrap_or_else(|e| die(&format!("scratch dir: {e}")))
-        });
-        p.to_string_lossy().into_owned()
+        if slot.is_none() {
+            *slot = Some(
+                RunDir::new("project-stage-check")
+                    .map_err(|e| die(&format!("cannot make a scratch dir: {e}")))?,
+            );
+        }
+        Ok(slot
+            .as_ref()
+            .map_or_else(String::new, |p| p.to_string_lossy().into_owned()))
     }
 }
 

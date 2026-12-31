@@ -53,7 +53,8 @@ impl RunDir {
     /// A new dir under `base` (made when missing).
     pub fn under(base: &Path, prefix: &str) -> io::Result<RunDir> {
         use std::os::unix::fs::DirBuilderExt;
-        fs::create_dir_all(base)?;
+        fs::create_dir_all(base)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", base.display())))?;
         // mechanism: names tried before a clash is a failure
         for n in 0..100 {
             let p = base.join(format!("{prefix}.{}.{n}", std::process::id()));
@@ -63,7 +64,14 @@ impl RunDir {
                 Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", p.display()))),
             }
         }
-        Err(io::ErrorKind::AlreadyExists.into())
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{}: no free {prefix}.{}.N name",
+                base.display(),
+                std::process::id()
+            ),
+        ))
     }
 
     /// A new dir under the system temp dir.
