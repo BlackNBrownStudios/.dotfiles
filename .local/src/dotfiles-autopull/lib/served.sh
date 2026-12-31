@@ -5,12 +5,14 @@
 # and again before the next crate when a pass moves the head during the round (ar-12448). Why: razer-laptop's agent-web,
 # built at 08:52 at the head of 08:46, ran it for 2h while #7623 to #7651 landed, as the round's five other crates waited
 # about 20 min each for room and agent-web's next build waited for the round's end (2026-12-30). It reads build_at's
-# locals (todo, i, key, again, once, moved), after_head and serving.sh's served_crates, so only dotfiles-autopull sources it.
+# locals (todo, i, key, again, once, moved), after_head and AGENT_CORE, so only dotfiles-autopull sources it. The served crates are
+# `agent-core autopull served-crates` (a pane root's or an active <bin>.service unit's binary, served.rs); an agent-core not
+# built yet, or older than the verb, serves none, so the round keeps rust_crates' order and preempts nothing.
 
 # served_first -> the crate lines on stdin, the served ones first (rust_crates, after class).
 served_first() {
   local all served
-  all=$(cat) served=$(served_crates <<<"$all")
+  all=$(cat) served=$("$AGENT_CORE" autopull served-crates <<<"$all" 2>/dev/null)
   printf '%s\n' "$served" "$all" | awk 'NF && !seen[$0]++'
 }
 
@@ -34,7 +36,7 @@ after_turn() {
 served_again() {
   local at=$(($1 - 1)) rq=()
   [ "$at" -gt 0 ] || return 1
-  mapfile -t rq < <(printf '%s\n' "${todo[@]:0:at}" | served_crates)
+  mapfile -t rq < <(printf '%s\n' "${todo[@]:0:at}" | "$AGENT_CORE" autopull served-crates 2>/dev/null)
   [ "${#rq[@]}" -gt 0 ] || return 1
   todo=("${todo[@]:0:at}" "${rq[@]}" "${todo[@]:at}")
   i=$at again=${#rq[@]}
@@ -60,8 +62,8 @@ served_preempt() {
     rel=${crate#"${REPOS[0]}"/}
     ! grep -qsxF "$rev $rel $bins" "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" || continue
     [ "$(cat "$(built_key "${member:-$rel}" "$BUILD_DIR/after/target/$rel")" 2>/dev/null)" = "$key $bins" ] || stale=1
-  done < <(rust_crates "$rev" after | served_crates)
+  done < <(rust_crates "$rev" after | "$AGENT_CORE" autopull served-crates 2>/dev/null)
   read -r now _ 2>/dev/null <"$AFTER_PID" && [ "$now" = "$pid" ] || return 0
   [ -z "$stale" ] || stop_after "$pid" 'the served crates at a newer head'
 }
-# Rust or bash: Bash: glue, runs ps to order and stop autopull's after builds by serving.sh's served crates, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Bash: glue, runs ps to order and stop autopull's after builds by agent-core's served crates, with no store logic | carried by: stays | system: dispatch
