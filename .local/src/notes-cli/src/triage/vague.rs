@@ -40,14 +40,34 @@ pub(super) fn first_word(ans: &str) -> String {
         .collect()
 }
 
-/// An answer that is the word drop alone, any case or punctuation (`Drop.`, `1: drop;`). `drop the
-/// X from Y` is new words for the line, not a drop.
+/// Words after `drop` that name no new content: `Drop it.` and `drop, all of them` still drop.
+const DROP_FILLER: &[&str] = &[
+    "it",
+    "this",
+    "that",
+    "these",
+    "those",
+    "them",
+    "all",
+    "both",
+    "of",
+    "the",
+    "one",
+    "ones",
+    "line",
+    "lines",
+    "everything",
+    "please",
+];
+
+/// An answer that is the word drop alone, any case or punctuation (`Drop.`, `1: drop;`), or drop
+/// with filler only (`drop it`). `drop the X from Y` is new words for the line, not a drop.
 fn is_drop(ans: &str) -> bool {
     let mut words = ans
         .split_whitespace()
         .map(first_word)
         .filter(|w| !w.is_empty());
-    words.next().as_deref() == Some("drop") && words.next().is_none()
+    words.next().as_deref() == Some("drop") && words.all(|w| DROP_FILLER.contains(&w.as_str()))
 }
 
 /// What a vague ask's answer does to one of its lines.
@@ -553,7 +573,14 @@ mod tests {
     #[test]
     fn only_drop_alone_drops_and_drop_the_x_from_y_rewords() {
         let one = [(1, "fix the thing")];
-        for ans in ["drop", "Drop.", "1: drop", "1: drop;"] {
+        for ans in [
+            "drop",
+            "Drop.",
+            "1: drop",
+            "1: drop;",
+            "Drop it.",
+            "drop, all of them",
+        ] {
             assert_eq!(verdicts(ans, 1, &one), [Verdict::Drop], "{ans}");
         }
         let words = "drop the timer from the menu";
@@ -565,7 +592,13 @@ mod tests {
             );
         }
         let two = [(1, "fix the thing"), (2, "the other one")];
-        assert_eq!(verdicts("drop", 2, &two), [Verdict::Drop, Verdict::Drop]);
+        for ans in ["drop", "Drop all of them"] {
+            assert_eq!(
+                verdicts(ans, 2, &two),
+                [Verdict::Drop, Verdict::Drop],
+                "{ans}"
+            );
+        }
         assert_eq!(
             verdicts(&format!("1: drop; 2: {words}"), 2, &two),
             [Verdict::Drop, Verdict::Reword(words.into())]
