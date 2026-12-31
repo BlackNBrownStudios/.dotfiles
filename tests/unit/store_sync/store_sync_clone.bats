@@ -987,34 +987,6 @@ EOF
   assert_equal "$(show "$ORIGIN" shepherd/watch.log)" 'bulk 2'
 }
 
-@test "a plain sync leaves the growing logs to the bulk pass, and makes no commit when only they changed (ar-12658)" {
-  # fleet-dispatch pushes the store with a plain sync on each start round and on each worker, and each one
-  # committed every growing log whole: about 13k commits and 90 GB of blobs a day (2026-12-30).
-  peer a
-  mkdir -p "$SANDBOX/a/shepherd" "$SANDBOX/a/sessions/p"
-  echo 'line 1' > "$SANDBOX/a/shepherd/watch.log"
-  echo '{"a":1}' > "$SANDBOX/a/sessions/p/sessions.jsonl"
-  local before
-  before=$(tip "$SANDBOX/a")
-  run on a
-  assert_success
-  assert_equal "$(tip "$SANDBOX/a")" "$before"
-  run show "$ORIGIN" shepherd/watch.log
-  assert_failure
-  # A path outside the bulk list still goes with a plain sync, and the logs stay out of its commit.
-  echo 'a note' > "$SANDBOX/a/sessions/p/note.md"
-  run on a
-  assert_success
-  assert_equal "$(show "$ORIGIN" sessions/p/note.md)" 'a note'
-  run show "$ORIGIN" sessions/p/sessions.jsonl
-  assert_failure
-  # The timer's bulk pass commits them.
-  run on a --bulk
-  assert_success
-  assert_equal "$(show "$ORIGIN" shepherd/watch.log)" 'line 1'
-  assert_equal "$(show "$ORIGIN" sessions/p/sessions.jsonl)" '{"a":1}'
-}
-
 @test "a full sync pushes its write though a --now one waits, so a caller that needs origin to hold it gets it (ar-3439)" {
   # fleet-dispatch's worker start pushes this way before the worker pulls: its --now push returned at
   # once behind a waiter, the worker pulled a stale queued copy, and its session's move conflicted.

@@ -1160,8 +1160,6 @@ at_head() {
 }
 
 cmd_sync() {
-  # A plain sync leaves the paths agent.attributes marks store-sync=bulk (growing logs, per-minute snapshots) to
-  # the timer's --bulk pass: each one committed every log whole, about 13k commits and 90 GB of blobs a day (ar-12658).
   local mode=all paths=(. ':(exclude,attr:store-sync=bulk)') bg=0 a fwd=()
   for a in "$@"; do
     case "$a" in
