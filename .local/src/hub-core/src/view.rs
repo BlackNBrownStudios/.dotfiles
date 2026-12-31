@@ -563,9 +563,11 @@ pub struct Col {
     /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pill: bool,
-    /// A table with no view's title column: the web stamps its rows as phone cards under it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub lead: bool,
+    /// A table with no view's phone role for this column (`table::role_of`'s words: lead, status,
+    /// glance; "" keeps it for the tapped card): the web stamps its rows as phone cards when one
+    /// column leads. A table with a view takes the roles of its summary instead.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub role: &'static str,
 }
 
 impl Col {
@@ -601,9 +603,28 @@ impl Col {
         Col { pill: true, ..self }
     }
 
-    /// The title of a table with no view (a view's summary names its own).
+    /// The title of a table with no view's phone card (a view's summary names its own).
     pub fn lead(self) -> Col {
-        Col { lead: true, ..self }
+        Col {
+            role: "lead",
+            ..self
+        }
+    }
+
+    /// The state of a table with no view's phone card, top right.
+    pub fn status(self) -> Col {
+        Col {
+            role: "status",
+            ..self
+        }
+    }
+
+    /// A fact on the line under a table with no view's phone card title.
+    pub fn glance(self) -> Col {
+        Col {
+            role: "glance",
+            ..self
+        }
     }
 
     /// Takes the room the other columns leave, never under `least`.

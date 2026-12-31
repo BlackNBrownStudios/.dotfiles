@@ -96,12 +96,17 @@ fn pool_tiles(u: &Units) -> Vec<Tile> {
 }
 
 /// The CI pool in units (`jobpods::Units`): the TAKEN BY rows, each kind's share metered, the
-/// free row last and muted.
+/// free row last and muted. A phone card per kind: the kind, then its pods, units and share,
+/// each worded by its header; what each pod takes is on the tapped card.
 fn pool(u: &Units) -> Part {
     let keys = ["kind", "pods", "each", "units", "share"];
     let drops = [0, 3, 4, 2, 1];
     let cols = (keys.into_iter().zip(TAKEN_BY).zip(drops).enumerate())
-        .map(|(n, ((k, name), d))| Col::new(k, name, n > 0, d))
+        .map(|(n, ((k, name), d))| match Col::new(k, name, n > 0, d) {
+            c if n == 0 => c.lead(),
+            c if k == "each" => c,
+            c => c.named().glance(),
+        })
         .collect();
     let rows = (u.rows.iter().enumerate())
         .map(|(n, r)| {
@@ -129,6 +134,7 @@ fn pool(u: &Units) -> Part {
         })
         .collect();
     Part::table(Table {
+        id: "infra-pool",
         cols,
         rows,
         ..Table::default()
@@ -138,7 +144,8 @@ fn pool(u: &Units) -> Part {
 /// One row per CI machine, the fullest first: its units (allocatable cores, or the fixed slots of
 /// a machine outside the pod pool, `Machine::slot_units`), the units every pod there takes and
 /// their share, its real CPU, memory taken, and the jobs running there by kind. No view: the
-/// Machines table is the one to sort and open.
+/// Machines table is the one to sort and open. A phone card per machine: the machine, its state,
+/// then the units taken, real CPU and jobs, each worded by its header; the rest on a tap.
 fn machines_table(all: &[Machine]) -> Table {
     let mut ms: Vec<&Machine> = all.iter().filter(|m| m.carries_ci()).collect();
     ms.sort_by(|a, b| {
@@ -147,17 +154,18 @@ fn machines_table(all: &[Machine]) -> Table {
             .then_with(|| a.host.cmp(&b.host))
     });
     let cols = vec![
-        Col::new("machine", "machine", false, 0),
-        Col::new("state", "state", false, 7),
+        Col::new("machine", "machine", false, 0).lead(),
+        Col::new("state", "state", false, 7).status(),
         Col::new("units", "units", true, 4),
-        Col::new("taken", "taken", true, 1),
-        Col::new("real", "real", true, 3),
+        Col::new("taken", "taken", true, 1).named().glance(),
+        Col::new("real", "real", true, 3).named().glance(),
         Col::new("mem", "mem", true, 6),
-        Col::new("jobs", "jobs", true, 5),
+        Col::new("jobs", "jobs", true, 5).named().glance(),
         Col::new("running", "running", false, 2).flex(14).capped(80),
     ];
     let rows = ms.iter().map(|m| machine_row(m)).collect::<Vec<_>>();
     Table {
+        id: "infra-cm",
         head: Some(Head {
             count: Some(rows.len().to_string()),
             ..Head::new("CI machines", Tone::Plain, None)

@@ -530,6 +530,9 @@ const POOL_PAGE_COLS = ["pool", "state", "running", "waiting", "oldest", "done_1
 const SPACE_KEYS = ["machine", "state", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const SPACE_DRAWN = ["machine", "state", "cores", "free", "runaway", "c1", "c2", "other", "mem", "disk"];
 const named = (cols, keys) => cols.map((c) => (keys.includes(c.key) ? { ...c, named: true } : c));
+// A table with no view's phone roles (hub_core::view::Col::role), a glance fact worded by its header.
+const roled = (cols, roles) => cols.map((c) => (roles[c.key] ? { ...c, role: roles[c.key], ...(roles[c.key] === "glance" ? { named: true } : {}) } : c));
+const TAKEN_COLS = [["kind", "taken by"], ["pods", "pods"], ["each", "each"], ["units", "units"], ["share", "share"]];
 const ptile = (label, value, hue) => ({ label: shown("name", label), value: shown("figure", value), hue, sub: [] });
 infra.page = [
   { id: "machines", parts: [
@@ -548,8 +551,13 @@ infra.page = [
   ] },
   { id: "ci", head: { name: shown("title", "CI runners"), tone: "warn", says: infra.ci.glance.head }, parts: [
     { kind: "tiles", tiles: [fig("failed 24h", "4", "warn", "", "#infra/runs?bs=red"), fig("CI pool", "48", "", "units, 1 per CI core"), fig("taken", "28.0", "", "58%"), fig("free", "20.0", "", "42%"), fig("real use", "21.6", "", "45%")] },
-    { kind: "table", pre: "", id: "", head: { name: shown("title", "CI machines"), count: "2", tone: "plain" },
-      cols: vcols(CI_MACH_COLS, ["units", "taken", "real", "mem", "jobs"]), rows: [["workstation", "up", "32", "24 75%", "70%", "40G", "3", "[unity] game-core-playground x3"], ["asus-laptop", "up", "16", "4 25%", "20%", "8G", "1", "[light] platform"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, { v: r[1], tone: "ok" }, ...r.slice(2)])) },
+    { kind: "table", pre: "", id: "infra-pool", hint: "",
+      cols: roled(TAKEN_COLS.map(([key, name], i) => ({ key, name, ...(i ? { num: true } : {}) })), { kind: "lead", pods: "glance", units: "glance", share: "glance" }),
+      rows: [["arc-unity-test", "3", "6.25", "18.8", 0.39], ["arc-repo-dotfiles", "4", "1.00", "4.0", 0.08], ["free", "", "", "20.0", 0]].map(([k, p, e, u, f]) => vrow(f
+        ? [k, p, e, u, { v: `${Math.round(f * 100)}%`, meter: { frac: f, hue: "c1" } }]
+        : [k, p, e, u, "42%"].map((v) => ({ v, tone: "dim" })))) },
+    { kind: "table", pre: "", id: "infra-cm", hint: "", head: { name: shown("title", "CI machines"), count: "2", tone: "plain" },
+      cols: roled(vcols(CI_MACH_COLS, ["units", "taken", "real", "mem", "jobs"]), { machine: "lead", state: "status", taken: "glance", real: "glance", jobs: "glance" }), rows: [["workstation", "up", "32", "24 75%", "70%", "40G", "3", "[unity] game-core-playground x3"], ["asus-laptop", "up", "16", "4 25%", "20%", "8G", "1", "[light] platform"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, { v: r[1], tone: "ok" }, ...r.slice(2)])) },
     { kind: "fold", fold: { key: "ci-pods", hotkey: "e" }, name: shown("note", "4 jobs running, one per pod"), parts: [
       { kind: "table", pre: "r", id: "infra-r", hint: "search, or host:razer-laptop pool:unity", head: { name: shown("title", "Runners"), count: "4", tone: "plain" },
         view: table(4, RUN_PAGE_COLS), cols: vcols(RUN_PAGE_COLS, ["ran", "usual"]),
@@ -857,7 +865,7 @@ const settingsLive = {
   // hub_core::settings_view::switches: the mode and the lease, the line to Flow, the holds.
   page: [
     { id: "settings-switches", head: { name: shown("title", "Switches"), tone: "warn" }, parts: [
-      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", lead: true }, { key: "now", name: "in force", flex: 20 }],
+      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", role: "lead" }, { key: "now", name: "in force", flex: 20 }],
         rows: [vrow([{ v: "Machine mode", tone: "head" }, { v: "quiet", tone: "warn", more: [run("low load, set by hand", "dim")], ctl: { ctl: "live-mode", target: "", lead: true } }])] },
       { kind: "line", runs: [run("Set by hand: the clock wants full in the day (08:00-22:00). Auto gives it back.", "warn")] },
       { kind: "ctl", ctl: "live-lease", target: "" },
