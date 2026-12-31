@@ -6,7 +6,7 @@ An ask that waits on an act (a login, a key restored, a host back) can carry the
 
 Each fleet-state pass, `assume-due` runs every pending ask's check on its host (here, or a roster worker through `fleet_host_run`, `AGENT_ASK_CHECK_TIMEOUT` seconds) and, once it passes, answers it as the judge (rule `check`) with its recommendation when it has options and one, else "done: ...", which delivers to every waiting session and releases the queue items held on it. `sweep` does the same, parked asks included.
 
-A failing or unreachable check, an approval, an audit, a human-only ask, an ask whose answer would not release every item held on it, or one at the human floor (it names the judge's own authority, or its answer could take the human's own work off the queue) stays with the human; `expire` never closes an ask with a check.
+A failing or unreachable check leaves the wait pending for the next pass. An approval, an audit, a human-only ask, an ask whose answer would not release every item held on it, or one at the human floor (it names the judge's own authority, or its answer could take the human's own work off the queue) stays with the human; `expire` never closes an ask with a check.
 
 An ask that says gh is signed out (a question asking for `gh auth login` or saying gh or GitHub is signed out, logged out or lost its login, or a `<host>/gh:auth` blocker) gets the check `gh auth status --hostname github.com --active` with no flag.
 
