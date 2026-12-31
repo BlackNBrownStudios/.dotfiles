@@ -143,7 +143,7 @@ pub fn prkeys(item: &Value) -> Vec<String> {
     out
 }
 
-/// The lowercase `owner/repo#N` a PR entry of an outcome row names: the last two parts of its
+/// The lowercase `owner/repo#N` a row with `repo` and `number` names (an outcome row's PR entry, a CI row): the last two parts of its
 /// repo (a Forgejo repo also carries its host) and its number.
 pub fn itemkey(pr: &Value) -> String {
     let repo = match pr.at("repo") {
@@ -308,6 +308,7 @@ mod tests {
             (r#"{"pr":"codeberg.org/o/r#3"}"#, vec!["o/r#3"]),
             (r#"{"pr":"o/r/pulls/9, #5, 12"}"#, vec!["o/r#9"]),
             (r#"{"pr":"no/slash#"}"#, vec![]),
+            (r#"{"pr":7,"prs":null}"#, vec![]),
             (r#"{"pr":"o/r#1#2"}"#, vec!["o/r#1"]),
             (
                 r#"{"pr":"o/r#1","prs":"https://x/O/R/pull/2 junk"}"#,

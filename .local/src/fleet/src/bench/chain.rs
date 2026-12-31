@@ -65,7 +65,8 @@ pub(crate) fn rowkey(item: &Value) -> Option<String> {
         .map(String::from)
 }
 
-/// The lowercase `owner/repo#N` a CI row names; a repo that is no string fails.
+/// `items::itemkey` plus a strictness check: a CI row whose repo is no string fails here, where
+/// the shared key reads it as empty.
 fn ci_key(row: &Value) -> Result<String, String> {
     match row.at("repo") {
         v if v.truthy() && v.as_str().is_none() => {
