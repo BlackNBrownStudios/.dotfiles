@@ -493,8 +493,8 @@ fn live_read(pass: &mut Pass) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The reap a real pass runs first, as `fleet-dispatch reap` would (settle.sh cmd_reap), in this process.
-fn reap(pass: &mut Pass) {
+/// The reap a real pass runs first, and `fleet-dispatch reap` (entry.rs reap_verb): cmd_reap under its limits, its rc.
+pub(super) fn reap(pass: &mut Pass) -> i32 {
     let limits = super::reaploop::Limits {
         wait: env_num("REAP_WAIT_S", REAP_WAIT_S),
         watch_wait: env_num(
@@ -509,7 +509,7 @@ fn reap(pass: &mut Pass) {
             row_hours: crate::dispatch_constants::DISPATCH_ORPHAN_ROW_HOURS,
         },
     };
-    super::reaploop::cmd_reap(pass, &limits);
+    super::reaploop::cmd_reap(pass, &limits)
 }
 
 /// `agent-queue release-waiting`: a Waiting row whose gates all clear goes to the top of Tasks, so this pass
@@ -671,7 +671,7 @@ fn with_note(why: &str, fill_held: &str, floor_short: &str) -> String {
     w
 }
 
-/// lib/pass.sh:505 `run_args`; called by passentry.rs (`entry-run-args`) and cmd_run: the pass's flags, read before the lease, the lock
+/// lib/pass.sh:505 `run_args`; called by passentry.rs and cmd_run: the pass's flags, read before the lease, the lock
 /// or any start: sets `Pass::dry`. rc 0 runs the pass, 1 asked for --help, 2 is an unknown flag (said); main prints
 /// the usage for both. A flag the pass ignored once started a real pass on `run --help` (ar-7189).
 pub fn run_args(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {

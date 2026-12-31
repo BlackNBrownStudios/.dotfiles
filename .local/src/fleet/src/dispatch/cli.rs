@@ -69,7 +69,6 @@ const TABLES: &[&Ops] = &[
     super::reapepics::OPS,
     super::reap::OPS,
     super::reaploop::OPS,
-    super::passentry::OPS,
     super::inboxplan::OPS,
     super::askhome::OPS,
     super::stuck::OPS,
@@ -110,7 +109,6 @@ const TABLES: &[&Ops] = &[
     super::record::OPS,
     crate::dispatch::scope::OPS,
     super::queued::OPS,
-    super::restorepull::OPS,
 ];
 
 fn dispatch(c: &Call) -> Result<i32, String> {

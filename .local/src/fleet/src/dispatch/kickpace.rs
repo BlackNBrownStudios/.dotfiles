@@ -296,7 +296,7 @@ fn count_text(v: &Value) -> String {
 /// profile file fails its check, which reads every run as unwatched: the live runs cannot be counted then,
 /// so nothing starts (cmd_run).
 pub(crate) fn live_total(pass: &mut Pass) -> Result<i32, String> {
-    // A profile file that fails its check (run_types_ok) reads every run as unwatched.
+    // A profile file that fails its check (entry.rs reap_pass) reads every run as unwatched.
     let counts = if pass.profiles.is_some() {
         live_counts(pass).unwrap_or_default()
     } else {

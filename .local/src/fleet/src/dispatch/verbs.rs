@@ -50,6 +50,17 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("direct-land", crate::dispatch::direct::direct_land_verb),
     ("promote", crate::dispatch::promote::verb),
     ("route", crate::dispatch::routerows::verb),
+    // The bash entry's verbs P239a moved, each after the entry's head (entry.rs).
+    ("reap", crate::dispatch::entry::reap_verb),
+    ("pull-after", crate::dispatch::entry::pull_after_verb),
+    ("restore", crate::dispatch::entry::restore_verb),
+    ("route-settle", crate::dispatch::entry::route_settle_verb),
+    // P239b: the pass verbs, after the head's lease and forge checks.
+    ("run", crate::dispatch::entry::run_verb),
+    ("kick", crate::dispatch::entry::kick_verb),
+    ("fill", crate::dispatch::entry::fill_verb),
+    ("headroom", crate::dispatch::entry::headroom_verb),
+    ("trainee-pool", crate::dispatch::entry::trainee_pool_verb),
     ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
     (
         "trainee-review",
