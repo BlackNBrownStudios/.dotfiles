@@ -1131,7 +1131,7 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         parts,
         [("PRs merged", "9"), ("Checks", "0"), ("Deploys", "3")]
     );
-    // A 4x4 widget has room for one pill: it is the PRs merged, never the headline again (ar-11128).
+    // A 4x4 widget has room for one pill: it is the PRs merged, never the headline again.
     let doc = crate::widget_doc::document(std::slice::from_ref(&c), &[], 0, None);
     let first = doc.sections[0].items.iter().find_map(|i| match i {
         crate::widget_doc::Item::Pill { label, value, .. } => {
@@ -1250,7 +1250,7 @@ fn a_section_holds_only_its_own_sites_cards() {
 }
 
 // The Tasks card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
-// was asked for, or an epic past its due day, is in neither part (ar-7922).
+// was asked for, or an epic past its due day, is in neither part.
 #[test]
 fn the_board_card_ranks_only_the_rows_open_counts() {
     use crate::tasks::{Feed, Row};

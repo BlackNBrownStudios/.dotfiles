@@ -1,4 +1,4 @@
-//! The intake rows: P10's status view, then P9's review (of the agent-web epic): the review itself (`crate::intake_review`), a
+//! The intake rows: the status view, then the review: the review itself (`crate::intake_review`), a
 //! triage dry run that keeps an answer for each waiting line, the human's own answer for one, the
 //! apply of the answers approved, an outbox line moved to a project or dropped, and a project inbox
 //! line dropped, and a dropped line of either, or of the captures, restored. Every write is the triager's (`notes inbox-triage --dry-run`, `--change`,
@@ -280,7 +280,7 @@ fn view(
     }
 }
 
-/// The intake views (P10's status, this phase's review), then the review's buttons in the order
+/// The intake views (the status, then the review), then the review's buttons in the order
 /// the panel draws them. Each button asks once but the answer change, which writes only the kept
 /// answer and files nothing.
 pub(super) fn rows() -> Vec<Def> {

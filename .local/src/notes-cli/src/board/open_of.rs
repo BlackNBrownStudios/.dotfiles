@@ -48,7 +48,7 @@ mod tests {
         let today = chrono::Local::now().date_naive();
         let (_, rows) = super::super::feed_for_dir("bnb", "demo", &dir, today);
         assert!(
-            rows.iter().all(|r| r.id.as_deref() != Some("dm-2")),
+            rows.iter().all(|r| r.wire.id.as_deref() != Some("dm-2")),
             "the later child is out of the open release's rows"
         );
         let mut got = open_parents(&dir);
