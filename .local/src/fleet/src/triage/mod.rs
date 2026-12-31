@@ -18,9 +18,30 @@
 //! - `key-rows -- <key>`: of the board_key_rows lines on stdin, the key's open rows.
 //! - `board-members`: of the board_key_rows lines on stdin, "id TAB key" for each member detail line.
 //! - `upsert-rowless -- <kind> <raw> <key>`: says a tripped alarm with no row, given the object.
+//!
+//! A triage pass's causes, rows and red fixes (promote_run.rs; each takes its rows on stdin as
+//! routed_rows prints them, and the pass's TRIAGE_MEMBERS, UPSERT_STATE, TRIAGE_LOG_READ and
+//! TRIAGE_LOG_LINES and BENCH_READ_CACHE in the environment):
+//!
+//! - `triage-filed`: the rows the agent board takes.
+//! - `triage-group`: one row per cause group, its members joined.
+//! - `triage-human`: files each human route's sheet row and pages it; prints how many.
+//! - `triage-twins [--filed <keys>]`: drops the twin a row left in its old lane.
+//! - `triage-promote`: queues the red fixes and records the spent causes; prints how many.
+//! - `triage-reset-gone [--dry 1]`: resets each failed unit with nothing left to fix, one a line.
+//! - `triage-backs --cause <c> --before <epoch> [--key <k>]`: "slug TAB fix TAB finished" for each
+//!   close of the cause's family before the epoch; exit 1 when the queue cannot be read.
+//! - `triage-spent-write --spent <lines>`: records the pass's spent causes and its held asks.
+//! - `triage-spent-ask --cause <c> --key <k> [--slugs --capability --final --found --closes
+//!   --route]`: given the items on stdin, the spent cause's ask, or none.
+//! - `triage-red-family -- <key> <cause>`, `triage-human-key -- <keys>` (exit 1 for none),
+//!   `triage-kind -- <key>`, `triage-in-hand -- <raw>` (items on stdin; exit 0 when in hand).
 
+mod asks;
+mod family;
 mod improve;
 mod ledger;
+mod promote_run;
 #[cfg(test)]
 mod tests;
 mod upsert;
@@ -306,6 +327,12 @@ const OPS: [&str; 4] = [
 pub fn op(c: &Call) -> Option<i32> {
     if upsert_run::OPS.contains(&c.op.as_str()) {
         return Some(upsert_run::op(c).unwrap_or_else(|e| {
+            eprintln!("fleet-bench: store: {e}");
+            1
+        }));
+    }
+    if promote_run::OPS.contains(&c.op.as_str()) {
+        return Some(promote_run::op(c).unwrap_or_else(|e| {
             eprintln!("fleet-bench: store: {e}");
             1
         }));

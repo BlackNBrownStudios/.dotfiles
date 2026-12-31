@@ -87,8 +87,6 @@ effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 # What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage and review call, one-line wrappers until they are ported (P23).
 # routes_store <op> ... -> that routes op, given the settings it reads (the key EREs' one home is lib/board-keys.sh)
 routes_store() { local op=$1; shift; bench_store "$op" --routes "$TRIAGE_ROUTES" --watches "$TRIAGE_WATCHES" --state "$TRIAGE_WATCH_STATE" --skills "$BENCH_SKILLS_DIR" --system-skills "$TRIAGE_SYSTEM_SKILLS" --alert-watch "$TRIAGE_ALERT_WATCH" --notes "$BENCH_NOTES_CMD" --key-ere "$WATCH_KEY_ERE" --reserved-ere "$WATCH_ROW_RESERVED_ERE" "$@"; }
-# watch_fault <watch> -> the fault its evidence names, by its manifest's `fault:` ERE, no newline
-watch_fault() { routes_store watch-fault "$1"; }
 # triage_route <rows> -> key, text, priority, route, cause, item tags, a row each
 triage_route() { routes_store triage-route <<<"$1"; }
 # triage_coverage -> each unresolved watch, runner or owned:<row> route, one a line; a failed read is a line too, so it cannot read as clean
@@ -112,12 +110,8 @@ reds_items() { bench_store reds-queue --now "$1" --read-cache "${BENCH_READ_CACH
 hold_reds() { bench_store hold-reds --now "$1" <<<"$2"; }
 # watch_keys <state> -> the row key of every watch in that Sentinel state, one a line
 watch_keys() { bench_store watch-keys -- "$1"; }
-# triage_alerts -> "<name> TAB <id> TAB <firing epoch>" for each alert the aggregate watch lists at TRIP
-triage_alerts() { bench_store triage-alerts; }
 # alerts_held <now> [keep] -> the check(alert) row keys no pass may close yet, a lone * for all of them; keep rewrites TRIAGE_ALERT_SEEN_FILE; rc 1 when it cannot tell
 alerts_held() { bench_store alerts-held --watches "$TRIAGE_WATCHES" --now "$1" ${2:+--keep}; }
-# alert_trip <row key> -> the epoch a check(alert) row's alert first fired; nothing for any other row
-alert_trip() { bench_store alert-trip -- "$1"; }
 # runner_verdicts <state dir> -> "<name> TAB <verdict>" for each scheduled runner whose verdict is current
 runner_verdicts() { bench_store runner-verdicts -- "$1"; }
 

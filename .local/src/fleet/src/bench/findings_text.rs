@@ -9,7 +9,7 @@ use std::collections::HashMap;
 type R<T> = Result<T, String>;
 
 /// A tab-separated field, "" past the last.
-fn field<'a>(r: &[&'a str], i: usize) -> &'a str {
+pub(crate) fn field<'a>(r: &[&'a str], i: usize) -> &'a str {
     r.get(i).copied().unwrap_or("")
 }
 

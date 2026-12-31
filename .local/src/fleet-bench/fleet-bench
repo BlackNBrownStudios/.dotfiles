@@ -307,6 +307,7 @@ REDS_ETA_SAMPLES=5          # reds: merged fixes in the window before a fix in h
 : "${TRIAGE_RED_SINCE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since}"   # triage: when each cc:red_now item went red, item TAB first seen TAB gone (0 while listed), rewritten by each triage pass that files (not --dry-run) and read its reds
 : "${TRIAGE_NOTIFY_CMD:=agent-notify}"   # triage: pages a human route once, when its row lands
 : "${TRIAGE_PROMOTE_CMD:=fleet-dispatch promote}"   # triage: queue one board row as it stands
+export TRIAGE_ASK_CMD TRIAGE_NOTIFY_CMD TRIAGE_PROMOTE_CMD   # triage's Rust ops (fleet-bench store triage-*) run these three, and this entry is their one default
 TRIAGE_WATCH_AFTER=1800      # triage: seconds a watch must stay TRIP before it is a row and a red item: two dispatch passes, so its owner runs the hour it trips (human, 2026-11-10, ar-1531)
 TRIAGE_PROVES_MAX=86400     # triage: the latest a red fix's proves_at (agent-queue set) counts, after the item closed (ar-4215), TRIAGE_PROVES_DAYS when the close stamped its CronJob's next run beside it (proves_run, ar-10954); its cause is held TRIAGE_WATCH_AFTER past it
 TRIAGE_PROVES_DAYS=35       # triage, days back a closed fix still waiting on its CronJob's run is read, and the latest its proves_at counts: a monthly job's longest wait, with room for its run
