@@ -88,14 +88,11 @@ case "$CLAUDE_AUTO_DROP_TOOLS" in *[!A-Za-z0-9_,]* | ,* | *, | *,,*)
 # itself the name lists every local address (nss-myhostname), link-local IPv6 first under `getent hosts`.
 # No address configured: rc 1 with no lookup, and telemetry stays off.
 _ct_home_answers() {
-    local home got addr _
+    local home got ask=(timeout 0.3 getent ahostsv4 hp-victus)
     # shellcheck source=/dev/null
     home="$(. "$HOME/.config/command-center/env" 2>/dev/null && printf '%s' "${CC_OTLP_ADDR:-}")"
-    [ -n "$home" ] || return 1
-    got="$(timeout 0.3 getent ahostsv4 hp-victus 2>/dev/null)" ||
-        { [ $? = 124 ] && got="$(timeout 0.3 getent ahostsv4 hp-victus 2>/dev/null)"; } || return 1
-    while read -r addr _; do [ "$addr" = "$home" ] && return 0; done <<<"$got"
-    return 1
+    [ -n "$home" ] && got="$("${ask[@]}" 2>/dev/null)" || { [ $? = 124 ] && got="$("${ask[@]}" 2>/dev/null)"; } || return 1
+    case $'\n'$got in *$'\n'"$home"[[:space:]]*) ;; *) return 1 ;; esac
 }
 
 if _ct_home_answers; then
