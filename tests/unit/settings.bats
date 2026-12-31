@@ -725,6 +725,25 @@ ROWS
   assert_output no
 }
 
+# 2026-12-31: the unit's EnvironmentFile put DISPATCH_MAX_LOAD=0.9 in every full dispatch pass, which reads its
+# environment first, so the human's 1.2 reached only the passes that load the conf themselves.
+@test "settings env GROUP.ID exports another group's live override when that runner's conf holds its default" {
+  runner_registry
+  cp "$DISPATCH_CONF" "$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  export DISPATCH_CONF="$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  run "$ST" env runner.fleet-dispatch
+  assert_success
+  assert_output ''
+  "$ST" set dispatch.MAX_LOAD 1.2
+  run "$ST" env runner.fleet-dispatch
+  assert_success
+  assert_output 'export DISPATCH_MAX_LOAD=1.2'
+  # NEGATIVE CONTROL: a runner whose conf does not hold the key gets nothing.
+  run "$ST" env runner.beta
+  assert_success
+  assert_output ''
+}
+
 @test "a runner with a conf and no row: settings env exports its switch, and promote adds the conf line and touches no registry" {
   runner_registry
   printf 'NAME=gamma\n' > "$AGENTCTL_CONF_DIR/gamma.conf"

@@ -77,7 +77,7 @@ A runner's budget (`BUDGET_CALL_USD`, and a `BUDGET_DAY_USD` or `MAX_CALLS_HOUR`
 
 - `agentctl load_agent` (every verb) lays the override over the conf's `ENABLED`, so the timer follows, and `agentctl enabled <id>` is the unit's start check, so a hand start of an off runner refuses too.
 - `agentctl-run` refuses a call of an off runner, a hand call too, exit 75 ("call not made"). A call runner (`KIND=call`) has no timer, so this is its only switch (`kblab runner disable ask-judge` stops the judge).
-- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, exiting 1 on a malformed row.
+- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, exiting 1 on a malformed row. It also exports an override of another group's key whose default is a line of that runner's conf (`dispatch.MAX_LOAD`), since the unit's EnvironmentFile sets the default first.
 
 A window on `ENABLED` refuses starts from its first moment, and `agentctl reload` removes the timer; nothing runs at its end, so the timer returns when `dotfiles-autopull`'s `reload --if-stale` sees it lag. No hold stops the inbox runners as a whole: each runner's `ENABLED` does, and a board's `#intake/paused` closes that board.
 
