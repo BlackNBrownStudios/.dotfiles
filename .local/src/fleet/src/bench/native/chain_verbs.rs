@@ -211,19 +211,13 @@ fn notes(t: i64, cache: &Cache) -> i32 {
     if let Some(note) = chain_run::owned(cache).and_then(|i| chain_view::ownerless_note(&i)) {
         io::out(&(note + "\n"));
     }
-    let orphans = chain_links::orphan_started_rows(t, cache);
-    // the probe runs only when rows are named, as it reaches every worker
-    let behind = match orphans.as_deref() {
-        Some(o) if !o.trim().is_empty() => chain_links::stores_behind(cache),
-        _ => String::new(),
-    };
+    let orphans = chain_links::orphan_note(t, cache);
     let value = |text: &str| json::parse(text.trim());
     let landed = landed_note(cache);
     let (unqueued, loose) = super::plan_links::plan_notes(cache);
     let (days, lead_days) = (conf::get("CHAIN_DAYS"), conf::get("BENCH_LEAD_DAYS"));
     let n = notes::Notes {
         orphans: orphans.as_deref(),
-        behind: &behind,
         oldest: value(&oldest_requested(t, cache)),
         links: super::board_links::links_value(t, cache),
         plans_unqueued: &unqueued,

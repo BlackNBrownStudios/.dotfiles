@@ -55,14 +55,20 @@ pub(super) fn counts_now(t: i64, cache: &Cache) -> String {
 /// (CHAIN_DAYS + 1). A reader that asks further back lists on its own, so a longer window costs a
 /// listing, never a count.
 pub(super) fn counts_at(t: i64, cache: &Cache, fix: i64, fix_only: bool) -> String {
+    let shared = shared(t, cache);
+    let mut r = Run::new(t, &shared);
+    r.fix = fix;
+    counts(&r, fix_only)
+}
+
+/// The read cache a count at `t` reads through: `cache`'s, with every queue view cut from the one
+/// listing (counts_at).
+pub(super) fn shared(t: i64, cache: &Cache) -> Cache {
     let days = conf::whole("REDS_DAYS")
         .unwrap_or(7)
         .max(conf::whole("CHAIN_DAYS").unwrap_or(7) + 1);
     let share = clock::local_day(t - days * 86400);
-    let shared = Cache::at(&cache.dir.display().to_string(), &share);
-    let mut r = Run::new(t, &shared);
-    r.fix = fix;
-    counts(&r, fix_only)
+    Cache::at(&cache.dir.display().to_string(), &share)
 }
 
 /// `pipeline-read`: the pipeline snapshot's status and compact JSON over its sources.
