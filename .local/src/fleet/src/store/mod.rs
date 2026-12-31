@@ -49,7 +49,12 @@ pub fn read_or_set_aside(file: &std::path::Path) -> Option<String> {
     };
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let aside = file.with_file_name(format!(".{name}.unreadable-{}", fleet_base::clock::now()));
-    match std::fs::rename(file, &aside) {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the unreadable state file, whole, to its set-aside name"
+    )]
+    let moved = std::fs::rename(file, &aside);
+    match moved {
         Ok(()) => {
             eprintln!(
                 "{}: unreadable ({e}), moved to {} and started afresh",
