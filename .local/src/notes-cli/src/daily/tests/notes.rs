@@ -561,3 +561,38 @@ fn morning_shows_the_briefing_and_unlisted_knowledge_above_notes() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One byte that is not UTF-8 in the schedule or the backlog stops the new note: read as empty,
+/// the file would be saved over with only the day's defers, or a returned task would land twice.
+#[test]
+fn a_bad_byte_in_the_schedule_or_backlog_stops_the_note_and_leaves_the_file() {
+    let dir = std::env::temp_dir().join(format!("notes-bad-byte-{}", std::process::id()));
+    for which in ["schedule", "backlog"] {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("journal/daily")).unwrap();
+        let p = profile(dir.to_str().unwrap());
+        std::fs::write(
+            dir.join("journal/daily/2026-08-04.md"),
+            "# 2026-08-04\n\n## Focus\n- [ ] later [2026-09-01] #high\n\n## Notes\n",
+        )
+        .unwrap();
+        let file = if which == "schedule" {
+            &p.schedule
+        } else {
+            &p.backlog
+        };
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let bad = b"## Active\n- [ ] kept [2026-12-01]\n- [ ] caf\xe9\n".to_vec();
+        std::fs::write(file, &bad).unwrap();
+        let log = Logger::new(dir.join("log"), false);
+        let note = dir.join("journal/daily/2026-08-05.md");
+        let err = create_note(&p, &log, d("2026-08-05"), &note).unwrap_err();
+        assert!(format!("{err:#}").contains(which), "{which}: {err:#}");
+        assert_eq!(std::fs::read(file).unwrap(), bad, "{which} is as it was");
+        assert!(
+            !note.exists(),
+            "{which}: no note on a file that does not read"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

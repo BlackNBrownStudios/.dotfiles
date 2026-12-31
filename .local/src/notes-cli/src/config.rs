@@ -740,18 +740,31 @@ fn builtin_default() -> RawConfig {
 }
 
 fn load_raw() -> Result<(RawConfig, String)> {
-    for path in config_paths() {
-        if path.exists() {
-            let text = std::fs::read_to_string(&path)
-                .with_context(|| format!("reading config {}", path.display()))?;
-            let raw: RawConfig = toml::from_str(&text)
-                .with_context(|| format!("parsing config {}", path.display()))?;
-            let from_env = env_config().as_deref() == Some(path.as_path());
-            let src = path.display().to_string();
-            return with_shared(raw, src, from_env.then_some(path.as_path()));
-        }
+    let Some((path, text)) = first_config(&config_paths())? else {
+        return with_shared(builtin_default(), "built-in default".into(), None);
+    };
+    let raw: RawConfig =
+        toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))?;
+    let from_env = env_config().as_deref() == Some(path.as_path());
+    let src = path.display().to_string();
+    with_shared(raw, src, from_env.then_some(path.as_path()))
+}
+
+/// The first of `paths` there is a file at, and its text; none when there is no file at any. Only
+/// no file at all goes on to the next path: `exists()` is false for a link to a missing file and
+/// for one it may not stat, and either read as no config ran the built-in one unseen.
+fn first_config(paths: &[PathBuf]) -> Result<Option<(PathBuf, String)>> {
+    for path in paths {
+        let missing = |e: &std::io::Error| {
+            e.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err()
+        };
+        let text = match std::fs::read_to_string(path) {
+            Err(e) if missing(&e) => continue,
+            r => r.with_context(|| format!("reading config {}", path.display()))?,
+        };
+        return Ok(Some((path.clone(), text)));
     }
-    with_shared(builtin_default(), "built-in default".into(), None)
+    Ok(None)
 }
 
 /// The profile tables every machine shares. notes-bootstrap links `~/.config/notes/profiles.toml`
@@ -1066,18 +1079,17 @@ fn listed_in<'a>(
 }
 
 /// Whether board automation may touch `profile` (see [`managed_profile_names`]). An unknown
-/// profile is managed, the default.
+/// profile is managed, the default; a config that does not read manages nothing, since its
+/// `automation = false` profiles cannot be told apart.
 pub fn automation(profile: &str) -> bool {
-    load_raw()
-        .ok()
-        .and_then(|(raw, _)| raw.profile.get(profile).map(|p| p.automation))
-        .unwrap_or(true)
+    load_raw().is_ok_and(|(raw, _)| raw.profile.get(profile).is_none_or(|p| p.automation))
 }
 
 /// Whether board automation may rewrite the file at `path`: false when it sits under the root
-/// of a profile with `automation = false`, so a write, a save or the nightly leaves it as is.
+/// of a profile with `automation = false`, so a write, a save or the nightly leaves it as is, and
+/// false when the config does not read ([`automation`]).
 pub fn managed_path(path: &Path) -> bool {
-    load_raw().map_or(true, |(raw, _)| managed_in(&raw, path))
+    load_raw().is_ok_and(|(raw, _)| managed_in(&raw, path))
 }
 
 fn managed_in(raw: &RawConfig, path: &Path) -> bool {

@@ -64,6 +64,29 @@ fn no_shared_file_changes_nothing_but_a_dangling_link_is_an_error() {
     std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
 }
 
+/// Only no file is no config: a link to a missing one, or one byte that is not UTF-8 in the config
+/// or the shared profiles, is an error, never the built-in default or no profiles.
+#[test]
+fn a_config_that_does_not_read_is_an_error_and_only_no_file_falls_through() {
+    let p = shared_scratch("cfg-bad", None);
+    let (none, cfg) = (
+        p.with_file_name("none.toml"),
+        p.with_file_name("config.toml"),
+    );
+    assert!(first_config(&[none.clone()]).unwrap().is_none());
+    std::fs::write(&cfg, "default_profile = \"personal\"\n").unwrap();
+    let (at, _) = first_config(&[none.clone(), cfg.clone()]).unwrap().unwrap();
+    assert_eq!(at, cfg, "no file goes on to the next path");
+    std::fs::write(&cfg, b"# caf\xe9\n").unwrap();
+    assert!(first_config(&[none.clone(), cfg.clone()]).is_err());
+    let link = p.with_file_name("link.toml");
+    std::os::unix::fs::symlink(&none, &link).unwrap();
+    assert!(first_config(&[link, cfg]).is_err(), "a dangling link");
+    std::fs::write(&p, b"# caf\xe9\n").unwrap();
+    assert!(merge_shared(&mut builtin_default(), "cfg".into(), &p).is_err());
+    std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
+}
+
 #[test]
 fn a_profile_in_both_files_or_a_non_profile_key_is_an_error() {
     let p = shared_scratch("dup", Some("[profile.personal]\nroot = \"/x\"\n"));
