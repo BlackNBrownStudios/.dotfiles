@@ -165,7 +165,7 @@ fn pr_of(a: &Ask) -> Option<&str> {
 pub fn successor(held: &[Ask], old: &Ask) -> Result<Option<String>, String> {
     let id = old.get("id");
     let pr = pr_of(old).ok_or_else(|| format!("{id} is no ask for one protected change"))?;
-    let at = |a: &Ask| crate::clock::epoch_of(a.get("created"));
+    let at = |a: &Ask| fleet_base::clock::epoch_of(a.get("created"));
     let Some(since) = at(old) else {
         return Ok(None);
     };
