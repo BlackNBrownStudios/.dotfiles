@@ -6,12 +6,12 @@
 #   runs:    lint  rust
 # lint here also runs shape-grow over what the branch adds, with CI's escape body: the open pull request's
 # body, so a "Dup:" or "Bash:" line covers a copy or grown fleet bash here exactly when it does in CI.
-#   CI only: fast image queue-bin queue-bin-save queue-bin-base ui gate notes-bin notes skills fail-before queue-guard
+#   CI only: fast image queue-bin queue-bin-save queue-bin-base ui gate skills fail-before queue-guard
 # lint here needs shellcheck installed (LINT_REQUIRE_SHELLCHECK=1): a missing one refuses the push, not skips.
 # One step is no tests.yml job: the launch table check of the private repo's ledger.yml.
 # fast stays CI only: the unit bats took 17 s to over 120 s a push, past the 10 s budget.
 # gate checks nothing: it totals the jobs. queue-guard runs on a merge queue run alone.
-# image, queue-bin, queue-bin-base and notes-bin build the test image, the fleet fronts and the notes binary (minutes cold); queue-bin-save copies the fronts to the LAN registry. ui, notes and fail-before run
+# image, queue-bin and queue-bin-base build the test image, the fleet fronts, notes and agent-panel (minutes cold); queue-bin-save copies the fronts to the LAN registry. ui and fail-before run
 # in that image after those builds. skills: the full skill lint took 11.8 s here (2026-12-08, ar-8168).
 # rust checks the crates whose directory, or a tests/rust-inputs.txt input of theirs, the push changes; their dependents and the
 # rust gate's own files are CI's (its rust job gates every crate). It runs cargo fmt only: clippy and every compile are CI's. The working tree is what gets

@@ -65,7 +65,7 @@ const home = {
 };
 // The streams are a shared table of their own (hub_core::proposals::StreamRow, the `t` keys).
 home.streams_table = table(home.streams.length, ["stream", "project", "newest", "oldest", "count"], ["all"], { project: PROJECTS.slice(0, 3) });
-// What the server sends of them (agent-web main.rs home_shown): Needs you and Proposals page 1 at
+// What the server sends of them (agent-web home.rs home_shown): Needs you and Proposals page 1 at
 // SHOWN.
 for (const [k, t] of [["needs", "table"], ["proposals", "proposals_table"]]) {
   home[t] = { ...home[t], pager: { page: 1, pages: Math.ceil(home[k].length / HOME_SHOWN), per: HOME_SHOWN } };

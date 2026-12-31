@@ -55,14 +55,20 @@ pub(super) fn counts_now(t: i64, cache: &Cache) -> String {
 /// (CHAIN_DAYS + 1). A reader that asks further back lists on its own, so a longer window costs a
 /// listing, never a count.
 pub(super) fn counts_at(t: i64, cache: &Cache, fix: i64, fix_only: bool) -> String {
+    let shared = shared(t, cache);
+    let mut r = Run::new(t, &shared);
+    r.fix = fix;
+    counts(&r, fix_only)
+}
+
+/// The read cache a count at `t` reads through: `cache`'s, with every queue view cut from the one
+/// listing (counts_at).
+fn shared(t: i64, cache: &Cache) -> Cache {
     let days = conf::whole("REDS_DAYS")
         .unwrap_or(7)
         .max(conf::whole("CHAIN_DAYS").unwrap_or(7) + 1);
     let share = clock::local_day(t - days * 86400);
-    let shared = Cache::at(&cache.dir.display().to_string(), &share);
-    let mut r = Run::new(t, &shared);
-    r.fix = fix;
-    counts(&r, fix_only)
+    Cache::at(&cache.dir.display().to_string(), &share)
 }
 
 /// `pipeline-read`: the status and stdout of `store pipeline-json` over its sources.
@@ -450,18 +456,39 @@ pub(super) fn landed_named(cache: &Cache) -> Option<Vec<Value>> {
     landed_records(&board, &projects)
 }
 
-/// orphan_held over the links: the started-orphan lines a session still holds dropped.
-fn held(r: &Run, links: &str) -> String {
-    let mut held = gap_args("orphan-held", r.t);
-    held.extend(strs(&[
+/// `orphan-held` as board_orphan_started's one reading takes it (orphans.rs `started`): the sightings
+/// kept under the lock, the store sync probe, its answer kept in the read cache. The count ([`held`])
+/// and the line under the chain table ([`orphan_note`]) both run it, so they cannot disagree.
+fn reading(t: i64, cache: &Cache) -> Vec<String> {
+    let mut args = gap_args("orphan-held", t);
+    args.extend(strs(&[
         "--wait",
         &conf::get("CHAIN_LOCK_WAIT_S"),
         "--sync-probe",
         &conf::get("BENCH_SYNC_CMD"),
+        "--read-cache",
     ]));
-    held.extend(r.cache_flags().into_iter().take(2));
+    args.push(cache.dir.display().to_string());
+    args
+}
+
+/// The links with board_orphan_started's rows turned into their count ([`reading`]).
+fn held(r: &Run, links: &str) -> String {
     let input = format!("{}\n", links.trim_end_matches('\n'));
-    io::store(&held, input.as_bytes()).1
+    io::store(&reading(r.t, r.cache), input.as_bytes()).1
+}
+
+/// board_orphan_started's line under the chain table, from the rows the count at `t` reads
+/// ([`links_sources`], [`link_rules`]) through the count's own [`reading`]; "" for none, none when the
+/// board, the queue or the sightings cannot be read.
+pub(super) fn orphan_note(t: i64, cache: &Cache) -> Option<String> {
+    let shared = shared(t, cache);
+    let items = Value::Arr(owned(&shared)?).to_json() + "\n";
+    let rows = orphan_ids(&items, &feed_text(&shared)?)?;
+    let mut args = reading(t, &shared);
+    args.extend(strs(&["--rows", rows.trim_end_matches('\n')]));
+    let (rc, note) = io::store(&args, b"");
+    (rc == 0).then_some(note)
 }
 
 /// The gated rows over the feed: one `{slug, task}` line per gated open row.
