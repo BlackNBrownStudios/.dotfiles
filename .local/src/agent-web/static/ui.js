@@ -33,6 +33,9 @@ const hrefTo = (kind, id) => {
   const seg = nested ? String(id).split("/").map(encodeURIComponent).join("/") : encodeURIComponent(id);
   return slot.replace(nested ? "{/}" : "{}", () => seg);
 };
+// A board row's id, `<code>-<n>` (`ar-6518`): what a page may link as a task when the field
+// can hold other words too (a sheet need's id, an item's hold).
+const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 // An address with search words added: `?` when it has none yet, `&` after one. `view` is a query
 // string, a URLSearchParams or empty, for the page that keeps its tab's view when it opens another.
 const withQuery = (href, view) => {

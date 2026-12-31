@@ -197,7 +197,7 @@ function bLine(r, i) {
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${bDash(r.when)}</td>` +
-    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${tblLink(L.id, r.id)}</code></td></tr>`;
+    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${tblLink(L.id, r.id || r.item)}</code></td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${B_SPAN}">${bRow(r, i)}</td></tr>` : line;
 }
 
@@ -213,7 +213,7 @@ function bEpicLine(r, i) {
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td><td class="n">${rows}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
-    `<td>${bDash(r.project)}</td><td><code>${tblLink(L.id, r.id)}</code></td></tr>`;
+    `<td>${bDash(r.project)}</td><td><code>${tblLink(L.id, r.id || r.item)}</code></td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${E_ORDER.length}">${bRow(r, i)}</td></tr>` : line;
 }
 

@@ -309,6 +309,8 @@ function qNeeds(i) {
 // done item whether the ledger recorded the merge. An older bare number or URL keeps its link.
 // A row id or item slug as a fact that opens its task's page (hub_core::links Kind::Row), none when empty.
 const qTask = (k) => k && { html: tblLink(hrefTo("row", k), k) };
+// The hold: a row id links, any other hold (`merge`, `ask <id>`, a hold's words) stays text.
+const qHold = (w) => (w && ROW_ID.test(w) ? qTask(w) : w);
 
 function qPr(i) {
   if (!i.pr) return "";
@@ -398,7 +400,7 @@ function qDetail(i) {
     (active ? qNeeds(i) : "") + (active && p && shownFull(p.next) ? `<div class="qnext">${clamp1(`Next: ${esc(p.next.text)}`, `Next: ${shownFull(p.next)}`)}</div>` : "") +
     cfold(`task:${i.slug}`, "Full task and details", facts([
       ["state", i.state === "done" ? `done, ${i.status || "ok"}` : i.state], ["in state", qMin(t.in_state)], ["wait", qMin(t.wait)], ["run", qMin(t.run)],
-      ["project", i.project], ["row", qTask(i.row_id)], ["hold", qTask(i.waits_for)], ["kind", i.type], ["size", i.size], ["acct", i.account], ["pr", i.pr_label || i.pr],
+      ["project", i.project], ["row", qTask(i.row_id)], ["hold", qHold(i.waits_for)], ["kind", i.type], ["size", i.size], ["acct", i.account], ["pr", i.pr_label || i.pr],
       ["cancelled by", i.cancelled_by], ["cancel reason", shownFull(i.cancel_why)], ["slug", qTask(i.slug)], ["mode", [i.mode, i.weight].filter(Boolean).join(", ")], ["tags", i.tags], ["from", i.from],
       ["session", i.session], ["plan", i.plan], ["phases", i.phases],
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;

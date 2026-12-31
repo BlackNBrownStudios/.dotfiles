@@ -259,7 +259,6 @@ function needActClick(box, t) {
 // choice, text and error live in hst.close by row id, so a refresh redraws them (keepTyping keeps
 // the focus); its write, the row's read included, is mutate's pending `close:<id>`. A row with no id (hub_core::home sends its text) is opened on the
 // Tasks table instead, since only an id finds it there again.
-const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 const SHEET_CLOSE = ["drop", "done"].flatMap((verb) => CLOSE_HOW[verb].map(([how, l]) => [`${verb}:${how}`, `${verb}, ${l}`]));
 function sheetClose(n) {
   if (!ROW_ID.test(n.id)) return `<div class="opts"><a class="btn sm" href="${hrefTo("tab", "tasks")}">Open Tasks</a></div>`;
