@@ -124,7 +124,18 @@ pub(super) fn stopped_needs(state: &Value) -> Vec<Need> {
 }
 
 /// The rows of the pending asks: each one stands for its session and its queue item.
-pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<Need> {
+pub(super) fn ask_needs(
+    ctx: &Ctx,
+    state: &Value,
+    board: Option<&Feed>,
+    claimed: &mut Claimed,
+) -> Vec<Need> {
+    let groups: Vec<&agent_core::board_count::RowGroup> = board
+        .map_or(&[][..], |f| f.rows.as_slice())
+        .iter()
+        .filter_map(|r| r.group.as_ref())
+        .filter(|g| g.reason == "ask")
+        .collect();
     let mut out = Vec::new();
     for a in state["asks"].as_array().into_iter().flatten() {
         // Only the asking session owns an ask: its row is the one whose session_id is the ask's
@@ -169,6 +180,13 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
         if let Some(h) = idle.find(|h| str_of(h, "ask") == str_of(a, "id")) {
             score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
         }
+        // Dispatch puts a row behind `#ask/<id>` in the human group with the ask ids in `on`; a
+        // started row has no such group, so these are the rows the answer would let start.
+        let id = str_of(a, "id");
+        score.rows = groups
+            .iter()
+            .filter(|g| !id.is_empty() && g.on.split(", ").any(|on| on == id))
+            .count() as u64;
         out.extend(has_decision(a).then(|| ask_need(a, item, target, since, score)));
     }
     out
