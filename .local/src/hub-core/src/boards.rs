@@ -20,8 +20,6 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-use agent_core::paths::env_path as env;
-
 /// `fleet-sessions`' state document, by the same variables it resolves.
 pub fn fleet_state() -> PathBuf {
     agent_core::vocab::fleet_state_file()
@@ -612,15 +610,9 @@ pub fn releases_dir() -> PathBuf {
     agent_core::store::env_dir("RELEASE_STATE_DIR", "releases")
 }
 
-/// `claude-acct gateway`'s snapshot (the Costs tab's Consumers): CLAUDE_ACCT_GATEWAY, else the
-/// file in claude-acct's cache dir, resolved as claude-acct resolves it.
+/// `claude-acct gateway`'s snapshot (the Costs tab's Consumers), where claude-acct writes it.
 pub fn gateway_snapshot() -> PathBuf {
-    env("CLAUDE_ACCT_GATEWAY").unwrap_or_else(|| {
-        env("CLAUDE_ACCT_CACHE")
-            .or_else(|| env("XDG_CACHE_HOME").map(|c| c.join("claude-acct")))
-            .unwrap_or_else(|| home().join(".cache/claude-acct"))
-            .join("gateway.json")
-    })
+    fleet_tools::acct::cli::gateway_snapshot(&home())
 }
 
 /// `agent-usage tokens snapshot`'s records, one `<YYYY-MM-DD>.json` per day (its `TOKENS_DIR`).

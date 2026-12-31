@@ -67,7 +67,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 ## Runners
 
 - Only the human sets or deletes a repo variable: `release-guard.py` denies a session, so hand them the command. Why: every run reads it, with no PR to review it.
-- A CI job's tools come from one image; a runner is docker plus a label, chosen once per workflow. No step installs a tool on the runner (apt, rustup, a setup action), and the runner is one YAML anchor every job references, except jobs that name GitHub-hosted (`runs-on: ubuntu-24.04`, dotfiles' fast shards among them) and the rust job (`tests/unit/ci_gate.bats`). Other repos adopt it when they next touch CI.
+- A CI job's tools come from one image; a runner is docker plus a label, chosen once per workflow. No step installs a tool on the runner (apt, rustup, a setup action), and the runner is one YAML anchor every job references, except jobs that name GitHub-hosted (`runs-on: ubuntu-24.04`, dotfiles' fast shards among them) and the rust job, its lint part always hosted (`tests/unit/ci_gate.bats`). Other repos adopt it when they next touch CI.
 - Apart from those, a run's runner comes from repo variables alone (`LINUX_RUNNER_LIGHT`, `LINUX_RUNNER_JOB_POD`, `LINUX_RUNNER_RUST`; unset, the job runs hosted). No count caps jobs on the home pool, and no label or priority picks a runner. A fork's PR always runs hosted, so a stranger's code never runs on the LAN.
 - A merge queue run takes hosted runners for every job, `gate` included (`tests/unit/ci_gate.bats`). Why: a home cluster stop would stop every merge.
 - A CI node leaves the pool by a home-config PR dropping it from `ci_hosts`; `kubectl cordon` is for a few hours only.

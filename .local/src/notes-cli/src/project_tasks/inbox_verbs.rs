@@ -118,5 +118,5 @@ fn sheet_of(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
 /// What a verb prints and exits with when its query names no inbox line.
 fn no_line(name: &str, pick: &Pick) -> Result<i32> {
     eprintln!("no inbox line matches '{pick}' in {name}");
-    Ok(1)
+    Ok(EXIT_NO_LINE)
 }

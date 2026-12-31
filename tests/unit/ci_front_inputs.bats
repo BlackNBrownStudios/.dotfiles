@@ -69,7 +69,8 @@ def up(job):
              or s.get("with", {}).get("name") == "fleet-bin-base")
     path = s["with"].get("path", s["with"].get("paths")).strip()
     step = next((s for s in jobs[job]["steps"] if s.get("id") == "fronts"), {}).get("run", "")
-    if path == "${{ steps.fronts.outputs.paths }}" and ".github/actions/fleet-bin/fleet-bin.sh fronts;" in step:
+    if path == "${{ steps.fronts.outputs.paths }}" and "fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)" in step \
+            and 'echo "$fronts"' in step:
         return fronts
     if path == "${{ steps.match.outputs.paths }}":
         return checked
