@@ -95,7 +95,7 @@ ci_bins() {
 
 # ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate and bins): CI's build of
 # it is in place, or the binary on disk stays, since this machine compiles nothing or CI is still building <rev>
-# (ci_running). False: cargo builds it.
+# (ci_running) and the crate is a workspace member (CI never builds a hand-made one). False: cargo builds it.
 # shellcheck disable=SC2154 # build_at's locals
 ci_or_kept() {
   local b new=''
@@ -106,7 +106,7 @@ ci_or_kept() {
     BUILT+=$new
   elif ! compiles_here; then
     announce "~: $bins not updated to ${rev:0:8}, the binary on disk stays: $CI_BINS_WHY, and this machine compiles nothing"
-  elif ci_running "$rev"; then
+  elif [ -n "$member" ] && ci_running "$rev"; then
     announce "~: $bins not updated to ${rev:0:8} yet, the binary on disk stays: $CI_BINS_WHY, so a later pass installs it"
   else
     log "~: cargo builds $bins at ${rev:0:8}: $CI_BINS_WHY"
