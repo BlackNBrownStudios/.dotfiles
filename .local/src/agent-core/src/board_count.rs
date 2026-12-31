@@ -44,9 +44,8 @@ pub const GROUPS: [&str; 7] = [
 pub fn group_of(reason: &str) -> &'static str {
     match reason {
         "" | QUEUED | UNSORTED => NEXT,
-        "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "outbox" => {
-            PLANNED
-        }
+        "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "outbox"
+        | "machine" => PLANNED,
         "date" => SCHEDULED,
         "ask" | "secret" | "held" | "signoff" | "yours" | "project" => ON_HUMAN,
         "off" => OFF_BOARD,
@@ -100,6 +99,8 @@ impl RowGroup {
 pub fn says(reason: &str) -> &str {
     match reason {
         "ask" => "waiting on your answer",
+        "machine" => "waiting for its check to pass",
+        "machine-stuck" => "its check has waited past completed waits' p99",
         "secret" => "waiting on a secret from you",
         "hold" => "under a hold",
         "held" => "held until you release it",

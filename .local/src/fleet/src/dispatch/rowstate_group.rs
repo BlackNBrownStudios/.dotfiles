@@ -3,6 +3,8 @@
 //! rowstate_contract.rs decides the state; this names what is left. The words a surface shows for a
 //! key are the surface's.
 
+use std::collections::HashMap;
+
 use agent_core::board_count::{group_of, DEAD_GATE, NEXT, QUEUED, STARTED};
 
 /// What stands between a row and its start.
@@ -22,6 +24,8 @@ pub(super) struct Facts<'a> {
     pub(super) ahead: Option<&'a str>,
     /// The item that changes a file its work changes.
     pub(super) file: Option<&'a str>,
+    /// Machine asks and whether each has exceeded the measured wait.
+    pub(super) machine_waits: Option<&'a HashMap<String, bool>>,
     /// What a clear gate would leave in the way, as a reason key and what it names.
     pub(super) besides: Option<(&'static str, &'a str)>,
 }
@@ -68,10 +72,25 @@ fn named<'a>(prefix: &str, tag: &'a str) -> Option<&'a str> {
 }
 
 /// The first of KINDS among `tags`, with every tag of that kind.
-fn gate<'a>(tags: impl Iterator<Item = &'a str> + Clone) -> Option<Group> {
+fn gate<'a>(
+    tags: impl Iterator<Item = &'a str> + Clone,
+    machines: Option<&HashMap<String, bool>>,
+) -> Option<Group> {
     KINDS.iter().find_map(|(prefix, reason)| {
         let on: Vec<&str> = tags.clone().filter_map(|t| named(prefix, t)).collect();
-        (!on.is_empty()).then(|| waits(reason, on.join(", ")))
+        if on.is_empty() {
+            return None;
+        }
+        let states: Option<Vec<bool>> = on
+            .iter()
+            .map(|id| machines?.get(&id.to_lowercase()).copied())
+            .collect();
+        let reason = match (*reason, states) {
+            ("ask", Some(states)) if states.iter().any(|stuck| *stuck) => "machine-stuck",
+            ("ask", Some(_)) => "machine",
+            _ => reason,
+        };
+        Some(waits(reason, on.join(", ")))
     })
 }
 
@@ -82,7 +101,11 @@ pub(super) fn of(f: &Facts) -> Group {
         on: String::new(),
     };
     match f.state {
-        "started" if f.queued => return plain(NEXT, QUEUED),
+        "started" if f.queued => {
+            return gate(f.open.iter().map(|(t, _)| *t), f.machine_waits)
+                .filter(|g| matches!(g.reason, "machine" | "machine-stuck"))
+                .unwrap_or_else(|| plain(NEXT, QUEUED));
+        }
         // a story row's work is an item in the queue already
         "started" | "story" => return plain(STARTED, ""),
         _ if f.off => return waits("off", ""),
@@ -101,8 +124,8 @@ pub(super) fn of(f: &Facts) -> Group {
             .filter_map(|(t, _)| t.strip_prefix("at/"))
             .max()
     };
-    gate(tags)
-        .or_else(|| gate(f.coming.into_iter()))
+    gate(tags, f.machine_waits)
+        .or_else(|| gate(f.coming.into_iter(), f.machine_waits))
         .or_else(|| f.ahead.map(|id| waits("area", id)))
         .or_else(|| f.file.map(|by| waits("file", by)))
         .or_else(|| f.besides.map(|(reason, on)| waits(reason, on)))
@@ -112,12 +135,13 @@ pub(super) fn of(f: &Facts) -> Group {
 
 /// The group of a row held in `## Waiting` by the gates `open`, or free to start with none; `off` when
 /// no agent may start its project's rows.
-pub(super) fn held(open: Vec<(&str, bool)>, off: bool) -> Group {
+pub(super) fn held(open: Vec<(&str, bool)>, off: bool, machines: &HashMap<String, bool>) -> Group {
     let state = if open.is_empty() { "ready" } else { "waits" };
     of(&Facts {
         state,
         open,
         off,
+        machine_waits: Some(machines),
         ..Facts::default()
     })
 }
@@ -144,6 +168,28 @@ mod tests {
             open: open.iter().map(|t| (*t, false)).collect(),
             ..Facts::default()
         })
+    }
+
+    #[test]
+    fn machine_checks_are_planned_then_stuck_and_a_persons_ask_stays_human() {
+        let machines = HashMap::from([("build".into(), false), ("old".into(), true)]);
+        let read = |tags: &[&str]| {
+            said(&Facts {
+                state: "human",
+                open: tags.iter().map(|t| (*t, false)).collect(),
+                machine_waits: Some(&machines),
+                ..Facts::default()
+            })
+        };
+        assert_eq!(read(&["ask/Build/ready"]), is(PLANNED, "machine", "Build"));
+        assert_eq!(read(&["ask/old"]), is(STUCK, "machine-stuck", "old"));
+        assert_eq!(read(&["ask/pi"]), is(ON_HUMAN, "ask", "pi"));
+        assert_eq!(
+            read(&["ask/build", "ask/pi"]),
+            is(ON_HUMAN, "ask", "build, pi")
+        );
+        let held = held(vec![("ask/build", false)], false, &machines);
+        assert_eq!((held.group, held.reason), (PLANNED, "machine"));
     }
 
     #[test]

@@ -739,7 +739,7 @@ fn parses_ask_rows() {
     );
     assert_eq!(parse_asks(&shown)[0].previews, ["shot.png", "b.jpg"]);
     assert!(parse_asks(&parked)[0].previews.is_empty());
-    // judge_level is the last column, after audit_of; only a level below critical batches.
+    // judge_level follows audit_of; only a level below critical batches.
     let levelled = |lv: &str, kind: &str| {
         let mut a = parse_asks(&format!("{}\t\t{lv}\n", shown.trim_end_matches('\n')));
         a[0].kind = kind.into();
@@ -918,4 +918,23 @@ fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
         agent_core::store::root().join("budget").join("budget.json")
     );
     assert_ne!(budget().parent(), fleet_state().parent());
+}
+
+#[test]
+fn the_machine_wait_test_survives_the_list_and_state_round_trip() {
+    let raw = "kind: gate\nstatus: pending\nid: build\nproject: demo\ncheck: true\nhost: worker\n";
+    for (extra, expected) in [
+        ("", true),
+        (
+            "judge_type: human_physical_action\njudge_rule: knowledge\n",
+            false,
+        ),
+    ] {
+        let ask = agent_core::asks::Ask::parse(&format!("{raw}{extra}"));
+        let tsv = fleet_tools::ask::list::row(&ask, &Default::default(), 0).unwrap();
+        let parsed = parse_asks(&tsv).remove(0);
+        assert_eq!(parsed.machine_wait, expected);
+        let state = serde_json::to_value(parsed).unwrap();
+        assert_eq!(state["machine_wait"], expected);
+    }
 }
