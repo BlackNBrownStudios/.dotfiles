@@ -386,10 +386,10 @@ const statePill = (word, level) => {
   const w = word == null ? "" : String(word);
   return w ? cchip(`state${level ? ` ${level}` : ""}`, esc(w[0].toUpperCase() + w.slice(1))) : "-";
 };
-// A forge run or job conclusion's pill level, as hub_core::builds state_of reads one: a failure is
-// bad, a cancel or a stale run warn, success ok, and none (still running) or a skip grey.
+// A forge run or job conclusion's pill level: a failure (agent_core::ci::failed) is bad, a cancel or
+// a stale run warn, success ok, and none (still running), a skip or one waiting on approval grey.
 const conclusionLevel = (c) =>
-  c === "failure" || c === "timed_out" || c === "startup_failure" || c === "action_required" ? "bad"
+  c === "failure" || c === "timed_out" || c === "startup_failure" ? "bad"
     : c === "success" ? "ok" : c === "cancelled" || c === "stale" ? "warn" : "neutral";
 // A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
 const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };

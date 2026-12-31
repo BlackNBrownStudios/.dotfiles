@@ -523,9 +523,7 @@ fn recent(rows: &[RecentJob], o: &MachineOpts, now: i64) -> Section {
             let (word, tone) = match j.result.as_str() {
                 "" => ("running", Tone::Dim),
                 "success" => ("success", Tone::Ok),
-                s @ ("failure" | "timed_out" | "startup_failure" | "action_required") => {
-                    (s, Tone::Bad)
-                }
+                s if agent_core::ci::failed(s) => (s, Tone::Bad),
                 s @ ("cancelled" | "stale") => (s, Tone::Warn),
                 s => (s, Tone::Dim),
             };
