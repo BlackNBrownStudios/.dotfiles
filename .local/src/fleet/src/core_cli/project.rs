@@ -102,10 +102,7 @@ fn machine_exits(reg: Option<&Registry>, r: &Registry, verb: &str, args: &[&str]
         }
         ("machine-profile", []) => say(vec![machine().profile()]),
         ("keys", []) => say(visible_keys(reg)),
-        ("anchor-keys", []) => say(visible_keys(reg)
-            .into_iter()
-            .filter(|k| r.pathless_repo(k).is_none())
-            .collect()),
+        ("anchor-keys", []) => say(anchor_keys(reg)),
         _ => return None,
     })
 }
@@ -172,6 +169,15 @@ fn visible_keys(reg: Option<&Registry>) -> Vec<String> {
     let Some(r) = reg else { return Vec::new() };
     let mut m = machine();
     r.keys().into_iter().filter(|k| m.sees(r, k)).collect()
+}
+
+/// The [`visible_keys`] that have an anchor: a key with a `repo` and no `path` has none of its own.
+pub(crate) fn anchor_keys(reg: Option<&Registry>) -> Vec<String> {
+    let Some(r) = reg else { return Vec::new() };
+    visible_keys(reg)
+        .into_iter()
+        .filter(|k| r.pathless_repo(k).is_none())
+        .collect()
 }
 
 /// The name index as one JSON object, `{}` with no registry.

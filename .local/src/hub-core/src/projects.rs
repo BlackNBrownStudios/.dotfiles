@@ -1242,7 +1242,7 @@ pub fn fleet_state() -> Value {
 pub fn gather() -> Projects {
     let runner = crate::session_actions::System;
     // The cards join only the queue's items, so its stats (about 0.9 s) are not read, and the
-    // three reads run at once: the anchor's Stop hook waits on this (regen-anchor.sh).
+    // three reads run at once: the anchor's Stop hook waits on this (`sessions anchor`).
     let (gathered, feed) = std::thread::scope(|s| {
         let feed = s.spawn(|| crate::tasks::feed(&runner).ok());
         let gathered = gather_read(&runner);

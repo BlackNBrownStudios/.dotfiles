@@ -391,7 +391,7 @@ check_owner_copies() { # <doc> <file>...
 @test "the forbidden copies are looked for in skill scripts under .claude/ too, not only its hooks" {
   run owned_files
   assert_success
-  assert_output --partial "/.claude/skills/memory/project-index/regen-anchor.sh"
+  assert_output --partial "/.claude/skills/workstreams/code-hygiene/scripts/find-slop.sh"
   assert_output --partial "/.claude/hooks/codex-item-stop.sh"
 }
 

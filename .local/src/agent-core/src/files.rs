@@ -96,18 +96,25 @@ pub fn temp_beside(file: &Path) -> PathBuf {
 /// reader never sees half of it. The temp is made with `mode`, so it is never wider while it
 /// fills; the chmod after restores any bit the umask took. The temp is removed on any failure.
 pub fn replace_mode(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
-    fill_and_rename(file, bytes, Some(mode), None)
+    fill_and_rename(file, bytes, Some(mode), None, false)
+}
+
+/// [`replace_mode`] with the temp's data fsynced before the rename, for a hand-kept file that is
+/// the only copy: a plain rename after an unclean shutdown can land a 0-byte file (razer, 2026-11-30,
+/// an anchor). The rename itself is not fsynced; a lost rename leaves the old content.
+pub fn replace_durable(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    fill_and_rename(file, bytes, Some(mode), None, true)
 }
 
 /// [`replace`] with the new content's mtime set to `at` before it lands, for a store whose readers
 /// take its mtime as a date (a trimmed feed keeps its old one, a cache its source's).
 pub fn replace_stamped(file: &Path, bytes: &[u8], at: SystemTime) -> std::io::Result<()> {
-    fill_and_rename(file, bytes, None, Some(at))
+    fill_and_rename(file, bytes, None, Some(at), false)
 }
 
 /// The one temp-and-rename: a new temp beside `file` (made with `mode` and chmodded to it when
 /// one is given, else the umask's default as `fs::write` makes it), filled, stamped with `at` when
-/// one is given, renamed over `file`.
+/// one is given, fsynced when `sync`, renamed over `file`.
 #[allow(
     clippy::disallowed_methods,
     reason = "the one temp-and-rename every replace goes through"
@@ -117,6 +124,7 @@ fn fill_and_rename(
     bytes: &[u8],
     mode: Option<u32>,
     at: Option<SystemTime>,
+    sync: bool,
 ) -> std::io::Result<()> {
     let tmp = &temp_beside(file);
     let mut open = fs::OpenOptions::new();
@@ -128,7 +136,11 @@ fn fill_and_rename(
         .open(tmp)
         .and_then(|mut f| {
             f.write_all(bytes)?;
-            at.map_or(Ok(()), |t| f.set_modified(t))
+            at.map_or(Ok(()), |t| f.set_modified(t))?;
+            if sync {
+                f.sync_all()?;
+            }
+            Ok(())
         })
         .and_then(|()| {
             mode.map_or(Ok(()), |m| {
@@ -156,7 +168,7 @@ pub fn nonempty(p: &Path) -> bool {
 /// reader never sees half of it and two writers at once never share a temp. A new file gets the
 /// umask's default mode; an existing one's mode is not kept (use [`replace_mode`] for that).
 pub fn replace(p: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
-    fill_and_rename(p, body.as_ref(), None, None)
+    fill_and_rename(p, body.as_ref(), None, None, false)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
