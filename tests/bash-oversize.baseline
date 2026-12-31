@@ -53,7 +53,6 @@
 .local/bin/store-sync 857
 .local/bin/store-sync-age 96
 .local/bin/token-expiry 55
-.local/lib/agent-merge-proof.sh 99
 .local/lib/agent-proof.sh 54
 .local/lib/agent-store.sh 56
 .local/lib/board-keys.sh 56
@@ -97,7 +96,6 @@
 .local/src/store-sync/feed-pulled.sh 59
 .local/src/store-sync/fresh.sh 56
 .local/src/store-sync/join.sh 133
-.local/src/store-sync/merge-ask.sh 42
 .local/src/store-sync/merge-hold.sh 63
 .local/src/store-sync/renumber.sh 104
 .local/src/store-sync/twins.sh 194
