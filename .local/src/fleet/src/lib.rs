@@ -42,6 +42,7 @@ pub mod fleet_agent;
 pub mod fleet_view;
 pub mod forge;
 pub mod hash;
+pub mod holder_file;
 pub mod host_ssh;
 pub mod hosts;
 pub mod json;

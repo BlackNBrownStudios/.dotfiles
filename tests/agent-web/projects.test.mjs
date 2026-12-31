@@ -917,7 +917,7 @@ test("Ladder: the gate, filer and kinds lines, projects failing in red, a check 
   assert.match(stages, /<h2 class="sec bad" id="sec-stages">Projects by stage <span class="n">2<\/span><\/h2>/, "a failing project reddens the head");
   // The gate, filer and kinds are state tiles, never small lines (ui.md rule 8).
   assert.match(stages, /<div class="kb-tile" data-tone="warn"><span class="tl">gate<\/span><span class="tv">warn<\/span><span class="ts1">report only until 2026-11-19 \(in 6 days\)<\/span><\/div>/);
-  assert.match(stages, /<a class="kb-tile" href="#schedules\?q=name:=project-index" data-tone="bad"><span class="tl">filer<\/span><span class="tv">red<\/span><span class="ts1">last 04:30 today: 2 filed<\/span><\/a>/);
+  assert.match(stages, /<a class="kb-tile" href="#schedules\?q=name:=project-index" title="last 04:30 today: 2 filed" data-tone="bad"><span class="tl">filer<\/span><span class="tv">red<\/span><span class="ts1">last 04:30 today: 2 filed<\/span><\/a>/);
   // A clean kinds.json read is Ok (Ladder::default), so the tile says ok, never "no data".
   assert.match(stages, /<div class="kb-tile" data-tone="ok"><span class="tl">kinds<\/span><span class="tv">ok<\/span><span class="ts1">on fix feat; off legal<\/span><\/div>/);
   assert.doesNotMatch(stages, /cline vital/, "no state is a small line");

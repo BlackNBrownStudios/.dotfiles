@@ -6,6 +6,7 @@ mod board;
 mod ci_unread;
 mod flow_trader;
 mod need_you;
+mod projects;
 mod providers;
 
 impl Card {
@@ -740,78 +741,6 @@ fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
 }
 
 #[test]
-fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
-    let p = |name: &str, waiting: usize, hot: usize, running: usize| crate::projects::Card {
-        project: name.into(),
-        waiting,
-        hot,
-        running: vec![Default::default(); running],
-        ..Default::default()
-    };
-    let ps = crate::projects::Projects {
-        cards: vec![
-            p("quiet", 0, 0, 0),
-            p("hot", 0, 4, 0),
-            p("binks", 2, 1, 0),
-            p("busy", 0, 0, 3),
-        ],
-        ..Default::default()
-    };
-    let c = projects(&ps);
-    // Waiting is Needs you's and Hot is the tab's: no pill, level or bar here says either.
-    assert!(c
-        .parts
-        .iter()
-        .all(|p| p.label != "Waiting" && p.label != "Hot"));
-    assert_eq!((c.level, c.bar.is_empty()), (Level::Ok, true));
-    let rows: Vec<_> = c.lists[0]
-        .rows
-        .iter()
-        .map(|f| (f.text.full(), f.sub.full()))
-        .collect();
-    // In flight is the one definition the phone and the Projects tab share; the sub says what
-    // ran, so a project that only waits reads "none running", never a blank.
-    assert_eq!(rows, [("busy", "3 running"), ("binks", "none running")]);
-    assert_eq!(
-        c.lists[0].rows[0].link.as_ref().unwrap().href(),
-        "#projects/busy"
-    );
-    assert_eq!(projects(&Default::default()).level, Level::Nodata);
-    // The board's growth is a part only once a day-log record has points: no reading is no
-    // part, never a 0.
-    assert!(c.parts.iter().all(|p| p.label != "Growing"));
-    let grew = |net: i64| crate::projects::Card {
-        board_7d: Some(crate::board_flow::BoardFlow {
-            net,
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let read = projects(&crate::projects::Projects {
-        cards: vec![grew(120), grew(-5), grew(0), grew(7)],
-        ..Default::default()
-    });
-    let growing = read.parts.iter().find(|p| p.label == "Growing").unwrap();
-    assert_eq!((growing.value.full(), growing.level), ("2", Level::Warn));
-    // Nothing grew: the part reads 0 and is green (`Card::drawn` then leaves it out).
-    let calm = projects(&crate::projects::Projects {
-        cards: vec![grew(-5), grew(0)],
-        ..Default::default()
-    });
-    let growing = calm.parts.iter().find(|p| p.label == "Growing").unwrap();
-    assert_eq!((growing.value.full(), growing.level), ("0", Level::Ok));
-    // A read that failed is said, and a green card never hides it.
-    let c = projects(&crate::projects::Projects {
-        errors: vec![crate::display::Shown::note("notes projects: exit 1")],
-        ..ps
-    });
-    assert_eq!(
-        (c.level, c.error.as_ref().map(Shown::full)),
-        (Level::Warn, Some("notes projects: exit 1"))
-    );
-}
-
-#[test]
 fn ci_stuck_is_alerts_stuck_runs_one_per_repo() {
     use crate::prom::Series;
     let run = |branch: &str, wf: &str| Series {
@@ -1256,7 +1185,7 @@ fn every_card_sits_in_exactly_one_overview_section() {
         .map(|s| in_section(s).count())
         .sum();
     assert_eq!(all, ORDER.len() - WIDGET_ONLY.len());
-    assert_eq!(in_section("ops").next(), Some("red"));
+    assert_eq!(in_section("ops").next(), Some("health"));
 }
 
 #[test]
@@ -1278,7 +1207,7 @@ fn the_overview_is_work_agents_then_ops_red_first() {
         "{:?}",
         ids(0)
     );
-    assert_eq!(ids(1), ["flow", "queue", "sessions", "done", "costs"]);
+    assert_eq!(ids(1), ["queue", "done", "flow", "sessions", "costs"]);
     assert_eq!(ids(2)[0], "ci", "the red card leads its section");
     assert!(
         !ids(2).contains(&"red"),
@@ -1315,7 +1244,7 @@ fn a_section_holds_only_its_own_sites_cards() {
     let ids: Vec<_> = site(&all, "work").iter().map(|c| c.tab).collect();
     assert_eq!(
         ids,
-        ["needs", "board", "projects"],
+        ["needs", "projects", "board"],
         "work's cards, in ORDER"
     );
 }

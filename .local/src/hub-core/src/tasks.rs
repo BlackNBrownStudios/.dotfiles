@@ -2,7 +2,7 @@
 //! for agent-web's Board tab and the hub TUI's. `notes` is the sheets' only writer, so this
 //! module never opens a sheet: it reads the feed through a `Runner` and writes with
 //! `notes ptask ... --exact`, which matches the row's raw line byte for byte and writes nothing
-//! when the row changed since the read (design: notes-cli README, "The task feed").
+//! when the row changed since the read (design: notes-cli docs/feed.md).
 
 use serde::{Deserialize, Serialize};
 
@@ -352,7 +352,7 @@ impl Row {
         (section_order(self.section_id.as_deref()), self.rank)
     }
 
-    /// Who does the row: its `#owner/` tag, else the human (notes-cli README, "The task row",
+    /// Who does the row: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task row",
     /// owner). The `mine` and `open` chips and the OWNER column read this.
     pub fn who(&self) -> &str {
         self.owner.as_deref().unwrap_or_default()
@@ -543,10 +543,6 @@ impl crate::table::Row for Row {
             "its project is off or a draft: not on the board, back when the project is on",
         ),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
-        (ON_HUMAN, crate::vocab::Level::Warn),
-        (STUCK, crate::vocab::Level::Warn),
-    ];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
         "source",
@@ -643,7 +639,9 @@ impl crate::table::Row for Row {
                 .any(|r| !r.sheet.is_empty() && r.on_agent_board() && r.group.is_none())
     }
 
-    /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
+    /// A bare word searches where the row lives, its whole line, so `#tag` still finds it, its
+    /// title and tags (a queue item's own, which no line holds), and the slug of the item working
+    /// it, so a slug names its item at any stage.
     fn text(&self) -> String {
         let project = self.project.as_deref().unwrap_or_default();
         let line = if self.raw_line.is_empty() {
@@ -651,7 +649,13 @@ impl crate::table::Row for Row {
         } else {
             &self.raw_line
         };
-        format!("{}/{project}\n{line}", self.profile).to_lowercase()
+        let slug = self.queue_item.as_deref().unwrap_or_default();
+        let (title, tags) = (self.title.full(), self.tags.join(" "));
+        format!(
+            "{}/{project}\n{line}\n{title}\n{tags}\n{slug}",
+            self.profile
+        )
+        .to_lowercase()
     }
 
     /// The id cell opens the task's page, the epic cell the epic's; an epic's rows cell opens the
@@ -707,9 +711,15 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |v| Val::Text(release_order(v))),
             // Most open rows first under a descending sort, not the words' alphabet.
             "rows" => self.children.map_or(Val::None, |c| Val::Num(c.open as f64)),
+            // The first (descending) click reads what starts next: the lowest place first.
+            "order" => self.order.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }
+    }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        matches!(chip, ON_HUMAN | STUCK).then_some(crate::vocab::Level::Warn)
     }
 }
 
@@ -1453,8 +1463,8 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, candidate_row, finished, preset, queue_row, stage_counts, stage_of, with_queue, Sources,
-    ACTIVE, LABELS, PRESET_STAGES, SOURCED,
+    all, candidate_row, finished, preset, queue_counts, queue_row, stage_counts, stage_of,
+    with_queue, Sources, ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;
