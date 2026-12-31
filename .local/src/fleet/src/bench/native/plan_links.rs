@@ -83,7 +83,8 @@ pub(super) fn count_lines(cache: &Cache) -> String {
     )
 }
 
-/// One line per counted plan, oldest approval first, naming why its filing failed; "" for none.
+/// One line per counted plan, oldest approval first, naming why it counts (a blind spot or why its
+/// filing failed); "" for none.
 fn unqueued_lines(plans: &[Unfiled]) -> String {
     plans
         .iter()

@@ -1,4 +1,4 @@
-//! The session rows of the action table (P6 of the agent-web epic): labels, the shepherd's
+//! The session rows of the action table: labels, the shepherd's
 //! nudge and page ledger, a park that also cancels the branch's CI, a resume of an ended
 //! conversation, and the fleet's spin-down and back up. Each builds the argv of the command that
 //! owns the verb:
@@ -212,7 +212,7 @@ fn ledger(args: &Args, ctx: &Ctx, verb: &str) -> Result<Vec<Step>, String> {
 
 /// Plan the session action against the sessions as they are now, so the target and the account are
 /// checked against now and not the list on the page. `--why human` is the human's own park, which
-/// also takes a hand-started session, so a session's call loses it (ar-11240).
+/// also takes a hand-started session, so a session's call loses it.
 pub(super) fn planned(action: Action, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
     let snap = (ctx.gather)(ctx.runner);
     let mut steps = sa::plan(

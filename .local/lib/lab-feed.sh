@@ -29,7 +29,6 @@
 #   lab_feed_fields <path>   one TSV line, 8 fields (below)
 #   lab_front_page <dir>     the file a project declares its stage on, from notes
 #   lab_head_tag <page> <vocab...>   the first head hashtag in a vocabulary
-#   lab_stages                the maturity ladder, from notes projects --stages
 #
 # <path> is either a project's `summary.md` or its working sheet (`README.md`);
 # both resolve to the same project. Both functions print nothing and succeed for a
@@ -235,11 +234,4 @@ lab_head_tag() {
   ' "$f"
 }
 
-# The maturity ladder, least to most real, from its one definition (`STAGES` in notes-cli,
-# printed by `notes projects --stages`). Set LAB_STAGES once in a caller that asks many
-# times; it is read before notes is asked. Empty when notes is not on PATH, and every
-# reader below then answers "no stage", which callers must treat as unknown, not draft.
-lab_stages() {
-  if [ -n "${LAB_STAGES:-}" ]; then printf '%s\n' "$LAB_STAGES"; else notes projects --stages 2>/dev/null; fi
-}
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

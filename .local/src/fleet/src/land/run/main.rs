@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::Instant;
 
+use crate::git_creds::{config_env, GITHUB_SSH};
 use agent_core::forge::remote::{url_host, url_repo};
 
 use super::args::{self, Args};
@@ -29,30 +30,9 @@ const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
 /// `https://github.com/` for each way a remote names GitHub over ssh: a dispatched session has no ssh-agent key, and
 /// git asks gh for the token over HTTPS.
-const GITHUB_SSH: [&str; 3] = [
-    "git@github.com:",
-    "ssh://git@github.com/",
-    "ssh://git@github.com:22/",
-];
-
-/// The variables that set git's config PAIRS after the N a caller set.
-pub(super) fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-    let of = |(i, (key, value)): (usize, &(&str, &str))| {
-        [
-            (format!("GIT_CONFIG_KEY_{i}"), key.to_string()),
-            (format!("GIT_CONFIG_VALUE_{i}"), value.to_string()),
-        ]
-    };
-    let count = (
-        "GIT_CONFIG_COUNT".to_string(),
-        (n + pairs.len()).to_string(),
-    );
-    (n..).zip(pairs).flat_map(of).chain([count]).collect()
-}
-
 /// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
 fn git_config(pairs: &[(&str, &str)]) {
-    let n = fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let n = crate::git_creds::caller_count();
     for (key, value) in config_env(n, pairs) {
         std::env::set_var(key, value);
     }
@@ -281,6 +261,11 @@ impl Land {
     // gate: none
     fn find_forge(&mut self) -> Gate {
         let found = self.c.fj_detect().or_else(die)?;
+        if !self.c.fj.is_empty()
+            && found.split_once(' ').map(|(_, fj)| fj) != Some(self.c.fj.as_str())
+        {
+            return die(format!("the item's PR is on {}, but fleet-forge names {found:?} canonical; run from its canonical Forgejo checkout", self.c.fj));
+        }
         if let Some((remote, fj)) = found.split_once(' ') {
             (self.c.remote, self.c.fj) = (remote.into(), fj.into());
             let own = fj.split_once('/').map_or("", |(_, r)| r);
@@ -351,7 +336,9 @@ impl Land {
         self.c.head_ref = next();
         self.head_wt()?;
         self.hold();
-        self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        if self.c.pr_ref.is_empty() {
+            self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        }
         Ok(())
     }
 
@@ -519,6 +506,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_adopted_prs_host_must_match_the_canonical_forge_before_any_pr_read() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        l.c.dry = true;
+        l.c.repo = "o/r".into();
+        l.c.fj = "forgejo.example/o/r".into();
+        s.ok("fj-detect", "")
+            .ok("fj-detect", "origin other.example/o/r")
+            .ok("fj-detect", "forgejo forgejo.example/o/r");
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert_eq!(l.find_forge(), Ok(()));
+        assert_eq!(l.c.fj, "forgejo.example/o/r");
+        assert!(
+            s.log().iter().all(|c| c.contains("fj-detect")),
+            "{:?}",
+            s.log()
+        );
+    }
+
+    #[test]
     fn a_pr_url_names_its_repo_on_either_forge() {
         assert_eq!(
             pr_ref("https://github.com/o/r/pull/12").as_deref(),
@@ -536,16 +544,6 @@ mod tests {
         ] {
             assert_eq!(pr_ref(url), None, "{url}");
         }
-    }
-
-    #[test]
-    fn git_config_is_set_after_what_the_caller_set() {
-        let env = config_env(1, &[("a.b", "x"), ("c.d", "y")]);
-        let of = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        assert_eq!(of("GIT_CONFIG_KEY_0"), None);
-        assert_eq!(of("GIT_CONFIG_KEY_1"), Some("a.b"));
-        assert_eq!(of("GIT_CONFIG_VALUE_2"), Some("y"));
-        assert_eq!(of("GIT_CONFIG_COUNT"), Some("3"));
     }
 
     /// ar-7581: a Forgejo landing keeps its ssh remote, and only a GitHub one sends

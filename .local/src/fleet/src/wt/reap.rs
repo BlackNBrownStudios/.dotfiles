@@ -6,7 +6,7 @@
 //! The fetch record lives in this process's environment (`WT_FETCHED_REPOS`, `WT_PRUNED_REPOS`,
 //! newline lists): [`super::merged::landed`] reads the second, and `gc` fetches each repo once.
 
-use super::new::{cause, creds, hold, local_tool, ok, to_stderr, Held};
+use super::new::{cause, creds, fetch_cmd, hold, local_tool, ok, to_stderr, Held};
 use super::recycle::warn;
 use super::state::{self, Work};
 use super::{git, repo, rows, slots};
@@ -66,7 +66,7 @@ pub(super) fn fetch_pruned(mains: &[String]) {
             continue;
         }
         add_to("WT_FETCHED_REPOS", main);
-        let mut c = creds(&["repo_fetch", main, FETCH_TIMEOUT, "--all", "--prune"]);
+        let mut c = fetch_cmd(main, FETCH_TIMEOUT, &["--all", "--prune"]);
         match fleet_base::output(c.stderr(Stdio::inherit())) {
             Ok(o) if o.status.success() => add_to("WT_PRUNED_REPOS", main),
             r => warn(&format!(
@@ -160,9 +160,11 @@ pub(super) fn reap_tree(path: &str, after_kill: bool) -> Result<String, String> 
         return Err(format!("kept {name}: an orphan daemon outlived SIGTERM"));
     }
     repo::srt_unmask(path, &repo::Masks::default());
-    if repo::is_husk(path) {
-        std::fs::remove_dir_all(path).map_err(|_| format!("could not remove {path}"))?;
-        return Ok(format!("reaped {name} (no git, tool caches only)"));
+    // A husk or a clone under the root has no worktree for git to remove, and the work and occupied
+    // reasons above have just proved nothing is only there and nobody is in it.
+    if let Some(what) = super::clone::whole_dir(path) {
+        super::clone::remove(path)?;
+        return Ok(format!("reaped {name} ({what})"));
     }
     let main = main_checkout(path)
         .map(|m| m.display().to_string())
@@ -355,7 +357,7 @@ fn revive_tree(path: &str, branch: &str) -> Result<String, String> {
 
 /// Fetch the trunk remote (a failure only warns), and clear wt's own lock and stale entries off `path`.
 fn refresh(main: &str, path: &str, remote: &str) {
-    let r = fleet_base::output(creds(&["repo_fetch", main, "0", remote]).stderr(Stdio::inherit()));
+    let r = fleet_base::output(fetch_cmd(main, "0", &[remote]).stderr(Stdio::inherit()));
     if !r.as_ref().is_ok_and(|o| o.status.success()) {
         warn(&format!(
             "fetch failed{}; reviving off the local refs",

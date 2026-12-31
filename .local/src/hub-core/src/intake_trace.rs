@@ -3,7 +3,7 @@
 //! row an agent files, and the record then says what became of it: the capture, triage's call,
 //! the gate (admitted, or refused and why), the board row, dispatch, the queue item, the session
 //! and the PR. This reader groups the record's events into one [`Line`] each and says how far it
-//! got; it writes nothing, so it is the read-only view `ar-7157`'s review-then-apply builds on.
+//! got; it writes nothing, so a review-then-apply step can build on it.
 //!
 //! Events join by what they share: an intake event by its words (tags folded away, as the
 //! record's chain replay `notes log --steps` folds them), a row's by its id, an item's by its

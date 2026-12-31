@@ -216,14 +216,6 @@ batch_ask() {
   refute_output --partial "$late"
 }
 
-@test "fleet-dispatch and agent-ask open a decision sheet's question with the same words" {
-  local q rs
-  q="$(sed -n "s/^SHEET_Q='\(.*\)'\$/\1/p" "$REPO_ROOT/.local/src/fleet-dispatch/lib/sheet.sh")"
-  [ -n "$q" ] || fail "sheet.sh sets no SHEET_Q"
-  rs="$(sed -n 's/^pub(crate) const SHEET_Q: &str = "\(.*\)";$/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/due.rs")"
-  assert_equal "$rs" "$q"
-}
-
 @test "batch --take answers each pending pick with its recommendation and skips an ask with none" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a b

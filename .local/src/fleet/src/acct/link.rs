@@ -2,7 +2,7 @@
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
 use super::accounts::Ctx;
-use crate::deploy::is_link;
+use crate::deploy::{is_link, present};
 use fleet_base::clock;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -34,11 +34,6 @@ const SHARED: [&str; 16] = [
 /// Shared dirs keyed by pid: an account's own copy is merged into main, not parked, since its files
 /// belong to sessions running right now and pids cannot collide.
 const MERGE: [&str; 1] = ["sessions"];
-
-/// `-e`, following links, or a dangling link (`-e || -L`).
-fn present(p: &Path) -> bool {
-    p.exists() || is_link(p)
-}
 
 /// `readlink -f`: every link followed; the last part may be missing.
 pub fn readlink_f(p: &Path) -> Option<PathBuf> {
@@ -253,12 +248,13 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
     };
     // Write through a symlinked config, never over the link; an empty file is a config not made yet.
     let Some(f) = readlink_f(&f) else { return };
-    let text = fs::read(&f).unwrap_or_default();
+    let Some(text) = crate::store::read_back(&f) else {
+        return;
+    };
     if text.is_empty() {
-        let _ = fs::write(&f, "{\"hasCompletedOnboarding\": true}\n");
+        agent_core::files::report_write(&f, fs::write(&f, "{\"hasCompletedOnboarding\": true}\n"));
         return;
     }
-    let text = String::from_utf8(text).unwrap_or_default();
     let done = fleet_base::json::parse(&text).is_some_and(|v| match v {
         fleet_base::json::Value::Obj(kv) => kv
             .iter()
@@ -277,7 +273,7 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
         );
         return;
     };
-    let _ = agent_core::files::replace_private(&f, new.as_bytes());
+    agent_core::files::report_write(&f, agent_core::files::replace_private(&f, new.as_bytes()));
 }
 
 /// `link`: the plans store first (so the accounts below share the linked store), then per account
@@ -566,7 +562,7 @@ mod tests {
             s.0.join("elsewhere"),
             "parked, never overwritten"
         );
-        assert!(!present(&bk.join("settings.json")), "replaced in place");
+        assert!(!present(bk.join("settings.json")), "replaced in place");
         // an account with no config yet gets one with first-run done
         assert_eq!(
             fs::read_to_string(alt.join(".claude.json")).unwrap(),

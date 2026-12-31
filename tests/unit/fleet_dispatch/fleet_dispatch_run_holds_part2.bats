@@ -4,12 +4,13 @@
 
 load 'fleet_dispatch_run_holds'
 
-# 2026-11-19: red ar-3613 (vaultwarden-backup-fresh) went to razer-laptop, which has no NAS mount,
-# no home-k3s kubeconfig and none of the watch state, so the session could not run its probe.
-@test "a red queue item is never placed on a fleet worker: its probe and evidence are this machine's" {
+# 2026-11-19: red ar-3613 (vaultwarden-backup-fresh) went to razer-laptop, which had none of the watch state.
+# Since ar-12653 a watch or alert red goes by room (the holder pushes watch state, recheck runs on it);
+# a red with neither tag (runner, unit, logs) still needs this machine's logs and units.
+@test "a red queue item with no watch or alert tag is never placed on a fleet worker: its evidence is this machine's" {
   red_held_machine
   worker '2.0 16 1 50'
-  agent-queue add --project game --slug red-vault --priority urgent --tags 'red watch cause:ab12' "check(watch): vault tripped" >/dev/null
+  agent-queue add --project game --slug red-vault --priority urgent --tags 'red cause:ab12' "fix(runner): vault went red" >/dev/null
   # Held here, the red waits for this machine with a worker open: no floor starts it past the hold.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success

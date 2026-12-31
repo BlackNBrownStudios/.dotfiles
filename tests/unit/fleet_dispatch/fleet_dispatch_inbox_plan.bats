@@ -16,8 +16,9 @@ case "$1" in
   add) [ ! -f "$NOTES_FIXTURE/add.rc" ] || { echo "agent-queue: refused" >&2; exit "$(cat "$NOTES_FIXTURE/add.rc")"; }; echo "queued" ;;
 esac'
 }
-# inbox_plan_items -- the pass's Inbox plan step as exits_pass runs it
-inbox_plan_items() { dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null || :; }
+# inbox_plan_items -- the pass's Inbox plan step as exits_pass runs it, over the shape tags board-keys.sh sets (the
+# deleted entry sourced it; empty, every Inbox line is a shape line)
+inbox_plan_items() { (. "$REPO_ROOT/.local/lib/board-keys.sh"; dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null) || :; }
 # key <project> <the line's words without tags> -> the slug inbox_plan_items names its item by
 key() { printf 'inbox-shape-%s' "$(printf '%s\t%s' "$1" "$2" | sha1sum | cut -c1-10)"; }
 # switches <line>... -> the project switches dispatch_switches reads (`name TAB field TAB value`)

@@ -211,7 +211,7 @@ impl NeedKind {
     }
 }
 
-/// Who a row's work belongs to: Needs you lists only what the human alone can do (ar-4018); the
+/// Who a row's work belongs to: Needs you lists only what the human alone can do; the
 /// rest is routed through the agent system and shows on the tab that owns it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
@@ -348,7 +348,7 @@ impl Need {
     }
 
     /// Whether the daily Decisions batch lists it, and Needs you and the needs pager leave it
-    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`, ar-12598), or a
+    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`), or a
     /// session waiting on a plan approval. What is not a decision waits on the human today.
     pub fn is_decision(&self) -> bool {
         match self.kind {
@@ -377,6 +377,12 @@ impl Need {
             Kind::Ask => !self.levelled() && !self.held().is_empty(),
             _ => !self.is_decision(),
         }
+    }
+
+    /// Its key, `<kind>:<id>`, as the pages key the rows they have open.
+    pub fn key(&self) -> String {
+        let kind = serde_json::to_value(self.kind).unwrap_or_default();
+        format!("{}:{}", kind.as_str().unwrap_or_default(), self.id)
     }
 
     /// What the score holds without the board rows, or a sheet row's `#priority`.
@@ -616,12 +622,12 @@ pub struct Home {
     /// What only the human can do: the one list and the one count every surface shows.
     #[serde(serialize_with = "need_rows")]
     pub needs: Vec<Need>,
-    /// Agent work that Needs you used to list (`Kind::owner`): never counted as a need, kept so the
+    /// Agent work routed to its owner (`Kind::owner`): never counted as a need, kept so the
     /// Main red card and the Queue and Alerts tabs can name what they own.
     #[serde(skip)]
     pub routed: Vec<Need>,
     /// The human's rows that can wait a day (`Need::is_decision`): the briefing's daily Decisions
-    /// batch lists them, and Needs you, its count and the pager never do (ar-4072).
+    /// batch lists them, and Needs you, its count and the pager never do.
     #[serde(serialize_with = "need_rows")]
     pub decisions: Vec<Need>,
     /// The asks the human parked until a date (agent-web's Park button), soonest back first: Needs you's
@@ -672,7 +678,7 @@ impl Home {
 
     /// The sessions the rows stand for, by tmux target: one at a dialog, or one whose pending ask
     /// is a row, of those the Sessions card counts (`live_sessions`). That card's Need you counts
-    /// its rows in this set (`cards::sessions`), so it and the Sessions part are one number (ar-8059).
+    /// its rows in this set (`cards::sessions`), so it and the Sessions part are one number.
     pub fn waiting_sessions(&self) -> HashSet<&str> {
         (self.needs.iter())
             .filter_map(|n| n.target.as_deref())
@@ -723,7 +729,7 @@ impl Home {
 
     /// The Needs you card's parts, one per figure: the kind split, then `ONLY_YOU`, the rows only
     /// the human can answer, counted here once so no reader filters the rows itself (the
-    /// shepherd's "N need you", ar-4395). `ONLY_YOU` is always there, 0 included, because a
+    /// shepherd's "N need you"). `ONLY_YOU` is always there, 0 included, because a
     /// reader must tell "none" from "not read".
     pub fn parts(&self) -> Vec<(&'static str, usize)> {
         let mut parts = self.split();
@@ -876,7 +882,7 @@ pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
 
-/// A session row (fleet-sessions state.json) whose every ask the human parked (`parked_asks`, ar-7872):
+/// A session row (fleet-sessions state.json) whose every ask the human parked (`parked_asks`):
 /// it waits on the human's later step, so it is not a Needs you row, and no live read flips it.
 pub(crate) fn waits_on_parked(s: &Value) -> bool {
     let parked = s["parked_asks"].as_i64().unwrap_or(0);
@@ -1228,7 +1234,7 @@ pub fn build(
     now: i64,
 ) -> Home {
     let mut h = Home::seeing(state);
-    // None is a read still on its way: that is reading, not "no fleet state yet" (ar-919).
+    // None is a read still on its way: that is reading, not "no fleet state yet".
     match state.map(|s| match s {
         Value::Null => Reading::Never,
         _ => Reading::of_age(s["generated_epoch"].as_i64(), now, FLEET_STATE_STALE_SECS),
