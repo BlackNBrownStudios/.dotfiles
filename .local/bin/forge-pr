@@ -23,7 +23,7 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/pr-ci.sh
 . "$HERE/../lib/pr-ci.sh"
 
-usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> [sha] [since] | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...] | ci-steps <owner/repo> | ci-regate <owner/repo> <red job ids>" >&2; exit 2; }
+usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> [sha] [since] | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...] | ci-steps <owner/repo>" >&2; exit 2; }
 verb=${1:-}
 shift || usage
 case $verb:$# in
@@ -41,7 +41,6 @@ case $verb:$# in
   creds:0) usage ;;
   creds:*) host_creds "$@" ;;
   ci-steps:1) pr_ci_steps "$1" ;;
-  ci-regate:2) pr_ci_regate "$@" ;;
   *) usage ;;
 esac
 # Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

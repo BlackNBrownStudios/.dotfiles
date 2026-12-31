@@ -74,7 +74,7 @@ The human runs `fleet-failover-drill` on the holder; it moves the lease both way
 4. It pins the lease back here.
 5. Any exit after the first pin pins the lease back here, so a failed drill never leaves it away from home.
 
-Run it only when `fleet-dispatch hosts --live` shows the taker placed and ready and no landing train is mid-merge. Dispatch pauses for about a minute at each pin. Record the run's output in the plan's Results.
+Run it only when `fleet-dispatch hosts --live` shows the taker placed and ready. Dispatch pauses for about a minute at each pin. Record the run's output in the plan's Results.
 
 Negative control: `tests/unit/fleet_node.bats` ("peers trips when a peer's ready check fails") and `tests/unit/fleet_failover_drill.bats` ("a taker that never takes the lease fails the drill") hold both directions in CI. Live, a peer whose ready check fails reads `not ready: <need>` in `fleet-node peers`, and the watch pages.
 

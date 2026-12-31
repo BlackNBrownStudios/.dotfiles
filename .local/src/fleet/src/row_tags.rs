@@ -1,6 +1,7 @@
 //! A board row's `#<namespace>/<value>` tags, as `.local/lib/row-tags.sh` reads them for the bash
 //! tools (fleet-triage, project-stage-check and the bash walks): the Rust tools' one reader, which
-//! the shepherd's budgets and fleet-dispatch's board walk share.
+//! the shepherd's budgets and fleet-dispatch's board walk share. A row's owner is not read here:
+//! agent_core::rows::owner, the one parser notes-cli and fleet share.
 
 /// The text before its first `<!--`: a tag inside a proof stamp is record, not routing.
 pub fn said(text: &str) -> &str {
@@ -46,15 +47,6 @@ pub fn size_word(word: &str) -> &'static str {
     }
 }
 
-/// A row's owner: human or agent from the row's `#owner/` tag in any case, else `lane`, the
-/// sheet the row sits on (notes-cli's agent_sheet::owner_of reads it the same way).
-pub fn owner(text: &str, lane: &str) -> String {
-    match tag_of(&text.to_lowercase(), "owner") {
-        o @ ("human" | "agent") => o.to_string(),
-        _ => lane.to_string(),
-    }
-}
-
 /// Whether a queue item's `tags` make its PR the human's to approve whatever its `pr_owner`: a
 /// `legal-pr` or `auth-pr` item, as fleet-dispatch's human_approves_pr (adopt.sh) reads it.
 pub fn human_approves(tags: &str) -> bool {
@@ -90,12 +82,9 @@ mod tests {
     }
 
     #[test]
-    fn size_and_owner_read_their_tag_in_any_case() {
+    fn size_reads_its_tag_value_in_any_case() {
         assert_eq!(size("- [ ] a #SIZE/xl"), "");
         assert_eq!(size("- [ ] a #size/XL"), "XL");
         assert_eq!(size("- [ ] a #size/huge"), "");
-        assert_eq!(owner("- [ ] a #Owner/Human", "agent"), "human");
-        assert_eq!(owner("- [ ] a #owner/bob", "agent"), "agent");
-        assert_eq!(owner("- [ ] a <!-- #owner/human -->", "agent"), "agent");
     }
 }

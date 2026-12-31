@@ -137,6 +137,7 @@ fn machines(i: &Infra, o: &Opts, now: i64) -> Vec<Part> {
                 .then(|| Run::new(k.sub.full(), Tone::Dim))
                 .into_iter()
                 .collect(),
+            ..Tile::default()
         })
         .collect();
     let mut parts = vec![Part::Tiles { tiles }];

@@ -100,25 +100,8 @@ fn add_lines(f: &Path, vs: &[Value]) {
 /// `body` written to `f` through a temp file beside it, mode 0644, renamed into place, so no reader
 /// sees half of it; the temp file is removed when any step fails.
 fn put_file(f: &Path, body: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let dir = f.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    let name = f
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
-    let wrote = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(&tmp)
-        .and_then(|mut h| h.write_all(body.as_bytes()))
-        .and_then(|()| fs::rename(&tmp, f));
-    if wrote.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    wrote
+    fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?;
+    agent_core::files::replace_mode(f, body.as_bytes(), 0o644)
 }
 
 /// `fleet-bench sample`: one pass. Unreadable rows write no progress line, and the steps that need

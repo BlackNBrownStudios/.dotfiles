@@ -3,7 +3,9 @@
 //! A page's words and figures come from its description; this file only lays them out.
 
 use hub_core::boards::HourGrid;
-use hub_core::view::{Bar, Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tone, Unit};
+use hub_core::view::{
+    Bar, Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tile, Tone, Unit,
+};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -105,6 +107,23 @@ impl Draw<'_> {
                 out.push(Span::raw(" "));
             }
             out.push(Span::styled(r.text.full().to_string(), self.style(r.tone)));
+        }
+        out
+    }
+
+    /// A tile's words: its label, its figure in its verdict's hue, and what is under it.
+    fn tile(&self, t: &Tile) -> Vec<Span<'static>> {
+        let hue = match t.tone {
+            Tone::Plain => self.p.head(),
+            tone => self.style(tone),
+        };
+        let mut out = vec![
+            Span::styled(format!("{} ", t.label.full()), self.p.dim()),
+            Span::styled(t.value.full().to_string(), hue),
+        ];
+        if !t.sub.is_empty() {
+            out.push(Span::raw(" "));
+            out.extend(self.runs(&t.sub));
         }
         out
     }
@@ -232,14 +251,7 @@ impl Draw<'_> {
                 // Tiles fill a line, and one that would pass the pane starts the next.
                 let mut s: Vec<Span<'static>> = vec![];
                 for t in tiles {
-                    let mut tile = vec![
-                        Span::styled(format!("{} ", t.label.full()), self.p.dim()),
-                        Span::styled(t.value.full().to_string(), self.p.head()),
-                    ];
-                    if !t.sub.is_empty() {
-                        tile.push(Span::raw(" "));
-                        tile.extend(self.runs(&t.sub));
-                    }
+                    let tile = self.tile(t);
                     let width = |v: &[Span]| v.iter().map(|x| fit::len(&x.content)).sum::<usize>();
                     if !s.is_empty() && self.w > 0 && width(&s) + 3 + width(&tile) > self.w {
                         out.push(self.line(std::mem::take(&mut s)));

@@ -138,11 +138,13 @@ Container caveat: inside a worktree `.git` is a *file* pointing at the main repo
 
 ## 1. Pick a tier
 
-| Tier | What it tests | Runs where | Cost |
-|---|---|---|---|
-| `unit` | sourced functions, no subprocess | anywhere | ~1s |
-| `integ` | the `$SELF --verb` contract, as a subprocess, against stub CLIs | anywhere | ~3s |
-| `ui` | a REAL tmux server, real keystrokes, rendered screen | **container only** | ~20s |
+| Tier | What it tests | Runs where |
+|---|---|---|
+| `unit` | sourced functions, no subprocess | anywhere |
+| `integ` | the `$SELF --verb` contract, as a subprocess, against stub CLIs | anywhere |
+| `ui` | a REAL tmux server, real keystrokes, rendered screen | **container only** |
+
+Each tier's cost bar, the median case seconds a file stays under, is in `.config/test-tiers/cost.conf`; every run's Summary page lists the files over it (`tests/tier-cost.py`).
 
 Choose by what the thing under test *is*:
 

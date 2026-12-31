@@ -5,8 +5,6 @@
 
 use crate::machine::{Machine, Runner};
 use project_map::Registry;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Whether an add with these arguments files work: anything but a `--running` record or a plan
@@ -316,23 +314,7 @@ pub fn write(
     let cannot = || format!("cannot write in {}", to.display());
     std::fs::create_dir_all(&to).map_err(|_| cannot())?;
     let f = to.join(format!("{stamp}-{slug}.md"));
-    let (tmp, mut file) = (0..100)
-        .find_map(|n| {
-            let t = to.join(format!(".add.{}.{n}", std::process::id()));
-            std::fs::File::options()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&t)
-                .ok()
-                .map(|h| (t, h))
-        })
-        .ok_or_else(cannot)?;
-    let wrote = file
-        .write_all(text.as_bytes())
-        .and_then(|_| std::fs::rename(&tmp, &f));
-    if wrote.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    if agent_core::files::replace_private(&f, text.as_bytes()).is_err() {
         return Err(format!("could not write {}", f.display()));
     }
     Ok(f)

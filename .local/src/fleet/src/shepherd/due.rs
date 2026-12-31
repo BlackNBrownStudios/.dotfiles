@@ -69,7 +69,6 @@ pub fn due_lines(ctx: &Ctx) -> Result<Vec<String>, i32> {
     out.extend(checks::limit_due(ctx, &doc));
     out.extend(checks::overdue_due(ctx, &doc));
     out.extend(checks::landing_due(ctx, &doc));
-    out.extend(checks::critical_due(ctx, &doc));
     out.extend(checks::improve_due());
     Ok(out)
 }
