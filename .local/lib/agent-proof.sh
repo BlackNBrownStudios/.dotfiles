@@ -17,7 +17,6 @@
 #   proof_watch "$dreams_md" "$staging_json"      # BEFORE the run
 #   ... run the agent, tee its output to $LOG ...
 #   proof_verdict "$LOG" "$rc"                    # -> one of AGENT_VERDICTS
-#   proof_why "<reason>"                          # each reason a failure has
 #   proof_report nightly-sync "$verdict"          # -> last-outcome file
 #
 # proof_verdict exits non-zero on FAILED and STALLED so a wrapper can `|| exit 1`
@@ -51,7 +50,6 @@ def verdicts_flagged: \"$AGENT_VERDICTS_BAD $AGENT_VERDICTS_WAIT\" | split(\" \"
 
 _AGENT_PROOF_PRE=""
 _AGENT_PROOF_T0=""
-_AGENT_PROOF_WHY=()
 
 # _proof_core VERB ARGS... - one `agent-core proof` call. The variables it reads are passed by
 # name, so a runner's unexported setting (PROOF_BAD_STREAK=3 in its own shell) still reaches it.
@@ -64,16 +62,6 @@ _proof_core() {
   AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR-}" AGENTCTL_NAME="${AGENTCTL_NAME-}" PROOF_BAD_STREAK="${PROOF_BAD_STREAK-}" \
     PROOF_HELD_KEEP="${PROOF_HELD_KEEP-}" AGENT_ASK_ROOT="${AGENT_ASK_ROOT-}" \
     agent-core proof "$@"
-}
-
-# proof_why REASON - record why this pass failed, stalled or was blocked, in a few plain words.
-# The one way a runner gives a reason: proof_report carries every distinct one given since the
-# last report. Call it in the runner's own shell, not inside $( ), where it would be lost.
-proof_why() {
-  local r="$*" x
-  [ -n "$r" ] || return 0
-  for x in "${_AGENT_PROOF_WHY[@]}"; do [ "$x" = "$r" ] && return 0; done
-  _AGENT_PROOF_WHY+=("$r")
 }
 
 # proof_watch FILE... - record a fingerprint (mtime and size) of each artifact before the run:
@@ -102,19 +90,16 @@ proof_state_dir() {
 
 # proof_report NAME VERDICT [DETAIL] - publish the verdict where readers look: last-outcome,
 # bad_streak, the standing hold and activity.log (proof::report says what each is for). A FAILED,
-# STALLED or BLOCKED line ends `why: <reasons>` from proof_why, or `why: unrecorded`. The reasons
-# are cleared for the next pass. This and the other writers below return 0 as their bash bodies
+# STALLED or BLOCKED line ends `why: unrecorded` (a runner with a reason uses proof_outcome). This and the other writers below return 0 as their bash bodies
 # did, so a caller under set -e is not stopped mid-settle; a failure is on stderr.
 proof_report() {
-  _proof_core report "$1" "$2" "${3:-}" "${_AGENT_PROOF_WHY[@]}" || true
-  _AGENT_PROOF_WHY=()
+  _proof_core report "$1" "$2" "${3:-}" || true
 }
 
 # proof_outcome NAME VERDICT WORDS - for a runner whose one line of words is its reason when the
 # pass failed, stalled or was blocked, and its summary otherwise.
 proof_outcome() {
-  _proof_core outcome "$1" "$2" "${3:-}" "${_AGENT_PROOF_WHY[@]}" || true
-  _AGENT_PROOF_WHY=()
+  _proof_core outcome "$1" "$2" "${3:-}" || true
 }
 
 # proof_hold_end NAME - NAME's standing hold is over: NAME started work (a fleet-dispatch kick).

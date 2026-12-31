@@ -21,7 +21,7 @@ use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
 use super::routing::{agent, Pass, Router};
-use super::stack::{own_repo_stack, stack_dir};
+use super::stack::{cut_dir, stack_dir, stacked_pr};
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
 use crate::queue::hold::has_word;
@@ -30,9 +30,6 @@ use fleet_base::call::{emit, say, Call};
 use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
-
-/// What a `local` machine's share loses, so it ranks below every other.
-const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 
 /// Whether a checkout holds a PR's repo: the PR, the item's project and the checkout.
 type HoldsPr = Box<dyn Fn(&str, &str, &str) -> bool>;
@@ -45,7 +42,11 @@ pub(super) struct Placer {
     pub(super) lease: Lease,
     pub(super) it: Value,
     slug: String,
+    /// The checkout the item's worktree is cut in (stack.rs cut_dir), its project's when `stray`.
     pub(super) dir: String,
+    /// Whether the item is stacked on a PR of a repo the project map gives no checkout, so no worker
+    /// can cut its worktree.
+    pub(super) stray: bool,
     /// The day's verdict cached for the item, null for none, and that read by slug (lane_cached).
     cached: Value,
     lanes: Box<dyn Fn(&str) -> Value>,
@@ -53,8 +54,6 @@ pub(super) struct Placer {
     scope: Box<dyn Fn() -> bool>,
     /// Whether this machine holds a checkout an open PR's worktree can be cut from.
     holds_pr: HoldsPr,
-    /// Whether the PR is provably of the checkout's own repo (stack.rs own_repo_stack).
-    own_repo: HoldsPr,
 }
 
 /// Why a machine (empty: this one) cannot push the item's change: it is tagged needs:workflow-scope
@@ -135,13 +134,13 @@ impl Placer {
             lease: Lease::load(),
             scope: Box::new(worker::workflow_scope_held),
             holds_pr: Box::new(|pr, project, dir| stack_dir(pr, project, dir).is_some()),
-            own_repo: Box::new(own_repo_stack),
             router,
             pass: Pass::load(),
             t,
             it: Value::Null,
             slug: String::new(),
             dir: String::new(),
+            stray: false,
             cached: Value::Null,
         };
         p.take(it);
@@ -151,7 +150,10 @@ impl Placer {
     /// Turn to that item.
     pub(super) fn take(&mut self, it: Value) {
         self.slug = key_text(&it, "slug");
-        self.dir = self.router.gate.repo_path(&project(&it));
+        let own = self.router.gate.repo_path(&project(&it));
+        let cut = cut_dir(&self.router.gate.projects, &it, &own);
+        self.stray = cut.is_none();
+        self.dir = cut.unwrap_or(own);
         self.cached = (self.lanes)(&self.slug);
         self.it = it;
     }
@@ -163,9 +165,9 @@ impl Placer {
 
     /// The harness a start of the item runs, which a worker must run; none when only this machine
     /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok
-    /// tag, a stack on an open PR of another repo (stacked_elsewhere), a thread it
-    /// resumes here, or an item tied to a lease that this machine holds or no machine is known to.
-    /// A heavy item, a plan item and a stack on a PR of its own repo go to a worker too.
+    /// tag, a thread it resumes here, or an item tied to a lease that this machine
+    /// holds or no machine is known to. A heavy item, a plan item and one stacked on an open PR go
+    /// to a worker too.
     pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
@@ -174,7 +176,7 @@ impl Placer {
         }
         // A red stays here, unless another machine holds the lease it needs: its session found it
         // cannot fix the red here, and nowhere else may start it (ar-4554).
-        if !tied && has_tag(it, "red") || self.stacked_elsewhere() || has_tag(it, "cloud-ok") {
+        if !tied && has_tag(it, "red") || has_tag(it, "cloud-ok") {
             return None;
         }
         let routed = self.router.route(it, &self.cached, &self.pass);
@@ -189,17 +191,6 @@ impl Placer {
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     pub(super) fn own_checkout_why(&self) -> Option<String> {
         checkout_why(&self.it, &self.dir, &*self.holds_pr)
-    }
-
-    /// Whether the item is stacked on an open PR whose repo is not the checkout its project maps:
-    /// its worktree is cut in that repo's checkout here (stack.rs), which a worker's roster need not
-    /// list, so it starts here alone. A stack on a PR of its own repo goes to a worker like any item:
-    /// the worker's `wt new --base` fetches and cuts from the PR head. Why: every validate item was
-    /// held here, and with this machine's memory room at 0 they waited 1 to 2 hours while workers
-    /// started normal items (ar-11821).
-    pub(super) fn stacked_elsewhere(&self) -> bool {
-        let pr = stacked_pr(&self.it);
-        !pr.is_empty() && !(self.own_repo)(&pr, &project(&self.it), &self.dir)
     }
 
     pub(super) fn workflow_scope_why(&self, host: &str) -> Option<String> {
@@ -279,6 +270,7 @@ impl Placer {
     fn worker_takes(&self, row: &Value, agent: &str) -> bool {
         let name = row.str_at("name");
         !self.dir.is_empty()
+            && !self.stray
             && self.lists_repo(row)
             && self.t.runs(name, agent)
             && !self.lacks_clone(name)
@@ -288,9 +280,8 @@ impl Placer {
     /// The taker with the most free room that takes the item's run units now, the first in the
     /// inventory's order on a tie; none when no machine takes it. Passed over: a machine an earlier
     /// run of the item was OOM-killed on (`oom:`, ar-9741), and one this pass found no free worktree
-    /// slot on (`slot_full`). A `local` machine (the workstation) ranks below every other, whichever
-    /// machine holds the lease: it runs the human's sessions, and it was
-    /// the roomiest worker and took 211 of 580 starts in three days (ar-7609).
+    /// slot on (`slot_full`). Free room is the whole ranking: the workstation's own pace and memory
+    /// floor keep room for the human's sessions, so it has no rank of its own (ar-12597).
     pub(super) fn place(&self, agent: Option<&str>) -> Option<String> {
         let t = &self.t;
         let need = i64::from(item_units(&self.it));
@@ -299,14 +290,13 @@ impl Placer {
         for name in self.takers(agent) {
             let slot = if name == t.me { "." } else { &name };
             let full = t.get("slot_full", slot).unwrap_or("");
-            let local = t.row(&name).is_some_and(|r| r.at("local").truthy());
             if has_word(&oom, &name)
                 || t.why(&name, need).is_some()
                 || (!self.dir.is_empty() && full.lines().any(|d| d == self.dir))
             {
                 continue;
             }
-            let share = host_share(t, &name) - if local { LOCAL_LAST } else { 0 };
+            let share = host_share(t, &name);
             if best.as_ref().is_none_or(|(top, _)| share > *top) {
                 best = Some((share, name));
             }
@@ -387,7 +377,7 @@ impl Placer {
     fn gap(&self) -> Option<String> {
         let agent = self.host_agent()?;
         let mut takers = self.takers(Some(&agent)).into_iter();
-        if takers.any(|n| n != self.t.me) || self.dir.is_empty() {
+        if takers.any(|n| n != self.t.me) || self.dir.is_empty() || self.stray {
             return None;
         }
         let dir = &self.dir;
@@ -433,7 +423,7 @@ impl Placer {
     /// The starts up to `room` those items make now: each takes its run units from the first machine
     /// that takes it and has them left, a worker's free ones or this machine's `units_free`. A
     /// worker's free unit is no start for an item that stays here by design or on a harness it does
-    /// not run (ar-4935: room read 22 to 33 while this machine was full and every item was stacked).
+    /// not run (ar-4935: room read 22 to 33 while this machine was full and every item stayed here).
     fn fits(&mut self, items: &[Value], room: i64) -> i64 {
         let own = self.t.var("units_free").parse().unwrap_or(0);
         let mut left: BTreeMap<String, i64> =
@@ -469,14 +459,6 @@ fn runnable(queue: Vec<Value>) -> Vec<Value> {
     queue.into_iter().filter(open).collect()
 }
 
-/// The PR of the item's `stacked_on` (`<item>=<pr>`), empty when it is not stacked.
-fn stacked_pr(it: &Value) -> String {
-    let on = key_text(it, "stacked_on");
-    on.split_once('=')
-        .map_or(on.as_str(), |(_, r)| r)
-        .to_string()
-}
-
 /// own_checkout_why for item `it` whose project maps checkout `dir`; `holds_pr` says whether a
 /// checkout here holds the open PR the item is stacked on.
 fn checkout_why(
@@ -503,7 +485,8 @@ fn checkout_why(
 /// Why this machine cannot cut item `it`'s worktree now, read from the project map and the disk
 /// alone (no route table): what the `checkout` gate held it on, for the starved page.
 pub(super) fn here_checkout_why(it: &Value, map: &Value) -> Option<String> {
-    let dir = super::trainee_gate::repo_path(map, &project(it));
+    let own = super::trainee_gate::repo_path(map, &project(it));
+    let dir = cut_dir(map, it, &own).unwrap_or(own);
     checkout_why(it, &dir, &|pr, project, dir| {
         stack_dir(pr, project, dir).is_some()
     })
@@ -590,17 +573,22 @@ pub(super) mod tests {
             it: v(item),
             slug: "fix-menu".into(),
             dir: "/r/dot".into(),
+            stray: false,
             cached: Value::Null,
             lanes: Box::new(|_| Value::Null),
             scope: Box::new(|| true),
             holds_pr: Box::new(|_, _, _| true),
-            own_repo: Box::new(|_, _, _| true),
         }
+    }
+
+    /// Reads the project map `map`.
+    pub(in crate::dispatch) fn map_at(p: &mut Placer, map: &str) {
+        p.router.gate.projects = v(map);
     }
 
     /// Maps project `project` to checkout `dir`, the repo path `take` reads.
     pub(in crate::dispatch) fn repo_at(p: &mut Placer, dir: &str, project: &str) {
-        p.router.gate.projects = v(&format!(r#"{{"paths":{{"{dir}":"{project}"}}}}"#));
+        map_at(p, &format!(r#"{{"paths":{{"{dir}":"{project}"}}}}"#));
     }
 
     fn cands(list: &[(&str, &str, f64)]) -> Value {
@@ -643,22 +631,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_stack_on_a_pr_of_its_own_repo_goes_to_a_worker_and_one_of_another_repo_stays_here() {
-        let stacked = |own: bool| {
-            let mut p = placer(r#"{"stacked_on":"x=o/r#1"}"#);
-            p.own_repo = Box::new(move |pr, _, dir| {
-                assert_eq!((pr, dir), ("o/r#1", "/r/dot"));
-                own
-            });
-            p.host_agent()
-        };
-        // Its own checkout provably holds the PR (ar-11821).
-        assert_eq!(stacked(true), Some("claude".into()));
-        // NEGATIVE CONTROL: another repo's PR, or one it cannot tell, keeps it on this machine.
-        assert_eq!(stacked(false), None);
-    }
-
-    #[test]
     fn a_stacked_validate_starts_on_a_worker_when_this_machine_has_no_slot() {
         // 2026-12-30: two ready reviews waited on the lease holder at load 5 (ar-12596). The
         // worker's worktree is cut from the PR head: stack_base reads it, wt new --host forwards it
@@ -674,12 +646,11 @@ pub(super) mod tests {
         let agent = p.host_agent();
         assert_eq!(agent.as_deref(), Some("claude"));
         assert_eq!(p.place(agent.as_deref()).as_deref(), Some("w1"));
-        // NEGATIVE CONTROL: a stack on another repo's PR has this machine alone as taker, so its
-        // full slot holds it.
-        p.own_repo = Box::new(|_, _, _| false);
-        assert_eq!(p.host_agent(), None);
-        assert_eq!(p.takers(None), ["here"]);
-        assert_eq!(p.place(None), None);
+        // NEGATIVE CONTROL: a stack on a PR of a repo the map gives no checkout (stray) has this
+        // machine alone as taker, so its full slot holds it.
+        p.stray = true;
+        assert_eq!(p.takers(Some("claude")), ["here"]);
+        assert_eq!(p.place(Some("claude")), None);
     }
 
     #[test]
@@ -732,7 +703,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_stacked_item_stays_where_its_pr_s_repo_is() {
+    fn a_stacked_item_goes_to_any_machine_with_its_pr_s_repo() {
         let mut p = placer(r#"{"stacked_on":"ar-1=o/other#49"}"#);
         p.dir = env!("CARGO_MANIFEST_DIR").into();
         assert_eq!(p.own_checkout_why(), None);
@@ -741,6 +712,27 @@ pub(super) mod tests {
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of o/other, whose open PR #49 it is stacked on"
         );
+        // ar-12597: 293 of 295 validate items ran on the lease holder. Each worker that clones the
+        // PR's repo takes one, whatever its project's own repo is.
+        let mut p = placer("{}");
+        p.router.gate.projects = v(
+            r#"{"paths":{"/r/dot":"dot","/r/app":"app"},"trackers":{"app":{"github":"o/other"}}}"#,
+        );
+        let stacked = |pr: &str| {
+            v(&format!(
+                r#"{{"project":"dot","stacked_on":"ar-1=o/{pr}#49"}}"#
+            ))
+        };
+        p.take(stacked("other"));
+        assert_eq!((p.dir.as_str(), p.stray), ("/r/app", false));
+        assert_eq!(p.host_agent(), Some("claude".into()));
+        assert_eq!(p.place(Some("claude")).unwrap(), "w1");
+        p.t.set("missing", "w1", "/r/app");
+        assert_eq!(p.place(Some("claude")), None);
+        // NEGATIVE CONTROL: a repo the map gives no checkout goes to no worker.
+        p.take(stacked("unmapped"));
+        assert_eq!((p.dir.as_str(), p.stray), ("/r/dot", true));
+        assert_eq!(p.place(Some("claude")), None);
     }
 
     #[test]
@@ -765,7 +757,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_roomiest_machine_takes_it_the_workstation_last() {
+    fn the_roomiest_machine_takes_it_whichever_it_is() {
         let mut p = placer("{}");
         // Same room, but w2 is busier; then w1 loses a slot's share for each start it took.
         p.t.set("probe", "w2", "9.0 24 1 60 0 1 55.0 1 2");
@@ -774,8 +766,9 @@ pub(super) mod tests {
         p.t.set("taken", "w1", "3");
         assert_eq!(host_share(&p.t, "w1"), 12);
         assert_eq!(p.place(Some("claude")).unwrap(), "w2");
+        // The workstation is ranked by its room like any other (ar-12597).
         p.t.roster[2].put("local", Value::Bool(true));
-        assert_eq!(p.place(Some("claude")).unwrap(), "w1");
+        assert_eq!(p.place(Some("claude")).unwrap(), "w2");
         // A machine it was OOM-killed on, and one with no free worktree slot, are passed over.
         p.it = v(r#"{"oom":"w1"}"#);
         assert_eq!(p.place(Some("claude")).unwrap(), "w2");
@@ -899,7 +892,7 @@ pub(super) mod tests {
         let fits = |items: &[Value], room, own: &str| {
             let mut p = placer("{}");
             // A checkout this machine has, which the workers list too.
-            p.router.gate.projects = v(r#"{"paths":{"/":"p"}}"#);
+            p.router.gate.projects = v(r#"{"paths":{"/":"p"},"trackers":{"p":{"github":"o/r"}}}"#);
             for row in &mut p.t.roster {
                 row.put("repos", v(r#"["/"]"#));
             }
@@ -916,7 +909,7 @@ pub(super) mod tests {
         let here = vec![item(r#","tags":"cloud-ok""#); 4];
         assert_eq!(fits(&here, 99, "0"), 0);
         assert_eq!(fits(&here, 99, "1"), 1);
-        // A stack on a PR of its own repo takes a worker's unit like any item (ar-11821).
+        // A stacked item takes a worker's unit like any item (ar-11821).
         let stacked = vec![item(r#","stacked_on":"o/r#1""#); free as usize + 4];
         assert_eq!(fits(&stacked, 99, "0"), free);
         // A heavy item takes two units.
