@@ -140,6 +140,12 @@ mod tests {
         sequence(&mut l);
         assert_eq!(l[1].chain, None, "the urgent fix never waits");
         assert_eq!(l[2].chain, Some(Label::num(1)), "the next line skips it");
+        let gs = groups(&l).unwrap();
+        assert!(
+            gs[1].marked,
+            "phases-resolve drops the wait it was filed with"
+        );
+        assert!(!gs[2].marked, "a chain link keeps its filed wait");
     }
 
     #[test]

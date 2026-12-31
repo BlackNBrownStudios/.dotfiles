@@ -470,6 +470,15 @@ struct Line<'a> {
     urgent: bool,
 }
 
+impl Line<'_> {
+    /// Whether its marker gives its item's wait. A chain link is unmarked: phases-resolve keeps the
+    /// after: it was filed with. An (urgent) line is off the chain (planseq), so its filed wait is
+    /// rewritten too.
+    fn marked(&self) -> bool {
+        self.indep || self.urgent || (!self.after.is_empty() && self.p.chain.is_none())
+    }
+}
+
 /// One queue item of the plan's open phases: the phases it carries and what it waits on.
 #[derive(Debug, PartialEq)]
 pub struct Group {
@@ -618,8 +627,7 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
         .into_iter()
         .map(|(dep, ls)| Group {
             dep,
-            // A chain link is unmarked: phases-resolve keeps the after: it was filed with.
-            marked: ls[0].indep || (!ls[0].after.is_empty() && ls[0].p.chain.is_none()),
+            marked: ls[0].marked(),
             phases: ls.iter().filter_map(|l| n_label(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
