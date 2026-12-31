@@ -12,8 +12,8 @@ path = "src/lib.rs"
 agent-core = { path = "../agent-core" }
 
 [dev-dependencies]
-agent-core = { path = "../agent-core", features = ["scratch"] }
+agent-core = { path = "../agent-core" }
 
 [features]
 # `test_util`, for a dependent crate's tests; its `Scratch` is agent-core's, and agent-core's `git_fixture` builds a test's git repos.
-fixtures = ["agent-core/scratch", "agent-core/git_fixture"]
+fixtures = ["agent-core/git_fixture"]
