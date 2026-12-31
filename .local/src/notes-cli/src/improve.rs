@@ -673,10 +673,13 @@ const KEEP_TAG: &str = "#want/human";
 /// The proof an eviction is logged with.
 const EVICTED: &str = "note:evicted at cap";
 
-/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`]
-/// through [`remove_line`]. Lines are appended in order, so the first is the oldest and the last
-/// is the one just written, which is never evicted: when every older line is kept, the file stays
-/// over the cap. The caller holds the improvements lock.
+/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`] that is
+/// not board work ([`board_work`], what `--check` answers) through [`remove_line`]. A board-work
+/// line got here before the gate refused its kind: evicted, it is lost unfiled (2026-12-30: the cap
+/// closed 117 such lines across three projects, ar-12978), so it stays until it is filed and
+/// closed. Lines are appended in order, so the first is the oldest and the last is the one just
+/// written, which is never evicted: when every older line is kept, the file stays over the cap.
+/// The caller holds the improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
         let have =
@@ -690,10 +693,18 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
             return Ok(());
         }
         // The last line is the one just written: it is never its own eviction.
-        let Some(&(i, _)) = lines[..lines.len() - 1].iter().find(|(_, l)| {
-            !l.split_whitespace()
+        let mut oldest = None;
+        for &(i, l) in &lines[..lines.len() - 1] {
+            if !l
+                .split_whitespace()
                 .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
-        }) else {
+                && board_work(p, &l[2..], None)?.is_none()
+            {
+                oldest = Some(i);
+                break;
+            }
+        }
+        let Some(i) = oldest else {
             return Ok(());
         };
         let words = remove_line(p, log, project, path, &have, i, EVICTED)?;
@@ -1306,6 +1317,41 @@ mod tests {
                 && closed[0].contains("\"text\":\"nicety 1\""),
             "{}",
             closed[0]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_cap_never_closes_a_line_the_gate_calls_board_work() {
+        let (root, p, log) = project("cap-board");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
+        // Written before the gate refused its kind: `save` would refuse it now.
+        let board = "add a bats case for the parser";
+        let have = fs::read_to_string(&f).unwrap();
+        fs::write(
+            &f,
+            have.replace(
+                "- a nicety (",
+                &format!("- {board} (2026-11-25)\n- a nicety ("),
+            ),
+        )
+        .unwrap();
+        for n in 1..=CAP {
+            assert_eq!(
+                save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
+                0
+            );
+        }
+        let got = fs::read_to_string(&f).unwrap();
+        assert!(got.contains(&format!("- {board} (")), "{got}");
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
+        // NEGATIVE CONTROL: the niceties around it are the ones the cap closed.
+        assert!(
+            !got.contains("- a nicety (")
+                && !got.contains("- nicety 1 (")
+                && got.contains("- nicety 2 ("),
+            "{got}"
         );
         let _ = fs::remove_dir_all(&root);
     }
