@@ -4,8 +4,7 @@
 use crate::json::{self, Value};
 
 /// The newest records of `pass-steps.jsonl`, counted back over the newest line's host while each
-/// is a pass that stopped with nothing started (a line older than the `started` field started
-/// nothing it recorded); another host's line between two stops ends neither. A log that does not
+/// is a pass that stopped with `started` 0; another host's line between two stops ends neither. A log that does not
 /// parse whole reads 0, as jq's error did. The one count of stopped passes: the hub's red and
 /// fleet-dispatch's page both read it, so they agree.
 pub fn steps_cut(log: &str) -> usize {
@@ -20,7 +19,7 @@ pub fn steps_cut(log: &str) -> usize {
             Value::Obj(_) => {}
             _ => return 0,
         }
-        let none = v.at("started").as_f64().unwrap_or(0.0) == 0.0;
+        let none = v.at("started").as_f64() == Some(0.0);
         let cut = matches!(v.at("stopped"), Value::Bool(true)) && none;
         passes.push(Some((v.str_at("host").to_string(), cut)));
     }
@@ -103,8 +102,8 @@ mod tests {
         assert_eq!(steps_cut(&log), 2, "b's stop between a's two ends neither");
         let ended = "{\"host\":\"b\",\"stopped\":false,\"started\":0}\n";
         assert_eq!(steps_cut(&format!("{}{ended}{}", stop("a"), stop("a"))), 2);
-        // a line older than the started field started nothing it recorded
-        assert_eq!(steps_cut("{\"host\":\"a\",\"stopped\":true}\n"), 1);
+        // NEGATIVE CONTROL: a line with no started count is no stop that started nothing
+        assert_eq!(steps_cut("{\"host\":\"a\",\"stopped\":true}\n"), 0);
         // NEGATIVE CONTROL: the host's own ended pass ends the count
         let a_ended = "{\"host\":\"a\",\"stopped\":false,\"started\":0}\n";
         assert_eq!(
