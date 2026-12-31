@@ -891,21 +891,12 @@ mod tests {
         r.errors.iter().map(Shown::full).collect()
     }
 
-    /// A throwaway state tree under the system temp dir, removed on drop.
-    struct Fixture(PathBuf);
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use agent_core::scratch::Scratch;
 
-    fn fixture(tag: &str) -> (Fixture, Paths) {
-        let root = std::env::temp_dir().join(format!(
-            "hub-core-runner-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+    /// A throwaway state tree under the system temp dir, removed on drop.
+    fn fixture(tag: &str) -> (Scratch, Paths) {
+        let fx = Scratch::new(&format!("hub-core-runner-{tag}"));
+        let root = fx.0.clone();
         let state = root.join("state");
         for d in [
             "agents", "roles", "state", "dispatch", "notes", "watches", "wc",
@@ -937,7 +928,7 @@ mod tests {
             lanes: root.join("lanes.tsv"),
             fleet_cost: root.join("fleet-cost.json"),
         };
-        (Fixture(root), paths)
+        (fx, paths)
     }
 
     fn write(p: &Path, text: &str) {

@@ -687,15 +687,7 @@ impl Settings {
 mod tests {
     use super::*;
 
-    struct Fx {
-        dir: PathBuf,
-    }
-
-    impl Drop for Fx {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
+    use crate::scratch::Scratch;
 
     const REGISTRY: &str = r#"{
       "window_max_days": 7,
@@ -717,9 +709,9 @@ mod tests {
       ]
     }"#;
 
-    fn fx(tag: &str, overrides: &str) -> (Fx, Settings) {
-        let dir = std::env::temp_dir().join(format!("settings-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn fx(tag: &str, overrides: &str) -> (Scratch, Settings) {
+        let f = Scratch::new(&format!("settings-{tag}"));
+        let dir = f.0.clone();
         std::fs::create_dir_all(dir.join("runners")).unwrap();
         let w = |n: &str, t: &str| std::fs::write(dir.join(n), t).unwrap();
         w(
@@ -740,13 +732,13 @@ mod tests {
             now: 1000,
         };
         let s = Settings::load(paths).unwrap();
-        (Fx { dir }, s)
+        (f, s)
     }
 
     #[test]
     fn checkout_follows_a_lib_that_links_into_a_checkout() {
-        let root = std::env::temp_dir().join(format!("settings-lib-{}", std::process::id()));
-        let _f = Fx { dir: root.clone() };
+        let f = Scratch::new("settings-lib");
+        let root = f.0.clone();
         let repo = root.join("dotfiles");
         std::fs::create_dir_all(repo.join(".local/lib")).unwrap();
         let sandbox = root.join("sandbox");
@@ -808,14 +800,14 @@ mod tests {
             e.ends_with("\nno readable value for pace.WAKE_SETTLE_MIN"),
             "{e}"
         );
-        std::fs::write(f.dir.join("overrides"), "").unwrap();
-        std::fs::write(f.dir.join("pace.conf"), "WAKE_SETTLE_MIN=1.5\n").unwrap();
+        std::fs::write(f.0.join("overrides"), "").unwrap();
+        std::fs::write(f.0.join("pace.conf"), "WAKE_SETTLE_MIN=1.5\n").unwrap();
         let e = s.get("pace.WAKE_SETTLE_MIN").unwrap_err();
         assert_eq!(
             e,
             format!(
                 "pace.WAKE_SETTLE_MIN is not set to a whole number in {}/pace.conf",
-                f.dir.display()
+                f.0.display()
             )
         );
         assert!(s
@@ -900,20 +892,13 @@ mod tests {
     #[test]
     fn a_runner_is_on_by_its_override_then_its_conf_then_yes() {
         let (f, s) = fx("runner", "");
-        let conf = f.dir.join("runners/shepherd.conf");
+        let conf = f.0.join("runners/shepherd.conf");
         assert_eq!(s.runner_enabled("shepherd", &conf), "no");
-        assert_eq!(
-            s.runner_enabled("shepherd", &f.dir.join("none.conf")),
-            "yes"
-        );
-        std::fs::write(
-            f.dir.join("overrides"),
-            "runner.shepherd.ENABLED|yes|1||me\n",
-        )
-        .unwrap();
+        assert_eq!(s.runner_enabled("shepherd", &f.0.join("none.conf")), "yes");
+        std::fs::write(f.0.join("overrides"), "runner.shepherd.ENABLED|yes|1||me\n").unwrap();
         assert_eq!(s.runner_enabled("shepherd", &conf), "yes");
         std::fs::write(
-            f.dir.join("overrides"),
+            f.0.join("overrides"),
             "runner.shepherd.ENABLED|maybe|1||me\n",
         )
         .unwrap();
@@ -925,8 +910,8 @@ mod tests {
     fn a_runner_with_a_conf_and_no_row_has_a_switch() {
         const KEY: &str = "runner.kick.ENABLED";
         let (f, s) = fx("switch", "");
-        let conf = f.dir.join("runners/kick.conf");
-        let put = |n: &str, t: &str| std::fs::write(f.dir.join(n), t).unwrap();
+        let conf = f.0.join("runners/kick.conf");
+        let put = |n: &str, t: &str| std::fs::write(f.0.join(n), t).unwrap();
         // no conf: a typo, refused by a read and a set
         assert!(!s.has(KEY));
         assert!(s.get(KEY).unwrap_err().contains("is not a setting in"));
