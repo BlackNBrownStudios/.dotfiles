@@ -8,7 +8,7 @@
 //!   `missing` (dotfiles-deploy --apply --missing, then the user manager reload and the units whose
 //!   file is back), `wanted` (timers and path units a stow after boot left inactive), `skills`
 //!   (skill-deploy), `runners` (a persistent agentctl runner older than its script), `timers`
-//!   (agentctl reload --if-stale). A work machine's work-deploy stays in the bash: it builds no Rust.
+//!   (agentctl reload --if-stale), `ai-config` (`agent-core ai-sync` when one of its inputs moved). A work machine's work-deploy stays in the bash: it builds no Rust.
 //! - `restart`: the binary paths on stdin, as the build rounds list them: a running unit older than its
 //!   binary is restarted and its .local/bin/<unit>-deploy-check run, and a tmux pane whose own process runs a
 //!   replaced binary is respawned.

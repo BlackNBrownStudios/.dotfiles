@@ -9,7 +9,14 @@ use std::process::Command;
 use super::{capped, merged, quiet, units, Ctx};
 
 /// The step names `attach` takes, in the order a pass runs them.
-pub(super) const STEPS: &[&str] = &["missing", "wanted", "skills", "runners", "timers"];
+pub(super) const STEPS: &[&str] = &[
+    "missing",
+    "wanted",
+    "skills",
+    "runners",
+    "timers",
+    "ai-config",
+];
 
 /// A guard on a hung deploy, never a budget.
 const DEPLOY_SECS: u64 = 120; // mechanism: a guard on a hung deploy
@@ -26,6 +33,7 @@ pub(super) fn step(c: &Ctx, name: &str) {
         "skills" => skills(c),
         "runners" => units::runners(c),
         "timers" => timers(c),
+        "ai-config" => ai_config(c),
         _ => {}
     }
 }
@@ -167,6 +175,31 @@ fn timers(c: &Ctx) {
             "~: agentctl reload --if-stale failed (exit {rc}), a timer may lag its conf; {}",
             c.report_in()
         ));
+    }
+}
+
+/// The shared AI config (`agent-core ai-sync`) after a pull that moved one of its inputs: a stow pull
+/// writes no tool's own config, so a rules or MCP change reached Codex, Gemini, agy and opencode only
+/// when someone ran the sync. Its stamp sits beside the log; a failed run is stamped too, so it is
+/// said once and tried again when an input moves or by hand.
+fn ai_config(c: &Ctx) {
+    let stamp = c.log.with_file_name("ai-sync.stamp");
+    let Some(said) =
+        crate::core_cli::ai_sync::if_changed(&crate::core_cli::ai_sync::Paths::from_env(), &stamp)
+    else {
+        return;
+    };
+    for (_, l) in &said.lines {
+        c.log(l);
+    }
+    if said.failed {
+        c.announce(&format!(
+            "~: agent-core ai-sync run failed: {}; {}",
+            said.first_err(),
+            c.report_in()
+        ));
+    } else {
+        c.announce("~: synced the shared AI rules and MCP config into Codex, Gemini, agy and opencode (agent-core ai-sync)");
     }
 }
 
