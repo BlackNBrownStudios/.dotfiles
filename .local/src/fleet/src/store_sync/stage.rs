@@ -3,7 +3,7 @@
 //! A git checkout under the store (a worktree, whose `.git` is a gitfile, or a clone) would be staged as a gitlink
 //! (mode 160000) whose commit no peer holds, which failed every sync after it (ar-13009). Untracked, `ls-files -o`
 //! names one as its directory with a trailing slash, and that path goes in the clone's `info/exclude`, so the add
-//! walks past it and the next listing no longer names it.
+//! walks past it and the next listing no longer names it. The line stays: drop it once the checkout moves.
 
 use super::Ctx;
 
@@ -20,8 +20,7 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
 const LS_UNTRACKED: [&str; 5] = ["ls-files", "-z", "-o", "--exclude-standard", "--"];
 
 /// What the WARN for a nested checkout says after its path.
-const KEPT_OUT: &str =
-    "is a nested git checkout, kept out by info/exclude (drop its line once moved)";
+const KEPT_OUT: &str = "is a nested git checkout, kept out by info/exclude";
 
 /// 0 when the paths are staged; 1 when the add failed ADD_TRIES times, or a nested checkout could not be kept out
 /// (staged, it would be the gitlink), with the cause in sync.log.
