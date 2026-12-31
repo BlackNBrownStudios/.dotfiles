@@ -4,9 +4,9 @@
 
 use super::hosts::mem_figure;
 use crate::ask::sys::{run, Opt};
-use crate::hosts::{lease_held, lease_tool};
 use agent_core::fmt::noun;
 use fleet_base::clock;
+use fleet_store::hosts::{lease_held, lease_tool};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ impl Knobs {
     /// From the environment place_store exports; a figure that is missing or no number refuses.
     pub fn load() -> Result<Knobs, String> {
         let figure = |k: &str| {
-            let v = crate::env_set(k).unwrap_or_default();
+            let v = fleet_base::env_set(k).unwrap_or_default();
             v.parse::<f64>()
                 .map(|_| v.clone())
                 .map_err(|_| format!("{k} is no number ({v:?})"))
@@ -211,8 +211,9 @@ fn systemd_starts() -> HashMap<String, i64> {
 
 /// This machine's section, now. DISPATCH_CGROUP and DISPATCH_MEMINFO point it at another tree (tests).
 pub(crate) fn this_machine() -> String {
-    let at =
-        |k: &str, dflt: &str| PathBuf::from(crate::env_set(k).unwrap_or_else(|| dflt.to_string()));
+    let at = |k: &str, dflt: &str| {
+        PathBuf::from(fleet_base::env_set(k).unwrap_or_else(|| dflt.to_string()))
+    };
     let cg = at("DISPATCH_CGROUP", "/sys/fs/cgroup");
     let meminfo = fs::read_to_string(at("DISPATCH_MEMINFO", "/proc/meminfo")).unwrap_or_default();
     let uid = agent_core::procmap::euid().to_string();

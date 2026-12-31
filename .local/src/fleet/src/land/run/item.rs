@@ -605,7 +605,7 @@ impl Land {
         for line in body::drop_scratch(&body, &agent_core::session::home().join(".cache")) {
             println!("{line}");
         }
-        if crate::which("comms-lint").is_none() {
+        if fleet_base::which("comms-lint").is_none() {
             return println!("body: not scored (no comms-lint on PATH)");
         }
         let (rc, out, err) = crate::land::gate::ctx::piped(
@@ -640,7 +640,7 @@ impl Land {
             Ok(f) => f,
             Err(e) => return format!(", not credited ({} api: {})", self.api(), lastline(&e)),
         };
-        let r = crate::queue::TOOL
+        let r = fleet_store::queue::TOOL
             .call(&["attribute", &self.c.item])
             .stdin(&format!("{files}\n"))
             .run();

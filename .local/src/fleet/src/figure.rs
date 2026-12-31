@@ -34,8 +34,9 @@ use std::time::SystemTime;
 
 use agent_core::files::{flock_within, replace_private, touch, with_suffix, Mode};
 
-use crate::{env_set, var_or};
+use fleet_base::env_set;
 use fleet_base::json::{self, Value};
+use fleet_base::var_or;
 
 /// mechanism: seconds after a failed read before another is started
 const BACKOFF: i64 = 30;

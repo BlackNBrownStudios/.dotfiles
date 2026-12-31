@@ -12,11 +12,11 @@ use super::key_text;
 use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::queue::admit::EX_HELD;
 use crate::switches::{self, off_of};
 use fleet_base::call::{need, say};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::admit::EX_HELD;
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[("inbox-plan-items", &["--shape", "--off"], 0, |c| {
@@ -197,7 +197,7 @@ fn write(plan: &Path, text: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    const SHAPE: &str = crate::board_keys::SHAPE_TAG_ERE;
+    const SHAPE: &str = fleet_store::board_keys::SHAPE_TAG_ERE;
 
     fn line(text: &str) -> Line {
         Line {

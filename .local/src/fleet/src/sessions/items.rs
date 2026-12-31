@@ -1,13 +1,13 @@
 //! fleet-sessions' reads of a row's queue item: which item the session runs or left (`item_of`),
 //! the `after:` item that holds it (`chain_hold`), its [dispatch:] tag (`dispatch_tag`), the doc+ask
 //! hand-over it filed (`handoff_of`) and the plan its phases are read from (`row_plan`: the item's
-//! own plan, then that plan's one home) with its phases (`plan_facts`, over `crate::plans`).
+//! own plan, then that plan's one home) with its phases (`plan_facts`, over `fleet_store::plans`).
 
 use super::facts::values;
 use super::{git, health};
-use crate::plans;
 use fleet_base::ere::digits;
 use fleet_base::json::{self, Value};
+use fleet_store::plans;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -144,7 +144,7 @@ pub fn item_of(
         start: digits(start).then(|| awk_num(start)),
     };
     let mut j = Join::default();
-    for l in crate::text::records(qitems) {
+    for l in fleet_base::text::records(qitems) {
         j.read(&row, l);
     }
     match (j.own.is_empty(), j.rev, j.moved) {
@@ -198,7 +198,7 @@ pub fn dispatch_tag(items: &str, rel: &str, slugs: &str) -> String {
     let list = format!(",{slugs},");
     let tag = matches!(rel, "own" | "review")
         .then(|| {
-            crate::text::records(items).find_map(|l| {
+            fleet_base::text::records(items).find_map(|l| {
                 let (slug, rest) = l.split_once('\t').unwrap_or((l, ""));
                 let tag = rest.split('\t').next().unwrap_or("");
                 list.contains(&format!(",{slug},")).then_some(tag)

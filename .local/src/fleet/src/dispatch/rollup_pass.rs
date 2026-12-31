@@ -14,13 +14,13 @@
 use super::rollup;
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
-use crate::board_keys::{NOTES_ADD_GATED, NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use crate::dispatch_constants::{
     DISPATCH_ROLLUP_BOARD, DISPATCH_ROLLUP_DAYS, DISPATCH_ROLLUP_MIN, DISPATCH_ROLLUP_TAGS,
 };
 use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::board_keys::{NOTES_ADD_GATED, NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
 use std::io::ErrorKind;
 
 struct Pass {
@@ -101,10 +101,10 @@ fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String
 /// pass declares nothing. 1 for FAILED, else 0.
 fn done(dry: bool, verdict: &str, words: &str) -> i32 {
     if !dry {
-        let env = crate::proof::Env::from_env();
+        let env = fleet_store::proof::Env::from_env();
         // outside agentctl there is no runner to report for
         if !env.name.is_empty() {
-            crate::proof::outcome(&env, &env.name.clone(), verdict, words, &[]);
+            fleet_store::proof::outcome(&env, &env.name.clone(), verdict, words, &[]);
         }
     }
     i32::from(verdict == "FAILED")

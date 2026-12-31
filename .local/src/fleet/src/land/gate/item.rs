@@ -4,7 +4,8 @@ use std::path::Path;
 
 use super::ctx::Ctx;
 use super::{fail, Gate};
-use crate::{planlinks, plans};
+use fleet_store::planlinks;
+use fleet_store::plans;
 
 /// A phase of a plan (an item with plan:, agent-queue add --plan) lands only once each open agent row its item filed has
 /// a home in that plan: a found blocker is a `takes <row id>` phase line (planning.md, Found work:), so the chain does the
@@ -84,7 +85,7 @@ pub fn record_open(c: &Ctx, sup_ref: &str) {
 /// other exit is no verdict, so it fails naming the op rather than a blank refusal.
 // gate: al-watch-gate
 pub fn watch(c: &Ctx) -> Gate {
-    let call = crate::queue::TOOL.call(&["store", "watch-gate", "--pr", &c.pr_ref]);
+    let call = fleet_store::queue::TOOL.call(&["store", "watch-gate", "--pr", &c.pr_ref]);
     let r = call.stdin(&format!("{}\n", c.it.to_json())).run_shown();
     let out = r.out.trim_end_matches('\n');
     let (notes, why) = match r.rc {

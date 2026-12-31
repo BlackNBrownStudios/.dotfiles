@@ -39,7 +39,7 @@ pub(crate) struct Env {
 
 /// `$K` as a path when set and not empty, else `dflt`.
 fn path_or(k: &str, dflt: PathBuf) -> PathBuf {
-    crate::env_set(k).map_or(dflt, PathBuf::from)
+    fleet_base::env_set(k).map_or(dflt, PathBuf::from)
 }
 
 impl Env {

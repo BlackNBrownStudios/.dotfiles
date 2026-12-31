@@ -5,14 +5,14 @@
 //! `fleet-host-run` program, and the verdict caches under `--cache`.
 
 use super::token::run_with_stdin;
-use crate::env_set;
-use crate::queue;
 use agent_core::files::with_suffix;
 use agent_core::names::basename;
 use agent_core::prom::Unread;
 use fleet_base::clock;
+use fleet_base::env_set;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::queue;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

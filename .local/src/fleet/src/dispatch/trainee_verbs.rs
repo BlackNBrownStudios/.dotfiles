@@ -18,11 +18,11 @@ use super::key_text;
 use super::sys::{self, EndPaths, TOOL};
 use super::trainee_gate::{file_ok, manifests};
 use crate::ask::sys::{run, Opt};
-use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
 use fleet_base::call::say;
 use fleet_base::clock;
 use fleet_base::json::Value;
+use fleet_store::queue::moveverbs::Ends;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -135,7 +135,7 @@ fn file_outcome(id: &str, it: &Value, outcome: &str, why: &str, cause: &str) -> 
     sys::logline(&format!(
         "model-lane has no run {id} for {slug}; logging it again as trainee {harness}:{model}, then filing the outcome"
     ));
-    let headline = crate::queue::store::headline(it);
+    let headline = fleet_store::queue::store::headline(it);
     let mut log = vec![
         "model-lane",
         "log",

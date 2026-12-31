@@ -7,9 +7,10 @@ use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
 use crate::defaults::{whole, Defaults};
 use crate::shepherd::marks::Ledger;
-use crate::{env_set, which};
 use agent_core::store;
+use fleet_base::env_set;
 use fleet_base::json::{self, Value};
+use fleet_base::which;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -165,7 +166,7 @@ impl Conf {
             worktrees: crate::checkout_work::worktrees(),
             panel_secs: ENV.value("_FH_PANEL_SECS"),
             map: ENV.value("SO_PROJECT_MAP"),
-            gated_re: crate::planlinks::BOARD_GATED_RE.into(),
+            gated_re: fleet_store::planlinks::BOARD_GATED_RE.into(),
             edit_re: agent_core::transcript::edit_tools_re(),
             time_use: ENV.value("FLEET_TIME_USE_CONF"),
             queue_gates: ENV.value("FLEET_QUEUE_GATES"),

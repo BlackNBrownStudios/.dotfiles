@@ -39,7 +39,7 @@ use std::path::Path;
 
 /// The chain ops (orphans.rs, notes.rs, pipeline/holds.rs); false for an op that is none of them.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
-    if let Some(answer) = crate::links_rules::op(c) {
+    if let Some(answer) = fleet_store::links_rules::op(c) {
         answer.map_err(Fail::Read)?;
         return Ok(true);
     }

@@ -4,9 +4,9 @@
 use super::floor;
 use super::learn;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use crate::store::text::oneline;
 use agent_core::asks::Ask;
 use fleet_base::json;
+use fleet_store::store::text::oneline;
 use std::path::{Path, PathBuf};
 
 /// The exit of a judge that did not run: its budget, or switched off (`agentctl-run`'s own).

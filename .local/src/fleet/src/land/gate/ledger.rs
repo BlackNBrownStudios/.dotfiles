@@ -16,7 +16,7 @@ fn cause(key: &str) -> String {
 
 /// `notes ptask <board> --owner agent <args>`: its exit and the last line it printed, with the board's name.
 fn ptask(args: &[&str]) -> (String, i32, String) {
-    let board = crate::var_or("AGENT_LAND_LEDGER_BOARD", "agent-runtime");
+    let board = fleet_base::var_or("AGENT_LAND_LEDGER_BOARD", "agent-runtime");
     let mut cmd = Command::new("notes");
     cmd.args(["ptask", &board, "--owner", "agent"]).args(args);
     let (rc, out, err) = run(cmd.stdin(Stdio::null()));

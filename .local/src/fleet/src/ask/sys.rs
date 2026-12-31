@@ -3,9 +3,9 @@
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::state;
-use crate::store::{drop, set};
 use agent_core::asks::{find, Ask};
 use fleet_base::clock;
+use fleet_store::store::{drop, set};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::io::Write;
@@ -183,7 +183,7 @@ pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
 
 /// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
 pub fn dispatch_wake(why: &str) {
-    use crate::queue::itemevent::{wake, WAKE_LIB};
+    use fleet_store::queue::itemevent::{wake, WAKE_LIB};
     match fleet_base::checkout::local() {
         Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), "wake", why),
         Err(e) => eprintln!("dispatch wake: {e}"),
@@ -307,7 +307,7 @@ impl Ctx {
             ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
             ("JUDGE_HUMAN_CRITERIA", judge_words("HUMAN_CRITERIA")),
             ("JUDGE_LEVELS", judge_words("LEVELS")),
-            ("FLEET_HOST", crate::hosts::this_host()),
+            ("FLEET_HOST", fleet_store::hosts::this_host()),
             (
                 "AGENTCTL_CALLS",
                 crate::calls::path().to_string_lossy().into_owned(),

@@ -78,7 +78,7 @@ impl Judge {
             }
         }
         let words = |v: String| v.split_whitespace().map(String::from).collect::<Vec<_>>();
-        let classes = words(crate::var_or("DISPATCH_HUMAN_CLASSES", HUMAN_CLASSES));
+        let classes = words(fleet_base::var_or("DISPATCH_HUMAN_CLASSES", HUMAN_CLASSES));
         let keys = agent_core::capabilities::keys(&doc).join("\n");
         let rules = Value::Arr(
             crate::judge::rules(&policy)
@@ -93,8 +93,8 @@ impl Judge {
             psig,
             doc,
             schema,
-            cmd: words(crate::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
-            file: crate::dispatch_conf::verdicts_file(),
+            cmd: words(fleet_base::var_or("DISPATCH_JUDGE_CMD", JUDGE_CMD)),
+            file: fleet_store::dispatch_conf::verdicts_file(),
             why: String::new(),
         })
     }

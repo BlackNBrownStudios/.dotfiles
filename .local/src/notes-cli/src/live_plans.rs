@@ -81,10 +81,10 @@ pub(crate) fn read(root: &Path, board: &str, epics: &HashSet<String>) -> Vec<Liv
         .into_iter()
         .filter_map(|(file, path, title)| {
             let name = path.to_string_lossy();
-            if !fleet::plans::open(&name, &home) {
+            if !fleet_store::plans::open(&name, &home) {
                 return None;
             }
-            let epic = fleet::plans::epic_id(&fs::read_to_string(&path).ok()?)?;
+            let epic = fleet_store::plans::epic_id(&fs::read_to_string(&path).ok()?)?;
             epics
                 .contains(&epic)
                 .then_some(LivePlan { file, title, epic })

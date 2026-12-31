@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::env_set;
+use fleet_base::env_set;
 use fleet_base::json;
 
 /// The checks' budgets: the most ms any tab may take, cold and warm.
@@ -156,7 +156,7 @@ fn shot(local: Option<&Path>, budget: u64, secs: Option<u64>, tmp: &Path) -> Sho
         Ok(o) => Shot::read(
             &String::from_utf8_lossy(&o.stdout),
             &String::from_utf8_lossy(&o.stderr),
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             budget,
         ),
         Err(e) => Shot {

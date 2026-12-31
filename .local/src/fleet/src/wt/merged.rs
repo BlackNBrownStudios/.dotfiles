@@ -29,7 +29,7 @@ impl Scan {
     /// The scan `WT_SCAN_FILE` names, or none: no variable, no file, an empty one (a warm whose read
     /// failed with no rows), or another format.
     pub fn from_env() -> Scan {
-        crate::env_set("WT_SCAN_FILE").map_or_else(Scan::default, |f| {
+        fleet_base::env_set("WT_SCAN_FILE").map_or_else(Scan::default, |f| {
             Scan::parse(&std::fs::read_to_string(f).unwrap_or_default())
         })
     }

@@ -73,7 +73,13 @@ pub(crate) fn outcome(verdict: &str, words: &str) {
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "fleet-bench".into());
-    crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
+    fleet_store::proof::outcome(
+        &fleet_store::proof::Env::from_env(),
+        &name,
+        verdict,
+        words,
+        &[],
+    );
 }
 
 /// The shell's exit for a run a signal ended, None while none did: the loop stops at the next PR and

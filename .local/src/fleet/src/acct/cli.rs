@@ -11,10 +11,10 @@ use super::route::Probe;
 use super::sources::Source;
 use super::textfile;
 use super::usage;
-use crate::env_set;
 use agent_core::files::replace_mode;
 use agent_core::settings::{say, Settings};
 use fleet_base::call::emit;
+use fleet_base::env_set;
 use fleet_base::json::{self, Value};
 use fleet_base::promtext;
 use std::path::{Path, PathBuf};
@@ -170,7 +170,7 @@ impl Env {
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
                 PathBuf::from,
             ),
-            host_run: crate::hosts::host_run().into(),
+            host_run: fleet_store::hosts::host_run().into(),
             prom: Box::new(agent_core::prom::q_within),
             now,
         };
@@ -352,7 +352,7 @@ fn textfile(env: &Env, given: &str) -> i32 {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         match fleet_base::status(&mut lease)
-            .map(crate::rc_of)
+            .map(fleet_base::rc_of)
             .unwrap_or(127)
         {
             0 => {}

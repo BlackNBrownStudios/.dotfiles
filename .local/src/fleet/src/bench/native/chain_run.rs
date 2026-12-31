@@ -468,7 +468,7 @@ fn held(r: &Run, links: &str) -> String {
 fn gated(feed: &str, gated_re: &str) -> String {
     json::values(feed)
         .iter()
-        .flat_map(|f| crate::links_rules::gated_rows(f, gated_re))
+        .flat_map(|f| fleet_store::links_rules::gated_rows(f, gated_re))
         .map(|v| v.to_json() + "\n")
         .collect()
 }
@@ -800,7 +800,7 @@ fn pipeline(r: &Run) -> (i32, String) {
         "--intake-tail",
         &conf::get("BENCH_INTAKE_TAIL"),
         "--holder",
-        &io::command_ok(&[&crate::hosts::lease_tool(), "holder"])
+        &io::command_ok(&[&fleet_store::hosts::lease_tool(), "holder"])
             .map(|h| h.trim_end_matches('\n').to_string())
             .unwrap_or_default(),
     ]);

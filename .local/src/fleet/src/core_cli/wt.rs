@@ -132,7 +132,7 @@ fn state_verb(a: &[&str]) -> Option<i32> {
         ["end-orphans", p] => yes(state::end_orphans(p)),
         ["end-leftovers", p] => yes(state::end_leftovers(p)),
         ["await-exit", pids @ ..] => {
-            state::await_exit(&pids.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+            fleet_base::await_exit(&pids.iter().map(|p| p.to_string()).collect::<Vec<_>>());
             0
         }
         ["work-reason", p] => match state::work_reason(p) {

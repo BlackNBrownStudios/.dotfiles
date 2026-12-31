@@ -24,8 +24,8 @@
 //! the tools host cannot be read. reap_jobs closes the item on that word (QUEUE.md "Job items").
 
 use crate::host_ssh;
-use crate::hosts;
-use crate::proof::{self, Env};
+use fleet_store::hosts;
+use fleet_store::proof::{self, Env};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -381,7 +381,7 @@ impl Run {
         };
         let mut b = Vec::new();
         let _ = std::io::Read::read_to_end(&mut r, &mut b);
-        let rc = child.wait().map(crate::rc_of).unwrap_or(1);
+        let rc = child.wait().map(fleet_base::rc_of).unwrap_or(1);
         (
             rc,
             String::from_utf8_lossy(&b).trim_end_matches('\n').into(),
@@ -406,7 +406,7 @@ impl Run {
             buf.clear();
         }
         filter.finish(&mut out);
-        child.wait().map(crate::rc_of).unwrap_or(1)
+        child.wait().map(fleet_base::rc_of).unwrap_or(1)
     }
 
     fn append(&self) -> Option<File> {
@@ -512,7 +512,7 @@ pub fn main(args: &[String]) -> i32 {
         Ok(hd) => hd,
         Err(w) => return fail(&env, &w),
     };
-    let inbox = crate::env_set("AGENTCTL_INBOX").map_or_else(
+    let inbox = fleet_base::env_set("AGENTCTL_INBOX").map_or_else(
         || {
             agent_core::session::home()
                 .join(".local/state/agentctl")

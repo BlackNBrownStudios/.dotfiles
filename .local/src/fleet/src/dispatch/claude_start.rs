@@ -16,10 +16,10 @@ use super::{key_text, launch, ready};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::core_cli::telemetry::{self, Sourced};
-use crate::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
 use agent_core::conf::shell_quote as q;
 use fleet_base::call::{emit, need, say, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
 
 /// A start's launch line and what its caller records of it.
 #[derive(Default)]
@@ -175,7 +175,7 @@ pub(super) fn mode_flags(mode: &str) -> String {
 /// as before): built here, or on the worker `host`, from its own HOME, repo and token file, since the
 /// session runs there. Refused when the profile cannot be applied (the item stays queued).
 fn lane_sandbox(cwd: &str, host: &str) -> Result<(String, String), i32> {
-    let knob = |k: &str| crate::env_set(k).unwrap_or_default();
+    let knob = |k: &str| fleet_base::env_set(k).unwrap_or_default();
     let name = knob("DISPATCH_SANDBOX_PROFILE");
     let token = knob("DISPATCH_SANDBOX_GH_TOKEN_FILE");
     if name.is_empty() {
@@ -184,7 +184,7 @@ fn lane_sandbox(cwd: &str, host: &str) -> Result<(String, String), i32> {
     if host.is_empty() {
         return ready::held_lane(&name, &token, cwd);
     }
-    let bin = crate::hosts::host_run();
+    let bin = fleet_store::hosts::host_run();
     let knobs = [
         format!("DISPATCH_SANDBOX_PROFILE={name}"),
         format!("DISPATCH_SANDBOX_GH_TOKEN_FILE={token}"),
@@ -271,7 +271,7 @@ pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Laun
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let (host, resume, brief) = (of("--host"), of("--resume"), of("--brief"));
     let slug = key_text(it, "slug");
-    let sandbox = crate::env_set("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
+    let sandbox = fleet_base::env_set("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
     let said = |why: String| {
         say(TOOL, &why);
         2
@@ -338,7 +338,7 @@ pub(super) fn start_ready(c: &Call) -> Result<i32, String> {
         return Err("start-ready needs SERVER SESSION PANE TEXT".into());
     };
     if !host.is_empty() {
-        let bin = crate::hosts::host_run();
+        let bin = fleet_store::hosts::host_run();
         let trust = [&bin, host, "claude-acct", "trust", server, pane, text];
         if sys::quiet(&trust) != 0 {
             say(

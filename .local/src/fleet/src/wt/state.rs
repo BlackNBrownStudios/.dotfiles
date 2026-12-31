@@ -29,7 +29,7 @@ pub fn current_server() -> String {
 /// `WT_SERVER`, the server `wt new --server` and the agent world route wt's own calls to; empty
 /// means whichever server `$TMUX` points at.
 fn wt_server() -> Option<String> {
-    crate::env_set("WT_SERVER")
+    fleet_base::env_set("WT_SERVER")
 }
 
 /// A tmux command on `server`, or on wt's own (`WT_SERVER`, else `$TMUX`'s) when None.
@@ -140,29 +140,6 @@ pub fn orphans_inside(path: &str) -> Vec<String> {
         .collect()
 }
 
-/// `WT_SETTLE_SECS`, else 30. mechanism: a guard on an exit wait; the caller looks at what is still
-/// there afterwards.
-fn settle_secs() -> String {
-    crate::env_set("WT_SETTLE_SECS")
-        .filter(|s| s.parse::<u32>().is_ok())
-        .unwrap_or_else(|| "30".into())
-}
-
-/// Wait for `pids` to exit (util-linux waitpid, which waits on the kernel's exit event, never a
-/// poll), at most [`settle_secs`].
-pub fn await_exit(pids: &[String]) {
-    if pids.is_empty() {
-        return;
-    }
-    let mut c = Command::new("waitpid");
-    c.args(["--exited", "--timeout", &settle_secs()])
-        .args(pids)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let _ = fleet_base::status(&mut c);
-}
-
 /// Ask the orphans in `path` to exit, once [`reap_reason`] has passed. False, with a warning, when
 /// one is still there afterwards, so the tree is kept and says why.
 pub fn end_orphans(path: &str) -> bool {
@@ -177,7 +154,7 @@ pub fn end_orphans(path: &str) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let _ = fleet_base::status(&mut c);
-    await_exit(&pids);
+    fleet_base::await_exit(&pids);
     if orphans_inside(path).is_empty() {
         return true;
     }
@@ -442,7 +419,7 @@ pub fn foreign_lock(path: &str) -> Option<String> {
     let gd = Path::new(path).join(gd);
     let reason = fs::read_to_string(gd.join("locked")).ok()?;
     let reason = reason.trim_end_matches('\n').to_string();
-    let hold = crate::env_set("WT_HOLD_REASON").unwrap_or_default();
+    let hold = fleet_base::env_set("WT_HOLD_REASON").unwrap_or_default();
     let hold = format!("{}:", hold.split(':').next().unwrap_or_default());
     if reason.starts_with(&hold) {
         return None;

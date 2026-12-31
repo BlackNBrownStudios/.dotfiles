@@ -9,13 +9,14 @@ mod ingest;
 #[cfg(test)]
 mod tests;
 
-use crate::env_set;
 use crate::outcome_rows::DAY;
 use crate::session_outcomes::env::{put, Env};
 use crate::session_outcomes::{all_flag, curl, warn};
-use crate::{calls, dispatch_conf, judge};
+use crate::{calls, judge};
 use agent_core::paths::expand_home;
+use fleet_base::env_set;
 use fleet_base::json::Value;
+use fleet_store::dispatch_conf;
 use ingest::{Client, Failed, BATCH};
 use std::path::Path;
 

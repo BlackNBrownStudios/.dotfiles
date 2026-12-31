@@ -88,9 +88,10 @@ fn cpu_read() -> String {
         agent_core::paths::env_path(name).unwrap_or_else(|| agent_core::session::home().join(rel))
     };
     let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
-    let set = cpu_set(&crate::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
+    let set = cpu_set(&fleet_base::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
     let cores = super::hosts::cpuset_count(&set).map_or(1.0, |n| n as f64);
-    let stat = crate::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
+    let stat =
+        fleet_base::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
     let samples = read(path(
         "DISPATCH_CPU_SAMPLES",
         ".cache/fleet-dispatch/cpu-samples",

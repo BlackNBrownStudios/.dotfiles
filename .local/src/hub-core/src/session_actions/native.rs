@@ -25,8 +25,8 @@ struct Reader {
 const READERS: [Reader; 3] = [
     Reader {
         cli: crate::queue::CLI,
-        runs: fleet_tools::queue::hub::runs,
-        run: fleet_tools::queue::hub::run,
+        runs: fleet_store::queue::hub::runs,
+        run: fleet_store::queue::hub::run,
     },
     Reader {
         cli: crate::outcomes::CLI,

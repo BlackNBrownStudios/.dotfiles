@@ -382,12 +382,12 @@ fn plan_part(live: Option<&Value>, item: Option<&Item>) -> Part {
 }
 
 /// A live session's open phases, one part each, read from its plan by the one checklist parser
-/// (`fleet::plans`), with no times: nothing guesses when a phase lands.
+/// (`fleet_store::plans`), with no times: nothing guesses when a phase lands.
 fn phase_parts(live: Option<&Value>, item: Option<&Item>) -> Vec<Part> {
     let Some(file) = live.and(plan_file(live, item)) else {
         return vec![];
     };
-    fleet_tools::plans::phases(file, true)
+    fleet_store::plans::phases(file, true)
         .into_iter()
         .filter(|ph| ph.state == "open" && !ph.name.is_empty())
         .map(|ph| Part::new("Open phase", ph.name))

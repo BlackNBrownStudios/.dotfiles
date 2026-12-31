@@ -106,7 +106,7 @@ fn prompt(args: &[String]) -> (String, Vec<String>) {
         i += 1;
     }
     if input.is_empty() && !super::stdin_tty() {
-        input = crate::stdin();
+        input = fleet_base::stdin();
         input.truncate(input.trim_end_matches('\n').len());
     }
     (format!("{HEADLESS_RULE}\n\n{input}"), rest)
@@ -135,7 +135,7 @@ fn replace(mut cmd: Command) -> i32 {
     let e = cmd.exec();
     let program = cmd.get_program().to_string_lossy().into_owned();
     eprintln!("agentctl-run: {program}: {e}");
-    crate::exec_rc(&e)
+    fleet_base::exec_rc(&e)
 }
 
 /// Run a named call's `cmd` with its stdout captured, then record it in calls.jsonl and print the
@@ -166,13 +166,13 @@ fn run_group(cmd: &mut Command, capture: bool) -> (i32, Vec<u8>) {
             if let Some(mut o) = child.stdout.take() {
                 let _ = o.read_to_end(&mut out);
             }
-            let rc = child.wait().map_or(1, crate::rc_of);
+            let rc = child.wait().map_or(1, fleet_base::rc_of);
             signals::release_group();
             rc
         }
         Err(e) => {
             eprintln!("agentctl-run: {}: {e}", cmd.get_program().to_string_lossy());
-            crate::exec_rc(&e)
+            fleet_base::exec_rc(&e)
         }
     };
     if signals::caught().is_some() && rc <= 128 {

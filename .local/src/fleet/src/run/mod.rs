@@ -46,7 +46,7 @@ pub(crate) fn sourced(f: &Path) -> Result<Option<HashMap<String, String>>, Exit>
     let home = agent_core::session::home().display().to_string();
     let var = |k: &str| match k {
         "HOME" => Some(home.clone()),
-        _ => crate::env_set(k),
+        _ => fleet_base::env_set(k),
     };
     let conf = agent_core::conf::read(&text, &var);
     if let Some(line) = conf.command {
@@ -67,7 +67,7 @@ pub(crate) fn sourced(f: &Path) -> Result<Option<HashMap<String, String>>, Exit>
 
 /// `$var` when set, else `~/<rel>`.
 pub(crate) fn env_dir(var: &str, rel: &str) -> PathBuf {
-    crate::env_set(var)
+    fleet_base::env_set(var)
         .map(PathBuf::from)
         .unwrap_or_else(|| agent_core::session::home().join(rel))
 }
@@ -177,7 +177,7 @@ fn stdin_prompt(args: &mut Vec<String>) {
     };
     let bare = args.get(i + 1).is_none_or(|v| v.starts_with('-'));
     if bare && !stdin_tty() {
-        let mut text = crate::stdin();
+        let mut text = fleet_base::stdin();
         text.truncate(text.trim_end_matches('\n').len());
         args.insert(i + 1, text);
     }
@@ -187,7 +187,7 @@ fn stdin_prompt(args: &mut Vec<String>) {
 /// the ones that were set (names only, never values; empty is the proof it ran and found none). An
 /// unreadable list refuses the run: a scrub that can skip itself is silent egress.
 fn scrub() -> Result<(), Exit> {
-    let list = crate::env_set("AGENTCTL_SCRUB_LIST")
+    let list = fleet_base::env_set("AGENTCTL_SCRUB_LIST")
         .map(PathBuf::from)
         .or_else(|| lib_dir().map(|d| d.join("lib/scrub.list")));
     let text = list
@@ -217,7 +217,7 @@ fn scrub() -> Result<(), Exit> {
         if !inside || name.is_empty() || name.contains(['=', '\0']) {
             continue;
         }
-        if crate::env_set(&name).is_some() {
+        if fleet_base::env_set(&name).is_some() {
             scrubbed.push(name.clone());
         }
         std::env::remove_var(&name);
@@ -251,10 +251,10 @@ fn set(k: &str, v: &str) {
 
 fn run(argv: &[String]) -> Result<i32, Exit> {
     let mut f = parse(argv)?;
-    let mut role_name = crate::env_set("ROLE").unwrap_or_else(|| var("AGENTCTL_ROLE"));
+    let mut role_name = fleet_base::env_set("ROLE").unwrap_or_else(|| var("AGENTCTL_ROLE"));
     // MODEL is the conf key (environment on a supervised runner); AGENTCTL_MODEL, the per-call
     // override, wins over it.
-    let mut model = crate::env_set("AGENTCTL_MODEL").unwrap_or_else(|| var("MODEL"));
+    let mut model = fleet_base::env_set("AGENTCTL_MODEL").unwrap_or_else(|| var("MODEL"));
     let mut harness = [f.harness.clone(), var("HARNESS"), var("AGENTCTL_HARNESS")]
         .into_iter()
         .find(|h| !h.is_empty())
@@ -306,7 +306,7 @@ fn routed(
     harness: &str,
 ) -> Result<(route::Route, String), Exit> {
     let mut route = route::load(&route::resolve(declared, role_route, harness))?;
-    let class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| "personal".into());
+    let class = fleet_base::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| "personal".into());
     if from.is_empty() {
         let default = if role_route.is_empty() {
             "built-in default"
@@ -385,7 +385,7 @@ fn launch(
         ("SANDBOX_FILE", call.sandbox.clone().unwrap_or_default()),
         ("SANDBOX_PROFILE", profile),
     ]);
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     if call.explain {
         print!("{}", explain(&call, loaded, route, class, &run_model)?);
         println!("{}", crate::budget::explain(&env));
@@ -477,7 +477,7 @@ fn call_flags(f: &Flags, harness: &str) -> Result<(), Exit> {
         _ => {}
     }
     // CALL_CONTEXT=lean is expressed only as claude flags.
-    if let Some(c) = crate::env_set("AGENT_CALL_CONTEXT").filter(|_| harness != "claude") {
+    if let Some(c) = fleet_base::env_set("AGENT_CALL_CONTEXT").filter(|_| harness != "claude") {
         let who = if f.agent.is_empty() {
             String::new()
         } else {
@@ -494,11 +494,12 @@ fn call_flags(f: &Flags, harness: &str) -> Result<(), Exit> {
 /// where it came from is kept, so the audit line does not report every conf route as --route.
 /// Returns the declared route and where it came from.
 fn declare_and_scrub() -> Result<(String, &'static str), Exit> {
-    let declared_route = crate::env_set("AGENTCTL_ROUTE").unwrap_or_else(|| var("ROUTE"));
-    let declared_class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| var("DATA_CLASS"));
+    let declared_route = fleet_base::env_set("AGENTCTL_ROUTE").unwrap_or_else(|| var("ROUTE"));
+    let declared_class =
+        fleet_base::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| var("DATA_CLASS"));
     let from = match () {
-        _ if crate::env_set("AGENTCTL_ROUTE").is_some() => "--route / $AGENTCTL_ROUTE",
-        _ if crate::env_set("ROUTE").is_some() => "$ROUTE (agent .conf)",
+        _ if fleet_base::env_set("AGENTCTL_ROUTE").is_some() => "--route / $AGENTCTL_ROUTE",
+        _ if fleet_base::env_set("ROUTE").is_some() => "$ROUTE (agent .conf)",
         _ => "",
     };
     set("ROUTE_FROM", from);
@@ -525,7 +526,9 @@ fn gh_token(file: &str, sandboxed: bool) {
 /// A known harness, and one that can hold a reply to a schema when the call has one: elsewhere
 /// the caller would parse prose.
 fn harness_check(harness: &str, agent: &str) -> Result<(), Exit> {
-    if crate::env_set("AGENT_SCHEMA").is_some() && !matches!(harness, "claude" | "codex" | "agy") {
+    if fleet_base::env_set("AGENT_SCHEMA").is_some()
+        && !matches!(harness, "claude" | "codex" | "agy")
+    {
         return Err(die(format!("agent '{agent}' has a SCHEMA, which needs the claude, codex or agy harness, not '{harness}'")));
     }
     if !harness::NAMES.contains(&harness) {
@@ -588,7 +591,7 @@ fn explain(
     );
     s += &format!(
         "env scrubbed: {}\n",
-        crate::env_set("SCRUBBED").unwrap_or_else(|| "(none)".into())
+        fleet_base::env_set("SCRUBBED").unwrap_or_else(|| "(none)".into())
     );
     s += &match &call.sandbox {
         Some(file) => format!("sandbox:     {}  ({file})\n", r.sandbox_profile),

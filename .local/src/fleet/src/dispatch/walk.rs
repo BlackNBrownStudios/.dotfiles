@@ -12,10 +12,10 @@
 
 use super::op::{lines, verdict, Ops};
 use super::rowfacts::sig;
-use crate::row_tags::{said, size, tag_of};
 use agent_core::rows::owner;
 use fleet_base::call::{emit, need, whole};
 use fleet_base::json::{self, Value};
+use fleet_store::row_tags::{said, size, tag_of};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[

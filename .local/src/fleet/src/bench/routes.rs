@@ -9,7 +9,6 @@
 mod coverage;
 
 use super::watch::{fail_subject, is_stage_red, red_lines, Sed};
-use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use crate::triage_files::nonempty;
 pub use crate::triage_files::{
     process_env, read_table, routed, setting, settings_sh, tab_read, table_at, table_of, Line,
@@ -17,6 +16,7 @@ pub use crate::triage_files::{
 };
 use fleet_base::ere::{collate, Ere};
 use fleet_base::json::Value;
+use fleet_store::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use std::collections::HashMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -24,7 +24,7 @@ use std::process::{Command, Stdio};
 /// The `date` triage_shape's watch row carries as a stand-in: 2026-01-01.
 const SHAPE_SINCE: i64 = 1_767_268_800; // mechanism: the same day the alert shape names
 
-pub(crate) use crate::text::is_space;
+pub(crate) use fleet_base::text::is_space;
 
 /// bash's default IFS, which an unquoted expansion splits on.
 pub(crate) fn is_ifs(c: char) -> bool {

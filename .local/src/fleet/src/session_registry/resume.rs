@@ -21,7 +21,7 @@ fn ppid_of(pid: &str) -> String {
 
 /// `pane_pid session:window pane_id` of every pane of this tmux server; None outside tmux.
 fn panes() -> Option<String> {
-    crate::env_set("TMUX")?;
+    fleet_base::env_set("TMUX")?;
     let mut cmd = Command::new("tmux");
     cmd.args([
         "list-panes",
@@ -89,7 +89,7 @@ pub(super) fn tmux(args: &[&str]) -> bool {
 /// A window running `claude-acct run -r <id>`, in the world and session `dir` belongs to, then
 /// go there. A directory no manifest claims opens in the current session.
 fn open_window(id: &str, dir: &str) -> bool {
-    let run = format!("claude-acct run -r {}", crate::quoted(id));
+    let run = format!("claude-acct run -r {}", fleet_base::quoted(id));
     let (mut world, mut name) = (String::new(), String::new());
     if !dir.is_empty() {
         let (_, out) = fleet_base::code_and_out(Command::new("tmux-world").args(["route", dir]));
@@ -192,7 +192,7 @@ pub(crate) fn resume(env: &Env, args: &[String]) -> i32 {
     let dir = reg::session_cwd(env, &id);
     // From the tmux popup, running it here would trap a full Claude session inside a transient
     // popup, and closing it would kill the session: a real window instead.
-    if new_window && crate::env_set("TMUX").is_some() {
+    if new_window && fleet_base::env_set("TMUX").is_some() {
         if open_window(&id, &dir) {
             return 0;
         }

@@ -3,11 +3,13 @@
 //! the pane taken or opened, and the one pass left on the pass server.
 
 use super::{ledger, routes, sys, Ctx};
+use crate::acct;
 use crate::core_cli::telemetry;
-use crate::{acct, env_set, which};
 use agent_core::conf::shell_quote;
 use agent_core::session::home;
+use fleet_base::env_set;
 use fleet_base::json::Value;
+use fleet_base::which;
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -418,7 +420,7 @@ pub fn launch_pass(
     }
     let proof_mark = ctx.ledger.join(format!(".proof-{id}"));
     let log = ctx.ledger.join("log.md");
-    let _ = crate::proof::Watch::new(&[&log]).mark(&proof_mark);
+    let _ = fleet_store::proof::Watch::new(&[&log]).mark(&proof_mark);
     if !ensure_session(ctx) {
         return false;
     }

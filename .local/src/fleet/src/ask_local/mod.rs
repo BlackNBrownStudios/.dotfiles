@@ -10,8 +10,8 @@ mod free;
 #[cfg(test)]
 mod tests;
 
-use crate::text::say;
 use fleet_base::json::{self, Value};
+use fleet_base::text::say;
 use fleet_base::{spawn, var};
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt};

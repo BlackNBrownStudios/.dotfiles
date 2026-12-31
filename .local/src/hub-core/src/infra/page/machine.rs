@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use agent_core::fmt::dur_secs;
-use fleet_tools::text::dash;
+use fleet_base::text::dash;
 
 use super::{head, link};
 use crate::alerts::Alert;

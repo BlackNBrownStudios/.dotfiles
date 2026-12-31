@@ -5,11 +5,11 @@
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
-use crate::text::records;
 use agent_core::cmd::stdout_of;
 use agent_core::parked::{self, Parked};
 pub(super) use fleet_base::json::values;
 use fleet_base::json::Value;
+use fleet_base::text::records;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
@@ -149,7 +149,7 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
     for item in owned(&items, &own) {
         let tags = item.at("tags").as_str().unwrap_or("");
         for tag in tags.split_whitespace() {
-            let Some(id) = crate::queue::gatetag::ask_id(tag) else {
+            let Some(id) = fleet_store::queue::gatetag::ask_id(tag) else {
                 continue;
             };
             let id = id.as_str();

@@ -324,10 +324,10 @@ impl Runs<'_> {
         let host = key_text(it, "ran_on");
         let sessions = key_text(it, "sessions");
         let ids: Vec<&str> = sessions.split(' ').filter(|s| !s.is_empty()).collect();
-        if host.is_empty() || host == crate::hosts::this_host() || ids.is_empty() {
+        if host.is_empty() || host == fleet_store::hosts::this_host() || ids.is_empty() {
             return None;
         }
-        let bin = crate::hosts::host_run();
+        let bin = fleet_store::hosts::host_run();
         let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live alive \"$@\"";
         let mut words = vec![
             bin.as_str(),
@@ -779,7 +779,7 @@ mod tests {
             proc: Path::new("/nonexistent"),
             host_secs: "0",
         };
-        let here = crate::hosts::this_host();
+        let here = fleet_store::hosts::this_host();
         for it in [
             r#"{"sessions":"conv-old"}"#.to_string(),
             format!(r#"{{"sessions":"conv-old","ran_on":"{here}"}}"#),

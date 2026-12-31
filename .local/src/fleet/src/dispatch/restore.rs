@@ -110,7 +110,7 @@ fn restore_page(dir: &Path, kind: &str, host: &str) -> Option<[String; 3]> {
 
 /// One page per kind named; a page that does not go is said, and fails nothing.
 fn restore_page_op(c: &Call) -> Result<i32, String> {
-    let host = crate::hosts::this_host();
+    let host = fleet_store::hosts::this_host();
     for kind in &c.words {
         let [title, key, body] = restore_page(&panes_dir(), kind, &host)
             .ok_or(format!("restore-page: no kind {kind}"))?;

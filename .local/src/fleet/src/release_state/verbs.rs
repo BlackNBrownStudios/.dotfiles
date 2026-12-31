@@ -6,9 +6,9 @@ use super::prov::{epoch_value, Line};
 use super::scope;
 use super::tags;
 use super::view;
-use crate::front::Verb;
 use fleet_base::call::emit;
 use fleet_base::json::{str_or_null, Value};
+use fleet_base::Verb;
 
 pub const VERBS: &[(&str, Verb)] = &[
     ("refresh", super::refresh::verb),
@@ -27,7 +27,7 @@ pub(super) const CHANGELOG_LINES: usize = 100; // mechanism: a display length, t
 const ALL_SUBJECTS: usize = 100_000; // mechanism: git log -n's stand-in for no cap, every subject in range
 
 pub(super) fn die(msg: &str) -> i32 {
-    crate::die("release-state", msg)
+    fleet_base::die("release-state", msg)
 }
 
 /// The usage text, then `code`.

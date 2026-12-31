@@ -285,7 +285,7 @@ realrepo() {
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too
   mkdir -p "$W/.config/shape-grow" "$W/.local/src/fleet/src"
   printf 'layer 1 agent-queue\nmodule agent-queue queue\n' >"$W/.config/shape-grow/coupling.conf"
-  : >"$W/.local/src/fleet/src/queue.rs"
+  : >"$W/.local/src/fleet-store/src/queue.rs"
   printf '@test "x" { true; }\n' >"$W/tests/unit/x.bats"
   # one built front's link, so the built-copy lint (RULE 19) enumerates a front here too
   ln -s ../src/target/release/agent-queue "$W/.local/bin/agent-queue"

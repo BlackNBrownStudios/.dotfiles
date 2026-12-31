@@ -4,8 +4,8 @@
 
 use super::reds::key as idx;
 use super::vals::each;
-use crate::text::records;
 use fleet_base::json::{self, Value};
+use fleet_base::text::records;
 use std::process::{Command, Stdio};
 
 /// items_owned: each item, a review item marked `validate_live: true` when its validator is a live

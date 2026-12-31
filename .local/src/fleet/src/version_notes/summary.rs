@@ -8,8 +8,8 @@
 use super::projects;
 use crate::release_state::facts::quiet;
 use crate::release_state::{scope, tags};
-use crate::text::records;
 use agent_core::names::basename;
+use fleet_base::text::records;
 use project_map::Registry;
 use std::io::Write;
 use std::path::Path;
@@ -69,12 +69,12 @@ pub fn run(args: &[String]) -> i32 {
             p => pos.push(p),
         }
     }
-    let run = crate::var_or("NVS_RUN", "agentctl-run");
+    let run = fleet_base::var_or("NVS_RUN", "agentctl-run");
     let found = |p: &str| {
         if p.contains('/') {
             agent_core::paths::executable(Path::new(p))
         } else {
-            crate::which(p).is_some()
+            fleet_base::which(p).is_some()
         }
     };
     if !found(&run) {

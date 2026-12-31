@@ -482,7 +482,7 @@ fn at_hold(step: &str) -> Option<(String, &str)> {
     let rest = rest.trim_start();
     let at = [tag.to_string(), format!("{tag}T00:00")]
         .into_iter()
-        .find(|t| crate::queue::tags::time_tag(t))?;
+        .find(|t| fleet_store::queue::tags::time_tag(t))?;
     (!rest.is_empty()).then_some((at, rest))
 }
 

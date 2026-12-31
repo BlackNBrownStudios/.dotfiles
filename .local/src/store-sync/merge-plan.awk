@@ -20,7 +20,7 @@ function live(l) { return l ~ /[^[:space:]]/ }
 function box(l) { return match(l, /^[[:space:]]*[-*+] \[[ xX-]\]/) ? substr(l, RLENGTH - 1, 1) : "" }
 function rank(l, b) { b = box(l); return b == " " ? 0 : b == "-" ? 1 : 2 }
 # mark <line>: its row mark, "" for none, with MS and ML its place: the last on the line outside a code span, as
-# row_mark reads it (.local/src/fleet/src/plans.rs). The board driver's lines have none.
+# row_mark reads it (.local/src/fleet-store/src/plans.rs). The board driver's lines have none.
 function mark(l,   at, s, n, pre, post, m) {
   MS = ML = at = 0; m = ""
   while (!board && match(substr(l, at + 1), /<!-- row:[a-z][a-z0-9]*-[0-9]+ -->/)) {

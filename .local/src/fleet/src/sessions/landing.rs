@@ -6,8 +6,8 @@
 use super::git::{self, Base};
 use super::proof::{self, Claim, Head};
 use super::prs;
-use crate::queue::owners::Item;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::owners::Item;
 
 /// Which item states may own a PR: any but done (a base red's owner), or a live one (queued,
 /// running or review, `queue::store::ACTIVE`: a handed PR's).
@@ -47,7 +47,7 @@ fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
     let state = json::truthy_text(item.at("state"));
     let kept = match a.keep {
         Keep::NotDone => state != "done",
-        Keep::Live => crate::queue::store::ACTIVE.contains(&state.as_str()),
+        Keep::Live => fleet_store::queue::store::ACTIVE.contains(&state.as_str()),
     };
     if !kept {
         return Ok(false);

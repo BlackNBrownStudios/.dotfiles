@@ -6,13 +6,13 @@ use std::process::{Command, Stdio};
 use super::Stop;
 use crate::dispatch::adopt::row_key;
 pub(crate) use crate::dispatch::key_text as text;
-use crate::kept::{Call, Ran, Tool};
 use crate::land::plumb::lastline;
 use crate::land::pr::{Pr, PR_FLAGS};
-pub(crate) use crate::queue::hold::has_word;
-use crate::queue::itemevent::chain_event;
-use crate::rc_of;
 use fleet_base::json::{self, Value};
+use fleet_base::kept::{Call, Ran, Tool};
+use fleet_base::rc_of;
+pub(crate) use fleet_store::queue::hold::has_word;
+use fleet_store::queue::itemevent::chain_event;
 
 /// This crate's own `agent-land store` ops, run in this process, each with its token, its retries and its words.
 const STORE: Tool = Tool::new("agent-land-store", crate::land::cli::run);
@@ -132,7 +132,7 @@ impl Ctx {
         let mut n = 1;
         loop {
             let call = env.iter().fold(
-                crate::queue::TOOL.call(args).env("AQ_PR_PROVEN", "1"),
+                fleet_store::queue::TOOL.call(args).env("AQ_PR_PROVEN", "1"),
                 |c, (k, v)| c.env(k, v),
             );
             let r = call.run();

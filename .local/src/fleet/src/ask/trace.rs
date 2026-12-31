@@ -108,13 +108,13 @@ fn events(a: &Ask, judge: &str) -> Vec<Value> {
             format!(
                 "{} by {who}{}",
                 g("answer"),
-                crate::text::paren(g("answer_note"))
+                fleet_base::text::paren(g("answer_note"))
             ),
         ),
         ev(
             g("judge_override_at"),
             if ov == "kept" { "kept" } else { "overridden" },
-            format!("{ov}{}", crate::text::paren(g("judge_override_note"))),
+            format!("{ov}{}", fleet_base::text::paren(g("judge_override_note"))),
         ),
         ev(g("delivery_at"), dev, detail),
         ev(g("resumed_at"), "resumed", g("resume").into()),

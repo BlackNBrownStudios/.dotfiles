@@ -11,9 +11,9 @@
 
 use super::io;
 use super::{conf, kpi_run, ledger_run, reads, rules_run};
-use crate::hosts;
-use crate::kept::Tool;
 use agent_core::files::{self, Mode};
+use fleet_base::kept::Tool;
+use fleet_store::hosts;
 use std::fs::{self, File};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -238,10 +238,10 @@ pub(super) fn kept(verb: &str, args: &[String]) -> i32 {
 fn kept_with(k: &Kept, verb: &str, args: &[String]) -> i32 {
     let live = args.iter().any(|a| a == "--live");
     let opts: Vec<String> = args.iter().filter(|a| *a != "--live").cloned().collect();
-    let behind_run = crate::env_set("BENCH_KEPT_BEHIND").is_some();
+    let behind_run = fleet_base::env_set("BENCH_KEPT_BEHIND").is_some();
     // a read off the holder is the holder's to answer, unless this is already the holder's own hop
     if !behind_run
-        && crate::env_set("BENCH_HOLDER_HOP").is_none()
+        && fleet_base::env_set("BENCH_HOLDER_HOP").is_none()
         && k.hop.iter().any(|v| v == verb)
         && opts.iter().all(|o| o == "--json")
     {

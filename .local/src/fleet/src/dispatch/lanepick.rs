@@ -11,10 +11,10 @@ use super::sys::{self, logline};
 use super::trainee_gate::kind_or;
 use super::walkload::{row_heads, RowHead};
 use super::{key_text, launch};
-use crate::queue::store::headline;
-use crate::row_tags;
 use fleet_base::call::need;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::store::headline;
+use fleet_store::row_tags;
 
 const NO_KEY: i32 = 3; // mechanism: model-lane classify's exit for a missing gateway key
 
@@ -143,7 +143,7 @@ fn classify(slug: &str, words: &[String]) -> Option<Value> {
 
 /// The round of picks' dir (PICK_SHARE, start_round_pick), None with no round open.
 fn round_dir() -> Option<String> {
-    crate::env_set("PICK_SHARE")
+    fleet_base::env_set("PICK_SHARE")
 }
 
 /// The slugs of the first `n` items, one JSON object a line.

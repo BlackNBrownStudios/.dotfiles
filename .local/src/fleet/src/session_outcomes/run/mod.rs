@@ -20,12 +20,13 @@ use super::inputs::{Asked, Inputs};
 use super::lessons::effect;
 use super::{all_flag, headless, index, join, push, warn};
 use crate::outcome_rows::NAME;
+use crate::outcomes;
 use crate::session_registry::file;
-use crate::{outcomes, proof};
 use agent_core::files;
 use credit::Credit;
 use fleet_base::json::{self, Value};
 use fleet_base::jsonl;
+use fleet_store::proof;
 use lines::Facts;
 
 /// `run [--all]`: `--all` observes every session again.

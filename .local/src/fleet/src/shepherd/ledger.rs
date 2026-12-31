@@ -4,14 +4,14 @@
 use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::acct::park::sys::tmux_servers;
-use crate::env_set;
 use fleet_base::clock::utc_iso;
+use fleet_base::env_set;
 use std::io::Read;
 use std::process::Stdio;
 
 /// The bash `die`: the message on stderr, exit 2.
 pub fn die(msg: &str) -> i32 {
-    crate::die("fleet-shepherd", msg)
+    fleet_base::die("fleet-shepherd", msg)
 }
 
 /// `HH:MM UTC MM-DD`, a log line's stamp.

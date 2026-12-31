@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use agent_core::transcript::{str_of, tool_input};
-use fleet_tools::hosts;
+use fleet_store::hosts;
 use fleet_tools::session_outcomes::headless::agy::ExitCode;
 use fleet_tools::session_outcomes::headless::opencode::{self, Message};
 use fleet_tools::session_outcomes::headless::{plain_id, Stores};

@@ -1,8 +1,8 @@
 //! agent-agy: run the Antigravity CLI (agy) headless for fleet-dispatch, and keep what it said.
 //! The usage text below is what a bad call prints, to stderr.
 
-use crate::rc_of;
 use fleet_base::json::{self, Value};
+use fleet_base::rc_of;
 use fleet_base::signals;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
@@ -141,7 +141,7 @@ fn wait_logged(c: &mut Command, log: &str, out: &mut std::fs::File) -> (i32, boo
         }
         Err(e) => {
             eprintln!("agent-agy: {}: {e}", c.get_program().to_string_lossy());
-            (crate::exec_rc(&e), false)
+            (fleet_base::exec_rc(&e), false)
         }
     }
 }

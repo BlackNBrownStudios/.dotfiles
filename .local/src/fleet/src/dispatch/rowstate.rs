@@ -18,12 +18,12 @@ use super::rowstate_facts::{over, report, Report};
 use super::stalled::answer;
 use super::{status, sys, verbs};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::queue::itemevent::chain_event;
 use agent_core::files;
 use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::json::{self, field, Value};
 use fleet_base::var;
+use fleet_store::queue::itemevent::chain_event;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -91,7 +91,7 @@ fn live(row: &Value) -> bool {
 
 /// A path the bash entry exports.
 fn path(name: &str) -> Result<PathBuf, String> {
-    let p = crate::env_set(name).map(PathBuf::from);
+    let p = fleet_base::env_set(name).map(PathBuf::from);
     p.ok_or_else(|| format!("{name} is not set"))
 }
 

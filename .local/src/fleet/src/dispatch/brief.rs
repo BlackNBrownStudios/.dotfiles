@@ -20,13 +20,13 @@ use super::validate::{fj_pr_read, plan_land_args};
 use super::walkload::Kinds;
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
-use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::queue::setlink::ref_id;
-use crate::row_tags::human_approves;
 use fleet_base::call::{need, say};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
+use fleet_store::board_keys::{key_watch, WATCH_KEY_ERE};
+use fleet_store::queue::setlink::ref_id;
+use fleet_store::row_tags::human_approves;
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
@@ -87,7 +87,7 @@ fn first_line(it: &Value) -> String {
 /// The id of each ask gate, in either spelling.
 fn tag_asks(tags: &str) -> impl Iterator<Item = String> + '_ {
     tags.split_whitespace()
-        .filter_map(crate::queue::gatetag::ask_id)
+        .filter_map(fleet_store::queue::gatetag::ask_id)
 }
 
 /// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
@@ -757,7 +757,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
+        let cleanup = fleet_base::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
         reads::item_tier(self.it, &cleanup) == 3
     }
 
@@ -774,7 +774,7 @@ impl Start<'_> {
             pr_only = " --pr-only";
         }
         let kinds = Kinds::load(Path::new(
-            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
+            &fleet_base::env_set("DISPATCH_KINDS").unwrap_or_default(),
         ))?;
         let mut kind = kind_or(self.it, |text| row_head(text).kind);
         let known = kinds.get(&kind);

@@ -1,4 +1,4 @@
-# For this crate and for fleet, whose clippy.toml links here. Every program they run goes through
+# For this crate and for fleet and fleet-store, whose clippy.toml link here. Every program they run goes through
 # busy_retry (lib.rs), so an exec that races a reinstalled tool or a test's fresh stub (ETXTBSY) is
 # retried, not reported as a failure. A tool finds itself through checkout::own_exe, which still
 # works when a rebuild has replaced the running file.

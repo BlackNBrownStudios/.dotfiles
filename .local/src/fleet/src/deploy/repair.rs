@@ -395,7 +395,7 @@ pub fn stop_gone_unit(path: &str, indent: &str) {
         return;
     }
     let at = format!("{}/{path}", home());
-    if Path::new(&at).exists() || crate::which("systemctl").is_none() {
+    if Path::new(&at).exists() || fleet_base::which("systemctl").is_none() {
         return;
     }
     let show = |prop: &str| {
@@ -414,7 +414,7 @@ pub fn stop_gone_unit(path: &str, indent: &str) {
     stop.args(["--user", "stop", &unit])
         .stderr(std::process::Stdio::null());
     if fleet_base::status(&mut stop).is_ok_and(|s| s.success()) {
-        let dir = crate::runtime_dir().join("gone-units");
+        let dir = fleet_base::runtime_dir().join("gone-units");
         if fs::create_dir_all(&dir).is_ok() {
             let _ = fs::write(dir.join(&unit), "");
         }

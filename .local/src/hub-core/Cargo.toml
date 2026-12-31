@@ -21,6 +21,8 @@ agent-core = { path = "../agent-core" }
 # fleet-triage's route lookup (reds::routes); renamed, as this crate has its own `fleet` module.
 # Without its `front` feature, so a bash tool edit does not rebuild this crate (fleet/Cargo.toml).
 fleet-tools = { package = "fleet", path = "../fleet", default-features = false }
+# The queue, plans and hosts the Queue, Sessions and Plans pages read.
+fleet-store = { path = "../fleet-store" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

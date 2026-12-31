@@ -10,7 +10,7 @@ pub(super) const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wi
 /// S as `printf %q` writes it: bare when plain, else each special character behind a backslash.
 fn word_of(s: &str) -> String {
     if s.is_empty() || s.chars().any(char::is_control) {
-        return crate::quoted(s);
+        return fleet_base::quoted(s);
     }
     let plain = |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || "_@%+=:./-".contains(c);
     s.chars()
@@ -88,7 +88,7 @@ impl Land {
             "--dir",
             &from,
         ];
-        let got = crate::queue::TOOL.call(&args).run_both();
+        let got = fleet_store::queue::TOOL.call(&args).run_both();
         if got.rc != 0 {
             eprintln!("wait: not handed off ({}), waiting on", last(&got));
             return Ok(());

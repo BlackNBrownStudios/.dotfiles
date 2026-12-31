@@ -3,8 +3,8 @@
 
 use super::board::strip_box;
 use crate::ask::scope::TAG as WORKFLOW_SCOPE;
-use crate::board_keys::BOARD_TAGS_ERE;
 use fleet_base::ere::Ere;
+use fleet_store::board_keys::BOARD_TAGS_ERE;
 
 /// Each row hashtag that gives its item a tag. `#requested` puts the item in the requested class
 /// (classes.json); `#needs/cluster` routes it to the machine with the cluster login and rbw; the other

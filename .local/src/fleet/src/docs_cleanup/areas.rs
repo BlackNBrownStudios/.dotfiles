@@ -4,7 +4,7 @@
 //! that named every area as a bundle (ar-2163, 2026-11-18).
 
 use super::{json_field, stdout_of, Night, PASS_SLUG};
-use crate::queue::TOOL as QUEUE;
+use fleet_store::queue::TOOL as QUEUE;
 use std::collections::HashMap;
 use std::process::Command;
 
@@ -175,7 +175,7 @@ fn area(n: &Night, a: &str, words: &str, skill: &str, row: Option<&Row>, t: &mut
             Some(_) => {}
         }
     }
-    if crate::queue::store::ACTIVE.contains(&state.as_str()) {
+    if fleet_store::queue::store::ACTIVE.contains(&state.as_str()) {
         t.open.push(format!("{slug} {state}"));
         return println!("docs-cleanup: pass {slug} still {state}, not queuing another");
     }

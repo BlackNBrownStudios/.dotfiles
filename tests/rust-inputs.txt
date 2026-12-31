@@ -76,7 +76,6 @@
 .local/src/fleet       .local/lib/pr-ci.sh
 .local/src/fleet       .local/lib/scratch.sh
 .local/src/fleet       .local/lib/human-ask.sh
-.local/src/fleet       tests/fixtures/requested-tags.tsv
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/fleet       tests/fixtures/version-next-ok.tsv
@@ -105,6 +104,14 @@
 .local/src/fleet-base  .local/src/Cargo.toml
 .local/src/fleet-base  .local/src/Cargo.lock
 .local/src/fleet-base  .config/agent-panel/time-use.conf
+.local/src/fleet-store .local/src/Cargo.toml
+.local/src/fleet-store .local/src/Cargo.lock
+.local/src/fleet-store .local/lib/board-keys.sh
+.local/src/fleet-store .local/lib/end-reasons.conf
+.local/src/fleet-store .local/lib/human-ask.sh
+.local/src/fleet-store tests/fixtures/factory/
+.local/src/fleet-store tests/fixtures/requested-tags.tsv
+.local/src/fleet-store .config/fleet-dispatch/kinds.json
 .local/src/fleet       .stow-local-ignore
 .local/src/fleet       .config/inbox-triage/rules/priority-reasons.tsv
 .local/src/fleet       .config/fleet-dispatch/run-types.json

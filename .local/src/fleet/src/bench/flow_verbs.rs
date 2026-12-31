@@ -80,8 +80,8 @@ fn run(r: Result<i32, i32>) -> i32 {
 
 fn waits_run(args: &[String]) -> Result<i32, i32> {
     let usage = "usage: fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]";
-    let mut repo = crate::var_or("BENCH_WAITS_REPO", "BlackNBrownStudios/.dotfiles");
-    let mut job = crate::var_or("BENCH_WAITS_JOB", "fast tier");
+    let mut repo = fleet_base::var_or("BENCH_WAITS_REPO", "BlackNBrownStudios/.dotfiles");
+    let mut job = fleet_base::var_or("BENCH_WAITS_JOB", "fast tier");
     let (mut from, mut to, mut json) = (None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -107,8 +107,8 @@ fn waits_run(args: &[String]) -> Result<i32, i32> {
     }
     let (from, to) = window(from, to, 7200)?;
     let since = clock::utc_z(from);
-    let jobs_cmd = crate::var_or("BENCH_JOBS_CMD", "schedules-sync jobs");
-    let runs_cmd = crate::var_or("BENCH_CI_RUNS_CMD", "schedules-sync runs");
+    let jobs_cmd = fleet_base::var_or("BENCH_JOBS_CMD", "schedules-sync jobs");
+    let runs_cmd = fleet_base::var_or("BENCH_CI_RUNS_CMD", "schedules-sync runs");
     let Some(jobs) = read(&jobs_cmd, &[&repo, "--since", &since]) else {
         say(&format!("waits: the job archive is unreadable for {repo}"));
         return Ok(1);

@@ -8,10 +8,10 @@ use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
 use super::state;
 use super::sys::{self, Env, Opt};
-use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
 use agent_core::sheet_rows::{answer_row_tag, ANSWER_ROW_LEAD};
+use fleet_store::store::text::oneline;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -63,7 +63,7 @@ pub(crate) fn answer_row(ask: &Ask, answer: &str, by: &str, note: &str) -> Resul
         "hold" => (
             format!(
                 " ({}; {over}",
-                crate::store::text::cut(ask.get("answer_note"), 80)
+                fleet_store::store::text::cut(ask.get("answer_note"), 80)
             ),
             "",
         ),
@@ -248,7 +248,7 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     let rc = if host.is_empty() {
         sys::run(&send, &to_err).code
     } else {
-        let bin = crate::hosts::host_run();
+        let bin = fleet_store::hosts::host_run();
         let mut words = vec![bin.as_str(), host];
         words.extend(send);
         sys::run(&words, &to_err).code

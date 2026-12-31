@@ -11,12 +11,12 @@ use super::startrows::{job_fail_item, JobFix};
 use super::sys::{self, TOOL};
 use super::{key_text, shell_text, verbs};
 use crate::ask::sys::{run, Opt};
-use crate::proof;
-use crate::queue::admitops::conf_dir;
-use crate::queue::settleafter::job_fix;
 use fleet_base::call::{say, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::proof;
+use fleet_store::queue::admitops::conf_dir;
+use fleet_store::queue::settleafter::job_fix;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 

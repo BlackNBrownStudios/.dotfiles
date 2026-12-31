@@ -32,7 +32,7 @@ pub struct Fleet {
 impl Fleet {
     /// The state file, unless it is older than the staleness bound or agent-panel could not read.
     pub fn load() -> Option<Fleet> {
-        let file = crate::env_set("FLEET_STATE_FILE")
+        let file = fleet_base::env_set("FLEET_STATE_FILE")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| agent_core::paths::state_home().join("fleet/state.json"));
         let max = crate::core_cli::state::stale_secs().ok()?;
@@ -417,7 +417,7 @@ fn host_rows() -> String {
 }
 
 fn pick_dir() -> Option<std::path::PathBuf> {
-    crate::env_set("TMX_PICK_DIR").map(Into::into)
+    fleet_base::env_set("TMX_PICK_DIR").map(Into::into)
 }
 
 /// tree-rows [query]: the picker's rows folded; a query shows every world unfolded.

@@ -127,7 +127,7 @@ fn incidents(status: &str) -> Option<String> {
 }
 
 fn read_incidents() -> Option<String> {
-    let bin = crate::var_or("PROVIDER_STATUS_BIN", "provider-status");
+    let bin = fleet_base::var_or("PROVIDER_STATUS_BIN", "provider-status");
     let (_, out, _) = run(Command::new(bin)
         .args(["--json", "GitHub"])
         .stdin(Stdio::null()));
@@ -423,9 +423,9 @@ fn counted(out: &str) -> Option<&str> {
 /// checkouts.
 fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> {
     let found = workers(
-        &crate::hosts::roster(),
+        &fleet_store::hosts::roster(),
         &fleet_base::var("AGENT_LAND_OUTAGE_WORKERS"),
-        &crate::hosts::this_host(),
+        &fleet_store::hosts::this_host(),
     )?;
     first_of(&found, ssh, slug)
 }
@@ -478,7 +478,7 @@ fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     let slug = pr.owner_repo();
     let (head, bsha) = (need(c, "--head")?, need(c, "--base-sha")?);
     let files = c.flag("--files").unwrap_or("");
-    let ssh = crate::hosts::host_run();
+    let ssh = fleet_store::hosts::host_run();
     let (w, repos) = first_worker(&ssh, slug)?;
     let limit = RUN_TIMEOUT_S;
     eprintln!(

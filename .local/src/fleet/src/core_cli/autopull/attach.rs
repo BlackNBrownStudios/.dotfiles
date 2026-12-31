@@ -32,7 +32,7 @@ pub(super) fn step(c: &Ctx, name: &str) {
 
 /// `$<var>`, else the public checkout's own copy of `rel`, so a pull that changed it runs the new one.
 fn tool(c: &Ctx, var: &str, rel: &str) -> PathBuf {
-    crate::env_set(var)
+    fleet_base::env_set(var)
         .map(PathBuf::from)
         .unwrap_or_else(|| c.public.join(rel))
 }
@@ -137,7 +137,7 @@ fn skills(c: &Ctx) {
 /// reloads. A host with no systemctl (macOS) has no timer to arm, and the reload there died at its
 /// daemon-reload, exit 127, every pass (mac-mini, ar-11534).
 fn timers(c: &Ctx) {
-    if !units::has_systemctl() || crate::which("agentctl").is_none() {
+    if !units::has_systemctl() || fleet_base::which("agentctl").is_none() {
         return;
     }
     if let Some(front) = dangling_front(c) {
@@ -191,7 +191,7 @@ fn dangling_front(c: &Ctx) -> Option<String> {
     if !ok || rev.is_empty() {
         return None;
     }
-    if crate::which("cargo").is_none() && !executable(&c.home.join(".cargo/bin/cargo")) {
+    if fleet_base::which("cargo").is_none() && !executable(&c.home.join(".cargo/bin/cargo")) {
         return None;
     }
     let rows: String = [c.build_dir.join("failed"), c.build_dir.join("after/failed")]

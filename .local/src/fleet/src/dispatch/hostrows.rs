@@ -10,11 +10,11 @@ use super::op::Ops;
 use super::place::Table;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::DISPATCH_REAP_GRACE;
-use crate::hosts::{self, lease_held, SSH_LOST};
 use crate::triage_files;
 use fleet_base::call::emit;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts::{self, lease_held, SSH_LOST};
 use std::collections::BTreeSet;
 
 /// Where main's transcripts are, under HOME. `claude-acct link` shares it into every account, so a
@@ -105,10 +105,10 @@ fn transcripts(host: &str, names: &[String]) -> Option<String> {
 /// one `<alert> <label>` line for each while the watch reads TRIP. Nothing while it reads OK, whose
 /// file may still hold the last trip's lines, or when it is unread.
 pub(crate) fn alerts(name: &str) -> Vec<String> {
-    let Ok(dir) = triage_files::setting("TRIAGE_WATCH_STATE", &crate::env_set) else {
+    let Ok(dir) = triage_files::setting("TRIAGE_WATCH_STATE", &fleet_base::env_set) else {
         return vec![];
     };
-    let watch = crate::env_set("ALERTS_WATCH").unwrap_or_default();
+    let watch = fleet_base::env_set("ALERTS_WATCH").unwrap_or_default();
     let read = |ext: &str| std::fs::read_to_string(format!("{dir}/{watch}.{ext}"));
     match read("state") {
         Ok(s) if s.trim_end() == "TRIP" => firing(&read("out").unwrap_or_default(), name),

@@ -3,7 +3,7 @@
 //!
 //! - A project dir whose newest `*.md` (links followed) is older than `STALE_DAYS` (60) moves into
 //!   `_archive/`, one level deeper, so each relative link into `_live` gains a `../`.
-//! - A `_live` plan with every phase done ([`crate::plans::counts`]: deferred phases and a superseded
+//! - A `_live` plan with every phase done ([`fleet_store::plans::counts`]: deferred phases and a superseded
 //!   plan count as done) and no change in more than `LIVE_DAYS` (14) days moves to `_archive/_live`,
 //!   its links with it: a project entry (`../_live/<name>`) goes, since a project's list is its open
 //!   work; an archived project's entry (`../../_live/<name>`) drops a `../`; an alias in `_live`
@@ -99,9 +99,9 @@ fn report(archived: usize, failed: usize, idle: usize) -> i32 {
         (0, _) => "WORKED",
         _ => "FAILED",
     };
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     if !env.name.is_empty() {
-        crate::proof::outcome(&env, &env.name.clone(), verdict, &words, &[]);
+        fleet_store::proof::outcome(&env, &env.name.clone(), verdict, &words, &[]);
     }
     i32::from(verdict == "FAILED")
 }
@@ -448,7 +448,7 @@ impl Janitor {
 /// The phases not done yet ("0" once all are, and for a superseded plan), or "-" with
 /// no checklist.
 fn left(f: &Path) -> Option<String> {
-    let [done, total, _] = crate::plans::counts(f.to_str()?);
+    let [done, total, _] = fleet_store::plans::counts(f.to_str()?);
     Some(match (done.parse::<usize>(), total.parse::<usize>()) {
         (Ok(d), Ok(t)) => t.saturating_sub(d).to_string(),
         _ => "-".into(),

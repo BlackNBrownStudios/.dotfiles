@@ -59,10 +59,10 @@ fn peer_names() -> Result<Vec<String>, String> {
                 .stdin(Stdio::null()),
         ));
     }
-    let cfg = crate::hosts::Cfg::from_env();
-    let text = crate::hosts::text(&cfg).ok_or("fleet inventory could not be read")?;
-    let rows = crate::hosts::parse(&text, &cfg.group)?;
-    let me = crate::hosts::this_host();
+    let cfg = fleet_store::hosts::Cfg::from_env();
+    let text = fleet_store::hosts::text(&cfg).ok_or("fleet inventory could not be read")?;
+    let rows = fleet_store::hosts::parse(&text, &cfg.group)?;
+    let me = fleet_store::hosts::this_host();
     Ok(rows
         .iter()
         .filter_map(|r| r.at("name").as_str())

@@ -6,10 +6,10 @@
 //! parsed: a transcript runs to 100 MB.
 
 use super::facts::values;
-use crate::text::records;
 use agent_core::transcript::Commands;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_base::text::records;
 
 /// The commands of the Bash calls among transcript values `vals` (with `id`, that call's only):
 /// each call's `.input.command` when it is set.

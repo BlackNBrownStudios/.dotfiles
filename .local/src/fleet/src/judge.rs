@@ -123,7 +123,10 @@ fn item_asks(item: &str) -> Vec<String> {
         .strip_prefix("ask:")
         .map(str::to_string)
         .into_iter()
-        .chain(tags.split(' ').filter_map(crate::queue::gatetag::ask_id))
+        .chain(
+            tags.split(' ')
+                .filter_map(fleet_store::queue::gatetag::ask_id),
+        )
         .collect();
     ids.sort();
     ids.dedup();

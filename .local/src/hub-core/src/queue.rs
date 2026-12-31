@@ -384,7 +384,7 @@ impl Item {
     /// the older `ask:<id>[=<options>]`), agent-queue's hold.
     pub fn ask_holds(&self) -> impl Iterator<Item = String> + '_ {
         self.tag_list()
-            .filter_map(fleet_tools::queue::gatetag::ask_id)
+            .filter_map(fleet_store::queue::gatetag::ask_id)
     }
 
     /// Whether it is held on ask `id`.
@@ -455,7 +455,7 @@ impl Item {
     /// estimate` (`landing::word`); None for a done item or one with no field.
     pub fn lands_word(&self, now: i64) -> Option<String> {
         let f = said(&self.lands).filter(|_| self.state != State::Done)?;
-        Some(fleet_tools::queue::landing::word(f, now))
+        Some(fleet_store::queue::landing::word(f, now))
     }
 
     /// Minutes it has been ready at `now`: from `ready` (its hold's release), else `queued`,
@@ -692,7 +692,7 @@ impl Item {
         let held = self.held_by()?;
         self.ask_holds().find(|id| {
             held.split_whitespace()
-                .any(|w| fleet_tools::queue::gatetag::ask_id(w).as_deref() == Some(id.as_str()))
+                .any(|w| fleet_store::queue::gatetag::ask_id(w).as_deref() == Some(id.as_str()))
         })
     }
 

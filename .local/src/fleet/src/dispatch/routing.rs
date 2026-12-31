@@ -38,13 +38,13 @@ pub(super) struct Pass {
 
 impl Pass {
     pub(super) fn load() -> Pass {
-        let is = |k: &str, v: &str| crate::env_set(k).is_some_and(|x| x == v);
+        let is = |k: &str, v: &str| fleet_base::env_set(k).is_some_and(|x| x == v);
         Pass {
             account_room: is("ACCT_RC", "0"),
-            account_dir: crate::env_set("ACCT_DIR").unwrap_or_default(),
-            gateway_down: crate::env_set("GATEWAY_DOWN"),
+            account_dir: fleet_base::env_set("ACCT_DIR").unwrap_or_default(),
+            gateway_down: fleet_base::env_set("GATEWAY_DOWN"),
             floor: is("TRAINEE_PASS", "1")
-                .then(|| crate::env_set("TRAINEE_HARNESS").unwrap_or_default()),
+                .then(|| fleet_base::env_set("TRAINEE_HARNESS").unwrap_or_default()),
         }
     }
 }
@@ -124,7 +124,7 @@ pub(super) fn last_thread(
 
 impl Router {
     pub(super) fn load() -> Result<Router, String> {
-        let matrix_file = crate::env_set("BENCH_MATRIX").unwrap_or_else(|| {
+        let matrix_file = fleet_base::env_set("BENCH_MATRIX").unwrap_or_else(|| {
             format!(
                 "{}/.config/fleet-bench/matrix.json",
                 fleet_base::var("HOME")
@@ -137,7 +137,7 @@ impl Router {
                 .ok()
                 .and_then(|t| json::parse(t.trim())),
             matrix_file,
-            lane_sandboxed: crate::env_set("DISPATCH_SANDBOX_PROFILE").is_some(),
+            lane_sandboxed: fleet_base::env_set("DISPATCH_SANDBOX_PROFILE").is_some(),
         })
     }
 
@@ -157,7 +157,7 @@ impl Router {
         let Some(m) = &self.matrix else {
             return Excluded::Unread;
         };
-        let mut text = crate::queue::store::headline(it);
+        let mut text = fleet_store::queue::store::headline(it);
         for t in tags(it).split_whitespace() {
             text += &format!(" #{t}");
         }

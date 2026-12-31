@@ -73,7 +73,7 @@ pub(super) fn exec(call: &Call) -> i32 {
 /// caller can fail instead of writing nothing.
 fn print(input: String) -> i32 {
     // The conf's MODEL pins the model, as it does for claude; the route's model is the default.
-    if let Some(m) = crate::env_set("AGENTCTL_MODEL") {
+    if let Some(m) = fleet_base::env_set("AGENTCTL_MODEL") {
         std::env::set_var("LLM_MODEL", m);
     }
     if named() {
@@ -126,14 +126,14 @@ impl Drop for Scratch {
 
 /// The request body, or None when RAW_MESSAGES or RAW_RESPONSE_FORMAT is not JSON.
 fn body(input: &str, system: &str) -> Option<String> {
-    let num = |k: &str, d: &str| json::tonumber(&crate::var_or(k, d));
+    let num = |k: &str, d: &str| json::tonumber(&fleet_base::var_or(k, d));
     let mut b = Value::obj(vec![
         ("model", Value::Str(fleet_base::var("LLM_MODEL"))),
         ("temperature", num("AGENT_TEMPERATURE", "0")?),
         ("max_tokens", num("AGENT_MAX_TOKENS", "1024")?),
         ("stream", Value::Bool(false)),
     ]);
-    if let Some(rf) = crate::env_set("RAW_RESPONSE_FORMAT") {
+    if let Some(rf) = fleet_base::env_set("RAW_RESPONSE_FORMAT") {
         let rf = json::parse(&rf)?;
         if rf.truthy() {
             b.put("response_format", rf);
@@ -146,7 +146,7 @@ fn body(input: &str, system: &str) -> Option<String> {
             ("content", Value::Str(system.into())),
         ]));
     }
-    if let Some(f) = crate::env_set("RAW_MESSAGES") {
+    if let Some(f) = fleet_base::env_set("RAW_MESSAGES") {
         let text = std::fs::read_to_string(f).ok()?;
         if !text.trim().is_empty() {
             messages.extend(json::parse(&text)?.items().iter().cloned());
@@ -176,7 +176,7 @@ fn chat(input: &str) -> (i32, String) {
     } else {
         code
     };
-    if let Some(f) = crate::env_set("RAW_STATUS_FILE") {
+    if let Some(f) = fleet_base::env_set("RAW_STATUS_FILE") {
         let _ = std::fs::write(f, format!("{code}\n"));
     }
     if code == "000" {
@@ -242,12 +242,12 @@ fn post(url: &str, key: &str, dir: &std::path::Path) -> (i32, String, String) {
     cmd.args([
         "-sS",
         "--max-time",
-        &crate::var_or("RAW_TIMEOUT_S", "240"),
+        &fleet_base::var_or("RAW_TIMEOUT_S", "240"),
         "-o",
     ])
     .arg(dir.join("out"))
     .args(["-w", "%{http_code}", "-H", "Content-Type: application/json"]);
-    if let Some(tags) = crate::env_set("RAW_TAGS") {
+    if let Some(tags) = fleet_base::env_set("RAW_TAGS") {
         cmd.args(["-H", &format!("x-litellm-tags: {tags}")]);
     }
     cmd.arg("--data-binary")
@@ -267,7 +267,7 @@ fn post(url: &str, key: &str, dir: &std::path::Path) -> (i32, String, String) {
     }
     match child.wait_with_output() {
         Ok(o) => (
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout).into_owned(),
             String::from_utf8_lossy(&o.stderr).into_owned(),
         ),
@@ -302,7 +302,7 @@ fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
             };
             eprintln!("agentctl-run: raw: the gateway refused the {what} ({code}): {msg}");
         } else {
-            let model = crate::env_set("LLM_MODEL").unwrap_or_else(|| "the model".into());
+            let model = fleet_base::env_set("LLM_MODEL").unwrap_or_else(|| "the model".into());
             eprintln!("agentctl-run: raw: {model} failed ({code}): {msg}");
         }
         return (1, printed);

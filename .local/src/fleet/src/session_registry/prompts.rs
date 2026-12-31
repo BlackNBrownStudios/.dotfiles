@@ -180,13 +180,13 @@ pub(crate) fn prompts(env: &Env, args: &[String]) -> i32 {
     if rows.is_empty() {
         return 0;
     }
-    if !std::io::stdout().is_terminal() || crate::which("fzf").is_none() {
+    if !std::io::stdout().is_terminal() || fleet_base::which("fzf").is_none() {
         for r in &rows {
             println!("{}", r[1]);
         }
         return 0;
     }
-    let me = crate::quoted(&env.me.display().to_string());
+    let me = fleet_base::quoted(&env.me.display().to_string());
     let body: String = rows.iter().map(|r| format!("{}\n", r.join("\t"))).collect();
     let mut cmd = Command::new("fzf");
     cmd.args([
@@ -225,7 +225,7 @@ pub(crate) fn read(id: &str, utc: &str) -> i32 {
         id,
         utc,
     ]);
-    fleet_base::status(&mut cmd).map_or(1, crate::rc_of)
+    fleet_base::status(&mut cmd).map_or(1, fleet_base::rc_of)
 }
 
 /// `_jump <id> <utc> <needle>`: for a session open in a pane of this tmux server, go to the pane,

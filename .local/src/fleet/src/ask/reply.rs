@@ -3,8 +3,8 @@
 //! the judge review and the relay proof read every reply through these (the `store` ops
 //! `not-an-answer`, `agrees`, `picked` and `quote-picks`).
 
-use crate::store::text::oneline;
 use agent_core::asks::{named_options, pipe_fields, word_at};
+use fleet_store::store::text::oneline;
 
 /// The approval words of a bare yes ([`bare_yes`]). A word of 4+ letters also matches a listed word
 /// of 3+ with its first letter and the same letters or one letter more or fewer, so the human's

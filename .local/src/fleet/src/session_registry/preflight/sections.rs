@@ -264,7 +264,7 @@ const YESTERDAY_BUDGET: usize = 900; // mechanism: its share of BUDGET, so the s
 /// or a `claude -p` run. The marker, a file per project and day beside lessons-shown, is returned
 /// for the caller to write once the block is placed.
 pub(super) fn yesterday(c: &Ctx) -> (String, Option<PathBuf>) {
-    let entry = crate::env_set("CLAUDE_CODE_ENTRYPOINT").unwrap_or_else(|| "cli".into());
+    let entry = fleet_base::env_set("CLAUDE_CODE_ENTRYPOINT").unwrap_or_else(|| "cli".into());
     if c.source != "startup" || !c.item.is_empty() || entry != "cli" {
         return (String::new(), None);
     }
@@ -385,13 +385,16 @@ fn unfinished_row(n: &Value) -> Option<String> {
 /// in is the human's, and gh-login-guard.py denies a session's own `gh auth login`. A file read,
 /// no network, and only where gh was set up (its config dir exists).
 pub(super) fn gh_signed_out(c: &Ctx) -> String {
-    if crate::env_set("GH_TOKEN").is_some() || crate::env_set("GITHUB_TOKEN").is_some() || !c.gh {
+    if fleet_base::env_set("GH_TOKEN").is_some()
+        || fleet_base::env_set("GITHUB_TOKEN").is_some()
+        || !c.gh
+    {
         return String::new();
     }
-    let dir = crate::env_set("GH_CONFIG_DIR")
+    let dir = fleet_base::env_set("GH_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            crate::env_set("XDG_CONFIG_HOME")
+            fleet_base::env_set("XDG_CONFIG_HOME")
                 .map_or_else(
                     || PathBuf::from(fleet_base::var("HOME")).join(".config"),
                     PathBuf::from,
@@ -404,7 +407,7 @@ pub(super) fn gh_signed_out(c: &Ctx) -> String {
     if !dir.is_dir() || signed_in {
         return String::new();
     }
-    let host = crate::hosts::host_name();
+    let host = fleet_store::hosts::host_name();
     let host = if host.is_empty() {
         "this host".to_string()
     } else {

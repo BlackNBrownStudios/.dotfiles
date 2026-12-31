@@ -8,8 +8,8 @@ use super::Land;
 use crate::land::body;
 use crate::land::gate::ctx::{git, last, piped, run};
 use crate::land::plumb::lastline;
-use crate::queue::takes::{slugify, SLUG_MAX};
 use fleet_base::json;
+use fleet_store::queue::takes::{slugify, SLUG_MAX};
 
 /// The steps a repo leaves for every merge to some paths, one `<path>[,<path>...] <step>` a line on its base.
 const AFTER_MERGE_FILE: &str = ".agent-land/after-merge";
@@ -126,7 +126,7 @@ fn at_gate(at: &str) -> Option<String> {
 /// that failed, which owns its work (settleafter.rs job_fix), else nothing, as a step that passed holds none up.
 fn ran_wait(out: &str, slug: &str) -> Option<String> {
     out.contains(&format!("{slug} already ran (failed "))
-        .then(|| crate::queue::settleafter::job_fix(slug))
+        .then(|| fleet_store::queue::settleafter::job_fix(slug))
 }
 
 /// `after-deploy-<pr>-<hash of the key>-<repo>`, as a slug: the PR, the step and the repo name it, so a re-run of the
@@ -565,7 +565,7 @@ impl Land {
             after.line(paths, step);
         }
         after.applies.retain(|a| !after.checks.contains(a));
-        crate::queue::takes::word_list(&after.applies.join(" "))
+        fleet_store::queue::takes::word_list(&after.applies.join(" "))
     }
 
     /// Each queued item of PROJECT that never started, with the roles its task says it applies, and the slugs of
@@ -716,7 +716,7 @@ impl Land {
         eprintln!("deploy: warning: {slug} refused for its runner: {l}");
         let at = tags
             .split_whitespace()
-            .find(|w| crate::queue::gatetag::is_time(w));
+            .find(|w| fleet_store::queue::gatetag::is_time(w));
         self.deploy_row(
             project,
             at.unwrap_or(""),

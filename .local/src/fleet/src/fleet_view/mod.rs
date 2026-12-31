@@ -60,11 +60,11 @@ pub fn cli(args: &[String]) -> i32 {
     let arg = |i: usize| a.get(i).copied().unwrap_or("");
     let v = View::new();
     match arg(0) {
-        "--list" => crate::out(&v.list()),
-        "--runners" => crate::out(&v.runners()),
-        "--watches" => crate::out(&v.watches()),
-        "--asks" => crate::out(&v.asks()),
-        "--agents" => crate::out(&v.agents()),
+        "--list" => fleet_base::out(&v.list()),
+        "--runners" => fleet_base::out(&v.runners()),
+        "--watches" => fleet_base::out(&v.watches()),
+        "--asks" => fleet_base::out(&v.asks()),
+        "--agents" => fleet_base::out(&v.agents()),
         "--runner-op" => runner_op(arg(1), arg(2), arg(3)),
         "--journal" => journal(arg(1)),
         "--enter" => enter(arg(1), arg(2), arg(3)),
@@ -72,7 +72,7 @@ pub fn cli(args: &[String]) -> i32 {
         "--header-line" => println!("{}", header_line()),
         "" => return pick(&v),
         "-h" | "--help" => println!("{USAGE}"),
-        other => return crate::die(PANEL, &format!("unknown verb: {other} (try --help)")),
+        other => return fleet_base::die(PANEL, &format!("unknown verb: {other} (try --help)")),
     }
     0
 }
@@ -91,12 +91,12 @@ impl View {
         View {
             c: panel::palette(),
             now: agent_core::now(),
-            conf_dir: crate::var_or(
+            conf_dir: fleet_base::var_or(
                 "AGENTCTL_CONF_DIR",
                 &format!("{home}/.config/agentctl/agents"),
             )
             .into(),
-            state_dir: crate::var_or(
+            state_dir: fleet_base::var_or(
                 "AGENTCTL_STATE_DIR",
                 &format!("{home}/.local/state/agentctl"),
             )
@@ -266,7 +266,7 @@ impl View {
     fn asks(&self) -> String {
         let c = &self.c;
         let mut out = self.head(&format!("asks{DOT}waiting on you"));
-        if crate::which("kblab").is_none() {
+        if fleet_base::which("kblab").is_none() {
             return out + &self.hint("kblab not on PATH");
         }
         let text = stdout(Command::new("kblab").args(["ask", "list", "--all", "--pending"]));
@@ -298,7 +298,7 @@ impl View {
     fn agents(&self) -> String {
         let c = &self.c;
         let mut out = self.head(&format!("agents{DOT}other sessions"));
-        if crate::which("agent-panel").is_none() {
+        if fleet_base::which("agent-panel").is_none() {
             return out + &self.hint("agent-panel not built");
         }
         let here = here_session();
@@ -356,7 +356,7 @@ impl View {
     /// fleet-bench's headline, the vitals line and one ETA per session, model-free and fast.
     fn bench(&self) -> String {
         let mut out = self.head("bench \u{b7} ETAs from measured phase times");
-        if crate::which("kblab").is_none() {
+        if fleet_base::which("kblab").is_none() {
             return out + &self.hint("kblab not on PATH");
         }
         let headline = stdout(Command::new("kblab").args(["bench", "headline"]));
@@ -514,7 +514,7 @@ fn runner_op(kind: &str, op: &str, name: &str) {
     if kind != "runner"
         || name.is_empty()
         || !matches!(op, "start" | "stop" | "restart")
-        || crate::which("kblab").is_none()
+        || fleet_base::which("kblab").is_none()
     {
         return;
     }
@@ -529,7 +529,7 @@ fn journal(name: &str) {
     if name.is_empty() {
         return;
     }
-    let unit = crate::quoted(&format!("agentctl@{name}.service"));
+    let unit = fleet_base::quoted(&format!("agentctl@{name}.service"));
     window(&format!(
         "journalctl --user -u {unit} -e -n 200 || journalctl --user -u {unit}"
     ));
@@ -538,11 +538,11 @@ fn journal(name: &str) {
 fn enter(kind: &str, id: &str, target: &str) {
     match kind {
         "ask" => {
-            let q = crate::quoted(id);
+            let q = fleet_base::quoted(id);
             window(&format!("kblab ask file {q}; kblab ask answer {q}"));
         }
         "watch" if Path::new(target).is_file() => {
-            window(&format!("nvim {}", crate::quoted(target)))
+            window(&format!("nvim {}", fleet_base::quoted(target)))
         }
         "runner" => journal(id),
         "agent" => {
@@ -561,7 +561,7 @@ fn header_line() -> String {
 }
 
 fn pick(v: &View) -> i32 {
-    if crate::which("fzf").is_none() {
+    if fleet_base::which("fzf").is_none() {
         println!("fzf not found on PATH");
         return 1;
     }

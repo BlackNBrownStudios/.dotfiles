@@ -37,7 +37,7 @@ pub fn shape(c: &Ctx) -> Gate {
         return Ok(());
     }
     let mb = git_for("shape", &["merge-base", "HEAD", &onto])?;
-    let bin = crate::var_or("SHAPE_GROW", &format!("{}/shape-grow", c.land_bin));
+    let bin = fleet_base::var_or("SHAPE_GROW", &format!("{}/shape-grow", c.land_bin));
     let mut cmd = Command::new(bin);
     let (rc, out, err) = piped(
         cmd.args(["--body", "-", &mb, "HEAD"]),
@@ -124,7 +124,7 @@ pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 /// would have scored 0 pairs.
 // gate: al-dups-gate
 pub fn dups(c: &Ctx) -> Gate {
-    let repos = crate::var_or("AGENT_LAND_DUPS_REPOS", DUPS_REPOS);
+    let repos = fleet_base::var_or("AGENT_LAND_DUPS_REPOS", DUPS_REPOS);
     let me = c.nwo().and_then(|r| r.rsplit('/').next()).unwrap_or("");
     if me.is_empty() || !repos.split_whitespace().any(|r| r == me) {
         return Ok(());
@@ -190,7 +190,7 @@ fn scores(c: &Ctx, added: &[(String, usize)]) -> Gate<Value> {
     let mut files: Vec<&str> = added.iter().map(|(f, _)| f.as_str()).collect();
     files.sort_unstable();
     files.dedup();
-    let mut cmd = Command::new(crate::var_or(
+    let mut cmd = Command::new(fleet_base::var_or(
         "SKILL_DRIFT",
         &format!("{}/skill-drift", c.land_bin),
     ));

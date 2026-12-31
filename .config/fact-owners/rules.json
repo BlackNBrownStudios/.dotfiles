@@ -93,8 +93,8 @@
         "pr|merged"
       ],
       "writers": [
-        ".local/src/fleet/src/queue/stats.rs",
-        ".local/src/fleet/src/queue/outcome.rs",
+        ".local/src/fleet-store/src/queue/stats.rs",
+        ".local/src/fleet-store/src/queue/outcome.rs",
         ".local/src/hub-core/src/queue.rs"
       ],
       "window": 10,

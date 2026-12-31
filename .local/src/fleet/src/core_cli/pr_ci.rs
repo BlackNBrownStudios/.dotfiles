@@ -25,7 +25,7 @@ pub fn run(args: &[String]) -> i32 {
         [v] if VERBS.contains(&v.as_str()) => v.as_str(),
         _ => return usage(&format!("pr-ci: one verb of {}", VERBS.join(", "))),
     };
-    match read(verb, &crate::stdin()) {
+    match read(verb, &fleet_base::stdin()) {
         Ok((out, code)) => {
             if let Some(out) = out {
                 println!("{out}");

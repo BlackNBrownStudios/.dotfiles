@@ -7,8 +7,9 @@
 //! swaps the whole process's stdout and environment.
 
 use super::items::LISTING;
-use crate::{acct, ask, dispatch, queue, session_outcomes};
+use crate::{acct, ask, dispatch, session_outcomes};
 use fleet_base::call::strs;
+use fleet_store::queue;
 
 /// What a read came to: the verb's exit status and stdout.
 pub type Answer = (i32, String);

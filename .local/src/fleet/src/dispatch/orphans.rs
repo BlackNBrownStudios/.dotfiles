@@ -13,12 +13,12 @@ use super::op::{int, Ops};
 use super::sys::{self, TOOL};
 use super::{key_text, verbs};
 use crate::ask::sys::Opt;
-use crate::links_rules::{gated_rows, row_key, row_owned};
 use agent_core::{files, paths};
 use fleet_base::call::{emit, say};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::links_rules::{gated_rows, row_key, row_owned};
 use std::collections::HashMap;
 
 pub(crate) const OPS: &Ops = &[
@@ -207,7 +207,7 @@ fn orphan_item_ended(row: &BoardRow, done: &[Value]) -> bool {
         return false;
     };
     let charged = format!("\"reason\":\"queue item {slug} ended");
-    let verdicts = std::fs::read_to_string(crate::dispatch_conf::verdicts_file());
+    let verdicts = std::fs::read_to_string(fleet_store::dispatch_conf::verdicts_file());
     if verdicts.is_ok_and(|v| v.contains(&charged)) {
         return false;
     }
@@ -305,7 +305,7 @@ fn unstart_orphans(limits: &Limits) {
     else {
         return;
     };
-    owners.extend(gated_rows(&board, crate::planlinks::BOARD_GATED_RE));
+    owners.extend(gated_rows(&board, fleet_store::planlinks::BOARD_GATED_RE));
     let done = by_finished(done);
     let landed = landed(&done);
     let file = sys::dir().join("orphans.tsv");

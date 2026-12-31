@@ -16,14 +16,14 @@ use super::key_text;
 use super::op::{item, text_out, Ops};
 use super::sys::{self, TOOL};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
-use crate::queue::asks;
-use crate::queue::asktool::Post;
-use crate::queue::story::project_board;
 use agent_core::asks::root;
 use agent_core::lines::one_line;
 use fleet_base::call::{need, say};
 use fleet_base::clock;
 use fleet_base::json::Value;
+use fleet_store::queue::asks;
+use fleet_store::queue::asktool::Post;
+use fleet_store::queue::story::project_board;
 
 pub(crate) const OPS: &Ops = &[
     ("reap-stuck", &["--reason", "--title"], 2, |c| {

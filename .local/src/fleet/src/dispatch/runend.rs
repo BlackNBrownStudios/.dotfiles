@@ -107,7 +107,7 @@ fn timeout_s(map: &Value, h: &str) -> String {
 /// The worker's own `fleet-dispatch item-end`, over fleet-host-run (the one ssh path); its first
 /// line when that is one end reason's word, else nothing.
 fn remote(host: &str, agent: &str, ids: &[String]) -> Option<String> {
-    let bin = crate::hosts::host_run();
+    let bin = fleet_store::hosts::host_run();
     // the ids in the order the item lists them, as the bash passed its words
     let mut words = vec![bin.as_str(), host, "fleet-dispatch", "item-end", agent];
     words.extend(ids.iter().rev().map(String::as_str));
@@ -198,7 +198,7 @@ fn agy_end(ids: &[String], t: &str, p: &EndPaths) -> Option<String> {
 fn claude_end(ids: &[String], projects: &str) -> Option<String> {
     let t = ids
         .iter()
-        .filter(|id| crate::queue::asks::is_id(id))
+        .filter(|id| fleet_store::queue::asks::is_id(id))
         .find_map(|id| glob(&format!("{projects}/*/{id}.jsonl")).into_iter().next())?;
     let text = std::fs::read(&t).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
@@ -306,7 +306,7 @@ fn end_of_words(args: &[String]) -> Result<Option<String>, i32> {
         return Err(2);
     }
     let ids = &args[1..];
-    if let Some(id) = ids.iter().find(|id| !crate::queue::asks::is_id(id)) {
+    if let Some(id) = ids.iter().find(|id| !fleet_store::queue::asks::is_id(id)) {
         say(TOOL, &format!("item-end: {id} is not a session id"));
         return Err(2);
     }

@@ -33,7 +33,7 @@ fn run(argv: &[&str]) -> (i32, String, String) {
     match out {
         Err(_) => (127, String::new(), "timeout not found".to_string()),
         Ok(o) => {
-            let code = crate::rc_of(o.status);
+            let code = fleet_base::rc_of(o.status);
             let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
             let stderr = String::from_utf8_lossy(&o.stderr);
             let first = match code {

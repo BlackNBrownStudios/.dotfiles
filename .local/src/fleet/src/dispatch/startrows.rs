@@ -12,9 +12,9 @@
 use super::op::{text_out, Ops};
 use super::start::handoff_line;
 use super::{key_text, shell_text};
-use crate::store::caller::Caller;
 use fleet_base::call::{emit, need, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::store::caller::Caller;
 
 /// The handoff line of a start on a parked PR, only when the handoff was agent-land's (`awaiting:`,
 /// agent-queue handoff --await): a fix or land brief reads it after the comments. A plain handoff's
@@ -169,7 +169,7 @@ pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str)
     let tags = match it.or("tags", &Value::Null) {
         Value::Str(t) => t
             .split(' ')
-            .filter(|t| !t.is_empty() && !crate::queue::gatetag::is_time(t))
+            .filter(|t| !t.is_empty() && !fleet_store::queue::gatetag::is_time(t))
             .collect::<Vec<_>>()
             .join(" "),
         _ => String::new(),

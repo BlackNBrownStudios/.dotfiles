@@ -30,7 +30,7 @@ pub(crate) const OOM_NEED: &str = "the kernel OOM-killed in this user slice";
 pub(crate) const BOARD_MARK: &str = "fleet-node: no board read";
 
 fn set(k: &str, default: &str) -> String {
-    crate::var_or(k, default)
+    fleet_base::var_or(k, default)
 }
 
 fn nonblank(path: &str) -> bool {
@@ -49,7 +49,7 @@ fn is_exec(path: &str) -> bool {
 /// (claude-acct has no /login), so this asks claude-acct's one reader, which looks in rbw and then in the
 /// copy `claude-acct token push` left on this machine.
 pub(crate) fn unsigned_accounts(c: &Ctx) -> Vec<String> {
-    let accounts = crate::var_or("CLAUDE_ACCT_CONFIG", &c.config("claude-acct/accounts"));
+    let accounts = fleet_base::var_or("CLAUDE_ACCT_CONFIG", &c.config("claude-acct/accounts"));
     let Ok(text) = std::fs::read_to_string(&accounts) else {
         return vec![format!(
             "no claude-acct accounts file at {accounts}: stow the dotfiles"
@@ -72,7 +72,7 @@ pub(crate) fn unsigned_accounts(c: &Ctx) -> Vec<String> {
 /// This node is not a fleet worker whose inventory leaves codex out: codex runs on the workstation only
 /// (the human, 2026-11-19, ask LCLhHi).
 fn codex_runs_here(c: &Ctx) -> bool {
-    match crate::hosts::roster()
+    match fleet_store::hosts::roster()
         .into_iter()
         .find(|h| h.at("name").text() == c.me)
     {
@@ -113,14 +113,14 @@ impl NotThen for bool {
 /// One line per thing the human still has to do on this node.
 pub(crate) fn missing(c: &Ctx) -> Vec<String> {
     let mut v = unsigned_accounts(c);
-    let gh = crate::var_or("GH_CONFIG_DIR", &c.under_home(".config/gh"));
+    let gh = fleet_base::var_or("GH_CONFIG_DIR", &c.under_home(".config/gh"));
     if !nonempty_file(&format!("{gh}/hosts.yml")) {
         v.push("sign in to GitHub: gh auth login".into());
     }
     if !is_repo_root(&c.private) {
         v.push("clone the private overlay: gh repo clone Kblack0610/.dotfiles-private ~/.dotfiles-private, then ~/.dotfiles-private/.local/bin/restore-private-state".into());
     }
-    let codex = crate::var_or("CODEX_HOME", &c.under_home(".codex"));
+    let codex = fleet_base::var_or("CODEX_HOME", &c.under_home(".codex"));
     if codex_runs_here(c) && !nonempty_file(&format!("{codex}/auth.json")) {
         v.push("sign in to codex: codex login".into());
     }
@@ -275,9 +275,9 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
 /// (store-remote.sh): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
-    let conf = crate::var_or(
+    let conf = fleet_base::var_or(
         "CONF",
-        &crate::var_or(
+        &fleet_base::var_or(
             "STORE_SYNC_CONF",
             &c.under_home(".config/agentctl/store.env"),
         ),
@@ -289,9 +289,9 @@ fn store_unreachable(c: &Ctx) -> Vec<String> {
             "no store remotes in {conf}: stow the private overlay"
         )];
     }
-    let key = crate::var_or(
+    let key = fleet_base::var_or(
         "SSH_KEY",
-        &crate::var_or("STORE_SYNC_SSH_KEY", &c.under_home(".ssh/id_agent_sync")),
+        &fleet_base::var_or("STORE_SYNC_SSH_KEY", &c.under_home(".ssh/id_agent_sync")),
     );
     let mut v = Vec::new();
     for (name, url) in [("origin", primary), ("backup", backup)] {
@@ -381,21 +381,21 @@ fn store_reach(remote: &str, url: &str, key: &str) -> bool {
 
 /// The kubeconfig a worker's lanes read: the scoped one when it exists, else the default.
 fn kubeconfig(c: &Ctx) -> String {
-    let scoped = crate::var_or(
+    let scoped = fleet_base::var_or(
         "FLEET_KUBECONFIG_SCOPED",
         &c.under_home(".config/schedules-sync/kubeconfig"),
     );
     if std::fs::File::open(&scoped).is_ok() {
         scoped
     } else {
-        crate::var_or("KUBECONFIG", &c.under_home(".kube/config"))
+        fleet_base::var_or("KUBECONFIG", &c.under_home(".kube/config"))
     }
 }
 
 /// One line per home-k3s call above that this peer's kubeconfig may not make, or one line when it cannot
 /// ask at all.
 fn kube_needs(c: &Ctx) -> Vec<String> {
-    if crate::which("kubectl").is_none() {
+    if fleet_base::which("kubectl").is_none() {
         return vec!["kubectl is not installed: the singleton lanes read home-k3s with it".into()];
     }
     let kcfg = kubeconfig(c);
@@ -454,7 +454,7 @@ fn board() -> String {
 /// missing board, so `publish` does not step this machine out for it.
 pub(crate) fn board_needs(c: &Ctx) -> String {
     // Over ssh, PATH has no ~/.local/bin, where notes installs.
-    let notes = crate::which("notes")
+    let notes = fleet_base::which("notes")
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| c.under_home(".local/bin/notes"));
     if !is_exec(&notes) {
@@ -542,7 +542,7 @@ fn tool_needs(c: &Ctx) -> Vec<String> {
 /// One line when Sentinel's dead-man URL file is missing or blank here: with it, a dead Sentinel on the
 /// holder pages; without it nothing watches Sentinel (watch-companion-loop status says OFF).
 fn deadman_needs(c: &Ctx) -> Option<String> {
-    let f = crate::var_or(
+    let f = fleet_base::var_or(
         "SENTINEL_DEADMAN_URL_FILE",
         &c.config("sentinel/deadman-url"),
     );
@@ -582,7 +582,7 @@ fn memory_needs(c: &Ctx) -> Option<String> {
     // mechanism: a size derived from what the holder runs, re-derived with agent-web's cap, not an operator choice
     let mut floor = set(var, "16384");
     let mut need = "agent-web, the singleton lanes and the sessions";
-    let me = crate::hosts::roster()
+    let me = fleet_store::hosts::roster()
         .into_iter()
         .find(|h| h.at("name").text() == c.me);
     if me.is_some_and(|m| *m.at("place") == Value::Bool(false)) {
@@ -619,7 +619,7 @@ pub(crate) fn oom_kills() -> Result<Option<(u64, i64)>, ()> {
     // mechanism: a window read off the kills, re-measured when a home's kills are, not an operator choice
     let window = digits(&set("FLEET_READY_OOM_WINDOW_S", "86400")).ok_or(())? as i64;
     let since = fleet_base::clock::now() - window;
-    let log = match crate::env_set("FLEET_NODE_KLOG") {
+    let log = match fleet_base::env_set("FLEET_NODE_KLOG") {
         Some(f) => match std::fs::read_to_string(f) {
             Ok(t) => t,
             Err(_) => return Ok(None),
@@ -748,7 +748,7 @@ fn no_checkout(reg: Option<&project_map::Registry>, p: &str, why: &str) -> Optio
 /// the lease with no playground clone, release-cut FAILED every pass, and v0.6.0 was never cut (2026-12-17,
 /// ar-10536). project-name.sh owns the path; it runs in its own bash so its functions stay out of this one.
 fn checkout_needs(c: &Ctx) -> Vec<String> {
-    let conf = crate::var_or(
+    let conf = fleet_base::var_or(
         "RELEASE_CUT_CONF",
         &c.under_home(".config/release-cut/projects.json"),
     );
@@ -899,7 +899,7 @@ fn file_needs(c: &Ctx) -> Vec<String> {
 /// make every home unready at once. A worker placed nowhere is not dialed. Readiness never moves the lease:
 /// it stays where the human pinned it (fleet-lease pin).
 fn peer_reach(c: &Ctx) -> Vec<String> {
-    let placed: Vec<String> = crate::hosts::roster()
+    let placed: Vec<String> = fleet_store::hosts::roster()
         .iter()
         .filter(|h| h.at("place").truthy())
         .map(|h| h.at("name").text())
@@ -908,7 +908,7 @@ fn peer_reach(c: &Ctx) -> Vec<String> {
     names.extend(placed.iter().cloned());
     let mut seen = Vec::new();
     let mut v = Vec::new();
-    let group = crate::hosts::Cfg::from_env().group;
+    let group = fleet_store::hosts::Cfg::from_env().group;
     for h in names {
         if seen.contains(&h) {
             continue;
@@ -918,12 +918,13 @@ fn peer_reach(c: &Ctx) -> Vec<String> {
             continue;
         }
         // fleet-host-run bounds the connect (FLEET_SSH_TIMEOUT); only a fault on this side is named.
-        let r = go(&[&crate::hosts::host_run(), &h, "true"], 0, true, &[]);
-        if r.code != crate::hosts::SSH_LOST {
+        let r = go(&[&fleet_store::hosts::host_run(), &h, "true"], 0, true, &[]);
+        if r.code != fleet_store::hosts::SSH_LOST {
             continue;
         }
         let both = format!("{}{}", r.out, r.err);
-        let (why, ours) = crate::hosts::ssh_why(&h, &both, &group, crate::hosts::agent_state);
+        let (why, ours) =
+            fleet_store::hosts::ssh_why(&h, &both, &group, fleet_store::hosts::agent_state);
         if !ours {
             continue;
         }
@@ -972,20 +973,20 @@ pub(crate) fn lease_needs(c: &Ctx, board_line: Option<&str>) -> Vec<String> {
 /// as razer-laptop did for 13 days on the private NAS share (ar-7448).
 pub(crate) fn tools_needs(c: &Ctx) -> Vec<String> {
     let mut v = Vec::new();
-    if crate::which("rbw").is_none() {
+    if fleet_base::which("rbw").is_none() {
         v.push("rbw is not installed: the tools lanes (comms, release-state) read their secrets with it".into());
     } else if !ok(&["rbw", "unlocked"], 0) {
         v.push("rbw is locked: rbw unlock".into());
     }
-    let codex = crate::var_or("CODEX_HOME", &c.under_home(".codex"));
+    let codex = fleet_base::var_or("CODEX_HOME", &c.under_home(".codex"));
     if !nonempty_file(&format!("{codex}/auth.json")) {
         v.push("sign in to codex: codex login (knowledge-engine runs it)".into());
     }
     let ansible = set("FLEET_TOOLS_ANSIBLE", "ansible-playbook");
-    if crate::which(&ansible).is_none() {
+    if fleet_base::which(&ansible).is_none() {
         v.push("ansible-playbook is not installed: lfs-store runs home-config's play with it, from the workstation's LFS store".into());
     }
-    let age = crate::var_or(
+    let age = fleet_base::var_or(
         "SOPS_AGE_KEY_FILE",
         &c.under_home(".config/sops/age/keys.txt"),
     );
@@ -999,7 +1000,7 @@ pub(crate) fn tools_needs(c: &Ctx) -> Vec<String> {
 
 /// The non-blank, non-comment lines of the file a setting names (default under the agent config).
 fn listed(c: &Ctx, var: &str, file: &str) -> Vec<String> {
-    std::fs::read_to_string(crate::var_or(var, &c.config(file)))
+    std::fs::read_to_string(fleet_base::var_or(var, &c.config(file)))
         .map(|t| {
             t.lines()
                 .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
@@ -1011,7 +1012,7 @@ fn listed(c: &Ctx, var: &str, file: &str) -> Vec<String> {
 
 /// One line per kubeconfig context the tools lanes call that this kubeconfig lacks.
 fn context_needs(c: &Ctx) -> Vec<String> {
-    let kube = crate::var_or("KUBECONFIG", &c.under_home(".kube/config"));
+    let kube = fleet_base::var_or("KUBECONFIG", &c.under_home(".kube/config"));
     let have = go(
         &["kubectl", "config", "get-contexts", "-o", "name"],
         0,
@@ -1037,11 +1038,12 @@ fn context_needs(c: &Ctx) -> Vec<String> {
 /// One line per mount a `lease: tools` watch reads that is not mounted here.
 fn mount_needs(c: &Ctx) -> Vec<String> {
     let mounts = listed(c, "FLEET_TOOLS_MOUNTS_FILE", "fleet/tools-mounts");
-    let mounts_file = crate::var_or("FLEET_TOOLS_MOUNTS_FILE", &c.config("fleet/tools-mounts"));
+    let mounts_file =
+        fleet_base::var_or("FLEET_TOOLS_MOUNTS_FILE", &c.config("fleet/tools-mounts"));
     if mounts.is_empty() {
         return Vec::new();
     }
-    if crate::which("findmnt").is_none() {
+    if fleet_base::which("findmnt").is_none() {
         return vec![format!(
             "findmnt is not installed, so the tools mounts in {mounts_file} cannot be checked"
         )];

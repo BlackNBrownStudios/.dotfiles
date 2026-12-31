@@ -94,7 +94,13 @@ fn walk(dir: PathBuf, ext: &str, all: &mut Vec<PathBuf>) {
 /// [`code_sum`] of the checkout whose `.local` is LOCAL.
 fn sum_of(local: &std::path::Path) -> String {
     let mut files = Vec::new();
-    for krate in ["fleet", "fleet-base", "agent-core", "project-map"] {
+    for krate in [
+        "fleet",
+        "fleet-base",
+        "fleet-store",
+        "agent-core",
+        "project-map",
+    ] {
         walk(local.join("src").join(krate).join("src"), "rs", &mut files);
     }
     walk(local.join("lib"), "sh", &mut files);
@@ -110,7 +116,7 @@ fn sum_of(local: &std::path::Path) -> String {
 /// gone. One with no pid file is a run still making its own.
 pub(super) fn scratch() -> Option<String> {
     use std::os::unix::fs::DirBuilderExt;
-    let tmp = crate::var_or("TMPDIR", "/tmp");
+    let tmp = fleet_base::var_or("TMPDIR", "/tmp");
     let me = std::process::id();
     let made = (0..100u32).find_map(|n| {
         let seed = format!("{me} {n} {}", fleet_base::clock::now_f64());
@@ -196,7 +202,7 @@ fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
         }
     }
     // Every run, so a clone cut short before this line gets its cone on the re-run.
-    let cone = crate::var_or("AGENT_LAND_CONE", CONE);
+    let cone = fleet_base::var_or("AGENT_LAND_CONE", CONE);
     let set: Vec<&str> = ["-C", dir, "sparse-checkout", "set"]
         .into_iter()
         .chain(cone.split_whitespace())
@@ -259,11 +265,11 @@ impl Land {
     /// branch: its merge proof needs no head.
     pub(super) fn clone(&mut self, why: &str) -> Gate {
         let (repo, pr) = (self.c.repo.clone(), self.c.pr.clone());
-        let cache = crate::var_or(
+        let cache = fleet_base::var_or(
             "XDG_CACHE_HOME",
             &format!("{}/.cache", fleet_base::var("HOME")),
         );
-        let root = crate::var_or("AGENT_LAND_CLONES", &format!("{cache}/agent-land/clones"));
+        let root = fleet_base::var_or("AGENT_LAND_CLONES", &format!("{cache}/agent-land/clones"));
         let dir = format!("{root}/{}-{pr}", repo.replace('/', "--"));
         self.clone_dir = dir.clone();
         self.c.clone = true;
@@ -340,7 +346,7 @@ impl Land {
         }
         let name = self.c.repo.rsplit('/').next().unwrap_or("");
         let name = name.strip_prefix('.').unwrap_or(name).replace('.', "_");
-        let root = crate::var_or(
+        let root = fleet_base::var_or(
             "WT_ROOT",
             &format!("{}/.worktrees", fleet_base::var("HOME")),
         );
@@ -448,7 +454,7 @@ impl Land {
 
     /// A fresh agent-land with ARGS (a refusal, exit 2, passes through unless MERGED), marked so it never restarts itself; its exit is this run's.
     fn fresh_run(&mut self, args: Vec<String>, merged: bool) -> Gate {
-        let rc = fleet_base::status(&mut self.fresh_cmd(args)).map_or(2, crate::rc_of);
+        let rc = fleet_base::status(&mut self.fresh_cmd(args)).map_or(2, fleet_base::rc_of);
         fleet_base::signals::stop_if_caught();
         if rc == 0 {
             self.clone_reap(); // one the fresh run shared, if it left it
@@ -519,6 +525,10 @@ mod tests {
         write(&local.join("src/fleet-base/src/moved.rs"), "// moved\n");
         let after = sum();
         assert_ne!(before, after);
+        // ar-10969: so are fleet-store's (the queue and plans).
+        write(&local.join("src/fleet-store/src/moved.rs"), "// moved\n");
+        let (base_moved, after) = (after, sum());
+        assert_ne!(base_moved, after);
         // NEGATIVE CONTROL: a crate agent-land does not build from leaves the sum alone
         write(&local.join("src/hub-tui/src/moved.rs"), "// moved\n");
         assert_eq!(sum(), after);

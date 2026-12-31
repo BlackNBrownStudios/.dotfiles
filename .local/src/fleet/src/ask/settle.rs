@@ -7,9 +7,9 @@ use super::due::Out;
 use super::reply::{agrees, not_an_answer, picked_option};
 use super::sys::Env;
 use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
-use crate::store::set::{self, locked, pair};
-use crate::store::text::oneline;
 use agent_core::asks::{files, named_options, Ask, Scope};
+use fleet_store::store::set::{self, locked, pair};
+use fleet_store::store::text::oneline;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,7 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
         }
     }
     let full = oneline(&raw);
-    let text = crate::store::text::cut(&full, 200);
+    let text = fleet_store::store::text::cut(&full, 200);
     let line = format!("claude_session: {owner}");
     let mine: Vec<PathBuf> = files(&env.root, Scope::All)
         .into_iter()
@@ -148,7 +148,7 @@ fn unsettled(
     sessions: usize,
 ) -> Option<String> {
     let (id, opts) = (ask.get("id"), ask.get("options"));
-    let q = crate::store::text::cut(ask.get("question"), 120);
+    let q = fleet_store::store::text::cut(ask.get("question"), 120);
     if sessions > 1 {
         // A shared blocker ask: other sessions still wait on it, so the reply only takes this one off.
         if let Err(e) = detach(env, f, owner) {

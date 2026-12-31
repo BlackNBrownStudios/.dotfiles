@@ -60,7 +60,7 @@ pub fn ask_unheld(items: &[Value], asks: &str) -> R<Option<String>> {
         for (k, _) in pending.iter().filter(|(_, t)| *t == slug) {
             let held = tags
                 .split(' ')
-                .any(|t| crate::queue::gatetag::ask_id(t).as_deref() == Some(*k));
+                .any(|t| fleet_store::queue::gatetag::ask_id(t).as_deref() == Some(*k));
             if !held {
                 hits.push(format!("{slug} (ask {k})"));
             }

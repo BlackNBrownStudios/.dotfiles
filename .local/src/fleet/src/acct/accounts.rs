@@ -1,8 +1,8 @@
 //! The accounts file as agent-core's account.rs reads it, and the paths a launch verb works from:
 //! the environment, resolved once.
 
-use crate::env_set;
 use agent_core::account::{self, norm_dir};
+use fleet_base::env_set;
 use std::path::{Path, PathBuf};
 
 /// Where a launch verb reads and writes, from the environment and the checkout this binary is in.

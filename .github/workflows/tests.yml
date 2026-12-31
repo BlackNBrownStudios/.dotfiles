@@ -1237,7 +1237,7 @@ jobs:
   # of merge_group run 50210060048 ran out its 10-minute guard with every test ok. The binary has a
   # cache of its own, keyed on the sources it is built from (the notes-bin action, which fail-before
   # runs too, holds the one copy of the key; ci_notes.bats checks its crate list and ci_bin_keys.bats
-  # its embedded files): a run whose notes-cli, agent-core, fleet, fleet-base and project-map match an earlier one's
+  # its embedded files): a run whose notes-cli, agent-core, fleet, fleet-base, fleet-store and project-map match an earlier one's
   # restores that one file and skips the shared restore and the build. Every run that built it saves it,
   # since the parts read that copy: a pull request's under a key of its own run, so no later run takes a
   # binary an unreviewed tree built, a merge queue run's under the shared key, as the fronts are. The shared cargo key stays the rust job's.

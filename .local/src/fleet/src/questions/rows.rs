@@ -314,7 +314,7 @@ fn window_suffix(t: &str) -> Option<&str> {
 
 /// Every row's context read once: this tmux session, the live sessions, the titles.
 pub fn ctx(list: &str) -> Ctx {
-    let here = if crate::env_set("TMUX").is_some() {
+    let here = if fleet_base::env_set("TMUX").is_some() {
         let mut cmd = Command::new("tmux");
         cmd.args(["display-message", "-p", "#{session_name}"])
             .stderr(Stdio::null());

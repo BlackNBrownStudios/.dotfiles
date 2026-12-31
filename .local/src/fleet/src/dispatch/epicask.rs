@@ -13,11 +13,11 @@ use super::key_text;
 use super::op::{item, text_out, Ops};
 use super::stuck::ask_post;
 use super::sys::{self, TOOL};
-use crate::queue::asktool::Post;
-use crate::queue::story::project_board;
 use agent_core::asks::{files, root, Ask, Scope};
 use fleet_base::call::{need, say, Call};
 use fleet_base::json::Value;
+use fleet_store::queue::asktool::Post;
+use fleet_store::queue::story::project_board;
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[("epic-spent-ask", FLAGS, 0, op)];

@@ -19,9 +19,9 @@ use super::sys;
 use super::{active, ledgers, snap, verbs};
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::queue::itemevent::chain_event;
 use fleet_base::call::{need, say, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::queue::itemevent::chain_event;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -585,7 +585,7 @@ impl Fill {
         let (mut round, mut promoted) = (0, 0);
         while round < self.rounds {
             round += 1;
-            let seen = crate::mtime(&self.wake_file);
+            let seen = fleet_base::mtime(&self.wake_file);
             (
                 self.judge_rc,
                 self.filled,
@@ -609,7 +609,7 @@ impl Fill {
                 outcome("NOOP", &format!("promote: {}", self.held));
                 return 0;
             }
-            if crate::mtime(&self.wake_file) == seen {
+            if fleet_base::mtime(&self.wake_file) == seen {
                 break;
             }
         }
@@ -686,8 +686,14 @@ fn judge_failed(why: &str) -> String {
 /// The fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand (no AGENTCTL_NAME) it publishes nothing.
 fn outcome(verdict: &str, words: &str) {
     say(sys::TOOL, &format!("fill --wake: {words}"));
-    if let Some(name) = crate::env_set("AGENTCTL_NAME") {
-        crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
+    if let Some(name) = fleet_base::env_set("AGENTCTL_NAME") {
+        fleet_store::proof::outcome(
+            &fleet_store::proof::Env::from_env(),
+            &name,
+            verdict,
+            words,
+            &[],
+        );
     }
 }
 

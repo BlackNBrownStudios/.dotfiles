@@ -11,9 +11,9 @@ use super::route::{add_reopen, reopen_sessions};
 use super::sys::{self, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
 use crate::dispatch::resume::Resume;
-use crate::store::set;
 use agent_core::asks::Ask;
 use agent_core::tmux;
+use fleet_store::store::set;
 use std::path::Path;
 
 /// The last line a failed child printed, stderr first: the one that says why.

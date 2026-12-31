@@ -225,10 +225,10 @@ fn reaches(file: &str, body: &str, paths: &str) -> bool {
     let word = |n: &str| {
         let (b, n) = (body.as_bytes(), n.as_bytes());
         let mut from = 0;
-        while let Some(at) = crate::text::find(&b[from..], n) {
+        while let Some(at) = fleet_base::text::find(&b[from..], n) {
             let (s, e) = (from + at, from + at + n.len());
             let edge = |i: Option<&u8>| {
-                i.is_none_or(|&c| !crate::text::ident(c) && c != b'-' && c != b'.')
+                i.is_none_or(|&c| !fleet_base::text::ident(c) && c != b'-' && c != b'.')
             };
             if edge(s.checked_sub(1).and_then(|i| b.get(i))) && edge(b.get(e)) {
                 return true;

@@ -3,9 +3,9 @@
 //! the report line. upsert_run.rs does the writes.
 
 use super::WRITER;
-use crate::board_keys::{key_cause, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::board_keys::{key_cause, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 
 /// One open row of a board as board-keys.sh's board_key_rows reads it: the text lowercased with its
 /// leading #tags cut, the raw line, and the cause and origin of its marker (both empty unless it

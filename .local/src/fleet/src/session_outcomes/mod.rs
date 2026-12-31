@@ -50,10 +50,10 @@ mod run;
 mod workers;
 
 use crate::dispatch::{ladder, sys};
-use crate::front::Verb;
 use crate::outcome_rows::{self, account_dir, NAME};
 use fleet_base::call;
 use fleet_base::json::Value;
+use fleet_base::Verb;
 
 pub const TOOL: &str = "agentctl-session-outcomes";
 
@@ -104,17 +104,17 @@ fn print(rows: &[Value]) {
 
 /// The harness map; `SO_HARNESSES` names another file.
 fn harness_map() -> Value {
-    ladder::harness_map(&crate::env_set("SO_HARNESSES").unwrap_or_else(sys::harnesses))
+    ladder::harness_map(&fleet_base::env_set("SO_HARNESSES").unwrap_or_else(sys::harnesses))
 }
 
 /// The queue's CLI; `SO_QUEUE` names another.
 fn queue() -> String {
-    crate::env_set("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
+    fleet_base::env_set("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
 }
 
 /// `SO_CURL` names another.
 fn curl() -> String {
-    crate::env_set("SO_CURL").unwrap_or_else(|| "curl".into())
+    fleet_base::env_set("SO_CURL").unwrap_or_else(|| "curl".into())
 }
 
 /// Whether `[--all]` was given; none, said on stderr, for any other word.

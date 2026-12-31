@@ -15,12 +15,12 @@
 use super::holding::{closed_prs, pending_asks, Marks};
 use super::op::{lines, Ops};
 use super::sys;
-use crate::queue::order::{starts_before, Age};
-use crate::queue::{add::queue_dir, lists, owners};
 use fleet_base::call::{need, say, Call};
 use fleet_base::clock;
 use fleet_base::ere::{word_char, Ere};
 use fleet_base::json::{self, Value};
+use fleet_store::queue::order::{starts_before, Age};
+use fleet_store::queue::{add::queue_dir, lists, owners};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -427,7 +427,7 @@ pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
     let marks = Marks::load(&dir);
     let lists = Lists(Path::new(&super::worker::state_dir()).join("lock-files"));
     let root = agent_core::session::home().join(".worktrees");
-    let me = crate::hosts::this_host();
+    let me = fleet_store::hosts::this_host();
     // The PR store is read only while a parked partial still waits on a PR: about 0.2 s beside
     // agent-queue list's 0.5 s (2026-12-16).
     let waits = active

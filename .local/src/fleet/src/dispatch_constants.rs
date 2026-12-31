@@ -112,8 +112,8 @@ pub const SETTINGS: &[(&str, &str)] = &[
 
 /// The setting `name` in force: the environment's value, else its default.
 pub fn setting(name: &str) -> String {
-    crate::env_set(name).unwrap_or_else(|| {
-        crate::table_default(SETTINGS, name)
+    fleet_base::env_set(name).unwrap_or_else(|| {
+        fleet_base::table_default(SETTINGS, name)
             .unwrap_or_default()
             .to_string()
     })
@@ -209,11 +209,11 @@ mod tests {
         assert_eq!(output(Some("DISPATCH_FORGE_BOT")).unwrap(), "bot-x");
         drop(s);
         assert_eq!(
-            crate::table_default(SETTINGS, "DISPATCH_CLUSTER_PROJECTS"),
+            fleet_base::table_default(SETTINGS, "DISPATCH_CLUSTER_PROJECTS"),
             Some("home-config")
         );
         assert_eq!(
-            crate::table_default(SETTINGS, "DISPATCH_NOT_A_SETTING"),
+            fleet_base::table_default(SETTINGS, "DISPATCH_NOT_A_SETTING"),
             None
         );
         assert!(SETTINGS
@@ -227,7 +227,7 @@ mod tests {
         let lib = include_str!("../../../lib/cpu-temp.sh");
         let line = format!(
             ": \"${{FLEET_CRIT_TCTL:={}}}\"",
-            crate::table_default(SETTINGS, "FLEET_CRIT_TCTL").unwrap()
+            fleet_base::table_default(SETTINGS, "FLEET_CRIT_TCTL").unwrap()
         );
         assert!(
             lib.lines().any(|l| l.trim() == line),

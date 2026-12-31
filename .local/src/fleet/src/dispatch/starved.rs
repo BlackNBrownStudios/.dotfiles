@@ -354,13 +354,14 @@ struct Side {
 
 /// The human's urgent items, fresh asks and approved plan phases queued before `cut`, one line each.
 fn human_waiting(f: &Facts, queued: &[Value], cut: i64) -> String {
-    let mine: Vec<&Value> = human_urgent(queued, f.now, f.fresh_h, "", crate::plans::superseded)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|i| {
-            i.at("t") != &Value::Null && json::cmp(i.at("t"), &Value::Num(cut as f64)).is_lt()
-        })
-        .collect();
+    let mine: Vec<&Value> =
+        human_urgent(queued, f.now, f.fresh_h, "", fleet_store::plans::superseded)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| {
+                i.at("t") != &Value::Null && json::cmp(i.at("t"), &Value::Num(cut as f64)).is_lt()
+            })
+            .collect();
     let human: Vec<String> = mine
         .iter()
         .map(|i| {
@@ -735,13 +736,13 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let now = clock::now();
     let min: i64 = fleet_base::call::whole(c, "--min")?;
     let frame = c.stdin_text()?;
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     let proof = env.dir("fleet-dispatch");
     let picks = || picks_json(&frame);
     let unjudged = || unjudged_json(&frame);
     let kept_of = |name: &str, m: i64| kept(Path::new(&var(name)), m);
     let cut = now - min * 60;
-    let held = crate::proof::held(&env, "fleet-dispatch");
+    let held = fleet_store::proof::held(&env, "fleet-dispatch");
     let dry = dry_lines(cut);
     let queue = read(need(c, "--queue-file")?);
     let checkout = checkout_here(&queue, cut);

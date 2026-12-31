@@ -2,8 +2,8 @@
 //! machine (a fleet worker's over fleet-host-run, the one ssh path).
 
 use super::Ctx;
-use crate::env_set;
-use crate::kept::{Call, Ran};
+use fleet_base::env_set;
+use fleet_base::kept::{Call, Ran};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -32,7 +32,7 @@ pub fn run(mut c: Command) -> Out {
     c.stdin(Stdio::null()).stderr(Stdio::null());
     match fleet_base::output(&mut c) {
         Ok(o) => Out {
-            rc: crate::rc_of(o.status),
+            rc: fleet_base::rc_of(o.status),
             out: text(&o.stdout),
         },
         Err(_) => Out {
@@ -47,7 +47,7 @@ pub fn run_err(mut c: Command) -> Out {
     c.stdin(Stdio::null()).stdout(Stdio::null());
     match fleet_base::output(&mut c) {
         Ok(o) => Out {
-            rc: crate::rc_of(o.status),
+            rc: fleet_base::rc_of(o.status),
             out: text(&o.stderr),
         },
         Err(_) => Out {
@@ -80,7 +80,7 @@ pub fn run_both(mut c: Command) -> Out {
     let _ = rd.read_to_end(&mut buf);
     match child.wait() {
         Ok(s) => Out {
-            rc: crate::rc_of(s),
+            rc: fleet_base::rc_of(s),
             out: text(&buf),
         },
         Err(_) => fail(),
@@ -109,7 +109,7 @@ pub fn quiet(mut c: Command) -> i32 {
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    fleet_base::status(&mut c).map_or(127, crate::rc_of)
+    fleet_base::status(&mut c).map_or(127, fleet_base::rc_of)
 }
 
 /// `-` for this machine, else the worker the row's target names (`<host>@<server>/...`).

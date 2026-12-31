@@ -9,9 +9,9 @@ use super::promote::{to_agent_lane, Rules};
 use super::rowfacts::{sig, t3_skips, Holds};
 use super::walkload::row_kinds;
 use super::{covered, feed, sys, verbs, walk};
-use crate::dispatch_conf::Conf;
 use fleet_base::call::say;
 use fleet_base::json::{self, field, Value};
+use fleet_store::dispatch_conf::Conf;
 use std::collections::HashSet;
 
 pub(super) const OPS: &Ops = &[("take-approved", &[], 0, |c| {
@@ -105,7 +105,7 @@ fn capability<'a>(
 /// project before dev or off. On 2026-12-03 nine rows of one app the human answered take-all on 12-01 still sat on
 /// their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 fn take(gates: &Gates) {
-    if crate::env_set("GATES_FAILED").is_some() || verbs::held("promote") {
+    if fleet_base::env_set("GATES_FAILED").is_some() || verbs::held("promote") {
         return;
     }
     let Some(board) = feed::feed_text().and_then(|t| json::parse(&t)) else {

@@ -6,9 +6,9 @@
 use super::io::{self, Cache, Temp};
 use super::{conf, reads};
 use crate::bench::{sources, sources_read};
-use crate::front::Verb;
-use crate::queue::requests::last_rundown;
 use fleet_base::clock;
+use fleet_base::Verb;
+use fleet_store::queue::requests::last_rundown;
 use std::path::PathBuf;
 
 /// The verbs the front runs itself: every other verb is the bash entry's.
@@ -94,7 +94,7 @@ fn since_default(now: i64) -> Result<i64, i32> {
         io::say(&e);
         2
     })?;
-    Ok(last_rundown(&dir).unwrap_or(now - crate::queue::requests::WINDOW_H * 3600))
+    Ok(last_rundown(&dir).unwrap_or(now - fleet_store::queue::requests::WINDOW_H * 3600))
 }
 
 /// `fleet-bench requests [--json] [--since T]`: the human's requests, from the queue, the fleet state

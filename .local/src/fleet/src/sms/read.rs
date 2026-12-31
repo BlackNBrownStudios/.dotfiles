@@ -37,7 +37,7 @@ impl Reach {
     pub fn new(host: &str, phones: &[Phone]) -> Reach {
         let attached = if host == "local" {
             phones.iter().map(|p| p.serial.clone()).collect()
-        } else if crate::which("adb").is_some() {
+        } else if fleet_base::which("adb").is_some() {
             let (_, out) = fleet_base::code_and_out(Command::new("adb").arg("devices"));
             out.lines()
                 .skip(1)
@@ -66,8 +66,8 @@ impl Reach {
             let mut c = Command::new("ssh");
             let remote = format!(
                 "adb -s {} shell {}",
-                crate::quoted(serial),
-                crate::quoted(cmd)
+                fleet_base::quoted(serial),
+                fleet_base::quoted(cmd)
             );
             c.args([
                 "-T",

@@ -249,7 +249,7 @@ fn states(register: &[Value]) -> Result<Vec<Value>, String> {
 /// neither a test, hook or ci that resolves nor an explicit `review`: a lesson no check can hold says so in
 /// writing. No lessons dir or CLI is no problem.
 fn lesson_problems() -> Vec<String> {
-    let dir = match crate::env_set("RULES_LESSONS_DIR") {
+    let dir = match fleet_base::env_set("RULES_LESSONS_DIR") {
         Some(d) => d,
         None => match agent_core::store::dir("lessons") {
             Ok(d) => d.display().to_string(),
@@ -259,7 +259,8 @@ fn lesson_problems() -> Vec<String> {
             ],
         },
     };
-    let cli = crate::env_set("RULES_LESSONS_CMD").unwrap_or_else(|| super::review::tool("lessons"));
+    let cli =
+        fleet_base::env_set("RULES_LESSONS_CMD").unwrap_or_else(|| super::review::tool("lessons"));
     if !Path::new(&dir).is_dir() || !Path::new(&cli).is_file() {
         return Vec::new();
     }

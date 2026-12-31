@@ -44,14 +44,14 @@ impl Cfg {
             .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
             .unwrap_or(1);
         Cfg {
-            name: crate::var_or("FLEET_AGENT_NAME", TOOL),
-            image: crate::var_or("FLEET_AGENT_IMAGE", IMAGE),
-            port: crate::var_or("FLEET_AGENT_PORT", PORT),
+            name: fleet_base::var_or("FLEET_AGENT_NAME", TOOL),
+            image: fleet_base::var_or("FLEET_AGENT_IMAGE", IMAGE),
+            port: fleet_base::var_or("FLEET_AGENT_PORT", PORT),
             cores,
-            cpus: crate::env_set("FLEET_AGENT_CPUS")
+            cpus: fleet_base::env_set("FLEET_AGENT_CPUS")
                 .unwrap_or_else(|| default_cpus(cores).to_string()),
-            mem: crate::env_set("FLEET_AGENT_MEM").unwrap_or_else(default_mem),
-            keys: crate::env_set("FLEET_AGENT_KEYS").unwrap_or_else(|| {
+            mem: fleet_base::env_set("FLEET_AGENT_MEM").unwrap_or_else(default_mem),
+            keys: fleet_base::env_set("FLEET_AGENT_KEYS").unwrap_or_else(|| {
                 agent_core::session::home()
                     .join(".ssh/authorized_keys")
                     .display()
@@ -92,7 +92,7 @@ fn docker(args: &[&str]) -> Command {
 /// A docker call's exit, its output dropped.
 fn quiet(args: &[&str]) -> i32 {
     fleet_base::status(docker(args).stdout(Stdio::null()).stderr(Stdio::null()))
-        .map(crate::rc_of)
+        .map(fleet_base::rc_of)
         .unwrap_or(127)
 }
 
@@ -191,7 +191,7 @@ fn create(c: &Cfg, cpus: i64, spec: &str) -> i32 {
     // systemd is the image's PID 1: it needs its own /run and a writable cgroup tree to put each unit in. The tree
     // is the host's (cgroupns host), so a root process in the container could move host cgroups; the container is
     // already trusted with sudo and every login it holds.
-    let host = crate::hosts::host_name();
+    let host = fleet_store::hosts::host_name();
     let label = format!("{SPEC_LABEL}={spec}");
     let ports = format!("{}:22", c.port);
     let cpuset = format!("0-{}", cpus - 1);
@@ -210,7 +210,7 @@ fn create(c: &Cfg, cpus: i64, spec: &str) -> i32 {
         &c.image,
     ];
     let rc = fleet_base::status(docker(&args).stdout(Stdio::null()))
-        .map(crate::rc_of)
+        .map(fleet_base::rc_of)
         .unwrap_or(127);
     if rc != 0 {
         return rc;

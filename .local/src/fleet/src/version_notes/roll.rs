@@ -13,9 +13,9 @@
 
 use crate::release_state::facts::quiet;
 use crate::release_state::{scope, tags, version};
-use crate::text::records;
 use agent_core::names::basename;
 use fleet_base::ere::{glob, Ere};
+use fleet_base::text::records;
 use project_map::Registry;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -211,10 +211,10 @@ impl Roll<'_> {
         let Some(frozen) = froze(&out) else {
             return 0;
         };
-        if crate::which("agent-usage").is_some() {
+        if fleet_base::which("agent-usage").is_some() {
             self.changelog(&reg, &frozen);
         }
-        if crate::which("notes-version-summary").is_some() {
+        if fleet_base::which("notes-version-summary").is_some() {
             self.summarize(&frozen);
         }
         0

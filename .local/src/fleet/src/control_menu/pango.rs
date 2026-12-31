@@ -3,7 +3,7 @@
 //! open. NO_COLOR strips every code.
 
 pub fn ansi(s: &str) -> String {
-    render(s, crate::env_set("NO_COLOR").is_none())
+    render(s, fleet_base::env_set("NO_COLOR").is_none())
 }
 
 pub(super) fn render(s: &str, colour: bool) -> String {

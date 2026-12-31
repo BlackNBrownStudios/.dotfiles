@@ -26,9 +26,9 @@ use super::sys::{
 use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch::key_text;
-use crate::dispatch_conf::{Conf, EX_CONFIG};
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
+use fleet_store::dispatch_conf::{Conf, EX_CONFIG};
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
 /// and the watches it rechecks.
@@ -129,7 +129,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
         .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
         .map_err(conf)?;
     let off = crate::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
-    let watches = crate::queue::redclose::adopt_watches().join(" ");
+    let watches = fleet_store::queue::redclose::adopt_watches().join(" ");
     ready("adopt-prs")?;
     let dry = match args {
         [] => false,
@@ -273,7 +273,7 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
         "adopt-prs: queued {slug} to {label} {class} PR {rf}"
     ));
     let key = row_key(&it);
-    crate::queue::itemevent::chain_event(
+    fleet_store::queue::itemevent::chain_event(
         "dispatch",
         "requeued",
         &project,

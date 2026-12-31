@@ -4,16 +4,16 @@
 use super::rank::{dup, pick, Pick};
 use super::rewrite::{archive, compact, dump, md_files, supersede, Archive, Compact};
 use super::{chains, cut, parse, Doc, SHOWN};
-use crate::text::say;
 use fleet_base::clock::today;
+use fleet_base::text::say;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::budget::awk_num;
-use crate::env_set as env;
 use agent_core::caller::base;
 use agent_core::digits;
+use fleet_base::env_set as env;
 
 /// The byte cap fat and compact read when LESSON_MAX_BYTES is unset.
 const MAX_BYTES: &str = "1500"; // mechanism: a rule, its why and one pointer fit in it

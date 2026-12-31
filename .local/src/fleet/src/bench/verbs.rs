@@ -10,9 +10,9 @@ use crate::bench_store::{
     bench_dir, findings::limits, is_response, now, respond, RESPONSE_ACTIONS,
 };
 pub(crate) use crate::bench_store::{findings::kpi_limits_at, stored};
-use crate::env_set;
-use crate::front::Verb;
+use fleet_base::env_set;
 use fleet_base::json::Value;
+use fleet_base::Verb;
 use std::path::Path;
 
 /// The verbs the front runs natively.

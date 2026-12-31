@@ -13,9 +13,9 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
-use crate::plans;
-use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
+use fleet_store::plans;
+use fleet_store::queue::planscan::realpath_m;
 
 /// The PR as the landing first reads it, the branch name last: it may hold a space.
 const PR_FIELDS: &str = "state,baseRefName,url,headRefOid,isCrossRepository,headRefName";
@@ -110,7 +110,7 @@ impl Land {
             c.scratch = place::scratch().ok_or_else(|| {
                 format!(
                     "no scratch dir in {}, so nothing was landed",
-                    crate::var_or("TMPDIR", "/tmp")
+                    fleet_base::var_or("TMPDIR", "/tmp")
                 )
             })?;
         }
@@ -462,7 +462,7 @@ impl Land {
     }
 
     /// One `pr-merge` op: the enqueue (or the direct merge) and the queue's wait, handed off at HANDOFF seconds.
-    fn merge_op(&mut self, since: &str, handoff: Option<&str>) -> crate::kept::Ran {
+    fn merge_op(&mut self, since: &str, handoff: Option<&str>) -> fleet_base::kept::Ran {
         let queue = self.queue_base();
         let (c, k) = (&self.c, &self.k);
         let (wait, poll, tries) = (

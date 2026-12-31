@@ -23,7 +23,7 @@ pub(super) fn continues(origin: Option<&str>, from: Option<&str>) -> bool {
 /// `day` (its done day dir), since a session files its follow-up as its item lands. A slug that names
 /// no item (a session id, a runner's name) is none.
 fn live_item(queue: &Path, slug: &str, day: &str) -> bool {
-    use fleet::queue::store;
+    use fleet_store::queue::store;
     !slug.is_empty()
         && !slug.contains('/')
         && (!store::active_copies(queue, slug).is_empty()

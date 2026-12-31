@@ -317,7 +317,7 @@ fn session_holds(doc: &[Value], cache: &Cache) -> Value {
                     .map(str::to_string)
                     .collect::<Vec<_>>()
             });
-        for res in tags.filter_map(|t| crate::queue::gatetag::hold_res(&t)) {
+        for res in tags.filter_map(|t| fleet_store::queue::gatetag::hold_res(&t)) {
             if held(&res, &slug) {
                 out.put(sid, Value::Str(res));
                 break;
@@ -476,7 +476,7 @@ fn bench_prom(st: &Store, t: i64, pl: &Value, cache: &Cache) -> Result<String, S
 /// but the default path every peer reads. A peer that does not answer keeps its last copy, whose as_of
 /// marks it stale; the pass names it and goes on.
 fn pipeline_push(snapshot: &Path) {
-    if !crate::hosts::lease_held() {
+    if !fleet_store::hosts::lease_held() {
         return;
     }
     let state = std::env::var("XDG_STATE_HOME")
@@ -489,8 +489,8 @@ fn pipeline_push(snapshot: &Path) {
     let Ok(text) = fs::read_to_string(snapshot) else {
         return;
     };
-    let peers = crate::hosts::peers(&crate::hosts::Cfg::from_env()).unwrap_or_default();
-    let roster = crate::hosts::roster_text();
+    let peers = fleet_store::hosts::peers(&fleet_store::hosts::Cfg::from_env()).unwrap_or_default();
+    let roster = fleet_store::hosts::roster_text();
     let failed: Vec<String> = std::thread::scope(|s| {
         let pushes: Vec<_> = peers
             .iter()
@@ -689,7 +689,7 @@ fn report(st: &Store) -> Result<String, String> {
         out.extend(score_lines(&scores)?.into_iter().map(|l| l + "\n"));
     }
     out.push('\n');
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     for r in ["fleet-bench", "fleet-review", "briefing"] {
         let last = fs::read_to_string(env.dir(r).join("last-outcome"));
         let last = last.map_or_else(

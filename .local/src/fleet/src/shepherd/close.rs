@@ -22,8 +22,8 @@ use super::rows::{self, clean, Doc};
 use super::screen::{idle_prompt, working_footer};
 use super::sys::{self, now};
 use super::Ctx;
-use crate::kept::Call;
 use fleet_base::json::Value;
+use fleet_base::kept::Call;
 use std::path::Path;
 
 /// The closes the shepherd types, each a mode the wind-down skill names (typed_prefixes.bats).
@@ -70,7 +70,9 @@ fn item_rows(doc: &Doc, idle_close_min: i64) -> Vec<[String; 3]> {
 /// `agent-queue move <slug> ...`, its start left to the queue.
 fn item_move(slug: &str, argv: &[&str]) -> Call {
     let args = [&["move", slug], argv].concat();
-    crate::queue::TOOL.call(&args).env("AGENT_QUEUE_START", "0")
+    fleet_store::queue::TOOL
+        .call(&args)
+        .env("AGENT_QUEUE_START", "0")
 }
 
 /// Why a done move refused (exit 6 or 7) leaves the item to another closer.

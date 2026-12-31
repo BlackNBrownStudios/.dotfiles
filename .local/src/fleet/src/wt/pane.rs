@@ -17,7 +17,7 @@ const CMD_FILE_STALE: Duration = Duration::from_secs(24 * 60 * 60);
 /// stays there. None when `WT_SERVER` is already set (an explicit --server wins), or the world is the
 /// one this run is on.
 pub fn agent_world(session: &str) -> Option<String> {
-    if crate::env_set("WT_SERVER").is_some() {
+    if fleet_base::env_set("WT_SERVER").is_some() {
         return None;
     }
     let world = if session.is_empty() {
@@ -32,8 +32,8 @@ pub fn agent_world(session: &str) -> Option<String> {
 /// Go to `session`. `switch-client` cannot cross servers, so a client inside tmux on another server
 /// than `WT_SERVER` goes through `tmx`, which owns the hop.
 pub fn focus(session: &str) -> i32 {
-    let server = crate::env_set("WT_SERVER");
-    let in_tmux = crate::env_set("TMUX").is_some();
+    let server = fleet_base::env_set("WT_SERVER");
+    let in_tmux = fleet_base::env_set("TMUX").is_some();
     if in_tmux
         && server
             .as_ref()
@@ -42,7 +42,7 @@ pub fn focus(session: &str) -> i32 {
         return crate::tmx::land::goto(&server.unwrap_or_default(), session);
     }
     let verb = if in_tmux { "switch-client" } else { "attach" };
-    fleet_base::status(state::tmux(None).args([verb, "-t", session])).map_or(1, crate::rc_of)
+    fleet_base::status(state::tmux(None).args([verb, "-t", session])).map_or(1, fleet_base::rc_of)
 }
 
 /// Stage `cmd` in a file only this user can read and return `(run, file)`: the short command a new pane
@@ -95,7 +95,7 @@ pub fn run_file(file: &str) -> i32 {
         return 1;
     };
     let _ = std::fs::remove_file(file);
-    let shell = crate::env_set("SHELL").unwrap_or_else(|| "/bin/sh".into());
+    let shell = fleet_base::env_set("SHELL").unwrap_or_else(|| "/bin/sh".into());
     eprintln!(
         "agent-core wt run: {}",
         std::process::Command::new(shell).args(["-c", &cmd]).exec()

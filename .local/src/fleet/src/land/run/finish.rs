@@ -15,7 +15,7 @@ use crate::dispatch::validate::validate_slug;
 use crate::land::gate::ctx::run;
 use crate::land::gate::{fail, item, ledger};
 use crate::land::plumb::lastline;
-use crate::queue::itemevent::chain_event;
+use fleet_store::queue::itemevent::chain_event;
 
 /// `schedules-sync sync-prs` for a repo the PR store does not list.
 const UNLISTED: i32 = 3; // mechanism: its exit contract
@@ -152,7 +152,7 @@ impl Land {
     /// the background, as builds hold the pass lock for minutes. It says nothing for any other repo. The detached pass
     /// outlives this run, so it is handed the clone a cut tree came from, never the tree.
     fn go_live(&self) {
-        let tool = crate::var_or(
+        let tool = fleet_base::var_or(
             "DOTFILES_AUTOPULL",
             &format!("{}/dotfiles-autopull", self.c.land_bin),
         );
@@ -174,10 +174,11 @@ impl Land {
             &store_host(&PathBuf::from(map)),
             &Hosts::from_env(),
         );
-        let (rc, out, err) = run(
-            Command::new(crate::var_or("SCHEDULES_SYNC", "schedules-sync"))
-                .args(["sync-prs", &key]),
-        );
+        let (rc, out, err) = run(Command::new(fleet_base::var_or(
+            "SCHEDULES_SYNC",
+            "schedules-sync",
+        ))
+        .args(["sync-prs", &key]));
         match rc {
             0 => ledger::listed(&key),
             UNLISTED => ledger::unlisted(&key),
@@ -487,9 +488,9 @@ impl Land {
             }
             _ => println!(
                 "plan: could not tick \"{phase}\" in {plan}: agent-queue plan-tick {} {} --phase {}",
-                crate::quoted(plan),
-                crate::quoted(&self.c.pr_ref),
-                crate::quoted(phase)
+                fleet_base::quoted(plan),
+                fleet_base::quoted(&self.c.pr_ref),
+                fleet_base::quoted(phase)
             ),
         }
     }

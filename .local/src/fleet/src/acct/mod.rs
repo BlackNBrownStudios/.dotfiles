@@ -26,4 +26,4 @@ pub mod token;
 pub mod usage;
 
 /// claude-acct, for a tool of this crate to call in its own process.
-pub const TOOL: crate::kept::Tool = crate::kept::Tool::new("claude-acct", cli::run);
+pub const TOOL: fleet_base::kept::Tool = fleet_base::kept::Tool::new("claude-acct", cli::run);

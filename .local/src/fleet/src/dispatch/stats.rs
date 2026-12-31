@@ -11,10 +11,10 @@
 use super::{hop, hosts, kick, locks, pace, pass_log, records, rowfacts, runnow, starve, status};
 use super::{sys, worker};
 use crate::dispatch_constants::{DISPATCH_ASK_FRESH_H, DISPATCH_FLAP_MOVES, DISPATCH_STARVED_MIN};
-use crate::queue::hub;
 use fleet_base::call::{emit, say, strs};
 use fleet_base::clock;
 use fleet_base::json::{self, count, Value};
+use fleet_store::queue::hub;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -275,9 +275,9 @@ fn stats(t: &Tuning) -> Result<Value, String> {
     let now = clock::now();
     let (queued, active) = (items("queued")?, items("active")?);
     let q = locks::read(&queued, &active, |_| None)?.kept;
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     let hr = headroom(&sys::dir()).unwrap_or(Value::Null);
-    let held = crate::proof::held(&env, sys::TOOL);
+    let held = fleet_store::proof::held(&env, sys::TOOL);
     let held = held.and_then(|h| h.split(' ').next()?.parse::<i64>().ok());
     let pass = std::fs::metadata(env.state_dir.join("fleet-dispatch/last-outcome"));
     // One read of the two days' chain record answers both the last run start and the hour's moves.

@@ -13,10 +13,10 @@ use super::key_text;
 use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::links_rules::open_rows;
 use fleet_base::call::say;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
+use fleet_store::links_rules::open_rows;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const OPS: &Ops = &[("follow-moved-gates", &[], usize::MAX, |c| {

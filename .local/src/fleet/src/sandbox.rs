@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agent_core::paths::state_dir;
 
-use crate::env_set;
+use fleet_base::env_set;
 use fleet_base::json::{self, Value};
 use fleet_base::var;
 
@@ -27,7 +27,7 @@ pub const ENV_KEEP: &str = "HOME USER LOGNAME SHELL PATH LANG LC_ALL TERM COLORT
 const CODEX_PERMS: &str = "agentctl-lane";
 
 /// The exit status of a refused run (EX_CONFIG).
-pub use crate::dispatch_conf::EX_CONFIG;
+pub use fleet_store::dispatch_conf::EX_CONFIG;
 
 /// The profile file of the sandbox `name`, whether or not it is there.
 pub fn file(name: &str) -> String {
@@ -592,7 +592,7 @@ fn which(name: &str, cwd: &Path) -> Option<PathBuf> {
         let p = cwd.join(name);
         return agent_core::paths::executable(&p).then_some(p);
     }
-    crate::which(name)
+    fleet_base::which(name)
 }
 
 pub fn on_path(name: &str) -> bool {
@@ -752,7 +752,7 @@ pub fn hold(cmd: &[String]) -> i32 {
     }
     let e = Command::new(program).args(args).exec();
     eprintln!("sandbox-hold: {program}: {e}");
-    crate::exec_rc(&e)
+    fleet_base::exec_rc(&e)
 }
 
 #[cfg(test)]

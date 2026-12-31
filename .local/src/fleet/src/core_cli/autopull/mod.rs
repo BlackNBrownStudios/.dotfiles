@@ -44,7 +44,7 @@ pub(crate) struct Ctx {
 impl Ctx {
     fn from_env() -> Result<Ctx, String> {
         let need = |k: &str| {
-            crate::env_set(k)
+            fleet_base::env_set(k)
                 .map(PathBuf::from)
                 .ok_or_else(|| format!("{k} is unset (dotfiles-autopull exports it)"))
         };
@@ -109,7 +109,7 @@ const REPORT_LINES: usize = 40; // mechanism: as the bash's log_report kept
 /// `timeout <secs> <prog> <args>`, or the call uncapped where there is no timeout (macOS): a guard on
 /// a hung step, never a budget.
 fn capped(secs: u64, prog: &str, args: &[&str]) -> Command {
-    if crate::which("timeout").is_some() {
+    if fleet_base::which("timeout").is_some() {
         let mut c = Command::new("timeout");
         c.arg(secs.to_string()).arg(prog).args(args);
         c
@@ -138,7 +138,7 @@ fn merged(cmd: &mut Command) -> (i32, String) {
     };
     let mut buf = Vec::new();
     let _ = r.read_to_end(&mut buf);
-    let rc = child.wait().map(crate::rc_of).unwrap_or(1);
+    let rc = child.wait().map(fleet_base::rc_of).unwrap_or(1);
     let out = String::from_utf8_lossy(&buf);
     (rc, out.trim_end_matches('\n').to_string())
 }
@@ -205,7 +205,7 @@ pub fn run(args: &[String]) -> i32 {
         [verb @ ("restart" | "relink")] => ctx().map_or_else(
             |rc| rc,
             |c| {
-                let input = crate::stdin();
+                let input = fleet_base::stdin();
                 if *verb == "restart" {
                     restart::run(&c, &input)
                 } else {

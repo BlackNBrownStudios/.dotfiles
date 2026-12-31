@@ -13,12 +13,12 @@ use super::rowstate::append;
 use super::{pass_log, sys};
 use crate::ask::sys::{run, Opt};
 use crate::calls::append_locked;
-use crate::hosts::lease_tool;
 use crate::stopped_line::held_short;
 use agent_core::files;
 use fleet_base::call::{need, say, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, text, Value};
+use fleet_store::hosts::lease_tool;
 use std::path::{Path, PathBuf};
 
 /// The lines `room.jsonl` keeps: 28 days of kick rounds and passes at up to 2000 a day.
@@ -53,7 +53,7 @@ pub(super) const OPS: &Ops = &[
 
 /// A file of the runner's own state, beside `activity.log`.
 fn state_file(name: &str) -> PathBuf {
-    let dir = crate::proof::Env::from_env().state_dir;
+    let dir = fleet_store::proof::Env::from_env().state_dir;
     dir.join("fleet-dispatch").join(name)
 }
 

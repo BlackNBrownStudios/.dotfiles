@@ -4,8 +4,8 @@
 //! handed.rs, held.rs), and a fleet worker's panel (`wp_git` in `.local/lib/fleet-worker-panel.sh`)
 //! asks `agent-core checkout` (core_cli/checkout.rs), the binary every worker builds.
 
-use crate::queue::planscan::realpath_m;
 use agent_core::cmd::stdout_of;
+use fleet_store::queue::planscan::realpath_m;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};

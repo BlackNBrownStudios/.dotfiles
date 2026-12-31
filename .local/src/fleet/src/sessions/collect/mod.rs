@@ -20,10 +20,10 @@ use super::health::Rules;
 use super::pass::Pass;
 use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
-use crate::queue;
 use crate::shepherd::marks::Ledger;
 use fleet_base::clock;
 use fleet_base::json::{self, truthy_text, Value};
+use fleet_store::queue;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -110,7 +110,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         qblind: src.qblind,
         now,
         home: &home,
-        host: crate::hosts::this_host(),
+        host: fleet_store::hosts::this_host(),
     };
     let built = prof.step("rows", Cpu::Process, || shards(&ctx, &src.panel, &prof))?;
     for r in built {
@@ -277,7 +277,7 @@ fn held_asks(v: &Value) -> Vec<String> {
         .as_str()
         .unwrap_or("")
         .split_whitespace()
-        .filter_map(crate::queue::gatetag::ask_id)
+        .filter_map(fleet_store::queue::gatetag::ask_id)
         .map(|id| format!("{id}\t{sessions}"))
         .collect()
 }
@@ -401,7 +401,7 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
             conf: cfg.conf,
             tops: cfg.tops,
             reg: project_map::cached(),
-            sentinel: crate::queue::redclose::sentinel_state(),
+            sentinel: fleet_store::queue::redclose::sentinel_state(),
         };
         let mut out = Vec::new();
         while let Some((i, line)) = next() {

@@ -9,8 +9,8 @@ use crate::ancestry::adds_only_merges;
 use crate::dispatch::validate::validate_slug;
 use crate::land::plumb::lastline;
 use crate::land::verdict::body_mark;
-use crate::queue::store::ACTIVE;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::store::ACTIVE;
 
 /// GitHub's limit on a status description, in characters.
 const DESC_MAX: usize = 140; // limit(fact): GitHub's commit status API

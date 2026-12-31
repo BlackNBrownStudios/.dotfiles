@@ -7,9 +7,9 @@ use agent_core::asks::{self, Ask, Scope};
 use super::post::{HOLDS_ONE, QUESTION_MAX};
 use crate::land::body::git;
 use crate::land::plumb::lastline;
-use crate::row_tags::human_approves;
-use crate::store::text::oneline;
 use fleet_base::json::Value;
+use fleet_store::row_tags::human_approves;
+use fleet_store::store::text::oneline;
 
 /// How much of a change the ask shows.
 const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
@@ -333,7 +333,9 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
 
 /// The queue item, Null when it cannot be read.
 fn shown_item(item: &str) -> Value {
-    let shown = crate::queue::TOOL.call(&["show", item, "--json"]).run();
+    let shown = fleet_store::queue::TOOL
+        .call(&["show", item, "--json"])
+        .run();
     fleet_base::json::parse(&shown.out).unwrap_or(Value::Null)
 }
 
@@ -344,7 +346,7 @@ fn held_prs(item: &Value) -> Vec<&str> {
 }
 
 /// What agent-queue printed, else the line saying why it failed.
-fn queue_said(r: crate::kept::Ran, verb: &str) -> Result<String, String> {
+fn queue_said(r: fleet_base::kept::Ran, verb: &str) -> Result<String, String> {
     if r.rc == 0 {
         Ok(r.out)
     } else {
@@ -374,9 +376,11 @@ fn hold(item: &str, of: &str) -> Result<(), String> {
     if item.is_empty() {
         return Ok(());
     }
-    let show = crate::queue::TOOL.call(&["show", item, "--json"]).run();
+    let show = fleet_store::queue::TOOL
+        .call(&["show", item, "--json"])
+        .run();
     let prs = held(queue_said(show, "show"), of)?;
-    let set = crate::queue::TOOL
+    let set = fleet_store::queue::TOOL
         .call(&["set", item, "pr_owner=human", &prs])
         .run();
     queue_said(set, "set").map(|_| ())
@@ -404,7 +408,7 @@ fn lift(item: &str, of: &str) {
     if !set.is_empty() {
         let mut words = vec!["set", item];
         words.extend(set.iter().map(String::as_str));
-        let _ = crate::queue::TOOL.call(&words).run();
+        let _ = fleet_store::queue::TOOL.call(&words).run();
     }
 }
 
@@ -546,7 +550,7 @@ mod tests {
 
     #[test]
     fn a_hold_adds_its_pr_and_a_failed_queue_read_or_set_is_an_error() {
-        let ran = |rc: i32, out: &str, err: &str| crate::kept::Ran {
+        let ran = |rc: i32, out: &str, err: &str| fleet_base::kept::Ran {
             rc,
             out: out.to_string(),
             err: err.to_string(),

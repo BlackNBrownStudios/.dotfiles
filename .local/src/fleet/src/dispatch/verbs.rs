@@ -8,11 +8,11 @@
 //! P270's (promote.rs).
 
 use super::reads;
-use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
-use crate::front::Verb;
-use crate::stage_hold::{hold_bin, stage_held, stage_line, stages};
 use fleet_base::call::say;
+use fleet_base::Verb;
+use fleet_store::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
+use fleet_store::stage_hold::{hold_bin, stage_held, stage_line, stages};
 use std::path::PathBuf;
 
 pub const VERBS: &[(&str, Verb)] = &[
@@ -205,7 +205,7 @@ fn item_tier(args: &[String]) -> i32 {
 
 /// What holds the whole dispatch, as `stopped` says it (`json`: its object); none while it runs.
 pub fn stopped_line(json: bool) -> Option<String> {
-    let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
+    let held = fleet_store::proof::held(&fleet_store::proof::Env::from_env(), "fleet-dispatch");
     crate::stopped_line::stopped(
         held.as_deref(),
         fleet_base::clock::now(),

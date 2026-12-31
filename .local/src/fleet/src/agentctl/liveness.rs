@@ -259,7 +259,7 @@ fn fail_handoff(env: &Env, name: &str, a: &Agent, now: i64, peek: bool) -> bool 
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     )
-    .map_or(127, crate::rc_of);
+    .map_or(127, fleet_base::rc_of);
     matches!(rc, 0 | 3 | 4) && std::fs::write(&posted, format!("{at}\n")).is_ok()
 }
 

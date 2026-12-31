@@ -13,12 +13,12 @@ use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
 use super::sys::{logline, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::hosts;
 use agent_core::files::replace;
 use agent_core::paths;
 use fleet_base::call::{say, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts;
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -76,7 +76,7 @@ pub fn verb(args: &[String]) -> i32 {
     // ran past it on the first read is skipped on the second.
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();
-    let given = crate::env_set("FLEET_SSH_WEDGED_DIR");
+    let given = fleet_base::env_set("FLEET_SSH_WEDGED_DIR");
     let own = if given.is_none() { wedged_dir() } else { None };
     let fleet = Fleet::read("record");
     let mut env = vec![
@@ -104,7 +104,7 @@ fn wedged_dir() -> Option<String> {
 }
 
 fn number(name: &str, default: i64) -> i64 {
-    crate::env_set(name)
+    fleet_base::env_set(name)
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
 }
@@ -303,7 +303,7 @@ fn planned_reboot() -> bool {
     else {
         return false;
     };
-    let boot = crate::env_set("FLEET_BOOT_TIME")
+    let boot = fleet_base::env_set("FLEET_BOOT_TIME")
         .and_then(|v| v.parse().ok())
         .or_else(|| {
             text(Path::new("/proc/stat"))
@@ -342,8 +342,9 @@ fn restore_tick() {
 
 /// This minute's /proc/stat sample, kept for CPU_SPAN_MAX seconds in a file of this machine's.
 fn cpu_sample() {
-    let allow = cpu_set(&crate::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
-    let stat = crate::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
+    let allow = cpu_set(&fleet_base::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
+    let stat =
+        fleet_base::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
     let Some(jiffies) = super::pace::cpu_jiffies(&text(Path::new(&stat)), &allow) else {
         return;
     };
@@ -508,7 +509,9 @@ fn worker_wake(name: &str, lines: &str) {
     let Ok(local) = fleet_base::checkout::local() else {
         return;
     };
-    let lib = local.join("lib").join(crate::queue::itemevent::WAKE_LIB);
+    let lib = local
+        .join("lib")
+        .join(fleet_store::queue::itemevent::WAKE_LIB);
     let why = format!("record: {name} closed or queued an item ({ts})");
     let lib = lib.display().to_string();
     run(
@@ -794,7 +797,7 @@ fn pull_one(pair: &Pair, here: bool, env: &Env) -> i32 {
 /// This machine's pull, detached by sys::no_inherit: a stop that kills systemd-run before the
 /// manager attaches it fails that scope, and the next read pulls again (ar-6516).
 fn pull_here(dir: &str) -> i32 {
-    let autopull = crate::env_set("DOTFILES_AUTOPULL").unwrap_or_else(|| {
+    let autopull = fleet_base::env_set("DOTFILES_AUTOPULL").unwrap_or_else(|| {
         fleet_base::checkout::local()
             .map(|l| l.join("bin/dotfiles-autopull").display().to_string())
             .unwrap_or_else(|_| "dotfiles-autopull".to_string())

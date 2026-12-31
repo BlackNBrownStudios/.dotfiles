@@ -1,6 +1,6 @@
 //! `agent-core hosts <verb>`: the fleet roster reads fleet-hosts.sh's functions wrap, over
-//! [`crate::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS) is read
-//! from the environment, else [`crate::hosts::DEFAULTS`].
+//! [`fleet_store::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS) is read
+//! from the environment, else [`fleet_store::hosts::DEFAULTS`].
 //!
 //! - `stamp CHECKOUT`, `inventory`: the roster's fetch stamp and where it is read from; exit 1 when
 //!   there is none
@@ -15,7 +15,7 @@
 
 use super::{print_lines, usage};
 use crate::host_ssh;
-use crate::hosts::{self, Cfg};
+use fleet_store::hosts::{self, Cfg};
 
 fn need<T: Clone>(v: &Result<T, String>) -> Result<T, i32> {
     v.clone().map_err(|e| {

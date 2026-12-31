@@ -271,4 +271,4 @@ pub fn s(x: impl ToString) -> String {
     x.to_string()
 }
 
-pub(crate) use crate::out;
+pub(crate) use fleet_base::out;

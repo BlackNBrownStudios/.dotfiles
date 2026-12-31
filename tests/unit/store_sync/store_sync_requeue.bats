@@ -114,7 +114,7 @@ only_copy() { git -C "$1" ls-tree -r --name-only master -- queue | grep "/$2\.md
 @test "the headers a kept requeue drops are the ones agent-queue drops (ar-11302)" {
   local sh rs
   sh=$(sed -n "s/^REQUEUE_DROPS='\(.*\)'$/\1/p" "$REPO_ROOT/.local/src/store-sync/twins.sh")
-  rs=$(sed -n '/const REQUEUE_DROPS/,/^];/s/^ *"\([a-z_]*\)",$/\1/p' "$REPO_ROOT/.local/src/fleet/src/queue/moveverbs.rs" | paste -sd' ')
+  rs=$(sed -n '/const REQUEUE_DROPS/,/^];/s/^ *"\([a-z_]*\)",$/\1/p' "$REPO_ROOT/.local/src/fleet-store/src/queue/moveverbs.rs" | paste -sd' ')
   [ -n "$rs" ]
   assert_equal "$sh" "$rs"
 }

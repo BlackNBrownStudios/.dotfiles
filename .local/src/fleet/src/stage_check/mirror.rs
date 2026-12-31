@@ -33,8 +33,8 @@ pub(super) fn mirror_repo(reg: &Registry, name: &str, checkout: &str) -> R<Strin
         return Err(die(&format!("{checkout} is not checked out here, and project-map gives \"{key}\" no forgejo or github slug to fetch it from")));
     }
     let branch = reg.field(key, "branch");
-    let base = crate::env_set("STAGE_CHECK_MIRRORS").unwrap_or_else(|| {
-        let cache = crate::var_or(
+    let base = fleet_base::env_set("STAGE_CHECK_MIRRORS").unwrap_or_else(|| {
+        let cache = fleet_base::var_or(
             "XDG_CACHE_HOME",
             &format!("{}/.cache", fleet_base::var("HOME")),
         );
@@ -107,7 +107,7 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
 /// GitHub URL is https already, so it needs none (host_creds only turns ssh remotes to https).
 fn creds(url: &str, forgejo: &str) -> Vec<(String, String)> {
     let home = fleet_base::var("HOME");
-    let token = crate::var_or(
+    let token = fleet_base::var_or(
         "FORGEJO_TOKEN_FILE",
         &format!("{home}/.config/forgejo/token"),
     );

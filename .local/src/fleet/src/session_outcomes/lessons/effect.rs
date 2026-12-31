@@ -12,7 +12,6 @@
 use super::super::{percent, whole_days};
 use super::{sigs, Lesson, PART};
 use crate::ask::sys::{run, Opt};
-use crate::env_set;
 use crate::outcome_rows::{DAY, NAME};
 use crate::outcomes;
 use crate::session_outcomes::env::Env;
@@ -20,6 +19,7 @@ use crate::session_registry::file;
 use agent_core::files;
 use fleet_base::call;
 use fleet_base::clock;
+use fleet_base::env_set;
 use fleet_base::json::{self, count, Value};
 use fleet_base::jsonl;
 use std::ops::ControlFlow;

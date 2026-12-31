@@ -388,10 +388,10 @@ fn report(day: &str, failed: &[&str]) -> Done {
         fleet_base::call::say(TOOL, &format!("nightly {day} failed: {}", failed.join(" ")));
         why += &format!(", failed: {}", failed.join(" "));
     }
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     if !env.name.is_empty() {
         let verdict = if rc == 0 { "WORKED" } else { "FAILED" };
-        crate::proof::outcome(&env, &env.name, verdict, &why, &[]);
+        fleet_store::proof::outcome(&env, &env.name, verdict, &why, &[]);
     }
     match rc {
         0 => Ok(()),

@@ -1,11 +1,11 @@
 //! agent-codex: run a queue item on the Codex CLI, claim its thread, and salvage what it leaves. The
 //! usage text below is what the bare command prints.
 
-use crate::rc_of;
 use agent_core::cmd::stdout_of;
 use agent_core::forge::remote::git;
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_ref};
 use fleet_base::json::{self, Value};
+use fleet_base::rc_of;
 use fleet_base::{signals, var};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -103,7 +103,7 @@ fn git_ok(args: &[&str]) -> bool {
 /// is claimed on the item at once (the outcome join). codex gets no stdin, so the claim cannot eat its events.
 fn stream(args: &[String]) -> Run {
     let item = var("AGENT_QUEUE_ITEM");
-    let bin = crate::var_or("CODEX_BIN", "codex");
+    let bin = fleet_base::var_or("CODEX_BIN", "codex");
     let mut run = Run {
         rc: 0,
         tid: String::new(),
@@ -126,7 +126,7 @@ fn stream(args: &[String]) -> Run {
         Err(e) => {
             eprintln!("agent-codex: {bin}: {e}");
             return Run {
-                rc: crate::exec_rc(&e),
+                rc: fleet_base::exec_rc(&e),
                 ..run
             };
         }

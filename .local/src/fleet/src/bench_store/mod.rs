@@ -5,7 +5,7 @@
 pub mod findings;
 pub mod prs;
 
-use crate::env_set;
+use fleet_base::env_set;
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 

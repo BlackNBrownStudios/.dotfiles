@@ -19,10 +19,10 @@ use super::startload::{self, Asked, Runs};
 use super::sys::{self, TOOL};
 use super::{hostlive::Tmux, key_text};
 use crate::ask::sys::{run, Opt};
-use crate::queue::itemevent::chain_event;
 use agent_core::files::{flock_within, Mode};
 use fleet_base::call::{put, say, Call};
 use fleet_base::json::{self, Value};
+use fleet_store::queue::itemevent::chain_event;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -146,7 +146,7 @@ pub(super) fn launch_call(op: &str, flags: &[(&str, &str)], cwd: &str, host: &st
 
 /// An environment value, empty when unset.
 pub(super) fn env(name: &str) -> String {
-    crate::env_set(name).unwrap_or_default()
+    fleet_base::env_set(name).unwrap_or_default()
 }
 
 /// `argv` detached from this process (sys::no_inherit), its stdout read: the exit and the text.
@@ -253,7 +253,7 @@ impl St {
             if a.item.is_empty() || !a.resume.is_empty() || !a.brief_file.is_empty() {
                 return Err(refuse(2, "--host starts a queued --item"));
             }
-            let named = crate::hosts::roster()
+            let named = fleet_store::hosts::roster()
                 .into_iter()
                 .find(|h| key_text(h, "name") == a.host);
             let Some(entry) = named else {
@@ -397,13 +397,14 @@ impl St {
     /// The queue item (startload.rs), with a resume's harness, the project and the area.
     fn load_item(&mut self) -> Result<(), i32> {
         let a = &self.a;
-        let wait = crate::env_set("REAP_WATCH_BUSY")
+        let wait = fleet_base::env_set("REAP_WATCH_BUSY")
             .unwrap_or_else(|| crate::dispatch_constants::REAP_WATCH_WAIT_S.to_string());
         let (harnesses, run_types) = (sys::harnesses(), sys::run_types());
         let threads = PathBuf::from(sys::or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"));
-        let proc = PathBuf::from(crate::env_set("DISPATCH_PROC").unwrap_or_else(|| "/proc".into()));
+        let proc =
+            PathBuf::from(fleet_base::env_set("DISPATCH_PROC").unwrap_or_else(|| "/proc".into()));
         // fleet-hosts.sh owns the bound, and start_session exports it.
-        let Some(host_secs) = crate::env_set("_FH_PANEL_SECS") else {
+        let Some(host_secs) = fleet_base::env_set("_FH_PANEL_SECS") else {
             return Err(refuse(
                 sys::EX_CONFIG,
                 "_FH_PANEL_SECS is unset (fleet-hosts.sh, exported by start_session)",
@@ -445,7 +446,8 @@ impl St {
 
     /// The item's whole brief on harness `h`: a session opened without one has no task.
     pub(super) fn brief(&self, h: &str) -> Result<String, i32> {
-        let tries = crate::dispatch_conf::Conf::load().and_then(|c| c.need("DISPATCH_FIX_TRIES"));
+        let tries =
+            fleet_store::dispatch_conf::Conf::load().and_then(|c| c.need("DISPATCH_FIX_TRIES"));
         let tries = tries.map_err(|e| {
             say(TOOL, &e);
             sys::EX_CONFIG
@@ -672,7 +674,7 @@ impl St {
         if joined {
             self.target = pane.clone();
         }
-        if let Some(file) = crate::env_set("START_PANE_FILE") {
+        if let Some(file) = fleet_base::env_set("START_PANE_FILE") {
             let _ = fs::write(file, format!("{pane}\n"));
         }
         let a = &self.a;
@@ -684,7 +686,7 @@ impl St {
         let text = if a.item.is_empty() {
             format!("resume {}", a.resume)
         } else {
-            crate::queue::store::headline(&self.it)
+            fleet_store::queue::store::headline(&self.it)
         };
         let model = if a.model.is_empty() {
             String::new()

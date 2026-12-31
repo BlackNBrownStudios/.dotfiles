@@ -4,7 +4,7 @@
 //! the popup's `open` where to go once it closes.
 
 use super::{land, tm};
-use crate::var_or;
+use fleet_base::var_or;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -24,7 +24,7 @@ fn conf() -> Conf {
         session: var_or("SCRATCH_SESSION", "scratch"),
         to: var_or("SCRATCH_TO", "lab"),
         cmd: var_or("SCRATCH_CMD", "claude-acct run"),
-        handoff: crate::env_set("SCRATCH_HANDOFF")
+        handoff: fleet_base::env_set("SCRATCH_HANDOFF")
             .map(PathBuf::from)
             .unwrap_or_else(|| tm::state("scratch-handoff")),
         exit_secs: var_or("SCRATCH_EXIT_TIMEOUT", "10"),

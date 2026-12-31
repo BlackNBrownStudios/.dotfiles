@@ -25,7 +25,7 @@ declare -F fan_out >/dev/null || . "$_fh_lib/fan-out.sh"   # fan_out, the panel 
 : "${FLEET_SSH_TIMEOUT:=5}"   # seconds an ssh to a worker may take to connect, and may go silent
 : "${FLEET_FETCH_SECS:=20}"   # seconds fleet_roster_fetch may take before the roster stays as last fetched
 
-# The roster reads are Rust, `agent-core hosts <verb>` (.local/src/fleet/src/hosts.rs): the
+# The roster reads are Rust, `agent-core hosts <verb>` (.local/src/fleet-store/src/hosts.rs): the
 # inventory's ref and fetch, the YAML parse, the ssh failure reading and the panel document. Each
 # function below is a thin wrapper. The roster's settings default in hosts.rs (DEFAULTS); this lib
 # keeps FLEET_HOSTS_GROUP and FLEET_FETCH_SECS only because other bash tools read them after sourcing

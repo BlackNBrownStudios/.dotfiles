@@ -16,8 +16,8 @@ mod tests;
 
 pub use cli::cli;
 
-pub(crate) use crate::text::find;
 pub(crate) use fleet_base::clock::c_space;
+pub(crate) use fleet_base::text::find;
 use std::collections::HashMap;
 
 /// The bytes a key hashes: the first line, whitespace runs as one space, trimmed.

@@ -91,7 +91,7 @@ fn file(a: &Ask) -> i32 {
     let vslug = validate_slug(&a.slug, &a.head);
     let prior = show(&vslug);
     let was = |k| prior.as_ref().map(|p| key_text(p, k)).unwrap_or_default();
-    if crate::queue::store::ACTIVE.contains(&was("state").as_str()) {
+    if fleet_store::queue::store::ACTIVE.contains(&was("state").as_str()) {
         say(TOOL, &format!("validate: {vslug} is filed already"));
         return 0;
     }
@@ -169,10 +169,10 @@ pub fn hash6(s: &str) -> String {
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
 pub fn plan_land_args(it: &Value) -> String {
     let (plan, ph) = (key_text(it, "plan"), key_text(it, "phases"));
-    if plan.is_empty() || ph.is_empty() || !crate::queue::plan::is_label(&ph) {
+    if plan.is_empty() || ph.is_empty() || !fleet_store::queue::plan::is_label(&ph) {
         return String::new();
     }
-    let open: Vec<Value> = crate::plans::phase_list(&plan)
+    let open: Vec<Value> = fleet_store::plans::phase_list(&plan)
         .into_iter()
         .filter(|p| p.at("state").as_str() == Some("open") && shell_text(p.at("n")) == ph)
         .collect();

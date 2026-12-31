@@ -17,11 +17,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_HOLDS_CMD", "dispatch_holds"),
     (
         "BENCH_ITEMS_CMD",
-        concat!("queue_view ", crate::queue::requests::active_cut!()),
+        concat!("queue_view ", fleet_store::queue::requests::active_cut!()),
     ),
     (
         "BENCH_DONE_ITEMS_CMD",
-        concat!("queue_view ", crate::queue::requests::done_cut!()),
+        concat!("queue_view ", fleet_store::queue::requests::done_cut!()),
     ),
     (
         "BENCH_CHURN_MERGES_CMD",
@@ -281,7 +281,7 @@ pub const CHAIN_ORPHAN_GAP_S: i64 = 2 * CHAIN_SNAPSHOT_MAX_S;
 pub const CHAIN_FIX_KEYS: &str = "untracked_merged_prs merged_open_rows reds_unfixed";
 /// The KPI table rows `chain` prints and grades; the entry reads the same file and says what each counts.
 pub const KPI_CHAIN: &str = include_str!("../../../../../lib/chain-kpis.conf").trim_ascii();
-pub use crate::planlinks::BOARD_GATED_RE;
+pub use fleet_store::planlinks::BOARD_GATED_RE;
 /// The nightly copy scan reads `?` once it is this old: one missed night still reads.
 // limit(fact): the scan is nightly, so a second missed night means the figure is not current
 pub const BENCH_STOCK_MAX_AGE_H: i64 = 48;
@@ -291,7 +291,7 @@ pub const BENCH_RECORD_TAIL: usize = 5000;
 
 /// `$KEY` when set and not empty, else what `or` gives.
 fn env_or(key: &str, or: impl FnOnce() -> String) -> String {
-    crate::env_set(key).unwrap_or_else(or)
+    fleet_base::env_set(key).unwrap_or_else(or)
 }
 
 /// `$<over>`, else `<agent store>/<store>/<file>`; empty when the store cannot be named.
@@ -602,7 +602,7 @@ mod tests {
         let plans = &libs[3];
         assert!(plans.contains(&format!(
             "\nPLAN_QUIET_MIN={} ",
-            crate::planlinks::QUIET_MIN
+            fleet_store::planlinks::QUIET_MIN
         )));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
         assert!(text.contains(&format!("\nDONE_KEYS_MODELS={DONE_KEYS_MODELS}\n")));
@@ -623,7 +623,7 @@ mod tests {
         std::env::remove_var("INFLOW_DAYS");
         assert_eq!(
             whole("BENCH_WINDOW_H"),
-            Ok(crate::queue::requests::WINDOW_H)
+            Ok(fleet_store::queue::requests::WINDOW_H)
         );
     }
 

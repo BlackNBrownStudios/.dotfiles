@@ -82,7 +82,9 @@ pub fn tty(cmd: &mut Command) -> i32 {
     if let Some(o) = fleet_base::test_util::calls::ran(cmd) {
         return o.status.code().unwrap_or(1);
     }
-    fleet_base::status(cmd).map(crate::rc_of).unwrap_or(127)
+    fleet_base::status(cmd)
+        .map(fleet_base::rc_of)
+        .unwrap_or(127)
 }
 
 /// Become `cmd` (bash's exec); only a failed exec returns. A test runs it as [`tty`] does.
@@ -102,9 +104,9 @@ pub fn exec(cmd: &mut Command) -> i32 {
 pub fn has_program(name: &str) -> bool {
     #[cfg(test)]
     if fleet_base::test_util::calls::held() {
-        return crate::env_set(&format!("TEST_HAS_{name}")).is_some();
+        return fleet_base::env_set(&format!("TEST_HAS_{name}")).is_some();
     }
-    crate::which(name).is_some()
+    fleet_base::which(name).is_some()
 }
 
 /// This program's own path, for the commands it hands to tmux to run later.
@@ -118,7 +120,7 @@ pub fn own() -> String {
 pub fn stdin_tty() -> bool {
     #[cfg(test)]
     if fleet_base::test_util::calls::held() {
-        return crate::env_set("TEST_TTY").is_some();
+        return fleet_base::env_set("TEST_TTY").is_some();
     }
     std::io::IsTerminal::is_terminal(&std::io::stdin())
 }
@@ -141,7 +143,7 @@ pub fn lines_of(cmd: &mut Command) -> Vec<String> {
 pub fn state(sub: &str) -> std::path::PathBuf {
     #[cfg(test)]
     if fleet_base::test_util::calls::held() {
-        let home = crate::env_set("XDG_STATE_HOME")
+        let home = fleet_base::env_set("XDG_STATE_HOME")
             .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
         return std::path::Path::new(&home).join("tmx").join(sub);
     }
@@ -198,5 +200,5 @@ pub fn peers() -> Vec<String> {
             .map(str::to_string)
             .collect();
     }
-    crate::hosts::peers(&crate::hosts::Cfg::from_env()).unwrap_or_default()
+    fleet_store::hosts::peers(&fleet_store::hosts::Cfg::from_env()).unwrap_or_default()
 }

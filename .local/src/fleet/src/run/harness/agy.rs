@@ -112,7 +112,7 @@ fn settings_sweep(runs: &Path) {
 /// Build the srt settings once, before the run: the profile's, plus agy's binary, its state dir
 /// (the login) and the jail's tmp. A missing srt tool or agy refuses.
 pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
-    let runs = crate::env_set("AGY_RUNS")
+    let runs = fleet_base::env_set("AGY_RUNS")
         .map(PathBuf::from)
         .or_else(|| {
             agent_core::store_write_dir!("agy")

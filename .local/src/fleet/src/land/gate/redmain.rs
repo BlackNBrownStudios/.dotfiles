@@ -23,7 +23,7 @@ pub const WAIT: i32 = 4; // mechanism: read by the landing's red-main wait alone
 /// reads, and FILES the scratch file that keeps the PR's changed files between them, so a wait asks the forge once.
 // gate: al-red-main
 pub fn gate(c: &Ctx, again: bool, left: u64, poll: u64, files: &str) -> Gate {
-    if !crate::queue::writers::on_path("hub-cases") {
+    if !fleet_store::queue::writers::on_path("hub-cases") {
         return open("no hub-cases on this machine");
     }
     // A later read takes the files the first one kept, and asks the forge again when they are gone.

@@ -72,7 +72,7 @@ fn same_key(v: &Value) -> String {
 /// Each lease's busiest 15 minutes here, which holder_need reads from every machine (fleet-node size).
 fn lease_cpus(c: &Ctx) -> Vec<(String, Value)> {
     let mut leases = Vec::new();
-    for lease in crate::var_or("FLEET_LEASE_NAMES", "fleet tools").split_whitespace() {
+    for lease in fleet_base::var_or("FLEET_LEASE_NAMES", "fleet tools").split_whitespace() {
         if let Ok(m) = cpu::lease_cpu(c, lease) {
             leases.push((
                 lease.to_string(),
@@ -106,7 +106,7 @@ fn published_cores() -> u64 {
 /// True when the last record at `f` says the same as `rec` and is younger than FLEET_READY_REFRESH_S.
 fn unchanged(f: &Path, rec: &Value, now: i64) -> bool {
     let refresh =
-        super::digits(&crate::var_or("FLEET_READY_REFRESH_S", "1800")).unwrap_or(1800) as f64;
+        super::digits(&fleet_base::var_or("FLEET_READY_REFRESH_S", "1800")).unwrap_or(1800) as f64;
     let last = std::fs::read_to_string(f)
         .ok()
         .and_then(|t| fleet_base::json::parse(&t));
@@ -342,7 +342,7 @@ fn peers(args: &[String]) -> i32 {
     let min = if tools {
         1
     } else {
-        super::digits(&crate::var_or("FLEET_LEASE_MIN_READY", "2")).unwrap_or(2) as usize
+        super::digits(&fleet_base::var_or("FLEET_LEASE_MIN_READY", "2")).unwrap_or(2) as usize
     };
     let Some(p) = read_peers(tools) else {
         eprintln!("fleet-node: the lease-ready store is not registered");

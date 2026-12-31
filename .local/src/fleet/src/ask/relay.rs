@@ -7,11 +7,11 @@ use super::answer::{self, session_sets, BAD_BY, BY};
 use super::reply::quote_picks;
 use super::sys::{self, Env, Opt, EX_NO_RUN};
 use super::{floor, session, EX_BAD_CALL, EX_MISSING};
-use crate::store::caller::Caller;
-use crate::store::text::oneline;
 use agent_core::asks::named_options;
 use agent_core::lines::one_line;
 use fleet_base::json;
+use fleet_store::store::caller::Caller;
+use fleet_store::store::text::oneline;
 
 /// An entry of the human's own in the transcript: what they typed, and what they were shown.
 pub struct Hit {
@@ -345,7 +345,7 @@ fn relay(env: &Env, c: &Caller, id: &str, words: &[String], quote: &str) -> i32 
     let sid = c.session.as_str();
     let note = format!(
         "relayed in session {sid}: {note}{}",
-        crate::store::text::cut(quote, 300)
+        fleet_store::store::text::cut(quote, 300)
     );
     sys::fm_set(&f, &[("relayed_by", sid), ("answer_note", &note)]);
     0

@@ -566,8 +566,8 @@ mod tests {
         (
             "agent-queue",
             &[
-                "../fleet/src/queue/usage.txt",
-                "../fleet/src/queue/front.rs",
+                "../fleet-store/src/queue/usage.txt",
+                "../fleet-store/src/queue/front.rs",
             ],
         ),
         ("agent-ask", &["../fleet/src/ask/usage.txt"]),

@@ -35,7 +35,7 @@ type R<T> = Result<T, i32>;
 
 /// Say `msg` as this tool's error and give exit 2.
 fn die(msg: &str) -> i32 {
-    crate::die("project-stage-check", msg)
+    fleet_base::die("project-stage-check", msg)
 }
 
 fn usage(code: i32) -> i32 {
@@ -142,8 +142,9 @@ fn run(args: &[String]) -> R<i32> {
     }
     let a = parse(args)?;
     let home = fleet_base::var("HOME");
-    let stages_doc = crate::var_or("STAGES_DOC", &format!("{home}/.local/src/docs/stages.md"));
-    let systems_doc = crate::var_or("SYSTEMS_DOC", &format!("{home}/.local/src/docs/systems.md"));
+    let stages_doc = fleet_base::var_or("STAGES_DOC", &format!("{home}/.local/src/docs/stages.md"));
+    let systems_doc =
+        fleet_base::var_or("SYSTEMS_DOC", &format!("{home}/.local/src/docs/systems.md"));
     let doc = if a.systems || a.list {
         &systems_doc
     } else {
@@ -211,7 +212,7 @@ impl Drop for Scratch {
 /// pinned by `[hostname_map]` owns its one profile, any other every profile. None when `notes`
 /// cannot be run. A second copy of lab-roots.sh until notes owns one roots op (the outbox row from this item).
 fn lab_roots() -> Option<Vec<String>> {
-    if let Some(c) = crate::env_set("LAB_CURRENT") {
+    if let Some(c) = fleet_base::env_set("LAB_CURRENT") {
         return Some(vec![c]);
     }
     let notes = |args: &[&str]| {
@@ -491,7 +492,7 @@ fn md_files(dir: &str) -> Vec<PathBuf> {
 
 /// The stage ladder: LAB_STAGES, else `notes projects --stages` (lab-feed.sh `lab_stages`).
 fn ladder_text() -> String {
-    crate::env_set("LAB_STAGES").unwrap_or_else(notes_stages)
+    fleet_base::env_set("LAB_STAGES").unwrap_or_else(notes_stages)
 }
 
 /// `notes projects --stages`, its stderr dropped.
@@ -531,7 +532,7 @@ fn front_page(lab: &str) -> R<String> {
 /// lab-feed.sh `lab_head_tag`: the first tag of the ladder in the page's head (above its first `## `).
 fn head_tag<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
     let text = std::fs::read(page).ok()?;
-    crate::text::head_tag(&String::from_utf8_lossy(&text), ladder)
+    fleet_base::text::head_tag(&String::from_utf8_lossy(&text), ladder)
 }
 
 /// `notes <args>`: stdin closed, stderr through; the exit code (127 when it cannot start) and stdout.
@@ -552,6 +553,6 @@ fn notes_quiet(args: &[&str]) -> i32 {
             .stdin(Stdio::null())
             .stdout(Stdio::null()),
     )
-    .map(crate::rc_of)
+    .map(fleet_base::rc_of)
     .unwrap_or(127)
 }

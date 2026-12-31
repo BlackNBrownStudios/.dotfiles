@@ -108,7 +108,7 @@ impl Land {
             ("itemplan", c.of("plan")),
             (
                 "dups",
-                crate::var_or("AGENT_LAND_DUPS_REPOS", tree::DUPS_REPOS),
+                fleet_base::var_or("AGENT_LAND_DUPS_REPOS", tree::DUPS_REPOS),
             ),
             ("pending", k.pending_poll.to_string()),
             ("firsttries", k.first_run_tries.to_string()),
@@ -190,7 +190,7 @@ impl Land {
 
     /// The record of a landing that closes its item.
     fn dry_whole(&self, out: &mut Vec<String>, values: &mut HashMap<&'static str, String>) {
-        let watch = crate::queue::TOOL
+        let watch = fleet_store::queue::TOOL
             .call(&["store", "json-watch"])
             .stdin(&self.c.it.to_json())
             .run();

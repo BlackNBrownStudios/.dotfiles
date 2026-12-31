@@ -35,9 +35,9 @@ const HELP: &str = "git-store-fsck - is every git store and main checkout intact
 /// The repos the last check found damaged, one a line. A clean boot re-checks them, so a store still
 /// damaged after a clean reboot keeps the unit failed; a passing check takes a repo off.
 fn damaged_file() -> PathBuf {
-    let state = crate::env_set("GIT_STORE_FSCK_STATE").unwrap_or_else(|| {
-        let base =
-            crate::env_set("XDG_STATE_HOME").unwrap_or_else(|| format!("{}/.local/state", home()));
+    let state = fleet_base::env_set("GIT_STORE_FSCK_STATE").unwrap_or_else(|| {
+        let base = fleet_base::env_set("XDG_STATE_HOME")
+            .unwrap_or_else(|| format!("{}/.local/state", home()));
         format!("{base}/{TOOL}")
     });
     Path::new(&state).join("damaged")
@@ -69,7 +69,7 @@ fn stores() -> Stores {
     let map = crate::map_path();
     let mut list = vec![
         agent_core::store::root().to_string_lossy().into_owned(),
-        crate::env_set("NOTES_DIR").unwrap_or_else(|| format!("{}/.notes", home())),
+        fleet_base::env_set("NOTES_DIR").unwrap_or_else(|| format!("{}/.notes", home())),
     ];
     let mut map_err = None;
     if map.is_file() {
@@ -204,7 +204,7 @@ fn check(repo: &str) -> Option<String> {
     let first: String = err.lines().next().unwrap_or("").chars().take(200).collect();
     Some(format!(
         "{repo}: git fsck --connectivity-only exit {}: {first}",
-        crate::rc_of(out.status)
+        fleet_base::rc_of(out.status)
     ))
 }
 
@@ -259,7 +259,7 @@ fn boot() -> i32 {
         })
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let me = crate::env_set("BOOT_CAUSE_BOOT_ID").unwrap_or_else(|| {
+    let me = fleet_base::env_set("BOOT_CAUSE_BOOT_ID").unwrap_or_else(|| {
         std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
             .unwrap_or_default()
             .trim_end()

@@ -81,7 +81,7 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
         return Land::Not;
     }
     let unit = format!("fleet-land-{slug}");
-    let host = crate::hosts::short_name();
+    let host = fleet_store::hosts::short_name();
     let stamp = key_text(it, "headless_land");
     let h = short(head);
     // The unit, not the stamp, says it runs: a stamp write that failed after the start leaves no stamp on a live unit.

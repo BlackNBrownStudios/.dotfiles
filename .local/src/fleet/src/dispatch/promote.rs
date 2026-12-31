@@ -15,15 +15,15 @@ use super::rowfacts::{cleanup_of, sprint_rows, Holds};
 use super::walkload::{self, row_kinds, Kinds};
 use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, walk};
 use crate::ask::sys::{run, Opt};
-use crate::dispatch_conf::Conf;
-use crate::planlinks::BOARD_GATED_RE;
-use crate::queue::{addcheck, addrun, itemevent::chain_event};
-use crate::store::caller::Caller;
 use agent_core::caller::base;
 use fleet_base::call::{emit, say, Call};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::dispatch_conf::Conf;
+use fleet_store::planlinks::BOARD_GATED_RE;
+use fleet_store::queue::{addcheck, addrun, itemevent::chain_event};
+use fleet_store::store::caller::Caller;
 use std::io::Write;
 use std::path::Path;
 
@@ -242,7 +242,7 @@ impl Rules {
             sys::EX_CONFIG
         };
         let classes = sys::or_home("DISPATCH_CLASSES", ".config/fleet-dispatch/classes.json");
-        let cleanup_not = crate::env_set("DISPATCH_CLEANUP_NOT").or_else(|| {
+        let cleanup_not = fleet_base::env_set("DISPATCH_CLEANUP_NOT").or_else(|| {
             let v = json::parse(&std::fs::read_to_string(&classes).ok()?)?;
             Some(key_text(v.at("tier3"), "cleanup_not")).filter(|s| !s.is_empty())
         });
@@ -374,7 +374,7 @@ fn read_gates(tags: &[String], pass: &str) -> Result<Gates, String> {
             return Ok(gates);
         }
     }
-    let hold = crate::env_set("DISPATCH_AGENT_HOLD").or_else(|| {
+    let hold = fleet_base::env_set("DISPATCH_AGENT_HOLD").or_else(|| {
         let bin = fleet_base::checkout::local().ok()?.join("bin/agent-hold");
         Some(bin.to_string_lossy().into_owned())
     });
@@ -556,7 +556,7 @@ fn past_files(
 ) -> Option<bool> {
     let (project, key) = (&r.project, &r.key);
     let brief = feed::details(board.and_then(|b| feed::row_of(b, project, key)));
-    if ask.mode.is_empty() && crate::links_rules::row_plan(&brief).is_some() {
+    if ask.mode.is_empty() && fleet_store::links_rules::row_plan(&brief).is_some() {
         return Some(false);
     }
     let task = with_brief(&ask.task, &brief);
@@ -704,8 +704,8 @@ impl Refused<'_> {
             ("hold", Value::Bool(true)),
             ("at", s(&clock::local_is(clock::now()))),
         ]);
-        let file = crate::env_set("VERDICTS").map_or_else(
-            crate::dispatch_conf::verdicts_file,
+        let file = fleet_base::env_set("VERDICTS").map_or_else(
+            fleet_store::dispatch_conf::verdicts_file,
             std::path::PathBuf::from,
         );
         let kept = match append(&file, &verdict.to_json()) {
@@ -849,7 +849,7 @@ impl NewItem {
         let plan = ask
             .mode
             .is_empty()
-            .then(|| crate::links_rules::row_plan(&brief));
+            .then(|| fleet_store::links_rules::row_plan(&brief));
         NewItem {
             id: id.to_string(),
             title: title_of(line),

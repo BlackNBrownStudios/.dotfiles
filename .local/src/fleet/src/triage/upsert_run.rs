@@ -55,11 +55,11 @@ fn call(args: &[&str], name: Option<&str>) -> (i32, String, String) {
     }
     match fleet_base::output(&mut cmd) {
         Ok(o) => (
-            crate::rc_of(o.status),
+            fleet_base::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout).into_owned(),
             String::from_utf8_lossy(&o.stderr).into_owned(),
         ),
-        Err(e) => (crate::exec_rc(&e), String::new(), String::new()),
+        Err(e) => (fleet_base::exec_rc(&e), String::new(), String::new()),
     }
 }
 
@@ -226,10 +226,10 @@ impl Pass<'_> {
         } else {
             vec!["--detail".into(), split]
         };
-        if crate::row_tags::tag_of(&text, "size").is_empty() {
+        if fleet_store::row_tags::tag_of(&text, "size").is_empty() {
             text.push_str(" #size/s");
         }
-        let Some(c) = crate::board_keys::key_cause(&p) else {
+        let Some(c) = fleet_store::board_keys::key_cause(&p) else {
             self.say(format!(
                 "{p}: its key is longer than a cause notes takes, so it has no row"
             ));

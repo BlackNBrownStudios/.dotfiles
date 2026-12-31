@@ -16,9 +16,9 @@ use super::ledger::note;
 use super::rows::{s, tostring, tsv};
 use super::sys::{self, cmd, now};
 use super::Ctx;
-use crate::queue;
-use crate::text::ident;
 use fleet_base::json::{values, Value};
+use fleet_base::text::ident;
+use fleet_store::queue;
 use std::path::PathBuf;
 
 /// Whether `name` stands in `text` as a word: no word character or dot before it, no word

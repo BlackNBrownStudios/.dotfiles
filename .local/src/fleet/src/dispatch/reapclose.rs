@@ -17,11 +17,11 @@ use super::stats::REAP_BY;
 use super::stuck::reap_stuck;
 use super::sys::{self, forge_pr, logline, pr_dir};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
-use crate::kept::Call;
-use crate::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};
 use fleet_base::call::need;
 use fleet_base::ere::{Ere, Grep};
 use fleet_base::json::{self, Value};
+use fleet_base::kept::Call;
+use fleet_store::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[

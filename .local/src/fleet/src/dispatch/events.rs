@@ -8,7 +8,7 @@
 //! for the work, but no human opened the session, and origin `hand` lends one their trust (caller.rs). A failed start leaves its item queued, and a failed pull its rows on the board, for a pass.
 
 use super::sys::logline;
-use crate::queue::events::{taken, Ask};
+use fleet_store::queue::events::{taken, Ask};
 use std::process::{Child, Command, Stdio};
 
 /// This tool started with `args`, its output this one's.
@@ -43,7 +43,7 @@ fn args(ask: &Ask) -> (Vec<&str>, &'static str) {
 const UNIT: &str = "fleet-dispatch-events";
 
 pub fn verb(_: &[String]) -> i32 {
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     let (mut served, mut failed) = (0, 0);
     loop {
         let asks = match taken() {
@@ -68,7 +68,7 @@ pub fn verb(_: &[String]) -> i32 {
 
 /// The unit's outcome: WORKED with the count of asks served, NOOP on an empty read, FAILED when an ask failed or the read did, so a run that
 /// ends without one is not read as STALLED; any other caller (a timed pass, a hand run) publishes nothing.
-fn publish(env: &crate::proof::Env, served: usize, failed: usize) {
+fn publish(env: &fleet_store::proof::Env, served: usize, failed: usize) {
     if env.name != UNIT {
         return;
     }
@@ -81,7 +81,7 @@ fn publish(env: &crate::proof::Env, served: usize, failed: usize) {
         (0, _) => ("NOOP", "no ask waiting".to_string()),
         (n, _) => ("WORKED", format!("served {n} ask(s)")),
     };
-    crate::proof::outcome(env, UNIT, verdict, &words, &[]);
+    fleet_store::proof::outcome(env, UNIT, verdict, &words, &[]);
 }
 
 /// Each ask run as its own fleet-dispatch, all at once, waited for; a failure is logged, counted and left to a pass.
@@ -105,8 +105,8 @@ fn serve(asks: &[Ask]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proof::Env;
     use fleet_base::test_util::Scratch;
+    use fleet_store::proof::Env;
 
     fn env(s: &Scratch, name: &str) -> Env {
         Env {

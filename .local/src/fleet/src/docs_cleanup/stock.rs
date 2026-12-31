@@ -58,10 +58,10 @@ pub(super) fn scan_and_publish(n: &Night) {
 /// One repo list's scan: shape-grow's exit, or 2 when the scan could not run.
 fn scan(n: &Night, err: &File) -> i32 {
     let home = PathBuf::from(fleet_base::var("HOME"));
-    let repos = crate::env_set("COPY_STOCK_REPOS")
+    let repos = fleet_base::env_set("COPY_STOCK_REPOS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/agentctl/copy-stock-repos"));
-    let root = crate::env_set("COPY_STOCK_MIRRORS")
+    let root = fleet_base::env_set("COPY_STOCK_MIRRORS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".cache/agentctl/copy-stock"));
     let Ok(text) = std::fs::read_to_string(&repos) else {
@@ -240,7 +240,7 @@ fn run_into(cmd: &mut Command, err: &File, out: Option<File>) -> i32 {
     };
     let o: Stdio = out.map_or_else(|| o.into(), Into::into);
     cmd.stdin(Stdio::null()).stdout(o).stderr(e);
-    fleet_base::status(cmd).map_or(127, crate::rc_of)
+    fleet_base::status(cmd).map_or(127, fleet_base::rc_of)
 }
 
 /// A line in the scan's error file; 2, the exit of a scan that could not run.

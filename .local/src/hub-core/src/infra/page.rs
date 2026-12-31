@@ -7,7 +7,7 @@
 
 use crate::machine_page::GIB;
 use agent_core::fmt::{counted, dur_secs, pct};
-use fleet_tools::text::dash;
+use fleet_base::text::dash;
 
 use super::Infra;
 use crate::ci::Queued;

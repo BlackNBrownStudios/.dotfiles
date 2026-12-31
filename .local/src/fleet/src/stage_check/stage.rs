@@ -30,7 +30,7 @@ pub(super) fn stage(c: &mut Ctx) -> R<i32> {
         by_dept(&c.stages_doc, &res);
     }
     let from = enforced_from(&c.stages_doc);
-    let today = crate::env_set("STAGE_GATE_TODAY")
+    let today = fleet_base::env_set("STAGE_GATE_TODAY")
         .unwrap_or_else(|| fleet_base::clock::local_day(fleet_base::clock::now_f64() as i64));
     let fails = res.iter().filter(|x| x.r == "FAIL").count();
     let blocks = fails > 0 && !from.is_empty() && today.as_str() >= from.as_str();

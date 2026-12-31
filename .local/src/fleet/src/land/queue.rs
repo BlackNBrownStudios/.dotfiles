@@ -730,7 +730,9 @@ fn write_stamp(s: &Stamp, head: &str) -> Result<(), String> {
     let field = format!("queue_stall={head}");
     let mut why = String::new();
     for _ in 0..s.tries.max(1) {
-        let set = crate::queue::TOOL.call(&["set", s.item, &field]).run();
+        let set = fleet_store::queue::TOOL
+            .call(&["set", s.item, &field])
+            .run();
         if set.rc == 0 {
             return Ok(());
         }

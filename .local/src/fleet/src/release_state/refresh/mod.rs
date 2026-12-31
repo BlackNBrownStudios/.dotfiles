@@ -16,10 +16,10 @@ mod stores;
 
 use super::prov::Line;
 use super::{facts, scope, tags};
-use crate::machine::Machine;
 use agent_core::files::{flock_within, Mode};
 pub(super) use fleet_base::json::truthy_text as txt;
 use fleet_base::json::{self, Value};
+use fleet_store::machine::Machine;
 use project_map::Registry;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -83,17 +83,17 @@ impl Run {
 
 /// `release-state refresh [project...]`: one pass, one outcome, exit 2 when it failed.
 pub fn verb(args: &[String]) -> i32 {
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     match refresh(args) {
         Ok(summary) => {
             fleet_base::call::emit(&summary);
             // Every pass rewrites the snapshot, so a written one is the artifact; drift is check's.
-            crate::proof::outcome(&env, NAME, "WORKED", &summary, &[]);
+            fleet_store::proof::outcome(&env, NAME, "WORKED", &summary, &[]);
             0
         }
         Err(why) => {
             eprintln!("release-state: {why}");
-            crate::proof::outcome(&env, NAME, "FAILED", &why, &[]);
+            fleet_store::proof::outcome(&env, NAME, "FAILED", &why, &[]);
             2
         }
     }
@@ -101,7 +101,7 @@ pub fn verb(args: &[String]) -> i32 {
 
 /// The snapshot's dir: `$RELEASE_STATE_DIR`, else the releases store.
 fn state_dir() -> Result<PathBuf, String> {
-    match crate::env_set("RELEASE_STATE_DIR") {
+    match fleet_base::env_set("RELEASE_STATE_DIR") {
         Some(d) => Ok(PathBuf::from(d)),
         None => agent_core::store_write_dir!("releases").map_err(|e| e.to_string()),
     }
@@ -184,7 +184,7 @@ fn refresh(only: &[String]) -> Result<String, String> {
     let snap = snapshot(&run, &targets, &projects, only, &prev);
     // From the merged rows, so a subset refresh still judges every project on all its channels;
     // the branches this run fetched go with them, so none is fetched again.
-    let since = crate::env_set("RELEASE_NOTES_SINCE")
+    let since = fleet_base::env_set("RELEASE_NOTES_SINCE")
         .unwrap_or_else(|| env!("FLEET_RELEASE_NOTES_SINCE").to_string());
     let snap = facts::merged(snap, &since, run.fetched.take())
         .map_err(|e| format!("cannot write the facts: {e}"))?;

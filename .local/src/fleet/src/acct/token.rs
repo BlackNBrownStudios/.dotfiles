@@ -3,8 +3,8 @@
 //! copy `token push` left in the token dir.
 
 use super::accounts::{stdout_of, Ctx};
-use crate::which;
 use agent_core::conf::shell_quote;
+use fleet_base::which;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -142,7 +142,7 @@ fn is_here(host: &str) -> bool {
     if matches!(host, "localhost" | "127.0.0.1") {
         return true;
     }
-    host == crate::hosts::host_name() || host == crate::hosts::short_name()
+    host == fleet_store::hosts::host_name() || host == fleet_store::hosts::short_name()
 }
 
 /// `token push <host...>`: copy every account's token from this machine's unlocked rbw to each

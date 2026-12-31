@@ -16,7 +16,8 @@ pub struct Palette {
 }
 
 pub fn palette() -> Palette {
-    if crate::env_set("PANEL_NO_COLOR").is_some() || crate::env_set("NO_COLOR").is_some() {
+    if fleet_base::env_set("PANEL_NO_COLOR").is_some() || fleet_base::env_set("NO_COLOR").is_some()
+    {
         return Palette {
             sel: "",
             inp: "",
@@ -95,7 +96,7 @@ pub const SCROLL_BINDS: &str = "ctrl-d:preview-half-page-down,ctrl-u:preview-hal
 
 /// Where a panel keeps the layout ctrl-/ last left it in, one word (panel-lib.sh panel_layout_file).
 fn layout_file(panel: &str) -> std::path::PathBuf {
-    let base = crate::env_set("XDG_STATE_HOME")
+    let base = fleet_base::env_set("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::Path::new(&fleet_base::var("HOME")).join(".local/state"));
     base.join("panels").join(format!("{panel}.layout"))
@@ -122,7 +123,7 @@ pub fn layout_args(panel: &str, default: &str, cycle: &str) -> Result<Vec<String
     let first = if !saved.is_empty() {
         saved.to_string()
     } else {
-        crate::env_set("PANEL_LAYOUT").unwrap_or_else(|| default.to_string())
+        fleet_base::env_set("PANEL_LAYOUT").unwrap_or_else(|| default.to_string())
     };
     let first = if first.is_empty() {
         "stacked".to_string()
@@ -175,7 +176,7 @@ pub fn shell_word(s: &str) -> String {
     if !s.is_empty() && s.chars().all(safe) {
         s.to_string()
     } else {
-        crate::quoted(s)
+        fleet_base::quoted(s)
     }
 }
 

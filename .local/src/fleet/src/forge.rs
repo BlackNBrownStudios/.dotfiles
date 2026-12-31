@@ -76,8 +76,8 @@ pub(crate) fn client_for(repo: &str, have: &str) -> Result<Client<Curl>, Fail> {
         &Hosts::from_env(),
         have,
         &token_bin(),
-        &crate::var_or("SO_RBW", "rbw"),
-        &crate::var_or("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
+        &fleet_base::var_or("SO_RBW", "rbw"),
+        &fleet_base::var_or("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
     )?;
     Ok(Client {
         net: Curl::from_env(),

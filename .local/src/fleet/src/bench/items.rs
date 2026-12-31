@@ -3,9 +3,9 @@
 //! those PRs. fleet-bench's JQ_LIB `sids`, `landed`, `rated` and `ep`, and core.sh's
 //! outcomes_by_session, as one home.
 
-use crate::queue;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::queue;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 

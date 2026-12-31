@@ -5,9 +5,9 @@
 use super::conf;
 use super::io::{self, Cache, Temp};
 use crate::bench::{board, sources, sources_read, vals};
-use crate::hosts::lease_tool;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts::lease_tool;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -208,7 +208,7 @@ pub fn holder() -> Option<String> {
 
 /// The lease holder's name when another machine holds it.
 pub fn holder_remote() -> Option<String> {
-    holder().filter(|h| *h != crate::hosts::this_host())
+    holder().filter(|h| *h != fleet_store::hosts::this_host())
 }
 
 /// The holder's shell for `holder_ingest`: the record as a path under its own home, whole or only the

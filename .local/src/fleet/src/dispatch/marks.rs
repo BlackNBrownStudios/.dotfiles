@@ -12,10 +12,10 @@ use super::pace::cluster_item;
 use super::rowfacts::sprint_rows;
 use super::runnow::{fresh_ask, slurp};
 use super::sys;
-use crate::queue::order::human_from;
 use fleet_base::call::{need, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::order::human_from;
 
 /// Why the gateway cannot serve a run now: its unauthenticated /health/readiness must answer status
 /// healthy with its database connected (budgets and keys live there). Unreadable refuses, as every
@@ -207,7 +207,7 @@ fn human_urgent_op(c: &Call) -> Result<i32, String> {
         now,
         fresh_h,
         need(c, "--started")?,
-        crate::plans::superseded,
+        fleet_store::plans::superseded,
     )?;
     Ok(text_out(
         &out.iter()

@@ -37,7 +37,7 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
     let role = &call.role;
     let mcp = role.mcp_file()?;
     let mut denied = role.denied_tools();
-    if let Some(drop) = crate::env_set("CLAUDE_AUTO_DROP_TOOLS") {
+    if let Some(drop) = fleet_base::env_set("CLAUDE_AUTO_DROP_TOOLS") {
         denied = [denied, drop]
             .into_iter()
             .filter(|d| !d.is_empty())

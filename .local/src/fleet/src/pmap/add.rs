@@ -325,7 +325,7 @@ fn write(o: &Opts, map: &Path, c: &Checked, cut: &mut Cut) -> i32 {
 /// The project-index anchor for the new project, by the anchors store's writer in this checkout
 /// (`.config/agent-stores/stores.json`); `REGEN_ANCHOR` overrides it.
 fn regen_anchor(name: &str) {
-    let regen = match crate::env_set("REGEN_ANCHOR") {
+    let regen = match fleet_base::env_set("REGEN_ANCHOR") {
         Some(r) => r,
         None => match anchor_writer() {
             Ok(r) => r,

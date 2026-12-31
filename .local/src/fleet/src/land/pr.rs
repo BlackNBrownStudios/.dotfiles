@@ -594,7 +594,7 @@ fn mirror_in(map: &Value, repo: &str) -> Option<String> {
 /// The project map the forge reads use: SO_PROJECT_MAP, else the stowed one.
 pub(super) fn so_map() -> String {
     let home = fleet_base::var("HOME");
-    crate::var_or(
+    fleet_base::var_or(
         "SO_PROJECT_MAP",
         &format!("{home}/.config/shared-hooks/project-map.json"),
     )

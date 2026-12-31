@@ -267,7 +267,7 @@ impl Masks {
 }
 
 fn srt_masks_read() -> Vec<String> {
-    let Some(pkg) = crate::which("srt").and_then(|p| fs::canonicalize(p).ok()) else {
+    let Some(pkg) = fleet_base::which("srt").and_then(|p| fs::canonicalize(p).ok()) else {
         return Vec::new();
     };
     let pkg = pkg.to_string_lossy().into_owned();
@@ -551,7 +551,7 @@ pub fn submodule_worktrees(path: &str) -> Option<String> {
 
 /// `WT_PROC_ROOT` (a test's fake /proc), else /proc.
 pub(crate) fn proc_root() -> String {
-    crate::env_set("WT_PROC_ROOT").unwrap_or_else(|| "/proc".into())
+    fleet_base::env_set("WT_PROC_ROOT").unwrap_or_else(|| "/proc".into())
 }
 
 /// The pids whose working directory (`link` cwd) or executable (`link` exe) is `path` or below,

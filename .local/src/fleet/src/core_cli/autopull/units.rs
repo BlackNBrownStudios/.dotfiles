@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{base, capped, quiet, Ctx};
-use crate::queue::closerows::kv as get;
+use fleet_store::queue::closerows::kv as get;
 
 /// A guard on a hung user bus; `show '*'` measured 0.4s.
 const MANAGER_SECS: u64 = 30; // mechanism: a guard, not a budget
 
 pub(super) fn has_systemctl() -> bool {
-    crate::which("systemctl").is_some()
+    fleet_base::which("systemctl").is_some()
 }
 
 /// `systemctl --user <args>` under the manager guard: whether it exited 0, and its stdout.
@@ -94,7 +94,7 @@ pub(super) fn manager(c: &Ctx, report: &str) {
 /// back, so nothing else would start it (ar-11101). The note goes either way, and for one already
 /// running, so a later stop by hand holds.
 pub(super) fn back_units(c: &Ctx) {
-    let dir = crate::runtime_dir().join("gone-units");
+    let dir = fleet_base::runtime_dir().join("gone-units");
     for note in super::entries(&dir, false) {
         let unit = base(&note);
         if !c.home.join(".config/systemd/user").join(&unit).exists() {
@@ -118,9 +118,9 @@ pub(super) fn back_units(c: &Ctx) {
 /// `$UNIT_STOP_REASON_DIR/<unit>`, default `<runtime dir>/unit-stop-reason`, the file
 /// `.local/lib/unit-stop-reason.sh` writes for its bash planners. Never fails the restart.
 fn note_stop_reason(unit: &str, reason: &str) {
-    let dir = crate::env_set("UNIT_STOP_REASON_DIR")
+    let dir = fleet_base::env_set("UNIT_STOP_REASON_DIR")
         .map(PathBuf::from)
-        .or_else(|| Some(crate::runtime_dir().join("unit-stop-reason")));
+        .or_else(|| Some(fleet_base::runtime_dir().join("unit-stop-reason")));
     if let Some(dir) = dir {
         if std::fs::create_dir_all(&dir).is_ok() {
             let _ = std::fs::write(dir.join(unit), format!("{reason}\n"));
@@ -284,7 +284,7 @@ fn command_script(conf: &str, home: &str) -> Option<String> {
 /// itself is compared: a lib it sources reaches a runner that checks its own files at its next pass
 /// (`notes inbox-triage --watch` re-execs when its binary changes), and any other at its next start.
 pub(super) fn runners(c: &Ctx) {
-    let dir = crate::env_set("AGENTCTL_CONF_DIR")
+    let dir = fleet_base::env_set("AGENTCTL_CONF_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| c.home.join(".config/agentctl/agents"));
     let home = c.home.to_string_lossy().into_owned();

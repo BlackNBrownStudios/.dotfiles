@@ -3,9 +3,9 @@
 use super::{Gate, Land};
 use crate::land::gate::ctx::Ctx;
 use crate::land::gate::{die, Stop};
-use crate::queue::planscan::realpath_m;
 use agent_core::digits;
 use fleet_base::json;
+use fleet_store::queue::planscan::realpath_m;
 
 const USAGE: &str = include_str!("../usage.txt");
 
@@ -229,7 +229,7 @@ impl Land {
             return Ok(());
         }
         let origin = self.c.of("origin");
-        let caller = crate::store::caller::Caller::load();
+        let caller = fleet_store::store::caller::Caller::load();
         match not_human(self.c.outage, &self.c.item, &origin, &caller) {
             None => Ok(()),
             // gate: al-admin-human
@@ -312,11 +312,11 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         partial: a.partial,
         dry: a.dry,
         outage: a.outage,
-        hold_bin: crate::var_or("AGENT_LAND_HOLD", &format!("{bin}/agent-hold")),
+        hold_bin: fleet_base::var_or("AGENT_LAND_HOLD", &format!("{bin}/agent-hold")),
         land_bin: bin,
-        plan_store: crate::planlinks::store(),
-        pub_dir: crate::var_or("DOTFILES", &stowed[0]),
-        priv_dir: crate::var_or("DOTFILES_PRIVATE", &stowed[1]),
+        plan_store: fleet_store::planlinks::store(),
+        pub_dir: fleet_base::var_or("DOTFILES", &stowed[0]),
+        priv_dir: fleet_base::var_or("DOTFILES_PRIVATE", &stowed[1]),
         stowed,
         review: crate::pr_ci::Settings::from_env()
             .review
@@ -331,7 +331,7 @@ fn not_human(
     outage: bool,
     item: &str,
     origin: &str,
-    caller: &crate::store::caller::Caller,
+    caller: &fleet_store::store::caller::Caller,
 ) -> Option<String> {
     if caller.human() && ["", "hand"].contains(&origin) {
         return None;
@@ -426,8 +426,8 @@ mod tests {
     /// is not the human, is refused, naming what it was. admin_human checks it at setup, before the checkout or a PR read.
     #[test]
     fn admin_and_outage_are_the_humans_alone() {
-        let human = crate::store::caller::Caller::parse(r#"{"kind":"human"}"#);
-        let agent = crate::store::caller::Caller::parse(r#"{"kind":"agent"}"#);
+        let human = fleet_store::store::caller::Caller::parse(r#"{"kind":"human"}"#);
+        let agent = fleet_store::store::caller::Caller::parse(r#"{"kind":"agent"}"#);
         for origin in ["", "hand"] {
             assert_eq!(not_human(true, "it", origin, &human), None, "{origin}");
         }

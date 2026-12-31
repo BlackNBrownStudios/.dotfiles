@@ -1,4 +1,4 @@
-//! `agent-core proof <verb>`: the verbs agent-proof.sh's functions wrap, over [`crate::proof`]. A
+//! `agent-core proof <verb>`: the verbs agent-proof.sh's functions wrap, over [`fleet_store::proof`]. A
 //! wrapper keeps its watch (T0 and the fingerprint) and its reasons in the runner's shell and hands
 //! them in as arguments, so each verb is one stateless call.
 //!
@@ -10,7 +10,7 @@
 //! - `hold-end NAME`, `start-args NAME`
 
 use super::usage;
-use crate::proof::{self, Env, Watch};
+use fleet_store::proof::{self, Env, Watch};
 use std::io::Write;
 use std::path::Path;
 

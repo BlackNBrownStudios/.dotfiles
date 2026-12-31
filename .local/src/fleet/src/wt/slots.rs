@@ -24,10 +24,10 @@ const GUARD_STALE: Duration = Duration::from_secs(60);
 
 /// Where locks and slot claims live: `WT_LOCK_DIR`, else `$XDG_STATE_HOME/wt`.
 pub(crate) fn lock_dir() -> PathBuf {
-    crate::env_set("WT_LOCK_DIR").map_or_else(
+    fleet_base::env_set("WT_LOCK_DIR").map_or_else(
         || {
             PathBuf::from(
-                crate::env_set("XDG_STATE_HOME")
+                fleet_base::env_set("XDG_STATE_HOME")
                     .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME"))),
             )
             .join("wt")
@@ -38,7 +38,8 @@ pub(crate) fn lock_dir() -> PathBuf {
 
 /// The pid this run holds locks as: `WT_SELF_PID`, else the caller's.
 fn me() -> String {
-    crate::env_set("WT_SELF_PID").unwrap_or_else(|| std::os::unix::process::parent_id().to_string())
+    fleet_base::env_set("WT_SELF_PID")
+        .unwrap_or_else(|| std::os::unix::process::parent_id().to_string())
 }
 
 /// Whether `pid` runs: by /proc where there is one, else `kill -0` (the mac-mini has no /proc).
@@ -61,7 +62,7 @@ fn holder(link: &Path) -> String {
 
 /// Take the lock at `path`, waiting up to `WT_LOCK_WAIT` seconds while a live process holds it.
 pub fn lock(path: &Path) -> bool {
-    let wait = crate::env_set("WT_LOCK_WAIT")
+    let wait = fleet_base::env_set("WT_LOCK_WAIT")
         .and_then(|w| w.parse().ok())
         .unwrap_or(LOCK_WAIT_SECS);
     let end = Instant::now() + Duration::from_secs(wait);

@@ -32,17 +32,17 @@ pub fn home() -> String {
 
 /// The public checkout: `$DOTFILES`, else `~/.dotfiles`.
 pub fn pub_repo() -> String {
-    crate::var_or("DOTFILES", &format!("{}/.dotfiles", home()))
+    fleet_base::var_or("DOTFILES", &format!("{}/.dotfiles", home()))
 }
 
 /// The private checkout: `$DOTFILES_PRIVATE`, else `~/.dotfiles-private`.
 pub fn priv_repo() -> String {
-    crate::var_or("DOTFILES_PRIVATE", &format!("{}/.dotfiles-private", home()))
+    fleet_base::var_or("DOTFILES_PRIVATE", &format!("{}/.dotfiles-private", home()))
 }
 
 /// The deployed skills dir: `$CLAUDE_SKILLS`, else `~/.claude/skills`.
 pub fn skills_dir() -> String {
-    crate::var_or("CLAUDE_SKILLS", &format!("{}/.claude/skills", home()))
+    fleet_base::var_or("CLAUDE_SKILLS", &format!("{}/.claude/skills", home()))
 }
 
 /// `work` on a work machine: `machine-role` beside this front says so (it reads

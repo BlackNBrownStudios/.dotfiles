@@ -10,7 +10,7 @@ use crate::run::{die, role::family_of, Call, Exit};
 use fleet_base::json::{self, Value};
 
 fn bin() -> String {
-    crate::var_or("CODEX_BIN", "codex")
+    fleet_base::var_or("CODEX_BIN", "codex")
 }
 
 pub(super) fn supports(call: &Call) -> Result<(), String> {

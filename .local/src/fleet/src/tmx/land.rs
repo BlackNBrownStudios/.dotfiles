@@ -588,8 +588,8 @@ fn remote_ok(world: &str, sess: &str) -> bool {
     let why = if host.is_empty() || srv.is_empty() || sess.is_empty() {
         format!("goto {world} needs <host>@<server>/<session>[:<window>]")
     } else {
-        let cfg = crate::hosts::Cfg::from_env();
-        let rows = crate::hosts::rows(&cfg);
+        let cfg = fleet_store::hosts::Cfg::from_env();
+        let rows = fleet_store::hosts::rows(&cfg);
         if rows
             .as_ref()
             .is_ok_and(|r| r.iter().any(|h| h.at("name").text() == host))
@@ -611,7 +611,7 @@ fn remote_ok(world: &str, sess: &str) -> bool {
 pub fn open_ssh(host: &str) -> i32 {
     let srv = current_loc()
         .map(|l| l.0)
-        .unwrap_or_else(|| crate::var_or("TMX_SSH_SERVER", "hub"));
+        .unwrap_or_else(|| fleet_base::var_or("TMX_SSH_SERVER", "hub"));
     let mark = tm::out(
         &srv,
         &["list-sessions", "-F", "#{session_name}\t#{@tmx_ssh}"],
@@ -672,7 +672,8 @@ pub fn ssh(host: &str) -> i32 {
 
 /// reload: source the tmux conf on every live server.
 pub fn reload() -> i32 {
-    let conf = crate::env_set("TMUX_CONF").unwrap_or_else(|| format!("{}/.tmux.conf", var("HOME")));
+    let conf =
+        fleet_base::env_set("TMUX_CONF").unwrap_or_else(|| format!("{}/.tmux.conf", var("HOME")));
     for s in tm::live() {
         tm::ok(&s, &["source-file", &conf]);
     }

@@ -172,7 +172,7 @@ fn has_plan_word(w: &str) -> bool {
 
 /// A shaping session takes the line (board-keys.sh `shaped`): `#size/l`, `#size/xl` or `#plan`.
 fn shaped(text: &str) -> bool {
-    Ere::icase(fleet::board_keys::SHAPE_TAG_ERE).is_match(text)
+    Ere::icase(fleet_store::board_keys::SHAPE_TAG_ERE).is_match(text)
 }
 
 pub(super) fn want_channel(from: &str) -> &'static str {

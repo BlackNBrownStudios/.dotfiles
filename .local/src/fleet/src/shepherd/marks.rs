@@ -760,7 +760,7 @@ pub(crate) fn names(r: &Value, w: &str) -> bool {
     let Some(t) = r.at("target").as_str() else {
         return false;
     };
-    let tm = crate::text::after_slash(t);
+    let tm = fleet_base::text::after_slash(t);
     let sess = tm.rsplit_once(':').map_or(tm, |(s, _)| s);
     t == w || tm == w || sess == w
 }

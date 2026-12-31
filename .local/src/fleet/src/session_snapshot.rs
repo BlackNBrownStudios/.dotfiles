@@ -24,7 +24,7 @@ fn say(text: &str) {
 }
 
 fn marker() -> Result<PathBuf, String> {
-    match crate::env_set("AGENT_MAINTENANCE") {
+    match fleet_base::env_set("AGENT_MAINTENANCE") {
         Some(m) => Ok(PathBuf::from(m)),
         None => agent_core::store_write_dir!("maintenance").map_err(|e| format!("{e:#}")),
     }
@@ -46,7 +46,7 @@ fn write_marker(m: &Path, reason: &str, since: &str, set: &[String]) -> std::io:
 fn levers() -> [String; 2] {
     [
         "dispatch".into(),
-        format!("runners.{}", crate::hosts::short_name()),
+        format!("runners.{}", fleet_store::hosts::short_name()),
     ]
 }
 
@@ -346,7 +346,7 @@ fn page(
 /// ~/.agent, and not read from XDG_RUNTIME_DIR: a caller with a stripped env (ssh, cron) would lock
 /// a different file. The fd is close-on-exec, so nothing down or up starts keeps holding it.
 fn locked(verb: fn(&Path, &[String]) -> i32, m: &Path, args: &[String]) -> i32 {
-    let lock = crate::env_set("SESSION_SNAPSHOT_LOCK").map_or_else(
+    let lock = fleet_base::env_set("SESSION_SNAPSHOT_LOCK").map_or_else(
         || {
             PathBuf::from(format!(
                 "/run/user/{}/session-snapshot.lock",
@@ -355,7 +355,7 @@ fn locked(verb: fn(&Path, &[String]) -> i32, m: &Path, args: &[String]) -> i32 {
         },
         PathBuf::from,
     );
-    let wait = crate::var_or("SESSION_SNAPSHOT_LOCK_WAIT", LOCK_WAIT);
+    let wait = fleet_base::var_or("SESSION_SNAPSHOT_LOCK_WAIT", LOCK_WAIT);
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -392,7 +392,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     let m = match marker() {
         Ok(m) => m,
-        Err(e) => return crate::die("session-snapshot", &e),
+        Err(e) => return fleet_base::die("session-snapshot", &e),
     };
     let rest = &args[1..];
     // A dry run changes nothing, so it previews without waiting on a running down or up.

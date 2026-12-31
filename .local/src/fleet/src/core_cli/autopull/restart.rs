@@ -73,8 +73,8 @@ fn deploy_check(c: &Ctx, bin: &str) {
 /// call is capped, so a wedged server is skipped instead of holding the pass lock. A host with no /proc
 /// (macOS) restarts none.
 fn panes(c: &Ctx, runs: &[String]) {
-    let proc_dir = PathBuf::from(crate::var_or("DOTFILES_AUTOPULL_PROC", "/proc"));
-    if !proc_dir.is_dir() || crate::which("tmux").is_none() {
+    let proc_dir = PathBuf::from(fleet_base::var_or("DOTFILES_AUTOPULL_PROC", "/proc"));
+    if !proc_dir.is_dir() || fleet_base::which("tmux").is_none() {
         return;
     }
     let want: Vec<PathBuf> = runs

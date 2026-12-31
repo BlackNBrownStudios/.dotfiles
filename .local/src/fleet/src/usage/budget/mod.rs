@@ -429,9 +429,9 @@ fn render(d: &Value, o: &Opts) -> Result<String, String> {
 
 /// The runner's verdict, under agentctl only ($AGENTCTL_NAME set).
 fn outcome(verdict: &str, words: &str) {
-    let env = crate::proof::Env::from_env();
+    let env = fleet_store::proof::Env::from_env();
     if !env.name.is_empty() {
-        crate::proof::outcome(&env, &env.name, verdict, words, &[]);
+        fleet_store::proof::outcome(&env, &env.name, verdict, words, &[]);
     }
 }
 

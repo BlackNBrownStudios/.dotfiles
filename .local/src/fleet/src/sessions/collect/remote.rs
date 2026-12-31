@@ -25,8 +25,8 @@
 //! in `silent`, which a reader asks itself.
 
 use super::append;
-use crate::hosts;
 use fleet_base::json::{self, Value};
+use fleet_store::hosts;
 use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;

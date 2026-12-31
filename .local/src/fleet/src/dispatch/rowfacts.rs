@@ -13,11 +13,11 @@
 
 use super::op::{text_out, Ops};
 use super::walkload::{row_kinds, Kinds};
-use crate::row_tags::said;
 use fleet_base::call::emit;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, field, Value};
 use fleet_base::sha256;
+use fleet_store::row_tags::said;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -141,7 +141,7 @@ pub fn gate_lines(text: &str) -> Vec<String> {
             continue;
         }
         let why = g.at("why").text();
-        let say = crate::queue::gate::wait_clause(&tag, &state, &why).unwrap_or_default();
+        let say = fleet_store::queue::gate::wait_clause(&tag, &state, &why).unwrap_or_default();
         let row = g.at("row");
         let key = if row.truthy() && row.text() != "" {
             format!("{tag}@{}", row.text())

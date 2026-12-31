@@ -5,8 +5,8 @@
 //! roadmap cannot be read, or is not one JSON array, is left out and named on stderr.
 
 use super::sources_read::{read_cached, words};
-use crate::plans;
 use fleet_base::json::Value;
+use fleet_store::plans;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};

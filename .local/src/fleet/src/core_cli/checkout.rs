@@ -29,7 +29,7 @@ pub fn run(args: &[String]) -> i32 {
                 &arg(1),
                 &arg(2),
                 base_of(3),
-                &crate::stdin(),
+                &fleet_base::stdin(),
                 !arg(4).is_empty(),
                 AHEAD_PATHS_MAX,
             );

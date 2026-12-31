@@ -544,9 +544,12 @@ pub fn fact_step(c: &Cells, v: &Verdict, r: &dyn Reads) -> Fact {
         fact = format!("{fact} at {}", v.stopat);
     }
     if bucket.ends_with(&format!("PR #{pr} conflicts with the default branch")) {
-        fact = format!("{fact} base {}", crate::store::text::cut(c.v("fork"), 12));
+        fact = format!(
+            "{fact} base {}",
+            fleet_store::store::text::cut(c.v("fork"), 12)
+        );
     } else if c.v("state") == "OPEN" && c.v("oid") != "-" {
-        fact = format!("{fact}@{}", crate::store::text::cut(c.v("oid"), 12));
+        fact = format!("{fact}@{}", fleet_store::store::text::cut(c.v("oid"), 12));
     }
     let sid = c.v("sid");
     Fact {

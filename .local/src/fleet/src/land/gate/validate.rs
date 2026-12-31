@@ -10,9 +10,9 @@ use super::{fail, Gate, Stop};
 use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::validate::{validate_slug, verb};
 use crate::judge;
-use crate::kept::Tool;
 use crate::land::verdict::{hold, marked, Hold};
 use fleet_base::json::Value;
+use fleet_base::kept::Tool;
 
 /// `fleet-dispatch validate`, which files the validate item and starts its session.
 const FILE: Tool = Tool::new("fleet-dispatch validate", verb);

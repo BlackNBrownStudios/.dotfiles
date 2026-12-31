@@ -10,11 +10,11 @@ use agent_core::paths::readable;
 
 use super::sys::{self, TOOL};
 use super::{key_text, ladder, launch};
-use crate::queue::planscan::expand_home;
 use crate::runtypes::RunTypes;
 use crate::sandbox;
 use fleet_base::call::{emit, say};
 use fleet_base::json::{head, Value};
+use fleet_store::queue::planscan::expand_home;
 
 /// What a harness's checks read, once for every harness asked about.
 struct Ctx {
@@ -408,7 +408,7 @@ fn lane(profile_name: &str, token: &str, cwd: &Path) -> Result<(String, String),
         "" => "env -u GH_TOKEN -u GITHUB_TOKEN ".to_string(),
         _ => format!(
             "GH_TOKEN=\"$(tr -d '[:space:]' < {})\" env -u GITHUB_TOKEN ",
-            crate::quoted(token)
+            fleet_base::quoted(token)
         ),
     };
     let core = fleet_base::checkout::own_exe()
@@ -416,10 +416,13 @@ fn lane(profile_name: &str, token: &str, cwd: &Path) -> Result<(String, String),
         .with_file_name("agent-core");
     env.push_str(&format!(
         "{} sandbox hold ",
-        crate::quoted(&core.to_string_lossy())
+        fleet_base::quoted(&core.to_string_lossy())
     ));
     let settings = sandbox::claude_settings(&profile, cwd).to_json();
-    Ok((env, format!(" --settings {}", crate::quoted(&settings))))
+    Ok((
+        env,
+        format!(" --settings {}", fleet_base::quoted(&settings)),
+    ))
 }
 
 /// `lane-sandbox <cwd>`: a claude session's lane sandbox env, then its --settings flags, under
@@ -430,8 +433,8 @@ pub(super) fn lane_sandbox(args: &[String]) -> i32 {
         say(TOOL, "usage: fleet-dispatch lane-sandbox CWD");
         return 2;
     };
-    let name = crate::env_set("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
-    let token = crate::env_set("DISPATCH_SANDBOX_GH_TOKEN_FILE").unwrap_or_default();
+    let name = fleet_base::env_set("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
+    let token = fleet_base::env_set("DISPATCH_SANDBOX_GH_TOKEN_FILE").unwrap_or_default();
     let built = match name.as_str() {
         "" => Ok((String::new(), String::new())),
         _ => held_lane(&name, &token, cwd),

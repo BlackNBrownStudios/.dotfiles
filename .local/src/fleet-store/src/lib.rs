@@ -1,0 +1,22 @@
+//! The fleet's records and the readers every tool above them shares: the agent queue and its ask
+//! store (`queue`, `store`), plans and their rules and links, board keys and row tags, lane runs,
+//! the hosts roster and this machine, proof, and the dispatch settings and stage holds an
+//! `agent-queue add` reads. Layer 1 (`.config/shape-grow/coupling.conf`): it names no actor, so the
+//! tools that act on the queue (fleet's ask, dispatch, land, shepherd) sit above it.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
+
+pub mod board_keys;
+pub mod dispatch_conf;
+pub mod hosts;
+pub mod lane_runs;
+pub mod links_rules;
+pub mod machine;
+pub mod planlinks;
+pub mod planrules;
+pub mod plans;
+pub mod proof;
+pub mod queue;
+pub mod row_tags;
+pub mod stage_hold;
+pub mod store;

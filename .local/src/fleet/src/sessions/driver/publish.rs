@@ -321,7 +321,7 @@ fn reached(roster: &[Value], doc: &Value, me: &str) -> Vec<String> {
 /// own pass is blind, so this is how its views (tmx pick, the hub Sessions tab, list_view) and close
 /// --self read the fleet. A worker that does not answer keeps its last file, which ages out.
 fn workers(state: &Path, doc: &Value, roster: &str) {
-    let me = crate::hosts::this_host();
+    let me = fleet_store::hosts::this_host();
     let names = reached(&json::values(roster), doc, &me);
     std::thread::scope(|s| {
         for name in &names {

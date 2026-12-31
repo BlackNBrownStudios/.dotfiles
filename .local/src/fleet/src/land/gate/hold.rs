@@ -15,7 +15,7 @@ use crate::land::plumb::lastline;
 
 /// The hold resource set while the private forge cannot be read (`agent-hold set forgejo`).
 pub fn pair() -> String {
-    crate::var_or("AGENT_LAND_PAIR_HOLD", "forgejo")
+    fleet_base::var_or("AGENT_LAND_PAIR_HOLD", "forgejo")
 }
 
 /// `held: <resource> since ...` without its lead.
@@ -52,7 +52,7 @@ fn granted(names: &[String]) -> Vec<&str> {
 pub fn gate(c: &Ctx) -> Gate {
     let names = grant_names(c);
     let for_names = granted(&names);
-    if let Some(out) = crate::stage_hold::stage_line(&c.hold_bin, "land", &for_names) {
+    if let Some(out) = fleet_store::stage_hold::stage_line(&c.hold_bin, "land", &for_names) {
         park(c, &out, &names)?;
         let why = since(&out);
         // gate: al-hold-gate
@@ -239,7 +239,7 @@ pub fn pair_held(c: &Ctx, what: &str, why: &str) -> Gate {
 /// it (exit 6), any other landing, or one whose requeue failed, is refused with the re-run and requeue lines: Ok would
 /// read as no hold.
 fn stands(c: &Ctx, res: &str, line: &str, what: &str, why: &str) -> Gate {
-    let why = crate::text::paren(why);
+    let why = fleet_base::text::paren(why);
     if c.own_run() {
         requeue(c, res, line, &format!("{what}{why}"))?;
     }

@@ -11,7 +11,7 @@ use crate::run::{die, Call, Exit};
 use fleet_base::json::{self, Value};
 
 fn config() -> String {
-    crate::env_set("OPENCODE_CONFIG").unwrap_or_else(|| {
+    fleet_base::env_set("OPENCODE_CONFIG").unwrap_or_else(|| {
         format!(
             "{}/.config/opencode/opencode.json",
             agent_core::session::home().display()

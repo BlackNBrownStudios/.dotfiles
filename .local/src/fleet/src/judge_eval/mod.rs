@@ -13,11 +13,11 @@ mod prompts;
 mod score;
 mod text;
 
-use crate::hosts::lease_holder;
 use crate::prompt;
 use agent_core::conf::{Assigned, Conf};
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
+use fleet_store::hosts::lease_holder;
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
@@ -230,7 +230,7 @@ pub(crate) fn calls_where(
 /// `calls_where` against the lease record this machine holds.
 pub(crate) fn calls_where_here(confs: &Confs, lanes: &[String]) -> Result<Vec<Held>, String> {
     calls_where(confs, lanes, lease_holder, &mut |m| {
-        crate::said::say(TOOL, &m)
+        fleet_base::said::say(TOOL, &m)
     })
 }
 
@@ -291,7 +291,7 @@ pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
     }
     let (v, bad) = calls_of(&text, lanes);
     if bad > 0 {
-        crate::said::say(
+        fleet_base::said::say(
             TOOL,
             &format!(
                 "{bad} lines of {}* are not JSON objects, so they were skipped",

@@ -7,7 +7,7 @@
 # A headless `claude --print` exits 0 whether it did the whole job or wrote a
 # plan nobody was there to approve, so `Result=success` is not evidence of work
 # (dream ran 150 no-op sweeps in 2026-07, nightly-sync six nights). The verdict
-# and outcome logic lives in Rust, .local/src/fleet/src/proof.rs; these
+# and outcome logic lives in Rust, .local/src/fleet-store/src/proof.rs; these
 # functions are thin wrappers over `agent-core proof <verb>`, which a runner
 # finds on PATH. The watch and the reasons stay in the runner's shell and are
 # handed to each call.

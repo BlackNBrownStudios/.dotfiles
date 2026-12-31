@@ -16,8 +16,8 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/private'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
-  AQ="$REPO_ROOT/.local/src/fleet/src/queue/add.rs"
-  AQ_RUN="$REPO_ROOT/.local/src/fleet/src/queue/addrun.rs"
+  AQ="$REPO_ROOT/.local/src/fleet-store/src/queue/add.rs"
+  AQ_RUN="$REPO_ROOT/.local/src/fleet-store/src/queue/addrun.rs"
   CLIB="$REPO_ROOT/.local/lib/caller.sh"
   DRIFT="$REPO_ROOT/.local/src/skill-drift/lib/static.sh"  # check_admit lives in this lib
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"

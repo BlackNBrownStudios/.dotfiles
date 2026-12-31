@@ -55,7 +55,7 @@ pub fn cli(args: &[String]) -> i32 {
         Ok(match get(0) {
             "" => pick(),
             "--list" => {
-                crate::out(&list(get(1) == "--drafts"));
+                fleet_base::out(&list(get(1) == "--drafts"));
                 0
             }
             "--preview" => preview(need(1, "profile")?, need(2, "name")?),
@@ -84,7 +84,7 @@ pub fn cli(args: &[String]) -> i32 {
             "--stage" => stage(need(1, "profile")?, need(2, "name")?),
             "--archive" => archive(need(1, "profile")?, need(2, "name")?),
             "-h" | "--help" => {
-                crate::out(USAGE);
+                fleet_base::out(USAGE);
                 0
             }
             v => fail(&format!("unknown verb: {v} (try --help)")),
@@ -100,7 +100,7 @@ fn fail(msg: &str) -> i32 {
 
 /// The first of `cmds` not on PATH, said.
 fn need_all(cmds: &[&str]) -> Result<(), i32> {
-    match cmds.iter().find(|c| crate::which(c).is_none()) {
+    match cmds.iter().find(|c| fleet_base::which(c).is_none()) {
         Some(c) => Err(fail(&format!("{c} is not on PATH"))),
         None => Ok(()),
     }
@@ -108,7 +108,7 @@ fn need_all(cmds: &[&str]) -> Result<(), i32> {
 
 /// The ladder, least to most real: PROJECTS_STAGES, else notes-cli's one definition.
 fn stages() -> String {
-    crate::env_set("PROJECTS_STAGES").unwrap_or_else(|| {
+    fleet_base::env_set("PROJECTS_STAGES").unwrap_or_else(|| {
         let mut cmd = Command::new("notes");
         cmd.args(["projects", "--stages"]).stderr(Stdio::null());
         fleet_base::code_and_out(&mut cmd).1.trim().to_string()
@@ -210,16 +210,16 @@ fn sorted<'a>(stats: &'a str, ladder: &str, drafts: bool) -> Vec<&'a str> {
 
 /// The hub Projects tab's text for one project, at the preview's width; without hub it says so.
 fn preview(profile: &str, name: &str) -> i32 {
-    if crate::which("hub").is_none() {
+    if fleet_base::which("hub").is_none() {
         let p = panel::palette();
         println!("{}  hub not on PATH: no card to show{}", p.dim, p.off);
         return 0;
     }
-    let cols = crate::env_set("FZF_PREVIEW_COLUMNS").unwrap_or_else(|| "80".into());
+    let cols = fleet_base::env_set("FZF_PREVIEW_COLUMNS").unwrap_or_else(|| "80".into());
     let mut cmd = Command::new("hub");
     cmd.env("COLUMNS", cols)
         .args(["--once", "--tab", &format!("projects {profile}/{name}")]);
-    fleet_base::status(&mut cmd).map_or(1, crate::rc_of)
+    fleet_base::status(&mut cmd).map_or(1, fleet_base::rc_of)
 }
 
 /// The fzf action for `k` in `view`, for a `transform:` bind. While the input shows a printable
@@ -369,7 +369,7 @@ fn archive(profile: &str, name: &str) -> i32 {
 }
 
 fn run(args: &[&str]) -> i32 {
-    fleet_base::status(Command::new(args[0]).args(&args[1..])).map_or(1, crate::rc_of)
+    fleet_base::status(Command::new(args[0]).args(&args[1..])).map_or(1, fleet_base::rc_of)
 }
 
 /// The hub's Projects tab on the project's rows: `hub tab` reaches a running hub over its socket,
@@ -438,7 +438,7 @@ fn to_repo(act: &str, name: &str) -> i32 {
                 let mut cmd = Command::new("wt");
                 cmd.args(["new", "--claude", "-c", &dir])
                     .stdout(Stdio::null());
-                fleet_base::status(&mut cmd).map_or(1, crate::rc_of)
+                fleet_base::status(&mut cmd).map_or(1, fleet_base::rc_of)
             },
         ),
     }

@@ -12,7 +12,7 @@ use super::route::{source_host, written_ago, Probe};
 use super::sources::{self, Conf, Source};
 use super::token;
 use super::usage::{self, Inputs};
-use crate::env_set;
+use fleet_base::env_set;
 use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};

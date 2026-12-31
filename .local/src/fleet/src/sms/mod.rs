@@ -65,7 +65,7 @@ fn args(argv: &[String]) -> Result<Args, i32> {
 
 /// The allowlisted phones, or Err the usage exit once it is said.
 fn allowlist() -> Result<Vec<Phone>, i32> {
-    let path = crate::env_set("AGENT_SMS_PHONES")
+    let path = fleet_base::env_set("AGENT_SMS_PHONES")
         .unwrap_or_else(|| format!("{}/.config/agent-sms/phones", fleet_base::var("HOME")));
     let text = std::fs::read_to_string(&path)
         .map_err(|_| die(&format!("no phone allowlist at {path}"), 2))?;
@@ -79,7 +79,7 @@ fn allowlist() -> Result<Vec<Phone>, i32> {
 pub fn run(argv: &[String]) -> i32 {
     match setup(argv) {
         Ok((a, phones, since)) => {
-            let reach = Reach::new(&crate::var_or("AGENT_SMS_HOST", "mac-mini"), &phones);
+            let reach = Reach::new(&fleet_base::var_or("AGENT_SMS_HOST", "mac-mini"), &phones);
             if a.status {
                 status(&phones, &reach)
             } else {

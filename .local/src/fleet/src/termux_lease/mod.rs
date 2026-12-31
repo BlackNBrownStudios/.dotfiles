@@ -12,7 +12,8 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{rc_of, var_or};
+use fleet_base::rc_of;
+use fleet_base::var_or;
 use fleet_base::{output, var};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};

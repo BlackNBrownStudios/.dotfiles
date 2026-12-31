@@ -13,16 +13,16 @@
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2 (EX_BAD_CALL).
 
 use super::{list, state, EX_BAD_CALL, EX_MISSING};
-use crate::store::drop;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
 use agent_core::now_secs;
 use fleet_base::call::{Call, EX_USAGE};
 use fleet_base::clock;
+use fleet_store::store::drop;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The read verbs that run here, not through a `store` op.
-const VERBS: &[(&str, crate::front::Verb)] = &[
+const VERBS: &[(&str, fleet_base::Verb)] = &[
     ("list", list_verb),
     ("count", count_verb),
     ("show", show_verb),
@@ -585,7 +585,7 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     if !READ_VERBS.contains(&verb.as_str()) {
-        crate::store::sync_after(&asks::root());
+        fleet_store::store::sync_after(&asks::root());
     }
     code
 }

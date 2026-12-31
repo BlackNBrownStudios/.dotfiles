@@ -79,7 +79,7 @@ fn settle_landed(items: &[Value], fields: &str) {
         }
         let list = lists
             .entry(plan.clone())
-            .or_insert_with(|| crate::plans::phase_list(&plan));
+            .or_insert_with(|| fleet_store::plans::phase_list(&plan));
         let Some(refs) = landed_refs(list, &phases) else {
             continue;
         };

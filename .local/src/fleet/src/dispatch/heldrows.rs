@@ -15,11 +15,11 @@ use super::locks::{hold_files, FILE_HOLD};
 use super::op::{int, lines, Ops};
 use super::{key_text, sys};
 use crate::ask::sys::Ran;
-use crate::queue::gatetag::{self, Gate};
-use crate::queue::{hold, humanwork, writers};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
+use fleet_store::queue::gatetag::{self, Gate};
+use fleet_store::queue::{hold, humanwork, writers};
 use std::collections::{HashMap, HashSet};
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.

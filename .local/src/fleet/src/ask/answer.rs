@@ -10,9 +10,9 @@ use super::route;
 use super::state::{self, Said};
 use super::sys::{self, Env};
 use super::{err, Say, EX_BAD_CALL, EX_MISSING, EX_REFUSED};
-use crate::store::set::{pair, Pair};
-use crate::store::text::oneline;
 use agent_core::asks::{named_options, pipe_fields, Ask};
+use fleet_store::store::set::{pair, Pair};
+use fleet_store::store::text::oneline;
 use std::path::Path;
 
 /// Who may answer an ask, as `--by` names them.
@@ -72,7 +72,7 @@ pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
     }
     let (id, q) = (
         ask.get("id"),
-        crate::store::text::cut(ask.get("question"), 120),
+        fleet_store::store::text::cut(ask.get("question"), 120),
     );
     Some(format!(
         "agent-ask: ask {id} (\"{q}\") stays pending: some of its options set a setting only the human applies, and the message just sent picks none. Answer the human in chat; the ask waits for their pick on agent-web."
@@ -544,6 +544,6 @@ mod tests {
     fn a_text_names_one_option_or_none() {
         assert_eq!(named_option("keep|drop", "drop"), Some("drop".into()));
         assert_eq!(named_option("keep|drop", "keep or drop"), None);
-        assert_eq!(crate::store::text::cut("abcdef", 3), "abc");
+        assert_eq!(fleet_store::store::text::cut("abcdef", 3), "abc");
     }
 }

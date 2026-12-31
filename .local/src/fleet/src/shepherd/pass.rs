@@ -23,8 +23,8 @@ fn publish(ctx: &Ctx, verdict: &str, detail: &str) {
             "agentctl", "report", "--name", &ctx.name, &item,
         ]));
     }
-    crate::proof::outcome(
-        &crate::proof::Env::from_env(),
+    fleet_store::proof::outcome(
+        &fleet_store::proof::Env::from_env(),
         &ctx.name,
         verdict,
         detail,
@@ -261,7 +261,7 @@ fn leave(ctx: &Ctx, detail: &str) -> i32 {
 /// is costed when it is replaced, so the check lags one pass: a checkpoint, as the caps are. True:
 /// no pass.
 fn over_budget(ctx: &Ctx) -> bool {
-    match crate::budget::check(&crate::proof::Env::from_env(), &[]) {
+    match crate::budget::check(&fleet_store::proof::Env::from_env(), &[]) {
         Ok(()) => false,
         Err(over) => {
             println!("{}: no new pass: {over}", ctx.name);

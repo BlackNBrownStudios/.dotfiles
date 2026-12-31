@@ -8,8 +8,8 @@
 
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
-use crate::board_keys::BOARD_KEY_ERE;
 use fleet_base::ere::Ere;
+use fleet_store::board_keys::BOARD_KEY_ERE;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -602,7 +602,7 @@ impl WatchReds {
     }
 
     fn state_file(&self, n: &str, ext: &str) -> Option<String> {
-        crate::text::cat(format!("{}/{n}.{ext}", self.ctx.state))
+        fleet_base::text::cat(format!("{}/{n}.{ext}", self.ctx.state))
     }
 
     /// watch_rank: a watch level is its own scale on the priority words: the level's rank, low's
@@ -822,7 +822,7 @@ impl WatchReds {
     pub fn keys(&self, state: &str) -> String {
         let mut out = String::new();
         for (path, n) in listed(&self.ctx.state, ".state") {
-            if crate::text::cat(&path).as_deref() != Some(state)
+            if fleet_base::text::cat(&path).as_deref() != Some(state)
                 || watch::paused(&self.ctx.watches, &n)
                 || self.off(&n)
             {

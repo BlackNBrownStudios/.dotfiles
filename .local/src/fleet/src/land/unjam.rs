@@ -15,11 +15,11 @@ use super::plumb::lastline;
 use super::pr::{gh, gh_required, gh_text, pause, Pr};
 use super::queue::{entry, mutate};
 use crate::pr_ci::{Checks, Settings};
-use crate::store::caller::Caller;
 use fleet_base::call::strs;
 use fleet_base::json::{self, Value};
 use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
 use fleet_base::{clock, EX_USAGE};
+use fleet_store::store::caller::Caller;
 
 const USAGE: &str = "agent-land unjam [<pr>...] [--anyway <pr>]... [--repo <owner>/<repo>]\nagent-land unjam --close [--repo <owner>/<repo>]";
 

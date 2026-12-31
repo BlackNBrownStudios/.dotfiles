@@ -70,7 +70,7 @@ pub(crate) fn next_run(name: &str) -> String {
 /// at its arming. A stamp still at its birth time is that seed; a filesystem with no birth time knows
 /// no seed, so it reads as a fire.
 pub(crate) fn timer_seed(timer: &str) -> Option<i64> {
-    let data = crate::env_set("XDG_DATA_HOME").map_or_else(
+    let data = fleet_base::env_set("XDG_DATA_HOME").map_or_else(
         || agent_core::session::home().join(".local/share"),
         PathBuf::from,
     );
@@ -91,14 +91,14 @@ pub(crate) fn timer_seed(timer: &str) -> Option<i64> {
 pub(crate) fn holds() -> [String; 2] {
     [
         "runners".into(),
-        format!("runners.{}", crate::hosts::short_name()),
+        format!("runners.{}", fleet_store::hosts::short_name()),
     ]
 }
 
 /// The agent-hold that reads them: RUNNERS_HOLD_BIN, else the one beside this binary's checkout (as the
 /// settings tool is), else the one on PATH when the binary cannot find its own path.
 pub(crate) fn hold_bin() -> String {
-    crate::env_set("RUNNERS_HOLD_BIN").unwrap_or_else(|| {
+    fleet_base::env_set("RUNNERS_HOLD_BIN").unwrap_or_else(|| {
         fleet_base::checkout::local()
             .map(|l| l.join("bin/agent-hold").to_string_lossy().into_owned())
             .unwrap_or_else(|_| "agent-hold".into())
@@ -167,7 +167,7 @@ pub(crate) fn lease(args: &[&str]) -> (i32, String) {
             let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
             text.push_str(&String::from_utf8_lossy(&o.stderr));
             (
-                crate::rc_of(o.status),
+                fleet_base::rc_of(o.status),
                 text.trim_end_matches('\n').to_string(),
             )
         }

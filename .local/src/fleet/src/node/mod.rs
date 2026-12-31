@@ -61,10 +61,10 @@ impl Ctx {
         let home = std::env::var("HOME").unwrap_or_default();
         let dotfiles = local.parent().map(PathBuf::from).unwrap_or_default();
         Ok(Ctx {
-            me: crate::hosts::this_host(),
-            public: crate::var_or("DOTFILES", &format!("{home}/.dotfiles")),
-            private: crate::var_or("DOTFILES_PRIVATE", &format!("{home}/.dotfiles-private")),
-            lease: crate::var_or(
+            me: fleet_store::hosts::this_host(),
+            public: fleet_base::var_or("DOTFILES", &format!("{home}/.dotfiles")),
+            private: fleet_base::var_or("DOTFILES_PRIVATE", &format!("{home}/.dotfiles-private")),
+            lease: fleet_base::var_or(
                 "FLEET_NODE_LEASE",
                 &local.join("bin/fleet-lease").display().to_string(),
             ),
@@ -88,7 +88,7 @@ impl Ctx {
     pub fn config(&self, rel: &str) -> String {
         format!(
             "{}/{rel}",
-            crate::var_or("XDG_CONFIG_HOME", &self.under_home(".config"))
+            fleet_base::var_or("XDG_CONFIG_HOME", &self.under_home(".config"))
         )
     }
 }
@@ -221,7 +221,7 @@ fn install(c: &Ctx, rest: &[&str]) -> i32 {
         .to_string();
     let mut cmd = std::process::Command::new("bash");
     cmd.arg(&script).args(rest);
-    fleet_base::status(&mut cmd).map_or(127, crate::rc_of)
+    fleet_base::status(&mut cmd).map_or(127, fleet_base::rc_of)
 }
 
 /// `ready [claude|tools]`; words after the first are ignored, as the bash did.

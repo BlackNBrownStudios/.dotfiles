@@ -8,7 +8,7 @@ use fleet_base::json::{self, Value};
 /// kinds.json, the home of the row kinds: DISPATCH_KINDS, else
 /// `~/.config/fleet-dispatch/kinds.json`. Dispatch and hub-core's Stages read it here.
 pub fn path() -> PathBuf {
-    crate::env_set("DISPATCH_KINDS").map_or_else(
+    fleet_base::env_set("DISPATCH_KINDS").map_or_else(
         || agent_core::session::home().join(".config/fleet-dispatch/kinds.json"),
         PathBuf::from,
     )

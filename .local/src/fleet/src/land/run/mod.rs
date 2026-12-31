@@ -30,8 +30,8 @@ use super::gate::ctx::{cut, git, run, Ctx};
 use super::gate::{self, fail, Gate, Stop};
 use super::plumb::{lastline, push_why};
 use super::pr;
-use crate::kept::Ran;
 use fleet_base::json::Value;
+use fleet_base::kept::Ran;
 
 /// The base conflicts with the head, or moved under it in the head's own files.
 const EX_CONFLICT: i32 = 3; // mechanism: the exit the landing's callers read

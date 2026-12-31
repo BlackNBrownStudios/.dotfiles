@@ -6,8 +6,8 @@
 //! in the store's quarantine dir. The sed rules run through libc's regex (fleet_base::ere), the engine GNU sed runs.
 
 use super::routes::{cut_comment, is_ifs, is_space, lines_of, manifest_value};
-use crate::text::cat;
 use fleet_base::ere::Ere;
+use fleet_base::text::cat;
 
 /// A slug in log_norm: a hyphenated word led by letters with a digit in a later part, or of four
 /// parts or more. A date or a number range starts with a digit, so it stays `N-N-N`. The pattern

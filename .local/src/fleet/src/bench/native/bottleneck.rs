@@ -157,7 +157,7 @@ fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
     let (prog, args) = cmd.split_first()?;
     let holds = [
         "runners".to_string(),
-        format!("runners.{}", crate::hosts::short_name()),
+        format!("runners.{}", fleet_store::hosts::short_name()),
     ];
     let held = holds.iter().find_map(|r| {
         let out = fleet_base::output(

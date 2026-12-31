@@ -14,7 +14,7 @@
 //! `<state>/runs.jsonl`, one line per finished run with its byte range in the shared logs.
 
 use super::{liveness, read_trim, Env};
-use crate::proof;
+use fleet_store::proof;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -133,10 +133,10 @@ fn status_write(env: &Env, name: &str, kvs: &[String], publish_async: bool) -> R
 /// ExecStopPost the whole publish is bounded by `AGENTCTL_MQTT_BUDGET` (5s) rather than killed with the
 /// cgroup (ar-5068, ar-8477).
 fn publish(name: &str, background: bool) {
-    let Some(bin) = crate::which("agent-mqtt-publish") else {
+    let Some(bin) = fleet_base::which("agent-mqtt-publish") else {
         return;
     };
-    let budget = crate::env_set("AGENTCTL_MQTT_BUDGET").unwrap_or_else(|| "5".into());
+    let budget = fleet_base::env_set("AGENTCTL_MQTT_BUDGET").unwrap_or_else(|| "5".into());
     let mut cmd = Command::new("timeout");
     cmd.args(["-k", "1", &budget])
         .arg(bin)
