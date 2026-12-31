@@ -12,7 +12,6 @@ setup() {
   BIN="$REPO_ROOT/.local/bin/agentctl-release-cut"
   F="$SANDBOX/fx"
   mkdir -p "$F"
-  unset RELEASE_CUT_STATE
   export AGENTCTL_INBOX="$SANDBOX/state" FX="$F" RELEASE_CUT_CONF="$F/conf.json" PROJECT_MAP_FILE="$F/map.json"
   unset AGENT_QUEUE_PROJECT_MAP
   # The fixture sprint is due 2026-11-20 22:00: a test that reads the real clock goes red once that passes.

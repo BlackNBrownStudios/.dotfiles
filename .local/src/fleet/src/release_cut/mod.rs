@@ -56,7 +56,7 @@ const STORE_SECS: &str = "60";
 /// One pass: its counters, and the project in hand (the loop's globals in the bash it replaced).
 struct Cut {
     dry: bool,
-    /// $RELEASE_CUT_STATE, else the runner's INBOX, else release-window's, so a hand run shares
+    /// The runner's INBOX, else release-window's, so a hand run shares
     /// the lane's marks.
     state: PathBuf,
     /// The local minute, in the `cut=` stamp's own format, so the two compare as strings.
@@ -137,8 +137,7 @@ impl Cut {
         use agent_core::paths::{env_path, home_state};
         Cut {
             dry,
-            state: env_path("RELEASE_CUT_STATE")
-                .or_else(|| env_path("AGENTCTL_INBOX"))
+            state: env_path("AGENTCTL_INBOX")
                 .unwrap_or_else(|| home_state("agentctl/release-window")),
             now: crate::var_or(
                 "RELEASE_CUT_NOW",
