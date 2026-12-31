@@ -385,7 +385,7 @@ impl Land {
             }
         }
         let new = new.trim_end_matches('\n').to_string();
-        let r = self.c.op_fed("pr-edit-body", &format!("{new}\n"));
+        let r = self.c.edit_body(&format!("{new}\n"));
         if r.rc != 0 {
             // gate: none
             return fail("item-line", format!("{} pr edit: {}", self.api(), last(&r)));

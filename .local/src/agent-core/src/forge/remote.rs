@@ -140,7 +140,7 @@ pub fn git_result(dir: &str, args: &[&str]) -> Result<String, String> {
 
 /// The remote that names `dir`'s repo: its only remote, else `origin` (origin-repo.sh's
 /// name_remote). A home-config clone has only `forgejo`, so asking for `origin` there named no repo,
-/// and a session waiting on its open PR read as LANDED (ar-11283).
+/// and a session waiting on its open PR read as LANDED.
 pub fn name_remote(dir: &str) -> String {
     match remotes(dir).as_slice() {
         [only] => only.clone(),
@@ -352,7 +352,7 @@ pub fn main_checkout(dir: &str) -> Option<PathBuf> {
 /// Whether `dir` is inside a LINKED worktree. In a main checkout (a submodule's too) `--git-dir`
 /// and `--git-common-dir` are the same path; in a linked one `--git-dir` is `<common>/worktrees/<name>`.
 /// The guard that stops `reap` ever pointing at a main checkout. False for a directory outside any
-/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (tmux/worktree.sh), and
+/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (sessionizer.sh, fleet-dispatch restore.sh), and
 /// the cases below are origin_repo.bats's, so the two agree.
 pub fn is_linked_checkout(dir: &str) -> bool {
     let Some(out) = git(
@@ -416,7 +416,7 @@ pub fn store_host(map: &Path) -> String {
 
 /// [`store_host`], but None for a map that exists and cannot be read or is no JSON object: a
 /// reader that must not take a broken map for one naming no store host (fleet-sessions'
-/// session_prs marks its row blind, ar-2786). A missing map is no store host.
+/// session_prs marks its row blind). A missing map is no store host.
 pub fn store_host_read(map: &Path) -> Option<String> {
     if !map.exists() {
         return Some(String::new());
@@ -813,7 +813,7 @@ mod tests {
         git_ok(&["remote", "remove", "origin"]);
         assert_eq!(key(), None);
         assert_eq!(checkout_store_key("", &hosts, &state, &map), None);
-        // a clone whose only remote is `forgejo` (home-config) is named by it (ar-11283)
+        // a clone whose only remote is `forgejo` (home-config) is named by it
         git_ok(&["remote", "add", "forgejo", "https://store.example/o/r.git"]);
         assert_eq!(key().as_deref(), Some("store.example/o/r"));
         assert_eq!(origin_repo(dir), "o/r");

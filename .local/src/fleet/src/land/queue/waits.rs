@@ -1,4 +1,4 @@
-//! pr-merge and its merge queue wait on scripted gh: the enqueue, the direct merges, and the verdict the wait reads off
+//! The merge and its merge queue wait on scripted gh: the enqueue, the direct merges, and the verdict the wait reads off
 //! GitHub's answers. These were agent_land_merge_queue.bats cases; the wait's logic on a scripted World is `tests`.
 
 use super::*;
@@ -81,23 +81,27 @@ fn reads(s: &Script, pulls: &[&str]) {
     }
 }
 
-/// pr-merge of #42 (o/r) at HEAD onto main, squashed, a poll of 30s and a wait of WAIT seconds, with EXTRA flags.
+/// The merge of #42 (o/r) at HEAD onto main, squashed, a poll of 30s and a wait of WAIT seconds, as the switches in
+/// EXTRA ask (`--method M`, the last one counting, `--queue`, `--cross`, `--admin`, `--since N`, `--item X`).
 fn merge_of(wait: &str, extra: &[&str]) -> (i32, String) {
-    let mut a = vec![
-        "pr-merge", "--pr", "42", "--pr-ref", "o/r#42", "--base", "main", "--method", "--squash",
-        "--wait", wait, "--poll", "30", "--busy", "75", "--tries", "2",
-    ];
-    a.extend(extra);
-    a.extend(["--", HEAD]);
-    said_of(&a)
-}
-
-/// The op A says through dispatch: its exit and its stderr line, with nothing on stdout.
-fn said_of(a: &[&str]) -> (i32, String) {
-    let c = Call::parse(&strs(a), &["--queue", "--cross", "--admin"]).unwrap();
-    let said = answer_of(&c).unwrap();
-    assert_eq!(said.out, None, "{a:?} printed an answer on stdout");
-    (said.rc, said.err)
+    let at = |flag: &str| extra.iter().rposition(|a| *a == flag).map(|i| extra[i + 1]);
+    let on = |flag: &str| extra.contains(&flag);
+    let m = Merge {
+        method: at("--method").unwrap_or("--squash"),
+        base: "main",
+        queue: on("--queue"),
+        cross: on("--cross"),
+        admin: on("--admin"),
+        since: at("--since").map(|n| n.parse().unwrap()),
+        wait: wait.parse().unwrap(),
+        poll: 30,
+        item: at("--item").unwrap_or(""),
+        busy: 75,
+        tries: 2,
+        handoff: None,
+    };
+    let pr = Pr::new(["42", "", "", "o/r#42"]);
+    merge(&pr, HEAD, &m)
 }
 
 /// A queued merge that waits up to an hour, enqueued at SINCE.
@@ -364,37 +368,6 @@ fn a_wait_that_times_out_queued_stamps_the_items_queue_stall_with_its_head() {
         s.count(&format!("agent-queue set ship queue_stall={HEAD}")),
         1
     );
-}
-
-/// pr-queue-wait, the wait agent-land re-runs after a handoff, says the same timeout line as pr-merge's own wait.
-#[test]
-fn a_queue_wait_op_that_times_out_says_its_line_on_stderr_and_exits_1() {
-    let s = Script::new();
-    s.ok("agent-queue set", "");
-    let a = [
-        "pr-queue-wait",
-        "--pr",
-        "42",
-        "--pr-ref",
-        "o/r#42",
-        "--base",
-        "main",
-        "--wait",
-        "0",
-        "--poll",
-        "30",
-        "--busy",
-        "75",
-        "--tries",
-        "2",
-        "--item",
-        "ship",
-        "--",
-        HEAD,
-        "2026-12-15T00:00:00Z",
-    ];
-    assert_eq!(said_of(&a), (1, "#42 is still in main's merge queue after 0s: re-run agent-land to wait again, or read its merge_group run".into()));
-    assert_eq!(s.count("agent-queue set ship queue_stall="), 1);
 }
 
 /// ar-12031: dispatch and lander sessions enqueued #7302, #7283, #7286 and #7325 again at a head the queue had

@@ -198,16 +198,17 @@ pub(super) fn call(cmd: &[String], template: &Path, prompt: &[u8]) -> (i32, Stri
         .and_then(|()| std::fs::write(wd.join("prompt"), [prompt, b"\n"].concat()))
         .and_then(|()| std::fs::File::open(wd.join("prompt")));
     let out = stdin.and_then(|f| {
-        Command::new(&cmd[0])
-            .args(&cmd[1..])
-            .args([
-                "--rendered-prompt".as_ref(),
-                template.as_os_str(),
-                "-p".as_ref(),
-            ])
-            .current_dir(&wd)
-            .stdin(f)
-            .output()
+        fleet_base::output(
+            Command::new(&cmd[0])
+                .args(&cmd[1..])
+                .args([
+                    "--rendered-prompt".as_ref(),
+                    template.as_os_str(),
+                    "-p".as_ref(),
+                ])
+                .current_dir(&wd)
+                .stdin(f),
+        )
     });
     let _ = std::fs::remove_dir_all(&wd);
     match out {

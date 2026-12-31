@@ -50,6 +50,10 @@ fn settings_bin() -> PathBuf {
             std::thread::current().id()
         ));
         crate::exec_stub::write_exec(&tmp, stub);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a real move: the stub, staged and probed past ETXTBSY, to its name"
+        )]
         fs::rename(&tmp, &agentctl).unwrap();
     }
     dir
@@ -100,12 +104,7 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
         .find(|(k, _)| *k == "PATH")
         .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
         .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
-    for k in [
-        "SETTINGS_OVERRIDES",
-        "SETTINGS_HISTORY",
-        "SETTINGS_NOW",
-        "AGENT_HOLD_DIR",
-    ] {
+    for k in ["SETTINGS_OVERRIDES", "SETTINGS_NOW", "AGENT_HOLD_DIR"] {
         c.env_remove(k);
     }
     // A test may plant its own admission table (a row turned off); every other run reads the fixture.

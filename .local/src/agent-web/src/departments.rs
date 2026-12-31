@@ -18,7 +18,7 @@ use crate::cache::{off, ReadCache};
 /// of clicks from re-probing them, and the TUI reads on its own.
 const CACHE_SECS: u64 = 300;
 /// Kept across a restart and warmed at start (`warm::kept`, `warm::rest`): cold, Coverage waited
-/// 5.4 s on its URL probes after each landing (ar-8373).
+/// 5.4 s on its URL probes after each landing.
 pub(crate) static READ: ReadCache<Coverage, CACHE_SECS> = ReadCache::new("departments");
 
 #[derive(Deserialize, Default)]
