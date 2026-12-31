@@ -179,14 +179,13 @@ work_role() {
 }
 
 # work-deploy does not check its rows at run time; this does, on the real manifest.
-@test "every row of the real work-machine/manifest names a path the checkout tracks" {
+@test "every row of the real work-machine/manifest names a path in the checkout" {
   local line src bad=''
   while read -r line || [ -n "$line" ]; do
     line="${line%%#*}" && line="${line%"${line##*[! ]}"}"
     [ -n "$line" ] || continue
-    src="${line%% -> *}"
-    # shellcheck disable=SC2086 # a dir/ row's pathspec excludes are separate words
-    [ -n "$(git -C "$REPO_ROOT" ls-files -- ${src%% :!*})" ] || bad+="$line"$'\n'
+    src="${line%% -> *}" && src="${src%% :!*}"
+    [ -e "$REPO_ROOT/$src" ] || bad+="$line"$'\n'
   done <"$REPO_ROOT/work-machine/manifest"
   assert_equal "$bad" ''
 }

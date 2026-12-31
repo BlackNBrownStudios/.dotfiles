@@ -13,8 +13,8 @@
 #   <dir>/ [:!<path>]...  each tracked file under <dir> links to ~/<same path>, less each git pathspec exclude
 #   <path> -> <dest>      <path> (a file or a directory) links to ~/<dest> as one link
 # A path in the way that is not a link into a dotfiles checkout is a CONFLICT and left alone, except a
-# plain file with the source's exact bytes, which becomes the link. CI checks every row names a tracked
-# path (tests/unit/work_deploy.bats), so a run does not.
+# plain file with the source's exact bytes, which becomes the link. CI checks every row names a path in the
+# checkout (tests/unit/work_deploy.bats), so a run does not.
 
 set -fuo pipefail
 PUB="$HOME/.dotfiles" REC="$HOME/.config/dotfiles/work-links" STAMP="$HOME/.cache/work-deploy-pulled"
