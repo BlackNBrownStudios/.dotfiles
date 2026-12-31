@@ -345,9 +345,12 @@ fn install_checked(codex: &Path, codex_bin: &str, dst: &Path, body: &str) -> Res
             dst.display()
         ));
     }
-    if std::fs::read_to_string(&dst).ok().as_deref() == Some(body) {
-        let _ = std::fs::remove_file(&tmp);
-    } else if let Err(e) = std::fs::rename(&tmp, dst) {
+    // The checked temp only proves the body: the body itself replaces dst.
+    let _ = std::fs::remove_file(&tmp);
+    if std::fs::read_to_string(dst).ok().as_deref() == Some(body) {
+        return Ok(());
+    }
+    if let Err(e) = agent_core::files::replace(dst, body) {
         return Err(format!(
             "Codex rules: could not write {}: {e}",
             dst.display()

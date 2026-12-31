@@ -199,7 +199,7 @@ pub(crate) fn fingerprint(p: &Paths) -> String {
         here(codex::found(&p.codex_bin).is_some())
     );
     put("tools", tools.as_bytes());
-    let exe = std::env::current_exe()
+    let exe = fleet_base::checkout::own_exe()
         .and_then(std::fs::metadata)
         .map(|m| format!("{} {:?}", m.len(), m.modified().ok()))
         .unwrap_or_default();
