@@ -94,7 +94,7 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
 }
 
 @test "with no agent-core on PATH a roster read says how to build it and returns 127" {
-  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_inventory
+  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_roster_fetch
   assert_failure 127
   [[ "$stderr" == "fleet-hosts: agent-core is not on PATH; build it: cargo build"* ]]
 }
