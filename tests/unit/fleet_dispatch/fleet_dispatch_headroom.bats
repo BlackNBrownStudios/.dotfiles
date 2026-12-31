@@ -238,7 +238,8 @@ load 'main'
   echo 'WAKE_SETTLE_MIN=5.5' >> "$BATS_TEST_TMPDIR/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$status" 78
-  assert_output --partial 'WAKE_SETTLE_MIN is not a whole number'
+  # The settings layer refuses a value that is not a whole number before the entry's own check.
+  assert_output --partial 'pace.WAKE_SETTLE_MIN is not set to a whole number'
   grep -v '^WAKE_SETTLE_MIN=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$status" 78

@@ -232,7 +232,12 @@ pub(super) fn trainee_pool(mut pass: Pass, words: &[&str]) -> Result<i32, String
     ];
     args.extend(words);
     let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
-    let r = restorepull::store(&args, &input, &[("TRIAGE_ROUTES", &routes)]);
+    // The walk (candidates.rs) reads the day from DISPATCH_TODAY, not --today, which the rank reads.
+    let r = restorepull::store(
+        &args,
+        &input,
+        &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
+    );
     crate::call::put(&r.out);
     Ok(r.code)
 }
