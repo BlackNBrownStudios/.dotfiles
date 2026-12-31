@@ -10,7 +10,7 @@ import { keptAndOnce, page } from "./tabkit.mjs";
 const table = { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [{ name: "all", n: 0 }], facets: [], columns: [] };
 
 // Overview's sections (overview.rs as served): one per site, its title only the kept copy has.
-const secs = (word) => ["agents", "ops", "kblab"].map((site) => ({ site, title: `${word}-${site}`, cards: [] }));
+const secs = (word) => ({strip: [], sections: ["agents", "ops", "kblab"].map((site) => ({ site, title: `${word}-${site}`, cards: [] }))});
 const vitals = { error: null, rows: [] };
 
 // Settings (settings_page) and its live switches (settings_live): an error only the kept copy has.
@@ -39,7 +39,7 @@ const shep = (word) => ({
 });
 
 const CASES = [
-  { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
+  { tab: "kblab", shows: "kblab", key: "/api/opening", kept: (word) => ({path: "/api/opening?site=kblab", v: secs(word)}), reads: ["/api/opening", "/api/vitals", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
   { tab: "settings", arg: "fleet", shows: "settings", key: "/api/settings", kept: settingsPage, reads: ["/api/settings"] },
   { tab: "settings", arg: "switches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
   { tab: "sessions", arg: "sessions", shows: "ov-sessions", key: "/api/sessions/table", kept: sessTable,
@@ -51,14 +51,14 @@ const CASES = [
   { tab: "log", arg: "changes", shows: "log-changes", key: "/api/log/changes", kept: changes, reads: ["/api/log/changes"] },
   // Reports draws its inner tabs once its head is kept (the load's read, the test below).
   { tab: "reports", arg: "rundowns", shows: "reports", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd", "/api/reports/today", "/api/reports/archive"],
-    also: { "/api/reports": { today: "2026-11-12", moved: null, unread: 0 } } },
+    also: { "/api/reports": { today: "2026-11-12", moved: 0, unread: 0 } } },
 ];
 
 for (const c of CASES) {
   const name = c.tab + (c.arg ? "/" + c.arg : "");
   test(`${name} draws the kept answer at once and reads ${c.reads.join(" and ")} once`, async () => {
     const want = `KEPT-${name.replace("/", "-").toUpperCase()}`;
-    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { ...c.also, [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.kept("fresh") } });
+    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { ...c.also, [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.key === "/api/opening" ? secs("fresh") : c.kept("fresh") } });
   });
 }
 
@@ -66,16 +66,18 @@ for (const c of CASES) {
 // page reads /api/reports once in all, and the kept copy draws the tab and the badge before it
 // lands. The two tables are the show's own reads.
 test("reports draws the kept answer and badge at once and the load's read is the show's", async () => {
-  const day = (word, unread) => ({ today: "2026-11-24", moved: { role: "note", text: word }, unread });
-  const p = page({ kept: { "/api/reports": day("KEPT-REPORTS", 3) } });
+  // The kept copy's moved count (7) is its mark on the page: the fresh answer moved none.
+  const day = (moved, unread) => ({ today: "2026-11-24", moved, unread });
+  const kept = /<span class="tv">7<\/span>/;
+  const p = page({ kept: { "/api/reports": day(7, 3) } });
   assert.match(p.el("reports-badge").innerHTML, /kb-badge">3</, "the badge draws from the kept copy at load");
   const from = p.sent.length;
   await p.show("reports");
-  assert.match(p.el("reports").innerHTML, /KEPT-REPORTS/, "the kept answer draws at once");
+  assert.match(p.el("reports").innerHTML, kept, "the kept answer draws at once");
   assert.deepEqual(p.reads(0).filter((x) => x === "/api/reports"), ["/api/reports"], "one head read in all, the load's");
   assert.deepEqual(p.reads(from).map((x) => x.split("?")[0]).sort(), ["/api/reports/archive", "/api/reports/today"], "the show sends the two tables' reads");
-  await p.answer({ "/api/reports": day("fresh", 0) });
-  assert.doesNotMatch(p.el("reports").innerHTML, /KEPT-REPORTS/, "the answer redraws the tab");
+  await p.answer({ "/api/reports": day(0, 0) });
+  assert.doesNotMatch(p.el("reports").innerHTML, kept, "the answer redraws the tab");
   assert.equal(p.el("reports-badge").innerHTML, "", "and the badge");
   await p.show("schedules");
   await p.answer({});

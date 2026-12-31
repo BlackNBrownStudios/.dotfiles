@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress and the board.
 # The bar is the icon, then the agent rows not started, every org summed: `N:4 P:40 S:14 x2`,
-# next, planned (behind other agent work) and scheduled, with `xN` for stuck rows only when there are any. Rows waiting on the human are not drawn: the Needs you chip (needs.sh) is the one number about the human, and counts each question that holds up a row (the human chose this, 2026-12-30, ar-12598). The hover leads with the Board, the open rows in
+# next, planned (behind other agent work) and scheduled, with `xN` for stuck rows only when there are any. Rows waiting on the human are not drawn: the Needs you chip (needs.sh) is the one number about the human, and counts each question that holds up a row (the human chose this, 2026-12-30, ar-12598); rows of an off or draft project are not drawn. The hover leads with the Board, the open rows in
 # those groups with why rows wait and which start next by date, then how many are worked on now, then the human's own
 # rows, because the dropdown shows about 25 lines before it scrolls. Then one line per running sprint, the projects in flight, each with
 # its running work by category, one line naming the rest, and last the open rows: agent and human per
