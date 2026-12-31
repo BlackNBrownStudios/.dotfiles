@@ -330,7 +330,7 @@ fn hand_session(given: Option<&str>) -> i32 {
         Some(v) => (v.to_string(), String::new(), String::new()),
         None => {
             let (session, window) = hand_start();
-            (session, window, hand_host())
+            (session, window, crate::hosts::start_host())
         }
     };
     let session = match qualified(&session) {
@@ -367,20 +367,6 @@ fn hand_start() -> (String, String) {
 fn worktree_session(name: &str) -> bool {
     name.match_indices("-agent-")
         .any(|(i, m)| name[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()))
-}
-
-/// This machine's fleet name when it is a fleet worker (in the roster), whoever holds the lease;
-/// else nothing. A holder's reap reads an item with no `host:` as its own, so a live session on a
-/// worker read as gone and its item failed (ar-5957); the holder records itself too, as the lease
-/// moves (ar-4935 P3). A host the reap cannot reach (not in the roster) stays off the item, since
-/// reap reads an unlisted host as a gone session.
-fn hand_host() -> String {
-    let me = this_host();
-    if on_roster(&me) {
-        me
-    } else {
-        String::new()
-    }
 }
 
 /// `session:` is always `<server>:<session>`; a bare name is on the agent world (`tmux-world

@@ -5,6 +5,7 @@
 load 'common'
 
 @test "cancel moves a queued item to done, and kills the session dispatch made for a running item" {
+  export FLEET_HOST=ws
   "$AQ" add --project game --slug q "q"
   run "$AQ" drop q
   assert_success
@@ -12,7 +13,7 @@ load 'common'
   run grep -c kill-session "$NOTES_FIXTURE/calls.log"
   assert_output 0
   "$AQ" add --project game --running --session game-agent-2 --slug r "r"
-  "$AQ" set r origin=run
+  "$AQ" set r origin=run host=ws
   run "$AQ" drop r
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-2" "$NOTES_FIXTURE/calls.log"
@@ -21,7 +22,7 @@ load 'common'
   assert_failure; assert_output --partial "nothing active"
   # fleet-dispatch writes <server>:<tmux session>: the kill goes to that server.
   "$AQ" add --project game --running --session default:game-agent-3 --slug s "s"
-  "$AQ" set s origin=hand
+  "$AQ" set s origin=hand host=ws
   run "$AQ" drop s
   assert_success
   run grep -- "-L default kill-session -t =game-agent-3" "$NOTES_FIXTURE/calls.log"
@@ -31,8 +32,9 @@ load 'common'
 # 2026-11-24 22:45Z: dotfiles-agent-22 returned its own item, the return killed its session, and the
 # `add --after` it chained next never ran (ar-5293).
 @test "return or cancel from the item's own session leaves that session up; another caller's still closes it" {
+  export FLEET_HOST=ws
   "$AQ" add --project game --running --from shepherd --session lab:game-agent-4 --slug mine "mine"
-  "$AQ" set mine origin=run
+  "$AQ" set mine origin=run host=ws
   echo game-agent-4 > "$NOTES_FIXTURE/tmux.session"
   TMUX="/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" drop mine --why "done another way"
   assert_success
@@ -41,7 +43,7 @@ load 'common'
   assert_output 0
   # negative control: the same item closed from another session kills its session
   "$AQ" add --project game --running --from shepherd --session lab:game-agent-5 --slug theirs "theirs"
-  "$AQ" set theirs origin=run
+  "$AQ" set theirs origin=run host=ws
   TMUX="/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" drop theirs --why "done another way"
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-5" "$NOTES_FIXTURE/calls.log"
@@ -1026,8 +1028,9 @@ EOF
 # 2026-11-04: cancelling an item hand-started in a hub:dotfiles window killed hub:dotfiles and
 # every window in it. A hand start now records no hub session, but items that name one exist.
 @test "cancel of an item recorded on a hub:dotfiles window closes its window, never the session" {
+  export FLEET_HOST=ws
   "$AQ" add --project game --running --session hub:dotfiles --slug by-hand "by hand"
-  "$AQ" set by-hand window=@9
+  "$AQ" set by-hand window=@9 host=ws
   run "$AQ" drop by-hand
   assert_success
   assert_output --partial "closed window @9 of dotfiles"
@@ -1037,13 +1040,15 @@ EOF
   assert_output 0
 }
 
-@test "a hand start on the agent world records its window, and cancel closes only that" {
+@test "a hand start on the agent world records its window and host, and cancel closes only that" {
+  export FLEET_HOST=ws FLEET_HOSTS_JSON='{"name":"ws","dest":"u@ws","port":22}'
   echo game-agent-1 > "$NOTES_FIXTURE/tmux.session"
   TMUX="/tmp/tmux-1000/lab,1,0" TMUX_PANE=%31 STUB_WINDOW_ID=@9 \
     "$AQ" add --project game --running --slug by-hand "by hand"
   f="$(item running by-hand)"
   [ "$(field "$f" session)" = lab:game-agent-1 ]
   [ "$(field "$f" window)" = @9 ]
+  [ "$(field "$f" host)" = ws ]
   run "$AQ" drop by-hand
   assert_success
   run grep -- "tmux -L lab kill-window -t @9" "$NOTES_FIXTURE/calls.log"
@@ -1076,7 +1081,8 @@ EOF
   assert_output 0
   # a rejected trainee row went back to claude (trainee: stays): its claude run in review owns its session
   "$AQ" add --project game --running --session lab:game-agent-8 --slug tr3 "redo"
-  "$AQ" set tr3 origin=run trainee=agy:hydrogen agent=claude
+  export FLEET_HOST=ws
+  "$AQ" set tr3 origin=run trainee=agy:hydrogen agent=claude host=ws
   "$AQ" move tr3 review
   run "$AQ" drop tr3 --done-by Org/game#8 --why "landed another way"
   assert_success
@@ -1084,7 +1090,7 @@ EOF
   assert_success
   # negative control: the same row still running owns its session
   "$AQ" add --project game --running --session lab:game-agent-7 --slug tr2 "trainee row"
-  "$AQ" set tr2 origin=run trainee=agy:hydrogen agent=agy
+  "$AQ" set tr2 origin=run trainee=agy:hydrogen agent=agy host=ws
   run "$AQ" drop tr2 --done-by Org/game#8 --why "landed another way"
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-7" "$NOTES_FIXTURE/calls.log"
@@ -1093,8 +1099,9 @@ EOF
 
 @test "cancel never kills a world session, even one an item says dispatch made" {
   export TMUX_SERVERS_DIR="$REPO_ROOT/.config/tmux-servers"
+  export FLEET_HOST=ws
   "$AQ" add --project game --running --session hub:dotfiles --slug wrong "a bad record"
-  "$AQ" set wrong origin=run
+  "$AQ" set wrong origin=run host=ws
   run "$AQ" drop wrong
   assert_success
   assert_output --partial "dotfiles is a world session"

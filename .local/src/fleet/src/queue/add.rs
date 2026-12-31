@@ -137,6 +137,18 @@ impl Setting {
         &self.entry
     }
 
+    /// A setting over the store `dir` whose tools are the stubs in `bin`, for a test that runs them.
+    #[cfg(test)]
+    pub(super) fn with_tools(dir: PathBuf, bin: PathBuf) -> Setting {
+        Setting {
+            dir,
+            entry: bin.join("agent-queue"),
+            bin,
+            map: PathBuf::new(),
+            stale_pr: false,
+        }
+    }
+
     /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
     pub(super) fn with_stale_pr(self) -> Setting {
         Setting {
