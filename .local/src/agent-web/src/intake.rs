@@ -3,11 +3,15 @@
 //! (the path keeps the `log` of its first home, so old callers still read it).
 //! The last read is kept in the event cache, and the URL's view narrows it here, so a keystroke
 //! re-reads nothing. `GET /api/log/intake/hours` counts the same lines by hour for the same panel.
+//! `GET /api/intake/twins` is an opened inbox line's twins (`hub_core::intake_review::twins`), read
+//! only when the reader opens the line (triage.js).
 
 use crate::cache::EventCache;
 use axum::extract::{Query, State};
+use axum::http::StatusCode;
 use axum::Json;
 use hub_core::flow::gates;
+use hub_core::intake_review;
 use hub_core::intake_trace::{self, Gathered, DAYS_DEFAULT, DAYS_MAX};
 use hub_core::session_actions::System;
 use hub_core::table::Keys;
@@ -16,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-use crate::Shared;
+use crate::{bad, ApiResult, Shared};
 
 /// The watcher's kind for `ingest.jsonl`, the record every line here is read from.
 const KINDS: [&str; 1] = ["outbox"];
@@ -85,6 +89,20 @@ pub async fn hours(State(s): State<Shared>) -> Json<Value> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     Json(hours_page(&g, now))
+}
+
+/// An opened line's twins: `profile` and `p` name the project whose rows it is checked against,
+/// `t` is its words. A name no project has is refused before any command runs.
+pub async fn twins(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let arg = |k: &str| q.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+    let (profile, project, text) = (arg("profile"), arg("p"), arg("t"));
+    let read =
+        crate::cache::off(move || intake_review::twins(&System, &profile, &project, &text)).await;
+    match read {
+        Ok(Ok(twins)) => Ok(Json(json!({ "twins": twins }))),
+        Ok(Err(e)) => Err(bad(StatusCode::BAD_GATEWAY, e)),
+        Err(e) => Err(bad(StatusCode::INTERNAL_SERVER_ERROR, e)),
+    }
 }
 
 fn hours_page(g: &Gathered, now: i64) -> Value {
