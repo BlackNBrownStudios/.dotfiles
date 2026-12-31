@@ -54,7 +54,8 @@ load 'fleet_dispatch_reap_pr'
   pr_item OPEN
   run cmd_reap
   stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; [ -e "$NOTES_FIXTURE/land-unit.active" ]'
-  stub journalctl 'echo "agent-land: checks failed on o/game#12"'
+  # The newest entry about the unit names its invocation; that invocation's own last line is what agent-land said.
+  stub journalctl 'case " $* " in *" -o json "*) echo "{\"USER_INVOCATION_ID\":\"i1\"}" ;; *" _SYSTEMD_INVOCATION_ID=i1 "*) echo "agent-land: checks failed on o/game#12" ;; esac'
   echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   fix_ended "$h1" PASS
   run cmd_reap
@@ -75,17 +76,18 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   refute_output --partial 'fix-crash'
   agent-queue set fix-crash "headless_land=$h1 $host" >/dev/null
-  # It ended without landing it: one headless try per head, so the lander takes it, and the journal says why.
+  # It ended without landing it, saying why: work to do, so the lander takes it, its land_stop carrying that line for its brief (ar-12394).
   rm "$NOTES_FIXTURE/land-unit.active"
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  run grep -c 'ended without landing it, or runs on that host .*(agent-land: checks failed on o/game#12)' "$FLEET_DISPATCH_JOURNAL"
+  run grep -c 'ended without landing it (agent-land: checks failed on o/game#12); a lander session takes it, briefed with that' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .land_stop)" "ended ${h1:0:12} agent-land: checks failed on o/game#12"
   run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
 
-@test "reap: a green PR whose headless unit does not start goes to its lander; a red PR never lands headless" {
+@test "reap: a green PR whose headless unit does not start is started headless once more, then goes to its lander; a red PR never lands headless" {
   local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222 host
   host=$(hostname -s 2>/dev/null) || host=$(hostname)
   pr_item OPEN
@@ -97,11 +99,17 @@ load 'fleet_dispatch_reap_pr'
   # The fix turns it green; no unit runs (the shared systemctl stub reads it inactive), and setup's stub fails the unit's start (no land-unit.rc).
   fix_ended "$h2" PASS
   run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
-  run grep -c "queue item fix-crash: headless agent-land of PR o/game#12 at ${h2:0:12} did not start" "$FLEET_DISPATCH_JOURNAL"
+  refute_output --partial "land queue item fix-crash"
+  run grep -c "queue item fix-crash: headless agent-land of PR o/game#12 at ${h2:0:12} not started (systemd-run --user --unit fleet-land-fix-crash failed); the next pass starts it headless once more" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
-  # The stamp went first, so a start that failed still spent this head's one headless try.
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" "$h2 $host"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.headless_land, .land_stop] | join("|")')" "$h2 $host|start ${h2:0:12}"
+  # Its one start again fails too: spent, so the lander takes it, and the stamp names no run it could read as ended.
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
+  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .land_stop)" "start ${h2:0:12} again"
+  assert_not_called "journalctl --user -u fleet-land-fix-crash"
 }
 
 # ar-11411: the queue merges a PR its session handed off, and reap closed the item with its After deploy: steps never added.
