@@ -206,8 +206,7 @@ fn item_slugs(store: &Path, id: &str) -> Vec<String> {
         &takes,
         "--",
     ];
-    let found =
-        git(&store.to_string_lossy(), &[&grep[..], &["queue"]].concat()).unwrap_or_default();
+    let found = git(store, &[&grep[..], &["queue"]].concat()).unwrap_or_default();
     let mut slugs: Vec<String> = found
         .lines()
         .filter_map(|l| item_of(l).map(|(_, s)| s.to_string()))
@@ -241,7 +240,7 @@ fn commits(repo: &Path, args: &[&str], paths: &[PathBuf]) -> Vec<(String, String
     all.push("--");
     let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
     all.extend(paths.iter().map(|p| &**p));
-    let out = git(&repo.to_string_lossy(), &all).unwrap_or_default();
+    let out = git(repo, &all).unwrap_or_default();
     out.split('\x1e')
         .filter_map(|c| {
             let (head, body) = c.split_once('\n').unwrap_or((c, ""));

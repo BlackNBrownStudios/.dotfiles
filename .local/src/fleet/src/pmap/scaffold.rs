@@ -43,7 +43,7 @@ impl Drop for Cut {
         }
         if let Some(dir) = &self.generator_in {
             let d = dir.to_string_lossy();
-            if git(&d, &["status", "--porcelain"]).is_some_and(|s| !s.is_empty()) {
+            if git(dir, &["status", "--porcelain"]).is_some_and(|s| !s.is_empty()) {
                 eprintln!(
                     "project-map: the generator left changes in {d}; review git -C {d} status"
                 );
@@ -232,7 +232,7 @@ pub(super) fn cut(t: &Template, o: &mut Opts, m: &Value, cut: &mut Cut) -> Resul
                 ));
             }
             let d = dir.to_string_lossy();
-            if git(&d, &["init", "-q", "-b", "main"]).is_none() {
+            if git(dir, &["init", "-q", "-b", "main"]).is_none() {
                 return Err(format!("--scaffold: git init failed in {d}"));
             }
             o.repo_dir = check_repo_dir(&d, m)?;

@@ -646,7 +646,7 @@ mod tests {
     }
 
     fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        remote::git(&dir.to_string_lossy(), args).unwrap_or_default()
+        remote::git(dir, args).unwrap_or_default()
     }
 
     #[test]

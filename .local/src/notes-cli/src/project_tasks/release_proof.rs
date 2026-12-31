@@ -76,10 +76,13 @@ pub(crate) fn check_release_proof(row: &str, stamp: &str, checkout: Option<PathB
     };
     let repo = dir.to_string_lossy();
     let commit = merge_commit(&repo, stamp)?;
-    let short = git(&repo, &["rev-parse", "--short", &commit]).unwrap_or_else(|| commit.clone());
+    let short = git(&*repo, &["rev-parse", "--short", &commit]).unwrap_or_else(|| commit.clone());
     let Some(tag) = proof_value(stamp, "tag") else {
-        let holding =
-            git(&repo, &["tag", "--contains", &commit, "--sort=creatordate"]).unwrap_or_default();
+        let holding = git(
+            &*repo,
+            &["tag", "--contains", &commit, "--sort=creatordate"],
+        )
+        .unwrap_or_default();
         if let Some(first) = holding.lines().next() {
             bail!(
                 "a #security or #prod-data row closes on the release tag that ships it, and --proof \
@@ -93,10 +96,10 @@ pub(crate) fn check_release_proof(row: &str, stamp: &str, checkout: Option<PathB
         );
     };
     let tag_ref = format!("refs/tags/{tag}");
-    if git(&repo, &["rev-parse", "--verify", "--quiet", &tag_ref]).is_none() {
+    if git(&*repo, &["rev-parse", "--verify", "--quiet", &tag_ref]).is_none() {
         bail!("--proof names tag:{tag}, and {repo} has no such tag (git fetch --tags, then close again)");
     }
-    if git(&repo, &["merge-base", "--is-ancestor", &commit, &tag_ref]).is_none() {
+    if git(&*repo, &["merge-base", "--is-ancestor", &commit, &tag_ref]).is_none() {
         bail!("--proof names tag:{tag}, and {tag} does not contain {short}: that release does not ship this row");
     }
     Ok(())
@@ -203,7 +206,7 @@ mod tests {
     }
 
     fn sha(dir: &Path, rev: &str) -> String {
-        git(&dir.to_string_lossy(), &["rev-parse", rev]).unwrap()
+        git(&dir, &["rev-parse", rev]).unwrap()
     }
 
     const ROW: &str = "- [ ] fix(auth): block admin role on signup #security <!-- id:pmp-1 -->";

@@ -349,8 +349,7 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
 /// earlier export then stays.
 fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
     use std::process::{Command, Stdio};
-    let dir = checkout.to_string_lossy();
-    let git = |args: &[&str]| agent_core::forge::remote::git_cmd(&dir, args);
+    let git = |args: &[&str]| agent_core::forge::remote::git_cmd(checkout, args);
     let rev = |spec: &str| {
         agent_core::forge::remote::git(
             &checkout.to_string_lossy(),
