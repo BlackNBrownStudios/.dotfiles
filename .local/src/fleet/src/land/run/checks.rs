@@ -409,34 +409,18 @@ impl Land {
     fn after_red_watch(&mut self, out: &str) -> Gate<Read> {
         let query = r#"[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name]"#;
         let got = self.pr_checks("name,bucket", query);
-        let red = match json::parse(&got.out) {
-            Some(Value::Arr(l)) => l,
-            // a failed read with no list goes on to the read-error verdict below
-            _ if got.out.is_empty() || !got.ok => Vec::new(),
+        let red = match reds(&got.out, got.ok, Settings::from_env().review.as_deref()) {
+            Ok(red) => red,
             // gate: none
-            _ => {
-                return fail(
-                    "checks",
-                    format!(
-                        "reading the failed checks: not a name list: {}",
-                        lastline(&got.out)
-                    ),
-                )
-            }
+            Err(why) => return fail("checks", why),
         };
-        let review = Settings::from_env().review;
-        let (reviews, failed): (Vec<&str>, Vec<&str>) = red
-            .iter()
-            .filter_map(Value::as_str)
-            .partition(|n| Some(*n) == review.as_deref());
-        if !failed.is_empty() {
-            return self.failed_or_replaced(&failed.join(", "));
-        }
-        if !reviews.is_empty() {
-            println!(
-                "checks: the only red is the review status, which is no check; reading the rollup"
-            );
-            return self.by_conclusion();
+        match red {
+            Reds::Named(failed) => return self.failed_or_replaced(&failed),
+            Reds::Review => {
+                println!("checks: the only red is the review status, which is no check; reading the rollup");
+                return self.by_conclusion();
+            }
+            Reds::Unnamed => {}
         }
         let read_err = if got.ok { "" } else { &got.err };
         if net_error(out) || net_error(read_err) {
@@ -683,6 +667,41 @@ mod handoff;
 mod none;
 #[cfg(test)]
 mod reds;
+
+/// What a watch's red names, from the failed-and-cancelled name list OUT.
+#[derive(Debug, PartialEq)]
+enum Reds {
+    /// These checks, joined.
+    Named(String),
+    /// Only the review status REVIEW_CONTEXT, which is no check.
+    Review,
+    /// None: the read failed or nothing is red.
+    Unnamed,
+}
+
+/// The reds in OUT, a JSON list of names that read OK; a failed read with no list names none, so its error is the
+/// verdict. REVIEW is the review status's context, dropped from the names (ar-12647).
+fn reds(out: &str, ok: bool, review: Option<&str>) -> Result<Reds, String> {
+    let list = match json::parse(out) {
+        Some(Value::Arr(l)) => l,
+        _ if out.is_empty() || !ok => return Ok(Reds::Unnamed),
+        _ => {
+            return Err(format!(
+                "reading the failed checks: not a name list: {}",
+                lastline(out)
+            ))
+        }
+    };
+    let (reviews, named): (Vec<&str>, Vec<&str>) = list
+        .iter()
+        .filter_map(Value::as_str)
+        .partition(|n| Some(*n) == review);
+    Ok(match (named.is_empty(), reviews.is_empty()) {
+        (false, _) => Reds::Named(named.join(", ")),
+        (true, false) => Reds::Review,
+        (true, true) => Reds::Unnamed,
+    })
+}
 
 #[cfg(test)]
 mod tests {
