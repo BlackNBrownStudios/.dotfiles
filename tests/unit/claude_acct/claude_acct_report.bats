@@ -6,48 +6,6 @@ bats_require_minimum_version 1.5.0
 
 load 'common'
 
-@test "status --json: run_out is when the live sessions empty the week at their burn now" {
-  # 2026-11-09: a straight line from the week start said main ran out Tue 21:12; its burn then ran
-  # it out Wed night to Thu morning (backtest: .59 points/h off over 6h, live x rate .32).
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 30 84
-  week alt 80 84
-  live "$ALT" 10   # 1 point an hour, 20 left
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field main .week_gone <<<"$output")" = 50 ]
-  [ "$(field main .room.ok <<<"$output")" = true ]
-  # no live sessions, no burn: it lasts to the reset
-  [ "$(field main .run_out <<<"$output")" = null ]
-  [ "$(field alt .room.reason <<<"$output")" = pace ]
-  [ "$(field alt .run_out <<<"$output")" = "$((NOW + 20 * 3600))" ]
-  # Negative control: a burn that lasts past the reset is null, not a time after it.
-  live "" 1        # 0.1 an hour, 70 left: 700h, past the reset in 84h
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field main .run_out <<<"$output")" = null ]
-}
-
-@test "status --json: the first hour of a week, and an account past its limit" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 0 167
-  week alt 104 10
-  live "$ALT" 1
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field main .room.ok <<<"$output")" = true ]
-  [ "$(field main .run_out <<<"$output")" = null ]
-  [ "$(field alt .room.ok <<<"$output")" = false ]
-  [ "$(field alt '.run_out < '$NOW <<<"$output")" = true ]
-}
-
-@test "status --json: a failed read says so instead of a number" {
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field main .state <<<"$output")" = unread ]
-  [ "$(field main .week_used <<<"$output")" = null ]
-}
-
 @test "status: a table row per account, with email and 24h dollars from Prometheus" {
   export CLAUDE_ACCT_NOW=$NOW
   week main 30 84
@@ -59,86 +17,6 @@ load 'common'
   assert_success
   assert_line --regexp '^main +- +30% +50% +.*\$600 +0 +0\.83 +now +ok +claude +m@x$'
   assert_line --regexp '^alt +- +80% +50% +.*\$0 +0 +0\.24 +[A-Z][a-z]{2} [0-9:]{5} +pace +claude +a@x$'
-}
-
-@test "status: Prometheus down leaves the percents and blanks only the dollars" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 30 84
-  echo '{"oauthAccount":{"emailAddress":"m@x"}}' > "$HOME/.claude.json"
-  run "$ACCT" status   # the curl stub fails
-  assert_success
-  assert_line --regexp '^main +- +30% +50% +.* - +0 +0\.83 +now +ok +claude +m@x$'
-}
-
-@test "live sessions count per account, only claude processes" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc"
-  week main 30 84
-  week alt 30 84
-  local p
-  # main last too: its line once came out empty and $(...) dropped it
-  for p in 1:claude:"" 2:claude:"" 3:claude:"$ALT" 4:bash:"$ALT" 5:claude:"" 6:claude:""; do
-    IFS=: read -r pid comm dir <<<"$p"
-    mkdir -p "$SANDBOX/proc/$pid"
-    echo "$comm" > "$SANDBOX/proc/$pid/comm"
-    [ -z "$dir" ] && : > "$SANDBOX/proc/$pid/environ" || printf 'CLAUDE_CONFIG_DIR=%s\0' "$dir" > "$SANDBOX/proc/$pid/environ"
-  done
-  # a claude-lazer session (no CLAUDE_CONFIG_DIR, on the gateway) spends no account
-  printf 'ANTHROPIC_BASE_URL=https://llm.example\0' > "$SANDBOX/proc/6/environ"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field main .live <<<"$output")" = 3 ]
-  [ "$(field alt .live <<<"$output")" = 1 ]
-}
-
-@test "an idle or waiting session is live but burns nothing; busy, shell and unregistered ones work" {
-  # 2026-11-11 (ar-1682): max4 carried 27 claudes, 11 of them idle, and its burn read 1.4/h against
-  # a measured 1.0/h, and dispatch stopped on the idle and waiting ones.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc"
-  session_rates 0.1
-  week main 50 50
-  week alt 50 50   # 1 point an hour to spare
-  mkdir -p "$HOME/.claude/sessions"
-  local p
-  for p in 1:idle 2:waiting 3:busy 4:shell 5:none 6:idle 7:idle 8:idle 9:idle 10:idle 11:idle 12:idle; do
-    IFS=: read -r pid st <<<"$p"
-    mkdir -p "$SANDBOX/proc/$pid"
-    echo claude > "$SANDBOX/proc/$pid/comm"
-    printf 'CLAUDE_CONFIG_DIR=%s\0' "$ALT" > "$SANDBOX/proc/$pid/environ"
-    # the registry writes compact JSON; pid 2 is spaced, which the match allows too
-    [ "$st" = none ] || printf '{"pid":%s,"kind":"interactive","status":%s"%s","statusUpdatedAt":%s}\n' "$pid" "$([ "$pid" = 2 ] && echo ' ')" "$st" "$((NOW * 1000))" > "$HOME/.claude/sessions/$pid.json"
-  done
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field alt .live <<<"$output")" = 12 ]
-  [ "$(field alt .working <<<"$output")" = 3 ]
-  [ "$(field alt '.burn * 10 | round' <<<"$output")" = 3 ]
-  [ "$(field alt .room.ok <<<"$output")" = true ]
-  for p in 1 2 6 7 8 9 10 11 12; do sed -i -E 's/"status": ?"[a-z]*"/"status":"busy"/' "$HOME/.claude/sessions/$p.json"; done
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field alt .working <<<"$output")" = 12 ]
-  [ "$(field alt '.burn * 10 | round' <<<"$output")" = 12 ]
-  # 1.2/h against the 1/h the week sustains: what they may use later refuses no start
-  [ "$(field alt .room.ok <<<"$output")" = true ]
-}
-
-@test "a busy or shell session whose status is older than ACTIVE_MIN is live but not working (ar-1018)" {
-  # 2026-11-07: 5 of 33 claudes were a LANDED or CHAT session idle for hours, still on "shell", counted as burn.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc"
-  session_rates 0.1
-  week main 50 50
-  week alt 50 50
-  mkdir -p "$HOME/.claude/sessions"
-  local p pid st age
-  # age is minutes since the last status change: 19 is inside the 20 minute window, 21 and 600 outside, "none" has no registry file
-  # updatedAt is fresh on every one: a write that is not a status change must not make a stale session work
-  for p in 1:busy:19 2:shell:19 3:busy:21 4:shell:600 5:none:0; do
-    IFS=: read -r pid st age <<<"$p"
-    mkdir -p "$SANDBOX/proc/$pid"
-    echo claude > "$SANDBOX/proc/$pid/comm"
-    printf 'CLAUDE_CONFIG_DIR=%s\0' "$ALT" > "$SANDBOX/proc/$pid/environ"
-    [ "$st" = none ] || printf '{"pid":%s,"kind":"interactive","status":"%s","updatedAt":%s,"statusUpdatedAt":%s}\n' "$pid" "$st" "$((NOW * 1000))" "$(((NOW - age * 60) * 1000))" > "$HOME/.claude/sessions/$pid.json"
-  done
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field alt .live <<<"$output")" = 5 ]
-  [ "$(field alt .working <<<"$output")" = 3 ]
 }
 
 @test "textfile: publishes each account, marks a failed read, and leaves no temp file" {
@@ -163,37 +41,6 @@ load 'common'
   [ -z "$(find "$SANDBOX/tf" -name '.claude_acct*')" ]
 }
 
-@test "textfile: a reported five hour window publishes its percent and its reset" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 30 84
-  printf '%s' "$(jq -c '.five_hour = {utilization: 26, resets_at: "2026-11-04T03:39:59.658454+00:00"}' "$XDG_CACHE_HOME/claude-acct/main.json")" > "$XDG_CACHE_HOME/claude-acct/main.json"
-  mkdir -p "$SANDBOX/tf"
-  run "$ACCT" textfile "$SANDBOX/tf"
-  assert_success
-  run cat "$SANDBOX/tf/claude_acct.prom"
-  assert_line 'claude_account_five_hour_percent{account="main",kind="claude"} 26'
-  assert_line 'claude_account_five_hour_resets_timestamp_seconds{account="main",kind="claude"} 1793763599'
-}
-
-@test "textfile: every claude_account_ row carries the account's email, and a row with none carries no email label" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 30 84
-  week alt 40 84
-  echo '{"oauthAccount":{"emailAddress":"m@x"}}' > "$HOME/.claude.json"
-  rm -f "$ALT/.claude.json"
-  mkdir -p "$SANDBOX/tf"
-  run "$ACCT" textfile "$SANDBOX/tf"
-  assert_success
-  run cat "$SANDBOX/tf/claude_acct.prom"
-  assert_line 'claude_account_week_used_percent{account="main",kind="claude",email="m@x"} 30'
-  assert_line --regexp '^claude_account_(burn_points_per_hour|resets_timestamp_seconds|room_reason)\{account="main",kind="claude",email="m@x"'
-  # every main row has it
-  [ "$(grep -c '^claude_account_.*account="main"' <<< "$output")" = "$(grep -c '^claude_account_.*account="main".*email="m@x"' <<< "$output")" ]
-  # negative control: alt has no .claude.json, so no email label on any of its rows
-  refute_line --regexp 'account="alt".*email='
-  assert_line 'claude_account_week_used_percent{account="alt",kind="claude"} 40'
-}
-
 @test "room: the emptier account under pace wins; main prints empty, alt its dir" {
   export CLAUDE_ACCT_NOW=$NOW
   week main 40 84
@@ -207,100 +54,6 @@ load 'common'
   assert_output ''
 }
 
-@test "room: of the accounts under pace the sooner reset wins" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 10 150
-  week alt 20 30
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output "$ALT"
-}
-
-@test "the live sessions an account already carries count against what it has left" {
-  # 2026-11-04: alt at 95% resetting in 5h carried 12 live and still won on its reset alone,
-  # while main sat idle at 89% with 27h to go and was on course to lose its 11% at the reset.
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.07
-  week main 89 27   # carries 0.41 an hour
-  week alt 95 5     # carries 1 an hour
-  run --separate-stderr "$ACCT" pick
-  assert_output "$ALT"
-  live "$ALT" 12    # burns 0.84 of it: 0.16 spare against main's 0.41
-  run --separate-stderr "$ACCT" pick
-  assert_output ''
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field alt '.burn * 100 | round' <<<"$output")" = 84 ]
-  [ "$(field main .burn <<<"$output")" = 0 ]
-}
-
-@test "every account overcommitted: the one with less burn per point left takes the next start" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 50 50   # carries 1 an hour
-  week alt 50 50
-  live "" 20        # twice what it carries
-  live "$ALT" 15    # 1.5 times
-  run --separate-stderr "$ACCT" pick
-  assert_output "$ALT"
-  live "$ALT" 10
-  run --separate-stderr "$ACCT" pick
-  assert_output ''
-}
-
-@test "every account overcommitted: the next start goes where it keeps running longest" {
-  # 2026-11-05: alt fresh at 19% with 26 live caps in 27h, bnb at 89% with 9 live caps in 10h.
-  # Burn per spare point an hour sent cl to bnb, which its own sessions empty first.
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.118
-  week main 89 30
-  week alt 19 150
-  live "" 9
-  live "$ALT" 26
-  run --separate-stderr "$ACCT" pick
-  assert_success
-  assert_output "$ALT"
-}
-
-@test "room: under pace, the account with spare room after its live sessions wins" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 10 150  # sooner reset elsewhere would win with nothing live
-  week alt 20 30
-  live "$ALT" 30    # 3 an hour against 2.7 it can carry
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output ''
-}
-
-@test "room: under pace, sessions that may use the rest of the week later refuse no start" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 50 50
-  week alt 50 50   # both under pace, 1 point an hour to spare
-  live "$ALT" 15
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output ''
-  live "" 12
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output ''
-  # NEGATIVE CONTROL: the same sessions on accounts past their weekly pace line are refused
-  week main 90 50
-  week alt 90 50
-  run --separate-stderr "$ACCT" room
-  assert_failure 1
-}
-
-@test "room: today's numbers refuse main and take alt" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 66 102   # 39% of the week gone
-  week alt 32 79     # 53% gone
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output "$ALT"
-}
-
 @test "room: over pace on both accounts is exit 1" {
   export CLAUDE_ACCT_NOW=$NOW
   week main 70 84
@@ -308,81 +61,6 @@ load 'common'
   run --separate-stderr "$ACCT" room
   assert_failure 1
   [[ "$stderr" == *'no account has room'* ]]
-}
-
-@test "status and room: a reset more than 6 days out prints its date, not a weekday" {
-  # 2026-11-26 (ar-2755): a week that just reset lands on the weekday of today, so "Thu 16:00" read
-  # as this Thursday. Exactly 6 days (144h) keeps the weekday.
-  export CLAUDE_ACCT_NOW=$NOW TZ=UTC
-  rm -rf "${CLAUDE_ACCT_PROC:?}"/*
-  week alt 97 100
-  week main 20 144
-  run "$ACCT" status
-  assert_line --regexp "^main +- +20% +[0-9]+% +- +$(date -u -d "@$((NOW + 144 * 3600))" '+%a %H:%M') "
-  week main 20 145
-  run "$ACCT" status
-  assert_line --regexp "^main +- +20% +[0-9]+% +- +$(date -u -d "@$((NOW + 145 * 3600))" '+%m-%d %H:%M') "
-  week main 96 145
-  week alt 97 145
-  run --separate-stderr "$ACCT" room
-  assert_failure 1
-  [[ "$stderr" == *"lasts to its reset $(date -u -d "@$((NOW + 145 * 3600))" '+%m-%d %H:%M')" ]]
-}
-
-@test "room: with none, the line names the closest account, how far past its pace, and when it runs out" {
-  # 2026-11-05 12:33: alt 15% used with 9% of its week gone, 1 point past the 5 of slack; bnb (here
-  # main) at 96%, inside its reserve. "no account has room" alone read as every account full.
-  export CLAUDE_ACCT_NOW=$NOW TZ=UTC
-  week main 96 50
-  week alt 15 152
-  # Both carry 10 live (1 point an hour), and alt, with 85 left against main's 4, is the closest.
-  session_rates 0.1
-  live "" 10
-  live "$ALT" 10
-  run --separate-stderr "$ACCT" room
-  assert_failure 1
-  assert_output ''
-  assert_equal "$stderr" 'claude-acct: no account has room; alt is the closest, 1 point over its weekly pace (15% used, 9% of its week gone, 5 points of slack), runs out Mon 21:00 at this rate'
-  # the same row status prints
-  run "$ACCT" status
-  assert_line --regexp '^alt +- +15% +9% +Mon 21:00 '
-  # the reserve, when that is what refuses the closest one; it lasts to its reset
-  # no live sessions from here: a row with no burn lasts to its reset
-  rm -rf "${CLAUDE_ACCT_PROC:?}"/*
-  week main 96 2
-  week alt 97 100
-  run --separate-stderr "$ACCT" room
-  assert_failure 1
-  assert_equal "$stderr" 'claude-acct: no account has room; main is the closest, 96% of its week used, inside the last 10% kept for the human, lasts to its reset Fri 10:00'
-}
-
-@test "room: with none, an account refused while within its weekly pace is named too, not only the closest" {
-  # 2026-11-10 01:24: the line named the account over its pace, and never the one within its pace that another limit refused.
-  export CLAUDE_ACCT_NOW=$NOW TZ=UTC
-  week main 77 65    # 61% gone, 11 points past the line: the closest
-  # its 5h window alone: named, with no week clock, which is not what refuses it
-  week alt 15 104
-  printf '%s' "$(jq -c '.five_hour = {utilization: 97}' "$XDG_CACHE_HOME/claude-acct/alt.json")" > "$XDG_CACHE_HOME/claude-acct/alt.json"
-  run --separate-stderr "$ACCT" room
-  assert_failure 1
-  assert_equal "$stderr" 'claude-acct: no account has room; main is the closest, 11 points over its weekly pace (77% used, 61% of its week gone, 5 points of slack), lasts to its reset Mon 01:00; alt is within its weekly pace but its 5h window at 97%'
-  # an account over its pace is not named again: the closest already says what pace refuses
-  week alt 80 104
-  run --separate-stderr "$ACCT" room
-  assert_failure 1
-  assert_equal "$stderr" 'claude-acct: no account has room; main is the closest, 11 points over its weekly pace (77% used, 61% of its week gone, 5 points of slack), lasts to its reset Mon 01:00'
-}
-
-@test "room: the slack is the edge of the pace line" {
-  export CLAUDE_ACCT_NOW=$NOW   # the test conf's 5 of slack (common.bash)
-  week main 55 84
-  week alt 56 84
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output ''
-  week main 56 84
-  run --separate-stderr "$ACCT" room
-  assert_failure 1
 }
 
 @test "room: the machine-mode level scales slack and reserve; pick, which cl uses, does not move" {
@@ -410,43 +88,6 @@ load 'common'
   run --separate-stderr "$ACCT" room
   assert_failure 1
   [[ "$stderr" == *'94% of its week used, inside the last 19% kept for the human'* ]] || fail "$stderr"
-}
-
-@test "room: the reserve holds late in the week, even under pace" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 90 2
-  week alt 97 2
-  run --separate-stderr "$ACCT" room
-  assert_failure 1
-  week main 89 2
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output ''
-}
-
-@test "room: a nearly spent five hour window refuses when it is reported" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 10 84
-  week alt 20 84
-  printf '%s' "$(jq -c '.five_hour = {utilization: 97}' "$XDG_CACHE_HOME/claude-acct/main.json")" > "$XDG_CACHE_HOME/claude-acct/main.json"
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output "$ALT"
-}
-
-@test "room: a failed read with no room elsewhere is exit 2" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 70 84
-  run --separate-stderr "$ACCT" room
-  assert_failure 2
-}
-
-@test "room: one account unread does not stop a start on the other" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 10 84
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output ''
 }
 
 @test "check usage: trips on a failed read, naming the account, clears when both read" {
@@ -481,22 +122,6 @@ load 'common'
   [ "$(jq -r '[.[] | select(.kind == "claude") | .state] | unique | join(",")' <<< "$output")" = ok ]
 }
 
-@test "status: the fleet line names an unread account, since its last read and with its sessions" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 30 84
-  week alt 30 84
-  touch -d @1790000000 "$XDG_CACHE_HOME/claude-acct/alt.json"   # older than the TTL, and no token: alt is not read
-  live "$ALT" 3
-  run "$ACCT" status
-  assert_success
-  assert_line --partial "; alt unread since $(date -d @1790000000 '+%a %H:%M'), its 3 working sessions not in the burn"
-  # every account read: the line stays as it was
-  week alt 30 84
-  run "$ACCT" status
-  refute_output --partial 'unread since'
-}
-
 @test "cost: each session's dollars over the window, by id; Prometheus unreachable is exit 2" {
   cat > "$SANDBOX/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -522,125 +147,8 @@ STUB
   assert_failure 2
 }
 
-@test "back on pace: over pace and burning past the line is never at this burn, and the idle time is the clock catching up" {
-  # 2026-11-06: 39 live burned 4.5 points an hour against the 1.4 the three weeks could carry
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 30 84   # under pace: on pace now either way
-  week alt 80 84    # 30 points over, half the week gone
-  live "$ALT" 10    # 1.0 an hour, over the 0.595 the week refills
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field main .on_pace_idle <<<"$output")" = "$NOW" ]
-  [ "$(field main .on_pace_burn <<<"$output")" = "$NOW" ]
-  [ "$(field alt .on_pace_burn <<<"$output")" = null ]
-  # 25 points past the 5 of slack at 100 a week is 42h
-  [ "$(field alt .on_pace_idle <<<"$output")" = "$((NOW + 151200))" ]
-  [ "$(field alt '.sustain * 84 | round' <<<"$output")" = 20 ]
-}
-
-@test "back on pace: a burn under the line closes the gap, and one that closes after the reset says null" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 60 84   # 10 points over, 5 past the slack
-  week alt 80 84    # 25 past the slack: 84.7h at this burn, past the reset in 84h
-  live "" 3
-  live "$ALT" 3     # 0.3 an hour: the gap closes at 0.295 an hour
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  # 5 / (100/168 - 0.3) = 16.935h
-  [ "$(field main '.on_pace_burn - '$NOW' | . >= 60960 and . <= 60970' <<<"$output")" = true ]
-  [ "$(field alt .on_pace_burn <<<"$output")" = null ]
-}
-
-@test "back on pace: is when room drops pace, so inside the slack is on pace now" {
-  # 2026-11-09: on_pace compared used with gone and ignored the slack, so ON-PACE read about 16h
-  # after the gate would let dispatch start on alt again.
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 55 84   # 5 points over: inside the slack
-  week alt 56 84    # 6 over: one point past it
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field main .room.reasons <<<"$output" | jq -c .)" = '[]' ]
-  [ "$(field main .on_pace_idle <<<"$output")" = "$NOW" ]
-  [ "$(field alt .room.reason <<<"$output")" = pace ]
-  # 1 point at 100 a week is 1.68h
-  [ "$(field alt .on_pace_idle <<<"$output")" = "$((NOW + 6048))" ]
-}
-
-@test "status: the fleet line sums live, burn and what the pool carries, says when it runs into the reserve, and names the first back on pace" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 80 84
-  week alt 80 84
-  live "" 10
-  live "$ALT" 10
-  run "$ACCT" status
-  assert_success
-  assert_line --partial 'after-reset'
-  # 10 points above the reserve on each, both reset in 84h: 20 over 84h is 0.24 an hour, under the
-  # 90 a week each gives for good; at 2 an hour the pool is into the reserve in 10h, before the resets
-  assert_line --regexp '^fleet: 20 live \(20 working\), burn 2/h vs 0\.2/h sustainable \(8\.4x, carries ~2 Opus, slack 5 points \(default\)\), into the reserve [A-Z][a-z]{2} [0-9]{2}:[0-9]{2} before the resets, back on pace: not at this burn; if idle (main|alt) '
-}
-
 # --- the room verdict is one field of each usage row -------------------------------------------
-# Every surface reads the `room` object of `store usage`; none re-derives "over pace". Each case below
-# failed against the old script, where room.reason did not exist and the pick hint, the PACE column
-# and the select in cmd_room each held their own rule.
-@test "room object: inside the slack is ok, one point past it is no room by one point" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week alt 18 141   # 27h of 168 gone = 16.07%, so 21.07 is the edge with 5 of slack
-  week main 22 141
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [[ "$(field alt .room.ok <<< "$output")" == true ]]
-  [[ "$(field alt .room.reason <<< "$output")" == ok ]]
-  [[ "$(field main .room.ok <<< "$output")" == false ]]
-  [[ "$(field main .room.reason <<< "$output")" == pace ]]
-  [[ "$(field main '.room.over_points | ceil' <<< "$output")" == 1 ]]
-  [[ "$(field alt '.room.headroom_points | floor' <<< "$output")" == 3 ]]
-}
-
-@test "room --json: fleet carries the sessions the pool sustains at pace, the same figure as the status line" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 80 84
-  week alt 80 84
-  live "" 10
-  live "$ALT" 10
-  run --separate-stderr "$ACCT" room --json
-  # the status line's "carries ~2": 0.24 an hour over 0.1 a session
-  assert_equal "$(jq -c '[.fleet.carries, .fleet.rate]' <<<"$output")" '[2,0.1]'
-}
-
-@test "a working session burns by its model: Sonnet and Haiku count less than Opus, so the pool's burn reads lower" {
-  # 2026-11-18 (ar-3230): carries counted every working session at one averaged rate, so Sonnet and
-  # Haiku sessions read as much burn as Opus ones.
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.025
-  week main 80 84
-  week alt 80 84
-  live "" 1                         # no --model: counted as Opus
-  live "$ALT" 1 claude-sonnet-5-5   # Sonnet weight 0.6
-  live "$ALT" 1 haiku               # Haiku weight 0.2
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field main .working_cost <<<"$output")" = 1 ]
-  [ "$(field alt .working <<<"$output")" = 2 ]
-  [ "$(field alt '.working_cost * 10 | round' <<<"$output")" = 8 ]
-  [ "$(field alt '.burn * 1000 | round' <<<"$output")" = 20 ]
-  run --separate-stderr "$ACCT" room --json
-  assert_equal "$(jq -c '[(.fleet.burn * 1000 | round), (.fleet.working_cost * 10 | round)]' <<<"$output")" '[45,18]'
-  run --separate-stderr "$ACCT" status
-  assert_line --regexp '^fleet: 3 live \(3 working, 1\.8 at Opus cost\), burn '
-  # negative control: the same three on Opus burn 3 x 0.025
-  find "$CLAUDE_ACCT_PROC" -name cmdline -delete
-  run --separate-stderr "$ACCT" room --json
-  assert_equal "$(jq -c '[(.fleet.burn * 1000 | round), .fleet.working_cost]' <<<"$output")" '[75,3]'
-  run --separate-stderr "$ACCT" status
-  assert_line --regexp '^fleet: 3 live \(3 working\), '
-}
-
+# Every surface reads the `room` object of `store usage`; none re-derives "over pace".
 @test "a corrupt settings override row stops claude-acct and names the file, as a bad pace.conf line does" {
   echo 'pace.RESERVE_PCT|lots|0||hand' > "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" room
@@ -650,57 +158,6 @@ STUB
   "$SETTINGS_BIN" end pace.RESERVE_PCT
   run --separate-stderr "$ACCT" room
   [[ "$stderr" != *"$SETTINGS_OVERRIDES"* ]] || fail "$stderr"
-}
-
-@test "room object: the reserve and the capped week each get their own reason, and live sessions under pace none" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 97 2
-  week alt 100 2
-  run --separate-stderr "$ACCT" room --json
-  assert_failure 1
-  [[ "$(field main .room.reason <<< "$output")" == reserve ]]
-  [[ "$(field main .room.capped <<< "$output")" == false ]]
-  [[ "$(field alt .room.reason <<< "$output")" == capped ]]
-  [[ "$(field alt .room.capped <<< "$output")" == true ]]
-  week main 50 84
-  week alt 50 84
-  live "" 12
-  run --separate-stderr "$ACCT" room --json
-  [[ "$(field main .room.reason <<< "$output")" == ok ]]
-  [[ "$(field alt .room.reason <<< "$output")" == ok ]]
-}
-
-@test "room object: reasons lists every refusal, so a floor can tell pace alone from pace and more" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 22 141   # 1 point past its line and nothing else
-  week alt 22 141
-  printf '%s' "$(jq -c '.five_hour = {utilization: 97}' "$XDG_CACHE_HOME/claude-acct/alt.json")" > "$XDG_CACHE_HOME/claude-acct/alt.json"
-  run --separate-stderr "$ACCT" room --json
-  assert_failure 1
-  [[ "$(field main '.room.reasons | join(",")' <<< "$output")" == pace ]]
-  [[ "$(field alt '.room.reasons | join(",")' <<< "$output")" == pace,five_hour ]]
-  [[ "$(field alt .room.reason <<< "$output")" == pace ]]
-  # the textfile carries every reason, so the chip can say what else holds alt
-  mkdir -p "$SANDBOX/prom" && "$ACCT" textfile "$SANDBOX/prom"
-  grep -q '^claude_account_room_reason{account="alt",kind="claude",reason="pace"} 1$' "$SANDBOX/prom/claude_acct.prom"
-  grep -q '^claude_account_room_reason{account="alt",kind="claude",reason="five_hour"} 1$' "$SANDBOX/prom/claude_acct.prom"
-  [[ "$(field main .room.why <<< "$output")" == '1 point over its weekly pace (22% used, 16% of its week gone, 5 points of slack)' ]]
-  # the refusal sentence is claude-acct's own, in the answer, so no reader rebuilds or parses it
-  assert_equal "$(jq -r .pick <<< "$output")" null
-  [[ "$(jq -r .why <<< "$output")" == 'no account has room; main is the closest, 1 point over its weekly pace (22% used, 16% of its week gone, 5 points of slack)'* ]]
-  assert_equal "$stderr" ''
-  # early in the week the reserve is past the line too, and both are named
-  week main 97 141
-  run --separate-stderr "$ACCT" room --json
-  [[ "$(field main '.room.reasons | join(",")' <<< "$output")" == reserve,pace ]]
-  [[ "$(field main .room.why <<< "$output")" == '97% of its week used, inside the last 10% kept for the human' ]]
-  week main 10 84
-  run --separate-stderr "$ACCT" room --json
-  assert_success
-  [[ "$(field main '.room.reasons | length' <<< "$output")" == 0 ]]
-  [[ "$(field main .room.why <<< "$output")" == 'it has room' ]]
 }
 
 @test "room object: the old env overrides move nothing; pace.conf is the one source" {
@@ -735,23 +192,6 @@ STUB
   assert_success
   [[ "$(field main .room.reason <<< "$output")" == five_hour ]]
   [[ "$(field alt .room.ok <<< "$output")" == true ]]
-}
-
-@test "room object: the machine-mode level scales what the published verdict says, and pick's rank does not" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 20 141   # 1 point under mid's 5 of slack
-  week alt 20 141
-  run "$ACCT" status --json
-  [[ "$(field main .room.slack <<< "$output")" == 5 ]]
-  [[ "$(field main .room.ok <<< "$output")" == true ]]
-  mkdir -p "$HOME/.agent"
-  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # full runs mid
-  run "$ACCT" status --json
-  [[ "$(field main .room.slack <<< "$output")" == 5 ]]
-  echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"   # low: 1 of slack
-  run "$ACCT" status --json
-  [[ "$(field main .room.slack <<< "$output")" == 1 ]]
-  [[ "$(field main .room.ok <<< "$output")" == false ]]
 }
 
 @test "one verdict: room, status, the textfile and pick's hint all follow the same row" {

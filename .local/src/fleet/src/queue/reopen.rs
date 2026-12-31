@@ -16,7 +16,8 @@
 //! its launch stamps go as a move to queued drops them, and its row is started as a queued item's is. A returned
 //! close goes back to queued/ the same way, its PR, branch and salvage kept, once its row is open with every gate
 //! clear, behind an ask or not: the promote of its row does that (reopen_promoted, ar-11992), so a held item
-//! with work goes back to its row and comes back with that work. `--unland`
+//! with work goes back to its row and comes back with that work. An `after:` of its own that closed other than ok comes off
+//! on that promote (dead_afters), or the item would be held dead and returned over it each pass (ar-12595). `--unland`
 //! undoes an ok close on a PR that was not the item's work (unland_pr). A reopen to running is refused while
 //! another item is running or in review on its board row; a `--queue` one is held instead (hold's row_wait).
 //!
@@ -67,6 +68,8 @@ struct Reopen {
     /// the brief), and its priority, which replaces the item's; empty keeps the item's.
     tags: String,
     priority: String,
+    /// The `after:` the reopened item carries instead of its own (a promote's dead_afters taken off); None keeps it.
+    after: Option<String>,
 }
 
 impl Reopen {
@@ -408,6 +411,11 @@ fn reopen_fields(
     if !r.priority.is_empty() {
         pairs.push(pair("priority", &r.priority));
     }
+    match r.after.as_deref() {
+        Some("") => drops.push("after"),
+        Some(a) => pairs.push(pair("after", a)),
+        None => {}
+    }
     Ok((status, pairs, drops))
 }
 
@@ -449,6 +457,25 @@ fn reopen_locked(s: &Setting, r: &Reopen, returned: bool) -> Result<PathBuf, i32
     event(s, "item-moved", &dest, to, &why);
     println!("{}: done -> {to} (reopened, was {status})", r.slug);
     Ok(dest)
+}
+
+/// The item's `after:` with each slug that can never release taken off (`status` reads it: closed other than ok,
+/// or a dropped row), and those slugs. A returned item that kept one was held dead again at once and sent back to
+/// its row, which no longer carried the gate: filled and returned each pass (ar-12595). None when none is dead.
+fn dead_afters(
+    after: &str,
+    mut status: impl FnMut(&str) -> String,
+) -> (Option<String>, Vec<String>) {
+    let (mut keep, mut dead) = (Vec::new(), Vec::new());
+    for a in after.split_whitespace() {
+        let st = status(a);
+        if st.is_empty() || st == "ok" {
+            keep.push(a);
+        } else {
+            dead.push(a.to_string());
+        }
+    }
+    ((!dead.is_empty()).then(|| keep.join(" ")), dead)
 }
 
 /// The reopened item's board row, through notes, the rows' one writer (it leaves a row already started as it
@@ -534,7 +561,23 @@ fn reopen_run(s: &Setting, r: &Reopen) -> Result<(), i32> {
 /// promote claimed the row, so only the item's own checks are made. Prints the `queued <slug> -> <file>` line
 /// promote reads its item from. Ok is the item as an add's record, for the start at add.
 pub(super) fn reopen_promoted(s: &Setting, p: &Promoted) -> Result<Record, i32> {
+    let (after, dead) = match locked(s, || store::latest_done(&s.dir, &p.slug))? {
+        Some(f) if !store::field(&f, "after").is_empty() => {
+            let w = world(s)?;
+            let mut ev = hold::Eval::new(&w);
+            dead_afters(&store::field(&f, "after"), |a| ev.after_status(a))
+        }
+        _ => (None, Vec::new()),
+    };
+    if !dead.is_empty() {
+        eprintln!(
+            "agent-queue: {}: dropped after: {}, closed other than ok, so it never releases (it was returned over it before)",
+            p.slug,
+            dead.join(" ")
+        );
+    }
     let r = Reopen {
+        after,
         slug: p.slug.clone(),
         why: format!(
             "its board row {} was promoted again, and it carries its work",
@@ -703,6 +746,47 @@ mod tests {
     fn a_promote_adds_its_tags_to_the_items_once_each() {
         assert_eq!(tag_union("x ask:k1=a+b", "ask:k1=a+b y"), "x ask:k1=a+b y");
         assert_eq!(tag_union("", "ask:k1=a+b"), "ask:k1=a+b");
+    }
+
+    #[test]
+    fn a_dead_after_comes_off_a_reopened_item_and_an_open_one_stays() {
+        let st = |a: &str| match a {
+            "open" => "",
+            "met" => "ok",
+            _ => "cancelled",
+        };
+        let (kept, dead) = dead_afters("gone open", |a| st(a).into());
+        assert_eq!(
+            (kept.as_deref(), dead),
+            (Some("open"), vec!["gone".to_string()])
+        );
+        let (kept, dead) = dead_afters("gone", |a| st(a).into());
+        assert_eq!((kept.as_deref(), dead.len()), (Some(""), 1));
+        assert_eq!(dead_afters("open met", |a| st(a).into()), (None, vec![]));
+        let s = fleet_base::test_util::Scratch::new("reopen-after");
+        let f = s.0.join("done/2026-12-29/a.md");
+        fleet_base::test_util::write(
+            &f,
+            "slug: a\nstatus: cancelled\nend_reason: returned\nafter: gone\n---\nt\n",
+        );
+        let mk = |after: Option<&str>| Reopen {
+            slug: "a".into(),
+            queue: true,
+            promoted: true,
+            after: after.map(String::from),
+            ..Reopen::default()
+        };
+        assert!(reopen_fields(&mk(Some("")), &f, true)
+            .unwrap()
+            .2
+            .contains(&"after"));
+        let (_, pairs, _) = reopen_fields(&mk(Some("open")), &f, true).unwrap();
+        assert!(
+            pairs.iter().any(|(k, v)| k == "after" && v == "open"),
+            "{pairs:?}"
+        );
+        let (_, pairs, drops) = reopen_fields(&mk(None), &f, true).unwrap();
+        assert!(!drops.contains(&"after") && !pairs.iter().any(|(k, _)| k == "after"));
     }
 
     #[test]

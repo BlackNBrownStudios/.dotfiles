@@ -27,11 +27,17 @@ extern "C" {
 /// Whole seconds since the epoch, now: agent-core's one clock.
 pub use agent_core::now;
 
-/// The epoch in nanoseconds: a run id or a scratch name that two calls in one second must not share.
-pub fn nanos() -> u128 {
+/// The time since the epoch, zero on a clock before 1970: the one raw system-clock read of the fleet crates, so the sub-second
+/// readers (a run id, a scratch name, a timestamp with nanoseconds) and the whole-second ones share it.
+pub fn since_epoch() -> std::time::Duration {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
+        .unwrap_or_default()
+}
+
+/// The epoch in nanoseconds: a run id or a scratch name that two calls in one second must not share.
+pub fn nanos() -> u128 {
+    since_epoch().as_nanos()
 }
 
 /// jq's `now`: seconds since the epoch with their fraction, for a port of a jq that compares against it.
@@ -40,9 +46,7 @@ pub fn now_f64() -> f64 {
     if let Some(t) = crate::test_util::calls::tick() {
         return t as f64;
     }
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
+    since_epoch().as_secs_f64()
 }
 
 fn broken_down(t: i64, local: bool) -> Tm {

@@ -72,7 +72,7 @@ pub fn path(plan: &str) -> String {
 
 /// The home directory the planner's files are under, `""` when `HOME` is unset.
 pub fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
+    agent_core::paths::home_or_empty_string()
 }
 
 /// [`path`] under `home`.
