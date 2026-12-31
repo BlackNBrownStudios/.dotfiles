@@ -1,12 +1,12 @@
-//! The per-project fields of the registry as project-name.sh reads them: `project_repo_name`,
-//! `project_field` and `project_inherited`.
+//! The per-project fields of the registry as `agent-core project` reads them: `repo-name`,
+//! `field` and `inherited`.
 
 use crate::Registry;
 use serde_json::Value;
 
 impl Registry {
     /// The repo key of project `name`: its tracker's `repo`, else `name` itself
-    /// (`project_repo_name` in project-name.sh).
+    /// (`agent-core project repo-name`).
     pub fn repo_name<'a>(&'a self, name: &'a str) -> &'a str {
         self.tracker(name)
             .and_then(|t| t.get("repo"))
@@ -15,7 +15,19 @@ impl Registry {
             .unwrap_or(name)
     }
 
-    /// A scalar field of `name`'s tracker as `project_field` prints it (`jq -r`): a string as is,
+    /// The repo of a key with a `repo` and no `path`, which no directory resolves to and which
+    /// has no anchor of its own; None for any other key.
+    pub fn pathless_repo<'a>(&'a self, name: &'a str) -> Option<&'a str> {
+        let t = self.tracker(name)?;
+        let has = |f: &str| {
+            t.get(f)
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.is_empty())
+        };
+        (has("repo") && !has("path")).then(|| self.repo_name(name))
+    }
+
+    /// A scalar field of `name`'s tracker as `agent-core project field` prints it (`jq -r`): a string as is,
     /// a number in its JSON text, `true`; empty for a missing, null, false, object or array value.
     pub fn field(&self, name: &str, key: &str) -> String {
         match self.tracker(name).and_then(|t| t.get(key)) {
@@ -27,7 +39,7 @@ impl Registry {
     }
 
     /// `name`'s own [`Registry::field`], else the one value every project of [`Registry::lab_names`]
-    /// shares, else empty (`project_inherited`): `.dotfiles` has no type of its own, but both its
+    /// shares, else empty (`agent-core project inherited`): `.dotfiles` has no type of its own, but both its
     /// projects are infra.
     pub fn inherited(&self, name: &str, key: &str) -> String {
         let own = self.field(name, key);

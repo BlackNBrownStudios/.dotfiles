@@ -10,7 +10,6 @@ ROOT="$BATS_TEST_DIRNAME/../.."
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME/.config/shared-hooks" "$HOME/work/agame" "$HOME/plans"
-  ln -s "$(cd "$ROOT" && pwd)/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
   echo '{"paths": {}, "trackers": {"agame": {"type": "game", "lab": "personal"}}}' > "$HOME/.config/shared-hooks/project-map.json"
   unset PROJECT_MAP_FILE CLAUDE_CODE_SESSION_ID
 }
