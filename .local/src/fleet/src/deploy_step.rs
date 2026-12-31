@@ -64,8 +64,11 @@ done"#; // mechanism: the host's shell script
 const LIVE: &str = r#"cd "$1" || { echo "no checkout at $1"; exit 1; }
 eval "$3"
 git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev-parse --short HEAD 2>/dev/null), not at or past merge $2"; exit 1; }"#; // mechanism: the host's shell script
-/// One step line in the checkout: $1 the checkout, $2 the command line.
-const IN_DIR: &str = r#"cd "$1" && eval "$2""#; // mechanism: the host's shell script
+/// One step line in the checkout: $1 the checkout, $2 the command line, $3 the epoch its GitHub reads wait out a
+/// rate limit to (`GH_APP_WAIT_UNTIL`, .local/bin/gh). A step runs with no session, so a back-off waits rather than
+/// failing it into one: an App back-off of minutes failed #7754's `watch-companion-loop resolve` (2026-12-30).
+/// The hour sits inside the runner's 4h RuntimeMaxSec (agentctl MAX_RUNTIME, unset in deploy-step.conf).
+const IN_DIR: &str = r#"cd "$1" && export GH_APP_WAIT_UNTIL="$3" && eval "$2""#; // mechanism: the host's shell script
 
 /// What the item's task asks for.
 #[derive(Debug, Default, PartialEq)]
@@ -387,7 +390,8 @@ impl Run {
 
     /// One command line in the checkout on the host, its output less its diff lines to stdout and the log; its exit.
     fn stream(&self, dir: &str, line: &str) -> i32 {
-        let (mut child, r) = match self.start(IN_DIR, &[dir, line]) {
+        let wait = (crate::clock::now() + crate::GH_WAIT_S).to_string();
+        let (mut child, r) = match self.start(IN_DIR, &[dir, line, &wait]) {
             Ok(x) => x,
             Err(rc) => return rc,
         };

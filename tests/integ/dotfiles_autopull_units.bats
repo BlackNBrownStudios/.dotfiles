@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A dotfiles-autopull pass over a user timer the pull deleted or moved: stopped before systemd reloads
-# without its file, started again once the file is back (.local/lib/gone-units.sh, ar-11101).
+# without its file, started again once the file is back (`dotfiles-deploy stop-gone`, ar-11101).
 
 load dotfiles_autopull
 
