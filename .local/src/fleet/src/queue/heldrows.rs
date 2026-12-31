@@ -404,7 +404,7 @@ pub fn why(it: &Value) -> String {
 
 /// Return one requeued item when the same selection as reap would return it. The snapshot reads all
 /// active owners and followers; the return checks it is still queued under its writer lock.
-pub(super) fn return_held(s: &super::add::Setting, slug: &str) -> Result<bool, i32> {
+pub(super) fn return_held(s: &super::add::Setting, slug: &str, res: &str) -> Result<bool, i32> {
     use super::lists::{self, How, Sel};
     let items = lists::snap(
         s,
@@ -431,10 +431,33 @@ pub(super) fn return_held(s: &super::add::Setting, slug: &str) -> Result<bool, i
         "wait".into(),
         "--why".into(),
         back,
+        "--gate".into(),
+        format!("hold/{res}"),
     ];
-    match super::returnverbs::return_in(s, &args, true)? {
-        0 => Ok(true),
-        rc => Err(rc),
+    let w = super::moveverbs::world(s)?;
+    if hold::Eval::new(&w).hold_pending(res, "").is_empty() {
+        return Ok(false);
+    }
+    match super::returnverbs::return_in(s, &args, true) {
+        Ok(0) => Ok(true),
+        Ok(rc) => Err(rc),
+        Err(rc) => {
+            // Reap may have returned it, or the resource may have cleared during the return.
+            let active = super::setverbs::find(s, slug, false)?;
+            if active.is_none() {
+                if super::store::latest_done(&s.dir, slug)
+                    .is_some_and(|f| super::store::field(&f, "end_reason") == "returned")
+                {
+                    return Ok(true);
+                }
+            } else if active
+                .is_some_and(|f| super::store::state_of(&s.dir, &f.to_string_lossy()) == "queued")
+                && hold::Eval::new(&w).hold_pending(res, "").is_empty()
+            {
+                return Ok(false);
+            }
+            Err(rc)
+        }
     }
 }
 

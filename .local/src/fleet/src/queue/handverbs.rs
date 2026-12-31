@@ -272,7 +272,7 @@ pub fn requeue(args: &[String]) -> i32 {
                 if let Some((m, mv)) = moved {
                     report(s, &m, &mv, &ends);
                 }
-                let place = match super::heldrows::return_held(s, slug) {
+                let place = match super::heldrows::return_held(s, slug, &res) {
                     Ok(true) => "on its board row",
                     Ok(false) => "in the queue",
                     Err(rc) => return rc,

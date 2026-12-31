@@ -524,6 +524,7 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   printf '#!/usr/bin/env bash\nexec %q list --json --state active\n' "$aq" > "$SANDBOX/bin/live-items"
   chmod +x "$SANDBOX/bin/live-items"
   export BENCH_ITEMS_CMD=live-items
+  export AGENT_QUEUE_ITEM=forms
   run "$aq" requeue forms --hold tools
   assert_success
   assert_output --partial 'it waits on its board row'
@@ -535,6 +536,7 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   run "$SUBJECT" pipeline --check held
   assert_success
   assert_output ''
+  unset AGENT_QUEUE_ITEM
   # NEGATIVE CONTROL: a machine-filed item with no row cannot return.
   "$aq" add --project game --running --slug norow "fix(menu): finish forms" >/dev/null
   "$aq" set norow row= from=auto:plans >/dev/null
@@ -548,6 +550,25 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   assert_failure 1
   assert_output --partial 'norow (hold/tools'
 
+  # A failed board write after the item closes must remain an error.
+  "$aq" add --project game --running --slug broken "fix(menu): repair the next form" >/dev/null
+  "$aq" set broken row=game:gm-5 from=board:game:gm-5 >/dev/null
+  printf 'gm-5\t- [/] fix(menu): repair the next form <!-- id:gm-5 -->\n' >> "$NOTES_FIXTURE/rows.game.agent"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-ok"
+  cat > "$SANDBOX/bin/notes" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'ptask game --owner agent tag '*) echo 'board gate write failed' >&2; exit 1 ;;
+esac
+exec "$SANDBOX/bin/notes-ok" "$@"
+SH
+  chmod +x "$SANDBOX/bin/notes"
+  export AGENT_QUEUE_ITEM=broken
+  run "$aq" requeue broken --hold tools
+  assert_failure
+  run "$aq" show broken --json
+  assert_success
+  assert_equal "$(jq -r '[.state,.end_reason] | join(" ")' <<<"$output")" 'done returned'
 }
 
 @test "pipeline --check owner: an active item no session owns trips it; owned and queued items pass; an unreadable list exits 2" {
