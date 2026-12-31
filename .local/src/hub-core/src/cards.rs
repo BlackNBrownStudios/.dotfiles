@@ -19,6 +19,7 @@ mod ci_unread;
 mod flow_card;
 mod health;
 mod need_card;
+mod projects_card;
 mod provider_card;
 mod trader_card;
 pub use bar_card::{bar, strip, with_bar};
@@ -26,6 +27,7 @@ pub use flow_card::{flow, inbox};
 pub use health::health;
 use health::with_fleet;
 pub use need_card::needs;
+pub use projects_card::projects;
 pub use provider_card::providers;
 pub use trader_card::trader;
 
@@ -442,68 +444,102 @@ pub fn queue(
         let n = r.failed_24h as usize;
         c = c.part("Failed 24h", n, lvl(n, Level::Warn));
     }
-    let item_link =
-        |i: &crate::queue::Item| Some(Link::to(crate::links::Kind::Queue, i.slug.clone()));
-    let said = |rows: Vec<First>, empty: &str| {
-        if rows.is_empty() {
-            vec![row(empty, String::new(), Level::Ok, None)]
-        } else {
-            rows
-        }
+    let c = queue_lists(c, q, &ready, queued, at);
+    queue_flow(c, q, &ready, pipeline.map(Result::as_ref))
+}
+
+/// The rows a list shows, or the one row saying it is empty.
+fn said(rows: Vec<First>, empty: &str) -> Vec<First> {
+    if rows.is_empty() {
+        vec![row(empty, String::new(), Level::Ok, None)]
+    } else {
+        rows
+    }
+}
+
+fn item_link(i: &crate::queue::Item) -> Option<Link> {
+    Some(Link::to(crate::links::Kind::Queue, i.slug.clone()))
+}
+
+/// A Running row: the item, its project and how long it has run.
+fn running_row(i: &crate::queue::Item, at: chrono::DateTime<chrono::Utc>) -> First {
+    let sub = format!(
+        "{} - {}",
+        i.project.trim(),
+        agent_core::fmt::dur_min(i.timing(at).in_state)
+    );
+    row(i.title(), sub, Level::Ok, item_link(i))
+}
+
+/// An On a PR row: the item and its PR, linked to the PR where it has a URL.
+fn parked_row(i: &crate::queue::Item) -> First {
+    let pr = i.pr_refs().next().and_then(crate::queue::pr_link_of);
+    let (sub, link) = match pr {
+        Some((label, Some(url))) => (label, Some(Link::Url(url))),
+        Some((label, None)) => (label, item_link(i)),
+        None => (i.project.trim().to_string(), item_link(i)),
     };
-    let working = q.in_state(State::Running).map(|i| {
-        let sub = format!(
-            "{} - {}",
-            i.project.trim(),
-            agent_core::fmt::dur_min(i.timing(at).in_state)
-        );
-        row(i.title(), sub, Level::Ok, item_link(i))
-    });
-    let parked = q.in_state(State::Review).map(|i| {
-        let pr = i.pr_refs().next().and_then(crate::queue::pr_link_of);
-        let (sub, link) = match pr {
-            Some((label, Some(url))) => (label, Some(Link::Url(url))),
-            Some((label, None)) => (label, item_link(i)),
-            None => (i.project.trim().to_string(), item_link(i)),
-        };
-        row(i.title(), sub, Level::Ok, link)
-    });
-    let next = ready.items.iter().map(|i| {
-        let sub = format!(
-            "{} - {} - {}",
-            i.priority,
-            i.project.trim(),
-            agent_core::fmt::dur_min(i.ready_min)
-        );
-        let link = Link::to(crate::links::Kind::Queue, i.slug.clone());
-        let what = match (i.kind.as_str(), i.area.as_str()) {
-            ("", _) => i.title.full().to_string(),
-            (k, "") => format!("{k}: {}", i.title.full()),
-            (k, a) => format!("{k}({a}): {}", i.title.full()),
-        };
-        row(what, sub, Level::Ok, Some(link))
-    });
-    c = c
-        .list(
-            "Running",
-            said(working.take(SHOWN_FIRST).collect(), "Nothing running"),
-        )
-        .list(
-            "On a PR",
-            said(parked.take(SHOWN_FIRST).collect(), "Nothing on a PR"),
-        )
-        .rows(
-            format!(
-                "Up next: {} ready, {} urgent, {} high",
-                queued.map_or("?".into(), |c| c.ready.to_string()),
-                ready.urgent,
-                ready.high
-            ),
-            said(
-                next.take(SHOWN_FIRST).collect(),
-                queued.map_or("The queue list was not read", |_| "Nothing ready"),
-            ),
-        );
+    row(i.title(), sub, Level::Ok, link)
+}
+
+/// An Up next row: the item as `kind(area): title`, its priority, project and wait.
+fn next_row(i: &crate::bar::BarItem) -> First {
+    let sub = format!(
+        "{} - {} - {}",
+        i.priority,
+        i.project.trim(),
+        agent_core::fmt::dur_min(i.ready_min)
+    );
+    let link = Link::to(crate::links::Kind::Queue, i.slug.clone());
+    let what = match (i.kind.as_str(), i.area.as_str()) {
+        ("", _) => i.title.full().to_string(),
+        (k, "") => format!("{k}: {}", i.title.full()),
+        (k, a) => format!("{k}({a}): {}", i.title.full()),
+    };
+    row(what, sub, Level::Ok, Some(link))
+}
+
+/// The Running, On a PR and Up next lists, each `SHOWN_FIRST` rows.
+fn queue_lists(
+    c: Card,
+    q: &crate::queue::Queue,
+    ready: &crate::bar::Ready,
+    queued: Option<crate::queue::Queued>,
+    at: chrono::DateTime<chrono::Utc>,
+) -> Card {
+    use crate::queue::State;
+    let working = q.in_state(State::Running).map(|i| running_row(i, at));
+    let parked = q.in_state(State::Review).map(parked_row);
+    let next = ready.items.iter().map(next_row);
+    c.list(
+        "Running",
+        said(working.take(SHOWN_FIRST).collect(), "Nothing running"),
+    )
+    .list(
+        "On a PR",
+        said(parked.take(SHOWN_FIRST).collect(), "Nothing on a PR"),
+    )
+    .rows(
+        format!(
+            "Up next: {} ready, {} urgent, {} high",
+            queued.map_or("?".into(), |c| c.ready.to_string()),
+            ready.urgent,
+            ready.high
+        ),
+        said(
+            next.take(SHOWN_FIRST).collect(),
+            queued.map_or("The queue list was not read", |_| "Nothing ready"),
+        ),
+    )
+}
+
+/// The verdict's room and level, the Flow rows, and the read errors.
+fn queue_flow(
+    mut c: Card,
+    q: &crate::queue::Queue,
+    ready: &crate::bar::Ready,
+    read: Option<Result<&Option<crate::pipeline::Pipeline>, &String>>,
+) -> Card {
     if let Some(v) = &q.verdict {
         c = room(c, v);
         let verdict = v.level();
@@ -512,8 +548,7 @@ pub fn queue(
             c.level = verdict;
         }
     }
-    let read = pipeline.map(Result::as_ref);
-    let flow = flow_rows(q.verdict.as_ref(), &ready, read);
+    let flow = flow_rows(q.verdict.as_ref(), ready, read);
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
     let pipe_err = match read {
@@ -986,7 +1021,7 @@ pub fn releases(r: &crate::releases::Releases) -> Card {
     }
     c.big = Shown::note(&r.apps.len().to_string());
     c.unit = "apps tracked".into();
-    c.counted = Shown::note(&format!("release-state show: {}", r.summary.full()));
+    c.counted = Shown::note(&format!("release-state show: {}", r.says()));
     if !r.errors.is_empty() {
         c.error = Some(Shown::note(&crate::display::Shown::joined(&r.errors, "; ")));
     }
@@ -1012,7 +1047,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
     let n = |st: JobState| s.rows.iter().filter(|r| r.state == st).count();
     let (failing, stale, never) = (n(JobState::Failing), n(JobState::Stale), n(JobState::Never));
     // A row with no purpose is the tab's lint, not a fault: it joins no level here (its count is in
-    // the summary `counted` says).
+    // the line `counted` says).
     let look = stale + never;
     let mut c = Card::new("schedules", "Schedules", "")
         .bar(s.rows.len() - failing - look, look, failing)
@@ -1021,7 +1056,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         .part("Never ran", never, lvl(never, Level::Warn));
     c.big = Shown::note(&s.rows.len().to_string());
     c.unit = "scheduled things".into();
-    c.counted = Shown::note(s.summary.full());
+    c.counted = Shown::note(&s.says());
     // The fleet-bench red is Alerts' fact (dashboards rule 2): here it is a count that opens
     // Alerts, never the card's error line.
     let (reds, own): (Vec<&Shown>, Vec<&Shown>) = s
@@ -1057,65 +1092,6 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         };
         Some(row(r.id.clone(), sub, level, None))
     }))
-}
-
-/// Projects: the lab projects and which have work in flight. Who waits on the human is Needs
-/// you's fact, never counted here (one reader per fact), and the per-project hot count is the
-/// Projects tab's.
-pub fn projects(p: &crate::projects::Projects) -> Card {
-    let cards = &p.cards;
-    let mut c = Card::new(
-        "projects",
-        "Projects",
-        "lab projects with their board slice and queue (notes projects --stats); growing is the \
-         projects whose board filed more points than it closed in the last 7 days (day-log)",
-    )
-    .part(
-        "In flight",
-        cards.iter().filter(|c| c.in_flight()).count(),
-        Level::Ok,
-    )
-    .part(
-        "Sprints",
-        cards
-            .iter()
-            .filter(|c| crate::projects::sprint_says(c).is_some())
-            .count(),
-        Level::Ok,
-    );
-    // The board's growth, per project (`board_flow`): left out when no day-log record carries
-    // points, since a count of none read is not a count of zero.
-    if cards.iter().any(|c| c.board_7d.is_some()) {
-        let n = cards.iter().filter(|c| c.growing()).count();
-        c = c.part("Growing", n, lvl(n, Level::Warn));
-    }
-    // Every project counted is one green: a bar of one segment would repeat the big number.
-    c.level = worst(0, 0, cards.len());
-    c.big = Shown::note(&cards.len().to_string());
-    c.unit = "lab projects".into();
-    if !p.errors.is_empty() {
-        c.error = Some(Shown::note(&crate::display::Shown::joined(&p.errors, "; ")));
-        if c.level == Level::Ok {
-            c.level = Level::Warn;
-        }
-    }
-    let mut look: Vec<_> = cards.iter().filter(|c| c.in_flight()).collect();
-    look.sort_by_key(|a| std::cmp::Reverse(a.running.len()));
-    c.list(
-        "In flight",
-        look.into_iter().map(|p| {
-            let sub = match p.running.len() {
-                0 => "none running".to_string(),
-                n => format!("{n} running"),
-            };
-            row(
-                p.project.clone(),
-                sub,
-                Level::Ok,
-                Some(Link::to(crate::links::Kind::Project, p.project.clone())),
-            )
-        }),
-    )
 }
 
 /// The `board` card's title: the tab it counts and opens.
@@ -1285,51 +1261,62 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     )
 }
 
-/// The card order on every surface: the widgets take it whole, the Overview by section. Needs you
-/// and Main red lead; after Health, Flow sums the work chain on one card and the cards follow it,
-/// inbox to done (`chain.rs`, the Home head's order); Trader sits beside Costs, money in beside
-/// money out.
+/// The card order on every surface: the widgets take it whole, the Overview by section. The desktop
+/// bar's figures lead in the bar's order (`strip`, then Trader), each on its own card, Up next and
+/// Running both on Queue; the cards the bar has no figure for follow (`tests/bar.rs` holds the two
+/// together).
 pub const ORDER: &[&str] = &[
-    "needs",
-    "red",
     "health",
     "providers",
-    "flow",
     "inbox",
-    "board",
+    "needs",
+    "projects",
     "queue",
-    "sessions",
     "ci",
     "done",
+    "trader",
+    "flow",
+    "board",
+    "sessions",
+    "red",
     "alerts",
     "costs",
-    "trader",
     "releases",
     "schedules",
-    "projects",
     "bar",
 ];
+
+/// `cards` in `ORDER`, whatever order their readers built them in; an id `ORDER` lacks goes last.
+pub fn ordered(mut cards: Vec<Card>) -> Vec<Card> {
+    cards.sort_by_key(|c| {
+        ORDER
+            .iter()
+            .position(|o| *o == c.tab)
+            .unwrap_or(ORDER.len())
+    });
+    cards
+}
 
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
 /// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
 /// so a section is a filter of the one order and never a second list; the hostnames stay in
 /// home-config `config/sites.yaml`. A `WIDGET_ONLY` card has no row.
 pub const SECTION: &[(&str, &str)] = &[
-    ("needs", "work"),
-    ("red", "ops"),
     ("health", "ops"),
     ("providers", "ops"),
-    ("flow", "agents"),
-    ("board", "work"),
+    ("needs", "work"),
+    ("projects", "work"),
     ("queue", "agents"),
-    ("sessions", "agents"),
     ("ci", "ops"),
     ("done", "agents"),
+    ("flow", "agents"),
+    ("board", "work"),
+    ("sessions", "agents"),
+    ("red", "ops"),
     ("alerts", "ops"),
     ("costs", "agents"),
     ("releases", "ops"),
     ("schedules", "ops"),
-    ("projects", "work"),
 ];
 
 /// Cards only the phone widget draws: Bar's status pills, Trader's paper P&L (ar-7320 P4) and
@@ -1420,8 +1407,8 @@ pub fn pick(cards: Vec<Card>, names: &[&str]) -> Vec<Card> {
         .collect()
 }
 
-/// The grid, `ORDER` after Needs you and Main red: a card per tab, `reading` until its read
-/// answers and `failed` when it could not.
+/// The grid, in `ORDER`, without Needs you and Main red (Home's read draws them): a card per tab,
+/// `reading` until its read answers and `failed` when it could not.
 pub fn grid(r: &Reads) -> Vec<Card> {
     fn one<T: ?Sized>(
         g: Got<'_, T>,
@@ -1445,7 +1432,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
                 .map(|g| g.map(|rel| rel.deploys_today(crate::text::local_day_start(r.now)))),
         ),
     };
-    vec![
+    ordered(vec![
         one(r.infra, "health", "Health", |i| {
             with_fleet(health(i), r.fleet)
         }),
@@ -1472,7 +1459,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.releases, "releases", "Releases", releases),
         one(r.schedules, "schedules", "Schedules", schedules),
         one(r.projects, "projects", "Projects", projects),
-    ]
+    ])
 }
 
 #[cfg(test)]

@@ -38,7 +38,7 @@ pub fn drop_keys(file: &Path, keys: &[String], held: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::fs;
 
     fn keys(k: &[&str]) -> Vec<String> {

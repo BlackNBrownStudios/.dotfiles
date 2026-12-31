@@ -18,8 +18,8 @@
 //!   `pullCut`, for `infra`; exit 2, printing nothing, when a read fails or decides the verdict
 
 use super::usage;
-use crate::json;
 use crate::pr_ci::{jobs, list_with_ci, state_line, Checks, Settings};
+use fleet_base::json;
 
 const VERBS: [&str; 8] = [
     "ci", "red", "red-runs", "red-list", "live", "infra", "line", "list",

@@ -6,9 +6,9 @@
 //! `{owner}/{repo}`, which gh resolves in `dir` (empty: this process's cwd).
 
 use super::{Checks, Settings};
-use crate::clock::jq_epoch;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::clock::jq_epoch;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::process::Command;
 
 /// The runner's own line on every failed step, which says nothing of why.
@@ -23,7 +23,7 @@ pub fn gh_api(dir: &str, path: &str, extra: &[&str]) -> Option<String> {
     if !dir.is_empty() {
         cmd.current_dir(dir);
     }
-    let out = crate::output(&mut cmd).ok()?;
+    let out = fleet_base::output(&mut cmd).ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -229,7 +229,7 @@ fn marked(pr: &Value, url: &Ere, read: &[(String, usize, Pull)], unread: bool) -
 mod tests {
     use super::super::tests::settings;
     use super::*;
-    use crate::test_util::calls::Script;
+    use fleet_base::test_util::calls::Script;
 
     const HOOK: &str = "Executing the custom container implementation failed. Please contact your self hosted runner administrator.";
 
@@ -517,6 +517,57 @@ mod tests {
         // NEGATIVE CONTROL: a script that ran and failed, alone or beside the cut, is the code's
         assert_eq!(run(&[HOOK, ran], &settings()), "false 3");
         assert_eq!(run(&[HOOK, exec, pane], &settings()), "false 3");
+    }
+
+    // ar-12680: run 52892898593 job 163750429854 (2026-12-31): the job container left its pod under the checkout-again step,
+    // so the step's script never started and no step of the job could run again. Its annotations are the real ones.
+    #[test]
+    fn a_job_whose_container_vanished_from_its_pod_is_a_rerunnable_cut() {
+        let gone = r#"Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("job")"#;
+        let p = pr(&[check(
+            "notes bats (real notes binary, triage)",
+            "FAILURE",
+            7,
+            16,
+            [0, 11],
+        )]);
+        let run = |lines: &[&str], set: &Settings| {
+            let s = Script::new();
+            s.ok(
+                "actions/jobs/",
+                &job(
+                    &[
+                        "skipped", "failure", "skipped", "skipped", "skipped", "skipped", "failure",
+                    ],
+                    11,
+                ),
+            );
+            s.ok("check-runs/", &ann(lines));
+            stepped(&p, set)
+        };
+        assert_eq!(
+            run(&[HOOK, gone, HOOK, gone, HOOK, gone], &settings()),
+            "true 7"
+        );
+        // NEGATIVE CONTROL: with the reading off, the job reads as a code red
+        let no_exec = Settings {
+            exec_cut: String::new(),
+            ..settings()
+        };
+        assert_eq!(
+            run(&[HOOK, gone, HOOK, gone, HOOK, gone], &no_exec),
+            "false 7"
+        );
+        // NEGATIVE CONTROL: another container, or a test's failure beside the cut, is the code's
+        let sidecar = r#"Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("sidecar")"#;
+        assert_eq!(run(&[HOOK, sidecar], &settings()), "false 7");
+        assert_eq!(
+            run(
+                &[HOOK, gone, "not ok 3 a pane keeps its title"],
+                &settings()
+            ),
+            "false 7"
+        );
     }
 
     // ar-11188: a step with its own timeout-minutes cut in a short pool job ends with the hook's line alone too (the

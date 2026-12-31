@@ -8,9 +8,9 @@ use super::marks::set;
 use super::mergeask::short;
 use super::sys::{self, checkout, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use crate::ask::sys::{run, Opt};
-use crate::json::{self, Value};
 use crate::pr_ci::{jobs as ci_jobs, Checks, Settings};
 use crate::queue::itemevent::chain_event;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// A dispatch event about the item's PR on the chain log, naming its board row (`--id`) as every

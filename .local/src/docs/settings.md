@@ -55,7 +55,7 @@ A locked key is refused to everyone, agent-web included: `kblab setting show` pr
 
 ## Coverage
 
-Every switch the fleet runs on has a registry row, settable or locked, or an entry in the registry's `pending` list, which only shrinks. `tests/unit/settings_registry.bats` checks each `agents/*.conf` line (`runner.<id>.<NAME>`) but fleet-dispatch's `DISPATCH_` lines, with the private checkout, and fails on a pending entry that a row now covers or whose surface is gone. A row covers the conf line its default resolves to, whatever its group. Hooks and source caps have no rows: a change to one is a PR to its file.
+A switch needs no registry row: a runner's budget and tunables are lines of its conf, the KPI bars and the buzz budget lines of `kpi-thresholds`, hooks and source caps their own files, each changed by a PR (ar-11759); a runner's on/off is the implicit switch in Runners below. `tests/unit/settings_registry.bats` fails on a `runner.`, `notify.` or `kpi.` row. The `pending` list is empty and goes with the rest of the override layer (ar-11762).
 
 ## Hard-coded policy lint
 
@@ -117,7 +117,7 @@ There are two ways out: `kblab setting end KEY` drops the override, and `setting
 
 ## Where to see and set it
 
-agent-web's Settings tab is the human's editor; its layout and API are in `.local/src/agent-web/README.md` (Settings tab) and `hub_core::settings_page` (`SECTIONS` maps each group prefix to its section). Each key is one setting row (`static/setrow.js`), which Flow's dispatch panel draws too: a typed editor runs the action table's `setting-set` and `setting-end` rows, audited, so the row's `by` is `agent-web`. `hub_core::settings` checks key, type, bounds and times before building the `settings` argv, and a refusal shows the CLI's words. The hub TUI is read-only, and promote is CLI only.
+agent-web's Settings tab is the human's editor; its layout and API are in `.local/src/agent-web/docs/internals.md` (Pieces, Settings) and `hub_core::settings_page` (`SECTIONS` maps each group prefix to its section). Each key is one setting row (`static/setrow.js`), which Flow's dispatch panel draws too: a typed editor runs the action table's `setting-set` and `setting-end` rows, audited, so the row's `by` is `agent-web`. `hub_core::settings` checks key, type, bounds and times before building the `settings` argv, and a refusal shows the CLI's words. The hub TUI is read-only, and promote is CLI only.
 
 A project's own switches (`#intake/paused`, `#inbox/off`, `#dispatch/off`, its focus) are tags on its page (`#intake/paused` takes no new want, while work under way still passes by the admission row `notes-continue`), written through the action table's `project-switch` and `project-focus` rows; `notes projects --switches` lists every set one.
 
@@ -149,7 +149,6 @@ The feature flags of the apps we run are not registry keys: their one home is `a
 | A reader exits 1 naming a row "in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row, which stops its readers (fleet-dispatch exits 78) | `kblab setting end KEY` |
 | `kblab setting set` says "KEY is who: human, and this is an agent session" | an agent session tried a human key | `kblab ask add`; a key agents keep needing may become `who: any` by PR |
 | `kblab setting set` says "KEY above its default of N needs an end" | the row has `raise_needs_end` | add `--for` or `--until`; a lasting change is a PR to the default |
-| `settings_registry.bats` names a surface with "no registry row and no pending entry", or says "pending X ... delete it" | a new conf line or KPI bar; or a row now covers the surface | add the row, or delete the `pending` entry, in both copies |
 | A reader exits 1 with "cannot read the settings registry ..." | the private repo is not stowed on this host | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
 | `settings stale` exits 1, or `settings-stale` is red | an override past `stale_days`, or of a dropped key | `settings promote KEY` to keep it, `kblab setting end KEY` to drop it |
 | `settings promote` refuses a sources token, a JSON file with no one matching line, a value with a quote, `$`, backtick or backslash, or a file outside a checkout | promote makes only a one-line edit in a checkout | change the default by PR or by hand, then `kblab setting end KEY` |

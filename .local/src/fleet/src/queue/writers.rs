@@ -506,7 +506,7 @@ pub(super) fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> 
         c.args(["--owner", "agent"]);
     }
     c.args(args);
-    crate::status(
+    fleet_base::status(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -619,7 +619,7 @@ pub fn outbox_filed(
 #[cfg(test)]
 pub(crate) mod fixture {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
@@ -672,7 +672,7 @@ pub(crate) mod fixture {
 mod tests {
     use super::fixture::*;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn pending<'a>(
         slug: &'a str,

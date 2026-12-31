@@ -6,7 +6,7 @@
 // History's `h`, the spooled pages' `p`), a firing row's click turned into the `sel` view key in the
 // URL, and the controls the page marks (VIEW_CTL). A source that could not be read is an error
 // line, never an empty section.
-// Sentinel's and the pager's controls are rows of hub_core::action_table, posted to /api/action:
+// Sentinel's and the pager's controls are rows of hub_core::action_table, each an actBar (actbar.js):
 // Recheck and Resolve on each watch and each firing watch, Recheck tripped and Run a pass on
 // Watches, and Resend now beside the pages ntfy has not taken. A watch's Pause and Quarantine post
 // their own routes (/api/alerts/{watch,quarantine,unquarantine}).
@@ -53,7 +53,7 @@ const alst = tblTab({
   // loses focus draws.
   draw: (html) => {
     const typing = document.activeElement;
-    if (typing?.hasAttribute?.("data-al-pr") || typing?.dataset?.wf === "qWhy") return;
+    if (typing?.dataset?.abin || typing?.dataset?.wf === "qWhy") return;
     paint($("alerts"), html, alertsOpen);
   },
 });
@@ -78,14 +78,20 @@ function alertsHead(d) {
 
 // The controls the page marks, by kind (hub_core::alerts::page): a watch's Recheck and Resolve (its
 // fix PR to fill Resolve in `pr`), its pause and quarantine (`hold`), a standing hold's Release,
-// Sentinel's own, and Resend now (`count` waiting pages; with none only its last answer shows).
+// Sentinel's own, and Resend now (`count` waiting pages; with none, nothing).
 Object.assign(VIEW_CTL, {
   watch: (c, cell) => alWatchActs(c.target, c.pr || "", cell),
   "watch-hold": (c) => alWatchHold(c.target, c.hold, alst.data?.quarantine_hours || []),
   "hold-release": (c) => holdRelease(c.target),
   sentinel: () => alertsSentinel(),
-  flush: (c) => (c.count ? `<div class="set-row">${alActButton("flush", "")}</div>` : "") + alActMsg("flush", ""),
+  flush: (c) => alFlush(c.count),
 });
+
+// Resend now while pages wait; once none do, only what its last run said stays.
+function alFlush(count) {
+  if (count) return `<div class="set-row">${alBar("alerts:flush", ["flush"], {}, alAfter, { invalidates: ["/api/alerts"] })}</div>`;
+  return abMsg("alerts:flush");
+}
 
 // A standing hold's one control (hub_core::action_table `hold-release`), on its opened row.
 function holdRelease(r) {
@@ -106,48 +112,25 @@ function holdGo(btn) {
 }
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
 
-// The one action waiting on its asks ("name:target") and how many it had (one in flight is
-// mutating("al:<key>")), each action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
-const alAct = { ask: "", asks: 0, msg: {}, open: "", pr: "" };
-const alActKey = (name, target) => `${name}:${target || ""}`;
-
-// A row's button, or while it is being asked, the ask with a way out. Nothing until the table is read.
-function alActButton(name, target, label = "") {
-  const d = abRow(name), key = alActKey(name, target);
-  if (!d) return "";
-  const a = ` data-act="${esc(name)}" data-at="${esc(target || "")}"`;
-  if (alAct.ask === key) {
-    return `<span class="capask">${alAct.asks > 1 ? "Really?" : "Sure?"} <span class="muted">${esc(d.describe)}</span> <button class="btn sm primary"${a}>Yes</button> <button class="btn sm" data-al-keep>Keep it</button></span>`;
-  }
-  return `<button class="btn sm"${a} title="${esc(d.describe)}"${pendingAttrs(`al:${key}`)}>${esc(label || d.label)}</button>`;
-}
-
-// What the last run of this action said: its refusal, or what the CLI printed.
-function alActMsg(name, target) {
-  const m = alAct.msg[alActKey(name, target)];
-  if (!m) return "";
-  return m.ok ? `<pre class="joblog">${esc(m.text)}</pre>` : errPanel(m.text);
-}
-
-// Recheck and Resolve on one watch, Resolve opening its PR form in place, then their last answers.
-// The open form is keyed by where it opened ("f:" a firing row, "w:" Watches), so one form is drawn.
+// Each watch's Recheck and Resolve, over its own bar (actbar.js): Resolve asks for the merged fix PR
+// in place, drafted from the one the page names. Firing's row and the Watches table each have their
+// own bar (`f`, `w`), so typing in one never half-fills the other.
 function alWatchActs(name, pr, inTable = false) {
-  if (!abRow("recheck")) return "";
-  const at = `${inTable ? "w" : "f"}:${name}`;
-  const resolve = alAct.open === at ? alResolveForm(name) : `<button class="btn sm" data-al-open="${esc(at)}" data-pr="${esc(pr)}">${esc(abRow("resolve")?.label || "Resolve")}</button>`;
-  return ` <span class="set-row">${alActButton("recheck", name)} ${resolve}</span>${alActMsg("recheck", name)}${alActMsg("resolve", name)}`;
+  return ` <span class="set-row">${alBar(`alert:${inTable ? "w" : "f"}:${name}`, ["recheck", "resolve"], { target: name }, alAfter, { draft: { pr }, invalidates: ["/api/alerts"] })}</span>`;
 }
 
-function alResolveForm(name) {
-  return `<span class="set-row"><input type="text" data-al-pr value="${esc(alAct.pr)}" placeholder="owner/repo#N of the merged fix" maxlength="200"> ${alActButton("resolve", name)} <button class="btn sm" data-al-open="">Cancel</button></span>`;
-}
-
-// Sentinel as a whole, over the Watches table.
+// Sentinel as a whole, over the Watches table: its rows take no target.
 function alertsSentinel() {
   if (!abRow("sentinel-run")) return "";
-  return `<div class="panel"><div class="set-row"><b>Sentinel</b> ${alActButton("recheck", "", "Recheck tripped")} ${alActButton("sentinel-run", "")}</div>` +
-    alActMsg("recheck", "") + alActMsg("sentinel-run", "") + "</div>";
+  return `<div class="panel"><div class="set-row"><b>Sentinel</b> ${alBar("alerts:sentinel", ["recheck", "sentinel-run"], { target: "" }, alAfter,
+    { label: { recheck: "Recheck tripped" }, invalidates: ["/api/alerts"] })}</div></div>`;
 }
+
+// A bar once the table is read: a failed read is said once, in the head (abErr), not at every row.
+const alBar = (...a) => (AB.rows ? actBar(...a) : "");
+
+// Alerts reads again once a control's run ends.
+const alAfter = () => alst.refresh();
 
 // ---- A watch's pause and quarantine: POST /api/alerts/{watch,quarantine,unquarantine} (hub_core::settings_live's checks) ----
 
@@ -213,54 +196,13 @@ function alHoldClick(b) {
   alHoldGo(kind, name);
 }
 
-// A control's run: busy until it answers, then what it printed or why it refused; Alerts reads
-// again. The page asked already (alActButton), so a row that asks posts its confirm.
-async function alActGo(name, target) {
-  const key = alActKey(name, target), params = target ? { target } : {};
-  if (mutating(`al:${key}`)) return;
-  if (name === "resolve") params.pr = alAct.pr.trim();
-  alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
-  alst.render();
-  const r = await mutate({
-    action: name, params, pending: `al:${key}`, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null,
-    invalidates: ["/api/alerts"], say: (m) => { alAct.msg[key] = { ok: false, text: m }; },
-  });
-  if (r) {
-    alAct.msg[key] = { ok: true, text: r.output || `${abRow(name)?.label || name}: done.` };
-    if (name === "resolve") { alAct.open = ""; alAct.pr = ""; }
-  }
-  alst.render();
-}
-
-// A click on a control: the asks its row's confirm wants come first, then the run.
-function alActClick(b) {
-  if (b.hasAttribute("data-al-keep")) { alAct.ask = ""; alAct.asks = 0; alst.render(); return; }
-  if (b.hasAttribute("data-al-open")) {
-    alAct.open = b.dataset.alOpen; alAct.pr = b.dataset.pr || ""; alAct.ask = ""; alAct.asks = 0;
-    alst.render();
-    return;
-  }
-  const name = b.dataset.act, target = b.dataset.at || "", key = alActKey(name, target);
-  // Resolve needs its PR (the table refuses a blank one): say so in place, before any ask.
-  if (name === "resolve" && !alAct.pr.trim()) {
-    alAct.ask = ""; alAct.asks = 0; alAct.msg[key] = { ok: false, text: "Give the merged fix PR as owner/repo#N." };
-    alst.render();
-    return;
-  }
-  const want = ACTION_ASKS[abRow(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
-  if (had < want) { alAct.ask = key; alAct.asks = had + 1; alst.render(); return; }
-  alActGo(name, target);
-}
-
 $("alerts").addEventListener("input", (e) => {
   const t = e.target;
-  if (t?.hasAttribute?.("data-al-pr")) alAct.pr = t.value;
-  else if (t?.dataset?.wf) alHold[t.dataset.wf] = t.value;
+  if (t?.dataset?.wf) alHold[t.dataset.wf] = t.value;
 });
 $("alerts").addEventListener("click", (e) => {
   const t = e.target;
-  const act = t.closest?.("[data-act], [data-al-keep], [data-al-open]");
-  if (act) { if (!act.disabled) alActClick(act); return; }
+  if (t.closest?.("[data-abar]")) return;
   const hold = t.closest?.("[data-wk], [data-wkeep], [data-wq]");
   if (hold) { if (!hold.disabled) alHoldClick(hold); return; }
   const rel = t.closest?.("[data-hrel]");

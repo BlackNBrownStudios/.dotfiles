@@ -21,10 +21,10 @@
 
 pub mod jobs;
 
-use crate::clock::jq_epoch;
 use crate::defaults::Defaults;
-use crate::ere::{re_quote, Ere};
-use crate::json::{self, field, Value};
+use fleet_base::clock::jq_epoch;
+use fleet_base::ere::{re_quote, Ere};
+use fleet_base::json::{self, field, Value};
 
 /// The words of a finished check that is red.
 const RED: [&str; 5] = ["FAIL", "ERROR", "CANCEL", "TIMED_OUT", "ACTION_REQUIRED"];

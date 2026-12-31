@@ -41,11 +41,21 @@ fn a_key_carries_its_editor_and_a_locked_one_none() {
     };
     let v = json_of(&fleet(&page, &kept, None));
     let parts = v["parts"].as_array().unwrap();
+    let tiles = parts[0]["tiles"].as_array().unwrap();
+    let said: Vec<_> = tiles
+        .iter()
+        .map(|t| format!("{} {}", t["label"]["text"], t["value"]["text"]))
+        .collect();
     assert_eq!(
-        parts[0]["runs"][0]["text"]["text"],
-        "2 settings, 0 off default, 0 windows."
+        said,
+        [
+            "\"Settings\" \"2\"",
+            "\"Off default\" \"0\"",
+            "\"Windows\" \"0\"",
+            "\"Stale\" \"1\""
+        ]
     );
-    assert_eq!(parts[0]["runs"][1]["tone"], "warn", "{v}");
+    assert_eq!(tiles[3]["tone"], "warn", "{v}");
     let table = &parts[1];
     // a fixed list (no view) has no prefix, search or head
     assert_eq!(table["pre"], "");

@@ -50,7 +50,7 @@ EOF2
   run grep '^gh pr merge' "$LOG"
   assert_failure
   run grep '^hub-cases' "$LOG"
-  assert_output 'hub-cases red-main --repo o/r --base main --head pr-42 --files -'
+  assert_output 'hub-cases red-main --repo o/r --base main --head pr-42 --tip origin/main --files -'
   run cat "$NOTES_FIXTURE/hub.stdin"
   assert_output 'docs/x.md'
 }
@@ -96,7 +96,7 @@ EOF2
   echo true >"$NOTES_FIXTURE/head.cross"
   run "$LAND" 42 --item ship
   run grep '^hub-cases' "$LOG"
-  assert_output 'hub-cases red-main --repo o/r --base main --files -'
+  assert_output 'hub-cases red-main --repo o/r --base main --tip origin/main --files -'
 }
 
 @test "an unreadable ledger (or a hub-cases with no red-main) holds nothing: a line says so and the PR enqueues" {

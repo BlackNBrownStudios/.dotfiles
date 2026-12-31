@@ -9,9 +9,9 @@ use super::op::{item, json_of, text_out, Ops};
 use super::routing::last_thread;
 use super::sys::{self, TOOL};
 use super::{key_text, ladder};
-use crate::call::{need, say};
-use crate::json::Value;
 use agent_core::forge::remote::{git, url_repo};
+use fleet_base::call::{need, say};
+use fleet_base::json::Value;
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[
@@ -81,8 +81,10 @@ pub(super) struct Base {
 /// repo than `cwd`: the head is a commit of the PR's repo, and a validate item lands the PR from its
 /// worktree. None for an item that is not stacked. Exit 1, and the item stays queued, when the head
 /// cannot be read, and 2 when no checkout here holds that PR's repo, which a run pass holds before a
-/// start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was
-/// cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
+/// start (own_checkout_why), or when a worker (`host`) would start a stack this machine cannot prove is
+/// on a PR of `cwd`'s own repo (own_repo_stack, which placement reads too). A worker's `wt new --base` cuts from the head
+/// read here. Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was cut in its
+/// project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 pub(super) fn stack_base(
     slug: &str,
     project: &str,
@@ -94,15 +96,16 @@ pub(super) fn stack_base(
     if on.is_empty() {
         return Ok(None);
     }
-    if !host.is_empty() {
-        return Err((2, format!("{slug} is stacked on an open PR, which only a worktree here builds on; start it without --host")));
-    }
     let (author, pr) = on.split_once('=').unwrap_or((&on, &on));
     let stacked = format!("{slug} is stacked on {author}'s open PR {pr}");
     let Some(dir) = stack_dir(pr, project, cwd) else {
         let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
         return Err((2, format!("{stacked}, and this machine has no checkout of {repo} to cut its worktree in; it stays queued")));
     };
+    if !host.is_empty() && !own_repo_stack(pr, project, cwd) {
+        return Err((2, format!("{stacked}, which this machine cannot prove is of {cwd}'s own repo; start it here, without --host")));
+    }
+    let moved = matches!((repo_key(&dir), repo_key(cwd)), (Some(a), Some(b)) if a != b);
     let head = sys::forge_pr(&["view", pr, &dir, "headRefOid", ".headRefOid"], true);
     let sha = head.out.trim_end_matches('\n').to_string();
     if !head.ok() || sha.is_empty() {
@@ -112,7 +115,6 @@ pub(super) fn stack_base(
         ));
     }
     let cut = format!("{stacked}, so its worktree is cut from {:.12}", sha);
-    let moved = matches!((repo_key(&dir), repo_key(cwd)), (Some(a), Some(b)) if a != b);
     let (why, cwd) = if moved {
         (format!("{cut} in {dir}, that PR's repo"), dir)
     } else {
@@ -136,6 +138,24 @@ pub(super) fn stack_dir(pr: &str, project: &str, cwd: &str) -> Option<String> {
     }
     let holds = repo_of(pr).is_none_or(|repo| holds_repo(&remote_urls(cwd), &repo));
     holds.then(String::new)
+}
+
+/// Whether open PR `pr` is provably of checkout `cwd`'s own repo, so a worker's clone of it can cut the
+/// PR head: the checkout stack_dir finds for it shares `cwd`'s git common dir, or it is `cwd` and a
+/// remote of `cwd` names the PR's repo. A `cwd` not on this machine, or with no remote URL, proves
+/// nothing, where stack_dir lets one stand in. The one test placement (route.rs stacked_elsewhere)
+/// and a start on a worker (stack_base) share, so the two cannot disagree (ar-11821).
+pub(super) fn own_repo_stack(pr: &str, project: &str, cwd: &str) -> bool {
+    match stack_dir(pr, project, cwd) {
+        None => false,
+        Some(d) if d.is_empty() => names_repo(&remote_urls(cwd), pr),
+        Some(d) => matches!((repo_key(&d), repo_key(cwd)), (Some(a), Some(b)) if a == b),
+    }
+}
+
+/// Whether a remote URL names the repo of full ref `pr`; no URL names none.
+fn names_repo(urls: &[String], pr: &str) -> bool {
+    !urls.is_empty() && repo_of(pr).is_some_and(|r| holds_repo(urls, &r))
 }
 
 /// The repo name, lowercase, of a full `<owner>/<repo>#<N>` ref; None for a shorter one.
@@ -212,7 +232,7 @@ pub(super) fn host_why(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn a_full_ref_names_its_repo_and_a_short_one_none() {
@@ -241,12 +261,21 @@ mod tests {
     }
 
     #[test]
-    fn a_stacked_item_never_starts_on_a_worker_and_an_unstacked_one_has_no_base() {
-        let it = json::parse(r#"{"stacked_on":"auth-1=o/r#7"}"#).unwrap();
-        let (rc, why) = stack_base("v", "p", &it, "/x", "razer").err().unwrap();
-        assert_eq!(rc, 2);
-        assert!(why.contains("start it without --host"), "{why}");
+    fn only_a_remote_naming_the_pr_s_repo_proves_a_stack_its_own() {
+        let urls = vec!["git@github.com:O/Game.git".to_string()];
+        assert!(names_repo(&urls, "o/game#7"));
+        // NEGATIVE CONTROL: another repo, a short ref, or no URL at all proves nothing (ar-11821).
+        assert!(!names_repo(&urls, "o/other#7"));
+        assert!(!names_repo(&urls, "game#7"));
+        assert!(!names_repo(&[], "o/game#7"));
+        // A checkout not on this machine is no proof, though stack_dir lets it hold the PR.
+        assert!(!own_repo_stack("o/game#7", "p", "/no/such/checkout"));
+    }
+
+    #[test]
+    fn an_unstacked_item_has_no_base_here_or_on_a_worker() {
         let it = json::parse("{}").unwrap();
+        assert!(matches!(stack_base("v", "p", &it, "/x", ""), Ok(None)));
         assert!(matches!(stack_base("v", "p", &it, "/x", "razer"), Ok(None)));
     }
 
