@@ -53,6 +53,7 @@ pub fn merge_queued(key: &str, pr: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git;
     use fleet_base::test_util::{write, Scratch};
 
     fn key(s: &Scratch) -> String {
@@ -72,17 +73,7 @@ mod tests {
     /// A clone with a shared commit and two stacked heads on it: (dir, shared, one, two).
     fn stacked(s: &Scratch) -> (String, String, String, String) {
         let d = s.0.display().to_string();
-        let g = |a: &[&str]| {
-            let o = fleet_base::output(
-                agent_core::forge::remote::git_cmd(
-                    &d,
-                    &["-c", "user.name=t", "-c", "user.email=t@t"],
-                )
-                .args(a),
-            )
-            .unwrap();
-            String::from_utf8(o.stdout).unwrap().trim().to_string()
-        };
+        let g = |a: &[&str]| git(&d, a);
         g(&["init", "-q"]);
         g(&["commit", "-q", "--allow-empty", "-m", "shared"]);
         let shared = g(&["rev-parse", "HEAD"]);

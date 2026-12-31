@@ -722,17 +722,17 @@ rule_raw_git() {
 
 # RULE 20: Rust test code holds no temp dir guard of its own: an `impl Drop for` in a test whose drop removes a dir or
 # file is a copy of agent_core::scratch::Scratch (fleet-base's test_util re-exports it), which every crate's tests use
-# (P9 of ar-12361 folded about twenty copies). The match is tests/lint-scratch-copy.awk; a guard that owns more than a
+# (P9 of ar-12361 folded about twenty copies). The match is tests/lint-test-copy.awk's `scratch` rule; a guard that owns more than a
 # dir (a git worktree, a signal handler) is production code, which the rule does not read. The planted copy is the
 # control, and the planted `#[cfg(test)] mod tests;` line with a production guard after it the good one.
 rule_scratch_copy() {
   local sc_hits sc_rc
-  sc_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/scratch.rs' | xargs -0 -r awk -f tests/lint-scratch-copy.awk)
+  sc_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/scratch.rs' | xargs -0 -r awk -v rule=scratch -f tests/lint-test-copy.awk)
   sc_rc=$?
-  if ! grep -q . <<<"$(awk -f tests/lint-scratch-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    struct Dir(PathBuf);\n    impl Drop for Dir {\n        fn drop(&mut self) {\n            let _ = std::fs::remove_dir_all(&self.0);\n        }\n    }\n}')"; then
+  if ! grep -q . <<<"$(awk -v rule=scratch -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    struct Dir(PathBuf);\n    impl Drop for Dir {\n        fn drop(&mut self) {\n            let _ = std::fs::remove_dir_all(&self.0);\n        }\n    }\n}')"; then
     echo "house-rules: FAILED - the scratch-copy match missed its planted guard (tests/lint.sh rule 20 is broken)" >&2
     rc=1
-  elif grep -q . <<<"$(awk -f tests/lint-scratch-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nimpl Drop for Run {\n    fn drop(&mut self) {\n        let _ = std::fs::remove_dir_all(&self.0);\n    }\n}')"; then
+  elif grep -q . <<<"$(awk -v rule=scratch -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nimpl Drop for Run {\n    fn drop(&mut self) {\n        let _ = std::fs::remove_dir_all(&self.0);\n    }\n}')"; then
     echo "house-rules: FAILED - the scratch-copy match took a planted production guard (tests/lint.sh rule 20 is broken)" >&2
     rc=1
   elif [ "$sc_rc" -ne 0 ]; then
