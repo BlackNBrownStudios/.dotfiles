@@ -13,8 +13,10 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
+use crate::land::queue::{Merge, HAND_REMOVED};
+use crate::plans;
 use crate::queue::planscan::realpath_m;
-use crate::{plans, signals};
+use fleet_base::signals;
 
 /// The PR as the landing first reads it, the branch name last: it may hold a space.
 const PR_FIELDS: &str = "state,baseRefName,url,headRefOid,isCrossRepository,headRefName";
@@ -50,7 +52,7 @@ pub(super) fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, Strin
 
 /// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
 fn git_config(pairs: &[(&str, &str)]) {
-    let n = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let n = fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
     for (key, value) in config_env(n, pairs) {
         std::env::set_var(key, value);
     }
@@ -139,7 +141,7 @@ impl Land {
             outage: outage::Outage::default(),
             handoff_off: false,
             armed: false,
-            cut_from: String::new(),
+            start_dir: std::env::current_dir().map_or(String::new(), |d| d.display().to_string()),
             clone_dir: String::new(),
             home_dir: String::new(),
             cut_tree: String::new(),
@@ -177,7 +179,7 @@ impl Land {
             return self.merge();
         }
         self.mark_partial()?;
-        let recall = self.queue_op("outage-recall", &[]);
+        let recall = self.c.outage_recall();
         self.outage.line = recall.out.trim_end_matches('\n').into();
         println!("merge: #{} already MERGED, recording it", self.c.pr);
         Ok(())
@@ -251,7 +253,7 @@ impl Land {
         }
         let why = format!(
             "{} is not a usable git checkout ({}): agent-land reads the checkout for the head, the forge remote and the merge proof",
-            crate::var("PWD"),
+            fleet_base::var("PWD"),
             lastline(&err)
         );
         if self.c.repo.is_empty() {
@@ -278,7 +280,12 @@ impl Land {
     /// The checkout's forge (fj-detect) and, on Forgejo, the token its API calls send; a dry run reads none.
     // gate: none
     fn find_forge(&mut self) -> Gate {
-        let found = self.c.op("fj-detect", &[], &[]).or_else(die)?;
+        let found = self.c.fj_detect().or_else(die)?;
+        if !self.c.fj.is_empty()
+            && found.split_once(' ').map(|(_, fj)| fj) != Some(self.c.fj.as_str())
+        {
+            return die(format!("the item's PR is on {}, but fleet-forge names {found:?} canonical; run from its canonical Forgejo checkout", self.c.fj));
+        }
         if let Some((remote, fj)) = found.split_once(' ') {
             (self.c.remote, self.c.fj) = (remote.into(), fj.into());
             let own = fj.split_once('/').map_or("", |(_, r)| r);
@@ -312,7 +319,7 @@ impl Land {
             // gate: none
             return die(format!("no plan file: {}", c.plan));
         }
-        if let Some((canon, _)) = plans::pointer(&c.plan, &crate::var("HOME")) {
+        if let Some((canon, _)) = plans::pointer(&c.plan, &fleet_base::var("HOME")) {
             c.stub = std::mem::replace(&mut c.plan, realpath_m(&canon));
             println!(
                 "plan: {} is a pointer stub; its phases are in {}",
@@ -337,7 +344,7 @@ impl Land {
         let api = self.api();
         let read = self
             .c
-            .op("pr-view", &[], &[PR_FIELDS, PR_QUERY])
+            .view(PR_FIELDS, PR_QUERY)
             .or_else(|e| fail("fetch", format!("{api} pr view {}: {e}", self.c.pr)))?;
         let mut words = read.splitn(6, ' ').map(str::to_string);
         let mut next = || words.next().unwrap_or_default();
@@ -349,7 +356,9 @@ impl Land {
         self.c.head_ref = next();
         self.head_wt()?;
         self.hold();
-        self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        if self.c.pr_ref.is_empty() {
+            self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        }
         Ok(())
     }
 
@@ -398,13 +407,13 @@ impl Land {
         // A refused handoff is tried once, so the second run has no --handoff: queued already, it waits for the merge, a
         // removal or the cap, reading its entry from the first run's --since. A --partial landing waits on: handed off,
         // its PR would merge with partial: unset (mark_partial), and reap would close the item (ar-11411).
-        let since = (crate::clock::now_f64() as i64).to_string();
+        let since = fleet_base::clock::now_f64() as i64;
         let r = loop {
             let handoff = (!self.c.partial && self.handoff_armed())
                 .then(|| self.waited())
                 .transpose()?
-                .map(|w| (self.k.handoff_after as i64 - w as i64).to_string());
-            let r = self.merge_op(&since, handoff.as_deref());
+                .map(|w| self.k.handoff_after as i64 - w as i64);
+            let r = self.merge_op(since, handoff);
             if r.rc != super::handoff::HANDED_OFF {
                 break r;
             }
@@ -413,11 +422,18 @@ impl Land {
         };
         match r.rc {
             0 => {}
-            CONFLICTED => return handoff::conflicted(&self.c, &last(&r)),
+            CONFLICTED => {
+                let why = match super::base::paths_in(&self.base_conflicts()) {
+                    paths if paths.is_empty() => last(&r),
+                    paths => format!("{}; with {} it conflicts{paths}", last(&r), self.c.onto()),
+                };
+                return handoff::conflicted(&self.c, &why);
+            }
+            HAND_REMOVED => return handoff::hand_removed(&self.c, &last(&r)),
             _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;
-        match self.c.op("pr-view", &[], &["state", ".state"]) {
+        match self.c.view("state", ".state") {
             Ok(s) if s == "MERGED" => {}
             Ok(s) => {
                 return handoff::failed(&self.c, &format!("#{} reads {s}, not MERGED", self.c.pr))
@@ -450,40 +466,30 @@ impl Land {
                 self.c.pr
             );
         }
-        let r = self.queue_op("pr-disarm", &[]);
+        let r = self.c.disarm(&self.c.base);
         print!("{}", r.out);
     }
 
-    /// One `pr-merge` op: the enqueue (or the direct merge) and the queue's wait, handed off at HANDOFF seconds.
-    fn merge_op(&mut self, since: &str, handoff: Option<&str>) -> crate::kept::Ran {
+    /// One merge: the enqueue (or the direct merge) and the queue's wait for the entry SINCE, handed off at HANDOFF
+    /// seconds.
+    fn merge_op(&mut self, since: i64, handoff: Option<i64>) -> crate::kept::Ran {
         let queue = self.queue_base();
         let (c, k) = (&self.c, &self.k);
-        let (wait, poll, tries) = (
-            k.wait_timeout.to_string(),
-            k.queue_poll.to_string(),
-            k.queue_tries.to_string(),
-        );
-        let busy = crate::EX_TEMPFAIL.to_string();
-        let mut flags = vec![
-            "--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll,
-        ];
-        flags.extend([
-            "--item", &c.item, "--busy", &busy, "--tries", &tries, "--since", since,
-        ]);
-        flags.extend(
-            [
-                ("--queue", queue),
-                ("--cross", c.cross),
-                ("--admin", self.admin),
-            ]
-            .iter()
-            .filter(|(_, on)| *on)
-            .map(|(f, _)| *f),
-        );
-        if let Some(at) = handoff {
-            flags.extend(["--handoff", at]);
-        }
-        c.op_live("pr-merge", &flags, &[&c.head])
+        let m = Merge {
+            method: &c.method,
+            base: &c.base,
+            queue,
+            cross: c.cross,
+            admin: self.admin,
+            since: Some(since),
+            wait: k.wait_timeout,
+            poll: k.queue_poll,
+            item: &c.item,
+            busy: fleet_base::EX_TEMPFAIL,
+            tries: k.queue_tries,
+            handoff,
+        };
+        c.merge(&m, &c.head)
     }
 
     /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated.
@@ -491,7 +497,7 @@ impl Land {
         if !self.armed || self.c.landed || self.c.pr_ref.is_empty() || !self.may_queue() {
             return;
         }
-        let r = self.queue_op("pr-disarm", &[]);
+        let r = self.c.disarm(&self.c.base);
         print!("{}", r.out);
     }
 }
@@ -518,6 +524,27 @@ mod queued;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adopted_prs_host_must_match_the_canonical_forge_before_any_pr_read() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        l.c.dry = true;
+        l.c.repo = "o/r".into();
+        l.c.fj = "forgejo.example/o/r".into();
+        s.ok("fj-detect", "")
+            .ok("fj-detect", "origin other.example/o/r")
+            .ok("fj-detect", "forgejo forgejo.example/o/r");
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert_eq!(l.find_forge(), Ok(()));
+        assert_eq!(l.c.fj, "forgejo.example/o/r");
+        assert!(
+            s.log().iter().all(|c| c.contains("fj-detect")),
+            "{:?}",
+            s.log()
+        );
+    }
 
     #[test]
     fn a_pr_url_names_its_repo_on_either_forge() {
@@ -570,7 +597,7 @@ mod tests {
     /// A Forgejo dry run names the forge and reads no token: no rbw, no API call, only fj-detect.
     #[test]
     fn a_forgejo_dry_run_finds_its_forge_and_reads_no_token() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.ok("fj-detect", "origin forgejo.example/o/r\n");
         let mut l = super::super::tests::scripted(&s, "");
         l.c.dry = true;
@@ -588,7 +615,7 @@ mod tests {
     /// its reason, before any GitHub read.
     #[test]
     fn a_refused_forge_detect_stops_the_landing_with_its_reason() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         let why = "/hc is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists (elsewhere.example): add the Forgejo remote, or list its host in nightly-measure.conf";
         s.on("fj-detect", 1, &format!("{why}\n"), "");
         let mut l = super::super::tests::scripted(&s, "");
@@ -604,7 +631,7 @@ mod tests {
 
     #[test]
     fn a_pr_already_merged_is_recorded_with_no_gate_check_or_second_merge() {
-        let c = crate::test_util::calls::Script::new();
+        let c = fleet_base::test_util::calls::Script::new();
         c.ok("outage-recall", "");
         let mut l = super::super::tests::scripted(&c, "");
         l.c.item = "ship".into();

@@ -15,13 +15,14 @@ use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
 use super::planhold::{base, word_in};
+use super::planseq;
 use super::plantakes::{self, Rank, Waits};
 use super::plantick;
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
-use crate::json::Value;
 use crate::plans;
 use crate::store::caller::Caller;
+use fleet_base::json::Value;
 use project_map::Registry;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -128,6 +129,9 @@ pub(super) struct Run<'a> {
     pub filed: Vec<String>,
     pub added: Vec<String>,
     pub pend: Vec<String>,
+    /// The epic gate held the chain (exit 5) while --keep names the phase the caller builds: only that
+    /// phase is filed, so the add after the verdict finds it held and never queues it a second time (ar-12624).
+    pub epic_held: bool,
 }
 
 /// What landed a phase: a done item, or a done board row whose item here says otherwise or is gone.
@@ -153,28 +157,49 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
 
 /// [`groups`] over the plan's phases as `vals` lists them.
 fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)> {
-    let text = Value::Arr(vals.clone()).to_json();
-    let list = plan::phases(&text).map_err(|e| {
+    let seq = std::fs::read_to_string(planf)
+        .map_err(|e| e.to_string())
+        .and_then(|t| planseq::declares_sequence(&t))
+        .map_err(|e| addops::die(format!("--plan {planf}: {e}")))?;
+    checklist(&vals, seq).map_err(|e| {
         addops::die(format!(
             "--plan {planf}: could not read its Phases checklist: {e}"
         ))
-    })?;
+    })
+}
+
+/// The phases `vals` lists and their groups, or why add --plan refuses the checklist (a marker,
+/// two phases with one number); plan-standard holds a plan to it before the human approves it.
+pub fn checklist(
+    vals: &[Value],
+    sequential: bool,
+) -> Result<(Vec<plan::Phase>, Vec<Group>), String> {
+    let mut list = plan::phases(&Value::Arr(vals.to_vec()).to_json())?;
     // A line kept on its board row leaves its gate tags to the row (ar-11450).
     let refused = list
         .iter()
-        .zip(&vals)
+        .zip(vals)
         .find_map(|(p, v)| plan::tag_refusal(p, v.at("row").truthy()));
     if let Some(e) = refused {
-        return Err(addops::die(format!(
-            "--plan {planf}: could not read its Phases checklist: {e}"
-        )));
+        return Err(e);
     }
-    let gs = plan::groups(&list).map_err(|e| {
-        addops::die(format!(
-            "--plan {planf}: could not read its Phases checklist: {e}"
-        ))
-    })?;
+    if sequential {
+        planseq::sequence(&mut list);
+    }
+    let gs = plan::groups(&list)?;
     Ok((list, gs))
+}
+
+/// The items `planf` gives as it reads now, for a caller that needs their words: their slugs carry no prefix.
+pub(super) fn items(planf: &str) -> R<Vec<Row>> {
+    item_lines("", planf, &groups(planf)?.1)
+}
+
+fn item_lines(prefix: &str, planf: &str, gs: &[Group]) -> R<Vec<Row>> {
+    let gv = Value::Arr(gs.iter().map(Group::to_value).collect());
+    let lines = plan::item_rows(prefix, planf, &gv)
+        .map_err(|e| addops::die(format!("--plan {planf}: its item rows: {e}")))?;
+    Ok(lines.iter().map(|l| Row::from_line(l)).collect())
 }
 
 impl<'a> Run<'a> {
@@ -219,6 +244,7 @@ impl<'a> Run<'a> {
             fresh: Vec::new(),
             filed: Vec::new(),
             added: Vec::new(),
+            epic_held: false,
             pend: Vec::new(),
         }
     }
@@ -264,7 +290,7 @@ impl<'a> Run<'a> {
         let (list, gs) = groups_of(&planf, self.settle_closed(&planf))?;
         self.settle_project()?;
         let asks = agent_core::asks::root();
-        planepic::gate(
+        let gated = planepic::gate(
             self.n,
             &planepic::Gate {
                 asks: &asks,
@@ -273,7 +299,12 @@ impl<'a> Run<'a> {
                 dry: self.a.dry,
             },
             &planf,
-        )?;
+        );
+        self.epic_held = match gated {
+            Ok(()) => false,
+            Err(admit::EX_HELD) if !self.a.keep.is_empty() && !self.a.dry => true,
+            Err(rc) => return Err(rc),
+        };
         if gs.is_empty() {
             return Err(Self::no_phases(&list, &planf));
         }
@@ -286,10 +317,7 @@ impl<'a> Run<'a> {
         if self.prefix.is_empty() {
             return Err(addops::die("could not derive a slug prefix; pass --slug"));
         }
-        let gv = Value::Arr(gs.iter().map(Group::to_value).collect());
-        let lines = plan::item_rows(&self.prefix, &planf, &gv)
-            .map_err(|e| addops::die(format!("--plan {planf}: its item rows: {e}")))?;
-        self.rows = lines.iter().map(|l| Row::from_line(l)).collect();
+        self.rows = item_lines(&self.prefix, &planf, &gs)?;
         self.list = list;
         self.unclash();
         let items: Vec<(String, String)> = self
@@ -644,6 +672,11 @@ impl<'a> Run<'a> {
         v.into_iter().cloned().collect::<Vec<_>>().join(" ")
     }
 
+    /// Whether `r` holds the phase --keep names: filed running under the caller, never started.
+    fn kept(&self, r: &Row) -> bool {
+        !self.a.keep.is_empty() && word_in(&r.phases, &self.a.keep)
+    }
+
     /// The args of one phase's add, as add_plan_queue wrote them.
     fn phase_args(
         &self,
@@ -663,8 +696,7 @@ impl<'a> Run<'a> {
             }
         };
         put("--project", &self.project);
-        let running =
-            !a.keep.is_empty() && format!(" {} ", r.phases).contains(&format!(" {} ", a.keep));
+        let running = self.kept(r);
         let pwhy = plantakes::phase_why(pprio, &a.priority, &a.why);
         put("--priority", pprio);
         put("--why", &pwhy);
@@ -700,9 +732,21 @@ impl<'a> Run<'a> {
         };
         let pepic = planfile::epic(self.n, &self.planf).unwrap_or_default();
         let heading = plans::heading(&plans::read(&self.planf).unwrap_or_default());
-        let rows = self.rows.clone();
+        let rows: Vec<Row> = self
+            .rows
+            .iter()
+            .filter(|r| !self.epic_held || self.kept(r))
+            .cloned()
+            .collect();
         for r in &rows {
             self.queue_row(r, &mut t, &pepic, heading.as_deref())?;
+        }
+        if self.epic_held {
+            eprintln!(
+                "agent-queue: phase {} is kept on this session; the rest of {} waits on its epic: new verdict",
+                self.a.keep, self.planf
+            );
+            return Err(admit::EX_HELD);
         }
         self.raise_rows();
         if t.skipped >= t.total {
@@ -893,14 +937,7 @@ impl<'a> Run<'a> {
         let rc = add::add_with(args, self.s, phase, self.aq_by.to_string());
         Self::clear_phase_env();
         let said = addrun::take_held().unwrap_or_default();
-        let ok = format!(" {ph} ").contains(&format!(
-            " {} ",
-            if self.a.keep.is_empty() {
-                "x"
-            } else {
-                &self.a.keep
-            }
-        ));
+        let ok = self.kept(r);
         let head = format!("queued {} of {} items from {planf}", t.n, t.total);
         if rc == 0 {
             if !ok {
@@ -915,7 +952,7 @@ impl<'a> Run<'a> {
             self.filed.push(s.to_string());
         } else if rc == admit::EX_HELD && said.starts_with(&format!("inboxed {s} -> ")) {
             return Err(addops::die(format!("{head}; {s} waits on a board row and went to the outbox, so the phases after it have no row id to wait on: once inbox-triage files it, add each with a plain add --after that row id")));
-        } else if rc == crate::call::EX_TEMPFAIL && t.held == 0 {
+        } else if rc == fleet_base::call::EX_TEMPFAIL && t.held == 0 {
             eprintln!("agent-queue: the queue stayed locked; {head}");
             return Err(rc);
         } else {
@@ -972,12 +1009,19 @@ impl<'a> Run<'a> {
     pub(super) fn run(&mut self) -> R<()> {
         self.load()?;
         self.scan()?;
-        self.narrow_rows()?;
-        self.landed()?;
-        // An add that stops part way has filed the phases before it: their lines name their rows too.
-        let queued = self.queue();
-        self.stamp();
+        self.narrow_rows();
+        let mut queued = self.landed();
+        if queued.is_ok() {
+            // An add that stops part way has filed the phases before it: their lines name their rows too.
+            queued = self.queue();
+            self.stamp();
+        }
+        // A split row's brief is rewritten last, so a waiter its gates missed is seen by the next add (ar-12634).
+        let keep = self.gate_split_waiters();
+        let narrowed = self.write_narrows(&keep);
+        self.refresh_rows();
         queued?;
+        narrowed?;
         self.start()
     }
 }
@@ -1087,5 +1131,44 @@ mod tests {
         );
         assert_eq!(held_id("inboxed p-p1 -> inbox", "p-p1", "held"), None);
         assert_eq!(held_id("held other -> a:ar-1", "p-p1", "held"), None);
+    }
+
+    #[test]
+    fn a_phases_run_sequential_plan_queues_phases_two_and_three_gated_ar_12691() {
+        let plan = |approach: &str| {
+            format!("# P\n## Approach\n{approach}\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n")
+        };
+        let deps = |text: &str| -> Vec<String> {
+            let (_, gs) = checklist(
+                &plans::phase_list_text(text),
+                planseq::declares_sequence(text).unwrap(),
+            )
+            .unwrap();
+            gs.into_iter().map(|g| g.dep).collect()
+        };
+        assert_eq!(
+            deps(&plan("Easiest first.\nPhases run: sequential")),
+            ["base", "1", "2"]
+        );
+        // A plan that says nothing of order keeps its unmarked phases parallel.
+        assert_eq!(deps(&plan("Easiest first.")), ["base", "base", "base"]);
+    }
+
+    #[test]
+    fn a_sequential_plan_keeps_each_phase_name_so_every_line_takes_its_row_id_ar_12691() {
+        let text = "# P\n## Approach\nPhases run: sequential\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n";
+        let (list, _) = checklist(&plans::phase_list_text(text), true).unwrap();
+        let marks: Vec<plans::Mark> = list
+            .iter()
+            .map(|p| plans::Mark {
+                n: p.n.text(),
+                name: p.name.clone(),
+                id: format!("ar-{}", p.n.text()),
+            })
+            .collect();
+        let out = plans::marked(text, &marks).expect("every line takes its row id");
+        for id in ["ar-1", "ar-2", "ar-3"] {
+            assert!(out.contains(&format!("<!-- row:{id} -->")), "{out}");
+        }
     }
 }

@@ -16,9 +16,9 @@ use super::routing::{agent, last_thread, tagged};
 use super::stuck::reap_stuck;
 use super::sys::{self, split_ref, TOOL};
 use super::{key_text, ladder, locks, shell_text};
-use crate::call::{need, say, Call};
-use crate::json::Value;
 use crate::runtypes::RunTypes;
+use fleet_base::call::{need, say, Call};
+use fleet_base::json::Value;
 use std::path::Path;
 
 pub(super) const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
@@ -327,20 +327,7 @@ impl Runs<'_> {
         if host.is_empty() || host == crate::hosts::this_host() || ids.is_empty() {
             return None;
         }
-        let bin = crate::hosts::host_run();
-        let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live alive \"$@\"";
-        let mut words = vec![
-            bin.as_str(),
-            &host,
-            "timeout",
-            self.host_secs,
-            "bash",
-            "-c",
-            probe,
-            "host-claude-live",
-        ];
-        words.extend(ids);
-        match sys::read(&words, None).code {
+        match super::hostlive::host_claude_live(&host, &ids, self.host_secs) {
             0 => Some(format!(
                 "is still live in a Claude conversation on {host}, where it last ran"
             )),
@@ -381,8 +368,7 @@ const UNGATED: Held<'static> = Held {
     remote: false,
 };
 
-/// reap_stuck's title for a merged PR agent-land never recorded; lib/settle.sh MERGE_UNRECORDED holds the same words,
-/// which its unstuck case matches (a test reads both).
+/// reap_stuck's title for a merged PR agent-land never recorded, which the reap's unstuck case matches (settle_state.rs).
 pub(super) const MERGE_UNRECORDED: &str = "agent-land never recorded its merge";
 
 /// A partial that holds a fix or land try, own_parked_pr's stamp on a PR while it was open.
@@ -473,7 +459,7 @@ fn close_merged(slug: &str, it: &Value, pr: &str, oid: &str, wait: &str) -> Merg
     if rc != 0 {
         let was = format!("merged={}", key_text(it, "merged"));
         sys::queue_quiet(sys::queue(&["set", slug, &was]));
-        if rc != crate::EX_TEMPFAIL {
+        if rc != fleet_base::EX_TEMPFAIL {
             return Merged::GoOn;
         }
         sys::logline(&format!("start: queue item {slug} not started: its PR {pr} merged, and its close found a lock busy (exit 75, waited {wait}s); it stays queued for the next pass"));
@@ -522,7 +508,7 @@ fn landed_merged(slug: &str, it: &Value, pr: &str, oid: &str, held: &Held) -> Me
 /// Drop what own_parked_pr stamped on an item whose PR merged, and the `also` fields: the brief reads
 /// pr_owner with its tries first, so the next run would be sent to fix or land a merged PR. A
 /// `pr_owner: human` (a `legal-pr` or `auth-pr` item's) stays. Its exit is agent-queue set's.
-fn pr_owner_drop(slug: &str, it: &Value, also: &[String]) -> i32 {
+pub(super) fn pr_owner_drop(slug: &str, it: &Value, also: &[String]) -> i32 {
     let mut words = vec!["set", slug];
     words.extend(also.iter().map(String::as_str));
     words.extend([
@@ -551,7 +537,7 @@ fn drop_try(slug: &str, it: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
@@ -645,8 +631,8 @@ mod tests {
 
     /// A queued item x whose one PR o/r#7 the queue merged at abc, read under a script that answers its queue record and
     /// forge: REF_FORGE is ref-forge's exit (1 GitHub, 0 Forgejo), RUN systemd-run's.
-    fn merged_world(ref_forge: i32, run: i32) -> (crate::test_util::calls::Script, Value) {
-        let s = crate::test_util::calls::Script::new();
+    fn merged_world(ref_forge: i32, run: i32) -> (fleet_base::test_util::calls::Script, Value) {
+        let s = fleet_base::test_util::calls::Script::new();
         s.ok("agent-queue show x --json", r#"{"file":"f"}"#)
             .ok("forge-pr dir o/r#7", "/r/p")
             .on("forge-pr ref-forge o/r#7", ref_forge, "", "")
@@ -747,17 +733,6 @@ mod tests {
     }
 
     #[test]
-    fn merge_unrecorded_is_the_title_settle_sh_matches() {
-        // Read at run time, not embedded: an include would put settle.sh in the binary's cache key (ci_bin_keys.bats).
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../fleet-dispatch/lib/settle.sh"
-        );
-        let settle = std::fs::read_to_string(path).unwrap();
-        assert!(settle.contains(&format!("MERGE_UNRECORDED='{MERGE_UNRECORDED}'")));
-    }
-
-    #[test]
     fn the_head_named_is_the_one_open_pr_its_forge_read() {
         let one = v(r#"{"pr":"o/a#1"}"#);
         let line = "OPEN - f2eda43f PASS MERGEABLE - -";
@@ -791,9 +766,9 @@ mod tests {
 
     #[test]
     fn a_resume_re_attaches_a_started_item_on_a_harness_that_resumes() {
-        let d = crate::test_util::Scratch::new("startload");
+        let d = fleet_base::test_util::Scratch::new("startload");
         let map = d.0.join("h.json");
-        crate::test_util::write(&map, r#"{"harnesses":{"codex":{"resume":true},"oc":{}}}"#);
+        fleet_base::test_util::write(&map, r#"{"harnesses":{"codex":{"resume":true},"oc":{}}}"#);
         let runs = Runs {
             harnesses: map.to_str().unwrap(),
             run_types: "",

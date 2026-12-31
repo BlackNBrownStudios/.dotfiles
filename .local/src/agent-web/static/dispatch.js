@@ -48,6 +48,16 @@ function dispatchNow() {
   return s ? stalePanel(dnow.err) + intakeSec(s) : readPanel(dnow.err, "Reading the dispatch picture...");
 }
 
+// The registry rows of the `inner` panel, as Settings draws them, each group's rows in one table.
+const REGISTRY_CTL = "settings-group";
+VIEW_CTL[REGISTRY_CTL] = (c) => {
+  const d = sset.data;
+  if (!d) return readPanel(sset.err, "Reading the settings...");
+  if (d.error) return stalePanel(sset.err) + errPanel(errText(d.error), { card: true });
+  const items = d.groups.filter((g) => g.inner === c.target).flatMap((g) => g.items);
+  return stalePanel(sset.err) + setTable(items, settingsRowOpts());
+};
+
 function dispatchControls() {
   const s = controlsSec();
   // A refused switch click leaves its words here, as settingsProjectSet writes them.

@@ -2,31 +2,23 @@
 //! pure op (waits.rs, flow.rs). The settings are the bash entry's, the same env names and defaults,
 //! so a caller or a bats seam that set one still does.
 
-use super::native::{conf, time_arg};
+use super::native::{conf, now, time_arg};
 use super::{board, flow, progress, waits};
-use crate::clock;
-use crate::json::Value;
+use fleet_base::clock;
+use fleet_base::json::Value;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 const TOOL: &str = "fleet-bench";
 
 fn say(msg: &str) {
-    crate::call::say(TOOL, msg);
-}
-
-/// BENCH_NOW, else the clock (core.sh now).
-fn now() -> i64 {
-    std::env::var("BENCH_NOW")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or_else(clock::now)
+    fleet_base::call::say(TOOL, msg);
 }
 
 /// A BENCH_*_CMD's words with `args` after them: its stdout when it exits 0, stderr passing through.
 fn read(cmd: &str, args: &[&str]) -> Option<String> {
     let mut words = cmd.split_whitespace();
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(words.next()?)
             .args(words)
             .args(args)
@@ -80,8 +72,8 @@ fn run(r: Result<i32, i32>) -> i32 {
 
 fn waits_run(args: &[String]) -> Result<i32, i32> {
     let usage = "usage: fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]";
-    let mut repo = crate::var_or("BENCH_WAITS_REPO", "BlackNBrownStudios/.dotfiles");
-    let mut job = crate::var_or("BENCH_WAITS_JOB", "fast tier");
+    let mut repo = String::from("BlackNBrownStudios/.dotfiles");
+    let mut job = String::from("fast tier");
     let (mut from, mut to, mut json) = (None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {

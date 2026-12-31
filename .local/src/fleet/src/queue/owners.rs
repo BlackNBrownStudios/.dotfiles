@@ -7,9 +7,10 @@
 //! derives it), under the shared lock the store op takes unless the caller passes `--held`.
 
 use super::admit::{land_objects, land_step_refs};
+use super::plan::Label;
 use super::{board, store};
-use crate::json::Value;
 use agent_core::caller::base;
+use fleet_base::json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -404,7 +405,7 @@ fn phase_of_plan(line: &str, n: &str, b: &str) -> bool {
     })
 }
 
-/// add_plan's brief, `^phases? <n>( and <m>)* of the plan (\S*/)?<b>([.,;:) ]|$)` on a lowercased
+/// add_plan's brief, `^phases? <label>( and <label>)* of the plan (\S*/)?<b>([.,;:) ]|$)` on a lowercased
 /// line, `n` one of its numbers.
 fn brief_phase(line: &str, n: &str, b: &str) -> bool {
     let Some((nums, rest)) = ["phases ", "phase "]
@@ -414,10 +415,7 @@ fn brief_phase(line: &str, n: &str, b: &str) -> bool {
     else {
         return false;
     };
-    let mut ns = nums.split(" and ");
-    ns.clone()
-        .all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()))
-        && ns.any(|x| x == n)
+    Label::joined(nums).is_some_and(|ns| ns.contains(&n))
         && path_starts(rest).any(|i| rest[i..].strip_prefix(b).is_some_and(ends_ref))
 }
 
@@ -748,10 +746,8 @@ pub(crate) fn task_plan_phases(task: &str) -> Vec<(String, String)> {
                 .strip_prefix("Phases ")
                 .or_else(|| line.strip_prefix("Phase "))?;
             let (nums, path) = r.split_once(" of the plan ")?;
-            let ok = nums
-                .split(" and ")
-                .all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()));
-            let p = md_path_shortest(path).filter(|_| ok)?;
+            Label::joined(nums)?;
+            let p = md_path_shortest(path)?;
             Some((p.to_string(), nums.replace(" and ", " ")))
         })
         .collect()
@@ -819,7 +815,7 @@ pub fn rows_with_returned_work(dir: &Path) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn item(head: &str, task: &str) -> Item {
         Item::parse("queued", &format!("{head}\n---\n{task}\n")).unwrap()
@@ -1401,7 +1397,7 @@ mod tests {
     }
 
     fn items_of(list: &str) -> Vec<Item> {
-        crate::json::parse(list)
+        fleet_base::json::parse(list)
             .unwrap()
             .items()
             .iter()

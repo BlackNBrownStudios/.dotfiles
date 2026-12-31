@@ -8,9 +8,9 @@
 //! event API names a session's processes, so these read /proc.
 
 use super::{git, tasks, waits};
-use crate::json::{self, Value};
 use crate::procs::ppid_of;
 use crate::text::records;
+use fleet_base::json::{self, Value};
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -53,6 +53,7 @@ impl Snap {
         let (p, c) = take();
         if !prefix.is_empty() {
             for (text, ext) in [(&p, "ppid"), (&c, "cwd")] {
+                // lossy: a snapshot not kept is taken again by the next read
                 let _ = agent_core::files::replace(Path::new(&format!("{prefix}.{ext}")), text);
             }
         }
@@ -264,9 +265,7 @@ fn wait_field(wait: &str, key: &str) -> Option<String> {
 /// idle minutes; otherwise its idle minutes. A worker's row reads its wait's `log_min`, read
 /// there, and no output file: its transcript is on the worker. A local suite.sh gate prints into
 /// Logs/gate.txt while the transcript sees nothing (2026-11-04 agent-23 read "background shell
-/// idle over 120m" with ~80 classes done), and a gate in the landing-slot wait prints a line a
-/// minute (2026-11-10 agent-92's gate-and-land.sh read STALLED CI red, ar-1334). The mtime is the
-/// event; a gate that ended leaves a log whose age only grows. A local shell that is no gate or
+/// idle over 120m" with ~80 classes done, ar-1334). The mtime is the event; a gate that ended leaves a log whose age only grows. A local shell that is no gate or
 /// test (job `jobs` or `none`) counts a write to any open task's output file the same way, once
 /// it is idle past FLEET_IDLE_MIN (tasks::open_tasks, ar-9004: a paced purge printing as it went
 /// read STALLED); a worker's row has no output file to read. idle_min and the wake and close
@@ -303,7 +302,7 @@ pub fn gate_log_idle(r: &Row, k: &Knobs) -> i64 {
 
 /// gate, test or queue (`live`, waits::live_wait over the row's processes) when an idle session
 /// past FLEET_IDLE_MIN runs one detached, else None. A gate started with & outlives the Bash call
-/// that started it: the call returns, Claude reads idle, and ci-gate.sh still runs in the
+/// that started it: the call returns, Claude reads idle, and the gate still runs in the
 /// worktree, so the shell probes never ran and the row read STALLED
 /// (unity-core-playground-agent-3, run 42525454189, ar-1085). The detached process is reparented
 /// away from the claude, so only its cwd ties it to the session (`checkout_alone`). A worker's row
@@ -349,7 +348,9 @@ fn ps_ages(pids: &[&str]) -> Vec<(u64, String)> {
     let mut ps = Command::new("ps");
     ps.args(["-o", "etimes=,pid=", "-p", &pids.join(",")]);
     // ps exits 1 when one of the pids is gone, and still prints the others
-    let out = crate::output(&mut ps).map(|o| o.stdout).unwrap_or_default();
+    let out = fleet_base::output(&mut ps)
+        .map(|o| o.stdout)
+        .unwrap_or_default();
     records(&String::from_utf8_lossy(&out))
         .filter_map(|l| {
             let mut w = l.split_whitespace();
@@ -480,12 +481,11 @@ fn lander(cmd: &str, dir: &str, queue: &str) -> (String, String) {
 }
 
 /// The oldest queue gate of a session's `procs` (session_procs), or None. Its age is how long
-/// the session has waited its landing turn (ar-2525: 2026-11-15 unity-core-playground-agent-3's
-/// gate-and-land.sh sat 3.5h behind #2733 with #2726 green): one `ps` of the matched pids, or a
+/// the session has waited its landing turn (ar-2525: a gate sat 3.5h unseen): one `ps` of the matched pids, or a
 /// worker's `wait` ages, and a pid gone since the snapshot reads nothing. Its repo and PR are
 /// `lander`'s, read from its own working directory: a lander the session runs from another
-/// repo's worktree (2026-11-21 lab/dotfiles-agent-24: a gate-line.py --land on
-/// unity-core-playground #2492) waits on that repo's PR, and the landing line read the session's
+/// repo's worktree (2026-11-21 lab/dotfiles-agent-24: an agent-land on another repo's #2492)
+/// waits on that repo's PR, and the landing line read the session's
 /// own, `dotfiles PR #2492` (ar-4303).
 pub fn queue_gate_of(
     procs: &[(String, String)],
@@ -536,15 +536,17 @@ pub fn queue_wait(gate: Option<QueueGate>, own: impl FnOnce() -> String) -> [Str
 
 #[cfg(test)]
 mod tests {
+    use super::super::fills::tests::clone_of;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::{write, Scratch};
 
-    const GATES: &str = "gate-and-land.sh|ci-gate.sh|agent-land|gate-line.py --recheck";
+    const GATES: &str = "land-gate.sh|gate-run.sh|agent-land|line-wait.py --recheck";
 
     fn knobs<'a>(panel: &'a str, home: &'a str) -> Knobs<'a> {
         Knobs {
             idle_min: 20,
-            logs: "Logs/gate.txt Logs/gate-and-land.out",
+            logs: "Logs/gate.txt",
             conf: "/no/conf",
             panel,
             home,
@@ -565,14 +567,6 @@ mod tests {
         }
     }
 
-    fn git_init(dir: &std::path::Path, origin: Option<&str>) {
-        let git = |a: &[&str]| crate::status(Command::new("git").arg("-C").arg(dir).args(a));
-        git(&["init", "-q"]).unwrap();
-        if let Some(o) = origin {
-            git(&["remote", "add", "origin", o]).unwrap();
-        }
-    }
-
     #[test]
     fn the_snapshot_is_taken_once_and_an_empty_ppid_file_still_matches_by_cwd() {
         let s = Scratch::new("probes-snap");
@@ -588,10 +582,10 @@ mod tests {
         write(&s.0.join("procs.ppid"), ""); // a failed ps
         let snap = Snap::at(&prefix);
         let w = wt.to_string_lossy();
-        let cmd = |_: &str| Some("x bash scripts/test/ci-gate.sh ".to_string());
+        let cmd = |_: &str| Some("x bash scripts/test/gate-run.sh ".to_string());
         assert_eq!(
             procs_of(&snap, &w, "0", &HashSet::new(), cmd),
-            "4242\tx bash scripts/test/ci-gate.sh \n"
+            "4242\tx bash scripts/test/gate-run.sh \n"
         );
     }
 
@@ -623,7 +617,7 @@ mod tests {
         // pid 1 runs in another directory under 4343 under claude 4242.
         let conf_dir = Scratch::new("probes-checkout");
         let conf = conf_dir.0.join("time-use.conf");
-        write(&conf, "gate ci-gate.sh\ntest bats\n");
+        write(&conf, "gate gate-run.sh\ntest bats\n");
         let conf = conf.to_string_lossy();
         let snap = Snap::parse("1\t4343\n4343\t4242\n4242\t0\n", "1\t/s/other\n");
         let job = |cwd: &str, root: &str, text: &str, conf: &str| {
@@ -677,7 +671,7 @@ mod tests {
         let wt = s.0.join("wt");
         fs::create_dir_all(wt.join("scripts")).unwrap();
         fs::create_dir_all(s.0.join("other")).unwrap();
-        git_init(&wt, None);
+        git(&wt, &["init", "-q"]);
         let w = wt.to_string_lossy().into_owned();
         let me = format!(r#"{{"target":"lab/s1:1","cwd":"{w}"}}"#);
         let other = |cwd: &str| format!("{me}\n{{\"target\":\"lab/s2:1\",\"cwd\":\"{cwd}\"}}");
@@ -726,7 +720,7 @@ mod tests {
         let wt = s.0.join("wt");
         fs::create_dir_all(&wt).unwrap();
         fs::create_dir_all(s.0.join("other")).unwrap();
-        git_init(&wt, None);
+        git(&wt, &["init", "-q"]);
         let w = wt.to_string_lossy().into_owned();
         let panel = s.0.join("panel");
         write(&panel, &format!(r#"{{"target":"lab/s1:1","cwd":"{w}"}}"#));
@@ -768,9 +762,9 @@ mod tests {
     }
 
     /// fleet_sessions_waits.bats "a worker row's gate reads from the processes its worker listed".
-    const W: &str = r#"{"procs":[[11,600,"bash /w/gate-and-land.sh 12"],[15,1260,"agent-land 77 --plan p"],[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":3}"#;
+    const W: &str = r#"{"procs":[[11,600,"bash /w/land-gate.sh 12"],[15,1260,"agent-land 77 --plan p"],[12,5,"claude --x"],[13,9,"zsh -c land-gate.sh"]],"alone":true,"log_min":3}"#;
     const CI: &str =
-        r#"{"procs":[[14,60,"bash scripts/test/ci-gate.sh"]],"alone":true,"log_min":null}"#;
+        r#"{"procs":[[14,60,"bash scripts/test/gate-run.sh"]],"alone":true,"log_min":null}"#;
 
     #[test]
     fn a_worker_rows_detached_gate_queue_wait_and_log_come_from_its_wait() {
@@ -811,7 +805,7 @@ mod tests {
         let s = Scratch::new("probes-log");
         let wt = s.0.join("wt");
         write(&wt.join("Logs/gate.txt"), "line\n");
-        git_init(&wt, None);
+        git(&wt, &["init", "-q"]);
         let w = wt.to_string_lossy().into_owned();
         let now = fs::metadata(wt.join("Logs/gate.txt"))
             .map(|m| std::os::unix::fs::MetadataExt::mtime(&m))
@@ -847,7 +841,7 @@ mod tests {
         let other = vec![("6".to_string(), "x waiter.sh gh-run-wait ".to_string())];
         assert_eq!(oldest_gate(&other, GATES, ages), None);
         let mut both = other.clone();
-        both.push(("7".into(), "x scripts/test/gate-and-land.sh ".into()));
+        both.push(("7".into(), "x scripts/test/land-gate.sh ".into()));
         let (pid, _, secs) = oldest_gate(&both, GATES, ages).unwrap();
         assert_eq!((pid.as_str(), secs / 60), ("7", 210));
         assert_eq!(oldest_gate(&both, "nothing-like-it", ages), None);
@@ -866,10 +860,8 @@ mod tests {
         // fleet_sessions_waits.bats "queue_gate_of: the oldest gate's minutes, the repo it lands
         // in and the PR agent-land names" (ar-4303)
         let s = Scratch::new("probes-lander");
-        let wt = s.0.join("wt");
-        fs::create_dir_all(&wt).unwrap();
-        git_init(&wt, Some("https://github.com/o/ucp.git"));
-        let (w, q) = (wt.to_string_lossy().into_owned(), s.0.join("qall"));
+        let w = clone_of(&s.0, "wt", "https://github.com/o/ucp.git");
+        let q = s.0.join("qall");
         let qs = q.to_string_lossy().into_owned();
         let l = |cmd: &str| lander(cmd, &w, &qs);
         let pair = |r: &str, p: &str| (r.to_string(), p.to_string());
@@ -893,7 +885,7 @@ mod tests {
         // agent-land as part of a path is not the lander's word
         assert_eq!(l("x /bin/agent-land-x 5 agent-land 7 "), pair("o/ucp", "7"));
         // a checkout with no origin has no repo; a worker's process has no dir
-        fs::remove_dir_all(wt.join(".git")).unwrap();
+        fs::remove_dir_all(s.0.join("wt/.git")).unwrap();
         assert_eq!(l("x agent-land 7 "), pair("-", "7"));
         assert_eq!(lander("agent-land 7 ", "", &qs), pair("-", "7"));
     }
@@ -933,7 +925,7 @@ mod tests {
         fs::create_dir_all(&wt).unwrap();
         // spawn can return before the kernel sets the new argv (cmdline reads empty), so wait
         // for cat to echo a line: then it runs its own code and its argv is set
-        let mut child = crate::spawn(
+        let mut child = fleet_base::spawn(
             Command::new("cat")
                 .current_dir(&wt)
                 .stdin(std::process::Stdio::piped())

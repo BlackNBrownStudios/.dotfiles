@@ -187,7 +187,6 @@ STUB
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {
   story_notes
   unset AGENT_CALLER_FAKE
-  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
   printf '# P\n\n## Phases\n\n- [x] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/proj-plan.md"
   local own="$HOME/.claude/plans/sess-1.md" canon
   canon="$(realpath "$SANDBOX/proj-plan.md")"
@@ -224,6 +223,18 @@ STUB
   refute_output --partial 'now points at'
   [ ! -e "$HOME/.claude/plans/sess-4.md.queued" ]
   grep -qxF -- '- [ ] fix the menu' "$HOME/.claude/plans/sess-4.md"
+  # NEGATIVE CONTROL: a plan phase's session keeps its own plan byte for byte, though its task names the plan
+  # it queues: wind-down reads its later phases there (ar-12133: phase 236c queued P40 of another plan).
+  printf '# A\n\n## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/phase-plan.md"
+  printf 'slug: sess-6\nproject: level\nplan: %s\nphases: 2\n---\nPhase 2 of the plan %s: two, then queue other-plan.md\n' "$SANDBOX/phase-plan.md" "$SANDBOX/phase-plan.md" > "$AGENT_QUEUE_DIR/running/20260101-000000-sess-6.md"
+  printf '# my part\n\n## Phases\n- [ ] build two\n- [ ] check two live\n' > "$HOME/.claude/plans/sess-6.md"
+  cp "$HOME/.claude/plans/sess-6.md" "$SANDBOX/sess-6-before"
+  for s in other-plan-p1 other-plan-p2; do "$AQ" drop "$s" >/dev/null 2>&1 || true; done
+  AGENT_QUEUE_ITEM=sess-6 run "$AQ" add --plan "$SANDBOX/other-plan.md" --project level --from auto:plans
+  refute_output --partial 'now points at'
+  cmp "$HOME/.claude/plans/sess-6.md" "$SANDBOX/sess-6-before"
+  [ "$("$AQ" store plan-phase-list -- "$HOME/.claude/plans/sess-6.md" | jq -c '[.[] | select(.state == "open") | .name]')" = '["build two","check two live"]' ]
+  [ ! -e "$HOME/.claude/plans/sess-6.md.queued" ]
   # A plan the session wrote after its item started is its task, named in the task or not.
   printf 'slug: sess-5\nproject: level\nstarted: 2001-01-01T00:00:00Z\n---\nwrite and queue a plan for the menu rework\n' > "$AGENT_QUEUE_DIR/running/20260101-000000-sess-5.md"
   printf '# mine\n\n## Phases\n- [ ] write the plan\n' > "$HOME/.claude/plans/sess-5.md"

@@ -62,7 +62,7 @@ pub fn get<'a>(text: &'a str, key: &str) -> &'a str {
 
 /// Whether a pane whose tmux session was created at `created` (epoch seconds, as tmux prints
 /// `#{session_created}`) came after a park at `parked`, so it cannot be the parked pane: the server
-/// restarted, and pane ids restart with it (ar-2679). A park with no time decides nothing.
+/// restarted, and pane ids restart with it. A park with no time decides nothing.
 pub fn made_after(created: &str, parked: u64) -> bool {
     created
         .parse::<u64>()
@@ -287,6 +287,10 @@ mod tests {
             load(&root).is_empty(),
             "a dot file is a ledger being written"
         );
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a real move: the staged ledger to its name, as the writer commits it"
+        )]
         fs::rename(&tmp, root.join("agent-1")).unwrap();
         assert_eq!(load(&root).len(), 1);
         set_ci_cancelled(&root.join("agent-1"), "4,5").unwrap();

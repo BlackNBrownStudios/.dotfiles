@@ -39,11 +39,7 @@ type Got = (Vec<Job>, Vec<String>);
 
 /// A ledger's text; a file that does not exist yet is empty, anything else unreadable is an error.
 pub(crate) fn read_or_empty(p: &std::path::Path) -> Result<String, String> {
-    match std::fs::read_to_string(p) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("{}: {e}", p.display())),
-    }
+    agent_core::files::read_or_empty(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// How far back finished runs are listed by default. The exporter and journald both hold
@@ -292,7 +288,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        let home = agent_core::paths::home_or_empty();
         let env = |k: &str| {
             std::env::var(k)
                 .ok()
@@ -357,11 +353,6 @@ pub(crate) fn k8s_runs(at: i64, since: i64) -> (Vec<Job>, Vec<String>) {
     remote::k8s(at, since)
 }
 
-/// A GitHub conclusion as passed, failed, or neither.
-pub(crate) fn conclusion_ok(c: &str) -> Option<bool> {
-    remote::conclusion_ok(c)
-}
-
 /// The run ledger's text as runs, and how many lines could not be read.
 pub fn parse_agentctl_ledger(text: &str, since: i64) -> (Vec<Job>, usize) {
     systemd::parse_ledger(text, since)
@@ -386,13 +377,21 @@ pub fn unity_failed_line(paths: &Paths, at: i64) -> crate::count_line::CountLine
     unity_line(&jobs, &errs)
 }
 
+/// The Local Unity line of a ledger not read (yet, or at all): `not read`, still linking its
+/// failures on Jobs.
+pub fn unity_unread() -> crate::count_line::CountLine {
+    crate::count_line::CountLine::unread("Local Unity", unity_link())
+}
+
+fn unity_link() -> crate::links::Link {
+    crate::links::Link::to(crate::links::Kind::JobsView, UNITY_FAILED)
+}
+
 fn unity_line(jobs: &[Job], errs: &[String]) -> crate::count_line::CountLine {
     use crate::count_line::CountLine;
-    use crate::links::{Kind, Link};
-    let link = Link::to(Kind::JobsView, UNITY_FAILED);
     // A skipped line is a partial read; an error with nothing read is the ledger itself failing.
     if jobs.is_empty() && !errs.is_empty() {
-        return CountLine::unread("Local Unity", link);
+        return unity_unread();
     }
     let view = crate::table::View::new::<Job>(UNITY_FAILED, "", "", "");
     let n = view.apply(jobs).len();
@@ -401,7 +400,7 @@ fn unity_line(jobs: &[Job], errs: &[String]) -> crate::count_line::CountLine {
     } else {
         crate::vocab::Level::Ok
     };
-    CountLine::new(format!("Local Unity: {n} failed in 24h"), n, level, link)
+    CountLine::new("Local Unity", n, "failed in 24h", level, unity_link())
 }
 
 /// Collect every source in parallel: the slow ones are network (Prometheus) and journald.

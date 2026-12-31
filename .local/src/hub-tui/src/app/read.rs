@@ -511,7 +511,7 @@ impl App {
             let pipes = self.tab == Tab::Infra;
             std::thread::spawn(move || {
                 let join = builds::Join {
-                    runner: runner.as_ref(),
+                    snapshot: hub_core::releases::snapshot(runner.as_ref()),
                     items: &items,
                 };
                 let b = builds::read(&paths, Some(join), jobs::now());
@@ -637,8 +637,9 @@ impl App {
     pub fn read_work(&mut self) {
         if self.work_read.want() {
             let tx = self.tx.clone();
+            let daylog = self.files.daylog.clone();
             std::thread::spawn(move || {
-                let g = hub_core::worklog::read(&hub_core::session_actions::System);
+                let g = hub_core::worklog::prs::read(&hub_core::session_actions::System, &daylog);
                 let _ = tx.send(Msg::Work(Box::new(g)));
             });
         }
@@ -646,7 +647,10 @@ impl App {
 
     /// Work read in line, for `hub --once`, which prints once and has no worker to wait for.
     pub fn read_work_now(&mut self) {
-        self.work = Some(hub_core::worklog::read(self.runner.as_ref()));
+        self.work = Some(hub_core::worklog::prs::read(
+            self.runner.as_ref(),
+            &self.files.daylog,
+        ));
     }
 
     /// Log reads only what its shown inner tab draws (dashboards rule 10; the day and changes
@@ -674,6 +678,7 @@ impl App {
             self.scroll = 0;
         }
         self.log_inner = id;
+        self.log.days = false;
         self.log.work = false;
         self.log.actions = false;
         self.read_log_tab();
@@ -876,6 +881,8 @@ impl App {
             std::thread::spawn(move || {
                 let stages = hub_core::stage_switch::Stages::read();
                 let _ = tx.send(Msg::Stages(Box::new(stages)));
+                let merges = hub_core::flow::merge_queue::Queues::read();
+                let _ = tx.send(Msg::Merges(merges));
                 let _ = tx.send(Msg::Pipeline(hub_core::pipeline::read()));
             });
         }
@@ -1029,26 +1036,10 @@ impl App {
         )));
     }
 
-    /// Run the action-table row a stopped timer's part offers (its Reload), confirmed; the
-    /// re-read shows the timer on.
-    pub(super) fn start_timer(&mut self, name: String) {
-        self.controls.running = Some(name.clone());
-        self.controls.said = None;
-        let tx = self.tx.clone();
-        let (runner, gather) = (self.runner.clone(), self.seams.gather);
-        std::thread::spawn(move || {
-            let actor = hub_core::audit::local_actor();
-            let ctx = table_ctx(runner.as_ref(), gather, &actor);
-            let r = action_table::run_named(&name, &action_table::Args::new(), true, &ctx)
-                .map_err(String::from);
-            let _ = tx.send(Msg::Acted(said(&name, r)));
-        });
-    }
-
-    /// Run a confirmed action in a worker: re-read the sessions, so the target and account are
-    /// checked against now and not the list on screen, then plan and execute through hub-core.
-    pub(super) fn act(&mut self, target: String, a: Action, account: Option<String>) {
-        let label = format!("{} {target}", a.name());
+    /// Run a confirmed action-table row (a session's action, a stopped timer's Reload) in a
+    /// worker: hub-core re-reads the sessions, so the target and account are checked against now
+    /// and not the list on screen, then plans and executes it.
+    pub(super) fn act(&mut self, label: String, name: &'static str, args: action_table::Args) {
         self.controls.running = Some(label.clone());
         self.controls.said = None;
         let tx = self.tx.clone();
@@ -1056,13 +1047,9 @@ impl App {
         std::thread::spawn(move || {
             let actor = hub_core::audit::local_actor();
             let ctx = table_ctx(runner.as_ref(), gather, &actor);
-            let mut args = action_table::Args::new();
-            args.insert("target".into(), target.clone());
-            args.extend(account.clone().map(|a| ("account".to_string(), a)));
-            let r = action_table::run_named(a.name(), &args, true, &ctx).map_err(String::from);
+            let r = action_table::run_named(name, &args, true, &ctx).map_err(String::from);
             queuedue::forget_memo(runner.as_ref());
-            let r = said(&label, r);
-            let _ = tx.send(Msg::Acted(r));
+            let _ = tx.send(Msg::Acted(said(&label, r)));
         });
     }
 
@@ -1080,13 +1067,16 @@ impl App {
         }
     }
 
-    /// The candidates are fleet-dispatch's snapshot, read in a worker on entering the Flow tab,
-    /// on `r` there and after a queue action (a promote takes its row out of the file).
+    /// The candidates are fleet-dispatch's snapshot on the lease holder, read in a worker on
+    /// entering the Flow tab, on `r` there and after a queue action (a promote takes its row out
+    /// of the file).
     pub fn read_candidates(&mut self) {
         if self.candidates_read.want() {
             let (tx, path) = (self.tx.clone(), self.files.candidates.clone());
+            let runner = self.runner.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Candidates(hub_core::queue::candidates(&path)));
+                let c = hub_core::queue::candidates(runner.as_ref(), &path);
+                let _ = tx.send(Msg::Candidates(c));
             });
         }
     }
@@ -1197,13 +1187,13 @@ impl App {
         });
     }
 
-    /// Queue a fix for the first bad area not queued yet (`hometab::next_fix`), through the
+    /// Queue a fix for the first bad area not queued yet (`home_view::next_fix`), through the
     /// same `item-add` row agent-web's Queue a fix posts to.
     pub(super) fn queue_fix(&mut self) {
         let Some((name, fix)) = self
             .night
             .as_ref()
-            .and_then(|n| hometab::next_fix(n, &self.fixes))
+            .and_then(|n| hub_core::home_view::next_fix(n, &self.fixes))
             .map(|(name, fix)| (name.to_string(), fix.clone()))
         else {
             return;
@@ -1266,7 +1256,7 @@ impl App {
     }
 
     /// The card `hub tab projects <q>` would open, resolved over scratch views: the real open
-    /// waits for the queue, which orders the cards and lists the sprint windows (ar-1140).
+    /// waits for the queue, which orders the cards and lists the sprint windows.
     pub fn card_for(&self, q: &str) -> Option<(String, String)> {
         let cards = self.cards().cards;
         let (mut pv, mut tv) = (ProjView::default(), TaskView::default());

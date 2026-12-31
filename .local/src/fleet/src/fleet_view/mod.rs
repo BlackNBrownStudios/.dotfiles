@@ -11,6 +11,9 @@
 //! answer`; enable and disable are left out on purpose, they change durable schedule state.
 
 use crate::panel::{self, Palette, G_ATTN as ATTN, G_BUSY as BUSY, G_IDLE as IDLE, G_OK as OK};
+use agent_core::lines::clip;
+use fleet_base::systemd::{self, unix, Props};
+use fleet_base::{clock, field};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,7 +88,7 @@ struct View {
 
 impl View {
     fn new() -> View {
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         View {
             c: panel::palette(),
             now: agent_core::now(),
@@ -157,15 +160,14 @@ impl View {
         let names = conf_names(&self.conf_dir, "conf");
         for name in &names {
             let svc = format!("agentctl@{name}.service");
-            let u = units(&svc, &format!("agentctl-{name}.timer"));
-            let get = |k: &str| u.get(k).map_or("", String::as_str);
-            let state = Some(get("ActiveState"))
+            let (u, t) = units(&svc, &format!("agentctl-{name}.timer"));
+            let state = Some(u.get("ActiveState"))
                 .filter(|s| !s.is_empty())
                 .unwrap_or("unknown");
             let (rc, started, next) = (
-                get("ExecMainStatus"),
-                get("ActiveEnterTimestamp"),
-                get("NextElapseUSecRealtime"),
+                u.get("ExecMainStatus"),
+                u.get("ActiveEnterTimestamp"),
+                t.get("NextElapseUSecRealtime"),
             );
             let status = std::fs::read_to_string(self.state_dir.join(name).join("status"))
                 .unwrap_or_default();
@@ -180,7 +182,7 @@ impl View {
             } else if !next.is_empty() {
                 format!(
                     "next {}",
-                    unix(next).map(crate::clock::local_hm).unwrap_or_default()
+                    unix(next).map(clock::local_hm).unwrap_or_default()
                 )
             } else {
                 String::new()
@@ -271,8 +273,8 @@ impl View {
         if text.is_empty() {
             return out + &self.hint("nothing pending");
         }
-        for l in text.lines().filter(|l| !crate::field(l, 0).is_empty()) {
-            let f = |i| crate::field(l, i);
+        for l in text.lines().filter(|l| !field(l, 0).is_empty()) {
+            let f = |i| field(l, i);
             let kind = if f(4).is_empty() { "question" } else { f(4) };
             let opts = if f(6).is_empty() {
                 String::new()
@@ -311,12 +313,11 @@ impl View {
             "fleet/state.json",
         ))
         .unwrap_or_default();
-        let parsed = crate::json::parse(&doc);
+        let parsed = fleet_base::json::parse(&doc);
         let buckets = buckets(parsed.as_ref());
         let mut any = false;
         for l in text.lines() {
-            let (target, glyph, project) =
-                (crate::field(l, 0), crate::field(l, 1), crate::field(l, 2));
+            let (target, glyph, project) = (field(l, 0), field(l, 1), field(l, 2));
             if target.is_empty()
                 || (!here.is_empty() && target.split(':').next() == Some(here.as_str()))
             {
@@ -338,7 +339,7 @@ impl View {
             } else {
                 c.dim
             };
-            let summary: String = crate::field(l, 3).chars().take(44).collect();
+            let summary: String = field(l, 3).chars().take(44).collect();
             let disp = format!(
                 "  {col}{glyph} {target:<18}{off} {bcol}{b:<8}{off} {dim}{project:<14}{off} {dim}{summary}{off}",
                 off = c.off,
@@ -410,7 +411,7 @@ fn or_dash(s: &str) -> &str {
 
 /// A command's stdout, empty when it fails to start; stderr dropped.
 fn stdout(cmd: &mut Command) -> String {
-    crate::code_and_out(cmd.stderr(Stdio::null())).1
+    fleet_base::code_and_out(cmd.stderr(Stdio::null())).1
 }
 
 /// The sorted stems of the files in `dir` named `<stem>.<ext>`.
@@ -427,7 +428,7 @@ fn conf_names(dir: &Path, ext: &str) -> Vec<String> {
 }
 
 /// The service's and the timer's properties from one `systemctl --user show`, timestamps as `@epoch`.
-fn units(svc: &str, timer: &str) -> HashMap<String, String> {
+fn units(svc: &str, timer: &str) -> (Props, Props) {
     let mut cmd = Command::new("systemctl");
     cmd.args(["--user", "show", "--timestamp=unix", svc, timer]);
     for p in [
@@ -438,25 +439,11 @@ fn units(svc: &str, timer: &str) -> HashMap<String, String> {
     ] {
         cmd.args(["-p", p]);
     }
-    let text = stdout(&mut cmd);
-    let mut blocks = text.split("\n\n");
-    let mut m = HashMap::new();
-    for (block, keys) in [blocks.next(), blocks.next()].into_iter().zip([
-        &["ActiveState", "ExecMainStatus", "ActiveEnterTimestamp"][..],
-        &["NextElapseUSecRealtime"][..],
-    ]) {
-        for l in block.unwrap_or("").lines() {
-            if let Some((k, v)) = l.split_once('=').filter(|(k, _)| keys.contains(k)) {
-                m.insert(k.to_string(), v.to_string());
-            }
-        }
-    }
-    m
-}
-
-/// A `--timestamp=unix` value (`@1767100000`) as an epoch; None for `n/a` or empty.
-fn unix(v: &str) -> Option<i64> {
-    v.strip_prefix('@')?.parse().ok()
+    let mut blocks = systemd::show(&stdout(&mut cmd)).into_iter();
+    (
+        blocks.next().unwrap_or_default(),
+        blocks.next().unwrap_or_default(),
+    )
 }
 
 /// The first `key=value` of a runner's status file.
@@ -473,15 +460,6 @@ fn strip_stamp(l: &str) -> &str {
         Some(i) if l.starts_with('[') => &l[i + 2..],
         _ => l,
     }
-}
-
-/// `s` cut to `w` characters, the last an ellipsis when it was longer.
-fn clip(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(w.saturating_sub(1)).collect();
-    format!("{head}\u{2026}")
 }
 
 /// A watch manifest's `description:`, inline or a block scalar joined into one line.
@@ -514,7 +492,7 @@ fn window(cmd: &str) {
     c.args(["new-window", cmd])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
 }
 
 /// `kblab runner OP NAME`, for a runner row only: a run row's id is no roster name.
@@ -530,7 +508,7 @@ fn runner_op(kind: &str, op: &str, name: &str) {
     c.args(["runner", op, name, "--yes"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
 }
 
 fn journal(name: &str) {
@@ -554,7 +532,7 @@ fn enter(kind: &str, id: &str, target: &str) {
         }
         "runner" => journal(id),
         "agent" => {
-            let _ = crate::status(Command::new("agent-panel").args(["jump", target]));
+            let _ = fleet_base::status(Command::new("agent-panel").args(["jump", target]));
         }
         _ => {}
     }
@@ -562,7 +540,7 @@ fn enter(kind: &str, id: &str, target: &str) {
 
 /// The fzf header, re-read on every load so a view left open shows when its rows were read.
 fn header_line() -> String {
-    let t = crate::clock::local_clock(agent_core::now());
+    let t = clock::local_clock(agent_core::now());
     format!(
         "loaded {t}{DOT}r refresh{DOT}enter act{DOT}s/x/R start/stop/restart{DOT}l logs{DOT}? keys"
     )
@@ -595,7 +573,7 @@ fn pick(v: &View) -> i32 {
     }
     let mut cmd = Command::new("fzf");
     cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::null());
-    match crate::spawn(&mut cmd) {
+    match fleet_base::spawn(&mut cmd) {
         Ok(mut child) => {
             if let Some(mut w) = child.stdin.take() {
                 let _ = std::io::Write::write_all(&mut w, v.list().as_bytes());
@@ -636,15 +614,15 @@ fn here_session() -> String {
 }
 
 /// Each session's bucket by target, from the fleet state document.
-fn buckets(doc: Option<&crate::json::Value>) -> HashMap<&str, &str> {
+fn buckets(doc: Option<&fleet_base::json::Value>) -> HashMap<&str, &str> {
     doc.map(|v| {
         v.at("sessions")
             .items()
             .iter()
             .map(|s| {
                 (
-                    crate::json::field(s, "target"),
-                    crate::json::field(s, "bucket"),
+                    fleet_base::json::field(s, "target"),
+                    fleet_base::json::field(s, "bucket"),
                 )
             })
             .collect()
@@ -734,7 +712,7 @@ mod tests {
     fn clip_keeps_a_short_string_and_ellipsizes_a_long_one() {
         assert_eq!(clip("short", 10), "short");
         assert_eq!(clip("exactly10!", 10), "exactly10!");
-        assert_eq!(clip("abcdefghijkl", 5), "abcd\u{2026}");
+        assert_eq!(clip("abcdefghijkl", 6), "abc...");
     }
 
     #[test]
@@ -783,8 +761,6 @@ mod tests {
             "ran the roll"
         );
         assert_eq!(strip_stamp("no stamp here"), "no stamp here");
-        assert_eq!(unix("@1767100000"), Some(1_767_100_000));
-        assert_eq!(unix("n/a"), None);
     }
 
     #[test]

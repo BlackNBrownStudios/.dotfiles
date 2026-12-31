@@ -68,7 +68,7 @@ pub fn base_ref(repo: &str, branch: &str) -> Option<String> {
 
 /// The UTC stamp a cut's branch carries: `date -u +%y%m%d-%H%M%S`.
 pub fn stamp_now() -> String {
-    let z = crate::clock::utc_z(agent_core::now()); // 2026-12-30T08:16:45Z
+    let z = fleet_base::clock::utc_z(agent_core::now()); // 2026-12-30T08:16:45Z
     format!(
         "{}{}{}-{}{}{}",
         &z[2..4],
@@ -201,7 +201,7 @@ pub fn dirty_count(path: &str, masks: &Masks) -> Result<usize, String> {
         .arg(path)
         .args(["status", "--porcelain=v2"])
         .stdin(Stdio::null());
-    let out = crate::output(&mut c).map_err(|e| format!("git: {e}"))?;
+    let out = fleet_base::output(&mut c).map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
         let (err, so) = (
             String::from_utf8_lossy(&out.stderr),
@@ -300,7 +300,7 @@ fn srt_masks_read() -> Vec<String> {
     c.args(["--input-type=module", "-e", IMPORT, &src])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let masks: Vec<String> = crate::output(&mut c)
+    let masks: Vec<String> = fleet_base::output(&mut c)
         .ok()
         .filter(|o| o.status.success())
         .map(|o| {
@@ -316,11 +316,9 @@ fn srt_masks_read() -> Vec<String> {
         return masks;
     }
     if let Some(dir) = cache.parent() {
-        let tmp = cache.with_extension(format!("{}", std::process::id()));
         let body = format!("{key}\n{}\n", masks.join("\n"));
-        let _ = fs::create_dir_all(dir)
-            .and_then(|()| fs::write(&tmp, body))
-            .and_then(|()| fs::rename(&tmp, &cache));
+        // lossy: a cache not written is read from srt again next time.
+        let _ = fs::create_dir_all(dir).and_then(|()| agent_core::files::replace(&cache, body));
     }
     masks
 }
@@ -474,7 +472,7 @@ pub fn heal_submodule_urls(path: &str) {
             .args(["submodule", "sync", "--quiet", "--", &sub]);
         // its output is a message to the reader, never this verb's answer
         c.stdin(Stdio::null()).stdout(std::io::stderr());
-        if !crate::status(&mut c).is_ok_and(|s| s.success()) {
+        if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
             crate::panel::warn("wt", &format!("could not restore the URL of {sub}"));
         }
     }
@@ -599,7 +597,7 @@ pub fn editor_open(path: &str) -> bool {
     c.args(["-eo", "comm=,args="])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(out) = crate::output(&mut c) else {
+    let Ok(out) = fleet_base::output(&mut c) else {
         return false;
     };
     let with_space = format!("{path} ");

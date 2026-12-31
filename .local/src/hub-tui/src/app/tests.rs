@@ -1,4 +1,5 @@
 mod entered;
+mod kept_views;
 mod projects;
 mod sessions;
 mod tabs;
@@ -302,7 +303,7 @@ fn with_releases() -> (App, Arc<Rel>, std::sync::mpsc::Receiver<Msg>) {
     a.runner = rel.clone();
     a.releases = Some(hub_core::releases::read(rel.as_ref(), &[]));
     // The page reads take the PR store and job archive from here, never the real ones: the
-    // human's 11 MB PR store outran the answer wait under load (ar-6139).
+    // human's 11 MB PR store outran the answer wait under load.
     a.files.builds.prs = "/nonexistent/prs".into();
     a.files.builds.jobs = "/nonexistent/ci/jobs.jsonl".into();
     (a, rel, rx)

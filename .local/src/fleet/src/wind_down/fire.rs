@@ -3,7 +3,6 @@
 //! process tree is reaped when the turn ends; `sleep 1` lets the Stop pipeline finish first.
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -17,13 +16,12 @@ const HISTORY_DAYS: u64 = 30; // mechanism: a cleanup age for saved screens, as 
 
 /// `date '+%F %T'`, the stamp fire.log lines carry.
 fn stamp() -> String {
-    crate::clock::local_is(crate::clock::now())[..19].replace('T', " ")
+    fleet_base::clock::local_is(fleet_base::clock::now())[..19].replace('T', " ")
 }
 
 fn log(logf: &Path, line: &str) {
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(logf) {
-        let _ = writeln!(f, "[{}] {line}", stamp());
-    }
+    let entry = format!("[{}] {line}\n", stamp());
+    agent_core::files::report_write(logf, agent_core::files::append(logf, entry));
 }
 
 /// The value of the first `key=` line.
@@ -37,18 +35,18 @@ fn key(text: &str, k: &str) -> String {
 
 fn history_dir() -> PathBuf {
     crate::env_set("WIND_DOWN_HISTORY_DIR").map_or_else(
-        || PathBuf::from(crate::var("HOME")).join(".local/share/tmux-history"),
+        || PathBuf::from(fleet_base::var("HOME")).join(".local/share/tmux-history"),
         PathBuf::from,
     )
 }
 
 /// `<%F-%H%M%S>-<label, [^A-Za-z0-9_-] as _>-<sid or nosid>.txt` under the history dir.
 fn history_file(dir: &Path, label: &str, sid: &str) -> PathBuf {
-    let t = crate::clock::now();
+    let t = fleet_base::clock::now();
     let when = format!(
         "{}-{}",
-        crate::clock::local_day(t),
-        &crate::clock::local_stamp(t)[9..]
+        fleet_base::clock::local_day(t),
+        &fleet_base::clock::local_stamp(t)[9..]
     );
     let label: String = label
         .chars()
@@ -79,13 +77,21 @@ fn prune(dir: &Path) {
 
 /// The steps chained behind a teardown, as one "; ..." string. The reap comes AFTER the kill:
 /// `wt reap` refuses while a session for the worktree is live, and refuses anything dirty or
-/// unpushed. The scratchpad goes after the kill too; the id sits inside a glob, so anything that is
+/// unpushed. So does the start of what this session handed off, which dispatch refuses while the
+/// session is live. The scratchpad goes after the kill too; the id sits inside a glob, so anything that is
 /// not exactly a session id schedules nothing.
 fn after_kill(worktree: &str, sid: &str, logf: &Path) -> String {
-    let home = PathBuf::from(crate::var("HOME"));
+    let home = PathBuf::from(fleet_base::var("HOME"));
     let wt = home.join(".local/bin/wt");
+    let queue = home.join(".local/bin/agent-queue");
     let logf = logf.display();
     let mut out = String::new();
+    if is_session_id(sid) && agent_core::paths::executable(&queue) {
+        out += &format!(
+            "; {} handoff-start '{sid}' >> '{logf}' 2>&1",
+            q(&queue.to_string_lossy())
+        );
+    }
     if !worktree.is_empty() && Path::new(worktree).is_dir() && agent_core::paths::executable(&wt) {
         out += &format!(
             "; {} reap --after-kill '{worktree}' >> '{logf}' 2>&1",
@@ -107,7 +113,7 @@ fn reopen_asks(sid: &str, logf: &Path) {
     if !is_session_id(sid) {
         return;
     }
-    let now = u64::try_from(crate::clock::now()).unwrap_or_default();
+    let now = u64::try_from(fleet_base::clock::now()).unwrap_or_default();
     for ask in agent_core::asks::pending_all(&agent_core::asks::root(), now) {
         if !ask.sessions.iter().any(|s| s == sid) {
             continue;
@@ -174,7 +180,7 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
         after_kill(&worktree, &sid, &logf)
     );
     // `-c /`: the job would start in the hook's cwd, the worktree, and hold it against the reap.
-    let rc = crate::status(
+    let rc = fleet_base::status(
         Command::new(&tm[0])
             .args(&tm[1..])
             .args(["run-shell", "-b", "-c", "/", &chain])
@@ -215,11 +221,11 @@ fn left_alone(tm: &[String], logf: &Path, scope: &str, session: &str, target: &s
     }
     // A tagged window (Prefix+t, tags.sh) keeps its note but is never auto-closed; a --session
     // teardown is a deliberate, wider ask.
-    let tags = PathBuf::from(crate::var("HOME")).join(".local/bin/tmux-tags");
+    let tags = PathBuf::from(fleet_base::var("HOME")).join(".local/bin/tmux-tags");
     if !agent_core::paths::executable(&tags) {
         return false;
     }
-    let o = crate::output(Command::new(&tags).args(["protected", "-t", target]));
+    let o = fleet_base::output(Command::new(&tags).args(["protected", "-t", target]));
     let Some(o) = o.ok().filter(|o| o.status.success()) else {
         return false;
     };
@@ -261,7 +267,7 @@ fn save_screen(tm: &[String], target: &str, killtarget: &str, sid: &str) {
         )
         .unwrap_or_default();
         if !screen.is_empty() {
-            let _ = fs::write(&hist, format!("{screen}\n"));
+            agent_core::files::report_write(&hist, fs::write(&hist, format!("{screen}\n")));
         }
         prune(&hdir);
     }
@@ -275,7 +281,7 @@ fn close_cmd(
     target: &str,
     socket: &str,
 ) -> Result<String, String> {
-    let close = q(&crate::front::local()?
+    let close = q(&fleet_base::checkout::local()?
         .join("bin/tmux-close")
         .to_string_lossy());
     let sock = if tm.len() > 1 {
@@ -349,7 +355,7 @@ fn fire_bg(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let rc = crate::status(&mut cmd).map_or(127, crate::rc_of);
+    let rc = fleet_base::status(&mut cmd).map_or(127, crate::rc_of);
     scheduled_note(logf, rc, &kill_cmd, scheduled)
 }
 

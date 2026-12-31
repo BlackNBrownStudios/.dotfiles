@@ -6,7 +6,7 @@
 use super::{Link, LinkState, Node, Pick, Rail, Toggle, Trouble};
 use crate::display::Shown;
 use crate::links::{Kind as To, Link as At};
-use crate::view::{Cell, Col, Fold, Kind, Part, Row, Run, Table, Tone};
+use crate::view::{Cell, Col, Fold, Kind, Part, Row, Run, Table, Tile, Tone};
 
 /// Problems listed under the open entry; the head counts them all, and more would push the table
 /// off a laptop screen.
@@ -20,27 +20,42 @@ pub fn problems<'a>(e: &Pick<'a>) -> &'a [Trouble] {
     }
 }
 
-/// How old the snapshot's figures are, in red when stale; nothing for a rail that has none.
+/// How old the snapshot's figures are, a tile in red when stale; nothing for a rail that has none.
 fn snapshot(r: &Rail) -> Option<Part> {
     if r.reading || r.absent || r.error.is_some() {
         return None;
     }
-    let Some(age) = &r.age else {
-        return r
-            .stale
-            .then(|| Part::line("Snapshot figures below are of unknown age", Tone::Bad));
+    let tile = |value: &str, tone: Tone, sub: Vec<Run>| Part::Tiles {
+        tiles: vec![Tile {
+            label: Shown::name("Snapshot age"),
+            value: Shown::name(value),
+            hue: "c-other",
+            tone,
+            sub,
+            ..Tile::default()
+        }],
     };
-    let at = r
-        .as_of
-        .as_ref()
-        .map_or(String::new(), |a| format!(", as of {a}"));
-    Some(if r.stale {
-        let said = format!("Snapshot figures below are {} old (stale{at})", age.full());
-        Part::line(&said, Tone::Bad)
-    } else {
-        let said = format!("Snapshot figures below are {} old{at}", age.full());
-        Part::line(&said, Tone::Dim)
-    })
+    let Some(age) = &r.age else {
+        return r.stale.then(|| {
+            tile(
+                crate::reading::NO_DATA,
+                Tone::Bad,
+                vec![Run::new("stale", Tone::Dim)],
+            )
+        });
+    };
+    let said = match (&r.as_of, r.stale) {
+        (Some(a), true) => format!("stale, as of {a}"),
+        (Some(a), false) => format!("as of {a}"),
+        (None, true) => "stale".to_string(),
+        (None, false) => String::new(),
+    };
+    let at = (!said.is_empty())
+        .then(|| Run::new(&said, Tone::Dim))
+        .into_iter()
+        .collect();
+    let tone = if r.stale { Tone::Bad } else { Tone::Plain };
+    Some(tile(age.full(), tone, at))
 }
 
 /// Why it stopped, whole: `Stopped: ...` or `Held: ...` for a state, the hold's own sentence for a
@@ -254,6 +269,13 @@ pub fn head(r: &Rail, e: Pick) -> Vec<Part> {
         out.extend(subs(n));
     }
     out
+}
+
+/// What a state lists under its panel besides its items: the merge queue, under "on a PR". The web
+/// draws it on Flow's Work, the terminal under the open entry's figures.
+pub fn under(n: &Node) -> Vec<Part> {
+    let queue = n.merge_queue.as_ref();
+    queue.map_or_else(Vec::new, |(q, now)| q.parts(*now))
 }
 
 /// Why it stopped, its question, its path and owner, its facts, the loops and exits that leave it

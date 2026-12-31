@@ -596,7 +596,7 @@ fn exec_capped(
     if AS_CALLER.get().is_none() {
         drop_session_ids(child);
     }
-    let mut child = child.spawn().map_err(not_run)?;
+    let mut child = fleet_base::spawn(child).map_err(not_run)?;
     // Written beside the wait, so input larger than the pipe never blocks the read of the
     // output. A command that exits before it reads all of it (a refusal) breaks the pipe; its
     // exit and what it said are the answer, so that error is dropped.
@@ -920,7 +920,7 @@ mod tests {
         let id = |k: &str| std::env::var(k).unwrap_or_default();
         if id("CALLER_PROBE") == "claude" {
             // The claude: its row, run as `kblab item cancel` runs one.
-            let me = std::env::current_exe().unwrap();
+            let me = fleet_base::checkout::own_exe().unwrap();
             let me = me.to_str().unwrap();
             let row = argv(&[
                 "env",
@@ -946,16 +946,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn a_row_a_session_runs_still_reads_as_that_session() {
         use std::os::unix::process::CommandExt;
-        let out = Command::new(std::env::current_exe().unwrap())
-            .arg0("claude")
-            .args(["--exact", "session_actions::tests::caller_probe"])
-            .args(["--ignored", "--nocapture"])
-            .env("CALLER_PROBE", "claude")
-            .env("CLAUDE_CODE_SESSION_ID", "sess-9")
-            .env("AGENT_QUEUE_ITEM", "x-p1")
-            .env_remove("AGENT_CALLER_FAKE")
-            .output()
-            .unwrap();
+        let out = fleet_base::output(
+            Command::new(fleet_base::checkout::own_exe().unwrap())
+                .arg0("claude")
+                .args(["--exact", "session_actions::tests::caller_probe"])
+                .args(["--ignored", "--nocapture"])
+                .env("CALLER_PROBE", "claude")
+                .env("CLAUDE_CODE_SESSION_ID", "sess-9")
+                .env("AGENT_QUEUE_ITEM", "x-p1")
+                .env_remove("AGENT_CALLER_FAKE"),
+        )
+        .unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(said.contains("probe ids=[] true sess-9 x-p1"), "{said}");
     }

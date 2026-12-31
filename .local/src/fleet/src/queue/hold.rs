@@ -1,8 +1,8 @@
 //! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
 //! other than ok, an `after:` board row not closed done, another item at work on a board row it works, a
 //! validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
-//! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb
-//! (`agent-queue store hold-for`); every answer an external program gives is asked once per call, so
+//! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb;
+//! every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
 //!
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs
@@ -10,7 +10,7 @@
 
 use super::gatetag::Gate;
 use super::{asks, gate, gatetag, owners, store, tags, writers};
-use crate::clock;
+use fleet_base::clock;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
@@ -92,7 +92,7 @@ pub(crate) fn run(prog: &str, args: &[&str], env: &[(&str, String)]) -> (i32, St
     for (k, v) in env {
         cmd.env(k, v);
     }
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) => (
             o.status
                 .code()
@@ -307,10 +307,14 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
-/// The machine filers whose item a return may file a row for while an ask holds it: each files one
-/// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
-/// the item's only home while the human decides (ar-12008).
-const ASK_ROW_FILERS: [&str; 2] = ["auto:adopt", "auto:validate"];
+/// The machine filers whose item a return may file a row for while an ask holds it. adopt and validate
+/// file one item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the
+/// row is the item's only home while the human decides (ar-12008). An epic's verify check is refiled
+/// by epic_verify_slug while tries remain, but an open story row refuses that add, so the row holds it
+/// too (verify-ucp-2079-35-t2 sat queued on ask J6myoM and tripped queue-held, ar-12626). The epic
+/// filer's other items (a plan chain, an answer follow-up) carry their own rows, so only a rowless one
+/// reaches this rule.
+const ASK_ROW_FILERS: [&str; 3] = ["auto:adopt", "auto:validate", "auto:epics"];
 
 /// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
 /// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
@@ -435,6 +439,7 @@ impl<'a> Eval<'a> {
         // Written whole, then renamed in: a concurrent listing never reads half a file. Mode 0600: it
         // names every vault entry.
         let _ = fs::create_dir_all(&self.w.pr_cache);
+        // lossy: a cache; a lost one is listed again on the next read
         let _ = agent_core::files::replace_private(&f, out.as_bytes());
         out
     }
@@ -1036,15 +1041,8 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
-    use std::os::unix::fs::PermissionsExt;
-
-    /// A program at `p` that runs `body` under sh.
-    pub(in crate::queue) fn script(p: &Path, body: &str) -> String {
-        write(p, &format!("#!/bin/sh\n{body}\n"));
-        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
-        p.display().to_string()
-    }
+    pub(in crate::queue) use crate::queue::writers::fixture::script;
+    use fleet_base::test_util::{write, Scratch};
 
     pub(in crate::queue) fn world(s: &Scratch) -> World {
         let d = &s.0;

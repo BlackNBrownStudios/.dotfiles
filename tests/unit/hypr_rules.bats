@@ -31,12 +31,27 @@ setup() {
   assert_line $'game-ws10\tcontent=game\t10\t'
 }
 
-@test "a pinned WoW keeps its size: its X11 resize requests are suppressed, Battle.net's popups are not" {
-  # Hyprland grants a floating X11 window's configure request, so without this the game refills
-  # the screen each time the pointer gives it focus (ar-12071). Checked live by pip-headless-check.sh.
+@test "games open as tabs: tiled in a stack, their own maximize and fullscreen requests ignored" {
+  # WoW opened maximized over the other window; and Hyprland grants a floating X11 window's configure
+  # request, so a pinned one refilled the screen on focus (ar-12071). Checked live by pip-headless-check.sh.
   run hypr_dump rules
   assert_success
-  assert_line $'wow-keeps-size\tclass=^(steam_app_.+)$ initial_title=^(World of Warcraft)$\t\tsuppress_event=x11configurerequest'
+  assert_line $'steam-game-stack\tclass=^(steam_app_.+)$ float=false\t\tgroup=set suppress_event=maximize fullscreen'
+  assert_line $'wow-stack\tclass=^(steam_app_.+)$ initial_title=^(World of Warcraft)$\t\tfloat=false group=set no_max_size=true suppress_event=maximize fullscreen x11configurerequest'
+}
+
+@test "a game joins the stack on its workspace; a popup, another app or an empty workspace adds nothing" {
+  local ws='workspace = { addressable_name = "10" }' stack
+  stack="{ { address = \"0xb\", floating = false, group = {}, $ws } }"
+  run hypr_dump open '' '' "{ address = \"0xa\", class = \"steam_app_0\", floating = false, $ws }" "$stack"
+  assert_success
+  assert_output "group:add 0xa to the stack of 0xb"
+  run hypr_dump open '' '' "{ address = \"0xa\", class = \"steam_app_0\", floating = true, $ws }" "$stack"
+  assert_output ""
+  run hypr_dump open '' '' "{ address = \"0xa\", class = \"kitty\", floating = false, $ws }" "$stack"
+  assert_output ""
+  run hypr_dump open '' '' "{ address = \"0xa\", class = \"steam_app_0\", floating = false, $ws }"
+  assert_output ""
 }
 
 @test "remote screens (RustDesk, RDP, VNC, scrcpy, Moonlight) are opaque, so the blur never shows through" {

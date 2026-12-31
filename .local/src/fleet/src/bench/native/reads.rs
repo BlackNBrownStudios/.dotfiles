@@ -5,9 +5,9 @@
 use super::conf;
 use super::io::{self, Cache, Temp};
 use crate::bench::{board, sources, sources_read, vals};
-use crate::clock;
 use crate::hosts::lease_tool;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -70,10 +70,8 @@ pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
         cache: Some(&cache.dir),
     };
     let text = sources_read::attr(&r)?.to_json();
-    let part = held.with_extension(format!("json.{}", std::process::id()));
-    if std::fs::write(&part, &text).is_ok() && std::fs::rename(&part, &held).is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
+    // lossy: the run's read cache; a missing one is read again by the next section
+    let _ = agent_core::files::replace(&held, &text);
     Ok(text)
 }
 
@@ -223,7 +221,7 @@ const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$
 fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     let home = format!("{}/", agent_core::session::home().display());
     let rel = record.strip_prefix(&home).unwrap_or(record);
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("fleet-host-run")
             .args([holder, "sh", "-c", HOLDER_SH, "ingest-record", rel, ""])
             .stdin(Stdio::null())
@@ -254,16 +252,14 @@ pub fn ingest_path(cache: &Cache) -> PathBuf {
     if !f.exists() && !failed.exists() {
         match holder_ingest(&holder, &own.display().to_string()) {
             Some(bytes) => {
-                let part = cache
-                    .dir
-                    .join(format!("ingest.holder.{}", std::process::id()));
-                if fs::write(&part, bytes).is_ok() && fs::rename(&part, &f).is_ok() {
+                if agent_core::files::replace(&f, bytes).is_ok() {
                     return f;
                 }
-                let _ = fs::remove_file(&part);
+                // lossy: the marker only spares this pass a second try at the holder
                 let _ = fs::write(&failed, "");
             }
             None => {
+                // lossy: the marker only spares this pass a second try at the holder
                 let _ = fs::write(&failed, "");
             }
         }
@@ -308,8 +304,12 @@ mod tests {
 
     // ar-7871: the newest sample's file alone, a sealed one included, with the estimate's lateness
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test seals a progress file into a segment"
+    )]
     fn live_now_reads_the_newest_sample_from_its_file_alone() {
-        let t = crate::test_util::Scratch::new("live-now");
+        let t = fleet_base::test_util::Scratch::new("live-now");
         let dir = &t.0;
         let seg = dir.join("progress.d");
         fs::create_dir_all(&seg).unwrap();

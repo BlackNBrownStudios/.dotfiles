@@ -1,7 +1,7 @@
 ask-local - talk to the home-only local model (Qwen3.5-9B on the workstation 4060 Ti).
 Which gateway, model and key come from the agent-run route gateway-local (private
 overlay); that route has no fallback, so a down model fails here instead of spilling
-onto a paid one. The call is `agentctl-run --harness raw -p` (agent-run harnesses/raw.sh).
+onto a paid one. The call is `agentctl-run --harness raw -p`.
 Guide: docs/operations/local-llm.md
 
   ask-local "why is the sky blue"                 one-shot answer on stdout

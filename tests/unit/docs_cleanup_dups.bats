@@ -2,11 +2,12 @@
 # agentctl-docs-cleanup counts restated instructions (skill-drift --dups --check) beside the skill and
 # doc drift: any pair is drift and queues the pass, a count of 0 is not,
 # knowledge lint drift (the vault, with the knowledge-retired list) queues its own area's pass,
-# an open correction chain is drift too, and a count that cannot be read reads FAILED instead of "no drift". skill-drift is a stub that serves canned JSON.
+# an open correction chain is drift too, a doc over its cap in a scanned repo is the over-cap area's drift, and a count that cannot be read reads FAILED instead of "no drift". skill-drift is a stub that serves canned JSON.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/sandbox'
   export HOME="$BATS_TEST_TMPDIR/home"
   BIN="$HOME/.local/bin"
   export PATH="$BIN:$PATH" # the runner unit declares ~/.local/bin on PATH; the script no longer does
@@ -14,13 +15,25 @@ setup() {
   # The runner is the fleet crate's front, which finds the tools beside it from its checkout: the copy
   # sits where a build puts it and its .local/bin link where the checkout has it, beside the stubs.
   mkdir -p "$HOME/.local/src/target/release"
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$HOME/.local/src/target/release/"
+  sandbox_share_built "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$HOME/.local/src/target/release/agentctl-docs-cleanup"
   ln -s ../src/target/release/agentctl-docs-cleanup "$BIN/agentctl-docs-cleanup"
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
+  sandbox_share_built "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BIN/lessons"
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
   # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.
   ln -s "$BATS_TEST_DIRNAME/../../.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
-  # shape-grow --stock is a stub: STOCK_OUT is its answer, STOCK_RC its exit; it records its arguments.
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "$HOME/stock.args"\n[ -z "${STOCK_OUT-}" ] || printf "%%s\\n" "$STOCK_OUT"\nexit "${STOCK_RC:-0}"\n' > "$BIN/shape-grow"
+  # shape-grow is a stub. --stock: STOCK_OUT is its answer, STOCK_RC its exit, and it records its arguments.
+  # --docs: DOCS_OUT_<mirror> (`-` reads `_`) is the list of the mirror it names last, DOCS_RC its exit.
+  cat > "$BIN/shape-grow" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = --docs ]; then
+  m=$(basename "${!#}" .git); v="DOCS_OUT_${m//-/_}"
+  [ -z "${!v-}" ] || printf '%s\n' "${!v}"
+  exit "${DOCS_RC:-0}"
+fi
+printf '%s\n' "$*" > "$HOME/stock.args"
+[ -z "${STOCK_OUT-}" ] || printf '%s\n' "$STOCK_OUT"
+exit "${STOCK_RC:-0}"
+STUB
   printf '#!/usr/bin/env bash\necho docs-cleanup\n' > "$BIN/agentctl"
   printf '#!/usr/bin/env bash\necho "{}"\n' > "$BIN/agent-queue"
   # knowledge lint and the retired list are stubs: KNOWLEDGE_JSON is the lint answer, RETIRED_RC the list's exit.
@@ -178,7 +191,7 @@ STUB
   DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'no drift ('
-  assert_output --partial 'knowledge 0)'
+  assert_output --partial 'knowledge 0, docs over cap ?)'
 }
 
 @test "a lint with no JSON or a retired list that fails is a failure, not a quiet night" {
@@ -217,6 +230,37 @@ stock_remote() {
   DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_equal "$(git -C "$m/alpha.git" rev-parse refs/stock/tip)" "$(git -C "$BATS_TEST_TMPDIR/src/alpha" rev-parse HEAD)"
+}
+
+@test "the docs over a cap in every mirror are a count and an area whose pass takes the largest one" {
+  stock_remote alpha
+  stock_remote beta-two
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'alpha file://%s/remotes/alpha.git\nbeta-two file://%s/remotes/beta-two.git\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  DOCS_OUT_alpha=$'4000 0 a.md\n3200 10 docs/b.md' DOCS_OUT_beta_two='5000 200 docs/c.md' STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  assert_output --partial 'would queue docs-cleanup-pass-over-cap'
+  assert_output --partial 'docs over cap 3, the largest docs/c.md in beta-two (5000 words, 200 past the paragraph cap)'
+  run cat "$AGENTCTL_INBOX"/*/docs-over.txt
+  assert_output $'beta-two 5000 200 docs/c.md\nalpha 4000 0 a.md\nalpha 3200 10 docs/b.md'
+  # The --docs runs do not replace the stock's recorded call.
+  assert_equal "$(cut -d' ' -f1 "$HOME/stock.args")" "--stock"
+  # Negative control: no doc over a cap is a count of 0 and no pass.
+  STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  assert_output --partial 'no drift ('
+  assert_output --partial 'docs over cap 0)'
+  # A list that cannot be taken is unknown, never 0 and never a pass, and the copy stock still stands.
+  DOCS_RC=2 DOCS_OUT_alpha='4000 0 a.md' STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  assert_output --partial 'docs over cap ?)'
+  refute_output --partial 'over-cap'
+  run compgen -G "$AGENTCTL_INBOX/*/docs-over.txt"
+  assert_failure
+  run cat "$AGENTCTL_INBOX"/*/stock.txt
+  assert_output 'alpha_sites=1'
+  run cat "$AGENTCTL_INBOX"/*/stock.err
+  assert_output --partial 'shape-grow --docs of alpha exited 2'
 }
 
 @test "a scan that cannot run (a failed fetch, no list, a list with no repo, shape-grow exit 2) leaves no stock.txt and the pass still runs" {
@@ -288,6 +332,7 @@ stock_remote() {
   cat > "$BIN/git" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "\$HOME/git.args"
+case " \$* " in *" fetch "*) printf '%s\n' "\${SO_FORGEJO_HOSTS-unset}" >> "\$HOME/git.env" ;; esac
 case " \$* " in
   *" credential fill "*) cat > /dev/null; exit "\${CRED_RC:-128}" ;;
   *" fetch "*https://*) exit 0 ;;
@@ -316,6 +361,16 @@ STUB
   assert_success
   run grep -c 'credential\.' <(grep ' fetch ' "$HOME/git.args")
   assert_output 0
+  # With the list only in the runner conf, a helper fetch still carries it, so the helper needs no fleet-forge.
+  unset SO_FORGEJO_HOSTS
+  conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}" # where Hosts::from_env reads the runner conf
+  mkdir -p "$conf"
+  printf 'SO_FORGEJO_HOSTS="forge.example"\n' >> "$conf/nightly-measure.conf"
+  rm -f "$HOME/git.env"
+  DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  run grep -cx forge.example "$HOME/git.env"
+  assert_output 2
 }
 
 @test "git-credential-forgejo answers get with forgejo-token for an https host fleet-forge lists, and nothing else" {
@@ -323,6 +378,7 @@ STUB
   printf '#!/usr/bin/env bash\necho tok-123\n' > "$BIN/forgejo-token"
   printf '#!/usr/bin/env bash\necho forge.example\n' > "$BIN/fleet-forge"
   chmod +x "$BIN"/*
+  unset SO_FORGEJO_HOSTS # the list comes from fleet-forge here
   run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
   assert_success
   assert_output $'username=fleet-worker\npassword=tok-123'
@@ -336,4 +392,30 @@ STUB
   run "$BIN/git-credential-forgejo" get <<< $'protocol=http\nhost=forge.example\n'
   assert_success
   assert_output ''
+}
+
+@test "git-credential-forgejo answers from SO_FORGEJO_HOSTS where fleet-forge is not built, and fails closed with neither" {
+  bats_require_minimum_version 1.5.0
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/git-credential-forgejo" "$BIN/"
+  printf '#!/usr/bin/env bash\necho tok-123\n' > "$BIN/forgejo-token"
+  chmod +x "$BIN"/*
+  ln -s "$BIN/no-such-build/fleet-forge" "$BIN/fleet-forge" # the mac-mini's dangling link
+  SO_FORGEJO_HOSTS=$'other.example\tforge.example' run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
+  assert_success
+  assert_output $'username=fleet-worker\npassword=tok-123'
+  SO_FORGEJO_HOSTS='forge.example' run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=github.com\n'
+  assert_success
+  assert_output ''
+  # A list entry matches a whole host only, never a part of one.
+  SO_FORGEJO_HOSTS='forge.example' run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge\n'
+  assert_output ''
+  # Set but empty lists nothing, as fleet-forge reads it.
+  SO_FORGEJO_HOSTS='' run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
+  assert_success
+  assert_output ''
+  unset SO_FORGEJO_HOSTS
+  run --separate-stderr "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *"SO_FORGEJO_HOSTS is unset"* ]]
 }

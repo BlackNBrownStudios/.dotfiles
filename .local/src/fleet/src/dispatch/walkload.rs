@@ -9,8 +9,8 @@
 use super::op::{text_out, Ops};
 use super::rowfacts::gate_lines;
 use super::sys;
-use crate::call::{need, say};
-use crate::json::{self, Value};
+use fleet_base::call::{need, say};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[("gates", &["--hold"], 0, |c| {
@@ -28,6 +28,17 @@ pub(super) const OPS: &Ops = &[("gates", &["--hold"], 0, |c| {
 pub struct Gates {
     pub scopes: String,
     pub lines: Vec<String>,
+}
+
+/// The hold tool load_gates reads scopes from: `$DISPATCH_AGENT_HOLD`, else this checkout's agent-hold.
+pub fn hold() -> Result<String, String> {
+    // set-by: a test or a hand run names another agent-hold
+    crate::env_set("DISPATCH_AGENT_HOLD")
+        .or_else(|| {
+            let bin = fleet_base::checkout::local().ok()?.join("bin/agent-hold");
+            Some(bin.to_string_lossy().into_owned())
+        })
+        .ok_or_else(|| "agent-hold is not found".into())
 }
 
 /// load_gates' reads: `<hold> scopes`, then `agent-queue gate --json --all` (the one evaluator; exit 3

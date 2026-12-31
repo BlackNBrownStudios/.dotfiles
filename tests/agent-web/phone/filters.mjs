@@ -9,7 +9,7 @@ export const FILTER_CONTROL_CSS = "dialog.tqsheet:not([open]), dialog.tqsheet:no
 // The tabs whose first record the plan names (P2), with the row each one's brief measures (render.mjs TABS).
 const FIRST = [
   { tab: "log", row: "#log-work tr:has(> td):not(.tfilters)" },
-  { tab: "home", row: "#home tr.jr" },
+  { tab: "home", row: "#home tr.click" },
   { tab: "sessions", row: "#ov-sessions tr.click, #ov-sessions .srow" },
 ];
 const SHEET = "#log-work dialog.tqsheet";

@@ -71,9 +71,9 @@ load 'main'
   assert_success
   title=$(agent-queue show gm-1 --json | jq -r .title)
   assert_equal "$title" 'check(alert): HomelabCronJobFailed k3s-server-backup firing'
-  # brief.rs cause_line and spent-asks red_family test the title for this prefix; triage_kind reads it as an alert.
-  source_untraced "$REPO_ROOT/.local/bin/fleet-triage"
-  run red_family "$title" c1
+  # brief.rs cause_line and fleet-bench triage-red-family test the title for this prefix; triage_kind reads it as an alert.
+  source_untraced "$REPO_ROOT/.local/src/fleet-triage/fleet-triage"
+  run bench_store triage-red-family -- "$title" c1
   assert_output HomelabCronJobFailed
   run triage_kind "$title"
   assert_output ' alert'
@@ -103,10 +103,10 @@ load 'main'
   assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 h1 u1 p1 c1 '
   # Negative control: behind an after: the same phase is a chain item and goes ahead of the short one.
   assert_equal "$(pass_order "$(jq -c 'if .slug == "p1" then .after = "x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 h1 p1 u1 c1 '
-  # Input the store op cannot read is named and passed on in queue order, never dropped.
+  # P239d: items the order cannot read start in queue order, said, never dropped: kickcycle.rs
+  # items_the_order_cannot_read_start_in_queue_order_and_none_is_dropped; the op's refusal is runnow.rs's.
   run pass_order 'not json'
-  assert_output --partial 'pass_order: the queue items could not be read'
-  assert_output --partial 'not json'
+  assert_failure
 }
 
 

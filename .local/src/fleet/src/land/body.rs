@@ -145,10 +145,29 @@ pub fn claim(body: &str) -> Result<Claim, String> {
 /// `git ls-tree -r --name-only` paths of the base. A name that is a path of TREE (a file, a directory from the
 /// root, or a `/<name>` tail with a dot or slash in it) is gone only when DIFF deletes its files or leaves them
 /// with fewer lines: a deleted caller line that mentions a kept file does not remove it (ar-11173). Any other
-/// name is gone when a deleted line mentions it. A file is gone by its `diff --git a/<p>` header and `deleted
+/// name is gone when a deleted line mentions it, and a `Class.Member` or `mod::item` name also when a deleted
+/// line holds its member as a word no `.` or `:` qualifies (the enum or method line, ar-12552). A file is gone by its `diff --git a/<p>` header and `deleted
 /// file mode` line, which a binary or empty file has too (it prints no `---`/`+++` pair); with no renames, a
 /// moved file's old path is a deletion. A `-` or `+` line counts only inside a hunk, so a deleted `-- x` line
 /// is not taken for a header.
+/// The identifier after the last `.` or `::` of N, when N has no `/` and both sides are identifiers.
+fn member_of(n: &str) -> Option<&str> {
+    let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let (owner, member) = n.rsplit_once("::").or_else(|| n.rsplit_once('.'))?;
+    (!n.contains('/') && ident(owner.rsplit(['.', ':']).next()?) && ident(member)).then_some(member)
+}
+
+/// Whether LINE holds M as a whole word that no `.` or `:` qualifies: `-    CloseUp,` declares `CloseUp`,
+/// while `-stage.CloseUp()` calls it and `-. lib/kept.sh` names a file.
+fn declares(line: &str, m: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    line.match_indices(m).any(|(i, _)| {
+        let before = line[..i].chars().next_back();
+        let after = line[i + m.len()..].chars().next();
+        !before.is_some_and(|c| word(c) || c == '.' || c == ':') && !after.is_some_and(word)
+    })
+}
+
 pub fn not_gone<'a>(names: &'a [String], diff: &str, tree: &str) -> Vec<&'a str> {
     let (mut deleted_lines, mut deleted_files) = (Vec::new(), Vec::new());
     let mut net: Vec<(&str, i64)> = Vec::new();
@@ -187,7 +206,10 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str, tree: &str) -> Vec<&'a str>
             return true;
         }
         if !tree.lines().any(|f| under(f, n)) {
-            return deleted_lines.iter().any(|l| l.contains(n));
+            let member = member_of(n);
+            return deleted_lines
+                .iter()
+                .any(|l| l.contains(n) || member.is_some_and(|m| declares(l, m)));
         }
         net.iter()
             .filter(|(f, _)| under(f, n))
@@ -287,7 +309,7 @@ pub(super) fn removed(
         return Ok(format!("{} gone", names.join(", ")));
     }
     Err(format!(
-        "\"Removed:\" names {} but this change deletes no line of it, or neither deletes nor shrinks its file: delete it here, or name only what went on that line (what moved or stays goes on another line). {REMOVED_FIX}",
+        "\"Removed:\" names {} but this change deletes no line of it, or neither deletes nor shrinks its file (a name that is no path is matched on deleted lines, a `Class.Member` name also by its member where declared): delete it here, or name only what went on that line (what moved or stays goes on another line). {REMOVED_FIX}",
         miss.join(", ")
     ))
 }
@@ -426,7 +448,7 @@ pub fn steps(body: &str) -> Vec<String> {
 pub fn past_holds(body: &str, now: i64) -> Vec<String> {
     let past = |s: &String| {
         let (at, rest) = s.split_once('\x1f')?;
-        let when = crate::clock::local_epoch(at.strip_prefix("at:")?)?;
+        let when = fleet_base::clock::local_epoch(at.strip_prefix("at:")?)?;
         let step = rest.split_once('\x1f').map_or(rest, |(_, step)| step);
         (when <= now).then(|| format!("{at} {step}"))
     };
@@ -527,12 +549,57 @@ pub fn deploy_cmds(body: &str) -> Result<usize, String> {
     ))
 }
 
+/// Each `After deploy:` step of BODY that resolves or rechecks WATCH, the aggregate alert watch (TRIAGE_ALERT_WATCH),
+/// whose probe trips while any fleet=fix alert fires: its exit says whether every fleet alert is quiet, never whether
+/// this change is live. A red alert item is proven on its own cause (agent-land's proves_at, then triage). Why: home-config#2837
+/// fixed CoreHostRoom and its step `resolve alertmanager-fleet` failed on two other alerts' reds (ar-12714).
+pub fn alert_watch_steps(body: &str, watch: &str) -> Vec<String> {
+    steps(body)
+        .iter()
+        .filter_map(|s| s.rsplit('\x1f').next())
+        .filter(|step| !watch.is_empty() && calls_watch(step, watch))
+        .map(String::from)
+        .collect()
+}
+
+/// STEP runs `watch-companion-loop resolve|recheck` naming WATCH in any of its commands: quotes are dropped, not their
+/// text, and `;`, `&`, `|` and parens end a command, so `"alertmanager-fleet"`, `alertmanager-fleet;` and a second call
+/// after `&&` all count; the verb is the call's first word that is no option.
+fn calls_watch(step: &str, watch: &str) -> bool {
+    let plain: String = step
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"'))
+        .map(|c| {
+            if matches!(c, ';' | '&' | '|' | '(' | ')') {
+                '\n'
+            } else {
+                c
+            }
+        })
+        .collect();
+    plain.lines().any(|cmd| {
+        let words: Vec<&str> = cmd
+            .split_whitespace()
+            .take_while(|w| !w.starts_with('#'))
+            .collect();
+        words.iter().enumerate().any(|(i, w)| {
+            let rest = &words[i + 1..];
+            w.rsplit('/').next() == Some("watch-companion-loop")
+                && matches!(
+                    rest.iter().find(|r| !r.starts_with('-')),
+                    Some(&"resolve" | &"recheck")
+                )
+                && rest.contains(&watch)
+        })
+    })
+}
+
 /// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both. A FIRST with a `/` is a script
 /// of the repo's own checkout on the tools host, where deploy-step runs it, so only the parse is asked.
 fn runs(step: &str, first: &str) -> bool {
     const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $2 in */*) exit 0 ;; esac && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
     let mut ask = Command::new("bash");
-    crate::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
+    fleet_base::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
         .is_ok_and(|o| o.status.success())
 }
 
@@ -722,6 +789,30 @@ mod tests {
     }
 
     #[test]
+    fn a_class_member_name_is_gone_on_its_members_declaration() {
+        let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let tree = "Assets/CustomizeStage.cs\nlib/kept.sh\n";
+        // ar-12552: the enum member's deleted line holds only `CloseUp`.
+        let enum_line = "diff --git a/Assets/CustomizeStage.cs b/Assets/CustomizeStage.cs\n--- a/Assets/CustomizeStage.cs\n+++ b/Assets/CustomizeStage.cs\n@@ -5 +4,0 @@\n-    CloseUp,\n";
+        assert!(not_gone(
+            &n(&["CustomizeStage.CloseUp", "Stage::CloseUp"]),
+            enum_line,
+            tree
+        )
+        .is_empty());
+        // A qualified call, a longer word, or a file extension is no declaration of the member.
+        let uses = "diff --git a/a.cs b/a.cs\n--- a/a.cs\n+++ b/a.cs\n@@ -1,3 +1,0 @@\n-stage.CloseUp();\n-    CloseUpFar,\n-. lib/kept.sh\n";
+        assert_eq!(
+            not_gone(
+                &n(&["CustomizeStage.CloseUp", "new.sh", "lib/new.sh"]),
+                uses,
+                tree
+            ),
+            vec!["CustomizeStage.CloseUp", "new.sh", "lib/new.sh"]
+        );
+    }
+
+    #[test]
     fn new_code_is_an_added_file_that_is_no_test_doc_or_move() {
         let got = |mode: &str, p: &str| !new_code(&format!(" create mode {mode} {p}\n")).is_empty();
         for p in [
@@ -827,7 +918,7 @@ mod tests {
     fn a_dated_hold_at_or_before_now_is_past_and_a_clock_hold_never_is() {
         let body = "After deploy: at:2026-12-23T04:30 fleet-bench models\nAfter deploy: at:2026-12-29T01:00 later\n\
                     After deploy: at:2026-12-28 today\nAfter deploy: at:04:30 nightly\nAfter deploy: plain\n";
-        let now = crate::clock::local_epoch("2026-12-28T12:00").unwrap();
+        let now = fleet_base::clock::local_epoch("2026-12-28T12:00").unwrap();
         assert_eq!(
             past_holds(body, now),
             [
@@ -835,7 +926,7 @@ mod tests {
                 "at:2026-12-28T00:00 today"
             ]
         );
-        let at = crate::clock::local_epoch("2026-12-29T01:00").unwrap();
+        let at = fleet_base::clock::local_epoch("2026-12-29T01:00").unwrap();
         assert_eq!(past_holds(body, at).len(), 3);
         assert_eq!(past_holds(body, at - 1).len(), 2);
     }
@@ -905,6 +996,28 @@ mod tests {
         );
         let e = deploy_cmds("After deploy: run `ls`\n").unwrap_err();
         assert!(e.contains("it has a backtick"), "{e}");
+    }
+
+    #[test]
+    fn alert_watch_steps_names_each_resolve_or_recheck_of_the_alert_watch() {
+        let body = "After deploy: watch-companion-loop resolve alertmanager-fleet --pr o/r#2837\n\
+                    After deploy: at:09:30 ~/.local/bin/watch-companion-loop recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve gw-errors --pr o/r#5\n\
+                    After deploy: watch-companion-loop list alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve \"alertmanager-fleet\"; true\n\
+                    After deploy: watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve\n\
+                    ```\nAfter deploy: watch-companion-loop recheck alertmanager-fleet\n```\n";
+        assert_eq!(
+            alert_watch_steps(body, "alertmanager-fleet"),
+            [
+                "watch-companion-loop resolve alertmanager-fleet --pr o/r#2837",
+                "~/.local/bin/watch-companion-loop recheck alertmanager-fleet",
+                "watch-companion-loop resolve \"alertmanager-fleet\"; true",
+                "watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet",
+            ]
+        );
+        assert!(alert_watch_steps(body, "").is_empty());
     }
 
     #[test]

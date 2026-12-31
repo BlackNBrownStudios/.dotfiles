@@ -9,6 +9,7 @@
 
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::rows::{owner_words, OWNER};
 use anyhow::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,20 +53,6 @@ impl Lane {
     }
 }
 
-/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row
-/// (plan ar-7683). A row with none is the human's ([`owner`]).
-pub(crate) const OWNER: &str = "owner/";
-
-/// The values of every `#owner/` tag before the row's marker, lower-cased, valid or not: a tag
-/// inside a proof stamp is record, not routing.
-pub(crate) fn owner_words(line: &str) -> Vec<String> {
-    let head = line.find("<!--").map_or(line, |i| &line[..i]);
-    md::find_hashtags(head)
-        .into_iter()
-        .filter_map(|t| t.strip_prefix(OWNER).map(str::to_string))
-        .collect()
-}
-
 /// `text` with its `#owner/` tags off, for a view that shows the owner its own way or not at all.
 pub(crate) fn without_owner(text: &str) -> String {
     owner_words(text).iter().fold(text.to_string(), |t, w| {
@@ -74,9 +61,10 @@ pub(crate) fn without_owner(text: &str) -> String {
 }
 
 /// The owner a row's `#owner/` tag names, or None when it has none or its value is no lane
-/// (`notes doctor --projects` lists that one). The first tag wins, as fleet's row_tags::owner reads it.
+/// (`notes doctor --projects` lists that one): [`agent_core::rows::owner_of`], so the first tag
+/// wins for fleet's readers too.
 pub(crate) fn owner_of(line: &str) -> Option<Lane> {
-    owner_words(line).first().and_then(|w| Lane::parse(w))
+    agent_core::rows::owner_of(line).and_then(Lane::parse)
 }
 
 /// `out`, the retext of `old` to `new`, plus `old`'s owner tag when `new` types none and `old`'s
@@ -360,12 +348,7 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
 /// inside it) never overwrite each other's export. False when git, tar or the swap fails; an
 /// earlier export then stays.
 fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
-    use std::process::{Command, Stdio};
-    let git = || {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(checkout);
-        c
-    };
+    let dir = checkout.to_string_lossy();
     let rev = |spec: &str| {
         agent_core::forge::remote::git(
             &checkout.to_string_lossy(),
@@ -402,60 +385,69 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
         ))
     };
     let (tmp, old) = (side("tmp"), side("old"));
-    let clear = |p: &Path| {
-        let _ = fs::remove_dir_all(p);
-        let _ = fs::remove_file(p);
-    };
-    clear(&tmp);
-    let is_dir = git()
-        .args(["cat-file", "-t", &id])
-        .output()
-        .is_ok_and(|o| o.stdout.starts_with(b"tree"));
-    let extract = || -> std::io::Result<bool> {
-        fs::create_dir_all(parent)?;
-        if is_dir {
-            fs::create_dir_all(&tmp)?;
-            let mut archive = git()
-                .args(["archive", "--format=tar", &id])
-                .stdout(Stdio::piped())
-                .spawn()?;
-            let tar = Command::new("tar")
-                .arg("-x")
-                .arg("-C")
-                .arg(&tmp)
-                .stdin(
-                    archive
-                        .stdout
-                        .take()
-                        .ok_or(std::io::ErrorKind::BrokenPipe)?,
-                )
-                .status()?;
-            Ok(archive.wait()?.success() && tar.success())
-        } else {
-            let blob = git().args(["cat-file", "blob", &id]).output()?;
-            fs::write(&tmp, &blob.stdout)?;
-            Ok(blob.status.success())
-        }
-    };
-    if !matches!(extract(), Ok(true)) || read_only(&tmp).is_err() {
-        clear(&tmp);
+    clear_path(&tmp);
+    if !matches!(extract_object(&dir, &id, parent, &tmp), Ok(true)) || read_only(&tmp).is_err() {
+        clear_path(&tmp);
         return false;
     }
+    swap_in(&dest, &tmp, &old)
+        && fs::create_dir_all(root.join(".stamps")).is_ok()
+        && fs::write(&stamp, format!("{id}\n")).is_ok()
+}
+
+/// Remove `p`, a directory or a file, ignoring a miss.
+fn clear_path(p: &Path) {
+    let _ = fs::remove_dir_all(p);
+    let _ = fs::remove_file(p);
+}
+
+/// Write git object `id` of the checkout at `dir` to `tmp`: a tree untarred into it, a blob as
+/// the file. True when git and tar both succeeded.
+fn extract_object(dir: &str, id: &str, parent: &Path, tmp: &Path) -> std::io::Result<bool> {
+    use std::process::{Command, Stdio};
+    let git = |args: &[&str]| agent_core::forge::remote::git_cmd(dir, args);
+    let is_dir = fleet_base::output(&mut git(&["cat-file", "-t", id]))
+        .is_ok_and(|o| o.stdout.starts_with(b"tree"));
+    fs::create_dir_all(parent)?;
+    if is_dir {
+        fs::create_dir_all(tmp)?;
+        let mut archive =
+            fleet_base::spawn(git(&["archive", "--format=tar", id]).stdout(Stdio::piped()))?;
+        let tar = fleet_base::status(
+            Command::new("tar").arg("-x").arg("-C").arg(tmp).stdin(
+                archive
+                    .stdout
+                    .take()
+                    .ok_or(std::io::ErrorKind::BrokenPipe)?,
+            ),
+        )?;
+        Ok(archive.wait()?.success() && tar.success())
+    } else {
+        let blob = fleet_base::output(&mut git(&["cat-file", "blob", id]))?;
+        fs::write(tmp, &blob.stdout)?;
+        Ok(blob.status.success())
+    }
+}
+
+/// Put `tmp` in place at `dest`, the old export parked at `old` until then. True when it moved.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: the old export aside and the extracted one (a file or a dir) in its place"
+)]
+fn swap_in(dest: &Path, tmp: &Path, old: &Path) -> bool {
     // The old export moves aside and is deleted only once the new one is in place, so a
     // failed swap puts it back rather than leaving no export at all.
     let had = dest.exists();
-    let swapped = (!had || fs::rename(&dest, &old).is_ok()) && {
-        let in_place = fs::rename(&tmp, &dest).is_ok();
+    let swapped = (!had || fs::rename(dest, old).is_ok()) && {
+        let in_place = fs::rename(tmp, dest).is_ok();
         if !in_place && had {
-            let _ = fs::rename(&old, &dest);
+            let _ = fs::rename(old, dest);
         }
         in_place
     };
-    clear(&tmp);
-    clear(&old);
+    clear_path(tmp);
+    clear_path(old);
     swapped
-        && fs::create_dir_all(root.join(".stamps")).is_ok()
-        && fs::write(&stamp, format!("{id}\n")).is_ok()
 }
 
 /// Mark `path`, or every file under it, read-only. Symlinks are skipped.
@@ -928,27 +920,7 @@ mod tests {
         );
         let vault = tree("repovault", &[]);
         let git = |args: &[&str]| {
-            // A pre-commit hook exports these; left set, they aim git at the real repo.
-            let ok = std::process::Command::new("git")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .arg("-C")
-                .arg(&checkout)
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&checkout, args);
         };
         fs::write(checkout.join("docs/games/shapecity.md"), "on main\n").unwrap();
         git(&["init", "-q"]);
@@ -1062,20 +1034,7 @@ mod tests {
         );
         let vault = tree("approotvault", &[]);
         let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .arg("-C")
-                .arg(&checkout)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&checkout, args);
         };
         let arch = checkout.join("apps/binks/docs/architecture.md");
         fs::write(&arch, "on main\n").unwrap();

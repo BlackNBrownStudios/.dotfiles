@@ -8,10 +8,10 @@
 
 use super::op::{lines, Ops};
 use super::sys;
-use crate::call::{need, Call};
 use crate::hosts;
-use crate::json::{self, Value};
 use crate::queue::add::queue_dir;
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -38,8 +38,7 @@ pub(super) fn cached(
     if rc != 0 {
         return (rc, String::new());
     }
-    let part = dir.join(format!("part.{name}.{key}.{}", std::process::id()));
-    if std::fs::write(&part, &text).is_err() || std::fs::rename(&part, &file).is_err() {
+    if agent_core::files::replace(&file, &text).is_err() {
         return (1, String::new());
     }
     // One copy a command: an older key is never keyed again, and a long kick kept 59 copies and 376 MiB
@@ -188,9 +187,18 @@ fn ask_worker(roster: &[Value], host: &str, list: &[&str]) -> Vec<String> {
 /// A kick keeps the sessions its reads found live in `--keep` (empty outside one): its later rounds
 /// and serves ask only the ones that started since (ar-10364).
 fn room_sessions(c: &Call) -> Result<i32, String> {
-    let items = json::values(&c.stdin_text()?);
-    let sessions = worker_sessions(&items, need(c, "--me")?);
-    let keep = need(c, "--keep")?;
+    lines(room_lines(
+        &c.stdin_text()?,
+        need(c, "--me")?,
+        need(c, "--keep")?,
+    ))
+}
+
+/// room-sessions over `items` (the active items, a JSON object a line), this machine `me` and the
+/// kick's keep file `keep` (empty outside one).
+pub(super) fn room_lines(items: &str, me: &str, keep: &str) -> Vec<String> {
+    let items = json::values(items);
+    let sessions = worker_sessions(&items, me);
     let kept: Vec<String> = std::fs::read_to_string(keep)
         .unwrap_or_default()
         .lines()
@@ -209,7 +217,7 @@ fn room_sessions(c: &Call) -> Result<i32, String> {
         // A session not kept is only asked again.
         let _ = file.and_then(|mut f| writeln!(f, "{}", new.join("\n")));
     }
-    lines(out)
+    out
 }
 
 pub(super) const OPS: &Ops = &[
@@ -221,7 +229,7 @@ pub(super) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::cell::Cell;
 
     #[test]

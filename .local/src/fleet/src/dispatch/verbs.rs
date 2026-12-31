@@ -1,4 +1,5 @@
-//! fleet-dispatch's native verbs. The front (bin/fleet-dispatch.rs) runs one after its skew check.
+//! fleet-dispatch's verbs, every one native: the front (bin/fleet-dispatch.rs) runs [`main`], which routes a
+//! call to `store` (cli.rs) or to one of [`VERBS`].
 //! The read verbs (P222: `verdicts`, `report`, `item-tier` and `stopped`) live here:
 //! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
@@ -8,12 +9,12 @@
 //! P270's (promote.rs).
 
 use super::reads;
-use crate::call::say;
 use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
+use crate::stage_hold::{stage_held, stage_line, stages, HOLD_BIN};
+use fleet_base::call::say;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 pub const VERBS: &[(&str, Verb)] = &[
     ("verdicts", |_| lines(verdicts())),
@@ -25,11 +26,13 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
     ("validate", crate::dispatch::validate::verb),
-    // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, whose
-    // read of the last probe's snapshot is native and whose live read is the bash entry's.
+    // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, which
+    // reads the last probe's snapshot, or every worker now (entry.rs hosts_live_verb).
     ("kit", crate::dispatch::worker::kit),
     // This machine's memory as a start reads it, which the probe asks each worker for (mem).
     ("mem", crate::dispatch::mem::verb),
+    // The CPU busy and 15-min load the same probe asks each machine for (load::cpu_read).
+    ("cpu-read", crate::dispatch::load::cpu_read_verb),
     ("harness-ready", crate::dispatch::ready::harness_ready),
     ("harness-prep", crate::dispatch::ready::harness_prep),
     ("lane-sandbox", crate::dispatch::ready::lane_sandbox),
@@ -48,11 +51,30 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("direct-land", crate::dispatch::direct::direct_land_verb),
     ("promote", crate::dispatch::promote::verb),
     ("route", crate::dispatch::routerows::verb),
-    ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
+    // The bash entry's verbs P239a moved, each after the entry's head (entry.rs).
+    ("reap", crate::dispatch::entry::reap_verb),
+    ("pull-after", crate::dispatch::entry::pull_after_verb),
+    ("restore", crate::dispatch::entry::restore_verb),
+    ("route-settle", crate::dispatch::entry::route_settle_verb),
+    // P239c: the board and machine reads and a hand start.
+    ("candidates", crate::dispatch::entry::candidates_verb),
+    ("suggest", crate::dispatch::entry::suggest_verb),
     (
-        "trainee-review",
-        crate::dispatch::trainee_verbs::review_verb,
+        "sprint-stalled",
+        crate::dispatch::entry::sprint_stalled_verb,
     ),
+    (
+        "requested-stalled",
+        crate::dispatch::entry::requested_stalled_verb,
+    ),
+    ("row-state", crate::dispatch::entry::row_state_verb),
+    ("starved", crate::dispatch::entry::starved_verb),
+    ("start", crate::dispatch::entry::start_verb),
+    // P239b: the pass verbs, after the head's lease and forge checks.
+    ("run", crate::dispatch::entry::run_verb),
+    ("kick", crate::dispatch::entry::kick_verb),
+    ("fill", crate::dispatch::entry::fill_verb),
+    ("headroom", crate::dispatch::entry::headroom_verb),
     (
         "trainee-reject",
         crate::dispatch::trainee_verbs::reject_verb,
@@ -79,11 +101,19 @@ pub fn verdicts() -> Result<Vec<String>, i32> {
     Ok(reads::verdict_lines(&latest(None)?, &plan_rules()?))
 }
 
-/// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
-/// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
-pub fn bash_entry() -> Result<PathBuf, String> {
-    let exe = crate::front::own_path().map_err(|e| e.to_string())?;
-    Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
+/// fleet-dispatch's front: `store <op>` (cli.rs), a verb of [`VERBS`], or the usage (`-h`, `--help`; anything else
+/// is a bad call, rc 2).
+pub fn main(args: &[String]) -> i32 {
+    let Some((verb, rest)) = args.split_first() else {
+        return super::entry::usage(true);
+    };
+    if verb == "store" {
+        return super::cli::run(rest);
+    }
+    if let Some((_, run)) = VERBS.iter().find(|(name, _)| name == verb) {
+        return run(rest);
+    }
+    super::entry::usage(!matches!(verb.as_str(), "-h" | "--help"))
 }
 
 /// `latest_verdicts`: each row's latest verdict of `file` (none: the store's) as a JSON line;
@@ -98,7 +128,7 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
-    let cut = Some((crate::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
+    let cut = Some((fleet_base::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
     super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
@@ -109,7 +139,7 @@ fn lines(r: Result<Vec<String>, i32>) -> i32 {
     match r {
         Ok(l) => {
             if !l.is_empty() {
-                crate::call::emit(l.join("\n"));
+                fleet_base::call::emit(l.join("\n"));
             }
             0
         }
@@ -160,7 +190,7 @@ pub(super) fn judge_files() -> Result<(PathBuf, PathBuf), i32> {
         .unwrap_or_default();
     let doc = match path_set(&c, "DISPATCH_CAPABILITIES_DOC") {
         Some(d) => PathBuf::from(d),
-        None => crate::front::local()
+        None => fleet_base::checkout::local()
             .map_err(|e| {
                 say("fleet-dispatch", &e);
                 EX_CONFIG
@@ -206,7 +236,7 @@ pub fn stopped_line(json: bool) -> Option<String> {
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
     crate::stopped_line::stopped(
         held.as_deref(),
-        crate::clock::now(),
+        fleet_base::clock::now(),
         DISPATCH_STARVED_MIN,
         json,
     )
@@ -231,31 +261,9 @@ fn stopped(args: &[String]) -> i32 {
     rc
 }
 
-/// The factory definition's directory ([`agent_core::factory::dir`]), or a held script's `AGENT_FACTORY_DIR`.
-pub(crate) fn definition_dir() -> std::path::PathBuf {
-    #[cfg(test)]
-    if let Some(held) = crate::test_util::calls::var("AGENT_FACTORY_DIR") {
-        return held.into();
-    }
-    agent_core::factory::dir()
-}
-
-/// stage-hold.sh: the pipeline's arrows with an agent-hold resource, as (stage, resource); None while the
-/// factory definition does not load.
-fn arrows() -> Option<Vec<(String, String)>> {
-    let reg = agent_core::stages::read_at(&definition_dir()).ok()?;
-    Some(
-        reg.arrows
-            .into_iter()
-            .filter(|a| !a.hold.is_empty())
-            .map(|a| (a.id, a.hold))
-            .collect(),
-    )
-}
-
 /// `<stage> TAB <held line>` for each held stage of the registry (`registry` alone when it names none).
 fn stage_rows() -> Vec<String> {
-    let all = arrows().unwrap_or_default();
+    let all = stages().unwrap_or_default();
     let ids: Vec<&str> = if all.is_empty() {
         vec!["registry"]
     } else {
@@ -264,28 +272,14 @@ fn stage_rows() -> Vec<String> {
     ids.into_iter()
         .filter_map(|s| {
             let res = all.iter().find(|(id, _)| id == s).map(|(_, r)| r.as_str());
-            stage_held(&hold_bin(), s, res, &[]).map(|out| format!("{s}\t{out}"))
+            stage_held(HOLD_BIN, s, res, &[]).map(|out| format!("{s}\t{out}"))
         })
         .collect()
 }
 
-pub(crate) fn hold_bin() -> String {
-    std::env::var("STAGE_HOLD_BIN")
-        .ok()
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| "agent-hold".into())
-}
-
-/// STAGE's hold line while it is held, read by BIN with FLAGS (`--for <name>...`, the names a grant knows the caller by).
-pub(crate) fn stage_line(bin: &str, stage: &str, flags: &[&str]) -> Option<String> {
-    let all = arrows().unwrap_or_default();
-    let res = all.iter().find(|(id, _)| id == stage);
-    stage_held(bin, stage, res.map(|(_, r)| r.as_str()), flags)
-}
-
 /// STAGE's hold line while it is held, read by the dispatcher's own hold tool; None while free.
 pub(crate) fn held_line(stage: &str) -> Option<String> {
-    stage_line(&hold_bin(), stage, &[])
+    stage_line(HOLD_BIN, stage, &[])
 }
 
 /// Whether the stage's hold is set, for a native step that stops while it is.
@@ -295,93 +289,5 @@ pub(super) fn held(stage: &str) -> bool {
 
 /// Whether hold RES is free for every caller; an agent-hold that cannot answer reads as held.
 pub(super) fn hold_free(res: &str) -> bool {
-    stage_held(&hold_bin(), res, Some(res), &["--no-caller"]).is_none()
-}
-
-/// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
-/// it, or an agent-hold that cannot answer, reads as held), None while it is free.
-fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Option<String> {
-    let Some(res) = res else {
-        return Some(format!(
-            "held: {stage} since - by stage-registry: the pipeline of {}/factory.json names no hold for it, so its switch cannot be read",
-            definition_dir().display()
-        ));
-    };
-    let out = crate::output(
-        Command::new(bin)
-            .args(["check", res])
-            .args(flags)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    match out {
-        Ok(o) if o.status.success() => None,
-        out => {
-            let text = out.map(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .trim_end_matches('\n')
-                    .to_string()
-            });
-            Some(match text {
-                Ok(t) if !t.is_empty() => t,
-                _ => format!("held: {res} since - by agent-hold: agent-hold check {res} failed, so the switch cannot be read"),
-            })
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_stage_with_no_hold_in_the_registry_reads_as_held_with_why() {
-        let l = stage_held(&hold_bin(), "registry", None, &[]).unwrap();
-        assert!(
-            l.starts_with("held: registry since - by stage-registry: "),
-            "{l}"
-        );
-        assert!(l.ends_with("names no hold for it, so its switch cannot be read"));
-    }
-
-    #[test]
-    fn a_hold_check_that_fails_reads_as_held_and_one_that_says_nothing_is_named() {
-        let dir = std::env::temp_dir().join(format!("dverbs-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let bin = dir.join("hold");
-        std::fs::write(
-            &bin,
-            "#!/bin/sh\n[ \"$2\" = loud ] && echo 'held: loud since 1 by me: why'\nexit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        std::env::set_var("STAGE_HOLD_BIN", &bin);
-        assert_eq!(
-            stage_held(&hold_bin(), "s", Some("loud"), &[]).as_deref(),
-            Some("held: loud since 1 by me: why")
-        );
-        assert_eq!(
-            stage_held(&hold_bin(), "s", Some("quiet"), &[]).as_deref(),
-            Some("held: quiet since - by agent-hold: agent-hold check quiet failed, so the switch cannot be read")
-        );
-        std::env::remove_var("STAGE_HOLD_BIN");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_registry_names_each_stage_with_a_hold() {
-        let fixture = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../tests/fixtures/factory/factory"
-        );
-        std::env::set_var("AGENT_FACTORY_DIR", fixture);
-        assert_eq!(
-            arrows().unwrap(),
-            ["promote", "dispatch", "land"].map(|s| (s.to_string(), s.to_string()))
-        );
-        std::env::set_var("AGENT_FACTORY_DIR", std::env::temp_dir().join("dflow-none"));
-        assert_eq!(arrows(), None);
-        std::env::remove_var("AGENT_FACTORY_DIR");
-    }
+    stage_held(HOLD_BIN, res, Some(res), &["--no-caller"]).is_none()
 }

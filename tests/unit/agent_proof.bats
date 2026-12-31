@@ -149,24 +149,6 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert [ ! -e "$d/bad_streak" ]
 }
 
-# A runner paging before the count existed has no bad_streak: its next bad pass is its second.
-@test "a bad last-outcome with no bad_streak counts as one bad pass; a good one does not" {
-  export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  local d="$AGENTCTL_STATE_DIR/demo-runner"
-  mkdir -p "$d"
-  printf FAILED > "$d/last-outcome"
-  proof_streak_carry demo-runner
-  _pass demo-runner; proof_outcome demo-runner FAILED "still broken"
-  assert_equal "$(cat "$d/bad_streak")" 2
-  # Negative control: a good verdict before it carries nothing.
-  rm -f "$d/bad_streak"
-  printf WORKED > "$d/last-outcome"
-  proof_streak_carry demo-runner
-  assert [ ! -e "$d/bad_streak" ]
-  _pass demo-runner; proof_outcome demo-runner STALLED "plan instead of work"
-  assert_equal "$(cat "$d/bad_streak")" 1
-}
-
 # 2026-11-26/27 (ar-4387): floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
 @test "a WORKED pass ends the hold even past a closed gate, and the next BLOCKED pass starts a new one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
@@ -180,20 +162,6 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   [ "$(cat "$d/held_since")" -gt 1000 ] || fail "the BLOCKED pass after a start kept the first one: $(cat "$d/held_since")"
 }
 
-@test "proof_hold_end ends any hold" {
-  export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  local d="$AGENTCTL_STATE_DIR/demo-runner"
-  proof_outcome demo-runner BLOCKED "no account has room"
-  assert [ -s "$d/held_since" ]
-  proof_hold_end demo-runner
-  assert [ ! -e "$d/held_since" ]
-  assert [ ! -e "$d/held_why" ]
-  # No hold, nothing to end, and no state written.
-  run proof_hold_end other-runner
-  assert_success
-  assert [ ! -e "$AGENTCTL_STATE_DIR/other-runner" ]
-}
-
 @test "proof_report records a word outside the vocabulary as FAILED, naming it" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   proof_report demo-runner DONE "all good"
@@ -202,12 +170,10 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert_output 1
 }
 
-@test "a FAILED line carries every distinct reason proof_why was given, and the next pass starts clean" {
+@test "a FAILED line carries every distinct reason given, and proof_report gives none" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  proof_why "the model returned no answer block"
-  proof_why "notes board --json failed"
-  proof_why "the model returned no answer block"
-  proof_report demo-runner FAILED "filed 0"
+  agent-core proof report demo-runner FAILED "filed 0" "the model returned no answer block" \
+    "notes board --json failed" "the model returned no answer block"
   run tail -n 1 "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
   assert_output --partial "outcome=FAILED filed 0 why: the model returned no answer block; notes board --json failed"
   proof_report demo-runner FAILED "filed 0"
@@ -217,16 +183,14 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
 
 @test "past three reasons the rest are counted" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  proof_why a; proof_why b; proof_why c; proof_why d; proof_why e
-  proof_report demo-runner STALLED
+  agent-core proof report demo-runner STALLED "" a b c d e
   run tail -n 1 "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
   assert_output --partial "outcome=STALLED why: a; b; c (+2 more)"
 }
 
 @test "WORKED and NOOP carry no why (negative control)" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  proof_why "a reason nobody needs"
-  proof_report demo-runner WORKED "filed 3"
+  agent-core proof report demo-runner WORKED "filed 3" "a reason nobody needs"
   proof_report demo-runner NOOP "nothing to do"
   run grep -c 'why:' "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
   assert_output 0

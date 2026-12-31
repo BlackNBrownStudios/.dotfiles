@@ -1,24 +1,20 @@
 //! The sources and sizes ops (sources.rs, sources_read.rs, sizes.rs):
 //!
 //! - `sources-brief`: source_attr's object (sources_read.rs), read on stdin, without its per-session map; exit 1 when the
-//!   sources were unreadable. `sources-table`: the same, as the table.
+//!   sources were unreadable.
 //! - `sizes --now EPOCH --days N --min N --items FILE --roadmap-cmd CMD [--json]`: the size
 //!   table, or its JSON. The roadmaps are asked of CMD, once for each project the items' `row:`
 //!   names.
 
 use super::{flags_only, need, print, stdin_value, whole, Fail};
 use crate::bench::{board, sizes, sources};
-use crate::call::Call;
+use fleet_base::call::Call;
 use std::path::Path;
 
 /// The sources or sizes op: its exit code.
 pub(super) fn op(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
         "sources-brief" => sources_brief(c),
-        "sources-table" => {
-            flags_only(c, &[])?;
-            print(&sources::table(&stdin_value()?).map_err(Fail::Read)?).map(|()| 0)
-        }
         _ => sizes_op(c),
     }
 }
@@ -78,8 +74,8 @@ fn sizes_op(c: &Call) -> Result<i32, Fail> {
 
 #[cfg(test)]
 mod tests {
-    use crate::call::EX_USAGE;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::call::EX_USAGE;
+    use fleet_base::test_util::{write, Scratch};
 
     fn run_args(a: &[&str]) -> i32 {
         super::super::run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())

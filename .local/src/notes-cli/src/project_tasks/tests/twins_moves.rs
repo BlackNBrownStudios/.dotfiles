@@ -6,7 +6,7 @@ fn a_second_row_landing_the_same_pr_is_a_twin_whatever_its_type_and_words() {
             - [ ] feat(gameplay): land PR #2539 (branch agent-1-261113-225413, plan #size/m <!-- id:ucp-2190 -->\n\
             - [ ] feat(netcode): Re-gate and land PR #2827 (branch agent-4, Net3DPlayTests ping #size/m <!-- id:ucp-2524 -->\n\
             - [ ] feat(gameplay): Land acme/game#2630 (branch agent-5 <!-- id:ucp-2337 -->\n\
-            - [ ] fix(ci): train.py has no path for a green-gated train (#2620 on 11-14: a flake) <!-- id:ucp-2333 -->\n\
+            - [ ] fix(ci): gate.py has no path for a green-gated train (#2620 on 11-14: a flake) <!-- id:ucp-2333 -->\n\
             - [ ] chore(ci): verify the nightly after the merge #pr/acme/game/2700 <!-- id:ucp-2340 -->\n\
             - [ ] fix(git): merge #812 conflict markers left in the README <!-- id:ucp-2341 -->\n\
             - [x] chore(ci): land PR #1000 <!-- id:ucp-9 -->\n";
@@ -261,6 +261,17 @@ fn a_keyed_add_is_a_near_twin_only_of_a_row_under_its_own_key() {
         None,
         "a blank --key keys nothing"
     );
+}
+
+// An id record that does not read is left as it was, never rewritten from nothing, which would
+// lower the high-water and mint an id again; the sheet write before it stands.
+#[test]
+fn an_unreadable_id_record_stays_as_it_was() {
+    let dir = agent_core::scratch::Scratch::new("ptask-ids-bad");
+    let bad = b"id:ar-41\n\xff\n";
+    fs::write(dir.join(IDS), bad).unwrap();
+    note_ids(&dir, &["- [ ] a <!-- id:ar-99 -->".to_string()]).unwrap();
+    assert_eq!(fs::read(dir.join(IDS)).unwrap(), bad);
 }
 
 // Ids never come back after the row that held the highest one leaves the project.
@@ -994,7 +1005,7 @@ fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {
         "#!/bin/sh\necho \"$*\" > {}\necho \"i-1: row x\"\n",
         log.display()
     );
-    crate::exec_stub::write_exec(&bin, &script);
+    agent_core::exec_stub::write_exec(&bin, &script);
     rehome_items(
         bin.to_str().unwrap(),
         "ar-9",

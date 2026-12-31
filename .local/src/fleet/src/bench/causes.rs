@@ -1,20 +1,15 @@
 //! A red cause's queue items: which are its, which of them are tries, and how long a closed fix stands for it. The one
-//! home of those rules for fleet-triage, as `fleet-bench store triage-cause-*` ops that read the queue items' array on
-//! stdin (triage.sh cause_op passes the clock and the settings):
+//! home of those rules, read by fleet-triage's pass (src/triage/promote_run.rs) over the queue items it read:
 //!
-//! - `triage-cause-tries`: -1 while an item stands for the cause, else how many tries it had (Cause::tries).
-//! - `triage-cause-proving`: exits 0 while a closed fix waits on its proves_at, so its row stays closed (triage_filed):
-//!   a reopened row reads as work, and dispatch started ar-10925's again 16 hours before its CronJob could run the fix
-//!   (ar-10954, 2026-12-21).
-//! - `triage-cause-closed`: exits 0 when a try closed ok: an owned route's owner for the trip (triage_filed).
-//! - `triage-cause-items`: the tries as one array, oldest queued first.
+//! - Cause::tries: -1 while an item stands for the cause, else how many tries it had.
+//! - Cause::proving: a closed fix waits on its proves_at, so its row stays closed: a reopened row reads as work, and
+//!   dispatch started ar-10925's again 16 hours before its CronJob could run the fix (ar-10954, 2026-12-21).
+//! - Cause::closed: a try closed ok, an owned route's owner for the trip.
+//! - Cause::tried: the tries, oldest queued first.
 
-use super::cli::{flags_only, print, stdin_value, Fail};
 use super::reds::{each, tagged};
-use crate::board_keys::owned_route;
-use crate::call::{need, Call};
-use crate::clock::jq_epoch;
-use crate::json::Value;
+use fleet_base::clock::jq_epoch;
+use fleet_base::json::Value;
 
 /// `.k` as an epoch, 0 when it is no time.
 fn at(i: &Value, k: &str) -> i64 {
@@ -25,22 +20,22 @@ fn closed_ok(i: &Value) -> bool {
     i.str_at("state") == "done" && i.str_at("status") == "ok"
 }
 
-struct Cause {
+pub(crate) struct Cause {
     /// The epoch the red's watch tripped at; None counts the whole window.
-    trip: Option<i64>,
+    pub(crate) trip: Option<i64>,
     /// An alert or owned route: the item's job was the ask or the owner, not the red.
-    owned: bool,
-    /// The epoch of the reading a runner red rests on (runner_verdict_at), 0 for none.
-    verdict: i64,
-    now: i64,
+    pub(crate) owned: bool,
+    /// The epoch of the reading a runner red rests on (promote_run.rs verdict), 0 for none.
+    pub(crate) verdict: i64,
+    pub(crate) now: i64,
     /// TRIAGE_WATCH_AFTER.
-    after: i64,
+    pub(crate) after: i64,
     /// TRIAGE_PROVES_MAX.
-    most: i64,
+    pub(crate) most: i64,
     /// TRIAGE_PROVES_DAYS in seconds: `most` for the proves_at of a CronJob's fix.
-    longest: i64,
+    pub(crate) longest: i64,
     /// TRIAGE_FIX_DAYS in seconds, 0 for tries that never age out (an owned cause's never do).
-    window: i64,
+    pub(crate) window: i64,
 }
 
 impl Cause {
@@ -61,9 +56,9 @@ impl Cause {
 
     /// When a closed fix's patience ends: `after` (what a low red gets before it is filed, given to a merge to
     /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
-    /// first read it, its fixer's or for a CronJob's alert the job's next run, which agent-queue stamps at the close
-    /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215), or `longest` when the close stamped a
-    /// CronJob's run beside it (proves_run): a weekly job starts past a day, and its fixer names a later run than the
+    /// first read it, its fixer's or one agent-queue stamps at the close: a CronJob's alert's next run (ar-10954), any
+    /// other alert's rule range window past the close (ar-12512). A proves_at counts at most `most` after the close
+    /// (ar-4215), or `longest` when the close stamped its time beside it (proves_run): a weekly job starts past a day, and its fixer names a later run than the
     /// stamped one when that starts before the deploy or is past its startingDeadlineSeconds. A later trip does not end
     /// the hold: an Alertmanager restart gives each firing alert a new start (ar-10954).
     fn holds_until(&self, i: &Value) -> i64 {
@@ -86,7 +81,7 @@ impl Cause {
     /// never an escalation, and never aged out, a spent alert would stay red with nothing queued or asked (ar-10954).
     /// An alert or owned route's never do: a fresh first item would drop the ask the human still has, and work a red whose
     /// item was only to ask or to wait on its owner. Spent with no ask, it stays counted by the reds_spent KPI.
-    fn tried<'a>(&self, items: &[&'a Value]) -> Vec<&'a Value> {
+    pub(crate) fn tried<'a>(&self, items: &[&'a Value]) -> Vec<&'a Value> {
         let mut tries: Vec<_> = items.iter().copied().filter(|i| self.is_try(i)).collect();
         tries.sort_by_key(|i| at(i, "queued"));
         if self.trip.is_none() || self.owned || self.window == 0 {
@@ -130,9 +125,9 @@ impl Cause {
     /// Every row triage reads is red now, so an item that closed cancelled or failed, or merged with its red still here
     /// on an agent route, did not hold. So did one closed with a PR it records no merge for: a red fix merges itself
     /// (agent-land) and one parked on its PR waits in review, so nothing merges a closed item's PR. Read as an owner, a
-    /// stale record held a cause unowned for good (playground-train-stuck: ar-3447 closed 2026-11-22 recording #3091,
-    /// merged by ar-2940's landing, and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
-    fn tries(&self, items: &[&Value]) -> i64 {
+    /// stale record held a cause unowned for good (ar-3447 closed 2026-11-22 recording #3091, merged by
+    /// ar-2940's landing, and the watch's next trip went 17h with no item, ar-5294).
+    pub(crate) fn tries(&self, items: &[&Value]) -> i64 {
         let stands = |i: &Value| {
             i.str_at("state") != "done"
                 || Self::is_fix(i) && (self.settling(i) || self.after_verdict(i))
@@ -145,85 +140,35 @@ impl Cause {
     }
 
     /// Whether a fix closed ok waits on its proves_at: one closed failed or cancelled claims no fix, merged or not.
-    fn proving(&self, items: &[&Value]) -> bool {
+    pub(crate) fn proving(&self, items: &[&Value]) -> bool {
         let waits = |i: &Value| {
             closed_ok(i) && Self::is_fix(i) && !i.str_at("proves_at").is_empty() && self.settling(i)
         };
         items.iter().any(|i| waits(i))
     }
-}
 
-/// An epoch or seconds flag; `none` for a missing or empty one.
-fn secs(c: &Call, flag: &str, none: i64) -> Result<i64, String> {
-    match c.flag(flag) {
-        None | Some("") => Ok(none),
-        Some(v) => v
-            .parse()
-            .map_err(|_| format!("{}: {flag} is a whole number", c.op)),
+    /// Whether a try closed ok: an owned route's owner for the trip (triage_filed).
+    pub(crate) fn closed(&self, items: &[&Value]) -> bool {
+        items.iter().any(|i| self.is_try(i) && closed_ok(i))
     }
 }
 
-/// Runs a triage-cause-* op; false for any other op.
-pub(super) fn op(c: &Call) -> Result<bool, Fail> {
-    let Some(what) = c.op.strip_prefix("triage-cause-") else {
-        return Ok(false);
-    };
-    flags_only(
-        c,
-        &[
-            "--cause",
-            "--trip",
-            "--route",
-            "--verdict",
-            "--now",
-            "--after",
-            "--most",
-            "--longest",
-            "--window",
-        ],
-    )?;
-    let tag = format!("cause:{}", need(c, "--cause")?);
-    let cause = Cause {
-        trip: match c.flag("--trip") {
-            None | Some("") => None,
-            Some(_) => Some(secs(c, "--trip", 0)?),
-        },
-        owned: owned_route(c.flag("--route").unwrap_or("")),
-        verdict: secs(c, "--verdict", 0)?,
-        now: secs(c, "--now", crate::clock::now())?,
-        after: secs(c, "--after", 0)?,
-        most: secs(c, "--most", 0)?,
-        longest: secs(c, "--longest", 0)?,
-        window: secs(c, "--window", 0)?,
-    };
-    let all = stdin_value()?;
+/// The items of `all` (the queue items' array) tagged `cause:<cause>`, in their order.
+pub(crate) fn items_of<'a>(all: &'a Value, cause: &str) -> Result<Vec<&'a Value>, String> {
+    let tag = format!("cause:{cause}");
     let mut items = Vec::new();
-    for i in each(&all).map_err(Fail::Read)? {
-        if tagged(i, &tag).map_err(Fail::Read)? {
+    for i in each(all)? {
+        if tagged(i, &tag)? {
             items.push(i);
         }
     }
-    let yes = match what {
-        "tries" => return print(&format!("{}\n", cause.tries(&items))).map(|()| true),
-        "items" => {
-            let tries = Value::Arr(cause.tried(&items).into_iter().cloned().collect());
-            return print(&(tries.to_json() + "\n")).map(|()| true);
-        }
-        "proving" => cause.proving(&items),
-        "closed" => items.iter().any(|i| cause.is_try(i) && closed_ok(i)),
-        _ => return Err(Fail::Usage(format!("no op {}", c.op))),
-    };
-    if yes {
-        Ok(true)
-    } else {
-        Err(Fail::No)
-    }
+    Ok(items)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clock::utc_z;
+    use fleet_base::clock::utc_z;
 
     const NOW: i64 = 1_800_000_000;
 
@@ -253,6 +198,25 @@ mod tests {
                 proves.map_or(Value::Null, |p| Value::Str(utc_z(NOW + p))),
             ),
         ])
+    }
+
+    /// A merged alert fix whose close stamped its rule's 1h window (redclose.rs alert_clears) stands past the 30m
+    /// patience a merge alone gets, until the window plus that patience has passed (ar-12512).
+    #[test]
+    fn an_alert_rules_window_stamped_at_the_close_holds_past_the_patience() {
+        let stamped = |ago: i64| {
+            let mut i = closed(ago, "abc", Some(3600 - ago));
+            i.put("proves_run", Value::Str(utc_z(NOW + 3600 - ago)));
+            i
+        };
+        for (item, tries, why) in [
+            (stamped(1860), -1, "the window, at 31m"),
+            (closed(1860, "abc", None), 1, "no stamp, at 31m"),
+            (stamped(5460), 1, "the window and the patience past"),
+        ] {
+            assert_eq!(cause().tries(&[&item]), tries, "{why}");
+            assert_eq!(cause().proving(&[&item]), tries < 0, "{why}");
+        }
     }
 
     #[test]

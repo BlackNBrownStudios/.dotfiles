@@ -7,10 +7,11 @@
 //! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
 use crate::queue::moveverbs::Ends;
+use fleet_base::json::{self, Value};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,7 +24,8 @@ pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is mis
 /// TMPDIR inside the unit's RuntimeDirectory, which systemd removes with the unit (ar-8416), and
 /// nothing a start was told (START_*): a new server hands its env to every later pane. The pass's
 /// ssh bound reaches only a `--host` call, whose ssh is the one a wedged worker hangs. Rust opens
-/// every file close-on-exec, so no lock descriptor of this process goes with it.
+/// every file close-on-exec, and every descriptor above stderr this process was handed (a caller's
+/// `exec 7>lock`) is marked close-on-exec in the child before it execs, so no lock goes with it.
 pub(crate) fn no_inherit(argv: &[&str]) -> Command {
     let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
@@ -59,7 +61,40 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
         }
         cmd.env_remove("RUNTIME_DIRECTORY");
     }
+    // SAFETY: the hook makes only async-signal-safe calls and allocates nothing, as a pre_exec hook
+    // between fork and exec must.
+    unsafe {
+        cmd.pre_exec(|| {
+            cloexec_from(3);
+            Ok(())
+        });
+    }
     cmd
+}
+
+/// Marks every descriptor from `first` up close-on-exec: one close_range call on Linux.
+#[cfg(target_os = "linux")]
+unsafe fn cloexec_from(first: u32) {
+    extern "C" {
+        fn close_range(first: u32, last: u32, flags: i32) -> i32;
+    }
+    const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
+    close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC);
+}
+
+/// Marks every descriptor from `first` up close-on-exec: macOS has no close_range, so fcntl on each
+/// descriptor under the table size.
+#[cfg(not(target_os = "linux"))]
+unsafe fn cloexec_from(first: u32) {
+    extern "C" {
+        fn getdtablesize() -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    const F_SETFD: i32 = 2; // mechanism: POSIX fcntl.h
+    const FD_CLOEXEC: i32 = 1; // mechanism: POSIX fcntl.h
+    for fd in first as i32..getdtablesize() {
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
 }
 
 fn under_home(rel: &str) -> String {
@@ -96,7 +131,7 @@ impl EndPaths {
             run_types: run_types(),
             claude_projects: or_home("DISPATCH_CLAUDE_PROJECTS", ".claude*/projects"),
             codex_sessions: or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"),
-            codex_jq: or_home("DISPATCH_CODEX_ROLLOUT_JQ", ".local/lib/codex-rollout.jq"),
+            codex_jq: under_home(".local/lib/codex-rollout.jq"),
             oc_db: or_home("DISPATCH_OPENCODE_DB", ".local/share/opencode/opencode.db"),
             oc_jq: or_home(
                 "DISPATCH_OPENCODE_SESSION_JQ",
@@ -123,10 +158,10 @@ pub fn agy_runs() -> String {
     })
 }
 
-/// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).
+/// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (fleet-dispatch sets the same).
 pub fn run_types() -> String {
     crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("../.config/fleet-dispatch/run-types.json"))
             .unwrap_or_default()
             .display()
@@ -136,18 +171,13 @@ pub fn run_types() -> String {
 
 /// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
 pub(crate) fn end_lists() -> Result<Ends, String> {
-    let p = crate::front::local()?.join("lib/end-reasons.conf");
+    let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
     std::fs::read_to_string(&p)
         .map(|t| Ends::parse(&t))
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
 pub use agent_core::store::dispatch_dir as dir;
-
-/// TRAINEE_DIR: each trainee run's patch and base.
-pub fn trainee_dir() -> String {
-    format!("{}/trainee", state())
-}
 
 /// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
 pub fn lane_cache() -> String {
@@ -212,6 +242,34 @@ pub fn quiet(words: &[&str]) -> i32 {
     .code
 }
 
+/// `notes ptask <board> --owner agent retire --origin fleet-dispatch --within <within> --keep <keep...>`, with
+/// `--dry-run` when `dry`: closes each open row of ours whose cause is under `within` and not kept.
+pub fn retire_words<'a>(
+    board: &'a str,
+    within: &'a str,
+    keep: &'a [String],
+    dry: bool,
+) -> Vec<&'a str> {
+    let mut w = vec![
+        "notes",
+        "ptask",
+        board,
+        "--owner",
+        "agent",
+        "retire",
+        "--origin",
+        "fleet-dispatch",
+        "--within",
+        within,
+        "--keep",
+    ];
+    w.extend(keep.iter().map(String::as_str));
+    if dry {
+        w.push("--dry-run");
+    }
+    w
+}
+
 /// `words`: the child's exit, what it prints shown.
 pub fn shown(words: &[&str]) -> i32 {
     let r = run(words, &Opt::default());
@@ -220,6 +278,14 @@ pub fn shown(words: &[&str]) -> i32 {
         let _ = std::io::stdout().write_all(r.out.as_bytes());
     }
     r.code
+}
+
+/// This fleet-dispatch's own file, to run one of its store ops in a child, as the bash ran
+/// `$SPLIT_BIN/fleet-dispatch`: a sandbox (CI's, a test's) has none on PATH, and a stowed one may be
+/// another build. The PATH copy only once a deploy removed this one.
+pub fn own_tool() -> String {
+    fleet_base::checkout::own_exe()
+        .map_or_else(|_| TOOL.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 /// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
@@ -265,7 +331,7 @@ pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
 
 /// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
 pub fn board(ids: &[String]) -> Option<Value> {
-    json::parse(&Commands.board(ids)?)
+    json::parse(&Commands.board(&crate::planlinks::by_id(ids))?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
@@ -322,7 +388,7 @@ pub fn last_line(r: &Ran) -> String {
 }
 
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
-/// else project_map_file's `$PROJECT_MAP_FILE`, else the stowed one.
+/// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
 pub fn map_path() -> PathBuf {
     let set = |k: &str| crate::env_set(k).map(PathBuf::from);
     set("DISPATCH_PROJECT_MAP")
@@ -333,12 +399,12 @@ pub fn map_path() -> PathBuf {
 }
 
 /// The project map (project-map.json), null when unreadable.
-pub(crate) fn project_map() -> crate::json::Value {
+pub(crate) fn project_map() -> fleet_base::json::Value {
     let text = std::fs::read_to_string(map_path()).unwrap_or_default();
-    crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+    fleet_base::json::parse(&text).unwrap_or(fleet_base::json::Value::Null)
 }
 
-/// The project's checkout (project_repo_path), None when the map names none.
+/// The project's checkout (`agent-core project repo-path`), None when the map names none.
 pub(super) fn checkout(project: &str) -> Option<String> {
     Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }
@@ -400,7 +466,7 @@ mod tests {
 
     #[test]
     fn a_start_path_is_the_environment_else_its_default() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("LANE_CACHE", "/c/lanes")
             .env("ITEM_SKIPS", "")
             .env("FLEET_DISPATCH_STATE", "/st")

@@ -1,13 +1,7 @@
 //! migrating sprints, past windows, frozen windows and routing
 
 use super::*;
-
-/// The last cut's score as `--stats --json` emits it.
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct LastWindow {
-    pub version: String,
-    pub line: String,
-}
+use agent_core::board_feed::LastWindow;
 
 /// What [`migrate_sprints`] moved: committed sections, scores, and sprint files it left alone
 /// because one already existed.

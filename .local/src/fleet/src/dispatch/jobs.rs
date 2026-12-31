@@ -11,12 +11,12 @@ use super::startrows::{job_fail_item, JobFix};
 use super::sys::{self, TOOL};
 use super::{key_text, shell_text, verbs};
 use crate::ask::sys::{run, Opt};
-use crate::call::{say, Call};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::proof;
 use crate::queue::admitops::conf_dir;
 use crate::queue::settleafter::job_fix;
+use fleet_base::call::{say, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -76,7 +76,7 @@ fn unit_live(name: &str) -> bool {
 }
 
 /// The systemd unit agentctl runs runner `name` in.
-fn runner_unit(name: &str) -> String {
+pub(crate) fn runner_unit(name: &str) -> String {
     format!("agentctl@{name}.service")
 }
 
@@ -159,7 +159,10 @@ fn claim_and_start(it: &Value, slug: &str, name: &str, args: &[String]) {
         return;
     }
     // A runner already running, or holding an earlier start's arguments, is a wait: the item goes back as it was.
-    sys::queue(&["move", slug, "queued", "--if", "running"]).run();
+    sys::queue(&[
+        "move", slug, "queued", "--cause", "deferred", "--if", "running",
+    ])
+    .run();
     let tags = key_text(it, "tags");
     if !tags.is_empty() {
         sys::queue(&["set", slug, &format!("tags={tags}")]).run();
@@ -399,7 +402,7 @@ fn opens_session(line: &str) -> bool {
 /// no such run past the grace and no live unit closes failed (the run was skipped by a pause or the
 /// stop switch, or the unit failed before it wrote a record), never left running. A failed one files
 /// its session item first (file_session), so the close's settle-after has a taker for what waits on it.
-fn reap_job(it: &Value, grace: i64) {
+pub(super) fn reap_job(it: &Value, grace: i64) {
     let slug = shell_text(it.at("slug"));
     let words = run_words(it);
     let name = words.first().map_or("", String::as_str);
@@ -444,7 +447,7 @@ fn reap_job(it: &Value, grace: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn ran_after_sees_only_a_later_start_of_the_same_runner() {

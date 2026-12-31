@@ -4,25 +4,17 @@
 //! sheet as <id>", or the list after "moved:"); a row dropped before its drop named one is found by the
 //! open human row whose text says "(agent row <id>)". A dead row closed as a duplicate is read through
 //! its dup closes, itself first. Row ids are unique across profiles, so a copy may be on any board.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! follow-moved-gates DEAD...     retag each open row gated on one of these dead rows, each move in the journal (reconcile.sh follow_moved_gates)
+//! reconcile.rs follow_moved_gates calls it in the reap.
 
 use super::closers::{self, BoardRow};
 use super::key_text;
-use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::call::say;
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::links_rules::open_rows;
+use fleet_base::call::say;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::collections::{HashMap, HashSet};
-
-pub(crate) const OPS: &Ops = &[("follow-moved-gates", &[], usize::MAX, |c| {
-    follow(&c.words);
-    Ok(0)
-})];
 
 /// Each dead row with the open rows its work went to, for the row `gated` that waits on them, in the
 /// order asked; None when a read failed (route's ungate move).
@@ -155,7 +147,7 @@ fn named_copies(marker: &str) -> Vec<String> {
 /// to instead, a part of a split each. An agent row whose dead gate leads nowhere open is route's (its
 /// ungate move); a human row's gate stays for the human. On 2026-11-22 ucp-2693 waited on ucp-2691, sent
 /// to the sheet as ucp-2983, and queue-starved paged (ar-3172).
-fn follow(dead: &[String]) {
+pub(super) fn follow(dead: &[String]) {
     let Some(board) = sys::board(&[]) else {
         return;
     };
@@ -219,7 +211,7 @@ fn retag(row: &Value, gate: &str, to: &[String], end: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn rows(text: &str) -> Vec<Value> {
         json::values(text)

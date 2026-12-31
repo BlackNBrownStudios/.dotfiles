@@ -4,9 +4,3 @@
 .local/lib/fleet-hosts.sh FLEET_FETCH_SECS
 .local/lib/fleet-hosts.sh FLEET_SSH_TIMEOUT
 .local/lib/fleet-hosts.sh _FH_PANEL_SECS
-.local/src/fleet-dispatch/fleet-dispatch DISPATCH_CLOSE_COMMENT_S
-.local/src/fleet-dispatch/fleet-dispatch KICK_WAIT_S
-.local/src/fleet-dispatch/fleet-dispatch REAP_WAIT_S
-.local/src/fleet-dispatch/lib/core.sh FLEET_SSH_DEADLINE
-.local/src/tmux/lib/worktree-orphans.sh timeout
-.local/src/tmux/lib/worktree-rows.sh WT_LOCK_WAIT

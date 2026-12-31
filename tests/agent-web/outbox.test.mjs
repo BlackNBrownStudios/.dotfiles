@@ -72,7 +72,7 @@ test("a 409 merges the sweep's doc and saves again against its hash; the typed l
   await vm.runInContext(`sync()`, ctx);
   assert.deepEqual(puts, [{ base: "aa", text: "one\ntwo\nthree" }, { base: "bb", text: "two\nthree" }]);
   assert.equal(area.value, "two\nthree", "the swept line left the box; the typed one stayed");
-  assert.match(box("o-said").innerHTML, /2 waiting; sent \d\d:\d\d/);
+  assert.match(box("o-said").innerHTML, /<span class="tl">waiting<\/span><span class="tv">2<\/span><span class="ts1">sent \d\d:\d\d<\/span>/, "the waiting count is a tile, when it sent under it");
 });
 
 test("Send sends the line under the cursor that typing holds back", async () => {
@@ -92,7 +92,7 @@ test("Send sends the line under the cursor that typing holds back", async () => 
   doc.activeElement = area;
   await vm.runInContext(`sync()`, ctx);
   assert.equal(puts.length, 0, "the line being typed waits");
-  assert.match(box("o-said").innerHTML, /the line you are on sends on Enter or Send/);
+  assert.match(box("o-said").innerHTML, /The line you are on sends on Enter or Send/);
   await vm.runInContext(`send()`, ctx);
   assert.deepEqual(puts, [{ base: "aa", text: "one\nhalf a thou" }]);
   doc.activeElement = null;
@@ -116,7 +116,7 @@ test("Handled today is the shared table: each step says what was done, left line
   });
   assert.match(h, /<tr class="warn"><td class="n muted">13:40<\/td><td>left<\/td>/, "a left step is the warm row");
   assert.match(h, /maybe tidy &lt;stuff&gt;<\/td><td class="muted">too vague<\/td>/);
-  assert.match(h, /14:01<\/td><td>filed<\/td><td><a class="tl" href="#projects\/dodginballs">dodginballs<\/a><\/td><td class="muted">db-51<\/td>/);
+  assert.match(h, /14:01<\/td><td>filed<\/td><td><a class="tl" href="#projects\/dodginballs">dodginballs<\/a><\/td><td class="muted"><a class="tl" href="#projects\/rows\/db-51">db-51<\/a><\/td>/);
   assert.match(run("handledBody(input)", { rows: [], table: { ...table, total: 0, shown: 0 } }), /Nothing handled yet today\./);
   assert.match(run("handledBody(input)", { rows: [], table: { ...table, total: 2, shown: 0, q: "zzz" } }), /No row on all matches &quot;zzz&quot;\./);
 });

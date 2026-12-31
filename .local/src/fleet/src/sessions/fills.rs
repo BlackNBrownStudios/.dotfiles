@@ -1,15 +1,16 @@
 //! The PR store fills of a pass: a repo's rows read once a pass (`prsraw_<key>` and its `.rc`), the
 //! whole store read once for every repo (prefetch), the catch-up a close --self pass asks first
 //! (`refreshed_<key>`), the rows and files of a checkout's store key (`<prs_key>`, with its
-//! `.failed` and prs_store's files beside it), the landing line of a gate's repo (`gate_<repo>`)
-//! and the board (`board.json`). The file names are the bash libs' own, so a file a bash step
-//! filled is read here and the reverse; the readers of the files are prs.rs and landing.rs.
+//! `.failed` and prs_store's files beside it) and the board (`board.json`). The file names are the
+//! bash libs' own, so a file a bash step filled is read here and the reverse; the readers of the
+//! files are prs.rs and gitfacts.rs.
 
 use super::git::{self, pass_fill};
 use super::pass::Pass;
-use super::{prs, prs_store, runs};
-use crate::json::{self, Value};
+use super::prs_store;
+use agent_core::files::report_write;
 use agent_core::forge::remote::{self, state_dir, Hosts};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -35,8 +36,9 @@ pub fn store_refresh(p: &Pass, key: &str) {
     let f = p.file(&format!("refreshed_{}", file_key(key)));
     let failed = p.file(&format!("refreshed_{}.failed", file_key(key)));
     if !f.exists() {
+        // lossy: a mark not written only asks the store to refresh once more this pass
         let _ = std::fs::write(&f, "");
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(p.sync)
                 .args(["sync-prs", "--wait", key])
                 .stdin(Stdio::null()),
@@ -49,7 +51,7 @@ pub fn store_refresh(p: &Pass, key: &str) {
             Err(e) => (false, e.to_string()),
         };
         if !ok {
-            let _ = std::fs::write(&failed, "");
+            report_write(&failed, std::fs::write(&failed, ""));
             let last = said
                 .trim_end_matches('\n')
                 .rsplit('\n')
@@ -80,7 +82,7 @@ pub fn repo_prs(p: &Pass, key: &str) -> Result<String, i32> {
 
 /// repo_prs's read into `f` (empty unless it answered), and its rc as pr_store returns it.
 fn repo_prs_fill(sync: &str, key: &str, f: &Path) -> i32 {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(sync)
             .args(["prs", key, "--checks"])
             .stdin(Stdio::null())
@@ -91,7 +93,11 @@ fn repo_prs_fill(sync: &str, key: &str, f: &Path) -> i32 {
         Ok(o) if o.status.code() == Some(3) => (3, String::new()),
         _ => (1, String::new()),
     };
-    let _ = std::fs::write(f, body);
+    // Rows that did not keep read as none, so a 0 that lost its rows is unreadable; a 3 or a 1
+    // kept nothing and stays what it was.
+    if !report_write(f, std::fs::write(f, body)) && rc == 0 {
+        return 1;
+    }
     rc
 }
 
@@ -104,7 +110,7 @@ pub fn prs_prefetch(p: &Pass) {
     if p.close_self {
         return;
     }
-    let Ok(o) = crate::output(
+    let Ok(o) = fleet_base::output(
         Command::new(p.sync)
             .args(["prs", "all", "--checks", "--by-repo"])
             .stdin(Stdio::null())
@@ -117,8 +123,11 @@ pub fn prs_prefetch(p: &Pass) {
     };
     for (name, rows) in repos {
         let f = p.file(&format!("prsraw_{}", file_key(&name)));
-        let _ = std::fs::write(&f, format!("{}\n", rows.to_json()));
-        let _ = std::fs::write(p.file(&format!("prsraw_{}.rc", file_key(&name))), "0\n");
+        // The rc only beside rows that landed: a repo with none is left for repo_prs's own read.
+        if report_write(&f, std::fs::write(&f, format!("{}\n", rows.to_json()))) {
+            let rc = p.file(&format!("prsraw_{}.rc", file_key(&name)));
+            report_write(&rc, std::fs::write(&rc, "0\n"));
+        }
     }
 }
 
@@ -130,7 +139,7 @@ pub fn prs_fill(p: &Pass, dir: &str, key: &str) {
     let hosts = Hosts::from_env();
     pass_fill(Path::new(key), || {
         match remote::checkout_store_key(dir, &hosts, &state_dir(), Path::new(p.map)) {
-            Some(repo) => store_fill(p, &repo, key, Some(dir)),
+            Some(repo) => store_fill(p, &repo, key, dir),
             None => String::new(),
         }
     });
@@ -140,15 +149,13 @@ pub fn prs_fill(p: &Pass, dir: &str, key: &str) {
 }
 
 /// The rows (each with its newline) and files beside `key` of the repo the store lists as `repo`
-/// (prs_store::fill: the open trains, the landing queue, the slot holders, GitHub's merge queue and
-/// each open PR's first `Item:` slug; a file it could not read is named unreadable). `dir` is a
-/// checkout of it, which may say a repo the store does not list is no fault: a Forgejo key, a
-/// Forgejo-canonical clone, or an origin not on GitHub (~/.agent on forge-primary, ar-1116). With
-/// no `dir` (landing_of) a failed read names nothing: the counts only describe a wait, and an
-/// unreadable PR store blocks a held session's close.
-fn store_fill(p: &Pass, repo: &str, key: &str, dir: Option<&str>) -> String {
+/// (prs_store::fill: GitHub's merge queue and the merged PRs' bases; a file it could not read is
+/// named unreadable). `dir` is a checkout of it, which may say a repo the store does not list is no
+/// fault: a Forgejo key, a Forgejo-canonical clone, or an origin not on GitHub (~/.agent on
+/// forge-primary, ar-1116).
+fn store_fill(p: &Pass, repo: &str, key: &str, dir: &str) -> String {
     let rc = match repo_prs(p, repo) {
-        Ok(out) => match prs_store::fill(key, &out, &p.labels()) {
+        Ok(out) => match prs_store::fill(key, &out) {
             Ok((rows, unread)) => {
                 for w in unread {
                     p.unreadable(&format!("PR store {w} ({repo})"));
@@ -159,45 +166,23 @@ fn store_fill(p: &Pass, repo: &str, key: &str, dir: Option<&str>) -> String {
         },
         Err(rc) => rc,
     };
-    let Some(dir) = dir else {
-        return String::new();
-    };
     let not_listed_ok = rc == 3
         && (repo.matches('/').count() >= 2
             || remote::canonical(dir, &state_dir())
             || !git::origin_on_github(dir));
     if !not_listed_ok {
-        let _ = std::fs::write(format!("{key}.failed"), "");
+        let failed = format!("{key}.failed");
+        report_write(Path::new(&failed), std::fs::write(&failed, ""));
         p.unreadable(&format!("PR store ({repo})"));
     }
     String::new()
-}
-
-/// `<depth>\t<slot>` of the landing line a gate waits in (prs::landing), each `-` when the store
-/// cannot say. The repo is `repo` when it is not `-` (the gate lands in a repo other than the
-/// session's checkout), read by its store key into `gate_<repo>`, else `dir`'s. Why: unity-core
-/// sessions landing unity-core-playground PRs read unity-core's empty queue (ar-10111).
-pub fn landing_of(p: &Pass, dir: &str, repo: &str) -> String {
-    let key = if !repo.is_empty() && repo != "-" {
-        let key = p.file(&format!("gate_{}", file_key(repo)));
-        let k = key.to_string_lossy().into_owned();
-        pass_fill(&key, || store_fill(p, repo, &k, None));
-        k
-    } else {
-        let Some(key) = runs::prs_key(dir, p.cache) else {
-            return "-\t-".into();
-        };
-        prs_fill(p, dir, &key);
-        key
-    };
-    prs::landing(&key)
 }
 
 /// `notes board --json`, read once a pass into `board.json` of `cache`; empty when the board cannot
 /// be read.
 pub fn board_feed(cache: &str) -> String {
     pass_fill(&Path::new(cache).join("board.json"), || {
-        crate::output(
+        fleet_base::output(
             Command::new("notes")
                 .args(["board", "--json"])
                 .stdin(Stdio::null())
@@ -213,7 +198,8 @@ pub fn board_feed(cache: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::Scratch;
 
     pub(crate) fn pass<'a>(cache: &'a str, sync: &'a str) -> Pass<'a> {
         Pass {
@@ -222,11 +208,6 @@ pub(crate) mod tests {
             shard: "",
             sync,
             close_self: false,
-            gate_workflows: "",
-            gate_steps: "",
-            train_branch: "train/",
-            slot_label: "landing-slot",
-            queue_label: "landing-queue",
             map: "",
             worktrees: "",
             gated_re: "^(after|pr)/",
@@ -237,13 +218,10 @@ pub(crate) mod tests {
     pub(crate) fn sync(dir: &Path, body: &str) -> String {
         let f = dir.join("ss");
         let log = dir.join("calls");
-        std::fs::write(
+        agent_core::exec_stub::write_exec(
             &f,
-            format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", log.display()),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", log.display()),
+        );
         f.to_string_lossy().into_owned()
     }
 
@@ -253,11 +231,10 @@ pub(crate) mod tests {
 
     /// A git checkout at `dir/name` whose origin is `origin`.
     pub(crate) fn clone_of(dir: &Path, name: &str, origin: &str) -> String {
-        let g = dir.join(name).to_string_lossy().into_owned();
-        assert!(crate::status(Command::new("git").args(["init", "-q", &g])).is_ok());
-        let add = ["-C", &g, "remote", "add", "origin", origin];
-        assert!(crate::status(Command::new("git").args(add)).is_ok());
-        g
+        let g = dir.join(name);
+        git(dir, &["init", "-q", name]);
+        git(&g, &["remote", "add", "origin", origin]);
+        g.to_string_lossy().into_owned()
     }
 
     #[test]
@@ -337,19 +314,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_list_that_is_not_the_stores_marks_the_key_failed_and_names_the_store() {
-        // with a checkout it is named; with none (landing_of) it says nothing
         let s = Scratch::new("fills-store-fill");
         let ss = sync(&s.0, "echo '\"x\"'");
         let c = &s.0.to_string_lossy().into_owned();
         let p = pass(c, &ss);
         let key = format!("{c}/k");
-        assert_eq!(store_fill(&p, "O/R", &key, Some(c)), "");
+        assert_eq!(store_fill(&p, "O/R", &key, c), "");
         assert!(Path::new(&format!("{key}.failed")).exists());
         let unread = std::fs::read_to_string(s.0.join("unreadable")).unwrap();
         assert_eq!(unread, "PR store (O/R)\n");
-        let gate = format!("{c}/g");
-        assert_eq!(store_fill(&p, "O/R", &gate, None), "");
-        assert!(!Path::new(&format!("{gate}.failed")).exists());
     }
 
     #[test]
@@ -359,22 +332,10 @@ pub(crate) mod tests {
         let c = &s.0.to_string_lossy().into_owned();
         let p = pass(c, &ss);
         let key = format!("{c}/k");
-        store_fill(&p, "h.example/o/r", &key, Some(c));
+        store_fill(&p, "h.example/o/r", &key, c);
         assert!(!Path::new(&format!("{key}.failed")).exists());
-        let gh = &s.0.join("gh");
-        std::fs::create_dir_all(gh).unwrap();
-        let g = gh.to_string_lossy().into_owned();
-        assert!(crate::status(Command::new("git").args(["init", "-q", &g])).is_ok());
-        assert!(crate::status(Command::new("git").args([
-            "-C",
-            &g,
-            "remote",
-            "add",
-            "origin",
-            "git@github.com:o/r.git"
-        ]))
-        .is_ok());
-        store_fill(&p, "o/r", &key, Some(&g));
+        let g = clone_of(&s.0, "gh", "git@github.com:o/r.git");
+        store_fill(&p, "o/r", &key, &g);
         assert!(Path::new(&format!("{key}.failed")).exists());
     }
 
@@ -388,24 +349,19 @@ pub(crate) mod tests {
         let c = &s.0.to_string_lossy().into_owned();
         let p = pass(c, &ss);
         let key = format!("{c}/k");
-        let wt = s.0.join("wt");
-        std::fs::create_dir_all(&wt).unwrap();
-        let w = wt.to_string_lossy().into_owned();
-        let origin = |url: &str| {
-            assert!(crate::status(Command::new("git").args(["init", "-q", &w])).is_ok());
-            let _ =
-                crate::status(Command::new("git").args(["-C", &w, "remote", "remove", "origin"]));
-            assert!(crate::status(
-                Command::new("git").args(["-C", &w, "remote", "add", "origin", url])
-            )
-            .is_ok());
-        };
-        origin("ssh://git@forge-primary.example.lan:2222/o/.agent.git");
-        assert_eq!(store_fill(&p, "o/.agent", &key, Some(&w)), "");
+        let w = clone_of(
+            &s.0,
+            "wt",
+            "ssh://git@forge-primary.example.lan:2222/o/.agent.git",
+        );
+        assert_eq!(store_fill(&p, "o/.agent", &key, &w), "");
         assert!(!Path::new(&format!("{key}.failed")).exists());
         // NEGATIVE CONTROL: the same repo on github.com the store does not list is named
-        origin("git@github.com:o/.agent.git");
-        store_fill(&p, "o/.agent", &key, Some(&w));
+        git(
+            &w,
+            &["remote", "set-url", "origin", "git@github.com:o/.agent.git"],
+        );
+        store_fill(&p, "o/.agent", &key, &w);
         assert!(Path::new(&format!("{key}.failed")).exists());
     }
 
@@ -443,33 +399,5 @@ pub(crate) mod tests {
             })
             .count();
         assert_eq!(raw, 0);
-    }
-
-    // Was fleet_sessions_prs.bats "landing_of" (ar-10111), the store op it ran gone (ar-10985).
-    // 2026-12-16 unity-core sessions landing unity-core-playground PRs read unity-core's empty
-    // queue while playground had #3978 in the slot and 2 queued.
-    #[test]
-    fn landing_of_reads_the_gate_repos_line_and_nothing_of_a_repo_it_cannot_read() {
-        let s = Scratch::new("fills-landing-of");
-        let pg = r#"[{"branch":"a","number":3978,"state":"OPEN","labels":["landing-slot"]},{"branch":"b","number":3979,"state":"OPEN","labels":["landing-queue"]},{"branch":"c","number":3980,"state":"OPEN","labels":["landing-queue","landing-urgent"]},{"branch":"d","number":3970,"state":"MERGED","labels":["landing-queue"]}]"#;
-        let body = format!(
-            "case \"$2\" in O/unity-core-playground) echo '{pg}' ;; O/unity-core) echo '[]' ;; O/unlisted) exit 3 ;; *) exit 1 ;; esac"
-        );
-        let ss = sync(&s.0, &body);
-        let cache = s.0.join("PassCache");
-        std::fs::create_dir_all(&cache).unwrap();
-        let c = &cache.to_string_lossy().into_owned();
-        let p = pass(c, &ss);
-        let uc = clone_of(&s.0, "uc", "git@github.com:O/unity-core.git");
-        assert_eq!(landing_of(&p, &uc, "O/unity-core-playground"), "2\t3978");
-        // negative control: with no gate repo the checkout's own repo answers, none queued, no slot
-        assert_eq!(landing_of(&p, &uc, "-"), "0\t-");
-        // a gate repo the store cannot read, or does not list, says nothing, never the checkout's
-        // counts, and names no unreadable PR store (a held session's close would refuse on it)
-        assert_eq!(landing_of(&p, &uc, "O/other"), "-\t-");
-        assert_eq!(landing_of(&p, &uc, "O/unlisted"), "-\t-");
-        let unread = std::fs::read_to_string(cache.join("unreadable")).unwrap_or_default();
-        assert!(!unread.contains("PR store"), "{unread}");
-        assert!(!cache.join("blind_row").exists());
     }
 }

@@ -131,3 +131,26 @@ EOS
   run bash -c '. "$1/.local/lib/forge-pr.sh"; so_ref_forgejo Own/priv#801 ""' _ "$REPO_ROOT"
   assert_failure 1
 }
+
+@test "so_pr_view: a gh read that fails is rc 1 with gh's reason on stderr, not a bare failure" {
+  so_ref_forgejo() { return 1; }
+  gh() { echo "gh: the GitHub App's budget for o is rate limited, backing off until 20:18:43" >&2; return 75; }
+  run --separate-stderr so_pr_view o/r#7 "" state .state
+  assert_failure 1
+  assert_output ''
+  [[ "$stderr" == *"rate limited, backing off until 20:18:43"* ]]
+  # NEGATIVE CONTROL: gh's "no such PR" stays rc 3 and says nothing, as callers treat it as closed
+  gh() { echo "GraphQL: Could not resolve to a PullRequest with the number of 7." >&2; return 1; }
+  run --separate-stderr so_pr_view o/r#7 "" state .state
+  assert_failure 3
+  assert_equal "$stderr" ''
+}
+
+@test "so_ref_forgejo: a qualified PR keeps its listed host without a checkout and refuses an unlisted one" {
+  run so_ref_forgejo git.example.test/o/r#793 ""
+  assert_success
+  assert_output git.example.test/o/r
+  run so_ref_forgejo elsewhere.example/o/r#793 ""
+  assert_failure 2
+  assert_output ''
+}

@@ -13,6 +13,7 @@ mod waiters;
 mod writer;
 
 use super::*;
+use agent_core::scratch::Scratch;
 
 /// [`super::near_twin`] for a line from no session (no `#from/` item to have siblings of).
 fn near_twin<'a>(content: &'a str, text: &str) -> Option<&'a str> {
@@ -20,15 +21,9 @@ fn near_twin<'a>(content: &'a str, text: &str) -> Option<&'a str> {
 }
 
 pub(crate) struct Vault {
-    pub(crate) root: PathBuf,
+    pub(crate) root: Scratch,
     pub(crate) p: Profile,
     pub(crate) log: Logger,
-}
-
-impl Drop for Vault {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
 }
 
 impl Vault {
@@ -42,8 +37,7 @@ impl Vault {
 
 /// A vault with one project, `scratch`, whose sheet holds `inbox` and `tasks`.
 pub(crate) fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
-    let root = std::env::temp_dir().join(format!("notes-inbox-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let root = Scratch::new(&format!("notes-inbox-{tag}"));
     let dir = root.join("projects/scratch");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("summary.md"), "# scratch\n").unwrap();

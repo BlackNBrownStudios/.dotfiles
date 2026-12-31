@@ -7,7 +7,7 @@
 #                   key. Group 1 is the key (a runner's carries the space after `is`). board_upsert
 #                   finds a row by its key to refresh or reopen it; triage_retire closes the watch,
 #                   alert, hold, logs, unit, red and runner rows by theirs once their red is gone, and
-#                   retro's retro_retire the lesson ones.
+#                   retro's retire (src/triage/retro_run.rs) the lesson ones.
 #   WATCH_ROW_ERE   where a key holds a manifest's `row:`: one `x(y)` word. Whether that word is a row
 #                   type and area is `notes row parse`'s to say (the grammar's one home,
 #                   tests/unit/row_grammar_pin.bats), once, when watch_row_ok admits the value.

@@ -4,7 +4,7 @@
 //! and `held` or `paused` when it does not run), and the open entry's detail. `[` and `]` walk the
 //! states and links in flow order and the head's entry starts open; `{` and `}` walk the open
 //! entry's problems and Enter opens the queue item the marked one names. Done's detail carries
-//! today's merges by hour, the chart Log's Day draws (`hub_core::day::by_hour`). An arrow is red into a
+//! today's merges by hour, the numbers Log's Day draws (`hub_core::day::by_hour`). An arrow is red into a
 //! state its link's hold stops and amber when a gate paused it; a state is amber past its bound
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
@@ -203,7 +203,7 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
 const INBOX_POINTER: &str = "  its lines and triage: the INBOX fold below (I opens it, a acts)";
 
 /// The open entry's figures, the description both hubs draw (`hub_core::flow::figures`), then what
-/// only the terminal has: the inbox's pointer to its fold and done's merges by hour.
+/// what the state lists under it (`figures::under`) and what only the terminal has: the inbox's pointer to its fold and done's merges by hour.
 fn detail(
     e: &Pick,
     v: &LineView,
@@ -216,12 +216,13 @@ fn detail(
     let draw = Draw::plain(p, w);
     out.extend(draw.parts_lines(&parts));
     let Pick::Node(n) = e else { return };
+    out.extend(draw.parts_lines(&hub_core::flow::figures::under(n)));
     if n.table
         .is_some_and(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
     {
         out.push(Line::styled(INBOX_POINTER, p.dim()));
     }
-    // What landed today, by hour: the chart Log's Day draws from the day record.
+    // What landed today, by hour: the numbers Log's Day draws from the day record.
     if let Some(c) = grid
         .filter(|_| n.key == "done")
         .and_then(hub_core::day::by_hour)
@@ -440,6 +441,7 @@ mod tests {
             problems: vec![],
             moves: vec![],
             said: vec![],
+            merge_queue: None,
         }
     }
 
@@ -614,9 +616,9 @@ mod tests {
         let head = t
             .iter()
             .position(|l| l.trim() == "Merged by hour")
-            .expect("chart head");
+            .expect("grid head");
         assert!(
-            t[head..].iter().any(|l| l.trim() == "dotfiles | trader"),
+            t[head + 1].ends_with("16 17  all") && t[head + 2].starts_with("dotfiles"),
             "{t:?}"
         );
         assert!(t.iter().all(|l| l.chars().count() <= 80), "{t:?}");

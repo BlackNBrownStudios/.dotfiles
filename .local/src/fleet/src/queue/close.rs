@@ -34,10 +34,10 @@ use super::items::header_last;
 use super::outcome::{outcome, Rule};
 use super::plan::{self, Phase};
 use super::{board, gate, hold, setverbs, store};
-use crate::call::Call;
-use crate::clock;
-use crate::ere::Ere;
 use crate::store::set::write_header;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 2] = [
@@ -67,7 +67,7 @@ const NO_REASON: &str = "closed failed with no reason given";
 /// only" (the phase brief, plan_item_rows), so a phase whose prose only mentions "no PR" ("items with no
 /// PR open") is not one.
 const NO_PR: &str = r"\(no PR\b|[-,;] no PR\b|\bno PR[:)]|\bboard only\b";
-/// The title a verify item and its story row lead with (fleet-dispatch epics.sh reconcile_epics).
+/// The title a verify item and its story row lead with (dispatch reapepics.rs reconcile_epics).
 const VERIFY_TITLE: &str = "check(epics): verify ";
 
 pub(crate) fn run(c: &Call) -> Result<i32, String> {
@@ -444,8 +444,8 @@ fn stamp_ok(f: &Path, end: &str, why: &str, check: bool) -> Stamp {
     (set, vec!["close_why"])
 }
 
-/// A close ok's times when its red is a CronJob's alert, `run` that job's next run (redclose.rs cron_run; empty for
-/// none): proves_run: takes it, and so does proves_at: unless its fixer set a later one. triage holds the cause to proves_at:,
+/// A close ok's times when its red is an alert, `run` the time it can first read clear: a CronJob's next run, or the end
+/// of its rule's range window (redclose.rs alert_run; empty for none): proves_run: takes it, and so does proves_at: unless its fixer set a later one. triage holds the cause to proves_at:,
 /// with a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that
 /// repeats proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954). A fixer's time at or before
 /// the run, often one a slow merge queue let pass before the close, would let triage queue the red again before the run reads
@@ -549,11 +549,10 @@ pub(super) fn cancel_why(why: &str, ask: &str, quote: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cli::QueueCall;
     use super::super::cli::SWITCHES;
     use super::*;
-    use crate::test_util::{write, Scratch};
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use fleet_base::test_util::{write, Scratch};
     use std::path::PathBuf;
 
     /// The queue at `<scratch>/q`, a plan at `<scratch>/mp.md` whose list is `mp.md.json`, a glue entry
@@ -569,8 +568,7 @@ mod tests {
         let plan = s.0.join("mp.md");
         write(&plan, "# mp\n");
         let glue = s.0.join("bin/agent-queue");
-        write(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
-        fs::set_permissions(&glue, fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
         write(&s.0.join("kinds.json"), r#"{"report":{"exit":"report"}}"#);
         World {
             plan: plan.display().to_string(),
@@ -861,11 +859,10 @@ mod tests {
     fn verify_open_refuses_only_an_open_epic_with_no_gap_filed() {
         let w = world("close-verify-open");
         let notes = w.s.0.join("bin/notes");
-        write(
+        agent_core::exec_stub::write_exec(
             &notes,
             "#!/bin/sh\ncase \"$*\" in *--id*) cat \"$0.id\" ;; *) cat \"$0.feed\" ;; esac\n",
         );
-        fs::set_permissions(&notes, fs::Permissions::from_mode(0o755)).unwrap();
         let (n, ns) = (notes.display().to_string(), |e: &str| {
             format!("{}.{e}", notes.display())
         });

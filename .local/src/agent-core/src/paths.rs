@@ -27,6 +27,19 @@ pub fn state_under(home: &Path) -> PathBuf {
     home.join(".local/state")
 }
 
+/// `$HOME`, empty when it is unset: the home of a reader that must not invent one (a path under it then fails to open).
+/// `session::home` is the other rule, `/` when unset, for a caller that needs a real directory.
+pub fn home_or_empty() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// [`home_or_empty`] as text, for a reader that splices it into a string.
+pub fn home_or_empty_string() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
 /// The state home: `$XDG_STATE_HOME`, else `~/.local/state`. For a store whose writer follows
 /// XDG too (fleet-sessions, fleet-bench, the ci ledger).
 pub fn state_home() -> PathBuf {
@@ -141,6 +154,21 @@ pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .collect()
+}
+
+/// Every regular file under `dir` whose name `keep` takes. Symlinks are not followed.
+pub fn walk(dir: &Path, keep: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let unread = |e: std::io::Error| format!("{}: unreadable ({e})", dir.display());
+    for entry in std::fs::read_dir(dir).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
+        let kind = entry.file_type().map_err(unread)?;
+        if kind.is_dir() {
+            walk(&entry.path(), keep, out)?;
+        } else if kind.is_file() && entry.file_name().to_str().is_some_and(keep) {
+            out.push(entry.path());
+        }
+    }
+    Ok(())
 }
 
 /// The files directly under `dir` whose name `keep` passes, sorted by path; none when it cannot be

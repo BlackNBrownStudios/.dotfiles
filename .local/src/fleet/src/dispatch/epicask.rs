@@ -5,33 +5,33 @@
 //! and five of them sat pending 10h, ar-11968): close it as it is, refile its gaps, or drop it, carried
 //! out by ask-resume. It carries a recommendation from the last check's note (refile when the note names
 //! a gap, else close) and quotes that note, so the judge reads what the check found.
-//!
-//! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
-//! epic-spent-ask --project P --profile F --id ID --done N --title T   the last check's item on stdin; prints the new ask's id (epics.sh reconcile_epics, once epic_gaps_live finds no gap live)
+//! reapepics.rs asks it ([`spent`]) once gaps_live finds no gap of the epic live.
 
 use super::key_text;
-use super::op::{item, text_out, Ops};
+use super::op::text_out;
+use super::stuck::ask_post;
 use super::sys::{self, TOOL};
-use crate::call::{need, say, Call};
-use crate::json::Value;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
 use agent_core::asks::{files, root, Ask, Scope};
+use fleet_base::call::say;
+use fleet_base::json::Value;
 use std::path::Path;
 
-pub(crate) const OPS: &Ops = &[("epic-spent-ask", FLAGS, 0, op)];
-
-const FLAGS: &[&str] = &["--project", "--profile", "--id", "--done", "--title"];
-
-fn op(c: &Call) -> Result<i32, String> {
+/// The spent ask over the last try `slug` of a landed epic's verify, its new ask's id printed (reapepics.rs, once
+/// no gap of the epic is live).
+pub(super) fn spent(project: &str, profile: &str, id: &str, done: &str, title: &str, slug: &str) {
     let e = Epic {
-        project: need(c, "--project")?,
-        profile: c.flag("--profile").unwrap_or_default(),
-        id: need(c, "--id")?,
-        done: need(c, "--done")?,
-        title: c.flag("--title").unwrap_or_default(),
+        project,
+        profile,
+        id,
+        done,
+        title,
     };
-    Ok(spent_ask(&e, &item(c)?).map_or(0, |id| text_out(&id)))
+    let last = sys::show(slug).unwrap_or(Value::Null);
+    if let Some(id) = spent_ask(&e, &last) {
+        text_out(&id);
+    }
 }
 
 /// The answers the ask offers; the resume prompt says how ask-resume carries out each.
@@ -66,9 +66,7 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
     let (context, resume) = texts(e, &key_text(last, "slug"), &note);
     let (recommend, why) = recommend(&note, key_text(last, "status") == "ok");
     let question = format!("{key} and no gap open: close it, refile its gaps, or drop it?");
-    let posted = (crate::ask::forqueue::TOOL.post)(&Post {
-        root: &asks,
-        map: &map,
+    let posted = ask_post(&Post {
         project: &board,
         profile: e.profile,
         kind: "question",
@@ -77,10 +75,8 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         why: &why,
         context: &context,
         resume: &resume,
-        task: "",
-        blocker: "",
-        agent: "",
         question: &question,
+        ..Post::to(&asks, &map)
     });
     match posted {
         Ok(id) => {
@@ -183,7 +179,7 @@ fn texts(e: &Epic, last: &str, note: &str) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()

@@ -49,7 +49,7 @@ pub fn cli(args: &[String]) -> i32 {
         a.get(i)
             .copied()
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| fail(&format!("{}: {what} missing", get(0))))
+            .ok_or_else(|| panel::fail("projects-finder", &format!("{}: {what} missing", get(0))))
     };
     let r = (|| -> Result<i32, i32> {
         Ok(match get(0) {
@@ -69,9 +69,10 @@ pub fn cli(args: &[String]) -> i32 {
                 None => 1,
             },
             "--key" => {
-                let typing = crate::var("FZF_INPUT_STATE") == "enabled";
-                let drafts = crate::var("FZF_PROMPT").starts_with("all");
-                let query = !crate::var("FZF_QUERY").is_empty();
+                // set-by: fzf, for each bound command (FZF_INPUT_STATE, FZF_PROMPT, FZF_QUERY)
+                let typing = fleet_base::var("FZF_INPUT_STATE") == "enabled";
+                let drafts = fleet_base::var("FZF_PROMPT").starts_with("all");
+                let query = !fleet_base::var("FZF_QUERY").is_empty();
                 let (v, k) = (need(1, "view")?, need(2, "key")?);
                 println!("{}", key(v, k, typing, query, drafts, &panel::me(PANEL)));
                 0
@@ -87,42 +88,41 @@ pub fn cli(args: &[String]) -> i32 {
                 crate::out(USAGE);
                 0
             }
-            v => fail(&format!("unknown verb: {v} (try --help)")),
+            v => panel::fail(
+                "projects-finder",
+                &format!("unknown verb: {v} (try --help)"),
+            ),
         })
     })();
     r.unwrap_or_else(|rc| rc)
 }
 
-fn fail(msg: &str) -> i32 {
-    panel::warn("projects-finder", msg);
-    1
-}
-
 /// The first of `cmds` not on PATH, said.
 fn need_all(cmds: &[&str]) -> Result<(), i32> {
     match cmds.iter().find(|c| crate::which(c).is_none()) {
-        Some(c) => Err(fail(&format!("{c} is not on PATH"))),
+        Some(c) => Err(panel::fail(
+            "projects-finder",
+            &format!("{c} is not on PATH"),
+        )),
         None => Ok(()),
     }
 }
 
-/// The ladder, least to most real: PROJECTS_STAGES, else notes-cli's one definition.
+/// The ladder, least to most real: notes-cli's one definition.
 fn stages() -> String {
-    crate::env_set("PROJECTS_STAGES").unwrap_or_else(|| {
-        let mut cmd = Command::new("notes");
-        cmd.args(["projects", "--stages"]).stderr(Stdio::null());
-        crate::code_and_out(&mut cmd).1.trim().to_string()
-    })
+    let mut cmd = Command::new("notes");
+    cmd.args(["projects", "--stages"]).stderr(Stdio::null());
+    fleet_base::code_and_out(&mut cmd).1.trim().to_string()
 }
 
-fn stdout_of(args: &[&str]) -> String {
+fn stdout_or_empty(args: &[&str]) -> String {
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..]);
-    crate::code_and_out(&mut cmd).1
+    fleet_base::code_and_out(&mut cmd).1
 }
 
 fn list(drafts: bool) -> String {
-    let stats = stdout_of(&["notes", "projects", "--stats"]);
+    let stats = stdout_or_empty(&["notes", "projects", "--stats"]);
     rows(&stats, &stages(), drafts, &panel::palette())
 }
 
@@ -133,7 +133,7 @@ fn rows(stats: &str, ladder: &str, drafts: bool, p: &panel::Palette) -> String {
     let rows = sorted(stats, ladder, drafts);
     let w = rows
         .iter()
-        .map(|r| crate::field(r, 1).chars().count())
+        .map(|r| fleet_base::field(r, 1).chars().count())
         .max()
         .unwrap_or(0);
     let (head, acc) = if p.off.is_empty() {
@@ -148,27 +148,27 @@ fn rows(stats: &str, ladder: &str, drafts: bool, p: &panel::Palette) -> String {
         } else {
             " ".into()
         };
-        let mut c = if count(crate::field(r, 4)) > 0 {
-            format!("{} open", count(crate::field(r, 4)))
+        let mut c = if count(fleet_base::field(r, 4)) > 0 {
+            format!("{} open", count(fleet_base::field(r, 4)))
         } else {
             format!("{}clear{}", p.dim, p.off)
         };
-        if count(crate::field(r, 5)) > 0 {
-            c += &format!("  {}!{}{}", p.err, count(crate::field(r, 5)), p.off);
+        if count(fleet_base::field(r, 5)) > 0 {
+            c += &format!("  {}!{}{}", p.err, count(fleet_base::field(r, 5)), p.off);
         }
-        let col = if crate::field(r, 2) == "draft" {
+        let col = if fleet_base::field(r, 2) == "draft" {
             p.dim
         } else {
             head
         };
         out += &format!(
             "{}\t{}\t{}\t{n} {col}{:<w$}{}\t {acc}{:<5}{}  {c}\n",
-            crate::field(r, 0),
-            crate::field(r, 1),
-            crate::field(r, 10),
-            crate::field(r, 1),
+            fleet_base::field(r, 0),
+            fleet_base::field(r, 1),
+            fleet_base::field(r, 10),
+            fleet_base::field(r, 1),
             p.off,
-            crate::field(r, 2),
+            fleet_base::field(r, 2),
             p.off
         );
     }
@@ -191,14 +191,19 @@ fn sorted<'a>(stats: &'a str, ladder: &str, drafts: bool) -> Vec<&'a str> {
     };
     let mut rows: Vec<&str> = stats
         .lines()
-        .filter(|r| !r.is_empty() && (drafts || crate::field(r, 2) != "draft"))
+        .filter(|r| !r.is_empty() && (drafts || fleet_base::field(r, 2) != "draft"))
         .collect();
     rows.sort_by(|a, b| {
-        (rank(crate::field(a, 2)), -count(crate::field(a, 4)), *a).cmp(&(
-            rank(crate::field(b, 2)),
-            -count(crate::field(b, 4)),
-            *b,
-        ))
+        (
+            rank(fleet_base::field(a, 2)),
+            -count(fleet_base::field(a, 4)),
+            *a,
+        )
+            .cmp(&(
+                rank(fleet_base::field(b, 2)),
+                -count(fleet_base::field(b, 4)),
+                *b,
+            ))
     });
     rows
 }
@@ -214,7 +219,7 @@ fn preview(profile: &str, name: &str) -> i32 {
     let mut cmd = Command::new("hub");
     cmd.env("COLUMNS", cols)
         .args(["--once", "--tab", &format!("projects {profile}/{name}")]);
-    crate::status(&mut cmd).map_or(1, crate::rc_of)
+    fleet_base::status(&mut cmd).map_or(1, crate::rc_of)
 }
 
 /// The fzf action for `k` in `view`, for a `transform:` bind. While the input shows a printable
@@ -278,7 +283,7 @@ fn binds(view: &str) -> Vec<String> {
 fn write(args: &[&str]) -> i32 {
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..]).stdin(Stdio::null());
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => 0,
         o => {
             let why = o.map_or_else(
@@ -295,7 +300,7 @@ fn write(args: &[&str]) -> i32 {
 /// One key from the terminal, unechoed, as `read -rsn1 -p` took it.
 fn press_key(prompt: &str) {
     eprint!("{prompt}");
-    let stty = |a: &[&str]| crate::status(Command::new("stty").args(a).stderr(Stdio::null()));
+    let stty = |a: &[&str]| fleet_base::status(Command::new("stty").args(a).stderr(Stdio::null()));
     let _ = stty(&["-icanon", "-echo", "min", "1"]);
     let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8; 1]);
     let _ = stty(&["icanon", "echo"]);
@@ -316,7 +321,7 @@ fn choose(prompt: &str, choices: &str) -> Option<String> {
         .args(["--no-sort", &format!("--prompt={prompt}")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    let mut child = crate::spawn(&mut cmd).ok()?;
+    let mut child = fleet_base::spawn(&mut cmd).ok()?;
     if let Some(mut w) = child.stdin.take() {
         let list: Vec<&str> = choices.split_whitespace().collect();
         let _ = std::io::Write::write_all(&mut w, format!("{}\n", list.join("\n")).as_bytes());
@@ -329,7 +334,7 @@ fn choose(prompt: &str, choices: &str) -> Option<String> {
 fn new() -> i32 {
     let Some(profile) = choose(
         "new project in > ",
-        &stdout_of(&["notes", "config", "--profiles"]),
+        &stdout_or_empty(&["notes", "config", "--profiles"]),
     ) else {
         return 0;
     };
@@ -364,7 +369,7 @@ fn archive(profile: &str, name: &str) -> i32 {
 }
 
 fn run(args: &[&str]) -> i32 {
-    crate::status(Command::new(args[0]).args(&args[1..])).map_or(1, crate::rc_of)
+    fleet_base::status(Command::new(args[0]).args(&args[1..])).map_or(1, crate::rc_of)
 }
 
 /// The hub's Projects tab on the project's rows: `hub tab` reaches a running hub over its socket,
@@ -433,7 +438,7 @@ fn to_repo(act: &str, name: &str) -> i32 {
                 let mut cmd = Command::new("wt");
                 cmd.args(["new", "--claude", "-c", &dir])
                     .stdout(Stdio::null());
-                crate::status(&mut cmd).map_or(1, crate::rc_of)
+                fleet_base::status(&mut cmd).map_or(1, crate::rc_of)
             },
         ),
     }
@@ -448,7 +453,7 @@ fn pick() -> i32 {
     let q = panel::me(PANEL);
     let layout = match panel::layout_args(PANEL, "side", &format!("{q} --layout")) {
         Ok(l) => l,
-        Err(e) => return fail(&e),
+        Err(e) => return panel::fail("projects-finder", &e),
     };
     let mut cmd = Command::new("fzf");
     cmd.args(&panel::FZF_BASE[..5])
@@ -465,8 +470,8 @@ fn pick() -> i32 {
         .args(binds("list"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
-        return fail("fzf would not start");
+    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
+        return panel::fail("projects-finder", "fzf would not start");
     };
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, list(false).as_bytes());
@@ -479,7 +484,7 @@ fn pick() -> i32 {
     }
     let out = String::from_utf8_lossy(&o.stdout).into_owned();
     let (act, row) = out.split_once('\n').unwrap_or((&out, ""));
-    let f = |i| crate::field(row.trim_end_matches('\n'), i);
+    let f = |i| fleet_base::field(row.trim_end_matches('\n'), i);
     match act {
         "enter" => open(f(0), f(1), f(2)),
         "board" => board(f(0), f(1)),
@@ -504,7 +509,7 @@ personal\tsite\tprod\tv2.0.0\t0\t0\t0\t0\t0\t0\t/v/site/README.md
 
     fn col(out: &str, i: usize) -> Vec<String> {
         out.lines()
-            .map(|l| crate::field(l, i).to_string())
+            .map(|l| fleet_base::field(l, i).to_string())
             .collect()
     }
 
@@ -542,13 +547,13 @@ personal\tsite\tprod\tv2.0.0\t0\t0\t0\t0\t0\t0\t/v/site/README.md
             l[1].split('\t').take(3).collect::<Vec<_>>(),
             ["bnb", "big-alpha", "/v/big/README.md"]
         );
-        assert_eq!(crate::field(l[1], 4), " alpha  9 open  !1");
-        assert_eq!(crate::field(l[2], 4), " alpha  2 open");
-        assert_eq!(crate::field(l[0], 4), " prod   clear");
-        assert_eq!(crate::field(l[3], 4), "        3 open");
-        assert_eq!(crate::field(l[0], 3).trim_end(), "1 site");
-        assert_eq!(crate::field(l[3], 3).trim_end(), "4 work");
-        assert_eq!(crate::field(l[3], 0), "longprofilename");
+        assert_eq!(fleet_base::field(l[1], 4), " alpha  9 open  !1");
+        assert_eq!(fleet_base::field(l[2], 4), " alpha  2 open");
+        assert_eq!(fleet_base::field(l[0], 4), " prod   clear");
+        assert_eq!(fleet_base::field(l[3], 4), "        3 open");
+        assert_eq!(fleet_base::field(l[0], 3).trim_end(), "1 site");
+        assert_eq!(fleet_base::field(l[3], 3).trim_end(), "4 work");
+        assert_eq!(fleet_base::field(l[3], 0), "longprofilename");
     }
 
     fn key_in(input: &str, query: &str, prompt: &str, k: &str) -> String {

@@ -112,6 +112,15 @@ lint_gates() {
   assert_success
   run lint lib.rs $'fn f() {}\n#[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n    const NOW: i64 = 5;\n}'
   assert_success
+  # the form that lends a crate's fixtures to its dependents is test code too; another feature's mod is not
+  run lint lib.rs $'#[cfg(any(test, feature = "fixtures"))]\npub mod test_util {\n    const NOW: i64 = 5;\n}'
+  assert_success
+  run lint lib.rs $'#[cfg(feature = "extra")]\npub mod extra {\n    const NOW: i64 = 5;\n}'
+  assert_failure 1
+  # a test mod in its own file ends nothing here: the code below its declaration is still this file's
+  run lint lib.rs $'#[cfg(test)]\nmod tests;\nconst RETRY_MS: u64 = 500;'
+  assert_failure 1
+  assert_output --partial "lib.rs:3: RETRY_MS"
   mkdir -p "$D/tests"
   run lint tests/it.rs 'const NOW: i64 = 5;'
   assert_success
@@ -138,9 +147,10 @@ lint_gates() {
 # baserepo: a scratch repo with the lint and its registry where the tree has them, one uncovered default committed.
 baserepo() {
   R="$D/repo"
-  mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin" "$R/.config/fleet-dispatch"
+  mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin" "$R/.local/lib" "$R/.config/fleet-dispatch"
   cp "$GATES" "$R/.config/fleet-dispatch/"
   cp "$LINT" "$BATS_TEST_DIRNAME/../ratchet_git.py" "$R/tests/"
+  cp "$BATS_TEST_DIRNAME/../../.local/lib/rust_tests.py" "$R/.local/lib/"
   cp "$REG" "$R/tests/fixtures/settings/settings.json"
   echo 'a="${OLD_TRIES:-1}"' >"$R/.local/bin/f1"
   # a file with no default, so deleting f1 leaves a listing (an empty one is a broken gate, exit 2)
@@ -154,7 +164,7 @@ baserepo() {
   baserepo
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_success
-  assert_output --partial "1 uncovered, 1 switches nothing sets, none new against HEAD"
+  assert_output --partial "1 uncovered, 1 settings nothing sets, none new against HEAD"
   echo 'a="${OLD_TRIES:-1}" # mechanism: retry count' >"$R/.local/bin/f1"
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_success
@@ -176,6 +186,33 @@ baserepo() {
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_failure 1
   assert_output --partial ".local/bin/f1:1: OLD_TRIES: 2 uncovered here, 1 at HEAD"
+}
+
+@test "with --base, a default moved between one tool's files passes, as a split does; one moved to another tool fails" {
+  baserepo
+  mkdir -p "$R/.local/src/tool/src" "$R/.local/src/other/src"
+  echo 'const MOVE_TRIES: usize = 3;' >"$R/.local/src/tool/src/a.rs"
+  echo 'const MOVE_CAP: usize = 4;' >>"$R/.local/src/tool/src/a.rs"
+  git -C "$R" add -A
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qm tool
+  mkdir -p "$R/.local/src/tool/src/a"
+  printf 'const MOVE_TRIES: usize = 3;\nconst MOVE_CAP: usize = 4;\n' >"$R/.local/src/tool/src/a/b.rs"
+  echo 'mod b;' >"$R/.local/src/tool/src/a.rs"
+  git -C "$R" add -A
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
+  # a second copy in the tool is a gain, not a move
+  echo 'const MOVE_TRIES: usize = 3;' >"$R/.local/src/tool/src/a.rs"
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/src/tool/src/a/b.rs:1: MOVE_TRIES: 1 uncovered here, 0 at HEAD"
+  # another tool's file is a new default there
+  echo 'mod b;' >"$R/.local/src/tool/src/a.rs"
+  git -C "$R" mv .local/src/tool/src/a/b.rs .local/src/other/src/b.rs
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/src/other/src/b.rs:1: MOVE_TRIES: 1 uncovered here, 0 at HEAD"
+  assert_output --partial ".local/src/other/src/b.rs:2: MOVE_CAP: 1 with no class here, 0 at HEAD"
 }
 
 @test "with --base, the base's registry speaks for the base: dropping the row that covered a default fails" {
@@ -291,7 +328,7 @@ start() {
 @test "negative control: a limit, time or count switch nothing sets fails; a setter in another file or a set-by: marker passes" {
   run unset_lint planted 'n="${NEW_TRIES:-10}" # mechanism: retry count'
   assert_failure 1
-  assert_output --partial "a limit, time or count switch that nothing in the tree sets"
+  assert_output --partial "a limit, time or count switch, that nothing in the tree sets or documents"
   assert_output --partial "planted:1: NEW_TRIES"
   # A line that reads the NAME sets nothing: X="${X:-5}" is a default, not a setter.
   run unset_lint self 'NEW_TRIES="${NEW_TRIES:-10}" # mechanism: retry count'
@@ -299,7 +336,7 @@ start() {
   assert_output --partial "self:1: NEW_TRIES"
   run unset_lint planted 'n="${NEW_TRIES:-10}" # mechanism: retry count' caller 'NEW_TRIES=3 run'
   assert_success
-  assert_output --partial "0 switches nothing sets"
+  assert_output --partial "0 settings nothing sets"
   # An export list sets every NAME in it, across a continued line too.
   run unset_lint planted 'n="${NEW_TRIES:-10}" # mechanism: retry count' caller $'export A_X \\\n  NEW_TRIES B_Y'
   assert_success
@@ -330,6 +367,51 @@ start() {
   assert_output --partial "cfg.py:1: SYNC_MAX_PAGES"
   run unset_lint cfg.py 'PAGES = int(os.environ.get("SYNC_MAX_PAGES", "20"))' t.py 'os.environ["SYNC_MAX_PAGES"] = "3"'
   assert_success
+}
+
+@test "negative control: any Rust env read nothing sets or documents fails, through env_set, a local helper or a DEFAULTS row" {
+  # No limit, time or count word: in Rust every unset setting is a constant written as a knob.
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");'
+  assert_failure 1
+  assert_output --partial "dir.rs:1: NEW_COLOR_DIR"
+  # env_set reads, so a second env_set of the NAME sets nothing.
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");' other.rs 'let e = crate::env_set("NEW_COLOR_DIR");'
+  assert_failure 1
+  # A local fn that hands its &str to an env read is one too, at each call.
+  run unset_lint knob.rs $'fn knob(name: &str, or: u64) -> u64 {\n    fleet_base::var(name).parse().unwrap_or(or)\n}\nfn f() -> u64 {\n    knob("NEW_COLOR_DIR", 3)\n}'
+  assert_failure 1
+  assert_output --partial "knob.rs:5: NEW_COLOR_DIR"
+  # A row of a DEFAULTS table is a read the environment overrides.
+  run unset_lint conf.rs $'pub const DEFAULTS: &[(&str, &str)] = &[\n    ("NEW_COLOR_DIR", "/tmp"),\n];'
+  assert_failure 1
+  assert_output --partial "conf.rs:2: NEW_COLOR_DIR"
+  # A Command's envs pair sets it, split by rustfmt or not; so does a doc that names it, which the human may set by hand.
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");' set.rs 'cmd.envs([("NEW_COLOR_DIR", d)]);'
+  assert_success
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");' set.rs $'let e = [\n    (\n        "NEW_COLOR_DIR",\n        d,\n    ),\n];'
+  assert_success
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");' README.md '`NEW_COLOR_DIR` moves the palette.'
+  assert_success
+  # A markdown doc documents only a NAME written as code; a bare word in prose is none.
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");' README.md 'NEW_COLOR_DIR was removed.'
+  assert_failure 1
+  # A row of a const or static table, or a tuple in a test module, sets nothing.
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");' reg.rs $'const ROWS: &[(&str, &str)] = &[\n    ("NEW_COLOR_DIR", "x"),\n];'
+  assert_failure 1
+  # A DEFAULTS row rustfmt splits is a read too.
+  run unset_lint conf.rs $'pub const DEFAULTS: &[(&str, &str)] = &[\n    (\n        "NEW_COLOR_DIR",\n        "/a/long/default",\n    ),\n];'
+  assert_failure 1
+  assert_output --partial "conf.rs:3: NEW_COLOR_DIR"
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR"); // set-by: fzf'
+  assert_success
+  # A local fn that hands its &str to set_var sets, at each call; a plain call with a NAME first sets nothing.
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");' set.rs $'fn set(k: &str, v: &str) {\n    std::env::set_var(k, v);\n}\nfn f() {\n    set("NEW_COLOR_DIR", "x");\n}'
+  assert_success
+  run unset_lint dir.rs 'let d = crate::env_set("NEW_COLOR_DIR");' other.rs 'show("NEW_COLOR_DIR", 3);'
+  assert_failure 1
+  # A split call is a read, not a pair: `(` must stand alone on the line above.
+  run unset_lint dir.rs $'let d = crate::var_or(\n    "NEW_COLOR_DIR",\n    "x",\n);' other.rs 'let e = crate::env_set("NEW_COLOR_DIR");'
+  assert_failure 1
 }
 
 @test "with --base, a switch the base read unset passes, a new one fails naming both counts, and real code's setter passes it" {

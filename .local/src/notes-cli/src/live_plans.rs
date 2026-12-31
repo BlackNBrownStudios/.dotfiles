@@ -2,7 +2,7 @@
 //! the board, so a plan for work an open epic already owns is shown before a twin epic is filed
 //! (2026-11-24: ar-5349 copied ar-4724, whose plan was live). Whether a plan is live and which epic
 //! it names is the fleet crate's (`plans::open`, `plans::epic_id`), the one reader the queue and
-//! fleet-sessions use through `plan-phases.sh`: this module only picks the files to ask it about.
+//! fleet-sessions use through the `agent-queue store` plan ops: this module only picks the files to ask it about.
 
 use std::collections::HashSet;
 use std::fs;
@@ -24,8 +24,8 @@ pub(crate) fn root() -> PathBuf {
 }
 
 /// The plan directories a board's plans are in: `_live` (every session's), the board's own, and
-/// each project the project map files on this board (`owner` or `board`), as `project_board` in
-/// `project-name.sh` resolves one.
+/// each project the project map files on this board (`owner` or `board`), as `agent-core project
+/// board` resolves one.
 fn dirs(board: &str) -> Vec<String> {
     let mut v = vec!["_live".to_string(), board.to_string()];
     if let Some(reg) = project_map::cached() {

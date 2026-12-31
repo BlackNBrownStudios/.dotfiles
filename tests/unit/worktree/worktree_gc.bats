@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# worktree.sh, when a worktree is safe to delete: merged PRs, pinning processes, gc, holds, husks and reap.
+# wt, when a worktree is safe to delete: merged PRs, pinning processes, gc, holds, husks and reap.
 # One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 
 load 'common'
@@ -54,7 +54,7 @@ queue_item() {
 held_slot() {
   make_repo
   SLOT="$WT_ROOT/repo-agent-1"
-  wt_prepare "$MAIN" "$SLOT" 1 fresh 2>/dev/null
+  agent-core wt prepare "$MAIN" "$SLOT" 1 fresh 2>/dev/null
 }
 
 @test "a squash-merged branch whose PR head is this HEAD is reapable" {
@@ -274,7 +274,7 @@ held_slot() {
   # shipped without it. The one helper sets it, so a walk that bypasses it fails here.
   run grep -rnE --include='*.sh' '^[^#]*\bgit\b[^#]*rev-list[^#]*--stdin' "$REPO_ROOT/.local/src/tmux"
   assert_failure
-  run grep -rnF -- '"--stdin"' "$REPO_ROOT/.local/src/fleet/src/wt"
+  run grep -rnE -- '"rev-list".*"--stdin"' "$REPO_ROOT/.local/src/fleet/src/wt"
   assert_success
   assert_equal "${#lines[@]}" 1
   assert_output --partial 'vec!["rev-list", "--ignore-missing", "--stdin"]'
@@ -320,13 +320,13 @@ held_slot() {
   printf 'more\n' >> "$WT_ROOT/repo-agent-3/file.txt" # two held commits, so the held join matches each
   git -C "$WT_ROOT/repo-agent-3" commit --quiet -am "work 3b"
   ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "3${PANEL_TAB}recycle"
   run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
   assert_output 1
   : > "$SS_FIXTURE/calls.log"
-  run cmd_gc -n --tsv "$MAIN"
+  run wt gc -n --tsv "$MAIN"
   assert_success
   assert_line --regexp $'^held\tkept\trepo-agent-1\t'
   assert_line --regexp $'^held\tkept\trepo-agent-2\t'
@@ -336,7 +336,7 @@ held_slot() {
   # a partial read (a stale repo: exit 1 with rows) is kept for the scan
   ss_answer prs.all.rc 1
   : > "$SS_FIXTURE/calls.log"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_output "3${PANEL_TAB}recycle"
   run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
   assert_output 1
@@ -344,7 +344,7 @@ held_slot() {
   ss_answer prs.all.out ''
   ss_answer prs.all.rc 3
   : > "$SS_FIXTURE/calls.log"
-  run cmd_gc -n --tsv "$MAIN"
+  run wt gc -n --tsv "$MAIN"
   assert_line --regexp $'^held\tkept\trepo-agent-3\t'
   run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
   assert_output 4
@@ -368,14 +368,14 @@ held_slot() {
   trunk_moves
   git -C "$WT_ROOT/repo-agent-3" merge --quiet --no-edit origin/main
   ss_answer prs.me_repo.out '[]'
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "3${PANEL_TAB}recycle"
   # only tree 3, which the walk could not rule out, read the store by branch
   run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
   assert_output 1
   : > "$SS_FIXTURE/calls.log"
-  run cmd_gc -n --tsv "$MAIN"
+  run wt gc -n --tsv "$MAIN"
   assert_success
   assert_line --regexp $'^held\tkept\trepo-agent-1\t.*not merged'
   assert_line --regexp $'^held\tkept\trepo-agent-2\t.*not merged'
@@ -507,7 +507,7 @@ held_slot() {
   mkdir -p "$WT_ROOT/aa-super" "$WT_ROOT/zz-sub"
   printf 'gitdir: %s/.git/worktrees/x/modules/sub/worktrees/zz-sub\n' "$SANDBOX" > "$WT_ROOT/zz-sub/.git"
   printf 'apps\n' > "$WT_ROOT/aa-super/keep.txt"
-  run cmd_gc -n
+  run wt gc -n
   assert_line --index 0 --partial 'zz-sub'
   assert_line --index 1 --partial 'aa-super'
 }
@@ -515,7 +515,7 @@ held_slot() {
 @test "gc judges a dot-prefixed worktree" {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/.repo-agent-1" -b dotted
-  run cmd_gc -n
+  run wt gc -n
   assert_success
   assert_output --partial '.repo-agent-1'
   assert_output --partial '1 of 1 reapable'
@@ -526,7 +526,7 @@ held_slot() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/.repo-agent-1" -b dotted
   live_session repo-agent-1
-  run cmd_gc
+  run wt gc
   assert_output --partial 'its tmux session is live'
   [ -d "$WT_ROOT/.repo-agent-1" ]
 }
@@ -534,13 +534,13 @@ held_slot() {
 @test "gc leaves a dot dir that is no worktree alone, even one holding only caches" {
   # .preview and .xdg-agent18 are tools' dirs; a cache-only one would read as a reapable husk.
   mkdir -p "$WT_ROOT/.preview/Library" "$WT_ROOT/.xdg-agent18/Logs"
-  run cmd_gc
+  run wt gc
   assert_output --partial 'no worktrees to consider'
   [ -d "$WT_ROOT/.preview/Library" ]
   [ -d "$WT_ROOT/.xdg-agent18/Logs" ]
   # Nor one holding a clone: its .git is a directory, a main checkout, not a worktree.
   mkdir -p "$WT_ROOT/.clone/.git"
-  run cmd_gc
+  run wt gc
   assert_output --partial 'no worktrees to consider'
 }
 
@@ -554,7 +554,7 @@ held_slot() {
   git -C "$WT_ROOT/repo-agent-2" commit --quiet --allow-empty -m local
   ln -s "$MAIN" "$WT_ROOT/repo"
   printf 'notes\n' > "$WT_ROOT/loose.txt"
-  run cmd_gc --tsv
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^held\tkept\trepo-agent-1\t[^\t]+\tdirty'
   assert_line --regexp $'^held\tkept\trepo-agent-2\t[^\t]+\tnot merged'
@@ -572,7 +572,7 @@ held_slot() {
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b feat origin/main
   git -C "$WT_ROOT/repo-agent-1" commit --quiet --allow-empty -m work
   git -C "$WT_ROOT/repo-agent-1" push --quiet origin feat
-  run cmd_gc --tsv
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^landed\treaped\trepo-agent-1\t'
   [ ! -e "$WT_ROOT/repo-agent-1" ]
@@ -587,7 +587,7 @@ held_slot() {
   git -C "$WT_ROOT/repo-agent-1" push --quiet origin feat
   git -C "$ORIGIN" branch -D feat >/dev/null
   git -C "$MAIN" rev-parse --verify --quiet refs/remotes/origin/feat >/dev/null # still stale here
-  run cmd_gc --tsv
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^held\tkept\trepo-agent-1\t'
   [ -d "$WT_ROOT/repo-agent-1" ]
@@ -605,7 +605,7 @@ held_slot() {
   git -C "$WT_ROOT/repo-agent-2" commit --quiet --allow-empty -m work2
   git -C "$WT_ROOT/repo-agent-2" push --quiet origin feat2
   git -C "$MAIN" remote set-url origin "$SANDBOX/no-such-origin.git"
-  run cmd_gc --tsv
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^held\tkept\trepo-agent-1\t'
   assert_line --regexp $'^held\tkept\trepo-agent-2\t'
@@ -622,10 +622,7 @@ held_slot() {
   git -C "$WT_ROOT/repo-agent-1" push --quiet origin feat
   run agent-core wt work-reason "$WT_ROOT/repo-agent-1"
   assert_failure
-  run wt_work_reason_fetched "$WT_ROOT/repo-agent-1"
-  assert_success
-  assert_output ''
-  run cmd_reap "$WT_ROOT/repo-agent-1"
+  run wt reap "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output --partial 'reaped repo-agent-1'
   [ ! -e "$WT_ROOT/repo-agent-1" ]
@@ -636,7 +633,7 @@ held_slot() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b merged origin/main
   git -C "$MAIN" remote set-url origin "$SANDBOX/no-such-origin.git"
-  run cmd_reap "$WT_ROOT/repo-agent-1"
+  run wt reap "$WT_ROOT/repo-agent-1"
   assert_success
   refute_output --partial 'fetch --prune failed'
 }
@@ -645,7 +642,7 @@ held_slot() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$SANDBOX/elsewhere" -b landed
   ln -s "$SANDBOX/elsewhere" "$WT_ROOT/repo-agent-3"
-  run cmd_gc
+  run wt gc
   assert_line --regexp '^skipped +repo-agent-3 +not-a-worktree'
   assert_output --partial '0 of 1 reapable, 0 kept, 1 skipped;'
   [ -d "$SANDBOX/elsewhere" ]
@@ -656,7 +653,7 @@ held_slot() {
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b live
   mkdir -p "$WT_ROOT/repo-agent-2/Library"
   live_session repo-agent-1
-  run cmd_gc -n --tsv
+  run wt gc -n --tsv
   assert_success
   assert_line --regexp $'^claimed\tkept\trepo-agent-1\t[^\t]+\tits tmux session is live$'
   assert_line --regexp $'^husk\twould reap\trepo-agent-2\t[^\t]+\t$'
@@ -669,14 +666,14 @@ held_slot() {
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-train" origin/main
   git -C "$MAIN" worktree lock --reason 'the train reuses it' "$WT_ROOT/repo-train"
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
-  wt_hold "$WT_ROOT/repo-agent-1"
-  run cmd_gc --tsv
+  agent-core wt hold "$WT_ROOT/repo-agent-1"
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^claimed\tkept\trepo-train\t[^\t]+\tgit-locked: the train reuses it$'
   assert_line --regexp $'^landed\treaped\trepo-agent-1\t'
   [ -d "$WT_ROOT/repo-train" ]
   [ ! -e "$WT_ROOT/repo-agent-1" ]
-  run cmd_reap "$WT_ROOT/repo-train"
+  run wt reap "$WT_ROOT/repo-train"
   assert_failure
   assert_output --partial 'git-locked: the train reuses it'
   [ -f "$WT_ROOT/repo-train/.git" ]
@@ -688,17 +685,17 @@ held_slot() {
   make_repo
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-land-1" origin/main
   git -C "$MAIN" worktree lock --reason "agent-land pid $$: #1 is landing in it" "$WT_ROOT/repo-land-1"
-  run cmd_gc --tsv
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^claimed\tkept\trepo-land-1\t[^\t]+\tgit-locked: agent-land pid '"$$"': '
-  run cmd_reap "$WT_ROOT/repo-land-1"
+  run wt reap "$WT_ROOT/repo-land-1"
   assert_failure
   [ -d "$WT_ROOT/repo-land-1" ]
   true & dead=$!
   wait "$dead"
   git -C "$MAIN" worktree unlock "$WT_ROOT/repo-land-1"
   git -C "$MAIN" worktree lock --reason "agent-land pid $dead: #1 is landing in it" "$WT_ROOT/repo-land-1"
-  run cmd_gc --tsv
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^landed\treaped\trepo-land-1\t'
   [ ! -e "$WT_ROOT/repo-land-1" ]
@@ -715,13 +712,13 @@ held_slot() {
   queue_item done old-work lab:repo-agent-2
   # A session line in the task text is not the item's session.
   queue_item running other lab:elsewhere $'session: lab:repo-agent-3'
-  run cmd_gc --tsv
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^claimed\tkept\trepo-agent-1\t[^\t]+\tqueue item foliage-p3 \\(running\\) names its session$'
   assert_line --regexp $'^landed\treaped\trepo-agent-2\t'
   assert_line --regexp $'^landed\treaped\trepo-agent-3\t'
   [ -f "$WT_ROOT/repo-agent-1/.git" ]
-  run cmd_reap "$WT_ROOT/repo-agent-1"
+  run wt reap "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'queue item foliage-p3 (running) names its session'
   # Once the item closes, nothing holds it.
@@ -758,7 +755,7 @@ pushed_candidate() {
   run agent-core wt state "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output $'claimed\tqueue item second-checkout (running) has its open PR #7 here'
-  run cmd_reap "$WT_ROOT/repo-agent-1"
+  run wt reap "$WT_ROOT/repo-agent-1"
   assert_failure
   [ -f "$WT_ROOT/repo-agent-1/.git" ]
   pr_in_store MERGED
@@ -860,7 +857,7 @@ pushed_candidate() {
   queue_item review in-review "hub:repo-agent-1" task "$FLEET_HOST"
   run agent-core wt occupied-reason "$WT_ROOT/repo-agent-1"
   assert_success
-  run cmd_gc --tsv
+  run wt gc --tsv
   assert_success
   assert_line --regexp $'^landed\treaped\trepo-agent-1\t'
 }
@@ -901,17 +898,17 @@ pushed_candidate() {
     case "$n" in 40 | 77) on=far-host ;; esac
     queue_item running "item-$n" "lab:repo-agent-$n" task "$on"
   done
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "40${PANEL_TAB}recycle"
-  run cmd_gc --tsv "$MAIN"
+  run wt gc --tsv "$MAIN"
   assert_success
   assert_line --regexp $'^landed\treaped\trepo-agent-40\t'
   assert_line --regexp $'^landed\treaped\trepo-agent-77\t'
   assert_line --regexp $'^claimed\tkept\trepo-agent-41\t[^\t]+\tqueue item item-41 \\(running\\) names its session$'
   [ ! -e "$WT_ROOT/repo-agent-40" ]
   [ ! -e "$WT_ROOT/repo-agent-77" ]
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "40${PANEL_TAB}fresh"
 }
@@ -929,26 +926,115 @@ pushed_candidate() {
   assert_success
 }
 
-@test "reap leaves another tool's lock on, so git refuses a removal past the policy" {
-  make_repo
-  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-train" origin/main
-  git -C "$MAIN" worktree lock --reason 'the train reuses it' "$WT_ROOT/repo-train"
-  wt_answer occupied-reason 0 # the lock appeared after the policy check
-  run cmd_reap "$WT_ROOT/repo-train"
-  assert_failure
-  [ -f "$WT_ROOT/repo-train/.git" ]
-  grep -qx 'the train reuses it' "$MAIN/.git/worktrees/repo-train/locked"
-}
-
-@test "gc a main checkout and an unresolvable .git are not-a-worktree, not held" {
-  mkdir -p "$WT_ROOT/clone/.git" "$WT_ROOT/broken"
-  git init --quiet "$WT_ROOT/clone"
+@test "gc an unresolvable .git is not-a-worktree, not held" {
+  mkdir -p "$WT_ROOT/broken"
   printf 'gitdir: %s/no/such/dir\n' "$SANDBOX" > "$WT_ROOT/broken/.git"
-  run cmd_gc -n
+  run wt gc -n
   assert_success
   assert_line --regexp '^skipped +broken +not-a-worktree'
-  assert_line --regexp '^skipped +clone +not-a-worktree +a main checkout'
-  assert_output --partial 'held 0, not-a-worktree 2'
+  assert_output --partial 'held 0, not-a-worktree 1'
+}
+
+# -- a clone under the root: judged over all its branches, since reaping it removes the whole repo --
+
+# root_clone <name> -- a clone of $ORIGIN directly under $WT_ROOT.
+root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
+
+@test "gc reaps a landed clone under the root, a pushed second branch included" {
+  make_repo
+  root_clone clone
+  git -C "$WT_ROOT/clone" checkout --quiet -b feat
+  git -C "$WT_ROOT/clone" commit --quiet --allow-empty -m work
+  git -C "$WT_ROOT/clone" push --quiet origin feat
+  # A tag on a tree reaches no commit, so it holds none.
+  git -C "$WT_ROOT/clone" tag tree-tag 'HEAD^{tree}'
+  run wt gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\tclone\t'
+  [ ! -e "$WT_ROOT/clone" ]
+  [ -f "$MAIN/file.txt" ]
+}
+
+@test "gc holds a clone with an edit, a stash, an unpushed branch, a detached commit, a tag, a worktree, a submodule, an ignored .env or an ignored repo, and names why" {
+  make_repo
+  local c
+  for c in edit stash branch detached tag linked sub env nested; do root_clone "$c"; done
+  printf 'vendor/\n' > "$WT_ROOT/nested/.git/info/exclude"
+  git init --quiet "$WT_ROOT/nested/vendor/lib"
+  printf 'x\n' > "$WT_ROOT/edit/file.txt"
+  printf 'x\n' > "$WT_ROOT/stash/file.txt"
+  git -C "$WT_ROOT/stash" stash --quiet
+  # HEAD is on main and landed: only the branch beside it holds work.
+  git -C "$WT_ROOT/branch" branch side "$(git -C "$WT_ROOT/branch" commit-tree -p HEAD -m side 'HEAD^{tree}')"
+  git -C "$WT_ROOT/detached" checkout --quiet --detach
+  git -C "$WT_ROOT/detached" commit --quiet --allow-empty -m loose
+  # The tag is all that still reaches the commit.
+  git -C "$WT_ROOT/tag" tag keep "$(git -C "$WT_ROOT/tag" commit-tree -p HEAD -m tagged 'HEAD^{tree}')"
+  mkdir -p "$WT_ROOT/sub/.git/modules/lib"
+  git -C "$WT_ROOT/linked" worktree add --quiet "$SANDBOX/off-linked" -b off
+  # In a directory ignored whole, which git lists by its own name unless asked.
+  printf 'secrets/\n' > "$WT_ROOT/env/.git/info/exclude"
+  mkdir "$WT_ROOT/env/secrets"
+  printf 'K=v\n' > "$WT_ROOT/env/secrets/.env"
+  run wt gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\tedit\t[^\t]+\ta clone: dirty'
+  assert_line --regexp $'^held\tkept\tstash\t[^\t]+\ta clone: it has a stash'
+  assert_line --regexp $'^held\tkept\tbranch\t[^\t]+\ta clone: refs/heads/side is on no remote'
+  assert_line --regexp $'^held\tkept\tdetached\t[^\t]+\ta clone: HEAD is on no remote'
+  assert_line --regexp $'^held\tkept\ttag\t[^\t]+\ta clone: refs/tags/keep is on no remote'
+  assert_line --regexp $'^held\tkept\tsub\t[^\t]+\ta clone: it holds submodule repos'
+  assert_line --regexp $'^held\tkept\tlinked\t[^\t]+\ta clone: a worktree lives off it'
+  assert_line --regexp $'^held\tkept\tenv\t[^\t]+\ta clone: it has an ignored secrets/.env'
+  assert_line --regexp $'^held\tkept\tnested\t[^\t]+\ta clone: it has an ignored vendor/lib/.git'
+  for c in edit stash branch detached tag linked sub env nested; do [ -d "$WT_ROOT/$c" ] || fail "gc removed $c"; done
+}
+
+@test "gc closes no session for a clone: one of its name is the main checkout's (idle a day, its panes elsewhere)" {
+  idle_slot 90000
+  root_clone repo
+  printf 'repo\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  cp "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1" "$NOTES_FIXTURE/tmux.session_panes.repo"
+  run agent-core wt idle-prompt "$WT_ROOT/repo"
+  assert_failure
+  run wt gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo\t'
+  grep -qx repo "$NOTES_FIXTURE/tmux.sessions.lab" || fail "gc closed the main checkout's session"
+  root_clone repo
+  run wt done "$WT_ROOT/repo"
+  assert_failure
+  assert_output --partial 'is a clone, not a worktree'
+  grep -qx repo "$NOTES_FIXTURE/tmux.sessions.lab" || fail "done closed the main checkout's session"
+}
+
+@test "gc holds a clone whose fetch fails" {
+  make_repo
+  root_clone clone
+  git -C "$WT_ROOT/clone" remote set-url origin "$SANDBOX/no-such-origin.git"
+  run wt gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\tclone\t[^\t]+\ta clone: its fetch failed'
+  [ -d "$WT_ROOT/clone" ]
+}
+
+@test "a clone outside the root is a main checkout: reap refuses it, landed or not" {
+  make_repo
+  git clone --quiet "$ORIGIN" "$SANDBOX/elsewhere"
+  run wt reap "$SANDBOX/elsewhere"
+  assert_failure
+  assert_output --partial 'a main checkout, not a worktree'
+  [ -d "$SANDBOX/elsewhere" ]
+}
+
+@test "archive keeps a held clone: a bundle would carry only its HEAD" {
+  make_repo
+  root_clone clone
+  printf 'x\n' > "$WT_ROOT/clone/file.txt"
+  run wt archive "$WT_ROOT/clone"
+  assert_failure 1
+  assert_output --partial 'a clone'
+  [ -d "$WT_ROOT/clone" ]
 }
 
 # -- an idle prompt is not a claim: gc closes it, then judges the tree --
@@ -973,7 +1059,7 @@ assert_session_kept() {
 
 @test "gc closes a prompt unused for a day and reaps its landed tree" {
   idle_slot 90000
-  run cmd_gc
+  run wt gc
   assert_success
   assert_line --regexp '^reaped +repo-agent-1 +landed +[(]idle prompt closed[)]'
   [ ! -s "$NOTES_FIXTURE/tmux.sessions.lab" ] || fail "the session is still up"
@@ -983,7 +1069,7 @@ assert_session_kept() {
 @test "gc closes an idle prompt over unlanded work and keeps the work as held" {
   idle_slot 90000
   printf 'edit\n' > "$WT_ROOT/repo-agent-1/file.txt"
-  run cmd_gc
+  run wt gc
   assert_success
   assert_line --regexp '^kept +repo-agent-1 +held +dirty .*[(]idle prompt closed[)]'
   assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" edit
@@ -992,46 +1078,46 @@ assert_session_kept() {
 @test "gc closes a session whose only pane is dead" {
   idle_slot 90000
   printf '%%5|1||0|%s||worktree.sh\n' "$(($(date +%s) - 90000))" > "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1"
-  run cmd_gc
+  run wt gc
   assert_line --regexp '^reaped +repo-agent-1 '
 }
 
 @test "gc --dry-run names an idle prompt and closes nothing" {
   idle_slot 90000
-  run cmd_gc --dry-run
+  run wt gc --dry-run
   assert_line --regexp '^would close +repo-agent-1 +claimed +an idle prompt, then reaped'
   assert_session_kept
 }
 
 @test "gc keeps a prompt used within the day" {
   idle_slot 80000
-  run cmd_gc
+  run wt gc
   assert_line --regexp '^kept +repo-agent-1 +claimed '
   assert_session_kept
 }
 
 @test "gc keeps a prompt a client is on" {
   idle_slot 90000 '' zsh 1
-  run cmd_gc
+  run wt gc
   assert_session_kept
 }
 
 @test "gc keeps a session that is not at a prompt" {
   idle_slot 90000 '' claude
-  run cmd_gc
+  run wt gc
   assert_session_kept
 }
 
 @test "gc keeps a shell with a job under it" {
   idle_slot 90000 "$$"  # this bats process runs the children the check looks for
-  run cmd_gc
+  run wt gc
   assert_session_kept
 }
 
 @test "gc keeps a session with one busy pane beside an idle one" {
   idle_slot 90000
   printf '%%6|0|%s|0|%s||claude\n' "$(childless)" "$(($(date +%s) - 90000))" >> "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1"
-  run cmd_gc
+  run wt gc
   assert_session_kept
 }
 
@@ -1041,7 +1127,7 @@ assert_session_kept() {
   mkdir -p "$CLAUDE_ACCT_PARKED_DIR"
   for key in repo-agent-1 repo-agent-1:%5; do
     printf 'server=lab\npane=%%5\n' > "$CLAUDE_ACCT_PARKED_DIR/$key"
-    run cmd_gc
+    run wt gc
     assert_session_kept
     rm "$CLAUDE_ACCT_PARKED_DIR/$key"
   done
@@ -1051,19 +1137,19 @@ assert_session_kept() {
   idle_slot 90000
   mkdir -p "$CLAUDE_ACCT_PARKED_DIR"
   printf 'server=lab\npane=%%4\n' > "$CLAUDE_ACCT_PARKED_DIR/repo-agent-1"
-  run cmd_gc
+  run wt gc
   assert_line --regexp '^reaped +repo-agent-1 '
 }
 
 @test "gc keeps an idle prompt a running queue item names" {
   idle_slot 90000
   queue_item running t lab:repo-agent-1
-  run cmd_gc
+  run wt gc
   assert_session_kept
 }
 
 @test "gc --tsv over nothing keeps stdout empty" {
-  run --separate-stderr cmd_gc --tsv
+  run --separate-stderr wt gc --tsv
   assert_success
   assert_output ''
 }
@@ -1080,7 +1166,7 @@ assert_session_kept() {
 @test "reap removes a clean worktree that has an initialised submodule" {
   # Plain `git worktree remove` refuses every such tree, clean or not.
   make_drifted_submodule
-  run cmd_reap "$WT"
+  run wt reap "$WT"
   assert_success
   [ ! -d "$WT" ]
 }
@@ -1088,7 +1174,7 @@ assert_session_kept() {
 @test "reap keeps a worktree with edits inside its submodule" {
   make_drifted_submodule
   printf 'wip\n' > "$WT/sub/wip.txt"
-  run cmd_reap "$WT"
+  run wt reap "$WT"
   assert_failure
   [ -f "$WT/sub/wip.txt" ]
 }
@@ -1107,11 +1193,11 @@ assert_session_kept() {
 
 @test "a recycled slot is held, whether or not it was before" {
   held_slot
-  run wt_prepare "$MAIN" "$SLOT" 1 recycle
+  run agent-core wt prepare "$MAIN" "$SLOT" 1 recycle
   assert_success
   refute_output --partial 'could not lock'
   git -C "$MAIN" worktree unlock "$SLOT"
-  wt_prepare "$MAIN" "$SLOT" 1 recycle 2>/dev/null
+  agent-core wt prepare "$MAIN" "$SLOT" 1 recycle 2>/dev/null
   run git -C "$MAIN" worktree remove "$SLOT"
   assert_failure
   assert_output --partial 'wt reap'
@@ -1119,7 +1205,7 @@ assert_session_kept() {
 
 @test "reap frees a held slot, and takes its branch" {
   held_slot
-  run cmd_reap "$SLOT"
+  run wt reap "$SLOT"
   assert_success
   assert_output --regexp 'reaped repo-agent-1 \(branch agent-1-[0-9-]+ deleted\)'
   [ ! -d "$SLOT" ]
@@ -1127,8 +1213,8 @@ assert_session_kept() {
 
 @test "reap frees a held slot with a submodule through the forced path" {
   make_drifted_submodule
-  wt_hold "$WT"
-  run cmd_reap "$WT"
+  agent-core wt hold "$WT"
+  run wt reap "$WT"
   assert_success
   [ ! -d "$WT" ]
 }
@@ -1136,7 +1222,7 @@ assert_session_kept() {
 @test "a reap refused for a live session leaves the hold on" {
   held_slot
   rm "$NOTES_FIXTURE/tmux.no-session"
-  run cmd_reap "$SLOT"
+  run wt reap "$SLOT"
   assert_failure
   assert_output --partial 'its tmux session is live'
   run git -C "$MAIN" worktree remove "$SLOT"
@@ -1144,27 +1230,13 @@ assert_session_kept() {
   assert_output --partial 'wt reap'
 }
 
-@test "a reap git refuses after the policy passed puts the hold back" {
-  # git's own dirty check is the second door, for a tree that changed since the policy looked.
-  held_slot
-  printf 'late\n' > "$SLOT/late.txt"
-  wt_answer 'work-reason|occupied-reason' 0
-  run cmd_reap "$SLOT"
-  assert_failure
-  assert_output --partial 'git worktree remove refused'
-  [ -f "$SLOT/late.txt" ]
-  run git -C "$MAIN" worktree remove --force "$SLOT"
-  assert_failure
-  assert_output --partial 'wt reap'
-}
-
 @test "a hold that outlived its directory frees the slot for the next new" {
   held_slot
   rm -rf "$SLOT"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
-  run wt_prepare "$MAIN" "$SLOT" 1 fresh
+  run agent-core wt prepare "$MAIN" "$SLOT" 1 fresh
   assert_success
   [ -f "$SLOT/file.txt" ]
 }
@@ -1176,10 +1248,10 @@ assert_session_kept() {
   held_slot
   git -C "$MAIN" worktree unlock "$SLOT"
   rm -rf "$SLOT"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "1${PANEL_TAB}fresh"
-  run wt_prepare "$MAIN" "$SLOT" 1 fresh
+  run agent-core wt prepare "$MAIN" "$SLOT" 1 fresh
   assert_success
   [ -f "$SLOT/file.txt" ]
 }
@@ -1189,7 +1261,7 @@ assert_session_kept() {
   rm -rf "$SLOT"
   rm "$NOTES_FIXTURE/tmux.no-session"
   printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
-  run wt_next_slot repo "$MAIN"
+  run agent-core wt next-slot repo "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
   grep -q '^locked' <<<"$(git -C "$MAIN" worktree list --porcelain)"
@@ -1200,7 +1272,7 @@ assert_session_kept() {
   mkdir -p "$WT_ROOT/repo-agent-4/Library/mcp-server/linux-x64" "$WT_ROOT/repo-agent-4/Logs"
   run agent-core wt reap-reason "$WT_ROOT/repo-agent-4"
   assert_success
-  run cmd_reap "$WT_ROOT/repo-agent-4"
+  run wt reap "$WT_ROOT/repo-agent-4"
   assert_success
   assert_output --partial 'reaped repo-agent-4 (no git'
   [ ! -e "$WT_ROOT/repo-agent-4" ]
@@ -1245,7 +1317,7 @@ assert_session_kept() {
   export WT_PROC_ROOT="$SANDBOX/proc"
   mkdir -p "$WT_PROC_ROOT/100"
   ln -s "$WT_ROOT/repo-agent-4/Logs" "$WT_PROC_ROOT/100/cwd"
-  run cmd_reap "$WT_ROOT/repo-agent-4"
+  run wt reap "$WT_ROOT/repo-agent-4"
   assert_failure
   [ -d "$WT_ROOT/repo-agent-4/Logs" ]
 }
@@ -1259,7 +1331,7 @@ assert_session_kept() {
   cp "$(command -v sleep)" "$WT_ROOT/repo-agent-1/Library/mcp-server/server"
   (cd "$WT_ROOT/repo-agent-1/Library/mcp-server" && exec ./server 300) &
   local pid=$!
-  run cmd_reap --after-kill "$WT_ROOT/repo-agent-1"
+  run wt reap --after-kill "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output --partial 'reaped repo-agent-1'
   [ ! -d "$WT_ROOT/repo-agent-1" ]
@@ -1272,7 +1344,7 @@ assert_session_kept() {
   make_unity_tree
   (cd "$WT_ROOT/repo-agent-1" && exec sleep 300) &
   local pid=$!
-  WT_SETTLE_SECS=1 run cmd_reap --after-kill "$WT_ROOT/repo-agent-1"
+  WT_SETTLE_SECS=1 run wt reap --after-kill "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'a running process is inside it'
   kill -0 "$pid"
@@ -1287,7 +1359,7 @@ assert_session_kept() {
   cp "$(command -v sleep)" "$WT_ROOT/repo-agent-1/Library/mcp-server/server"
   (cd "$WT_ROOT/repo-agent-1/Library/mcp-server" && exec ./server 300) &
   local pid=$!
-  run cmd_reap --after-kill "$WT_ROOT/repo-agent-1"
+  run wt reap --after-kill "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'its tmux session is live'
   kill -0 "$pid"

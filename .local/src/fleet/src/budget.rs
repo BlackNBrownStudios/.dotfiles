@@ -6,10 +6,10 @@
 //! The caps a call runs on come from its environment (BUDGET_CALL_USD, BUDGET_DAY_USD,
 //! MAX_CALLS_HOUR), an empty one read as unset, else the DEFAULT_* below.
 
-use crate::clock::today;
-use crate::json;
 use crate::proof::{self, Env};
-use crate::var;
+use fleet_base::clock::today;
+use fleet_base::json;
+use fleet_base::var;
 use std::path::PathBuf;
 
 /// The most one print call may spend: claude's --max-budget-usd.
@@ -20,13 +20,6 @@ const DEFAULT_DAY_USD: &str = "1000"; // tuning: ar-4732
 const DEFAULT_CALLS_HOUR: &str = "120"; // tuning: ar-4732
 /// The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
 const HELD_WHY: &str = "at its budget cap";
-
-/// `$X`, else `default`.
-fn env_or_default(k: &str, default: &str) -> String {
-    Some(var(k))
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.to_string())
-}
 
 fn state(env: &Env, name: &str) -> PathBuf {
     env.state_dir.join(name)
@@ -65,7 +58,7 @@ pub fn batch_note(env: &Env, name: &str, capped: bool, n: i64) {
         if let Some(d) = f.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(&f, format!("{v}\n"));
+        agent_core::files::report_write(&f, std::fs::write(&f, format!("{v}\n")));
     }
 }
 
@@ -101,7 +94,7 @@ pub(crate) fn awk_num(s: &str) -> f64 {
 
 /// awk's `print` of a number: whole as an integer, else `%.6g` (six significant digits, exponent
 /// form below 1e-4 or from 1e6, trailing zeros dropped).
-fn awk_print(n: f64) -> String {
+pub(crate) fn awk_print(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e16 {
         return format!("{}", n as i64);
     }
@@ -126,10 +119,32 @@ fn awk_print(n: f64) -> String {
 /// `(<day cap>, <hour cap>)`: BUDGET_DAY_USD and MAX_CALLS_HOUR (or the defaults) plus today's
 /// raise.
 pub fn caps(env: &Env, name: &str) -> (String, String) {
+    caps_of(env, name, &var("BUDGET_DAY_USD"), &var("MAX_CALLS_HOUR"))
+}
+
+/// [`caps`] from a day and hour cap given (a conf's lines, as `agentctl budget` reads them), each
+/// empty for the default.
+pub fn caps_of(env: &Env, name: &str, day: &str, hour: &str) -> (String, String) {
+    let or = |v: &str, d: &str| {
+        if v.is_empty() {
+            d.to_string()
+        } else {
+            v.to_string()
+        }
+    };
     let (usd, calls) = raise(env, name);
-    let day = awk_num(&env_or_default("BUDGET_DAY_USD", DEFAULT_DAY_USD)) + awk_num(&usd);
-    let hour = awk_num(&env_or_default("MAX_CALLS_HOUR", DEFAULT_CALLS_HOUR)) + awk_num(&calls);
+    let day = awk_num(&or(day, DEFAULT_DAY_USD)) + awk_num(&usd);
+    let hour = awk_num(&or(hour, DEFAULT_CALLS_HOUR)) + awk_num(&calls);
     (awk_print(day), awk_print(hour))
+}
+
+/// A named call's per-call cap from its conf's BUDGET_CALL_USD line, the default when it sets none.
+pub fn call_cap(conf: &str) -> String {
+    if conf.is_empty() {
+        DEFAULT_CALL_USD.into()
+    } else {
+        conf.into()
+    }
 }
 
 /// `(<dollars today>, <calls in the last hour>)` for `name` from the ledger. `at` is local ISO
@@ -139,9 +154,9 @@ pub fn spent(name: &str) -> (String, i64) {
     let Ok(text) = std::fs::read_to_string(crate::calls::path()) else {
         return ("0".into(), 0);
     };
-    let now = crate::clock::now();
-    let day = crate::clock::local_day(now);
-    let since = crate::clock::local_is(now - 3600);
+    let now = fleet_base::clock::now();
+    let day = fleet_base::clock::local_day(now);
+    let since = fleet_base::clock::local_is(now - 3600);
     let (mut usd, mut calls) = (0.0, 0);
     for c in text.lines().filter_map(json::parse) {
         if c.at("agent").as_str() != Some(name) {
@@ -203,12 +218,13 @@ pub fn page(env: &Env, name: &str, why: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
         return;
     };
     if let Some(d) = seen.parent() {
         let _ = std::fs::create_dir_all(d);
     }
+    // lossy: a lost stamp only sends today's notice once more.
     let _ = std::fs::write(&seen, format!("{day}\n"));
     let _ = child.wait();
 }
@@ -264,7 +280,7 @@ pub fn call_usd() -> String {
     if crate::calls::name().is_empty() {
         return String::new();
     }
-    env_or_default("BUDGET_CALL_USD", DEFAULT_CALL_USD)
+    call_cap(&var("BUDGET_CALL_USD"))
 }
 
 /// The one line agentctl-run's explain prints.

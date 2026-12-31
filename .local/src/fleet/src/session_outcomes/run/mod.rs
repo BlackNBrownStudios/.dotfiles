@@ -19,11 +19,13 @@ use super::env::Env;
 use super::inputs::{Asked, Inputs};
 use super::lessons::effect;
 use super::{all_flag, headless, index, join, push, warn};
-use crate::json::{self, Value};
 use crate::outcome_rows::NAME;
-use crate::{jsonl, outcomes, proof};
+use crate::session_registry::file;
+use crate::{outcomes, proof};
 use agent_core::files;
 use credit::Credit;
+use fleet_base::json::{self, Value};
+use fleet_base::jsonl;
 use lines::Facts;
 
 /// `run [--all]`: `--all` observes every session again.
@@ -176,9 +178,8 @@ fn report(unstored: &[String], detail: String) -> i32 {
 /// The registry's lines, one project's file after another, then the headless rows.
 fn registry(env: &Env, headless: &[Value]) -> Result<String, String> {
     let mut out = String::new();
-    let files = outcomes::files(&env.sessions)?;
-    for f in files.iter().filter(|f| f.ends_with("sessions.jsonl")) {
-        out.push_str(&outcomes::read(f)?);
+    for f in file::files(&env.sessions, "").all()? {
+        out.push_str(&outcomes::read(&f)?);
         out.push('\n');
     }
     out.push_str(&jsonl::text(headless));

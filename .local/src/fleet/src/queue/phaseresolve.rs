@@ -22,8 +22,8 @@ use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
 use super::gatetag::Gate;
 use super::plan::{self, Phase};
 use super::store;
-use crate::call::Call;
 use crate::store::set::write_header;
+use fleet_base::call::Call;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -396,7 +396,7 @@ pub(super) fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Opti
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64);
-    if let (Some(qs), Some(m)) = (crate::clock::iso_epoch(&queued), mtime) {
+    if let (Some(qs), Some(m)) = (fleet_base::clock::iso_epoch(&queued), mtime) {
         if m < qs {
             return Some(
                 "is older than the item, so it is not the copy the item was filed from".into(),
@@ -412,9 +412,8 @@ pub(super) fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::super::cli::run;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     const P4_OLD: &str = "P4: wire the inbox (after P3; needs the return path P3 adds)";
@@ -440,8 +439,7 @@ mod tests {
         let plan = s.0.join("mp.md");
         write(&plan, "# mp\n");
         let glue = s.0.join("bin/agent-queue");
-        write(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
-        fs::set_permissions(&glue, fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
         World {
             plan: plan.display().to_string(),
             glue: glue.display().to_string(),
@@ -464,7 +462,7 @@ mod tests {
                     let (n, row) = n
                         .split_once('|')
                         .map_or((*n, format!("ar-{num}")), |(n, r)| (n, r.to_string()));
-                    let (name, row) = (crate::json::quote(n), crate::json::quote(&row));
+                    let (name, row) = (fleet_base::json::quote(n), fleet_base::json::quote(&row));
                     format!(r#"{{"state":"open","name":{name},"n":{num},"row":{row}}}"#)
                 })
                 .collect();

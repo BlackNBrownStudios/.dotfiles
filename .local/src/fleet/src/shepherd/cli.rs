@@ -7,7 +7,7 @@ use super::{check, due, ghost, infra, ledger, pass, routes, say, stats, Ctx};
 
 /// The help `fleet-shepherd --help` prints.
 const HELP: &str = include_str!("usage.txt");
-const VERBS: &str = "run|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs";
+const VERBS: &str = "run|check|close|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs";
 
 pub fn main(args: &[String]) -> i32 {
     let verb = args.first().map_or("", String::as_str);
@@ -31,6 +31,7 @@ pub fn main(args: &[String]) -> i32 {
     match verb {
         "run" => pass::run_locked(&ctx, true),
         "check" => pass::run_locked(&ctx, false),
+        "close" => pass::close_locked(&ctx),
         "route" => routes::route_op(&ctx, words.first().map_or("", String::as_str)),
         "due" => due::due(&ctx),
         "holds" => ledger::holds(&ctx),
@@ -66,7 +67,7 @@ fn held(ctx: &Ctx, verb: &str, words: &[String]) -> i32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::path::Path;
 
     /// A Ctx whose ledger and state live under `dir`.
@@ -89,7 +90,6 @@ pub(crate) mod tests {
             needs_nudge_min: 120,
             limit_idle: 5,
             landing_wait_min: 120,
-            critical_min: 60,
             ghost_age_h: 24,
             parked_dir: dir.join("parked"),
             debounce_min: 15,

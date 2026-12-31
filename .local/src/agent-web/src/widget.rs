@@ -28,7 +28,7 @@ pub struct WidgetQuery {
     cards: Option<String>,
     /// `figures=true` adds the shown cards' whole numbers by name (`widget_doc::figures`):
     /// agent-mqtt-publish's summary/cards, read from these kept reads instead of a cold
-    /// `hub cards` that took 43s at load 45 (ar-6913).
+    /// `hub cards` that took 43s at load 45.
     #[serde(default)]
     figures: bool,
 }
@@ -164,7 +164,7 @@ pub(crate) fn key_refused(s: &Shared, headers: &HeaderMap, t: Option<&str>) -> O
 
 /// How long a widget request waits for the cards before it answers the last read. The app and
 /// agent-mqtt-publish give up at 15 to 25 s, and 79 of the 119 requests dropped in 7 days came
-/// within two minutes of a restart, while every cache was cold (agent-web-bug-bash-1207).
+/// within two minutes of a restart, while every cache was cold.
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5); // mechanism: a widget answers in about this
 
 /// The cards `names` lists, in its order (None: every card, in `cards::ORDER`), the names no card
@@ -247,7 +247,7 @@ pub async fn doc(
 /// A `figures=true` read that came straight in (no forwarded address): a reader on this host or the
 /// LAN, agent-mqtt-publish's summary/cards, never the phone app, which asks for no figures. Its hits
 /// would keep `agent-web-widget-fresh` green with the app dead and fill the hits log, so they are not
-/// kept. A figures read through the tunnel or a proxy carries its address and is kept (ar-6913).
+/// kept. A figures read through the tunnel or a proxy carries its address and is kept.
 fn local_reader(q: &WidgetQuery, headers: &HeaderMap) -> bool {
     q.figures && client_ip(headers) == "-"
 }

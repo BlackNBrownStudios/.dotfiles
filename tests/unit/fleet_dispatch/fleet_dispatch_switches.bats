@@ -5,42 +5,16 @@
 
 load 'common'
 
-@test "the off list is the project pages' tags: switches read once, sorted, a project two profiles share once, the environment wins, a stale share tag sets nothing, a failed read exits 78" {
-  cat > "$SANDBOX/switches" <<'SW'
-#!/bin/sh
-printf 'unity-core\tdispatch\toff\nhome-config\tshare\t30\nhome-config\tshare\t30\nfinance\tdispatch\toff\nfinance\tinbox\toff\ngame\tintake\tpaused\n'
-SW
-  chmod +x "$SANDBOX/switches"
-  export DISPATCH_SWITCHES_CMD="$SANDBOX/switches"
-  unset DISPATCH_OFF_PROJECTS DISPATCH_PROJECT_SHARE
-  dispatch_conf_load
-  assert_equal "$DISPATCH_OFF_PROJECTS" "finance unity-core"
-  # A share tag left on a page caps nothing: load and cost alone bound starts (2026-12-18).
-  [ -z "${DISPATCH_PROJECT_SHARE+x}" ] || fail "a share tag set DISPATCH_PROJECT_SHARE=$DISPATCH_PROJECT_SHARE"
-  # A value the environment (or the conf) already holds is kept.
-  DISPATCH_OFF_PROJECTS=app
-  dispatch_conf_load
-  assert_equal "$DISPATCH_OFF_PROJECTS" app
+# The off list's sort and dedup and the override order are Rust's tests (switches.rs off_of, dispatch_conf.rs
+# a_live_override_beats_the_conf_line_and_a_missing_key_names_the_conf); these are the verb's exits.
+@test "a failed read of the project switches exits 78: no off list is taken for an empty one" {
   run env -u DISPATCH_OFF_PROJECTS DISPATCH_SWITCHES_CMD=false "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
   assert_output --partial "false failed, so which projects are off"
 }
 
-@test "a live dispatch.* setting beats its conf line and the environment beats both; a malformed row exits 78 naming it" {
+@test "a malformed live dispatch.* row exits 78 naming it" {
   export SETTINGS_OVERRIDES="$SANDBOX/overrides"
-  local conf_value
-  conf_value=$(sed -n 's/^DISPATCH_YOUNG_SESSION_MIB=//p' "$DISPATCH_CONF")
-  # negative control: no override, the conf line
-  unset DISPATCH_YOUNG_SESSION_MIB
-  dispatch_conf_load
-  assert_equal "$DISPATCH_YOUNG_SESSION_MIB" "$conf_value"
-  printf 'dispatch.YOUNG_SESSION_MIB|%s|0||test\n' "$((conf_value + 7))" > "$SETTINGS_OVERRIDES"
-  unset DISPATCH_YOUNG_SESSION_MIB
-  dispatch_conf_load
-  assert_equal "$DISPATCH_YOUNG_SESSION_MIB" "$((conf_value + 7))"
-  DISPATCH_YOUNG_SESSION_MIB=2
-  dispatch_conf_load
-  assert_equal "$DISPATCH_YOUNG_SESSION_MIB" 2
   printf 'dispatch.YOUNG_SESSION_MIB|many|0||test\n' > "$SETTINGS_OVERRIDES"
   run env -u DISPATCH_YOUNG_SESSION_MIB "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78

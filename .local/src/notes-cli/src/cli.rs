@@ -1,0 +1,1214 @@
+//! The `notes` command tree: every subcommand, flag and argument clap parses. `dispatch` runs them.
+
+use crate::inbox_cmd::InboxCmd;
+use crate::ingest_cmd::IngestCmd;
+use crate::outbox_cmd::OutboxCmd;
+use crate::{
+    agent_sheet, improve, knowledge_read, md, phone, project_tasks, report, steps, triage,
+};
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "notes",
+    version,
+    about = "Profile-aware journal + zettelkasten CLI"
+)]
+pub(crate) struct Cli {
+    /// Echo log lines to stderr as well as the journal log file
+    #[arg(short, long, global = true)]
+    pub(crate) verbose: bool,
+
+    /// Override the active profile (else $NOTES_PROFILE / hostname map / default)
+    #[arg(long, global = true)]
+    pub(crate) profile: Option<String>,
+
+    #[command(subcommand)]
+    pub(crate) cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "parsed once per process; boxing the Projects flags buys nothing"
+)]
+pub(crate) enum Cmd {
+    /// The inbox-triage runner: route the outbox and file each sheet's `## Inbox`, and the `--priority` and `--link` board passes
+    InboxTriage(triage::Args),
+    /// The inbox-plan runner: plan each Inbox line triage left for the planner and file it planned, or `--backfill` brief the open agent rows
+    InboxPlan(triage::plan::Args),
+    /// Create today's daily note (idempotent), then link refs + backlogs
+    Today {
+        /// Create today's note for EVERY configured profile, not just the active one
+        #[arg(long)]
+        all: bool,
+    },
+    /// Print a resolved profile path for editor/shell integration.
+    /// target: daily (default) | daily-dir | archive | refs | refs-today | root | backlog | scheduled | recurring | zettel | meetings | index | captures | captures-today | inbox
+    Path {
+        #[arg(default_value = "daily")]
+        target: String,
+    },
+    /// One note for a viewer: daily (default), daily:YYYY-MM-DD, or a [[wikilink]] target,
+    /// resolved like the editor's gf and kept inside the notes
+    Show {
+        #[arg(default_value = "daily")]
+        target: String,
+        /// One JSON object: path, rel, title, exists, date, prev, next, hash, markdown, links
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replace a note with stdin when its hash (`show --json`'s `hash`) is still BASE; exit 3
+    /// and write nothing when it changed since
+    Put {
+        target: String,
+        #[arg(long, value_name = "BASE")]
+        base: String,
+    },
+    /// Rebuild today's refs index and point today's note's `## Refs` at it
+    LinkRefs,
+    /// Agent reports for the human, one per file in `inbox/<date>/`: add (or revise), list
+    /// across days, show, edit, drop and restore one, mark read, archive past days
+    Report {
+        #[command(subcommand)]
+        sub: report::Cmd,
+    },
+    /// Summarize a day's note into the continuous monthly log (dedup-safe), then archive past
+    /// report days (`notes report archive`)
+    Summarize {
+        /// Date to summarize (YYYY-MM-DD); defaults to yesterday
+        #[arg(long)]
+        date: Option<String>,
+        /// Append even if the date is already present in the log
+        #[arg(long)]
+        force: bool,
+    },
+    /// Roll up + archive a month's daily notes
+    Archive {
+        /// Month to process (YYYY-MM); defaults to the previous calendar month
+        #[arg(long)]
+        month: Option<String>,
+        /// Show what would happen without writing or moving anything
+        #[arg(long)]
+        dry_run: bool,
+        /// Process every past month that still has daily notes
+        #[arg(long)]
+        backfill: bool,
+    },
+    /// Open + tidy the backlog; prints its path
+    Backlog {
+        /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
+        #[arg(long)]
+        add: bool,
+        /// With --add, file this one task instead of reading stdin (agent-web's capture bar)
+        #[arg(long, requires = "add")]
+        task: Option<String>,
+    },
+    /// Today's cockpit: the daily note's `## Focus` active-task list (list / add / done).
+    /// No subcommand = list. Same items the session-start hook surfaces.
+    Focus {
+        /// Aggregate open Focus across ALL configured profiles, for the cross-profile
+        /// cockpit (TSV: `profile<TAB>file<TAB>line<TAB>key<TAB>text`). Read-only.
+        #[arg(long)]
+        all: bool,
+        #[command(subcommand)]
+        sub: Option<FocusCmd>,
+    },
+    /// Per-project task list - the `## Tasks` on a project's sheet (the project analog of
+    /// `focus`, which is the daily note's `## Focus`). Project tasks live in the project .md.
+    Ptask {
+        /// Project name (case-insensitive)
+        name: String,
+        /// Whose rows the verb acts on: `agent` the rows agents own (`#owner/agent`), `human`
+        /// (the default) the human's.
+        /// `add` writes it as the row's `#owner/` tag, `file` files the line to it. Goes before
+        /// or after the verb (`ptask <name> reopen --owner agent ...` parses too)
+        #[arg(long, global = true, value_name = "WHO")]
+        owner: Option<agent_sheet::Lane>,
+        /// The query is one whole open task line, byte for byte (the `raw` field of
+        /// `notes board --json`), not words from it. For a UI: a row edited since it was
+        /// read matches nothing, so nothing is written and the exit is 1. Pass the line
+        /// after `--`, since it starts with `-`. `file` and the `inbox` verbs also take an
+        /// inbox line's whole words, as `ptask inbox` prints them (its `text`)
+        #[arg(long)]
+        exact: bool,
+        #[command(subcommand)]
+        sub: Option<PtaskCmd>,
+    },
+    /// Regenerate the project/agent board - every project's `## Tasks`, agent-owned rows
+    /// first, across every profile — and print its path. Also refreshed by `notes today`.
+    /// The daily note LINKS this rather than rendering it: the note is the human's focus,
+    /// the board is one click away.
+    Board {
+        /// Print every open row of every project as JSON instead of writing the board:
+        /// every project sheet's open-version rows, across all profiles. READ-ONLY. The
+        /// feed the board UIs read; the row shape is in notes-cli docs/feed.md
+        #[arg(long)]
+        json: bool,
+        /// With --json: the feed's `done` lists the rows closed in the last N days, the
+        /// ones already rolled into `agent/versions/` included. Without it, `done` is each
+        /// sheet's `### Done` as the sweep left it
+        #[arg(long, value_name = "N", requires = "json")]
+        done_days: Option<i64>,
+        /// With --json: the feed also carries `later`, every open task row aimed at a release
+        /// past its project's open version, in `rows`' shape. The priority pass reads it, so a
+        /// row filed into a later release is triaged before its release opens
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
+        later: bool,
+        /// With --json: the feed also carries `waiting`, every open row of each sheet's
+        /// `## Waiting` (held off the board until its gates clear), in `rows`' shape with
+        /// `section` `waiting`. `rows` never holds them; `--id` finds them too
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
+        waiting: bool,
+        /// Print the release view instead of writing the board: every row aimed at
+        /// vX.Y.Z, open and closed, both lanes, with the closed rows' PRs. A row's release
+        /// is its `#vX.Y.Z` tag, or its sheet's `Version:` when untagged; rows already frozen
+        /// into `versions/vX.Y.Z.md` are included. With --json, the same rows as JSON (id,
+        /// state, priority, PRs) with each project's window days. READ-ONLY
+        #[arg(long, value_name = "vX.Y.Z", conflicts_with_all = ["done_days"])]
+        version: Option<String>,
+        /// Limit to these projects (repeatable). Names are the LAB project names, which
+        /// are not the same namespace as the agent-side project name: a session in
+        /// ~/.dotfiles resolves to `dotfiles`, whose lab projects are `notes-cockpit` and
+        /// `agent-runtime`. Callers join the two through project-map.json
+        /// `trackers.<n>.repo` (see `agent-core project lab-names`) and pass the
+        /// results here. Ignored without --version.
+        #[arg(long = "project")]
+        projects: Vec<String>,
+        /// With --json: print only the rows with this id (repeatable) as `{today, rows}`,
+        /// wherever each sits: open in any version, held in `## Waiting` (`section` `waiting`) or closed (dropped and dup-closed too), on
+        /// either lane's sheet or rolled into a version note. A dup-closed row's `dup` names
+        /// the row it was folded into. READ-ONLY
+        #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["version", "done_days"])]
+        ids: Vec<String>,
+        /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
+        /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
+        /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "waiting", "ids"])]
+        epics: bool,
+        /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
+        /// and print one JSON object per agent task row with an id (its `#owner/`, else agent for a
+        /// row of an `agent/README.md` from before the one-sheet move): project, id, state (open, done, dropped) and weight by the rule every rollup
+        /// uses. READ-ONLY: day-log weighs the board at a past notes commit through this, so the
+        /// weight rule has one home
+        #[arg(long, conflicts_with_all = ["json", "version", "done_days"])]
+        weigh: bool,
+    },
+    /// Triage the dated-capture inbox (list / add / archive, and show / edit / drop / restore /
+    /// dropped over one capture line). No subcommand = list.
+    Inbox {
+        #[command(subcommand)]
+        sub: Option<InboxCmd>,
+    },
+    /// The outbox (`<vault>/outbox.md`): drop work for any project; the inbox sweep routes
+    /// each line to its project's inbox. No subcommand = list.
+    Outbox {
+        #[command(subcommand)]
+        sub: Option<OutboxCmd>,
+    },
+    /// The daily note's phone section: a checkbox list the phone adds to and ticks off, written
+    /// only here. No subcommand = list.
+    Phone {
+        #[command(subcommand)]
+        sub: Option<phone::Cmd>,
+    },
+    /// Keep an agent's nice-to-have in the project's `improvements.md`, never as a board row
+    /// (the triager's `improvement` verdict). Writes only that file; `ideas.md` is the person's
+    Improve(improve::Args),
+    /// The chain event log (`<state>/ingest.jsonl`) that the inbox status page shows
+    Ingest {
+        #[command(subcommand)]
+        sub: IngestCmd,
+    },
+    /// Compiled knowledge base under knowledge/ (written by the nightly engine)
+    Knowledge {
+        #[command(subcommand)]
+        sub: KnowledgeCmd,
+    },
+    /// Zettelkasten operations
+    Zettel {
+        #[command(subcommand)]
+        sub: ZettelCmd,
+    },
+    /// Meeting log operations
+    Meeting {
+        #[command(subcommand)]
+        sub: MeetingCmd,
+    },
+    /// Scan `[[wikilinks]]`; report or rebuild the backlink + MOC index
+    Index {
+        /// Write the index/ MOC + backlink files (otherwise just report)
+        #[arg(long)]
+        rebuild: bool,
+    },
+    /// Scan the vault for tags (inline `#hashtag` + frontmatter `tags:`). No arg lists
+    /// every tag with a count, topics before task tags; `<name>` prints each matching line as
+    /// `path<TAB>line<TAB>text`. Every profile's project boards count too, task rows only.
+    Tags {
+        /// Tag to show hits for (leading `#` optional). Omit to list all tags.
+        name: Option<String>,
+        /// List only `task` tags (row state like `#high`, `#size/s`) or `topic` tags.
+        #[arg(long, value_enum, conflicts_with = "name")]
+        kind: Option<md::TagKind>,
+    },
+    /// Ranked lookup over the vault's knowledge: articles, zettels, refs, employment/ and lab/.
+    /// Words are OR-ed and ranked (notes with every word first), `#tag` filters, `"a phrase"`
+    /// boosts, `-word` excludes; typos and half-typed words still match. Prints
+    /// `path<TAB>line<TAB>score<TAB>title<TAB>snippet`, best first.
+    Find {
+        /// The query, e.g. `ai oauth`, `#interview system design`, `"cert pinning" -android`.
+        #[arg(num_args = 0.., trailing_var_arg = true, allow_hyphen_values = true)]
+        query: Vec<String>,
+        /// Most hits to print.
+        #[arg(short = 'n', long, default_value_t = 30)]
+        limit: usize,
+        /// Print hits as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Score the engine against an eval file (`query<TAB>path[;path]`, `-` for none).
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["query", "json"])]
+        eval: Option<std::path::PathBuf>,
+    },
+    /// List the indexed projects behind the board and the daily note's footer link.
+    /// No arg lists each as `name<TAB>summary-path<TAB>status`; `<name>` lists that
+    /// project's note files as `path<TAB>label` (summary first).
+    #[command(group(clap::ArgGroup::new("hours_with").args(["commit", "prio"]).multiple(true)))]
+    Projects(ProjectsArgs),
+    /// Surface multi-account email triage into the daily note's `## Comms` section.
+    /// No subcommand = list the currently-surfaced items for the active profile.
+    /// The pull/label/classify work is done out-of-band by the triage poller.
+    Comms {
+        #[command(subcommand)]
+        sub: Option<CommsCmd>,
+    },
+    /// The row grammar `type(area): title` (notes-cli docs/board.md, "The task row"), for scripts and prompts
+    /// that would otherwise keep their own copy
+    Row {
+        #[command(subcommand)]
+        sub: RowCmd,
+    },
+    /// Sweep one sheet file by path into Now / Next up / Backlog / Done (the editor's save hook)
+    SheetSweep {
+        /// The sheet: a project README.md
+        path: std::path::PathBuf,
+        /// Read the buffer from stdin and print the swept buffer; the file is not written
+        #[arg(long)]
+        stdin: bool,
+        /// With --stdin: only re-sort the sections, stamping and rolling off nothing
+        #[arg(long, requires = "stdin")]
+        layout_only: bool,
+        /// Report what would change and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Diagnose the notes system (config, dirs, gaps, sync, dead links)
+    Doctor {
+        /// Instead: check every project in every profile against the project shape, one
+        /// `<profile>/<project>: <finding>` line each
+        #[arg(long)]
+        projects: bool,
+        /// With --projects: list instead each open agent-board row with no type and the row
+        /// proposed for it, `<profile>/<project><TAB><id><TAB><row>`. Writes nothing
+        #[arg(long, requires = "projects")]
+        untyped: bool,
+    },
+    /// What was written to which row, and by whom: today, or `--day` / `--days`. This machine's
+    /// record plus the agent rows other hosts added or filed, from the synced intake ledger, which
+    /// keeps about a week: an older day shows this machine's rows only
+    Log {
+        /// One day, `YYYY-MM-DD`
+        #[arg(long, conflicts_with = "days")]
+        day: Option<String>,
+        /// The last N days, today included
+        #[arg(long)]
+        days: Option<i64>,
+        /// Only events from or to this project, or `focus` or `outbox`
+        #[arg(long)]
+        project: Option<String>,
+        /// Only this row, like ucp-79
+        #[arg(long)]
+        id: Option<String>,
+        /// Only this action, like `dropped`
+        #[arg(long)]
+        action: Option<String>,
+        /// Only this writer: `human`, a queue item or a session's first 8 characters
+        #[arg(long)]
+        by: Option<String>,
+        /// Only events of this agent-queue item, like fix-menu
+        #[arg(long)]
+        item: Option<String>,
+        /// The whole record replayed into the chain's steps, inbox to done: per step what it holds,
+        /// its oldest, in and out over 1h, 6h and 24h, done as ok, failed and cancelled with its
+        /// lead from the add, dwell p50/p90 in minutes
+        #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
+        steps: bool,
+        #[command(flatten)]
+        window: steps::Window,
+        /// One line's whole path, from the record's week: the events whose words hold WORDS
+        /// (or whose row is the id WORDS), then every event of the rows it was filed as and of
+        /// the queue items they became, to the merge. For "where did my line go?"
+        #[arg(long, value_name = "WORDS", conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item", "steps"])]
+        trace: Option<String>,
+        /// One row's stage changes from git alone, oldest first: its line on its sheet (the vault's
+        /// autocommits) and the queue items that worked it (`~/.agent`'s), every machine's and
+        /// older than the record's week. Also takes an item slug. TSV: time, source (board or
+        /// queue), row or item, stage, host, commit
+        #[arg(long, value_name = "ID", conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item", "steps", "trace"])]
+        history: Option<String>,
+        /// One JSON event per line (one object per step with --steps)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the resolved profile + paths
+    Config {
+        /// List every profile this machine lists instead (a work profile only on its own machine)
+        #[arg(long)]
+        profiles: bool,
+        /// Print this machine's own profile: the one picked with no --profile flag
+        #[arg(long, conflicts_with = "profiles")]
+        machine_profile: bool,
+    },
+}
+
+/// Flags of `notes projects`: one process, many lifecycle and read flags, so one struct.
+#[derive(clap::Args)]
+pub(crate) struct ProjectsArgs {
+    /// Project to list files for. Omit to list all indexed projects.
+    pub(crate) name: Option<String>,
+    /// Create a new project under `current/` + the index's `## Current` lane
+    #[arg(long, value_name = "NAME")]
+    pub(crate) new: Option<String>,
+    /// Archive a project: move to `archived/` + the `## Archived` lane
+    #[arg(long, value_name = "NAME")]
+    pub(crate) archive: Option<String>,
+    /// Restore an archived project back into `current/` + `## Current`
+    #[arg(long, value_name = "NAME")]
+    pub(crate) restore: Option<String>,
+    /// List archived projects instead of the current ones
+    #[arg(long)]
+    pub(crate) archived: bool,
+    /// Close a project's open version: its closed rows freeze into versions/ and
+    /// `Version:` moves to the next one, at any stage. With no level the bump is derived:
+    /// minor when a feature epic closed on proof in the version, else patch
+    #[arg(long, value_name = "NAME")]
+    pub(crate) release: Option<String>,
+    /// Split the open version's closed record (its agent note) into one version per ISO
+    /// week before this one, numbered by the release rule, and open the next patch. A
+    /// project with no frozen version starts at a v0.1.0 baseline. Needs --weekly
+    #[arg(long, value_name = "NAME", requires = "weekly")]
+    pub(crate) backfill: Option<String>,
+    /// With --backfill: one version per week (the only split there is)
+    #[arg(long, requires = "backfill")]
+    pub(crate) weekly: bool,
+    /// With --backfill: a repo whose commits before the first week the baseline counts by
+    /// system. Repeatable
+    #[arg(long, value_name = "PATH", requires = "backfill")]
+    pub(crate) repo: Vec<std::path::PathBuf>,
+    /// Consolidate a project onto the one version layout: fold changelog/ and loose
+    /// root vX.Y.Z.md notes into versions/ and backfill each version's agent note.
+    /// Works on archived projects too. Never overwrites; idempotent.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) migrate: Option<String>,
+    /// Move a project to another profile (with --to-profile): same lifecycle dir
+    /// (current/ or archived/) and same index lane on the other side. Links to the
+    /// old path elsewhere are counted, not rewritten
+    #[arg(long = "move", value_name = "NAME", requires = "to_profile")]
+    pub(crate) move_project: Option<String>,
+    /// With --move: the destination profile
+    #[arg(long, value_name = "PROFILE", requires = "move_project")]
+    pub(crate) to_profile: Option<String>,
+    /// Sweep every project sheet, in every profile, into Epics / Now / Next up / Backlog /
+    /// Done, rolling closed rows past the `[sheet]` window into versions notes
+    #[arg(long)]
+    pub(crate) sweep: bool,
+    /// With --sweep or --backfill: report what would change and write nothing
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+    /// With --release: step the patch (v0.1.2 -> v0.1.3). With no level the bump is
+    /// derived: minor when a feature epic closed on proof in the version, else patch
+    #[arg(long, conflicts_with_all = ["minor", "major"])]
+    pub(crate) patch: bool,
+    /// With --release: step the minor (v0.1.2 -> v0.2.0)
+    #[arg(long, conflicts_with = "major")]
+    pub(crate) minor: bool,
+    /// With --release: step the major (v0.1.2 -> v1.0.0)
+    #[arg(long)]
+    pub(crate) major: bool,
+    /// With --release: close the version even though it still has open rows; they stay open
+    #[arg(long)]
+    pub(crate) force: bool,
+    /// With --release: aim every open row at the next version (retagged, `carried:N`
+    /// counted) before closing, and append to an existing versions/ note rather than
+    /// refusing. What a release tag does to its sheet (`agentctl-wave-roll`)
+    #[arg(long)]
+    pub(crate) carry: bool,
+    /// With --release: open exactly this version next (vX.Y.Z, above the current one)
+    /// instead of stepping. For a sheet a release tag has already passed, so it lands
+    /// after the tag in one release rather than creeping up a patch at a time
+    #[arg(long, value_name = "VERSION")]
+    pub(crate) next: Option<String>,
+    /// With --release --next: allow a version BELOW the open one, to realign a sheet whose
+    /// number ran ahead of the app's release tags (it could never be tagged, so tags
+    /// would never close it). `notes-roll` checks the target is above the newest tag
+    #[arg(long)]
+    pub(crate) renumber: bool,
+    /// With --release: the release tag closing the version (vX.Y.Z). The frozen note is
+    /// named from it; a tag below the open version gets a note with no planned rows and
+    /// leaves the sheet open (`agentctl-wave-roll`)
+    #[arg(long, value_name = "VERSION")]
+    pub(crate) tag: Option<String>,
+    /// With --release --tag: the project's release tags, one `vX.Y.Z<TAB><tag name>` a
+    /// line, so each closed row freezes under the first tag containing its `commit:`
+    /// (`notes-roll` passes it with --checkout)
+    #[arg(long, value_name = "FILE", requires_all = ["tag", "checkout"])]
+    pub(crate) family: Option<std::path::PathBuf>,
+    /// With --family: the checkout the tags are in
+    #[arg(long, value_name = "PATH", requires = "family")]
+    pub(crate) checkout: Option<std::path::PathBuf>,
+    /// With --family: the repo's merged PRs, one `<number><TAB><merge SHA>` a line, so a closed
+    /// row with no `commit:` freezes under the first tag containing its PRs' merges
+    /// (`notes-roll` passes the PR store's)
+    #[arg(long, value_name = "FILE", requires = "family")]
+    pub(crate) merges: Option<std::path::PathBuf>,
+    /// Print a project's current version
+    #[arg(long, value_name = "NAME")]
+    pub(crate) version_of: Option<String>,
+    /// With --version-of: the number a release with no level cuts it as, the minor above the
+    /// last frozen version when a feature closed in it (`notes-roll` checks its tag)
+    #[arg(long, requires = "version_of")]
+    pub(crate) cut: bool,
+    /// Print a project's roadmap: the open version, then the releases rows are aimed at
+    /// (TSV: `version<TAB>state<TAB>open<TAB>done<TAB>open_weight<TAB>done_weight<TAB>
+    /// unsized_open`, both lanes' leaf rows; --json adds closes, scope growth and epics)
+    #[arg(long, value_name = "NAME")]
+    pub(crate) roadmap: Option<String>,
+    /// Print a project's past sprints, oldest cut first (TSV: `version<TAB>opened<TAB>cut<TAB>
+    /// committed<TAB>delivered<TAB>carried<TAB>dropped<TAB>interrupted<TAB>timing`), one per
+    /// scored `sprints/vX.Y.Z.md`; --json adds each score line. With --version vX.Y.Z (and
+    /// --json): that one sprint's page instead, its head and every row with its outcome
+    #[arg(long, value_name = "NAME")]
+    pub(crate) sprints: Option<String>,
+    /// Every profile's indexed projects with their open work, for the projects popup
+    /// (TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>
+    /// low<TAB>planned<TAB>agent<TAB>sheet`; the counts are the open version's, planned
+    /// is the rows aimed at a later release, agent the part of open tagged `#owner/agent`)
+    #[arg(long)]
+    pub(crate) stats: bool,
+    /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (notes-cli docs/projects.md, "The JSON readers"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
+    #[arg(long)]
+    pub(crate) json: bool,
+    /// Print a project's maturity stage; with --set, declare it (a move up runs project-stage-check first).
+    /// One of the ladder `--stages` prints (requirements: ~/.local/src/docs/stages.md)
+    #[arg(long, value_name = "NAME")]
+    pub(crate) stage: Option<String>,
+    /// Print the date of a project's STATUS line (`YYYY-MM-DD`, empty when it has none): the
+    /// `status_date` of `--stats --json`, read from that one project's summary.md
+    #[arg(long, value_name = "NAME")]
+    pub(crate) status_date: Option<String>,
+    /// Print the maturity ladder, least to most real, on one line. Shell readers take
+    /// the vocabulary from here instead of keeping a copy
+    #[arg(long)]
+    pub(crate) stages: bool,
+    /// Print the file the project in DIR declares its stage and priority on: its working
+    /// sheet, else, for a game its parent versions, its README, else its summary.md. The
+    /// shell's head-tag readers (lab-feed.sh `lab_front_page`) take the path from here
+    #[arg(long, value_name = "DIR")]
+    pub(crate) front_page: Option<std::path::PathBuf>,
+    /// Print a project's index group; with --set, declare it. Unset means the
+    /// project's own profile (bnb, personal); `tooling` is the tooling lane.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) group: Option<String>,
+    /// Print `focus` while a project is on focus; with --set focus, put it on focus (its
+    /// release windows run as sprints), --set normal takes it off. It ranks nothing: a row's
+    /// own priority orders work. The retired high and low are refused
+    #[arg(long, value_name = "NAME")]
+    pub(crate) prio: Option<String>,
+    /// Print `paused` or `open`; with --set paused, the project's board takes no new agent row
+    /// (only the person's own --want, an urgent fault and work already on the board pass), --set
+    /// open takes it back. Dispatch
+    /// still works the rows already there
+    #[arg(long, value_name = "NAME")]
+    pub(crate) intake: Option<String>,
+    /// Print `on` or `off`; with --set off, inbox-triage leaves the project's `## Inbox` unswept
+    /// (its lines wait, none is dropped), --set on takes it back
+    #[arg(long, value_name = "NAME")]
+    pub(crate) inbox: Option<String>,
+    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows
+    /// (they stay with the human), --set on puts it back
+    #[arg(long, value_name = "NAME")]
+    pub(crate) dispatch: Option<String>,
+    /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
+    /// `inbox off`, `dispatch off`): the one read dispatch and inbox-triage take
+    #[arg(long)]
+    pub(crate) switches: bool,
+    /// Every profile's projects on a live focus, as `name<TAB>focus`
+    #[arg(long)]
+    pub(crate) prios: bool,
+    /// Print the version a project promises and its day (`vX.Y.Z YYYY-MM-DD`, the sheet's
+    /// `Target:` line); with --set 'vX.Y.Z YYYY-MM-DD', promise it; --set none clears it.
+    /// The human's promise, beside the cadence cut; --stats --json emits it
+    #[arg(long, value_name = "NAME")]
+    pub(crate) target: Option<String>,
+    /// Record the rows the open version commits to (its release window: the rows that fit its
+    /// capacity), once, in the `## Committed` section of its `sprints/<version>.md`. A cut records the next
+    /// window itself; this is for a window already open. On a focus project or a running sprint lock a later add
+    /// goes to the next window unless it is an interrupt (stages.md, "Release windows")
+    #[arg(long, value_name = "NAME")]
+    pub(crate) commit: Option<String>,
+    /// With --commit: lock the window as a sprint of this many hours from now. It replaces an
+    /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
+    /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
+    /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
+    /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its end the project is off focus
+    #[arg(long, value_name = "H", requires = "hours_with")]
+    pub(crate) hours: Option<f64>,
+    /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
+    /// the last sprint already queued, so any number chain, or the version named
+    /// (`--queue v0.5.5` relocks that one). It takes the rows tagged #v<that version> and starts
+    /// at the cut of the window before it. A roll opens the next one as it is
+    #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
+    pub(crate) queue: Option<String>,
+    /// The value to write, for --stage / --group / --prio / --intake / --inbox / --dispatch / --target. Omit to read.
+    #[arg(long, value_name = "VALUE")]
+    pub(crate) set: Option<String>,
+    /// Print (creating if absent) the path to a version's agent note,
+    /// `agent/versions/<vX.Y.Z>.md`
+    #[arg(long, value_name = "NAME")]
+    pub(crate) agent_note: Option<String>,
+    /// With --agent-note: which version (defaults to the open one). With --sprints --json: print only
+    /// this sprint's page; without it, list every scored window
+    #[arg(long, value_name = "VERSION")]
+    pub(crate) version: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RowCmd {
+    /// One row or row text per stdin line -> one `type area title ok` TSV line each, `ok` 1
+    /// when it parses; an empty field prints as `-`. Hashtags and stamps are not the title
+    Parse,
+    /// The types a filer may give a row, one space-separated line (`epic` is the human's)
+    Types,
+    /// One line per stdin line -> the id in its `<!-- id: -->` marker, one a line, for each line
+    /// that has one (what `ptask add` printed, read for the row it filed); a line with none prints nothing
+    Id,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CommsCmd {
+    /// List the currently-surfaced comms items for the active profile (the default)
+    List,
+    /// Re-render today's note's `## Comms` section from the triage surface file
+    Refresh,
+    /// Show configured accounts + whether each has a surface file (read-only)
+    Status,
+    /// Cross-account email stats dashboard (cached snapshot; --fresh for live IMAP)
+    Stats {
+        /// Regenerate live from IMAP (runs comms.stats_bin) instead of the cached snapshot
+        #[arg(long)]
+        fresh: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum FocusCmd {
+    /// List today's open focus items (the default)
+    List,
+    /// Add a focus item — keep it a couple words, plain, no fluff
+    Add {
+        /// Task text (free-form)
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+    },
+    /// Check off the first open item whose text matches
+    Done {
+        /// A word (or two) from the task to close
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Move a task to another profile and/or re-tag its project
+    Mv {
+        /// A word (or two) from the task to move
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
+        /// Destination profile (default: stay in the current one)
+        #[arg(long)]
+        to: Option<String>,
+        /// Set the project tag (prefix), replacing any existing one
+        #[arg(long)]
+        tag: Option<String>,
+        /// Remove the project tag
+        #[arg(long)]
+        untag: bool,
+    },
+    /// Delete the first open item whose text matches (removes the line entirely)
+    Rm {
+        /// A word (or two) from the task to delete
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Toggle the first matching task between todo and in-progress ([ ] <-> [/])
+    Start {
+        /// A word (or two) from the task
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
+    },
+    /// Hand the first open item whose text matches, with its indented lines, to the outbox
+    /// for the inbox sweep to file, and take it out of Focus. Nothing else ingests Focus.
+    Ingest {
+        /// A word (or two) from the task to ingest
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
+    },
+    /// Reorganize today's `## Focus` by status (todo / in progress / done); moves nothing out
+    Sweep,
+}
+
+/// The arguments of `ptask tag`.
+#[derive(clap::Args)]
+pub(crate) struct TagArgs {
+    /// A tag to add (`#` optional). Repeatable
+    #[arg(long, value_name = "TAG")]
+    pub(crate) add: Vec<String>,
+    /// A tag to take off (`#` optional). Repeatable
+    #[arg(long, value_name = "TAG")]
+    pub(crate) remove: Vec<String>,
+    /// Why the row has its priority: a slug of `priority-reasons.tsv`. It writes `#why/<slug>`
+    /// (replacing the row's reason) and the reason's priority, unless `--add` names one
+    #[arg(long, value_name = "SLUG")]
+    pub(crate) why: Option<String>,
+    #[arg(required = true, num_args = 1..)]
+    pub(crate) query: Vec<String>,
+}
+
+/// `notes ptask <name> ...` verbs - the project analog of `FocusCmd`, on the sheet's `## Tasks`.
+#[derive(clap::Subcommand)]
+pub(crate) enum PtaskCmd {
+    /// List the open version's tasks (TSV: `path<TAB>line<TAB>key<TAB>text`;
+    /// with --version/--all a fifth `version` column is appended). Epics are listed by `epics`
+    List {
+        /// Only the rows of this release (`vX.Y.Z`), open or later
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
+        /// Every open row on the sheet, whichever release it is aimed at, `## Waiting` included
+        #[arg(long)]
+        all: bool,
+    },
+    /// Add a task to the open version, or aim it at a later release with --to. Exit 3 and
+    /// write nothing when an open row on the sheet has the same text, nearly the same text,
+    /// or lands the same PR, or a live queue item owns its --cause or --pr
+    Add {
+        /// Aim it at this release instead (`vX.Y.Z`)
+        #[arg(long, value_name = "VERSION")]
+        to: Option<String>,
+        /// A detail line under the row: evidence, file:line, the original words. Repeatable
+        #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
+        detail: Vec<String>,
+        /// The channel a human's want entered by (outbox, focus, voice, request, ask, meeting,
+        /// human): the row gets `#requested` and the ingest event names the channel
+        #[arg(long, value_name = "CHANNEL")]
+        want: Option<String>,
+        /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
+        /// counted only when the process vouches for it: it labels the row's origin, and a plan's
+        /// phase or a story row passes the gate and the pause by it. It files nothing directly: any
+        /// automated add but an intake runner's goes to the outbox for inbox-triage (exit 4), or,
+        /// while inbox-triage is off, files itself under triage's gate and the pause
+        #[arg(long, value_name = "NAME")]
+        origin: Option<String>,
+        /// Why the row has its priority: a slug of `priority-reasons.tsv`. It writes `#why/<slug>`
+        /// and, when the text names no priority, the reason's own
+        #[arg(long, value_name = "SLUG")]
+        why: Option<String>,
+        /// The title prefix the filer keys this row by and dedupes on itself (fleet-bench's
+        /// board_upsert): a near twin is then only a row under the same key
+        #[arg(long, value_name = "PREFIX")]
+        key: Option<String>,
+        /// File it on the board or not at all: a row the intake gate refuses (as inbox-triage would)
+        /// is refused (exit 6) and nothing is written, never sent to the outbox. For a red whose watch or alert is its record (fleet-bench's board_upsert)
+        #[arg(long)]
+        board_only: bool,
+        /// The stable key of the fault this row is about (a cause hash, a unit, a watch). It goes
+        /// in the row's marker with the writer's name, out of reach of a title edit: an open row
+        /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
+        /// Only a named writer (a runner, a vouched --origin) may key a row by cause, and a machine
+        /// writer's vouched --origin must, but for an origin whose rows another record owns (a
+        /// plan, a queue item, an ask, project-stage-check, comms)
+        #[arg(long, value_name = "ID")]
+        cause: Option<String>,
+        /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing
+        /// asks `agent-queue owner-check` and is refused (exit 3, the owning item's line on stdout)
+        /// when a live item owns either
+        #[arg(long, value_name = "PR")]
+        pr: Option<String>,
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+    },
+    /// Aim the first matching open task at another release, or with --project move it onto
+    /// another project's sheet (its open version, or the release --to names)
+    Move {
+        /// The release to aim it at (`vX.Y.Z`). Optional with --project
+        #[arg(long, value_name = "VERSION", required_unless_present = "project")]
+        to: Option<String>,
+        /// Move the row to this project's sheet instead (any profile; it keeps its owner tag).
+        /// Its old release tag goes unless --to names one
+        #[arg(long, value_name = "PROJECT")]
+        project: Option<String>,
+        /// With --project: what happens to its open children, which stay behind. An id (like
+        /// ar-142) moves them under that row of this project, `drop` closes them. Without it,
+        /// open children refuse the move
+        #[arg(long, value_name = "drop|ID", value_parser = project_tasks::Children::parse, requires = "project")]
+        children: Option<project_tasks::Children>,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Check off the first open task whose text matches. Needs evidence: pass
+    /// --proof for something checkable, or --unverified to say out loud that there is none
+    Done {
+        /// Something checkable later: `pr:1142`, `run:<id>`, a URL
+        #[arg(long, value_name = "REF")]
+        proof: Option<String>,
+        /// No checkable artifact exists, and this is why
+        #[arg(long, value_name = "WHY")]
+        unverified: Option<String>,
+        /// The day it closed, YYYY-MM-DD, when that is not today (a row closed after
+        /// the day its PR merged). Never a future day
+        #[arg(long, value_name = "DAY")]
+        on: Option<String>,
+        /// What happens to its open children: `drop` closes each with this row's stamp, an id
+        /// (like ar-142) moves them under that row. Without it, open children refuse the close
+        #[arg(long, value_name = "drop|ID", value_parser = project_tasks::Children::parse)]
+        children: Option<project_tasks::Children>,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Close the open rows a writer filed with --cause whose cause is no longer live: each open
+    /// row whose marker names `origin:<writer>` and a cause not given to --keep is checked off
+    /// with --proof. Only that writer may run it; a started row stays. Call it only after a
+    /// complete read of the source: an unreadable source keeps everything, so do not call it then
+    Retire(project_tasks::RetireArgs),
+    /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had; the
+    /// row stays where it is and keeps its id. To `agent` it must pass the board's ready door, and
+    /// an active queue item working it is re-pointed (`agent-queue rehome`). Not intake, so the
+    /// pause does not gate it; `--owner` is not needed
+    Owner {
+        /// The row's id, as `ar-142`
+        id: String,
+        /// Who does it
+        who: agent_sheet::Lane,
+        /// A detail line to add under the row (repeatable), such as the `capability:` line
+        /// saying why it is the human's
+        #[arg(long = "detail", value_name = "LINE")]
+        details: Vec<String>,
+    },
+    /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
+    /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
+    /// either lane, so `--owner` is not needed
+    Reopen {
+        /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
+        #[arg(long, value_name = "WHY")]
+        why: String,
+        /// Drop the row's `#at/` hold too: it was set for the work before the close
+        #[arg(long)]
+        drop_hold: bool,
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// Print the row with this id and its detail lines, open or closed, from the sheet or its
+    /// archive (`notes board --json --id` gives the parsed fields). The id finds the row in either
+    /// lane, so `--owner` is not needed
+    Show {
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// List the rows closed undelivered (`drop`'s `dropped:` or `dup:`), newest first, as TSV
+    /// `id<TAB>why<TAB>text`: the sheet's, then the newest version note's (an agent row moves there as it closes), with --all every version's. `reopen` restores one
+    Dropped {
+        /// Every version note, newest release first, not only the newest
+        #[arg(long)]
+        all: bool,
+        /// One JSON array of `{id, why, text, details, path}` instead
+        #[arg(long)]
+        json: bool,
+    },
+    /// The open row with this id out of `## Waiting` onto the top of `## Tasks`, its block whole,
+    /// once fleet-dispatch reads every gate it carries clear. A row already on Tasks is a no-op;
+    /// no such row exits 1
+    Release {
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// The open row with this id off `## Tasks` to the end of `## Waiting`, its block whole: what
+    /// a held writer runs right after it gates a row. Refuses a row with no `#after/`, `#at/` or
+    /// `#ask/` gate; a started row stays on the board unless --unstart; a row already waiting is
+    /// a no-op; no such row exits 1
+    Wait {
+        /// Un-start a started row (`[ ]`, its `run:` stamp gone) and move it in one write
+        #[arg(long)]
+        unstart: bool,
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// An open row that is not work yet back to the project's `## Inbox` for the planner: its
+    /// text and details become an Inbox line ending `(was <id>)`, and the row is dropped
+    /// `moved: inbox (<why>)`. Refuses a started row and a row with open children
+    Unfile {
+        /// What the row needs before it is work (it goes in the drop stamp)
+        #[arg(long, value_name = "WHY")]
+        why: String,
+        /// The row: its id, as `ar-142`, or words from it
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Add or take hashtags off the first matching open task (before its marker). A release
+    /// tag is refused: move, promote and demote own it
+    Tag(TagArgs),
+    /// Mark the matching task in progress (`[ ]` -> `[/]`); a started row is left as it is
+    Start {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// The matching task's queue item started: `[/]` plus `run:MMDD`, which puts it in Now
+    /// (a started row without it is queued, in Next up); agent-queue writes it
+    Run {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Put the matching in-progress task back to todo (`[/]` -> `[ ]`); a todo row is left as it is
+    Unstart {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Close the first matching open task undelivered: the row stays, ticked, with the
+    /// reason in its marker. Needs --why or --dup
+    Drop {
+        /// Why it will not be delivered: stale, superseded, or where it moved ("moved: ideas.md").
+        /// Each open row gated #after/ on it is named on stderr, with the command that frees it
+        #[arg(long, value_name = "WHY")]
+        why: Option<String>,
+        /// It duplicates this row (its id, like ar-142); its open children move under that row; refused on dead work
+        #[arg(long, value_name = "ID")]
+        dup: Option<String>,
+        /// What happens to its open children: `drop` closes each with this row's stamp, an id
+        /// (like ar-142) moves them under that row. Without it, open children refuse the close
+        #[arg(long, value_name = "drop|ID", value_parser = project_tasks::Children::parse)]
+        children: Option<project_tasks::Children>,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Change the first matching open task's text in place: its place on the sheet,
+    /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size)
+    /// stay as they were, and so does its reason (#why/) unless --text types a reason or a
+    /// priority, and its owner (#owner/) unless --text types one; a #c or #of/ tag typed in
+    /// --text is dropped when the row has one; any other tag is what --text types
+    Edit {
+        /// The task's new text
+        #[arg(
+            long,
+            conflicts_with = "append",
+            required_unless_present_any = ["append", "detail", "brief", "cause"]
+        )]
+        text: Option<String>,
+        /// Words to add to the end of the task's text
+        #[arg(long)]
+        append: Option<String>,
+        /// A detail line to add under the row, after its existing ones. Repeatable
+        #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
+        detail: Vec<String>,
+        /// The row's whole brief, replacing its detail lines (its child rows stay): how
+        /// `agent-queue edit` corrects a task, since the row is the task's record
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true, conflicts_with_all = ["detail", "was", "text", "append"])]
+        brief: Option<String>,
+        /// With --brief: write it even when it leaves an open agent row with no brief (a `goal:`
+        /// plus a `check:` line), which is refused otherwise. Only for a writer that copies text
+        /// another record owns (agent-queue's item body, project-stage-check's gap list); a session
+        /// writing a row's brief never passes it
+        #[arg(long, requires = "brief")]
+        allow_unbriefed: bool,
+        /// The triager's rewrite: --text must be `type(area): title`, the old words stay as a
+        /// `was:` detail line (a title over 80 chars is cut at a word, whole on a `full:` line), and the old row's own tags (#requested, #tier/N, #size/x) carry over
+        #[arg(long, requires = "text")]
+        was: bool,
+        /// Link the new text as `add` would: a leaf with no `#of/` whose area is one of the
+        /// project's systems goes under that system's standing epic, filed when missing; any
+        /// other leaf with no `#of/` is refused and nothing is edited
+        #[arg(long, requires = "text")]
+        link: bool,
+        /// Stamp this cause on a row filed before causes were (a one-time backfill): only the
+        /// writer named by --origin may, and a row that names a cause keeps it
+        #[arg(long, value_name = "ID", requires = "origin", conflicts_with_all = ["text", "append", "detail", "brief"])]
+        cause: Option<String>,
+        /// The writer the stamped cause belongs to (its runner name, or an --origin it vouches for)
+        #[arg(long, value_name = "NAME", requires = "cause")]
+        origin: Option<String>,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Step the first matching task one release SOONER (toward the open version).
+    /// Clamps there: nothing may sit before the version in flight
+    Promote {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Step the first matching task one release LATER, onto the next patch version
+    /// when no later release is on the sheet
+    Demote {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Lay the sheet out in Epics, Now, Next up, Backlog and Done, roll closed rows past the
+    /// Done window into versions/, and drop release tags the sheet has passed
+    Sweep {
+        /// Print what would change and leave the sheet alone
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Print the `type(area): title` row proposed for this text, tags off and the title cut to
+    /// the limit. Writes nothing
+    Propose {
+        /// The row's words
+        #[arg(required = true, num_args = 1.., allow_hyphen_values = true)]
+        text: Vec<String>,
+    },
+    /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
+    /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
+    /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
+    /// each must pass the ready check, and a paused board passes them (`notes-continue`)
+    Split(project_tasks::SplitArgs),
+    /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
+    Epics,
+    /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`), or
+    /// act on one: add, show, edit, drop to `## Dropped` with a why, restore, list what was dropped
+    Inbox {
+        /// One JSON array of `{line, raw, text, details}` instead
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        sub: Option<PtaskInboxCmd>,
+    },
+    /// The open rows closest to a text, best first (TSV `id<TAB>percent<TAB>text`, with
+    /// `--epic` `id<TAB>percent<TAB>owner<TAB>text`), by the scoring a near-duplicate is refused
+    /// by. Reads only. The triager's shortlist of the rows a line may repeat
+    Similar(project_tasks::SimilarArgs),
+    /// Take the first inbox line matching the query off `## Inbox` and onto the board as
+    /// typed rows (`--as`, repeatable to split a pile), or into an open row it duplicates
+    /// (`--dup`). The human's words stay as a `was:` detail line. The triager's write path
+    File {
+        /// A typed row to file it as: `type(area): title`, with its priority and size tags.
+        /// None files a line that is typed already as written
+        #[arg(long = "as", value_name = "ROW")]
+        rows: Vec<String>,
+        /// It duplicates this open row (its id): its words join that row as a detail line
+        #[arg(long, value_name = "ID", conflicts_with_all = ["rows", "to", "detail"])]
+        dup: Option<String>,
+        /// File it on this project's board instead (any profile)
+        #[arg(long, value_name = "PROJECT")]
+        project: Option<String>,
+        /// Aim the rows at this release (`vX.Y.Z`)
+        #[arg(long, value_name = "VERSION")]
+        to: Option<String>,
+        /// Another detail line under each row, after the `was:` line. Repeatable
+        #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
+        detail: Vec<String>,
+        /// The channel the line came in by (as `add --want`): each row gets `#requested`
+        #[arg(long, value_name = "CHANNEL", conflicts_with = "dup")]
+        want: Option<String>,
+        /// How the filing was decided, kept on its ingest event (`notes log` shows it)
+        #[arg(long, value_name = "WHY")]
+        why: Option<String>,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+}
+
+/// `notes ptask <name> inbox <verb>`: one line of the project's `## Inbox`. A query is words
+/// from the line, or with `ptask --exact` its whole line or whole words (as `inbox --json`
+/// prints `raw` and `text`).
+#[derive(Subcommand)]
+pub(crate) enum PtaskInboxCmd {
+    /// Add a line at the end of `## Inbox`, as a capture moved there would be
+    Add {
+        /// A detail line under it. Repeatable
+        #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
+        detail: Vec<String>,
+        #[arg(required = true, num_args = 1..)]
+        words: Vec<String>,
+    },
+    /// Print the first matching line and its detail lines
+    Show {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Replace the first matching line's words; its bullet, marker and detail lines stay
+    Edit {
+        /// The line's new words
+        #[arg(long, value_name = "WORDS")]
+        to: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Move the first matching line to the sheet's `## Dropped`, stamped with the why, the day
+    /// and who; the sweep rolls it into the version note once the Done window passes it
+    Drop {
+        /// Why it asks for no row: `vague`, `dup <id>`, `done`, `stale`, `not-work`,
+        /// `planned: <plan>`, or any words
+        #[arg(long, value_name = "WHY")]
+        why: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Put the first matching `## Dropped` line back in `## Inbox` where it was
+    Restore {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// List `## Dropped`, oldest first (TSV `day<TAB>by<TAB>why<TAB>text`)
+    Dropped {
+        /// One JSON array of `{line, text, why, day, by, details}` instead
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum KnowledgeCmd {
+    #[command(flatten)]
+    Read(knowledge_read::Cmd),
+    /// Write knowledge/SCHEMA.md, the article contract, from the built-in template, and
+    /// regenerate knowledge/README.md, the hub's front door
+    Init {
+        /// Overwrite an existing SCHEMA.md
+        #[arg(long)]
+        force: bool,
+    },
+    /// List the N articles most due for a whole-article review: pages over the size limit first (to split), then oldest `reviewed`
+    Due {
+        #[arg(short, default_value_t = 3)]
+        n: usize,
+    },
+    /// Validate and apply an ops batch (JSON) from the knowledge engine, then write its log
+    Apply {
+        /// The batch file: {"date", "sources": [..], "ops": [..]}
+        file: std::path::PathBuf,
+        /// Unix time the engine started; an update to a file modified after it is rejected
+        #[arg(long)]
+        started: Option<i64>,
+        /// Validate and print the log, write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// The day's gate JSON (`notes knowledge gate`): the log records every item's outcome
+        /// under `## Dispositions`, and its todo items go to the outbox
+        #[arg(long)]
+        gate: Option<std::path::PathBuf>,
+        /// The retired list (`knowledge-retired` TSV): an op that adds a line naming one as live is rejected
+        #[arg(long)]
+        retired: Option<std::path::PathBuf>,
+    },
+    /// Give each of a day's sources a kind and write what the model reads (stdin: one
+    /// `<file>[TAB<label>]` per line; prints the gate JSON)
+    Gate {
+        /// The day being compiled, YYYY-MM-DD
+        date: String,
+        /// Where the stripped and split copies go
+        #[arg(long)]
+        out: std::path::PathBuf,
+    },
+    /// List the days still to compile: from the first nightly log through yesterday, each with no log
+    Pending {
+        #[arg(long)]
+        json: bool,
+        /// The days before the first nightly log instead, from the oldest source file on
+        #[arg(long)]
+        backfill: bool,
+        /// The day the run counts from (default: today); the runner passes its own
+        #[arg(long)]
+        today: Option<chrono::NaiveDate>,
+    },
+    /// List the exported repo docs routed to a core or subject domain that the engine has not read
+    /// at their current content, never-read docs first then oldest export first, as absolute paths (the gate's source lines)
+    RepoPending {
+        /// At most this many (default: all)
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+    /// Where a day's sources went, or one source: `<YYYY-MM-DD>` or a vault path
+    Trace {
+        target: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Count drift from the schema and registry, per class (read-only)
+    Lint {
+        /// Print the counts and findings as JSON
+        #[arg(long)]
+        json: bool,
+        /// The retired list (`knowledge-retired` TSV): count lines that name one as live
+        #[arg(long)]
+        retired: Option<std::path::PathBuf>,
+    },
+    /// Move a page (or retire one merged into another) and rewrite every link to it in the vault
+    Mv {
+        /// The page, vault-relative (knowledge/software/x.md)
+        from: Option<String>,
+        /// Where it goes: under knowledge/ or _archive/
+        to: Option<String>,
+        /// TO already holds FROM's facts: delete FROM and point its links at TO
+        #[arg(long)]
+        merged: bool,
+        /// A batch, one `from<TAB>to[<TAB>merged]` per line, done in one walk of the vault
+        #[arg(long, conflicts_with_all = ["from", "to", "merged"])]
+        map: Option<std::path::PathBuf>,
+        /// Print what would change, write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// The domain registry, knowledge/domains.toml
+    Domain {
+        #[command(subcommand)]
+        sub: DomainCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum DomainCmd {
+    /// Register a domain: its entry, its index page, and the regenerated SCHEMA.md
+    Add {
+        /// core/<x>, subjects/<x>, projects/<lab project> or references
+        id: String,
+        /// One line: what belongs there
+        is: String,
+        /// Another name for the domain (repeatable)
+        #[arg(long = "alias")]
+        aliases: Vec<String>,
+        /// A doc this domain is a hub over (repeatable); a core page must link one
+        #[arg(long)]
+        canonical: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ZettelCmd {
+    /// Create a new permanent (zettel) note with a timestamp id
+    New {
+        /// Note title (free text)
+        #[arg(required = true, num_args = 1..)]
+        title: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum MeetingCmd {
+    /// Create a new meeting log with a timestamp id + agenda scaffolding
+    New {
+        /// Meeting title (free text)
+        #[arg(required = true, num_args = 1..)]
+        title: Vec<String>,
+    },
+}

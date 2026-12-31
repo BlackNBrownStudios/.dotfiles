@@ -147,7 +147,7 @@ EOF
 @test "judge: the prompt lists each capabilities.md key with its act, so a key means that act (ar-7495)" {
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
   printf '%s\n' '## The human'"'"'s' '| Key | Action | Why |' '|---|---|---|' '| `store-credential` | make a store upload key | store-console |' '## Other' '| `not-a-key` | x | y |' > "$SANDBOX/caps.md"
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
   c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", owner: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
   run judge "$(c a)"
   grep -qxF '## Human-only acts (capabilities.md)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
@@ -158,7 +158,7 @@ EOF
   run grep -B1 -xF '## Answer' "$NOTES_FIXTURE/prompt"
   assert_output $'\n## Answer'
   # NEGATIVE CONTROL: with no readable doc the prompt carries no acts block, and the rows still go
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
   run judge "$(c a)"
   run grep -c 'Human-only acts' "$NOTES_FIXTURE/prompt"
   assert_output 0
@@ -332,7 +332,7 @@ judge_n() {
   # latest_verdicts agrees: a held row reads failed, an expired one reads nothing, a re-judged one its new verdict
   assert_equal "$(latest_verdicts | jq -r '"\(.key)=\(.verdict)"' | paste -sd' ')" 'b=dispatch c=failed e=failed f=failed'
   # DISPATCH_FIX_TRIES=1 is the old rule: one failure holds
-  DISPATCH_FIX_TRIES=1
+  export DISPATCH_FIX_TRIES=1
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }' | paste -sd' ')" 'a b c e f'
 }
 
@@ -595,7 +595,7 @@ judge_n() {
   [ -n "$f" ] || fail "no chain item for P2"
   assert_equal "$(qfield "$f" plan) $(qfield "$f" phases) $(qfield "$f" from) $(qfield "$f" priority)" "$(realpath "$SANDBOX/pp.md") 2 auto:plan-row low"
   assert_equal "$PROMOTED" pp-p2
-  assert_equal "$(plan_rows "$SANDBOX/pp.md")" gm-7
+  assert_equal "$(agent-queue store plan-rows -- "$SANDBOX/pp.md")" gm-7
   grep -qF -- '- [/] plan pp' "$NOTES_FIXTURE/rows.game.agent" || fail "the plan row is not left started"
   # A row whose plan is gone is handed back with a failed verdict, never queued as one item for every phase.
   row game agent 'plan gone' '- [ ] plan gone: run its open phases <!-- id:gm-8 -->'
@@ -616,7 +616,7 @@ judge_n() {
   assert_failure
   assert_output --partial 'row un-started, recorded failed: every phase of'
   grep -qF -- '- [ ] plan one' "$NOTES_FIXTURE/rows.game.agent" || fail "an all-landed plan row was left started"
-  [ -z "$(plan_rows "$SANDBOX/one.md")" ] || fail "an all-landed plan got a rows: line"
+  [ -z "$(agent-queue store plan-rows -- "$SANDBOX/one.md")" ] || fail "an all-landed plan got a rows: line"
 }
 
 # lifecycle.md "Taking an epic on" (take_epic). NEGATIVE CONTROL: before ar-2977 the human's Start
@@ -667,7 +667,7 @@ judge_n() {
   printf '# ep\n\nepic: gm-20\n\n## Phases\n\n- [ ] P1 one\n' > "$PLAN_DIRS/wait.md"
   run epic_take repeat
   assert_failure
-  assert_output --partial 'waits on the human: its plan wait.md has no approval in the last 30 days'
+  assert_output --partial 'waits on the human: its plan wait.md has no approval on record'
   rm "$PLAN_DIRS/wait.md"
   approved_plan ep gone-session "- [x] one\n- [ ] two"
   sed -i 's/^# Plan$/# Plan\n\nepic: gm-20/' "$SANDBOX/ep.md"

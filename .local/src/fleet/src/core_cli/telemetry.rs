@@ -83,7 +83,7 @@ fn launch(attrs: &str, item: &str, project: &str) -> String {
     edit(attrs, &edits)
 }
 
-/// The project `dir` belongs to, as resolve_project_name gives it.
+/// The project `dir` belongs to, as `agent-core project for-path` gives it.
 fn project_of(dir: &str) -> String {
     let reg = project_map::cached();
     super::project::for_path(reg.as_deref(), dir)
@@ -141,7 +141,9 @@ pub fn sourced(home: &Path) -> Result<Sourced, String> {
     let mut cmd = Command::new("bash");
     cmd.args(["-c", &source_script()]).env("HOME", home);
     cmd.stdin(Stdio::null()).stderr(Stdio::inherit());
-    let out = crate::output(&mut cmd).ok().filter(|o| o.status.success());
+    let out = fleet_base::output(&mut cmd)
+        .ok()
+        .filter(|o| o.status.success());
     let out = out.map_or_else(Vec::new, |o| o.stdout);
     let mut fields = out.split(|b| *b == 0);
     let lan = match fields.next() {

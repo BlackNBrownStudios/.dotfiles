@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# .local/bin/gh (the wrapper) and .local/bin/gh-app: which calls leave on the App's token, which
+# gh (the wrapper, fleet/src/gh_wrap.rs) and gh-app (fleet/src/gh_app.rs): which calls leave on the App's token, which
 # stay on the human's, and what the call log records. A read routed wrong fails an agent's
 # command; a write routed to the App would post as the bot. The real gh, curl and the API are stubs.
 
@@ -51,7 +51,7 @@ SH
   unset GH_TOKEN GITHUB_TOKEN GH_REPO GH_WRAPPED AGENT_QUEUE_ITEM GH_BUDGET_RESERVE
   export GH_RETRY_BASE_S=0 # a retry's backoff is a real sleep; the tests check the count, not the wait
   # The reserve programs the tests name, so a suite run under a real one (a night lane) still sees its waits.
-  export GH_RESERVE_CALLERS="gate-line.py ci-gate.sh agent-land"
+  export GH_RESERVE_CALLERS="gh-run-wait night.sh agent-land"
   cd "$BATS_TEST_TMPDIR"
 }
 
@@ -196,8 +196,8 @@ bucket() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f2; }
   # what is tested, not a missing grep.
   local t tools="$BATS_TEST_TMPDIR/tools"
   mkdir -p "$tools"
-  for t in readlink head grep id cut getent; do ln -s "$(command -v "$t")" "$tools/$t"; done
-  PATH="$BATS_TEST_TMPDIR/wrap:$tools" run -127 "$BASH" "$BATS_TEST_TMPDIR/wrap/gh" --version
+  for t in id getent; do ln -s "$(command -v "$t")" "$tools/$t"; done
+  PATH="$BATS_TEST_TMPDIR/wrap:$tools" run -127 "$BATS_TEST_TMPDIR/wrap/gh" --version
   assert_output --partial 'no gh on PATH besides this wrapper'
   # A second copy of the wrapper (a worktree's .local/bin ahead of ~/.local/bin) is skipped too, so neither
   # execs the other forever (ar-4949); `timeout` turns that loop into a failure here.
@@ -209,7 +209,7 @@ bucket() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f2; }
   assert_success
   assert_equal "$(tail -n 1 "$BATS_TEST_TMPDIR/real.log")" 'tok-acme|run view 6 -R acme/x'
   # NEGATIVE CONTROL: the two copies with no real gh after them find none rather than running each other
-  PATH="$BATS_TEST_TMPDIR/copy:$BATS_TEST_TMPDIR/wrap:$tools" run -127 "$to" 10 "$BASH" "$BATS_TEST_TMPDIR/copy/gh" --version
+  PATH="$BATS_TEST_TMPDIR/copy:$BATS_TEST_TMPDIR/wrap:$tools" run -127 "$to" 10 "$BATS_TEST_TMPDIR/copy/gh" --version
   assert_output --partial 'no gh on PATH besides this wrapper'
   # An older copy, already past its own check, hands GH_REAL this one with GH_WRAPPED set: refused, not exec'd
   GH_WRAPPED=1 GH_REAL="$BATS_TEST_TMPDIR/copy/gh" run -127 "$to" 10 "$WRAP" --version
@@ -218,8 +218,13 @@ bucket() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f2; }
   GH_WRAPPED=1 GH_REAL="$BATS_TEST_TMPDIR/real/gh" run "$to" 10 "$WRAP" run view 7 -R acme/x
   assert_success
   assert_equal "$(tail -n 1 "$BATS_TEST_TMPDIR/real.log")" 'none|run view 7 -R acme/x'
-  # The copy check reads line 2's opening, which every copy shares: a rewrite of it here breaks the check.
-  assert_equal "$(sed -n 2p "$WRAP" | cut -c1-22)" "# gh - the fleet's gh:"
+  # A bash copy from before the port (line 2 opens "# gh - the fleet's gh:") is a wrapper too, never the real gh
+  mkdir -p "$BATS_TEST_TMPDIR/old"
+  printf '#!/usr/bin/env bash\n# gh - the fleet'"'"'s gh: a copy from before the port\nexit 9\n' >"$BATS_TEST_TMPDIR/old/gh"
+  chmod +x "$BATS_TEST_TMPDIR/old/gh"
+  PATH="$BATS_TEST_TMPDIR/old:$BATS_TEST_TMPDIR/real:$PATH" run "$to" 10 "$WRAP" run view 8 -R acme/x
+  assert_success
+  assert_equal "$(tail -n 1 "$BATS_TEST_TMPDIR/real.log")" 'tok-acme|run view 8 -R acme/x'
 }
 
 # gh-app against a stub curl: the JWT is signed with a throwaway key, and the stub answers by URL.
@@ -326,8 +331,8 @@ gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || t
   assert_output --partial 'ci-cost.py waits for the reset'
   assert_equal "$(gh_calls)" 0
   assert_equal "$(bucket)" user:deferred
-  # NEGATIVE CONTROL: the same read from a gate spends the reserve
-  run as_caller gate-line.py run download 5 -R other/x --pattern 'phase-times-*'
+  # NEGATIVE CONTROL: the same read from a reserve caller spends it
+  run as_caller gh-run-wait run download 5 -R other/x --pattern 'phase-times-*'
   assert_success
   assert_equal "$(gh_calls)" 1
 }
@@ -351,13 +356,13 @@ gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || t
 @test "budget: a reserve program anywhere above the read counts, through timeout, bash -c and bash -o" {
   echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
   printf '#!/usr/bin/env bash\ntimeout 10 bash -c '\''"$0" run view 5 -R other/x --json status; :'\'' "%s"\n' "$WRAP" \
-    > "$BATS_TEST_TMPDIR/ci-gate.sh"
-  run bash -o pipefail "$BATS_TEST_TMPDIR/ci-gate.sh" </dev/null
+    > "$BATS_TEST_TMPDIR/night.sh"
+  run bash -o pipefail "$BATS_TEST_TMPDIR/night.sh" </dev/null
   assert_success
   assert_equal "$(gh_calls)" 1
   assert_equal "$(bucket)" user
   # NEGATIVE CONTROL: the same chain under a script no list names waits
-  cp "$BATS_TEST_TMPDIR/ci-gate.sh" "$BATS_TEST_TMPDIR/ci-cost.sh"
+  cp "$BATS_TEST_TMPDIR/night.sh" "$BATS_TEST_TMPDIR/ci-cost.sh"
   run bash -o pipefail "$BATS_TEST_TMPDIR/ci-cost.sh" </dev/null
   assert_equal "$(gh_calls)" 1
   assert_equal "$(bucket)" user:deferred
@@ -433,7 +438,7 @@ parent() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f4; }
   assert_success
   run as_caller schedules-sync api -H 'Accept: application/json' rate_limit
   assert_success
-  run as_caller gate-line.py run view 5 -R other/x --json status
+  run as_caller gh-run-wait run view 5 -R other/x --json status
   assert_success
   run as_caller agent-land pr checks 5 -R other/x
   assert_success
@@ -579,10 +584,11 @@ calls() { grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || true;
 }
 
 # ar-6683: split gate's `gh search prs` failed 20 agent-land runs on a spent GraphQL budget (2026-11-27).
-# sleep is a stub that logs its seconds, so each wait is checked without being slept.
+# sleep is a stub (GH_SLEEP) that logs its seconds, so each wait is checked without being slept.
 rate_setup() {
   printf '#!/usr/bin/env bash\necho "$1" >> "$BATS_TEST_TMPDIR/slept"\n' > "$STUB/sleep"
   chmod +x "$STUB/sleep"
+  export GH_SLEEP="$STUB/sleep"
   export GH_RATE_JITTER_S=0
 }
 slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
@@ -924,4 +930,31 @@ SH
   run "$WRAP" run view 7 -R other/x --json status
   assert_success
   assert_equal "$(tail -n 1 "$BATS_TEST_TMPDIR/cache-dirs")" "$XDG_CACHE_HOME"
+}
+
+# A caller's timeout signals the wrapper's whole group mid-download; the bash wrapper's EXIT trap removed the
+# cache then, and nothing sweeps gh-cache.* later. The stub says its group on a fifo once the entry is written,
+# then blocks until the signal ends it.
+@test "a run log read killed mid-download by its caller's timeout still removes its private gh cache" {
+  mkfifo "$BATS_TEST_TMPDIR/ready"
+  cat > "$STUB/slow-gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in 'api rate_limit'*) exit 0 ;; esac
+mkdir -p "$XDG_CACHE_HOME/gh" && echo zip > "$XDG_CACHE_HOME/gh/run-log-7-1.zip"
+ps -o pgid= $$ | tr -d ' ' > "$BATS_TEST_TMPDIR/ready"
+exec sleep 300
+SH
+  chmod +x "$STUB/slow-gh"
+  export GH_REAL="$STUB/slow-gh" TMPDIR="$BATS_TEST_TMPDIR/tmp"
+  mkdir -p "$TMPDIR"
+  local sig pg rc
+  for sig in TERM HUP; do # INT: bash starts a background job with it ignored, so the stub would not die
+    setsid "$WRAP" run view 7 -R other/x --log > /dev/null &
+    read -r pg < "$BATS_TEST_TMPDIR/ready"
+    assert_equal "$(ls "$TMPDIR" | wc -l)" 1
+    kill -"$sig" -- "-$pg"
+    rc=0; wait "$!" || rc=$?
+    assert_equal "$rc" "$((128 + $(kill -l "$sig")))"
+    assert_equal "$(ls "$TMPDIR" | wc -l)" 0
+  done
 }

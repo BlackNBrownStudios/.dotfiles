@@ -15,10 +15,10 @@ use super::parked::fix_tries;
 use super::reapclose::{note_add, reap_move};
 use super::sys::{self, forge_pr, logline};
 use crate::ask::sys::{run, Opt};
-use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts};
 use agent_core::merge_proof::{env_branch, merge_proof_ref};
+use fleet_base::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("branch-pr", &[], 0, |c| match branch_pr(&item(c)?) {
@@ -55,7 +55,7 @@ pub(crate) const OPS: &Ops = &[
 
 /// The item's pushed branch (`branch: <name>@<sha>`, push_item) split at its last `@`, None unless both
 /// halves are there.
-fn pushed(it: &Value) -> Option<(String, String)> {
+pub(super) fn pushed(it: &Value) -> Option<(String, String)> {
     let br = key_text(it, "branch");
     let (name, sha) = br.rsplit_once('@')?;
     (!name.is_empty() && !sha.is_empty()).then(|| (name.to_string(), sha.to_string()))
@@ -271,9 +271,9 @@ fn announce(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::calls::Script;
-    use crate::test_util::sub::git as sh_git;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::sub::git as sh_git;
+    use fleet_base::test_util::Scratch;
 
     fn it(text: &str) -> Value {
         json::parse(text).expect("item json")

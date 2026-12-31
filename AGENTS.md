@@ -20,7 +20,7 @@ Rules for this repo only, read by every CLI (Claude through `CLAUDE.md`; Codex, 
 
 ## Tests: CI is the gate
 
-- An agent session never runs a test suite on the workstation: the PR's CI run is the test run, the merge queue runs the full suite, and `kblab land merge` waits for it. One named test file and `tests/lint.sh --changed` may run here to iterate (the `shell-test-harness` skill). Why: agent bats runs held the workstation at load 40 and held dispatch (2026-11-23, ar-4846).
+- An agent session never runs a test suite or compiles Rust on the workstation (`cargo` build, check, clippy, test, run; `cargo fmt` is fine; `remote-build-guard.py` denies the rest): the PR's CI run is the test run, the merge queue runs the full suite, and `kblab land merge` waits for it. One named test file and `tests/lint.sh --changed` may run here to iterate (the `shell-test-harness` skill). Why: agent bats runs held the workstation at load 40 and held dispatch (2026-11-23, ar-4846).
 
 ## Hard limits on budgets
 

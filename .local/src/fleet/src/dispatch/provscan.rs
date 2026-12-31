@@ -18,10 +18,10 @@ use super::ladder::{harness_map, launcher_of};
 use super::op::Ops;
 use super::runend::{end_paths, item_end, ITEM_END_FLAGS};
 use super::sys;
-use crate::call::Call;
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_PROVIDER_HOLD_MIN;
-use crate::json::{self, put_key as put, Value};
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::json::{self, put_key as put, Value};
 
 /// jq's `.key // alt` as text: a missing, null or false field reads `alt`; anything else its text.
 fn or_text(it: &Value, key: &str, alt: &str) -> String {
@@ -248,7 +248,12 @@ fn mtime(path: &str) -> Option<i64> {
 fn scan_op(c: &Call) -> Result<i32, String> {
     let file = c.word(0, "the ledger path")?;
     let paths = end_paths(c)?;
-    let me = c.flag("--me").unwrap_or("").to_string();
+    scan_ledger(file, &paths, c.flag("--me").unwrap_or(""))
+}
+
+/// lib/pass.sh:645 `provider_hold_scan`'s work, the op's and a pass's (pass.rs): scan the runs of the last hold
+/// window into the ledger at `file`, by the end records `paths` names, `me` this machine.
+pub(crate) fn scan_ledger(file: &str, paths: &sys::EndPaths, me: &str) -> Result<i32, String> {
     let map = harness_map(&paths.harnesses);
     let Some(win) = window(&map) else {
         return Ok(0);
@@ -260,17 +265,15 @@ fn scan_op(c: &Call) -> Result<i32, String> {
         .filter_map(|it| scanned(&map, it))
         .collect();
     let ledger = std::fs::read_to_string(file).unwrap_or_default();
-    let end = |it: &Value| item_end(it, &paths, &me);
+    let end = |it: &Value| item_end(it, paths, me);
     let out = scan(&ledger, &map, &items, now, (win, &mtime, &end));
     for line in &out.said {
         sys::logline(line);
     }
-    let tmp = format!("{file}.tmp");
-    std::path::Path::new(file)
-        .parent()
+    let at = std::path::Path::new(file);
+    at.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&tmp, &out.ledger))
-        .and_then(|()| std::fs::rename(&tmp, file))
+        .and_then(|()| agent_core::files::replace(at, &out.ledger))
         .map_err(|e| format!("provider-hold-scan: {file}: {e}"))?;
     Ok(0)
 }
@@ -496,7 +499,7 @@ mod tests {
 
     #[test]
     fn a_file_s_mtime_is_its_epoch_and_a_missing_file_has_none() {
-        let s = crate::test_util::Scratch::new("provscan-mtime");
+        let s = fleet_base::test_util::Scratch::new("provscan-mtime");
         let f = s.0.join("item.json");
         std::fs::write(&f, "{}").unwrap();
         let t = mtime(f.to_str().unwrap()).unwrap();

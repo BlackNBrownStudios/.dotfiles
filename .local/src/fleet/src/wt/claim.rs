@@ -131,7 +131,7 @@ fn open_prs(key: &str, head: &str, branch: &str, up: &str) -> Result<Option<Vec<
     c.args(["prs", key, "--state", "open", "--stale-ok"])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let out = crate::output(&mut c).map_err(|_| ())?;
+    let out = fleet_base::output(&mut c).map_err(|_| ())?;
     match out.status.code() {
         Some(0) => {}
         Some(3) => return Ok(None),
@@ -142,12 +142,12 @@ fn open_prs(key: &str, head: &str, branch: &str, up: &str) -> Result<Option<Vec<
     if text.trim().is_empty() {
         return Ok(Some(Vec::new()));
     }
-    let rows = crate::json::parse(&text).ok_or(())?;
+    let rows = fleet_base::json::parse(&text).ok_or(())?;
     Ok(Some(select_open(&rows, head, branch, up)))
 }
 
-fn select_open(rows: &crate::json::Value, head: &str, branch: &str, up: &str) -> Vec<OpenPr> {
-    let s = |r: &crate::json::Value, k: &str| {
+fn select_open(rows: &fleet_base::json::Value, head: &str, branch: &str, up: &str) -> Vec<OpenPr> {
+    let s = |r: &fleet_base::json::Value, k: &str| {
         r.get(k)
             .and_then(|v| v.as_str())
             .unwrap_or_default()
@@ -171,7 +171,7 @@ fn select_open(rows: &crate::json::Value, head: &str, branch: &str, up: &str) ->
                         .collect()
                 })
                 .unwrap_or_default();
-            Some((crate::json::num(n), named))
+            Some((fleet_base::json::num(n), named))
         })
         .collect()
 }
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn open_prs_match_by_head_branch_or_upstream() {
-        let rows = crate::json::parse(
+        let rows = fleet_base::json::parse(
             r#"[{"number":1,"state":"OPEN","head_sha":"h","branch":"x"},
                 {"number":2,"state":"OPEN","head_sha":"z","branch":"b","items":["s"]},
                 {"number":3,"state":"OPEN","head_sha":"z","branch":"u"},
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn running_items_keep_this_hosts_and_hostless_ones() {
-        let tmp = crate::test_util::Scratch::new("wt-claim");
+        let tmp = fleet_base::test_util::Scratch::new("wt-claim");
         let d = tmp.0.as_path();
         let w = |n: &str, t: &str| std::fs::write(d.join(n), t).unwrap();
         w("a.md", "slug: a\nhost: me \nsession: lab:repo-agent-1\r\npr: o/r#1\nopen_pr: o/r#2\n---\nsession: body\n");

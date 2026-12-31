@@ -384,7 +384,7 @@ mod tests {
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"
         );
-        let boards_part = &g["intake"]["page"][0]["parts"][1];
+        let boards_part = &g["intake"]["page"][0]["parts"][0];
         let boards = &boards_part["rows"];
         assert_eq!(boards.as_array().map(Vec::len), Some(1));
         assert_eq!(boards[0]["cells"][0]["v"], "personal/home-config");
@@ -420,7 +420,6 @@ mod tests {
             groups: vec![
                 group("capacity", "Capacity", "fleet", &["pace.A"]),
                 group("hooks", "Hooks", "fleet", &["hook.B", "hook.C"]),
-                group("queue", "Queue", "intake", &["queue.E"]),
                 group("dispatch", "Dispatch", "dispatch", &["dispatch.F"]),
             ],
             ..Page::default()
@@ -441,11 +440,7 @@ mod tests {
             .iter()
             .map(|g| g["id"].as_str().unwrap())
             .collect();
-        assert_eq!(
-            ids,
-            ["queue", "dispatch"],
-            "only Flow's sections stay groups"
-        );
+        assert_eq!(ids, ["dispatch"], "only Flow's section stays a group");
         assert!(v.get("projects").is_none());
         assert!(v.get("tally").is_some());
     }

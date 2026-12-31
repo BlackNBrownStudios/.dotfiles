@@ -57,7 +57,7 @@ fn process_month(p: &Profile, log: &Logger, year: i32, month: u32, dry_run: bool
     // Build/append monthly summary (dedup by ### date).
     let monthly_dir = p.monthly.join(format!("{year:04}"));
     let monthly_path = monthly_dir.join(format!("{month_str}.md"));
-    let existing = fs::read_to_string(&monthly_path).unwrap_or_default();
+    let existing = crate::md::read_or_empty(&monthly_path)?; // unreadable: no day added twice
 
     let mut appended = 0usize;
     let mut buf = String::new();
@@ -119,6 +119,10 @@ fn process_month(p: &Profile, log: &Logger, year: i32, month: u32, dry_run: bool
 /// Move a daily note into the archive without overwriting an archived copy of the same
 /// date: an identical twin is dropped, a different one is kept beside it as
 /// `<date>.stray.md` (then `.stray2.md`, ...). Falls back to copy+remove across filesystems.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: a note file into its archive"
+)]
 fn move_file(src: &Path, dest: &Path) -> Result<()> {
     let dest = free_dest(src, dest)?;
     let Some(dest) = dest else {
@@ -233,6 +237,28 @@ mod tests {
             fs::read_to_string(d.join("a/2026-06-24.stray2.md")).unwrap(),
             "another"
         );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// One byte that is not UTF-8 in the month's archive stops the month: read as empty, every
+    /// day already in it would be appended a second time.
+    #[test]
+    fn a_bad_byte_in_the_monthly_archive_stops_and_adds_nothing() {
+        let d = std::env::temp_dir().join(format!("notes-archive-bad-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let p = crate::config::test_profile(d.to_str().unwrap());
+        fs::create_dir_all(&p.daily).unwrap();
+        let note = p.daily.join("2026-05-04.md");
+        fs::write(&note, "# 2026-05-04\n\n## Notes\nwrote it\n").unwrap();
+        let monthly = p.monthly.join("2026/2026-05.md");
+        fs::create_dir_all(monthly.parent().unwrap()).unwrap();
+        let bad = b"### 2026-05-04\n\ncaf\xe9\n".to_vec();
+        fs::write(&monthly, &bad).unwrap();
+        let log = Logger::new(d.join("log"), false);
+        let err = process_month(&p, &log, 2026, 5, false).unwrap_err();
+        assert!(format!("{err:#}").contains("2026-05.md"), "{err:#}");
+        assert_eq!(fs::read(&monthly).unwrap(), bad, "the archive is as it was");
+        assert!(note.exists(), "the day stays put");
         let _ = fs::remove_dir_all(&d);
     }
 

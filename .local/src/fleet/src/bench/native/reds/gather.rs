@@ -7,9 +7,9 @@ use super::super::io::{self, Cache};
 use super::super::{conf, reads};
 use super::{hold, live};
 use crate::bench::{board, reds, routes, watch};
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::triage_files::{fresh, SPENT_STALE_MIN};
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -19,7 +19,7 @@ pub fn queue_items(cache: &Cache, now: i64) -> Result<Vec<Value>, String> {
     let mut argv = io::words(&conf::get("TRIAGE_ITEMS_CMD"));
     argv.extend([
         "--since".into(),
-        crate::clock::local_day(now - days * 86400),
+        fleet_base::clock::local_day(now - days * 86400),
     ]);
     match cache.read(&argv) {
         (0, text) => board::values_in(&text, "the queue"),
@@ -44,7 +44,7 @@ fn parse_titles(titles: &[String]) -> Result<String, ()> {
 /// keeps for the cap: a fix that merged before the owner retook the covers is the owner's, one that
 /// merged after still counts (ar-9156).
 fn quarantined(now: i64) -> Vec<String> {
-    let Some(dir) = live::quarantine_dir() else {
+    let Some(dir) = crate::bench::watch::quarantine_dir() else {
         return Vec::new();
     };
     let state = super::set("TRIAGE_WATCH_STATE");
@@ -316,7 +316,7 @@ fn done_items(cache: &Cache, now: i64, days: i64) -> Option<String> {
     let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
     argv.extend([
         "--since".into(),
-        crate::clock::local_day(now - days * 86400),
+        fleet_base::clock::local_day(now - days * 86400),
     ]);
     match cache.read(&argv) {
         (0, text) => Some(text),

@@ -4,13 +4,14 @@
 //! a shell's or a test's value is the one read):
 //! load-why < record          why the load holds a start, or nothing
 //! machine-why < record       fleet-assess's hold and load-why's, `; `-joined, or nothing
+//! (`fleet-dispatch cpu-read`, a verb, not an op: the probe asks each machine for its busy cores and 15-min load)
 
 use super::op::{text_out, Ops};
 use super::pace::{cpu_jiffies, num, over_pace, started_epochs};
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, Call};
-use crate::clock;
-use crate::json;
+use fleet_base::call::{need, Call};
+use fleet_base::clock;
+use fleet_base::json;
 
 /// The CPU busy reads only samples this old, in seconds. Under the low end one frame swings (a 2 s
 /// top frame read 17-41% within one busy hour, ar-975); past the high end it is no longer now.
@@ -62,6 +63,55 @@ fn cpu_busy(samples: &str, jiffies: &str, now: i64, cores: f64) -> Option<(Strin
     })
 }
 
+/// Whether the busy cores, not the 1-min load, are the load judged: they are the lower reading and the
+/// 15-min load, when read, is within `limit15`. One rule for this machine's hold and for the room a
+/// probe reads of every machine (place.rs), so a start is refused on neither's blocked threads alone.
+pub(super) fn busy_is_judged(load1: f64, busy: f64, load15: Option<f64>, limit15: f64) -> bool {
+    load15.is_some_and(|l| l <= limit15) && busy < load1
+}
+
+/// A probed machine's judged load, as `Reading::load` reads this one's: `busy` when it is judged
+/// (busy_is_judged), else `load1`. Unread busy or 15-min load judge the 1-min load.
+pub(super) fn judged_load(load1: &str, busy: &str, load15: &str, limit15: f64) -> String {
+    let read = |s: &str| s.parse::<f64>().ok();
+    match read(busy) {
+        Some(b) if busy_is_judged(num(load1), b, read(load15), limit15) => busy.to_string(),
+        _ => load1.to_string(),
+    }
+}
+
+/// `<cores busy> <15-min load>` of this machine, `-` for one unread, for a probe's ask
+/// (probe.rs), which reads them over ssh where no pass's samples are at hand. The cores are the CPUs
+/// this process may run on, the set the samples (record.rs) are taken over.
+fn cpu_read() -> String {
+    let path = |name: &str, rel: &str| {
+        agent_core::paths::env_path(name).unwrap_or_else(|| agent_core::session::home().join(rel))
+    };
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    let set = cpu_set(&crate::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
+    let cores = super::hosts::cpuset_count(&set).map_or(1.0, |n| n as f64);
+    let stat = crate::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
+    let samples = read(path(
+        "DISPATCH_CPU_SAMPLES",
+        ".cache/fleet-dispatch/cpu-samples",
+    ));
+    let busy = cpu_jiffies(&read(stat.into()), &set)
+        .and_then(|j| cpu_busy(&samples, &j, clock::now(), cores))
+        .map_or("-".to_string(), |(b, _)| b);
+    let load15 = read("/proc/loadavg".into())
+        .split_whitespace()
+        .nth(2)
+        .unwrap_or("-")
+        .to_string();
+    format!("{busy} {load15}")
+}
+
+/// `fleet-dispatch cpu-read`, which the dispatching machine's probe asks each machine for (probe.rs).
+pub fn cpu_read_verb(_: &[String]) -> i32 {
+    println!("{}", cpu_read());
+    0
+}
+
 /// The readings the pace judges: the 1-min and 15-min load averages, and the cores busy now with the
 /// age of the sample they were read against.
 pub(super) struct Reading {
@@ -84,12 +134,14 @@ impl Reading {
     /// threads therefore holds this machine, where NodeLoadHigh reports it too, and the workers take the
     /// items. fleet-assess's HOLD still judges load average alone.
     fn busy_judged(&self) -> Option<&(String, i64)> {
-        let load1 = self.load1.as_deref().map_or(0.0, num);
-        let spike = self
-            .load15
-            .as_deref()
-            .is_some_and(|l| num(l) <= self.limit15);
-        self.busy.as_ref().filter(|(b, _)| spike && num(b) < load1)
+        let busy = self.busy.as_ref()?;
+        busy_is_judged(
+            self.load1.as_deref().map_or(0.0, num),
+            num(&busy.0),
+            self.load15.as_deref().map(num),
+            self.limit15,
+        )
+        .then_some(busy)
     }
 
     pub(super) fn load(&self) -> &str {
@@ -165,14 +217,6 @@ fn pending(epochs: &[i64], now: i64, win: i64, decay: Option<i64>, fresh: i64) -
     (n + fresh, sum + fresh as f64)
 }
 
-/// The value of `key` in one block of `systemctl show`, empty when the block has none.
-pub(super) fn show_field<'a>(block: &'a str, key: &str) -> &'a str {
-    block
-        .lines()
-        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-        .unwrap_or_default()
-}
-
 /// The start epochs of the headless land units (lib/adopt.sh dispatch_land's `fleet-land-*`) in
 /// `show` (`systemctl --user show 'fleet-land-*' -p Id,ActiveState,ActiveEnterTimestamp
 /// --timestamp=unix`, blank-line-separated blocks): a unit active or still activating counts at its
@@ -182,18 +226,13 @@ pub(super) fn show_field<'a>(block: &'a str, key: &str) -> &'a str {
 fn land_starts(show: &str, own: &[(String, i64)], now: i64) -> Vec<i64> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
-    for block in show.split("\n\n") {
-        let get = |k: &str| show_field(block, k);
-        let (id, st) = (get("Id"), get("ActiveState"));
+    for p in fleet_base::systemd::show(show) {
+        let (id, st) = (p.get("Id"), p.get("ActiveState"));
         if id.is_empty() || !matches!(st, "active" | "activating") {
             continue;
         }
         let mine = own.iter().find(|(u, _)| u == id).map(|(_, e)| *e);
-        let at = get("ActiveEnterTimestamp")
-            .trim_start_matches('@')
-            .parse()
-            .ok();
-        out.push(at.or(mine).unwrap_or(now));
+        out.push(p.epoch("ActiveEnterTimestamp").or(mine).unwrap_or(now));
         seen.push(id.to_string());
     }
     out.extend(
@@ -265,7 +304,7 @@ pub(super) fn pending_load(
 
 /// Why the load holds a start, or nothing. Every start reads it: no floor goes past it (plan
 /// floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start).
-fn load_why(c: &Call, record: Option<&str>) -> Result<Option<String>, String> {
+pub(super) fn load_why(c: &Call, record: Option<&str>) -> Result<Option<String>, String> {
     let r = reading(c)?;
     let (cores, max) = (need(c, "--cores")?, need(c, "--max")?);
     let settle = need(c, "--settle-min")?;
@@ -378,6 +417,17 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probed_load_is_the_cores_busy_when_they_are_the_lower_reading_in_a_spike() {
+        // 2026-12-30: load 23.35 on 20 cores with 32% busy; the pace allows 1.2 * 20 = 24 of load 15.
+        assert_eq!(judged_load("23.35", "6.4", "5.0", 24.0), "6.4");
+        // NEGATIVE CONTROL: busy over the load, a 15-min load over the pace, or no reading.
+        assert_eq!(judged_load("3.0", "6.4", "5.0", 24.0), "3.0");
+        assert_eq!(judged_load("23.35", "6.4", "30.0", 24.0), "23.35");
+        assert_eq!(judged_load("23.35", "-", "5.0", 24.0), "23.35");
+        assert_eq!(judged_load("23.35", "6.4", "-", 24.0), "23.35");
+    }
 
     #[test]
     fn the_cpu_busy_reads_the_newest_sample_of_its_own_set_inside_the_span() {

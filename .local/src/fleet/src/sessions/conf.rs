@@ -6,10 +6,10 @@
 use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
 use crate::defaults::{whole, Defaults};
-use crate::json::{self, Value};
 use crate::shepherd::marks::Ledger;
 use crate::{env_set, which};
 use agent_core::store;
+use fleet_base::json::{self, Value};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -77,7 +77,7 @@ pub struct Conf {
     pub local: PathBuf,
     /// The state document (agent_core::vocab).
     pub state: PathBuf,
-    /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are marks.rs's: `labels/<sid>`
+    /// The shepherd's ledger ($FLEET_SHEPHERD_DIR, else the shepherd store). Its files are marks.rs's: `labels/<sid>`
     /// (one label a line), `.closed/<sid>` (the close claim) and `nudges.jsonl` (every claim taken).
     pub ledger: LedgerPaths,
     /// The bucket order, a space between.
@@ -114,14 +114,8 @@ pub struct Conf {
     hung: String,
     ended: String,
     shared_own: String,
-    gate_workflows: String,
-    gate_steps: String,
-    train_branch: String,
-    queue_label: String,
-    slot_label: String,
     partial: String,
     deploy_probes: String,
-    drivers: String,
     logs: String,
     kinds: String,
     asks: String,
@@ -144,7 +138,7 @@ impl Conf {
     }
 
     fn read() -> Result<Conf, String> {
-        let local = crate::front::local()?;
+        let local = fleet_base::checkout::local()?;
         let bin = |name: &str| text(local.join("bin").join(name));
         Ok(Conf {
             state: agent_core::vocab::fleet_state_file(),
@@ -169,23 +163,17 @@ impl Conf {
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
             main_cache: ENV.value("MAIN_CACHE"),
             worktrees: crate::checkout_work::worktrees(),
-            panel_secs: ENV.value("_FH_PANEL_SECS"),
+            panel_secs: crate::hosts::panel_secs(),
             map: ENV.value("SO_PROJECT_MAP"),
-            gated_re: ENV.value("BOARD_GATED_RE"),
+            gated_re: crate::planlinks::BOARD_GATED_RE.into(),
             edit_re: agent_core::transcript::edit_tools_re(),
             time_use: ENV.value("FLEET_TIME_USE_CONF"),
             queue_gates: ENV.value("FLEET_QUEUE_GATES"),
             hung: ENV.value("HUNG_REASON"),
             ended: ENV.value("ENDED_REASON"),
             shared_own: ENV.switch("FLEET_SHARED_RED_OWN"),
-            gate_workflows: ENV.value("FLEET_GATE_WORKFLOWS"),
-            gate_steps: ENV.switch("FLEET_GATE_LINE_STEPS"),
-            train_branch: ENV.switch("FLEET_TRAIN_BRANCH"),
-            queue_label: ENV.switch("FLEET_QUEUE_LABEL"),
-            slot_label: ENV.switch("FLEET_SLOT_LABEL"),
             partial: ENV.value("FLEET_PARTIAL_RUNS"),
             deploy_probes: ENV.switch("FLEET_DEPLOY_PROBES"),
-            drivers: train_drivers(),
             logs: ENV.value("FLEET_GATE_LOGS"),
             kinds: ENV.value("DISPATCH_KINDS"),
             asks: text(agent_core::asks::root()),
@@ -217,11 +205,6 @@ impl Conf {
             shard,
             sync: &self.sync,
             close_self,
-            gate_workflows: &self.gate_workflows,
-            gate_steps: &self.gate_steps,
-            train_branch: &self.train_branch,
-            slot_label: &self.slot_label,
-            queue_label: &self.queue_label,
             map: &self.map,
             worktrees: &self.worktrees,
             gated_re: &self.gated_re,
@@ -282,7 +265,6 @@ impl Conf {
             asks: &self.asks,
             plans: &self.plans,
             edit_re: &self.edit_re,
-            drivers: &self.drivers,
             logs: &self.logs,
             assess: &self.assess,
             panel: &self.panel,
@@ -345,20 +327,8 @@ impl Conf {
     }
 }
 
-/// Where train.py land records its lander's pid, driver-<sha1 of the clone's origin URL, 10 chars>-<train
-/// number> (unity-core-playground train.py drive, under gate-line.py's CACHE_DIR). A train wait is the
-/// session's only while something lands the train (landing.rs train_lapse): its own gate, the train's own CI,
-/// or that live lander. Train #3222 sat green with no lander 02:21Z-04:47Z on 2026-11-24 while every member's
-/// gate-and-land had exited, and agent-8 (#3214) read WORKING idle 120m (ar-5089).
-fn train_drivers() -> String {
-    env_set("FLEET_TRAIN_DRIVERS")
-        .or_else(|| env_set("GATE_LINE_CACHE"))
-        .unwrap_or_else(|| text(agent_core::session::home().join(".cache/gate-line")))
-}
-
 fn browser_root() -> String {
-    env_set("AGENT_BROWSER_ROOT")
-        .or_else(|| env_set("PLAYWRIGHT_BROWSERS_PATH"))
+    env_set("PLAYWRIGHT_BROWSERS_PATH")
         .unwrap_or_else(|| text(agent_core::session::home().join(".cache/ms-playwright")))
 }
 
@@ -388,7 +358,6 @@ mod tests {
     fn a_default_a_shared_lib_sets_too_is_that_libs() {
         const MAIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/main-state.sh");
         const HOSTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/fleet-hosts.sh");
-        const PHASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/plan-phases.sh");
         const PANEL: &str = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../lib/fleet-worker-panel.sh"
@@ -397,8 +366,6 @@ mod tests {
         for (lib, key, line) in [
             (MAIN, "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
             (MAIN, "MAIN_STALE_HOURS", ": \"${MAIN_STALE_HOURS:={}}\""),
-            (HOSTS, "_FH_PANEL_SECS", "_FH_PANEL_SECS={}"),
-            (PHASES, "BOARD_GATED_RE", "BOARD_GATED_RE='{}'"),
             (PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\""),
         ] {
             let text = std::fs::read_to_string(lib).unwrap();
@@ -406,6 +373,15 @@ mod tests {
             let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
             assert!(text.lines().any(|l| l == want), "{lib} has no line {want}");
         }
+        let want = format!(
+            "_FH_PANEL_SECS={}",
+            crate::hosts::default_of("_FH_PANEL_SECS").unwrap()
+        );
+        let text = std::fs::read_to_string(HOSTS).unwrap();
+        assert!(
+            text.lines().any(|l| l == want),
+            "{HOSTS} has no line {want}"
+        );
     }
 
     #[test]

@@ -1,13 +1,13 @@
 //! The views over the state document `tick` writes (driver/write.rs): `explain`, the
 //! close view, the bare list, the lease holder's row a worker's `close --self` reads, and the
-//! document a worker is pushed. Each reads the document once through crate::json, whose key
+//! document a worker is pushed. Each reads the document once through fleet_base::json, whose key
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
 //! exit code; verbs.rs prints it. The close verdict on each row is close.rs.
 
-use crate::clock;
 use crate::columns::aligned;
-use crate::json::{self, Value};
 use crate::shepherd::marks::names;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// What a view prints: its stdout lines, its stderr lines and its exit code.
@@ -132,7 +132,6 @@ fn explain_lines(s: &Value, age: i64) -> Vec<String> {
     out.push(field_line("doing", &s.or("doing", &dash).text()));
     out.push(field_line("said", &s.or("said", &dash).text()));
     out.push(field_line("why", &s.at("reason").text()));
-    out.extend(critical_line(s));
     let blockers = s.at("blockers").items().iter();
     out.extend(blockers.map(|b| format!("  - {}", b.text())));
     out
@@ -204,16 +203,6 @@ fn pr_lines(s: &Value) -> Vec<String> {
         format!("  {repo}#{number}  {state}{when}")
     }));
     out
-}
-
-fn critical_line(s: &Value) -> Option<String> {
-    let c = s.at("critical");
-    c.truthy().then(|| {
-        let rows: Vec<String> = c.at("rows").items().iter().map(json::join_cell).collect();
-        let (pr, place) = (s.at("pr").text(), c.at("place").text());
-        let line = format!("PR #{pr} {place}, {} wait on it", rows.join(", "));
-        field_line("critical", &line)
-    })
 }
 
 /// close [--json]: every session but the shepherd's by its close verdict, now first, then after,
@@ -600,7 +589,7 @@ fn one_line(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::path::PathBuf;
 
     const NOW: i64 = 1_800_000_000;
@@ -666,7 +655,7 @@ mod tests {
            "next_phase": "P2 wire", "branch": "b1", "pr": "42",
            "prs": [{"repo": "o/r", "number": 42, "state": "OPEN"},
                    {"repo": "o/r", "number": 41, "state": "MERGED", "merged_at": "2026-12-17T10:00:00Z"}],
-           "doing": "editing", "reason": "working", "critical": {"place": "2nd in queue", "rows": ["ar-1", "ar-2"]},
+           "doing": "editing", "reason": "working",
            "blockers": ["CI red"]},
           {"session_id": "sid-2", "target": "agent/other:1", "bucket": "IDLE", "pr": "-",
            "reason": "the plan file is missing here"}]}"#;
@@ -690,7 +679,6 @@ mod tests {
             "doing    editing".into(),
             "said     -".into(),
             "why      working".into(),
-            "critical PR #42 2nd in queue, ar-1, ar-2 wait on it".into(),
             "  - CI red".into(),
         ];
         assert_eq!(explain(&f, "sid-1", NOW), Shown::printed(want.to_vec()));

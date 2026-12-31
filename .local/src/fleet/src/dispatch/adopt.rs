@@ -12,11 +12,19 @@
 //! report read (head_of) or one a live item has come to own since (unowned).
 //!
 //! A GitHub PR, or a Forgejo one, which fleet-bench names host/owner/repo#N: its item records the
-//! bare owner/repo#N, as every Forgejo item does (ar-9902). A PR on neither forge is left alone. A
+//! host/owner/repo#N, so a worker cannot read its GitHub mirror's same number. A PR on neither forge is left alone. A
 //! PR whose item (pr_item_slug) exists in any state has had its owner: it stays on the watch for a
 //! red session, never adopted twice. Once it queues any owner it rechecks each of ADOPT_WATCHES
 //! (recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt). The pass runs it once
 //! a probe of one of them (adopt_due, lib/adopt.sh).
+//!
+//! A blocked PR whose owner is an item returned to its board row (queue::returned) gets a keeper:
+//! a fix-ci item `<pr slug>-keep-<head>` stamped `keeps: <returned slug>`, which fixes the conflict or
+//! red on the PR's branch and parks in review. It never lands the PR: the returned item does, once its
+//! row's gate clears and the row's promote reopens it (own_parked_pr holds a green keeper, and drops it as
+//! that item's twin once it runs). With no keeper the PR sat in conflict until the gate cleared, and 21 of
+//! the 29 PRs pr-blocked named on 2026-12-31 were such returned rows (ar-12812). One keeper per head, and
+//! none while any live item owns the PR (unowned).
 
 use super::scope::workflow_scope;
 use super::sys::{
@@ -25,10 +33,10 @@ use super::sys::{
 };
 use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
 use crate::dispatch::key_text;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
-use crate::json::{self, Value};
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
 /// and the watches it rechecks.
@@ -39,9 +47,11 @@ struct Ctx {
     dry: bool,
 }
 
-/// One PR fleet-bench lists with no owner, as its row reads.
+/// One PR fleet-bench lists with no owner, or with a returned owner a keeper works for, as its row reads.
 struct Pr {
     full: String,
+    /// The returned item a keeper keeps the PR mergeable for; None for a PR with no owner.
+    keeps: Option<String>,
     url: String,
     head: String,
     checks: String,
@@ -86,8 +96,21 @@ pub fn verb(args: &[String]) -> i32 {
 /// lease_guard and forge_ready: a verb that writes the queue or the boards runs on the lease holder alone,
 /// with a forge reader built; else the line to say and its exit.
 pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
+    lease_held(verb)?;
+    forge_ready(verb)
+}
+
+/// lease_guard: this machine holds the fleet lease; else the line to say and fleet-lease's rc (1 another machine
+/// holds it, 2 this machine cannot tell).
+pub(super) fn lease_held(verb: &str) -> Result<(), (String, i32)> {
+    lease_check(verb, "held")
+}
+
+/// `fleet-lease <sub>` for `verb`: `held` only reads the lease, `fleet-dispatch` takes it when it is free (the
+/// gate every singleton unit has: a run pass or a kick).
+pub(super) fn lease_check(verb: &str, sub: &str) -> Result<(), (String, i32)> {
     let lease = run(
-        &["fleet-lease", "held"],
+        &["fleet-lease", sub],
         &Opt {
             capture_err: true,
             ..Opt::default()
@@ -99,9 +122,14 @@ pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
         let said = said.strip_prefix("fleet-lease: ").unwrap_or(said);
         return Err((format!("{verb}: {said}"), lease.code));
     }
+    Ok(())
+}
+
+/// forge_ready: the fleet-forge reader is built; else the line to say and exit 1.
+pub(super) fn forge_ready(verb: &str) -> Result<(), (String, i32)> {
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
-    let forge = crate::front::own_exe().map_or_else(
+    let forge = fleet_base::checkout::own_exe().map_or_else(
         |_| "fleet-forge".into(),
         |e| e.with_file_name("fleet-forge"),
     );
@@ -145,7 +173,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
 }
 
 /// Touch `$DIR/adopt-prs` before the read, so a read that fails waits for the next probe too, never
-/// every pass (adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
+/// every pass (passentry.rs adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
 /// next pass's adoption again, as the bash's `mkdir -p && touch` under `|| :` was.
 fn stamp_probe() {
     let dir = sys::dir();
@@ -159,8 +187,8 @@ fn stamp_probe() {
     }
 }
 
-/// The stranded and blocked PRs with no owner in fleet-bench's last report; Err when there is none
-/// to act on.
+/// The stranded and blocked PRs with no owner in fleet-bench's last report, and the blocked ones a
+/// returned item owns (keeps_for); Err when there is none to act on.
 fn rows() -> Result<Vec<Pr>, String> {
     let v = crate::bench_store::prs::read()?;
     let Value::Arr(prs) = v.at("prs") else {
@@ -183,8 +211,9 @@ fn rows() -> Result<Vec<Pr>, String> {
     Ok(prs
         .iter()
         .filter(|p| matches!(p.at("class").as_str(), Some("stranded" | "blocked")))
-        .filter(|p| matches!(p.at("owner"), Value::Null))
+        .filter(|p| matches!(p.at("owner"), Value::Null) || keeps_for(p).is_some())
         .map(|p| Pr {
+            keeps: keeps_for(p),
             full: json::join_cell(p.at("ref")),
             url: key_text(p, "url"),
             head: key_text(p, "head"),
@@ -196,14 +225,33 @@ fn rows() -> Result<Vec<Pr>, String> {
         .collect())
 }
 
-/// The ref an adopt item records: a GitHub PR's as it is, a Forgejo PR's bare owner/repo#N, as
-/// every Forgejo item records it (fleet-bench keeps the host, host/owner/repo#N, so the GitHub
-/// mirror's same number is a different PR); None for a PR on neither forge or no ref.
+/// The returned item a blocked PR's keeper works for: the report's owner, when it is an item returned
+/// to its board row (bench/prs.rs owners puts `returned`) that no agent-hold holds (`held`: a paused item's
+/// PR stays parked, as own_parked_pr's tag_held keeps it). None for any other PR.
+fn keeps_for(p: &Value) -> Option<String> {
+    let o = p.at("owner");
+    let returned = matches!(o.at("returned"), Value::Str(_)) && *o.at("held") == Value::Null;
+    (p.at("class").as_str() == Some("blocked") && returned)
+        .then(|| key_text(o, "slug"))
+        .filter(|s| !s.is_empty())
+}
+
+/// A keeper's owner and the try's suffix: fix-ci for a conflict or a red, since it lands nothing; None
+/// for a PR it has nothing to fix on.
+fn keeper_owner(mergeable: &str, checks: &str) -> Option<(&'static str, &'static str)> {
+    match owner_of(mergeable, checks)? {
+        ("land", " conflict") => Some(("fix", " conflict")),
+        ("fix", why) => Some(("fix", why)),
+        _ => None,
+    }
+}
+
+/// The ref an adopt item records, including a Forgejo PR's host; None on neither forge.
 pub fn adopt_ref(full: &str, url: &str) -> Option<String> {
     let mut parts = full.splitn(3, '/');
     let (_, _, rest) = (parts.next(), parts.next(), parts.next());
     if rest.is_some_and(|r| r.contains('#')) {
-        return full.split_once('/').map(|(_, bare)| bare.to_string());
+        return Some(full.to_string());
     }
     url.starts_with("https://github.com/")
         .then(|| full.to_string())
@@ -224,7 +272,7 @@ pub fn owner_of(mergeable: &str, checks: &str) -> Option<(&'static str, &'static
 
 /// The project whose checkout here holds `repo` (owner/name); None when no project claims it.
 fn project_of(repo: &str) -> Option<String> {
-    let name = repo.split_once('/').map_or(repo, |(_, n)| n);
+    let name = repo.rsplit('/').next().unwrap_or(repo);
     let reg = project_map::Registry::from_path(&map_path())?;
     let project = reg.canonical(name);
     let mapped = reg.repo_path(&project).is_some_and(|p| !p.is_empty());
@@ -236,21 +284,20 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
     let Some(rf) = adopt_ref(&pr.full, &pr.url) else {
         return false;
     };
-    let Some((owner, why)) = owner_of(&pr.mergeable, &pr.checks) else {
+    let Some((owner, why, slug)) = pick(pr, &rf) else {
         return false;
     };
     let label = if owner == "fix" { "fix-ci" } else { owner };
     let class = &pr.class;
-    let (repo, n) = split_ref(&rf);
     let Some(project) = covered(cx, &rf, class) else {
         return false;
     };
-    let slug = pr_item_slug(repo, n);
     if !item_state(&slug).is_empty() || !unowned(&rf, class) {
         return false;
     }
     if cx.dry {
-        println!("would adopt {rf} as {slug} ({label}{why})");
+        let kept = kept_text(pr.keeps.as_deref());
+        println!("would adopt {rf} as {slug} ({label}{why}{kept})");
         return false;
     }
     let head = match head_of(pr, &rf, &project) {
@@ -263,30 +310,46 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
             return false;
         }
     };
-    let Some(it) = queue(&rf, &pr.title, &project, &slug) else {
+    let Some(it) = queue(&rf, &pr.title, &project, &slug, pr.keeps.as_deref()) else {
         return false;
     };
-    if !stamp(cx, &it, &slug, &rf, owner, &format!("{head}{why}"), class) {
+    let o = Own {
+        slug: &slug,
+        rf: &rf,
+        owner,
+        try1: &format!("{head}{why}"),
+        class,
+        keeps: pr.keeps.as_deref(),
+    };
+    record(cx, &it, &o, &project, &head)
+}
+
+/// Stamps an adopted item, then logs it, files its chain event and prints it; false when the stamp failed.
+fn record(cx: &Ctx, it: &Value, o: &Own, project: &str, head: &str) -> bool {
+    if !stamp(cx, it, o) {
         return false;
     }
+    let (slug, rf, class) = (o.slug, o.rf, o.class);
+    let label = if o.owner == "fix" { "fix-ci" } else { o.owner };
+    let kept = kept_text(o.keeps);
     logline(&format!(
-        "adopt-prs: queued {slug} to {label} {class} PR {rf}"
+        "adopt-prs: queued {slug} to {label} {class} PR {rf}{kept}"
     ));
-    let key = row_key(&it);
+    let key = row_key(it);
     crate::queue::itemevent::chain_event(
         "dispatch",
         "requeued",
-        &project,
-        &format!("{class} PR with no item: {label} try 1"),
+        project,
+        &requeued_text(class, label, o.keeps),
         &[
-            ("--item", &slug),
+            ("--item", slug),
             ("--id", &key),
-            ("--pr", &rf),
-            ("--sha", &head),
+            ("--pr", rf),
+            ("--sha", head),
             ("--by", TOOL),
         ],
     );
-    println!("adopted {rf} as {slug} ({label})");
+    println!("adopted {rf} as {slug} ({label}{kept})");
     true
 }
 
@@ -325,18 +388,14 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
     Some(project)
 }
 
-/// The head sha of a PR still open at the head the report read, for the report can be hours old and a
-/// push since makes its checks and mergeable another commit's. Read by forge-pr's view where ref-forge says, as the briefs and agent-land
-/// read the bare ref. A Forgejo PR whose bare ref no remote of the checkout or the project map
-/// resolves to its repo is not read: its owner would work the GitHub mirror's same-numbered PR,
-/// so it waits for the remote or the map to name it.
+/// The head of a PR still open at the report's head. A Forgejo ref must retain its host through
+/// the shared reader, including on a worker whose checkout only has the GitHub mirror.
 fn head_of(pr: &Pr, rf: &str, project: &str) -> Result<String, String> {
     let full = pr.full.as_str();
     let dir = pr_dir(rf, project);
-    if full != rf && ref_forge(rf, &dir).1 != split_ref(full).0 {
-        let at = if dir.is_empty() { "no checkout" } else { &dir };
+    if full.matches('/').count() == 2 && ref_forge(rf, &dir).1 != split_ref(full).0 {
         return Err(format!(
-            "neither a remote of {at} nor the project map names {}, so its bare ref would read another forge",
+            "the forge lookup did not confirm {}, so its ref could read another forge",
             split_ref(full).0
         ));
     }
@@ -357,10 +416,15 @@ fn head_of(pr: &Pr, rf: &str, project: &str) -> Result<String, String> {
 /// File the owner item; its JSON once filed (`{}` when the queue then shows none), None with the
 /// refusal said. A refusal (5 a board-only add, 6 a board refusal) is this PR's alone: the next
 /// PR is still tried.
-fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
-    let task = format!(
-        "chore(review): land or close stranded PR {rf}\n\nPR {rf} ({title}) sat idle with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n"
-    );
+fn queue(rf: &str, title: &str, project: &str, slug: &str, keeps: Option<&str>) -> Option<Value> {
+    let task = match keeps {
+        Some(k) => format!(
+            "chore(review): keep returned PR {rf} mergeable for {k}\n\nPR {rf} ({title}) is in conflict with its base or red, and its item {k} went back to its board row, where it waits on that row's gate. Fix the conflict or the red on the PR's own branch with fix-ci and push. Never merge or close it: {k} lands it once its row's gate clears.\n"
+        ),
+        None => format!(
+            "chore(review): land or close stranded PR {rf}\n\nPR {rf} ({title}) sat idle with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n"
+        ),
+    };
     let words = [
         "add",
         "--project",
@@ -387,8 +451,19 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
     Some(show(slug).unwrap_or_else(|| Value::obj(vec![])))
 }
 
+/// The owner adopt stamps on one filed item.
+struct Own<'a> {
+    slug: &'a str,
+    rf: &'a str,
+    owner: &'a str,
+    try1: &'a str,
+    class: &'a str,
+    keeps: Option<&'a str>,
+}
+
 /// Stamp the owner on the filed item; one the queue will not stamp is cancelled, false.
-fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, class: &str) -> bool {
+fn stamp(cx: &Ctx, it: &Value, o: &Own) -> bool {
+    let (slug, rf, owner, try1, class) = (o.slug, o.rf, o.owner, o.try1, o.class);
     let label = if owner == "fix" { "fix-ci" } else { owner };
     let mut words: Vec<String> = vec!["set".into(), slug.into()];
     words.push(format!("pr={rf}"));
@@ -402,8 +477,15 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
     if let Some(tags) = workflow_scope(it, rf) {
         words.push(format!("tags={tags}"));
     }
+    let whose = match o.keeps {
+        Some(k) => {
+            words.push(format!("keeps={k}"));
+            format!("of {k}, returned to its row")
+        }
+        None => "with no item".to_string(),
+    };
     words.push(format!(
-        "note=PR {rf} {class} with no item; {label} try 1 of {}",
+        "note=PR {rf} {class} {whose}; {label} try 1 of {}",
         cx.tries
     ));
     let w: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -422,7 +504,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
 /// The item's tier as `fleet-dispatch item-tier` prints it, the gate agent-land checks at land;
 /// "3" when it cannot be read, as agent-land's review gate counts an unreadable tier.
 fn tier(slug: &str) -> String {
-    let Ok(exe) = crate::front::own_exe() else {
+    let Ok(exe) = fleet_base::checkout::own_exe() else {
         return "3".into();
     };
     let exe = exe.to_string_lossy();
@@ -492,6 +574,8 @@ fn recheck(watches: &str) {
 /// adopt-prs files for PR <N> of <owner>/<repo>, one per PR. Past 40 (agent-queue's slug cut) the
 /// name is cut and a hash of the repo keeps two repos apart, the number whole at the end.
 pub fn pr_item_slug(repo: &str, n: &str) -> String {
+    let repo = agent_core::forge::remote::url_repo(repo);
+    let repo = repo.as_str();
     let (owner, name) = repo.split_once('/').unwrap_or((repo, repo));
     let mut s = String::new();
     for ch in format!("pr-{owner}-{name}-{n}")
@@ -516,15 +600,46 @@ pub fn pr_item_slug(repo: &str, n: &str) -> String {
     format!("{cut}-{}-{n}", hash6(repo))
 }
 
+/// What adopt-prs files for a PR: its owner, the try's suffix and the item's slug. A returned item's PR
+/// gets a keeper (fix-ci only, one per head); any other gets the PR's own item.
+fn pick(pr: &Pr, rf: &str) -> Option<(&'static str, &'static str, String)> {
+    let (repo, n) = split_ref(rf);
+    match pr.keeps {
+        Some(_) => keeper_owner(&pr.mergeable, &pr.checks)
+            .map(|(o, w)| (o, w, keeper_slug(repo, n, &pr.head))),
+        None => owner_of(&pr.mergeable, &pr.checks).map(|(o, w)| (o, w, pr_item_slug(repo, n))),
+    }
+}
+
+/// " for <item>" after a keeper's PR in adopt-prs' lines, nothing after any other.
+fn kept_text(keeps: Option<&str>) -> String {
+    keeps.map_or(String::new(), |k| format!(" for {k}"))
+}
+
+/// The chain event's text for an adopted PR.
+fn requeued_text(class: &str, label: &str, keeps: Option<&str>) -> String {
+    match keeps {
+        Some(k) => format!("{class} PR of {k}, returned to its row: {label} try 1"),
+        None => format!("{class} PR with no item: {label} try 1"),
+    }
+}
+
+/// A keeper's slug: the PR's own (pr_item_slug), which the returned item may hold, then `-keep-` and the
+/// head's first 7 characters, so each head gets one keeper and a head it could not fix gets no second.
+fn keeper_slug(repo: &str, n: &str, head: &str) -> String {
+    let short: String = head.chars().take(7).collect();
+    format!("{}-keep-{short}", pr_item_slug(repo, n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_forgejo_ref_records_its_bare_ref_and_a_github_one_itself() {
+    fn a_forgejo_ref_keeps_its_host_and_a_github_one_itself() {
         assert_eq!(
             adopt_ref("git.example/o/r#5", "https://git.example/o/r/pulls/5").as_deref(),
-            Some("o/r#5")
+            Some("git.example/o/r#5")
         );
         assert_eq!(
             adopt_ref("o/r#5", "https://github.com/o/r/pull/5").as_deref(),
@@ -544,6 +659,41 @@ mod tests {
         assert_eq!(owner_of("UNKNOWN", "SUCCESS"), Some(("land", "")));
         assert_eq!(owner_of("MERGEABLE", "PENDING"), None);
         assert_eq!(owner_of("", ""), None);
+    }
+
+    #[test]
+    fn a_blocked_pr_of_a_returned_item_gets_a_keeper_for_that_item_and_no_other_pr_does() {
+        let pr = |s: &str| json::parse(s).unwrap();
+        let back = r#""owner":{"slug":"ar-1","state":"done","returned":"agent-runtime:ar-1"}"#;
+        assert_eq!(
+            keeps_for(&pr(&format!(r#"{{"class":"blocked",{back}}}"#))).as_deref(),
+            Some("ar-1")
+        );
+        // NEGATIVE CONTROLS: a stranded one, a live owner, a held one, no owner
+        assert_eq!(
+            keeps_for(&pr(&format!(r#"{{"class":"stranded",{back}}}"#))),
+            None
+        );
+        let live = r#"{"class":"blocked","owner":{"slug":"ar-1","state":"running"}}"#;
+        assert_eq!(keeps_for(&pr(live)), None);
+        let held = r#"{"class":"blocked","owner":{"slug":"ar-1","state":"done","returned":"b:ar-1","held":"hold/x"}}"#;
+        assert_eq!(keeps_for(&pr(held)), None);
+        assert_eq!(keeps_for(&pr(r#"{"class":"blocked","owner":null}"#)), None);
+    }
+
+    #[test]
+    fn a_keeper_fixes_a_conflict_or_a_red_and_takes_no_green() {
+        assert_eq!(
+            keeper_owner("CONFLICTING", "SUCCESS"),
+            Some(("fix", " conflict"))
+        );
+        assert_eq!(keeper_owner("MERGEABLE", "FAILURE"), Some(("fix", "")));
+        assert_eq!(keeper_owner("MERGEABLE", "SUCCESS"), None);
+        assert_eq!(keeper_owner("MERGEABLE", "PENDING"), None);
+        assert_eq!(
+            keeper_slug("Kblack0610/.dotfiles", "7836", "cc74acafcaf6e89f"),
+            "pr-kblack0610-dotfiles-7836-keep-cc74aca"
+        );
     }
 
     #[test]

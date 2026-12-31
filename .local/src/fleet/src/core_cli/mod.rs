@@ -16,6 +16,7 @@ mod factory;
 mod hosts;
 mod judge;
 mod machine_mode;
+mod merge_proof;
 mod plans;
 mod pr_ci;
 pub(crate) mod project;
@@ -24,19 +25,20 @@ mod prompt;
 mod proof;
 mod sandbox;
 mod session;
-mod settings;
+pub(crate) mod settings;
 pub mod state;
+mod store_sync;
 pub mod telemetry;
 mod wake;
 mod wt;
 
 use std::io::Write;
 
-use crate::EX_USAGE;
+use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -72,6 +74,7 @@ pub fn run(args: &[String]) -> i32 {
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
+        "merge-proof" => merge_proof::run(rest),
         "plans" => plans::run(rest),
         "pr-ci" => pr_ci::run(rest),
         "project" => project::run(rest),
@@ -83,6 +86,7 @@ pub fn run(args: &[String]) -> i32 {
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
         "settings" => settings::run(rest),
+        "store-sync" => store_sync::run(rest),
         "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
         "wt" => wt::run(rest),
@@ -109,6 +113,9 @@ mod tests {
         assert_eq!(code(&["pr-ci"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "verdict"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "ci", "extra"]), EX_USAGE);
+        assert_eq!(code(&["merge-proof"]), EX_USAGE);
+        assert_eq!(code(&["merge-proof", "ref"]), EX_USAGE);
+        assert_eq!(code(&["merge-proof", "bogus", "."]), EX_USAGE);
         assert_eq!(code(&["prom"]), EX_USAGE);
         assert_eq!(code(&["prom", "q"]), EX_USAGE);
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);

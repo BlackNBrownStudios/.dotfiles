@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use super::{Gate, Land};
-use crate::json::Value;
 use crate::land::gate::ctx::{git, git_ok, run, word};
 use crate::land::gate::{fail, Stop};
 use crate::land::plumb::lastline;
+use fleet_base::json::Value;
 
 /// The commit message trailer of a merge-up pushed for a base that changed lines near the head's own: this head's
 /// landing is in flight, so another waits its turn (landing_blocker).
@@ -41,7 +41,7 @@ pub(super) fn policy_of(lines: &str) -> Policy {
         let line = lines.lines().rfind(|l| l.split(' ').next() == Some(key));
         line.map(|l| l[key.len()..].trim())
     };
-    let names = of("required_names").and_then(crate::json::parse);
+    let names = of("required_names").and_then(fleet_base::json::parse);
     let names = names.as_ref().map_or(&[][..], Value::items);
     Policy {
         strict: of("strict").is_none_or(|v| v == "yes"),
@@ -92,11 +92,7 @@ impl Land {
         if self.policy.is_none() {
             let lines = match self.c.nwo() {
                 None => String::new(),
-                Some(repo) => {
-                    self.c
-                        .op_shown("branch-policy", &[], &[repo, &self.c.base])
-                        .out
-                }
+                Some(repo) => self.c.branch_policy(repo, &self.c.base).out,
             };
             self.policy = Some(policy_of(&lines));
         }
@@ -173,7 +169,10 @@ impl Land {
             }
             1 => self.base_exit(
                 "conflict",
-                &format!("behind {onto} by {behind} and merging it conflicts"),
+                &format!(
+                    "behind {onto} by {behind} and merging it conflicts{}",
+                    paths_in(&conflicted_paths(&out))
+                ),
                 "",
             ),
             // gate: none
@@ -184,6 +183,18 @@ impl Land {
                     lastline(if err.is_empty() { &out } else { &err })
                 ),
             ),
+        }
+    }
+
+    /// The paths HEAD's merge with the freshly fetched base conflicts in. None when the fetch or merge-tree fails, or
+    /// when the merge is clean: the merge queue's conflict can be with an entry ahead, not the base.
+    pub(super) fn base_conflicts(&self) -> Vec<String> {
+        if self.c.fetch(".", &[&self.c.remote]).is_err() {
+            return Vec::new();
+        }
+        match trial_merge(".", "HEAD", &self.c.onto()) {
+            (1, out, _) => conflicted_paths(&out),
+            _ => Vec::new(),
         }
     }
 
@@ -205,7 +216,7 @@ impl Land {
 
     /// Take the PR out of the base's merge queue, whether it is in it or not (GH006 refuses a push to a queued head).
     pub(super) fn dequeue(&self) -> bool {
-        let got = self.queue_op("pr-dequeue", &[]);
+        let got = self.c.dequeue(&self.c.base);
         print!("{}", got.out);
         got.rc == 0
     }
@@ -246,14 +257,7 @@ impl Land {
             }
             own = own_files("HEAD", &onto).filter(|f| !f.is_empty())?;
         }
-        let list = self
-            .c
-            .op(
-                "pr-open-pending",
-                &[],
-                &[&self.c.base, &self.c.remote, super::QUEUE_STATUSES],
-            )
-            .ok()?;
+        let list = self.c.open_pending(&self.c.base).ok()?;
         for line in list.lines() {
             let (n, oid) = (word(line, 0), word(line, 1));
             let here = git_ok(&["cat-file", "-e", &format!("{oid}^{{commit}}")]);
@@ -325,11 +329,9 @@ impl Land {
     fn await_mergeable(&self) {
         let head = self.here();
         for _ in 0..self.k.tries {
-            let view = self.c.op(
-                "pr-view",
-                &[],
-                &["headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#],
-            );
+            let view = self
+                .c
+                .view("headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#);
             let view = view.unwrap_or_default();
             if view
                 .strip_prefix(&head)
@@ -382,7 +384,7 @@ impl Land {
             if self.strict_checks() {
                 return false;
             }
-            let Ok(all) = self.c.op("pr-head-checks", &[], &[&self.here()]) else {
+            let Ok(all) = self.c.head_checks(&self.here()) else {
                 return true;
             };
             return super::checks::Ci::of_statuses(&all).live;
@@ -503,10 +505,16 @@ impl Land {
         }
         args.push(&onto);
         if git(&args).is_err() {
+            // Read before the abort, which clears them.
+            let unmerged = git(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+            let paths: Vec<String> = unmerged.lines().map(str::to_string).collect();
             let _ = git(&["merge", "--abort"]); // a merge that never began has nothing to abort
             return self.base_exit(
                 "conflict",
-                &format!("behind {onto} by {behind} and merging it conflicts"),
+                &format!(
+                    "behind {onto} by {behind} and merging it conflicts{}",
+                    paths_in(&paths)
+                ),
                 "",
             );
         }
@@ -527,6 +535,36 @@ impl Land {
         }
         Ok(())
     }
+}
+
+/// How many conflicting paths a record names before it counts the rest.
+const SHOWN_PATHS: usize = 10; // mechanism: keeps a mass conflict's record one readable line
+
+/// ` in a, b` naming the conflicting PATHS on a land-failed record, so conflicts can be counted by file (ar-12396);
+/// past SHOWN_PATHS, ` and N more`. Empty when git named none.
+pub(super) fn paths_in(paths: &[String]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    let shown = paths[..paths.len().min(SHOWN_PATHS)].join(", ");
+    match paths.len().saturating_sub(SHOWN_PATHS) {
+        0 => format!(" in {shown}"),
+        more => format!(" in {shown} and {more} more"),
+    }
+}
+
+/// The paths a `merge-tree --write-tree` answer lists as conflicted, each once: its first section after the tree id,
+/// one `<mode> <oid> <stage>\t<path>` line per conflicting stage, ended by a blank line.
+fn conflicted_paths(out: &str) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for line in out.lines().skip(1).take_while(|l| !l.is_empty()) {
+        if let Some((_, path)) = line.split_once('\t') {
+            if !paths.iter().any(|p| p == path) {
+                paths.push(path.to_string());
+            }
+        }
+    }
+    paths
 }
 
 /// `git merge-tree --write-tree HEAD ONTO` in DIR (HEAD the head given), as [`run`] answers it: 0 clean, 1 a conflict (or a ref git cannot read), else a failure.
@@ -552,7 +590,7 @@ mod moves;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_trial_merge_is_1_on_a_content_conflict_and_0_when_clean() {
@@ -574,10 +612,26 @@ mod tests {
         commit("side\n", "f");
         g(&["checkout", "-q", "main"]);
         commit("main\n", "f");
-        assert_eq!(trial_merge(&d, "side", "main").0, 1);
+        let (rc, out, _) = trial_merge(&d, "side", "main");
+        assert_eq!((rc, conflicted_paths(&out)), (1, vec!["f".to_string()]));
         g(&["checkout", "-q", "-b", "other", "main~1"]);
         commit("other\n", "g");
         assert_eq!(trial_merge(&d, "other", "main").0, 0);
+    }
+
+    #[test]
+    fn a_record_names_up_to_ten_paths_and_counts_the_rest() {
+        let paths = |n: usize| (1..=n).map(|i| format!("p{i}")).collect::<Vec<_>>();
+        assert_eq!(paths_in(&[]), "");
+        assert_eq!(paths_in(&paths(2)), " in p1, p2");
+        assert_eq!(
+            paths_in(&paths(10)),
+            format!(" in {}", paths(10).join(", "))
+        );
+        assert_eq!(
+            paths_in(&paths(12)),
+            format!(" in {} and 2 more", paths(10).join(", "))
+        );
     }
 
     #[test]

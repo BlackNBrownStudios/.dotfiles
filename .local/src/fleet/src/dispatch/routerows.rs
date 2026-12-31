@@ -27,10 +27,10 @@
 use super::op::Ops;
 use super::promote::{self, Rules};
 use super::sheet::{self, Page, Sheets};
-use super::{adopt, key_text, movedgates, sys, verbs};
+use super::{adopt, feed, key_text, movedgates, sys};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, say};
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const OPS: &Ops = &[("route-rows", &["--file", "--dry-run"], 0, |c| {
@@ -53,16 +53,9 @@ pub fn verb(args: &[String]) -> i32 {
         say(sys::TOOL, &why);
         return 1;
     }
-    let entry = match verbs::bash_entry() {
-        Ok(e) => e,
-        Err(why) => {
-            say(sys::TOOL, &format!("route: {why}"));
-            return 2;
-        }
-    };
-    let entry = entry.to_string_lossy();
+    // This binary's own row-state, never whatever `fleet-dispatch` the PATH names.
     let report = run(
-        &[&entry, "row-state", "--dry-run", "--json"],
+        &[&sys::own_tool(), "row-state", "--dry-run", "--json"],
         &Opt::default(),
     );
     if report.code == 2 {
@@ -92,7 +85,7 @@ const MOVES: &[&str] = &["shape", "sheet", "gate", "ungate", "link", "settle"];
 
 /// Take each move of the row-state `report`; 1 only when the board or the record does not read.
 fn route_rows(report: &str, file: &str, dry: bool) -> i32 {
-    let Some(board) = sys::board(&[]) else {
+    let Some(board) = feed::read_feed().and_then(|t| json::parse(&t)) else {
         say(sys::TOOL, "route: notes board --json failed");
         return 1;
     };
@@ -429,25 +422,9 @@ fn outbox_copy(board: &Value, slug: &str, me: &str, prof: &str) -> Vec<String> {
 }
 
 /// The started rows no live item names go by reap's own rules once now, not at the next pass's reap
-/// (ar-8999): the bash entry's `route-settle` (settle.sh), which reap's sweeps still are.
+/// (ar-8999): the entry's `route-settle` (entry.rs), in this process, whose reap sweeps it runs.
 fn settle(rows: &[String]) {
-    let Ok(entry) = verbs::bash_entry() else {
-        say(
-            sys::TOOL,
-            "route: no bash entry, so the next reap settles the started rows",
-        );
-        return;
-    };
-    let entry = entry.to_string_lossy();
-    let mut w = vec![entry.as_ref(), "route-settle"];
-    w.extend(rows.iter().map(String::as_str));
-    run(
-        &w,
-        &Opt {
-            err_out: true,
-            ..Opt::default()
-        },
-    );
+    super::entry::route_settle_verb(rows);
 }
 
 /// The task of a row's shaping item: the session splits the row into agent rows each S or M with a

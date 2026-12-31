@@ -1,19 +1,19 @@
 //! The store ops of a plan file's own lines (plans.rs: its epic and rows),
-//! what plan-phases.sh's wrappers call (add --plan reads phase titles and taken rows from plans.rs in
+//! what bash callers call (add --plan reads phase titles and taken rows from plans.rs in
 //! process).
-//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open,
+//! The checklist reads: plan-phases, plan-left, plan-pointer, plan-open
 //! and plan-phase-list.
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (a plan-epic-propose that filed nothing: its sentence on stdout
-//! either way; a plan-row-follow that could not write a plan; plan-superseded's no); 64 a bad call.
+//! either way; a plan-row-follow that could not write a plan; plan-open's no); 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
 use super::story::{Extra, Notes};
-use crate::call::{emit, Call};
-use crate::json::{self, Value};
 use crate::plans;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::call::{emit, Call};
+use fleet_base::json::{self, Value};
 
 pub(crate) const OPS: [(&str, &[&str]); 11] = [
     ("plan-epic-new", &[]),
@@ -23,10 +23,10 @@ pub(crate) const OPS: [(&str, &[&str]); 11] = [
     ("plan-rows", &[]),
     ("epic-plans", &["--dirs"]),
     ("plan-phases", &[]),
-    ("plan-superseded", &[]),
     ("plan-pointer", &[]),
     ("plan-open", &[]),
     ("plan-phase-list", &[]),
+    ("plan-left", &[]),
 ];
 
 /// A file's text as `cat` gives it: nothing for one that cannot be read. Not plans::read, which takes
@@ -110,8 +110,8 @@ pub(crate) fn settle(file: &str, id: &str) -> bool {
     plans::is_epic_id(id) && rewrite(file, false, |t| Some(plans::settle_text(t, id))).is_ok()
 }
 
-/// The wait for a plan file's lock, the one plan_phase_append takes.
-const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
+/// The wait for a plan file's lock, the one every writer of a plan takes.
+const LOCK_S: u64 = 10; // mechanism: the flock -w the bash plan writers held, kept so none waits longer
 
 /// `plan` rewritten under its lock to what `edit` makes of its text, none for no change; whether it
 /// changed. A file that is not UTF-8 is an error: a lossy read would write U+FFFD over its bytes.
@@ -126,6 +126,15 @@ pub(super) fn rewrite(
         let new = edit(std::str::from_utf8(b).map_err(bad)?);
         Ok((new.is_some(), new.map(String::into_bytes)))
     })
+}
+
+/// The phase reapplans.rs plan_file_loose adds: `- [ ] <phase>` added to the plan's `## Phases` section under its lock
+/// ([`crate::planphase::phase_appended`]), written in place so a link stays a link; an error with no such section.
+pub(crate) fn append_phase(plan: &str, phase: &str) -> std::io::Result<()> {
+    match rewrite(plan, false, |t| crate::planphase::phase_appended(t, phase))? {
+        true => Ok(()),
+        false => Err(std::io::Error::other("it has no ## Phases section")),
+    }
 }
 
 /// `rewrite` over the file's bytes, answering what `edit` says beside the new text. The one write of
@@ -162,7 +171,7 @@ fn filed_id(out: &str) -> Option<&str> {
 }
 
 /// plan_epic_propose: files the plan's `epic: new` proposal `title` on `board` through notes' one
-/// intake path (plan-approved.sh at an approval, plan-epic-answer when the human approves an ask) and
+/// intake path (agent-queue plan-approved at an approval, plan-epic-answer when the human approves an ask) and
 /// says in one sentence what happened: filed (the plan's line now reads `epic: <id>`) or sent to the
 /// outbox (add --plan holds the phases until inbox-triage's verdict), both exit 0; else why it was not
 /// filed, exit 1, so a caller never queues a plan whose epic is not there.
@@ -198,13 +207,22 @@ fn lines(out: impl IntoIterator<Item = String>) -> i32 {
     0
 }
 
-/// The checklist reads plan-phases.sh wraps (module header), each the answer its bash function gave.
+/// How many phases are not done yet (0 once all are, and for a superseded plan), or `-` with no
+/// checklist: the one "all phases done" test.
+fn left(counts: &[String; 3]) -> String {
+    match (counts[0].parse::<usize>(), counts[1].parse::<usize>()) {
+        (Ok(d), Ok(t)) => t.saturating_sub(d).to_string(),
+        _ => "-".into(),
+    }
+}
+
+/// The checklist reads (module header).
 fn checklist(c: &Call) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
     let home = || crate::env_set("HOME").unwrap_or_default();
     Ok(match c.op.as_str() {
         "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
-        "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),
+        "plan-left" => lines([left(&plans::counts(w(0, "a plan file")?))]),
         "plan-pointer" => lines(
             plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
         ),
@@ -236,7 +254,7 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows" => {
             lines(plans::read(w(0, "a plan file")?).map_or(Vec::new(), |t| plans::rows(&t)))
         }
-        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list" => {
+        "plan-phases" | "plan-pointer" | "plan-open" | "plan-phase-list" | "plan-left" => {
             checklist(c)?
         }
         "epic-plans" => lines(
@@ -252,7 +270,7 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
 mod tests {
     use super::super::storytest::Fake;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const TRACE: &str = r#"{"action":"dup","id":"gm-5","text":"epic(ui): thing a #plan/a"}
 {"action":"added","lane":"agent","id":"gm-6","text":"epic(ui): thing b #plan/b"}

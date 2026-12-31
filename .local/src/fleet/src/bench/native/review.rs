@@ -2,14 +2,13 @@
 //! merged PR into pr-ci.jsonl, sections reports what each repo section cost. The counting is
 //! `bench::review`'s; this gathers what it reads: the PR store, the run ledger, each PR's view (gh
 //! through forge-pr, a Forgejo PR through its API in this process) and its merge commit's paths.
-//! The op `sections-section` serves the scorecard bash that still reads it.
 
 use super::{conf, io};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, review};
-use crate::json::{self, Value};
 use crate::moved::NoMove;
-use crate::signals;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,7 +26,7 @@ fn days_arg(s: &str) -> Option<i64> {
 
 /// `name` in this checkout's `.local/bin`, else on PATH.
 pub(super) fn tool(name: &str) -> String {
-    crate::front::local()
+    fleet_base::checkout::local()
         .map(|l| l.join("bin").join(name).display().to_string())
         .unwrap_or_else(|_| name.to_string())
 }
@@ -69,7 +68,7 @@ fn first_value(text: &str, what: &str) -> Result<Value, String> {
 }
 
 /// The proof record of the pass (core.sh report_outcome).
-pub(super) fn outcome(verdict: &str, words: &str) {
+pub(crate) fn outcome(verdict: &str, words: &str) {
     let name = std::env::var("AGENTCTL_NAME")
         .ok()
         .filter(|v| !v.is_empty())
@@ -250,7 +249,7 @@ fn forgejo(repo: &str) -> bool {
 /// and a refresh that fails says why and leaves that check to decide.
 fn merged_new(since: i64, cfg: &Value, moved: &Value) -> Result<String, String> {
     let ss = crate::schedules::program();
-    let iso = crate::clock::utc_z(since);
+    let iso = fleet_base::clock::utc_z(since);
     let mut repos: Vec<&str> = match cfg {
         Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
         _ => Vec::new(),
@@ -523,37 +522,6 @@ pub fn sections(args: &[String]) -> i32 {
         }
     }
     0
-}
-
-/// The scorecard's Sections section (scorecard.sh, by the `sections-section` op).
-pub fn section_text(t: i64) -> String {
-    let days = conf::get("BENCH_SECTIONS_DAYS");
-    let mut out = format!("## Sections\n\nMerged PRs in the last {days} days by section of the repo, from the paths each changed, the most gate hours first. First try is a PR whose gate never went red.\n\n");
-    let j = conf::whole("BENCH_SECTIONS_DAYS").and_then(|d| sections_json(t, d));
-    let top = conf::whole("BENCH_SECTIONS_TOP");
-    match (j, top) {
-        (Ok(j), _) if j.at("all").at("prs").as_f64().unwrap_or(0.0) <= 0.0 => {
-            out.push_str("_No PR merged in a repo with sections in this window._\n")
-        }
-        (Ok(j), Ok(top)) => out.push_str(&review::sections_table(&j, top)),
-        _ => out.push_str("- sections: ? (outcomes or pr-ci.jsonl unreadable)\n"),
-    }
-    out
-}
-
-/// The op the bash that remains reads: `sections-section --now T` (scorecard.sh). None for another op.
-pub fn op(c: &crate::call::Call) -> Option<i32> {
-    match c.op.as_str() {
-        "sections-section" => match crate::call::whole(c, "--now") {
-            Ok(t) => io::out(&section_text(t)),
-            Err(e) => {
-                io::say(&format!("store: {e}"));
-                return Some(2);
-            }
-        },
-        _ => return None,
-    }
-    Some(0)
 }
 
 #[cfg(test)]

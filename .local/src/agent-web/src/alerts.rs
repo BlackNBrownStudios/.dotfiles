@@ -44,7 +44,7 @@ use crate::{infra, Shared};
 const REDS_SECS: u64 = 120;
 /// A queue write lands every 17 s or so on the lease holder and `fleet-bench reds` took 16 s on
 /// average there (74 s at worst), so with no floor it ran back to back; at most once a minute, a
-/// fix filed shows inside a minute (agent-web-bug-bash-1207).
+/// fix filed shows inside a minute.
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const REDS_EVERY: Duration = Duration::from_secs(60);
 /// A page spooled or resent is a line in agent-notify's ledger, which the watcher names `actions`.
@@ -411,10 +411,7 @@ mod tests {
         assert!(table(&v, "al-p").is_none(), "no pending table: {v}");
         let health = &v["page"][0];
         assert_eq!(health["id"], "health");
-        assert_eq!(
-            health["parts"][0]["runs"][0]["text"]["text"],
-            "ntfy no data"
-        );
+        assert_eq!(health["parts"][0]["tiles"][0]["value"]["text"], "no data");
         // negative control: a spool that was listed is no error.
         let v = body(&Alerts::default(), Ok(&vec![]), &[]);
         assert_eq!(v["errors"], serde_json::json!([]));

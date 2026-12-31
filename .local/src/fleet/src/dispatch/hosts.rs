@@ -8,9 +8,9 @@
 
 use super::op::{int, item, Ops};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, Call};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 
 /// `hosts-text`: one tab-separated line a machine from host_rows' JSON lines (`hosts --json`): its
@@ -318,9 +318,8 @@ fn host_fails_op(c: &Call) -> Result<i32, String> {
 
 // ---- the `hosts` verb ----
 
-/// How long the last pass's hosts snapshot answers `hosts`: DISPATCH_KEPT_MIN minutes. The same 45
-/// as PASS_STALE_MIN in the bash entry, which headroom still reads through kept_read until it is
-/// native (a test fails if the two drift).
+/// How long the last pass's hosts snapshot answers `hosts`, and the headroom snapshot `headroom`, `starved` and the
+/// lease holder's row: DISPATCH_KEPT_MIN minutes, this the one default.
 pub(super) const KEPT_MIN: i64 = 45; // mechanism: three passes of the dispatch timer, so one missed pass is no gap
 
 /// `fleet-dispatch hosts [--json] [--live]`, native for the read of the last probe's snapshot
@@ -328,8 +327,8 @@ pub(super) const KEPT_MIN: i64 = 45; // mechanism: three passes of the dispatch 
 /// every worker, 66 s on the lease holder at load 30 (2026-12-08, ar-7988). That kept read has no
 /// lease status, stuck count (the pass runs no ssh for it) or unplaceable items;
 /// `--live` reads now. A call the snapshot cannot answer (live, stale, missing, or this machine
-/// not the lease holder, whose snapshot is the one to read) is the bash entry's, which hops to the
-/// holder or probes every worker.
+/// not the lease holder, whose snapshot is the one to read) is the live read (entry.rs hosts_live_verb), which
+/// hops to the holder or probes every worker.
 pub fn verb(args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
     let live = args.iter().any(|a| a == "--live");
@@ -348,7 +347,7 @@ pub fn verb(args: &[String]) -> i32 {
             print_kept(&rows, at, json);
             0
         }
-        _ => bash_hosts(args),
+        _ => super::entry::hosts_live_verb(args),
     }
 }
 
@@ -382,7 +381,7 @@ fn print_kept(rows: &[Value], at: i64, json: bool) {
         return;
     }
     if rows.is_empty() {
-        crate::call::say("fleet-dispatch", "no fleet workers in the last snapshot");
+        fleet_base::call::say("fleet-dispatch", "no fleet workers in the last snapshot");
     } else {
         print!("{}", hosts_text(rows));
     }
@@ -391,28 +390,6 @@ fn print_kept(rows: &[Value], at: i64, json: bool) {
         clock::local_clock(at),
         (clock::now() - at) / 60
     ));
-}
-
-/// The bash entry's `hosts`, the same arguments: it hops to the lease holder or reads every worker now.
-fn bash_hosts(args: &[String]) -> i32 {
-    use std::os::unix::process::CommandExt;
-    match super::verbs::bash_entry() {
-        Ok(entry) => {
-            let err = std::process::Command::new(&entry)
-                .arg("hosts")
-                .args(args)
-                .exec();
-            crate::call::say(
-                "fleet-dispatch",
-                &format!("exec {}: {err}", entry.display()),
-            );
-            126
-        }
-        Err(e) => {
-            crate::call::say("fleet-dispatch", &e);
-            78
-        }
-    }
 }
 
 #[cfg(test)]
@@ -596,18 +573,8 @@ mod tests {
     }
 
     #[test]
-    fn the_kept_minutes_are_the_entry_s_pass_stale_minutes() {
-        let entry = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../fleet-dispatch/fleet-dispatch"
-        ))
-        .unwrap();
-        assert!(entry.contains(&format!("\nPASS_STALE_MIN={KEPT_MIN} ")));
-    }
-
-    #[test]
     fn a_snapshot_answers_while_it_is_younger_than_the_minutes_the_holder_s_row_with_it() {
-        let s = crate::test_util::Scratch::new("kept");
+        let s = fleet_base::test_util::Scratch::new("kept");
         let snap = s.0.join("hosts.json");
         std::fs::write(
             &snap,

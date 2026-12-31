@@ -2,9 +2,9 @@
 //! hs why`), and the open board row a cause already has, with the cause id (`cid`) a column of the
 //! line, so the pass (rollup_pass.rs, the `rollup` verb) spawns nothing per row.
 
-use crate::json::{self, Value};
 use crate::lane_runs::lane_runs_each;
-use crate::sha1;
+use fleet_base::json::{self, Value};
+use fleet_base::sha1;
 
 /// One run that did not land.
 struct Run {
@@ -211,10 +211,24 @@ pub fn trainee(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, St
     group("trainee", "trainee", runs, stamps)
 }
 
+/// Whether the item's `note` is a reason its closer wrote, not the placeholder a failed close with no
+/// reason gets (queue/close.rs NO_REASON), which says nothing about the run.
+fn stated_note(it: &Value) -> bool {
+    it.at("note").truthy()
+        && !it
+            .at("note")
+            .text()
+            .starts_with("closed failed with no reason given")
+}
+
 /// The non-landings among the done items `items` (agent-queue's JSON lines): a failed or no-pr one,
 /// finished since `since`, by the end it ended on. A `mode: job` item `own_session` says filed its own
 /// session when it failed (its runner sets JOB_FAIL=session, jobs.rs fails_to_session) is left out: it ran
 /// a script with no model, and that session is its follow-up (ar-11268). A job with none still counts.
+/// An item that closed `status: failed` with a note its closer wrote (end `failed`) is left out: a stated
+/// blocker or a check's red is its own verdict, not a harness fault, and grouping it with other models'
+/// unrelated ones made a shared cause that is not there (ar-12808). One that failed with no reason, or
+/// only the placeholder note, still counts.
 pub fn ends(
     items: &str,
     since: &str,
@@ -226,6 +240,7 @@ pub fn ends(
         let outcome = it.at("outcome").as_str().unwrap_or("");
         if !(outcome == "failed" || outcome == "no-pr")
             || (it.at("mode").as_str() == Some("job") && own_session(&it))
+            || (it.at("end_reason").as_str() == Some("failed") && stated_note(&it))
             || stamp(&it, "finished")?.as_str() < since
         {
             continue;
@@ -506,10 +521,14 @@ mod tests {
             "\n",
             r#"{"slug":"e","outcome":"failed","finished":"2026-12-02T03:00:00","mode":"job","run":"deploy-step x","end_reason":"failed"}"#,
             "\n",
+            r#"{"slug":"f","outcome":"failed","finished":"2026-12-02T04:00:00","end_reason":"failed","note":"Blocked before implementation"}"#,
+            "\n",
+            r#"{"slug":"g","outcome":"failed","finished":"2026-12-02T05:00:00","end_reason":"failed","note":"closed failed with no reason given (s1)"}"#,
+            "\n",
         );
         let deploy = |it: &Value| it.at("run").as_str() == Some("deploy-step x");
         let got = ends(items, "2026-12-01T00:00:00", &stamps("{}"), deploy).unwrap();
-        assert_eq!(got.len(), 2);
+        assert_eq!(got.len(), 3);
         let a: Vec<&str> = got
             .iter()
             .find(|l| l.contains("end on stopped"))
@@ -530,11 +549,15 @@ mod tests {
             && l.contains("claude:- 1")
             && l.contains("b no-pr on no account")));
         // The failed job e filed its own session, so no row names it; a job that filed none still counts.
-        assert!(!got.iter().any(|l| l.contains("end on failed")));
+        assert!(!got.iter().any(|l| l.contains("e failed on")));
+        // f failed with a note of its own (a stated blocker): no row groups it under a harness cause.
+        assert!(!got.iter().any(|l| l.contains("f failed on")));
+        // g carries only the no-reason placeholder, so it still counts.
+        assert!(got.iter().any(|l| l.contains("g failed on")));
         let got = ends(items, "2026-12-01T00:00:00", &stamps("{}"), |_| false).unwrap();
         assert!(got
             .iter()
-            .any(|l| l.contains("end on failed") && l.contains("e failed on no account")));
+            .any(|l| l.contains("end on failed") && l.contains("g failed on no account")));
     }
 
     #[test]

@@ -135,26 +135,62 @@ fn rank(state: &str) -> u8 {
 /// The lines, newest first, and the head's counts, from the facts as fetched. `now` is epoch
 /// seconds, for the stamps.
 pub fn build(f: &Facts, now: i64) -> Timeline {
+    let mut events: Events = vec![];
+    let (ci, runs, red) = run_events(f, now, &mut events);
+    let ci_red = commit_events(f, ci, &mut events);
+    pr_events(f, &mut events);
+    for t in &f.tags {
+        events.push((
+            t.at,
+            Event {
+                line: format!("tag     {}", t.tag),
+                ..Default::default()
+            },
+        ));
+    }
+    let deploys = deploy_events(f, &mut events);
+    // Newest first; the stable sort keeps a run's commit above the PR opened in the same second.
+    events.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let older = events.len().saturating_sub(crate::layout::FOLD_ROWS);
+    let lines = events
+        .into_iter()
+        .take(crate::layout::FOLD_ROWS)
+        .map(|(at, e)| e.stamped(at, now))
+        .collect();
+    Timeline {
+        says: Shown::note(&says(f, ci_red, runs, red, deploys)),
+        lines,
+        older,
+        notes: f.notes.clone(),
+    }
+}
+
+/// The lines before they are sorted, each with its epoch seconds.
+type Events = Vec<(i64, Event)>;
+
+/// The PR branches a run can join: run -> PR is the release graph's branch join, so a run on a
+/// PR's branch is that PR's. A merge run sits on its commit, which `on_commit` already holds.
+fn pr_heads(f: &Facts) -> HashSet<&str> {
+    f.prs
+        .iter()
+        .map(|p| p.branch.as_str())
+        .filter(|b| {
+            !b.is_empty() && *b != f.branch && !crate::release_graph::SHARED_BRANCHES.contains(b)
+        })
+        .collect()
+}
+
+/// The worst run on each commit (one that says nothing, `other`, is never kept), with the runs
+/// and red runs counted; a live or red run on no commit is a line of its own.
+fn run_events(f: &Facts, now: i64, events: &mut Events) -> (Vec<Option<Run>>, usize, usize) {
     let shas: HashMap<&str, usize> = f
         .commits
         .iter()
         .enumerate()
         .map(|(i, c)| (c.sha.as_str(), i))
         .collect();
-    let merged_here: HashSet<u64> = f.commits.iter().flat_map(|c| c.prs.clone()).collect();
-    // run -> PR is the release graph's branch join: a run on a PR's branch is that PR's. A merge
-    // run sits on its commit, which `on_commit` already holds.
-    let heads: HashSet<&str> = f
-        .prs
-        .iter()
-        .map(|p| p.branch.as_str())
-        .filter(|b| {
-            !b.is_empty() && *b != f.branch && !crate::release_graph::SHARED_BRANCHES.contains(b)
-        })
-        .collect();
-    // The worst run on each commit; one that says nothing (`other`) is never kept.
+    let heads = pr_heads(f);
     let mut ci: Vec<Option<Run>> = vec![None; f.commits.len()];
-    let mut events: Vec<(i64, Event)> = vec![];
     let (mut runs, mut red) = (0, 0);
     for r in &f.runs {
         // A row with no creation time is skipped, as `builds::parse` skips it.
@@ -185,6 +221,11 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
             ));
         }
     }
+    (ci, runs, red)
+}
+
+/// One line per commit with its worst run; returns how many of those runs are red.
+fn commit_events(f: &Facts, ci: Vec<Option<Run>>, events: &mut Events) -> usize {
     let mut ci_red = 0;
     for (c, worst) in f.commits.iter().zip(ci) {
         ci_red += usize::from(worst.as_ref().is_some_and(|w| w.state == "red"));
@@ -200,6 +241,12 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
             },
         ));
     }
+    ci_red
+}
+
+/// Each PR opened in the window, and each closed or merged off the branch.
+fn pr_events(f: &Facts, events: &mut Events) {
+    let merged_here: HashSet<u64> = f.commits.iter().flat_map(|c| c.prs.clone()).collect();
     let mut pr_event = |at: Option<i64>, what: &str, p: &Pr| {
         if let Some(at) = at.filter(|a| *a >= f.since) {
             events.push((
@@ -221,15 +268,10 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
             _ => {}
         }
     }
-    for t in &f.tags {
-        events.push((
-            t.at,
-            Event {
-                line: format!("tag     {}", t.tag),
-                ..Default::default()
-            },
-        ));
-    }
+}
+
+/// Each deploy in the window on every channel; returns how many.
+fn deploy_events(f: &Facts, events: &mut Events) -> usize {
     let mut deploys = 0;
     for ch in &f.channels {
         for d in ch.deploys.history.iter().filter(|d| d.at >= f.since) {
@@ -245,20 +287,7 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
             ));
         }
     }
-    // Newest first; the stable sort keeps a run's commit above the PR opened in the same second.
-    events.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    let older = events.len().saturating_sub(crate::layout::FOLD_ROWS);
-    let lines = events
-        .into_iter()
-        .take(crate::layout::FOLD_ROWS)
-        .map(|(at, e)| e.stamped(at, now))
-        .collect();
-    Timeline {
-        says: Shown::note(&says(f, ci_red, runs, red, deploys)),
-        lines,
-        older,
-        notes: f.notes.clone(),
-    }
+    deploys
 }
 
 /// The head: what the window holds, each kind with a count, none that is zero.

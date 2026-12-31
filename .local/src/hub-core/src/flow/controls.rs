@@ -11,11 +11,10 @@ use agent_core::fmt;
 use crate::capacity;
 use crate::dispatch_now::{DispatchNow, Limit, Waiting};
 use crate::display::Shown;
-use crate::flow::gates::REGISTRY;
 use crate::pass_health::Pass;
 use crate::settings_page::ProjectRow;
 use crate::table::Summary;
-use crate::view::{Cell, Col, Ctl, Flip, Head, Opt, Part, Row, Run, Section, Table, Tone};
+use crate::view::{Cell, Col, Ctl, Flip, Head, Opt, Part, Row, Run, Section, Table, Tile, Tone};
 
 pub const NOW_ID: &str = "dispatch-now";
 pub const LIMITS_ID: &str = "dispatch-limits";
@@ -98,6 +97,17 @@ fn count(n: Option<usize>) -> String {
     n.map_or("-".into(), |n| n.to_string())
 }
 
+/// One queue count as a tile; a warn tone hues the figure.
+fn count_tile(label: &str, value: String, tone: Tone) -> Tile {
+    Tile {
+        label: Shown::name(label),
+        value: Shown::name(&value),
+        hue: "c-other",
+        tone,
+        ..Tile::default()
+    }
+}
+
 fn limit(l: &Limit) -> Row {
     let tone = |t: Tone| Tone::warn_if(l.binding, t);
     let or_dash = |s: Option<&Shown>| {
@@ -128,11 +138,8 @@ fn limits(ls: &[Limit]) -> Table {
     Table {
         id: LIMITS_ID,
         head: Some(Head {
-            name: Shown::name("Limits"),
             count: Some(ls.len().to_string()),
-            tone: Tone::Plain,
-            says: None,
-            fold: None,
+            ..Head::new("Limits", Tone::Plain, None)
         }),
         cols: vec![
             Col::new("limit", "limit", false, 0),
@@ -167,11 +174,8 @@ fn waiting(ws: &[Waiting]) -> Table {
     Table {
         id: WAITING_ID,
         head: Some(Head {
-            name: Shown::name("Not taken now"),
             count: Some(ws.len().to_string()),
-            tone: Tone::Plain,
-            says: None,
-            fold: None,
+            ..Head::new("Not taken now", Tone::Plain, None)
         }),
         cols: vec![
             Col::new("project", "project", false, 0),
@@ -197,15 +201,21 @@ pub fn now(d: &DispatchNow, at: i64) -> Section {
         parts.push(Part::line(&format!("Held: {}", h.full()), Tone::Warn));
     }
     parts.push(match (&d.counts, &d.counts_error) {
-        (Some(c), _) => Part::line(
-            &format!(
-                "{} ready, {} held by a gate, {} waiting on an ask",
-                count(c.ready),
-                count(c.held),
-                c.asks
-            ),
-            Tone::Plain,
-        ),
+        (Some(c), _) => Part::Tiles {
+            tiles: vec![
+                count_tile("Ready", count(c.ready), Tone::Plain),
+                count_tile(
+                    "Held by a gate",
+                    count(c.held),
+                    Tone::warn_if(c.held.is_some_and(|n| n > 0), Tone::Plain),
+                ),
+                count_tile(
+                    "Waiting on an ask",
+                    c.asks.to_string(),
+                    Tone::warn_if(c.asks > 0, Tone::Plain),
+                ),
+            ],
+        },
         (None, Some(e)) => Part::line(e.full(), Tone::Bad),
         (None, None) => Part::line("The queue was not read.", Tone::Bad),
     });
@@ -223,13 +233,11 @@ pub fn now(d: &DispatchNow, at: i64) -> Section {
     }
     Section {
         id: NOW_ID,
-        head: Some(Head {
-            name: Shown::name("Dispatch now"),
-            count: None,
-            tone: Tone::warn_if(d.held.is_some(), Tone::Plain),
-            says: None,
-            fold: None,
-        }),
+        head: Some(Head::new(
+            "Dispatch now",
+            Tone::warn_if(d.held.is_some(), Tone::Plain),
+            None,
+        )),
         parts,
     }
 }
@@ -324,6 +332,9 @@ pub fn projects(rows: &[&ProjectRow], total: usize, view: Option<Summary>, hours
     }
 }
 
+/// The registry rows' control: its target is the `inner` panel (`settings_page::inner_of`).
+pub const REGISTRY: &str = "settings-group";
+
 /// The controls: the registry rows, then the projects (`total` of them before any view), or why
 /// they were not read.
 pub fn controls(
@@ -341,11 +352,8 @@ pub fn controls(
     Section {
         id: CONTROLS_ID,
         head: Some(Head {
-            name: Shown::name("Controls"),
             count: error.is_none().then(|| format!("{total} projects")),
-            tone: Tone::Plain,
-            says: None,
-            fold: None,
+            ..Head::new("Controls", Tone::Plain, None)
         }),
         parts,
     }

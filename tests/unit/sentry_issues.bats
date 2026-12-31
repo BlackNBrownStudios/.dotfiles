@@ -2,7 +2,7 @@
 # sentry-issues: each product's unresolved and new Sentry issues, from the `sentry` slugs in its
 # project-map entry. rbw and curl are stubs; the curl stub reads its stdin config the way real
 # curl does, writes the reply named by the URL to the output file (and its .headers file to the
-# dump-header file) and prints the status. The client is .local/lib/store-auth.sh.
+# dump-header file) and prints the status. The client is .local/lib/store-apps.sh, the token from `release-state creds`.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -207,7 +207,7 @@ LAST='<https://sentry.io/x>; rel="previous"; results="true"; cursor="0:0:1", <ht
 @test "store_fetch keeps the response headers only when asked" {
   reply project.shapecity 200 "$(project 12)"
   export PATH="$SANDBOX/bin:$PATH"
-  . "$BATS_TEST_DIRNAME/../../.local/lib/store-auth.sh"
+  . "$BATS_TEST_DIRNAME/../../.local/lib/store-apps.sh"
   url=https://sentry.io/api/0/projects/testorg/shapecity/
   run store_fetch "$url" tok "$SANDBOX/a"
   assert_output 200

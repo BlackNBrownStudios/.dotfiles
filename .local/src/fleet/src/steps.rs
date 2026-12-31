@@ -132,7 +132,7 @@ impl Run<'_> {
         if let Some(n) = as_name {
             c.env("AGENTCTL_NAME", n);
         }
-        match crate::status(&mut c) {
+        match fleet_base::status(&mut c) {
             Ok(s) => crate::rc_of(s),
             Err(e) => {
                 eprintln!("{TOOL}: timeout: {e}");
@@ -148,7 +148,8 @@ impl Run<'_> {
         let _ = fs::create_dir_all(&dir);
         proof::streak_carry(&self.env, name);
         let prev = cat(dir.join("bad_streak"));
-        let _ = fs::write(dir.join("last-outcome"), "PENDING");
+        let seed = dir.join("last-outcome");
+        agent_core::files::report_write(&seed, fs::write(&seed, "PENDING"));
         let rc = self.spawn(step, Some(name));
         let by_rc = match rc {
             0 => None,
@@ -169,7 +170,8 @@ impl Run<'_> {
                 None => declared.clone(),
                 Some(w) => {
                     if let Some(p) = prev.filter(|p| !p.is_empty()) {
-                        let _ = fs::write(dir.join("bad_streak"), p);
+                        let streak = dir.join("bad_streak");
+                        agent_core::files::report_write(&streak, fs::write(&streak, p));
                     }
                     let why = format!("declared {declared}, then exited {rc}");
                     proof::outcome(&self.env, name, w, &why, &[]);
@@ -233,7 +235,7 @@ impl Run<'_> {
             .filter(|(_, w, _)| w == "FAILED" || w == "STALLED")
             .map(|(s, _, _)| {
                 cat(self.env.dir(&s.name).join("bad_streak"))
-                    .filter(|v| !v.starts_with('0') && crate::ere::digits(v))
+                    .filter(|v| !v.starts_with('0') && fleet_base::ere::digits(v))
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(1)
             })
@@ -246,7 +248,7 @@ impl Run<'_> {
 fn step_timeout(runner: &str) -> String {
     // A hand run has no unit environment, so it reads the runner's conf line, as the timer run's
     // EnvironmentFile does.
-    let mut limit = crate::var("STEP_TIMEOUT");
+    let mut limit = fleet_base::var("STEP_TIMEOUT");
     if limit.is_empty() && !runner.is_empty() {
         limit = agent_core::conf::runner_value(runner, "STEP_TIMEOUT").unwrap_or_default();
     }
@@ -268,13 +270,16 @@ pub fn main(args: &[String]) -> i32 {
         2
     };
     let limit = step_timeout(&runner);
-    if limit.starts_with('0') || !crate::ere::digits(&limit) {
+    if limit.starts_with('0') || !fleet_base::ere::digits(&limit) {
         return die(
             &env,
             &format!("STEP_TIMEOUT='{limit}' is not a whole number of seconds"),
         );
     }
-    let list = args.first().cloned().unwrap_or_else(|| crate::var("STEPS"));
+    let list = args
+        .first()
+        .cloned()
+        .unwrap_or_else(|| fleet_base::var("STEPS"));
     let steps = match parse(&list, &runner) {
         Ok(s) => s,
         Err(e) => return die(&env, &e),
@@ -305,7 +310,7 @@ pub fn main(args: &[String]) -> i32 {
     }
     match worst.as_str() {
         w if good(w) => 0,
-        w if verdicts::is_wait(w) => crate::EX_TEMPFAIL,
+        w if verdicts::is_wait(w) => fleet_base::EX_TEMPFAIL,
         _ => 1,
     }
 }

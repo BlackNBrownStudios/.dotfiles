@@ -110,3 +110,4 @@ Many laptops connect the keyboard over the i8042 controller instead ("AT Transla
 - Script: `.local/bin/laptop-kbd` (stowed to `~/.local/bin/laptop-kbd`)
 - Tests: `tests/unit/laptop_kbd.bats`, run against a fake sysfs tree with a sudo stub that plays the kernel's part
 - keyd config: `.config/keyd/default.conf`
+- keyd restart drop-in: `.config/keyd/restart.conf`, which `setup_keyd` installs as `/etc/systemd/system/keyd.service.d/restart.conf` so systemd restarts keyd after a crash (the packaged unit does not; `tests/unit/setup_keyd.bats`)

@@ -11,15 +11,17 @@ background. The Waybar module both renders the live countdown and, on each poll,
 
 ## Layout
 
-- `crates/timebox-core` - pure logic (state machine, computed elapsed, recurring laps,
+Two members of the `.local/src` Cargo workspace, which owns their lockfile, release profile and target:
+
+- `.local/src/timebox-core` - pure logic (state machine, computed elapsed, recurring laps,
   stats, the JSONL event log). Reused verbatim by the future HTTP API / web backend.
-- `crates/timebox-cli` - the `timebox` binary: CLI + the Waybar `status --json` module. It shares the logger, the SIGPIPE reset and `~` expansion with notes-cli through the `agent-core` path dependency (feature `cli`), so the repo checkout must hold `.local/src/agent-core` to build it.
+- `.local/src/timebox` (this directory) - the `timebox` binary: CLI + the Waybar `status --json` module. It shares the logger, the SIGPIPE reset and `~` expansion with notes-cli through the `agent-core` path dependency (feature `cli`), so the repo checkout must hold `.local/src/agent-core` to build it.
 
 ## Install
 
 ```sh
-cargo build --release
-ln -sf "$PWD/target/release/timebox" ~/.local/bin/timebox
+cargo build --release --bin timebox
+ln -sf "$(realpath ../target/release/timebox)" ~/.local/bin/timebox
 ```
 
 Or let the dotfiles installer do it: `build_local_rust_tools()` in
@@ -122,6 +124,7 @@ planned upgrade (a systemd user timer, or the Phase-2 daemon).
   Every start/stop/pause/resume/lap/switch is recorded, so any future stat is a fold over
   this log with no migration.
 - `~/.local/state/timebox/state.json` - the live snapshot (a rebuildable cache).
+  A snapshot that does not parse is moved to `state.json.corrupt-<stamp>` beside it, and the run says so (a WARN in `timebox.log` and a desktop notification) and starts with no timers; recover a timer from that file or the event log.
 - `~/.local/state/timebox/timebox.log` - diagnostics.
 
 ## Config

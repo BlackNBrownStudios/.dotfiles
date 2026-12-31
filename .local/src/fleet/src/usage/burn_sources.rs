@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 pub type Counters = BTreeMap<String, f64>;
 pub type Groups = BTreeMap<String, Counters>;
@@ -184,11 +184,11 @@ pub fn origin<'a>(
 }
 /// Each registry file's newest row per session, file by file: a session in two files is in both.
 pub fn registry_files(sessions: &Path) -> Vec<BTreeMap<String, Value>> {
-    super::registry::files(sessions, "")
-        .iter()
-        .map(|f| {
+    crate::session_registry::file::read(sessions, "", "agent-usage")
+        .into_iter()
+        .map(|(_, rows)| {
             let mut last = BTreeMap::new();
-            for r in lines(f) {
+            for r in rows {
                 if !text(r.at("session_id")).is_empty() {
                     last.insert(text(r.at("session_id")).to_owned(), r);
                 }
@@ -331,11 +331,7 @@ impl Sources {
     }
 }
 pub fn dreams(start: f64, end: f64) -> Value {
-    let path = std::env::var_os("DREAM_LOG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/log/dream.log")
-        });
+    let path = agent_core::paths::home_or_empty().join(".local/log/dream.log");
     let mut nights = BTreeMap::<String, f64>::new();
     let mut at = None;
     for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
@@ -346,7 +342,9 @@ pub fn dreams(start: f64, end: f64) -> Value {
             at = stamp(t);
         } else if line.starts_with("agent: dream") && line.contains("dry-run: 0") {
             if let Some(t) = at.filter(|&n| start <= n && n < end) {
-                *nights.entry(crate::clock::local_day(t as i64)).or_default() += 1.0;
+                *nights
+                    .entry(fleet_base::clock::local_day(t as i64))
+                    .or_default() += 1.0;
             }
         }
     }
@@ -356,8 +354,12 @@ pub fn dreams(start: f64, end: f64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test renames a fixture directory"
+    )]
     fn queue_headers_use_last_values_and_ignore_hidden_copies() {
         let d = Scratch::new("burn-queue-headers");
         write(&d.0.join("done/day/task.md"), "slug: task\norigin: old\norigin: run\nsessions: stale\nsessions: live\n---\norigin: body\n");

@@ -27,9 +27,10 @@
 //! last fact and watch.log is keyed by tmux window, so whether a nudge moved its session (judge-eval,
 //! judges.md) needs this. A `*.jsonl` in the store, so store-sync merges two machines' lines as a union.
 
-use crate::clock;
-use crate::json::{self, Value};
+use crate::read_text as read;
 use agent_core::files;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -48,7 +49,7 @@ pub fn keep_d() -> Result<i64, String> {
 pub(crate) fn keep_d_or_say() -> Option<i64> {
     keep_d()
         .map_err(|why| {
-            crate::call::say(
+            fleet_base::call::say(
                 "fleet-sessions",
                 &format!("{why}; no nudge entry or claim pruned"),
             )
@@ -84,12 +85,6 @@ fn valid_sid(sid: &str) -> Result<(), Refused> {
     } else {
         Ok(())
     }
-}
-
-fn read(p: &Path) -> Option<String> {
-    fs::read(p)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// The lines of `text` as `grep`, `sed` and `paste` read them: a last line with no newline counts.
@@ -187,7 +182,7 @@ impl Ledger<'_> {
     /// The values of the session's `<key>: ` lines, newline-joined; empty for no entry.
     fn entry_values(&self, sid: &str, key: &str) -> String {
         let prefix = format!("{key}: ");
-        read(&under(self.dir, sid))
+        read(under(self.dir, sid))
             .map(|t| {
                 lines(&t)
                     .iter()
@@ -220,7 +215,7 @@ impl Ledger<'_> {
             "escalated" => "fact: ",
             _ => "escalated: NEEDS ",
         };
-        let old = read(&under(self.dir, sid)).unwrap_or_default();
+        let old = read(under(self.dir, sid)).unwrap_or_default();
         let mut body: String = lines(&old)
             .iter()
             .filter(|l| l.starts_with(keep))
@@ -317,14 +312,7 @@ impl Ledger<'_> {
     fn lock(&self) -> Result<fs::File, Refused> {
         let p = self.dir.join("mark.lock");
         fs::create_dir_all(self.dir)
-            .and_then(|()| {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .open(&p)
-            })
-            .and_then(|f| f.lock().map(|()| f))
+            .and_then(|()| agent_core::files::flock(&p))
             .map_err(|e| refused(1, format!("fleet-sessions: {}: {e}", p.display())))
     }
 
@@ -442,7 +430,7 @@ impl Ledger<'_> {
     }
 
     fn label_lines(&self, sid: &str) -> Vec<String> {
-        read(&under(self.labels, sid))
+        read(under(self.labels, sid))
             .map(|t| lines(&t).iter().map(|l| l.to_string()).collect())
             .unwrap_or_default()
     }
@@ -552,7 +540,7 @@ impl Ledger<'_> {
         } else {
             cmd.args(["set-option", "-wq", "-t", &t, "@fleet_labels", &l]);
         }
-        let _ = crate::status(
+        let _ = fleet_base::status(
             cmd.stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
@@ -654,7 +642,7 @@ impl Live {
     /// The rows from `panel list --json` and the identity from the environment. A list that does
     /// not parse whole reads as none, as jq's `[inputs]` did.
     pub fn read(panel: &str) -> Live {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(panel)
                 .args(["list", "--json"])
                 .stdin(Stdio::null())
@@ -782,7 +770,7 @@ pub fn human_finding<'a>(sid: &str, fact: &'a str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     struct Fix {
         s: Scratch,
@@ -1447,9 +1435,6 @@ mod tests {
     }
 
     fn now() -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64
+        agent_core::now()
     }
 }

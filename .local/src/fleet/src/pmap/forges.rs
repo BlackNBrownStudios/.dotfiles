@@ -6,7 +6,7 @@ use std::path::Path;
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 use super::die;
-use crate::json;
+use fleet_base::json;
 
 pub(super) fn run(args: &[String]) -> i32 {
     if !args.is_empty() {

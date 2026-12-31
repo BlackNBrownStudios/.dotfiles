@@ -4,8 +4,8 @@
 use super::rows::{s, tostring};
 use super::{sys, Ctx};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::json::{values, Value};
 use agent_core::prom;
+use fleet_base::json::{values, Value};
 use std::collections::HashSet;
 
 /// A line when the cluster itself is red or cannot be read: `nodes` at 1 or more (its rule reports
@@ -15,7 +15,7 @@ use std::collections::HashSet;
 /// turned the domain red and held cluster work while every node answered (ar-1608). A k3s watch
 /// trip is owned by its red item (fix-red); a high or urgent one reaches the shepherd as its own
 /// `watch:` line (infra_sample).
-fn infra_now() -> Option<String> {
+pub(crate) fn infra_now() -> Option<String> {
     let json = match prom::q(r#"cc:component_status{domain="k3s"}"#, None) {
         Ok(j) => j,
         Err(prom::Unread::NoEndpoint) => {
@@ -24,7 +24,7 @@ fn infra_now() -> Option<String> {
         Err(prom::Unread::Failed) => return Some("infra: Prometheus not answering".into()),
     };
     let unreadable = Some("infra: Prometheus answer unreadable".into());
-    let Some(doc) = crate::json::parse(&json) else {
+    let Some(doc) = fleet_base::json::parse(&json) else {
         return unreadable;
     };
     let series: Vec<&Value> = match doc.at("data").at("result") {
@@ -105,7 +105,7 @@ pub fn infra_sample(ctx: &Ctx) -> i32 {
 
 /// The watches a live red item or an unexpired quarantine owns.
 fn owned_watches() -> HashSet<String> {
-    let ere = crate::ere::Ere::new(WATCH_KEY_ERE);
+    let ere = fleet_base::ere::Ere::new(WATCH_KEY_ERE);
     let queue = sys::tool(crate::queue::TOOL.call(&["list", "--json"]));
     let mut owned: HashSet<String> = values(&queue.out)
         .iter()
@@ -138,6 +138,10 @@ pub fn infra_due(ctx: &Ctx) -> Vec<String> {
 
 /// This pass's `fleet-assess --blocked` rows in `.blocked`, the last pass's in `.blocked.prev` (a
 /// rename keeps the older mtime, which blocked_due reads as the gap).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves the sample aside as .prev, keeping its mtime"
+)]
 pub fn blocked_sample(ctx: &Ctx) -> i32 {
     let (now, prev) = (
         ctx.ledger.join(".blocked"),

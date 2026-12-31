@@ -18,7 +18,7 @@ mod conf;
 pub(crate) use rows::kept;
 mod due;
 mod ghost;
-mod infra;
+pub(crate) mod infra;
 mod launch;
 mod ledger;
 pub mod marks;
@@ -59,7 +59,6 @@ pub struct Ctx {
     pub needs_nudge_min: i64,
     pub limit_idle: i64,
     pub landing_wait_min: i64,
-    pub critical_min: i64,
     pub ghost_age_h: i64,
     pub parked_dir: PathBuf,
     /// The receipts' minutes: DEBOUNCE between passes (and past an owed line's grace for one that

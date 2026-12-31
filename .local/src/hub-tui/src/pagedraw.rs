@@ -2,7 +2,10 @@
 //! charts and folds) as terminal lines: the drawer agent-web's `static/page.js` is on the web.
 //! A page's words and figures come from its description; this file only lays them out.
 
-use hub_core::view::{Bar, Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tone, Unit};
+use hub_core::boards::HourGrid;
+use hub_core::view::{
+    Bar, Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tile, Tone, Unit,
+};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -13,6 +16,11 @@ use crate::machinetab::BLOCKS;
 /// The width of a field's label column, as the longest label.
 // mechanism: a display width the field labels line up on, not an operator choice.
 const LABEL: usize = 14;
+
+/// The hour grid's project column: its floor, and the width it never passes.
+// mechanism: a display width, the names cut before the hours, not an operator choice.
+const GRID_NAME: (usize, usize) = (8, 24);
+
 /// The terminal width a column's cap is set for; a wider one grows a growing cap by half of each
 /// column it adds.
 // mechanism: the narrowest terminal the hub is laid out for.
@@ -99,6 +107,23 @@ impl Draw<'_> {
                 out.push(Span::raw(" "));
             }
             out.push(Span::styled(r.text.full().to_string(), self.style(r.tone)));
+        }
+        out
+    }
+
+    /// A tile's words: its label, its figure in its verdict's hue, and what is under it.
+    fn tile(&self, t: &Tile) -> Vec<Span<'static>> {
+        let hue = match t.tone {
+            Tone::Plain => self.p.head(),
+            tone => self.style(tone),
+        };
+        let mut out = vec![
+            Span::styled(format!("{} ", t.label.full()), self.p.dim()),
+            Span::styled(t.value.full().to_string(), hue),
+        ];
+        if !t.sub.is_empty() {
+            out.push(Span::raw(" "));
+            out.extend(self.runs(&t.sub));
         }
         out
     }
@@ -219,21 +244,14 @@ impl Draw<'_> {
             Part::Keys { keys } => out.push(self.line(vec![Span::styled(*keys, self.p.dim())])),
             Part::Field { label, runs } => out.extend(self.field(label, runs)),
             // A control the web wires; the terminal reaches it by the keys its Keys part names.
-            Part::Ctl(_) => {}
+            Part::Ctl(_) | Part::Form(_) => {}
             Part::Legend { marks } => out.push(self.legend(marks)),
             Part::Lanes(l) => self.lanes(l, out),
             Part::Tiles { tiles } => {
                 // Tiles fill a line, and one that would pass the pane starts the next.
                 let mut s: Vec<Span<'static>> = vec![];
                 for t in tiles {
-                    let mut tile = vec![
-                        Span::styled(format!("{} ", t.label.full()), self.p.dim()),
-                        Span::styled(t.value.full().to_string(), self.p.head()),
-                    ];
-                    if !t.sub.is_empty() {
-                        tile.push(Span::raw(" "));
-                        tile.extend(self.runs(&t.sub));
-                    }
+                    let tile = self.tile(t);
                     let width = |v: &[Span]| v.iter().map(|x| fit::len(&x.content)).sum::<usize>();
                     if !s.is_empty() && self.w > 0 && width(&s) + 3 + width(&tile) > self.w {
                         out.push(self.line(std::mem::take(&mut s)));
@@ -258,6 +276,8 @@ impl Draw<'_> {
             }
             Part::Table(t) => self.table(t, out),
             Part::Chart(c) => self.chart(c, out),
+            // Kept as written: each line on its own, wrapped to the pane, never clipped.
+            Part::Pre { text } => self.pre(text, out),
             Part::Fold { fold, name, parts } => {
                 let (mark, keys) = self.fold_keys(Some(fold));
                 out.push(self.line(vec![
@@ -273,6 +293,18 @@ impl Draw<'_> {
 
     /// The state chips (the one in force in the head style) and the typed or standing query of
     /// the tab's own table, on a line over it.
+    fn pre(&self, text: &str, out: &mut Vec<Line<'static>>) {
+        for l in text.lines() {
+            out.extend(crate::projtab::wrapped(
+                "  ",
+                l,
+                Style::default(),
+                self.p,
+                self.w,
+            ));
+        }
+    }
+
     fn query(&self, t: &Table) -> Option<Line<'static>> {
         if !t.pre.is_empty() {
             return None;
@@ -319,7 +351,9 @@ impl Draw<'_> {
             return;
         };
         let keyed = self.keyed.filter(|k| k.id == t.id);
-        let mut s = self.chips(v, keyed.and_then(|k| k.typing));
+        let typing = keyed.and_then(|k| k.typing);
+        let queried = typing.is_some() || !v.q.is_empty();
+        let mut s = self.chips(v, typing);
         if !v.sort.is_empty() {
             let mark = crate::datatable::dir_mark(v.dir);
             s.push(Span::raw(format!(" | sort {}{mark}", v.sort)));
@@ -327,9 +361,7 @@ impl Draw<'_> {
         if let Some(k) = keyed {
             s.push(Span::styled(format!("   {}", k.keys), self.p.dim()));
         }
-        if !s.is_empty() {
-            out.push(self.line(s));
-        }
+        out.extend(self.split_chips(s, v, queried));
         if let Some(l) = &v.legend {
             let words: Vec<&str> = l.full().split(' ').collect();
             out.extend(
@@ -338,6 +370,34 @@ impl Draw<'_> {
                     .map(|l| Line::styled(l, self.p.dim())),
             );
         }
+    }
+
+    /// A head's chips line, or, when it holds a query and is wider than the page, the state chips
+    /// on one line and the query, sort and keys on the next, so a typed query never clips off the
+    /// end. With no query the one line stays, clipped at the page's width.
+    fn split_chips(
+        &self,
+        mut s: Vec<Span<'static>>,
+        v: &hub_core::table::Summary,
+        queried: bool,
+    ) -> Vec<Line<'static>> {
+        let states = if v.states.len() > 1 && v.total > 0 {
+            v.states.len()
+        } else {
+            0
+        };
+        let wide = s.iter().map(|x| x.width()).sum::<usize>() > self.w;
+        if !queried || !wide || states == 0 || states >= s.len() {
+            return (!s.is_empty()).then(|| self.line(s)).into_iter().collect();
+        }
+        let mut rest = s.split_off(states);
+        let first = rest[0]
+            .content
+            .trim_start_matches(" | ")
+            .trim_start()
+            .to_string();
+        rest[0] = Span::styled(first, rest[0].style);
+        vec![self.line(s), self.line(rest)]
     }
 
     /// What a table with no row says: that none matches when a view narrowed a headed one, else
@@ -547,10 +607,56 @@ impl Draw<'_> {
             .collect()
     }
 
+    /// A chart's numbers under its name: a row per project, busiest first, an hour with none as
+    /// `.`, and the `merged` total last. The name and then the totals give up their
+    /// room before an hour does.
+    fn hour_grid(&self, name: &str, g: &HourGrid, out: &mut Vec<Line<'static>>) {
+        // A width of 0 is no limit, as in `fit::Table::fit`.
+        let w = if self.w == 0 { usize::MAX } else { self.w };
+        let hours = 3 * g.hours.len() + 5;
+        let name_w = g
+            .rows
+            .iter()
+            .map(|r| fit::len(&r.project))
+            .fold("merged".len(), usize::max)
+            .min(GRID_NAME.1)
+            .min(w.saturating_sub(hours).max(GRID_NAME.0));
+        let fits = name_w + hours <= w;
+        let row = |name: &str, counts: &[usize]| {
+            let cells: String = counts
+                .iter()
+                .map(|n| match n {
+                    0 => "  .".to_string(),
+                    n => format!("{n:>3}"),
+                })
+                .collect();
+            let name: String = name.chars().take(name_w).collect();
+            let all: usize = counts.iter().sum();
+            let all = if fits {
+                format!("{all:>5}")
+            } else {
+                String::new()
+            };
+            format!("{name:<name_w$}{cells}{all}")
+        };
+        let head: String = g.hours.iter().map(|h| format!(" {h:02}")).collect();
+        let mut push = |t: String, s: Style| out.push(self.line(vec![Span::styled(t, s)]));
+        push(name.to_string(), self.p.head());
+        let all = if fits { "  all" } else { "" };
+        push(format!("{:<name_w$}{head}{all}", "hour"), self.p.dim());
+        for r in &g.rows {
+            push(row(&r.project, &r.counts), Style::new());
+        }
+        push(row("merged", &g.total), self.p.head());
+    }
+
     /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour
     /// (a toned bar in its tone), the rest dim, a day with no figure as a gap mark, and the picked
     /// bar highlighted with its words under the axis. Too narrow for every bar, it keeps the newest.
     fn chart(&self, c: &Chart, out: &mut Vec<Line<'static>>) {
+        if let Some(g) = &c.numbers {
+            return self.hour_grid(c.name.full(), g, out);
+        }
         let room = self.w.saturating_sub(9).max(1);
         let bars = &c.bars[c.bars.len().saturating_sub(room)..];
         if bars.iter().all(|b| b.none) {

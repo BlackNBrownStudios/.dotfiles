@@ -127,9 +127,10 @@ contract_board() {
     '[9,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
   # Every row is in one of the groups, and one with nothing in its way has no reason but its place in the queue: the
   # board and the bar count from these.
-  assert_equal "$(jq -c '[.rows[] | select((.group | IN("next", "planned", "scheduled", "human", "stuck", "started") | not)
+  assert_equal "$(jq -c '[.rows[] | select((.group | IN("next", "planned", "scheduled", "human", "stuck", "started", "off") | not)
     or ((.reason | IN("", "queued")) != (.group | IN("started", "next")))) | .key]' <<<"$output")" '[]'
   assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["next"]'
+  assert_equal "$(jq -c '[.rows[] | select(.project == "arc") | .group]' <<<"$output")" '["off"]'
 }
 
 # 2026-12-06 (ar-8230): with no item on their area, two rows of it both read ready while fill, which starts one row an
@@ -141,7 +142,7 @@ contract_board() {
   row game agent ga-2 "- [ ] fix(game): the jump polish $T <!-- id:ga-2 -->"
   row game agent ga-3 "- [ ] fix(game): the combat fix $T <!-- id:ga-3 -->"
   row game agent ga-4 "- [ ] fix(game): the jump sound $T <!-- id:ga-4 -->"
-  # ga-5 is #requested, which RANK_JQ ranks first, so it heads the jump area and the three rows behind it wait.
+  # ga-5 is #requested, which the rank puts first, so it heads the jump area and the three rows behind it wait.
   row game agent ga-5 "- [ ] fix(game): the jump height $T #requested <!-- id:ga-5 -->"
   # ga-6 and ga-7 are gated with no verdict to name an area: each is its own (area_key), never ahead of the other.
   row game agent ga-6 "- [ ] fix(game): a gated one $T #ask/a6 <!-- id:ga-6 -->"
@@ -184,11 +185,12 @@ contract_board() {
   row game agent gb-2 "- [ ] fix(game): the jump polish $T <!-- id:gb-2 -->"
   verdict game agent gb-1 dispatch S 1 jump
   verdict game agent gb-2 dispatch S 1 jump
-  # The gates frame is the pass's read, once a pass before any report (pass.sh): load it here, so the count is the report's.
+  # The gates frame is the pass's read, once a pass before any report (switch.rs load_gates): load it here and drive the
+  # report's store op over it, so the count is the report's (the row-state verb reads the gates first, its own pass).
   GATES_LOADED=''; load_gates
   export GATES_LOADED GATES_OUT GATES_FAILED
   : > "$NOTES_FIXTURE/calls.log"
-  run cmd_row_state --dry-run
+  run row_state_read row-state -- --dry-run
   assert_success
   # The walks read the board: gb-2 waits behind gb-1, which only the ranked walk over the rows can say.
   assert_line '  gb-2 (game): waits, owner the row ahead in its area: gb-1 ranks ahead of it in area game/jump, and fill starts one row an area'
@@ -409,7 +411,11 @@ route_board() {
   for p in game nostage norepo nockout sketch ghost; do
     n=$((n + 1)); row "$p" agent "un-$n" "- [ ] fix($p): a plain row $T <!-- id:un-$n -->"
   done
-  run jq -r '.rows[] | "\(.project): \(.why)"' <<<"$({ cmd_row_state --dry-run --json 2>/dev/null || true; })"
+  local json; json="$({ cmd_row_state --dry-run --json 2>/dev/null || true; })"
+  # only the draft leaves the board: a project left out by a fault stays in view until it is repaired
+  assert_equal "$(jq -r '[.rows[] | "\(.project) \(.group)"] | sort | join(", ")' <<<"$json")" \
+    'game next, ghost human, nockout human, norepo human, nostage human, sketch off'
+  run jq -r '.rows[] | "\(.project): \(.why)"' <<<"$json"
   assert_success
   assert_line 'nostage: dispatch does not list project nostage: it has no lab stage (draft, dev, alpha, beta, prod)'
   assert_line 'norepo: dispatch does not list project norepo: its project map names no repo'
@@ -534,7 +540,7 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   grep -q ' - gr-2 (sheet, capability: physical): ' "$s" || fail "$(cat "$s")"
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$s"
   : > "$NOTES_FIXTURE/calls.log"
-  run settle_answered_gates
+  run dispatch_store answered-gates </dev/null
   assert_success
   grep -qxF 'notes --profile bnb ptask game owner gr-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   run grep -E 'ptask .* (gd-1|gd-2|gd-3)( |$)' "$NOTES_FIXTURE/calls.log"
@@ -844,11 +850,9 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   # NEGATIVE CONTROL: a settle row (go-1, started with no live item) is reap's orphan timer's, held on purpose (ar-8999).
   refute_line --regexp '^ *go-1 '
   # A promote hold kept route from every move: only the dead gate trips.
-  local held_fn; held_fn=$(declare -f stage_held)
-  stage_held() { [ "$1" = promote ] && echo "held: test"; }
+  stub agent-hold '[ "$1 $2" = "check promote" ] || exit 0; echo "held: test"; exit 1'
   run starved_run
   assert_equal "$(stuck_lines)" 1
-  eval "$held_fn"
 }
 
 @test "starved: a row-state record older than DISPATCH_STARVED_MIN names nothing, and one before it twice that old is no pass before (ar-5747)" {
@@ -924,28 +928,14 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   route_board
   row game agent gs-1 "- [/] fix(game): its item was cancelled $T <!-- id:gs-1 -->"
   row game agent gs-2 "- [/] fix(game): its item landed $T <!-- id:gs-2 -->"
-  local calls="$SANDBOX/settle.calls" held
-  reap_done_rows() { echo reap_done_rows >> "$calls"; }
-  unstart_orphans() { echo unstart_orphans >> "$calls"; echo "settled game: gs-2 (closed)"; }
+  local held
   run moves_of gs-1 gs-2
   assert_output $'gs-1 started false settle\ngs-2 started false settle'
   run cmd_route --dry-run
   assert_line $'settle\tgame\tgs-1\tstarted with no live queue item'
   assert_line $'settle\tgame\tgs-2\tstarted with no live queue item'
-  [ ! -s "$calls" ] || fail "the dry run settled: $(cat "$calls")"
-  # the settle move is the entry's route-settle (settle.sh route_settle), which route runs with the rows it settles
-  run route_settle ' game:gs-1 game:gs-2'
-  assert_success
-  assert_line 'fleet-dispatch: route: settled 1 started row(s) no live item names'
-  assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
-  # A sweep that settles nothing (a row inside its grace) says nothing.
-  unstart_orphans() { echo unstart_orphans >> "$calls"; }
-  : > "$calls"
-  run route_settle ' game:gs-1 game:gs-2'
-  assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
-  refute_output --partial 'settled'
+  refute_output --partial 'route: settled'
   # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
-  : > "$calls"
   mkdir -p "$FLEET_DISPATCH_DIR"
   exec {held}>"$FLEET_DISPATCH_DIR/.reap"; flock -n "$held"
   run cmd_route
@@ -954,10 +944,25 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
   assert_line --partial 'a reap holds '
   assert_line --partial ' game:gs-1 game:gs-2'
-  [ ! -s "$calls" ] || fail "route settled under a held .reap: $(cat "$calls")"
+  refute_output --partial 'route: settled'
   # NEGATIVE CONTROL: an open row with no live item is no settle; a started row a live item names is owned.
   run moves_of gm-1
   assert_output 'gm-1 ready true -'
+}
+
+# P239a review: route ran its settle through the bash entry's route-settle arm, which went native, so the
+# settle failed unseen. With .reap free, route itself takes reap's lock (route_settle, in process).
+@test "route: with .reap free, route itself runs the settle move under reap's lock, in process" {
+  route_board
+  row game agent gs-1 "- [/] fix(game): its item was cancelled $T <!-- id:gs-1 -->"
+  row game agent gs-2 "- [/] fix(game): its item landed $T <!-- id:gs-2 -->"
+  rm -f "$FLEET_DISPATCH_DIR/.reap"
+  run cmd_route
+  assert_success
+  assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
+  refute_output --partial 'a reap holds '
+  refute_output --partial 'usage'
+  [ -e "$FLEET_DISPATCH_DIR/.reap" ] || fail "route ran no settle: .reap never opened"
 }
 
 @test "row-state: a started plan row an item or a gated phase row owns (row_owned) reads that owner, not settle; with the gated row's owner gone it is unowned with no move, the streak's (ar-9104)" {
@@ -1049,7 +1054,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   run grep -E 'hm-[123]' "$s"
   assert_failure
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: start-all' -e '$a answered_by: human' "$s"
-  run settle_answered_gates
+  run dispatch_store answered-gates </dev/null
   assert_success
   run cmd_route
   assert_success

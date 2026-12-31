@@ -4,7 +4,7 @@
 # network wait. A unit whose boot run would leave a wrong result standing waits with
 # ExecStartPre=-/usr/bin/nm-online, as session-snapshot-up.service does; one its timer or Restart=
 # retries within minutes needs no wait. A unit that discards stdout keeps stderr in the journal, and
-# environment.d gives every unit ~/.local/bin on PATH.
+# environment.d gives every unit ~/.local/bin on PATH, so no unit sets its own.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -48,6 +48,21 @@ setup() {
   cp "$ROOT/.config/environment.d/10-path.conf" "$d/environment.d/"
   run env -i HOME=/home/u PATH=/usr/local/bin:/usr/bin XDG_CONFIG_HOME="$d" "$gen"
   assert_line --regexp '^PATH=/home/u/\.local/bin:/home/u/\.cargo/bin:.*:/usr/bin(:|$)'
+}
+
+@test "no user unit sets its own PATH: environment.d is the one home (ar-12763)" {
+  # Five units each carried a copy of the PATH, three of them shorter than 10-path.conf's.
+  lint='grep -lE "^[[:space:]]*Environment=(.*[[:space:]])?\"?PATH=" "$1"/*.service "$1"/*.service.d/*.conf 2>/dev/null | sed "s|.*/||"; true'
+  run bash -c "$lint" _ "$ROOT/.config/systemd/user"
+  assert_output ""
+  d="$BATS_TEST_TMPDIR/u"; mkdir -p "$d/y.service.d"
+  printf '[Service]\nEnvironment=PATH=%%h/.local/bin:/usr/bin\n' > "$d/x.service"
+  printf '[Service]\nEnvironment=FOO=1 PATH=/usr/bin\n' > "$d/y.service.d/path.conf"
+  printf '[Service]\nEnvironment=FLEET_RESTORE_PAGE=1\n' > "$d/ok.service"
+  run bash -c "$lint" _ "$d"
+  assert_line "x.service"
+  assert_line "path.conf"
+  refute_line "ok.service"
 }
 
 @test "an agent-store unit starts only on a store peer, and fleet-pulse only with its push token (ar-10533)" {

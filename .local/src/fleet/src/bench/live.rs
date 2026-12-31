@@ -5,9 +5,9 @@
 use super::churn::{self, Churn};
 use super::kpi::{round_to, Obj};
 use super::kpi_why::{read, windows_of, Reads};
-use crate::clock::epoch;
-use crate::json::put_key as put;
-use crate::json::{self, Value};
+use fleet_base::clock::epoch;
+use fleet_base::json::put_key as put;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::path::Path;
 
@@ -83,12 +83,12 @@ fn asks(text: &str, t: i64) -> Obj {
 /// percent whose newest call ran under a lane sandbox profile; none when the calls cannot be read.
 fn sandbox(calls: &[Value], t: i64) -> Obj {
     let c: Vec<(&Value, bool, i64)> = (calls.iter())
-        .filter(|r| matches!(r, Value::Obj(_)) && churn::set(r.at("agent")))
+        .filter(|r| matches!(r, Value::Obj(_)) && fleet_base::json::set(r.at("agent")))
         .filter(|r| matches!(r.at("harness").as_str(), Some("claude" | "codex")))
         .filter_map(|r| {
             Some((
                 r.at("agent"),
-                churn::set(r.at("sandbox")),
+                fleet_base::json::set(r.at("sandbox")),
                 epoch(r.at("at").as_str()?)?,
             ))
         })

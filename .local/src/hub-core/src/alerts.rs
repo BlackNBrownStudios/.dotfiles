@@ -113,7 +113,7 @@ pub struct Alert {
 impl Alert {
     /// A state word's hue where `vocab::tone` has none or another: no owner and unfixed are
     /// broken, a fix in hand needs a look.
-    const TONES: &'static [(&'static str, Tone)] = &[
+    const STATE_TONES: &'static [(&'static str, Tone)] = &[
         ("no owner", Tone::Bad),
         ("unfixed", Tone::Bad),
         ("fixing", Tone::Warn),
@@ -127,7 +127,7 @@ impl Alert {
             Level::Warn => Tone::Warn,
             _ => Tone::Neutral,
         };
-        self.state_level = vocab::tone(Self::TONES, &self.state).unwrap_or(Tone::Ok);
+        self.state_level = vocab::tone(Self::STATE_TONES, &self.state).unwrap_or(Tone::Ok);
         self.pages.iter_mut().for_each(Alert::settle);
     }
 
@@ -163,7 +163,6 @@ impl Row for Alert {
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["sev", "since", "state"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Tone)] = Alert::TONES;
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| match s {
@@ -223,6 +222,10 @@ impl Row for Alert {
         .join("\n")
         .to_lowercase()
     }
+
+    fn tone(&self, chip: &str) -> Option<Tone> {
+        vocab::tone(Alert::STATE_TONES, chip)
+    }
 }
 
 /// Watches, the Alerts tab's table of every one, the paused too (Settings' Watches until
@@ -244,8 +247,6 @@ impl Row for Watch {
     // trip and error red, ok green, new plain (`vocab::tone`); paused and quarantined warn.
     const STATES: &'static [&'static str] =
         &["all", "trip", "error", "new", "ok", "quarantined", "paused"];
-    const TONES: &'static [(&'static str, Tone)] =
-        &[("quarantined", Tone::Warn), ("paused", Tone::Warn)];
     const FACETS: &'static [&'static str] = &["severity", "project", "system"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "since"];
@@ -303,6 +304,10 @@ impl Row for Watch {
         ]
         .join("\n")
         .to_lowercase()
+    }
+
+    fn tone(&self, chip: &str) -> Option<Tone> {
+        matches!(chip, "quarantined" | "paused").then_some(Tone::Warn)
     }
 }
 
@@ -522,8 +527,8 @@ fn chip_line(a: &Alerts, name: &'static str, why: Option<String>) -> PulseLine {
 }
 
 /// The ci chip's level, raised to red by a machinery red (a runner down, a job no runner takes,
-/// a stuck run: `machinery`, which turns the CI card red too), the first named and the rest
-/// counted; with none, a chip that is not green names its rollup.
+/// a stuck run: `machinery`, which turns the CI card red too), the first named after
+/// their count, so a cut keeps it; with none, a chip that is not green names its rollup.
 fn ci_line(a: &Alerts) -> PulseLine {
     let reds: Vec<&Alert> = a.firing.iter().filter(|r| r.source == "infra").collect();
     let mut l = chip_line(a, "ci", None);
@@ -537,7 +542,7 @@ fn ci_line(a: &Alerts) -> PulseLine {
             l.level.word().to_lowercase()
         ),
         [r] => r.what.full().to_string(),
-        [r, rest @ ..] => format!("{}, +{} more", r.what.full(), rest.len()),
+        [r, ..] => format!("1 of {}: {}", reds.len(), r.what.full()),
     };
     if !reds.is_empty() {
         l.level = Level::Red;
@@ -988,31 +993,10 @@ fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts 
     }
 }
 
-/// The tab from what each source returned; `read` gathers them.
-pub fn join(
-    infra: &Infra,
-    watches: Result<Vec<Watch>, String>,
-    fixes: Result<Reds, String>,
-    notify: Result<String, String>,
-    holds: Result<Vec<Hold>, String>,
-    now: i64,
-) -> Alerts {
-    let mut errors = vec![];
-    let infra_ok = infra.ok;
-    if !infra_ok {
-        errors.push(format!(
-            "prometheus: {}",
-            infra.error.as_ref().map_or("no answer", |e| e.full())
-        ));
-    }
-    let watches = watches
-        .map_err(|e| errors.push(format!("watches: {e}")))
-        .ok();
-    let fixes = fixes.map_err(|e| errors.push(e)).ok();
-    let open = fixes.as_ref().map(|r| r.open.as_slice());
-
+/// A firing row for each watch whose state is TRIP or ERROR.
+fn sentinel_rows(watches: Option<&[Watch]>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
     let mut firing: Vec<Alert> = vec![];
-    for w in watches.iter().flatten().filter(|w| !w.paused) {
+    for w in watches.into_iter().flatten().filter(|w| !w.paused) {
         let error = match w.state.as_str() {
             "TRIP" => false,
             "ERROR" => true,
@@ -1041,44 +1025,40 @@ pub fn join(
         );
         firing.push(a);
     }
-    if infra_ok {
-        let items = red_now(infra);
-        for item in &items {
-            // A watch red in Prometheus is the same red as its own state file's row above.
-            let watch = item
-                .strip_prefix("watch ")
-                .map(|n| n.replace('_', "-"))
-                .filter(|n| {
-                    firing
-                        .iter()
-                        .any(|a| a.source == "sentinel" && a.what.full().replace('_', "-") == *n)
-                });
-            if watch.is_some() {
-                continue;
-            }
-            let mut a = Alert {
-                sev: "urgent".into(),
-                what: Shown::note(item),
-                source: "red_now".into(),
-                ..Default::default()
-            };
-            owner(&mut a, red_key(item, &items).as_deref(), open, now);
-            firing.push(a);
-        }
-        firing.extend(machinery_rows(infra, open, now));
-    }
-    match &infra.alertmanager {
-        Some(Ok(list)) => firing.extend(am_rows(list)),
-        Some(Err(e)) => errors.push(format!("alertmanager: {e}")),
-        None => {}
-    }
-    if let Err(e) = add_holds(&mut firing, holds, open, now) {
-        errors.push(format!("holds: {e}"));
-    }
-    firing.sort_by_cached_key(order);
-    firing.iter_mut().for_each(Alert::settle);
+    firing
+}
 
-    let mut history: Vec<Action> = match notify {
+/// The red-now rows and the machinery rows, appended to `firing`, which must already hold the
+/// sentinel rows: a watch red in Prometheus is the same red as its own state file's row.
+fn red_rows(infra: &Infra, firing: &mut Vec<Alert>, open: Option<&[Red]>, now: i64) {
+    let items = red_now(infra);
+    for item in &items {
+        let watch = item
+            .strip_prefix("watch ")
+            .map(|n| n.replace('_', "-"))
+            .filter(|n| {
+                firing
+                    .iter()
+                    .any(|a| a.source == "sentinel" && a.what.full().replace('_', "-") == *n)
+            });
+        if watch.is_some() {
+            continue;
+        }
+        let mut a = Alert {
+            sev: "urgent".into(),
+            what: Shown::note(item),
+            source: "red_now".into(),
+            ..Default::default()
+        };
+        owner(&mut a, red_key(item, &items).as_deref(), open, now);
+        firing.push(a);
+    }
+    firing.extend(machinery_rows(infra, open, now));
+}
+
+/// The agent-notify ledger's alert sends of the last `DAYS` days; a failed read is an error.
+fn ledger_rows(notify: Result<String, String>, now: i64, errors: &mut Vec<String>) -> Vec<Action> {
+    match notify {
         Ok(text) => actions::parse_notify(&text)
             .0
             .into_iter()
@@ -1088,21 +1068,13 @@ pub fn join(
             errors.push(format!("agent-notify ledger: {e}"));
             vec![]
         }
-    };
-    history.sort_by_key(|a| std::cmp::Reverse(a.at));
-    let history_older = history.len().saturating_sub(FOLD_ROWS);
-    history.truncate(FOLD_ROWS);
+    }
+}
 
-    let watches = watches.unwrap_or_default();
-    let counts = Counts {
-        history: history.len(),
-        history_older,
-        red_now: if infra_ok { red_now(infra).len() } else { 0 },
-        ..counted(&firing, fixes.as_ref(), &watches)
-    };
-    let strip = strip(&counts);
+/// The tab's level: red or warn from a firing row, else no data when a source failed.
+fn level_of(firing: &[Alert], infra_ok: bool, errors: &[String]) -> Level {
     let hue = |l: Level| firing.iter().any(|a| a.hue() == l);
-    let level = if hue(Level::Red) {
+    if hue(Level::Red) {
         Level::Red
     } else if hue(Level::Warn) {
         Level::Warn
@@ -1114,7 +1086,42 @@ pub fn join(
         Level::Nodata
     } else {
         Level::Ok
+    }
+}
+
+/// The tab from what each source returned; `read` gathers them.
+pub fn join(
+    infra: &Infra,
+    watches: Result<Vec<Watch>, String>,
+    fixes: Result<Reds, String>,
+    notify: Result<String, String>,
+    holds: Result<Vec<Hold>, String>,
+    now: i64,
+) -> Alerts {
+    let mut errors = vec![];
+    let infra_ok = infra.ok;
+    if !infra_ok {
+        errors.push(format!(
+            "prometheus: {}",
+            infra.error.as_ref().map_or("no answer", |e| e.full())
+        ));
+    }
+    let watches = watches
+        .map_err(|e| errors.push(format!("watches: {e}")))
+        .ok();
+    let fixes = fixes.map_err(|e| errors.push(e)).ok();
+    let open = fixes.as_ref().map(|r| r.open.as_slice());
+    let firing = firing_rows(infra, watches.as_deref(), open, holds, now, &mut errors);
+    let (history, history_older) = history_rows(notify, now, &mut errors);
+    let watches = watches.unwrap_or_default();
+    let counts = Counts {
+        history: history.len(),
+        history_older,
+        red_now: if infra_ok { red_now(infra).len() } else { 0 },
+        ..counted(&firing, fixes.as_ref(), &watches)
     };
+    let strip = strip(&counts);
+    let level = level_of(&firing, infra_ok, &errors);
     Alerts {
         at: now,
         level,
@@ -1128,6 +1135,46 @@ pub fn join(
         errors: Shown::notes(errors),
         sessions: infra.sessions.clone(),
     }
+}
+
+/// Every firing row, from the sentinel watches, the red series, Alertmanager and the holds,
+/// in display order; a source that did not answer becomes an error.
+fn firing_rows(
+    infra: &Infra,
+    watches: Option<&[Watch]>,
+    open: Option<&[Red]>,
+    holds: Result<Vec<Hold>, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> Vec<Alert> {
+    let mut firing = sentinel_rows(watches, open, now);
+    if infra.ok {
+        red_rows(infra, &mut firing, open, now);
+    }
+    match &infra.alertmanager {
+        Some(Ok(list)) => firing.extend(am_rows(list)),
+        Some(Err(e)) => errors.push(format!("alertmanager: {e}")),
+        None => {}
+    }
+    if let Err(e) = add_holds(&mut firing, holds, open, now) {
+        errors.push(format!("holds: {e}"));
+    }
+    firing.sort_by_cached_key(order);
+    firing.iter_mut().for_each(Alert::settle);
+    firing
+}
+
+/// The notify ledger's rows, newest first, folded to `FOLD_ROWS`, with the count folded away.
+fn history_rows(
+    notify: Result<String, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> (Vec<Action>, usize) {
+    let mut history = ledger_rows(notify, now, errors);
+    history.sort_by_key(|a| std::cmp::Reverse(a.at));
+    let older = history.len().saturating_sub(FOLD_ROWS);
+    history.truncate(FOLD_ROWS);
+    (history, older)
 }
 
 /// Each inner tab's count needing a look, for its label.
@@ -1249,7 +1296,7 @@ pub fn head_word(level: Level) -> String {
 
 /// Sentinel's watch and state directories as this process's environment says.
 pub fn watch_dirs() -> (std::path::PathBuf, std::path::PathBuf) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::plans::home();
     runner::watch_dirs(&home, |k| std::env::var(k).unwrap_or_default())
 }
 

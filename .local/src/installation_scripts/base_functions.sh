@@ -488,12 +488,14 @@ LOCAL_RUST_TOOLS_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-rust-
 export LOCAL_RUST_TOOLS_LIST
 local_rust_tools() { cat "$LOCAL_RUST_TOOLS_LIST"; }
 
-# build_tool <name> <build dir>: its release build, in its turn and its own scope (build-scope.sh). A
-# failure is said and returned; rc 76 when no room came for it, and then no later tool is worth a wait of its own.
+# build_tool <name> <build dir> <binary>: its release build, in its turn and its own scope (build-scope.sh).
+# The binary is the crate's own name, which a link of another name (agent-web-exit -> fleet-checks) does not
+# share, so a link is built by what it points at. A failure is said and returned; rc 76 when no room came for
+# it, and then no later tool is worth a wait of its own.
 build_tool() {
     local rc=0
-    log_info "Building $1 (cargo build --release --bin $1)..."
-    (cd "$2" && build_run '' '' '' cargo build --release --bin "$1") || rc=$?
+    log_info "Building $1 (cargo build --release --bin $3)..."
+    (cd "$2" && build_run '' '' '' cargo build --release --bin "$3") || rc=$?
     case $rc in
         0) ;;
         76) log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $1 and the tools after it not built; re-run with memory free." ;;
@@ -558,7 +560,7 @@ build_local_rust_tools() {
     for i in "${!names[@]}"; do
         name=${names[i]} bin=${bins[i]}
         if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            build_tool "$name" "${dirs[i]}" || { [[ $? -ne 76 ]] || return 0; continue; }
+            build_tool "$name" "${dirs[i]}" "${bin##*/}" || { [[ $? -ne 76 ]] || return 0; continue; }
         elif [[ ! -x "$bin" ]]; then
             log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
             continue
@@ -1036,6 +1038,10 @@ setup_keyd() {
 
     sudo install -Dm644 "$src" "$dst"
     log_info "Installed keyd config to $dst"
+
+    # The packaged unit never restarts keyd after a crash (hc-2492).
+    sudo install -Dm644 "$HOME/.dotfiles/.config/keyd/restart.conf" /etc/systemd/system/keyd.service.d/restart.conf
+    sudo systemctl daemon-reload
 
     sudo systemctl enable --now keyd
     sudo keyd reload &>/dev/null || true

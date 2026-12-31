@@ -392,7 +392,7 @@ check_owner_copies() { # <doc> <file>...
   run owned_files
   assert_success
   assert_output --partial "/.claude/skills/memory/project-index/regen-anchor.sh"
-  assert_output --partial "/.claude/hooks/stop-post.d/85-sync-plans.sh"
+  assert_output --partial "/.claude/hooks/codex-item-stop.sh"
 }
 
 @test "the private repo's lib and skill scripts are looked in too, not only its bin" {
@@ -419,11 +419,11 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' '  test("^[+-]#(urgent|size/[sml]|plan)$")' > "$t/words"
   printf '%s\n' '    .map_or(Val::None, |s| at(&["xs", "s", "m", "l", "xl"], s)),' > "$t/sizes.rs"
   printf '%s\n' '  (if ($c | startswith("[Request interrupted by user")) then .interrupts += 1 else . end)' > "$t/interrupts"
-  run check_owner_copies "$DOC" "$REPO_ROOT/.local/lib/agent-merge-proof.sh" "$t/branch" "$t/prefix" "$t/compact.py" "$t/single.py" "$t/capture" "$t/words" "$t/sizes.rs" "$t/interrupts"
+  run check_owner_copies "$DOC" "$REPO_ROOT/.local/src/agent-core/src/merge_proof.rs" "$t/branch" "$t/prefix" "$t/compact.py" "$t/single.py" "$t/capture" "$t/words" "$t/sizes.rs" "$t/interrupts"
   assert_failure
   for f in branch prefix compact.py single.py capture words sizes.rs; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/interrupts"
-  refute_output --partial "agent-merge-proof.sh"
+  refute_output --partial "merge_proof.rs"
 }
 
 @test "negative controls for the landed predicate and the agentctl state dir: an ok-with-a-PR test and a read of the retired state name are found; the outcome stamp and the one-name default are not" {
@@ -575,8 +575,10 @@ PY
   printf '%s\n' 'let s = if n == 1 { "" } else { "s" };' > "$t/b.rs"
   printf '%s\n' 'let s = if n != 1 { "s" } else { "" };' > "$t/c.rs"
   printf '%s\n' 'fn live() {}' '#[cfg(test)]' 'mod tests {' '    fn age(secs: f64) -> u8 { 0 }' '}' > "$t/d.rs"
-  run check_owner_copies "$DOC" "$t/a.rs" "$t/b.rs" "$t/c.rs" "$t/d.rs"
+  printf '%s\n' 'pub fn span(d: i64) -> String { format!("{}d", d / 86_400) }' > "$t/e.rs"
+  run check_owner_copies "$DOC" "$t/a.rs" "$t/b.rs" "$t/c.rs" "$t/d.rs" "$t/e.rs"
   assert_failure
+  assert_output --partial "$t/e.rs:1:"
   assert_output --partial "$t/a.rs:1:"
   assert_output --partial "$t/b.rs:1:"
   assert_output --partial "$t/c.rs:1:"

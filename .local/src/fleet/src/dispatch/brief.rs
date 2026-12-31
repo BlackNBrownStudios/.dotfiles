@@ -21,12 +21,13 @@ use super::walkload::Kinds;
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::call::{need, say};
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::Value;
+use crate::dispatch_conf::Conf;
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
+use fleet_base::call::{need, say};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
@@ -66,6 +67,22 @@ fn at_head(head: &str) -> String {
 
 fn short(head: &str) -> String {
     head.chars().take(12).collect()
+}
+
+/// What the session-free landing at `head` said when it stopped (`land_stop: ended|unknown <head>[ <why>]`,
+/// headless.rs), as the lander's brief line: its reason is the work. None for another stop or head.
+fn land_stop_line(it: &Value, head: &str) -> Option<String> {
+    let v = key_text(it, "land_stop");
+    let mut w = v.splitn(3, ' ');
+    let (stop, at, why) = (w.next()?, w.next()?, w.next().unwrap_or(""));
+    if head.is_empty() || at != short(head) {
+        return None;
+    }
+    match stop {
+        "ended" => Some(format!("Its session-free landing (agent-land with no session) ran at {at} and stopped without landing it, saying: \"{why}\". Start from that: it is the work this session is for.")),
+        "unknown" => Some(format!("Its session-free landing (agent-land with no session) ran at {at} and stopped without landing it, leaving no line saying why: run agent-land as below and read what it says.")),
+        _ => None,
+    }
 }
 
 /// The first word of the tags that opens with `<name>:`, without it.
@@ -125,7 +142,7 @@ pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
 
 /// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
 /// prefix of an answer typed in a session.
-pub(super) fn approve_said(said: &str) -> bool {
+pub(crate) fn approve_said(said: &str) -> bool {
     let said = said.strip_prefix("in session: ").unwrap_or(said);
     Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
 }
@@ -194,7 +211,10 @@ fn number(pr: &str) -> &str {
 /// `<flag><owner/repo>` for a ref that names its repo, else nothing.
 fn repo_flag(pr: &str, flag: &str) -> String {
     if sys::is_repo_ref(pr) {
-        format!("{flag}{}", sys::split_ref(pr).0)
+        format!(
+            "{flag}{}",
+            agent_core::forge::remote::url_repo(sys::split_ref(pr).0)
+        )
     } else {
         String::new()
     }
@@ -457,17 +477,6 @@ fn plan_stage(slug: &str, tags: &str) -> Vec<String> {
     ]
 }
 
-/// What a batch review on a headless harness (the reviewer_fallback, trainee_reviewer_pin) adds to its
-/// brief: no slash commands, so the one-shot skill is read, and a tier-3 row stops at its open PR, since
-/// agent-land's review gate wants the Review line /code-review high writes. own_parked_pr gives that
-/// green PR a claude lander.
-fn batch_headless(slug: &str) -> [String; 2] {
-    [
-        String::new(),
-        format!("You run headless: no slash commands and no human at the pane. Where a row says to take it to landed by the one-shot skill, read ~/.claude/skills/one-shot/SKILL.md and follow it from step 3a. A tier-3 row cannot land from here: agent-land wants the Review line that /code-review high writes, which you cannot run, and you never write that line yourself. Approve one as far as its open PR (the one-shot skill's --pr-only), then `agent-queue set <slug> review_fix=<none|small> pr=<owner>/<repo>#<N>` and leave its item in review: once its checks are green, dispatch starts a Claude lander that reviews and lands it. A row at its open PR counts as done for this batch, so close {slug} as above once each row is landed, at its open PR, or sent back."),
-    ]
-}
-
 /// The extra brief of an item whose PR the human approves whatever its tier (fill.sh promote tags it
 /// from the judge's rule): it stops at its PR, and own_parked_pr asks them once it is green (merge_ask).
 fn human_pr(what: &str) -> &'static str {
@@ -506,6 +515,7 @@ pub(super) fn item_brief(
         map: &map,
         tries,
         threads,
+        cleanup: Conf::load()?.need("DISPATCH_CLEANUP_PROJECTS")?,
     };
     Ok(s.brief()?.join("\n"))
 }
@@ -521,6 +531,8 @@ struct Start<'a> {
     tries: &'a str,
     /// Codex's sessions dir, where a resumable thread keeps its rollout.
     threads: &'a Path,
+    /// The conf's DISPATCH_CLEANUP_PROJECTS, which the item's tier reads.
+    cleanup: String,
 }
 
 impl Start<'_> {
@@ -555,12 +567,8 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if self.tagged("trainee-review") || self.tagged("validate") {
-            let mut out = vec![self.task()];
-            if self.tagged("trainee-batch") && self.headless() {
-                out.extend(batch_headless(&self.slug));
-            }
-            return Ok(out);
+        if self.tagged("validate") {
+            return Ok(vec![self.task()]);
         }
         if self
             .map
@@ -643,9 +651,11 @@ impl Start<'_> {
 
     /// The brief of an item own_parked_pr requeued red, or in conflict when the human merges it: its work
     /// is its open PR at the head `fix_tries:` names, so the session owns that red or conflict through the
-    /// fix-ci skill on the PR's own branch. It never merges: a green one gets a lander (land).
+    /// fix-ci skill on the PR's own branch. It never merges: a green one gets a lander (land), except a
+    /// keeper's (`keeps:`, adopt.rs), which the item it keeps lands from its board row (ar-12812).
     fn fix_ci(&self) -> Vec<String> {
         let slug = &self.slug;
+        let keeps = key_text(self.it, "keeps");
         let t = Try::of(self.it, "fix_tries");
         let (pr, n, tries) = (&t.pr, &t.n, self.tries);
         let checkout = match Forge::of(self.it, pr) {
@@ -657,9 +667,14 @@ impl Start<'_> {
             Forge::GitHub => format!("{} here", gh_checkout(pr)),
         };
         let at = at_head(&t.head);
+        let whose = if keeps.is_empty() {
+            ", the human merges it,".to_string()
+        } else {
+            format!(", its item {keeps} went back to its board row to wait on that row's gate,")
+        };
         let (state, what, first) = if t.conflict {
             (
-                format!("in conflict with its base{at}, the human merges it,"),
+                format!("in conflict with its base{at}{whose}"),
                 "conflict",
                 " Merge its base into its branch and resolve the conflicts first, then fix any red.",
             )
@@ -675,7 +690,11 @@ impl Start<'_> {
             String::new(),
             format!("This is agent-queue item {slug}. Its PR {pr} is {state} and the session that opened it has ended, so this session owns the {what}: fix-ci try {n} of {tries}.{}{first}", t.moved_line()),
             format!("Work on the PR's own branch, never a new one: {checkout} (when git says another worktree has the branch, work in that one: git worktree list), fix the red checks at their cause as /fix-ci says, and push to that branch. Never open a second PR."),
-            format!("Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move {slug} review and end. Once its checks are green, the next pass gives it a lander (own_parked_pr)."),
+            format!("Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move {slug} review and end. {}", if keeps.is_empty() {
+                "Once its checks are green, the next pass gives it a lander (own_parked_pr).".to_string()
+            } else {
+                format!("Never close the PR either: {keeps} lands it once its row's gate clears, and this item closes when it merges.")
+            }),
             if self.headless() { no_human(slug) } else { ask_rule("") },
         ]
     }
@@ -716,6 +735,7 @@ impl Start<'_> {
         } else {
             format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).{moved}")
         }];
+        out.extend(land_stop_line(it, &t.head));
         if human_approves(&self.tags) {
             out.push(if let Some(id) = merge_approved(it, head) {
                 format!("This PR is the human's to approve, and they approved its merge at {} in ask {id}: land it as it stands; a change to it needs their approval again.", short(head))
@@ -757,8 +777,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
-        reads::item_tier(self.it, &cleanup) == 3
+        reads::item_tier(self.it, &self.cleanup) == 3
     }
 
     fn shape(&self) -> Result<Shape, String> {
@@ -981,7 +1000,7 @@ fn task_line(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
@@ -1000,6 +1019,7 @@ mod tests {
             map: &map,
             tries: "2",
             threads: Path::new("/nonexistent"),
+            cleanup: String::new(),
         };
         f(&s).join("\n")
     }
@@ -1058,6 +1078,30 @@ mod tests {
         assert!(!out.contains("the human's to approve"));
         let conflict = r#"{"slug":"s","pr":"7","land_tries":"2 abc conflict"}"#;
         assert!(said(conflict, "claude", |s| s.land()).contains("in conflict with its base at abc"));
+    }
+
+    #[test]
+    fn a_land_try_is_briefed_with_why_its_headless_landing_stopped() {
+        let it = |stop: &str| {
+            format!(
+                r#"{{"slug":"s","pr":"7","land_tries":"1 0123456789abcdef","land_stop":"{stop}"}}"#
+            )
+        };
+        let out = said(
+            &it("ended 0123456789ab merge queue: required check failed"),
+            "claude",
+            |s| s.land(),
+        );
+        assert!(out.contains("saying: \"merge queue: required check failed\". Start from that"));
+        let out = said(&it("unknown 0123456789ab"), "claude", |s| s.land());
+        assert!(out.contains("leaving no line saying why"));
+        // NEGATIVE CONTROLS: a stop at another head, or one started again headless, adds no line
+        for stop in ["ended fedcba987654 old", "start 0123456789ab"] {
+            assert!(
+                !said(&it(stop), "claude", |s| s.land()).contains("session-free landing"),
+                "{stop}"
+            );
+        }
     }
 
     #[test]

@@ -8,11 +8,11 @@
 //! The verdict vocabulary and its classes stay as lines in agent-proof.sh, read here through
 //! [`agent_core::verdicts`].
 
-use crate::ere::Ere;
 use crate::text::cat;
+use agent_core::files::report_write;
 use agent_core::verdicts::{is_bad as bad, is_verdict};
+use fleet_base::ere::Ere;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Phrases that mean the model produced a plan instead of the work: definitive in a headless run,
@@ -97,7 +97,7 @@ impl Watch {
             .map(|f| format!("{}={}\n", f.as_ref().display(), stamp(f.as_ref())))
             .collect();
         Watch {
-            t0: crate::clock::now().to_string(),
+            t0: fleet_base::clock::now().to_string(),
             pre,
         }
     }
@@ -198,7 +198,7 @@ impl Watch {
     }
 }
 
-/// `whys` with repeats dropped, first seen first: a runner's reasons as proof_why collected them.
+/// `whys` with repeats dropped, first seen first: a runner's reasons as it gave them.
 fn distinct(whys: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for w in whys {
@@ -256,17 +256,15 @@ pub fn report(env: &Env, name: &str, verdict: &str, detail: &str, whys: &[String
         return;
     }
     streak_write(env, name, &dir, verdict);
-    let _ = fs::write(dir.join("last-outcome"), verdict);
+    let last = dir.join("last-outcome");
+    report_write(&last, fs::write(&last, verdict));
     hold_write(env, name, &dir, verdict, &why);
     let line = format!(
         "[{}] outcome={verdict} {detail}\n",
-        crate::clock::local_is(crate::clock::now())
+        fleet_base::clock::local_is(fleet_base::clock::now())
     );
-    let _ = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("activity.log"))
-        .and_then(|mut f| f.write_all(line.as_bytes()));
+    let log = dir.join("activity.log");
+    report_write(&log, agent_core::files::append(&log, line.as_bytes()));
 }
 
 /// The bad streak: FAILED and STALLED reports in a row; a WORKED or NOOP ends it. fleet-liveness
@@ -277,17 +275,19 @@ pub fn report(env: &Env, name: &str, verdict: &str, detail: &str, whys: &[String
 fn streak_write(env: &Env, name: &str, dir: &Path, verdict: &str) {
     if bad(verdict) {
         let given = &env.bad_streak;
-        let streak = if !given.starts_with('0') && !given.is_empty() && crate::ere::digits(given) {
-            given.clone()
-        } else {
-            streak_carry(env, name);
-            let old = cat(dir.join("bad_streak"))
-                .filter(|s| crate::ere::digits(s))
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(0);
-            (old + 1).to_string()
-        };
-        let _ = fs::write(dir.join("bad_streak"), streak);
+        let streak =
+            if !given.starts_with('0') && !given.is_empty() && fleet_base::ere::digits(given) {
+                given.clone()
+            } else {
+                streak_carry(env, name);
+                let old = cat(dir.join("bad_streak"))
+                    .filter(|s| fleet_base::ere::digits(s))
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                (old + 1).to_string()
+            };
+        let f = dir.join("bad_streak");
+        report_write(&f, fs::write(&f, streak));
     } else if verdict != "BLOCKED" {
         let _ = fs::remove_file(dir.join("bad_streak"));
     }
@@ -301,10 +301,14 @@ fn hold_write(env: &Env, name: &str, dir: &Path, verdict: &str, why: &str) {
         "BLOCKED" => {
             let since = dir.join("held_since");
             if fs::metadata(&since).map(|m| m.len()).unwrap_or(0) == 0 {
-                let _ = fs::write(&since, format!("{}\n", crate::clock::now()));
+                report_write(
+                    &since,
+                    fs::write(&since, format!("{}\n", fleet_base::clock::now())),
+                );
             }
             let held = if why.is_empty() { "unrecorded" } else { why };
-            let _ = fs::write(dir.join("held_why"), held);
+            let f = dir.join("held_why");
+            report_write(&f, fs::write(&f, held));
         }
         "WORKED" => hold_end(env, name),
         "NOOP" if !env.held_keep => hold_end(env, name),
@@ -336,6 +340,14 @@ pub fn outcome(env: &Env, name: &str, verdict: &str, words: &str, whys: &[String
     }
 }
 
+/// [`outcome`] for the runner running this pass ($AGENTCTL_NAME), nothing outside agentctl.
+pub fn runner_outcome(verdict: &str, words: &str) {
+    let env = Env::from_env();
+    if !env.name.is_empty() {
+        outcome(&env, &env.name, verdict, words, &[]);
+    }
+}
+
 /// A FAILED or STALLED last-outcome with no bad_streak beside it was written before the count
 /// existed, or by another writer: it is at least one bad pass, so record 1. Callers: [`report`],
 /// and every writer of a pass's PENDING seed (agentctl's start, agentctl-steps), the last point that
@@ -346,7 +358,8 @@ pub fn streak_carry(env: &Env, name: &str) {
         return;
     }
     if cat(dir.join("last-outcome")).is_some_and(|v| bad(&v)) {
-        let _ = fs::write(dir.join("bad_streak"), "1");
+        let f = dir.join("bad_streak");
+        report_write(&f, fs::write(&f, "1"));
     }
 }
 
@@ -478,7 +491,7 @@ mod tests {
         fs::write(d.join("asks/p/c.md"), "agent: nightly\nstatus: pending\n").unwrap();
         assert_eq!(w.verdict(Some(&quiet), "0", STALL_RE, &e).0, "BLOCKED");
         let old = Watch {
-            t0: (crate::clock::now() + 60).to_string(),
+            t0: (fleet_base::clock::now() + 60).to_string(),
             ..w.clone()
         };
         assert!(!old.blocked("nightly", &e.ask_root));

@@ -15,15 +15,15 @@ use super::rowfacts::{cleanup_of, sprint_rows, Holds};
 use super::walkload::{self, row_kinds, Kinds};
 use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, walk};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say, Call};
-use crate::clock;
 use crate::dispatch_conf::Conf;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::planlinks::BOARD_GATED_RE;
 use crate::queue::{addcheck, addrun, itemevent::chain_event};
 use crate::store::caller::Caller;
 use agent_core::caller::base;
+use fleet_base::call::{emit, say, Call};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::Path;
 
@@ -300,7 +300,7 @@ fn by_the_human() -> bool {
 }
 
 /// The promote stage's hold. It is read first, so it stops every automatic path: a pass's fill, pull-after,
-/// triage's promote, the trainee floor and a hand `fleet-dispatch fill`. The human's own Start passes it and
+/// triage's promote and a hand `fleet-dispatch fill`. The human's own Start passes it and
 /// the log says so. Each refusal is the ledger's promote `held` for the row.
 fn past_hold(r: &Row, hand: bool) -> Option<()> {
     let Some(why) = verbs::held_line("promote") else {
@@ -374,11 +374,7 @@ fn read_gates(tags: &[String], pass: &str) -> Result<Gates, String> {
             return Ok(gates);
         }
     }
-    let hold = crate::env_set("DISPATCH_AGENT_HOLD").or_else(|| {
-        let bin = crate::front::local().ok()?.join("bin/agent-hold");
-        Some(bin.to_string_lossy().into_owned())
-    });
-    let g = walkload::gates(&hold.ok_or("agent-hold is not found")?)?;
+    let g = walkload::gates(&walkload::hold()?)?;
     Ok(Gates::parse(&format!(
         "{}\x1e{}",
         g.scopes,
@@ -756,6 +752,18 @@ pub(super) fn to_agent_lane(prof: &str, project: &str, id: &str, what: &str, own
     false
 }
 
+/// Takes one hold tag (`needs/human-merge`, no `#`) off a human row, saying so when notes will not.
+pub(super) fn lift_hold(prof: &str, project: &str, id: &str, tag: &str, what: &str) -> bool {
+    if notes_both(prof, &["ptask", project, "tag", "--remove", tag, id]).is_ok() {
+        return true;
+    }
+    say(
+        sys::TOOL,
+        &format!("{what}, but notes would not take #{tag} off {id}"),
+    );
+    false
+}
+
 /// A promoted row's two records: the promote stage's step on the chain log (the pipeline; the pipeline view counts
 /// promotions there) and the activity line. A chain that filed every phase on its own row promoted nothing here.
 fn record(r: &Row, lane: &str, slug: &str, item: &NewItem) {
@@ -962,7 +970,7 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
     let Some(kind) = row_kinds(&[&line]).and_then(|k| k.into_iter().next()) else {
         return skip(project, &format!("{key}: its kind could not be read"));
     };
-    if kind == "epic" {
+    if agent_core::rows::is_epic(Some(kind.as_str())) {
         let said = take_epic::take_epic(r, rules, ask.repeat)?;
         cleared.untag(r, key, &format!("take {key}: taken"));
         return Some(Took {
@@ -1148,6 +1156,34 @@ mod tests {
         let old = json::parse(r#"{"rows":[]}"#);
         assert!(past_parent("p", "ar-1", old.as_ref(), false).is_some());
         assert!(past_parent("p", "ar-1", None, false).is_some());
+    }
+
+    // ar-12478: a fill pick (no --now) leaves a row whose #after/ row is open or whose #ask/ is
+    // unanswered; start --now passes the pending #after/ alone.
+    #[test]
+    fn a_fill_refuses_a_pending_after_or_ask_and_start_now_passes_the_after_alone() {
+        let pass = "\x1eafter/ar-2\x1fpending\x1fopen\x1f\x1fwaits on ar-2\n\
+                    ask/K1/approve\x1fpending\x1fin review\x1f\x1fwaits on ask K1\n\
+                    ask/K2/approve\x1fclear\x1f\x1fask:K2=approve\x1f";
+        let r = Row {
+            project: "p".into(),
+            key: "ar-1".into(),
+            ..Row::default()
+        };
+        let ask = |now: bool| Ask {
+            now,
+            pass_gates: pass.into(),
+            ..Ask::default()
+        };
+        let gated = |line: &str, now: bool| past_gates(&r, line, &ask(now));
+        assert!(gated("- [ ] x #after/ar-2 #high", false).is_none());
+        assert!(gated("- [ ] x #ask/K1/approve #high", false).is_none());
+        assert!(gated("- [ ] x #ask/K1/approve", true).is_none());
+        let now = gated("- [ ] x #after/ar-2", true).expect("start --now passes a pending #after/");
+        assert_eq!(now.off, ["after/ar-2"]);
+        // NEGATIVE CONTROL: an answered ask clears, and its queue words go on the item
+        let clear = gated("- [ ] x #ask/K2/approve", false).expect("a clear ask passes");
+        assert_eq!(clear.tags, ["ask:K2=approve"]);
     }
 
     #[test]

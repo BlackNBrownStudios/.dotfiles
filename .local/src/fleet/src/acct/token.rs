@@ -2,7 +2,7 @@
 //! only with its `claude-oauth-<name>` token in rbw, or, on a machine whose rbw is locked, the 0600
 //! copy `token push` left in the token dir.
 
-use super::accounts::{stdout_of, Ctx};
+use super::accounts::{stdout_utf8, Ctx};
 use crate::which;
 use agent_core::conf::shell_quote;
 use std::io::Write;
@@ -22,12 +22,12 @@ fn quiet(cmd: &mut Command) -> &mut Command {
 /// rbw is installed and unlocked, so a `get` answers without a prompt.
 pub fn rbw_unlocked() -> bool {
     which("rbw").is_some()
-        && crate::status(quiet(Command::new("rbw").arg("unlocked"))).is_ok_and(|s| s.success())
+        && fleet_base::status(quiet(Command::new("rbw").arg("unlocked"))).is_ok_and(|s| s.success())
 }
 
 /// `rbw get <entry>`: the first line holds the secret; `None` when rbw has no such entry.
 pub fn rbw_get(entry: &str) -> Option<String> {
-    stdout_of(
+    stdout_utf8(
         Command::new("rbw")
             .args(["get", entry])
             .stderr(Stdio::null()),
@@ -121,7 +121,7 @@ pub(crate) fn run_with_stdin(
     input: &[u8],
     stdout: Stdio,
 ) -> Option<(bool, Vec<u8>)> {
-    let mut child = crate::spawn(cmd.stdin(Stdio::piped()).stdout(stdout)).ok()?;
+    let mut child = fleet_base::spawn(cmd.stdin(Stdio::piped()).stdout(stdout)).ok()?;
     let mut pipe = child.stdin.take()?;
     let wrote = pipe.write_all(input).is_ok();
     drop(pipe);
@@ -232,23 +232,18 @@ fn push_host(host: &str, have: &[(String, String, String)]) -> bool {
 }
 
 /// `check tokens`: exit 1 when a token is expired, near expiry or missing, 2 when rbw cannot be
-/// read. The reader of the `expires:` notes is token-expiry (every rbw entry that carries one); this
-/// adds the one Claude fact it cannot know, that every account in the accounts file must hold a
-/// token: it is the account's only sign-in, so a session on it stops on "Not logged in". The
-/// claude-acct-tokens Sentinel watch runs this hourly. A locked rbw says `unreadable:`, which the
-/// watch reads as UNKNOWN, not a token trip (ar-3611).
+/// read. The reader of the `expires:` notes is token-expiry (`checks::token_expiry::check`, called
+/// in-process; every rbw entry that carries one); this adds the one Claude fact it cannot know, that
+/// every account in the accounts file must hold a token: it is the account's only sign-in, so a
+/// session on it stops on "Not logged in". The claude-acct-tokens Sentinel watch runs this hourly. A
+/// locked rbw says `unreadable:`, which the watch reads as UNKNOWN, not a token trip (ar-3611).
 pub fn check_tokens(c: &Ctx) -> i32 {
-    let mut cmd = Command::new(c.local.join("bin/token-expiry"));
-    for (n, _) in c.accounts() {
-        cmd.arg("--require").arg(format!("{TOKEN_ENTRY}{n}"));
-    }
-    match crate::status(&mut cmd) {
-        Ok(s) => s.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("claude-acct check tokens: token-expiry: {e}");
-            2
-        }
-    }
+    let require: Vec<String> = c
+        .accounts()
+        .into_iter()
+        .map(|(n, _)| format!("{TOKEN_ENTRY}{n}"))
+        .collect();
+    crate::checks::token_expiry::check(&require, Some(&c.local))
 }
 
 #[cfg(test)]

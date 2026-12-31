@@ -2,12 +2,27 @@
 //! trunk and base refs, the branch a cut starts on, the dirty and husk checks, submodules, the editor
 //! and pid checks ([`repo`]), and whether a tree's work has landed ([`merged`]); and from
 //! `worktree-state.sh` (P7b, ar-12270) a tree's tmux state and why it holds work, is occupied or may be
-//! reaped ([`state`]), with the queue's claim on it ([`claim`]). The bash of `wt` calls them as
-//! `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
+//! reaped ([`state`]), with the queue's claim on it ([`claim`]); and from `worktree-rows.sh` (P7c, ar-12271) the picker's
+//! rows ([`rows`]), slots and locks ([`slots`]), recycling a tree ([`recycle`]) and reaching a
+//! session ([`pane`]); and from `worktree-new.sh` (P7d, ar-12272) `wt new` itself ([`new`]); and from
+//! `worktree.sh` and its last parts (P8, ar-11692) reap and revive ([`reap`]), archive bundles
+//! ([`archive`]), done and gc ([`done`]) and the `wt` binary's verbs and picker ([`cli`]). The bats
+//! reach the plumbing as `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
 
+pub mod archive;
 pub mod claim;
+pub mod cli;
+pub mod clone;
+pub mod done;
 pub mod merged;
+pub mod new;
+pub mod orphans;
+pub mod pane;
+pub mod reap;
+pub mod recycle;
 pub mod repo;
+pub mod rows;
+pub mod slots;
 pub mod state;
 
 use std::io::Write;
@@ -36,7 +51,7 @@ pub(crate) fn git_fed(
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = crate::spawn(&mut c).ok()?;
+    let mut child = fleet_base::spawn(&mut c).ok()?;
     let mut stdin = child.stdin.take()?;
     let text = input.to_string();
     // A writer thread, so a walk that prints more than the pipe holds never deadlocks on its input.
@@ -56,7 +71,7 @@ pub(crate) mod fixture {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    pub use crate::test_util::Scratch;
+    pub use fleet_base::test_util::Scratch;
 
     pub fn run(dir: &Path, args: &[&str]) -> String {
         let mut c = Command::new("git");
@@ -65,7 +80,7 @@ pub(crate) mod fixture {
             c.env(format!("{k}_NAME"), "t")
                 .env(format!("{k}_EMAIL"), "t@example.com");
         }
-        let out = crate::output(&mut c).unwrap();
+        let out = fleet_base::output(&mut c).unwrap();
         assert!(
             out.status.success(),
             "git {args:?}: {}",

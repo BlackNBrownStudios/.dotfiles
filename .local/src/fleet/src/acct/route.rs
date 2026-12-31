@@ -5,14 +5,13 @@
 //! `fleet-host-run` program, and the verdict caches under `--cache`.
 
 use super::token::run_with_stdin;
-use crate::clock;
-use crate::env_set;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue;
-use agent_core::files::with_suffix;
+use agent_core::files::{with_suffix, written_ago};
 use agent_core::names::basename;
 use agent_core::prom::Unread;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -131,7 +130,7 @@ pub fn classify(body: &str, model: &str, info: Option<&Value>) -> Option<Refusal
 /// last char, so a multibyte one splits on its boundary.
 fn count_unit(t: &str) -> Option<(i64, i64)> {
     let (n, u) = t.split_at(t.len() - t.chars().last()?.len_utf8());
-    digits(n).zip(unit_secs(u))
+    crate::count(n).zip(unit_secs(u))
 }
 
 /// The seconds a reset like "13d 5h" is away, one smallest unit past it since the minutes are
@@ -278,15 +277,6 @@ fn safe(model: &str) -> String {
         .collect()
 }
 
-/// Seconds since `p` was written; `None` when it is not there.
-pub(crate) fn written_ago(p: &Path) -> Option<i64> {
-    let m = fs::metadata(p).ok()?.modified().ok()?;
-    let at = m
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    Some(clock::now() - at)
-}
-
 /// A duration unit's seconds (w d h m s), the one table a reset and a budget_duration read.
 fn unit_secs(u: &str) -> Option<i64> {
     Some(match u {
@@ -297,13 +287,6 @@ fn unit_secs(u: &str) -> Option<i64> {
         "s" => 1,
         _ => return None,
     })
-}
-
-/// `s` as a count when it is all ASCII digits, none when empty or anything else.
-pub(crate) fn digits(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
 }
 
 /// An instant Prometheus query, at an epoch when given, in this many seconds unless PROM_TIMEOUT
@@ -327,6 +310,7 @@ impl Probe {
     /// again next time.
     fn put(&self, p: &Path, s: &str) {
         if fs::create_dir_all(&self.cache).is_ok() {
+            // lossy: a cache not written is asked again next time.
             let _ = fs::write(p, s);
         }
     }
@@ -492,7 +476,7 @@ impl Probe {
         let now = clock::now();
         let until = fs::read_to_string(&until_file)
             .ok()
-            .and_then(|t| digits(t.trim_end_matches('\n')))
+            .and_then(|t| crate::count(t.trim_end_matches('\n')))
             .unwrap_or(0);
         if cache.is_file() && written_ago(&cache).is_some_and(|a| a < self.ttl || now < until) {
             return String::from_utf8_lossy(&fs::read(&cache).unwrap_or_default()).into_owned();
@@ -524,10 +508,11 @@ impl Probe {
         }
         self.put(&cache, &r.why);
         if r.held > 0 {
-            let tmp = with_suffix(&until_file, &format!(".{}", std::process::id()));
-            if fs::write(&tmp, format!("{}\n", now + r.held)).is_ok() {
-                let _ = fs::rename(&tmp, &until_file);
-            }
+            let held = format!("{}\n", now + r.held);
+            agent_core::files::report_write(
+                &until_file,
+                agent_core::files::replace(&until_file, held),
+            );
         } else {
             let _ = fs::remove_file(&until_file);
         }
@@ -602,7 +587,7 @@ impl Probe {
     /// Source `name`'s usage JSON as `host` reads it: `claude-acct usage-source` there over
     /// fleet-host-run, told it is `host` so it reads the row itself. A host= row's login (agy,
     /// codex) is on its host only, and the lease holder paces the runs it places there wherever
-    /// it runs (ar-7623). The call is bounded (CLAUDE_ACCT_REMOTE_TIMEOUT, 45 s: past agy's own
+    /// it runs (ar-7623). The call is bounded (45 s: past agy's own
     /// 30), and a host that did not answer (ssh 255, or that bound) is remembered for TTL
     /// (`host-<host>.failed`), so its rows cost one wait a TTL. `None`, said on stderr, when it
     /// did not read it; `sources` names the sources file in that message.
@@ -623,21 +608,21 @@ impl Probe {
             eprintln!("claude-acct: {name}: no fleet-host-run, so its host {host} cannot be asked");
             return None;
         }
-        let bound = env_set("CLAUDE_ACCT_REMOTE_TIMEOUT").unwrap_or_else(|| "45".into());
+        let bound = "45"; // mechanism: past agy's own 30 s bound
         let me = format!("CLAUDE_ACCT_HOST={host}");
         let args = [
             host,
             "timeout",
             "-k",
             "5",
-            &bound,
+            bound,
             "env",
             &me,
             "claude-acct",
             "usage-source",
             name,
         ];
-        let (rc, out) = crate::code_and_out(
+        let (rc, out) = fleet_base::code_and_out(
             Command::new(&self.host_run)
                 .args(args)
                 .stdin(Stdio::null())
@@ -657,7 +642,7 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn rpd_count_reads_a_count_written_with_a_fraction() {

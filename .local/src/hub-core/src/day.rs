@@ -1,16 +1,20 @@
 //! Log's Day: what a day shipped, from the record `day-log snapshot` writes to
-//! `~/.agent/daylog/<date>.json` (day-log.timer, every 5 minutes), and the days before it as
-//! charts. Described once: hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
+//! `~/.agent/daylog/<date>.json` (day-log.timer, every 5 minutes), and the days before it: charts
+//! on the web (`history`), a table of numbers in the terminal (`days_table`). Described once:
+//! hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
 //! the record's as written, or `boards`' count of it.
 
-use chrono::NaiveDate;
+use agent_core::forge::OPEN_DAYS;
+use chrono::{Local, NaiveDate, TimeZone};
 use serde_json::Value;
 
 use crate::boards::{self, DayRow, HourGrid};
 use crate::display::Shown;
+use crate::links::{Kind, Link};
 use crate::log_bench;
 use crate::view::{
-    clock, Bar, Chart, Fold, Head, Part, Run, Section, Seg, Swatch, Tile, Tone, Unit, OTHER, SLOTS,
+    clock, Bar, Cell, Chart, Col, Fold, Head, Part, Row, Run, Section, Seg, Swatch, Table, Tile,
+    Tone, Unit, OTHER, SLOTS,
 };
 
 /// The history charts show this many days.
@@ -86,15 +90,16 @@ fn weekday(date: &str) -> String {
         .map_or(date.to_string(), |d| d.format("%a %Y-%m-%d").to_string())
 }
 
-/// The tiles, the bench's headline, the fleet's counts and its holds.
+/// The tiles, the bench's headline, then the fleet's counts and its holds as tiles.
 fn figures(rec: &Value, now: i64) -> Vec<Part> {
-    let mut out = vec![tiles(rec)];
+    let mut out = vec![tiles(rec, now)];
+    // The bench's headline is a sentence, so it reads at body size, never as a caption.
     out.extend(Part::lines(
         [rec["bench"]["headline"].as_str().unwrap_or("")],
-        Tone::Dim,
+        Tone::Plain,
     ));
     if let Some(f) = rec["fleet"].as_object() {
-        out.extend(fleet_lines(f, now));
+        out.push(fleet_tiles(f, now));
     }
     out.push(Part::Keys {
         keys: "[ ] day   t today",
@@ -102,10 +107,27 @@ fn figures(rec: &Value, now: i64) -> Vec<Part> {
     out
 }
 
-/// The day's four tiles: merged, open, waiting and sessions.
-fn tiles(rec: &Value) -> Part {
+/// Whether the record is of the day `now` falls on, in the host's time as `day-log` dates it.
+fn is_today(rec: &Value, now: i64) -> bool {
+    let today = Local.timestamp_opt(now, 0).single();
+    today.is_some_and(|t| rec["date"].as_str() == Some(&t.format("%Y-%m-%d").to_string()))
+}
+
+/// How many of the open PRs were last touched over `OPEN_DAYS` before the record was gathered.
+fn older(rec: &Value, now: i64) -> usize {
+    let ts = |v: &Value| v.as_str().and_then(crate::fleet::ts);
+    let from = ts(&rec["gathered_at"]).unwrap_or(now) - OPEN_DAYS * 86_400;
+    let open = rec["open"].as_array().into_iter().flatten();
+    open.filter(|pr| ts(&pr["updated_at"]).is_some_and(|t| t < from))
+        .count()
+}
+
+/// The day's four tiles: merged, open and how many of them are old, waiting with the way to Home,
+/// which answers them, and sessions.
+fn tiles(rec: &Value, now: i64) -> Part {
     let n = boards::day_counts(rec);
     let waiting = boards::waiting_total(rec);
+    let old = older(rec, now);
     let tile = |key: &str, value: String, hue: &'static str, sub: String| Tile {
         label: Shown::title(crate::vocab::tile(key)),
         value: Shown::note_kept(&value),
@@ -114,8 +136,27 @@ fn tiles(rec: &Value) -> Part {
             .then(|| Run::new(&sub, Tone::Dim))
             .into_iter()
             .collect(),
+        ..Tile::default()
     };
     let sessions = boards::total_sessions(rec).map_or("-".into(), |s| s.to_string());
+    // Home lists what waits now, so only today's count leads there.
+    let home = waiting > 0 && is_today(rec, now);
+    let mut waits = tile(
+        "waiting",
+        waiting.to_string(),
+        if waiting > 0 { "b-needs" } else { "b-done" },
+        // The hubs put a space between runs, so the comma belongs to the text before the link.
+        format!(
+            "{} nightly, {} asks{}",
+            n.nightly,
+            n.asks,
+            if home { "," } else { "" }
+        ),
+    );
+    if home {
+        let href = Link::to(Kind::Tab, "home").href();
+        waits.sub.push(Run::link("Home answers them", href));
+    }
     Part::Tiles {
         tiles: vec![
             tile(
@@ -124,26 +165,37 @@ fn tiles(rec: &Value) -> Part {
                 "c1",
                 format!("{} repo(s)", n.repos),
             ),
-            tile("open", n.open.to_string(), "b-working", String::new()),
             tile(
-                "waiting",
-                waiting.to_string(),
-                if waiting > 0 { "b-needs" } else { "b-done" },
-                format!("{} nightly, {} asks", n.nightly, n.asks),
+                "open",
+                n.open.to_string(),
+                "b-working",
+                if old > 0 {
+                    format!("{old} older than {OPEN_DAYS} days")
+                } else {
+                    String::new()
+                },
             ),
+            waits,
             tile("sessions", sessions, "c3", "with token use that day".into()),
         ],
     }
 }
 
-/// The fleet's session counts and unity runs, then one warn line per resource hold.
-fn fleet_lines(f: &serde_json::Map<String, Value>, now: i64) -> Vec<Part> {
+/// The fleet's session counts and unity runs as one row of tiles, then a held tile per resource
+/// hold, why under it.
+fn fleet_tiles(f: &serde_json::Map<String, Value>, now: i64) -> Part {
     let runs = f.get("unity_runs").and_then(Value::as_i64).unwrap_or(0);
-    let counts = fleet_counts(f).join(" ");
-    let mut out = vec![Part::line(
-        &format!("fleet {counts} unity runs {runs}"),
-        Tone::Dim,
-    )];
+    let count = |label: &str, value: &str| Tile {
+        label: Shown::name(label),
+        value: Shown::note_kept(value),
+        hue: OTHER,
+        ..Tile::default()
+    };
+    let mut tiles: Vec<Tile> = fleet_counts(f)
+        .iter()
+        .map(|(label, value)| count(label, value))
+        .collect();
+    tiles.push(count("unity runs", &runs.to_string()));
     for h in f
         .get("holds")
         .and_then(Value::as_array)
@@ -151,27 +203,33 @@ fn fleet_lines(f: &serde_json::Map<String, Value>, now: i64) -> Vec<Part> {
         .flatten()
     {
         let since = h["since"].as_str().and_then(crate::fleet::ts);
-        let text = format!(
-            "HOLD {} since {} by {}",
-            h["resource"].as_str().unwrap_or(""),
+        let why = format!(
+            "since {} by {}",
             since.map_or("?".into(), |t| clock(t, now)),
             h["by"].as_str().unwrap_or("")
         );
-        out.push(Part::line(&text, Tone::Warn));
+        tiles.push(Tile {
+            label: Shown::name(&format!("{} hold", h["resource"].as_str().unwrap_or(""))),
+            value: Shown::name("held"),
+            hue: OTHER,
+            tone: Tone::Warn,
+            sub: vec![Run::new(&why, Tone::Dim)],
+            href: None,
+        });
     }
-    out
+    Part::Tiles { tiles }
 }
 
-/// The fleet line's session counts: the Sessions card's figures (`fleet.sessions`, written since
-/// ar-4475), each "?" when it could not be read; a stored day from before has the bucket counts.
-/// Chat and other (ar-7104) show only in a record that has them: a day stored before they existed
-/// never read them, so it has no "?" for them either.
-fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<String> {
+/// The fleet's session counts, `(label, figure)`: the Sessions card's figures (`fleet.sessions`,
+/// written since ar-4475), each "?" when it could not be read; a stored day from before has the
+/// bucket counts. Chat and other (ar-7104) show only in a record that has them: a day stored
+/// before they existed never read them, so it has no "?" for them either.
+fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
     if let Some(fig) = f.get("sessions").and_then(Value::as_object) {
         let shown = |(key, label): &(&str, &str)| match fig.get(*key) {
-            Some(Value::Number(n)) => Some(format!("{label} {n}")),
+            Some(Value::Number(n)) => Some((label.to_string(), n.to_string())),
             None if matches!(*key, "chat" | "other") => None,
-            _ => Some(format!("{label} ?")),
+            _ => Some((label.to_string(), "?".into())),
         };
         return [
             ("working", "working"),
@@ -195,11 +253,13 @@ fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<String> {
         })
         .unwrap_or_default();
     b.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(y.0)));
-    b.iter().map(|(k, v)| format!("{k} {v}")).collect()
+    b.iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// Merges per local hour, a column per hour of the day stacked by project (the busiest take the
-/// hues, the rest share Other). None when nothing merged.
+/// hues, the rest share Other), with the grid itself for the terminal. None when nothing merged.
 pub fn by_hour(g: &HourGrid) -> Option<Chart> {
     if g.hours.is_empty() {
         return None;
@@ -227,6 +287,7 @@ pub fn by_hour(g: &HourGrid) -> Option<Chart> {
         legend,
         unit: Unit::Count,
         phone: 0,
+        numbers: Some(g.clone()),
     })
 }
 
@@ -311,6 +372,48 @@ fn timeline(rec: &Value) -> Option<Section> {
             Tone::Plain,
         ),
     })
+}
+
+/// Every recorded day as a row of numbers, newest first: the terminal's day list (Log, `h`).
+pub fn days_table(hist: &[DayRow]) -> Table {
+    Table {
+        id: "days",
+        cols: vec![
+            Col::new("day", "DAY", false, 0),
+            Col::new("merged", "MERGED", true, 1),
+            Col::new("repos", "REPOS", true, 3),
+            Col::new("sessions", "SESSIONS", true, 4),
+            Col::new("ci", "CI H", true, 2),
+            Col::new("areas", "AREAS", false, 5).flex(16),
+        ],
+        rows: hist.iter().rev().map(days_row).collect(),
+        empty: Some(Shown::note_kept(NO_RECORD)),
+        ..Table::default()
+    }
+}
+
+fn days_row(d: &DayRow) -> Row {
+    let day = NaiveDate::parse_from_str(&d.date, "%Y-%m-%d")
+        .map_or(d.date.clone(), |x| x.format("%a %m-%d").to_string());
+    let mut areas: Vec<(&String, &usize)> = d.areas.iter().collect();
+    areas.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    let areas: Vec<String> = areas.iter().map(|(a, n)| format!("{a} {n}")).collect();
+    let live = if d.live { " live" } else { "" };
+    Row {
+        cells: vec![
+            Cell::new(&format!("{day}{live}")),
+            Cell::new(&d.merged.to_string()),
+            Cell::new(&d.repos.to_string()),
+            Cell::new(&d.sessions.map_or("-".into(), |n| n.to_string())),
+            Cell::new(
+                &d.ci
+                    .as_ref()
+                    .map_or("-".into(), |c| format!("{:.1}", c.pool_h)),
+            ),
+            Cell::new(&areas.join(", ")),
+        ],
+        ..Row::default()
+    }
 }
 
 /// The last `CHART_DAYS` recorded days as charts, `sel` (the day shown) picked: merges per day
@@ -470,6 +573,7 @@ fn chart(
         legend,
         unit,
         phone: 0,
+        numbers: None,
     }
 }
 

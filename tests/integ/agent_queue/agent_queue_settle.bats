@@ -157,7 +157,7 @@ load 'common'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ra
   assert_failure; assert_output --partial "says why"
   [ -n "$(item queued ra)" ]
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ra --why "out of focus"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ra --class hand --why "out of focus"
   assert_success
   for s in ra rb rc; do
     f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-$s.md)"
@@ -182,7 +182,7 @@ load 'common'
   "$AQ" set ua row=game:gm-5
   printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\ncase "$*" in *unstart*) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
-  run "$AQ" return ua --why "back"
+  run "$AQ" return ua --class hand --why "back"
   assert_failure
   assert_output --partial "ua is returned, but its board row gm-5 on game was not un-started: notes ptask game --owner agent unstart gm-5"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-ua.md)" end_reason)" = returned ]
@@ -192,7 +192,7 @@ load 'common'
   "$AQ" add --project game --from shepherd --slug va "a"
   legacy vb "after: va" --project game --from shepherd "b"
   CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop va --why "set aside"
-  "$AQ" return vb --why "back"
+  "$AQ" return vb --class hand --why "back"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-vb.md)" cancel_cause)" = "after va closed cancelled by sess-1: set aside" ]
 }
 
@@ -219,11 +219,11 @@ load 'common'
   "$AQ" add --project game --from shepherd --slug ga "a"
   legacy gb "after: ga" --project game "b"
   # gb has no board row: returning it would leave the human's work nowhere, so the guard holds the chain
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --why "drain the queue under its cap"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --class hand --why "drain the queue under its cap"
   assert_failure; assert_output --partial "gb is work the human asked for"
   [ -n "$(item queued ga)" ] && [ -n "$(item queued gb)" ]
   "$AQ" set gb row=game:gm-7
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --why "drain the queue under its cap"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --class hand --why "drain the queue under its cap"
   assert_success
   [ -z "$(item queued ga)" ] && [ -z "$(item queued gb)" ]
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gb.md)" end_reason)" = returned ]
@@ -255,10 +255,10 @@ load 'common'
   "$AQ" add --project game --slug qa "a"
   "$AQ" add --project game --slug qx "x"
   legacy qb "after: qa qx" --project game "b"
-  "$AQ" return qa --why "back to the board"
+  "$AQ" return qa --class hand --why "back to the board"
   [ -n "$(item queued qx)" ]
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-qb.md)" end_reason)" = returned ]
-  run "$AQ" return nope --why "x"
+  run "$AQ" return nope --class hand --why "x"
   assert_failure; assert_output --partial "nothing active with slug nope"
 }
 
@@ -586,7 +586,7 @@ tags: validate" --project game --from shepherd "validate a"
   # their after: set by hand while it was open and they were not queued, so the return took neither along.
   "$AQ" add --project game --from shepherd --slug ca "a"
   "$AQ" set ca row=game:gm-11
-  "$AQ" return ca --why "back to its row" >/dev/null
+  "$AQ" return ca --class hand --why "back to its row" >/dev/null
   legacy cb "after: ca" --project game --from shepherd "b"
   "$AQ" set cb row=game:gm-12; "$AQ" set cb open_pr=o/game#9
   run bash -c "'$AQ' show cb --json | jq -r .hold"
@@ -623,7 +623,7 @@ tags: validate" --project game --from shepherd "validate a"
   # One with no row to go back to is asked about once, drop recommended: a returned item runs again from its row.
   "$AQ" add --project game --from shepherd --slug xa "a"
   "$AQ" set xa row=game:gm-13
-  "$AQ" return xa --why "back to its row" >/dev/null
+  "$AQ" return xa --class hand --why "back to its row" >/dev/null
   legacy xn "after: xa" --project game --from shepherd "has no row"
   run "$AQ" settle-after --all
   assert_success
@@ -947,7 +947,7 @@ tags: validate" --project game --from shepherd "validate a"
   ask r4 'a|b' 'run: agent-queue move mine done --status cancelled --why moot'
   hw r4 mine
   # A plain return puts an item with a board row back on it, so only the one with no row counts.
-  ask r5 'a|b' 'run: agent-queue return asked --why later; agent-queue return mine --why later'
+  ask r5 'a|b' 'run: agent-queue return asked --class hand --why later; agent-queue return mine --class hand --why later'
   hw r5 mine
   # A later command's --drop is not this one's.
   ask r6 'a|b' 'run: agent-queue return asked --why later && agent-queue return chore --why x --drop'
@@ -1117,7 +1117,7 @@ generated line"
 already"
   "$AQ" set hd row=game:gm-4
   : > "$NOTES_FIXTURE/calls.log"
-  for s in ha hb gm-3 hd; do "$AQ" return "$s" --why "back" >/dev/null; done
+  for s in ha hb gm-3 hd; do "$AQ" return "$s" --class hand --why "back" >/dev/null; done
   run grep -cE ' ptask game --owner agent (edit|tag) ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done

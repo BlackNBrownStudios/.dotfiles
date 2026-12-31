@@ -8,11 +8,12 @@ use super::git::{self, pass_fill, NO_LAZY_FETCH};
 use super::gitfacts::has_commit;
 use super::pass::Pass;
 use super::runs;
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::streaks;
 use agent_core::cmd::stdout_of;
+use agent_core::files::report_write;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::Command;
 
@@ -225,7 +226,7 @@ pub fn green_mains(cache: &Path) -> Vec<String> {
 /// main_health's line under pass_fill, its suspects in `blame`. Could not look is not green: a
 /// ledger or runs it cannot read is UNKNOWN, so the shepherd never reads a dead source as healthy.
 fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> String {
-    let _ = std::fs::write(blame, "");
+    report_write(blame, std::fs::write(blame, ""));
     let repo = repo_name(url);
     stuck_fill(p, dir, repo, r);
     let base = git::default_base(dir, &p.base());
@@ -263,7 +264,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
         }
         wfs.push(one);
     }
-    let _ = std::fs::write(blame, blamed);
+    report_write(blame, std::fs::write(blame, blamed));
     if wfs.is_empty() {
         return "OK\n".into();
     }
@@ -338,7 +339,8 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
     if lines.is_empty() {
         return;
     }
-    let _ = agent_core::files::replace(&p.file(&format!("prstuck_{slug}")), &lines);
+    let f = p.file(&format!("prstuck_{slug}"));
+    report_write(&f, agent_core::files::replace(&f, &lines));
 }
 
 /// The red workflows of `dir`'s main whose suspects name `pr`, comma-joined; None for none. Only
@@ -373,7 +375,7 @@ pub struct Activity<'a> {
     pub edit_re: &'a str,
 }
 
-/// The ACTIVITY cell (nc-41), first match wins: parked; testing; building (a Unity authoring run);
+/// The ACTIVITY cell (nc-41), first match wins: parked; gone (its pane gone, its window another session's); testing; building (a Unity authoring run);
 /// editing (busy, its last tool call an edit); `waiting on <workflow> <N>m` (the oldest run on its
 /// head still open in the run ledger, N since it was queued, `+K` for the others); `red on
 /// <workflow>[, ...]` (the red streaks of its head's runs); gating; else the status word. CI is read
@@ -381,6 +383,7 @@ pub struct Activity<'a> {
 pub fn activity(p: &Pass, a: &Activity) -> String {
     match (a.status, a.job) {
         ("parked", _) => return "parked".into(),
+        ("gone", _) => return "gone".into(),
         (_, "test") => return "testing".into(),
         (_, "build") => return "building".into(),
         _ => {}
@@ -553,7 +556,7 @@ pub(crate) mod tests {
 
     #[test]
     fn green_mains_names_only_the_repos_read_green() {
-        let s = crate::test_util::Scratch::new("green-mains");
+        let s = fleet_base::test_util::Scratch::new("green-mains");
         for (f, body) in [
             ("main_a", "OK\n"),
             ("main_b", "RED\tTests @r (#1)\tr\tb\t-\n"),
@@ -607,17 +610,20 @@ pub(crate) mod tests {
 
     /// A Forgejo-canonical clone whose master went red at a commit (#7) after a green one, pushed
     /// to both remotes, with the forgejo run ledger of the two in `fj-runs.json`; the red sha.
-    pub(crate) fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
-        use super::super::git::tests::sh;
+    pub(crate) fn forgejo_red_main(
+        s: &fleet_base::test_util::Scratch,
+        wt: &std::path::Path,
+    ) -> String {
+        use agent_core::git_fixture::git;
         let d = wt.to_str().unwrap();
         let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();
         let green = sha("HEAD");
-        sh(wt, &["commit", "-q", "--allow-empty", "-m", "feat: x (#7)"]);
+        git(wt, &["commit", "-q", "--allow-empty", "-m", "feat: x (#7)"]);
         let red = sha("HEAD");
-        sh(wt, &["push", "-q", "forgejo", "HEAD:master"]);
-        sh(wt, &["push", "-q", "origin", "HEAD:master"]);
-        sh(wt, &["fetch", "-q", "forgejo"]);
-        sh(wt, &["fetch", "-q", "origin"]);
+        git(wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(wt, &["push", "-q", "origin", "HEAD:master"]);
+        git(wt, &["fetch", "-q", "forgejo"]);
+        git(wt, &["fetch", "-q", "origin"]);
         // `schedules-sync runs` syncs the Forgejo repo only: the GitHub mirror is not in it (exit 3).
         let row = |id: u32, conclusion: &str, sha: &str| {
             format!(
@@ -642,7 +648,7 @@ pub(crate) mod tests {
     fn a_forgejo_canonical_main_reads_its_forgejo_run_ledger() {
         use super::super::fills::tests::{pass, sync};
         use super::super::git::tests::{forgejo_clone, seed_forge};
-        let s = crate::test_util::Scratch::new("health-fj");
+        let s = fleet_base::test_util::Scratch::new("health-fj");
         let (wt, _) = forgejo_clone(&s);
         let d = wt.to_str().unwrap();
         let red = forgejo_red_main(&s, &wt);
@@ -655,7 +661,7 @@ pub(crate) mod tests {
         );
         let calls = || std::fs::read_to_string(s.0.join("calls")).unwrap_or_default();
         let read = |forge: &str| {
-            let c = crate::test_util::Scratch::new("health-fj-pass");
+            let c = fleet_base::test_util::Scratch::new("health-fj-pass");
             let cache = c.0.to_str().unwrap();
             seed_forge(cache, d, forge);
             main_health(&pass(cache, &ss), d, &RULES)

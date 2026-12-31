@@ -1,14 +1,14 @@
-//! The tag reads release-state's native verbs and fleet-bench's release link make: git-release.sh's
-//! read rules (`git_tags`, `git_latest_tag`, `git_product_tag`,
-//! `git_version_next_ok`, `_gr_subjects`) run as the same git, as a program; [`prev_tag`],
-//! [`tag_at`] and [`tag_changes`] are this file's alone since refresh left bash. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
+//! The tag reads release-state's native verbs, fleet-bench's release link and `agent-core project`
+//! make. [`latest_tag`], [`tags`] and [`tags_since`] and the glob ladder under them are this
+//! file's alone since project-name.sh left bash, as are [`prev_tag`], [`tag_at`] and
+//! [`tag_changes`] since refresh did; `_gr_subjects` keeps a shell twin. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
 //! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
 //! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
 //! [`first_tags`], [`prev_tag`], [`tag_at`], [`tag_changes`] and [`tag_for_version`] have no shell
 //! twin, so their tests live here: the bash notes-roll was the last caller of the shell's
 //! `git_tag_for_version`.
 
-use crate::ere::{glob, Ere};
+use fleet_base::ere::{glob, Ere};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -38,7 +38,7 @@ pub fn has_git(repo: &str) -> bool {
 
 /// `git -C repo <args>`'s stdout and whether it succeeded; stderr dropped, stdin closed.
 pub fn git(repo: &str, args: &[&str]) -> (bool, String) {
-    match crate::output(
+    match fleet_base::output(
         Command::new("git")
             .arg("-C")
             .arg(repo)
@@ -97,7 +97,7 @@ pub fn fetch(repo: &str, args: &[&str]) -> bool {
     c.args(["-C", repo, "fetch", "-q"])
         .args(args)
         .stdout(Stdio::null());
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// The non-empty lines of `text`.
@@ -122,6 +122,11 @@ pub fn tag_version(tag: &str) -> &str {
     v.strip_prefix('v').unwrap_or(v)
 }
 
+/// `vX.Y.Z` exactly, the shape a release tag names.
+pub fn release(v: &str) -> bool {
+    Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
+}
+
 /// `git_version_ge a b`: a's version is b's or above, by GNU `sort -V` (the last line of the two
 /// sorted is a's), ties of the version order broken as sort breaks them, by the locale's collation.
 pub fn version_ge(a: &str, b: &str) -> bool {
@@ -130,10 +135,10 @@ pub fn version_ge(a: &str, b: &str) -> bool {
 
 /// GNU `sort -V`'s order of two lines: `filevercmp`, ties broken by the locale's collation.
 pub fn sort_v(a: &str, b: &str) -> std::cmp::Ordering {
-    filevercmp(a.as_bytes(), b.as_bytes()).then_with(|| crate::ere::collate(a, b))
+    filevercmp(a.as_bytes(), b.as_bytes()).then_with(|| fleet_base::ere::collate(a, b))
 }
 
-/// `git_version_next_ok`: whether `v` is above `shipped` and a version the project could ship next,
+/// Whether `v` is above `shipped` and a version the project could ship next,
 /// the same major at most one minor up, or the next major at minor 0. The fields are read as the
 /// shell reads them: a minor is the second dot field (the whole version with no dot), and one that
 /// is no number is no next version.
@@ -324,6 +329,25 @@ pub fn tags(repo: &str, name: &str, scoped: bool, given: &str) -> Vec<String> {
     }
     let g = tag_glob(repo, name, scoped, given);
     tag_lines(repo, &pats(&g), &["--sort=-v:refname"]).unwrap_or_default()
+}
+
+/// `git_tags_since`: the project's tags created on day `since` (YYYY-MM-DD) or after, lowest version
+/// first; none with no `since`.
+pub fn tags_since(repo: &str, name: &str, scoped: bool, given: &str, since: &str) -> Vec<String> {
+    if !has_git(repo) || since.is_empty() {
+        return Vec::new();
+    }
+    let g = tag_glob(repo, name, scoped, given);
+    let fmt = [
+        "--sort=v:refname",
+        "--format=%(refname:short) %(creatordate:short)",
+    ];
+    let rows = tag_lines(repo, &pats(&g), &fmt).unwrap_or_default();
+    rows.iter()
+        .filter_map(|l| l.split_once(' ').or(Some((l, ""))))
+        .filter(|(_, day)| *day >= since)
+        .map(|(t, _)| t.to_string())
+        .collect()
 }
 
 /// `git_latest_tag` (a repo of its own) and `git_product_tag` (`scoped`): the highest tag of the
@@ -546,7 +570,7 @@ pub fn first_tags(
 pub fn resolve(repo: &str, shas: &[&str]) -> Vec<Option<String>> {
     use std::io::Write;
     let input: String = shas.iter().map(|s| format!("{s}^{{commit}}\n")).collect();
-    let child = crate::spawn(
+    let child = fleet_base::spawn(
         Command::new("git")
             .env("GIT_NO_LAZY_FETCH", "1")
             .arg("-C")
@@ -650,7 +674,7 @@ pub(super) mod tests {
         if let Some(t) = at {
             c.env("GIT_COMMITTER_DATE", format!("@{t} +0000"));
         }
-        let out = crate::output(&mut c).unwrap();
+        let out = fleet_base::output(&mut c).unwrap();
         assert!(out.status.success(), "git {args:?}");
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
@@ -704,7 +728,7 @@ pub(super) mod tests {
 
     #[test]
     fn first_tags_is_each_commits_oldest_tag_of_the_line_by_creation() {
-        let s = crate::test_util::Scratch::new("first-tags");
+        let s = fleet_base::test_util::Scratch::new("first-tags");
         let r = s.0.as_path();
         let (base, sha, side, late) = tag_line(r);
         let repo = r.to_str().unwrap();
@@ -742,7 +766,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_version_with_no_glob_takes_the_product_ladder_and_never_a_prerelease() {
-        let s = crate::test_util::Scratch::new("tag-ladder");
+        let s = fleet_base::test_util::Scratch::new("tag-ladder");
         let r = s.0.as_path();
         tag_line(r);
         sh(r, None, &["tag", "shop-web-v2.0.0"]);
@@ -799,7 +823,7 @@ pub(super) mod tests {
 
     #[test]
     fn version_next_ok_is_a_patch_a_minor_or_the_next_major() {
-        // the table tests/unit/git_release.bats holds the shell's git_version_next_ok to, read here and
+        // the table tests/fixtures/version-next-ok.tsv, read here and
         // not embedded, so it is no input of the release binary
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -822,8 +846,38 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn tags_since_is_the_lines_tags_from_the_day_lowest_version_first() {
+        let s = fleet_base::test_util::Scratch::new("tags-since");
+        let repo = s.0.to_str().unwrap();
+        // 2026-11-10, -11 and -12 at noon UTC
+        let day = |d: u64| Some(1_794_268_800 + 43_200 + d * 86_400);
+        let at = |d, t: &str| sh(&s.0, day(d), &["tag", "-a", "-m", t, t]);
+        sh(&s.0, None, &["init", "-q"]);
+        sh(&s.0, None, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        at(0, "v1.9.0");
+        sh(&s.0, None, &["commit", "-q", "--allow-empty", "-m", "b"]);
+        at(2, "v1.10.0");
+        at(1, "v1.9.1");
+        at(2, "v1.10.0-shapecity1");
+        let glob = "v* !v*-shapecity*";
+        assert_eq!(
+            tags_since(repo, "app", false, glob, "2026-11-11"),
+            ["v1.9.1", "v1.10.0"]
+        );
+        // NEGATIVE CONTROL: an earlier day takes in the older tag too
+        assert_eq!(
+            tags_since(repo, "app", false, glob, "2026-11-01"),
+            ["v1.9.0", "v1.9.1", "v1.10.0"]
+        );
+        assert!(
+            tags_since(repo, "app", false, glob, "").is_empty(),
+            "no day, no tags"
+        );
+    }
+
+    #[test]
     fn latest_tag_is_the_highest_release_of_the_projects_own_line() {
-        let s = crate::test_util::Scratch::new("latest-tag");
+        let s = fleet_base::test_util::Scratch::new("latest-tag");
         let repo = s.0.to_str().unwrap();
         sh(&s.0, None, &["init", "-q"]);
         sh(&s.0, None, &["commit", "-q", "--allow-empty", "-m", "a"]);
@@ -881,7 +935,7 @@ pub(super) mod tests {
 
     #[test]
     fn prev_tag_skips_a_releases_own_candidates_and_honours_a_subtraction() {
-        let s = crate::test_util::Scratch::new("prev-tag");
+        let s = fleet_base::test_util::Scratch::new("prev-tag");
         let r = s.0.as_path();
         let repo = r.to_str().unwrap();
         sh(r, None, &["init", "-q", "-b", "main"]);
@@ -899,7 +953,7 @@ pub(super) mod tests {
 
     #[test]
     fn tag_at_is_the_tagged_commit_creatordate_and_tagger() {
-        let s = crate::test_util::Scratch::new("tag-at");
+        let s = fleet_base::test_util::Scratch::new("tag-at");
         let r = s.0.as_path();
         let repo = r.to_str().unwrap();
         sh(r, None, &["init", "-q"]);
@@ -917,7 +971,7 @@ pub(super) mod tests {
 
     #[test]
     fn tag_changes_lists_pr_subjects_between_two_tags_under_a_path_filter() {
-        let s = crate::test_util::Scratch::new("tag-changes");
+        let s = fleet_base::test_util::Scratch::new("tag-changes");
         let r = s.0.as_path();
         let repo = r.to_str().unwrap();
         sh(r, None, &["init", "-q"]);

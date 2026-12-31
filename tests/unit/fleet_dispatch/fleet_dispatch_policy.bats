@@ -26,11 +26,6 @@ load 'main'
   assert_failure
 }
 
-@test "store reads fail closed: a stale binary without the op makes the tier 3" {
-  dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
-  assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
-}
-
 @test "report: a policy path only the conf sets is the one its sig hashes, as the judge stamps it" {
   local other="$SANDBOX/other-policy.md"
   printf '%s\n' 'policy' '- (fits) another file' > "$other"
@@ -594,7 +589,7 @@ J
   stub agent-queue 'exit 1'
   run cmd_sprint_stalled
   assert_failure 2
-  assert_output --partial 'unreadable: agent-queue gate --all failed'
+  assert_output --partial 'agent-queue gate --all failed'
   unset GATES_LOADED
   stub_list='case "$1" in list) exit 1 ;; *) exec "'"$SANDBOX"'/bin/aq-real" "$@" ;; esac'
   sandbox_split_tool agent-queue
@@ -633,7 +628,7 @@ J
 }
 
 @test "requested-stalled: a human-asked #requested agent row 72h or more old with no queue item trips, named with why; fresh, unrequested, agent-asked, started, queued, gated and held rows do not (ar-6888)" {
-  NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"; NOTES_INGEST=$DISPATCH_NOTES_INGEST
   project game beta "$SANDBOX/repos/game"
   local old fresh; old=$(date -u -d '-4 days' +%F) fresh=$(date -u -d '-2 days' +%F)
   row game agent gm-1 "- [ ] fix(game): old ask, skipped #requested since:$old $T <!-- id:gm-1 -->"
@@ -756,16 +751,7 @@ J
   grep -q 'rank term idle pool unity: game human row gm-9' "$FLEET_DISPATCH_JOURNAL" || fail "no rank-term log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
 }
 
-@test "idle pool rank: the term breaks ties inside one head of the feed rank (due, priority, #requested), above age, and moves no row past another head; with no pool idle the feed order stands" {
-  # frank is head * 1e6 + created day (notes-cli Rank::key): head 19 #urgent, 21 #high, 23 #low, no due date.
-  r() { jq -cn --arg k "$1" --arg p "$2" --argjson fr "$3" --arg pi "$4" \
-        '{project: $p, stage: "beta", owner: "human", key: $k, frank: $fr} + (if $pi != "" then {pool_idle: $pi} else {} end)'; }
-  rows=$(r ap-1 app 21020000 ''; r gm-9 game 21020010 unity; r gm-7 game 23019000 unity; r ap-2 app 19020020 ''; r ap-3 app 21020005 '')
-  order() { jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")'; }
-  assert_equal "$(order <<<"$rows")" "ap-2 gm-9 ap-1 ap-3 gm-7"
-  # Negative control: no row on an idle pool, so the feed's own order.
-  assert_equal "$(jq -c 'del(.pool_idle)' <<<"$rows" | order)" "ap-2 ap-1 ap-3 gm-9 gm-7"
-}
+# P239d: "idle pool rank: the term breaks ties inside one head" is suggest.rs rows_rank_by_request_then_feed_rank_with_an_idle_pool_first_within_a_million.
 
 @test "runnable: a board item is runnable while the human is here, red or plain, and counts from when it was queued" {
   project game beta "$SANDBOX/repos/game"

@@ -1,10 +1,10 @@
 //! The due lines a check of its own raises: findings, the KPI to improve, an overdue phase, a
-//! slow landing queue, a held critical path, an account out of usage, a process stuck on I/O.
+//! slow landing wait, an account out of usage, a process stuck on I/O.
 
 use super::rows::{ask_wait, kept, move_cmd, or, or_empty, ptag, s, say_ref, tostring, tsv, Doc};
 use super::{sys, Ctx};
-use crate::clock::epoch_of;
-use crate::json::{cmp, group_by, values, Value};
+use fleet_base::clock::epoch_of;
+use fleet_base::json::{cmp, group_by, values, Value};
 use std::cmp::Ordering;
 
 /// The `<field>: ` lines of the ledger's file for `id`, joined as `sed -n 's/^<field>: //p'` prints them.
@@ -23,11 +23,6 @@ fn alt<'a>(vals: &[&'a Value]) -> &'a Value {
         .copied()
         .find(|v| !matches!(v, Value::Null | Value::Bool(false)))
         .unwrap_or(&Value::Null)
-}
-
-/// `v >= min` in jq's order.
-fn at_least(v: &Value, min: i64) -> bool {
-    cmp(v, &Value::Num(min as f64)) != Ordering::Less
 }
 
 /// `max_by(.k)`: the last of the greatest, as jq picks.
@@ -197,8 +192,8 @@ fn overdue_row(r: &Value) -> bool {
 }
 
 /// A line per project whose longest landing wait (fleet-sessions' wait_min) is
-/// `--landing-wait-min` or more, with how many wait and who holds the slot: overdue_due leaves
-/// these rows out, so a multi-hour wait behind a stuck slot holder had no line (ar-2525). Keyed by
+/// `--landing-wait-min` or more, with how many wait: overdue_due leaves these rows out, so a
+/// multi-hour landing wait had no line (ar-2525). Keyed by
 /// the project (its due key), the project of the worktree the gate runs in (ar-9013, ar-10111).
 pub fn landing_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
     let rows: Vec<&Value> = doc
@@ -218,20 +213,12 @@ pub fn landing_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
     };
     let mut out = Vec::new();
     for g in group_by(rows, project) {
-        let Some(l) =
-            max_by(&g, "wait_min").filter(|l| at_least(l.at("wait_min"), ctx.landing_wait_min))
+        let Some(l) = max_by(&g, "wait_min")
+            .filter(|l| fleet_base::json::at_least(l.at("wait_min"), ctx.landing_wait_min))
         else {
             continue;
         };
-        let depth = g
-            .iter()
-            .filter_map(|r| r.at("landing_queue").as_f64())
-            .reduce(f64::max);
-        let slot = g
-            .iter()
-            .map(|r| r.at("landing_slot"))
-            .find(|v| matches!(v, Value::Arr(a) if !a.is_empty()));
-        let mut line = format!(
+        let line = format!(
             "landing: {} longest wait {}{}{} {}m, {} waiting their landing turn",
             tostring(&project(&l)),
             tostring(l.at("target")),
@@ -240,18 +227,7 @@ pub fn landing_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
             tostring(l.at("wait_min")),
             g.len()
         );
-        if let Some(slot) = slot {
-            let held: Vec<String> = slot
-                .items()
-                .iter()
-                .map(|p| format!("#{}", tostring(p)))
-                .collect();
-            line += &format!(", {} in the landing slot", held.join(", "));
-        }
-        if let Some(d) = depth {
-            line += &format!(", {} PRs in the landing queue", crate::json::num(d));
-        }
-        out.push(line + "; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it");
+        out.push(line + "; then: read what holds the PR (its checks, the merge queue) and its session; when it is moving, fleet-shepherd skip this line naming it");
     }
     out
 }
@@ -272,92 +248,6 @@ fn landing_pr(l: &Value) -> String {
     }
 }
 
-/// A line per session whose held PR is the critical path of #high or #urgent rows, once it has
-/// waited `--critical-min`: its gate's wait, else its idle time. Its bucket reads WORKING, so the
-/// rows behind it had no line (ar-3761). The bump names the PR body's `Item:` slug, else the
-/// session's item; a PR the slot refused points at the holder (ar-3596); an item already urgent
-/// gets no bump, a no-op two passes ran as the answer (ar-10113). Keyed by target and PR.
-pub fn critical_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
-    let mut out = Vec::new();
-    for r in doc.sessions().iter().filter(|r| {
-        !matches!(r.at("critical"), Value::Null) && s(r.at("bucket")) != "PARKED" && !kept(r)
-    }) {
-        let zero = Value::Num(0.0);
-        let w = alt(&[r.at("wait_min"), r.at("idle_min"), &zero]);
-        if !at_least(w, ctx.critical_min) {
-            continue;
-        }
-        let c = r.at("critical");
-        let place = tostring(c.at("place"));
-        let Some(then) = critical_then(r, &place) else {
-            continue;
-        };
-        let rows: Vec<String> = c
-            .at("rows")
-            .items()
-            .iter()
-            .map(|x| {
-                if matches!(x, Value::Null) {
-                    String::new()
-                } else {
-                    tostring(x)
-                }
-            })
-            .collect();
-        let how = if matches!(r.at("wait_min"), Value::Null) {
-            "idle"
-        } else {
-            "waited"
-        };
-        out.push(format!(
-            "critical: {}{} PR #{} {place}, {how} {}m; {} wait on it; then: {then}",
-            tostring(r.at("target")),
-            ptag(r),
-            tostring(r.at("pr")),
-            tostring(w),
-            rows.join(", ")
-        ));
-    }
-    out
-}
-
-/// What a critical line asks; None for a refused place that names no holder.
-fn critical_then(r: &Value, place: &str) -> Option<String> {
-    let c = r.at("critical");
-    let item = |d: &str| {
-        tostring(alt(&[
-            c.at("item"),
-            r.at("item").at("slug"),
-            &Value::Str(d.into()),
-        ]))
-    };
-    let waiting = place.starts_with("about") || place.starts_with("waiting");
-    if waiting && s(c.at("item_priority")) == "urgent" {
-        return Some(format!("{} is already urgent, so a bump moves nothing: read what holds the landing slot; if it is not moving, take its landing over from its worktree, and when it is moving, fleet-shepherd skip this line naming it", item("its item")));
-    }
-    if waiting {
-        let (ci, slug) = (c.at("item"), r.at("item").at("slug"));
-        let set = |v: &Value| !matches!(v, Value::Null | Value::Bool(false));
-        let note = if set(ci) && set(slug) && cmp(ci, slug) != Ordering::Equal {
-            format!(" (the PR body's Item: line names {}, not this session's item {}, so the bump targets the PR's)", tostring(ci), tostring(slug))
-        } else {
-            String::new()
-        };
-        return Some(format!("agent-queue bump {} urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree{note}", item("<its item>")));
-    }
-    if let Some(rest) = place.strip_prefix("behind the slot holder #") {
-        let h = rest.rsplit('#').next().unwrap_or(rest);
-        if h.is_empty() || !h.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        return Some(format!("read #{h}, the PR whose landing slot refused this one: if it is not moving, take its landing over from its worktree; the refused PR runs its Checks again once it lets go"));
-    }
-    Some(
-        "read what holds the slot; if it is not moving, take its landing over from its worktree"
-            .into(),
-    )
-}
-
 /// The usage-limit stop a pane shows, matched on its last 6 lines (the skill's step 1 names them);
 /// the gateway's 429 only on a gateway session.
 const LIMIT_RE: &str = "weekly limit|usage limit|hit your .*limit|/login";
@@ -369,7 +259,7 @@ const GATEWAY_LIMIT_RE: &str = "Budget has been exceeded";
 /// cover still gets the pane line, since only the pane says it stopped; an escalated row and one
 /// waiting on its own ask are the human's, so they get none.
 pub fn limit_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
-    let room = crate::json::parse(&sys::tool(crate::acct::TOOL.call(&["room", "--json"])).out)
+    let room = fleet_base::json::parse(&sys::tool(crate::acct::TOOL.call(&["room", "--json"])).out)
         .unwrap_or(Value::Null);
     let mut capped: Vec<String> = room
         .at("accounts")
@@ -431,8 +321,8 @@ fn limit_panes(ctx: &Ctx, doc: &Doc, capped: &[String], pick: &str) -> Vec<Strin
         Value::Str(t) => t.trim().parse::<f64>().unwrap_or(0.0),
         v => v.as_f64().unwrap_or(0.0),
     };
-    let plain = crate::ere::Ere::icase(LIMIT_RE);
-    let gate = crate::ere::Ere::icase(&format!("{LIMIT_RE}|{GATEWAY_LIMIT_RE}"));
+    let plain = fleet_base::ere::Ere::icase(LIMIT_RE);
+    let gate = fleet_base::ere::Ere::icase(&format!("{LIMIT_RE}|{GATEWAY_LIMIT_RE}"));
     let mut out = Vec::new();
     for r in doc.sessions() {
         let (target, pane, account) = (

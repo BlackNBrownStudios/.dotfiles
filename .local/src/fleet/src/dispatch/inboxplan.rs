@@ -12,11 +12,11 @@ use super::key_text;
 use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::call::{need, say};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue::admit::EX_HELD;
 use crate::switches::{self, off_of};
+use fleet_base::call::{need, say};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[("inbox-plan-items", &["--shape", "--off"], 0, |c| {
@@ -57,7 +57,8 @@ impl Line {
     fn slug(&self) -> String {
         let tag = |w: &&str| w.starts_with('#') && w.len() > 1;
         let words: Vec<&str> = self.text.split_whitespace().filter(|w| !tag(w)).collect();
-        let key = crate::sha1::hex(format!("{}\t{}", self.project, words.join(" ")).as_bytes());
+        let key =
+            fleet_base::sha1::hex(format!("{}\t{}", self.project, words.join(" ")).as_bytes());
         format!("inbox-shape-{}", &key[..10])
     }
 
@@ -82,7 +83,7 @@ fleet-dispatch filed this (inbox_plan_items, plan mighty-dawn P17): the line bel
 
 Line: {text}
 
-{details}What the phase does: read the line, its epic (`#of/`) and the code it names, then write a plan for the work beside this one (<slug>.md in this plan's directory) that meets ~/.local/src/docs/planning.md, every phase #size/s or #size/m (plan-standard.sh refuses an L phase), with an `epic:` line naming the epic when the line has one, and queue it: `agent-queue add --plan <that plan> --project {p}`. Then take the line off the Inbox, its plan the record: `notes{profile} ptask {p} inbox drop --why "planned: <that plan path>" -- "<words of the line>"`. A line already gone from the Inbox (inbox-plan or a person filed it first) needs nothing: say so in Results and close. A line that is not agent work, or that its words cannot plan, stays in the Inbox: say why in this plan's Results. The phase is board work with no PR: tick it with the new plan's path, and close this item with `agent-queue move "$AGENT_QUEUE_ITEM" done --status ok`.
+{details}What the phase does: read the line, its epic (`#of/`) and the code it names, then write a plan for the work beside this one (<slug>.md in this plan's directory) that meets ~/.local/src/docs/planning.md, every phase #size/s or #size/m (agent-queue plan-standard refuses an L phase), with an `epic:` line naming the epic when the line has one, and queue it: `agent-queue add --plan <that plan> --project {p}`. Then take the line off the Inbox, its plan the record: `notes{profile} ptask {p} inbox drop --why "planned: <that plan path>" -- "<words of the line>"`. A line already gone from the Inbox (inbox-plan or a person filed it first) needs nothing: say so in Results and close. A line that is not agent work, or that its words cannot plan, stays in the Inbox: say why in this plan's Results. The phase is board work with no PR: tick it with the new plan's path, and close this item with `agent-queue move "$AGENT_QUEUE_ITEM" done --status ok`.
 
 ## Phases
 

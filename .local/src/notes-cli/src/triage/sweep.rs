@@ -9,10 +9,10 @@ use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
 use super::vague::first_word;
-use super::{capped, field, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME};
+use super::{capped, field, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME, NOTES};
 use anyhow::Result;
 use fleet::board_keys::BOARD_KEY_ERE;
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
@@ -177,7 +177,7 @@ impl Pass {
                 field(o, "text"),
                 &details.join("\n"),
             );
-            ok &= rc == 0 || rc == fleet::EX_TEMPFAIL;
+            ok &= rc == 0 || rc == fleet_base::EX_TEMPFAIL;
             if self.budget_stop {
                 break;
             }
@@ -432,7 +432,7 @@ impl Pass {
             self.failed += 1;
             let why = "too big for one call at the per-call cap";
             self.note("refused", &take[0].from, why, &take[0].text, "");
-        } else if r == fleet::EX_TEMPFAIL {
+        } else if r == fleet_base::EX_TEMPFAIL {
             self.kept += take.len() as u32;
         } else if r != 0 {
             return false;
@@ -485,7 +485,7 @@ impl Pass {
         ok &= !self.capped;
         let rc = match (ok, self.budget_stop) {
             (false, _) => 1,
-            (true, stop) => i32::from(stop) * fleet::EX_TEMPFAIL,
+            (true, stop) => i32::from(stop) * fleet_base::EX_TEMPFAIL,
         };
         let batch = fleet::budget::batch(&self.env, NAME, self.max);
         self.summary = format!(
@@ -565,18 +565,19 @@ impl Pass {
             self.say("notes ingest page failed");
         }
         // A row waits for its plan: the planner runs as its own unit, so intake never waits on it.
-        let _ = Command::new("agentctl-inbox-plan")
-            .arg("--kick")
-            .stdout(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            Command::new(NOTES)
+                .args(["inbox-plan", "--kick"])
+                .stdout(Stdio::null()),
+        );
         let handled =
             self.filed + self.routed + self.answered + self.asked + self.dropped + self.improved;
-        if rc == fleet::EX_TEMPFAIL {
+        if rc == fleet_base::EX_TEMPFAIL {
             self.summary = format!("{}: {}", stop_word(), self.summary);
         }
         let verdict = match rc {
             1 => "FAILED",
-            fleet::EX_TEMPFAIL => "BLOCKED",
+            fleet_base::EX_TEMPFAIL => "BLOCKED",
             _ if handled > 0 => "WORKED",
             _ => "NOOP",
         };
@@ -609,12 +610,13 @@ impl Pass {
 
     /// `agentctl report --name inbox-triage <fields>`, a best effort.
     pub(super) fn agentctl_report(&self, fields: &[&str]) {
-        let _ = Command::new("agentctl")
-            .args(["report", "--name", NAME])
-            .args(fields)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            Command::new("agentctl")
+                .args(["report", "--name", NAME])
+                .args(fields)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
     }
 
     /// `--answer <id>`: the human's answer to a which-project ask (ask-resume runs this, no model).

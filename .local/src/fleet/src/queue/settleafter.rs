@@ -30,16 +30,17 @@ use super::addops::die;
 use super::asks;
 use super::asktool;
 use super::cancelverbs::dead_root;
+use super::cli::QueueCall;
 use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::moveverbs::{op_call, world, Ends};
 use super::returnchain::{return_chain, Ret};
 use super::setops::chain_of;
 use super::setverbs::{env, exclusive, find, item_set, set_header, synced};
 use super::{reads, rowtries, store, takes, writers};
-use crate::clock;
 use crate::store::set::write_header;
 use crate::store::text::cut;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::clock;
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -391,7 +392,7 @@ impl Settle<'_> {
 
     /// When the ask `id` was filed, as epoch seconds; 0 when that cannot be read.
     fn ask_created(&self, id: &str) -> i64 {
-        asks::read(&self.w.asks, id).map_or(0, |a| epoch(a.get("created")))
+        asks::read(&self.w.asks, id).map_or(0, |a| stamp_epoch_or_zero(a.get("created")))
     }
 
     /// Why the ask spec `spec` still holds, empty once answered (asks.rs pending).
@@ -523,8 +524,6 @@ impl Settle<'_> {
         q: &str,
     ) -> Result<String, String> {
         asktool::post(&asktool::Post {
-            root: &self.w.asks,
-            map: &self.s.map,
             project: &store::field(file, "project"),
             profile: &store::field(file, "profile"),
             kind: "gate",
@@ -533,10 +532,8 @@ impl Settle<'_> {
             why: &format!("nothing else decides it: {why}"),
             context: ctx,
             resume: &format!("run: agent-queue settle-after {slug}"),
-            task: "",
-            blocker: "",
-            agent: "",
             question: q,
+            ..asktool::Post::to(&self.w.asks, &self.s.map)
         })
     }
 
@@ -726,6 +723,7 @@ impl Settle<'_> {
             ask,
             drop,
             aq_by: &aq_by,
+            class: "dead",
             ..Ret::default()
         };
         return_chain(self.s, &self.w, &r, &d.items, lock)
@@ -1030,7 +1028,7 @@ impl Facts {
             have: dead_ask_of(&c.items),
             row: hold::item_row(&c.sf.to_string_lossy()),
             end: store::field(&c.sf, "end_reason"),
-            finished: epoch(&store::field(&c.sf, "finished")),
+            finished: stamp_epoch_or_zero(&store::field(&c.sf, "finished")),
             rowless: slugs(&c.items, |f| hold::item_row(f).is_empty()),
             human: slugs(&c.items, |f| {
                 let p = Path::new(f);
@@ -1084,7 +1082,7 @@ fn or_nothing(s: &str) -> &str {
 }
 
 /// Epoch seconds of a stamp an item or an ask holds, as `date -d` reads it; 0 when it cannot be read.
-fn epoch(s: &str) -> i64 {
+fn stamp_epoch_or_zero(s: &str) -> i64 {
     clock::iso_epoch(s)
         .or_else(|| clock::local_epoch(s))
         .unwrap_or(0)
