@@ -193,9 +193,26 @@ pub fn dispatch_event(_pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
         .chunks(2)
         .filter_map(|p| Some((p[0], *p.get(1)?)))
         .collect();
+    let id = row_id(&pairs, |slug| {
+        super::sys::queue_read(&["show", slug, "--json"]).out
+    });
+    if let Some(id) = &id {
+        pairs.push(("--id", id));
+    }
     pairs.push(("--by", super::sys::TOOL));
     crate::queue::itemevent::chain_event("dispatch", action, project, text, &pairs);
     Ok(0)
+}
+
+/// chain_event_row (ar-10586): the `--id` of the board row an event's `--item` works (adopt.rs row_key), so a
+/// ledger naming only the row id matches it; None when the caller named its own `--id`, or the item works no row.
+fn row_id(pairs: &[(&str, &str)], show: impl Fn(&str) -> String) -> Option<String> {
+    if pairs.iter().any(|(k, _)| *k == "--id") {
+        return None;
+    }
+    let (_, slug) = pairs.iter().find(|(k, _)| *k == "--item")?;
+    let key = super::adopt::row_key(&crate::json::parse(&show(slug))?);
+    Some(key).filter(|k| !k.is_empty())
 }
 
 /// lib/core.sh:303 `item_state`: the item's queue state, from the json when the caller already read it
@@ -225,4 +242,35 @@ pub fn host_free(pass: &Pass, host: &str) -> i64 {
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(0);
     slots - pass.host_taken.get(host).copied().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_id;
+
+    fn show(slug: &str) -> String {
+        match slug {
+            "fix-x" => r#"{"slug":"fix-x","row":"agent-runtime:ar-77"}"#,
+            "fix-b" => r#"{"slug":"fix-b","from":"board:game:gm-5"}"#,
+            _ => r#"{"slug":"loose","from":"item:other"}"#,
+        }
+        .to_string()
+    }
+
+    #[test]
+    fn a_dispatch_event_names_the_row_its_item_works_and_keeps_a_callers_own_id() {
+        assert_eq!(
+            row_id(&[("--item", "fix-x"), ("--why", "origin=run")], show).as_deref(),
+            Some("ar-77")
+        );
+        assert_eq!(
+            row_id(&[("--item", "fix-b")], show).as_deref(),
+            Some("gm-5")
+        );
+        // NEGATIVE CONTROL: a caller's own --id is kept, never doubled; an item with no row and no --item name none
+        assert_eq!(row_id(&[("--item", "fix-x"), ("--id", "ar-9")], show), None);
+        assert_eq!(row_id(&[("--item", "loose")], show), None);
+        assert_eq!(row_id(&[("--why", "x")], show), None);
+        assert_eq!(row_id(&[("--item", "fix-x")], |_| "not json".into()), None);
+    }
 }

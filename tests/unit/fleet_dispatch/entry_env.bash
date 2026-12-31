@@ -96,3 +96,13 @@ load_gates() {
   GATES_LOADED=1 GATES_OUT=$out
   while IFS=$'\x1f' read -r t s w _; do [ -z "$t" ] || GATE_ST[$t]=$s GATE_WHY[$t]=$w; done <<<"${out#*"$ROW_RS"}"
 }
+# The deleted entry's one-op reads a case still calls, each its store op over this shell's settings.
+units_on() { dispatch_store units-on --host "$1"; }
+workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
+item_tier() { dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1"; }
+record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$NOTES_INGEST"; }
+pass_order() { [ -z "$1" ] || dispatch_store pass-order --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$1"; }
+item_state() { if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2"; else agent-queue show "$1" --json | jq -r '.state // empty'; fi; }
+note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
+with_roster() { "$@"; }
+dispatch_event() { (SPLIT_BIN=$REPO_ROOT/.local/bin; . "$REPO_ROOT/.local/lib/chain-event.sh"; chain_event dispatch "$@" --by fleet-dispatch); }
