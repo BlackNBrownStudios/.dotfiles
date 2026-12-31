@@ -12,6 +12,7 @@ use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
+use super::reapclose::red_retried;
 use super::routing::last_thread;
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
@@ -22,6 +23,7 @@ use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::dispatch_conf::Conf;
+use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
 use fleet_base::call::{need, say};
@@ -270,6 +272,9 @@ fn pr_line(it: &Value) -> Option<String> {
         pr
     };
     let pr = pr.split(' ').next().filter(|p| !p.is_empty())?;
+    if red_retried(it) {
+        return Some(format!("An earlier run of this item merged {pr} as its fix, and the red was still there {DISPATCH_ORPHAN_HOURS}h later, so that fix did not hold. Find what is still red (fix-red) and land a new PR for it with agent-land; {pr} is merged, so do not push to it."));
+    }
     if key_text(it, "partial") != "yes" {
         let now = now_head(it, pr).map_or(String::new(), |h| {
             format!(" Its head is at {} now.", short(&h))
@@ -1107,6 +1112,21 @@ mod tests {
     #[test]
     fn a_pr_line_continues_an_open_pr_and_a_partial_finishes_the_part_left() {
         assert_eq!(pr_line(&v(r#"{"pr":null}"#)), None);
+        // A red item reap requeued because its merged fix did not clear the red (red_retry) makes a new PR.
+        let retry = pr_line(&v(
+            r#"{"pr":"o/r#7","merged":"abc","red_retry":"o/r#7 abc"}"#,
+        ))
+        .unwrap();
+        assert!(
+            retry.contains("merged o/r#7 as its fix") && retry.contains("land a new PR"),
+            "{retry}"
+        );
+        // NEGATIVE CONTROL: once a later run records its own PR, the retry stamp says nothing of it.
+        let old = pr_line(&v(
+            r#"{"pr":"o/r#9","merged":"abc","red_retry":"o/r#7 abc"}"#,
+        ))
+        .unwrap();
+        assert!(old.contains("already opened o/r#9"), "{old}");
         let open = pr_line(&v(r#"{"open_pr":"7"}"#)).unwrap();
         assert!(open.contains("already opened 7: check out its head branch (gh pr checkout 7)"));
         let part = v(r#"{"partial":"yes","pr":"7 8","landed_by":"s1=8"}"#);
