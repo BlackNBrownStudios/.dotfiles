@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the bench_read wrapper, bench_store (the binary's readers), outcome and CI window readers, kv_json, effect_lines, kpi_now, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
+# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the bench_read wrapper, bench_store (the binary's readers), outcome and CI window readers, kv_json, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
@@ -79,10 +79,6 @@ bench_profile() {
   [ -n "$BENCH_PROFILE" ]
 }
 
-# kpi_now <now> -> the KPI object as of now (store kpi-now): fleet-triage retro reads it until it is native
-kpi_now() { bench_store kpi-now --now "$1" --read-cache "${BENCH_READ_CACHE:-}"; }
-
-effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
 # What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage and review call, one-line wrappers until they are ported (P23).
 # routes_store <op> ... -> that routes op, given the settings it reads (the key EREs' one home is lib/board-keys.sh)
