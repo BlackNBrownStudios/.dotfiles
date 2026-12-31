@@ -174,10 +174,7 @@ impl Placer {
         }
         // A red stays here, unless another machine holds the lease it needs: its session found it
         // cannot fix the red here, and nowhere else may start it (ar-4554).
-        if !tied && has_tag(it, "red")
-            || self.stacked_elsewhere()
-            || has_tag(it, "cloud-ok")
-        {
+        if !tied && has_tag(it, "red") || self.stacked_elsewhere() || has_tag(it, "cloud-ok") {
             return None;
         }
         let routed = self.router.route(it, &self.cached, &self.pass);
