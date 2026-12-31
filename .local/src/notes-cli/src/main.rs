@@ -1400,6 +1400,7 @@ enum MeetingCmd {
 
 /// `notes tags --kind`: one of [`md::TagKind::WORDS`], read by its `FromStr`.
 fn tag_kind_arg() -> impl clap::builder::TypedValueParser<Value = md::TagKind> {
+    use clap::builder::TypedValueParser;
     clap::builder::PossibleValuesParser::new(md::TagKind::WORDS)
         .try_map(|s| s.parse::<md::TagKind>())
 }
