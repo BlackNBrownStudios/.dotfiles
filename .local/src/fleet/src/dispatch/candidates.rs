@@ -20,7 +20,7 @@ use crate::call::{need, say, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::switches::off_why;
-use crate::{row_tags, var};
+use crate::var;
 use agent_core::sheet_rows::row_id;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -917,7 +917,7 @@ impl<'a> Pass<'a> {
         let body = row.text.strip_prefix("- [ ] ").unwrap_or(row.text);
         (f.tier.is_empty() || f.tier == "3")
             && row.skip_tag.is_empty()
-            && row_tags::owner(body, "agent") != "human"
+            && agent_core::rows::owner(body, "agent") != "human"
             && !x.plan
             && self.off(l, row).is_empty()
             // A gated row starts with no verdict (picks.rs), so only a #tier/3 tag makes one tier 3
@@ -1037,10 +1037,7 @@ fn committed_today(repo: &str) -> bool {
 
 /// The kind registry; the Err is the exit for one that does not parse.
 pub(super) fn load_kinds() -> Result<Kinds, i32> {
-    let file = PathBuf::from(sys::or_home(
-        "DISPATCH_KINDS",
-        ".config/fleet-dispatch/kinds.json",
-    ));
+    let file = crate::kinds::path();
     if std::fs::File::open(&file).is_err() {
         say(
             sys::TOOL,

@@ -37,6 +37,28 @@ fn texts(s: &Section) -> Vec<String> {
         .collect()
 }
 
+/// Each tile row's tiles as `(label, value, tone)`.
+fn tiles(s: &Section) -> Vec<Vec<(String, String, Tone)>> {
+    s.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Tiles { tiles } => Some(
+                tiles
+                    .iter()
+                    .map(|t| {
+                        (
+                            t.label.full().to_string(),
+                            t.value.full().to_string(),
+                            t.tone,
+                        )
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
 fn table(s: &Section) -> &Table {
     s.parts
         .iter()
@@ -53,7 +75,7 @@ fn only(p: Vec<Section>) -> Section {
 }
 
 #[test]
-fn the_head_counts_the_apps_and_the_lead_says_the_summary_and_its_age() {
+fn the_head_counts_the_apps_and_the_lead_tiles_each_status_over_its_age() {
     let s = only(page(&sample(), &opts(FRESH)));
     assert_eq!(s.id, "table");
     let h = s.head.as_ref().unwrap();
@@ -65,10 +87,18 @@ fn the_head_counts_the_apps_and_the_lead_says_the_summary_and_its_age() {
         h.says.as_ref().map(|q| q.full()),
         Some("What is deployed where, and which builds made it?")
     );
+    let t = |l: &str, v: &str, tone| (l.to_string(), v.to_string(), tone);
+    assert_eq!(
+        tiles(&s)[0],
+        [
+            t("apps", "2", Tone::Plain),
+            t("drift", "1", Tone::Bad),
+            t("ok", "1", Tone::Ok)
+        ]
+    );
     let lines = texts(&s);
-    assert!(lines[0].starts_with("2 apps: 1 drift, 1 ok"), "{lines:?}");
     assert!(
-        lines[0].contains("refreshed") && lines[0].ends_with("(1m ago)"),
+        lines[0].starts_with("refreshed") && lines[0].ends_with("(1m ago)"),
         "{lines:?}"
     );
     assert!(!lines.iter().any(|l| l.starts_with("Snapshot taken")));
@@ -99,6 +129,10 @@ fn a_stale_snapshot_turns_the_head_amber_and_says_how_old_it_is() {
 fn a_failed_read_says_unread_and_the_table_says_no_apps() {
     let r = read(&Fake(Err("release-state: no snapshot yet".into())));
     let s = only(page(&r, &opts(FRESH)));
+    assert_eq!(
+        tiles(&s)[0],
+        [("apps".to_string(), "-".to_string(), Tone::Plain)]
+    );
     assert!(
         texts(&s).iter().any(|l| l.starts_with("unread: ")),
         "{:?}",
@@ -136,15 +170,16 @@ fn a_row_opens_its_app_and_its_name_links_to_its_project_card() {
 }
 
 #[test]
-fn the_page_ends_in_the_release_runs_count_or_says_it_is_reading() {
+fn the_page_ends_in_the_release_runs_tile_or_says_it_is_reading() {
     let s = only(page(&sample(), &opts(FRESH)));
     assert_eq!(
         texts(&s).last().map(String::as_str),
         Some("Release runs: reading...")
     );
     let c = CountLine::new(
-        "Release runs: 3 in 7d, 1 failed",
+        "Release runs",
         3,
+        "in 7d, 1 failed",
         Level::Warn,
         Link::to(Kind::ReleaseRuns, ""),
     );
@@ -153,12 +188,16 @@ fn the_page_ends_in_the_release_runs_count_or_says_it_is_reading() {
         ..opts(FRESH)
     };
     let s = only(page(&sample(), &o));
-    let Some(Part::Line { runs }) = s.parts.last() else {
-        panic!("no release runs line")
+    let Some(Part::Tiles { tiles }) = s.parts.last() else {
+        panic!("no release runs tile")
     };
-    assert_eq!(runs[0].text.full(), "Release runs: 3 in 7d, 1 failed");
-    assert_eq!(runs[0].tone, Tone::Warn);
-    assert_eq!(runs[0].href.as_deref(), Some(c.href.as_str()));
+    let t = &tiles[0];
+    assert_eq!(
+        (t.label.full(), t.value.full(), t.tone),
+        ("Release runs", "3", Tone::Warn)
+    );
+    assert_eq!(t.sub[0].text.full(), "in 7d, 1 failed");
+    assert_eq!(t.href.as_deref(), Some(c.href.as_str()));
 }
 
 #[test]
@@ -244,6 +283,7 @@ fn sample_channels() -> Vec<release_page::Channel> {
 /// A release's page with a cut stage, a tag stage, two channels and two cuts of 0.5.4.
 fn release_sample() -> release_page::Page {
     let cut = |tag: &str, state: &str, level: Level, wall_vs: &str| Cut {
+        app: "game".into(),
         tag: tag.into(),
         state: state.into(),
         level,
@@ -356,6 +396,24 @@ fn the_cuts_table_takes_its_own_view_keys() {
     assert_eq!(t.head.as_ref().unwrap().count.as_deref(), Some("1 of 2"));
 }
 
+/// tool's release of the same version: one cut, whose one workflow is its own.
+fn tool_release() -> release_page::Page {
+    release_page::Page {
+        project: "tool".into(),
+        tag: "v0.5.4-tool1".into(),
+        workflows: vec!["Publish".into()],
+        cuts: vec![Cut {
+            app: "tool".into(),
+            tag: "v0.5.4-tool1".into(),
+            state: "green".into(),
+            states: vec!["green".into()],
+            times: vec![Default::default()],
+            ..Cut::default()
+        }],
+        ..Default::default()
+    }
+}
+
 /// Version 0.5.4 of game: one done row with a merged PR, game red with two cuts, tool with one.
 fn version_sample() -> version_page::Page {
     version_page::Page {
@@ -387,12 +445,13 @@ fn version_sample() -> version_page::Page {
                 tag: "v0.5.4-game2".into(),
                 state: "red".into(),
                 level: Level::Bad,
-                cuts: 2,
+                page: Some(release_sample()),
                 ..Default::default()
             },
             AppRelease {
                 app: "tool".into(),
-                cuts: 1,
+                tag: "v0.5.4-tool1".into(),
+                page: Some(tool_release()),
                 ..Default::default()
             },
         ],
@@ -402,19 +461,19 @@ fn version_sample() -> version_page::Page {
 }
 
 #[test]
-fn a_version_page_says_its_rows_and_apps() {
+fn a_version_page_says_its_rows_apps_cuts_and_pipelines() {
     let v = version_sample();
     let p = version(&v, &HashMap::new());
     let ids: Vec<&str> = p.iter().map(|s| s.id).collect();
-    assert_eq!(ids, ["version", "rows", "apps"]);
+    assert_eq!(ids, ["version", "rows", "apps", "cuts", "pipelines"]);
     let h = p[0].head.as_ref().unwrap();
     assert_eq!(h.name.full(), "Version game 0.5.4");
     assert_eq!(h.says.as_ref().unwrap().full(), "cut, v0.5.4-game2 t10");
     assert_eq!(h.tone, Tone::Ok);
-    assert!(p[0]
-        .parts
-        .iter()
-        .any(|x| matches!(x, Part::Field { label: "Rows", runs } if runs[0].text.full().starts_with("1 done"))));
+    assert_eq!(
+        tiles(&p[0])[0][0],
+        ("done".to_string(), "1".to_string(), Tone::Plain)
+    );
     assert_eq!(texts(&p[0]), ["feed unreadable"]);
     assert_eq!(cells(table(&p[1]), 0)[..2], ["game-1", "ship menu"]);
     let pr = &table(&p[1]).rows[0].cells[5].more[0];
@@ -426,6 +485,37 @@ fn a_version_page_says_its_rows_and_apps() {
     );
     assert_eq!(cells(table(&p[2]), 0)[..3], ["game", "v0.5.4-game2", "red"]);
     assert_eq!(cells(table(&p[2]), 1)[5], "1", "each app counts its cuts");
+    let cuts = table(&p[3]);
+    let named: Vec<Vec<String>> = (0..3).map(|i| cells(cuts, i)[..2].to_vec()).collect();
+    assert_eq!(
+        named,
+        [
+            ["game", "v0.5.4-game2"],
+            ["game", "v0.5.4-game1"],
+            ["tool", "v0.5.4-tool1"]
+        ],
+        "every cut of every app"
+    );
+    assert_eq!(
+        cells(cuts, 2)[4],
+        "Publish green",
+        "a cut names its own app's workflows"
+    );
+    let heads: Vec<&str> = p[4]
+        .parts
+        .iter()
+        .filter_map(|x| match x {
+            Part::Table(t) => t.head.as_ref().map(|h| h.name.full()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heads, ["game v0.5.4-game2", "tool v0.5.4-tool1"]);
+    let none = version(&version_page::Page::default(), &HashMap::new());
+    assert_eq!(
+        none.len(),
+        3,
+        "no app has a cut of it: no cuts, no pipeline"
+    );
 }
 
 #[test]
@@ -447,7 +537,7 @@ fn every_releases_table_has_its_own_prefix() {
     assert_eq!(pre.len(), n, "{TABLES:?}");
 }
 
-/// Every Field and Line of a part list, folds opened, as `label text` lines.
+/// Every Field, Line and Tile of a part list, folds opened, as `label text` lines.
 fn said_all(parts: &[Part]) -> Vec<String> {
     let runs = |r: &[Run]| {
         r.iter()
@@ -460,6 +550,11 @@ fn said_all(parts: &[Part]) -> Vec<String> {
         match p {
             Part::Line { runs: r } => out.push(runs(r)),
             Part::Field { label, runs: r } => out.push(format!("{label} {}", runs(r))),
+            Part::Tiles { tiles } => out.extend(
+                tiles
+                    .iter()
+                    .map(|t| format!("{} {} {}", t.label.full(), t.value.full(), runs(&t.sub))),
+            ),
             Part::Fold { parts, .. } => out.extend(said_all(parts)),
             _ => {}
         }

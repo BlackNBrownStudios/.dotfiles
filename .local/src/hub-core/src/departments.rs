@@ -456,6 +456,15 @@ pub struct Inputs<'a> {
     pub now: i64,
 }
 
+impl Inputs<'_> {
+    /// stages.md's Departments table and Requirements rows, both empty when it was not read.
+    fn tables(&self) -> (&[Department], &[Requirement]) {
+        self.requirements.as_ref().map_or((&[][..], &[][..]), |r| {
+            (&r.departments[..], &r.requirements[..])
+        })
+    }
+}
+
 /// Reads every store and builds the grid. URL probes run in parallel through `runner`'s curl.
 pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
     let registry = project_map::cached();
@@ -563,51 +572,108 @@ pub fn build(
             vec![]
         }
     };
-    match &inputs.requirements {
-        Err(e) => out.says.push(unread(e, "requirements")),
-        // An older project-stage-check sends no Departments table: say so, never a blank grid.
-        Ok(r) if r.departments.is_empty() => out.says.push(unread(
-            "project-stage-check sent no Departments table",
-            "departments",
-        )),
-        Ok(_) => {}
-    }
-    if let Err(e) = &inputs.numbers {
-        out.says.push(unread(e, "numbers"));
-    }
+    out.says.extend(store_notes(inputs));
 
-    // The projects with department tabs, in the lab's own order: every typed one.
-    let products: Vec<(&str, &str, &str, String, String)> = cards
+    let products = typed(cards, reg);
+    let found = look_each(&rows, paths, reg, inputs.ci.as_ref());
+    // The Legal evidence, then every URL it names probed once, in parallel.
+    let legal: Vec<Vec<Pending>> = products
+        .iter()
+        .map(|(_, _, _, key, kind)| legal_checks(reg, key, kind))
+        .collect();
+    let codes = probe_all(&probed_urls(&legal), probe);
+    let numbers = inputs.numbers.as_ref().ok();
+    let (departments, reqs) = inputs.tables();
+    out.departments = departments.to_vec();
+    let ctx = Context {
+        reg,
+        paths,
+        inputs,
+        rows: &rows,
+        found: &found,
+        codes: &codes,
+        departments,
+        reqs,
+        numbers,
+    };
+    for ((profile, name, stage, key, kind), pending) in products.iter().zip(legal) {
+        let who = (*profile, *name, *stage, key.as_str(), kind.as_str());
+        out.products.push(product(&ctx, who, pending));
+    }
+    tally(&mut out);
+    // Worst first; the lab's order within a state.
+    out.products.sort_by_key(Product::worst);
+    out
+}
+
+/// The projects with department tabs, in the lab's own order: every typed one, as
+/// (profile, name, stage, registry key, kind).
+fn typed<'a>(
+    cards: &'a [(String, String, String)],
+    reg: &Registry,
+) -> Vec<(&'a str, &'a str, &'a str, String, String)> {
+    cards
         .iter()
         .filter_map(|(profile, name, stage)| {
             let key = reg.lookup(name).unwrap_or(name).to_string();
             let kind = reg.kind(&key)?;
             Some((profile.as_str(), name.as_str(), stage.as_str(), key, kind))
         })
-        .collect();
+        .collect()
+}
 
-    // Each source is looked up once, however many products list it.
-    let mut found: BTreeMap<(String, String), Found> = BTreeMap::new();
-    for r in &rows {
+/// Each catalog source looked up once, however many products list it.
+fn look_each(
+    rows: &[Source],
+    paths: &Paths,
+    reg: &Registry,
+    ci: Option<&CiState>,
+) -> BTreeMap<(String, String), Found> {
+    let mut found = BTreeMap::new();
+    for r in rows {
         found
             .entry((r.kind.clone(), r.source.clone()))
-            .or_insert_with(|| look(paths, reg, inputs.ci.as_ref(), &r.kind, &r.source));
+            .or_insert_with(|| look(paths, reg, ci, &r.kind, &r.source));
     }
+    found
+}
 
-    // The Legal evidence, then every URL it names probed once, in parallel.
-    let legal: Vec<Vec<Pending>> = products
-        .iter()
-        .map(|(_, _, _, key, kind)| legal_checks(reg, key, kind))
-        .collect();
-    let urls: BTreeSet<String> = legal
+/// Every URL the Legal evidence still has to probe, each once.
+fn probed_urls(legal: &[Vec<Pending>]) -> BTreeSet<String> {
+    legal
         .iter()
         .flatten()
         .filter_map(|p| match p {
             Pending::Probe { url, .. } => Some(url.clone()),
             Pending::Done(_) => None,
         })
-        .collect();
-    let codes: BTreeMap<String, Result<u16, String>> = std::thread::scope(|s| {
+        .collect()
+}
+
+/// The notes for the stores that answered but cannot fill the grid.
+fn store_notes(inputs: &Inputs) -> Vec<Shown> {
+    let mut says = vec![];
+    match &inputs.requirements {
+        Err(e) => says.push(unread(e, "requirements")),
+        // An older project-stage-check sends no Departments table: say so, never a blank grid.
+        Ok(r) if r.departments.is_empty() => says.push(unread(
+            "project-stage-check sent no Departments table",
+            "departments",
+        )),
+        Ok(_) => {}
+    }
+    if let Err(e) = &inputs.numbers {
+        says.push(unread(e, "numbers"));
+    }
+    says
+}
+
+/// Every URL probed once, in parallel.
+fn probe_all(
+    urls: &BTreeSet<String>,
+    probe: &(dyn Fn(&str) -> Result<u16, String> + Sync),
+) -> BTreeMap<String, Result<u16, String>> {
+    std::thread::scope(|s| {
         let handles: Vec<_> = urls
             .iter()
             .map(|u| (u.clone(), s.spawn(move || probe(u))))
@@ -622,66 +688,94 @@ pub fn build(
                 )
             })
             .collect()
-    });
+    })
+}
 
-    let numbers = inputs.numbers.as_ref().ok();
-    let (departments, reqs) = inputs
-        .requirements
-        .as_ref()
-        .map_or((&[][..], &[][..]), |r| {
-            (&r.departments[..], &r.requirements[..])
-        });
-    out.departments = departments.to_vec();
-    for ((profile, name, stage, key, kind), pending) in products.iter().zip(legal) {
-        let rank = LADDER.iter().position(|s| s == stage);
-        let repo = tracker_field(reg, key, "repo");
-        let mut checks: Vec<Check> = pending.into_iter().map(|p| p.finish(&codes)).collect();
-        let grafana = inputs.grafana.as_deref().map(|g| {
-            format!(
-                "{g}/d/{DASHBOARD}?var-project={}",
-                crate::kube_proxy::encode(key)
-            )
-        });
-        let depts = departments
-            .iter()
-            .filter(|d| applies(kind, &d.id))
-            .map(|d| {
-                let pipes = rows
-                    .iter()
-                    .filter(|r| r.dept == d.id)
-                    .filter(|r| {
-                        r.project == "*"
-                            || r.project == *key
-                            || (!repo.is_empty() && r.project == repo)
-                    })
-                    .map(|r| pipe(r, &found[&(r.kind.clone(), r.source.clone())]))
-                    .collect();
-                let nums = numbers.map(|n| numbers_of(n, key, &d.id));
-                let legal = if d.id == "legal" {
-                    std::mem::take(&mut checks)
-                } else {
-                    vec![]
-                };
-                let due = due_at(d, kind, reqs);
-                let ledger = marketing_ledger(&d.id, paths, key);
-                let own = Own {
-                    pipes,
-                    checks: legal,
-                    numbers: nums,
-                    ledger,
-                };
-                dept(d, due, rank, own, grafana.clone(), inputs.now)
-            })
-            .collect();
-        out.products.push(Product {
-            profile: profile.to_string(),
-            project: name.to_string(),
-            stage: stage.to_string(),
-            kind: kind.clone(),
-            stage_rank: rank,
-            depts,
-        });
+/// What each product's row is built from, shared by every product of one grid.
+struct Context<'a> {
+    reg: &'a Registry,
+    paths: &'a Paths,
+    inputs: &'a Inputs<'a>,
+    rows: &'a [Source],
+    found: &'a BTreeMap<(String, String), Found>,
+    codes: &'a BTreeMap<String, Result<u16, String>>,
+    departments: &'a [Department],
+    reqs: &'a [Requirement],
+    numbers: Option<&'a Vec<Series>>,
+}
+
+/// One product's row: a cell for each department that applies to its kind.
+fn product(
+    c: &Context,
+    (profile, name, stage, key, kind): (&str, &str, &str, &str, &str),
+    pending: Vec<Pending>,
+) -> Product {
+    let Context {
+        reg,
+        paths,
+        inputs,
+        rows,
+        found,
+        codes,
+        departments,
+        reqs,
+        numbers,
+    } = *c;
+    let rank = LADDER.iter().position(|s| *s == stage);
+    let repo = tracker_field(reg, key, "repo");
+    let mut checks: Vec<Check> = pending.into_iter().map(|p| p.finish(codes)).collect();
+    let grafana = grafana_link(inputs.grafana.as_deref(), key);
+    let depts = departments
+        .iter()
+        .filter(|d| applies(kind, &d.id))
+        .map(|d| {
+            let pipes = rows
+                .iter()
+                .filter(|r| r.dept == d.id)
+                .filter(|r| {
+                    r.project == "*" || r.project == *key || (!repo.is_empty() && r.project == repo)
+                })
+                .map(|r| pipe(r, &found[&(r.kind.clone(), r.source.clone())]))
+                .collect();
+            let nums = numbers.map(|n| numbers_of(n, key, &d.id));
+            let legal = if d.id == "legal" {
+                std::mem::take(&mut checks)
+            } else {
+                vec![]
+            };
+            let due = due_at(d, kind, reqs);
+            let ledger = marketing_ledger(&d.id, paths, key);
+            let own = Own {
+                pipes,
+                checks: legal,
+                numbers: nums,
+                ledger,
+            };
+            dept(d, due, rank, own, grafana.clone(), inputs.now)
+        })
+        .collect();
+    Product {
+        profile: profile.to_string(),
+        project: name.to_string(),
+        stage: stage.to_string(),
+        kind: kind.to_string(),
+        stage_rank: rank,
+        depts,
     }
+}
+
+/// The product's Grafana dashboard link under the Grafana base `g`.
+fn grafana_link(g: Option<&str>, key: &str) -> Option<String> {
+    g.map(|g| {
+        format!(
+            "{g}/d/{DASHBOARD}?var-project={}",
+            crate::kube_proxy::encode(key)
+        )
+    })
+}
+
+/// The red, amber and off cells across every product.
+fn tally(out: &mut Coverage) {
     for p in &out.products {
         for d in &p.depts {
             match d.cell {
@@ -692,9 +786,6 @@ pub fn build(
             }
         }
     }
-    // Worst first; the lab's order within a state.
-    out.products.sort_by_key(Product::worst);
-    out
 }
 
 /// A string field of the product's project-map tracker, empty when unset.

@@ -20,7 +20,7 @@ impl FeedRow {
     pub(super) fn on_agent_board(&self) -> bool {
         self.owner == Some("agent")
             && self.state != "done"
-            && self.r#type.as_deref() != Some("epic")
+            && !agent_core::rows::is_epic(self.r#type.as_deref())
     }
 
     /// An agent-board row nobody has started, what the tiers line's Open and the hub's OPEN tile count.
@@ -30,16 +30,18 @@ impl FeedRow {
 
     /// Counted in the feed's `totals.open`: a human-lane row that is open or doing, never an
     /// epic, held to a date nor in `## Waiting`, or an agent-lane row [`Self::on_agent_board`] passes,
-    /// started or not.
+    /// started or not, unless its project is off.
     pub(super) fn on_board(&self) -> bool {
         match self.owner {
             Some("human") => {
                 self.state != "done"
-                    && self.r#type.as_deref() != Some("epic")
+                    && !agent_core::rows::is_epic(self.r#type.as_deref())
                     && self.section != Some("waiting")
                     && !self.held()
             }
-            Some("agent") => self.on_agent_board(),
+            Some("agent") => {
+                self.on_agent_board() && !self.group.as_ref().is_some_and(|g| g.is_off())
+            }
             _ => false,
         }
     }
@@ -279,6 +281,15 @@ mod tests {
         assert_eq!(asked.unwrap().group.as_ref().unwrap().group, "human");
         let human = rows.iter().find(|r| r.owner == Some("human")).unwrap();
         assert_eq!(human.group, None, "a human row is in no group");
+        // dm-6's project went off: no open count holds it, and the total loses it too.
+        let off: Record = serde_json::from_str(
+            r#"{"as_of":100,"rows":[{"project":"demo","key":"dm-6","group":"off","reason":"off","on":""}]}"#,
+        )
+        .unwrap();
+        let b = sort(&mut rows, &mut projects, Ok(&off));
+        let without = totals_of(&rows, &projects);
+        assert_eq!((b.open, b.sorted.unwrap().off), (4, 1));
+        assert_eq!((t.open - without.open, without.agent), (1, 4));
         // Negative control: no record to read is no count, never 0.
         let gone = sort(&mut rows, &mut projects, Err(&"not read".to_string()));
         assert_eq!((gone.open, gone.sorted), (5, None));

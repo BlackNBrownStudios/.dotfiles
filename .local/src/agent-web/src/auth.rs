@@ -557,9 +557,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
         let s = Sessions::at(dir.join("sessions.json"));
         let front = s.create("alice").unwrap();
-        s.map.lock().unwrap().get_mut(&front).unwrap().expires = now() + 5;
+        let expires = now() + 5;
+        s.map.lock().unwrap().get_mut(&front).unwrap().expires = expires;
         let ops = s.create_from("alice", Some(&front)).unwrap();
-        assert_eq!(s.map.lock().unwrap()[&ops].expires, now() + 5);
+        assert_eq!(s.map.lock().unwrap()[&ops].expires, expires);
         s.revoke(&front);
         assert!(s.create_from("alice", Some(&front)).is_err());
         let _ = fs::remove_dir_all(dir);

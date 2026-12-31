@@ -126,7 +126,7 @@ EOF
   # HEAD of a repo holding just what HEAD's binary reads beside itself: CI's checkout is a partial clone with
   # no network in the test container, so `git archive` of this repo cannot fetch the blobs it skipped.
   local rev="$BATS_TEST_TMPDIR/rev" f
-  for f in src/fleet/src/sessions/defaults.conf lib/{main-state,fleet-hosts,plan-phases,fleet-worker-panel}.sh; do
+  for f in src/fleet/src/sessions/defaults.conf lib/{main-state,fleet-hosts,fleet-worker-panel}.sh; do
     install -D "$REPO_ROOT/.local/$f" "$rev/.local/$f"
   done
   git init -q "$rev"

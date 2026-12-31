@@ -47,6 +47,8 @@ const alst = run("alst");
 // hub_core::view as serialized.
 const sh = (text, role = "note") => ({ role, text });
 const runOf = (text, tone = "plain", href) => ({ text: sh(text), tone, ...(href ? { href } : {}) });
+// A state tile, as hub_core::view::Tile::state sends one; no data carries no tone.
+const stateOf = (name, word, tone, why, href) => ({ label: sh(name), value: sh(word), hue: "c-other", ...(tone ? { tone } : {}), sub: why ? [runOf(why, "dim")] : [], ...(href ? { href } : {}) });
 const line = (...runs) => ({ kind: "line", runs });
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const view = (n, keys, states = [{ name: "all", n }]) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states, columns: keys.map(col), facets: [] });
@@ -89,7 +91,7 @@ function data(o = {}) {
   const ftable = firingTable(firing.map((r) => (r === sel ? { ...r, kind: "sel" } : r)));
   const pending = o.pending || 0;
   const page = o.page || [
-    { id: "health", head: head("Health", 2, "bad"), parts: [line(runOf("agents ok", "ok"), runOf("3 live", "dim")), line(runOf("k3s red", "bad"), runOf("ci ok", "ok")), line(runOf("read", "dim"), runOf("10:00"))] },
+    { id: "health", head: head("Health", 2, "bad"), parts: [{ kind: "tiles", tiles: [stateOf("agents", "ok", "ok", "3 live", "#sessions"), stateOf("k3s", "red", "bad", "", "#infra"), stateOf("ntfy", "no data", undefined, "timed out")] }, line(runOf("Read 10:00", "dim"))] },
     { id: "firing", head: head("Firing", firing.length, o.tone === "ok" ? "plain" : "bad", "1 trip, 1 error, 0 no owner, 0 alertmanager"), parts: [ftable, ...(sel ? o.open.parts : []), { kind: "keys", keys: "/ searches" }] },
     { id: "fixes", head: head("Fixes", 1, "plain", "1 open"), parts: [{ kind: "table", pre: "f", id: "al-f", hint: "search, or outcome:fixing", view: view(1, ["outcome", "row", "red", "project", "queued"]),
       cols: cols(["outcome", "row", "red", "project", "queued"]), rows: [{ cells: [cell("Came back", { tone: "bad" }), cell("ar-3", { href: "#tasks?q=id:=ar-3" }), cell("watch ar-3", { more: [runOf("item red-x-1124", "plain", "#queue/red-x-1124")] }), cell("-", { tone: "dim" }), cell("3h00m")] }] }] },
@@ -127,6 +129,10 @@ test("the sections come in the layout's order, each in its inner tab, under the 
   assert.match(h, /<div class="kb-phead"><h2 class="sec bad">Alerts<\/h2><div class="kb-pact"><span class="cchip bad">firing<\/span><\/div><\/div>/, "the page head, hued by the tab's level, with its word");
   assert.match(h, /<h2 class="sec bad">Firing <span class="n">2<\/span><\/h2>/, "a head is its name and count in its tone");
   assert.match(h, /1 trip, 1 error, 0 no owner/, "and its says line");
+  // Health is a row of tiles: each wears its state, one with a page opens it, and no data is grey.
+  assert.match(h, /<div class="kb-tiles roomy"><a class="kb-tile" href="#sessions" data-tone="ok"><span class="tl">agents<\/span><span class="tv">ok<\/span><span class="ts1"><span class="muted">3 live<\/span><\/span><\/a>/);
+  assert.match(h, /<a class="kb-tile" href="#infra" data-tone="bad"><span class="tl">k3s<\/span><span class="tv">red<\/span><\/a>/);
+  assert.match(h, /<div class="kb-tile" style="--c:var\(--c-other\)"><span class="tl">ntfy<\/span><span class="tv">no data<\/span>/);
   // Health and Firing show; the rest wait behind the strip.
   assert.match(h, /<div data-in="firing"><details[^>]*id="sec-health"/);
   assert.match(h, /<div data-in="firing"><details[^>]*id="sec-firing"/);

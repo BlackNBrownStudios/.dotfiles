@@ -184,11 +184,11 @@ pub fn origin<'a>(
 }
 /// Each registry file's newest row per session, file by file: a session in two files is in both.
 pub fn registry_files(sessions: &Path) -> Vec<BTreeMap<String, Value>> {
-    super::registry::files(sessions, "")
-        .iter()
-        .map(|f| {
+    crate::session_registry::file::read(sessions, "", "agent-usage")
+        .into_iter()
+        .map(|(_, rows)| {
             let mut last = BTreeMap::new();
-            for r in lines(f) {
+            for r in rows {
                 if !text(r.at("session_id")).is_empty() {
                     last.insert(text(r.at("session_id")).to_owned(), r);
                 }
@@ -358,6 +358,10 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test renames a fixture directory"
+    )]
     fn queue_headers_use_last_values_and_ignore_hidden_copies() {
         let d = Scratch::new("burn-queue-headers");
         write(&d.0.join("done/day/task.md"), "slug: task\norigin: old\norigin: run\nsessions: stale\nsessions: live\n---\norigin: body\n");

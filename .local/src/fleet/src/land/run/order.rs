@@ -46,7 +46,7 @@ impl Land {
     // gate: none
     pub(super) fn read_definition(&mut self) -> Gate {
         let project = Some(self.c.project.as_str()).filter(|p| !p.is_empty());
-        let def = factory::load(&crate::dispatch::verbs::definition_dir(), project)
+        let def = factory::load(&crate::stage_hold::definition_dir(), project)
             .or_else(|e| die(format!("{e}, so nothing was landed")))?;
         if let Some(n) = def.factory.gates.order.iter().find(|n| step(n).is_none()) {
             // gate: none

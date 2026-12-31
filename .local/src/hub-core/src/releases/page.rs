@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use agent_core::fmt::age;
 use chrono::{Local, TimeZone};
 
-use super::{blank, build, App, AppBuild, Level, Release, Releases, Side, STALE_SECS};
+use super::{blank, build, App, AppBuild, Release, Releases, Side, STALE_SECS};
 use crate::app_status::{AppStatus, Check, Day, Incident};
 use crate::count_line::CountLine;
 use crate::display::Shown;
@@ -23,7 +23,7 @@ use crate::table::{self, Keys, Summary, View};
 use crate::version_page::{self, AppRelease};
 use crate::view::{
     clock, Bar, Cell, Chart, Col, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Seg, Table,
-    Tone, Unit,
+    Tile, Tone, Unit,
 };
 
 /// The tab's tables past the Apps one, each with the prefix its view keys carry in the page's URL
@@ -50,14 +50,23 @@ pub fn pre(name: &str) -> &'static str {
 }
 
 /// Table `name`'s rows under the view its prefixed keys in `q` ask for, at its page of
-/// `page_rows("releases/<name>")` (the terminal's `q` is empty: the first page, unfiltered).
+/// `page_rows("releases/<name>")`, or every row where `q` holds [`EVERY`]. The terminal's app page
+/// passes an empty `q`: the first page, unfiltered.
 pub fn cut<'r, R: table::Row>(
     rows: &'r [R],
     q: &HashMap<String, String>,
     name: &str,
 ) -> (Vec<&'r R>, Summary) {
-    Keys::of(q, pre(name)).shown_page(rows, page_rows(&format!("releases/{name}")))
+    let per = if q.contains_key(EVERY) {
+        usize::MAX
+    } else {
+        page_rows(&format!("releases/{name}"))
+    };
+    Keys::of(q, pre(name)).shown_page(rows, per)
 }
+
+/// The key that asks for a table whole: the terminal's version and release pages have no pager.
+pub const EVERY: &str = "every";
 
 /// The search box's hint.
 pub const HINT: &str = "search, or stage:alpha channel:prod status:drift";
@@ -146,16 +155,27 @@ fn build_tags(s: &Releases) -> Vec<String> {
     tags
 }
 
-/// The lines over the table: the summary and its age, the stale line, what could not be read.
+/// What sits over the table: the apps and each status's count as tiles, the snapshot's age, the
+/// stale line, what could not be read.
 fn lead(s: &Releases, now: i64, stale: bool) -> Vec<Part> {
-    let mut said = vec![Run::new(s.summary.full(), Tone::Head)];
+    let apps = if s.at > 0 || !s.apps.is_empty() {
+        s.apps.len().to_string()
+    } else {
+        "-".into()
+    };
+    let mut tiles = vec![Tile::figure("apps", &apps, Tone::Plain)];
+    tiles.extend(
+        super::tally(s.apps.iter().map(|a| a.status.as_str()))
+            .into_iter()
+            .map(|(word, n, l)| Tile::figure(word, &n.to_string(), Tone::verdict(l))),
+    );
+    let mut parts = vec![Part::Tiles { tiles }];
     if s.at > 0 {
-        said.push(Run::new(
+        parts.push(Part::line(
             &format!("refreshed {} ({} ago)", clock(s.at, now), age(now - s.at)),
             Tone::warn_if(stale, Tone::Dim),
         ));
     }
-    let mut parts = vec![Part::Line { runs: said }];
     if stale {
         parts.push(Part::line(
             &format!(
@@ -173,8 +193,8 @@ fn lead(s: &Releases, now: i64, stale: bool) -> Vec<Part> {
     parts
 }
 
-/// The lines under the table: how full each history column is, then the Release runs count. The
-/// runs live on Infra's Runs under `release:*`; the page ends in their linked count.
+/// What sits under the table: how full each history column is, then the Release runs count. The
+/// runs live on Infra's Runs under `release:*`; the page ends in their linked tile.
 fn foot(s: &Releases, runs: Option<&CountLine>) -> Vec<Part> {
     let mut parts = vec![];
     if !s.coverage.is_empty() {
@@ -185,11 +205,8 @@ fn foot(s: &Releases, runs: Option<&CountLine>) -> Vec<Part> {
         });
     }
     parts.push(match runs {
-        Some(c) => Part::Line {
-            runs: vec![Run {
-                tone: Tone::level(c.level),
-                ..Run::link(c.says(), c.href.clone())
-            }],
+        Some(c) => Part::Tiles {
+            tiles: vec![c.tile()],
         },
         None => Part::line("Release runs: reading...", Tone::Dim),
     });
@@ -217,7 +234,7 @@ fn row(a: &App) -> Row {
     };
     // The app's word is its verdict, drawn by the word alone so `ok` is one hue on every card: a
     // tripped watch or failed deploy says so in the cells beside it, never by recolouring it.
-    let status = verdict(crate::releases::word_level(&a.status));
+    let status = Tone::verdict(crate::releases::word_level(&a.status));
     Row {
         go: Some(Go {
             key: OPEN,
@@ -243,14 +260,6 @@ fn row(a: &App) -> Row {
             said(a.released_text.full(), Tone::Plain),
             said(a.last_deploy_text.full(), Tone::level(a.deploy_level)),
         ])
-    }
-}
-
-/// A verdict's tone: ok is green here, where a plain cell's ok is not.
-fn verdict(l: Level) -> Tone {
-    match l {
-        Level::Ok => Tone::Ok,
-        l => Tone::level(l),
     }
 }
 
@@ -358,7 +367,7 @@ pub fn app(a: &App, q: &HashMap<String, String>, now: i64) -> Vec<Section> {
         id: "app",
         head: Some(Head {
             name,
-            ..Head::new("", verdict(a.level), Some(&says.join(", ")))
+            ..Head::new("", Tone::verdict(a.level), Some(&says.join(", ")))
         }),
         parts,
     };
@@ -440,7 +449,7 @@ fn builds(a: &App, q: &HashMap<String, String>) -> Section {
         Row::of(vec![
             link(&b.tag, https(&b.url)),
             Cell::new(&b.workflow),
-            Cell::tone(b.state_text.full(), verdict(b.level)),
+            Cell::tone(b.state_text.full(), Tone::verdict(b.level)),
             Cell::new(b.started_text.full()),
             Cell::tone(b.ended_text.full(), pick(b.live, Tone::Dim, Tone::Plain)),
         ])
@@ -473,7 +482,7 @@ fn channel_row(r: &Release) -> Row {
         Cell::new(&r.id),
         Cell::tone(r.live_text.full(), drift),
         Cell::new(r.pinned_text.full()),
-        Cell::tone(r.status_text.full(), verdict(r.status_level)),
+        Cell::tone(r.status_text.full(), Tone::verdict(r.status_level)),
         place,
     ])
 }
@@ -498,18 +507,21 @@ fn side(label: &'static str, s: &Side, text: &Shown) -> Option<Part> {
 /// A channel's detail: its label and word, both sides, its tag, place and deploys, each watch and
 /// its deps.
 fn channel(r: &Release, now: i64) -> Vec<Part> {
-    let mut status = r.status_text.full().to_string();
-    if let Some(t) = r.drift_since {
-        status += &format!(" since {}", clock(t, now));
-    }
-    if let Some(t) = r.probed_at {
-        status += &format!(", probed {}", clock(t, now));
-    }
-    let runs = vec![
-        Run::new(r.label.full(), Tone::Head),
-        Run::new(&status, Tone::level(r.level)),
-    ];
-    let mut out = vec![Part::Line { runs }];
+    let when: Vec<String> = [
+        r.drift_since.map(|t| format!("since {}", clock(t, now))),
+        r.probed_at.map(|t| format!("probed {}", clock(t, now))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let tile = Tile {
+        sub: (!when.is_empty())
+            .then(|| Run::new(&when.join(", "), Tone::Dim))
+            .into_iter()
+            .collect(),
+        ..Tile::figure(r.label.full(), r.status_text.full(), Tone::verdict(r.level))
+    };
+    let mut out = vec![Part::Tiles { tiles: vec![tile] }];
     out.extend(side("Pinned", &r.pinned, &r.pinned_text));
     out.extend(side("Live", &r.live, &r.live_text));
     for (label, v) in [
@@ -571,7 +583,11 @@ pub fn status(s: &AppStatus, q: &HashMap<String, String>, now: i64) -> Vec<Secti
     }));
     parts.extend(field("Read", &clock(s.at, now), Tone::Dim));
     parts.extend(Part::lines(s.errors.iter().map(Shown::full), Tone::Warn));
-    let top = Some(Head::new("Status", verdict(s.level), Some(s.banner.full())));
+    let top = Some(Head::new(
+        "Status",
+        Tone::verdict(s.level),
+        Some(s.banner.full()),
+    ));
     let status = Section {
         id: "app-status",
         head: top,
@@ -609,20 +625,17 @@ const PHONE_DAYS: usize = 30; // mechanism: a layout fit to the phone's width, n
 /// One Gatus check: its name, group and state, its uptimes and latency, a bar a day coloured by
 /// what the day saw, and its hourly average response time (`at` is when it was read).
 fn check(c: &Check, at: i64) -> Vec<Part> {
-    let runs = vec![
-        Run::new(&c.check_name, Tone::Head),
-        Run::new(&c.gatus_group, Tone::Dim),
-        Run::new(&c.state, verdict(c.level)),
-    ];
+    let state = Tile {
+        sub: vec![Run::new(&c.gatus_group, Tone::Dim)],
+        ..Tile::figure(&c.check_name, &c.state, Tone::verdict(c.level))
+    };
     let ups = c
         .uptime
         .iter()
-        .map(|(w, v)| Run::new(&format!("{w} {v}"), Tone::Plain));
+        .map(|(w, v)| Tile::figure(&format!("up {w}"), v, Tone::Plain));
     let mut out = vec![
-        Part::Line { runs },
-        Part::Field {
-            label: "Uptime",
-            runs: ups.collect(),
+        Part::Tiles {
+            tiles: std::iter::once(state).chain(ups).collect(),
         },
         Part::Field {
             label: "Latency",
@@ -770,7 +783,7 @@ pub fn release(p: &release_page::Page, q: &HashMap<String, String>) -> Vec<Secti
         name,
         ..Head::new(
             "",
-            on.map_or(Tone::Plain, |c| verdict(c.level)),
+            on.map_or(Tone::Plain, |c| Tone::verdict(c.level)),
             Some(&says),
         )
     });
@@ -780,7 +793,7 @@ pub fn release(p: &release_page::Page, q: &HashMap<String, String>) -> Vec<Secti
         links.push(Run::link(&up, p.version_href.clone()));
     }
     let mut parts = vec![Part::Line { runs: links }];
-    parts.extend(pipeline(p));
+    parts.extend(pipeline(p, None));
     let first = match p.before_version.as_str() {
         "" => String::new(),
         v => format!("the first timed against {v}"),
@@ -790,18 +803,23 @@ pub fn release(p: &release_page::Page, q: &HashMap<String, String>) -> Vec<Secti
         head,
         parts,
     };
-    vec![release, cuts_table(p, q, &first)]
+    vec![release, cuts_table(&[p], q, &first)]
 }
 
 /// A version's page, `#releases/versions/<project>/<version>` (`version_page::Page`): its cut,
-/// window days and rows by state, the rows aimed at it and each app's cut to its release page (its
-/// pipeline and cuts), under the view `q`'s `rv` and `ra` keys ask for.
+/// window days and rows by state, the rows aimed at it, each app's cut, every app's cuts in one
+/// table, then each app's cut on show as its pipeline, under the view `q`'s `rv`, `ra` and `rk`
+/// keys ask for.
 pub fn version(p: &version_page::Page, q: &HashMap<String, String>) -> Vec<Section> {
     let says = format!("{}, {}", p.status, p.cut_text.full());
     let name = Shown::name(&format!("Version {} {}", p.project, p.version));
     let head = Some(Head {
         name,
-        ..Head::new("", verdict(p.level), Some(says.trim_matches([',', ' '])))
+        ..Head::new(
+            "",
+            Tone::verdict(p.level),
+            Some(says.trim_matches([',', ' '])),
+        )
     });
     let mut parts = vec![];
     if !p.project_href.is_empty() {
@@ -809,22 +827,51 @@ pub fn version(p: &version_page::Page, q: &HashMap<String, String>) -> Vec<Secti
         parts.push(Part::Line { runs });
     }
     let b = &p.bar;
-    let bar = format!(
-        "{} done, {} doing, {} open, {} dropped",
-        b.done, b.doing, b.open, b.dropped
-    );
     parts.extend(field("Cut", p.cut_text.full(), Tone::Plain));
     parts.extend(field("Opened", p.opened_text.full(), Tone::Plain));
     parts.extend(field("Due", p.due_text.full(), Tone::Plain));
-    parts.extend(field("Rows", &bar, Tone::Plain));
+    parts.push(Part::Tiles {
+        tiles: [
+            ("done", b.done),
+            ("doing", b.doing),
+            ("open", b.open),
+            ("dropped", b.dropped),
+        ]
+        .into_iter()
+        .map(|(l, n)| Tile::figure(l, &n.to_string(), Tone::Plain))
+        .collect(),
+    });
     parts.extend(Part::lines(p.errors.iter().map(Shown::full), Tone::Warn));
     let version = Section {
         id: "version",
         head,
         parts,
     };
-    let (rows, apps) = (rows_table(p, q), apps_table(&p.apps, q));
-    vec![version, rows, apps]
+    let drawn: Vec<&release_page::Page> = p.apps.iter().filter_map(|a| a.page.as_ref()).collect();
+    let mut out = vec![version, rows_table(p, q), apps_table(&p.apps, q)];
+    if !drawn.is_empty() {
+        out.push(cuts_table(&drawn, q, ""));
+        out.push(pipelines(&p.apps));
+    }
+    out
+}
+
+/// Each app's cut on show as its pipeline, under the app's name and the cut's tag.
+fn pipelines(apps: &[AppRelease]) -> Section {
+    let mut parts = vec![];
+    for a in apps {
+        let Some(p) = &a.page else { continue };
+        let head = Head {
+            name: Shown::name(&format!("{} {}", a.app, a.tag)),
+            ..Head::new("", Tone::verdict(a.level), None)
+        };
+        parts.extend(pipeline(p, Some(head)));
+    }
+    Section {
+        id: "pipelines",
+        head: Some(Head::new("Pipelines", Tone::Plain, None)),
+        parts,
+    }
 }
 
 /// A pipeline row: its stage (named on its first row), what ran, how it went, when, how long, and
@@ -871,8 +918,8 @@ fn action_row(stage: &str, a: &Action) -> Row {
 
 /// The cut on show as a pipeline, one row a step, stage after stage: the cut run that made the
 /// tag, the tag, the runs by what started them, then each channel and whether the cut reached it;
-/// under it its PRs and rows.
-fn pipeline(p: &release_page::Page) -> Vec<Part> {
+/// under it its PRs and rows. `head` names the cut where a page draws several.
+fn pipeline(p: &release_page::Page, head: Option<Head>) -> Vec<Part> {
     let mut rows = vec![];
     let sha: String = p.sha.chars().take(9).collect();
     let tag = Cell::tone(&p.tag, Tone::Head);
@@ -911,6 +958,7 @@ fn pipeline(p: &release_page::Page) -> Vec<Part> {
         Col::new("note", "says", false, 2).flex(12),
     ];
     let mut out = vec![Part::table(Table {
+        head,
         cols,
         rows,
         ..Table::default()
@@ -926,11 +974,27 @@ fn vs(t: &Shown) -> Option<&str> {
     Some(t.full()).filter(|v| !matches!(*v, "" | "-" | "same"))
 }
 
-/// A release's Cuts: each cut's state, each workflow's result, time, tries and change against the
+/// Each workflow of a cut: its result, time, tries and change against the older cut.
+fn runs_text(c: &Cut, workflows: &[String]) -> String {
+    let mut runs = vec![];
+    for ((state, t), wf) in c.states.iter().zip(&c.times).zip(workflows) {
+        let tries = (t.attempts > 1).then(|| format!("try {}", t.attempts));
+        let mut words = vec![wf, state, t.took_text.full()];
+        words.extend(tries.as_deref().into_iter().chain(vs(&t.vs_text)));
+        words.retain(|w| !w.is_empty());
+        runs.push(words.join(" "));
+    }
+    runs.join(", ")
+}
+
+/// The Cuts of `pages`, one app's on a release's page and every app's (named in a first column) on
+/// a version's: each cut's state, each workflow's result, time, tries and change against the
 /// older cut, its wall (slower in red) and runner wait, the channels it reached and its PRs; the
 /// cut on show is picked.
-fn cuts_table(p: &release_page::Page, q: &HashMap<String, String>, says: &str) -> Section {
-    let cols = vec![
+fn cuts_table(pages: &[&release_page::Page], q: &HashMap<String, String>, says: &str) -> Section {
+    let named = pages.len() > 1;
+    let cuts: Vec<Cut> = pages.iter().flat_map(|p| p.cuts.iter().cloned()).collect();
+    let mut cols = vec![
         Col::new("tag", "cut", false, 0).grows(24, 40),
         Col::new("at", "tagged", false, 3).capped(11),
         Col::new("state", "state", false, 1).capped(8),
@@ -940,32 +1004,32 @@ fn cuts_table(p: &release_page::Page, q: &HashMap<String, String>, says: &str) -
         Col::new("reached", "reached", false, 5).capped(20),
         Col::new("prs", "prs", false, 7).capped(16),
     ];
+    if named {
+        cols.insert(0, Col::new("app", "app", false, 1).capped(20));
+    }
     let row = |c: &Cut| {
-        let mut runs = vec![];
-        for ((state, t), wf) in c.states.iter().zip(&c.times).zip(&p.workflows) {
-            let tries = (t.attempts > 1).then(|| format!("try {}", t.attempts));
-            let mut words = vec![wf, state, t.took_text.full()];
-            words.extend(tries.as_deref().into_iter().chain(vs(&t.vs_text)));
-            words.retain(|w| !w.is_empty());
-            runs.push(words.join(" "));
-        }
+        let page = pages.iter().find(|p| p.project == c.app);
+        let runs = runs_text(c, page.map_or(&[][..], |p| &p.workflows));
         let more = vs(&c.wall_vs_text)
             .map(|v| Run::new(v, pick(v.starts_with('+'), Tone::Bad, Tone::Dim)));
         let wall = Cell {
             more: more.into_iter().collect(),
             ..Cell::new(c.wall_text.full())
         };
-        Row::of(vec![
+        let mut cells = vec![
             link(&c.tag, &c.href),
             Cell::new(c.at_text.full()),
-            Cell::tone(&c.state, verdict(c.level)),
-            Cell::new(&runs.join(", ")),
+            Cell::tone(&c.state, Tone::verdict(c.level)),
+            Cell::new(&runs),
             wall,
             Cell::new(c.wait_text.full()),
             Cell::tone(c.reached_text.full(), Tone::Dim),
             Cell::tone(c.prs_text.full(), Tone::Dim),
-        ])
-        .kind(if c.tag == p.tag {
+        ];
+        if named {
+            cells.insert(0, Cell::new(&c.app));
+        }
+        Row::of(cells).kind(if page.is_some_and(|p| p.tag == c.tag) {
             Kind::Sel
         } else {
             Kind::Plain
@@ -978,7 +1042,7 @@ fn cuts_table(p: &release_page::Page, q: &HashMap<String, String>, says: &str) -
         "search, or state:red",
         "No cut of this version.",
     );
-    list(&p.cuts, q, it, cols, row)
+    list(&cuts, q, it, cols, row)
 }
 
 /// The rows aimed at a version: each to its record, who works it and its PRs.
@@ -1023,7 +1087,7 @@ fn rows_table(p: &version_page::Page, q: &HashMap<String, String>) -> Section {
         Row::of(vec![
             link(&r.id, &r.href),
             Cell::new(r.title.full()),
-            Cell::tone(&r.state, verdict(r.level)),
+            Cell::tone(&r.state, Tone::verdict(r.level)),
             Cell::new(&r.priority),
             who,
             prs,
@@ -1054,10 +1118,10 @@ fn apps_table(apps: &[AppRelease], q: &HashMap<String, String>) -> Section {
         Row::of(vec![
             link(&a.app, &a.href),
             said(&a.tag, Tone::Plain),
-            Cell::tone(&a.state, verdict(a.level)),
+            Cell::tone(&a.state, Tone::verdict(a.level)),
             said(a.reached_text.full(), Tone::Dim),
             said(&a.fixers, Tone::Plain),
-            Cell::new(&a.cuts.to_string()),
+            Cell::new(&a.cuts().to_string()),
         ])
     };
     let it = (

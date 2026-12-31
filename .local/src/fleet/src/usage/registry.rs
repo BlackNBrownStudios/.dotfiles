@@ -3,10 +3,11 @@
 //! recompute, since the cockpit calls these on every keypress.
 
 use std::cmp::Ordering;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::ere::collate;
 use crate::json::{self, Value};
+use crate::session_registry::file;
 
 /// The columns of a row, in print order.
 pub const ID: usize = 0; // mechanism: column index
@@ -42,23 +43,6 @@ impl Row {
 /// `rows` as TSV, a line each.
 fn tsv(rows: &[Row]) -> String {
     rows.iter().map(|r| r.line() + "\n").collect()
-}
-
-/// Every registry file under `root`, one project's when named.
-pub fn files(root: &Path, project: &str) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = if project.is_empty() {
-        std::fs::read_dir(root)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|d| d.path().join("sessions.jsonl"))
-            .collect()
-    } else {
-        vec![root.join(project).join("sessions.jsonl")]
-    };
-    out.retain(|f| f.is_file());
-    out.sort();
-    out
 }
 
 /// A window of `updated` stamps, both ends included, read as jq reads the flag: a JSON number.
@@ -103,16 +87,6 @@ fn row(r: &Value, (since, until): &(Value, Value)) -> Option<Row> {
     Some(Row(cells.into_iter().map(cell).collect()))
 }
 
-/// The rows of one registry file, in file order.
-fn read(file: &Path, window: &(Value, Value)) -> Vec<Row> {
-    let text = std::fs::read(file).unwrap_or_default();
-    String::from_utf8_lossy(&text)
-        .lines()
-        .filter_map(json::parse)
-        .filter_map(|r| row(&r, window))
-        .collect()
-}
-
 /// `sort -t TAB -k<i+1>,<i+1>rn`: the largest `cell` first, equal ones by the whole line.
 fn largest_first(rows: &mut [Row], i: usize) {
     rows.sort_by(|a, b| {
@@ -130,9 +104,10 @@ pub fn rows(root: &Path, project: &str, since: &str) -> Vec<Row> {
     let Some(w) = window(since, UNTIL_MAX) else {
         return Vec::new();
     };
-    let mut out: Vec<Row> = files(root, project)
+    let mut out: Vec<Row> = file::read(root, project, "agent-usage")
         .iter()
-        .flat_map(|f| read(f, &w))
+        .flat_map(|(_, rows)| rows)
+        .filter_map(|r| row(r, &w))
         .collect();
     largest_first(&mut out, UPDATED);
     out
@@ -200,8 +175,8 @@ fn rollup(root: &Path, project: &str, since: &str, until: &str) -> Vec<Row> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for f in files(root, project) {
-        let rows = read(&f, &w);
+    for (f, rows) in file::read(root, project, "agent-usage") {
+        let rows: Vec<Row> = rows.iter().filter_map(|r| row(r, &w)).collect();
         let name = f.parent().and_then(Path::file_name).unwrap_or_default();
         if !rows.is_empty() {
             out.push(fold(&name.to_string_lossy(), &rows));
@@ -239,7 +214,7 @@ mod tests {
     fn store(name: &str, projects: &[(&str, &str)]) -> Scratch {
         let root = Scratch::new(name);
         for (p, text) in projects {
-            write(&root.0.join(p).join("sessions.jsonl"), text);
+            write(&file::of(&root.0, p), text);
         }
         root
     }

@@ -68,53 +68,63 @@ impl App {
             }
         }
         if !self.pv.open {
-            let cards = self.cards().cards;
-            if self.project_write_key(k, &cards) {
+            return self.projects_list_key(k);
+        }
+        self.project_open_key(k)
+    }
+
+    /// The project list: its write keys, then whichever focused panel (Ladder, Coverage, Deliverables, Sprints) has the keys.
+    fn projects_list_key(&mut self, k: KeyEvent) -> bool {
+        let cards = self.cards().cards;
+        if self.project_write_key(k, &cards) {
+            return true;
+        }
+        // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
+        if self.pv.lfocus && self.pv.cfocus {
+            if let Some(c) = &self.coverage {
+                return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
+            }
+            if k.code == KeyCode::Esc {
+                (self.pv.lfocus, self.pv.cfocus) = (false, false);
                 return true;
             }
-            // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
-            if self.pv.lfocus && self.pv.cfocus {
-                if let Some(c) = &self.coverage {
-                    return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
-                }
-                if k.code == KeyCode::Esc {
-                    (self.pv.lfocus, self.pv.cfocus) = (false, false);
-                    return true;
-                }
-                return false;
-            }
-            // The Ladder before its read says it is reading; Esc goes back.
-            if self.pv.lfocus {
-                if let Some(l) = &self.ladder {
-                    return self.pv.lkey(&mut self.tv, k, &cards, l, self.page);
-                }
-                if k.code == KeyCode::Esc {
-                    self.pv.lfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            // Deliverables before its read says it is reading, or why it failed; d/Esc go back.
-            if self.pv.dfocus {
-                if let Some(Ok(d)) = &self.deliverables {
-                    return self.pv.dkey(&mut self.tv, k, &cards, d, self.page);
-                }
-                if let KeyCode::Esc | KeyCode::Char('d') = k.code {
-                    self.pv.dfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            // Sprints takes no key of its own: Esc goes back to the list.
-            if self.pv.sfocus {
-                if k.code == KeyCode::Esc {
-                    self.pv.sfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            return self.pv.key(&mut self.tv, k, &cards, self.page);
+            return false;
         }
+        // The Ladder before its read says it is reading; Esc goes back.
+        if self.pv.lfocus {
+            if let Some(l) = &self.ladder {
+                return self.pv.lkey(&mut self.tv, k, &cards, l, self.page);
+            }
+            if k.code == KeyCode::Esc {
+                self.pv.lfocus = false;
+                return true;
+            }
+            return false;
+        }
+        // Deliverables before its read says it is reading, or why it failed; d/Esc go back.
+        if self.pv.dfocus {
+            if let Some(Ok(d)) = &self.deliverables {
+                return self.pv.dkey(&mut self.tv, k, &cards, d, self.page);
+            }
+            if let KeyCode::Esc | KeyCode::Char('d') = k.code {
+                self.pv.dfocus = false;
+                return true;
+            }
+            return false;
+        }
+        // Sprints takes no key of its own: Esc goes back to the list.
+        if self.pv.sfocus {
+            if k.code == KeyCode::Esc {
+                self.pv.sfocus = false;
+                return true;
+            }
+            return false;
+        }
+        self.pv.key(&mut self.tv, k, &cards, self.page)
+    }
+
+    /// An opened project: its inner tabs, then the row keys, and the keys that close it.
+    fn project_open_key(&mut self, k: KeyEvent) -> bool {
         // An opened project's inner tabs: Left/Right switch them, and every inner tab but Rows
         // takes its own keys (projtab.rs `page_key`); the row keys are Rows' alone.
         if !self.tv.typing() && self.tv.project.is_some() {
@@ -258,7 +268,7 @@ impl App {
         let m = if let Some(r) = inbox.filter(|_| arm.is_none() && (line.is_some() || on_inbox)) {
             Ok(queuetab::acts::inbox(r, line, &self.qv.approved))
         } else if let Some(i) = self.qv.selected(q, now) {
-            let acts = queuetab::acts::actions_of(&rail, i);
+            let acts = hub_core::flow::items::actions(&rail.actions, i);
             match arm {
                 Some(_) => queuetab::acts::cancel(i, &acts),
                 None => Ok(queuetab::acts::item(i, &acts)),
@@ -343,9 +353,9 @@ impl App {
     /// detail and goes to it. The page scrolls with PgUp/PgDn, space and g/G, and keeps
     /// the selected row in view while no detail is open.
     pub(super) fn sessions_key(&mut self, k: KeyEvent) -> bool {
-        let armed = |c: &Controls| c.confirm.is_some() || c.starting.is_some();
-        // Left/Right step the inner tabs from a list only: not while a query is typed, a confirm
-        // wants an account, or a session's detail or a runner's page is open.
+        let armed = |c: &Controls| c.menu.is_some();
+        // Left/Right step the inner tabs from a list only: not while a query is typed, the action
+        // menu is open, or a session's detail or a runner's page is open.
         let typing = self.controls.table.typing.is_some()
             || self.fleet_table.typing.is_some()
             || self.polls.lanes_table.typing.is_some();
@@ -373,12 +383,11 @@ impl App {
         match self.controls.key(k) {
             Ask::Pass => return false,
             Ask::Done => {}
-            Ask::Run(t, a, acct) => self.act(t, a, acct),
-            Ask::Start(name) => self.start_timer(name),
+            Ask::Run(label, name, args) => self.act(label, name, args),
         }
         self.read_page();
         // The detail draws under the whole table, so the view goes to it when it opens, changes
-        // row or a confirm is armed, and otherwise stays where the reader scrolled it.
+        // row or the action menu opens, and otherwise stays where the reader scrolled it.
         if self.controls.open {
             let now_armed = armed(&self.controls);
             if !was.0 || was.1 != self.controls.table.sel || (now_armed && !was.2) {
@@ -720,6 +729,7 @@ impl App {
             pipeline: self.line.pipeline.as_ref(),
             alerts: self.alerts.as_ref().map(Ok),
             infra: infra.map(Ok),
+            providers: self.polls.providers.data.as_ref().map(Ok),
             fleet: Some(&fleet),
             costs: self.costs.as_ref().map(Ok),
             releases: self.releases.as_ref().map(Ok),

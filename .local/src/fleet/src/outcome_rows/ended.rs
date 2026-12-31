@@ -9,6 +9,7 @@ use super::{account_dir, newest, unknown, whole, Refused, Stores};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::jsonl;
+use crate::session_registry::file;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -58,28 +59,20 @@ pub fn answer(s: &Stores, args: &[String]) -> Result<String, Refused> {
     Ok(jsonl::text(&ended))
 }
 
-/// Each session's latest line in the registry (`<store>/<project>/sessions.jsonl`), of those since
-/// `since`. A line that is no row is skipped: the Stop hooks of many sessions append to it.
+/// Each session's newest line in the registry, of those since `since`.
 fn stopped(store: &Path, since: i64) -> Result<BTreeMap<String, Value>, String> {
-    let mut latest: BTreeMap<String, Value> = BTreeMap::new();
-    let files = crate::outcomes::files(store)?;
-    for f in files.iter().filter(|f| f.ends_with("sessions.jsonl")) {
-        jsonl::lines(f, |line| {
-            if !newest::may_be_since(line, r#""updated":"#, since) {
-                return ControlFlow::Continue(());
-            }
-            let row = json::parse(line).unwrap_or(Value::Null);
-            let at = row.at("updated").as_f64().filter(|t| *t >= since as f64);
-            if let (Some(id), Some(at)) = (row.at("session_id").as_str(), at) {
-                let kept = latest.get(id).map(|r| r.at("updated").f());
-                if kept.is_none_or(|kept| at >= kept) {
-                    latest.insert(id.to_string(), row);
-                }
-            }
-            ControlFlow::Continue(())
-        })?;
+    let read = file::newest(
+        store,
+        |line| newest::may_be_since(line, r#""updated":"#, since),
+        |row| {
+            let at = row.at("updated").as_f64()?;
+            (at >= since as f64).then_some(row)
+        },
+    );
+    match read.unread.into_iter().next() {
+        Some(why) => Err(why),
+        None => Ok(read.rows),
     }
-    Ok(latest)
 }
 
 /// Whether a transcript's first entrypoint is the SDK's. One that is gone, or that names none, is

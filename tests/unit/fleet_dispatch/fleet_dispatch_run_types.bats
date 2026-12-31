@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch run-type profiles (ar-3979): .config/fleet-dispatch/run-types.json holds one profile per
-# run type, run-types.sh loads it and fails loudly, and
+# run type, fleet's src/runtypes checks it (`fleet-dispatch store run-types-check`) and fails loudly, and
 # docs/run-type-inventory.md lists every branch on a run type, checked here against the code. One of the
 # tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in fleet_dispatch/common.bash.
 
@@ -14,6 +14,11 @@ profile_file() {
   jq "$1" "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$BATS_TEST_TMPDIR/rt.json" || return 1
   export DISPATCH_RUN_TYPES="$BATS_TEST_TMPDIR/rt.json"
 }
+
+# run_types_check -- the profile check on DISPATCH_RUN_TYPES, as fleet-dispatch's run_types_ok calls it
+run_types_check() { "$REPO_ROOT/.local/bin/fleet-dispatch" store run-types-check --run-types "$DISPATCH_RUN_TYPES"; }
+# run_type_of <agent> -- the run type that watches the agent, as run_label (lib/settle.sh) asks it
+run_type_of() { "$REPO_ROOT/.local/bin/fleet-dispatch" store run-type-of --run-types "$DISPATCH_RUN_TYPES" --harnesses "${HARNESSES:-/nonexistent}" -- "$1"; }
 
 real_file() { export DISPATCH_RUN_TYPES="$REPO_ROOT/.config/fleet-dispatch/run-types.json"; }
 
@@ -101,21 +106,17 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_types_check; assert_failure; assert_output --partial 'is not valid JSON'
 }
 
-@test "loader: an unknown run type, field or harness is an error that lists the valid names, never an empty answer" {
+@test "loader: a harness no run type takes is an error, never an empty answer" {
   real_file
-  run run_type_get nonesuch; assert_failure; assert_output --partial "unknown run type 'nonesuch' (have: claude"
-  run run_type_get codex speed; assert_failure; assert_output --partial "'speed' is not a profile field (have: kind"
-  run run_type_of_harness nonesuch; assert_failure; assert_output --partial "no run type takes harness 'nonesuch'"
-  run run_type_get codex judged_by; assert_success; assert_output end_classifier
-  run run_type_get opencode harnesses; assert_success; assert_output '["opencode","opencode-go"]'
-  run run_type_of_harness ocfree; assert_success; assert_output ocfree
-  run run_type_of_harness ""; assert_success; assert_output claude
+  run run_type_of nonesuch; assert_failure; assert_output --partial "no run type takes harness 'nonesuch'"
+  run run_type_of ocfree; assert_success; assert_output ocfree
+  run run_type_of ""; assert_success; assert_output claude
 }
 
 @test "loader: a run type that exists only as a profile is found with no code edit" {
   profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}'
   run run_types_check; assert_success
-  run run_type_of_harness zeta-h; assert_success; assert_output zeta
+  run run_type_of zeta-h; assert_success; assert_output zeta
 }
 
 @test "profiles: the real harness map's every harness is in exactly one profile (skipped where the private overlay is absent)" {

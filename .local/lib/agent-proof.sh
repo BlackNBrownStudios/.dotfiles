@@ -117,10 +117,6 @@ proof_outcome() {
   _AGENT_PROOF_WHY=()
 }
 
-# proof_streak_carry NAME - count a bad last-outcome written before bad_streak existed as one bad
-# pass. Callers: every writer of a pass's PENDING seed (agentctl's start, agentctl-steps).
-proof_streak_carry() { _proof_core streak-carry "$1" || true; }
-
 # proof_hold_end NAME - NAME's standing hold is over: NAME started work (a fleet-dispatch kick).
 proof_hold_end() { _proof_core hold-end "$1" || true; }
 

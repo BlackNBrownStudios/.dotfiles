@@ -240,7 +240,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output ''
 }
 
-@test "a waiting after build (next) goes after the deploy and ahead of every other build, and keeps them only a job, never memory (ar-12119, ar-12259)" {
+@test "a waiting after build (next) goes after the deploy and ahead of every other build, older ones too, and keeps them its need and a job (ar-12119, ar-12259, ar-12390)" {
   command -v flock >/dev/null || skip 'no flock'
   source "$REPO_ROOT/.local/lib/build-scope.sh"
   T="$BATS_TEST_TMPDIR"
@@ -261,16 +261,37 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   # The deploy never waits on it.
   BUILD_FIRST_HELD=1 run build_slot 0
   assert_success
-  # It keeps a job and no memory: with 2 jobs left a build of the slice's whole room still starts.
+  # It keeps its need too: with 2 jobs left, a build of the slice's whole room waits, and one that leaves it its 1024 MiB starts.
   printf 'run 0 %s 0 6 - 0\n' "$(date +%s)" >"$T/build/runs/held"
-  BUILD_FIRST_HELD='' run build_slot 0 "$(($(build_free_mb) - 1))"
+  local free
+  free=$(build_free_mb)
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
+  assert_failure 76
+  assert_output "waiting for memory: a build needs $((free - 1)) MiB and the user slice has $((free - 1024)) MiB of room, the hub's build goes first"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1024))"
   assert_success
-  # Negative control: once the hub's build has its turn, its ticket is gone and nothing is kept for it.
-  printf 'run 0 %s 0 7 - 0\n' "$(date +%s)" >"$T/build/runs/held"
+  # Once the hub's build has its turn, its ticket is gone and nothing is kept for it.
   exec {HUB}>&-
-  BUILD_FIRST_HELD='' run build_slot 0
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
   assert_success
-  exec {HELD}>&-
+  # A test build waiting past BUILD_TURN_SECS is kept its need by a younger build, but not by a next one.
+  printf 'wait 5002 %s 0\n' $(($(date +%s) - BUILD_TURN_SECS - 60)) >"$T/build/runs/old"
+  exec {OLD}>>"$T/build/runs/old"
+  flock "$OLD"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))" next
+  assert_success
+  # Negative control: the same build without its next mark waits for the old one.
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
+  assert_failure 76
+  assert_output --partial "s goes first"
+  # A next build waiting past BUILD_TURN_SECS is kept its need once, as the hub's, not again as the oldest waiter.
+  exec {OLD}>&-
+  printf 'wait 1024 %s 1\n' $(($(date +%s) - BUILD_TURN_SECS - 60)) >"$T/build/runs/hub"
+  exec {HUB}>>"$T/build/runs/hub"
+  flock "$HUB"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1024))"
+  assert_success
+  exec {HUB}>&- {HELD}>&-
 }
 
 @test "two builds that fit run side by side and a third that does not waits, then starts when one ends (ar-12259)" {
@@ -362,19 +383,6 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_success
 }
 
-@test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
-  # A slot of its own: a wait of 0s fails on the suite's, which another file's build may hold.
-  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"
-  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
-  PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
-  assert_failure 76
-  assert_output 'the user slice had no room for a build past 0s'
-  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 1000
-  PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
-  assert_success
-  assert_output built
-}
-
 @test "an install on a full slice waits for room once, then names the tools it did not build and goes on (ar-11029)" {
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
   # The wait's sleep moves the clock past its bound, so the test waits on none.
@@ -404,13 +412,13 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 
 @test "with FLEET_PREBUILT_TOOLS a tool whose binary is in place is linked and not built; one without is built (ar-10569)" {
   rm "$HOME/.dotfiles/.local"
-  mkdir -p "$HOME/.dotfiles/.local/src/timebox/target/release" "$HOME/.dotfiles/.local/src/agent-panel" "$HOME/.dotfiles/.local/lib" "$HOME/.dotfiles/.local/bin"
+  mkdir -p "$HOME/.dotfiles/.local/src/target/release" "$HOME/.dotfiles/.local/src/timebox" "$HOME/.dotfiles/.local/src/agent-panel" "$HOME/.dotfiles/.local/lib" "$HOME/.dotfiles/.local/bin"
   cp "$REPO_ROOT/.local/lib/"{build-scope,crate-links}.sh "$HOME/.dotfiles/.local/lib/"
-  printf '#!/bin/sh\n' >"$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
-  chmod +x "$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
+  printf '#!/bin/sh\n' >"$HOME/.dotfiles/.local/src/target/release/timebox"
+  chmod +x "$HOME/.dotfiles/.local/src/target/release/timebox"
   PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox agent-panel
   assert_success
-  [ "$(readlink "$HOME/.local/bin/timebox")" = "$HOME/.dotfiles/.local/src/timebox/target/release/timebox" ]
+  [ "$(readlink "$HOME/.local/bin/timebox")" = "$HOME/.dotfiles/.local/src/target/release/timebox" ]
   run grep -c '^cargo ' "$LOG"
   assert_output 1
   # Negative control: unset, the binary in place is built over like any other.
@@ -429,7 +437,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   # The stub builds timebox and the front, and fails agent-panel.
   cat >"$d/bin/dotfiles-autopull" <<STUB
 echo "autopull \$*" >>"$LOG"
-for t in timebox/target/release/timebox target/release/agent-queue; do
+for t in target/release/timebox target/release/agent-queue; do
   mkdir -p "$d/src/\${t%/*}" && printf '#!/bin/sh\n' >"$d/src/\$t" && chmod +x "$d/src/\$t"
 done
 STUB
@@ -438,7 +446,7 @@ STUB
   assert_output --partial 'agent-panel has no build'
   run cat "$LOG"
   assert_output 'autopull --build agent-panel timebox agent-queue'
-  assert_equal "$(readlink "$HOME/.local/bin/timebox")" "$d/src/timebox/target/release/timebox"
+  assert_equal "$(readlink "$HOME/.local/bin/timebox")" "$d/src/target/release/timebox"
   [ ! -L "$HOME/.local/bin/agent-panel" ] || fail 'a tool with no build was linked'
   [ ! -L "$HOME/.local/bin/agent-queue" ] || fail "stow's link was placed by the installer"
   # A build that did not end is said, and the binaries already there stay linked.
@@ -449,7 +457,7 @@ STUB
   [ -x "$HOME/.local/bin/timebox" ] || fail 'the old binary lost its link'
 }
 
-@test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone; timebox builds at its own root (ar-10965)" {
+@test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone (ar-10965, timebox a member since ar-12375)" {
   # From .local/src cargo selects every member: fleet's default `front` then lands in hub-core's build and fails it.
   stub cargo 'printf "cargo %s in %s\n" "$*" "$PWD" >>"'"$LOG"'"'
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools hub timebox agent-queue

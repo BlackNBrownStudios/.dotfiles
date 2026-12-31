@@ -7,6 +7,7 @@
 //! serves, so a row shows what its stage allows wherever it is drawn.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -14,7 +15,9 @@ use axum::Json;
 use hub_core::flow::{backlog, items};
 use hub_core::intake_review::{Line, Review};
 use hub_core::layout;
-use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow};
+use hub_core::queue::{self as hub_queue, pr_live, Candidate, Candidates, Item, QueueRow};
+
+use crate::cache::ReadCache;
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Sources};
 use hub_core::view::{Part, Section};
@@ -311,7 +314,7 @@ fn staged(
         "stuck": stuck,
         "only": only,
         "needs_you": needs_you,
-        "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
+        "sel": sel_row.map(|x| detail(r, x, now)),
     });
     if stage == "inbox" {
         v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
@@ -453,6 +456,14 @@ fn paged(
     table::page(kept, table, page, per);
 }
 
+/// An item's opened view: its queue view and the rows it offers (`flow::items::actions`), which
+/// `queue.js` draws as they come.
+fn detail(r: &Read, x: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> Value {
+    let mut v = crate::queue::row_view(x, now);
+    v["actions"] = json!(items::actions(r.actions, x.item));
+    v
+}
+
 /// Each shown row as Flow draws it: the list's json plus `held` and `detail`, the record its opened
 /// view draws (the item's queue view, or the inbox line with its kept answer).
 fn rows_out(
@@ -468,7 +479,7 @@ fn rows_out(
             v["held"] = json!(t.held());
             let item = t.queue_item.as_deref().and_then(|s| by_slug.get(s));
             if let Some(&(_, x)) = item {
-                v["detail"] = crate::queue::row_view(x, now);
+                v["detail"] = detail(r, x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
                 if let Some(l) = lines.get(&(
@@ -487,16 +498,30 @@ fn rows_out(
         .collect()
 }
 
-/// The review items' PRs as the PR store has them now (`pr_live::kept`, one answer a minute for
-/// the process, a failed one too), off the async workers: None when no review item names a PR.
-async fn review_prs(
-    items: &[Item],
-) -> Result<Option<std::sync::Arc<hub_queue::pr_live::Prs>>, String> {
-    let items = items.to_vec();
-    let read = crate::cache::off(move || {
-        hub_queue::pr_live::kept(&hub_core::session_actions::System, &items).transpose()
-    });
-    read.await.map_err(|e| format!("the read died: {e}"))?
+/// The PR store's answer, kept a minute: a stale one is answered at once and read again behind
+/// the request, a failed one is shown and read again, so a stage never waits on the store's
+/// seconds-long read once it has been read (the `agent-web-seat` trip on #flow, ar-12359).
+static PRS: ReadCache<Result<Arc<pr_live::Prs>, String>, 60> = ReadCache::new("pr-store");
+
+/// The review items' PRs as the PR store has them now, off the async workers: None when no review
+/// item names a PR.
+async fn review_prs(items: &[Item]) -> Result<Option<Arc<pr_live::Prs>>, String> {
+    if !pr_live::wanted(items) {
+        return Ok(None);
+    }
+    kept_prs().await.map(Some)
+}
+
+/// The kept PR store answer, read whether or not a review item names a PR yet, so the warm fills
+/// it at start and the first item to reach review is not the request that waits on it.
+pub(crate) async fn kept_prs() -> Result<Arc<pr_live::Prs>, String> {
+    let read = async {
+        let r = crate::cache::off(|| pr_live::read_store(&hub_core::session_actions::System));
+        let r = r.await.map_err(|e| format!("the read died: {e}"))?;
+        Ok::<_, String>(r.map(Arc::new))
+    };
+    let kept = PRS.get_if((), read, Result::is_ok).await?;
+    kept.as_ref().clone()
 }
 
 /// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`
@@ -694,8 +719,7 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        let sorted =
-            json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
+        let sorted = json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0, "off": 0});
         assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
         assert_eq!(
             errors(json!({"sorted": {"working": 1}}))
@@ -843,7 +867,8 @@ mod tests {
         };
         let qrows = queue.rows(now);
         let inbox = [thought()];
-        let actions = BTreeMap::new();
+        let names = |n: &[&str]| n.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let actions = BTreeMap::from([("done".into(), names(&["item-reopen", "item-link"]))]);
         let r = Read {
             feed: &feed,
             items: &today,
@@ -890,6 +915,11 @@ mod tests {
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
         assert_eq!(items(&done), ["d1"], "done lists what closed today");
+        assert_eq!(
+            done["rows"][0]["detail"]["actions"],
+            json!(["item-link"]),
+            "the opened item offers what flow::items::actions keeps: no reopen on an ok close"
+        );
     }
 
     #[test]
@@ -1039,7 +1069,10 @@ mod tests {
             parts.into_iter().find(|p| p["kind"] == "table").unwrap()
         };
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog owner:agent -state:started");
+        assert_eq!(
+            b["preset"],
+            "stage:backlog owner:agent -state:started -state:off"
+        );
         assert!(
             table(&b)["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent board"

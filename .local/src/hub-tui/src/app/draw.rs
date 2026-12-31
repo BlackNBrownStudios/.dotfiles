@@ -259,10 +259,7 @@ impl App {
             _ if self.controls.table.typing.is_some() => {
                 "type a query (word, key:value, -key:value), Enter applies, Esc clears".into()
             }
-            _ if self.controls.starting.is_some() => "y/Enter yes  n/Esc no".into(),
-            _ if self.controls.confirm.is_some() => {
-                "y/Enter yes  n/Esc no  Left/Right account (move)".into()
-            }
+            _ if self.controls.menu.is_some() => crate::actmenu::HINT.into(),
             _ => format!(
                 "<-/-> view  j/k pick  Enter detail  / query  f state  s sort  S asc/desc  Esc clear  i p u m x c a act  T start timer  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
@@ -1016,6 +1013,7 @@ impl App {
         };
         let count = match name {
             "actions" => self.actions.as_ref().map(|g| g.actions.len()),
+            "changes" => Some(logtab::changes_count(&b.watch, self.log.noisy, now)),
             _ => None,
         };
         let count = count.map_or(String::new(), |n| format!(" ({n})"));

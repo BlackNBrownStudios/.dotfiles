@@ -137,7 +137,7 @@ park_lapsed() {
 }
 
 # run_label <agent> -> the agent's run type, capitalised, for a line of the log ("Codex").
-run_label() { local t; t=$(run_type_of_harness "$(harness_profiled "$1" || echo "$1")" 2>/dev/null) && printf '%s\n' "${t^}"; }
+run_label() { local t; t=$(dispatch_store run-type-of --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" -- "$1" 2>/dev/null) && printf '%s\n' "${t^}"; }
 
 # process_gone <slug> <agent> <started> -- exit 0 when the item's run type is watched by its process (liveness
 # `process`: codex), started past DISPATCH_REAP_GRACE ago, and its run is no longer live (process_run_live). The tmux

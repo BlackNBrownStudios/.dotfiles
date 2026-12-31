@@ -1,7 +1,7 @@
 //! fleet-triage's native verbs and the store ops its bash calls. `improve` names one KPI past its
 //! threshold at a time, with a check written first: improve [--json] | file <kpi> <text> | claim
 //! <kpi> <ar-N|item:slug> | list [--json]. The bash entry keeps retro and triage until their phases
-//! port them; retro reads the ledger and files its rows through the ops here:
+//! port them; both read the ledger and file their rows through the ops here:
 //!
 //! - `improve-live`: the live claims, one JSON array.
 //! - `improve-closes`: given the claims on stdin, how each subject closed, one JSON line each; exit 1
@@ -9,11 +9,24 @@
 //! - `improve-claim <subject>`: given {kpi, value, threshold, bound} on stdin, appends its claim.
 //! - `improve-add [--why <reason>] [--cause <cause>] -- <text> <detail>`: files the row and prints its
 //!   id; notes' exit 3 (a twin is open, or the owner refused) and 4 (sent to the outbox) pass through.
+//! - `board-upsert`: files the rows on stdin (upsert_run::run; TRIAGE_MEMBERS, board_members' lines,
+//!   in the environment) and prints what it did, one JSON object; exit 1 when the board cannot be read,
+//!   2 when the upsert lock stays held (its why the one failed key).
+//! - `upsert-report --rows <rows> [--more <did>] [--part <note>]`: given that object on stdin, says
+//!   the pass's line (its count of rows due) and records its outcome; exit 1 when a write failed.
+//! - `upsert-why -- <key> <priority>`: the priority reason a triage row takes.
+//! - `key-rows -- <key>`: of the board_key_rows lines on stdin, the key's open rows.
+//! - `board-members`: of the board_key_rows lines on stdin, "id TAB key" for each member detail line.
+//! - `upsert-rowless -- <kind> <raw> <key>`: says a tripped alarm with no row, given the object.
 
 mod improve;
 mod ledger;
 #[cfg(test)]
 mod tests;
+mod upsert;
+mod upsert_run;
+#[cfg(test)]
+mod upsert_tests;
 
 use crate::bench::native::{self, conf};
 use crate::call::Call;
@@ -291,6 +304,12 @@ const OPS: [&str; 4] = [
 
 /// The op's exit code, or None for an op that is not one of these.
 pub fn op(c: &Call) -> Option<i32> {
+    if upsert_run::OPS.contains(&c.op.as_str()) {
+        return Some(upsert_run::op(c).unwrap_or_else(|e| {
+            eprintln!("fleet-bench: store: {e}");
+            1
+        }));
+    }
     if !OPS.contains(&c.op.as_str()) {
         return None;
     }

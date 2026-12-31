@@ -4,48 +4,19 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use fleet_tools::json::Value;
+use fleet_tools::session_registry::file;
 
 /// The session registry's root, `~/.agent/sessions`.
 pub fn registry() -> PathBuf {
     agent_core::store::path("sessions")
 }
 
-/// Each row of `<root>/<project>/sessions.jsonl`, which the Stop hook appends to, through `f`,
-/// oldest first within a project; the count of lines skipped as not UTF-8 or not JSON. Each file
-/// streams a row at a time: they total 20 MB, and holding each whole with all its rows parsed
-/// cost agent-web 7 MB a project on every Sessions refresh (agent-web-bug-bash-1207).
-fn each_registry_row(root: &Path, mut f: impl FnMut(Value)) -> usize {
-    let files = std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|d| std::fs::File::open(d.path().join("sessions.jsonl")).ok());
-    let mut skipped = 0;
-    for file in files {
-        for line in crate::jsonl::lines(std::io::BufReader::new(file)).map_while(Result::ok) {
-            if line.as_deref().is_some_and(|l| l.trim().is_empty()) {
-                continue;
-            }
-            match line.and_then(|l| serde_json::from_str::<Value>(&l).ok()) {
-                Some(v) => f(v),
-                None => skipped += 1,
-            }
-        }
-    }
-    skipped
-}
-
-/// Each session's cost, a later row for a session replacing an earlier one, and the count of
-/// registry lines skipped.
-pub fn costs(root: &Path) -> (HashMap<String, f64>, usize) {
-    let mut out = HashMap::new();
-    let skipped = each_registry_row(root, |v| {
-        if let (Some(id), Some(c)) = (v["session_id"].as_str(), v["cost_usd"].as_f64()) {
-            out.insert(id.to_string(), c);
-        }
-    });
-    (out, skipped)
+/// Each session's cost, from its newest row that has one, the count of registry lines skipped, and
+/// why each registry file that did not read failed.
+pub fn costs(root: &Path) -> (HashMap<String, f64>, usize, Vec<String>) {
+    let read = file::newest(root, |_| true, |r| r.at("cost_usd").as_f64());
+    (read.rows.into_iter().collect(), read.skipped, read.unread)
 }
 
 /// Where the registry says a session's transcript is: a path on the disk of the host that wrote it.
@@ -58,18 +29,16 @@ pub struct Recorded {
 
 /// The transcript the registry names for a session: once a session has ended no other store does.
 pub fn transcript(root: &Path, session_id: &str) -> Option<Recorded> {
-    let mut last = None;
-    each_registry_row(root, |v| {
-        if v["session_id"] == session_id {
-            if let Some(t) = v["transcript"].as_str() {
-                last = Some(Recorded {
-                    path: PathBuf::from(t),
-                    host: v["host"].as_str().map(String::from),
-                });
-            }
-        }
-    });
-    last
+    let needle = format!("\"session_id\":\"{session_id}\"");
+    let recorded = |r: Value| {
+        Some(Recorded {
+            path: PathBuf::from(r.at("transcript").as_str()?),
+            host: r.at("host").as_str().map(String::from),
+        })
+    };
+    file::newest(root, |l| l.contains(&needle), recorded)
+        .rows
+        .remove(session_id)
 }
 
 #[cfg(test)]
@@ -89,7 +58,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             c,
-            (HashMap::from([("a".to_string(), 2.5)]), 2),
+            (HashMap::from([("a".to_string(), 2.5)]), 2, vec![]),
             "a line not JSON or not UTF-8 is skipped and counted, and the rows after it still read"
         );
     }
