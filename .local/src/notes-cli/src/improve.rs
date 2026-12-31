@@ -674,7 +674,9 @@ const KEEP_TAG: &str = "#want/human";
 const EVICTED: &str = "note:evicted at cap";
 
 /// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`] that is
-/// not board work ([`board_work`], what `--check` answers) through [`remove_line`]. A board-work
+/// not board work ([`board_work`] on its stored words, what `--check` answers for them; a verify
+/// gap needs the `#from/` that [`one_line`] dropped, so that leg cannot fire here) through
+/// [`remove_line`]. A board-work
 /// line got here before the gate refused its kind: evicted, it is lost unfiled (2026-12-30: the cap
 /// closed 117 such lines across three projects, ar-12978), so it stays until it is filed and
 /// closed. Lines are appended in order, so the first is the oldest and the last is the one just
