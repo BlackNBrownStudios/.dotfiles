@@ -14,7 +14,7 @@ use std::io;
 impl Run<'_> {
     /// The id of the board row that stands for the phases filed under `slug`: the one this add filed or
     /// kept, else its item's, else the open or started row the scan found.
-    fn phase_row(&self, slug: &str) -> Option<String> {
+    pub(super) fn phase_row(&self, slug: &str) -> Option<String> {
         let held = || self.holder.get(slug).and_then(|by| self.item_row_id(by));
         let found = || {
             self.rowof
