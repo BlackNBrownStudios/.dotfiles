@@ -1325,7 +1325,7 @@ pub fn read_with(
 
 /// What the sources `read_with` reads at once handed back, each with what went wrong.
 struct Sources {
-    timers: (Vec<Listed>, Vec<Schedule>, Vec<String>),
+    timers: (Vec<Timer>, Vec<Schedule>, Vec<String>),
     k8s: (Vec<Schedule>, Vec<String>),
     reds: Result<Vec<Red>, String>,
     queued: Result<Vec<queue::Item>, String>,
@@ -1397,7 +1397,7 @@ fn read_ci(
 fn read_agentctl(
     paths: &fleet::Paths,
     at: i64,
-    listed: &[Listed],
+    listed: &[Timer],
     live: Result<HashMap<String, String>, String>,
     rows: &mut Vec<Schedule>,
     errors: &mut Vec<String>,
