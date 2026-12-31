@@ -14,7 +14,7 @@ pub const EXIT_INBOXED: i32 = 4;
 /// What `ptask file` exits with when no Inbox line matches its query: the line left the Inbox
 /// (filed, dropped or edited) after the caller read it, so a planner whose model call outlived
 /// it skips the line instead of failing (ar-12303).
-pub const EXIT_NO_LINE: i32 = 5;
+pub const EXIT_NO_LINE: i32 = 5; // mechanism: an exit code callers branch on, no operator choice
 
 /// The `--origin` of a plan's phases: a row its plan already approved (`agent-queue add --plan`).
 pub(crate) const ORIGIN_PLAN: &str = "plan";
