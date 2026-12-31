@@ -155,8 +155,6 @@ pub fn edited_work_blockers(p: &Pass, rules: &Rules, rule: &Rule, e: &Edits) -> 
         let checkout = Checkout {
             dir,
             edited: e.edited,
-            shell: "-",
-            chain: "",
             foreign: "1",
             own: "",
             tops: e.tops,
@@ -320,6 +318,41 @@ mod tests {
         );
         assert_eq!(claude_end(&error_line("Prompt is too long")), None);
         assert_eq!(claude_end(""), None);
+    }
+
+    #[test]
+    fn claude_end_reads_a_network_api_error_with_no_http_code_as_a_provider_stop() {
+        let eai = error_line(
+            "API Error: Can't reach the API server - check your internet or DNS (EAI_AGAIN)",
+        );
+        assert_eq!(
+            claude_end(&eai).map(|e| (e.reason, e.code)),
+            Some(("provider", "EAI_AGAIN".into()))
+        );
+        assert_eq!(
+            stopped_bucket(|| Some(eai.clone()), "WORKING idle", "-", "", || None),
+            Some("STALLED turn ended on API Error EAI_AGAIN\t2026-12-18T09:41".into())
+        );
+        let code = |t: &str| claude_end(&error_line(t)).map(|e| e.code);
+        assert_eq!(
+            code("API Error: Request rejected (429) - Budget has been exceeded!"),
+            Some("429".into())
+        );
+        assert_eq!(
+            code("API Error: Connection lost mid-response."),
+            Some(String::new())
+        );
+        assert_eq!(
+            code("API Error: Claude's response exceeded the 32000 output token maximum."),
+            None
+        );
+        assert_eq!(
+            api_error_stop(
+                Some(&error_line("API Error: Connection lost mid-response.")),
+                ""
+            ),
+            Some("-\t2026-12-18T09:41".into())
+        );
     }
 
     #[test]

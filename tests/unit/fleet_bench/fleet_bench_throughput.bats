@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench throughput, flow and epics (the native verbs, bench/native/throughput_run.rs, bench/flow_verbs.rs and bench/native/epics_run.rs): merges per hour, phases in against out, each project's epics; the findings that read merges; plan-phases.sh's epic_plans.
+# fleet-bench throughput, flow and epics (the native verbs, bench/native/throughput_run.rs, bench/flow_verbs.rs and bench/native/epics_run.rs): merges per hour, phases in against out, each project's epics; the findings that read merges; the epic-plans op.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 
 load 'common'
@@ -439,7 +439,7 @@ epics_fixture() {
   printf 'epic: gm-3\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/agent/proj/p.md"
   ln -s "$SANDBOX/agent/_live" "$SANDBOX/claude-plans"
   ln -s "$SANDBOX/agent/_live" "$SANDBOX/agent/proj/live"
-  run bash -c '. "$1"; PLAN_DIRS="$2/claude-plans:$2/agent" epic_plans | jq -r "[.file | sub(\".*/\"; \"\")] | .[]" | sort | tr "\n" " "' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  run bash -c '"$1" store epic-plans --dirs "$2/claude-plans:$2/agent" | jq -r "[.file | sub(\".*/\"; \"\")] | .[]" | sort | tr "\n" " "' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output "a.md old.md p.md "
   # the walk's own cases (a store read once, a nested one pruned by its path) are crate tests: queue/epicplans.rs
 }
@@ -452,16 +452,16 @@ epics_fixture() {
   printf '# none\n\nepic: gm-10\n' > "$SANDBOX/p1/zero.md"
   printf '# dup\n\nepic: gm-99\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/plan3.md"
   printf '# extra\n\nepic: gm-8\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/extra.md"
-  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  run bash -c '"$1" store epic-plans --dirs "$2/p1:$2/p2" | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output "gm-9 donedeferreddeferred gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-10  gm-8 open "
-  # each plan's phases are the ones the single-plan reader gives: plan_phase_list (its n numbering too)
-  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
-      [ "$(jq -c .phases <<<"$l")" = "$(plan_phase_list "$f" | jq -c .)" ] || echo "differs: $f"; done; echo checked' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  # each plan's phases are the ones the single-plan reader gives: plan-phase-list (its n numbering too)
+  run bash -c '"$1" store epic-plans --dirs "$2/p1:$2/p2" | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
+      [ "$(jq -c .phases <<<"$l")" = "$("$1" store plan-phase-list -- "$f" | jq -c .)" ] || echo "differs: $f"; done; echo checked' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output checked
 }
 
 @test "epic_plans reads an epic: new plan's epic from its filed proposal, a store where no plan names one included (ar-7871)" {
-  # plan_epic_verdicts' cases are crate tests now (queue/planfile.rs); this is the bash end that reads them
+  # plan-epic-verdicts' cases are crate tests now (queue/planfile.rs); this is the bash end that reads them
   mkdir -p "$SANDBOX/bin" "$SANDBOX/p"
   for n in a b c d; do printf '# %s\n\nepic: new epic(ui): thing %s\n' "$n" "$n" > "$SANDBOX/p/$n.md"; done
   { echo '{"action":"dup","id":"gm-5","text":"epic(ui): thing a #plan/a"}'
@@ -470,9 +470,9 @@ epics_fixture() {
   printf '#!/bin/sh\n[ "$1" = board ] && exit 0\ncat "%s/trace"\n' "$SANDBOX" > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   # an empty id list once hid every filed proposal
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  run bash -c 'PATH="$2/bin:$PATH"; "$1" store epic-plans --dirs "$2/p" | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output $'a.md\tgm-5'
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; plan_epic_verdict "$2/p/b.md"' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  run bash -c 'PATH="$2/bin:$PATH"; "$1" store plan-epic-verdicts -- "$2/p/b.md" | cut -f2-' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output 'dropped not one'
 }
 

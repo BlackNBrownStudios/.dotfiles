@@ -307,17 +307,15 @@ impl Workers {
     }
 }
 
-/// Read the workers' snapshot at `path`.
-pub fn workers(path: &std::path::Path) -> Result<Workers, String> {
-    let body = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!(
-            "no snapshot yet at {}, the next dispatch pass writes one",
-            path.display()
-        ),
-        _ => format!("{}: {e}", path.display()),
-    })?;
-    let mut w = Workers::parse(&body).map_err(|e| format!("{}: {e}", path.display()))?;
-    w.written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+/// The workers' snapshot, `local` being this machine's path to it (`boards::dispatch_hosts_file`),
+/// read where it is current (`dispatch_snapshot::read`).
+pub fn workers(
+    run: &dyn crate::session_actions::Runner,
+    local: &std::path::Path,
+) -> Result<Workers, String> {
+    let b = crate::dispatch_snapshot::read(run, local)?;
+    let mut w = Workers::parse(&b.raw).map_err(|e| format!("{}: {e}", b.source))?;
+    w.written = b.written;
     Ok(w)
 }
 
@@ -653,16 +651,22 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
     }
 }
 
-/// Read every source and build the document. The queue reads and the snapshot files are cheap;
-/// the whole run is a few `agent-queue` calls, one `notes board` read beside them (about 0.8s,
-/// the inbox and Board counts) and no Prometheus read.
+/// Read every source and build the document. The whole run is a few `agent-queue` calls, one
+/// `notes board` read beside them (about 0.8s, the inbox and Board counts) and no Prometheus read.
+/// The two dispatch snapshots are the lease holder's (`dispatch_snapshot::read`): local files there,
+/// and on a machine whose broker read failed (`document_with`) one ssh hop each, run beside the
+/// rest so a hung holder holds the build for one hop's deadline, not two.
 pub fn gather() -> Bar {
     use crate::session_actions::System;
-    let (items, stats, feed) = std::thread::scope(|s| {
+    fn join<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T {
+        h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))
+    }
+    let (items, stats, feed, candidates, workers) = std::thread::scope(|s| {
         let feed = s.spawn(|| crate::tasks::feed(&System).ok());
+        let cands = s.spawn(|| queue::candidates(&System, &crate::boards::candidates_file()));
+        let hosts = s.spawn(|| workers(&System, &crate::boards::dispatch_hosts_file()));
         let (items, stats) = queue::list_and_stats(&System);
-        let feed = feed.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
-        (items, stats, feed)
+        (items, stats, join(feed), join(cands), join(hosts))
     });
     let state: Value = std::fs::read_to_string(crate::boards::fleet_state())
         .ok()
@@ -672,8 +676,8 @@ pub fn gather() -> Bar {
         &state,
         items,
         stats,
-        queue::candidates(&crate::boards::candidates_file()),
-        workers(&crate::boards::dispatch_hosts_file()),
+        candidates,
+        workers,
         &ChainReads {
             pipeline: crate::pipeline::read(),
             board: flow::Board::of(feed.as_ref()),

@@ -93,6 +93,34 @@ load 'common'
   assert_output 1
 }
 
+@test "two comments appended to one item on two hosts both stay, in time order, with no lost file, from either side; a body edit beside a comment still goes to lost (ar-10911)" {
+  local pair
+  for pair in "a b" "b a"; do
+    set -- $pair
+    # ar-12318: a coordinator and the item's session commented 11 s apart on two hosts (2026-12-30)
+    peer "c$1$2"; run_item "c$1$2" k9; printf '\n## Comments\n2026-12-30T13:40:44Z s1: first\n' >> "$SANDBOX/c$1$2/queue/running/k9.md"
+    on "c$1$2" --now >/dev/null; peer "d$1$2"
+    echo '2026-12-30T13:45:14Z s2: from c' >> "$SANDBOX/c$1$2/queue/running/k9.md"
+    echo '2026-12-30T13:45:25Z s1: from d' >> "$SANDBOX/d$1$2/queue/running/k9.md"
+    if [ "$1" = a ]; then on "c$1$2" --now >/dev/null; run on "d$1$2" --now; else on "d$1$2" --now >/dev/null; run on "c$1$2" --now; fi
+    assert_success
+    run show "$ORIGIN" queue/running/k9.md
+    refute_output --partial '<<<<<<<'
+    assert_equal "$(tail -n 3 <<<"$output")" "$(printf '%s\n' '2026-12-30T13:40:44Z s1: first' '2026-12-30T13:45:14Z s2: from c' '2026-12-30T13:45:25Z s1: from d')"
+    [ -z "$(ls -A "$SANDBOX/c$1$2/.sync/lost" "$SANDBOX/d$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
+  done
+  # negative control: one side edits the body above the comments, so it is no pure append
+  peer m; run_item m k10; printf '\n## Comments\n2026-12-30T13:40:44Z s1: first\n' >> "$SANDBOX/m/queue/running/k10.md"
+  on m --now >/dev/null; peer n
+  sed -i 's/^The body of the item.*/The body as m wrote it./' "$SANDBOX/m/queue/running/k10.md"
+  echo '2026-12-30T13:45:14Z s2: from m' >> "$SANDBOX/m/queue/running/k10.md"
+  echo '2026-12-30T13:45:25Z s1: from n' >> "$SANDBOX/n/queue/running/k10.md"
+  on m --now >/dev/null; run on n --now
+  assert_success
+  run cat "$SANDBOX/n/.sync/lost/"queue__running__k10.md.lost-*
+  assert_line 'The body as m wrote it.'
+}
+
 @test "pr: and merged: set two ways both come from one side, so no PR reads as landed at another's commit; a merged: dropped so is a lost file (ar-11239)" {
   local m
   peer a; run_item a k6; run_item a k7; run_item a k8; peer b

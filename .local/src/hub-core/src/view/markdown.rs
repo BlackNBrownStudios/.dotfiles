@@ -173,7 +173,7 @@ mod tests {
                             label: Shown::name("Queued"),
                             value: Shown::name("4"),
                             hue: "c1",
-                            sub: vec![],
+                            ..Tile::default()
                         }],
                     },
                     Part::Keys { keys: "r refresh" },
