@@ -375,12 +375,6 @@ fn state_reads_asks_live_and_drops_the_snapshots_unreadable_flag() {
     let signals = crate::signals::Paths {
         comms: dir.clone(),
         confs: dir.clone(),
-        settings: agent_core::settings::Paths {
-            registry: dir.join("settings.json"),
-            overrides: dir.join("overrides"),
-            repo: dir.clone(),
-            now: 1,
-        },
         agentctl: dir.clone(),
         holds: dir.join("holds"),
         janitor_topic: Some("http://ntfy.test/janitor/json".into()),
@@ -423,12 +417,6 @@ fn state_splits_one_open_read_into_pending_and_parked() {
     let signals = crate::signals::Paths {
         comms: dir.clone(),
         confs: dir.clone(),
-        settings: agent_core::settings::Paths {
-            registry: dir.join("settings.json"),
-            overrides: dir.join("overrides"),
-            repo: dir.clone(),
-            now: 1,
-        },
         agentctl: dir.clone(),
         holds: dir.join("holds"),
         janitor_topic: Some("http://ntfy.test/janitor/json".into()),

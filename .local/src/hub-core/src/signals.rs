@@ -39,7 +39,6 @@ impl Paths {
         Paths {
             comms: agent_core::paths::home_state_dir("BRIEFING_COMMS_DIR", "notes-comms"),
             confs: env("AGENTCTL_CONF_DIR").unwrap_or_else(|| home.join(".config/agentctl/agents")),
-            settings: crate::fleet::Paths::from_env().settings,
             agentctl: crate::jobs::Paths::from_env().agentctl,
             holds: crate::holds::dir(),
             janitor_topic: crate::prom::config("CC_JANITOR_TOPIC_URL"),
@@ -204,7 +203,7 @@ pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
     }
 
     let day_start = crate::text::local_day_start(now);
-    let (confs, errors) = crate::fleet::read_confs(&p.confs, &p.agentctl, &p.settings);
+    let (confs, errors) = crate::fleet::read_confs(&p.confs, &p.agentctl, &crate::fleet::layer());
     let mut stops = vec![];
     for c in &confs {
         let Ok((log, _)) =
@@ -436,12 +435,6 @@ mod tests {
         let p = Paths {
             comms: comms.clone(),
             confs,
-            settings: agent_core::settings::Paths {
-                registry: dir.join("settings.json"),
-                overrides: dir.join("overrides"),
-                repo: dir.clone(),
-                now,
-            },
             agentctl,
             holds,
             janitor_topic: Some("http://ntfy.test/janitor/json".into()),

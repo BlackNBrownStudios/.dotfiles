@@ -78,7 +78,7 @@ impl Paths {
         let jobs = jobs::Paths::from_env();
         Paths {
             agents: home.join(".config/agentctl/agents"),
-            settings: settings::Paths::from_env(&settings::checkout(&home.join(".local"))),
+            settings: layer(),
             roles: home.join(".config/agentctl/roles"),
             calls: std::env::var_os("AGENTCTL_CALLS")
                 .filter(|v| !v.is_empty())
@@ -942,6 +942,18 @@ pub(crate) fn read_confs(
         }
     }
     (out, errors)
+}
+
+/// The settings layer this machine reads.
+pub(crate) fn layer() -> settings::Paths {
+    settings::Paths::from_env(&settings::checkout(
+        &agent_core::session::home().join(".local"),
+    ))
+}
+
+/// Whether runner `name`, whose conf is `conf`, is on.
+fn is_on(paths: &Paths, name: &str, conf: &Path) -> bool {
+    Settings::load_or_empty(paths.settings.clone()).runner_on(name, conf)
 }
 
 /// Each runner whose name starts with `prefix` and whether it is on, by name; Err names the first

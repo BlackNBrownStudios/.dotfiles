@@ -423,8 +423,7 @@ fn runner_with(
         _ => format!("{}: {e}", path.display()),
     })?;
     let state = &paths.jobs.agentctl;
-    let on = Settings::load_or_empty(paths.settings.clone()).runner_on(name, &path);
-    let c = parse_conf(name, &text, &home, state, on);
+    let c = parse_conf(name, &text, &home, state, is_on(paths, name, &path));
     let keys = kv(&text, &["SENTINEL_WATCHES", "SENTINEL_STATE"], &home);
     let key = |k: &str| keys.get(k).cloned().unwrap_or_default();
     let detail = c.extras_block.clone();

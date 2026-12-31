@@ -52,15 +52,12 @@ pub(crate) fn json<T: for<'de> Deserialize<'de>>(argv: &[&str], out: &str) -> Re
     serde_json::from_str(out.trim()).map_err(|e| format!("{}: {e}", argv.join(" ")))
 }
 
-pub fn read(runner: &dyn Runner) -> Intake {
-    read_with(
-        runner,
-        crate::fleet::switches(&crate::fleet::Paths::from_env(), RUNNER_PREFIX),
-    )
+/// The intake runners' switches, as `read` takes them.
+pub fn switches() -> Result<Vec<(String, bool)>, String> {
+    crate::fleet::switches(&crate::fleet::Paths::from_env(), RUNNER_PREFIX)
 }
 
-/// `read`, with the intake runners' switches given.
-fn read_with(runner: &dyn Runner, runners: Result<Vec<(String, bool)>, String>) -> Intake {
+pub fn read(runner: &dyn Runner, runners: Result<Vec<(String, bool)>, String>) -> Intake {
     Intake {
         waiting: crate::outbox::doc(runner).map(|d| d.waiting),
         inbox: crate::tasks::feed(runner).map(|f| {
@@ -164,7 +161,7 @@ mod tests {
         {"profile":"home","project":"agent-runtime","inbox":42}],"rows":[],"done":[]}"#;
     const ADMIT: &str = r#"{"runnable":1,"boarded_7d":26,"underway_7d":3}"#;
 
-    fn switches() -> Result<Vec<(String, bool)>, String> {
+    fn on_off() -> Result<Vec<(String, bool)>, String> {
         Ok(vec![
             ("inbox-size".into(), false),
             ("inbox-triage".into(), true),
@@ -175,7 +172,7 @@ mod tests {
     fn each_part_is_one_line_from_its_reader() {
         let f = fake([Ok(OUTBOX), Ok(BOARD), Ok(ADMIT)]);
         assert_eq!(
-            render(&read_with(&f, switches())),
+            render(&read(&f, on_off())),
             "outbox      3 waiting\n\
              inbox       agent-runtime 42, trader 2\n\
              queue       1 can start; 26 sent to the board this week\n\
@@ -186,7 +183,7 @@ mod tests {
     #[test]
     fn a_part_that_cannot_be_read_says_why_and_the_rest_still_print() {
         let f = fake([Ok(OUTBOX), Err("notes: no profile"), Ok("not json")]);
-        let out = render(&read_with(&f, switches()));
+        let out = render(&read(&f, on_off()));
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "outbox      3 waiting");
@@ -202,7 +199,7 @@ mod tests {
             Ok(r#"{"projects":[]}"#),
             Ok(r#"{"runnable":4,"boarded_7d":0,"underway_7d":0}"#),
         ]);
-        let out = render(&read_with(&f, Ok(vec![])));
+        let out = render(&read(&f, Ok(vec![])));
         assert!(out.contains("inbox       none waiting"), "{out}");
         assert!(
             out.contains("queue       4 can start; 0 sent to the board this week"),
