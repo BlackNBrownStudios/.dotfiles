@@ -44,7 +44,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "convo.js", "task.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
@@ -1439,4 +1439,128 @@ test("the server's fresh changelog is read once it is ready", async () => {
   vm.runInContext(`queryReady("changelog")`, ctx);
   await vm.runInContext(`projQ.settle()`, ctx);
   assert.deepEqual(clAsked(), [CL]);
+});
+
+// hub_core::task_page::TaskPage as sent: a row with a session and a PR.
+const taskPage = () => ({
+  id: "ar-1", link: "#projects/rows/ar-1", title: shown("title", "fix the <menu>"), state: "on a PR", since: "2h", needs: shown("note", "CI green"),
+  eta: shown("note", "~1h"), errors: [],
+  sections: [
+    { title: "Row", parts: [{ label: "Priority", text: shown("note", "high"), link: null, warn: false }, { label: "Size", text: shown("note", "m"), link: null, warn: false }] },
+    { title: "Work", parts: [{ label: "Session", text: shown("note", "s-1"), link: "#sessions/sessions/s-1", warn: false }] },
+    { title: "PRs, CI", parts: [{ label: "PR", text: shown("note", "o/r#7"), link: "https://github.com/o/r/pull/7", warn: false }, { label: "CI", text: shown("note", "red"), link: "#infra/runs?bq=pr:=o/r%237", warn: true }] },
+  ],
+});
+
+test("a row's address shows its task page in place of the list, and leaving it shows the list again", async () => {
+  ctx.answers["/api/task/page?k=ar-1"] = taskPage();
+  ctx.sent.length = 0;
+  vm.runInContext(`pst.open = null; st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; renderProjects(); pRead()`, ctx);
+  await vm.runInContext(`taskQ.settle()`, ctx);
+  vm.runInContext(`renderProjects()`, ctx);
+  const h = box("p-task").innerHTML;
+  assert.equal(box("p-task").hidden, false);
+  assert.equal(box("p-cards").hidden, true);
+  assert.ok(!ctx.sent.some((r) => r.u.startsWith("/api/projects")), "the list is not read under a task's page");
+  assert.match(h, /<b>ar-1<\/b> fix the &lt;menu&gt;/, "line one: id and title, escaped");
+  assert.match(h, /on a PR/);
+  assert.match(h, /lands<\/span> ~1h/);
+  assert.match(h, /href="https:\/\/github.com\/o\/r\/pull\/7"/, "line one links the PR");
+  assert.match(h, /needs: CI green \| priority high \| size m/, "line two");
+  assert.match(h, /Transcript/);
+  assert.match(h, /Screen/);
+  assert.match(h, /Newest run's log/);
+  assert.ok(!ctx.sent.some((r) => /\/api\/(transcript|screen|builds)/.test(r.u)), "the heavy parts read only when opened");
+  vm.runInContext(`st.page = ""; renderProjects()`, ctx);
+  assert.equal(box("p-task").hidden, true);
+});
+
+test("an opened transcript fold reads the session's newest events once", async () => {
+  ctx.answers["/api/transcript?t=s-1&limit=60"] = { start: 0, events: [] };
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  await vm.runInContext(`taskOpen("tx:s-1")`, ctx);
+  await vm.runInContext(`taskOpen("tx:s-1")`, ctx);
+  assert.deepEqual(ctx.sent.map((r) => r.u).filter((u) => u.startsWith("/api/transcript")), ["/api/transcript?t=s-1&limit=60"]);
+  assert.match(vm.runInContext(`tkst.heavy["tx:s-1"].html`, ctx), /tkconvo/);
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a failed heavy read is not read again by the redraw's toggle, only after the fold is shut", async () => {
+  ctx.answers["/api/transcript?t=s-2&limit=60"] = "gone";
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"`, ctx);
+  const toggle = (open) => box("p-task").on.toggle[0]({ target: { open, dataset: { k: "tx:s-2" }, matches: () => true } });
+  const asked = () => ctx.sent.filter((r) => r.u.startsWith("/api/transcript?t=s-2")).length;
+  await vm.runInContext(`taskOpen("tx:s-2")`, ctx);
+  toggle(true); await settle();
+  assert.equal(asked(), 1, "the redrawn open fold does not read again");
+  toggle(false); toggle(true); await settle();
+  assert.equal(asked(), 2, "shut and opened again, it retries");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a read heavy fold is read fresh once it is shut and opened again", async () => {
+  ctx.answers["/api/transcript?t=s-3&limit=60"] = { start: 0, events: [] };
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"`, ctx);
+  const toggle = (open) => box("p-task").on.toggle[0]({ target: { open, dataset: { k: "tx:s-3" }, matches: () => true } });
+  const asked = () => ctx.sent.filter((r) => r.u.startsWith("/api/transcript?t=s-3")).length;
+  await vm.runInContext(`taskOpen("tx:s-3")`, ctx);
+  toggle(true); await settle();
+  assert.equal(asked(), 1, "the redrawn open fold keeps its answer");
+  toggle(false); toggle(true); await settle();
+  assert.equal(asked(), 2, "shut and opened again, it reads fresh");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a heavy read that fails after the page moved to another task does not land on that task", async () => {
+  ctx.answers["/api/task/page?k=ar-2"] = { ...taskPage(), id: "ar-2" };
+  ctx.answers["/api/transcript?t=s-4&limit=60"] = "gone";
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  const read = vm.runInContext(`taskOpen("tx:s-4")`, ctx);
+  vm.runInContext(`st.page = "rows/ar-2"; taskRender()`, ctx);
+  await read;
+  assert.equal(vm.runInContext(`tkst.heavy["tx:s-4"]`, ctx), undefined, "ar-2's folds hold nothing of ar-1's read");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a fold shut while its read runs keeps nothing of it, so the next open reads fresh", async () => {
+  ctx.answers["/api/transcript?t=s-5&limit=60"] = { start: 0, events: [] };
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  const toggle = (open) => box("p-task").on.toggle[0]({ target: { open, dataset: { k: "tx:s-5" }, matches: () => true } });
+  const read = vm.runInContext(`taskOpen("tx:s-5")`, ctx);
+  toggle(false);
+  await read;
+  assert.equal(vm.runInContext(`tkst.heavy["tx:s-5"]`, ctx), undefined, "the late read did not land in the shut fold");
+  toggle(true); await settle();
+  assert.equal(ctx.sent.filter((r) => r.u.startsWith("/api/transcript?t=s-5")).length, 2, "the reopen read again");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("leaving a task's page and opening the same task again reads its folds fresh", async () => {
+  ctx.answers["/api/transcript?t=s-6&limit=60"] = { start: 0, events: [] };
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  await vm.runInContext(`tkst.open["tx:s-6"] = true; taskOpen("tx:s-6")`, ctx);
+  vm.runInContext(`st.page = ""; renderProjects(); st.page = "rows/ar-1"; taskRender()`, ctx);
+  assert.equal(vm.runInContext(`tkst.heavy["tx:s-6"]`, ctx), undefined, "no old read");
+  assert.equal(vm.runInContext(`tkst.open["tx:s-6"]`, ctx), undefined, "no old open fold");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a task transcript's step opens with its result after a session page cleared the step maps", async () => {
+  ctx.answers["/api/transcript?t=s-7&limit=60"] = { start: 0, events: [
+    { kind: "tool_use", id: "tu-1", name: "Bash", text: shown("note", "ls") },
+    { kind: "tool_result", id: "tu-1", text: shown("note", "file-a") },
+  ] };
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  await vm.runInContext(`taskOpen("tx:s-7")`, ctx);
+  vm.runInContext(`convoReset()`, ctx);
+  let added = "";
+  const row = { dataset: { sid: "tu-1" }, querySelector: () => null, insertAdjacentHTML: (_, h) => { added = h; } };
+  const btn = { closest: (sel) => (sel === "[data-step]" ? btn : sel === ".st" ? row : sel === "details" ? { dataset: { k: "tx:s-7" } } : null) };
+  box("p-task").on.click[0]({ target: btn });
+  assert.match(added, /file-a/);
+  vm.runInContext(`st.page = ""`, ctx);
 });
