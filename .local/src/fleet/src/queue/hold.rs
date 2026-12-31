@@ -307,10 +307,14 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
-/// The machine filers whose item a return may file a row for while an ask holds it: each files one
-/// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
-/// the item's only home while the human decides (ar-12008).
-const ASK_ROW_FILERS: [&str; 2] = ["auto:adopt", "auto:validate"];
+/// The machine filers whose item a return may file a row for while an ask holds it. adopt and validate
+/// file one item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the
+/// row is the item's only home while the human decides (ar-12008). An epic's verify check is refiled
+/// by epic_verify_slug while tries remain, but an open story row refuses that add, so the row holds it
+/// too (verify-ucp-2079-35-t2 sat queued on ask J6myoM and tripped queue-held, ar-12626). The epic
+/// filer's other items (a plan chain, an answer follow-up) carry their own rows, so only a rowless one
+/// reaches this rule.
+const ASK_ROW_FILERS: [&str; 3] = ["auto:adopt", "auto:validate", "auto:epics"];
 
 /// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
 /// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,

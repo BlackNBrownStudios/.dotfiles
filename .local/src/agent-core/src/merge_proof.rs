@@ -5,9 +5,8 @@
 //! `tests/fixtures/merge-proof-refs.tsv` holds the two to one default branch (this module's test).
 
 use crate::files::{flock_within, Mode};
-use crate::forge::remote::git;
+use crate::forge::remote::{git, git_result};
 use std::fs::File;
-use std::process::{Command, Stdio};
 
 /// How long a fetch waits for its turn (origin-repo.sh repo_fetch, `REPO_FETCH_LOCK_WAIT`).
 const FETCH_LOCK_WAIT_S: u64 = 120; // mechanism: past it the fetch runs anyway, so it rejects nothing
@@ -183,13 +182,8 @@ fn fetch_branch(repo: &str, remote: &str, branch: &str) {
     let _turn = fetch_turn(repo);
     let spec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
     for _ in 0..2 {
-        let out = Command::new("git")
-            .args(["-C", repo, "fetch", "-q", remote, &spec])
-            .stdin(Stdio::null())
-            .output();
-        let raced = out.is_ok_and(|o| {
-            !o.status.success() && lost_ref_race(&String::from_utf8_lossy(&o.stderr))
-        });
+        let raced =
+            git_result(repo, &["fetch", "-q", remote, &spec]).is_err_and(|err| lost_ref_race(&err));
         if !raced {
             return;
         }
@@ -254,16 +248,7 @@ mod tests {
     use std::path::Path;
 
     fn run(dir: &Path, args: &[&str]) {
-        let ok = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "git {args:?}");
+        crate::git_fixture::git(dir, args);
     }
 
     /// A throwaway repo with one commit, each of `refs` (`remote/branch`, comma-separated) at it
@@ -272,11 +257,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
         std::fs::create_dir_all(dir).unwrap();
         run(dir, &["init", "-q"]);
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        run(
-            dir,
-            &[&id[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat(),
-        );
+        run(dir, &["commit", "-q", "--allow-empty", "-m", "x"]);
         for r in refs.split(',').filter(|r| !r.is_empty()) {
             run(dir, &["update-ref", &format!("refs/remotes/{r}"), "HEAD"]);
         }

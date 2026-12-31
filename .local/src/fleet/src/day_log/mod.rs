@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 
 /// A guard, so a hung read fails its section instead of stalling the nightly.
 /// An hour is far past the slowest read, a busy repo's ci-failures, once its rate-limit wait is out.
-const CALL_TIMEOUT_S: i64 = 3600 + ci::GH_WAIT_S; // mechanism: the read's own hour, plus the wait it may make
+const CALL_TIMEOUT_S: i64 = 3600 + crate::GH_WAIT_S; // mechanism: the read's own hour, plus the wait it may make
 
 // --- the reads every section shares ------------------------------------------
 

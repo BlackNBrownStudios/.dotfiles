@@ -77,7 +77,13 @@ fn a_github_view_prints_jq_and_tells_a_lost_pr_from_an_unread_one() {
         "",
         "GraphQL: Could not resolve to a Repository with the name 'o/r'.\n",
     )
-    .on("gh pr view 4 ", 1, "", "HTTP 502\n");
+    .on("gh pr view 4 ", 1, "", "HTTP 502\n")
+    .on(
+        "gh pr view 5 ",
+        75,
+        "",
+        "gh: the GitHub App's budget for o is rate limited, backing off until 20:18:43\n",
+    );
     // verb, not call: under a held script call answers `agent-core forge` itself; this runs the verb, its gh scripted.
     let view = |n: &str| verb(&["view", &format!("o/r#{n}"), "", "state", ".state"], &sys);
     let one = view("1");
@@ -89,6 +95,16 @@ fn a_github_view_prints_jq_and_tells_a_lost_pr_from_an_unread_one() {
     // A repo no checkout here has is missing; a forge that does not answer is unread.
     assert_eq!(view("3").code, 3);
     assert_eq!(view("4").code, 1);
+    // An unread view is rc 1 with gh's reason on stderr, not a bare failure; a lost PR says nothing.
+    let five = view("5");
+    assert_eq!((five.code, five.out.as_str()), (1, ""));
+    assert!(
+        five.err
+            .contains("rate limited, backing off until 20:18:43"),
+        "{}",
+        five.err
+    );
+    assert_eq!(view("2").err, "");
 }
 
 #[test]

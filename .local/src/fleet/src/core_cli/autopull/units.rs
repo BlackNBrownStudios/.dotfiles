@@ -88,7 +88,7 @@ pub(super) fn manager(c: &Ctx, report: &str) {
     }
 }
 
-/// One line per unit `.local/lib/gone-units.sh` stopped (an empty note file named after it in
+/// One line per unit `dotfiles-deploy stop-gone` stopped (an empty note file named after it in
 /// `<runtime dir>/gone-units`) whose file is back, started now or failed to. A unit that moves between
 /// the checkouts loses its file for a while, and systemd may still hold its old start time once it is
 /// back, so nothing else would start it (ar-11101). The note goes either way, and for one already

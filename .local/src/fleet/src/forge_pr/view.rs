@@ -81,7 +81,9 @@ fn forgejo_fields(repo: &str, n: &str, fields: &str) -> Option<Value> {
 /// the PR does not exist, so a caller does not wait on it as on a forge that did not answer: ar-77's
 /// pr: named kblack0610/dotfiles#802, and land_orphan waited on it silently on every pass (ar-4702).
 /// A repo gh cannot resolve is missing only when not KNOWN (no remote of the checkout is that repo):
-/// for a repo the fleet works in, GitHub says the same to a token that cannot see it. Else 1.
+/// for a repo the fleet works in, GitHub says the same to a token that cannot see it. Else 1, gh's reason
+/// kept on stderr: a rate-limit back-off failed watch-companion-loop resolve with "reading <ref> failed: "
+/// and nothing after it (the step #7754 left, 2026-12-30).
 fn gh(
     sys: &Sys,
     dir: Option<&std::path::Path>,
@@ -103,5 +105,12 @@ fn gh(
     }
     let lost = r.err.contains("Could not resolve to a PullRequest")
         || (!known && r.err.contains("Could not resolve to a Repository"));
-    Ran::none(if lost { 3 } else { 1 })
+    if lost {
+        return Ran::none(3);
+    }
+    Ran {
+        code: 1,
+        out: String::new(),
+        ..r
+    }
 }

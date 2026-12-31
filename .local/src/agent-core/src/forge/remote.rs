@@ -93,8 +93,8 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
 }
 
 /// `git -C dir args`; an empty `dir` is the current directory, so no `-C` (a scripted test's call
-/// log reads `git <args>`).
-fn git_cmd(dir: &str, args: &[&str]) -> Command {
+/// log reads `git <args>`). A caller that pipes or streams the call builds on this one.
+pub fn git_cmd(dir: &str, args: &[&str]) -> Command {
     let mut c = Command::new("git");
     if !dir.is_empty() {
         c.arg("-C").arg(dir);
