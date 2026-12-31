@@ -150,7 +150,7 @@ ci_open() {
   run "$PULL" --now "$PUB"
   assert_success
   assert_line --partial "not updated to $(head_of "$SANDBOX/pub-up" | cut -c1-8) yet, the binary on disk stays: CI's run 9 is still building it"
-  assert_line --regexp "main stays at [0-9a-f]{8} until CI's build of [0-9a-f]{8} can be installed \\(CI's run 9 is still building it\\)\$"
+  assert_line --regexp "main stays at [0-9a-f]{8} until CI's build of [0-9a-f]{8} can be installed \\(CI's run 9 is still building it\\); a pass runs when CI's run 9 ends\$"
   assert_equal "$(cat "$PUB/f")" v1
   run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
   ci_built agent-queue
