@@ -440,8 +440,8 @@ fn day_work(c: &mut Costs) {
 
 /// The items `agent-queue list` gives back to the longest window's first day, for the sessions
 /// whose item the queue memo's `DONE_DAYS` did not hold. That read skips the memo and joins the
-/// boards (ar-8853), so a process keeps it for the day it ran: an item that finished before the
-/// memo's window no longer changes, and the memo answers for every later one first.
+/// boards, so a process keeps it for the day it ran: an item that finished before the
+/// memo's window does not change, and the memo answers for every later one first.
 fn older_items(runner: &dyn Runner) -> Result<Arc<Vec<queue::Item>>, String> {
     static KEPT: Mutex<Option<(String, Arc<Vec<queue::Item>>)>> = Mutex::new(None);
     let today = queue::days_ago(0);

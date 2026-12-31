@@ -1,12 +1,12 @@
 //! Main read red from the merge queue's own runs in the case ledger (`cases`): `hub-cases
-//! red-main`, which agent-land's red-main gate asks before it enqueues a PR (ar-10273).
+//! red-main`, which agent-land's red-main gate asks before it enqueues a PR.
 //!
 //! With main red, every queue head fails in turn and each failure cancels and rebuilds the entries
 //! behind it (2026-12-17: two red mains made all 17 failed queue runs of the day). A test reads red
 //! when it failed on the queue runs of two different PRs built on one base sha, and clears when a
 //! later run on the base branch (a queue run, a push or the schedule) passed it, or when two later
 //! runs ran its file in its tier with no failure and no result of that name: the fix renamed,
-//! deleted or skipped it, so no run can ever pass it (2026-12-30: #7767 renamed the test it fixed,
+//! deleted or skipped it, so no run can ever pass it (2026-12-30: a fix renamed the test it fixed,
 //! and the old name held every PR). Two, as for a red: one run may have cut the test short. A red
 //! whose file the fix deleted or renamed clears on one later run of its tier that ran no file of that
 //! name, once git shows the base deleted or renamed it since the red's base sha (`Gone`): with no

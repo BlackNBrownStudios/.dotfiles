@@ -536,18 +536,9 @@ fn record_pick(ctx: &Ctx, id: &str, row: &str) {
     if row.contains(':') {
         rec.put("row", json::text(row));
     }
-    if let Err(e) = append(&ctx.picks, &rec.to_json()) {
+    if let Err(e) = agent_core::files::append(&ctx.picks, format!("{}\n", rec.to_json())) {
         say(&format!("{}: {e}", ctx.picks.display()));
     }
-}
-
-fn append(f: &Path, line: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut fh = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(f)?;
-    writeln!(fh, "{line}")
 }
 
 /// One coverage row at a time: the first uncovered project's, which stays first, and so its row's
