@@ -268,7 +268,7 @@ fn a_new_game_row_from_a_session_waits_for_the_next_window_of_a_focus_parent() {
     ok(&h.run(&["projects", "--commit", "demo"]));
     let mut c = h.cmd(&["ptask", "game", "add", "fix(ui): a later game bug #low"]);
     as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
-    ok(&c.output().unwrap());
+    ok(&fleet_base::output(&mut c).unwrap());
     let sheet = fs::read_to_string(game.join("README.md")).unwrap();
     let row = sheet
         .lines()

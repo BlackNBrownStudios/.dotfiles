@@ -47,14 +47,12 @@ fn idle_min(idle: &str) -> Result<i64, i32> {
     })
 }
 
-/// The directory the pass pane starts in: FLEET_SHEPHERD_CWD, else the dotfiles checkout.
+/// The directory the pass pane starts in: the dotfiles checkout.
 fn pass_cwd() -> PathBuf {
-    env_set("FLEET_SHEPHERD_CWD")
-        .or_else(|| env_set("DOTFILES"))
-        .map_or_else(
-            || agent_core::session::home().join(".dotfiles"),
-            PathBuf::from,
-        )
+    env_set("DOTFILES").map_or_else(
+        || agent_core::session::home().join(".dotfiles"),
+        PathBuf::from,
+    )
 }
 
 impl Ctx {

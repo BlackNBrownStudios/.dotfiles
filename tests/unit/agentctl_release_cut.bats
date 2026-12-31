@@ -229,6 +229,23 @@ board() {
   assert [ ! -e "$F/dispatched" ]
 }
 
+@test "a project registry that is absent or not valid JSON stalls the pass on that cause and cuts nothing, never failing each project as unmapped (ar-11373)" {
+  board 2026-11-20T21:59 g-1:done
+  # NEGATIVE CONTROL: with the registry readable, the same board cuts.
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert [ -e "$F/dispatched" ]
+  rm -f "$F/dispatched"
+  for bad in truncated absent; do
+    if [ "$bad" = truncated ]; then printf '{"paths": {' > "$F/map.json"; else rm -f "$F/map.json"; fi
+    RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+    assert_failure
+    assert_output --partial "release-cut: the project registry $F/map.json is absent or not valid JSON; nothing done"
+    refute_output --partial 'no GitHub origin'
+    assert [ ! -e "$F/dispatched" ]
+  done
+}
+
 @test "a board whose windows lack closed_uncommitted (a notes binary older than it) fails the pass and cuts nothing, never reading it as 0 (ar-8891)" {
   board 2026-11-20T21:59
   jq -c '.windows[] |= del(.closed_uncommitted)' "$F/board.json" > "$F/board.old" && mv "$F/board.old" "$F/board.json"

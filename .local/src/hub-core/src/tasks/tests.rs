@@ -1,4 +1,6 @@
 use super::*;
+use crate::session_actions::Runner;
+use crate::table::Val;
 
 #[test]
 fn a_row_offers_the_actions_its_owner_and_state_take() {

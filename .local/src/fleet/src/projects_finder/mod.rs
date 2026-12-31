@@ -69,6 +69,7 @@ pub fn cli(args: &[String]) -> i32 {
                 None => 1,
             },
             "--key" => {
+                // set-by: fzf, for each bound command (FZF_INPUT_STATE, FZF_PROMPT, FZF_QUERY)
                 let typing = fleet_base::var("FZF_INPUT_STATE") == "enabled";
                 let drafts = fleet_base::var("FZF_PROMPT").starts_with("all");
                 let query = !fleet_base::var("FZF_QUERY").is_empty();
@@ -107,13 +108,11 @@ fn need_all(cmds: &[&str]) -> Result<(), i32> {
     }
 }
 
-/// The ladder, least to most real: PROJECTS_STAGES, else notes-cli's one definition.
+/// The ladder, least to most real: notes-cli's one definition.
 fn stages() -> String {
-    crate::env_set("PROJECTS_STAGES").unwrap_or_else(|| {
-        let mut cmd = Command::new("notes");
-        cmd.args(["projects", "--stages"]).stderr(Stdio::null());
-        fleet_base::code_and_out(&mut cmd).1.trim().to_string()
-    })
+    let mut cmd = Command::new("notes");
+    cmd.args(["projects", "--stages"]).stderr(Stdio::null());
+    fleet_base::code_and_out(&mut cmd).1.trim().to_string()
 }
 
 fn stdout_or_empty(args: &[&str]) -> String {

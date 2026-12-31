@@ -143,7 +143,7 @@ pub fn prkeys(item: &Value) -> Vec<String> {
     out
 }
 
-/// The lowercase `owner/repo#N` a PR entry of an outcome row names: the last two parts of its
+/// The lowercase `owner/repo#N` a row with `repo` and `number` names (an outcome row's PR entry, a CI row): the last two parts of its
 /// repo (a Forgejo repo also carries its host) and its number.
 pub fn itemkey(pr: &Value) -> String {
     let repo = match pr.at("repo") {
@@ -306,6 +306,14 @@ mod tests {
             (r#"{"pr":12,"prs":"o/r#"}"#, vec![]),
             (r#"{}"#, vec![]),
             (r#"{"pr":"codeberg.org/o/r#3"}"#, vec!["o/r#3"]),
+            (r#"{"pr":"o/r/pulls/9, #5, 12"}"#, vec!["o/r#9"]),
+            (r#"{"pr":"no/slash#"}"#, vec![]),
+            (r#"{"pr":7,"prs":null}"#, vec![]),
+            (r#"{"pr":"o/r#1#2"}"#, vec!["o/r#1"]),
+            (
+                r#"{"pr":"o/r#1","prs":"https://x/O/R/pull/2 junk"}"#,
+                vec!["o/r#1", "o/r#2"],
+            ),
         ] {
             assert_eq!(prkeys(&v(item)), want, "{item}");
         }
@@ -320,6 +328,16 @@ mod tests {
         );
         assert_eq!(itemkey(&v(r#"{"repo":"R"}"#)), "r#null");
         assert_eq!(itemkey(&v(r#"{"number":3}"#)), "#3");
+        assert_eq!(itemkey(&v(r#"{"repo":"re","number":"5"}"#)), "re#5");
+    }
+
+    #[test]
+    fn canon_maps_a_moved_repo_to_its_new_slug() {
+        let mv = v(r#"{"old/r":"New/R"}"#);
+        assert_eq!(canon("old/r#5", &mv), "new/r#5");
+        assert_eq!(canon("o/r#5", &mv), "o/r#5");
+        assert_eq!(canon("Old/R#5", &mv), "new/r#5");
+        assert_eq!(canon("old/r#5", &Value::Null), "old/r#5");
     }
 
     #[test]

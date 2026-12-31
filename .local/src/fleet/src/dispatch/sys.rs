@@ -96,7 +96,7 @@ impl EndPaths {
             run_types: run_types(),
             claude_projects: or_home("DISPATCH_CLAUDE_PROJECTS", ".claude*/projects"),
             codex_sessions: or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"),
-            codex_jq: or_home("DISPATCH_CODEX_ROLLOUT_JQ", ".local/lib/codex-rollout.jq"),
+            codex_jq: under_home(".local/lib/codex-rollout.jq"),
             oc_db: or_home("DISPATCH_OPENCODE_DB", ".local/share/opencode/opencode.db"),
             oc_jq: or_home(
                 "DISPATCH_OPENCODE_SESSION_JQ",
