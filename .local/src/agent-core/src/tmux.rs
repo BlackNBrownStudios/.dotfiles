@@ -65,9 +65,9 @@ fn footer_format() -> String {
     .concat()
 }
 
-/// mechanism: the footer's place in Claude Code's layout. measured: at most 3 lines above the last
+/// The footer's place in Claude Code's layout. measured: at most 3 lines above the last
 /// one in all 119 panes showing it, 2026-12-31.
-const FOOTER_ROWS: u32 = 5;
+const FOOTER_ROWS: u32 = 5; // mechanism: Claude Code's own layout
 
 fn footer_mode(marks: &str) -> Option<Mode> {
     match marks {
