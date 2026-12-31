@@ -1,0 +1,16 @@
+[Unit]
+Description=Type the close into each session whose close verdict is now (fleet-shepherd close)
+
+[Service]
+Type=oneshot
+# A singleton: only the machine holding the fleet lease runs it, any other skips (fleet-lease).
+ExecCondition=%h/.local/bin/fleet-lease fleet-shepherd-close
+# fleet-state.service starts it after each tick without waiting, over the document that tick just wrote,
+# so a finished session whose item went back to the queue closes within a minute and not at the shepherd's
+# next 15-minute check, while fleet-dispatch holds that item on it (ar-12664). It stands down when a run or
+# a check holds the run lock: that one closes at its own check. Its sessions' close, not the tick's timeout.
+ExecStart=%h/.local/bin/fleet-shepherd close
+# Its lines went to null under fleet-state.service; faults still reach the journal.
+StandardOutput=null
+StandardError=journal
+TimeoutStartSec=300

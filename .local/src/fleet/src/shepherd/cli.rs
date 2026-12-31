@@ -7,7 +7,7 @@ use super::{check, due, ghost, infra, ledger, pass, routes, say, stats, Ctx};
 
 /// The help `fleet-shepherd --help` prints.
 const HELP: &str = include_str!("usage.txt");
-const VERBS: &str = "run|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs";
+const VERBS: &str = "run|check|close|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs";
 
 pub fn main(args: &[String]) -> i32 {
     let verb = args.first().map_or("", String::as_str);
@@ -31,6 +31,7 @@ pub fn main(args: &[String]) -> i32 {
     match verb {
         "run" => pass::run_locked(&ctx, true),
         "check" => pass::run_locked(&ctx, false),
+        "close" => pass::close_locked(&ctx),
         "route" => routes::route_op(&ctx, words.first().map_or("", String::as_str)),
         "due" => due::due(&ctx),
         "holds" => ledger::holds(&ctx),

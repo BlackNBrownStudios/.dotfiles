@@ -173,6 +173,11 @@ fn close_early(ctx: &Ctx) {
         );
         return;
     }
+    close_samples(ctx);
+}
+
+/// The closing samples over the document as it stands, each only for the lease holder.
+fn close_samples(ctx: &Ctx) {
     let samples: [fn(&Ctx) -> i32; 3] = [
         budget::pr_park_sample,
         close::close_sample,
@@ -183,6 +188,44 @@ fn close_early(ctx: &Ctx) {
             sample(ctx);
         }
     }
+}
+
+/// The run lock's file, opened (and its ledger made) for a try or a wait.
+fn open_lock(ctx: &Ctx) -> Result<(File, std::path::PathBuf), i32> {
+    if ledger::mkdir_ledger(ctx).is_err() {
+        return Err(ledger::die(&format!(
+            "cannot create {}",
+            ctx.ledger.display()
+        )));
+    }
+    let path = ctx.ledger.join(".run.lock");
+    match File::options().create(true).append(true).open(&path) {
+        Ok(f) => Ok((f, path)),
+        Err(e) => Err(ledger::die(&format!("cannot open {}: {e}", path.display()))),
+    }
+}
+
+/// `close`: the closing samples over the document as it stands, for the fleet-state tick that has
+/// just written it (fleet-shepherd-close.service). A pass or check holding the run lock closes at
+/// its own check, so this one stands down rather than wait; the lock keeps a second closer off the
+/// same claims. Why: a requeued item's finished session held it until the next 15-minute check,
+/// then the start came under it (ar-12664).
+pub fn close_locked(ctx: &Ctx) -> i32 {
+    let (f, path) = match open_lock(ctx) {
+        Ok(l) => l,
+        Err(rc) => return rc,
+    };
+    match f.try_lock() {
+        Ok(()) => close_samples(ctx),
+        Err(TryLockError::WouldBlock) => println!(
+            "{}: a run or a check holds the run lock: it closes what is closable",
+            ctx.name
+        ),
+        Err(TryLockError::Error(e)) => {
+            return ledger::die(&format!("cannot lock {}: {e}", path.display()))
+        }
+    }
+    0
 }
 
 /// `run` or `check`, one at a time. Two runs (the timer and a hand run) would each read the same
@@ -199,13 +242,9 @@ pub fn run_locked(ctx: &Ctx, run: bool) -> i32 {
     if run && ctx.server.is_empty() {
         return ledger::die(&format!("no world declares session {}", ctx.session));
     }
-    if ledger::mkdir_ledger(ctx).is_err() {
-        return ledger::die(&format!("cannot create {}", ctx.ledger.display()));
-    }
-    let path = ctx.ledger.join(".run.lock");
-    let f = match File::options().create(true).append(true).open(&path) {
-        Ok(f) => f,
-        Err(e) => return ledger::die(&format!("cannot open {}: {e}", path.display())),
+    let (f, path) = match open_lock(ctx) {
+        Ok(l) => l,
+        Err(rc) => return rc,
     };
     let held = match f.try_lock() {
         Ok(()) => Some(f),
