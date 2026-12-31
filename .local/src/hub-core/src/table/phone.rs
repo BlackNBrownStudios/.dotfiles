@@ -90,6 +90,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         .chain(fleet_tables())
         .chain(release_lists::phone_tables())
         .chain(crate::project_lists::phone_tables())
+        .chain(crate::infra::page::phone_tables())
         .chain(cost_tables())
         .collect()
 }
@@ -135,8 +136,6 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::agent_lanes::Lane>(),
         crate::scorecard::BOTTLENECKS,
         crate::scorecard::QUEUE,
-        crate::infra::page::MACHINES,
-        crate::infra::page::TAKEN,
         crate::changes::CHANGES,
         phone_table::<crate::jobs::Job>(),
         phone_table::<crate::actions::Action>(),

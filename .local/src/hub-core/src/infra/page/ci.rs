@@ -34,6 +34,11 @@ pub const TAKEN: PhoneTable = PhoneTable {
     status: "",
 };
 
+/// The section's phone layouts; table::phone_tables lists them with every other table's.
+pub fn phone_tables() -> [PhoneTable; 2] {
+    [MACHINES, TAKEN]
+}
+
 /// The runners fold's key: the web keeps its state under it, the terminal opens it with `e`.
 pub const PODS: &str = "ci-pods";
 
