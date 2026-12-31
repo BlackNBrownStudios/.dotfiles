@@ -322,7 +322,7 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
     if split("account") {
         cols.push_str("Account | ");
     }
-    let scorecard = if models::scorecard_split(by) {
+    let scorecard = if models::scorecard::split(by) {
         o.push_str(&format!("{}\n\n", models_text::scorecard_note()));
         " | Ends | Tokens per item | Errors per item | Tested"
     } else {

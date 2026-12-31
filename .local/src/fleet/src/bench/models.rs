@@ -18,6 +18,7 @@ use agent_core::transcript::model_alias as alias;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+pub mod scorecard;
 mod subagents;
 use subagents::subagent_pairs;
 pub use subagents::{subagent_runs, subagents_since};
@@ -732,16 +733,8 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         .filter(|x| cancelled(x) && x.v.at("end_reason").as_str() == Some("returned"))
         .copied()
         .collect();
-    let irole: HashMap<String, &str> = every
-        .iter()
-        .filter(|x| x.v.at("slug").truthy())
-        .filter_map(|x| Some((x.v.at("slug").text(), x.key.role.as_deref()?)))
-        .collect();
-    let iacct: HashMap<String, &str> = every
-        .iter()
-        .filter(|x| x.v.at("slug").truthy())
-        .filter_map(|x| Some((x.v.at("slug").text(), x.key.account.as_deref()?)))
-        .collect();
+    let irole = slug_map(&every, |k| k.role.as_deref());
+    let iacct = slug_map(&every, |k| k.account.as_deref());
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, &iacct, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
@@ -763,6 +756,18 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         ("escape_days".into(), i.escape_days.clone()),
         ("models".into(), Value::Arr(models?)),
     ]))
+}
+
+/// Each item's slug to the `--by` cut `cell` reads off its key, for the items that have one.
+fn slug_map<'a>(
+    every: &'a [It],
+    cell: impl Fn(&'a Pair) -> Option<&'a str>,
+) -> HashMap<String, &'a str> {
+    every
+        .iter()
+        .filter(|x| x.v.at("slug").truthy())
+        .filter_map(|x| Some((x.v.at("slug").text(), cell(&x.key)?)))
+        .collect()
 }
 
 struct Cells<'a, 'b> {
@@ -798,7 +803,7 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     )?);
     o.extend(ci_fields(ctx, &li));
     o.extend(points_fields(ctx, h, &li));
-    o.extend(session_fields(ctx, h, &it));
+    o.extend(scorecard::session_fields(ctx, h, &it));
     escape_fields(&mut o, ctx, p, c);
     shape_fields(&mut o, ctx, p);
     Ok(Value::Obj(o))
@@ -1038,64 +1043,6 @@ fn points_fields(ctx: &Ctx, h: &str, li: &[&It]) -> Obj {
     ]
 }
 
-/// Why the pair's done items ended (`end_reason`, each by count; a clean close has none), and what
-/// their own sessions' outcome rows record: tokens, hard errors (API errors, denials, tool errors) and
-/// test runs, each per item over the items with a row that records it (n).
-fn session_fields(ctx: &Ctx, h: &str, it: &[&It]) -> Obj {
-    let mut ends: BTreeMap<String, usize> = BTreeMap::new();
-    for e in it.iter().filter_map(|x| x.v.at("end_reason").as_str()) {
-        if !e.is_empty() {
-            *ends.entry(e.to_string()).or_insert(0) += 1;
-        }
-    }
-    let (mut tokens, mut tokens_n, mut errors, mut errors_n, mut tested, mut tested_n) =
-        (0.0, 0, 0.0, 0, 0, 0);
-    for x in it {
-        let rows: Vec<&Value> = ctx.own(h, &x.sids).iter().map(|s| ctx.orow(s)).collect();
-        let sum = |f: &dyn Fn(&Value) -> Option<f64>| {
-            rows.iter()
-                .filter_map(|r| f(r))
-                .fold(None, |a: Option<f64>, b| Some(a.unwrap_or(0.0) + b))
-        };
-        if let Some(t) = sum(&|r| r.at("tokens_total").as_f64()) {
-            tokens += t;
-            tokens_n += 1;
-        }
-        let hard = |r: &Value| match r.at("hard_errors") {
-            Value::Obj(kv) => Some(kv.iter().filter_map(|(_, n)| n.as_f64()).sum::<f64>()),
-            _ => None,
-        };
-        if let Some(e) = sum(&hard) {
-            errors += e;
-            errors_n += 1;
-        }
-        if let Some(t) = sum(&|r| r.at("test_runs").as_f64()) {
-            tested_n += 1;
-            tested += usize::from(t > 0.0);
-        }
-    }
-    let per = |x: f64, n: usize, places: i32| {
-        if n > 0 {
-            cut(x / nf(n), places)
-        } else {
-            Value::Null
-        }
-    };
-    vec![
-        (
-            "ends".into(),
-            Value::Obj(ends.into_iter().map(|(k, n)| (k, count(n))).collect()),
-        ),
-        ("tokens_per_item".into(), per(tokens, tokens_n, 0)),
-        ("tokens_n".into(), count(tokens_n)),
-        ("errors_per_item".into(), per(errors, errors_n, 2)),
-        ("errors_n".into(), count(errors_n)),
-        ("tested_share".into(), ratio(nf(tested), nf(tested_n))),
-        ("tested_n".into(), count(tested_n)),
-        ("tested_ci".into(), wilson(nf(tested), nf(tested_n))),
-    ]
-}
-
 /// The escape cells: landed items of the pair that were reverted or named-fixed.
 fn escape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair, c: &Cells) {
     let esc: Vec<(bool, bool)> = c
@@ -1199,12 +1146,6 @@ fn sorted(
 /// The cuts `--by` takes, in the one order their cells take.
 pub const DIMS: [&str; 5] = ["class", "role", "lane", "harness", "account"];
 
-/// Whether a split by `by` is the per-harness scorecard: harness or account adds the Ends, Tokens,
-/// Errors and Tested cells, which read the sessions' outcome rows.
-pub fn scorecard_split(by: &str) -> bool {
-    by.split(',').any(|d| d == "harness" || d == "account")
-}
-
 /// models_section's rows, one a line: `by` (a comma list) adds the [`DIMS`] cells in that order;
 /// role adds Runs, and class drops it and Redo, which are counted with no class.
 pub fn table(j: &Value, by: &str) -> Result<String, String> {
@@ -1220,7 +1161,12 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
         },
     )?;
     for r in rows {
-        out += &table_row(r, &bys);
+        let mut line = table_row(r, &bys);
+        if scorecard::split(by) {
+            line.pop();
+            line += &scorecard::cells(r);
+        }
+        out += &line;
     }
     Ok(out)
 }
@@ -1276,37 +1222,7 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         dash(r.at("points")),
         dash(r.at("points_per_pr")),
     );
-    if scorecard_split(&bys.join(",")) {
-        out.pop();
-        out += &format!(
-            " {} | {} | {} | {} |\n",
-            ends_cell(r.at("ends")),
-            n_cell(r.at("tokens_per_item"), r.at("tokens_n")),
-            n_cell(r.at("errors_per_item"), r.at("errors_n")),
-            ci_cell(r.at("tested_share"), r.at("tested_ci"), r.at("tested_n")),
-        );
-    }
     out
-}
-
-/// The Ends cell: each end_reason and its count, `-` for none.
-fn ends_cell(ends: &Value) -> String {
-    match ends {
-        Value::Obj(kv) if !kv.is_empty() => kv
-            .iter()
-            .map(|(k, n)| format!("{k} {}", n.text()))
-            .collect::<Vec<_>>()
-            .join(", "),
-        _ => "-".into(),
-    }
-}
-
-/// A mean and the n it is over, as `0.5 (n 4)`; `-` for none.
-fn n_cell(v: &Value, n: &Value) -> String {
-    match v {
-        Value::Null => "-".into(),
-        v => format!("{} (n {})", v.text(), n.text()),
-    }
 }
 
 #[cfg(test)]
@@ -1536,5 +1452,6 @@ mod tests {
         assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:2"]);
     }
 
+    mod harness_split;
     mod outcomes;
 }
