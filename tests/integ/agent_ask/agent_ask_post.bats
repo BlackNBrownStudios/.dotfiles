@@ -124,6 +124,26 @@ load 'common'
   done
 }
 
+@test "post: an ask to wake a host that is offline by design is refused; another host's is not" {
+  sandbox_runner_on ask-judge
+  export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
+  printf '%s\n' 'all:' '  hosts:' '    roamer:' '      offline_by_design: it sleeps' '    pi:' '      a: b' \
+    > "$BATS_TEST_TMPDIR/inventory.yml"
+  export AGENT_ASK_INVENTORY="$BATS_TEST_TMPDIR/inventory.yml"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run --separate-stderr "$AGENT_ASK" post --project demo --context 'both missed the apply: pi and roamer' 'Can you wake the laptop?'
+  assert_failure 2
+  assert_output ''
+  [[ "$stderr" == *'no ask filed: roamer is offline by design'* ]]
+  run cat "$(the_ask)"
+  assert_line 'status: cancelled'
+  assert_line --regexp '^closed_reason: refused at post: roamer is offline by design'
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a host with no mark is not refused for sleeping
+  run --separate-stderr "$AGENT_ASK" post --project demo 'Can you power on the pi?'
+  [[ "$stderr" != *'offline by design'* ]]
+}
+
 @test "post: a credential for a service we run is refused with its admin path; an outside account is asked" {
   sandbox_runner_on ask-judge
   # The capability gate after this check has its own test below.
