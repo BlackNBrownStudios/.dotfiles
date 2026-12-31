@@ -30,8 +30,8 @@ use self::runtime::*;
 
 /// What the session preflight injects of an anchor, and of its key facts, in bytes: past it the
 /// preflight overflows Claude Code's ~10 KB hook-output cap and reaches the model as a preview.
-const ANCHOR_MAX: usize = 6144; // mechanism: the hook-output cap less the rest of the preflight
-const FACTS_MAX: usize = 2048; // mechanism: the key-facts share of ANCHOR_MAX
+const ANCHOR_MAX: usize = 6144; // limit(size): the hook-output cap less the rest of the preflight
+const FACTS_MAX: usize = 2048; // limit(size): the key-facts share of ANCHOR_MAX
 /// The ~/.agent stores filed per project, whose keys must be registered projects.
 const KINDS: [&str; 8] = [
     "anchors", "plans", "lessons", "sessions", "asks", "outcomes", "dreams", "evals",
