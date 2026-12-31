@@ -1,8 +1,10 @@
 //! A public PR that deletes a command, a file or a function that a doc in either dotfiles repo still names is red
 //! until the doc stops naming it (ar-12484). Why: #7368 deleted canary_top_up while private QUEUE.md still named it,
 //! and a session read such stale text as fact (2026-12-30). A name is a `.local/bin` command the landing deletes
-//! (`calls::changed`), the path of a file it deletes (or that file's own name, when no file left in either tree has
-//! it), or a Rust, Python or shell function whose definition it removes. A name counts at a pair only when neither tree
+//! (`calls::changed`), the path of a file it deletes (and its tail from its tool's directory, or its own name when that
+//! name is the tool's own coinage, each when no file left in either tree has it), or a Rust, Python or shell function
+//! whose definition it removes. A shared name (`run.sh`, `mod.rs`) is no file name: docs name other repos' run.sh too,
+//! and one blocked #7554 for deleting `skill-drift/lib/run.sh` (ar-12879). A name counts at a pair only when neither tree
 //! still has it: no `.local/bin` entry, no file at the path, the word in no file but a doc. A doc is a tracked `.md`
 //! file outside fixtures and builds, less `CHANGELOG.md`, which records history; it names a name in a code span or a
 //! fenced block, where docs put code. Prose is not read, so a doc that describes deleted code in words passes.
@@ -149,8 +151,7 @@ pub(super) fn public(pr: &str, new: &[String]) -> Gate {
     die(format!("overlay: #{pr} deletes what a public doc still names: {}; drop or update each mention in this PR, then re-run", own.join("; ")))
 }
 
-/// Of PATHS, each that neither tree has, and its file name, when that is [`distinct`] and no file left in either tree
-/// has it.
+/// Of PATHS, each that neither tree has, with the other names [`names_of`] gives it.
 // gate: none
 fn lost_files(public: &Path, private: &Path, paths: &[String]) -> Gate<Vec<String>> {
     let lost: Vec<&String> = paths
@@ -164,27 +165,41 @@ fn lost_files(public: &Path, private: &Path, paths: &[String]) -> Gate<Vec<Strin
     if lost.is_empty() {
         return Ok(Vec::new());
     }
-    let mut left = BTreeSet::new();
+    let mut left = String::new();
     for tree in [public, private] {
         let at = tree.display().to_string();
         // gate: none
         let files = git(&["-C", &at, "ls-files"])
             .or_else(|e| fail("overlay", format!("listing the files of {at}: {e}")))?;
-        left.extend(
-            files
-                .lines()
-                .map(|f| f.rsplit('/').next().unwrap_or(f).to_string()),
-        );
+        left.push_str(&files);
+        left.push('\n');
     }
-    let mut out = Vec::new();
-    for p in lost {
-        out.push(p.clone());
-        let file = p.rsplit('/').next().unwrap_or(p);
-        if distinct(file) && !left.contains(file) {
-            out.push(file.to_string());
+    let left: Vec<&str> = left.lines().filter(|f| !f.is_empty()).collect();
+    Ok(lost.into_iter().flat_map(|p| names_of(p, &left)).collect())
+}
+
+/// The names a doc writes for the deleted file PATH: the path, its tail from its tool's directory (the nearest
+/// [`distinct`] one: `skill-drift/lib/run.sh`), and its file name when the stem is the tool's own coinage
+/// (`canary_return.py`, never `run.sh` or `mod.rs`, which other tools and other repos also have). A tail or a file name
+/// counts only when no file in LEFT, the files both trees still have, ends in it.
+fn names_of(path: &str, left: &[&str]) -> Vec<String> {
+    let taken = |tail: &str| {
+        left.iter()
+            .any(|f| *f == tail || f.ends_with(&format!("/{tail}")))
+    };
+    let mut out = vec![path.to_string()];
+    let parts: Vec<&str> = path.split('/').collect();
+    let file = parts[parts.len() - 1];
+    if let Some(i) = parts[..parts.len() - 1].iter().rposition(|d| distinct(d)) {
+        let tail = parts[i..].join("/");
+        if tail != path && !taken(&tail) {
+            out.push(tail);
         }
     }
-    Ok(out)
+    if distinct(file.split('.').next().unwrap_or("")) && !taken(file) {
+        out.push(file.to_string());
+    }
+    out
 }
 
 /// Of FNS, each that is a whole word of no tracked file but a doc in either tree.
@@ -296,6 +311,56 @@ mod tests {
         assert!(!distinct("config"));
         assert!(distinct("agentctl-inbox-triage"));
         assert!(distinct("canary_return.py"));
+    }
+
+    #[test]
+    fn a_shared_file_name_is_read_by_its_path_and_a_coined_one_by_its_name() {
+        // ar-12879: #7554 deleted skill-drift/lib/run.sh, and docs naming another repo's run.sh blocked it.
+        let left = [
+            ".local/src/fleet/src/main.rs",
+            ".claude/skills/x/lib/run.sh",
+        ];
+        let names: BTreeSet<String> = names_of(".local/src/skill-drift/lib/run.sh", &left)
+            .into_iter()
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ".local/src/skill-drift/lib/run.sh",
+                "skill-drift/lib/run.sh"
+            ]
+            .map(str::to_string)
+            .into()
+        );
+        let other = "Run `scripts/run.sh` in the playground, or `run.sh --headless`.\n";
+        assert_eq!(mentions(other, &names), vec![]);
+        let own =
+            "See `~/.dotfiles/.local/src/skill-drift/lib/run.sh`.\n`skill-drift/lib/run.sh` too.\n";
+        assert_eq!(
+            mentions(own, &names)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect::<BTreeSet<_>>(),
+            [1, 2].into()
+        );
+        assert_eq!(
+            names_of(".local/src/x/canary_return.py", &left),
+            vec![".local/src/x/canary_return.py", "canary_return.py"]
+        );
+        assert_eq!(
+            names_of(
+                ".local/src/x/lib/canary_return.py",
+                &[".config/y/canary_return.py"]
+            ),
+            vec![".local/src/x/lib/canary_return.py"]
+        );
+        assert_eq!(
+            names_of(
+                ".local/src/skill-drift/lib/run.sh",
+                &[".claude/skills/skill-drift/lib/run.sh"]
+            ),
+            vec![".local/src/skill-drift/lib/run.sh"]
+        );
     }
 
     #[test]
