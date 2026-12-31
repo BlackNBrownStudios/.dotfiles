@@ -459,15 +459,8 @@ fn open_bucket(f: &Facts) -> String {
     if let Some(v) = wait.strip_prefix("failed ") {
         return validate_failed_bucket(pr, v, item, dirty, in_pr);
     }
-    // Only the human's yes lands it, so a nudge to merge it is noise (agent-23, PR #7086, ar-12226).
-    if let Some(id) = wait.strip_prefix("ask ") {
-        let ci = if f.ci() == "PASS" { "green" } else { "open" };
-        return format!(
-            "NEEDS PR #{pr} {ci}, not merged: its protected file waits on pending ask {id}"
-        );
-    }
-    if wait != "-" {
-        return format!("WORKING PR #{pr} waiting on {wait}");
+    if let Some(b) = wait_bucket(pr, wait, f.ci()) {
+        return b;
     }
     if pr_left(item, pr, f.ci(), dirty, in_pr, f.job()) {
         let s = item.strip_prefix("moved:").unwrap_or(item);
@@ -490,6 +483,21 @@ fn open_bucket(f: &Facts) -> String {
         "NONE" => format!("STALLED PR #{pr} open, no checks, not merged"),
         _ => format!("STALLED PR #{pr} green, not merged"),
     }
+}
+
+/// The bucket of an open PR's landing wait (pr_wait), or None when it waits on nothing.
+fn wait_bucket(pr: &str, wait: &str, ci: &str) -> Option<String> {
+    if wait == "-" {
+        return None;
+    }
+    // Only the human's yes lands it, so a nudge to merge it is noise (agent-23, PR #7086, ar-12226).
+    Some(match wait.strip_prefix("ask ") {
+        Some(id) => {
+            let ci = if ci == "PASS" { "green" } else { "open" };
+            format!("NEEDS PR #{pr} {ci}, not merged: its protected file waits on pending ask {id}")
+        }
+        None => format!("WORKING PR #{pr} waiting on {wait}"),
+    })
 }
 
 /// An open draft PR whose CI is green or unknown: a draft is not for merging, so it is no
