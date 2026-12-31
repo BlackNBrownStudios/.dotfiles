@@ -694,6 +694,19 @@ rule_built_copy() {
   fi
 }
 
+# RULE 23: a doc names no repo file that is gone. tests/lint-doc-paths.py reads the code spans of every tracked
+# Markdown file but CHANGELOG.md that start with .local/, .config/, ./ or ../ and fails one whose path is neither
+# tracked nor ignored (the private overlay's files and build output stay unread). Its --self-test is the negative
+# control: a planted gone path must fail and a live, ignored or pattern span pass (ar-12779).
+rule_doc_paths() {
+  if ! tests/lint-doc-paths.py --self-test; then
+    echo "house-rules: FAILED - the doc-path check's controls (tests/lint-doc-paths.py is broken)" >&2
+    rc=1
+  elif ! tests/lint-doc-paths.py; then
+    rc=1
+  fi
+}
+
 # RULE 20: Rust test code holds no temp dir guard of its own: an `impl Drop for` in a test whose drop removes a dir or
 # file is a copy of agent_core::scratch::Scratch (fleet-base's test_util re-exports it), which every crate's tests use
 # (P9 of ar-12361 folded about twenty copies). The match is tests/lint-test-copy.awk's `scratch` rule; a guard that owns more than a
@@ -768,7 +781,7 @@ rule_git_fixture() {
   fi
 }
 
-# RULE 23: Rust test code writes a fake program through agent_core::exec_stub::write_exec (fleet-base's `fixtures`
+# RULE 24: Rust test code writes a fake program through agent_core::exec_stub::write_exec (fleet-base's `fixtures`
 # turns it on for fleet), never by setting an exec mode itself: a stub written by hand races another test's fork into
 # ETXTBSY (seen on #6257), which write_exec waits out (P36 of ar-12361 folded about twenty copies). It reads every
 # crate. The match is tests/lint-test-copy.awk's `exec` rule; the planted stub is the control, and the same mode in
@@ -778,10 +791,10 @@ rule_exec_stub() {
   es_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/exec_stub.rs' | xargs -0 -r awk -v rule=exec -f tests/lint-test-copy.awk)
   es_rc=$?
   if ! grep -q . <<<"$(awk -v rule=exec -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    fn stub(p: &Path) {\n        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();\n    }\n}')"; then
-    echo "house-rules: FAILED - the exec-stub match missed its planted stub (tests/lint.sh rule 23 is broken)" >&2
+    echo "house-rules: FAILED - the exec-stub match missed its planted stub (tests/lint.sh rule 24 is broken)" >&2
     rc=1
   elif grep -q . <<<"$(awk -v rule=exec -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nfn install(p: &Path) {\n    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();\n}')"; then
-    echo "house-rules: FAILED - the exec-stub match took a planted production mode (tests/lint.sh rule 23 is broken)" >&2
+    echo "house-rules: FAILED - the exec-stub match took a planted production mode (tests/lint.sh rule 24 is broken)" >&2
     rc=1
   elif [ "$es_rc" -ne 0 ]; then
     echo "house-rules: FAILED - the exec-stub scan did not run cleanly (status $es_rc)" >&2
@@ -789,7 +802,7 @@ rule_exec_stub() {
   elif [ -n "$es_hits" ]; then
     echo "house-rules: FAILED - a Rust test writes a fake program by hand:" >&2
     printf '%s\n' "$es_hits" | sed 's/^/  /' >&2
-    echo "  Use agent_core::exec_stub::write_exec. See tests/lint.sh rule 23." >&2
+    echo "  Use agent_core::exec_stub::write_exec. See tests/lint.sh rule 24." >&2
     rc=1
   else
     echo "house-rules: every Rust test writes its fake programs with agent_core::exec_stub::write_exec"
@@ -802,7 +815,7 @@ py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
 rules dispatch-dir redirect-order fork-loop built-copy linux-ffi scratch-copy git-fixture exec-stub
-py_rules dead-code port-ratchet old-names layers helpers
+py_rules dead-code port-ratchet old-names layers doc-paths helpers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

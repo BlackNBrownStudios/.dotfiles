@@ -435,7 +435,7 @@ fn open_job_counts_the_shared_ci_waiter_as_a_gate_under_the_shipped_conf() {
 
 #[test]
 fn open_job_reads_what_a_session_written_wrapper_runs() {
-    // agent-11, 2026-11-05: `bash Logs/gate-land.sh` ran scripts/test/suite.sh on the pool and read as a plain job.
+    // A wrapper script (`bash Logs/gate-land.sh`) that runs scripts/test/suite.sh on the pool reads as a gate, not a plain job.
     let conf = include_str!("../../../../../../.config/agent-panel/time-use.conf");
     let dir = std::env::temp_dir().join(format!("agent-core-wrapper-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir); // a failed run leaves it behind
@@ -607,7 +607,7 @@ fn the_shipped_time_use_conf_names_a_gate_and_a_test_and_reads_every_line() {
             .map(|(w, _)| *w)
     };
     assert!(kind("scripts/test/suite.sh --classes Foo") == Some(Wait::Gate));
-    // The playground's whole-nightly runner, a phase's proof run (2026-11-12 agent-6 read STALLED on it).
+    // The playground's whole-nightly runner, a phase's proof run.
     assert!(kind("agentctl-playground-night --only test > night.log 2>&1") == Some(Wait::Test));
     assert!(kind("gh pr checks 12 --watch") == Some(Wait::Gate));
     assert!(kind("timeout -k 60 10800 bash Logs/land3.sh 2>&1 | tail -25") == Some(Wait::Gate));

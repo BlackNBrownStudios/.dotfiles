@@ -1,6 +1,6 @@
 //! The one way a test writes a fake program: [`write_exec`]. A crate's tests reach it through
 //! agent-core's `fixtures` feature; fleet's through fleet-base's `fixtures`, which takes `exec_stub`
-//! alone. tests/lint.sh rule 23 fails Rust test code that sets an exec mode itself.
+//! alone. tests/lint.sh rule 24 fails Rust test code that sets an exec mode itself.
 
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;

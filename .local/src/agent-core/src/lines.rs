@@ -55,14 +55,14 @@ pub fn clip(text: &str, max: usize) -> String {
 /// An intake line's words without any `#tag`, case, spacing and punctuation folded, so the outbox
 /// line, the inbox line it moved to and the line the sweep filed are one subject. Triage tags a
 /// line as it moves it (`#of/<epic>`, a priority), so a key that kept the tags left every such
-/// outbox line open for good: 482 of them on 2026-11-25, against about 8 waiting (ar-4388). A tag
+/// outbox line open for good: 482 of them on 2026-11-25, against about 8 waiting. A tag
 /// is cut where it starts, mid-word too, and ends at the first character no tag holds, because
 /// the record writes `tag#v0.5.6` where the sheet has `tag #v0.5.5/#v0.5.6`, and a tag put before
 /// a `)` reads `both #c1123);` where the line said `both);`. Not `md::tag_span`: its tags stop at
 /// the `:` of a `#p:<project>` tag, which this cut must take whole. A marker comment
 /// (`<!-- cause:... -->`, closed by its `-->`) is cut whole the same way: intake stamps
 /// a fleet-bench line's cause marker as it moves the line to the Inbox, so a key that kept its
-/// words left each such outbox line open for good and churn counted it filed twice (ar-10349).
+/// words left each such outbox line open for good and churn counted it filed twice.
 pub fn fold_line(text: &str) -> String {
     let mut words = String::new();
     let bare = without_comments(text);

@@ -505,7 +505,7 @@ pub(super) fn fix_human_escalated(stamp: &str, owner: &str, head: &str) -> (Stri
 }
 
 /// stall_try_back: gives back, once per head (`queue_stall_given: <head>`), the land try that only waited
-/// out the merge queue (`queue_stall: <head>`, agent-land's queue-stall-stamp), now that the PR is out of
+/// out the merge queue (`queue_stall: <head>`, agent-land's queue stall stamp), now that the PR is out of
 /// it: a stall is the queue's red (ar-9179). The stamp clears with or without a try to give, so it never
 /// pays for a later try that failed for a reason of its own.
 fn stall_try_back(it: &Value, head: &str, tries: &mut i64, clear: &mut Vec<String>) {

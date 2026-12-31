@@ -1,7 +1,7 @@
 # A test helper written again in Rust test code, `-v rule=` naming which: `scratch`, an `impl Drop for` whose drop
 # removes a dir or file (the one guard is agent_core::scratch::Scratch, tests/lint.sh rule 20); `git`, a raw
 # `Command::new("git")` (the one throwaway repo builder is agent_core::git_fixture, rule 22); `exec`, an exec mode
-# set by hand, `from_mode(0o7..)` (the one fake program writer is agent_core::exec_stub::write_exec, rule 23). Test code is a file
+# set by hand, `from_mode(0o7..)` (the one fake program writer is agent_core::exec_stub::write_exec, rule 24). Test code is a file
 # under tests/, a *_tests.rs, tests.rs or test_*.rs, or the body after `#[cfg(test)]` opens a `mod x {` (a
 # `#[cfg(test)] mod x;` line or a test-only fn does not make the rest of the file a test).
 FNR == 1 { t = (FILENAME ~ /(^|\/)(tests\/|[a-z_0-9]*_tests\.rs$|tests\.rs$|test_[a-z_0-9]*\.rs$)/); look = 0; pend = 0 }

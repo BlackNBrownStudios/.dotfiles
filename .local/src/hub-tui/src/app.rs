@@ -142,7 +142,7 @@ impl Tab {
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. Tasks and
+    /// off: agent-web keeps it, and `hub --tab daily` still opens it. Tasks and
     /// Scorecard are left off too (`hub_core::layout::OFF_BAR`).
     pub const SHOWN: [Tab; 13] = [
         Tab::Overview,
@@ -1157,7 +1157,7 @@ pub fn is_queue_file(dir: &Path, p: &Path) -> bool {
 /// agentctl's job dirs, where each run writes its `run` marker. Each is watched flat, never the
 /// tree: a job keeps its own files below its dir (an opencode lane its whole sandbox, temp dirs
 /// and all), and a recursive watch took one inotify watch per dir in it, 196k on razer, until
-/// systemd could not watch a path unit (ar-8903).
+/// systemd could not watch a path unit.
 pub fn job_dirs(agentctl: &Path) -> Vec<PathBuf> {
     agent_core::paths::subdirs(agentctl)
 }

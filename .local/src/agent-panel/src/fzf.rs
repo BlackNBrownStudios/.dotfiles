@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn every_bind_flag_is_followed_by_its_spec() {
-        // A removed bind that left its `--bind` behind made fzf read the next flag as the spec.
+        // A removed bind must not leave its `--bind` behind, or fzf reads the next flag as the spec.
         let a = args("/bin/ap", "/tmp/m.map", None, None, &[]);
         for (i, x) in a.iter().enumerate() {
             if x == "--bind" {
@@ -311,7 +311,7 @@ mod tests {
             ),
             "{a:?}"
         );
-        // The bar is gone: the keys live on the help page.
+        // No header bar: the keys live on the help page.
         assert!(!a.iter().any(|x| x.starts_with("--header")), "{a:?}");
         // Negative control: each grab key is bound once, so no older up/down bind shadows it.
         assert_eq!(a.iter().filter(|x| x.starts_with("up:")).count(), 1);

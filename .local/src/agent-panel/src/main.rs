@@ -1,9 +1,8 @@
-//! agent-panel — cross-platform tmux chooser for Claude/AI agents.
+//! agent-panel - cross-platform tmux chooser for Claude/AI agents.
 //!
 //! Lists every tmux window running a Claude agent, grouped by project, with a
-//! live status glyph and an fzf preview. Replaces the old Linux-only bash
-//! `agent-chooser.sh` + `agent-preview.sh`: process ancestry comes from
-//! `ps -axo pid=,ppid=` (portable to macOS/BSD + Linux) instead of `/proc`.
+//! live status glyph and an fzf preview. Process ancestry comes from
+//! `ps -axo pid=,ppid=` (portable to macOS, BSD and Linux).
 
 use std::path::PathBuf;
 
