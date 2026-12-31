@@ -543,21 +543,7 @@ mod tests {
             write(&checkout, f, "# doc\n");
         }
         let git = |args: &[&str]| {
-            // A pre-commit hook exports these; left set, they aim git at the real repo.
-            let ok = std::process::Command::new("git")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .arg("-C")
-                .arg(&checkout)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&checkout, args);
         };
         git(&["init", "-q"]);
         git(&["add", "."]);

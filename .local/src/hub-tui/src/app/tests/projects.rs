@@ -900,10 +900,10 @@ fn only_an_append_to_the_run_ledger_is_a_build_file() {
 }
 
 #[test]
-fn the_apps_page_ends_in_a_release_runs_count_and_the_strip_has_no_release_runs_tab() {
+fn the_apps_page_ends_in_a_release_runs_tile_and_the_strip_has_no_release_runs_tab() {
     let mut a = builds_app();
     let s = screen(&mut a, 120, 30);
-    assert!(s.contains("Release runs: 2 in 30d, 1 failed"), "{s}");
+    assert!(s.contains("Release runs 2 in 30d, 1 failed"), "{s}");
     assert!(
         s.contains("(hub --tab infra --q 'runs release:*')"),
         "the count links to Infra's Runs under release:*: {s}"

@@ -928,7 +928,7 @@ impl App {
                 self.open_runs(q.trim()["runs ".len()..].trim().to_string());
             }
             // `hub tab 'infra jobs source:unity result:fail'`: the jobs table under that query (the
-            // Local Unity count's list).
+            // Local Unity tile's list).
             (Tab::Infra, Some(q)) if q.trim().starts_with("jobs ") => {
                 self.open_jobs();
                 self.jv.table.clear();

@@ -40,6 +40,77 @@ pub(super) fn first_word(ans: &str) -> String {
         .collect()
 }
 
+/// Words after `drop` that name no new content: `Drop it.` and `drop, all of them` still drop.
+const DROP_FILLER: &[&str] = &[
+    "it",
+    "this",
+    "that",
+    "these",
+    "those",
+    "them",
+    "all",
+    "both",
+    "of",
+    "the",
+    "one",
+    "ones",
+    "line",
+    "lines",
+    "everything",
+    "please",
+];
+
+/// An answer that is the word drop alone, any case or punctuation (`Drop.`, `1: drop;`), or drop
+/// with filler only (`drop it`). `drop the X from Y` is new words for the line, not a drop.
+fn is_drop(ans: &str) -> bool {
+    let mut words = ans
+        .split_whitespace()
+        .map(first_word)
+        .filter(|w| !w.is_empty());
+    words.next().as_deref() == Some("drop") && words.all(|w| DROP_FILLER.contains(&w.as_str()))
+}
+
+/// What a vague ask's answer does to one of its lines.
+#[derive(Debug, PartialEq)]
+pub(super) enum Verdict {
+    Drop,
+    Reword(String),
+    Repeats,
+    NoEntry,
+}
+
+/// Each open line's verdict from the answer `ans`, for an ask of `asked` lines: `drop` alone drops
+/// every line; otherwise a line's `<n>: ` entry (with one line asked, the whole answer) is its new
+/// words, or drop.
+pub(super) fn verdicts(ans: &str, asked: usize, open: &[(usize, &str)]) -> Vec<Verdict> {
+    let mut rep: BTreeMap<usize, String> = replies(ans).into_iter().collect();
+    let whole = rep.is_empty() && is_drop(ans);
+    if !whole && asked == 1 {
+        rep.entry(1).or_insert_with(|| ans.to_string());
+    }
+    open.iter()
+        .map(|&(index, text)| {
+            let words: String = rep
+                .get(&index)
+                .map(|s| s.chars().filter(|c| !c.is_control()).collect())
+                .unwrap_or_default();
+            let mut reply = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            if reply == "reply" {
+                reply.clear(); // the option's own name, picked with no words
+            }
+            if whole || is_drop(&reply) {
+                Verdict::Drop
+            } else if reply == text {
+                Verdict::Repeats
+            } else if reply.is_empty() {
+                Verdict::NoEntry
+            } else {
+                Verdict::Reword(reply)
+            }
+        })
+        .collect()
+}
+
 /// The per-line replies in a free-text answer, (n, words) each. An entry is `<n>: <words>` (a
 /// colon and a space, so a time like 3:00 is words); entries end at the next one.
 pub(super) fn replies(ans: &str) -> Vec<(usize, String)> {
@@ -372,47 +443,36 @@ impl Pass {
         }
         let before = self.failed;
         let recs = self.vague_records(Some(id));
-        let mut rep: BTreeMap<usize, String> = replies(&ans).into_iter().collect();
-        let whole = first_word(&ans) == "drop" && rep.is_empty();
-        // One line asked: its answer is the whole text, with or without the number.
-        if !whole && recs.len() == 1 {
-            rep.entry(1).or_insert_with(|| ans.clone());
-        }
-        for r in recs.iter().filter(|r| r.open) {
+        let open: Vec<&Asked> = recs.iter().filter(|r| r.open).collect();
+        let lines: Vec<(usize, &str)> = open.iter().map(|r| (r.index, r.text.as_str())).collect();
+        for (r, v) in open.iter().zip(verdicts(&ans, recs.len(), &lines)) {
             let Some(raw) = self.vague_find(id, &r.from, &r.text) else {
                 continue;
             };
-            let words: String = rep
-                .get(&r.index)
-                .map(|s| s.chars().filter(|c| !c.is_control()).collect())
-                .unwrap_or_default();
-            let mut reply = words.split_whitespace().collect::<Vec<_>>().join(" ");
-            if reply == "reply" {
-                reply.clear(); // the option's own name, picked with no words
-            }
-            if whole || first_word(&reply) == "drop" {
-                self.drop_session(
-                    &r.from,
-                    &raw,
-                    &r.text,
-                    &format!("vague (ask {id} answered drop)"),
-                );
-            } else if reply == r.text {
-                self.left(
+            match v {
+                Verdict::Drop => {
+                    self.drop_session(
+                        &r.from,
+                        &raw,
+                        &r.text,
+                        &format!("vague (ask {id} answered drop)"),
+                    );
+                }
+                Verdict::Repeats => self.left(
                     &r.from,
                     &r.text,
                     &format!("ask {id}'s answer repeats the line"),
-                );
-            } else if !reply.is_empty() {
-                if self.vague_edit(&r.from, &raw, &r.text, &reply) {
-                    self.answered += 1;
+                ),
+                Verdict::Reword(reply) => {
+                    if self.vague_edit(&r.from, &raw, &r.text, &reply) {
+                        self.answered += 1;
+                    }
                 }
-            } else {
-                self.left(
+                Verdict::NoEntry => self.left(
                     &r.from,
                     &r.text,
                     &format!("ask {id} named no entry {} for this line", r.index),
-                );
+                ),
             }
         }
         i32::from(self.failed != before)
@@ -508,6 +568,54 @@ mod tests {
         );
         assert!(replies("drop").is_empty());
         assert_eq!(first_word("Drop, all of them"), "drop");
+    }
+
+    #[test]
+    fn only_drop_alone_drops_and_drop_the_x_from_y_rewords() {
+        let one = [(1, "fix the thing")];
+        for ans in [
+            "drop",
+            "Drop.",
+            "1: drop",
+            "1: drop;",
+            "Drop it.",
+            "drop, all of them",
+        ] {
+            assert_eq!(verdicts(ans, 1, &one), [Verdict::Drop], "{ans}");
+        }
+        let words = "drop the timer from the menu";
+        for ans in [words.to_string(), format!("1: {words}")] {
+            assert_eq!(
+                verdicts(&ans, 1, &one),
+                [Verdict::Reword(words.into())],
+                "{ans}"
+            );
+        }
+        let two = [(1, "fix the thing"), (2, "the other one")];
+        for ans in ["drop", "Drop all of them"] {
+            assert_eq!(
+                verdicts(ans, 2, &two),
+                [Verdict::Drop, Verdict::Drop],
+                "{ans}"
+            );
+        }
+        assert_eq!(
+            verdicts(&format!("1: drop; 2: {words}"), 2, &two),
+            [Verdict::Drop, Verdict::Reword(words.into())]
+        );
+        assert_eq!(
+            verdicts(&format!("1: {words}; 2: drop"), 2, &two),
+            [Verdict::Reword(words.into()), Verdict::Drop]
+        );
+        // several lines and no numbered entry: words that start with drop name no line
+        assert_eq!(
+            verdicts(words, 2, &two),
+            [Verdict::NoEntry, Verdict::NoEntry]
+        );
+        assert_eq!(
+            verdicts("1: fix the thing; 2: reply", 2, &two),
+            [Verdict::Repeats, Verdict::NoEntry]
+        );
     }
 
     #[test]

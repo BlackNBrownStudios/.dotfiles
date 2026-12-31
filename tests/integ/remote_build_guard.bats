@@ -50,7 +50,9 @@ allowed() { assert_success; assert_output ''; }
     "ssh otherhost 'ssh hp-victus cargo test'" "ssh hp-victus 'build-run cargo build; cargo test'" \
     "ssh hp-victus -- cargo test" "ssh hp-victus -p 22 cargo test" "ssh -- hp-victus cargo test" \
     "ssh hp-victus 'if cargo build; then echo ok; fi'" "ssh hp-victus 'while ! cargo test; do :; done'" \
-    "if ssh hp-victus cargo test; then echo ok; fi" "until ssh hp-victus cargo test; do :; done"; do
+    "if ssh hp-victus cargo test; then echo ok; fi" "until ssh hp-victus cargo test; do :; done" \
+    "~/.local/bin/build-run ssh hp-victus 'cd ~/x/.local/src && cargo test -q -p fleet --lib'" \
+    "build-run nice ssh hp-victus cargo test" "build-run fleet-host-run hp-victus cargo test"; do
     run at "$c"
     denied
   done
