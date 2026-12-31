@@ -211,7 +211,6 @@ on_lan() {
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
   mkdir -p "$HOME/.config/shared-hooks"
   ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   on_lan
   run "$ACCT" move agent-2 --server lab
   assert_success
@@ -227,7 +226,6 @@ on_lan() {
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
   mkdir -p "$HOME/.config/shared-hooks"
   ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   on_lan
   run "$ACCT" park agent-2 --server lab
   assert_success
