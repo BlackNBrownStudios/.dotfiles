@@ -29,6 +29,9 @@ pub struct CloseStart<'a> {
     pub t: i64,
     pub since: i64,
     pub ten: Option<i64>,
+    /// Sentinel's fix watermark (`SENTINEL_SINCE`, 0 for none): a close before it is the fixed
+    /// red's, so neither window counts it (ar-9861).
+    pub fix: i64,
     pub look: f64,
     pub room: &'a [Value],
     pub done: &'a [Value],
@@ -191,7 +194,11 @@ pub fn close_start(c: &CloseStart) -> Value {
             }
         })
         .collect();
-    let win = |days: f64| gaps.iter().filter(move |g| g.0 > t - days * 86400.0);
+    let fix = c.fix as f64;
+    let win = |days: f64| {
+        gaps.iter()
+            .filter(move |g| g.0 > (t - days * 86400.0).max(fix))
+    };
     let week: Vec<_> = win(7.0).collect();
     let tenure_short = c.ten.unwrap_or(0) as f64 > t - 28.0 * 86400.0;
     let none = "no close left a start owed";
@@ -255,6 +262,7 @@ mod tests {
                 t,
                 since: t - 28 * 86400,
                 ten: None,
+                fix: 0,
                 look: 600.0,
                 room,
                 done: &done,
@@ -307,6 +315,7 @@ mod tests {
             t,
             since: t - 28 * 86400,
             ten: None,
+            fix: 0,
             look: 600.0,
             room: &room,
             done: &done,
@@ -336,6 +345,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_close_before_the_fix_watermark_counts_in_neither_window() {
+        let room = vals(&[
+            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:05:00Z","runnable":2,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:40:00Z","runnable":0,"room":2}"#,
+        ]);
+        let done = vals(&[
+            r#"{"slug":"a","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:03:00Z"}"#,
+            r#"{"slug":"b","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:00Z"}"#,
+        ]);
+        let t = at("2026-12-19T11:00:00");
+        let read = |fix: &str| {
+            close_start(&CloseStart {
+                t,
+                since: t - 28 * 86400,
+                ten: None,
+                fix: if fix.is_empty() { 0 } else { at(fix) },
+                look: 600.0,
+                room: &room,
+                done: &done,
+                act: &[],
+                ev: &[],
+            })
+            .to_json()
+        };
+        // a fix merged at 10:03:30 leaves b alone: 10:04 to the 10:40 line that ends the room, 2160
+        assert_eq!(
+            read("2026-12-19T10:03:30"),
+            r#"{"close_to_start_p90_s":{"7d":2160,"28d":2160,"n":1,"held":0,"unserved":1}}"#
+        );
+        // NEGATIVE CONTROL: a watermark before every close counts both, as none does
+        assert_eq!(read("2026-12-19T09:30:00"), read(""));
+        assert!(read("").contains(r#""n":2"#));
+    }
+
     fn vals(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| v(l)).collect()
     }
@@ -347,6 +392,7 @@ mod tests {
             t,
             since: t - 28 * 86400,
             ten: None,
+            fix: 0,
             look: 600.0,
             room,
             done,

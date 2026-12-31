@@ -34,7 +34,7 @@ pub fn home() -> PathBuf {
 /// Load every `~/.claude/sessions/<pid>.json` into a pid-keyed map, and the pids (from the
 /// file names) whose file would not read or parse. A stale file must not break the panel, so
 /// the caller decides: one whose pid is live may be a file Claude was rewriting, and the read
-/// that skipped it is missing that session (ar-916).
+/// that skipped it is missing that session.
 pub fn load_all() -> (HashMap<u32, Session>, Vec<u32>) {
     load_dir(&sessions_dir())
 }

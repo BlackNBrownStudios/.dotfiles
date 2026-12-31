@@ -484,7 +484,7 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
             .map(|r| r.what.text()),
         Some("dream")
     );
-    // Esc shuts the row first, then clears a view, then is no longer the tab's.
+    // Esc shuts the row first, then clears a view, then is not the tab's.
     a.handle(esc());
     assert!(!a.av.open);
     a.handle(key('f'));
@@ -879,7 +879,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let (t, q) = crate::tabreq::parse("infra machines").unwrap();
     a.handle(Msg::Tab(t, q));
     assert_eq!(a.infra_inner, "machines");
-    // The old CI inner tab's words land on Runners; each new inner tab's name opens it.
+    // The `ci` words land on Runners; each new inner tab's name opens it.
     for (req, inner) in [
         ("infra ci", "runners"),
         ("ci", "runners"),
@@ -1190,7 +1190,7 @@ fn only_a_run_starting_or_ending_wakes_the_jobs_page() {
 }
 
 /// agentctl's dir and each job dir are watched flat: a job's own tree (an opencode lane's
-/// sandbox) took one inotify watch per dir in it (ar-8903). A job dir made later is watched too.
+/// sandbox) takes one inotify watch per dir in it. A job dir made later is watched too.
 #[test]
 fn the_jobs_watch_stops_at_each_job_dir() {
     use notify::event::{CreateKind, EventKind};
@@ -1324,7 +1324,7 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
 }
 
 /// Tab and Shift-Tab step every tab in layout order but Daily: from Projects, Tab opens Tasks,
-/// then Flow (the Agents root is gone); Alerts leads Ops, so Tab from Settings opens Alerts, then
+/// then Flow; Alerts leads Ops, so Tab from Settings opens Alerts, then
 /// Infra. The retired `agents` and `ops` names open the Overview, where their cards are now.
 #[test]
 fn tab_steps_the_layout_and_the_retired_roots_open_the_overview() {
@@ -1345,7 +1345,7 @@ fn tab_steps_the_layout_and_the_retired_roots_open_the_overview() {
 }
 
 /// The tab bar's clock reads the App's pinned instant, not the wall clock: a test pins it, so
-/// two renders of one screen match even when a minute turns between them (ar-10381).
+/// two renders of one screen match even when a minute turns between them.
 #[test]
 fn renders_read_the_pinned_clock() {
     let mut a = app(Tab::Home);
@@ -1371,4 +1371,56 @@ fn renders_read_the_pinned_clock() {
     let bar = later.lines().next().unwrap();
     assert!(bar.contains(&crate::fmt::clock(at(5), at(5))), "{later}");
     assert!(!bar.contains(&crate::fmt::clock(at(0), at(0))), "{later}");
+}
+
+/// Every body line of the page at 80 columns, as `hub --once` prints them uncut (rule 11).
+fn fits_80(a: &App) -> String {
+    let lines: Vec<String> = a.body(80, None).0.iter().map(crate::fit::plain).collect();
+    for t in &lines {
+        assert!(
+            unicode_width::UnicodeWidthStr::width(t.as_str()) <= 80,
+            "{t}"
+        );
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn home_body_fits_80_columns() {
+    let mut a = app(Tab::Home);
+    a.night = Some(hub_core::briefing::Night {
+        rows: vec![hub_core::briefing::NightRow {
+            area: hub_core::briefing::Area {
+                name: "Workers overnight",
+                level: hub_core::briefing::Level::Bad,
+                line: hub_core::display::Shown::note(&"a long line about the workers ".repeat(6)),
+                details: vec![],
+                link: "#sessions/runners",
+            },
+            fix: None,
+        }],
+        ..Default::default()
+    });
+    let out = fits_80(&a);
+    assert!(
+        out.contains("NEEDS YOU") && out.contains("Workers overnight"),
+        "{out}"
+    );
+}
+
+#[test]
+fn log_day_body_fits_80_columns() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = log_app(tx);
+    a.boards.as_mut().unwrap().rec = Some(serde_json::json!({
+        "date": "2026-11-03", "live": true, "gathered_at": "2026-11-03T12:26:03-0800",
+        "merged": [{"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-03T18:07:38Z", "area": "Agent runtime"}],
+        "bench": {"headline": "bench 24h: 108 sessions",
+                  "sessions": [{"target": "hub/a-very-long-session-name-for-the-dotfiles:1", "phase": "6/6",
+                                "working_h": 18.3, "waiting_h": 0.6, "prs_merged": 7, "ci_reds": 0}]},
+        "timeline": ["2026-11-03 12:06  lab/agent-10:1  stage NEEDS -> WORKING, and a long tail of words past the edge"]
+    }));
+    a.log_go("day");
+    let out = fits_80(&a);
+    assert!(out.contains("2026-11-03"), "{out}");
 }

@@ -881,6 +881,8 @@ impl App {
             std::thread::spawn(move || {
                 let stages = hub_core::stage_switch::Stages::read();
                 let _ = tx.send(Msg::Stages(Box::new(stages)));
+                let merges = hub_core::flow::merge_queue::Queues::read();
+                let _ = tx.send(Msg::Merges(merges));
                 let _ = tx.send(Msg::Pipeline(hub_core::pipeline::read()));
             });
         }
@@ -1185,13 +1187,13 @@ impl App {
         });
     }
 
-    /// Queue a fix for the first bad area not queued yet (`hometab::next_fix`), through the
+    /// Queue a fix for the first bad area not queued yet (`home_view::next_fix`), through the
     /// same `item-add` row agent-web's Queue a fix posts to.
     pub(super) fn queue_fix(&mut self) {
         let Some((name, fix)) = self
             .night
             .as_ref()
-            .and_then(|n| hometab::next_fix(n, &self.fixes))
+            .and_then(|n| hub_core::home_view::next_fix(n, &self.fixes))
             .map(|(name, fix)| (name.to_string(), fix.clone()))
         else {
             return;
@@ -1254,7 +1256,7 @@ impl App {
     }
 
     /// The card `hub tab projects <q>` would open, resolved over scratch views: the real open
-    /// waits for the queue, which orders the cards and lists the sprint windows (ar-1140).
+    /// waits for the queue, which orders the cards and lists the sprint windows.
     pub fn card_for(&self, q: &str) -> Option<(String, String)> {
         let cards = self.cards().cards;
         let (mut pv, mut tv) = (ProjView::default(), TaskView::default());

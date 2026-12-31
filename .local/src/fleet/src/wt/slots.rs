@@ -3,7 +3,7 @@
 //!
 //! A lock and a slot claim are each a symlink whose target is the holder's pid: `symlink` is atomic and
 //! carries the pid in the same step, where create-then-write leaves a window with a lock and no owner.
-//! The holder is the `wt` run (`WT_SELF_PID`, worktree.sh's `$$`), not the verb, which exits at once. A
+//! The holder is the `wt` run (`WT_SELF_PID`, the `wt` binary's own pid), not the verb, which exits at once. A
 //! lock whose pid is dead (the holder was SIGKILLed past its exit trap) is taken over.
 
 use super::{rows, state};

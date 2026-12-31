@@ -111,7 +111,7 @@ The split exists because the cross-platform CLI tools (rg, fd, fzf, lazygit, gh,
 | `.config/windows/powershell/Microsoft.PowerShell_profile.ps1` | `$PROFILE` |
 | `.config/windows/glazewm/config.yaml` | `%USERPROFILE%\.glzr\glazewm\config.yaml` |
 | `.config/windows/zebar/settings.json` | `%USERPROFILE%\.glzr\zebar\settings.json` |
-| `.config/windows/zebar/kblack-minimal/` | `%USERPROFILE%\.glzr\zebar\kblack-minimal\` |
+| none: the repo dropped the `kblack-minimal` pack (5d22668bbe), so its copy step skips | `%USERPROFILE%\.glzr\zebar\kblack-minimal\` is kept as it is on the machine |
 | `.config/windows/ahk/` | `%USERPROFILE%\.dotfiles-win\ahk\` (run at logon, elevated, by scheduled task `dotfiles-glazewm-winkey`) |
 | `.config/windows/wsl/.wslconfig` | `%USERPROFILE%\.wslconfig` |
 | `.config/nvim/` | `%LOCALAPPDATA%\nvim\` |
@@ -261,7 +261,7 @@ We anchor on `Microsoft Hyper-V Video` specifically because it is the VMBus synt
 
 - **VDI RAM**: this host was upgraded to 32 GB, so WSL runs uncapped (~50% default) with `vm.swappiness=10` + `autoMemoryReclaim=dropcache` to avoid swap thrash. On a smaller (e.g. 8 GB) VDI, add a `memory=` cap to `.wslconfig` and run Teams on your physical Mac (per Client's VDI best-practices slide) rather than doubling up inside the VDI.
 - **GlazeWM over RDP**: animations are off. If tiling still stutters, fall back to FancyZones (PowerToys).
-- **Zebar bar**: the `kblack-minimal` pack at `.config/windows/zebar/kblack-minimal/` ships a single `bar` widget (workspace pills + open-window list + HH:mm clock - no CPU/memory/network/weather). Top of every monitor (`monitorSelection.type=all`). The Windows taskbar at the bottom stays put for the system tray (Teams, OneDrive). Zebar starts and stops with GlazeWM via `startup_commands` / `shutdown_commands`; if you launch `zebar.exe` manually instead, it'll only attach to the monitor it was launched on. To restyle the bar, edit `.config/windows/zebar/kblack-minimal/index.html` and re-run `apply_configs.ps1` - the upstream `starter` pack at `~/.glzr/zebar/starter/` is left untouched (so Zebar updates can't clobber your customizations).
+- **Zebar bar**: the `kblack-minimal` pack (kept on the machine at `~/.glzr/zebar/kblack-minimal/`; the repo dropped its copy in 5d22668bbe, and both config appliers skip a pack source that is missing) is a single `bar` widget (workspace pills + open-window list + HH:mm clock - no CPU/memory/network/weather). Top of every monitor (`monitorSelection.type=all`). The Windows taskbar at the bottom stays put for the system tray (Teams, OneDrive). Zebar starts and stops with GlazeWM via `startup_commands` / `shutdown_commands`; if you launch `zebar.exe` manually instead, it'll only attach to the monitor it was launched on. To restyle the bar, edit `~/.glzr/zebar/kblack-minimal/index.html` on the machine - the upstream `starter` pack at `~/.glzr/zebar/starter/` is left untouched (so Zebar updates can't clobber your customizations).
 - **Compliance (Policy 406)**: client data stays on the VDI. Don't `wsl --export` `/home` tarballs containing client work.
 - **Weekly reboots**: the VDI re-images on a schedule. WSL persists across reboots, but if your VDI is ever wiped, re-run the bootstrap one-liner.
 - **UAC prompts**: winget's default install scope is machine-wide, which can prompt for elevation. The Client VDI image typically allows this; if it doesn't, append `--scope user` inside `Install-Pkg` in `install_packages.ps1`.

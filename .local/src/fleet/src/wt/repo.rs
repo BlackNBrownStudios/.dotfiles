@@ -317,6 +317,7 @@ fn srt_masks_read() -> Vec<String> {
     }
     if let Some(dir) = cache.parent() {
         let body = format!("{key}\n{}\n", masks.join("\n"));
+        // lossy: a cache not written is read from srt again next time.
         let _ = fs::create_dir_all(dir).and_then(|()| agent_core::files::replace(&cache, body));
     }
     masks

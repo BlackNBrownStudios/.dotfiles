@@ -2,11 +2,35 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
+
+/// A new empty directory under the temp dir, mode 0700, named `<prefix>.<pid>.<n>`.
+pub fn private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let mut d = fs::DirBuilder::new();
+    d.mode(0o700);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}.{}.{n}", std::process::id()));
+        match d.create(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            r => return r.map(|()| dir),
+        }
+    }
+}
+
+/// Seconds since `p` was written; `None` when it is not there.
+pub fn written_ago(p: &Path) -> Option<i64> {
+    let m = fs::metadata(p).ok()?.modified().ok()?;
+    let at = m
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    Some(crate::now() - at)
+}
 
 /// `text` added to the end of `path`, which is created when it is not there.
 pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
@@ -15,6 +39,19 @@ pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
         .append(true)
         .open(path)?
         .write_all(text.as_ref())
+}
+
+/// Whether the write to `path` went through; a failed one is said on stderr, the program's name,
+/// the file and the error, so a caller that carries on past it never loses the write unseen.
+/// A write whose loss is harmless skips this and says why on a `// lossy:` comment on or above it.
+pub fn report_write(path: &Path, r: std::io::Result<()>) -> bool {
+    let Err(e) = r else { return true };
+    let prog = std::env::args().next().unwrap_or_default();
+    let prog = Path::new(&prog)
+        .file_name()
+        .map_or_else(|| "fleet".into(), |n| n.to_string_lossy());
+    eprintln!("{prog}: cannot write {}: {e}", path.display());
+    false
 }
 
 /// The file's text, empty when there is no file. Any other failure, one byte that is not UTF-8
@@ -175,6 +212,21 @@ mod tests {
         let bad = read_or_empty(&f).unwrap_err();
         assert_eq!(bad.kind(), std::io::ErrorKind::InvalidData);
         assert!(read_or_empty(&dir).is_err(), "a directory is no empty file");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn report_write_answers_whether_the_write_went_through() {
+        let dir = std::env::temp_dir().join(format!("report-write-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("f");
+        assert!(report_write(&f, fs::write(&f, "a\n")));
+        let under_a_file = f.join("g");
+        assert!(!report_write(
+            &under_a_file,
+            fs::write(&under_a_file, "b\n")
+        ));
+        assert_eq!(fs::read_to_string(&f).unwrap(), "a\n");
         fs::remove_dir_all(&dir).unwrap();
     }
 

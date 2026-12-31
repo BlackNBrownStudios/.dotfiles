@@ -255,7 +255,7 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
     let Some(f) = readlink_f(&f) else { return };
     let text = fs::read(&f).unwrap_or_default();
     if text.is_empty() {
-        let _ = fs::write(&f, "{\"hasCompletedOnboarding\": true}\n");
+        agent_core::files::report_write(&f, fs::write(&f, "{\"hasCompletedOnboarding\": true}\n"));
         return;
     }
     let text = String::from_utf8(text).unwrap_or_default();
@@ -277,7 +277,7 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
         );
         return;
     };
-    let _ = agent_core::files::replace_private(&f, new.as_bytes());
+    agent_core::files::report_write(&f, agent_core::files::replace_private(&f, new.as_bytes()));
 }
 
 /// `link`: the plans store first (so the accounts below share the linked store), then per account
