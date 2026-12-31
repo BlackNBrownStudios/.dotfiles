@@ -416,7 +416,7 @@ impl Land {
         match r.rc {
             0 => {}
             CONFLICTED => {
-                let why = match super::base::paths_in(&self.base_conflicts()) {
+                let why = match crate::land::gate::ctx::paths_in(&self.base_conflicts()) {
                     paths if paths.is_empty() => last(&r),
                     paths => format!("{}; with {} it conflicts{paths}", last(&r), self.c.onto()),
                 };

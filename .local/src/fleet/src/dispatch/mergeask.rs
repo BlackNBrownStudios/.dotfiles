@@ -8,7 +8,7 @@
 //! ask-drop --why W ID             cancel that ask while it is pending (hosts.sh)
 
 use super::brief::merge_approved;
-use super::closers::item_pr_state;
+use super::closers::{item_pr_state, pr_line};
 use super::key_text;
 use super::marks::set;
 use super::op::{item, Ops};
@@ -31,6 +31,21 @@ pub(crate) const OPS: &Ops = &[
         Ok(0)
     }),
 ];
+
+/// A protected-file ask stands only while its PR can merge as asked (ar-12944: 10 of 45 asks on 2026-12-31 were on a
+/// red or conflicting PR): each pending one whose PR now reads red, in conflict, merged or closed is withdrawn as
+/// premise gone, each read by FIELDS through pr_line. A PR that cannot be read keeps its ask; agent-land asks again
+/// once the PR is green and merges clean. Run by reap-ask-held (askhome.rs).
+pub(super) fn consent_withdraw(fields: &str) {
+    let mut read = |pr: &str, project: &str| {
+        pr_line(pr, project, fields, ".")
+            .ok()
+            .filter(|l| !l.is_empty())
+    };
+    for l in crate::ask::consent::withdraw_broken(&mut read).lines() {
+        logline(&format!("protected-file ask {l}"));
+    }
+}
 
 /// The choice a merge ask offers; merge_approved reads approve alone as the go.
 const MERGE_OPTS: &str = "approve=a lander merges the PR as it stands at this head|hold=it stays parked: merge it yourself, or say what to change";

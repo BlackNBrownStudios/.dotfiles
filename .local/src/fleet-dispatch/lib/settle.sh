@@ -724,7 +724,7 @@ reap_steps() {
   reap_jobs; pass_mark "reap jobs"
   dispatch_store settle-after; pass_mark "reap settle-after"
   reap_held_rows; pass_mark "reap held-rows"
-  dispatch_store reap-ask-held --hours "$DISPATCH_ORPHAN_HOURS" </dev/null; pass_mark "reap ask-held"
+  dispatch_store reap-ask-held --hours "$DISPATCH_ORPHAN_HOURS" --fields "$PR_STATE_JSON" </dev/null; pass_mark "reap ask-held"
   local act rc=0 held out
   if act=$(active_items); then dispatch_store settle-landed --fields "$PR_STATE_JSON" <<<"$act" || :; fi
   pass_mark "reap landed"

@@ -699,6 +699,10 @@ fn a_fact_checked_both_ways_whose_private_pr_waits_on_the_humans_yes_to_a_protec
     let mut f = Fx::new("ov-both-protected");
     both_ways(&f);
     let s = script();
+    s.ok(
+        "pr-head-checks",
+        &statuses(&[("tests / uncovered (pull_request)", "SUCCESS")]),
+    );
     s.on(
         "protected-gate",
         3,
@@ -711,12 +715,15 @@ fn a_fact_checked_both_ways_whose_private_pr_waits_on_the_humans_yes_to_a_protec
         "{why}"
     );
     assert!(why.contains("ask Ab12Cd is waiting on them"), "{why}");
-    assert_eq!(s.count("pr-head-checks"), 0);
+    assert_eq!(s.count("pr-head-checks"), 1);
     assert!(f.clones_gone());
 }
 
+/// ar-12944: private 869 was asked about its protected file 50 minutes after its check went red. A red private PR is
+/// refused on its checks, and its protected files are never read, so no ask is posted for it.
 #[test]
-fn a_fact_checked_both_ways_whose_private_pr_has_a_red_check_of_its_own_is_refused_naming_it() {
+fn a_fact_checked_both_ways_whose_private_pr_has_a_red_check_of_its_own_is_refused_naming_it_and_asks_nothing(
+) {
     let mut f = Fx::new("ov-both-red");
     both_ways(&f);
     let s = script();
@@ -732,6 +739,7 @@ fn a_fact_checked_both_ways_whose_private_pr_has_a_red_check_of_its_own_is_refus
         "{why}"
     );
     assert!(!why.contains("queue doc / queue doc"), "{why}");
+    assert_eq!(s.count("protected-gate"), 0, "{:?}", s.log());
 }
 
 #[test]

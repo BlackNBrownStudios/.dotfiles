@@ -27,9 +27,11 @@ pub(super) fn ready(t: &Trees, pr: &str, ppr: &str, (head, main): (&str, &str)) 
     let host = origin_url(&t.conf.private).map_or_else(String::new, |u| url_host(&u));
     let fj = format!("{host}/{of}");
     let them = [n, of, fj.as_str(), ppr];
-    let why = match protected(t, them, head, main)? {
+    // Its checks first: the human is asked about its protected files only once it is green (ar-12944: private 869
+    // was asked 50 minutes after its check went red).
+    let why = match checks(t, them, head)? {
         Some(why) => why,
-        None => match checks(t, them, head)? {
+        None => match protected(t, them, head, main)? {
             Some(why) => why,
             None => return Ok(()),
         },

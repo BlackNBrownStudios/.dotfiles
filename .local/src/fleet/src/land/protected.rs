@@ -8,6 +8,8 @@
 //!   nothing merges: exit 3 when it is the human's turn, 1 when the gate could not run.
 
 use super::cli::NO_ANSWER;
+use super::gate::ctx::{conflicted_paths, paths_in, trial_merge};
+use super::plumb::lastline;
 use super::pr::PR_FLAGS;
 use crate::ask::consent::{self, Change, Refused};
 use fleet_base::call::{emit, Call};
@@ -42,6 +44,10 @@ fn gate(a: &Ask) -> Result<String, Refused> {
         return Ok("protected: no protected file changed".to_string());
     };
     let what = format!("#{} changes {}", a.pr, hits.join(" "));
+    if let Some(why) = conflict(".", &base, &what)? {
+        consent::withdraw(a.pr_ref, "it conflicts with its base");
+        return Err(Refused::Broken(why));
+    }
     let diff = consent::change(&range, &hits).map_err(|why| format!("{what}: {why}"))?;
     let name = first.rsplit('/').next().unwrap_or(first);
     let pr = a.pr_ref;
@@ -55,6 +61,23 @@ fn gate(a: &Ask) -> Result<String, Refused> {
         diff: &diff,
     })
     .map(|id| format!("protected: {what}, and the human approved it (ask {id})"))
+}
+
+/// The human is asked only about a head that merges clean with BASE (ar-12944): why the head in DIR conflicts with
+/// it, so the gate asks nothing and withdraws an ask left open, since no yes to it could merge; None when it merges
+/// clean. Its checks are green already: the factory runs this gate after `checks`.
+fn conflict(dir: &str, base: &str, what: &str) -> Result<Option<String>, Refused> {
+    match trial_merge(dir, "HEAD", base) {
+        (0, _, _) => Ok(None),
+        (1, out, _) => Ok(Some(format!(
+            "{what}, and it conflicts with {base}{}, so the human is not asked: merge {base} in, resolve, push and run this landing again",
+            paths_in(&conflicted_paths(&out))
+        ))),
+        (_, out, err) => Err(Refused::Broken(format!(
+            "{what}: git merge-tree HEAD {base}: {}",
+            lastline(if err.is_empty() { &out } else { &err })
+        ))),
+    }
 }
 
 /// The gate's line, printed: who approved or that none is protected (0), else why nothing merges (HUMANS_TURN when it
@@ -82,4 +105,43 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
         project: flag("--project"),
         list: flag("--list"),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::land::gate::ctx::git;
+    use fleet_base::test_util::Scratch;
+
+    #[test]
+    fn a_head_that_conflicts_with_its_base_is_named_with_its_paths_and_a_clean_one_is_not() {
+        let s = Scratch::new("protected-conflict");
+        let d = s.0.to_string_lossy().to_string();
+        let g = |args: &[&str]| {
+            let mut all = vec!["-C", &d, "-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            git(&all).unwrap()
+        };
+        let commit = |text: &str, file: &str| {
+            std::fs::write(format!("{d}/{file}"), text).unwrap();
+            g(&["add", file]);
+            g(&["commit", "-q", "-m", text]);
+        };
+        g(&["init", "-q", "-b", "main"]);
+        commit("base\n", "f");
+        g(&["checkout", "-q", "-b", "side"]);
+        commit("side\n", "f");
+        g(&["checkout", "-q", "main"]);
+        commit("main\n", "f");
+        g(&["checkout", "-q", "side"]);
+        let why = conflict(&d, "main", "#7 changes f").unwrap();
+        assert_eq!(why.as_deref(), Some("#7 changes f, and it conflicts with main in f, so the human is not asked: merge main in, resolve, push and run this landing again"));
+        // NEGATIVE CONTROL: the same head against a base it merges clean with asks on.
+        g(&["branch", "-q", "clean", "main~1"]);
+        assert_eq!(conflict(&d, "clean", "#7 changes f").unwrap(), None);
+        assert!(matches!(
+            conflict(&d, "no-such-base", "#7 changes f"),
+            Err(Refused::Broken(_))
+        ));
+    }
 }
