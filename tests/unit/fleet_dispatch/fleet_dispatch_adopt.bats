@@ -77,12 +77,14 @@ gh_head() {
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
   # --lines reads the same diff with each file's count of lines added and deleted (fleet-dispatch's file locks)
+  . "$REPO_ROOT/.local/lib/forge-pr.sh"
   run so_gh_pr_files --lines o/game 23 "$SANDBOX/repos/game"
   assert_success
   assert_output "$(printf '0\t.github/workflows/ci.yml')"
 }
 
 @test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
+  . "$REPO_ROOT/.local/lib/forge-pr.sh"
   git -c init.defaultBranch=main init -q "$SANDBOX/empty"
   stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
     "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;

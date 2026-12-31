@@ -106,3 +106,48 @@ item_state() { if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2"; else agent
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
 with_roster() { "$@"; }
 dispatch_event() { (SPLIT_BIN=$REPO_ROOT/.local/bin; . "$REPO_ROOT/.local/lib/chain-event.sh"; chain_event dispatch "$@" --by fleet-dispatch); }
+# The pass's store ops a case drives one at a time, each over the frame the deleted entry built for it: the gates, a
+# middle field, the idle pools (walk.rs, rowstate.rs, approved.rs, fill.rs, promote.rs read it).
+load_pool_idle() { [ -n "${POOL_IDLE_LOADED:-}" ] || { POOL_IDLE_LOADED=1; POOL_IDLE=$(PROM_TIMEOUT=5 dispatch_store idle-repos "$DISPATCH_CLASSES") || POOL_IDLE=''; }; }
+runnable() { dispatch_store pass-queue --want kept ${1:+--sizes 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"; }
+next_items() { runnable "$@"; }
+queued_items() { next_items --sizes; }
+walk_store() { load_gates; (walk_env; printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$2" "${POOL_IDLE:-}" | dispatch_store walk --mode "$1" ${3:+--judging "$3"}); }
+row_state_read() {
+  load_gates
+  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG; walk_env
+   printf '%s\x1d\x1d' "${GATES_OUT:-}" | dispatch_store "$@")
+}
+row_state_write() { row_state_read row-state-write -- "$@"; }
+routed_record() { row_state_read routed-record; }
+picks_store() { load_gates; (walk_env; export TRIAGE_ROUTES; printf '%s\x1d\x1d%s\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" "${2:-}" | dispatch_store "$1"); }
+take_approved_rows() { picks_store take-approved; }
+# fill_op <op> [flags] -- fill.rs's op, its state file read back into FILLED, FILL_HELD, FLOOR_SHORT, FILL_DRAINED,
+# FRESH_BOARD, JUDGE_RC and JUDGE_WHY as the next op of the pass reads them.
+fill_op() {
+  local op=$1 st rc ran filled held short drained jrc why fresh moved; shift
+  load_gates; load_pool_idle
+  st=$(mktemp "$SANDBOX/fill.XXXXXX")
+  (walk_env; export TRIAGE_ROUTES; [ -z "${ACTIVE_SNAP+x}" ] || export ACTIVE_SNAP
+   printf '%s\x1d\x1d%s\x1d' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store "$op" --state "$st" --dry "${DRY:-0}" \
+     --fresh "${FRESH_BOARD:-}" --judge-rc "${JUDGE_RC:-}" ${JUDGE_NOWAIT:+--nowait 1} --pull-secs "$WORKER_PULL_SECS" --wake-file "${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}" \
+     --rounds "${DISPATCH_PROMOTE_ROUNDS:-3}" --scratch "${SCRATCH:-}" "$@"); rc=$?
+  IFS=$'\x1f' read -r ran filled held short drained jrc why fresh moved <"$st" || :
+  rm -f "$st"
+  if [ "$ran" = 1 ]; then FILLED=$filled FILL_HELD=$held FLOOR_SHORT=$short FILL_DRAINED=$drained; fi
+  [ -z "$fresh" ] || FRESH_BOARD=$fresh
+  [ -z "$jrc" ] || JUDGE_RC=$jrc
+  [ -z "$why" ] || JUDGE_WHY=$why
+  return "$rc"
+}
+fill_day() { fill_op fill-day; }
+promote_ready() { fill_op promote-ready --drained "${FILL_DRAINED:-}" --started "${STARTED:-}"; }
+# promote <row json> <tags> [task] [repeat] [mode] -- promote.rs's promote-row; PROMOTED and EPIC_TOOK from its first line.
+promote() {
+  local out
+  out=$(walk_env; dispatch_store promote-row --tags "$2" ${3:+--task "$3"} ${4:+--repeat 1} ${5:+--mode "$5"} \
+    ${START_NOW:+--now 1} ${PROMOTE_RESTART:+--restart 1} ${PROMOTE_HAND:+--hand 1} ${PROMOTE_TYPE:+--type "$PROMOTE_TYPE"} \
+    ${GATE_CLEAR:+--clear "$GATE_CLEAR"} <<<"${GATES_LOADED:+${GATES_OUT:+$GATES_OUT$'\x1d'}}$1") || return
+  IFS=$ROW_US read -r PROMOTED EPIC_TOOK <<<"${out%%$'\n'*}"
+  [[ $out != *$'\n'* ]] || printf '%s\n' "${out#*$'\n'}"
+}
