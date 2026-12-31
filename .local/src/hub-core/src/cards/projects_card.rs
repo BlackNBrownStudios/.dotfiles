@@ -70,12 +70,16 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 
 /// The board's one count on the card: the total as its headline, then each group the bar's chip
 /// draws, Stuck only when there are any. A board not read is `?`, and groups dispatch could not
-/// sort are left out, never 0.
+/// sort are left out, never 0; either way a warn row says why.
 fn with_board(mut c: Card, board: Option<&BoardCount>) -> Card {
     c.big = Shown::note(&board.map_or("?".into(), |b| b.open.to_string()));
     c.unit = "not started".into();
     let Some(s) = board.and_then(|b| b.sorted.as_ref()) else {
-        return c;
+        let why = match board {
+            None => "board not read",
+            Some(b) => b.why.as_deref().unwrap_or("groups not sorted"),
+        };
+        return c.first([row(why, "", Level::Warn, None)]);
     };
     c = c
         .part("Next", s.next, Level::Ok)

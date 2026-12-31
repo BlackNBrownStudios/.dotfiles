@@ -17,6 +17,12 @@ fn board_of(next: usize, stuck: usize) -> agent_core::board_count::BoardCount {
     }
 }
 
+/// The card's first row: what an unread count says for itself.
+fn why(c: &Card) -> (&str, Level) {
+    let r = &c.lists[0].rows[0];
+    (r.text.full(), r.level)
+}
+
 #[test]
 fn projects_headline_and_groups_are_the_bars_board_count() {
     let of = |board| {
@@ -57,12 +63,15 @@ fn projects_headline_and_groups_are_the_bars_board_count() {
     // Groups dispatch could not sort: the total still shows, at warn, and no group reads 0.
     let mut unsorted = board_of(3, 0);
     unsorted.sorted = None;
+    unsorted.why = Some("dispatch's record is 2h old".into());
     let c = of(Some(unsorted));
     assert_eq!((c.big.full(), c.level), ("14", Level::Warn));
     assert_eq!(parts(&c), own(&[("Lab projects", "2")]));
+    assert_eq!(why(&c), ("dispatch's record is 2h old", Level::Warn));
     // A board not read is unknown, never 0.
     let c = of(None);
     assert_eq!((c.big.full(), c.level), ("?", Level::Warn));
+    assert_eq!(why(&c), ("board not read", Level::Warn));
 }
 
 #[test]
