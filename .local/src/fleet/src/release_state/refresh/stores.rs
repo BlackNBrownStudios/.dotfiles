@@ -1,7 +1,8 @@
-//! The read-only store credentials refresh probes with, read once from rbw before any probe, and
-//! the signed tokens the store APIs take: store-auth.sh's rules (that file stays the home of the
-//! bash readers'). A credential or token only ever reaches curl and openssl on stdin: never argv,
-//! never a file on disk. Formats: docs/operations/release-state.md, "Store credentials".
+//! The read-only store credentials, read from rbw, and the signed tokens the store APIs take: refresh
+//! probes with them, and `release-state creds` hands them to the bash store tools (store-sales,
+//! store-reviews, sentry-issues) on stdout. A credential or token only ever reaches curl and
+//! openssl on stdin and a caller on a pipe: never argv, never a file on disk. Formats:
+//! docs/operations/release-state.md, "Store credentials".
 
 use crate::release_state::tags;
 use fleet_base::json::{self, Value};
@@ -53,18 +54,83 @@ pub fn load(kinds: &BTreeSet<String>) -> Creds {
         return c;
     }
     if has("play") {
-        c.play = google_token(RBW_PLAY, PLAY_SCOPE);
+        c.play = google_token(RBW_PLAY, PLAY_SCOPE).map(|(t, _)| t);
     }
     if has("testflight") {
-        c.asc = asc_jwt(RBW_ASC);
+        c.asc = asc_jwt(RBW_ASC).map(|(t, _)| t);
     }
     if has("steam") {
-        c.steam = match rbw_read(RBW_STEAM).1 {
-            k if k.is_empty() => Err(format!("no rbw entry {RBW_STEAM}")),
-            k => Ok(k),
-        };
+        c.steam = key(RBW_STEAM);
     }
     c
+}
+
+/// One credential `creds` was asked for: its output key and how to read it.
+enum Want<'a> {
+    Play(&'a str, &'a str),
+    Asc(&'a str),
+    Key(&'a str),
+}
+
+/// `creds [--app] [play <entry> <scope>] [asc <entry>] [key <entry>]`: one JSON object, per store
+/// named `{token, entry}` (play, asc: the token and the entry without its private key) or `{value}`
+/// (key: the entry's bare text), else `{why}`. With `--app`, play and asc take no entry: the
+/// read-only app keys refresh probes with, Play at the androidpublisher scope. rbw is checked
+/// unlocked first and never unlocked here; a locked vault is every store's why.
+pub(in crate::release_state) fn creds(args: &[String]) -> i32 {
+    let die = |m: String| crate::release_state::verbs::die(&format!("creds: {m}"));
+    let app = args.first().is_some_and(|a| a == "--app");
+    let mut rest = &args[usize::from(app)..];
+    let mut want = Vec::new();
+    while let Some((kind, tail)) = rest.split_first() {
+        let (w, tail) = match (kind.as_str(), tail, app) {
+            ("play", t, true) => (Want::Play(RBW_PLAY, PLAY_SCOPE), t),
+            ("asc", t, true) => (Want::Asc(RBW_ASC), t),
+            ("play", [e, s, t @ ..], false) => (Want::Play(e, s), t),
+            ("asc", [e, t @ ..], false) => (Want::Asc(e), t),
+            ("key", [e, t @ ..], _) => (Want::Key(e), t),
+            _ => return die(format!("bad arguments at '{kind}'")),
+        };
+        want.push(w);
+        rest = tail;
+    }
+    if want.is_empty() {
+        return die("name at least one of play, asc, key".into());
+    }
+    let ready = rbw_ready();
+    let mut out = Value::obj(vec![]);
+    for w in want {
+        let token = |r: Result<(String, Value), String>| {
+            r.map(|(t, e)| Value::obj(vec![("token", Value::Str(t)), ("entry", e)]))
+        };
+        let (name, got) = match w {
+            Want::Play(e, s) => (
+                "play",
+                ready.clone().and_then(|_| token(google_token(e, s))),
+            ),
+            Want::Asc(e) => ("asc", ready.clone().and_then(|_| token(asc_jwt(e)))),
+            Want::Key(e) => (
+                "key",
+                ready
+                    .clone()
+                    .and_then(|_| key(e).map(|k| Value::obj(vec![("value", Value::Str(k))]))),
+            ),
+        };
+        out.put(
+            name,
+            got.unwrap_or_else(|why| Value::obj(vec![("why", Value::Str(why))])),
+        );
+    }
+    fleet_base::call::emit(out.to_json());
+    0
+}
+
+/// A bare key entry's text, or why there is none.
+fn key(name: &str) -> Result<String, String> {
+    match rbw_read(name).1 {
+        k if k.is_empty() => Err(format!("no rbw entry {name}")),
+        k => Ok(k),
+    }
 }
 
 fn rbw_ready() -> Result<(), String> {
@@ -100,9 +166,9 @@ fn entry(name: &str) -> Result<Value, String> {
     }
 }
 
-/// A Play access token from a service-account entry.
-fn google_token(name: &str, scope: &str) -> Result<String, String> {
-    let raw = entry(name)?;
+/// A Play access token from a service-account entry, and the entry without its private key.
+fn google_token(name: &str, scope: &str) -> Result<(String, Value), String> {
+    let mut raw = entry(name)?;
     let (email, pem) = (
         secret_field(&raw, "client_email"),
         secret_field(&raw, "private_key"),
@@ -131,12 +197,14 @@ fn google_token(name: &str, scope: &str) -> Result<String, String> {
     if token.is_empty() {
         return Err("google token answer has no token".into());
     }
-    Ok(token)
+    raw.remove("private_key");
+    Ok((token, raw))
 }
 
-/// An App Store Connect JWT from a {key_id, issuer_id, p8} entry, p8 the base64 of the PEM.
-fn asc_jwt(name: &str) -> Result<String, String> {
-    let raw = entry(name)?;
+/// An App Store Connect JWT from a {key_id, issuer_id, p8} entry, p8 the base64 of the PEM, and
+/// the entry without its p8.
+fn asc_jwt(name: &str) -> Result<(String, Value), String> {
+    let mut raw = entry(name)?;
     let (kid, iss) = (
         secret_field(&raw, "key_id"),
         secret_field(&raw, "issuer_id"),
@@ -159,8 +227,10 @@ fn asc_jwt(name: &str) -> Result<String, String> {
         ("exp", Value::Num((now + ASC_TTL) as f64)),
         ("aud", json::text("appstoreconnect-v1")),
     ]);
-    jwt(true, &header.to_json(), &claims.to_json(), &pem)
-        .ok_or_else(|| format!("cannot sign with rbw entry {name}"))
+    let token = jwt(true, &header.to_json(), &claims.to_json(), &pem)
+        .ok_or_else(|| format!("cannot sign with rbw entry {name}"))?;
+    raw.remove("p8");
+    Ok((token, raw))
 }
 
 /// A signed JWT (ES256 when `ec`, else RS256), None when openssl cannot sign with `pem`.

@@ -794,7 +794,7 @@ reap_once() {
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
     # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
     # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting
-    # for its batch review) keeps its replay: settle_item would close it.
+    # on its review) keeps its replay: settle_item would close it.
     elif [ "$live" = 1 ] || { [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(reap_item "$slug" | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; }; then gone=1
     elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1

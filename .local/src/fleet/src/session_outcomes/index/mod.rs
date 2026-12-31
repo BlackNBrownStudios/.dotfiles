@@ -10,8 +10,6 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 mod tests;
 
-/// The judge whose run type's items a trainee ran.
-const TRAINEE_JUDGE: &str = "trainee-review";
 /// A session's item can close days before it ends, and a re-observation (final, rework) comes weeks
 /// after, so the queue is read from this long before the oldest due session's last update.
 const BACK_SECS: f64 = 7.0 * 86_400.0; // mechanism: a week's slack on the read, never a cut of a row
@@ -50,16 +48,13 @@ pub(super) fn items(since: &str) -> Result<Vec<Value>, String> {
 
 fn read_queue(since: &str) -> Result<Value, String> {
     let types = RunTypes::load(&crate::dispatch::sys::run_types())?;
-    let mode = types
-        .by_judge(TRAINEE_JUDGE)
-        .ok_or_else(|| format!("{} names no run type {TRAINEE_JUDGE} judges", types.file()))?;
     let items = items(since)?;
     let maybe = items.iter().filter(|i| second_to_last(i).is_some());
     let maybe = Value::Arr(maybe.cloned().collect());
     let trainee: HashSet<String> = if maybe.items().is_empty() {
         HashSet::new()
     } else {
-        let at = types.mode_indices(mode, &maybe)?;
+        let at = types.mode_indices("trainee", &maybe)?;
         at.items()
             .iter()
             .filter_map(|n| maybe.items().get(n.f() as usize))

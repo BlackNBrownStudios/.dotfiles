@@ -1,6 +1,6 @@
 //! What the ladder reads and says with no program of its own: the line a headless run's replay shows, a direct run's PR body, the provider holds and a harness's
 //! lane-sandbox run dir. The verbs run-result and provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
-//! (provider_hold_scan) stays bash in lib/trainee.sh.
+//! (provider_hold_scan) stays bash.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
@@ -13,31 +13,7 @@ use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
-/// The run-result line of a review hand-off's patch: its files and its added and removed lines,
-/// counting no header line of a file's diff (`---`/`+++`) until its first hunk.
-pub fn patch_line(patch: &[u8]) -> String {
-    let (mut files, mut added, mut removed, mut head) = (0usize, 0, 0, false);
-    for l in patch.split(|b| *b == b'\n') {
-        if l.starts_with(b"diff --git ") {
-            files += 1;
-            head = true;
-        } else if l.starts_with(b"@@") {
-            head = false;
-        } else if head {
-            continue;
-        } else if l.starts_with(b"+") {
-            added += 1;
-        } else if l.starts_with(b"-") {
-            removed += 1;
-        }
-    }
-    format!(
-        "patch written, {}, +{added} -{removed}",
-        agent_core::fmt::counted(files, "file")
-    )
-}
-
-/// The run-result line of a run that left no patch: its item's PR and state, else its note on one
+/// The run-result line of a run: its item's PR and state, else its note on one
 /// line (117 characters and `...` past 120), else its state and status. No item is said so.
 pub fn item_line(it: &Value) -> String {
     let set = |k: &str| {
@@ -248,8 +224,8 @@ fn readable(path: &str) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-/// `fleet-dispatch run-result <slug>`: a headless run's replay line, from its trainee patch when
-/// that has any bytes, else from its queue item (none: "no queue item").
+/// `fleet-dispatch run-result <slug>`: a headless run's replay line, from its queue item (none:
+/// "no queue item").
 pub fn run_result_verb(args: &[String]) -> i32 {
     let slug = args.first().map_or("", String::as_str);
     let slug_ok = slug
@@ -258,11 +234,6 @@ pub fn run_result_verb(args: &[String]) -> i32 {
     if slug.is_empty() || !slug_ok {
         say(TOOL, "run-result: no slug");
         return 2;
-    }
-    let patch = format!("{}/{slug}.patch", sys::trainee_dir());
-    // `[ -s ]`: a patch with any bytes is the run's answer, and its item is not read
-    if let Some(p) = readable(&patch).filter(|p| !p.is_empty()) {
-        return text_out(&patch_line(&p));
     }
     text_out(&item_line(&sys::show(slug).unwrap_or(Value::Null)))
 }
@@ -417,14 +388,6 @@ mod tests {
         assert_eq!(harness_run_dir(&map, "go"), Some("/x/go/run".into()));
         // NEGATIVE CONTROL: no config_dir, no run dir
         assert_eq!(harness_run_dir(&map, "nodir"), None);
-    }
-
-    #[test]
-    fn patch_line_counts_files_and_hunk_lines_not_headers() {
-        let p = b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b\n+c\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n+d\n";
-        assert_eq!(patch_line(p), "patch written, 2 files, +3 -1");
-        let one = b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
-        assert_eq!(patch_line(one), "patch written, 1 file, +1 -1");
     }
 
     #[test]

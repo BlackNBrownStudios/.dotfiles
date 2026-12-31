@@ -618,15 +618,8 @@ mod tests {
 
     #[test]
     fn a_store_host_read_tells_a_broken_map_from_one_naming_none() {
-        struct Dir(std::path::PathBuf);
-        impl Drop for Dir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let dir = Dir(std::env::temp_dir().join(format!("store-host-{}", std::process::id())));
+        let dir = crate::scratch::Scratch::new("store-host");
         let root = &dir.0;
-        std::fs::create_dir_all(root).unwrap();
         let map = root.join("map.json");
         std::fs::write(&map, r#"{"forges":{"forgejo":"store.example"}}"#).unwrap();
         assert_eq!(store_host_read(&map).as_deref(), Some("store.example"));

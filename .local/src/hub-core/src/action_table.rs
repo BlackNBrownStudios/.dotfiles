@@ -344,6 +344,7 @@ fn runner_verb(verb: &str, a: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
 fn agentctl_kind(n: &str, ctx: &Ctx) -> Result<String, String> {
     match (ctx.kind)(n) {
         None => Err(format!("no runner {n}")),
+        Some(k) if k.is_empty() => Err(format!("{n}'s conf names no KIND, so agentctl refuses it")),
         Some(k) if k == "call" => Err(format!(
             "{n} runs when called; agentctl does not start or stop it"
         )),
