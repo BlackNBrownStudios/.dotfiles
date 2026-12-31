@@ -25,7 +25,7 @@ PATTERN = set(" *<>{}$[]?|%=")
 SKIP = ("CHANGELOG.md", "tests/vendor/")
 
 
-def git(root, *args, stdin=None):
+def run_git(root, *args, stdin=None):
     r = subprocess.run(["git", "-C", root, *args], input=stdin, capture_output=True, text=True)
     if r.returncode not in (0, 1):
         sys.exit(f"lint-doc-paths: git {' '.join(args)} failed: {r.stderr.strip()}")
@@ -49,8 +49,8 @@ def named_paths(doc, text):
                 yield n, path
 
 
-def gone(root):
-    files = [f for f in git(root, "ls-files", "-z").split("\0") if f]
+def gone_paths(root):
+    files = [f for f in run_git(root, "ls-files", "-z").split("\0") if f]
     live = set(files)
     for f in files:
         while "/" in f:
@@ -69,11 +69,11 @@ def gone(root):
         return []
     # A directory pattern (`target/`) matches only with the slash, so each path is asked both ways.
     asked = "".join(f"{p}\n{p}/\n" for _, _, p in hits)
-    ignored = {p.rstrip("/") for p in git(root, "check-ignore", "--no-index", "--stdin", stdin=asked).split("\n") if p}
+    ignored = {p.rstrip("/") for p in run_git(root, "check-ignore", "--no-index", "--stdin", stdin=asked).split("\n") if p}
     return [h for h in hits if h[2] not in ignored]
 
 
-def self_test():
+def planted_check():
     with tempfile.TemporaryDirectory() as root:
         def put(rel, text):
             os.makedirs(os.path.dirname(os.path.join(root, rel)) or root, exist_ok=True)
@@ -91,7 +91,7 @@ def self_test():
         put("CHANGELOG.md", "Removed `.local/src/tool/older.sh`.\n")
         subprocess.run(["git", "init", "-q", root], check=True)
         subprocess.run(["git", "-C", root, "add", "-A"], check=True)
-        got = sorted(f"{d}:{n}: {p}" for d, n, p in gone(root))
+        got = sorted(f"{d}:{n}: {p}" for d, n, p in gone_paths(root))
     want = [".local/src/tool/README.md:4: .local/src/tool/old.sh", ".local/src/tool/README.md:5: .local/src/other/x.rs"]
     if got != want:
         print(f"lint-doc-paths: self-test failed: want {want}, got {got}", file=sys.stderr)
@@ -101,9 +101,9 @@ def self_test():
 
 def main():
     if sys.argv[1:] == ["--self-test"]:
-        return self_test()
-    root = git(".", "rev-parse", "--show-toplevel").strip()
-    hits = gone(root)
+        return planted_check()
+    root = run_git(".", "rev-parse", "--show-toplevel").strip()
+    hits = gone_paths(root)
     if not hits:
         return 0
     print("doc-paths: FAILED - a doc names a repo file that is gone:", file=sys.stderr)
