@@ -1,5 +1,5 @@
 //! Views the human asked to keep as they are: Log Day's numbers per project per hour, and its
-//! list of days (`h`).
+//! list of days (`h`). #7610 replaced both with bar charts on an assumption (2026-12-30).
 
 use super::*;
 use chrono::TimeZone;
