@@ -14,8 +14,8 @@ pub fn strip(cards: &[Card]) -> Vec<Part> {
     [
         ("health", None),
         ("providers", None),
-        ("needs", None),
         ("flow", Some("Inbox")),
+        ("needs", None),
         ("projects", None),
         ("flow", Some("Up next")),
         ("flow", Some("Running")),

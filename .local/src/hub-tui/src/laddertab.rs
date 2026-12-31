@@ -86,17 +86,31 @@ const TITLE: &str = "Projects by stage";
 /// The head's words before the first read; the blank under it keeps Coverage a table below.
 const READING: &str = "  reading the nightly stage pass";
 
+/// A part of the page: its lines, and the line its selected row is on.
+type Part = (Vec<Line<'static>>, Option<usize>);
+
 /// The Ladder: Projects by stage's head, its three lines and the doc, its table, then the
 /// Requirements; and the line the selected row is on.
-pub fn page(
-    l: Option<&Ladder>,
-    pv: &ProjView,
-    p: Palette,
-    w: usize,
-) -> (Vec<Line<'static>>, Option<usize>) {
+pub fn page(l: Option<&Ladder>, pv: &ProjView, p: Palette, w: usize) -> Part {
     let Some(l) = l else {
         return (vec![head(TITLE, READING, p, w), Line::raw("")], None);
     };
+    let mut out = head_lines(l, pv, p, w);
+    let mut at = None;
+    for (lines, found) in [
+        projects_section(l, pv, p, w),
+        requirements_section(l, pv, p, w),
+    ] {
+        let top = out.len();
+        out.extend(lines);
+        at = at.or(found.map(|a| a + top));
+        out.push(Line::raw(""));
+    }
+    (out, at)
+}
+
+/// The head with its count and key hint, then the Gate, Filer, Kinds and Doc lines.
+fn head_lines(l: &Ladder, pv: &ProjView, p: Palette, w: usize) -> Vec<Line<'static>> {
     let hint = match (pv.lreqs, pv.cfocus) {
         (true, _) => "  t coverage",
         (_, true) => "  t projects",
@@ -122,7 +136,12 @@ pub fn page(
     ] {
         out.extend(wrapped(lead, says, tone(level, p), p, w));
     }
-    let mut at = None;
+    out
+}
+
+/// The projects table under the head, the selected row marked.
+fn projects_section(l: &Ladder, pv: &ProjView, p: Palette, w: usize) -> Part {
+    let (mut out, mut at) = (Vec::new(), None);
     let rows: Vec<Vec<Cell>> = pv
         .lv
         .view
@@ -157,7 +176,12 @@ pub fn page(
         p,
         w,
     );
-    out.push(Line::raw(""));
+    (out, at)
+}
+
+/// The Requirements head and its table.
+fn requirements_section(l: &Ladder, pv: &ProjView, p: Palette, w: usize) -> Part {
+    let (mut out, mut at) = (Vec::new(), None);
     out.push(head(
         "Requirements",
         &format!(
@@ -205,7 +229,6 @@ pub fn page(
         p,
         w,
     );
-    out.push(Line::raw(""));
     (out, at)
 }
 

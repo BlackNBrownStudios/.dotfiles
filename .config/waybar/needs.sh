@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Waybar module: the Needs you chip (custom/needs), first in the status group. It lays out Home's
+# Waybar module: the Needs you chip (custom/needs), right before the board counts. It lays out Home's
 # Needs you card (`hub_core::cards::needs`, over `Home::waiting` and `Home::split`), the one count
 # of what only the human can do, so the bar, the hub, agent-web and the phone cannot disagree.
 # The card rides `hub phone --json`, which agent-mqtt-publish sends retained as

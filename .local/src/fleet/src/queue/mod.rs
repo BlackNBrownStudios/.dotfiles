@@ -79,6 +79,7 @@ pub mod reopen;
 pub mod requests;
 pub mod restore;
 pub mod returnchain;
+pub mod returned;
 pub mod returnverbs;
 pub mod rowparent;
 pub mod rowtries;

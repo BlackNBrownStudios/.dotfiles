@@ -285,7 +285,7 @@ pub struct Sources {
 /// Read state.json, the registry's night runners and their starts. The ledger's runs are the
 /// caller's, as each surface already holds them (agent-web's `builds::current`).
 pub fn sources(runner: &dyn Runner) -> Sources {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let mut s = Sources {
         at: crate::jobs::now(),
         off: chrono::Local::now().offset().local_minus_utc(),
