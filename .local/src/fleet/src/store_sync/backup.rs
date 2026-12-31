@@ -332,7 +332,7 @@ mod tests {
             "",
         ]
         .join("\0");
-        let big = over(ls, GITHUB_MAX_FILE_BYTES);
+        let big = over(&ls, GITHUB_MAX_FILE_BYTES);
         assert_eq!(big, [(209_715_200, "big/file.bin".to_string())]);
         assert_eq!(left_out(&big), "big/file.bin (200 MB)\n");
     }
