@@ -653,11 +653,7 @@ pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<
 fn append_idea(dir: &std::path::Path, name: &str, block: &[String]) -> Result<std::path::PathBuf> {
     let path = dir.join("ideas.md");
     // Only a missing file is empty: an unreadable one must not get a second header.
-    let mut body = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => bail!("reading {}: {e}", path.display()),
-    };
+    let mut body = md::read_or_empty(&path)?;
     if body.is_empty() {
         body = format!("{}\n\n", projects::ideas_template(name).trim_end());
     } else if !body.ends_with('\n') {
