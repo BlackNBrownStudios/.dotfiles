@@ -549,7 +549,7 @@ fn requirement_rows(out: &mut Ladder, reqs: Result<Reqs, String>, now: DateTime<
 
 /// The Kinds line: the kinds on and off.
 fn kinds_line(out: &mut Ladder, kinds: Result<(Vec<String>, Vec<String>), String>) {
-    let listed = |ks: Vec<String>| {
+    let listed = |ks: Vec<String>| -> String {
         if ks.is_empty() {
             "none".into()
         } else {

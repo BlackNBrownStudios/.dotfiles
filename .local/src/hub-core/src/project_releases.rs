@@ -180,7 +180,7 @@ fn gather<'a>(
         let n = |k: &str| r["progress"][k].as_u64().unwrap_or(0);
         facts.entry(core(v).to_string()).or_default().progress = Some((n("done"), n("open")));
     }
-    for a in apps {
+    for &a in apps {
         for s in &a.history {
             facts.entry(cut_of(s).to_string()).or_default().cuts.push(s);
         }
