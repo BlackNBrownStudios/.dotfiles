@@ -71,7 +71,10 @@ fn keep(file: &Path, to: &str) {
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = agent_core::files::replace_private(file, format!("{to}\n").as_bytes());
+    agent_core::files::report_write(
+        file,
+        agent_core::files::replace_private(file, format!("{to}\n").as_bytes()),
+    );
 }
 
 /// The slug `slug`'s repo answers to now, when it moved.

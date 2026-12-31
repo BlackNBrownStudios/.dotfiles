@@ -290,6 +290,16 @@ path = "src/bin/release-state.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "research-pick"
+path = "src/bin/research-pick.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-mqtt-publish"
+path = "src/bin/agent-mqtt-publish.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-forge"
 path = "src/bin/fleet-forge.rs"
 required-features = ["front"]
@@ -367,6 +377,14 @@ required-features = ["front"]
 [[bin]]
 name = "project-map"
 path = "src/bin/project-map.rs"
+required-features = ["front"]
+
+# The telemetry checks, one binary under every check's name: each .local/bin/<check> links here and
+# the name it runs under picks the check (checks::main). One link step for all of them, not one each
+# of the 157k-line lib (plan pasted-content-id-4566 P19).
+[[bin]]
+name = "fleet-checks"
+path = "src/bin/fleet-checks.rs"
 required-features = ["front"]
 
 [[bin]]

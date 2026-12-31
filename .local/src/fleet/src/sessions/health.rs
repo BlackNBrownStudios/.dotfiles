@@ -10,6 +10,7 @@ use super::pass::Pass;
 use super::runs;
 use crate::streaks;
 use agent_core::cmd::stdout_of;
+use agent_core::files::report_write;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -224,7 +225,7 @@ pub fn green_mains(cache: &Path) -> Vec<String> {
 /// main_health's line under pass_fill, its suspects in `blame`. Could not look is not green: a
 /// ledger or runs it cannot read is UNKNOWN, so the shepherd never reads a dead source as healthy.
 fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> String {
-    let _ = std::fs::write(blame, "");
+    report_write(blame, std::fs::write(blame, ""));
     let repo = repo_name(url);
     stuck_fill(p, dir, repo, r);
     let base = git::default_base(dir, &p.base());
@@ -262,7 +263,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
         }
         wfs.push(one);
     }
-    let _ = std::fs::write(blame, blamed);
+    report_write(blame, std::fs::write(blame, blamed));
     if wfs.is_empty() {
         return "OK\n".into();
     }
@@ -337,7 +338,8 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
     if lines.is_empty() {
         return;
     }
-    let _ = agent_core::files::replace(&p.file(&format!("prstuck_{slug}")), &lines);
+    let f = p.file(&format!("prstuck_{slug}"));
+    report_write(&f, agent_core::files::replace(&f, &lines));
 }
 
 /// The red workflows of `dir`'s main whose suspects name `pr`, comma-joined; None for none. Only

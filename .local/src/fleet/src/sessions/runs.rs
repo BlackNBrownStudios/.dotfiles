@@ -138,7 +138,8 @@ fn ledger_text(p: &Pass, read: Result<String, (i32, String)>, name: &str, all: &
         Ok(rows) => format!("{rows}\n"),
         Err((3, _)) => "[]\n".into(),
         Err((4, why)) => {
-            let _ = std::fs::write(down_mark(all), "");
+            let mark = down_mark(all);
+            agent_core::files::report_write(&mark, std::fs::write(&mark, ""));
             pass_fill(&Path::new(p.cache).join("ledger_down"), || {
                 let l = why.lines().next().unwrap_or_default();
                 let l = if l.is_empty() {
@@ -233,6 +234,7 @@ fn keep_in_main_cache(file: &Path, text: &str) {
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    // lossy: a cache; the next pass reads the source again
     let _ = agent_core::files::replace(file, format!("{text}\n"));
 }
 

@@ -41,6 +41,19 @@ pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
         .write_all(text.as_ref())
 }
 
+/// Whether the write to `path` went through; a failed one is said on stderr, the program's name,
+/// the file and the error, so a caller that carries on past it never loses the write unseen.
+/// A write whose loss is harmless skips this and says why on a `// lossy:` comment on or above it.
+pub fn report_write(path: &Path, r: std::io::Result<()>) -> bool {
+    let Err(e) = r else { return true };
+    let prog = std::env::args().next().unwrap_or_default();
+    let prog = Path::new(&prog)
+        .file_name()
+        .map_or_else(|| "fleet".into(), |n| n.to_string_lossy());
+    eprintln!("{prog}: cannot write {}: {e}", path.display());
+    false
+}
+
 /// The file's text, empty when there is no file. Any other failure, one byte that is not UTF-8
 /// included, is the error: a caller that took an unreadable file for an empty one would write
 /// over it or add its lines a second time.
@@ -199,6 +212,21 @@ mod tests {
         let bad = read_or_empty(&f).unwrap_err();
         assert_eq!(bad.kind(), std::io::ErrorKind::InvalidData);
         assert!(read_or_empty(&dir).is_err(), "a directory is no empty file");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn report_write_answers_whether_the_write_went_through() {
+        let dir = std::env::temp_dir().join(format!("report-write-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("f");
+        assert!(report_write(&f, fs::write(&f, "a\n")));
+        let under_a_file = f.join("g");
+        assert!(!report_write(
+            &under_a_file,
+            fs::write(&under_a_file, "b\n")
+        ));
+        assert_eq!(fs::read_to_string(&f).unwrap(), "a\n");
         fs::remove_dir_all(&dir).unwrap();
     }
 

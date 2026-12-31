@@ -234,7 +234,11 @@ impl Pass {
         for (from, add) in by {
             let c = self.intake_cache(&from);
             let drop: HashSet<&str> = add.iter().map(|e| field(e, "hash")).collect();
-            let old = std::fs::read_to_string(&c).unwrap_or_default();
+            // An unreadable file is left as it is: rewriting it from nothing drops every answer.
+            let Ok(old) = agent_core::files::read_or_empty(&c) else {
+                self.read_failed(&format!("the kept answers {}", c.display()));
+                continue;
+            };
             let mut out: String = old
                 .lines()
                 .filter_map(|l| serde_json::from_str::<Value>(l).ok())
