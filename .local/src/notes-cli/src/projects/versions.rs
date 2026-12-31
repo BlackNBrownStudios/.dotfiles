@@ -122,16 +122,18 @@ pub(super) fn move_with(
     // cannot be read. The link names the same file the source lane did (sheet, else
     // summary), re-rooted under the destination.
     let target = to.join(front_page(&from).file_name().unwrap_or_default());
-    let src_index = src.project_index.as_ref().and_then(|idx| {
-        let c = fs::read_to_string(idx).ok()?;
-        let c = remove_from_lane(&c, lane, name)?;
-        Some((idx.clone(), ensure_lane_placeholder(&c, lane)))
-    });
-    let dest_index = dest.project_index.as_ref().map(|idx| {
-        let c = fs::read_to_string(idx).unwrap_or_default();
-        let c = add_to_lane(&dest, &c, lane, &target, name);
-        (idx.clone(), c)
-    });
+    let src_index = match src.project_index.as_ref() {
+        Some(idx) => remove_from_lane(&md::read_or_empty(idx)?, lane, name)
+            .map(|c| (idx.clone(), ensure_lane_placeholder(&c, lane))),
+        None => None,
+    };
+    let dest_index = match dest.project_index.as_ref() {
+        Some(idx) => {
+            let c = md::read_or_empty(idx)?;
+            Some((idx.clone(), add_to_lane(&dest, &c, lane, &target, name)))
+        }
+        None => None,
+    };
 
     fs::create_dir_all(&dest_root)?;
     fs::rename(&from, &to)?;

@@ -283,17 +283,15 @@ pub fn publish(
         return Ok(Outcome::Skipped("source not on this machine"));
     }
     let path = page_path(root, page.feed);
-    let existing = fs::read_to_string(&path).ok();
+    // Unreadable is an error, never an empty page: the guard below must see what is there.
+    let existing = md::read_or_empty(&path)?;
 
-    if page.rows.is_empty()
-        && page.stat.is_none()
-        && existing.as_deref().is_some_and(|c| !c.trim().is_empty())
-    {
+    if page.rows.is_empty() && page.stat.is_none() && !existing.trim().is_empty() {
         return Ok(Outcome::Skipped("empty render, page has content"));
     }
 
     let rendered = render(root, daily_dir, page);
-    if existing.as_deref() == Some(rendered.as_str()) {
+    if existing == rendered {
         return Ok(Outcome::Unchanged);
     }
 

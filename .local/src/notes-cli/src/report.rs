@@ -613,7 +613,7 @@ pub fn rebuild_index(p: &Profile, day: NaiveDate) -> Result<Vec<Entry>> {
     let all = refs_entries(day, &dir);
     let text = index_text(p, day, &all);
     let path = dir.join(format!("{INDEX}.md"));
-    if fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+    if md::read_or_empty(&path)? != text {
         md::write_atomic(&path, &text)?;
     }
     Ok(all)

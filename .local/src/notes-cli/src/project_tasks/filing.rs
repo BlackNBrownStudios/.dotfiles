@@ -1385,8 +1385,9 @@ pub(super) fn note_ids(proj_dir: &Path, lines: &[String]) -> Result<()> {
             .and_then(|(c, n)| Some((c.to_string(), n.parse::<u64>().ok()?)))
     };
     let path = proj_dir.join(IDS);
-    let mut top: std::collections::BTreeMap<String, u64> = fs::read_to_string(&path)
-        .unwrap_or_default()
+    // Unreadable is an error: a rewrite from nothing would lower the high-water and reuse ids.
+    let held = md::read_or_empty(&path)?;
+    let mut top: std::collections::BTreeMap<String, u64> = held
         .lines()
         .filter_map(|l| l.trim().strip_prefix("id:").and_then(split))
         .collect();
