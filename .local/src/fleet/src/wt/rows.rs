@@ -78,18 +78,18 @@ fn colour() -> bool {
 }
 
 /// The panel palette (panel-palette.sh): SGR codes in ANSI 0-7 and 90 only, so a theme swap recolours them.
-struct Palette {
-    off: &'static str,
-    dim: &'static str,
+pub(super) struct Palette {
+    pub(super) off: &'static str,
+    pub(super) dim: &'static str,
     cyan: &'static str,
-    green: &'static str,
+    pub(super) green: &'static str,
     yellow: &'static str,
-    red: &'static str,
+    pub(super) red: &'static str,
     head: &'static str,
 }
 
 impl Palette {
-    fn get() -> Palette {
+    pub(super) fn get() -> Palette {
         if colour() {
             Palette {
                 off: "\x1b[0m",

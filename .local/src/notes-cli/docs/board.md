@@ -87,7 +87,7 @@ An open agent row a session may take carries a brief in its detail lines. A disp
 | `was:`, `item:` | no | the human's original words; the queue item a story row names |
 
 - Keep it short: the dispatch judge reads the first `DISPATCH_DETAIL_CHARS` (`fleet/src/dispatch_constants.rs`); a write over it warns. A session never rewrites its own row's `check:`; a wrong one is an ask.
-- `notes doctor --projects` counts open agent rows with no `goal:` and `check:` as `no brief` (`shape::unbriefed_finding`); a write is never refused for it. Exempt: an epic, a red row triage filed (`check(watch)`, `check(alert)`, `fix(hold)`, `fix(logs)`, `fix(unit)`, a `flipped red` title), an ask row and a story row ending in `item: <slug>`. The same test, `shape::needs_brief`, is the feed's `unbriefed`, which `agentctl-inbox-plan --backfill` selects on.
+- `notes doctor --projects` counts open agent rows with no `goal:` and `check:` as `no brief` (`shape::unbriefed_finding`); a write is never refused for it. Exempt: an epic, a red row triage filed (`check(watch)`, `check(alert)`, `fix(hold)`, `fix(logs)`, `fix(unit)`, a `flipped red` title), an ask row and a story row ending in `item: <slug>`. The same test, `shape::needs_brief`, is the feed's `unbriefed`, which `notes inbox-plan --backfill` selects on.
 
 ## Row verbs
 

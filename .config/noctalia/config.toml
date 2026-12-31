@@ -41,7 +41,7 @@ widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "work"
-members = ["fleet-switch", "health", "providers", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "ci", "chain-done"]
+members = ["fleet-switch", "health", "providers", "chain-inbox", "needs", "projects", "chain-queued", "chain-running", "ci", "chain-done"]
 fill = "surface_container_high"
 border = "on_surface_variant"
 padding = 8.0

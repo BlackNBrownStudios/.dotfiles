@@ -405,6 +405,7 @@ lane_event() {
 # ar-11268: three script jobs (deploy steps, a release cut) closed failed by fleet-dispatch's job reap, with no
 # --end, filed "runs end on stopped" for claude:-. A job runs no model, and one whose runner sets JOB_FAIL=session
 # opens its own session when it fails; a job whose runner does not still counts.
+# A close with no reason given (no --why) is the harness cause; a stated one is no shared cause (ar-12808).
 @test "rollup: three failed jobs of a JOB_FAIL=session runner file no fix(runs) row; three of another runner, or three failed sessions, do" {
   rollup_setup
   mkdir -p "$SANDBOX/agents"
@@ -412,7 +413,7 @@ lane_event() {
   export AGENTCTL_CONF_DIR="$SANDBOX/agents"
   for i in 1 2 3; do
     agent-queue add --project agent-runtime --mode job --run "deploy-step job-$i" --slug job-$i >/dev/null
-    agent-queue move job-$i done --status failed --why "runner deploy-step ended FAILED" >/dev/null
+    agent-queue move job-$i done --status failed >/dev/null
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
@@ -428,9 +429,29 @@ lane_event() {
   printf 'JOB_FAIL=session\n' >> "$SANDBOX/agents/deploy-step.conf"
   for i in 1 2 3; do
     agent-queue add --project agent-runtime --slug s-$i "session $i" >/dev/null
-    agent-queue move s-$i done --status failed --why "the gate stayed red" >/dev/null
+    agent-queue move s-$i done --status failed >/dev/null
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+}
+
+# ar-12808: a close that states its reason (--why) is the closer's own blocker, no shared harness cause.
+@test "rollup: three items closed failed with a stated reason file no fix(runs) row; the same three with no reason do" {
+  rollup_setup
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug st-$i "stated $i" >/dev/null
+    agent-queue move st-$i done --status failed --why "the gate stayed red" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
+  assert_success
+  refute_output --partial 'runs end on failed'
+  # NEGATIVE CONTROL: three closes with no reason given are a cause.
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug nr-$i "no reason $i" >/dev/null
+    agent-queue move nr-$i done --status failed >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
   assert_success
   assert_output --partial 'runs end on failed (3 since'
 }

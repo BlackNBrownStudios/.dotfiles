@@ -423,10 +423,10 @@ EOF
   assert_success
   assert_output 'game-agent-3'
   assert_called "exec env 'WT_NEW_CMD=claude --model opus' 'wt' 'new' '--detach' '-c' '/abs/game' '--server' 'lab'  <<none"
-  # A review stacked on an open PR is cut from its head on the worker, whose own `new` refuses a commit it lacks (ar-12597).
-  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus --base 0123abc -c /abs/game
+  # A worker cuts a stacked validate item from the PR head too, so the pin rides the ssh call (ar-11821).
+  WT_NEW_CMD= run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus --base abc -c /abs/game
   assert_success
-  assert_called "'wt' 'new' '--detach' '-c' '/abs/game' '--base' '0123abc'"
+  assert_called "exec env 'WT_NEW_CMD=' 'wt' 'new' '--detach' '-c' '/abs/game' '--base' 'abc'  <<none"
   echo 255 > "$NOTES_FIXTURE/ssh.rc"
   run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
   assert_failure
