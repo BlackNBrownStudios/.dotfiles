@@ -201,8 +201,10 @@ sandbox_real_tools() {
 # filesystem that cannot link), so N tests hold one inode, not N copies, in the memory-backed /tmp (unit 13/24 passed
 # its 80% limit with 441 MB of per-test copies in docs_cleanup_dups.bats, 2026-12-30). The copy is atomic: parallel jobs share the run dir.
 sandbox_share_built() {
-  local master="${BATS_RUN_TMPDIR:-${SANDBOX:-$BATS_TEST_TMPDIR}}/built-$(basename "$1")"
-  [ -x "$master" ] || { cp "$1" "$master.$$" && mv -f "$master.$$" "$master"; }
+  local master="${BATS_RUN_TMPDIR:-${SANDBOX:-$BATS_TEST_TMPDIR}}/front-$(basename "$1")"   # front-*: tests/run-bats.sh charges these masters, not a test dir, in its /tmp report
+  [ -e "$1" ] || { echo "sandbox_share_built: built file missing: $1 (cargo build --release -p fleet, in .local/src)" >&2; return 127; }
+  # Read-only: the dest is the shared inode, so a write through it would reach every test in the run.
+  [ -x "$master" ] || { cp "$1" "$master.$$" && chmod a-w "$master.$$" && mv -f "$master.$$" "$master"; }
   ln -f "$master" "$2" 2>/dev/null || cp "$master" "$2"
 }
 
