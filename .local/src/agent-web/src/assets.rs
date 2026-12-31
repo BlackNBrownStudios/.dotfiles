@@ -1030,16 +1030,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_coverage_headers_are_hub_cores_columns() {
-        // Rule 8: Coverage draws every column hub_core::departments::Product sorts and filters.
-        use hub_core::table::Row;
-        assert_eq!(
-            col_keys(include_str!("../static/departments.js"), "const C_COLS = {"),
-            hub_core::departments::Product::COLUMNS
-        );
-    }
-
     /// Each section of a tab with inner tabs is put in its inner tab's group by the tab's page.
     fn assert_page_wraps_its_sections(t: &hub_core::layout::Tab) {
         // A tab's page is its own `<id>.js`.

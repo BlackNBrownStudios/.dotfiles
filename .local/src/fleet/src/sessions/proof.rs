@@ -10,6 +10,7 @@ use fleet_base::ere::re_quote;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 
 /// The `## Phases` lines of the plan file (`plans::section_lines`), none for `-` or a file it
 /// cannot read.
@@ -272,6 +273,40 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     let live = crate::queue::store::ACTIVE.contains(&st.as_str());
     let sha = v.rsplit('-').next().unwrap_or_default();
     (live && vd != "fail" && head_covers(h, sha)).then(|| format!("{v}, a second agent's review"))
+}
+
+/// The first ask that holds the PR's item: an ask the item waits on (its `ask:` field or an ask gate
+/// tag; never `merge_ask`, whose answer is the approval to land) that is answered. Its answer is the
+/// human's word on a hold or a choice the session has not carried out, so a green PR is no one's to
+/// nudge to merge (ar-12811: #7677 sat green, held by answered ask eD0bNA until #6928, and was nudged
+/// twice). A live item only, and an answer given after its start; a pending ask reads NEEDS before any PR fact. `slugs` is the row's
+/// comma list of items, `ask_root` the asks store.
+pub fn ask_hold(q: &str, slugs: &str, ask_root: &Path) -> Option<String> {
+    if slugs.is_empty() || slugs == "-" {
+        return None;
+    }
+    let all = values(q).ok()?;
+    let set = format!(",{slugs},");
+    all.iter()
+        .filter(|rec| in_set(rec, &set).unwrap_or(false))
+        .filter(|rec| {
+            let st = rec.at("state").as_str().unwrap_or_default();
+            crate::queue::store::ACTIVE.contains(&st)
+        })
+        .find_map(|rec| {
+            // An answer that came before the item's start released it (a start gate) or was acted on:
+            // only one that arrived while the item ran is a hold it has not yet carried out.
+            let started =
+                fleet_base::clock::epoch_of(rec.at("started").as_str().unwrap_or_default());
+            crate::queue::asks::item_asks_held(rec)
+                .into_iter()
+                .find_map(|id| {
+                    let ask = crate::queue::asks::read(ask_root, &id)?;
+                    let at = fleet_base::clock::epoch_of(ask.get("answered_at"))?;
+                    (ask.get("status") == "answered" && at > started?)
+                        .then(|| format!("ask {id}, answered"))
+                })
+        })
 }
 
 /// The head's clone, None for none.

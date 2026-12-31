@@ -87,8 +87,8 @@ pub(crate) fn load(name: &str) -> Result<Role, Exit> {
         deny_extra: get("ROLE_DENY_EXTRA"),
         model: get("ROLE_MODEL"),
         family_exclude: get("ROLE_FAMILY_EXCLUDE"),
-        opencode_agent: or_env("ROLE_OPENCODE_AGENT"),
-        route: or_env("ROLE_ROUTE"),
+        opencode_agent: get("ROLE_OPENCODE_AGENT"),
+        route: get("ROLE_ROUTE"),
         sandbox_profile: or_env("SANDBOX_PROFILE"),
         gh_token_file: or_env("GH_TOKEN_FILE"),
     };
@@ -197,7 +197,9 @@ impl Role {
         if self.mcp == "inherit" {
             return Ok(None);
         }
-        let f = env_dir("AGENTCTL_MCP", ".config/agentctl/mcp").join(format!("{}.json", self.mcp));
+        let f = agent_core::session::home()
+            .join(".config/agentctl/mcp")
+            .join(format!("{}.json", self.mcp));
         if std::fs::File::open(&f).is_err() {
             return Err(die(format!(
                 "role '{}' wants MCP set '{}' but {} is unreadable.\nFailing closed rather than inheriting the full user-scope server list.",

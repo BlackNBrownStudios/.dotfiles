@@ -75,7 +75,7 @@ function spgRows(d) {
   const cell = (r, i, k) => {
     if (k === "pts") return `<td class="n">${r.pts}</td>`;
     if (k === "interrupt") return `<td>${r.interrupt ? `<span class="qtag">interrupt</span>` : "-"}</td>`;
-    if (k === "title") return `<td class="wrap">${esc(shownFull(r.title))}</td>`;
+    if (k === "title") return `<td class="wrap">${tblLink(tblLinks(t, i).title, shownFull(r.title))}</td>`;
     if (k === "outcome") return `<td${r.outcome === "dropped" ? ` class="warn"` : ""}>${pDash(r.outcome)}</td>`;
     const v = r[SPG_CELL[k] || k];
     return `<td>${k === "id" ? tblLink(tblLinks(t, i).id, v) : pDash(v)}</td>`;

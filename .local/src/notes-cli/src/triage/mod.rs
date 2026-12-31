@@ -12,6 +12,7 @@ mod intake;
 mod line;
 mod link;
 mod model;
+pub(crate) mod plan;
 mod priority;
 mod route;
 mod rows;
@@ -85,9 +86,6 @@ pub(crate) struct Args {
     /// Set kept answer <HASH> to your own JSON answer
     #[arg(long, num_args = 2, value_names = ["HASH", "JSON"])]
     change: Vec<String>,
-    /// Print "<project> <id>" of the open row waiting on TEXT's item, the board JSON on stdin; exit 1 when none
-    #[arg(long, value_name = "TEXT")]
-    blocked_by: Option<String>,
 }
 
 /// One line a sweep reads: an outbox line or a sheet's inbox line.
@@ -230,9 +228,6 @@ pub(crate) fn run(a: &Args) -> i32 {
         eprintln!("{NAME}: {e}");
         return 2;
     }
-    if let Some(t) = &a.blocked_by {
-        return route::blocked_by(t, std::io::stdin());
-    }
     let max = conf_number("INBOX_TRIAGE_MAX", 200);
     match max.and_then(|v| Pass::with_max(a, v)) {
         Ok(mut p) => p.run(a),
@@ -269,7 +264,6 @@ fn misuse(a: &Args) -> Option<&'static str> {
     let verbs =
         usize::from(a.verb.is_some()) + usize::from(!a.change.is_empty()) + usize::from(a.report);
     let pass = a.priority || a.link;
-    let lone = a.blocked_by.is_some() && (verbs > 0 || pass || a.watch || a.answer.is_some());
     let hash = |h: &str| h.len() == 10 && h.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
     [
         (
@@ -313,7 +307,6 @@ fn misuse(a: &Args) -> Option<&'static str> {
             a.watch && (a.dry_run || a.project.is_some()),
             "--watch takes no --dry-run or --project",
         ),
-        (lone, "--blocked-by goes alone"),
     ]
     .into_iter()
     .find_map(|(bad, why)| bad.then_some(why))
@@ -594,18 +587,10 @@ fn words(var: &str, default: &str) -> Vec<String> {
 /// Why a call that exited 75 was not made: "off" when the runner's switch
 /// (runner.inbox-triage.ENABLED, agentctl-run's refusal) is not yes, else "budget".
 fn stop_word() -> &'static str {
-    let dir = agent_core::paths::env_path("AGENTCTL_CONF_DIR")
-        .unwrap_or_else(|| agent_core::session::home().join(".config/agentctl/agents"));
-    let conf = dir.join(format!("{NAME}.conf"));
-    let o = run_cmd(
-        Command::new("agent-core")
-            .arg("settings")
-            .arg("runner-enabled")
-            .arg(NAME)
-            .arg(&conf),
-        None,
-    );
-    if o.out.trim() == "yes" {
+    use agent_core::settings::{checkout, Paths, Settings};
+    let paths = Paths::from_env(&checkout(&agent_core::session::home().join(".local")));
+    let conf = agent_core::conf::runner_dir().join(format!("{NAME}.conf"));
+    if Settings::load_or_empty(paths).runner_on(NAME, &conf) {
         "budget"
     } else {
         "off"
