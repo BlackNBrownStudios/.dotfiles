@@ -412,16 +412,16 @@ EOF
 
 @test "wt new --host opens the session on the worker, detached, with the launch command, and prints its name" {
   printf 'fetching\ngame-agent-3\n' > "$NOTES_FIXTURE/ssh.out"
-  WT_NEW_CMD='claude --model opus' run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus --server lab --detach -c /abs/game
+  WT_NEW_CMD='claude --model opus' run "$REPO_ROOT/.local/bin/wt" new --host hp-victus --server lab --detach -c /abs/game
   assert_success
   assert_output 'game-agent-3'
   assert_called "exec env 'WT_NEW_CMD=claude --model opus' 'wt' 'new' '--detach' '-c' '/abs/game' '--server' 'lab'  <<none"
   # A worker cuts a stacked validate item from the PR head too, so the pin rides the ssh call (ar-11821).
-  WT_NEW_CMD= run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus --base abc -c /abs/game
+  WT_NEW_CMD= run "$REPO_ROOT/.local/bin/wt" new --host hp-victus --base abc -c /abs/game
   assert_success
   assert_called "exec env 'WT_NEW_CMD=' 'wt' 'new' '--detach' '-c' '/abs/game' '--base' 'abc'  <<none"
   echo 255 > "$NOTES_FIXTURE/ssh.rc"
-  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
+  run "$REPO_ROOT/.local/bin/wt" new --host hp-victus -c /abs/game
   assert_failure
   assert_output --partial 'could not open a session on hp-victus'
 }
