@@ -62,7 +62,7 @@ mod planafter;
 pub mod planapproved;
 pub mod planepic;
 pub mod planfile;
-mod planfollow;
+pub mod planfollow;
 pub mod planhold;
 pub mod planlinkops;
 mod planrefresh;

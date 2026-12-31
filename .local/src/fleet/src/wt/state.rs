@@ -8,6 +8,7 @@
 //! tmux query on the server wt's calls go to, then on each other live one, and joins the answers.
 
 use super::claim;
+use super::clone;
 use super::merged::{self, Scan};
 use super::repo::{self, Masks};
 use std::fs;
@@ -205,7 +206,7 @@ pub enum Work {
     Safe,
     /// It holds work, and why.
     Held(String),
-    /// It is no worktree at all: gone, git-less and not a husk, a main checkout.
+    /// It is no worktree at all: gone, git-less and not a husk, a main checkout outside the root.
     NotATree(String),
 }
 
@@ -225,6 +226,9 @@ pub fn work_reason(path: &str) -> Work {
         return Work::NotATree("no git, and it holds more than tool caches".into());
     }
     if !agent_core::forge::remote::is_linked_checkout(path) {
+        if clone::is_root_clone(path) {
+            return clone::work(path);
+        }
         return Work::NotATree("a main checkout, not a worktree".into());
     }
     match repo::dirty_count(path, &Masks::default()) {
@@ -278,7 +282,9 @@ pub fn occupied_reason(path: &str) -> Option<String> {
     // every push, and a `gc` in that window would delete the tree out from under it mid-turn. This
     // is why wind-down and `done` reap only AFTER the kill, and gc closes a session that is only an
     // idle prompt ([`idle_prompt`]) before it asks here.
-    if session_server(&session_name(path)).is_some() {
+    // A clone's name is its repo's (`~/.worktrees/platform`), so a session of that name is the main
+    // checkout's own: only a pane inside, asked below, is the clone's.
+    if !clone::is_root_clone(path) && session_server(&session_name(path)).is_some() {
         return Some("its tmux session is live".into());
     }
     // Keyed by the slot name, as `wt new` claims it.
@@ -334,6 +340,10 @@ const SHELLS: [&str; 4] = ["zsh", "bash", "fish", "sh"];
 /// it: claude-acct names the ledger `<session>` or `<session>:<pane id>`, and its `pane=` line tells a
 /// live park from one of an older session.
 pub fn idle_prompt(path: &str) -> Option<(String, Vec<String>)> {
+    // Closed by name, and a clone's name is its main checkout's session.
+    if clone::is_root_clone(path) {
+        return None;
+    }
     let name = session_name(path);
     let srv = session_server(&name)?;
     if claim::queue_claim(path).is_some() {

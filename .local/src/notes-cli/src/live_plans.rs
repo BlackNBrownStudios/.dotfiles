@@ -24,8 +24,8 @@ pub(crate) fn root() -> PathBuf {
 }
 
 /// The plan directories a board's plans are in: `_live` (every session's), the board's own, and
-/// each project the project map files on this board (`owner` or `board`), as `project_board` in
-/// `project-name.sh` resolves one.
+/// each project the project map files on this board (`owner` or `board`), as `agent-core project
+/// board` resolves one.
 fn dirs(board: &str) -> Vec<String> {
     let mut v = vec!["_live".to_string(), board.to_string()];
     if let Some(reg) = project_map::cached() {

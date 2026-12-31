@@ -5,7 +5,7 @@
 //! and plan-phase-list.
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (a plan-epic-propose that filed nothing: its sentence on stdout
-//! either way; a plan-row-follow that could not write a plan; plan-open's no); 64 a bad call.
+//! either way; plan-open's no); 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
@@ -18,7 +18,6 @@ use fleet_base::json::{self, Value};
 pub(crate) const OPS: [(&str, &[&str]); 11] = [
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
-    ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
     ("plan-epic-propose", &["--board", "--title"]),
     ("plan-rows", &[]),
     ("epic-plans", &["--dirs"]),
@@ -240,7 +239,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             None => plans::epic_new(&stdin_text(&c.op)?),
         }),
         "plan-epic-verdicts" => lines(verdicts(n, c.flag("--board"), c.flag("--log"), &c.words)),
-        "plan-row-follow" => super::planfollow::run(c)?,
         "plan-epic-propose" => {
             let (rc, said) = propose(
                 n,

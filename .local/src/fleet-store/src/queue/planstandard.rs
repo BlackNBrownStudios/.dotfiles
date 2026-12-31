@@ -37,12 +37,6 @@ const SIMILAR_TIMEOUT: &str = "5"; // seconds: a stuck notes must not hold the p
 /// `agent-queue plan-standard`: the hook JSON on stdin, its answer on stdout.
 pub fn main(_args: &[String]) -> i32 {
     let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
-    let run = |a: &[&str]| {
-        let o = fleet_base::output(Command::new(a[0]).args(&a[1..])).ok()?;
-        o.status
-            .success()
-            .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
-    };
     let w = World {
         home: fleet_base::env_set("HOME").unwrap_or_default(),
         reg: Registry::load(),
@@ -68,6 +62,14 @@ pub fn main(_args: &[String]) -> i32 {
         None => {}
     }
     0
+}
+
+/// A tool's stdout when it exits 0: the [`World::run`] of a real hook.
+pub fn run(a: &[&str]) -> Option<String> {
+    let o = fleet_base::output(Command::new(a[0]).args(&a[1..])).ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
 /// The hookSpecificOutput document a Claude hook prints.
@@ -125,7 +127,7 @@ pub fn decide(input: &Value, w: &World) -> Option<Said> {
         .at("plan")
         .as_str()
         .filter(|p| !p.is_empty())?;
-    let target = plan_project(plan, reg);
+    let target = plan_project(plan, reg, w.run);
     let mine = target.is_none();
     let project = target.unwrap_or(project);
     let gaps = gaps(plan, w, reg, &project, mine);
@@ -218,20 +220,61 @@ fn prompt(
 }
 
 /// The project whose rows the plan names: the id on its `epic:` line, else, for an `epic: new`
-/// proposal, the ids on its Overlap: line, each read by its code. None when it names no known id,
-/// or ids of more than one project: the session's cwd then stands. Why: a dotfiles session planning
-/// another project's work was checked on the wrong board.
-pub fn plan_project(text: &str, reg: &Registry) -> Option<String> {
+/// proposal, the ids on its Overlap: line, each read by the board `notes board --json --id` finds
+/// it on, else by its code. None when it names no known id, or ids of more than one project: the
+/// session's cwd then stands. Why: a dotfiles session planning another project's work was checked
+/// on the wrong board; and an id keeps the code of the board it was filed on, so ar-5278 on the
+/// home-config sheet sent a home-config plan to agent-runtime (ar-12952).
+pub fn plan_project(
+    text: &str,
+    reg: &Registry,
+    run: &dyn Fn(&[&str]) -> Option<String>,
+) -> Option<String> {
     let ids: Vec<String> = match plans::epic_id(text) {
         Some(id) => vec![id],
         None if plans::epic_new(text).is_some() => rules::overlap_ids(text).into_iter().collect(),
         None => Vec::new(),
     };
-    let ps: std::collections::BTreeSet<&str> = ids
+    if ids.is_empty() {
+        return None;
+    }
+    let mut argv = vec!["timeout", SIMILAR_TIMEOUT, "notes", "board", "--json"];
+    argv.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
+    let feed = run(&argv)
+        .and_then(|o| json::parse(&o))
+        .unwrap_or(Value::Null);
+    // The feed lists every copy of an id (a dropped `moved:` row beside the live one): a live copy
+    // decides, else every copy, and only when they agree on one project.
+    let on_board = |id: &str| {
+        let copies: Vec<&Value> = feed
+            .at("rows")
+            .items()
+            .iter()
+            .filter(|r| r.at("id").as_str() == Some(id))
+            .collect();
+        let live: Vec<&Value> = copies
+            .iter()
+            .copied()
+            .filter(|r| matches!(r.at("state").as_str(), Some("open" | "doing")))
+            .collect();
+        let pick = if live.is_empty() { copies } else { live };
+        let ps: std::collections::BTreeSet<String> = pick
+            .iter()
+            .filter_map(|r| r.at("project").as_str().filter(|p| !p.is_empty()))
+            .map(|p| reg.canonical(p))
+            .collect();
+        (ps.len() == 1).then(|| ps.into_iter().next().unwrap_or_default())
+    };
+    let by_code = |id: &str| {
+        id.rsplit_once('-')
+            .and_then(|(c, _)| reg.of_code(c))
+            .map(str::to_string)
+    };
+    let ps: std::collections::BTreeSet<String> = ids
         .iter()
-        .filter_map(|i| i.rsplit_once('-').and_then(|(c, _)| reg.of_code(c)))
+        .filter_map(|i| on_board(i).or_else(|| by_code(i)))
         .collect();
-    (ps.len() == 1).then(|| ps.into_iter().next().unwrap_or_default().to_string())
+    (ps.len() == 1).then(|| ps.into_iter().next().unwrap_or_default())
 }
 
 /// The Phases checklist error add --plan would refuse the plan text with, if any.

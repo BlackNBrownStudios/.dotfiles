@@ -472,7 +472,7 @@ fn cwd_of(f: &Path) -> Option<String> {
 }
 
 /// A project's own `field`, else the one value every project under it shares, else "":
-/// project-name.sh's project_inherited (`.dotfiles` has no type of its own, but both its projects
+/// `agent-core project`'s inherited read (`.dotfiles` has no type of its own, but both its projects
 /// are infra).
 fn inherited(reg: &project_map::Registry, p: &str, field: &str) -> String {
     // A tracker field as `jq -r` prints a scalar; none when unset, false, null or not a scalar.

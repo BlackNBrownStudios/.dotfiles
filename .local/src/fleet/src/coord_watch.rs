@@ -371,7 +371,7 @@ fn log() -> PathBuf {
         .unwrap_or_else(|| agent_core::paths::home_state("notes/ingest.jsonl"))
 }
 
-/// store-sync feed_pulled writes it, local to this machine (the store's untracked .sync/).
+/// store-sync feed-pulled (store_sync::feed) writes it, local to this machine (the store's untracked .sync/).
 fn pulled() -> PathBuf {
     agent_core::paths::env_path("COORD_WATCH_PULLED")
         .unwrap_or_else(|| agent_core::store::root().join(".sync/pulled.jsonl"))

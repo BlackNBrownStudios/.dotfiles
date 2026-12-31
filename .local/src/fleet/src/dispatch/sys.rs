@@ -390,7 +390,7 @@ pub fn last_line(r: &Ran) -> String {
 }
 
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
-/// else project_map_file's `$PROJECT_MAP_FILE`, else the stowed one.
+/// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
 pub fn map_path() -> PathBuf {
     let set = |k: &str| fleet_base::env_set(k).map(PathBuf::from);
     set("DISPATCH_PROJECT_MAP")
@@ -406,7 +406,7 @@ pub(crate) fn project_map() -> fleet_base::json::Value {
     fleet_base::json::parse(&text).unwrap_or(fleet_base::json::Value::Null)
 }
 
-/// The project's checkout (project_repo_path), None when the map names none.
+/// The project's checkout (`agent-core project repo-path`), None when the map names none.
 pub(super) fn checkout(project: &str) -> Option<String> {
     Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }

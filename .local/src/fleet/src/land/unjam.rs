@@ -5,7 +5,7 @@
 //! of the queue, squash merges it at the head it showed, and closes the bypass however the run ends. An agent session
 //! gets the reads and the command to hand over. The procedure around it: docs/operations/merge-queue.md.
 
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use agent_core::fmt;
@@ -793,17 +793,13 @@ impl Force<'_> {
     }
 }
 
-/// One y/N at the terminal; no answer is no.
+/// One y/N at the terminal; no answer is no, and keys typed while this loaded are no answer.
 fn yes(question: &str) -> bool {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer("tty", &strs(&[question])) {
         return r.rc == 0 && matches!(r.out.trim(), "y" | "Y" | "yes");
     }
-    let _ = write!(std::io::stdout(), "{question} [y/N] ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    let _ = std::io::stdin().lock().read_line(&mut line);
-    matches!(line.trim(), "y" | "Y" | "yes")
+    fleet_base::tty::yes(question)
 }
 
 /// Turn the bypass off and say so; whether it is off.

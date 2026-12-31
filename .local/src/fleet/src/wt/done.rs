@@ -43,8 +43,19 @@ fn run_done(args: &[&str]) -> Result<Option<String>, String> {
     }
     .filter(|p| Path::new(p).is_dir())
     .ok_or_else(|| format!("no such worktree: {target}"))?;
+    // A main checkout and a clone stop here too: done closes the session by name, and a clone's name
+    // is its repo's session.
     let path = git(&path, &["rev-parse", "--show-toplevel"])
         .ok_or_else(|| format!("not inside a git worktree: {target}"))?;
+    if !agent_core::forge::remote::is_linked_checkout(&path) {
+        return Err(if super::clone::is_root_clone(&path) {
+            format!(
+                "{target} is a clone, not a worktree: wt reap removes it once its work has landed"
+            )
+        } else {
+            format!("not inside a linked worktree: {target}")
+        });
+    }
     let name = name_of(&path);
     if let Work::Held(r) | Work::NotATree(r) = work_reason_fetched(&path) {
         return Err(format!("kept {name}: {r}"));
@@ -314,7 +325,7 @@ pub fn gc(args: &[&str]) -> i32 {
     }
     let fetched = mains_of(cands.iter().filter(|path| {
         let pp = Path::new(path);
-        !pp.is_symlink() && pp.join(".git").is_file()
+        !pp.is_symlink() && pp.join(".git").exists()
     }));
     fetch_pruned(&fetched);
     let Some(_scan) = ScanFile::open(&fetched) else {
@@ -332,7 +343,7 @@ pub fn gc(args: &[&str]) -> i32 {
     let live = cands
         .iter()
         .zip(&rows)
-        .filter(|(_, r)| r.st != "not-a-worktree");
+        .filter(|(path, r)| r.st != "not-a-worktree" && !super::clone::is_root_clone(path));
     let pruned: Vec<String> = mains_of(live.map(|(path, _)| path))
         .iter()
         .flat_map(|m| {
