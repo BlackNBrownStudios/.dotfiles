@@ -107,7 +107,7 @@ fn workflow(text: &str) -> Option<&str> {
         .filter(|n| !n.is_empty())
 }
 
-/// STATUSES (`pr-head-checks`' array) all green but those of the workflow named EXCUSED, else why not.
+/// STATUSES (`head_checks`' array) all green but those of the workflow named EXCUSED, else why not.
 fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
     let all = json::parse(statuses).ok_or_else(|| "its checks do not read as JSON".to_string())?;
     let excused = excused.map(|n| format!("{n} / "));

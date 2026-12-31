@@ -58,7 +58,7 @@ pub fn sample(item: &str) -> Result<u32, String> {
 }
 
 /// The newest review status on SHA as (state, description), None when there is none. Forgejo's own list, not the
-/// pr-head-checks op, which reads a warning as a pass.
+/// head_checks read, which reads a warning as a pass.
 pub fn status(c: &Ctx, sha: &str) -> Result<Option<(String, String)>, String> {
     let raw = c.statuses(sha)?;
     let all = json::parse(raw.trim()).ok_or("the statuses are not JSON")?;

@@ -61,7 +61,7 @@ impl Ci {
         })
     }
 
-    /// The reading of a Forgejo head's statuses, `pr-head-checks`' array.
+    /// The reading of a Forgejo head's statuses, `head_checks`' array.
     pub(super) fn of_statuses(statuses: &str) -> Ci {
         Ci::of(&format!("{{\"statusCheckRollup\":{}}}", statuses.trim()))
     }
