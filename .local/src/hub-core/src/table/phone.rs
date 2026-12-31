@@ -120,7 +120,6 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::proposals::Proposal>(),
         phone_table::<crate::proposals::StreamRow>(),
         phone_table::<crate::boards::Ask>(),
-        phone_table::<crate::queue::QueueRow<'static>>(),
         phone_table::<crate::tasks::Row>(),
         crate::tasks::WORK,
         phone_table::<crate::tasks::SprintRow>(),
