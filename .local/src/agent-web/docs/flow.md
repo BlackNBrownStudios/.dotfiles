@@ -1,6 +1,6 @@
 # The Flow tab, element by element
 
-What each part of agent-web's Flow tab (`#flow`) shows, the question it answers, where its number comes from, how old it can be, and which stall it can show. Read it before changing the rail, and when the page and the fleet disagree. The README's Flow tab row says how the routes fit together; this doc is the per-element map.
+What each part of agent-web's Flow tab (`#flow`) shows, the question it answers, where its number comes from, how old it can be, and which stall it can show. Read it before changing the rail, and when the page and the fleet disagree. Where its routes and scripts are: [internals.md](internals.md), Pieces.
 
 Paths are under `.local/src/` and a code ref is `path symbol`, with no line number, so a change elsewhere in the file leaves it right (`tests/unit/flow_doc.bats` checks that the file exists and a line there defines the symbol). The registry is `the pipeline of `~/.config/agentctl/factory/factory.json`` (private repo): only its states and arrows carry a `question`, quoted below; the other questions are this doc's.
 
