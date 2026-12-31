@@ -365,14 +365,14 @@ propose() {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   sheet '- [ ] #agent #from/ar-12550 fix(scratch): land o/.dotfiles#7829, the overlay gate fix #owner/agent\n- [ ] #agent #from/ar-12551 chore(scratch): land PR #7830 #owner/agent\n- [ ] #agent #from/ar-12552 chore(deploy): land the committed branch lobby-x #owner/agent\n- [ ] #agent #from/ar-12553 land PR #7831 #owner/agent\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(scratch): land o/.dotfiles#7829, the overlay gate fix #low #why/upkeep #size/s"], "lane": "agent"}' \
-    '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical"}' \
+    '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "PR 7830 is merged", "check": "the PR reads merged"}' \
     '{"n": 3, "action": "improvement", "project": "scratch", "why": "polish"}' \
     '{"n": 4, "action": "improvement", "project": "scratch", "why": "not critical"}'
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2'
   assert_output --partial 'improvements 1'
-  assert_output --partial 'left in the inbox for the planner: '   # line 4: untyped, so the planner writes its row
+  assert_output --partial 'left in the inbox for the planner: #agent #from/ar-12553 land PR #7831'   # untyped and unbriefed: the planner writes its row
   agent="$(agent_rows)"
   grep -q 'land o/.dotfiles#7829' "$agent" || fail "the land line the model filed is no row: $(cat "$agent")"
   grep -q 'land PR #7830' "$agent" || fail "the land line called an improvement is no row: $(cat "$agent")"
