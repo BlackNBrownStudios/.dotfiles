@@ -1,5 +1,5 @@
 //! The reader of a unit's stop record (the `unit-exits` store) and the oom_kill count of a cgroup,
-//! which agent-web serves on `/healthz/restarts` (ar-9579).
+//! which agent-web serves on `/healthz/restarts`.
 //!
 //! The record is the start and stop lines `agent-web-exit` appends to `<unit>.jsonl`, synced to
 //! every machine, so it holds every host's lines. A stop is planned when a planner left a reason,
@@ -16,7 +16,7 @@
 //! is never a stop in the record; this count is its only trace. The document holds no path: its
 //! `last_stop` carries the host and the planner's reason as the record holds them. `last_unplanned`
 //! is the latest unplanned stop and `last_unrecorded` the latest missed stop's start, so a watch
-//! can date either one even after a planned restart has become `last_stop` (ar-9580).
+//! can date either one even after a planned restart has become `last_stop`.
 
 use std::collections::HashMap;
 use std::fs::File;

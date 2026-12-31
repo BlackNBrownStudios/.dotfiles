@@ -183,7 +183,7 @@ const NTFY_TIMEOUT_SECS: &str = "2";
 
 /// Adds `janitor`, `budget` and `holds` to the state document; a source that cannot be
 /// read is named in `unreadable` (`ntfy`, `agentctl`, `holds`). `holds` is the standing
-/// holds `by: human`, oldest first: only the human ends one, so it waits on them (ar-4645). A
+/// holds `by: human`, oldest first: only the human ends one, so it waits on them. A
 /// standing hold an agent set is red on Alerts, where its fix is routed.
 pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
     // ntfy keeps 48h; the window asks only what can still be live.
