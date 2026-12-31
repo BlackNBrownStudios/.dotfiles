@@ -866,19 +866,10 @@ impl View {
         }
     }
 
-    /// The TUI's `f`: the next state chip, back to every row after the last. A table that hides
-    /// its empty chips steps with `cycle_shown`, which has the rows.
-    pub fn cycle_state<R: Row>(&mut self) {
-        debug_assert!(
-            !R::HIDE_EMPTY,
-            "{} hides empty chips: use cycle_shown",
-            R::COLUMNS[0]
-        );
-        self.cycle_state_over(&R::STATES[1.min(R::STATES.len())..]);
-    }
-
-    /// [`View::cycle_state`] over `chips`, the first (every row) left out.
-    pub fn cycle_state_over(&mut self, chips: &[&str]) {
+    /// The TUI's `f`: the next of `chips` (a table's state chips, the first, every row, left
+    /// out), back to every row after the last. A table that hides its empty chips steps with
+    /// `cycle_shown`, which has the rows.
+    pub fn cycle_state(&mut self, chips: &[&str]) {
         self.state = next_of(chips, &self.state);
     }
 
@@ -889,13 +880,9 @@ impl View {
         self.state = next_of(&shown, &self.state);
     }
 
-    /// The TUI's `s`: sort by the next column, descending, back to the table's order after the last.
-    pub fn cycle_sort<R: Row>(&mut self) {
-        self.cycle_sort_over(R::COLUMNS);
-    }
-
-    /// [`View::cycle_sort`] over `cols`, for a table that draws some of its rows' columns.
-    pub fn cycle_sort_over(&mut self, cols: &[&str]) {
+    /// The TUI's `s`: sort by the next of `cols`, descending, back to the table's order after the
+    /// last.
+    pub fn cycle_sort(&mut self, cols: &[&str]) {
         self.sort = next_of(cols, &self.sort);
         self.dir = Dir::Desc;
     }
@@ -1248,20 +1235,20 @@ mod tests {
     #[test]
     fn the_tui_keys_cycle_and_come_back_to_the_start() {
         let mut v = View::default();
-        v.cycle_state::<T>();
+        v.cycle_state(&T::STATES[1..]);
         assert_eq!(v.state, "live");
-        v.cycle_state::<T>();
-        v.cycle_state::<T>();
+        v.cycle_state(&T::STATES[1..]);
+        v.cycle_state(&T::STATES[1..]);
         assert!(v.state.is_empty());
         v.flip();
         assert!(v.is_default(), "no sort, nothing to flip");
         for c in T::COLUMNS {
-            v.cycle_sort::<T>();
+            v.cycle_sort(T::COLUMNS);
             assert_eq!(v.sort, *c);
         }
         v.flip();
         assert_eq!(v.dir, Dir::Asc);
-        v.cycle_sort::<T>();
+        v.cycle_sort(T::COLUMNS);
         assert!(v.is_default());
     }
 

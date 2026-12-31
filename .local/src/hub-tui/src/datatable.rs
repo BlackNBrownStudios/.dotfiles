@@ -69,6 +69,11 @@ impl DataTable {
 
     /// One key, for an `R` table: what it did. A changed view puts the selection at the top.
     pub fn key<R: Row>(&mut self, code: KeyCode) -> Took {
+        debug_assert!(
+            code != KeyCode::Char('f') || !R::HIDE_EMPTY,
+            "{} hides empty chips: step `f` with cycle_shown",
+            R::COLUMNS[0]
+        );
         self.key_over(code, &R::STATES[1.min(R::STATES.len())..], R::COLUMNS)
     }
 
@@ -108,8 +113,8 @@ impl DataTable {
                 self.typing = Some(self.view.q.clone());
                 return Took::Typing;
             }
-            KeyCode::Char('f') => self.view.cycle_state_over(chips),
-            KeyCode::Char('s') => self.view.cycle_sort_over(cols),
+            KeyCode::Char('f') => self.view.cycle_state(chips),
+            KeyCode::Char('s') => self.view.cycle_sort(cols),
             KeyCode::Char('S') => self.view.flip(),
             KeyCode::Char('x') => self.clear(),
             _ => return Took::No,
