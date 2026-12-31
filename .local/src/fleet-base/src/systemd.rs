@@ -12,15 +12,10 @@ pub struct Props(pub Vec<(String, String)>);
 impl Props {
     /// The first value of `key`, empty when the block has none.
     pub fn get(&self, key: &str) -> &str {
-        self.all(key).next().unwrap_or("")
-    }
-
-    /// Every value of `key`, in order.
-    pub fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         self.0
             .iter()
-            .filter(move |(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
+            .find(|(k, _)| k == key)
+            .map_or("", |(_, v)| v.as_str())
     }
 
     /// Every property, in order.
@@ -107,7 +102,12 @@ mod tests {
         let b = show("Id=a.service\nX=1=2\nT=x\nT=y\n\n\n\nId=b.service\nnoise\n\n");
         assert_eq!(b.len(), 2);
         assert_eq!(b[0].get("X"), "1=2");
-        assert_eq!(b[0].all("T").collect::<Vec<_>>(), ["x", "y"]);
+        let t: Vec<&str> = b[0]
+            .iter()
+            .filter(|(k, _)| *k == "T")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(t, ["x", "y"]);
         assert_eq!(b[0].get("missing"), "");
         assert_eq!(b[1].get("Id"), "b.service");
         assert!(show("").is_empty());
