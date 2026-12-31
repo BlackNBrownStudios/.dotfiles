@@ -229,7 +229,7 @@ pub struct Item<'a> {
     pub now: &'a str,
     /// Non-empty for a --running add: it is started as it is queued.
     pub running: &'a str,
-    /// The factory definition's hash a --running add starts on (moveverbs::factory_stamp).
+    /// The factory definition's hash a --running add starts on (factorystamp::hash_or_said).
     pub factory: &'a str,
     pub session: &'a str,
     pub window: &'a str,

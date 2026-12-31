@@ -814,13 +814,7 @@ impl Add<'_> {
             String::new()
         };
         let factory = if self.running() {
-            super::moveverbs::factory_stamp(&self.r.project).unwrap_or_else(|e| {
-                eprintln!(
-                    "agent-queue: {} starts with no factory: stamp: {e}",
-                    self.r.slug
-                );
-                String::new()
-            })
+            super::factorystamp::hash_or_said(&self.r.project, &self.r.slug)
         } else {
             String::new()
         };
