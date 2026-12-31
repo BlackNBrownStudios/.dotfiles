@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// kinds.json, the home of the row kinds: DISPATCH_KINDS, else
 /// `~/.config/fleet-dispatch/kinds.json`. Dispatch and hub-core's Stages read it here.

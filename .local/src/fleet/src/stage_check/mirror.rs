@@ -34,7 +34,10 @@ pub(super) fn mirror_repo(reg: &Registry, name: &str, checkout: &str) -> R<Strin
     }
     let branch = reg.field(key, "branch");
     let base = crate::env_set("STAGE_CHECK_MIRRORS").unwrap_or_else(|| {
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         format!("{cache}/project-stage-check")
     });
     let leaf = Path::new(checkout)
@@ -67,7 +70,8 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
         return false;
     };
     let quiet = |c: &mut Command| {
-        crate::status(c.stdin(Stdio::null()).stdout(std::io::stderr())).is_ok_and(|s| s.success())
+        fleet_base::status(c.stdin(Stdio::null()).stdout(std::io::stderr()))
+            .is_ok_and(|s| s.success())
     };
     if !Path::new(&format!("{m}/HEAD")).is_file()
         && !quiet(Command::new("git").args(["init", "-q", "--bare", m]))
@@ -102,13 +106,13 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
 /// forgejo-token (origin-repo.sh so_forgejo_git_env, which keeps its own for wt and the hooks). A
 /// GitHub URL is https already, so it needs none (host_creds only turns ssh remotes to https).
 fn creds(url: &str, forgejo: &str) -> Vec<(String, String)> {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let token = crate::var_or(
         "FORGEJO_TOKEN_FILE",
         &format!("{home}/.config/forgejo/token"),
     );
     let has_token = std::fs::metadata(&token).is_ok_and(|m| m.len() > 0);
-    let Ok(local) = crate::front::local() else {
+    let Ok(local) = fleet_base::checkout::local() else {
         return Vec::new();
     };
     if forgejo.is_empty() || !has_token || !url.starts_with(&format!("https://{forgejo}/")) {
@@ -120,7 +124,7 @@ fn creds(url: &str, forgejo: &str) -> Vec<(String, String)> {
         .replace('\'', "'\\''");
     let helper = format!("!f() {{ [ \"$1\" = get ] || return 0; t=$(FORGEJO_TOKEN_RBW=false '{bin}') || return 1; printf 'username=token\\npassword=%s\\n' \"$t\"; }}; f");
     let key = format!("credential.https://{forgejo}.helper");
-    let n: usize = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let n: usize = fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
     let pairs = [(key.clone(), String::new()), (key, helper)];
     let mut env: Vec<(String, String)> = (n..)
         .zip(pairs)

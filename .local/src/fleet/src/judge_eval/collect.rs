@@ -6,8 +6,8 @@
 
 use super::score::Sources;
 use super::{calls_of, calls_where_here, every_node, lane_shas, Confs, TOOL};
-use crate::json::{tsv_escape, Value};
 use crate::said::say;
+use fleet_base::json::{tsv_escape, Value};
 use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
 
@@ -38,7 +38,7 @@ fn hop_cmd() -> Vec<String> {
 /// arguments goes in a wrapper script.
 fn review_cmd() -> String {
     crate::env_set("JUDGE_EVAL_REVIEW_CMD").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("bin/review-findings").display().to_string())
             .unwrap_or_else(|_| "review-findings".into())
     })
@@ -58,7 +58,7 @@ fn run(words: &[String], env: &[(&str, &str)]) -> Ran {
     c.args(words.iter().skip(1))
         .envs(env.iter().copied())
         .stdin(Stdio::null());
-    let (rc, out, err) = match crate::output(&mut c) {
+    let (rc, out, err) = match fleet_base::output(&mut c) {
         Ok(o) => (o.status.code(), lossy(&o.stdout), lossy(&o.stderr)),
         Err(e) => (None, String::new(), format!("{}: {e}", words.join(" "))),
     };
@@ -73,7 +73,7 @@ fn first(text: &str) -> String {
 /// Every value of a JSON text, the objects kept: jq's `-s '[.[] | objects]'`. Err when the text does
 /// not parse whole.
 fn objects(text: &str, what: &str) -> Result<Vec<Value>, String> {
-    Ok(crate::json::slurp(text, what)?
+    Ok(fleet_base::json::slurp(text, what)?
         .into_iter()
         .filter(|v| matches!(v, Value::Obj(_)))
         .collect())
@@ -131,7 +131,7 @@ fn hop_calls(host: &str, lanes: &[String]) -> Result<Vec<Value>, String> {
     ]
     .concat();
     let r = run(&words, &[("FLEET_SSH_DEADLINE", HOST_READ_S)]);
-    match crate::json::parse(r.out.trim()) {
+    match fleet_base::json::parse(r.out.trim()) {
         Some(Value::Arr(a)) => Ok(a),
         _ => Err(hop_why(host, &r)),
     }
@@ -189,7 +189,7 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
             }
             Err(why) => {
                 say(TOOL, &format!("the calls of {lanes} on {h} could not be read ({why}), so the verdicts judged there read as under no prompt"));
-                crate::json::put_key(&mut unread, &h, Value::Str(why));
+                fleet_base::json::put_key(&mut unread, &h, Value::Str(why));
             }
         }
     }
@@ -331,7 +331,7 @@ fn review_labels() -> Option<Vec<Value>> {
         "label",
     ];
     let r = run(&words.map(str::to_string), &[]);
-    match (r.rc, crate::json::parse(r.out.trim())) {
+    match (r.rc, fleet_base::json::parse(r.out.trim())) {
         (Some(0), Some(Value::Arr(a))) => Some(a),
         _ => None,
     }

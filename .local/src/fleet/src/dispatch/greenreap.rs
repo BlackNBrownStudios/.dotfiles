@@ -12,7 +12,7 @@
 use super::op::Ops;
 use super::sys::dir;
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need};
+use fleet_base::call::{emit, need};
 
 /// The transient unit the reap runs in; one at a time, since systemd refuses a second start.
 const UNIT: &str = "fleet-dispatch-reap";

@@ -11,7 +11,7 @@ pub const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
 /// `git_ok` with `env` set: `GIT_NO_LAZY_FETCH=1` reads a commit a blob:none clone lacks as
 /// absent instead of lazy-fetching a pack (ar-8487).
 pub fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
-    crate::status(
+    fleet_base::status(
         Command::new("git")
             .envs(env.iter().copied())
             .arg("-C")
@@ -115,7 +115,7 @@ mod tests {
     use std::fs;
 
     fn git(d: &std::path::Path, args: &[&str]) -> String {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new("git")
                 .args([
                     "-C",
@@ -138,7 +138,7 @@ mod tests {
 
     /// A merge of main that stops on its conflict (git exits 1 there, which is the point).
     fn merge_conflicting(d: &std::path::Path) {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new("git")
                 .arg("-C")
                 .arg(d)

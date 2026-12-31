@@ -54,7 +54,7 @@ fn hold_lead(confs: &[(String, Result<Agent, String>)]) -> Vec<String> {
 }
 
 /// A call's `exit` as jq's `\(.exit // "?")` prints it.
-fn exit_text(v: Option<&crate::json::Value>) -> String {
+fn exit_text(v: Option<&fleet_base::json::Value>) -> String {
     match v {
         None => "?".into(),
         Some(v) if !v.truthy() => "?".into(),
@@ -73,7 +73,7 @@ fn exit_text(v: Option<&crate::json::Value>) -> String {
 fn call_last(text: &str) -> HashMap<String, (String, String)> {
     let mut out: HashMap<String, (String, String)> = HashMap::new();
     for line in text.lines() {
-        let Some(c) = crate::json::parse(line) else {
+        let Some(c) = fleet_base::json::parse(line) else {
             continue;
         };
         let (Some(agent), Some(at)) = (
@@ -87,7 +87,7 @@ fn call_last(text: &str) -> HashMap<String, (String, String)> {
         }
         let exit = c.get("exit");
         let zero = exit.and_then(|v| v.as_f64()) == Some(0.0);
-        let err = matches!(c.get("is_error"), Some(crate::json::Value::Bool(true)));
+        let err = matches!(c.get("is_error"), Some(fleet_base::json::Value::Bool(true)));
         let verdict = match (zero, err) {
             (true, false) => "OK".to_string(),
             (true, true) => "ERROR".to_string(),
@@ -124,7 +124,7 @@ fn last(
         let Some((at, verdict)) = calls.get(name) else {
             return "-".into();
         };
-        return match crate::clock::epoch_of(at) {
+        return match fleet_base::clock::epoch_of(at) {
             Some(t) => format!("{verdict} {}", fmt_dur(now - t.min(now))),
             None => verdict.clone(),
         };
@@ -208,7 +208,7 @@ fn holder_of(l: &str) -> (i32, String) {
     if rc != 1 {
         return (rc, String::new());
     }
-    let (hrc, out) = crate::code_and_out(
+    let (hrc, out) = fleet_base::code_and_out(
         Command::new("fleet-lease")
             .args(["holder", "--lease", l])
             .stdin(Stdio::null())
@@ -226,7 +226,7 @@ fn holder_of(l: &str) -> (i32, String) {
 
 /// `agentctl list --rows` on `holder`, None when it gives no rows.
 fn ask_holder(holder: &str) -> Option<String> {
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("timeout")
             .args([
                 "-k",
@@ -468,7 +468,7 @@ fn harness_sources() -> HashMap<String, String> {
         std::path::PathBuf::from,
     );
     let text = std::fs::read_to_string(config.join("agentctl/harnesses.json")).unwrap_or_default();
-    let Some(v) = crate::json::parse(&text) else {
+    let Some(v) = fleet_base::json::parse(&text) else {
         return HashMap::new();
     };
     v.at("harnesses")
@@ -487,8 +487,8 @@ fn resolve(
     role: &str,
     model: &str,
     route: &str,
-) -> Result<crate::json::Value, String> {
-    let o = crate::output(
+) -> Result<fleet_base::json::Value, String> {
+    let o = fleet_base::output(
         Command::new("agentctl-run")
             .args(["resolve", harness, role, model, route])
             .stdin(Stdio::null()),
@@ -510,7 +510,7 @@ fn resolve(
     if rc != 0 {
         return Err(why(format!("agentctl-run resolve exited {rc}")));
     }
-    crate::json::parse(&String::from_utf8_lossy(&o.stdout))
+    fleet_base::json::parse(&String::from_utf8_lossy(&o.stdout))
         .ok_or_else(|| why("agentctl-run resolve printed no JSON".into()))
 }
 
@@ -521,8 +521,8 @@ fn resolved(
     role: &str,
     model: &str,
     route: &str,
-) -> (crate::json::Value, crate::json::Value) {
-    use crate::json::Value;
+) -> (fleet_base::json::Value, fleet_base::json::Value) {
+    use fleet_base::json::Value;
     match resolve(harness, role, model, route) {
         Ok(v) => (v, Value::Null),
         Err(e) => (Value::Obj(vec![]), Value::Str(e)),
@@ -535,8 +535,8 @@ fn json_row(
     n: &str,
     a: &Result<Agent, String>,
     sources: &HashMap<String, String>,
-) -> crate::json::Value {
-    use crate::json::{str_or_null, Value};
+) -> fleet_base::json::Value {
+    use fleet_base::json::{str_or_null, Value};
     let Ok(a) = a else {
         return Value::obj(vec![
             ("name", Value::Str(n.into())),
@@ -594,7 +594,7 @@ pub(crate) fn json(env: &Env) -> String {
         .iter()
         .map(|(n, a)| json_row(env, n, a, &sources))
         .collect();
-    crate::json::Value::Arr(rows).to_pretty()
+    fleet_base::json::Value::Arr(rows).to_pretty()
 }
 
 #[cfg(test)]
@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn a_failed_resolve_names_its_exit_and_stderr_and_a_good_one_is_its_object() {
-        use crate::test_util::calls::Script;
+        use fleet_base::test_util::calls::Script;
         let sc = Script::new();
         sc.on("resolve claude writer", 3, "", "route table\nunreadable\n");
         sc.on("resolve claude quiet", 2, "", "");

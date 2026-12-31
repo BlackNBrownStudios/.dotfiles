@@ -11,8 +11,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use super::requests::First;
-use crate::json::{self, Value};
 use crate::session_registry::file;
+use fleet_base::json::{self, Value};
 
 /// Token counts by kind, in the order a session's JSON lists them.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -70,7 +70,7 @@ fn stamp(line: &str) -> Option<&str> {
 
 /// Seconds from the first stamp to the last, 0 when either is missing, unread or they run back.
 fn span(first: &str, last: &str) -> i64 {
-    let at = crate::clock::stamp_epoch;
+    let at = fleet_base::clock::stamp_epoch;
     match (at(first), at(last)) {
         (Some(a), Some(b)) => (b - a).max(0),
         _ => 0,
@@ -149,7 +149,7 @@ fn response(d: &Value, by_request: &mut HashMap<String, Tokens>, models: &mut BT
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn of(lines: &[&str]) -> Transcript {
         let dir = Scratch::new("usage-transcript");

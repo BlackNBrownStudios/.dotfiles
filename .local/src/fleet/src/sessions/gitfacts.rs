@@ -14,12 +14,12 @@ use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
 use crate::checkout_work;
-use crate::field;
-use crate::json::{self, Value};
 use crate::text::dash;
 use agent_core::cmd::stdout_of;
 use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, url_repo};
+use fleet_base::field;
+use fleet_base::json::{self, Value};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -99,7 +99,7 @@ pub fn sync_facts(dir: &str, base: &str, head: &str) -> String {
     };
     let mut conflicts = "no";
     if behind.parse::<i64>().is_ok_and(|n| n > 0) {
-        let code = crate::status(
+        let code = fleet_base::status(
             Command::new("git")
                 .arg("-C")
                 .arg(dir)
@@ -356,7 +356,7 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
 /// git `args` in `dir` with `input` on stdin and no lazy fetch: its stdout, None when it would
 /// not start or exited non-zero.
 fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
-    let mut child = crate::spawn(
+    let mut child = fleet_base::spawn(
         Command::new("git")
             .env("GIT_NO_LAZY_FETCH", "1")
             .arg("-C")
@@ -679,7 +679,7 @@ pub fn off_default_checkouts(p: &Pass, checkouts: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     mod bats_ported;
 
@@ -718,7 +718,7 @@ mod tests {
     }
 
     pub(super) fn git(dir: &str, args: &[&str]) {
-        let ok = crate::status(
+        let ok = fleet_base::status(
             Command::new("git")
                 .arg("-C")
                 .arg(dir)

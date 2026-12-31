@@ -125,7 +125,7 @@ pub(crate) fn timers_lag(env: &Env) -> Vec<String> {
 }
 
 fn systemctl(args: &[&str]) -> bool {
-    crate::status(
+    fleet_base::status(
         Command::new("systemctl")
             .arg("--user")
             .args(args)

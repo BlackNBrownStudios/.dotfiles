@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 
 type Run = dyn Fn(&[&str]) -> Option<String>;
 

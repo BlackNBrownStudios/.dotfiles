@@ -7,7 +7,7 @@
 
 use super::key_text;
 use super::op::{item, text_out, Ops};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// ` --effort <level>` for an item that carries an effort (`agent-queue set effort=`), or nothing. A level
 /// claude does not take is the refusal's text, so a typo never runs, and scores, at the default
@@ -121,7 +121,7 @@ pub(crate) const OPS: &Ops = &[("claude-pin", &[], 0, |c| Ok(text_out(&pin(&item
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

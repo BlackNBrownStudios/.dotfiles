@@ -4,8 +4,8 @@
 
 use super::WRITER;
 use crate::board_keys::{key_cause, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 /// One open row of a board as board-keys.sh's board_key_rows reads it: the text lowercased with its
 /// leading #tags cut, the raw line, and the cause and origin of its marker (both empty unless it
@@ -354,7 +354,10 @@ pub fn named_row(err: &str) -> Option<String> {
 
 /// Whether a line of `rows` carries `id` in a marker (`<!-- ([^>]* )?id:<id> `).
 pub fn marks(rows: &[Row], id: &str) -> bool {
-    let re = Ere::new(&format!("<!-- ([^>]* )?id:{} ", crate::ere::re_quote(id)));
+    let re = Ere::new(&format!(
+        "<!-- ([^>]* )?id:{} ",
+        fleet_base::ere::re_quote(id)
+    ));
     rows.iter().any(|r| re.is_match(&r.raw))
 }
 

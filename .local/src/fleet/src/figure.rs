@@ -34,8 +34,8 @@ use std::time::SystemTime;
 
 use agent_core::files::{flock_within, replace_private, touch, with_suffix, Mode};
 
-use crate::json::{self, Value};
 use crate::{env_set, var_or};
+use fleet_base::json::{self, Value};
 
 /// mechanism: seconds after a failed read before another is started
 const BACKOFF: i64 = 30;
@@ -139,13 +139,13 @@ fn failed_lately(fail: &Path) -> bool {
 fn read(kind: Kind) -> Option<Value> {
     let hub = var_or("HUB_FIGURE_HUB", "hub");
     let out = match kind {
-        Kind::Needs => crate::output(
+        Kind::Needs => fleet_base::output(
             Command::new(hub)
                 .args(["needs", "--json"])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
         ),
-        Kind::Bar => crate::output(
+        Kind::Bar => fleet_base::output(
             Command::new(hub)
                 .args(["bar", "--json"])
                 .stdin(Stdio::null())
@@ -204,7 +204,7 @@ fn serve(kind: Kind, name: &str, kept: &Value) -> String {
 /// Starts the one background refresh of `name`'s cache, detached from the caller's output, so a
 /// status bar that ticks never waits for it.
 fn refresh_behind(name: &str) {
-    let Ok(me) = crate::front::own_exe() else {
+    let Ok(me) = fleet_base::checkout::own_exe() else {
         return;
     };
     let mut c = Command::new(me);
@@ -212,7 +212,7 @@ fn refresh_behind(name: &str) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::spawn(&mut c);
+    let _ = fleet_base::spawn(&mut c);
 }
 
 const USAGE: &str = "usage: hub-figure [--fresh] [NAME]\n\nOne number from a hub-core card (default needs_headline), cached; ? and exit 1 when it cannot be read.\nThe figure names and the cache: the fleet crate's src/figure.rs.";
