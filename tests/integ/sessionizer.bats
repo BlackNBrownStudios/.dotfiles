@@ -98,7 +98,7 @@ in_world() {
 }
 
 @test "a leading dot is stripped rather than folded" {
-  # `~/.dotfiles` is the project `dotfiles` everywhere else (project-name.sh), and
+  # `~/.dotfiles` is the project `dotfiles` everywhere else (`agent-core project canonical`), and
   # tmux-servers/hub.conf names its session `dotfiles` by hand. Folding gave `_dotfiles`, so
   # Prefix+f opened a SECOND session on the same directory.
   run "$SESSIONIZER" --name "$SANDBOX/roots/beta/.dotted-root"

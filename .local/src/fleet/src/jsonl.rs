@@ -22,6 +22,15 @@ pub fn lines(f: &Path, mut each: impl FnMut(&str) -> ControlFlow<()>) -> Result<
     Ok(())
 }
 
+/// The JSON values of FILE's lines, a line that does not parse skipped, none when unreadable.
+pub fn values(file: &Path) -> Vec<Value> {
+    std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(crate::json::parse)
+        .collect()
+}
+
 /// The rows as JSON lines, with no newline after the last.
 pub fn text(rows: &[Value]) -> String {
     let l: Vec<String> = rows.iter().map(Value::to_json).collect();

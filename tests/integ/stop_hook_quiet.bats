@@ -32,10 +32,9 @@ setup() {
   # and the deployed agent-core beside it, which it runs for the default branch (`merge-proof ref`)
   mkdir -p "$HOME/.local/bin"
   ln -sfn "$SANDBOX/bin/agent-core" "$HOME/.local/bin/agent-core"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   export SETTINGS_OVERRIDES="$SANDBOX/overrides"
 
-  # resolve_project_name falls back to the basename, so the project is "alpha".
+  # `agent-core project name` falls back to the basename, so the project is "alpha".
   REPO="$SANDBOX/alpha"
   mkdir -p "$REPO"
   git -C "$REPO" init -q .

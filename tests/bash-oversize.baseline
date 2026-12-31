@@ -8,7 +8,6 @@
 .claude/hooks/stop-post.d/85-sync-plans.sh 54
 .claude/hooks/stop-post.d/89-coord-watch.sh 41
 .claude/hooks/stop-post.d/94-self-close.sh 47
-.config/shared-hooks/project-name.sh 271
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 451
 .local/bin/agentctl-release-cut 539
@@ -42,7 +41,6 @@
 .local/bin/pool-test-failures 111
 .local/bin/pr-land 65
 .local/bin/project-map 220
-.local/bin/project-map-doctor 547
 .local/bin/project-stage-check 801
 .local/bin/project-timeline 140
 .local/bin/provider-status 154

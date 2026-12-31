@@ -764,11 +764,11 @@ fn no_checkout(reg: Option<&project_map::Registry>, p: &str, why: &str) -> Optio
 
 /// One line per project-map repo (every `paths` value) and per project the release-window lane cuts
 /// (agentctl-release-cut's config) with no git checkout at the path project-map names for it
-/// (project_checkout_missing, project-name.sh), a client's project apart unless release-window cuts it (its
+/// (`project_map::Registry`), a client's project apart unless release-window cuts it (its
 /// checkout is on the client's machine). A repo added to the map later would otherwise go missing unseen;
 /// for a cut project release-cut cannot find its forge and wave-wave-roll cannot read its tags. ctl-hel1 held
 /// the lease with no playground clone, release-cut FAILED every pass, and v0.6.0 was never cut (2026-12-17,
-/// ar-10536). project-name.sh owns the path; it runs in its own bash so its functions stay out of this one.
+/// ar-10536).
 fn checkout_needs(c: &Ctx) -> Vec<String> {
     let conf = crate::var_or(
         "RELEASE_CUT_CONF",

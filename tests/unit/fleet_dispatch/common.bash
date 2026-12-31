@@ -189,7 +189,6 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"; echo "$EPOCHSECONDS no" > "$WORKFLOW_SCOPE_FILE"   # kit never reads the real gh token (workflow_scope_held)
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
   export LAB_STAGES="draft dev alpha beta prod"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$DISPATCH_PROJECT_MAP" AGENT_QUEUE_START=0
   # Fixtures seed the queue as dispatch's pull would; a test of the board-only rule unsets it.
   export AGENT_CALLER_FAKE='{"kind":"dispatch"}'

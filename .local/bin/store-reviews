@@ -146,7 +146,7 @@ app_store() {
     | {listed: true, total: $t, recent: ($r | length), recent_positive: ($r | map(select(.rating >= 4)) | length)}' "$TMP"/asc."$2".* 2>/dev/null)"
 }
 
-APPS="$(store_apps)" || die "could not read the store targets from $(project_map_file)"
+APPS="$(store_apps)" || die "could not read the store targets from $(agent-core project map-file)"
 # One token per store that has apps, made once; a locked vault or a missing entry is that store's
 # error for each of its apps.
 has() { grep -q "\"store\":\"$1\"" <<<"$APPS"; }

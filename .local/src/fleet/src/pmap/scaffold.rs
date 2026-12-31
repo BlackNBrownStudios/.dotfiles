@@ -200,7 +200,7 @@ fn plan_run(o: &mut Opts, tpl: &Value, m: &Value, reg: &Registry) -> Result<Temp
 }
 
 /// The checkout path of repo key `repo` as the registry gives it: its tracker's `repo`, else the
-/// key, looked up in `paths` in file order (project-name.sh's project_repo_path); empty for none.
+/// key, looked up in `paths` in file order; empty for none.
 pub(super) fn repo_path(m: &Value, repo: &str) -> String {
     let named = m.dig(&["trackers", repo]).str_at("repo");
     let name = if named.is_empty() { repo } else { named };

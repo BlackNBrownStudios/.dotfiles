@@ -142,7 +142,7 @@ pub(super) fn is_placeholder(t: &str) -> bool {
 //
 // A project's WIRING (lab profile, type, repo, path, branch, tracker ids, release epic, tag
 // glob) is a field of its `trackers.<name>` entry in project-map.json, read with
-// `project_field`. The `<!-- cockpit: -->` marker that used to carry it in `summary.md` is
+// `agent-core project field`. The `<!-- cockpit: -->` marker that used to carry it in `summary.md` is
 // retired: it was a second registry that six scripts grepped and nothing checked.
 //
 // What a person CHANGES does not belong in an HTML comment either. See the stage/group
@@ -155,7 +155,7 @@ pub(super) fn is_placeholder(t: &str) -> bool {
 /// This is a JUDGEMENT, not a derivation: a toy app and a load-bearing one both ship real
 /// git tags at similar version numbers, and only a human knows that breaking one is a
 /// shrug and breaking the other is an incident. What IS checkable is the floor: a project
-/// claiming the top rung while nothing has ever shipped. `project-map-doctor` checks that
+/// claiming the top rung while nothing has ever shipped. `project-map doctor` checks that
 /// against git, and leaves the ranking alone.
 pub(crate) const STAGES: [&str; 5] = ["draft", "dev", "alpha", "beta", "prod"];
 
@@ -199,7 +199,7 @@ pub(super) const PRIO_STRIP: [&str; 4] = ["prio/focus", "prio/high", "prio/norma
 // to run.
 //
 // This is not the `<!-- canonical: NAME -->` mistake repeated. That field drifted because
-// NOTHING checked it, not because a human could type it. `project-map-doctor` checks this
+// NOTHING checked it, not because a human could type it. `project-map doctor` checks this
 // one against a closed vocabulary, and both it and `--stage --set` run
 // `project-stage-check`, which holds a stage to its rows in `~/.local/src/docs/stages.md`.
 

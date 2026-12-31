@@ -80,8 +80,8 @@ held_mark() {
   while IFS= read -r it && [ -n "$it" ]; do
     # A client's project hidden here gets pick's hidden event, by slug: its headline and area stay off the chain log.
     project=$(jq -r '.project // ""' <<<"$it")
-    [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
-    if [ -n "$project" ] && ! project_visible "$project"; then item_skip "$it" hidden "$(jq -r .slug <<<"$it")"; continue; fi
+    [ -z "$project" ] || project=$(agent-core project lookup "$project") || project=$(jq -r '.project' <<<"$it")
+    if [ -n "$project" ] && ! agent-core project visible "$project"; then item_skip "$it" hidden "$(jq -r .slug <<<"$it")"; continue; fi
     by=$(jq -r '.held.by // ""' <<<"$it")
     case $(jq -r '.held.gate // ""' <<<"$it") in
       files) item_skip "$it" files "$(item_headline "$it") (lock $(jq -r '.held.lock // ""' <<<"$it") is held by $by)" ;;

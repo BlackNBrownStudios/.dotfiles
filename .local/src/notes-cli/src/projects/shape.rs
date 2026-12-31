@@ -158,7 +158,7 @@ pub(super) fn check_name(name: &str) -> Result<()> {
 ///
 /// There is deliberately NO `<!-- canonical: -->` line. The directory name IS the
 /// project name: project-map.json is the sole registry and the sole minter, and
-/// project-map-doctor fails if a lab directory has no entry there. Scaffolding a marker
+/// project-map doctor fails if a lab directory has no entry there. Scaffolding a marker
 /// here is what created the problem it was meant to solve -- every new project got a
 /// second, hand-editable place to declare its name, and four of them ended up naming
 /// projects the registry had never heard of.

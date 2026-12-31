@@ -13,17 +13,16 @@ setup() {
   F="$SANDBOX/fx"
   mkdir -p "$F"
   unset RELEASE_CUT_STATE
-  export AGENTCTL_INBOX="$SANDBOX/state" FX="$F" RELEASE_CUT_CONF="$F/conf.json" RELEASE_CUT_HOOKS="$F/hooks.sh"
+  export AGENTCTL_INBOX="$SANDBOX/state" FX="$F" RELEASE_CUT_CONF="$F/conf.json" PROJECT_MAP_FILE="$F/project-map.json"
   export AGENT_PROOF_LIB=/nonexistent
   # The fixture sprint is due 2026-11-20 22:00: a test that reads the real clock goes red once that passes.
   # A test that needs another time sets RELEASE_CUT_NOW on its own run.
   export RELEASE_CUT_NOW=2026-11-19T08:00
   unset AGENTCTL_NAME
   git init -q "$F/repo" && git -C "$F/repo" remote add origin git@github.com:acme/game.git
-  printf 'project_repo_path() { [ "$1" = game ] && echo "%s"; }\n' "$F/repo" > "$F/hooks.sh"
-  # The game declares its artifactStore: a stub lister in its clone that serves $FX/store.<run id>
-  # (its `ls` lines) and fails when $FX/store.fail exists; $FX/nostore takes the declaration away.
-  echo 'project_field() { [ "$1/$2" = game/artifactStore ] && [ ! -e "$FX/nostore" ] && echo .github/actions/artifact/artifact.py; return 0; }' >> "$F/hooks.sh"
+  # The game is checked out at $F/repo and declares its artifactStore: a stub lister in its clone that
+  # serves $FX/store.<run id> (its `ls` lines) and fails when $FX/store.fail exists.
+  jq -n --arg r "$F/repo" '{paths: {($r): "game"}, trackers: {game: {repo: "game", artifactStore: ".github/actions/artifact/artifact.py"}}}' > "$PROJECT_MAP_FILE"
   mkdir -p "$F/repo/.github/actions/artifact"
   cat > "$F/repo/.github/actions/artifact/artifact.py" <<'PY'
 import os, sys
@@ -106,6 +105,9 @@ EOF
   chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-notify" "$SANDBOX/bin/gh-run-wait"
 }
 
+# map_set <jq filter>: edit the fixture registry in place.
+map_set() { jq "$1" "$PROJECT_MAP_FILE" > "$F/m" && mv "$F/m" "$PROJECT_MAP_FILE"; }
+
 # with_gh_wrapper: the fleet's own gh wrapper (.local/bin/gh, the paced GitHub client) in front of the
 # stub, as on the lease holder, so a transient error meets its retry. A copy, never a link into the
 # repo (sandbox_stubs); a gh-app with no installation keeps every read on the stub's one token.
@@ -177,11 +179,11 @@ board() {
   assert_output --partial 'artifact store ls tested-sha- --run 5 failed'
   assert_output --partial 'no green Tests (all) run on main to cut at'
   [ ! -e "$F/dispatched" ]
-  rm "$F/store.fail"; touch "$F/nostore"
+  rm "$F/store.fail"; map_set 'del(.trackers.game.artifactStore)'
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_output --partial 'game: declares no artifactStore'
   [ ! -e "$F/dispatched" ]
-  rm "$F/nostore"; : > "$F/store.5"
+  map_set '.trackers.game.artifactStore = ".github/actions/artifact/artifact.py"'; : > "$F/store.5"
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_success
   assert_output --partial 'dispatched cut.yml for game v1.2.0 at aaa'
@@ -429,7 +431,7 @@ owner_conf() {
 
 # develop_owner: the owner-tagged game released from develop, whose release PR puts the version on main.
 develop_owner() {
-  echo 'project_field() { [ "$2" = branch ] && echo develop; return 0; }' >> "$F/hooks.sh"
+  map_set '.trackers.game.branch = "develop"'
   owner_conf '"tags_by": "owner", "ship_command": "ship", "version_file": "api/package.json"'
   jq -c '.game.tests = {"workflow": "test.yml", "tested": "head"}' "$F/conf.json" > "$F/c" && mv "$F/c" "$F/conf.json"
   echo '{"version":"1.1.9"}' > "$F/mainver"
@@ -665,7 +667,7 @@ develop_owner() {
 @test "a project on another branch with a tag prefix and head-tested runs (binks, bk-316) cuts <prefix>v<ver> at that branch's newest green run of any title" {
   board - g-1:done
   # binks: develop is its project-map branch, ci.yml push runs test their own head, binks-v<ver> tags.
-  echo 'project_field() { [ "$2" = branch ] && echo develop; return 0; }' >> "$F/hooks.sh"
+  map_set '.trackers.game.branch = "develop"'
   jq -c '.game.tag_prefix = "binks-" | .game.tests = {"workflow": "test.yml", "tested": "head"}' "$F/conf.json" > "$F/c" && mv "$F/c" "$F/conf.json"
   # The bare v1.2.0 is on origin; binks-v1.2.0 is not, so it is still due.
   echo 1 > "$F/tag"

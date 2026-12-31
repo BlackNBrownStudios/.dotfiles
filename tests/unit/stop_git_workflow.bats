@@ -149,7 +149,6 @@ pre_push() {
 # coordinator -- the whole Stop: the real pre-stop-checks.sh over the real check, on a dirty tree.
 coordinator() {
   mkdir -p "$HOME/.config/shared-hooks"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   echo dirty >> "$REPO/a.txt"
   export CLAUDE_PROJECT_DIR="$REPO"
   run --separate-stderr bash "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh" --checks-only <<<'{}'

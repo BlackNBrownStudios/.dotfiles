@@ -426,6 +426,11 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+/// `. != ""` on `(.k // "")`: set to anything but null, false or "".
+pub fn set(v: &Value) -> bool {
+    v.truthy() && v.as_str() != Some("")
+}
+
 /// The value's text, "" for null or false.
 pub fn truthy_text(v: &Value) -> String {
     if v.truthy() {

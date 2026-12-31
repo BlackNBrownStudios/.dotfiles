@@ -1,7 +1,6 @@
-//! What a project shipped and what owns its version number: project-name.sh's
-//! `project_release_version`, `project_version_owner` and `project_checkout_missing`. The shell keeps
-//! its own for agentctl-wave-roll and fleet-node: a change to one rule there changes it
-//! here in the same PR (tests/unit/project_name.bats pins the shell's).
+//! What a project shipped and what owns its version number: the
+//! `release-version`, `version-owner` and `checkout-missing` verbs of `agent-core project`, which
+//! a shell (agentctl-wave-roll, fleet-node) calls.
 
 use super::{scope, tags};
 use crate::json::Value;
@@ -48,9 +47,9 @@ pub fn owner(reg: &Registry, cuts: &Value, proj: &str, shipped: &str, parented: 
     }
 }
 
-/// `project_checkout_missing`: no git checkout of the project at its registry path. A worktree's
+/// `agent-core project checkout-missing`: no git checkout of the project at its registry path. A worktree's
 /// `.git` file is a checkout.
-fn checkout_missing(reg: &Registry, proj: &str) -> bool {
+pub fn checkout_missing(reg: &Registry, proj: &str) -> bool {
     let d = scope::repo_path(reg, proj);
     d.is_empty() || !Path::new(&d).join(".git").exists()
 }

@@ -232,7 +232,7 @@ pub(super) struct Stuck<'a> {
     pub(super) kind: &'a str,
 }
 
-/// ask_stuck: "ask <id>" once the human is asked: one ask_post in the project project_board names
+/// ask_stuck: "ask <id>" once the human is asked: one ask_post in the project `agent-core project board` names
 /// (dotfiles-private -> agent-runtime), with blocker `fleet-dispatch/<project>:<cause>`, so a second item
 /// on that cause joins the open ask and adds its context, and `--task <slug>`; the item records `ask:
 /// <id>` (a joining item too, which the ask's task: does not name), where item_ask finds it and
@@ -279,7 +279,7 @@ pub(super) fn ask_stuck(slug: &str, it: &Value, ask: &Stuck) -> Result<String, S
     Ok(format!("ask {id}"))
 }
 
-/// The project an item's asks go to: its board's (project_board), else its own, else agent-runtime.
+/// The project an item's asks go to: its board's (`agent-core project board`), else its own, else agent-runtime.
 pub(super) fn board_of(project: &str) -> String {
     let board = project_map::Registry::from_path(&sys::map_path())
         .map(|reg| project_board(&reg, project).0)

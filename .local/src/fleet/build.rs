@@ -81,17 +81,11 @@ const PR_CI: [(&str, &str); 3] = [
     ("REVIEW_CONTEXT", "REVIEW_CONTEXT"),
     ("PR_CI_HOOK_CUT_S", "PR_CI_HOOK_CUT_S"),
 ];
-/// project-name.sh's first day of the release notes (release_state::refresh's facts).
-const PROJECT_NAME: [(&str, &str); 1] = [("RELEASE_NOTES_SINCE", "RELEASE_NOTES_SINCE")];
 
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
     bash_vals(&crate_dir.join("../../lib/pr-ci.sh"), &PR_CI);
-    bash_vals(
-        &crate_dir.join("../../../.config/shared-hooks/project-name.sh"),
-        &PROJECT_NAME,
-    );
     if std::env::var_os("CARGO_FEATURE_FRONT").is_some() {
         front_hashes(&crate_dir);
     }

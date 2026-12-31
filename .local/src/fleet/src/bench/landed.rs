@@ -15,10 +15,10 @@
 //! carries its `#why/` and priority only there: its filed event holds the line as the outbox wrote
 //! it, ar-8777). Tags only ever add from such a line.
 
-use super::churn::set;
 use super::events::{id_num, row_source};
 use super::items::{self, Outcomes};
 use super::kpi::{ratio, round_to};
+use crate::json::set;
 use crate::json::{self, Value};
 use std::collections::HashMap;
 use std::fmt::Write as _;

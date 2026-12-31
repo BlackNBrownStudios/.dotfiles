@@ -22,7 +22,7 @@ setup() {
   REPO="$SANDBOX/demoapp"
   git init -q "$SANDBOX/origin.git" --bare
   git init -q "$REPO"
-  export WAVE_ROLL_HOOKS="$SANDBOX/hooks.sh"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
   hooks ''
 
   export AGENTCTL_INBOX="$AGENTCTL_STATE_DIR/wave-roll"
@@ -60,10 +60,8 @@ setup() {
   run cat "$AGENTCTL_INBOX/activity.log"
   assert_output --partial "(fatal: 'origin' does not appear to be a git repository)"
   # so_forge_remote names `forgejo` (the real rule needs a Forgejo host; the fixture remote is a path).
-  cat >> "$WAVE_ROLL_HOOKS" <<'HOOKS'
-project_release_lib() { . "$GIT_RELEASE_LIB" && so_forge_remote() { printf 'forgejo git.example.test/o/demoapp\n'; }; }
-HOOKS
-  run "$WAVE_ROLL"
+  printf '. "%s"\nso_forge_remote() { printf '"'"'forgejo git.example.test/o/demoapp\\n'"'"'; }\n' "$GIT_RELEASE_LIB" > "$SANDBOX/git-release.sh"
+  GIT_RELEASE_LIB="$SANDBOX/git-release.sh" run "$WAVE_ROLL"
   assert_success
   run cat "$OUTCOME"
   assert_output NOOP
@@ -110,16 +108,20 @@ HOOKS
   [ ! -e "$OUTCOME" ]
 }
 
-# The real project-name.sh, with the repo (CHECKOUT, else REPO), the shipped tag ($1, empty for none) and the registry
-# type (TYPE) stubbed; the type is there to prove project_version_owner does not read it.
+# A registry with the repo (CHECKOUT, else REPO) as demoapp's checkout and its type (TYPE), there to prove
+# `agent-core project version-owner` does not read it; agent-core is the real one but for the two tag reads,
+# the shipped tag ($1, empty for none) and the tags since the notes began (SINCE_TAGS).
 hooks() {
-  cat > "$WAVE_ROLL_HOOKS" <<HOOKS
-. "$REPO_ROOT/.config/shared-hooks/project-name.sh"
-project_repo_path() { printf '%s' "${CHECKOUT:-$REPO}"; }
-project_release_version() { printf '%s' '$1'; }
-project_field() { [ "\$2" = type ] && printf '%s' '${TYPE:-}'; return 0; }
-project_release_tags_since() { printf '%s\n' '${SINCE_TAGS:-}'; }
-HOOKS
+  jq -n --arg c "${CHECKOUT:-$REPO}" --arg t "${TYPE:-}" '{paths: {($c): "demoapp"}, trackers: {demoapp: ({repo: "demoapp"} + (if $t == "" then {} else {type: $t} end))}}' > "$PROJECT_MAP_FILE"
+  cat > "$SANDBOX/bin/agent-core" <<CORE
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  "project release-version") printf '%s' '$1' ;;
+  "project release-tags-since") printf '%s\\n' '${SINCE_TAGS:-}' ;;
+  *) exec "$SANDBOX/src/target/release/agent-core" "\$@" ;;
+esac
+CORE
+  chmod +x "$SANDBOX/bin/agent-core"
 }
 
 # -- which version a roll opens --

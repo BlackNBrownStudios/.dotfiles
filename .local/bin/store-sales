@@ -220,7 +220,7 @@ steam() {
   parsed "$name" "$basis" steam "$TMP/steam.pages"
 }
 
-[ "$MODE" != publish ] || APPS="$(store_apps)" || die "could not read the store targets from $(project_map_file)"
+[ "$MODE" != publish ] || APPS="$(store_apps)" || die "could not read the store targets from $(agent-core project map-file)"
 
 if store_tokens play "$RBW_PLAY" "$GCS_SCOPE" asc "$RBW_ASC"; then
   # The stores run side by side, each into its own file, so the wait is the slowest one.

@@ -32,14 +32,9 @@ setup() {
   GIT_SSH_COMMAND="$(printf %q "$SANDBOX/bin/fake-ssh")"
   export GIT_SSH_COMMAND
 
-  export RELEASE_CUT_HOOKS="$SANDBOX/hooks.sh" WAVE_ROLL_HOOKS="$SANDBOX/hooks.sh"
-  cat > "$SANDBOX/hooks.sh" <<'EOF'
-. "$REPO_ROOT/.config/shared-hooks/project-name.sh"
-project_repo_path() { [ "$1" = game ] && printf '%s' "$REPO"; }
-project_release_version() { git -C "$REPO" tag -l 'v*' --sort=-v:refname | head -n 1; }
-project_release_tags_since() { git -C "$REPO" tag -l 'v*'; }
-project_field() { [ "$1/$2" = game/artifactStore ] && echo .github/actions/artifact/artifact.py; return 0; }
-EOF
+  # The registry: game is checked out at REPO, and its home-store lister is the artifact action.
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg r "$REPO" '{paths: {($r): "game"}, trackers: {game: {repo: "game", artifactStore: ".github/actions/artifact/artifact.py"}}}' > "$PROJECT_MAP_FILE"
   # The game's home-store lister: run 5 holds no tested-sha pin, so the cut is at its head.
   mkdir -p "$REPO/.github/actions/artifact"
   printf 'import sys\n' > "$REPO/.github/actions/artifact/artifact.py"

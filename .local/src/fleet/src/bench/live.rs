@@ -83,12 +83,12 @@ fn asks(text: &str, t: i64) -> Obj {
 /// percent whose newest call ran under a lane sandbox profile; none when the calls cannot be read.
 fn sandbox(calls: &[Value], t: i64) -> Obj {
     let c: Vec<(&Value, bool, i64)> = (calls.iter())
-        .filter(|r| matches!(r, Value::Obj(_)) && churn::set(r.at("agent")))
+        .filter(|r| matches!(r, Value::Obj(_)) && crate::json::set(r.at("agent")))
         .filter(|r| matches!(r.at("harness").as_str(), Some("claude" | "codex")))
         .filter_map(|r| {
             Some((
                 r.at("agent"),
-                churn::set(r.at("sandbox")),
+                crate::json::set(r.at("sandbox")),
                 epoch(r.at("at").as_str()?)?,
             ))
         })

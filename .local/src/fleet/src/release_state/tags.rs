@@ -1,7 +1,7 @@
-//! The tag reads release-state's native verbs and fleet-bench's release link make: git-release.sh's
-//! read rules (`git_tags`, `git_latest_tag`, `git_product_tag`,
-//! `git_version_next_ok`, `_gr_subjects`) run as the same git, as a program; [`prev_tag`],
-//! [`tag_at`] and [`tag_changes`] are this file's alone since refresh left bash. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
+//! The tag reads release-state's native verbs, fleet-bench's release link and `agent-core project`
+//! make. [`latest_tag`], [`tags`] and [`tags_since`] and the glob ladder under them are this
+//! file's alone since project-name.sh left bash, as are [`prev_tag`], [`tag_at`] and
+//! [`tag_changes`] since refresh did; `git_version_next_ok` and `_gr_subjects` keep a shell twin. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
 //! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
 //! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
 //! [`first_tags`], [`prev_tag`], [`tag_at`], [`tag_changes`] and [`tag_for_version`] have no shell
@@ -18,6 +18,15 @@ pub const PRERELEASE: &str = r"(^|-)v[0-9]+(\.[0-9]+)+-|-(rc|beta|alpha|pre|dev|
 /// Whether `tag` is a prerelease by [`PRERELEASE`].
 pub fn prerelease(tag: &str) -> bool {
     Ere::new(PRERELEASE).is_match(tag)
+}
+
+/// `vX.Y.Z` and nothing more: a release, not a prerelease or a build tag.
+pub fn release(v: &str) -> bool {
+    let parts: Vec<&str> = v.strip_prefix('v').unwrap_or("").split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `repo` is a checkout of its own, which every git-release read needs: its `.git` is a
@@ -324,6 +333,25 @@ pub fn tags(repo: &str, name: &str, scoped: bool, given: &str) -> Vec<String> {
     }
     let g = tag_glob(repo, name, scoped, given);
     tag_lines(repo, &pats(&g), &["--sort=-v:refname"]).unwrap_or_default()
+}
+
+/// `git_tags_since`: every tag of the project's line whose creatordate day is `since` (YYYY-MM-DD)
+/// or later, lowest version first: the tags a release note must exist for.
+pub fn tags_since(repo: &str, name: &str, scoped: bool, given: &str, since: &str) -> Vec<String> {
+    if !has_git(repo) || since.is_empty() {
+        return Vec::new();
+    }
+    let g = tag_glob(repo, name, scoped, given);
+    let fmt = [
+        "--sort=v:refname",
+        "--format=%(refname:short) %(creatordate:short)",
+    ];
+    let rows = tag_lines(repo, &pats(&g), &fmt).unwrap_or_default();
+    rows.iter()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(_, d)| *d >= since)
+        .map(|(t, _)| t.to_string())
+        .collect()
 }
 
 /// `git_latest_tag` (a repo of its own) and `git_product_tag` (`scoped`): the highest tag of the
@@ -819,6 +847,36 @@ pub(super) mod tests {
         }
         // NEGATIVE CONTROL: a sheet with no version
         assert!(!version_next_ok("v1.2.3", ""));
+    }
+
+    #[test]
+    fn tags_since_is_the_lines_tags_from_the_day_lowest_version_first() {
+        let s = crate::test_util::Scratch::new("tags-since");
+        let repo = s.0.to_str().unwrap();
+        // 2026-11-10, -11 and -12 at noon UTC
+        let day = |d: u64| Some(1_794_268_800 + 43_200 + d * 86_400);
+        let at = |d, t: &str| sh(&s.0, day(d), &["tag", "-a", "-m", t, t]);
+        sh(&s.0, None, &["init", "-q"]);
+        sh(&s.0, None, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        at(0, "v1.9.0");
+        sh(&s.0, None, &["commit", "-q", "--allow-empty", "-m", "b"]);
+        at(2, "v1.10.0");
+        at(1, "v1.9.1");
+        at(2, "v1.10.0-shapecity1");
+        let glob = "v* !v*-shapecity*";
+        assert_eq!(
+            tags_since(repo, "app", false, glob, "2026-11-11"),
+            ["v1.9.1", "v1.10.0"]
+        );
+        // NEGATIVE CONTROL: an earlier day takes in the older tag too
+        assert_eq!(
+            tags_since(repo, "app", false, glob, "2026-11-01"),
+            ["v1.9.0", "v1.9.1", "v1.10.0"]
+        );
+        assert!(
+            tags_since(repo, "app", false, glob, "").is_empty(),
+            "no day, no tags"
+        );
     }
 
     #[test]

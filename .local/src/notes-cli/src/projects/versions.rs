@@ -475,7 +475,7 @@ pub(super) fn project_dir_in(p: &Profile, want: &str) -> Option<PathBuf> {
 ///
 /// That does not scale with the number of orgs -- it is a flag whose correct value you memorise
 /// per project -- and a keybinding cannot supply it at all, which is how it surfaced. Names are
-/// unique across orgs (`project-map-doctor` fails when one resolves in two roots), so the org is
+/// unique across orgs (`project-map doctor` fails when one resolves in two roots), so the org is
 /// derivable and should not have to be typed.
 ///
 /// The active org still wins when it holds the name unambiguously, so explicit context is never

@@ -14,12 +14,11 @@
 #                            is still going: Claude Code points one's stdout at
 #                            <tmp>/claude-<uid>/<cwd>/<sid>/tasks/<id>.output, so a live run is a
 #                            process holding that file open; 1 for an empty sid
-#   hook_project_name        sets PROJECT_NAME from PROJECT_DIR: project-name.sh's
-#                            resolve_project_name, else the directory's basename, dot stripped
+#   hook_project_name        sets PROJECT_NAME from PROJECT_DIR: `agent-core project for-path`,
+#                            else (no agent-core on PATH) the directory's basename, dot stripped
 #
 # The name is its own call because most hooks never use it and resolving it reads the project map.
-# project-name.sh is sourced only when readable: under stow --no-folding a hook can run from a
-# commit that lands before the symlink does, and the basename keeps the hook working until it does.
+# A host with no agent-core on PATH (a work machine) gets the basename, so the hook still runs there.
 
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
@@ -46,12 +45,8 @@ hook_inflight() {
 }
 
 hook_project_name() {
-  if [ -r "$HOME/.config/shared-hooks/project-name.sh" ]; then
-    # shellcheck source=/dev/null
-    . "$HOME/.config/shared-hooks/project-name.sh"
-  fi
-  if declare -F resolve_project_name >/dev/null 2>&1; then
-    PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
+  if command -v agent-core >/dev/null 2>&1; then
+    PROJECT_NAME=$(agent-core project for-path "$PROJECT_DIR")
   else
     PROJECT_NAME=$(basename "$PROJECT_DIR")
     PROJECT_NAME=${PROJECT_NAME#.}

@@ -71,15 +71,26 @@ payload() {
   assert_output "|$SANDBOX/beta|beta"
 }
 
-@test "with project-name.sh readable the name is resolve_project_name's" {
-  mkdir -p "$HOME/.config/shared-hooks"
-  printf 'resolve_project_name() { echo mapped; }\n' > "$HOME/.config/shared-hooks/project-name.sh"
-  export CLAUDE_PROJECT_DIR="$SANDBOX/alpha"
-  run ctx "$LIB" '{}'
-  assert_output "|$SANDBOX/alpha|mapped"
+# no_core -- PATH with no agent-core on it, as on a host that has none: the sandbox's launcher gone
+# and every other directory holding one dropped.
+no_core() {
+  rm -f "$SANDBOX/bin/agent-core"
+  local d keep=""
+  IFS=: read -ra dirs <<<"$PATH"
+  for d in "${dirs[@]}"; do [ -x "$d/agent-core" ] || keep="${keep:+$keep:}$d"; done
+  export PATH="$keep"
 }
 
-@test "with no project-name.sh a dotted directory falls back to its basename, dot stripped" {
+@test "with agent-core on PATH the name is its project for-path answer" {
+  printf '#!/bin/sh\n[ "$1 $2" = "project for-path" ] && echo "mapped:$3"\n' > "$SANDBOX/bin/agent-core"
+  chmod +x "$SANDBOX/bin/agent-core"
+  export CLAUDE_PROJECT_DIR="$SANDBOX/alpha"
+  run ctx "$LIB" '{}'
+  assert_output "|$SANDBOX/alpha|mapped:$SANDBOX/alpha"
+}
+
+@test "with no agent-core on PATH a dotted directory falls back to its basename, dot stripped" {
+  no_core
   export CLAUDE_PROJECT_DIR="$SANDBOX/.dotted"
   run ctx "$LIB" '{}'
   assert_output "|$SANDBOX/.dotted|dotted"
@@ -91,6 +102,7 @@ payload() {
   # The copy sources its sibling agent-store.sh, as the lib does.
   ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$SANDBOX/agent-store.sh"
   bash -n "$bad"
+  no_core
   export CLAUDE_PROJECT_DIR="$SANDBOX/.dotted"
   run ctx "$bad" '{}'
   assert_output "|$SANDBOX/.dotted|"

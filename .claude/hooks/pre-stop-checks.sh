@@ -36,8 +36,7 @@ cd "${CLAUDE_PROJECT_DIR:-.}"
 PAYLOAD=$(cat 2>/dev/null || echo '{}')
 
 # --- CI result file (consumed by stop-post.d/95-wind-down.sh) + the full-firehose log ---
-. "$HOME/.config/shared-hooks/project-name.sh"
-PROJ=$(resolve_project_name "${CLAUDE_PROJECT_DIR:-$PWD}")
+PROJ=$(agent-core project for-path "${CLAUDE_PROJECT_DIR:-$PWD}")
 DATE=$(date +%Y-%m-%d)
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-stop-hook"
 # Keyed by the Stop payload's session id. Keyed by project and day, two sessions in one
