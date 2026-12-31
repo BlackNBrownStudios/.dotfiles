@@ -1,8 +1,8 @@
 //! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
 //! other than ok, an `after:` board row not closed done, another item at work on a board row it works, a
 //! validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
-//! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb
-//! (`agent-queue store hold-for`); every answer an external program gives is asked once per call, so
+//! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb;
+//! every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
 //!
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs
