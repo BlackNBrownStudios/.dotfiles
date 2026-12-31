@@ -11,7 +11,6 @@ setup() {
   sandbox_init basic
 
   CHECK="$REPO_ROOT/.local/bin/project-stage-check"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
   export PROJECT_MAP_FILE="$HOME/project-map.json"
   printf '{"paths":{},"trackers":{"default":{"system":"board"}}}\n' > "$PROJECT_MAP_FILE"
