@@ -26,7 +26,7 @@ pub fn table(c: &fleet_base::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "judge" => {
             let id = c.word(0, "an id")?;
-            Ok((String::new(), judge::judge(&env()?, id)))
+            Ok((String::new(), judge::judge(&env()?, id, None)))
         }
         "precedents" => {
             let before = c.word(0, "a time")?;
