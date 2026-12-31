@@ -150,72 +150,72 @@ x11_window() {
   until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'any(.[]; .initialTitle == \"$2\")'"
 }
 
-window() { # <initial title>
+game_row() { # <initial title>
   hc -j clients | jq -c --arg t "$1" '.[] | select(.initialTitle == $t)
     | {floating, fullscreen, pinned, at, size, workspace: .workspace.id, stack: (.grouped | length), focused: (.focusHistoryID == 0)}'
 }
 # A failed eval prints its Lua error and still exits 0.
 ev() { local out; out=$(hc eval "$1"); [[ $out == ok ]] || { echo "pip-headless-check: eval: $out" >&2; exit 1; }; }
 press() { ev "PRESS(\"$1\")"; }
-# settle N: Hyprland reads one client's X events in order, so once it shows the title set last it
+# answered N: Hyprland reads one client's X events in order, so once it shows the title set last it
 # has answered everything the stand-in asked before.
-settle() {
+answered() {
   xdotool set_window --name "$GAME $1" "$xid"
   until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'any(.[]; .title == \"$GAME $1\")'"
 }
-ask_full() { xdotool windowmove "$xid" 0 0 windowsize "$xid" 1920 1080; settle "$1"; }
+ask_full() { xdotool windowmove "$xid" 0 0 windowsize "$xid" 1920 1080; answered "$1"; }
 # The size X11 holds for the game, which is the size the game draws at.
 x11_size() { xdotool getwindowgeometry --shell "$xid" | jq -Rnc '[inputs | capture("^(?<k>WIDTH|HEIGHT)=(?<v>.*)") | .v | tonumber]'; }
 
 snap='{}'
-note() { # <name> <json>: print it and keep it for the checks
+keep_state() { # <name> <json>: print it and keep it for the checks
   printf '%-22s %s\n' "$1:" "$2"
-  snap=$(jq -c --arg k "$1" --argjson v "$2" '.[$k] = $v' <<<"$snap")  # bounded: one window's row from window()
+  snap=$(jq -c --arg k "$1" --argjson v "$2" '.[$k] = $v' <<<"$snap")  # bounded: one window's row from game_row()
 }
 
 echo "config errors: ${errors:-none}"
 press "SUPER + 2"
 x11_window other Other
 x11_window steam_app_0 Battle.net
-note launcher_alone "$(window Battle.net)"
+keep_state launcher_alone "$(game_row Battle.net)"
 press "SUPER + 2"
 x11_window steam_app_0 "$GAME" game
 xid=$(xdotool search --name "^$GAME\$")
 xid=${xid%%$'\n'*}
-settle open
-note opened "$(window "$GAME")"
+answered open
+keep_state opened "$(game_row "$GAME")"
 
 press "SUPER + SHIFT + P"
-note pinned "$(window "$GAME")"
-note launcher_pinned "$(window Battle.net)"
+keep_state pinned "$(game_row "$GAME")"
+keep_state launcher_pinned "$(game_row Battle.net)"
 ask_full 1
-note pinned_asked "$(window "$GAME")"
+keep_state pinned_asked "$(game_row "$GAME")"
 hc reload >/dev/null
 press "SUPER + 2"
 ask_full 2
-note pinned_on_2 "$(window "$GAME")"
+keep_state pinned_on_2 "$(game_row "$GAME")"
 # Hyprland refocuses what is under the pointer when it refuses a request, so the focus is set last.
 ev 'hl.dispatch(hl.dsp.focus({ window = "title:^Other$" }))'
-note other "$(window Other)"
+keep_state other "$(game_row Other)"
 press "SUPER + SHIFT + P"
-settle back
-note back "$(window "$GAME")"
-note back_x11 "$(x11_size)"
-note workspace "$(hc -j activeworkspace | jq .id)"
-note other_after "$(window Other)"
+answered back
+keep_state back "$(game_row "$GAME")"
+keep_state back_x11 "$(x11_size)"
+keep_state workspace "$(hc -j activeworkspace | jq .id)"
+keep_state other_after "$(game_row Other)"
 
 # Nothing else on the workspace.
 kill "${x11_pids[1]}"
 until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'all(.[]; .initialTitle != \"Battle.net\")'"
-note alone "$(window "$GAME")"
+keep_state alone "$(game_row "$GAME")"
 press "SUPER + SHIFT + P"
 press "SUPER + SHIFT + P"
-settle alone
-note alone_back "$(window "$GAME")"
-note alone_x11 "$(x11_size)"
+answered alone
+keep_state alone_back "$(game_row "$GAME")"
+keep_state alone_x11 "$(x11_size)"
 
 # hyprctl reports at and size in layout units, the monitor in pixels: divide by its scale.
-note monitor "$(hc -j monitors | jq -c '.[0] | {x, y, scale, width: (.width / .scale), height: (.height / .scale)}')"
+keep_state monitor "$(hc -j monitors | jq -c '.[0] | {x, y, scale, width: (.width / .scale), height: (.height / .scale)}')"
 # Each check prints its name when it fails. A corner gap is 0 to 50 layout units from the right and
 # top edges, so a window pushed off screen fails too.
 fails=$(jq -r '
