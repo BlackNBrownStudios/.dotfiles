@@ -246,14 +246,13 @@ fn bash_rule(lib: &str, f: &str, args: &[&str]) -> (bool, String) {
     let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../lib")
         .join(lib);
-    let out = std::process::Command::new("bash")
-        .arg("-c")
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg("-c")
         .arg(r#". "$0" && "$@""#)
         .arg(&lib)
         .arg(f)
-        .args(args)
-        .output()
-        .unwrap();
+        .args(args);
+    let out = crate::output(&mut cmd).unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     (
         out.status.success(),
