@@ -902,6 +902,10 @@ impl Moved {
 /// overwriting. A file whose twin is already there goes (same bytes); one that differs, or that
 /// cannot be compared, stays in `from` for a hand look. `from` goes when it ends empty. True
 /// when `from` is gone, so a day that cannot settle is not counted as moved every night.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: a report day dir, or its files, to the archive day"
+)]
 fn move_day(from: &Path, to: &Path) -> Result<bool> {
     if !to.exists() {
         if let Some(parent) = to.parent() {
@@ -1032,6 +1036,10 @@ pub fn migrate(p: &Profile, log: &Logger, today: NaiveDate) -> Result<Migrated> 
                 let dest = dest_dir.join(name);
                 if !dest.exists() {
                     fs::create_dir_all(&dest_dir)?;
+                    #[allow(
+                        clippy::disallowed_methods,
+                        reason = "a real move: a report file into its inbox day dir"
+                    )]
                     fs::rename(&e.path, &dest).with_context(|| {
                         format!("moving {} -> {}", e.path.display(), dest.display())
                     })?;

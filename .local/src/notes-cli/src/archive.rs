@@ -119,6 +119,10 @@ fn process_month(p: &Profile, log: &Logger, year: i32, month: u32, dry_run: bool
 /// Move a daily note into the archive without overwriting an archived copy of the same
 /// date: an identical twin is dropped, a different one is kept beside it as
 /// `<date>.stray.md` (then `.stray2.md`, ...). Falls back to copy+remove across filesystems.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: a note file into its archive"
+)]
 fn move_file(src: &Path, dest: &Path) -> Result<()> {
     let dest = free_dest(src, dest)?;
     let Some(dest) = dest else {

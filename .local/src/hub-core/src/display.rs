@@ -743,19 +743,20 @@ pub(crate) mod grader {
     /// comms-lint's finding codes for `text` under `args` (`--channel ui --role next`). It panics
     /// when python3 or comms-lint cannot run, so a missing grader fails the test, never passes it.
     pub(crate) fn grade(args: &[&str], text: &str) -> Vec<String> {
-        let mut p = Command::new("python3")
-            .arg(repo().join(".local/bin/comms-lint"))
-            .args(args)
-            .arg("-")
-            .env(
-                "COMMS_CHANNELS",
-                repo().join(".config/comms-lint/channels.toml"),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("python3 must run comms-lint");
+        let mut p = fleet_base::spawn(
+            Command::new("python3")
+                .arg(repo().join(".local/bin/comms-lint"))
+                .args(args)
+                .arg("-")
+                .env(
+                    "COMMS_CHANNELS",
+                    repo().join(".config/comms-lint/channels.toml"),
+                )
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .expect("python3 must run comms-lint");
         p.stdin
             .take()
             .expect("piped stdin")

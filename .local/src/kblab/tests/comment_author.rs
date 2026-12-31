@@ -26,7 +26,7 @@ fn comment_as(tag: &str, session: Option<&str>) -> String {
     if let Some(id) = session {
         kblab.env("CLAUDE_CODE_SESSION_ID", id);
     }
-    let out = kblab.output().unwrap();
+    let out = fleet_base::output(&mut kblab).unwrap();
     assert!(out.status.success(), "{out:?}");
     let said = fs::read_to_string(&ran).unwrap_or_default();
     fs::remove_dir_all(&dir).unwrap();
