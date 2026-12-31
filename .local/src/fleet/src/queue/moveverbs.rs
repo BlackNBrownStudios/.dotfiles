@@ -14,7 +14,7 @@
 
 use super::add::{self, Setting};
 use super::addops::die;
-use super::backs::requeue_pairs;
+use super::backs::{deferred_cause, requeue_pairs};
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
 use super::gatetag;
@@ -809,33 +809,6 @@ fn trainee_outcome(
     lane_outcome(ends, trainee_run, "review", to, status, end, "", "").filter(|(o, _, _)| o == "ok")
 }
 
-/// The cause a move files: the one its mover passed, else `deferred` for an item put back in the queue behind an
-/// `at:` hold still ahead of `now` (UTC `Z` stamp), or behind an `after:` prerequisite still open (`after_open`,
-/// asked only of a non-empty one with no hold ahead: hold.rs first_open; ucp-5031 behind ucp-5030, ar-12957): a
-/// wait the run chose, e.g. a proof chain (UNRATED_CAUSES), so no redo counts against the pair. A stale or
-/// unreadable `at:` tag holds nothing, so a run that died on an item whose time has passed is still a redo.
-pub(super) fn deferred_cause<'a>(
-    to: &str,
-    cause: &'a str,
-    tags: &str,
-    queued: &str,
-    now: &str,
-    after: &str,
-    after_open: impl FnOnce(&str) -> bool,
-) -> &'a str {
-    let ahead = to == "queued"
-        && cause.is_empty()
-        && (super::items::at_ready(tags, Some(queued))
-            .iter()
-            .any(|t| t.as_str() > now)
-            || (!after.is_empty() && after_open(after)));
-    if ahead {
-        "deferred"
-    } else {
-        cause
-    }
-}
-
 /// after_open for deferred_cause: whether an `after:` value has a word still open, read from the hold world;
 /// a world that cannot be read is said on stderr and holds nothing.
 fn after_open(s: &Setting) -> impl FnOnce(&str) -> bool + '_ {
@@ -1356,15 +1329,7 @@ mod tests {
         let e = ends();
         let now = "2026-12-30T08:00:00Z";
         let dc = |to: &str, cause: &'static str, tags: &str| {
-            deferred_cause(
-                to,
-                cause,
-                tags,
-                "2026-12-30T07:59:00Z",
-                now,
-                "",
-                |_: &str| panic!("no after: to ask"),
-            )
+            deferred_cause(to, cause, tags, "2026-12-30T07:59:00Z", now, "", |_| false)
         };
         let cause = dc("queued", "", "urgent at:2099-12-31T09:00");
         assert_eq!(cause, "deferred");
@@ -1381,51 +1346,6 @@ mod tests {
         assert_eq!(
             lane_outcome(&e, "r1", "running", "queued", "", "", "", ""),
             Some(("redo".into(), "requeue".into(), String::new()))
-        );
-        // ar-12957: an after: prerequisite still open defers as the hold does; a done one, a named cause or a
-        // hold already ahead never asks it.
-        let da = |cause: &'static str, tags: &str, open: bool| {
-            deferred_cause(
-                "queued",
-                cause,
-                tags,
-                "2026-12-30T07:59:00Z",
-                now,
-                "ucp-5030",
-                move |a: &str| {
-                    assert_eq!(a, "ucp-5030");
-                    open
-                },
-            )
-        };
-        let cause = da("", "urgent", true);
-        assert_eq!(cause, "deferred");
-        assert_eq!(
-            lane_outcome(&e, "r1", "running", "queued", "", "", cause, ""),
-            Some(("unrated".into(), "deferred".into(), String::new()))
-        );
-        assert_eq!(da("", "urgent", false), "");
-        let ask = |_: &str| -> bool { panic!("asked") };
-        let at = "at:2099-12-31T09:00";
-        assert_eq!(
-            deferred_cause("queued", "fix-ci", "", "", now, "ucp-5030", ask),
-            "fix-ci"
-        );
-        assert_eq!(
-            deferred_cause(
-                "queued",
-                "",
-                at,
-                "2026-12-30T07:59:00Z",
-                now,
-                "ucp-5030",
-                ask
-            ),
-            "deferred"
-        );
-        assert_eq!(
-            deferred_cause("review", "", "", "", now, "ucp-5030", ask),
-            ""
         );
     }
 
