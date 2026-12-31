@@ -152,7 +152,7 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, base: &Base, asks: &Path) -> Stri
         }
         // After the agents' own holds, which stay theirs to clear: then only the human's yes lands it.
         if w.is_empty() && p.consent != "-" {
-            w = format!("ask {}", p.consent);
+            w = format!("consent {}", p.consent);
         }
         if w.is_empty() && p.gd != "-" && prs::merge_queued(key, p.pr) {
             w = "GitHub's merge queue".into();
@@ -367,7 +367,7 @@ mod tests {
                 &base,
                 Path::new("/none")
             ),
-            "ask XIurjr"
+            "consent XIurjr"
         );
     }
 
