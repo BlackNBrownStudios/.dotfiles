@@ -482,7 +482,7 @@ SH
 # install_apt_package swallowed apt's output, so a failed package in the fleet-agent image build
 # said "Failed to install" with no reason. It now prints apt's tail and still returns 0 (callers warn and go on).
 @test "install_apt_package prints apt's error on failure and still returns success" {
-  eval "$(sed -n '/^install_apt_package() {/,/^}/p' "$REPO_ROOT/.local/src/installation_scripts/linux/install_debian.sh")"
+  source_untraced "$REPO_ROOT/.local/src/installation_scripts/linux/install_debian.sh"
   log_info() { :; }
   log_warn() { echo "WARN $*"; }
   dpkg-query() { return 1; }
@@ -494,7 +494,7 @@ SH
 }
 
 @test "install_apt_package prints nothing extra when apt succeeds" {
-  eval "$(sed -n '/^install_apt_package() {/,/^}/p' "$REPO_ROOT/.local/src/installation_scripts/linux/install_debian.sh")"
+  source_untraced "$REPO_ROOT/.local/src/installation_scripts/linux/install_debian.sh"
   log_info() { :; }
   log_warn() { echo "WARN $*"; }
   dpkg-query() { return 1; }
