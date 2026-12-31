@@ -99,7 +99,7 @@ mod tests {
     fn gathered() -> Gathered {
         let ev = |ts: &str, rest: &str| format!(r#"{{"ts":"2026-11-30T{ts}-08:00",{rest}}}"#);
         let log = [
-            ev("10:00:00", r#""action":"capped","from":"demo","lane":"agent","text":"a check","why":"demo has taken its 10 new agent rows for today","stage":"intake""#),
+            ev("10:00:00", r#""action":"refused","from":"demo","lane":"agent","text":"a check","why":"demo is paused for intake","stage":"intake""#),
             ev("10:10:00", r#""action":"filed","from":"demo","to":"demo","lane":"agent","text":"a fix","id":"de-1","stage":"intake""#),
         ]
         .join("\n");
@@ -143,13 +143,13 @@ mod tests {
         assert_eq!(v["table"]["total"], 2);
         let v = shown(
             &g,
-            &HashMap::from([("itq".to_string(), "daily".to_string())]),
+            &HashMap::from([("itq".to_string(), "paused".to_string())]),
         );
         assert_eq!(v["table"]["shown"], 1);
         assert_eq!(
             v["rows"][0]["stopped"]["text"]
                 .as_str()
-                .map(|s| s.contains("10 new")),
+                .map(|s| s.contains("paused for intake")),
             Some(true)
         );
     }
