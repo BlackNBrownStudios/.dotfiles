@@ -149,7 +149,7 @@ impl Ledger {
     /// The same ledger read over its last `days` only.
     pub(crate) fn within(self, days: i64) -> Ledger {
         Ledger {
-            since: Some(crate::clock::now() - days * 86400),
+            since: Some(fleet_base::clock::now() - days * 86400),
             ..self
         }
     }
@@ -436,7 +436,7 @@ fn failure(note: &str) -> Option<String> {
     (!why.is_empty()).then(|| {
         let day = at
             .parse()
-            .map_or_else(|_| "?".to_string(), crate::clock::local_day);
+            .map_or_else(|_| "?".to_string(), fleet_base::clock::local_day);
         format!("{why} ({day})")
     })
 }
