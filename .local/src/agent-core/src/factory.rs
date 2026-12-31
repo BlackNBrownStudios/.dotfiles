@@ -109,8 +109,17 @@ const MUST_REVIEW: &[(&str, MustReview)] = &[
         MustReview::Path(None, ".claude/hooks/release-guard.py"),
     ),
     (
+        "a change to the review gate",
+        MustReview::Path(None, ".local/src/fleet/src/land/gate/validate.rs"),
+    ),
+    (
+        "a change to these rules",
+        MustReview::Path(None, ".local/src/agent-core/src/factory"),
+    ),
+    // The public copy, which the live definition must equal: it lands first, so the private half never waits half merged.
+    (
         "a change to the factory definition",
-        MustReview::Path(None, ".config/agentctl/factory/"),
+        MustReview::Path(None, "tests/fixtures/factory/"),
     ),
     (
         "a change to the kept views' tests",

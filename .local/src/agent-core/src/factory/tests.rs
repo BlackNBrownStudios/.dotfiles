@@ -398,11 +398,13 @@ fn the_land_rules_say_which_landing_waits_on_a_review() {
 }
 
 /// The files that left the protected list for a second agent's review (ar-13100).
-const GATE_FILES: [&str; 6] = [
+const GATE_FILES: [&str; 8] = [
     ".local/src/fleet/src/land/protected.rs",
     ".local/src/fleet/src/ask/consent.rs",
+    ".local/src/fleet/src/land/gate/validate.rs",
+    ".local/src/agent-core/src/factory",
+    "tests/fixtures/factory/",
     ".claude/hooks/release-guard.py",
-    ".config/agentctl/factory/",
     ".local/src/hub-tui/src/app/tests/kept_views.rs",
     "tests/unit/hub_kept_views_mod.bats",
 ];

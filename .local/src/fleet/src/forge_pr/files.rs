@@ -34,7 +34,7 @@ pub(super) fn files(sys: &Sys, args: &[&str]) -> Ran {
                 with,
                 repo,
                 n,
-                checkout: given,
+                checkout: &checkout,
                 remote,
             },
         ),
@@ -175,7 +175,8 @@ fn from_git(sys: &Sys, req: Req) -> Result<Vec<String>, String> {
         &["--name-status", "-M"]
     };
     let range = format!("{base}...{head}");
-    let mut args = vec!["diff"];
+    // Unquoted, or a path that is not ASCII matches no rule.
+    let mut args = vec!["-c", "core.quotePath=false", "diff"];
     args.extend_from_slice(stat);
     args.push(&range);
     let diff = sys.git(checkout, &args);
