@@ -53,7 +53,7 @@ def offenders(text):
     return out
 
 
-def controls():
+def negative_control():
     bad = 'extern "C" {\n    fn memfd_create(name: *const c_char, flags: u32) -> i32;\n}\n'
     gated = 'extern "C" {\n    #[cfg(target_os = "linux")]\n    fn memfd_create(name: *const c_char, flags: u32) -> i32;\n}\n'
     block = '#[cfg(target_os = "linux")]\nextern "C" {\n    fn inotify_init1(flags: i32) -> i32;\n}\n'
@@ -66,7 +66,7 @@ def controls():
 
 def main(argv):
     if argv == ['--self-test']:
-        return controls()
+        return negative_control()
     files = argv or subprocess.run(['git', 'ls-files', '.local/src/*.rs'], capture_output=True, text=True,
                                    check=True).stdout.split()
     bad = 0
