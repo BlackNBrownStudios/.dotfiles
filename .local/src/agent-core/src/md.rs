@@ -64,10 +64,10 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
         .with_context(|| format!("atomically writing {}", path.display()))
 }
 
-/// The file's text, empty only when there is no file ([`agent_core::files::read_or_empty`]); the
+/// The file's text, empty only when there is no file ([`crate::files::read_or_empty`]); the
 /// error names the path.
 pub fn read_or_empty(path: &Path) -> Result<String> {
-    agent_core::files::read_or_empty(path).with_context(|| format!("reading {}", path.display()))
+    crate::files::read_or_empty(path).with_context(|| format!("reading {}", path.display()))
 }
 
 /// An exclusive `flock` on a lock file, released when dropped (the descriptor closes).
