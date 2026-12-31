@@ -109,7 +109,7 @@ pub(super) fn least(it: impl IntoIterator<Item = f64>) -> Option<f64> {
 }
 
 /// fmt.sh's JQ_EPOCH `epoch` on a value: null for null, "" or any non-string.
-fn epoch(v: &Value) -> Option<f64> {
+fn jq_epoch(v: &Value) -> Option<f64> {
     v.as_str()
         .and_then(fleet_base::clock::epoch)
         .map(|e| e as f64)
@@ -245,7 +245,7 @@ fn pass_only(e: &Value) -> bool {
 
 /// A value with its epoch (`e`) from its `key`.
 fn with_e(mut v: Value, key: &str) -> Value {
-    let e = opt(epoch(v.at(key)));
+    let e = opt(jq_epoch(v.at(key)));
     v.put("e", e);
     v
 }
@@ -552,7 +552,7 @@ impl<'p> Build<'p> {
         let row_of = |v: &Value| format!("{}:{}", v.at("project").text(), v.at("key").text());
         let fails = keep(&src.verdicts, verdict("failed"));
         let failed: HashMap<_, _> =
-            HashMap::from_iter(map(fails, |v| (row_of(v), epoch(v.at("at")))));
+            HashMap::from_iter(map(fails, |v| (row_of(v), jq_epoch(v.at("at")))));
         // A row can have a shaping item and the work item queued after it (item_for).
         let boards = keep(&src.queue, |v| s(v, "from").starts_with("board:"));
         let items = bykey(boards, |v| s(v, "from")[6..].to_string());
@@ -562,7 +562,7 @@ impl<'p> Build<'p> {
         let runs = keep(&src.verdicts, |v| {
             matches!(s(v, "verdict"), "dispatch" | "skip")
         });
-        let at0 = |v: &Value| epoch(v.at("at")).unwrap_or(0.0);
+        let at0 = |v: &Value| jq_epoch(v.at("at")).unwrap_or(0.0);
         let pk = |v: &&Value| Value::Arr(vec![v.at("project").clone(), v.at("key").clone()]);
         for r in group_by(runs, pk) {
             let r = sort_by(r, |v| n(at0(v)));
@@ -574,7 +574,7 @@ impl<'p> Build<'p> {
             let skip0 = r.get(ran.map_or(0, |i| i + 1)).map_or(0.0, |x| at0(x));
             let by_hand = |x: &&&Value| !matches!(x.at("by").as_str(), Some("dispatch" | "resume"));
             let hand = by_row.get(&row).into_iter().flatten().filter(by_hand);
-            let hand = hand.filter_map(|x| epoch(x.at("started")));
+            let hand = hand.filter_map(|x| jq_epoch(x.at("started")));
             let hand = least(hand.filter(|e| *e >= skip0));
             let skip = s(v, "verdict") == "skip";
             let fresh = self.p.now - skip0 < self.p.settle;
@@ -600,7 +600,7 @@ impl<'p> Build<'p> {
         let l = items.get(row).map(Vec::as_slice).unwrap_or(&[]);
         let shaping = |i: &&&Value| s(i, "tags").split(' ').any(|t| t == "shaping");
         let work = || l.iter().filter(|i| !shaping(i));
-        let q = |i: &&&Value| epoch(&or_empty(i, "queued"));
+        let q = |i: &&&Value| jq_epoch(&or_empty(i, "queued"));
         let first = work()
             .filter(|i| q(i).is_some_and(|q| q >= at))
             .min_by(|a, b| q(a).partial_cmp(&q(b)).unwrap_or(Equal));
@@ -638,7 +638,7 @@ impl<'p> Build<'p> {
 
     /// The triager's, the planner's and the sweep's rows, from the chain event log.
     fn runner_rows(&self, src: &Sources) -> Vec<Value> {
-        let dated = keep(&src.ingest, |v| epoch(v.at("ts")).is_some());
+        let dated = keep(&src.ingest, |v| jq_epoch(v.at("ts")).is_some());
         let ev = map(dated, |v| with_e(v.clone(), "ts"));
         let plans = bykey(keep(&ev, |v| s(v, "action") == "planned"), |v| {
             v.at("id").text()
@@ -739,7 +739,7 @@ impl<'p> Build<'p> {
                 .map(|x| x.1);
             let ids = map(std::iter::once(pv).chain(here), |v| v.at("id").text());
             let go = ids.iter().flat_map(|i| by_id.get(i).into_iter().flatten());
-            let go = go.filter_map(|v| epoch(v.at("started")));
+            let go = go.filter_map(|v| jq_epoch(v.at("started")));
             let go = least(go.filter(|e| *e >= pe));
             let later = keep(map(mine, |x| ef(x.1)), |e| *e > pe && !planner(pid, *e));
             let resplit = least(l.iter().map(|x| ef(x)).filter(|e| *e > pe).chain(later));
@@ -964,7 +964,7 @@ impl<'p> Build<'p> {
     /// The newest wrong verdicts, `nmiss` of them.
     fn misses(&self, mine: &[&Value]) -> Vec<Value> {
         let at = |v: &Value| v.at("answered_at").clone();
-        let when = |v: &Value| epoch(&tern(at(v).truthy(), at(v), v.at("at").clone()));
+        let when = |v: &Value| jq_epoch(&tern(at(v).truthy(), at(v), v.at("at").clone()));
         let missed = keep(mine.iter().copied(), |v| s(v, "outcome") == "fp");
         let missed = sort_by(missed, |v| n(-when(v).unwrap_or(0.0)));
         let miss = |v: &Value| {

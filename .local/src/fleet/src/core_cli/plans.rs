@@ -99,10 +99,7 @@ fn report(archived: usize, failed: usize, idle: usize) -> i32 {
         (0, _) => "WORKED",
         _ => "FAILED",
     };
-    let env = crate::proof::Env::from_env();
-    if !env.name.is_empty() {
-        crate::proof::outcome(&env, &env.name.clone(), verdict, &words, &[]);
-    }
+    crate::proof::runner_outcome(verdict, &words);
     i32::from(verdict == "FAILED")
 }
 

@@ -307,9 +307,14 @@ fixture_map() {
 
 UC="$BATS_TEST_DIRNAME/../fixtures/harness-contract/use-cases.json"
 
-# has_test <file> <name> -> 0 when the bats file (repo-relative) holds a test of exactly that name that does not
-# skip unconditionally (a test that always skips proves nothing).
+# has_test <file> <name> -> 0 when the file (repo-relative) holds a test of exactly that name that does not skip
+# unconditionally (a test that always skips proves nothing): a bats @test, or in a .rs file a #[test] fn with no
+# #[ignore] between the two.
 has_test() {
+  if [[ "$1" == *.rs ]]; then
+    awk -v want="fn $2() {" '/^#\[test\]$/ {t=1; i=0; next} t && /^#\[ignore/ {i=1; next} t && $0 == want {ok=!i; exit} {t=0} END {exit !ok}' "$REPO_ROOT/$1" 2>/dev/null
+    return
+  fi
   grep -qxF "@test \"$2\" {" "$REPO_ROOT/$1" 2>/dev/null || return 1
   ! awk -v want="@test \"$2\" {" '$0 == want {f=1; next} f && /^}/ {exit} f && /^[[:space:]]+skip( |$)/ {bad=1} END {exit !bad}' "$REPO_ROOT/$1"
 }
@@ -488,4 +493,14 @@ modes_map() {
   assert_failure
   REPO_ROOT="$SANDBOX" run has_test s.bats "skips on a condition"
   assert_success
+}
+
+@test "negative control: a Rust proof counts only as a #[test] fn of that exact name with no #[ignore]" {
+  printf '#[test]\nfn proves_it() {\n}\n\n#[test]\n#[ignore]\nfn ignored() {\n}\n\nfn helper() {\n}\n' > "$SANDBOX/t.rs"
+  REPO_ROOT="$SANDBOX" run has_test t.rs proves_it
+  assert_success
+  for name in ignored helper proves; do
+    REPO_ROOT="$SANDBOX" run has_test t.rs "$name"
+    assert_failure
+  done
 }

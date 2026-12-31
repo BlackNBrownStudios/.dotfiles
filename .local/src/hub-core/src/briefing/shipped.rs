@@ -182,6 +182,28 @@ pub(super) fn projects(i: &Inputs) -> Vec<String> {
     let Some((rec, _)) = yesterday_and_avg(i, merged) else {
         return vec![Reading::NotRead("no day-log record for yesterday.".into()).sentence("")];
     };
+    let mut rows: Vec<(&str, Moved)> = moved(i, rec).into_iter().collect();
+    rows.sort_by_key(|(name, m)| (m.red.is_empty(), std::cmp::Reverse(m.merged), *name));
+    let mut lines: Vec<String> = rows
+        .iter()
+        .take(PROJECTS_SHOWN)
+        .map(|(name, m)| project_line(i, name, m))
+        .collect();
+    if rows.len() > PROJECTS_SHOWN {
+        lines.push(format!(
+            "and {} more projects: see the shipped list.",
+            rows.len() - PROJECTS_SHOWN
+        ));
+    }
+    if lines.is_empty() {
+        lines.push("No project merged, went red or shipped.".into());
+    }
+    lines
+}
+
+/// What each project did: its product merges in `rec`, its red nightlies and its deploys in the
+/// window, the fleet's own projects left out.
+fn moved<'a>(i: &'a Inputs, rec: &'a Value) -> BTreeMap<&'a str, Moved<'a>> {
     let mut by: BTreeMap<&str, Moved> = BTreeMap::new();
     for c in changes(i, rec).iter().filter(|c| c.area != FLEET_AREA) {
         let m = by
@@ -193,23 +215,6 @@ pub(super) fn projects(i: &Inputs) -> Vec<String> {
             .or_default();
         m.merged += 1;
         m.fixes += usize::from(c.fix);
-    }
-    // The CI block keys a repo, the merge record names its project: join them through the merges.
-    // Any merge in the kept days names the repo's project, so a quiet day still joins; a repo that
-    // never merged in them keeps its own name (and no link).
-    fn project_of<'a>(days: &'a [(String, Value)], repo: &'a str) -> &'a str {
-        days.iter()
-            .rev()
-            .flat_map(|(_, d)| d["merged"].as_array().into_iter().flatten())
-            .find(|r| {
-                r["repo"]
-                    .as_str()
-                    .map(|n| n.rsplit('/').next().unwrap_or(n))
-                    == Some(repo)
-                    && r["project"].as_str().is_some_and(|p| !p.is_empty())
-            })
-            .and_then(|r| r["project"].as_str())
-            .unwrap_or(repo)
     }
     for n in nightlies(rec).iter().filter(|n| n.green < n.runs) {
         by.entry(project_of(&i.days, n.repo))
@@ -233,45 +238,47 @@ pub(super) fn projects(i: &Inputs) -> Vec<String> {
                 .push(format!("{} {} {what}", d.version, r.channel));
         }
     }
-    let mut rows: Vec<(&str, Moved)> = by.into_iter().collect();
-    rows.sort_by_key(|(name, m)| (m.red.is_empty(), std::cmp::Reverse(m.merged), *name));
-    let mut lines: Vec<String> = rows
-        .iter()
-        .take(PROJECTS_SHOWN)
-        .map(|(name, m)| {
-            let mut parts = vec![];
-            if m.merged > 0 {
-                parts.push(match m.fixes {
-                    0 => format!("{} merged", m.merged),
-                    f => format!("{} merged ({})", m.merged, plural(f, "fix", "fixes")),
-                });
-            }
-            if !m.red.is_empty() {
-                let wfs: Vec<String> = m.red.iter().map(|w| w.to_string()).collect();
-                parts.push(format!("nightly {} red", names(&wfs, 3)));
-            }
-            parts.extend(m.deploys.iter().cloned());
-            let link = i
-                .drill
-                .get(*name)
-                .map_or(String::new(), |l| format!(" {l}"));
-            let room = ITEM_MAX.saturating_sub(link.chars().count());
-            format!(
-                "{}{link}",
-                cap(&format!("{name}: {}.", parts.join(", ")), room)
-            )
+    by
+}
+
+/// The CI block keys a repo, the merge record names its project: join them through the merges.
+/// Any merge in the kept days names the repo's project, so a quiet day still joins; a repo that
+/// never merged in them keeps its own name (and no link).
+fn project_of<'a>(days: &'a [(String, Value)], repo: &'a str) -> &'a str {
+    days.iter()
+        .rev()
+        .flat_map(|(_, d)| d["merged"].as_array().into_iter().flatten())
+        .find(|r| {
+            r["repo"]
+                .as_str()
+                .map(|n| n.rsplit('/').next().unwrap_or(n))
+                == Some(repo)
+                && r["project"].as_str().is_some_and(|p| !p.is_empty())
         })
-        .collect();
-    if rows.len() > PROJECTS_SHOWN {
-        lines.push(format!(
-            "and {} more projects: see the shipped list.",
-            rows.len() - PROJECTS_SHOWN
-        ));
+        .and_then(|r| r["project"].as_str())
+        .unwrap_or(repo)
+}
+
+/// One project's line: merges and fixes, red nightlies, deploys, capped, then its drill-down.
+fn project_line(i: &Inputs, name: &str, m: &Moved) -> String {
+    let mut parts = vec![];
+    if m.merged > 0 {
+        parts.push(match m.fixes {
+            0 => format!("{} merged", m.merged),
+            f => format!("{} merged ({})", m.merged, plural(f, "fix", "fixes")),
+        });
     }
-    if lines.is_empty() {
-        lines.push("No project merged, went red or shipped.".into());
+    if !m.red.is_empty() {
+        let wfs: Vec<String> = m.red.iter().map(|w| w.to_string()).collect();
+        parts.push(format!("nightly {} red", names(&wfs, 3)));
     }
-    lines
+    parts.extend(m.deploys.iter().cloned());
+    let link = i.drill.get(name).map_or(String::new(), |l| format!(" {l}"));
+    let room = ITEM_MAX.saturating_sub(link.chars().count());
+    format!(
+        "{}{link}",
+        cap(&format!("{name}: {}.", parts.join(", ")), room)
+    )
 }
 
 /// Builds and releases: channels whose newest deployment is in the window, channels whose live
