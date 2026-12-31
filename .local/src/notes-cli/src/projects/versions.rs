@@ -80,6 +80,15 @@ pub fn move_to_profile(p: &Profile, log: &Logger, name: &str, dest: &str) -> Res
     move_with(p, log, name, dest, |n| config::resolve(Some(n)))
 }
 
+/// A profile's project index and its text, None when it has none configured. A missing file
+/// reads as empty; one that does not read is the error, so no rewrite starts from nothing.
+fn read_index(p: &Profile) -> Result<Option<(PathBuf, String)>> {
+    p.project_index
+        .as_ref()
+        .map(|idx| md::read_or_empty(idx).map(|c| (idx.clone(), c)))
+        .transpose()
+}
+
 /// [`move_to_profile`] with the profile lookup injected, so the refusals are testable
 /// without a config file. Every check runs before the first write: a refused move leaves
 /// both trees and both indexes exactly as they were.
@@ -122,18 +131,14 @@ pub(super) fn move_with(
     // cannot be read. The link names the same file the source lane did (sheet, else
     // summary), re-rooted under the destination.
     let target = to.join(front_page(&from).file_name().unwrap_or_default());
-    let src_index = match src.project_index.as_ref() {
-        Some(idx) => remove_from_lane(&md::read_or_empty(idx)?, lane, name)
-            .map(|c| (idx.clone(), ensure_lane_placeholder(&c, lane))),
-        None => None,
-    };
-    let dest_index = match dest.project_index.as_ref() {
-        Some(idx) => {
-            let c = md::read_or_empty(idx)?;
-            Some((idx.clone(), add_to_lane(&dest, &c, lane, &target, name)))
-        }
-        None => None,
-    };
+    let src_index = read_index(&src)?.and_then(|(idx, c)| {
+        let c = remove_from_lane(&c, lane, name)?;
+        Some((idx, ensure_lane_placeholder(&c, lane)))
+    });
+    let dest_index = read_index(&dest)?.map(|(idx, c)| {
+        let c = add_to_lane(&dest, &c, lane, &target, name);
+        (idx, c)
+    });
 
     fs::create_dir_all(&dest_root)?;
     fs::rename(&from, &to)?;
