@@ -521,7 +521,7 @@ impl Row for SprintRow {
     }
     fn link(&self, col: &str) -> Option<Link> {
         match col {
-            "id" => self.id.as_ref().map(|i| Link::to(Kind::Row, i.clone())),
+            "id" | "title" => self.id.as_ref().map(|i| Link::to(Kind::Row, i.clone())),
             _ => None,
         }
     }
@@ -589,6 +589,23 @@ mod tests {
     fn the_row_heads_are_the_rows_columns_in_order() {
         let keys: Vec<&str> = ROW_HEADS.iter().map(|(k, _)| *k).collect();
         assert_eq!(keys, SprintRow::COLUMNS);
+    }
+
+    /// A row's id and title open its task's page.
+    #[test]
+    fn the_id_and_title_open_the_task_page() {
+        let r = SprintRow {
+            id: Some("u-1".into()),
+            ..SprintRow::default()
+        };
+        for col in ["id", "title"] {
+            assert_eq!(
+                r.link(col).map(|l| l.href()).as_deref(),
+                Some("#projects/rows/u-1"),
+                "{col}"
+            );
+            assert!(SprintRow::default().link(col).is_none(), "{col}");
+        }
     }
 
     const PAGE: &str = r#"{"version":"v0.5.5","state":"closed","opened":"2026-11-19",

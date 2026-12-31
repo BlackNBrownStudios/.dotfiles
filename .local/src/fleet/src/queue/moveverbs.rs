@@ -551,17 +551,30 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
     }))
 }
 
-/// unowned_review: a queued item that no session ever worked goes to review with no session: or sessions:,
-/// so nothing watches its PR and the ownerless_running KPI counts it until someone closes it. A job item
-/// is owned by its runner. Why: a session split #7247 off as item release-guard-branch-name with item add,
-/// set pr= and move review, and the KPI read 1 for an hour (2026-12-29, ar-11963).
-fn unowned_review(slug: &str, f: &Path, from: &str) -> Option<String> {
+/// unowned: a queued item that no session ever worked leaves the queue with no session: or sessions:, so
+/// nothing watches its PR and the ownerless_running KPI counts it until someone closes it. To review it is
+/// refused for any caller; to running only for a Claude session's own move (`sid`, its
+/// CLAUDE_CODE_SESSION_ID), which `agent-queue claim` records as the owner. A job item is owned by its runner,
+/// and fleet-dispatch start sets session: before its move. Why: a session split #7247 off as item
+/// release-guard-branch-name with item add, set pr= and move review, and the KPI read 1 for an hour
+/// (2026-12-29); session 3801cf29 started its own plan phases p3 and p4 with move running, and reap left p4 in
+/// review with PR #7835 and no owner (2026-12-31, ar-11963).
+fn unowned(slug: &str, f: &Path, from: &str, to: &str, sid: &str) -> Option<String> {
     let field = |k: &str| store::field(f, k);
-    (from == "queued"
+    let gated = match to {
+        "review" => true,
+        "running" => !sid.is_empty(),
+        _ => false,
+    };
+    (gated
+        && from == "queued"
         && field("mode") != "job"
         && field("session").is_empty()
         && field("sessions").is_empty())
-    .then(|| format!("{slug} was never started, so in review no session would own its PR: run agent-queue claim {slug} from the session that opened it, then move it to review (or add it with kblab item add --running)"))
+    .then(|| match to {
+        "running" => format!("{slug} would run with no session recorded, so nothing would own it or its PR: start it with agent-queue claim {slug}, which records this session as its owner"),
+        _ => format!("{slug} was never started, so in review no session would own its PR: run agent-queue claim {slug} from the session that opened it, then move it to review (or add it with kblab item add --running)"),
+    })
 }
 
 /// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
@@ -573,10 +586,8 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
             return Err(die(e));
         }
     }
-    if m.to == "review" {
-        if let Some(e) = unowned_review(slug, f, from) {
-            return Err(die(e));
-        }
+    if let Some(e) = unowned(slug, f, from, &m.to, &env("CLAUDE_CODE_SESSION_ID")) {
+        return Err(die(e));
     }
     let mut why = m.why.clone();
     if m.status == "cancelled" {
@@ -1416,10 +1427,10 @@ mod tests {
         }
     }
 
-    // ar-11963: a queued item goes to review only once a session owns it; a job item, a started one or
-    // one a session worked before it was requeued goes as it did.
+    // ar-11963: a queued item goes to review, or to running by a session's own move, only once a session owns
+    // it; a job item, a started one or one a session worked before it was requeued goes as it did.
     #[test]
-    fn review_refuses_a_never_started_item_with_no_session() {
+    fn a_queued_item_no_session_owns_does_not_leave_the_queue_unowned() {
         let s = fleet_base::test_util::Scratch::new("unowned-review");
         let item = |head: &str| {
             let f = s.0.join("queued/1-a.md");
@@ -1427,11 +1438,22 @@ mod tests {
             f
         };
         let bare = item("pr: o/r#1\n");
-        let e = unowned_review("a", &bare, "queued").unwrap();
-        assert!(e.contains("agent-queue claim a"), "{e}");
-        assert_eq!(unowned_review("a", &bare, "running"), None);
+        for (to, sid) in [("review", ""), ("review", "sid9"), ("running", "sid9")] {
+            let e = unowned("a", &bare, "queued", to, sid).unwrap();
+            assert!(e.contains("agent-queue claim a"), "{to}: {e}");
+        }
+        assert_eq!(unowned("a", &bare, "queued", "running", ""), None);
+        assert_eq!(unowned("a", &bare, "queued", "done", "sid9"), None);
+        assert_eq!(unowned("a", &bare, "running", "review", "sid9"), None);
+        assert_eq!(unowned("a", &bare, "review", "running", "sid9"), None);
         for head in ["mode: job\n", "session: lab:x-1\n", "sessions: sid1\n"] {
-            assert_eq!(unowned_review("a", &item(head), "queued"), None, "{head}");
+            for to in ["review", "running"] {
+                assert_eq!(
+                    unowned("a", &item(head), "queued", to, "sid9"),
+                    None,
+                    "{head} {to}"
+                );
+            }
         }
     }
 

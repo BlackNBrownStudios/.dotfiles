@@ -182,7 +182,7 @@ const handledQ = tblReads(handled, { tab: "daily", kinds: ["outbox"] });
 const handledRow = (s, links) => {
   const warn = s.action === "left" || s.action === "refused";
   return `<tr${warn ? ' class="warn"' : ""}><td class="n muted">${esc(String(s.ts).slice(11, 16))}</td><td>${esc(s.action)}</td>` +
-    `<td>${tblLink(links.project, s.to)}</td><td class="muted">${esc(s.id || "")}</td><td class="wrap">${esc(shownFull(s.text))}</td>` +
+    `<td>${tblLink(links.project, s.to)}</td><td class="muted">${s.id ? tblLink(hrefTo("row", s.id), s.id) : ""}</td><td class="wrap">${esc(shownFull(s.text))}</td>` +
     `<td class="muted">${esc(shownFull(s.why))}</td><td class="muted">${esc(s.lane || "")}</td><td class="muted">${esc(s.by || "")}</td></tr>`;
 };
 
