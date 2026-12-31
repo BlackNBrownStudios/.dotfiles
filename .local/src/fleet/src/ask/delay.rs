@@ -338,7 +338,7 @@ pub fn due(env: &Env, live: &Live, file: &Path, ask: &Ask, ans: &str) -> bool {
     if !ask.get("assume_at").is_empty() && ask.get("assume_answer") == ans {
         return false;
     }
-    let at = crate::clock::local_iso(env.now().saturating_add(wait.saturating_mul(60)));
+    let at = fleet_base::clock::local_iso(env.now().saturating_add(wait.saturating_mul(60)));
     fm_set(file, &[("assume_answer", ans), ("assume_at", &at)]);
     env.changed();
     false

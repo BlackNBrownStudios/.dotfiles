@@ -7,8 +7,8 @@ use super::flow::hm;
 use super::prom::nest;
 use super::scorecard::run_rows;
 use super::vals::round1;
-use crate::json::{self, cmp, num, Value};
 use agent_core::fmt::tenth_hours;
+use fleet_base::json::{self, cmp, num, Value};
 use std::cmp::Ordering;
 
 /// What the report reads: the window's ends (epoch seconds), whether `--to` set its end, the
@@ -249,7 +249,7 @@ pub fn text(r: &Reads) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

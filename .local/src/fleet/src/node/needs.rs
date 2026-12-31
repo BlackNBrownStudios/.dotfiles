@@ -2,7 +2,7 @@
 //! Each check is local to this machine or asks one peer, store remote or the cluster, bounded.
 
 use super::{digits, first_line, go, md_hm, ok, pq, uid, Ctx};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// The home-k3s calls the singleton lanes make, one of each kind, as "<can-i args>|<who makes it>".
@@ -147,7 +147,7 @@ fn image_behind(c: &Ctx) -> Option<String> {
         && b[..8].iter().chain(&b[9..15]).all(u8::is_ascii_digit);
     let built = shaped
         .then(|| {
-            crate::clock::iso_epoch(&format!(
+            fleet_base::clock::iso_epoch(&format!(
                 "{}-{}-{}T{}:{}:{}Z",
                 &at[0..4],
                 &at[4..6],
@@ -165,7 +165,7 @@ fn image_behind(c: &Ctx) -> Option<String> {
     };
     // mechanism: the pin's cadence, a week, plus the build's day and two for the merge and the play
     let max = digits(&set("FLEET_IMAGE_MAX_AGE_S", "864000")).unwrap_or(864_000) as i64;
-    let age = crate::clock::now() - built;
+    let age = fleet_base::clock::now() - built;
     (age > max).then(|| {
         format!(
             "{} is the fleet-agent image's snapshot of {}, built {}d ago: bump home-config's fleet_agent_image pin, then re-run the fleet-worker play",
@@ -618,7 +618,7 @@ pub(crate) fn oom_kills() -> Result<Option<(u64, i64)>, ()> {
     // measured: razer-laptop, 2026-12-12 to 12-16: 21 kills at its 20 GiB slice, 16 of them on 12-14 and 1 on 12-16; a day with none is a slice that fits its load again
     // mechanism: a window read off the kills, re-measured when a home's kills are, not an operator choice
     let window = digits(&set("FLEET_READY_OOM_WINDOW_S", "86400")).ok_or(())? as i64;
-    let since = crate::clock::now() - window;
+    let since = fleet_base::clock::now() - window;
     let log = match crate::env_set("FLEET_NODE_KLOG") {
         Some(f) => match std::fs::read_to_string(f) {
             Ok(t) => t,
@@ -812,7 +812,7 @@ fn owner_needs(c: &Ctx) -> Vec<String> {
 /// no ~/.local/bin, where model-lane, agent-usage and the CLIs they call are stowed, so each runs with that
 /// dir first.
 pub(crate) fn lease_files(c: &Ctx) -> Vec<(String, String)> {
-    let path = format!("{}:{}", c.under_home(".local/bin"), crate::var("PATH"));
+    let path = format!("{}:{}", c.under_home(".local/bin"), fleet_base::var("PATH"));
     let env = [("PATH", path.as_str())];
     let ask = |tool: &str, args: &[&str]| -> (String, String) {
         let found = std::env::split_paths(&path)

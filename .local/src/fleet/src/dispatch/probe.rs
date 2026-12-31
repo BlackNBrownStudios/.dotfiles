@@ -10,9 +10,9 @@
 use super::op::Ops;
 use super::place::{maps_text, Table};
 use crate::ask::sys::{run, Opt};
-use crate::call::Call;
 use crate::hosts;
-use crate::json::Value;
+use fleet_base::call::Call;
+use fleet_base::json::Value;
 use std::io::Write;
 
 pub(crate) const OPS: &Ops = &[("probe-table", &[], 0, probe_op)];
@@ -272,7 +272,7 @@ mod tests {
             );
         }
     }
-    use crate::json;
+    use fleet_base::json;
     use std::collections::BTreeMap;
 
     fn ask(row: &str, kept: &[&str]) -> Ask {

@@ -138,6 +138,59 @@ fn after_deploy(text: &str) -> Option<&'static str> {
         .then_some("checks a merged change once it is live")
 }
 
+/// Why `text` asks to land a named pull request (`land PR #42`, `fix(x): land o/r#42 ...`), or
+/// `None`. An open PR with no live owner is owed work: kept in `improvements.md` it is read by
+/// nobody, and every PR behind it waits (2026-12-31: land-7829 went there and stranded #7731 and
+/// #7780; ar-12799). Only `land` as the first word after an optional `type(scope):`, followed by a
+/// PR reference, counts, so `land the branch` or prose about landing stays a nicety.
+fn land_pr(text: &str) -> Option<&'static str> {
+    let low = own_words(text);
+    let mut words = low
+        .strip_prefix("- [ ] ")
+        .unwrap_or(&low)
+        .split_whitespace();
+    let mut first = words.next()?;
+    // A conventional-commit type, scoped or not (`fix:`, `chore(ci):`).
+    if first.ends_with(':') {
+        first = words.next()?;
+    }
+    if first != "land" {
+        return None;
+    }
+    // Words that may stand between `land` and the reference: `land the open PR #42`.
+    const FILLER: [&str; 5] = ["the", "open", "green", "pr", "prs"];
+    let mut keyword = false;
+    for w in words {
+        let w = w.trim_matches(['(', ')', ',', '.', ':', ';']);
+        if FILLER.contains(&w) {
+            keyword |= w.starts_with("pr");
+            continue;
+        }
+        let pr = pr_ref(w) || (keyword && digits(w));
+        return pr.then_some("lands an open pull request");
+    }
+    None
+}
+
+/// Whether `w`, trailing punctuation aside, is all ASCII digits.
+fn digits(w: &str) -> bool {
+    let w = w.trim_end_matches([',', '.', ':', ';', ')']);
+    !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `w` names a pull request: `#42`, `repo#42`, `owner/repo#42` or a `/pull/42` URL.
+fn pr_ref(w: &str) -> bool {
+    if let Some((_, n)) = w.split_once("/pull/") {
+        return digits(n.split(['/', '#', '?']).next().unwrap_or(""));
+    }
+    w.rsplit_once('#').is_some_and(|(repo, n)| {
+        digits(n)
+            && repo
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    })
+}
+
 /// `text` lower-cased without its slug tags: a slug tag is bookkeeping, so `#plan/agent-stuck-fix`
 /// names no fault and no stage (ar-10733). A bare topic tag (`#ci`, `#perf`) is the row's own word.
 fn own_words(text: &str) -> String {
@@ -361,12 +414,12 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
     save(p, log, &a.project, a.why.as_deref(), &text, line)
 }
 
-/// Why `text` (a row or a line, its bookkeeping tags ignored) is health work ([`health`]) or a
-/// merged PR's after-deploy check ([`after_deploy`]), or `None`: what `--check` answers, and what
+/// Why `text` (a row or a line, its bookkeeping tags ignored) is health work ([`health`]), a
+/// merged PR's after-deploy check ([`after_deploy`]) or an open PR to land ([`land_pr`]), or `None`: what `--check` answers, and what
 /// the intake gate (`gate.rs`) admits onto a gated board.
 pub(crate) fn health_of(text: &str) -> Option<&'static str> {
     let text = one_line(text);
-    if let Some(why) = after_deploy(&text) {
+    if let Some(why) = after_deploy(&text).or_else(|| land_pr(&text)) {
         return Some(why);
     }
     if alarm_row(&text) {
@@ -994,6 +1047,64 @@ mod tests {
         ] {
             assert_eq!(health_of(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_line_that_lands_a_named_pr_is_board_work_and_other_land_lines_are_kept() {
+        for text in [
+            // land-7829 as its session wrote it (ar-12799), then the plain forms
+            "#agent #from/ar-12550 fix(agent-runtime): land BlackNBrownStudios/.dotfiles#7829 \
+             (ar-12678's fix: overlay gate refuses a #high #owner/agent",
+            "land PR #7829",
+            "chore(dotfiles): land pr 7829, it is green",
+            "- [ ] land #42: merge main first #normal #why/upkeep",
+            "land dotfiles#42",
+            "land https://github.com/o/r/pull/42",
+            "land PRs #41 and #42",
+            "fix: land #42",
+            "chore: land PR #42",
+            "land the PR #42",
+            "land the open PR #42",
+            "land (#42)",
+            "land https://github.com/o/r/pull/42#issuecomment-1",
+        ] {
+            assert_eq!(
+                health_of(text),
+                Some("lands an open pull request"),
+                "{text}"
+            );
+        }
+        // NEGATIVE CONTROLS: landing that names no PR, or a PR named past the first word.
+        for text in [
+            "land the committed branch forgejo-ops-worker-logs",
+            "chore(deploy): land the PRs the human approved: platform 1833",
+            "feat(ui): a landing page for #42",
+            "fix(land): the gate reads #42 wrong when main moves",
+            "land the page",
+            "land pr later",
+            "land the open branch 42",
+        ] {
+            assert_eq!(land_pr(&one_line(text)), None, "{text}");
+        }
+        // What inbox-triage's `notes improve` call does with the session's line: the land line is
+        // refused (exit 3, so triage files it as a row) and writes nothing; the branch is kept.
+        let (root, p, log) = project("land-pr");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        let land =
+            "#agent #from/ar-12550 fix(demo): land o/.dotfiles#7829, the gate fix #owner/agent";
+        assert_eq!(
+            save(&p, &log, "demo", None, land, None).unwrap(),
+            HEALTH_EXIT
+        );
+        assert!(!f.exists(), "a refused land line was written: {land}");
+        let branch = "#agent #from/ar-12552 chore(deploy): land the committed branch lobby-x";
+        assert_eq!(save(&p, &log, "demo", None, branch, None).unwrap(), 0);
+        let kept = fs::read_to_string(&f).unwrap();
+        assert!(
+            kept.contains("lobby-x") && !kept.contains("#7829"),
+            "{kept}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

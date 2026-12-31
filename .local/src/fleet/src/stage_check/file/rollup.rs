@@ -10,7 +10,7 @@
 use super::super::rows::{brief_of, gap_title, held, marker_id, title_of, twins};
 use super::super::{at_least, notes_out, STAGE_WHY};
 use super::{epic_id, epic_stage, Filer};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::process::{Command, Stdio};
 
 /// The open rollup kept (the target's own, else the highest below it) and the others to fold.
@@ -113,7 +113,7 @@ impl Filer<'_> {
             }
             // A reason with no priority is refused, so the row's #why/ goes with its #high.
             args.extend(["--remove".into(), "high".into()]);
-            let (rc, list) = crate::code_and_out(
+            let (rc, list) = fleet_base::code_and_out(
                 Command::new("notes")
                     .args(["ptask", self.board(), "--owner", "agent", "list"])
                     .stdin(Stdio::null())
@@ -133,7 +133,7 @@ impl Filer<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        let got = crate::output(&mut cmd);
+        let got = fleet_base::output(&mut cmd);
         if got.as_ref().is_ok_and(|o| o.status.success()) {
             return true;
         }

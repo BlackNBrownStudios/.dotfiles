@@ -7,8 +7,8 @@
 //! printed, byte for byte.
 
 use super::kpi::{dash, round_to};
-use crate::clock::epoch;
-use crate::json::{self, pct, Value};
+use fleet_base::clock::epoch;
+use fleet_base::json::{self, pct, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::process::{Command, Stdio};
@@ -74,7 +74,7 @@ pub fn fetch(cmd: &str, items: &[Value]) -> HashMap<String, Value> {
     };
     let args: Vec<&str> = words.collect();
     for p in projects(items) {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(prog)
                 .args(&args)
                 .args([p.as_str(), "--json"])

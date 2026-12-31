@@ -8,9 +8,9 @@
 use super::op::{text_out, Ops};
 use super::runnow::slurp;
 use super::sys::{self, TOOL};
-use crate::call::{emit, need, say};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, say};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// The run-result line of a review hand-off's patch: its files and its added and removed lines,
@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn item_rollout_finds_the_newest_claimed_thread_on_a_codex_launcher() {
-        use crate::test_util::{write, Scratch};
+        use fleet_base::test_util::{write, Scratch};
         let s = Scratch::new("dispatch-item-rollout");
         let map = s.0.join("harnesses.json");
         write(

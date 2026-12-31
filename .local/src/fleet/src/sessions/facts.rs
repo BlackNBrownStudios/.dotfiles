@@ -5,11 +5,11 @@
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
-pub(super) use crate::json::values;
-use crate::json::Value;
 use crate::text::records;
 use agent_core::cmd::stdout_of;
 use agent_core::parked::{self, Parked};
+pub(super) use fleet_base::json::values;
+use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
@@ -243,7 +243,7 @@ pub fn asks_waited(pending: &str, items: &str, rel: &str, ids: &[String]) -> Vec
 /// agents, and a build in one is not work in the others (ar-290).
 pub fn heavy_panes(assess: &str) -> String {
     // Whatever its exit: fleet-assess's table is its answer, as the bash piped it on regardless.
-    let table = crate::output(
+    let table = fleet_base::output(
         Command::new(assess)
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
@@ -440,7 +440,7 @@ pub fn vacated_lines(panel: &str) -> String {
 fn vacated_in(panel: &str, panes: &mut dyn FnMut(&str) -> String) -> String {
     let mut out = String::new();
     for line in panel.lines() {
-        let gone = crate::json::parse(line).filter(|r| {
+        let gone = fleet_base::json::parse(line).filter(|r| {
             let (pane, target) = (r.at("pane").text(), r.at("target").text());
             let (Some((srv, id)), Some((_, window))) =
                 (pane.split_once('/'), target.split_once('/'))
@@ -488,8 +488,8 @@ pub fn store_tops(stores: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
-    use crate::test_util::Scratch;
+    use fleet_base::json;
+    use fleet_base::test_util::Scratch;
 
     const NOW: u64 = 1_800_000_000;
 
@@ -663,7 +663,7 @@ mod tests {
             "#!/bin/sh\necho 'load 3'\necho 'PID CPU MEM AGE CMD WHO KIND PANE'\necho '1 9 9 1 cargo me build default/%2'\necho '2 9 9 1 node me test -'\necho '3 9 9 1 cargo me build default/%2'\necho\necho '4 9 9 1 x me y default/%9'\n",
         )
         .unwrap();
-        crate::status(Command::new("chmod").arg("+x").arg(&fa)).unwrap();
+        fleet_base::status(Command::new("chmod").arg("+x").arg(&fa)).unwrap();
         assert_eq!(heavy_panes(fa.to_str().unwrap()), "default/%2\n");
         assert_eq!(
             heavy_panes("/nonexistent/fleet-assess"),
@@ -760,7 +760,7 @@ mod tests {
         let s = Scratch::new("facts-tops");
         let (repo, inner) = (s.0.join("store"), s.0.join("store/sub"));
         fs::create_dir_all(&inner).unwrap();
-        crate::status(Command::new("git").args(["init", "-q"]).arg(&repo)).unwrap();
+        fleet_base::status(Command::new("git").args(["init", "-q"]).arg(&repo)).unwrap();
         let r = repo.to_str().unwrap().to_string();
         assert_eq!(store_tops(&[r.clone(), String::new()]), format!(":{r}:"));
         assert_eq!(

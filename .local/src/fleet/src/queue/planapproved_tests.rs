@@ -1,6 +1,6 @@
 use super::*;
 use crate::queue::storytest::Fake;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 use std::cell::RefCell;
 
 type AddFn<'a> = dyn Fn(&[&str]) -> (i32, String, u64, bool) + 'a;

@@ -6,9 +6,9 @@
 use super::git::{self, Base};
 use super::proof::{self, Claim, Head};
 use super::prs;
-use crate::json::{self, Value};
 use crate::queue::owners::Item;
 use std::path::Path;
+use fleet_base::json::{self, Value};
 
 /// Which item states may own a PR: any but done (a base red's owner), or a live one (queued,
 /// running or review, `queue::store::ACTIVE`: a handed PR's).

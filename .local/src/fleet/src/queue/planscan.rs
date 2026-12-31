@@ -3,8 +3,8 @@
 //! (`plan_phase_rows`), and the boxes one close lands, which its tick writes (`landed_by`).
 
 use super::{closerows, owners, plan, store, story};
-use crate::json::Value;
 use crate::plans;
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -574,8 +574,8 @@ fn rows_for<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::json;
+    use fleet_base::test_util::{write, Scratch};
 
     fn lines(names: &[&str]) -> Vec<plan::Phase> {
         let line = |(i, name): (usize, &&str)| {

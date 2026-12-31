@@ -8,8 +8,8 @@
 //! printed them, `five_hour_resets` as fmt.sh's `JQ_EPOCH` read it, jq's `//` (null and false are
 //! absent), and its `max_by`/`min` and `floor`/`ceil` on the numbers.
 
-use crate::clock;
-use crate::json::{self, num_or_null, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, num_or_null, Value};
 
 /// What bash hands one row: the strings its sources-file reader and its lives awk produced, the
 /// reading, and the settings it owns (pace.conf, the machine-mode level).
