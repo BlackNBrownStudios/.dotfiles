@@ -266,6 +266,22 @@ impl Pool {
         self.slots == Some(0.0) && self.running == Some(0.0)
     }
 
+    /// The kind's state word, its phone card's pill: off when switched off, waiting while a job
+    /// waits, running while one runs, no data with neither read, else idle.
+    pub fn state(&self) -> &'static str {
+        if self.off() {
+            OFF
+        } else if self.waiting.is_some_and(|w| w > 0.0) {
+            "waiting"
+        } else if self.running.is_some_and(|r| r > 0.0) {
+            "running"
+        } else if self.running.is_none() && self.waiting.is_none() {
+            NO_DATA
+        } else {
+            "idle"
+        }
+    }
+
     /// `off`, or `off, its 19 waiting jobs never start`: what the row says of a pool switched off.
     pub fn off_line(&self) -> Option<String> {
         self.off().then(|| match self.waiting.filter(|w| *w > 0.0) {
@@ -308,7 +324,8 @@ impl Row for Machine {
     const FACETS: &'static [&'static str] = &["state"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "machine";
-    const GLANCE: &'static [&'static str] = &["booked", "cpu", "temp"];
+    const GLANCE: &'static [&'static str] = &["state", "booked", "cpu"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -362,14 +379,15 @@ impl Row for Machine {
 /// running, queue and last day, and the machines that take it.
 impl Row for Pool {
     const COLUMNS: &'static [&'static str] = &[
-        "pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass",
-        "machines",
+        "pool", "state", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual",
+        "pass", "machines",
     ];
     const STATES: &'static [&'static str] = &["all", "waiting"];
     const FACETS: &'static [&'static str] = &[];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "pool";
-    const GLANCE: &'static [&'static str] = &["waiting", "oldest", "pass"];
+    const GLANCE: &'static [&'static str] = &["state", "waiting", "pass"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[(
         "usual",
         "how long a finished job of the kind usually runs, the median over the last 24h",
@@ -378,6 +396,7 @@ impl Row for Pool {
     fn val(&self, col: &str) -> Val {
         match col {
             "pool" => Val::word(&self.pool),
+            "state" => Val::word(self.state()),
             "running" if self.off() => Val::word(OFF),
             "running" => self.running.into(),
             "waiting" => self.waiting.into(),
@@ -1254,6 +1273,23 @@ pub(crate) mod tests {
             ..Default::default()
         };
         assert_eq!(idle.off_line().as_deref(), Some("off"));
+    }
+
+    /// A kind's state word, its phone card's pill: off first, then waiting, then running.
+    #[test]
+    fn a_kind_says_one_state_word() {
+        let p = |slots, running, waiting| Pool {
+            slots,
+            running,
+            waiting,
+            ..Default::default()
+        };
+        assert_eq!(p(Some(0.0), Some(0.0), Some(4.0)).state(), "off");
+        assert_eq!(p(Some(2.0), Some(1.0), Some(4.0)).state(), "waiting");
+        assert_eq!(p(Some(2.0), Some(1.0), Some(0.0)).state(), "running");
+        assert_eq!(p(Some(2.0), Some(0.0), None).state(), "idle");
+        assert_eq!(p(None, None, None).state(), NO_DATA);
+        assert_eq!(p(None, None, None).val("state"), Val::word(NO_DATA));
     }
 
     /// A kind's running and machines are its own jobs now: job pods by the kind their runner
