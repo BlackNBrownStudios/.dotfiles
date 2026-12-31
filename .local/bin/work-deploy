@@ -16,6 +16,7 @@
 # plain file with the source's exact bytes, which becomes the link. CI checks every row names a path in the
 # checkout (tests/unit/work_deploy.bats), so a run does not.
 
+# It cannot source lib/dotfiles-repos.sh: work-deploy stands alone, with no lib behind it.
 set -fuo pipefail
 PUB="$HOME/.dotfiles" REC="$HOME/.config/dotfiles/work-links" STAMP="$HOME/.cache/work-deploy-pulled"
 apply='' quiet='' mode=' pending' changed=0 conflicts=0 want=''
