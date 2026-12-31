@@ -185,6 +185,10 @@ lane_event() {
 # since start refused --host for any stacked item, while a worker sat idle.
 @test "start --item --host of a validate item stacked on its own repo's PR cuts the worker's worktree from the PR head; on another repo's PR it refuses (ar-12596)" {
   stacked_pair
+  # A real checkout whose remote names the PR's repo: the worker holds it at the same path (its roster).
+  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
+  git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
+  git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
   worker '2.0 16 1 50'
   START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item review --host razer-laptop
   assert_success
@@ -192,8 +196,6 @@ lane_event() {
   assert_output --partial "stacked on base's open PR Org/game#7, so its worktree is cut from 0123456789ab on razer-laptop"
   # NEGATIVE CONTROL: stacked on another repo's PR, which the worker is not known to hold, it is refused and stays queued.
   project tools alpha "$SANDBOX/repos/tools"
-  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
-  git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
   git -C "$SANDBOX/repos/tools" remote add origin git@github.com:Org/tools.git
   agent-queue set base open_pr=Org/tools#7
   legacy validate-tools "after: base\ntags: validate\nreview_pr: Org/tools#7" --project game "check(validate): base, Org/tools#7"

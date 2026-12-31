@@ -131,23 +131,38 @@ pub(super) fn stack_base(
 /// Where the open PR's repo is held, by stack_dir's checkout `d` (empty: `cwd` itself).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Stack {
-    /// The item's own repo: `cwd` holds it, or `d` shares its git common dir.
+    /// The item's own repo: a remote of `cwd` names it, or `d` is `cwd` or shares its git common dir.
     Own(String),
     /// Another repo, checked out at `d`.
     Moved(String),
-    /// `d`, which cannot be told apart from `cwd` (either is no git checkout here): a start here
-    /// moves nothing, and a worker takes none.
+    /// `d`, which cannot be told apart from `cwd` (either is no git checkout here, or `cwd` has no
+    /// remote URL to read): a start here moves nothing, and a worker takes none.
     Unread(String),
 }
 
 /// stack_dir's checkout of the PR's repo, told apart from `cwd`'s; None when none holds it.
 pub(super) fn stack_place(pr: &str, project: &str, cwd: &str) -> Option<Stack> {
-    stack_dir(pr, project, cwd).map(|dir| told_apart(dir, cwd, &repo_key))
+    let named = || !remote_urls(cwd).is_empty();
+    stack_dir(pr, project, cwd).map(|dir| told_apart(dir, cwd, &repo_key, &named))
 }
 
-/// Checkout `dir` against `cwd` by `key`, the repo each is in (repo_key).
-fn told_apart(dir: String, cwd: &str, key: &dyn Fn(&str) -> Option<String>) -> Stack {
-    if dir.is_empty() || dir == cwd {
+/// Checkout `dir` against `cwd` by `key`, the repo each is in (repo_key). An empty `dir` is stack_dir
+/// trusting `cwd`, which is its own repo only when `named` (a remote URL of `cwd` was read): with
+/// none, stack_dir trusts it blind, as a lease holder with no clone of the project does (ar-4554).
+fn told_apart(
+    dir: String,
+    cwd: &str,
+    key: &dyn Fn(&str) -> Option<String>,
+    named: &dyn Fn() -> bool,
+) -> Stack {
+    if dir.is_empty() {
+        return if named() {
+            Stack::Own(dir)
+        } else {
+            Stack::Unread(dir)
+        };
+    }
+    if dir == cwd {
         return Stack::Own(dir);
     }
     match (key(&dir), key(cwd)) {
@@ -283,8 +298,10 @@ mod tests {
             "/other" => Some("/other/.git".to_string()),
             _ => None,
         };
-        let at = |dir: &str, cwd: &str| told_apart(dir.to_string(), cwd, &key);
+        let at = |dir: &str, cwd: &str| told_apart(dir.to_string(), cwd, &key, &|| cwd != "/gone");
         assert_eq!(at("", "/own"), Stack::Own(String::new()));
+        // stack_dir trusted a cwd with no remote to read (no clone here): no repo is known.
+        assert_eq!(at("", "/gone"), Stack::Unread(String::new()));
         assert_eq!(at("/own", "/own"), Stack::Own("/own".into()));
         assert_eq!(at("/own-wt", "/own"), Stack::Own("/own-wt".into()));
         assert_eq!(at("/other", "/own"), Stack::Moved("/other".into()));
