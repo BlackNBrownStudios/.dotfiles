@@ -480,8 +480,10 @@ mod tests {
         write(&st.join(SHEET), &sheet(mine));
         commit(&st, "ours");
         // The merge conflicts; the merged sheet is written below.
-        let _ = agent_core::git_fixture::command(&st, &["merge", "-q", "--no-commit", "other"])
-            .output();
+        let _ = fleet_base::output(&mut agent_core::git_fixture::command(
+            &st,
+            &["merge", "-q", "--no-commit", "other"],
+        ));
         let both = "- [ ] epic(fix the sync) #plan/sync-fix <!-- id:ab-2 -->\n  Phase 2 of the plan x.md: go\n- [ ] other host row <!-- id:ab-1 -->\n";
         write(&st.join(SHEET), &sheet(both));
         commit(&st, "merge")
