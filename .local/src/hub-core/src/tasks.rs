@@ -637,8 +637,9 @@ impl crate::table::Row for Row {
                 .any(|r| !r.sheet.is_empty() && r.on_agent_board() && r.group.is_none())
     }
 
-    /// A bare word searches where the row lives, its whole line, so `#tag` still finds it, and
-    /// the slug of the item working it, so a slug names its item at any stage.
+    /// A bare word searches where the row lives, its whole line, so `#tag` still finds it, its
+    /// title and tags (a queue item's own, which no line holds), and the slug of the item working
+    /// it, so a slug names its item at any stage.
     fn text(&self) -> String {
         let project = self.project.as_deref().unwrap_or_default();
         let line = if self.raw_line.is_empty() {
@@ -647,7 +648,12 @@ impl crate::table::Row for Row {
             &self.raw_line
         };
         let slug = self.queue_item.as_deref().unwrap_or_default();
-        format!("{}/{project}\n{line}\n{slug}", self.profile).to_lowercase()
+        let (title, tags) = (self.title.full(), self.tags.join(" "));
+        format!(
+            "{}/{project}\n{line}\n{title}\n{tags}\n{slug}",
+            self.profile
+        )
+        .to_lowercase()
     }
 
     /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.
@@ -701,6 +707,8 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |v| Val::Text(release_order(v))),
             // Most open rows first under a descending sort, not the words' alphabet.
             "rows" => self.children.map_or(Val::None, |c| Val::Num(c.open as f64)),
+            // The first (descending) click reads what starts next: the lowest place first.
+            "order" => self.order.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }

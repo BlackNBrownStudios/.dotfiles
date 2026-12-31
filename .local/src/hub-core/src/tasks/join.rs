@@ -92,6 +92,10 @@ fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
 
 fn put_item(r: &mut Row, i: &Item) {
     r.queue_item = Some(i.slug.clone());
+    if r.tags.is_empty() {
+        // An item with no board row keeps its tags on the item (`tags:night`), not on a line.
+        r.tags = i.tag_list().map(str::to_string).collect();
+    }
     r.session = i.session.clone().filter(|s| !s.is_empty());
     r.pr = i.pr.clone().filter(|s| !s.is_empty());
     r.started = i.started.clone().filter(|s| !s.is_empty());

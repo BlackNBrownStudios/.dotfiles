@@ -493,8 +493,8 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
     assert_eq!(get("run", "order"), "-");
     assert_eq!(
         flow(&rows, "", "", "order")[..2],
-        ["second", "first"],
-        "the start order sorts as a number, the rows outside it last"
+        ["first", "second"],
+        "the first click on order reads what starts next, the rows outside it last"
     );
     let holds: Vec<String> = ["ask", "after", "first"]
         .iter()
