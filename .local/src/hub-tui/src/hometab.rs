@@ -735,12 +735,12 @@ mod tests {
         );
         assert_eq!(at80[0].find("PROVIDERS"), Some(39 + 2), "{:?}", at80[0]);
         for (i, first, second) in [
-            (5, "FLOW", "INBOX"),
-            (10, "TASKS", "QUEUE"),
-            (15, "SESSIONS", "CI"),
-            (20, "DONE TODAY", "ALERTS"),
-            (25, "COSTS", "TRADER"),
-            (30, "RELEASES", "SCHEDULES"),
+            (5, "INBOX", "PROJECTS"),
+            (10, "QUEUE", "CI"),
+            (15, "DONE TODAY", "TRADER"),
+            (20, "FLOW", "TASKS"),
+            (25, "SESSIONS", "ALERTS"),
+            (30, "COSTS", "RELEASES"),
         ] {
             assert!(
                 at80[i].starts_with(first) && at80[i].contains(second),
@@ -748,21 +748,19 @@ mod tests {
                 at80[i]
             );
         }
-        assert!(at80[35].starts_with("PROJECTS"));
+        assert!(at80[35].starts_with("SCHEDULES"));
         assert!(at80.iter().all(|l| l.chars().count() <= 80));
         let at160 = grid_text(&all, 160);
         assert_eq!(at160.len(), 4 * 5);
         assert!(at160[0].contains("PROVIDERS") && at160[0].contains("INBOX"));
         assert!(
-            at160[5].starts_with("TASKS")
-                && at160[5].contains("SESSIONS")
-                && at160[5].contains("CI")
+            at160[5].starts_with("QUEUE") && at160[5].contains("CI") && at160[5].contains("TRADER")
         );
-        assert!(at160[10].starts_with("DONE TODAY") && at160[10].contains("TRADER"));
+        assert!(at160[10].starts_with("FLOW") && at160[10].contains("ALERTS"));
         assert!(
-            at160[15].starts_with("RELEASES")
+            at160[15].starts_with("COSTS")
+                && at160[15].contains("RELEASES")
                 && at160[15].contains("SCHEDULES")
-                && at160[15].contains("PROJECTS")
         );
         assert!(at160.iter().all(|l| l.chars().count() <= 160));
     }
