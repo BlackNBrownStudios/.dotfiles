@@ -15,8 +15,6 @@
 
 set -euo pipefail
 
-NOTES_BIN="${NOTES_BIN:-notes}"
-
 # ── Preview mode (self-call from fzf) ───────────────────────────
 preview_file() {
     local path="$1"
@@ -33,13 +31,13 @@ case "${1:-}" in
         ;;
 esac
 
-command -v "$NOTES_BIN" >/dev/null 2>&1 || { echo "notes CLI not found on PATH"; exit 1; }
+command -v notes >/dev/null 2>&1 || { echo "notes CLI not found on PATH"; exit 1; }
 command -v fzf >/dev/null 2>&1 || { echo "fzf not found on PATH"; exit 1; }
 
 # ── Stage 1: pick a project ─────────────────────────────────────
 # Entry: <name>\t<summary>\t<status>; --with-nth=1,3 shows "name  status",
 # preview renders the summary (column 2 = its path).
-proj_input="$("$NOTES_BIN" projects)"
+proj_input="$(notes projects)"
 
 if [[ -z "$proj_input" ]]; then
     echo "No indexed projects. Add one under lab/projects/current/<name>/summary.md"
@@ -60,7 +58,7 @@ name="$(printf '%s' "$proj_sel" | cut -f1)"
 
 # ── Stage 2: pick a file inside the project ─────────────────────
 # Entry: <path>\t<label>; --with-nth=2 shows the label.
-file_input="$("$NOTES_BIN" projects "$name")"
+file_input="$(notes projects "$name")"
 [[ -z "$file_input" ]] && { echo "No files for $name."; exit 0; }
 
 file_sel="$(printf '%s\n' "$file_input" | fzf \

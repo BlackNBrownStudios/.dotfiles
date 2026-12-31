@@ -1,14 +1,9 @@
 //! fleet-triage's native verbs and the store ops its bash calls. `improve` names one KPI past its
 //! threshold at a time, with a check written first: improve [--json] | file <kpi> <text> | claim
-//! <kpi> <ar-N|item:slug> | list [--json]. The bash entry keeps retro and triage until their phases
-//! port them; both read the ledger and file their rows through the ops here:
+//! <kpi> <ar-N|item:slug> | list [--json]. `retro` gives each claim whose PR landed its verdict and
+//! keeps the lesson guard rows (retro_run.rs). The bash entry keeps triage until its phases port it;
+//! it files its rows through the ops here:
 //!
-//! - `improve-live`: the live claims, one JSON array.
-//! - `improve-closes`: given the claims on stdin, how each subject closed, one JSON line each; exit 1
-//!   when the notes log cannot be read.
-//! - `improve-claim <subject>`: given {kpi, value, threshold, bound} on stdin, appends its claim.
-//! - `improve-add [--why <reason>] [--cause <cause>] -- <text> <detail>`: files the row and prints its
-//!   id; notes' exit 3 (a twin is open, or the owner refused) and 4 (sent to the outbox) pass through.
 //! - `board-upsert`: files the rows on stdin (upsert_run::run; TRIAGE_MEMBERS, board_members' lines,
 //!   in the environment) and prints what it did, one JSON object; exit 1 when the board cannot be read,
 //!   2 when the upsert lock stays held (its why the one failed key).
@@ -18,15 +13,43 @@
 //! - `key-rows -- <key>`: of the board_key_rows lines on stdin, the key's open rows.
 //! - `board-members`: of the board_key_rows lines on stdin, "id TAB key" for each member detail line.
 //! - `upsert-rowless -- <kind> <raw> <key>`: says a tripped alarm with no row, given the object.
+//!
+//! A triage pass's causes, rows and red fixes (promote_run.rs; each takes its rows on stdin as
+//! routed_rows prints them, and the pass's TRIAGE_MEMBERS, UPSERT_STATE, TRIAGE_LOG_READ and
+//! BENCH_READ_CACHE in the environment; with TRIAGE_LOG_READ 1, the pass's log lines are read from
+//! the file TRIAGE_LOG_FILE names, fd 3 from triage_promote):
+//!
+//! - `triage-filed`: the rows the agent board takes.
+//! - `triage-group`: one row per cause group, its members joined.
+//! - `triage-human`: files each human route's sheet row and pages it; prints how many.
+//! - `triage-twins [--filed <keys>]`: drops the twin a row left in its old lane.
+//! - `triage-promote`: queues the red fixes and records the spent causes; prints how many.
+//! - `triage-reset-gone [--dry 1]`: resets each failed unit with nothing left to fix, one a line.
+//! - `triage-backs --cause <c> --before <epoch> [--key <k>]`: "slug TAB fix TAB finished" for each
+//!   close of the cause's family before the epoch; exit 1 when the queue cannot be read.
+//! - `triage-spent-write --spent <lines>`: records the pass's spent causes and its held asks.
+//! - `triage-spent-ask --cause <c> --key <k> [--slugs --capability --final --found --closes
+//!   --route]`: given the items on stdin, the spent cause's ask, or none.
+//! - `triage-red-family -- <key> <cause>`, `triage-human-key -- <keys>` (exit 1 for none),
+//!   `triage-kind -- <key>`, `triage-in-hand -- <raw>` (items on stdin; exit 0 when in hand).
 
+mod asks;
+mod family;
 mod improve;
 mod ledger;
+mod promote_run;
+mod retro;
+mod retro_run;
+#[cfg(test)]
+mod retro_tests;
 #[cfg(test)]
 mod tests;
 mod upsert;
 mod upsert_run;
 #[cfg(test)]
 mod upsert_tests;
+
+pub use retro_run::verb as retro;
 
 use crate::bench::native::{self, conf};
 use fleet_base::call::Call;
@@ -295,57 +318,16 @@ pub fn verb(args: &[String]) -> i32 {
     r.unwrap_or_else(|rc| rc)
 }
 
-const OPS: [&str; 4] = [
-    "improve-live",
-    "improve-closes",
-    "improve-claim",
-    "improve-add",
-];
-
 /// The op's exit code, or None for an op that is not one of these.
 pub fn op(c: &Call) -> Option<i32> {
-    if upsert_run::OPS.contains(&c.op.as_str()) {
-        return Some(upsert_run::op(c).unwrap_or_else(|e| {
-            eprintln!("fleet-bench: store: {e}");
-            1
-        }));
-    }
-    if !OPS.contains(&c.op.as_str()) {
+    let run = if upsert_run::OPS.contains(&c.op.as_str()) {
+        upsert_run::op
+    } else if promote_run::OPS.contains(&c.op.as_str()) {
+        promote_run::op
+    } else {
         return None;
-    }
-    let r = (|| -> Result<i32, String> {
-        match c.op.as_str() {
-            "improve-live" => {
-                fleet_base::call::emit(Value::Arr(ledger::live(&ledger::read()?)).to_json());
-                Ok(0)
-            }
-            "improve-closes" => {
-                let claims = json::parse(&c.stdin_text()?)
-                    .ok_or("improve-closes: the claims are not JSON")?;
-                let out = closes(claims.items())?;
-                fleet_base::call::put(&native::json_lines(&out));
-                Ok(0)
-            }
-            "improve-claim" => {
-                let t =
-                    json::parse(&c.stdin_text()?).ok_or("improve-claim: the KPI is not JSON")?;
-                claim_write(c.word(0, "a subject")?, &t)?;
-                Ok(0)
-            }
-            _ => {
-                let (text, detail) = (c.word(0, "a text")?, c.word(1, "a detail")?);
-                let why = c.flag("--why").unwrap_or("");
-                match add(text, detail, why, c.flag("--cause").unwrap_or("")) {
-                    Ok(id) => {
-                        fleet_base::call::emit(id);
-                        Ok(0)
-                    }
-                    Err(rc) => Ok(rc),
-                }
-            }
-        }
-    })();
-    Some(r.unwrap_or_else(|e| {
+    };
+    Some(run(c).unwrap_or_else(|e| {
         eprintln!("fleet-bench: store: {e}");
         1
     }))

@@ -1,6 +1,6 @@
 //! What a project shipped and what owns its version number: the
-//! `release-version`, `version-owner` and `checkout-missing` verbs of `agent-core project`, which
-//! a shell (agentctl-wave-roll, fleet-node) calls.
+//! `release-version`, `release-tags-since`, `version-owner` and `checkout-missing` verbs of
+//! `agent-core project`, which a shell (fleet-node) calls, and agentctl-wave-roll's reads of them.
 
 use super::{scope, tags};
 use fleet_base::json::Value;
@@ -31,6 +31,21 @@ pub fn shipped(reg: &Registry, proj: &str) -> String {
         "" => String::new(),
         t => format!("v{}", tags::tag_version(t)),
     }
+}
+
+/// `v<version>` of each release tag (vX.Y.Z) of the project created on
+/// `RELEASE_NOTES_SINCE` or after, lowest first; none with no checkout here.
+pub fn tags_since(reg: &Registry, proj: &str) -> Vec<String> {
+    let Some(s) = scope::tag_scope(reg, proj) else {
+        return Vec::new();
+    };
+    let since = crate::env_set("RELEASE_NOTES_SINCE")
+        .unwrap_or_else(|| super::RELEASE_NOTES_SINCE.to_string());
+    tags::tags_since(&s.repo, proj, s.scoped, &s.glob, &since)
+        .iter()
+        .map(|t| format!("v{}", tags::tag_version(t)))
+        .filter(|v| tags::release(v))
+        .collect()
 }
 
 /// `project_version_owner`: `shipped` is [`shipped`]'s answer, `parented` whether the

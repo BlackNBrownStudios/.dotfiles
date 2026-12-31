@@ -1,7 +1,7 @@
 //! The tag reads release-state's native verbs, fleet-bench's release link and `agent-core project`
 //! make. [`latest_tag`], [`tags`] and [`tags_since`] and the glob ladder under them are this
 //! file's alone since project-name.sh left bash, as are [`prev_tag`], [`tag_at`] and
-//! [`tag_changes`] since refresh did; `git_version_next_ok` and `_gr_subjects` keep a shell twin. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
+//! [`tag_changes`] since refresh did; `_gr_subjects` keeps a shell twin. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
 //! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
 //! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
 //! [`first_tags`], [`prev_tag`], [`tag_at`], [`tag_changes`] and [`tag_for_version`] have no shell
@@ -18,15 +18,6 @@ pub const PRERELEASE: &str = r"(^|-)v[0-9]+(\.[0-9]+)+-|-(rc|beta|alpha|pre|dev|
 /// Whether `tag` is a prerelease by [`PRERELEASE`].
 pub fn prerelease(tag: &str) -> bool {
     Ere::new(PRERELEASE).is_match(tag)
-}
-
-/// `vX.Y.Z` and nothing more: a release, not a prerelease or a build tag.
-pub fn release(v: &str) -> bool {
-    let parts: Vec<&str> = v.strip_prefix('v').unwrap_or("").split('.').collect();
-    parts.len() == 3
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `repo` is a checkout of its own, which every git-release read needs: its `.git` is a
@@ -131,6 +122,11 @@ pub fn tag_version(tag: &str) -> &str {
     v.strip_prefix('v').unwrap_or(v)
 }
 
+/// `vX.Y.Z` exactly, the shape a release tag names.
+pub fn release(v: &str) -> bool {
+    Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
+}
+
 /// `git_version_ge a b`: a's version is b's or above, by GNU `sort -V` (the last line of the two
 /// sorted is a's), ties of the version order broken as sort breaks them, by the locale's collation.
 pub fn version_ge(a: &str, b: &str) -> bool {
@@ -142,7 +138,7 @@ pub fn sort_v(a: &str, b: &str) -> std::cmp::Ordering {
     filevercmp(a.as_bytes(), b.as_bytes()).then_with(|| fleet_base::ere::collate(a, b))
 }
 
-/// `git_version_next_ok`: whether `v` is above `shipped` and a version the project could ship next,
+/// Whether `v` is above `shipped` and a version the project could ship next,
 /// the same major at most one minor up, or the next major at minor 0. The fields are read as the
 /// shell reads them: a minor is the second dot field (the whole version with no dot), and one that
 /// is no number is no next version.
@@ -335,8 +331,8 @@ pub fn tags(repo: &str, name: &str, scoped: bool, given: &str) -> Vec<String> {
     tag_lines(repo, &pats(&g), &["--sort=-v:refname"]).unwrap_or_default()
 }
 
-/// `git_tags_since`: every tag of the project's line whose creatordate day is `since` (YYYY-MM-DD)
-/// or later, lowest version first: the tags a release note must exist for.
+/// `git_tags_since`: the project's tags created on day `since` (YYYY-MM-DD) or after, lowest version
+/// first; none with no `since`.
 pub fn tags_since(repo: &str, name: &str, scoped: bool, given: &str, since: &str) -> Vec<String> {
     if !has_git(repo) || since.is_empty() {
         return Vec::new();
@@ -348,8 +344,8 @@ pub fn tags_since(repo: &str, name: &str, scoped: bool, given: &str, since: &str
     ];
     let rows = tag_lines(repo, &pats(&g), &fmt).unwrap_or_default();
     rows.iter()
-        .filter_map(|l| l.split_once(' '))
-        .filter(|(_, d)| *d >= since)
+        .filter_map(|l| l.split_once(' ').or(Some((l, ""))))
+        .filter(|(_, day)| *day >= since)
         .map(|(t, _)| t.to_string())
         .collect()
 }
@@ -827,7 +823,7 @@ pub(super) mod tests {
 
     #[test]
     fn version_next_ok_is_a_patch_a_minor_or_the_next_major() {
-        // the table tests/unit/git_release.bats holds the shell's git_version_next_ok to, read here and
+        // the table tests/fixtures/version-next-ok.tsv, read here and
         // not embedded, so it is no input of the release binary
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),

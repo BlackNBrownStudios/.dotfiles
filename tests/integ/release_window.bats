@@ -32,9 +32,9 @@ setup() {
   GIT_SSH_COMMAND="$(printf %q "$SANDBOX/bin/fake-ssh")"
   export GIT_SSH_COMMAND
 
-  # The registry: game is checked out at REPO, and its home-store lister is the artifact action.
-  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
-  jq -n --arg r "$REPO" '{paths: {($r): "game"}, trackers: {game: {repo: "game", artifactStore: ".github/actions/artifact/artifact.py"}}}' > "$PROJECT_MAP_FILE"
+  # wave-roll and release-cut read the game's checkout and its artifactStore from the project map.
+  export PROJECT_MAP_FILE="$SANDBOX/map.json"
+  jq -n --arg r "$REPO" '{paths: {($r): "game"}, trackers: {game: {artifactStore: ".github/actions/artifact/artifact.py"}}}' > "$PROJECT_MAP_FILE"
   # The game's home-store lister: run 5 holds no tested-sha pin, so the cut is at its head.
   mkdir -p "$REPO/.github/actions/artifact"
   printf 'import sys\n' > "$REPO/.github/actions/artifact/artifact.py"

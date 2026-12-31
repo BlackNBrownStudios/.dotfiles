@@ -22,6 +22,7 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         fetch_timeout: FETCH_TIMEOUT.into(),
         suite_timeout: SUITE_TIMEOUT.into(),
         search: Box::new(|_, _| Ok(None)),
+        queued: Box::new(|_| Ok(false)),
         said: RefCell::default(),
     }
 }
@@ -198,17 +199,12 @@ impl Fx {
         g(&self.public, &["commit", "-qm", file]);
     }
 
-    /// Public main and the PR head take `.local/bin/NAME`, then the head deletes it, as #7484 deleted
+    /// Public main and the PR head take FILE, executable and holding BODY, then the head deletes it, as #7484 deleted
     /// agentctl-inbox-triage.
-    fn head_deletes_bin(&self, name: &str) {
-        self.head_deletes(&format!(".local/bin/{name}"));
-    }
-
-    /// Public main gains the command at BIN, which the PR head then deletes.
-    fn head_deletes(&self, bin: &str) {
-        let p = &self.public;
+    fn head_deletes(&self, file: &str, body: &str) {
+        let (p, bin) = (&self.public, file);
         g(p, &["checkout", "-q", "main"]);
-        exe(&format!("{p}/{bin}"), "#!/bin/sh\n");
+        exe(&format!("{p}/{bin}"), body);
         g(p, &["add", "-A"]);
         g(p, &["commit", "-qm", "the tool"]);
         g(p, &["push", "-q", "origin", "HEAD:main"]);
@@ -421,7 +417,7 @@ fn a_head_that_deletes_a_command_a_private_conf_and_script_still_run_is_refused_
         ".local/bin/caller",
         "#!/bin/sh\n\"$HOME/.local/bin/tool\" --backlog || true\n",
     );
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     let why = f.refused();
     for caller in [CONF, ".local/bin/caller"] {
         assert!(
@@ -451,7 +447,7 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
         unit,
         "ExecStart=/bin/bash -c '. %h/.config/shared-hooks/tool; exec x'\n",
     );
-    f.head_deletes(".config/shared-hooks/tool");
+    f.head_deletes(".config/shared-hooks/tool", TOOL);
     let why = f.refused();
     for caller in [CONF, skill, unit] {
         assert!(
@@ -472,7 +468,7 @@ fn the_same_deletion_lands_once_the_private_half_is_on_main() {
         CONF,
         "# was .local/bin/tool\nCOMMAND=\"$HOME/.local/bin/notes sweep --watch\"\n",
     );
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     assert!(f.passed().contains("the queue doc suites pass with #42"));
 }
 
@@ -482,7 +478,7 @@ fn a_deletion_whose_private_pr_calls_the_replacement_the_head_adds_lands_public_
     let mut f = Fx::new("ov-calls-both");
     f.private_main("a\nb\n");
     f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     f.head_has(".local/bin/tool2", "#!/bin/sh\n");
     g(&f.private, &["checkout", "-qb", "to-tool2"]);
     put(
@@ -512,8 +508,94 @@ fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
     f.private_main("a\nb\n");
     f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
     f.private_main_has(".local/bin/tool", "#!/bin/sh\n");
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+/// A tool's body, and a library that defines canary_top_up, which #7368 deleted.
+const TOOL: &str = "#!/bin/sh\n";
+const LIB: &str = ".local/lib/canary.py";
+const TOP_UP: &str = "def canary_top_up():\n    pass\n";
+const QUEUE: &str = ".config/agentctl/QUEUE.md";
+
+#[test]
+fn a_head_that_deletes_a_function_a_private_doc_still_names_is_refused_naming_the_line() {
+    // ar-12484: the replay of #7368, which deleted canary_top_up while private QUEUE.md still named it.
+    let mut f = Fx::new("ov-docs");
+    f.private_main("a\nb\n");
+    f.private_main_has(QUEUE, "# Queue\nA pass runs `canary_top_up` nightly.\n");
+    f.head_deletes(LIB, TOP_UP);
+    let why = f.refused();
+    assert!(
+        why.contains("docs: private .config/agentctl/QUEUE.md:2 names `canary_top_up`, which this landing deletes"),
+        "{why}"
+    );
+    assert!(
+        why.contains("no open Forgejo .dotfiles-private PR names hc-x"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_deletion_no_doc_names_in_a_code_span_lands() {
+    // The negative control: prose about the function, and a longer name in a span, name nothing it deletes.
+    let mut f = Fx::new("ov-docs-prose");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        QUEUE,
+        "canary_top_up ran nightly; `canary_top_up_v2` runs now.\n",
+    );
+    f.head_deletes(LIB, TOP_UP);
+    assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+#[test]
+fn a_head_that_deletes_a_file_a_public_doc_still_names_is_refused_with_no_private_pr_asked_for() {
+    let mut f = Fx::new("ov-docs-public");
+    f.private_main("a\nb\n");
+    f.head_has(
+        "docs/run.md",
+        "Run:\n\n```\npython3 ~/.local/lib/canary.py --once\n```\n",
+    );
+    f.head_deletes(LIB, "pass\n");
+    let why = f.refused();
+    assert!(
+        why.contains("deletes what a public doc still names"),
+        "{why}"
+    );
+    assert!(
+        why.contains("docs: public docs/run.md:4 names `.local/lib/canary.py`"),
+        "{why}"
+    );
+    // ar-12879: a plain stem is a name other tools share, so the path names the file, never `canary.py` alone.
+    assert!(!why.contains("names `canary.py`"), "{why}");
+    assert!(!why.contains("Forgejo"), "{why}");
+}
+
+#[test]
+fn a_private_pr_that_drops_the_mention_lands_first() {
+    let mut f = Fx::new("ov-docs-private-pr");
+    f.private_main("a\nb\n");
+    f.private_main_has(QUEUE, "A pass runs `canary_top_up` nightly.\n");
+    f.head_deletes(LIB, TOP_UP);
+    g(&f.private, &["checkout", "-qb", "drop-mention"]);
+    put(
+        &format!("{}/{QUEUE}", f.private),
+        "A pass tops nothing up.\n",
+    );
+    g(&f.private, &["commit", "-qam", "drops the mention"]);
+    g(
+        &f.private,
+        &["push", "-q", "origin", "HEAD:refs/pull/12/head"],
+    );
+    g(&f.private, &["checkout", "-q", "main"]);
+    f.private_pr(12);
+    let why = f.refused();
+    assert!(
+        why.contains("until kblack0610/.dotfiles-private#12 lands"),
+        "{why}"
+    );
+    assert!(why.contains("--partial"), "{why}");
 }
 
 #[test]
@@ -847,6 +929,53 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_t
     assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
     assert!(!said.join("\n").contains("suites pass"));
     assert!(!said.join("\n").contains("builds here"));
+}
+
+/// A head whose suite runs agent-core (`core_head`), behind main by one commit, with no CI build of any tree.
+fn core_head_behind(f: &Fx) -> Script {
+    core_head(f);
+    let public = &f.public;
+    g(public, &["checkout", "-q", "main"]);
+    put(&format!("{public}/later"), "x\n");
+    g(public, &["add", "-A"]);
+    g(public, &["commit", "-qm", "main moves on"]);
+    g(public, &["push", "-q", "origin", "main"]);
+    g(public, &["checkout", "-q", "pr-42"]);
+    g(public, &["fetch", "-q", "origin"]);
+    let s = script();
+    no_ci(&s);
+    s
+}
+
+#[test]
+fn a_queued_head_behind_main_is_not_checked_again_and_an_unqueued_one_still_is() {
+    // ar-12802: #7884 waited in main's merge queue, and a re-run refused it at this gate, though the run that enqueued it
+    // had gated that head and the queue's branch lock refuses any push to it.
+    let mut f = Fx::new("ov-queued");
+    let _s = core_head_behind(&f);
+    f.tweak = |c| c.queued = Box::new(|_| Ok(true));
+    let said = f.passed();
+    assert_eq!(said, "overlay: #42 is in the merge queue, which a run gated at this head and which builds it merged with origin/main itself, so it is not checked again");
+    assert!(!f.root().exists());
+    f.tweak = |_| {};
+    let why = f.refused();
+    assert!(why.contains("has no CI build of the same inputs"), "{why}");
+}
+
+#[test]
+fn a_queue_read_that_fails_runs_the_gate() {
+    let mut f = Fx::new("ov-queue-read");
+    let _s = core_head_behind(&f);
+    f.tweak = |c| c.queued = Box::new(|_| Err("HTTP 502".into()));
+    let (got, said) = f.land();
+    assert!(
+        matches!(got, Err(Stop::Die(ref why)) if why.contains("has no CI build of the same inputs")),
+        "{got:?}"
+    );
+    assert_eq!(
+        said[0],
+        "overlay: whether #42 is in the merge queue could not be read (HTTP 502), so the gate runs"
+    );
 }
 
 #[test]

@@ -7,17 +7,17 @@
 //!   links_rules readers.
 //! - `row-last --ingest FILE --actions A|B`: `{"<from>:<id>": <epoch of its newest event>}`, compact,
 //!   over the record's events of those actions (literal words); `{}` when the record cannot be read.
-//! - `orphan-held --dir DIR --now EPOCH --gap SECS --rows JSON [--wait SECS] [--count]`:
-//!   the rows of the JSON array first seen orphaned `grace` or more before now, one a line, or with
-//!   `--count` how many, from `DIR/chain.orphans.tsv`; with `--wait` the file is rewritten to hold just
-//!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be. With no
-//!   `--rows`, chain-links' lines on stdin go through with the `board_orphan_started=`
-//!   array turned into that count, `?` when the sightings cannot be kept (chain_links). With
-//!   `--sync-probe CMD [--read-cache DIR]` a count of 1 or more is `?` while a store sync is behind.
-//! - `stores-behind --sync-probe CMD [--read-cache DIR]`: nothing while every store sync is current,
-//!   else the probe's first red line (orphans.rs `stores_behind`; CMD is BENCH_SYNC_CMD, DIR the
-//!   pass's read cache).
-//! - `chain-notes --days N --lead-days N [--orphans FILE] [--behind TEXT] [--oldest FILE]
+//! - `orphan-held --dir DIR --now EPOCH --gap SECS [--rows JSON] [--wait SECS] [--count]
+//!   [--sync-probe CMD [--read-cache DIR]]`: board_orphan_started's one reading (orphans.rs
+//!   `started`) of the rows first seen orphaned `grace` or more before now, from
+//!   `DIR/chain.orphans.tsv`; with `--wait` the file is rewritten to hold just these rows, under its
+//!   lock, waiting that long for it. With `--sync-probe` (BENCH_SYNC_CMD, its answer kept in the
+//!   pass's read cache DIR) a count of 1 or more is no reading while a store sync is behind. With
+//!   `--rows` (a JSON array) it prints the line naming them under the chain table, or with `--count`
+//!   the count, and exits 1 when the sightings cannot be read. With no `--rows`, chain-links' lines
+//!   on stdin go through with the `board_orphan_started=` array turned into that count, `?` when it
+//!   cannot be read.
+//! - `chain-notes --days N --lead-days N [--orphans FILE] [--oldest FILE]
 //!   [--links FILE] [--prio FILE] [--lead FILE] [--read-cache DIR]`:
 //!   the lines under the chain table; a source with no flag is one that could not be read. The plan
 //!   lines and the release link's projects it reads itself (native/plan_links.rs, native/release.rs).
@@ -27,7 +27,7 @@
 //!   FILE] (--wait SECS --count | --reds BOUND)`: with `--count` the ready_unstarted_h line, keeping
 //!   the sightings in `DIR/chain.ready.tsv` under their lock; with `--reds` the RED lines of the ready
 //!   rows past BOUND hours (bench/ready.rs). `--state` is fleet-dispatch's row-state.json, `--room`
-//!   its room.jsonl (the last line is read), `--candidates` its candidates.jsonl; a source with no
+//!   its room.jsonl (its newest read, ready.rs last_room), `--candidates` its candidates.jsonl; a source with no
 //!   flag or no readable file is one that could not be read.
 
 use super::{flags_only, need, print, stdin_values, text_of, whole, Fail};
@@ -47,10 +47,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "chain-links" => links_cmd(c)?,
         "row-last" => row_last_cmd(c)?,
         "orphan-held" => orphan_cmd(c)?,
-        "stores-behind" => {
-            flags_only(c, &["--sync-probe", "--read-cache"])?;
-            print(&behind(c)?)?;
-        }
         "chain-notes" => notes_cmd(c)?,
         "ready-unstarted" => ready_cmd(c)?,
         "ask-hold" => {
@@ -139,70 +135,36 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
         Some(_) => Some(whole::<u64>(c, "--wait")?),
         None => None,
     };
-    if c.flag("--rows").is_none() {
-        let held = |rows: &str| -> Result<usize, String> {
-            Ok(orphans::held(&s, &orphan_rows(rows)?, wait)?.len())
-        };
-        let out = orphan_lines(&text_of(None)?, held);
-        if c.flag("--sync-probe").is_none() || !counted(&out) {
-            return print(&out);
-        }
-        return print(&match behind(c)?.as_str() {
-            "" => out,
-            _ => unless_behind(&out),
-        });
-    }
-    let held = orphans::held(&s, &orphan_rows(need(c, "--rows")?)?, wait).map_err(Fail::Read)?;
-    if c.flag("--count").is_some() {
-        return print(&format!("{}\n", held.len()));
-    }
-    print(&held.iter().map(|r| format!("{r}\n")).collect::<String>())
+    let cache = c
+        .flag("--read-cache")
+        .filter(|d| !d.is_empty())
+        .map(Path::new);
+    let started = |rows: &str| -> Result<orphans::Started, String> {
+        orphans::started(&s, &orphan_rows(rows)?, wait, c.flag("--sync-probe"), cache)
+    };
+    let Some(rows) = c.flag("--rows") else {
+        return print(&orphan_lines(&text_of(None)?, started));
+    };
+    let reading = started(rows).map_err(Fail::Read)?;
+    print(&match c.flag("--count") {
+        Some(_) => format!("{}\n", reading.count()),
+        None => reading.note(),
+    })
 }
 
 /// chain-links' line whose JSON array of rows `orphan-held` with no `--rows` turns into their held count.
 const ORPHAN_KEY: &str = "board_orphan_started=";
 
-/// chain-links' lines with the `board_orphan_started=` array replaced by `held`'s count of it, `?` on its error.
-fn orphan_lines(text: &str, held: impl Fn(&str) -> Result<usize, String>) -> String {
+/// chain-links' lines with the `board_orphan_started=` array replaced by `started`'s count of it,
+/// `?` on its error.
+fn orphan_lines(text: &str, started: impl Fn(&str) -> Result<orphans::Started, String>) -> String {
     text.lines()
         .map(|l| match l.strip_prefix(ORPHAN_KEY) {
-            Some(rows) if rows.starts_with('[') => match held(rows) {
-                Ok(n) => format!("{ORPHAN_KEY}{n}\n"),
+            Some(rows) if rows.starts_with('[') => match started(rows) {
+                Ok(r) => format!("{ORPHAN_KEY}{}\n", r.count()),
                 Err(_) => format!("{ORPHAN_KEY}?\n"),
             },
             _ => format!("{l}\n"),
-        })
-        .collect()
-}
-
-/// orphans::stores_behind over the call's `--sync-probe` and `--read-cache`.
-fn behind(c: &Call) -> Result<String, Fail> {
-    let cache = c
-        .flag("--read-cache")
-        .filter(|d| !d.is_empty())
-        .map(Path::new);
-    Ok(orphans::stores_behind(need(c, "--sync-probe")?, cache))
-}
-
-/// Whether the lines count one orphaned row or more: only then is the store sync asked.
-fn counted(lines: &str) -> bool {
-    lines.lines().any(|l| {
-        l.strip_prefix(ORPHAN_KEY)
-            .and_then(|n| n.chars().next())
-            .is_some_and(|d| matches!(d, '1'..='9'))
-    })
-}
-
-/// The lines with the `board_orphan_started=` count unreadable, while a store sync is behind.
-fn unless_behind(lines: &str) -> String {
-    lines
-        .lines()
-        .map(|l| {
-            if l.starts_with(ORPHAN_KEY) {
-                format!("{ORPHAN_KEY}?\n")
-            } else {
-                format!("{l}\n")
-            }
         })
         .collect()
 }
@@ -264,11 +226,10 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
 
 /// chain-notes: the lines under the chain table, over the sources its caller gathered.
 fn notes_cmd(c: &Call) -> Result<(), Fail> {
-    const KNOWN: [&str; 10] = [
+    const KNOWN: [&str; 9] = [
         "--days",
         "--lead-days",
         "--orphans",
-        "--behind",
         "--oldest",
         "--links",
         "--read-cache",
@@ -285,7 +246,6 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
     let (unqueued, loose) = crate::bench::native::plan_notes(c);
     let n = notes::Notes {
         orphans: orphans.as_deref(),
-        behind: c.flag("--behind").unwrap_or(""),
         oldest: value("--oldest"),
         links: value("--links"),
         plans_unqueued: &unqueued,
@@ -306,7 +266,7 @@ mod tests {
 
     #[test]
     fn orphan_lines_count_the_array_and_pass_the_rest() {
-        let held = |r: &str| Ok(orphan_rows(r)?.len());
+        let held = |r: &str| Ok(orphans::Started::Rows(orphan_rows(r)?));
         let text =
             "untracked_merged_prs=1\nboard_orphan_started=[\"a:1\",\"b:2\"]\nmerged_open_rows=0\n";
         assert_eq!(
@@ -325,20 +285,14 @@ mod tests {
     }
 
     #[test]
-    fn a_count_of_one_or_more_asks_the_sync_and_reads_unreadable_while_behind() {
-        let lines = "untracked_merged_prs=1\nboard_orphan_started=12\nmerged_open_rows=0\n";
-        assert!(counted(lines));
-        for none in [
-            "board_orphan_started=0\n",
-            "board_orphan_started=?\n",
-            "x_board_orphan_started=3\n",
-            "",
-        ] {
-            assert!(!counted(none), "{none}");
-        }
+    fn a_sync_behind_is_no_reading_in_the_count() {
+        let behind = |_: &str| Ok(orphans::Started::Behind("notes store sync lost: x".into()));
         assert_eq!(
-            unless_behind(lines),
-            "untracked_merged_prs=1\nboard_orphan_started=?\nmerged_open_rows=0\n"
+            orphan_lines(
+                "untracked_merged_prs=1\nboard_orphan_started=[\"a:1\"]\n",
+                behind
+            ),
+            "untracked_merged_prs=1\nboard_orphan_started=?\n"
         );
     }
 }

@@ -1,7 +1,8 @@
 //! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
 //! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
-use super::items::{landed, prkeys};
+use super::items::{itemkey, landed, prkeys};
+use super::oldest_request;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -65,20 +66,15 @@ pub(crate) fn rowkey(item: &Value) -> Option<String> {
         .map(String::from)
 }
 
-/// The lowercase `owner/repo#N` it names.
-fn itemkey(row: &Value) -> Result<String, String> {
-    let repo = match row.at("repo") {
-        v if !v.truthy() => "",
-        Value::Str(s) => s.as_str(),
-        _ => return Err("chain-links: a CI row's repo is no string".into()),
-    };
-    let parts: Vec<&str> = repo.split('/').collect();
-    let last = &parts[parts.len().saturating_sub(2)..];
-    Ok(format!(
-        "{}#{}",
-        last.join("/").to_ascii_lowercase(),
-        row.at("number").text()
-    ))
+/// `items::itemkey` plus a strictness check: a CI row whose repo is no string fails here, where
+/// the shared key reads it as empty.
+fn ci_key(row: &Value) -> Result<String, String> {
+    match row.at("repo") {
+        v if v.truthy() && v.as_str().is_none() => {
+            Err("chain-links: a CI row's repo is no string".into())
+        }
+        _ => Ok(itemkey(row)),
+    }
 }
 
 /// untracked_merged_prs: of the claimed PRs merged in the window (since the later of `days` back
@@ -96,7 +92,7 @@ fn untracked(l: &Links) -> Result<Option<usize>, String> {
         .iter()
         .filter(|r| merged_between(r, lo, l.t as f64))
     {
-        n += usize::from(!refs.contains(&itemkey(row)?));
+        n += usize::from(!refs.contains(&ci_key(row)?));
     }
     Ok(Some(n))
 }
@@ -271,43 +267,13 @@ fn merged_open(l: &Links) -> Result<Option<usize>, String> {
     Ok(Some(n))
 }
 
-/// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none).
+/// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none),
+/// by the rule that names that row ([`oldest_request::oldest`]).
 fn requested_h(l: &Links) -> Result<Option<String>, String> {
     let Some(feed) = &l.feed else { return Ok(None) };
-    let dated = |s: &str| {
-        s.len() == 10
-            && s.bytes().enumerate().all(|(i, c)| {
-                if i == 4 || i == 7 {
-                    c == b'-'
-                } else {
-                    c.is_ascii_digit()
-                }
-            })
-    };
-    let oldest = feed
-        .at("rows")
-        .items()
-        .iter()
-        .filter(|r| {
-            r.at("owner").as_str() == Some("agent")
-                && r.at("requested").truthy()
-                && r.at("state").as_str() == Some("open")
-        })
-        .filter(|r| r.at("since").as_str().is_some_and(dated))
-        .min_by(|a, b| {
-            ["since", "project", "id"]
-                .iter()
-                .map(|k| json::cmp(a.at(k), b.at(k)))
-                .find(|o| o.is_ne())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-    let Some(r) = oldest else {
-        return Ok(Some("0".into()));
-    };
-    let since = r.at("since").text();
-    let e = fromdate(&format!("{since}T00:00:00Z"))
-        .ok_or(format!("chain-links: {since} is no date"))?;
-    Ok(Some(json::num(((l.t - e) as f64 / 3600.0).floor())))
+    let rows = oldest_request::oldest(std::slice::from_ref(feed), l.t)
+        .map_err(|e| format!("chain-links: {e}"))?;
+    Ok(Some(rows.first().map_or("0".into(), |r| r.at("h").text())))
 }
 
 /// A cost field as jq's `tonumber?` reads it: a number, or a string in the plain decimal form a

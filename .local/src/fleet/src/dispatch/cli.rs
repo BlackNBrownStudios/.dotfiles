@@ -36,13 +36,11 @@ const TABLES: &[&Ops] = &[
     super::startrun::OPS,
     super::skips::OPS,
     super::startfresh::OPS,
-    super::trainee::OPS,
     super::trainee_gate::OPS,
     super::source_gate::OPS,
     super::routing::OPS,
     super::gateway::OPS,
     super::claude_start::OPS,
-    super::trainee_pool::OPS,
     bash_fns::OPS,
     super::headroom::OPS,
     super::held::OPS,
@@ -59,6 +57,8 @@ const TABLES: &[&Ops] = &[
     super::board::OPS,
     super::runend::OPS,
     super::provscan::OPS,
+    // pidfd and inotify are Linux's; elsewhere round-next is an op the table does not know (exit 64).
+    #[cfg(target_os = "linux")]
     super::roundnext::OPS,
     super::closers::OPS,
     super::profiles::OPS,

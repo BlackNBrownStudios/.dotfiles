@@ -43,11 +43,9 @@ AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
 # The shared lab-feed parser, same reason again. Its other consumer lives in the private
 # overlay (lab-sync's regen-project-index.sh), so this suite is where the grammar is pinned.
 LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
-# The shared markdown renderer every preview pane goes through, same reason again.
-MD_RENDER_LIB="$REPO_ROOT/.local/lib/md-render.sh"
 # The shared release-git lib (what shipped / what is waiting / what is open). Its other
-# consumers are the private overlay's regen scripts, so -- like lab-feed.sh and the merge
-# proof above -- this suite is the only place its contract is pinned.
+# consumers are the private overlay's regen scripts, so -- like lab-feed.sh above --
+# this suite is the only place its contract is pinned.
 GIT_RELEASE_LIB="$REPO_ROOT/.local/lib/git-release.sh"
 # The shared AUTO-block splicer, same reason again.
 MD_SPLICE_LIB="$REPO_ROOT/.local/lib/md-splice.sh"
@@ -58,7 +56,7 @@ CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
 FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -348,7 +346,7 @@ sandbox_detach_env() {
 }
 
 # The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
-SANDBOX_REPO_BINS=(ask-resume settings forge-pr fleet-host-run fleet-host-panel)
+SANDBOX_REPO_BINS=(settings forge-pr fleet-host-run fleet-host-panel)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
@@ -378,6 +376,8 @@ sandbox_stubs() {
   cp "${bins[@]}" "$SANDBOX/bin/"
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
+  # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
+  sandbox_split_tool ask-resume shared
   # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; the project registry verbs (`agent-core project`) are among them.
   sandbox_split_tool agent-core shared
 
@@ -433,7 +433,7 @@ sandbox_deployed() {
   # sandbox_init rewrites $HOME -- so without this the source silently no-ops and a
   # test asserting on proof output sees an empty file rather than a failure.
   mkdir -p "$HOME/.local/lib"
-  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,md-render,git-release,md-splice,agent-store}.sh "$HOME/.local/lib/"
+  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,git-release,md-splice,agent-store}.sh "$HOME/.local/lib/"
 
   export AGENTCTL_CONF_DIR="$HOME/.config/agentctl/agents"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"

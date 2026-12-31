@@ -123,7 +123,7 @@ impl Facts {
         let Some(map) = map else {
             return facts;
         };
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         for d in &reg.domain {
             match d.kind() {
                 Kind::Project => {

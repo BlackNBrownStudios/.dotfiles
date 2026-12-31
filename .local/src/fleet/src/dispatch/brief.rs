@@ -457,17 +457,6 @@ fn plan_stage(slug: &str, tags: &str) -> Vec<String> {
     ]
 }
 
-/// What a batch review on a headless harness (the reviewer_fallback, trainee_reviewer_pin) adds to its
-/// brief: no slash commands, so the one-shot skill is read, and a tier-3 row stops at its open PR, since
-/// agent-land's review gate wants the Review line /code-review high writes. own_parked_pr gives that
-/// green PR a claude lander.
-fn batch_headless(slug: &str) -> [String; 2] {
-    [
-        String::new(),
-        format!("You run headless: no slash commands and no human at the pane. Where a row says to take it to landed by the one-shot skill, read ~/.claude/skills/one-shot/SKILL.md and follow it from step 3a. A tier-3 row cannot land from here: agent-land wants the Review line that /code-review high writes, which you cannot run, and you never write that line yourself. Approve one as far as its open PR (the one-shot skill's --pr-only), then `agent-queue set <slug> review_fix=<none|small> pr=<owner>/<repo>#<N>` and leave its item in review: once its checks are green, dispatch starts a Claude lander that reviews and lands it. A row at its open PR counts as done for this batch, so close {slug} as above once each row is landed, at its open PR, or sent back."),
-    ]
-}
-
 /// The extra brief of an item whose PR the human approves whatever its tier (fill.sh promote tags it
 /// from the judge's rule): it stops at its PR, and own_parked_pr asks them once it is green (merge_ask).
 fn human_pr(what: &str) -> &'static str {
@@ -555,12 +544,8 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if self.tagged("trainee-review") || self.tagged("validate") {
-            let mut out = vec![self.task()];
-            if self.tagged("trainee-batch") && self.headless() {
-                out.extend(batch_headless(&self.slug));
-            }
-            return Ok(out);
+        if self.tagged("validate") {
+            return Ok(vec![self.task()]);
         }
         if self
             .map
@@ -643,9 +628,11 @@ impl Start<'_> {
 
     /// The brief of an item own_parked_pr requeued red, or in conflict when the human merges it: its work
     /// is its open PR at the head `fix_tries:` names, so the session owns that red or conflict through the
-    /// fix-ci skill on the PR's own branch. It never merges: a green one gets a lander (land).
+    /// fix-ci skill on the PR's own branch. It never merges: a green one gets a lander (land), except a
+    /// keeper's (`keeps:`, adopt.rs), which the item it keeps lands from its board row (ar-12812).
     fn fix_ci(&self) -> Vec<String> {
         let slug = &self.slug;
+        let keeps = key_text(self.it, "keeps");
         let t = Try::of(self.it, "fix_tries");
         let (pr, n, tries) = (&t.pr, &t.n, self.tries);
         let checkout = match Forge::of(self.it, pr) {
@@ -657,9 +644,14 @@ impl Start<'_> {
             Forge::GitHub => format!("{} here", gh_checkout(pr)),
         };
         let at = at_head(&t.head);
+        let whose = if keeps.is_empty() {
+            ", the human merges it,".to_string()
+        } else {
+            format!(", its item {keeps} went back to its board row to wait on that row's gate,")
+        };
         let (state, what, first) = if t.conflict {
             (
-                format!("in conflict with its base{at}, the human merges it,"),
+                format!("in conflict with its base{at}{whose}"),
                 "conflict",
                 " Merge its base into its branch and resolve the conflicts first, then fix any red.",
             )
@@ -675,7 +667,11 @@ impl Start<'_> {
             String::new(),
             format!("This is agent-queue item {slug}. Its PR {pr} is {state} and the session that opened it has ended, so this session owns the {what}: fix-ci try {n} of {tries}.{}{first}", t.moved_line()),
             format!("Work on the PR's own branch, never a new one: {checkout} (when git says another worktree has the branch, work in that one: git worktree list), fix the red checks at their cause as /fix-ci says, and push to that branch. Never open a second PR."),
-            format!("Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move {slug} review and end. Once its checks are green, the next pass gives it a lander (own_parked_pr)."),
+            format!("Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move {slug} review and end. {}", if keeps.is_empty() {
+                "Once its checks are green, the next pass gives it a lander (own_parked_pr).".to_string()
+            } else {
+                format!("Never close the PR either: {keeps} lands it once its row's gate clears, and this item closes when it merges.")
+            }),
             if self.headless() { no_human(slug) } else { ask_rule("") },
         ]
     }

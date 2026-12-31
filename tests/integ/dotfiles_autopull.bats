@@ -890,7 +890,6 @@ fake_proc() {
 @test "a tmux pane whose own process runs a replaced tool binary is respawned on the new one; a current one, a non-tool and a shell child are not (ar-10237)" {
   rust_tool hub-tui hub 500
   touch "$SANDBOX/cargo.builds"
-  export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
   hub_bin=$(readlink -f "$PUB/.local/src/target/release/hub")
   mkdir -p "$SANDBOX/hc" "$TMUX_TMPDIR/tmux-$(id -u)"
   unix_sock "$TMUX_TMPDIR/tmux-$(id -u)/hub"

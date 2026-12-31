@@ -361,8 +361,59 @@ pub struct Answers {
 /// latency read leaves the banner to the rest. The checks are those that reported in 24h, so a
 /// retired or renamed check drops off instead of holding the banner at waiting or down.
 pub fn build(app: &str, groups: Vec<String>, watches: &[Watch], a: Answers, now: i64) -> AppStatus {
+    let r = read_answers(a);
+    let mut checks = Vec::new();
+    let mut incidents_all = Vec::new();
+    for key in current_keys(&r) {
+        let (check, incidents) = check_row(&r, key, now);
+        checks.push(check);
+        incidents_all.extend(incidents);
+    }
+    incidents_all.sort_by_key(|i| std::cmp::Reverse(i.from));
+    incidents_all.truncate(INCIDENTS_SHOWN);
+    let (banner, level) = match r.blind {
+        Some(e) => {
+            let s = State::NotRead(e);
+            (s.words("checks"), s.level())
+        }
+        None => banner(&checks, r.newest, now),
+    };
+    let unchecked = groups
+        .iter()
+        .filter(|g| !checks.iter().any(|c| &c.gatus_group == *g))
+        .cloned()
+        .collect();
+    AppStatus {
+        app: app.into(),
+        groups,
+        unchecked,
+        banner: Shown::note(&banner),
+        level,
+        newest: r.newest,
+        context: context(app, watches),
+        checks,
+        incidents: incidents_all,
+        monitor: None,
+        errors: Shown::notes(r.errors),
+        at: now,
+    }
+}
+
+/// The answers, each split by check; a failed one is empty and an error line.
+struct Read {
+    windows: Vec<BTreeMap<Key, Counts>>,
+    day: BTreeMap<Key, Counts>,
+    steps: BTreeMap<Key, Counts>,
+    latency: Vec<Series>,
+    pct: Vec<Series>,
+    newest: Option<i64>,
+    errors: Vec<String>,
+    /// The first failed read the banner rests on.
+    blind: Option<String>,
+}
+
+fn read_answers(a: Answers) -> Read {
     let mut errors = Vec::new();
-    // The first failed read the banner rests on.
     let mut blind: Option<String> = None;
     let mut take = |what: &str, core: bool, r: Result<Vec<Series>, String>| match r {
         Ok(s) => s,
@@ -391,108 +442,101 @@ pub fn build(app: &str, groups: Vec<String>, watches: &[Watch], a: Answers, now:
         .filter_map(|s| s.value)
         .map(|v| v as i64)
         .max();
+    Read {
+        windows,
+        day,
+        steps,
+        latency,
+        pct,
+        newest,
+        errors,
+        blind,
+    }
+}
 
-    // A check is current when it reported in 24h; with the 24h read failed, any it ever had.
+/// A check is current when it reported in 24h; with the 24h read failed, any it ever had.
+fn current_keys(r: &Read) -> BTreeSet<Key> {
     let current = |(o, f): &Counts| o.values().chain(f.values()).sum::<u64>() > 0;
-    let keys: BTreeSet<Key> = match windows.first() {
-        Some(w) if !w.is_empty() || blind.is_none() => w
+    match r.windows.first() {
+        Some(w) if !w.is_empty() || r.blind.is_none() => w
             .iter()
             .filter(|(_, c)| current(c))
             .map(|(k, _)| k.clone())
             .collect(),
-        _ => windows
+        _ => r
+            .windows
             .iter()
-            .chain([&day, &steps])
+            .chain([&r.day, &r.steps])
             .flat_map(|m| m.keys().cloned())
             .collect(),
-    };
-    let empty = BTreeMap::new();
-    let mut checks = Vec::new();
-    let mut incidents_all = Vec::new();
-    for key in keys {
-        let uptime = WINDOWS
-            .iter()
-            .zip(&windows)
-            .map(|((w, _), m)| {
-                let (o, f) = m.get(&key).map_or((0, 0), |(o, f)| {
-                    (o.values().sum::<u64>(), f.values().sum::<u64>())
-                });
-                (w.to_string(), uptime(o, f))
-            })
-            .collect();
-        let (dok, dfail) = day.get(&key).map_or((&empty, &empty), |(o, f)| (o, f));
-        let end = dok.keys().chain(dfail.keys()).max().copied().unwrap_or(now);
-        let (state, runs) = state(&results(steps.get(&key)));
-        for (from, to, fails) in runs {
-            incidents_all.push(Incident {
-                check_name: key.1.clone(),
-                from,
-                to,
-                fails,
+    }
+}
+
+/// One check's row, and the incidents its per-minute results hold.
+fn check_row(r: &Read, key: Key, now: i64) -> (Check, Vec<Incident>) {
+    let uptime = WINDOWS
+        .iter()
+        .zip(&r.windows)
+        .map(|((w, _), m)| {
+            let (o, f) = m.get(&key).map_or((0, 0), |(o, f)| {
+                (o.values().sum::<u64>(), f.values().sum::<u64>())
             });
-        }
-        let mine = |s: &&Series| s.label("group") == key.0 && s.label("name") == key.1;
-        // A point at t averages the hour before it, so it is drawn at that hour's start.
-        let lat: Vec<(i64, f64)> = latency
+            (w.to_string(), uptime(o, f))
+        })
+        .collect();
+    let empty = BTreeMap::new();
+    let (dok, dfail) = r.day.get(&key).map_or((&empty, &empty), |(o, f)| (o, f));
+    let end = dok.keys().chain(dfail.keys()).max().copied().unwrap_or(now);
+    let (state, runs) = state(&results(r.steps.get(&key)));
+    let incidents = runs
+        .into_iter()
+        .map(|(from, to, fails)| Incident {
+            check_name: key.1.clone(),
+            from,
+            to,
+            fails,
+        })
+        .collect();
+    let (latency, latency_text) = latency_of(r, &key);
+    let check = Check {
+        level: match state {
+            "Down" => Level::Bad,
+            "Operational" => Level::Ok,
+            _ => Level::Warn,
+        },
+        state: state.into(),
+        check_name: key.1,
+        gatus_group: key.0,
+        uptime,
+        days: days(dok, dfail, end),
+        latency,
+        latency_text: Shown::note(&latency_text),
+    };
+    (check, incidents)
+}
+
+/// A check's hourly response times in ms, and its p50 and p95 as words.
+fn latency_of(r: &Read, key: &Key) -> (Vec<(i64, f64)>, String) {
+    let mine = |s: &&Series| s.label("group") == key.0 && s.label("name") == key.1;
+    // A point at t averages the hour before it, so it is drawn at that hour's start.
+    let lat = r
+        .latency
+        .iter()
+        .filter(mine)
+        .flat_map(|s| s.points.iter().map(|(t, v)| (*t as i64 - 3600, v * 1000.0)))
+        .collect();
+    let q = |p: &str| {
+        r.pct
             .iter()
             .filter(mine)
-            .flat_map(|s| s.points.iter().map(|(t, v)| (*t as i64 - 3600, v * 1000.0)))
-            .collect();
-        let q = |p: &str| {
-            pct.iter()
-                .filter(mine)
-                .find(|s| s.label("q") == p)
-                .and_then(|s| s.value)
-        };
-        let latency_text = match (q("50"), q("95")) {
-            (Some(p50), Some(p95)) => {
-                format!("p50 {:.0}ms, p95 {:.0}ms", p50 * 1000.0, p95 * 1000.0)
-            }
-            _ => NO_DATA.into(),
-        };
-        checks.push(Check {
-            level: match state {
-                "Down" => Level::Bad,
-                "Operational" => Level::Ok,
-                _ => Level::Warn,
-            },
-            state: state.into(),
-            check_name: key.1,
-            gatus_group: key.0,
-            uptime,
-            days: days(dok, dfail, end),
-            latency: lat,
-            latency_text: Shown::note(&latency_text),
-        });
-    }
-    incidents_all.sort_by_key(|i| std::cmp::Reverse(i.from));
-    incidents_all.truncate(INCIDENTS_SHOWN);
-    let (banner, level) = match blind {
-        Some(e) => {
-            let s = State::NotRead(e);
-            (s.words("checks"), s.level())
-        }
-        None => banner(&checks, newest, now),
+            .find(|s| s.label("q") == p)
+            .and_then(|s| s.value)
     };
-    let unchecked = groups
-        .iter()
-        .filter(|g| !checks.iter().any(|c| &c.gatus_group == *g))
-        .cloned()
-        .collect();
-    AppStatus {
-        app: app.into(),
-        groups,
-        unchecked,
-        banner: Shown::note(&banner),
-        level,
-        newest,
-        context: context(app, watches),
-        checks,
-        incidents: incidents_all,
-        monitor: None,
-        errors: Shown::notes(errors),
-        at: now,
-    }
+    let text = match (q("50"), q("95")) {
+        (Some(p50), Some(p95)) => format!("p50 {:.0}ms, p95 {:.0}ms", p50 * 1000.0, p95 * 1000.0),
+        _ => NO_DATA.into(),
+    };
+    (lat, text)
 }
 
 /// `{group=~"^(a|a-preview)$"}` for the groups, each a DNS-1123 label so none can break out.

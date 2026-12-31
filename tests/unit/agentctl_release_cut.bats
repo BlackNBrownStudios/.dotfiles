@@ -13,16 +13,16 @@ setup() {
   F="$SANDBOX/fx"
   mkdir -p "$F"
   unset RELEASE_CUT_STATE
-  export AGENTCTL_INBOX="$SANDBOX/state" FX="$F" RELEASE_CUT_CONF="$F/conf.json" PROJECT_MAP_FILE="$F/project-map.json"
-  export AGENT_PROOF_LIB=/nonexistent
+  export AGENTCTL_INBOX="$SANDBOX/state" FX="$F" RELEASE_CUT_CONF="$F/conf.json" PROJECT_MAP_FILE="$F/map.json"
+  unset AGENT_QUEUE_PROJECT_MAP
   # The fixture sprint is due 2026-11-20 22:00: a test that reads the real clock goes red once that passes.
   # A test that needs another time sets RELEASE_CUT_NOW on its own run.
   export RELEASE_CUT_NOW=2026-11-19T08:00
   unset AGENTCTL_NAME
   git init -q "$F/repo" && git -C "$F/repo" remote add origin git@github.com:acme/game.git
-  # The game is checked out at $F/repo and declares its artifactStore: a stub lister in its clone that
-  # serves $FX/store.<run id> (its `ls` lines) and fails when $FX/store.fail exists.
-  jq -n --arg r "$F/repo" '{paths: {($r): "game"}, trackers: {game: {repo: "game", artifactStore: ".github/actions/artifact/artifact.py"}}}' > "$PROJECT_MAP_FILE"
+  # The registry: the game's checkout, and its artifactStore, a stub lister in its clone that serves
+  # $FX/store.<run id> (its `ls` lines) and fails when $FX/store.fail exists; map_set edits a field.
+  jq -n --arg r "$F/repo" '{paths: {($r): "game"}, trackers: {game: {artifactStore: ".github/actions/artifact/artifact.py"}}}' > "$F/map.json"
   mkdir -p "$F/repo/.github/actions/artifact"
   cat > "$F/repo/.github/actions/artifact/artifact.py" <<'PY'
 import os, sys
@@ -105,8 +105,10 @@ EOF
   chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-notify" "$SANDBOX/bin/gh-run-wait"
 }
 
-# map_set <jq filter>: edit the fixture registry in place.
-map_set() { jq "$1" "$PROJECT_MAP_FILE" > "$F/m" && mv "$F/m" "$PROJECT_MAP_FILE"; }
+# map_set FILTER: apply the jq FILTER to the fixture registry.
+map_set() {
+  jq "$1" "$F/map.json" > "$F/map.json.tmp" && mv "$F/map.json.tmp" "$F/map.json"
+}
 
 # with_gh_wrapper: the fleet's own gh wrapper (.local/bin/gh, the paced GitHub client) in front of the
 # stub, as on the lease holder, so a transient error meets its retry. A copy, never a link into the
@@ -225,6 +227,23 @@ board() {
   assert_failure
   assert_output --partial 'FAILED notes board --json has no .windows'
   assert [ ! -e "$F/dispatched" ]
+}
+
+@test "a project registry that is absent or not valid JSON stalls the pass on that cause and cuts nothing, never failing each project as unmapped (ar-11373)" {
+  board 2026-11-20T21:59 g-1:done
+  # NEGATIVE CONTROL: with the registry readable, the same board cuts.
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert [ -e "$F/dispatched" ]
+  rm -f "$F/dispatched"
+  for bad in truncated absent; do
+    if [ "$bad" = truncated ]; then printf '{"paths": {' > "$F/map.json"; else rm -f "$F/map.json"; fi
+    RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+    assert_failure
+    assert_output --partial "release-cut: the project registry $F/map.json is absent or not valid JSON; nothing done"
+    refute_output --partial 'no GitHub origin'
+    assert [ ! -e "$F/dispatched" ]
+  done
 }
 
 @test "a board whose windows lack closed_uncommitted (a notes binary older than it) fails the pass and cuts nothing, never reading it as 0 (ar-8891)" {

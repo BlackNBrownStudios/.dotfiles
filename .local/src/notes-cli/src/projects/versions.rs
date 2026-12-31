@@ -22,6 +22,10 @@ pub fn archive(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     if dest.exists() {
         bail!("'{name}' is already archived at {}", dest.display());
     }
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the project dir into archived/"
+    )]
     fs::rename(&src, &dest)?;
     move_lane(p, "Current", "Archived", name, &front_page(&dest))?;
     log.info("projects", &format!("archived {name}"));
@@ -49,6 +53,10 @@ pub fn restore(p: &Profile, log: &Logger, name: &str) -> Result<()> {
         bail!("'{name}' already exists in current/");
     }
     fs::create_dir_all(cur_root)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a real move: the project dir back into current/"
+    )]
     fs::rename(&src, &dest)?;
     move_lane(p, "Archived", "Current", name, &front_page(&dest))?;
     log.info("projects", &format!("restored {name}"));
@@ -83,6 +91,10 @@ pub fn move_to_profile(p: &Profile, log: &Logger, name: &str, dest: &str) -> Res
 /// [`move_to_profile`] with the profile lookup injected, so the refusals are testable
 /// without a config file. Every check runs before the first write: a refused move leaves
 /// both trees and both indexes exactly as they were.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: the project dir to its new lane's root"
+)]
 pub(super) fn move_with(
     src: &Profile,
     log: &Logger,

@@ -335,6 +335,32 @@ pub(super) const ROOT_DIRS: [&str; 4] = ["agent", "versions", "sprints", "docs"]
 ///   checked; a version note or a changelog is the layout check's finding, fixed by `--migrate`);
 /// - an open row written twice on one sheet (same [`md::task_key`]).
 pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String> {
+    let mut out = required_findings(dir, name, o);
+
+    // The sheet `--target` writes, README.md or tasks.md, so a hand edit on either is seen.
+    let sheet = read_or_empty(sheet_path(dir));
+    if let Some(raw) = target_raw(&sheet).filter(|raw| parse_target(raw).is_err()) {
+        out.push(format!(
+            "malformed `{TARGET} {raw}` (notes projects --target {name} --set 'vX.Y.Z YYYY-MM-DD')"
+        ));
+    }
+
+    out.extend(loose_root_findings(dir, name, o));
+
+    if let Ok(content) = fs::read_to_string(dir.join("summary.md")) {
+        out.extend(summary_findings(&content));
+    }
+
+    let tree = crate::epics::Index::of(dir, open_version(dir));
+    if let Ok(content) = fs::read_to_string(dir.join("README.md")) {
+        out.extend(sheet_findings(name, &content, &tree));
+    }
+    out.extend(tree.findings());
+    out
+}
+
+/// The shape files the project lacks and the registry facts its type requires and lacks.
+fn required_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String> {
     let mut out = Vec::new();
     for rel in o.shape_files(name) {
         if !dir.join(rel).exists() {
@@ -354,15 +380,11 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
             }
         }
     }
+    out
+}
 
-    // The sheet `--target` writes, README.md or tasks.md, so a hand edit on either is seen.
-    let sheet = read_or_empty(sheet_path(dir));
-    if let Some(raw) = target_raw(&sheet).filter(|raw| parse_target(raw).is_err()) {
-        out.push(format!(
-            "malformed `{TARGET} {raw}` (notes projects --target {name} --set 'vX.Y.Z YYYY-MM-DD')"
-        ));
-    }
-
+/// The root entries outside the shape, sorted, each with where it belongs.
+fn loose_root_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String> {
     let root_md = o.root_md(name);
     let mut loose: Vec<(String, bool)> = fs::read_dir(dir)
         .into_iter()
@@ -381,38 +403,37 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
         })
         .collect();
     loose.sort();
-    for (f, is_dir) in loose {
-        out.push(if is_dir {
-            format!("loose {f}/ (move it to docs/)")
-        } else if f.ends_with(".md") {
-            format!("loose {f} (move it to docs/)")
-        } else {
-            format!("loose {f} (move it to docs/assets/)")
-        });
-    }
+    loose
+        .into_iter()
+        .map(|(f, is_dir)| {
+            if is_dir {
+                format!("loose {f}/ (move it to docs/)")
+            } else if f.ends_with(".md") {
+                format!("loose {f} (move it to docs/)")
+            } else {
+                format!("loose {f} (move it to docs/assets/)")
+            }
+        })
+        .collect()
+}
 
-    if let Ok(content) = fs::read_to_string(dir.join("summary.md")) {
-        out.extend(summary_findings(&content));
+/// The sheet's own findings: twice-open rows, bad rows, untriaged, row counts, rootless, owners.
+fn sheet_findings(name: &str, content: &str, tree: &crate::epics::Index) -> Vec<String> {
+    let mut out = Vec::new();
+    let label = "sheet";
+    for (key, n) in duplicate_open_rows(content) {
+        out.push(format!("{label} has \"{key}\" open {n} times"));
     }
-
-    let tree = crate::epics::Index::of(dir, open_version(dir));
-    if let Ok(content) = fs::read_to_string(dir.join("README.md")) {
-        let label = "sheet";
-        for (key, n) in duplicate_open_rows(&content) {
-            out.push(format!("{label} has \"{key}\" open {n} times"));
-        }
-        for f in row_findings(&content, false) {
-            out.push(format!("{label} {f}"));
-        }
-        let today = chrono::Local::now().date_naive();
-        out.extend(untriaged_finding(&content, today).map(|f| format!("{label} {f}")));
-        out.extend(row_count_findings(label, &content));
-        let mut owners = Owners::default();
-        owners.count(&content);
-        out.extend(rootless_finding(&tree.rootless(label, &content)));
-        out.extend(owners.finding(name));
+    for f in row_findings(content, false) {
+        out.push(format!("{label} {f}"));
     }
-    out.extend(tree.findings());
+    let today = chrono::Local::now().date_naive();
+    out.extend(untriaged_finding(content, today).map(|f| format!("{label} {f}")));
+    out.extend(row_count_findings(label, content));
+    let mut owners = Owners::default();
+    owners.count(content);
+    out.extend(rootless_finding(&tree.rootless(label, content)));
+    out.extend(owners.finding(name));
     out
 }
 
@@ -1018,7 +1039,7 @@ pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
 /// An agent-owned row `line` (`agent_sheet::owner`) with its own detail lines `details` needs a brief and carries
 /// none: not exempt (an epic, an ask row, a triage red) and no `goal:` plus `check:` or `item:`
 /// line. The one test behind doctor's `no brief` count and the board feed's `unbriefed`, which
-/// `agentctl-inbox-plan --backfill` selects on. The caller checks that the row is open.
+/// `notes inbox-plan --backfill` selects on. The caller checks that the row is open.
 pub(crate) fn needs_brief(line: &str, details: &[String]) -> bool {
     !is_brief_exempt(line) && !has_brief(details)
 }

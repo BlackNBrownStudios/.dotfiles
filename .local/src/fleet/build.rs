@@ -3,7 +3,7 @@
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
-// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS, PR_CI and PROJECT_NAME.
+// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS and PR_CI.
 
 #[path = "../fleet-base/src/hash.rs"]
 mod hash;
@@ -83,9 +83,11 @@ const PR_CI: [(&str, &str); 3] = [
 ];
 
 fn main() {
+    // set-by: cargo, for a build script
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
     bash_vals(&crate_dir.join("../../lib/pr-ci.sh"), &PR_CI);
+    // set-by: cargo, when the front feature is on
     if std::env::var_os("CARGO_FEATURE_FRONT").is_some() {
         front_hashes(&crate_dir);
     }

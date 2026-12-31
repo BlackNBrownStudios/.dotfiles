@@ -38,6 +38,14 @@ setup() {
   assert_equal "$(wc -l < "$SANDBOX/sync.log")" 2
 }
 
+@test "a hold file is written 0600, as the bash's mktemp left it" {
+  umask 022
+  "$HOLD" set arc-pod-docker --kind resource --by fleet-dispatch "pod docker"
+  local f
+  f="$(grep -rl '^resource: arc-pod-docker$' "$AGENT_HOLD_DIR")"
+  assert_equal "$(stat -c %a "$f")" 600
+}
+
 @test "set then check reports the hold and exits 1" {
   run "$HOLD" set unity-tests --by coordinator "96 C, too many editors"
   assert_success
@@ -1301,10 +1309,16 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
 
 # -- groups: agent-hold set|release|show fleet (kblab fleet hold, release, show) --
 
-# group_fleet <host>...: a roster of these peers, each a store of its own under $SANDBOX/peers that a `sync` call
-# copies this one into, as store-sync does. A name in $SANDBOX/down does not answer; one in $SANDBOX/late never syncs.
+# group_fleet <host>...: a roster of this machine (here) and these peers, each a store of its own under $SANDBOX/peers
+# that a `sync` call copies this one into, as store-sync does. A name in $SANDBOX/down does not answer; one in
+# $SANDBOX/late never syncs. fleet-host-run runs the stub fleet_host_run of FLEET_HOSTS_LIB.
 group_fleet() {
-  export PEERS="$*" GROUP_SBX="$SANDBOX" FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh" HOLD
+  local p
+  export GROUP_SBX="$SANDBOX" FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh" HOLD FLEET_HOST=here FLEET_INVENTORY="$SANDBOX/inventory.yml"
+  {
+    printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        here:\n          fleet_place: false\n'
+    for p in "$@"; do printf '        %s:\n          ansible_host: 192.0.2.40\n' "$p"; done
+  } > "$FLEET_INVENTORY"
   : > "$SANDBOX/calls"; : > "$SANDBOX/down"; : > "$SANDBOX/late"
   rm -f "$SANDBOX/bin/store-sync" "$SANDBOX/bin/ask-resume"
   printf '#!/usr/bin/env bash\necho "store-sync $*" >> "%s"\n[ "$1" != fresh ] || [ ! -e "%s" ] || exit 1\n' \
@@ -1312,9 +1326,6 @@ group_fleet() {
   printf '#!/usr/bin/env bash\necho "ask-resume $*" >> "%s"\n[ ! -e "%s" ]\n' "$SANDBOX/calls" "$SANDBOX/noresume" > "$SANDBOX/bin/ask-resume"
   chmod +x "$SANDBOX/bin/store-sync" "$SANDBOX/bin/ask-resume"
   cat > "$FLEET_HOSTS_LIB" <<'EOF'
-FLEET_HOST=here
-fleet_hosts() { echo roster; }
-fleet_peers() { [ -z "$PEERS" ] || printf '%s\n' $PEERS; }
 fleet_host_run() {
   local h=$1; shift
   ! grep -qx "$h" "$GROUP_SBX/down" || return 255
@@ -1428,6 +1439,20 @@ EOF
   assert_line --regexp '^peer1 +held: dispatch promote$'
   run diff "$SANDBOX/before" "$AGENT_HOLD_DIR/promote"
   assert_success
+}
+
+@test "a cover past its until hands no covered hold to the next set of that resource" {
+  group_fleet peer1
+  "$HOLD" set promote --by coordinator "a red"
+  "$HOLD" set fleet --by human --until '+1 hour' "pause"
+  grep -q '^under: ' "$AGENT_HOLD_DIR/promote"
+  sed -i 's/^until: .*/until: 2020-01-01T00:00:00+0000/' "$AGENT_HOLD_DIR/promote"
+  "$HOLD" set promote --by coordinator "another red"
+  run grep -c '^under: ' "$AGENT_HOLD_DIR/promote"
+  assert_output 0
+  run "$HOLD" release promote --by coordinator
+  assert_success
+  assert_line 'released: promote'
 }
 
 @test "a covered hold whose until has passed is not put back" {
