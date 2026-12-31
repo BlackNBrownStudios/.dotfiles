@@ -881,6 +881,8 @@ impl App {
             std::thread::spawn(move || {
                 let stages = hub_core::stage_switch::Stages::read();
                 let _ = tx.send(Msg::Stages(Box::new(stages)));
+                let merges = hub_core::flow::merge_queue::Queues::read();
+                let _ = tx.send(Msg::Merges(merges));
                 let _ = tx.send(Msg::Pipeline(hub_core::pipeline::read()));
             });
         }

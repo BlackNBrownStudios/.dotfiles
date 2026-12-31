@@ -1,7 +1,7 @@
 //! Shell idioms the ported bash read by, one copy for every tool: `$(cat f)`, the `none` an empty
 //! list prints, `grep -F` in bytes ([`find`]), a shell text read without its comments
-//! ([`uncomment`]), a name byte ([`ident`]), awk's records, a lab page's stage tag ([`head_tag`])
-//! and `echo` to a reader that may close early ([`say`]).
+//! ([`uncomment`]), a name byte ([`ident`]), awk's records, a lab page's stage tag ([`head_tag`]),
+//! `cut -c1-n` in bytes ([`cut_bytes`]) and `echo` to a reader that may close early ([`say`]).
 
 use crate::clock::c_space;
 use std::io::Write;
@@ -128,6 +128,15 @@ pub use agent_core::fmt::dash;
 /// What follows the first `/`: a branch without its remote, a tmux target without its server.
 pub fn after_slash(s: &str) -> &str {
     s.split_once('/').map_or(s, |(_, rest)| rest)
+}
+
+/// The first `n` bytes of `s`, as `cut -c1-n` keeps them, ending on a whole character.
+pub fn cut_bytes(s: &str, n: usize) -> &str {
+    let mut end = n.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }
 
 /// ` (note)` after a line's main text, nothing for an empty note.

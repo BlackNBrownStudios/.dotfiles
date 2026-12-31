@@ -18,6 +18,7 @@ tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_f
 .local/src/project-map/  @notes
 .local/src/fleet/  @notes
 .local/src/fleet-base/  @notes
+.local/src/fleet-store/  @notes
 .local/src/Cargo.toml  @notes
 .config/agent-panel/  @notes
 .config/agent-stores/  @notes

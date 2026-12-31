@@ -64,7 +64,7 @@ pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
         [] => pick(),
-        ["--list"] => print_lines(rows::list()),
+        ["--list"] => crate::core_cli::print_lines(rows::list()),
         ["new", rest @ ..] => new::new(rest),
         ["_prepare", m, p, n, k, rest @ ..] if rest.len() <= 2 => new::pane(
             m,
@@ -82,7 +82,7 @@ pub fn run(args: &[String]) -> i32 {
         ["bundle-state", rest @ ..] => archive::bundle_state(rest),
         ["gc", rest @ ..] => done::gc(rest),
         ["orphans", ..] => orphans::run(&args[1..]),
-        ["preview", p] => print_lines(rows::preview(p)),
+        ["preview", p] => crate::core_cli::print_lines(rows::preview(p)),
         ["layout-next"] => {
             println!("{}", panel::layout_next(PANEL));
             0
@@ -93,13 +93,6 @@ pub fn run(args: &[String]) -> i32 {
         }
         [v, ..] => panel::fail(PANEL, &format!("unknown verb: {v} (try --help)")),
     }
-}
-
-fn print_lines(lines: Vec<String>) -> i32 {
-    for l in lines {
-        println!("{l}");
-    }
-    0
 }
 
 /// The picker: enter lands in the row's session.

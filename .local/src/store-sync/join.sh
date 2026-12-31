@@ -120,7 +120,7 @@ carry_add() {
 }
 
 # drop_deleted_paths <tip> <tmp dir>: remove from the index at $GIT_INDEX_FILE each path <tip> lacks that <tip>'s
-# history deleted, in a merge commit too (-m: a merge driver, settle_closes and drop_twins delete there); prints how
+# history deleted, in a merge commit too (-m: a merge driver, settle_closes and settle-twins delete there); prints how
 # many. The deletion log takes no pathspec: a stale store's new files can number in the
 # thousands, past ARG_MAX, and git matches every pathspec against every tree entry it walks.
 drop_deleted_paths() {
@@ -172,4 +172,4 @@ drop_removed_rows() {
   done
   echo "$rows"
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: they hold the run's lock fds and call its sync in process, so they go with the entry's sync loop | carried by: outbox: store-sync's join, fresh, turn and backup-pace in Rust | system: dispatch

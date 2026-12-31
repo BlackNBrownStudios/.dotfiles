@@ -17,6 +17,7 @@ pub mod planrules;
 pub mod plans;
 pub mod proof;
 pub mod queue;
+pub mod requeue;
 pub mod row_tags;
 pub mod stage_hold;
 pub mod store;

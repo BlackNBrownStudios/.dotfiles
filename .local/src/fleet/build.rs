@@ -3,8 +3,8 @@
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
-// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): PR_CI and PROJECT_NAME; fleet-store's
-// build.rs embeds BOARD_KEYS.
+// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): PR_CI, PROJECT_NAME and CPU_TEMP;
+// fleet-store's build.rs embeds BOARD_KEYS.
 
 #[path = "../fleet-base/build/bash_vals.rs"]
 mod bash_vals;
@@ -42,6 +42,8 @@ const PR_CI: [(&str, &str); 3] = [
 ];
 /// project-name.sh's first day of the release notes (release_state::refresh's facts).
 const PROJECT_NAME: [(&str, &str); 1] = [("RELEASE_NOTES_SINCE", "RELEASE_NOTES_SINCE")];
+/// cpu-temp.sh's throttle point (checks::boot_cause): boot-cause has no bash to source it.
+const CPU_TEMP: [(&str, &str); 1] = [("FLEET_HOT_TCTL", "HOT_TCTL")];
 
 fn main() {
     // set-by: cargo, for a build script
@@ -51,6 +53,7 @@ fn main() {
         &crate_dir.join("../../../.config/shared-hooks/project-name.sh"),
         &PROJECT_NAME,
     );
+    bash_vals(&crate_dir.join("../../lib/cpu-temp.sh"), &CPU_TEMP);
     // set-by: cargo, when the front feature is on
     if std::env::var_os("CARGO_FEATURE_FRONT").is_some() {
         front_hashes(&crate_dir);
