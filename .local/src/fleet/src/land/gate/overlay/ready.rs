@@ -107,20 +107,29 @@ fn workflow(text: &str) -> Option<&str> {
         .filter(|n| !n.is_empty())
 }
 
+/// The workflow whose checks a PR of the checkout DIR is not judged by, as its QUEUE_DOC names it there; None in a
+/// checkout without one. Dispatch's reap reads a pending protected-file ask's PR by this rule too, so an ask the gate
+/// posted is not withdrawn for a red it excuses (ar-12944).
+pub(crate) fn excused_in(dir: &str) -> Option<String> {
+    let text = std::fs::read_to_string(std::path::Path::new(dir).join(QUEUE_DOC)).ok()?;
+    workflow(&text).map(str::to_string)
+}
+
+/// CHECKS without those of the workflow named EXCUSED.
+pub(crate) fn excuse(checks: &[Value], excused: Option<&str>) -> Vec<Value> {
+    let excused = excused.map(|n| format!("{n} / "));
+    let kept = checks.iter().filter(|c| {
+        !excused
+            .as_ref()
+            .is_some_and(|p| c.str_at("name").starts_with(p.as_str()))
+    });
+    kept.cloned().collect()
+}
+
 /// STATUSES (`head_checks`' array) all green but those of the workflow named EXCUSED, else why not.
 fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
     let all = json::parse(statuses).ok_or_else(|| "its checks do not read as JSON".to_string())?;
-    let excused = excused.map(|n| format!("{n} / "));
-    let kept: Vec<Value> = all
-        .items()
-        .iter()
-        .filter(|c| {
-            !excused
-                .as_ref()
-                .is_some_and(|p| c.str_at("name").starts_with(p.as_str()))
-        })
-        .cloned()
-        .collect();
+    let kept = excuse(all.items(), excused);
     let rollup = Value::obj(vec![("statusCheckRollup", Value::Arr(kept))]);
     let set = Settings::from_env();
     let checks = Checks::read(&rollup, &set).map_err(|e| format!("its checks do not read: {e}"))?;
@@ -143,6 +152,31 @@ fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checkout_names_the_workflow_its_prs_are_not_judged_by_and_its_checks_go_without_it() {
+        let s = fleet_base::test_util::Scratch::new("overlay-excused");
+        let d = s.0.to_string_lossy().to_string();
+        // NEGATIVE CONTROL: a checkout with no queue doc excuses nothing.
+        assert_eq!(excused_in(&d), None);
+        let doc = s.0.join(QUEUE_DOC);
+        std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
+        std::fs::write(&doc, "name: queue doc\non:\n  pull_request:\n").unwrap();
+        assert_eq!(excused_in(&d).as_deref(), Some("queue doc"));
+        let checks: Vec<Value> = [
+            status("queue doc / queue-doc", "failure", 1),
+            status("ci / test", "success", 2),
+        ]
+        .iter()
+        .map(|c| json::parse(c).unwrap())
+        .collect();
+        let kept = excuse(&checks, Some("queue doc"));
+        assert_eq!(
+            kept.iter().map(|c| c.str_at("name")).collect::<Vec<_>>(),
+            ["ci / test"]
+        );
+        assert_eq!(excuse(&checks, None).len(), 2);
+    }
 
     fn status(name: &str, state: &str, run: u32) -> String {
         format!(

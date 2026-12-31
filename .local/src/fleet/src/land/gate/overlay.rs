@@ -945,6 +945,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 mod calls;
 mod docs;
 mod ready;
+pub(crate) use ready::{excuse, excused_in};
 
 #[cfg(test)]
 mod flow;

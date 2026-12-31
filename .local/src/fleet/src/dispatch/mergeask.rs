@@ -8,18 +8,20 @@
 //! ask-drop --why W ID             cancel that ask while it is pending (hosts.sh)
 
 use super::brief::merge_approved;
-use super::closers::{item_pr_state, pr_line};
+use super::closers::item_pr_state;
 use super::key_text;
 use super::marks::set;
 use super::op::{item, Ops};
 use super::parked::Read;
 use super::stuck::{ask_post, board_of, posting};
-use super::sys::logline;
+use super::sys::{self, logline};
+use crate::land::gate::{excuse, excused_in};
+use crate::pr_ci::{state_line, Settings};
 use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::row_tags::human_approves;
 use fleet_base::call::need;
-use fleet_base::json::Value;
+use fleet_base::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("merge-ask-drop", &["--why"], 0, |c| {
@@ -34,17 +36,27 @@ pub(crate) const OPS: &Ops = &[
 
 /// A protected-file ask stands only while its PR can merge as asked (ar-12944: 10 of 45 asks on 2026-12-31 were on a
 /// red or conflicting PR): each pending one whose PR now reads red, in conflict, merged or closed is withdrawn as
-/// premise gone, each read by FIELDS through pr_line. A PR that cannot be read keeps its ask; agent-land asks again
+/// premise gone, each read by FIELDS through judged_line. A PR that cannot be read keeps its ask; agent-land asks again
 /// once the PR is green and merges clean. Run by reap-ask-held (askhome.rs).
 pub(super) fn consent_withdraw(fields: &str) {
-    let mut read = |pr: &str, project: &str| {
-        pr_line(pr, project, fields, ".")
-            .ok()
-            .filter(|l| !l.is_empty())
-    };
+    let mut read = |pr: &str, project: &str| judged_line(pr, project, fields);
     for l in crate::ask::consent::withdraw_broken(&mut read).lines() {
         logline(&format!("protected-file ask {l}"));
     }
+}
+
+/// PR's pr-ci line as agent-land judges it: its checks without the workflow its repo's checkout excuses (the overlay
+/// gate's rule, excused_in), so a red that gate passes withdraws no ask it posted. None when the PR cannot be read.
+fn judged_line(pr: &str, project: &str, fields: &str) -> Option<String> {
+    let dir = sys::pr_dir(pr, project);
+    let view = sys::forge_pr(&["view", pr, &dir, fields, "."], true);
+    let mut v = json::parse(&view.out).filter(|_| view.code == 0)?;
+    let kept = excuse(
+        v.at("statusCheckRollup").items(),
+        excused_in(&dir).as_deref(),
+    );
+    v.put("statusCheckRollup", Value::Arr(kept));
+    state_line(&v, &Settings::from_env()).ok()
 }
 
 /// The choice a merge ask offers; merge_approved reads approve alone as the go.

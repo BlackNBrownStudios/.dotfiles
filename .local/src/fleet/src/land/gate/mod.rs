@@ -15,6 +15,7 @@ pub(super) mod hold;
 pub(super) mod item;
 pub(super) mod ledger;
 pub(super) mod overlay;
+pub(crate) use overlay::{excuse, excused_in};
 mod pair;
 pub(super) mod pin;
 pub(super) mod quarantine;
