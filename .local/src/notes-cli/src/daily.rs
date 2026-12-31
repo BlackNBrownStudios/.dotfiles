@@ -134,34 +134,11 @@ pub fn run(p: &Profile, log: &Logger) -> Result<()> {
 
 fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Result<()> {
     let today_s = today.format("%Y-%m-%d").to_string();
-
-    let mut focus_keep: Vec<String> = Vec::new();
-    let mut focus_defer: Vec<String> = Vec::new();
-    let mut phone_block = String::new();
-
-    if let Some(prev) = latest_prev(&p.daily, &today_s)? {
-        let prev_date = file_date(&prev).unwrap_or(today);
-        let mut content = fs::read_to_string(&prev)
-            .with_context(|| format!("reading previous note {}", prev.display()))?;
-        // Drop the trailing backlog footer before extracting sections. The last H2 sits
-        // directly above `\n---\nBacklogs:`, and `capture` only stops at the next H2 — so without this the footer bleeds
-        // into the carried section and re-seeds a stale `Backlogs:` line downstream.
-        strip_backlog_footer(&mut content);
-
-        // Focus = "now": carry unfinished items forward; a task dated beyond the lead
-        // window is pushed out to the scheduled backlog instead of cluttering today.
-        // Swept first, so a line the day's last sweep never saw is a task like the rest.
-        let swept = crate::focus_sweep::sweep_content(&content);
-        // Raw, blanks kept: a blank between rows is a group break the human made, and it
-        // carries with the rows (the sweep after creation trims it where it no longer splits).
-        if let Some(lines) = md::capture(swept.as_ref().unwrap_or(&content), md::FOCUS) {
-            let lines: Vec<String> = lines.into_iter().map(String::from).collect();
-            let carried = carry_focus(&lines, today, prev_date);
-            (focus_keep, focus_defer) = route_by_due(&carried, today);
-        }
-
-        phone_block = crate::phone::carry_block(&content, &p.phone_heading);
-    }
+    let Carried {
+        mut focus_keep,
+        focus_defer,
+        phone_block,
+    } = carry_from_prev(p, today, &today_s)?;
 
     // The SCHEDULE: one pass surfaces both kinds of trigger into Focus — a `[date]` within
     // the lead window (consumed) and an `(every:…)` firing today (master line kept).
@@ -185,18 +162,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
     let n_returned = returned.iter().filter(|l| md::is_task(l)).count();
     focus_keep.extend(unseen(returned, &mut focus_keys));
 
-    let mut s = format!("---\ndate: {today_s}\ntags: [daily]\n---\n\n# {today_s}\n\n");
-    // Notes sits ABOVE Focus: Focus carries every open task forward and runs ~20 lines, so a
-    // Notes section below it was scrolled past and stayed empty on most days. Every reader
-    // finds both sections by heading name (md::section_span), so the order is free to choose.
-    s.push_str("## Notes\n\n");
-    s.push_str(&phone_block);
-    s.push_str("## Focus\n");
-    for l in &focus_keep {
-        s.push_str(l);
-        s.push('\n');
-    }
-
+    let s = render_note(&today_s, &phone_block, &focus_keep);
     md::write_atomic(note, &s).with_context(|| format!("writing {}", note.display()))?;
     if n_promoted > 0 {
         log.info(
@@ -204,8 +170,77 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
             &format!("surfaced {n_promoted} scheduled item(s) into Focus"),
         );
     }
-    // Persist the schedule: pruned (consumed dates removed) + newly deferred items.
-    let defers: Vec<String> = focus_defer;
+    save_schedule(p, log, &sched_before, sched_pruned, focus_defer)?;
+    // Written after the note, so a crash between the two leaves a task in both, never in
+    // neither; and last, so a failure here cannot keep the schedule from being saved.
+    save_backlog(p, log, &backlog_before, &backlog_after, n_returned)
+}
+
+/// What a new daily note takes from the one before it.
+#[derive(Default)]
+struct Carried {
+    /// Unfinished Focus items that stay in today's Focus.
+    focus_keep: Vec<String>,
+    /// Focus items dated beyond the lead window, bound for the schedule.
+    focus_defer: Vec<String>,
+    /// The phone section, carried whole.
+    phone_block: String,
+}
+
+/// Read the latest note before `today_s` and carry its open Focus items and phone section.
+fn carry_from_prev(p: &Profile, today: NaiveDate, today_s: &str) -> Result<Carried> {
+    let mut c = Carried::default();
+    let Some(prev) = latest_prev(&p.daily, today_s)? else {
+        return Ok(c);
+    };
+    let prev_date = file_date(&prev).unwrap_or(today);
+    let mut content = fs::read_to_string(&prev)
+        .with_context(|| format!("reading previous note {}", prev.display()))?;
+    // Drop the trailing backlog footer before extracting sections. The last H2 sits
+    // directly above `\n---\nBacklogs:`, and `capture` only stops at the next H2 — so without this the footer bleeds
+    // into the carried section and re-seeds a stale `Backlogs:` line downstream.
+    strip_backlog_footer(&mut content);
+
+    // Focus = "now": carry unfinished items forward; a task dated beyond the lead
+    // window is pushed out to the scheduled backlog instead of cluttering today.
+    // Swept first, so a line the day's last sweep never saw is a task like the rest.
+    let swept = crate::focus_sweep::sweep_content(&content);
+    // Raw, blanks kept: a blank between rows is a group break the human made, and it
+    // carries with the rows (the sweep after creation trims it where it no longer splits).
+    if let Some(lines) = md::capture(swept.as_ref().unwrap_or(&content), md::FOCUS) {
+        let lines: Vec<String> = lines.into_iter().map(String::from).collect();
+        let carried = carry_focus(&lines, today, prev_date);
+        (c.focus_keep, c.focus_defer) = route_by_due(&carried, today);
+    }
+
+    c.phone_block = crate::phone::carry_block(&content, &p.phone_heading);
+    Ok(c)
+}
+
+/// The new note's text: front matter, title, Notes (with the phone block), Focus.
+fn render_note(today_s: &str, phone_block: &str, focus_keep: &[String]) -> String {
+    let mut s = format!("---\ndate: {today_s}\ntags: [daily]\n---\n\n# {today_s}\n\n");
+    // Notes sits ABOVE Focus: Focus carries every open task forward and runs ~20 lines, so a
+    // Notes section below it was scrolled past and stayed empty on most days. Every reader
+    // finds both sections by heading name (md::section_span), so the order is free to choose.
+    s.push_str("## Notes\n\n");
+    s.push_str(phone_block);
+    s.push_str("## Focus\n");
+    for l in focus_keep {
+        s.push_str(l);
+        s.push('\n');
+    }
+    s
+}
+
+/// Persist the schedule: pruned (consumed dates removed) + newly deferred items.
+fn save_schedule(
+    p: &Profile,
+    log: &Logger,
+    sched_before: &str,
+    sched_pruned: String,
+    defers: Vec<String>,
+) -> Result<()> {
     let mut seen: std::collections::HashSet<String> = sched_pruned
         .lines()
         .filter(|l| md::is_task(l))
@@ -218,30 +253,41 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
     } else {
         md::insert_under_heading(&sched_pruned, "Active", &fresh)
     };
-    if sched_after != sched_before {
-        md::write_atomic(&p.schedule, &sched_after)
-            .with_context(|| format!("writing {}", p.schedule.display()))?;
-        if n_deferred > 0 {
-            log.info(
-                "today",
-                &format!("deferred {n_deferred} item(s) to scheduled backlog"),
-            );
-        }
+    if sched_after == sched_before {
+        return Ok(());
     }
-    // Written after the note, so a crash between the two leaves a task in both, never in
-    // neither; and last, so a failure here cannot keep the schedule from being saved.
-    if backlog_after != backlog_before {
-        md::write_atomic(&p.backlog, &backlog_after)
-            .with_context(|| format!("writing {}", p.backlog.display()))?;
-        if n_returned > 0 {
-            log.info(
-                "today",
-                &format!(
-                    "returned {n_returned} backlog item(s) to Focus after {} days",
-                    crate::backlog::MAX_DAYS
-                ),
-            );
-        }
+    md::write_atomic(&p.schedule, &sched_after)
+        .with_context(|| format!("writing {}", p.schedule.display()))?;
+    if n_deferred > 0 {
+        log.info(
+            "today",
+            &format!("deferred {n_deferred} item(s) to scheduled backlog"),
+        );
+    }
+    Ok(())
+}
+
+/// Write the backlog with the returned items gone, when it changed.
+fn save_backlog(
+    p: &Profile,
+    log: &Logger,
+    before: &str,
+    after: &str,
+    n_returned: usize,
+) -> Result<()> {
+    if after == before {
+        return Ok(());
+    }
+    md::write_atomic(&p.backlog, after)
+        .with_context(|| format!("writing {}", p.backlog.display()))?;
+    if n_returned > 0 {
+        log.info(
+            "today",
+            &format!(
+                "returned {n_returned} backlog item(s) to Focus after {} days",
+                crate::backlog::MAX_DAYS
+            ),
+        );
     }
     Ok(())
 }

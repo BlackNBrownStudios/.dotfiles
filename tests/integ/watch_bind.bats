@@ -18,7 +18,7 @@ setup() {
 
 @test "prefix+i asks the hub for its Home tab, then goes to its window; p opens the projects finder, H the index, P the world tree" {
   assert_equal "$(bind_for i)" 'run-shell "tmx board"'
-  assert_equal "$(bind_for p)" 'display-popup -E -B -w 100% -h 100% "$HOME/.local/src/tmux/projects.sh"'
+  assert_equal "$(bind_for p)" 'display-popup -E -B -w 100% -h 100% "$HOME/.local/bin/projects-finder"'
   assert_equal "$(bind_for H)" 'run-shell '\''tmx open hub @projects-index 1'\'''
   assert_equal "$(bind_for f)" 'display-popup -E -w 80% -h 80% "$HOME/.local/src/tmux/sessionizer.sh"'
   assert_equal "$(bind_for P)" 'display-popup -E -w 90% -h 85% "tmx pick"'

@@ -267,11 +267,7 @@ impl Lists {
             }
         }
         if let Some(text) = list {
-            let mut part = f.as_os_str().to_owned();
-            part.push(format!(".{}", std::process::id()));
-            if std::fs::write(&part, text).is_ok() {
-                let _ = std::fs::rename(&part, f);
-            }
+            let _ = agent_core::files::replace(f, text);
         } else if let Ok(kept) = std::fs::File::options().create(true).append(true).open(f) {
             let _ = kept.set_modified(std::time::SystemTime::now());
         }
@@ -308,7 +304,7 @@ fn plain(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// The branches `wt` cuts worktree `name`'s slot on (worktree-repo.sh wt_branch_name). Another
+/// The branches `wt` cuts worktree `name`'s slot on (`agent-core wt branch-name`, [`crate::wt::repo::branch_name`]). Another
 /// slot's, as a PR head checked out here, is none of them.
 fn cut_branches(name: &str) -> Ere {
     let slot = name.rsplit_once("-agent-").map_or("", |(_, n)| n);
@@ -1215,15 +1211,13 @@ mod tests {
     #[test]
     fn a_wt_branch_is_told_from_one_an_agent_cuts() {
         // wt's own naming, so a new format there fails here
-        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmux/lib/worktree-repo.sh");
-        let mut cmd = std::process::Command::new("bash");
-        cmd.args([
-            "-c",
-            "so_forge_remote() { return 1; }; . \"$1\"; wt_branch_name . 7",
-        ])
-        .arg("_")
-        .arg(lib);
-        let named = String::from_utf8(crate::output(&mut cmd).unwrap().stdout).unwrap();
+        let t = crate::wt::fixture::Scratch::new("locks-wt-branch");
+        let main = crate::wt::fixture::repo(&t.0);
+        let named = crate::wt::repo::branch_name(
+            main.to_str().unwrap(),
+            "7",
+            &crate::wt::repo::stamp_now(),
+        );
         let cuts = cut_branches("repo-agent-7");
         assert!(cuts.is_match(named.trim()), "{named:?}");
         assert!(cuts.is_match("agent-7-261201-094841-2"));

@@ -192,6 +192,15 @@ function renderRunners() {
   renderRunner(el);
 }
 
+// A run on the runner page: its key (the open one's highlight), and its RESULT as its pill: a run
+// still going or not started says so, a finished one its result in the hue its `ok` gives.
+const jobKey = (j) => `${j.source}|${j.name}|${j.started ?? ""}|${j.finished ?? ""}|${j.state}`;
+function resultCell(j) {
+  if (j.state === "running") return `<td>${statePill("running")}</td>`;
+  if (j.state === "queued") return `<td>${statePill(j.result || "waiting", "warn")}</td>`;
+  return `<td>${statePill(j.result, j.ok === false ? "bad" : j.ok === true ? "ok" : "neutral")}</td>`;
+}
+
 // One run's log on the runner page, through Infra's reader and the run's byte range.
 async function runnerLog(j) {
   rst.sel = jobKey(j);

@@ -35,6 +35,8 @@ case $q in
 esac' >"$BIN/curl"
   chmod +x "$BIN"/*
   export FIX PATH="$BIN:$PATH" HOME="$BATS_TEST_TMPDIR/home" TZ=UTC
+  # The endpoint has no default: with none set the tool asks nothing and every line reads "did not answer".
+  export CC_PROM_URL=http://prom.invalid
   # deskslim-1 booted at Dec 2 09:04, the workstation (node name ws) at Dec 1 00:00.
   boots last deskslim-1:deskslim-1:1796202240 workstation:ws:1796083200
   boots first deskslim-1:deskslim-1:1796202240

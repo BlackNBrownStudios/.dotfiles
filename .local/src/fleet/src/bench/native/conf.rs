@@ -74,6 +74,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
+    ("BENCH_UPSERT_LOCK_WAIT", "120"),
     ("BENCH_STOPPED_CMD", "dispatch_stopped"),
     (
         "BENCH_SCORECARD_DIR",
@@ -135,7 +136,7 @@ pub const FIXED: &[(&str, &str)] = &[
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
-/// (board-keys, triage-routes, main-state, plan-phases): `KEY` and its default as written there.
+/// (board-keys, triage-routes, main-state) or fleet-dispatch's: `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
     (
@@ -157,6 +158,8 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // an item's names an agent-hold grant can give, and the check that exits 1 while a hold in force
     // holds them (session_holds)
     ("BENCH_GRANT_NAMES_CMD", "queue_grant_names"),
+    // fleet-triage improve (src/triage): the row and item record, given --days N
+    ("BENCH_LOG_CMD", "notes log --json"),
     ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     // what the Queue tab's pipeline line reads; pushed to the peers only from this default path
     (
@@ -334,6 +337,13 @@ pub fn headroom() -> String {
 pub fn passes() -> String {
     env_or("BENCH_PASSES", || {
         agentctl_state("fleet-dispatch/passes.jsonl")
+    })
+}
+
+/// The board upsert's lock: one filer reads the board and writes its rows at a time.
+pub fn upsert_lock() -> String {
+    env_or("BENCH_UPSERT_LOCK", || {
+        agentctl_state("fleet-bench/board-upsert.lock")
     })
 }
 
@@ -578,7 +588,7 @@ mod tests {
             "../../lib/board-keys.sh",
             "../../lib/triage-routes.sh",
             "../../lib/main-state.sh",
-            "../../lib/plan-phases.sh",
+            "../fleet-dispatch/fleet-dispatch",
         ]
         .iter()
         .map(|f| std::fs::read_to_string(crate_dir.join(f)).unwrap())

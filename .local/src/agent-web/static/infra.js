@@ -38,8 +38,7 @@ const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafa
 
 
 // The tab's tables, each with its view keys' prefix in the URL, written from hub_core::infra::page
-// TABLES. The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which
-// the TUI draws too; this file only draws the Runners cells, and page.js the tab's described tables (Machines, Waiting).
+// TABLES. Every one is described once in hub_core::infra::page (the TUI draws the same) and drawn by page.js.
 const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", queued: "w", providers: "v" };
 // The lists of a machine's and a pool's page with theirs (hub_core::infra::page MACHINE_TABLES,
 // POOL_TABLES), each beside the tab's in the one URL. All three are written from infra.rs by
@@ -47,19 +46,6 @@ const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", que
 const MACHINE_TABLES = { devices: "hd", slots: "hs", running: "hr", pods: "hp", containers: "hc", processes: "hx", sessions: "ha", down: "hw", recent: "hj", alerts: "hl" };
 const POOL_TABLES = { machines: "om", waiting: "ow" };
 
-// The CI POOL block (hub_core::jobpods::Units): its head, a bar of the share taken beside its line,
-// and the TAKEN BY table, every word and cell Rust's so the hub and the waybar hover print the same.
-function poolSection(u) {
-  if (!u) return "";
-  // hub_core::jobpods::Units::share: the share of the pool taken, 0 with no total.
-  const share = u.total > 0 ? u.taken / u.total : 0;
-  // On a phone each kind leads, its units and share under it (the last two columns), pods and each on a tap.
-  const role = (i) => (i === 0 ? ' data-role="lead"' : i >= u.columns.length - 2 ? ' data-role="glance" data-named' : "");
-  const th = u.columns.map((c, i) => `<th${i ? ' class="n"' : ""}${role(i)} data-label="${esc(c)}">${esc(c)}</th>`).join("");
-  const rows = u.rows.map((r) => `<tr>${r.map((x, i) => td(i ? "n" : "", esc(x))).join("")}</tr>`).join("");
-  return `<div class="cline"><b>${esc(shownFull(u.head))}</b></div><div class="cline">${meter(share, share >= 1 ? "var(--b-stalled)" : "var(--c1)")} ${esc(shownFull(u.line))}</div>` +
-    tblPanel(`<tr>${th}</tr>`, rows);
-}
 const ciRef = (x) => (x.pr ? `${x.repo}#${x.pr}` : x.branch || x.repo || "");
 const td = (cls, html) => `<td${cls ? ` class="${cls}"` : ""}>${html}</td>`;
 
@@ -67,12 +53,11 @@ const td = (cls, html) => `<td${cls ? ` class="${cls}"` : ""}>${html}</td>`;
 // `l` is the row's links (tblLinks). A label's second field is its header's class.
 // hub_core::host_now::HOT_C, kept equal by its test: a sensor this hot or hotter shows amber.
 const HOT_C = 85;
-// The CI slots, from hub_core::ci (the one join the TUI and fleet-bench share): each runner
-// with a job and the job it runs and how long against its usual; a late job (past an hour or its
-// usual p90) shows amber.
-const SLOT_COLS = { host: ["host"], slot: ["slot"], state: ["state"], pool: ["pool"], ran: ["ran", "n"], usual: ["usual", "n"], job: ["job"], ref: ["ref"] };
-const SLOT_CELLS = {
-  host: (r, l) => td("", tblLink(l.host, r.host)),
+// A machine page's Running list, its CI slots from hub_core::ci (the one join the TUI and
+// fleet-bench share): each job, how long it ran against its usual; a late job (past an hour or its
+// usual p90) shows amber. The tab's Runners table is hub-core's (infra/page/ci.rs), drawn by page.js.
+const RUN_COLS = { slot: ["slot"], state: ["state"], pool: ["pool"], ran: ["ran", "n"], usual: ["usual", "n"], job: ["job"], ref: ["ref"] };
+const RUN_CELLS = {
   slot: (r) => td("", esc(r.slot)),
   state: (r) => td("", esc(r.state)),
   pool: (r, l) => td("muted", tblLink(l.pool, r.pool)),
@@ -83,22 +68,13 @@ const SLOT_CELLS = {
 };
 
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
-// `pre`, read again with `refresh`. `empty` is said when it has no row at all. `chips` draws its
-// states as the chip row, not tiles.
-const infraTab = (pre, read, refresh, labels, cells, hint, empty, chips = false) => tblTab({
-  chips, tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
+// `pre`, read again with `refresh`. `empty` is said when it has no row at all.
+const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
+  tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
   refresh, render: () => renderInfra(), table: () => read()?.table,
   wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
   body: () => tableRows(read(), labels, cells, empty),
 });
-const infraTable = (name, labels, cells, hint, empty, chips) =>
-  infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty, chips);
-// A table's head count: its rows, or "N of M" while the view hides some.
-const infraN = (name) => { const t = ist.data?.tables?.[name]?.table; return t && tblCount(t); };
-const INFRA_T = {
-  runners: infraTable("runners", SLOT_COLS, SLOT_CELLS, "search, or host:razer-laptop pool:unity", "No runner reports."),
-};
-
 // CI runs finished today: hub_core::ci::Day counts the passed, failed and cancelled runs since local
 // midnight (skipped and neutral count in none), so the tiles only draw its fields.
 // The cancelled share beside the pass rate, which leaves a cancel out; a small one reads "<1%", never 0.
@@ -115,24 +91,6 @@ function doneToday(ci) {
   return `${tiles}<div class="muted fold">Grafana: ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}</div>`;
 }
 
-// Runners: the slots of hub_core::ci, the jobs waiting for a runner with what each needs and the
-// hosts that can take it, the local Unity gate failures, and the day's tiles. Each pool's queue and
-// last day are the Pools table on Machines; the runs themselves (hub_core::builds) are Runs.
-// The CI runs that went red in the last day (Counts::recent_red, the Runs read's), as a line that
-// opens Runs on its red state; none until that read is in.
-function failed24h() {
-  const n = bld.data?.counts?.recent_red;
-  return n ? `<div class="cline warn"><a href="${withQuery(hrefTo("section", "infra/runs"), "bs=red")}" title="the red runs, newest first">${n} failed in 24h</a></div>` : "";
-}
-function runnersSection(ci) {
-  // hub_core::ci::Glance: its one-row line, on hover the head the TUI and the waybar hover print, then when the queue drains.
-  const g = ci.glance, head = g ? `<div class="cline" title="${esc(shownFull(g.head))}">${esc(shownFull(g.line))}</div>${g.drain_line ? `<div class="cline">${esc(shownFull(g.drain_line))}</div>` : ""}` : "";
-  let html = secHead("ci", "CI runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
-  // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces. It
-  // is a live fault, a red row, never the look of a failed read.
-  if (ci.red.length) html += `<div class="panel">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">${TONE_WORD.bad}</span><span class="pt">${esc(shownFull(r))}</span></div>`).join("")}</div>`;
-  return html + INFRA_T.runners.html();
-}
 // Local Unity: the jobs ledger holds its failures, so the head is their count and, while any
 // failed, hub_core's line links them on Jobs (`hub_core::jobs::UNITY_FAILED`); a ledger that could
 // not be read says so, never 0.
@@ -292,10 +250,8 @@ function drawInfra() {
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
   viewTables(d.page).forEach((x) => infraPageTable(x));
-  // Waiting follows the runners it waits for, in the Runners tab.
-  html += viewPage("infra", d.page.filter((s) => s.id !== "waiting"), ist.open);
-  html += innerWrap("infra", "ci", runnersSection(d.ci)) + viewPage("infra", d.page.filter((s) => s.id === "waiting"), ist.open) +
-    innerWrap("infra", "local", localSection(d.ci)) + providersHtml(d.providers);
+  // hub-core orders the sections (page::SECTIONS): Waiting follows the runners it waits for.
+  html += viewPage("infra", d.page, ist.open) + innerWrap("infra", "local", localSection(d.ci)) + providersHtml(d.providers);
   paint(el, html, ist.open);
   seekSection();
 }
@@ -327,7 +283,7 @@ const infraPageTabs = (page) => viewTables(page || []).map((x) => VIEW_TABS.get(
 function infraTabs() {
   const o = infraPage();
   if (o) return pgst.data ? infraPageTabs(pgst.data.page) : [];
-  return ist.data ? [...Object.values(INFRA_T), ...infraPageTabs(ist.data.page), ...infraPageTabs(provPage())] : [];
+  return ist.data ? [...infraPageTabs(ist.data.page), ...infraPageTabs(provPage())] : [];
 }
 function renderInfra() {
   const tabs = infraTabs(), busy = tabs.find((t) => t.repaint());

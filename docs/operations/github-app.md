@@ -40,7 +40,7 @@ The config and key are per machine. Repeat steps 4 and 6 on the mac-mini to rout
 
 ## The shared budget
 
-The App is the lever that adds budget; until it is set up (`gh-app status` prints `off`) every read spends the user's 5,000 an hour, so the wrapper also keeps one shared reading of it. Whoever calls `gh` first in a 30 second window renews `~/.local/state/gh-calls/budget` with `gh api rate_limit` (free, never counted); every other process reads the file. Below `GH_BUDGET_RESERVE` calls left (1000, in `.local/lib/gh-budget.sh`; the env wins), every read exits 75 with `gh: N REST calls left ... waits for the reset at HH:MM` and a `user:deferred` log row, except a read from the human at a terminal (stdin and stdout both; a dashboard in a pane reads gh through a pipe, so it waits) and one with a `GH_RESERVE_CALLERS` program anywhere above it in the process tree (`agent-land gh-run-wait gate-and-land.sh ci-gate.sh gate-line.py night.sh agentctl-playground-night`, through `timeout`, `bash -c` or `xargs`). Every write and the `rate_limit` probe never wait, and a call on the App's token is never deferred. The list names who may spend the reserve. The list it replaced named who waits, so each new script spent the reserve, and `ci-cost.py --phases` took the budget to 14 on 2026-11-17. `tests/unit/gh_wrapper.bats` pins each case.
+The App is the lever that adds budget; until it is set up (`gh-app status` prints `off`) every read spends the user's 5,000 an hour, so the wrapper also keeps one shared reading of it. Whoever calls `gh` first in a 30 second window renews `~/.local/state/gh-calls/budget` with `gh api rate_limit` (free, never counted); every other process reads the file. Below `GH_BUDGET_RESERVE` calls left (1000, in `.local/lib/gh-budget.sh`; the env wins), every read exits 75 with `gh: N REST calls left ... waits for the reset at HH:MM` and a `user:deferred` log row, except a read from the human at a terminal (stdin and stdout both; a dashboard in a pane reads gh through a pipe, so it waits) and one with a `GH_RESERVE_CALLERS` program anywhere above it in the process tree (the default list in `.local/bin/gh`, found through `timeout`, `bash -c` or `xargs`). Every write and the `rate_limit` probe never wait, and a call on the App's token is never deferred. The list names who may spend the reserve. The list it replaced named who waits, so each new script spent the reserve, and `ci-cost.py --phases` took the budget to 14 on 2026-11-17. `tests/unit/gh_wrapper.bats` pins each case.
 
 A read that fails with `HTTP 5xx`, an unparseable reply, or no reply at all (`GH_RETRY_ERR`: Go's `Get "https://...": dial tcp ...` for a timeout, reset or TLS failure, and gh's `error connecting to` for DNS) is run again (ar-4701; network errors since ar-8614, when a tag list failed a release-window pass twice in about 36): a lone GitHub 504 failed `schedules-sync.service` 3 times in 7 days and tripped `systemd-user-failed`. Only reads qualify (the `is_read` set, stdout not a terminal, no `--watch` or `--web`); a write is never retried, since a 5xx does not say whether it landed (`api-clients.md`). The wrapper buffers the read, drops a failed run's output, and waits `GH_RETRY_BASE_S` (2) seconds, doubling up to `GH_RETRY_CAP_S` (10), for at most `GH_RETRY_TRIES` (4) runs; `GH_RETRY_TRIES=1` turns it off. `gh` prints no response headers on an error, so `Retry-After` is not honored. A retry run is not logged as its own row: the log keeps the final result. `tests/unit/gh_wrapper.bats` (the `retry:` tests) pins it.
 
@@ -50,19 +50,19 @@ The hour the budget ran out (2026-11-13 05:35Z to 06:35Z, 4,651 calls, all on th
 
 | Caller | Calls | What |
 |---|---|---|
-| playground gate pollers (`gate-line.py`, `ci-gate.sh`, run as `bash`) | 2,021 | `test.yml` runs per branch 409, `pulls/N` 387, issue events 410, `landing-slot` 145, runs lists 167 |
+| playground gate pollers (deleted in unity-core-playground#4156) | 2,021 | `test.yml` runs per branch 409, `pulls/N` 387, issue events 410, runs lists 167 |
 | `schedules-sync` | 628 | run reads for the Builds section, already conditional (ETag) |
 | `ci-failures.py` | 336 | annotations, jobs and logs of finished runs |
 | `fleet-sessions` | 300 | 287 of them `repo view` for the default branch, now kept an hour |
 | `gh-run-wait` | 202 | one `run view` a minute per waiting session |
 
-The gate pollers are the largest and are not deferrable: a tournament gate is a decision. Cutting them is queued as its own item in the playground repo.
+The gate pollers were the largest; unity-core-playground#4156 deleted them, and its PRs now land through `kblab land merge` on the Unity tests check.
 
 The reserve has held since it landed (2026-11-13 19:04Z): on 2026-11-14 the budget dipped under it once (03Z, 58 deferred reads) and no night logged a 403. The day still spent 3,000 to 5,100 an hour, so it runs close. The top callers on the user token that day:
 
 | Caller | Calls/day | What | Owner |
 |---|---|---|---|
-| playground gate pollers (`bash`, `ci-gate.sh`) | 27,371 | `pr view` per branch 3,219; `gh_rate_wait`'s two header probes after every failed call, limit or not, 4,326 | playground items for `gh_rate_wait` and the `gate-line.py` start path |
+| playground gate pollers (`bash`) | 27,371 | `pr view` per branch 3,219; `gh_rate_wait`'s two header probes after every failed call, limit or not, 4,326 | gone: deleted in unity-core-playground#4156 |
 | `schedules-sync` | 21,107 | one `runs/N` read per run, 8,127 for the playground | its own item: cache finished runs, batch per repo |
 | `agent-queue` | 6,625 | 5,241 failed `pr view` of home-config PRs on the GitHub mirror, uncached | this change (re-measure on the next day's log): `pr_state` reads a Forgejo-canonical PR from Forgejo (`so_pr_view`), off the GitHub budget, and caches a failed read for `AGENT_QUEUE_PR_TTL` (120 s) |
 | `fleet-assess` | 3,011 | the `-i actions/workflows` header probe, every pass (it reads `X-Ratelimit-Resource: core` now, the bucket `rate_limit` already shows for free) | its own item: cache the probe for the cadence |

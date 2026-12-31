@@ -210,15 +210,11 @@ pub fn leave_mode(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
     mode.rc == 0 && mode.out.trim() == "0"
 }
 
-/// wind-down.sh's `close` of the pane: this checkout's, or on a worker its own stowed one (not
+/// wind-down's `close` of the pane: this checkout's, or on a worker its own stowed one (not
 /// on PATH there either).
 pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &str) -> Command {
-    let local = env_set("FLEET_WIND_DOWN").unwrap_or_else(|| {
-        ctx.bin
-            .join("../src/tmux/wind-down.sh")
-            .to_string_lossy()
-            .into_owned()
-    });
+    let local = env_set("FLEET_WIND_DOWN")
+        .unwrap_or_else(|| ctx.bin.join("wind-down").to_string_lossy().into_owned());
     let tail = ["close", "--server", server, "--pane", pane, "--sid", sid];
     let mut argv: Vec<&str> = if host == "-" {
         vec![local.as_str()]
@@ -226,7 +222,7 @@ pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &st
         vec![
             "sh",
             "-c",
-            r#"exec "$HOME/.local/src/tmux/wind-down.sh" "$@""#,
+            r#"exec "$HOME/.local/bin/wind-down" "$@""#,
             "wind-down",
         ]
     };

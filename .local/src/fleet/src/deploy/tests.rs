@@ -137,7 +137,7 @@ fn the_public_list_does_not_swallow_a_real_deploy_path() {
         ".local/bin/dotfiles-drift",
         ".local/lib/lab-feed.sh",
         ".config/shared-hooks/lab-roots.sh",
-        ".local/src/tmux/fleet.sh",
+        ".local/src/tmux/editor.sh",
     ] {
         assert!(!i.ignored(p), "the public list wrongly excludes {p}");
     }

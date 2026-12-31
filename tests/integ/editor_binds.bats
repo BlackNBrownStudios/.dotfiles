@@ -31,7 +31,7 @@ setup() {
   [ "$n" -ge 20 ] || fail "parsed only $n root bindings from .tmux.conf -- the parser broke"
   # And it must resolve a binding this file does not otherwise touch, so the parser is
   # proved against something stable rather than only against its own subject.
-  assert_equal "$(bind_for C-g)" 'display-popup -E -w 100% -h 100% "$HOME/.local/src/tmux/fleet.sh"'
+  assert_equal "$(bind_for C-g)" 'display-popup -E -w 100% -h 100% "$HOME/.local/bin/fleet-view"'
 }
 
 # ── The editor keys ──────────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ setup() {
   # repo. Every other key in .tmux.conf must still point where it did. e and a are muxpoon's,
   # bound by its plugin, so they have no line here.
   local k
-  for k in i u p P g w t f r N H A F; do
+  for k in i u p P g w t f r R N H A F; do
     [ -n "$(bind_for "$k")" ] || fail "prefix+$k lost its binding -- the editor displaced something"
   done
 }

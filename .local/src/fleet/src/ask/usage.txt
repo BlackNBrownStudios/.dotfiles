@@ -190,7 +190,7 @@ the answer into a live session, releases each queue item held on the ask (an `as
 that stopped on the ask waits queued on one) with the decision in its next brief, and hands the id to `ask-resume`, which runs the ask's `resume`
 command (detached, through agentctl-run) and exits silently for an ask that has none. A prompt
 `resume` runs only when no live session has the answer (ask/deliver.rs start_resume): a live asker carries on. Every
-surface that answers - agent-web, fleet.sh, a bare CLI call - gets that for free, so no surface
+surface that answers - agent-web, fleet-view, a bare CLI call - gets that for free, so no surface
 can record an answer that silently goes nowhere. `resumable` + `mark-resumed` remain
 the queue behind it: `ask-resume --all` drains it by hand as a backstop for an answer
 whose resume failed to start, and `resumed_at` empty on an answered ask is still the "your answer went nowhere" signal.

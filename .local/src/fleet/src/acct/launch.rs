@@ -454,7 +454,10 @@ mod tests {
             v.get("autoCompactWindow").and_then(Value::as_f64).unwrap()
         };
         let hand = window(&hand_settings(&root.join(".local")));
-        assert!(hand > window(&root.join(".claude/settings.json")), "{hand}");
+        assert!(
+            hand > window(&root.join(".claude/fleet/settings.json")),
+            "{hand}"
+        );
     }
 
     #[test]

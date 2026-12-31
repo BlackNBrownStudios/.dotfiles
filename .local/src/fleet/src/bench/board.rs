@@ -512,7 +512,7 @@ impl<'a> Tree<'a> {
 
     /// One board's roots: its epics with their rows, then the rows with no open epic.
     fn board(&self, set: &[&Value], b: &str, out: &mut Vec<String>) {
-        let is_epic = |x: &&Value| x.at("type").as_str() == Some("epic");
+        let is_epic = |x: &&Value| agent_core::rows::is_epic(x.at("type").as_str());
         let mut epics: Vec<&Value> = set.iter().copied().filter(is_epic).collect();
         epics.sort_by(by_order);
         for e in epics {
@@ -540,7 +540,7 @@ impl<'a> Tree<'a> {
         self.kids(row)
             .iter()
             .flat_map(|k| {
-                if k.at("type").as_str() == Some("epic") {
+                if agent_core::rows::is_epic(k.at("type").as_str()) {
                     self.holders(k, depth + 1)
                 } else {
                     vec![show(k.at("owner"))]
@@ -550,7 +550,7 @@ impl<'a> Tree<'a> {
     }
 
     fn who(&self, row: &Value) -> String {
-        if row.at("type").as_str() == Some("epic") {
+        if agent_core::rows::is_epic(row.at("type").as_str()) {
             let mut h = self.holders(row, 0);
             h.sort();
             h.dedup();

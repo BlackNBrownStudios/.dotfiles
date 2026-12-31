@@ -7,6 +7,7 @@
 //! serves, so a row shows what its stage allows wherever it is drawn.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -14,7 +15,9 @@ use axum::Json;
 use hub_core::flow::{backlog, items};
 use hub_core::intake_review::{Line, Review};
 use hub_core::layout;
-use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow};
+use hub_core::queue::{self as hub_queue, pr_live, Candidate, Candidates, Item, QueueRow};
+
+use crate::cache::ReadCache;
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Sources};
 use hub_core::view::{Part, Section};
@@ -71,13 +74,8 @@ fn row_json(r: &Read, t: &Row) -> Value {
 fn shown(r: &Read, q: &TasksQuery) -> Value {
     let rows = rows_of(r);
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
-    let (mut kept, mut table) = view.summary(&rows);
-    table::page(
-        &mut kept,
-        &mut table,
-        q.pg.parse().unwrap_or(1),
-        layout::page_rows("tasks"),
-    );
+    let (kept, mut table) =
+        view.shown_page(&rows, q.pg.parse().unwrap_or(1), layout::page_rows("tasks"));
     if let Some(first) = table.states.first_mut() {
         first.state = FIRST_CHIP.into();
         first.means = Some(hub_core::display::Shown::note(FIRST_MEANS));
@@ -318,17 +316,17 @@ fn staged(
         "needs_you": needs_you,
         "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
     });
-    if !put_table(&mut v, stage, &kept, table, only, cands, now) {
+    if stage == "inbox" {
+        v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
+    } else if !put_table(&mut v, stage, &kept, table, only, cands, now) {
         return Some(v);
     }
     v["rows"] = json!(rows_out(r, &kept, &by_slug, now));
     Some(v)
 }
 
-/// Puts a stage's table on its answer: the backlog's page (`flow::backlog`), the inbox's lines
-/// for triage.js's own table, or a queue state's table described once (`flow::items`). Returns
-/// whether the rows follow: a queue state's and the inbox's carry each item's view, which the
-/// opened row's detail and its actions read.
+/// Puts the backlog or a queue state's shared description on its answer. Queue states also
+/// carry each item's view for the opened row and its actions.
 fn put_table(
     v: &mut Value,
     stage: &str,
@@ -344,10 +342,6 @@ fn put_table(
             v["page"] = json!([backlog::section(kept, Some(table), cands, local)]);
             false
         }
-        "inbox" => {
-            v["table"] = json!(table);
-            true
-        }
         _ => {
             let parts = vec![Part::table(items::table(kept, stage, Some(table), only))];
             v["page"] = json!([Section {
@@ -358,6 +352,56 @@ fn put_table(
             true
         }
     }
+}
+
+fn inbox_section(r: &Read, kept: &[&Row], view: table::Summary, now: i64) -> Section {
+    let lines = inbox_rows(r, kept);
+    Section {
+        id: "inbox",
+        head: None,
+        parts: vec![Part::table(hub_core::flow::inbox::table(
+            &lines,
+            Some(view),
+            &Default::default(),
+            now,
+        ))],
+    }
+}
+
+type InboxAt<'a> = (&'a str, &'a str, Option<&'a str>, &'a str);
+
+fn inbox_index<'a>(r: &'a Read) -> HashMap<InboxAt<'a>, &'a Line> {
+    r.inbox
+        .iter()
+        .map(|l| {
+            (
+                (
+                    l.profile.as_str(),
+                    l.from.as_str(),
+                    l.owner.as_deref(),
+                    l.raw_line.as_str(),
+                ),
+                l,
+            )
+        })
+        .collect()
+}
+
+/// The waiting lines in the filtered task view, including their profile and sheet owner.
+fn inbox_rows<'a>(r: &'a Read, kept: &[&Row]) -> Vec<&'a Line> {
+    let lines = inbox_index(r);
+    kept.iter()
+        .filter_map(|t| {
+            lines
+                .get(&(
+                    t.profile.as_str(),
+                    t.project.as_deref().unwrap_or("outbox"),
+                    t.owner.as_deref(),
+                    t.raw_line.as_str(),
+                ))
+                .copied()
+        })
+        .collect()
 }
 
 /// The queue's rows by item slug, with each one's place in the queue.
@@ -420,19 +464,7 @@ fn rows_out(
     by_slug: &Slugs,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Value> {
-    let lines: HashMap<_, _> = (r.inbox.iter())
-        .map(|l| {
-            (
-                (
-                    l.profile.as_str(),
-                    l.from.as_str(),
-                    l.owner.as_deref(),
-                    l.raw_line.as_str(),
-                ),
-                l,
-            )
-        })
-        .collect();
+    let lines = inbox_index(r);
     (kept.iter())
         .map(|t| {
             let mut v = row_json(r, t);
@@ -458,16 +490,30 @@ fn rows_out(
         .collect()
 }
 
-/// The review items' PRs as the PR store has them now (`pr_live::kept`, one answer a minute for
-/// the process, a failed one too), off the async workers: None when no review item names a PR.
-async fn review_prs(
-    items: &[Item],
-) -> Result<Option<std::sync::Arc<hub_queue::pr_live::Prs>>, String> {
-    let items = items.to_vec();
-    let read = crate::cache::off(move || {
-        hub_queue::pr_live::kept(&hub_core::session_actions::System, &items).transpose()
-    });
-    read.await.map_err(|e| format!("the read died: {e}"))?
+/// The PR store's answer, kept a minute: a stale one is answered at once and read again behind
+/// the request, a failed one is shown and read again, so a stage never waits on the store's
+/// seconds-long read once it has been read (the `agent-web-seat` trip on #flow, ar-12359).
+static PRS: ReadCache<Result<Arc<pr_live::Prs>, String>, 60> = ReadCache::new("pr-store");
+
+/// The review items' PRs as the PR store has them now, off the async workers: None when no review
+/// item names a PR.
+async fn review_prs(items: &[Item]) -> Result<Option<Arc<pr_live::Prs>>, String> {
+    if !pr_live::wanted(items) {
+        return Ok(None);
+    }
+    kept_prs().await.map(Some)
+}
+
+/// The kept PR store answer, read whether or not a review item names a PR yet, so the warm fills
+/// it at start and the first item to reach review is not the request that waits on it.
+pub(crate) async fn kept_prs() -> Result<Arc<pr_live::Prs>, String> {
+    let read = async {
+        let r = crate::cache::off(|| pr_live::read_store(&hub_core::session_actions::System));
+        let r = r.await.map_err(|e| format!("the read died: {e}"))?;
+        Ok::<_, String>(r.map(Arc::new))
+    };
+    let kept = PRS.get_if((), read, Result::is_ok).await?;
+    kept.as_ref().clone()
 }
 
 /// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`
@@ -522,6 +568,10 @@ pub async fn stage(
         let live: Vec<&str> = (i.lines.iter().filter(|l| !l.off))
             .filter_map(|l| l.hash.as_deref())
             .collect();
+        let mut lead = json!(hub_core::flow::inbox::lead(i));
+        let parts = v["page"][0]["parts"].as_array_mut().expect("inbox page");
+        lead.as_array_mut().expect("parts").append(parts);
+        v["page"][0]["parts"] = lead;
         v["live"] = json!(live);
         v["runner_on"] = json!(i.runner_on);
         v["projects"] = json!(i.projects);
@@ -661,7 +711,8 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        let sorted = json!({"ready": 1, "blocked": 0, "scheduled": 0, "started": 0});
+        let sorted =
+            json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
         assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
         assert_eq!(
             errors(json!({"sorted": {"working": 1}}))
@@ -888,8 +939,12 @@ mod tests {
             run["rows"][0].get("drag").is_none(),
             "only up next drags: {run}"
         );
-        // NEGATIVE CONTROL: the inbox is triage's own table.
-        assert!(staged_answer("inbox", &[]).get("page").is_none());
+        let inbox = staged_answer("inbox", &[]);
+        assert_eq!(inbox["page"][0]["parts"][0]["id"], "qi");
+        assert!(
+            inbox.get("table").is_none(),
+            "the description owns the table"
+        );
     }
 
     #[test]
@@ -1012,7 +1067,7 @@ mod tests {
         assert_eq!(rows[0]["cells"][2]["v"], "ar-1");
         assert_eq!(rows[0]["cells"][4]["ctl"]["board"]["raw"], "- [ ] ar-1");
         let i = staged_answer("inbox", &[("iq", "thought")]);
-        assert_eq!(i["table"]["q"], "thought");
+        assert_eq!(i["page"][0]["parts"][0]["view"]["q"], "thought");
         assert_eq!(
             i["rows"][0]["detail"]["hash"], "h1",
             "the line, its kept answer with it"

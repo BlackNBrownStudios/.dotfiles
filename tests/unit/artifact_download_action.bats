@@ -87,7 +87,7 @@ for path in sorted([*root.glob("workflows/*.yml"), *root.glob("actions/*/action.
     for job, ss in steps(path):
         for s in ss:
             if str(s.get("uses", "")).startswith("actions/download-artifact@") and s.get("continue-on-error") is not True:
-                print("%s %s: %s downloads with no retry" % (path.relative_to(root), job, s.get("name") or s["with"]["name"]))
+                print("%s %s: %s downloads with no retry" % (path.relative_to(root), job, s.get("name") or s.get("with", {}).get("name") or s.get("with", {}).get("pattern")))
 qb = yaml.safe_load((root / "actions/queue-bin/action.yml").read_text())
 ss = qb["runs"]["steps"]
 if qb["inputs"]["name"].get("default") != "fleet-bin" or not any(s.get("uses") == shared and s.get("with", {}).get("name") == "${{ inputs.name }}" for s in ss):
@@ -137,7 +137,7 @@ EOF
   assert_output '2 success'
 }
 
-@test "queue-bin downloads through the shared action, and no required download skips it" {
+@test "queue-bin and main-bins download through the shared action, and no required download skips it" {
   run bare "$GH"
   assert_success
   assert_output ''
@@ -147,4 +147,9 @@ EOF
   run bare "$BATS_TEST_TMPDIR/gh"
   assert_line --partial 'actions/queue-bin/action.yml'
   assert_line 'queue-bin: does not download fleet-bin (or test-bin) through ./.github/actions/artifact-download'
+  # Negative control: main-bins' pattern download put back as a bare step is named, not a crash (#7656).
+  cp -r "$GH" "$BATS_TEST_TMPDIR/gh2"
+  sed -i 's|uses: ./.github/actions/artifact-download|uses: actions/download-artifact@v4|' "$BATS_TEST_TMPDIR/gh2/workflows/main-bins.yml"
+  run bare "$BATS_TEST_TMPDIR/gh2"
+  assert_line 'workflows/main-bins.yml publish: deploy-half-* downloads with no retry'
 }

@@ -186,8 +186,13 @@ fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
         return;
     }
     let h = home();
-    for p in tracked_on_main(repo, r"^(\.local/(bin|lib)/[^/]+|\.claude/settings\.json)$") {
-        if is_link(format!("{repo}/{p}")) {
+    // A link row (.stow-local-links) serves its path from another tracked file: ~/.claude/settings.json
+    // is .claude/fleet/settings.json.
+    let rows = std::fs::read_to_string(format!("{repo}/.stow-local-links")).unwrap_or_default();
+    let rows = super::classify::link_rows(&rows);
+    let bins = tracked_on_main(repo, r"^\.local/(bin|lib)/[^/]+$");
+    for (p, src) in bins.into_iter().map(|p| (p.clone(), p)).chain(rows) {
+        if is_link(format!("{repo}/{src}")) {
             continue;
         }
         let target = format!("{h}/{p}");
@@ -197,7 +202,7 @@ fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
             } else {
                 "not linked into $HOME (stow has not run)"
             }
-        } else if !same_file(&target, &format!("{repo}/{p}")) {
+        } else if !same_file(&target, &format!("{repo}/{src}")) {
             "served by a copy, so merges to it do not deploy"
         } else {
             continue;

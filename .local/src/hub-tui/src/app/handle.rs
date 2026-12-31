@@ -427,7 +427,7 @@ impl App {
     fn handle_sessions(&mut self, m: Msg) {
         match m {
             Msg::Jobs(j) => {
-                let id = self.selected().map(row_id);
+                let id = self.selected().map(hub_core::jobs::page::key);
                 self.jobs = Some(*j);
                 if let Some(js) = &self.jobs {
                     self.jv.reselect(js, id);
@@ -778,6 +778,7 @@ impl App {
             (Link::Url(u), _) => open(u),
             (Link::To(Kind::Runner, id), _) => self.open_runner(id),
             (Link::To(Kind::Session, id), _) => self.open_session(id),
+            (Link::To(Kind::Row, id), _) => self.open_row(id),
             (_, Some((tab, arg))) => {
                 if let Some((t, q)) = crate::tabreq::parse(&format!("{tab} {arg}")) {
                     self.go(t);
@@ -1016,8 +1017,16 @@ impl App {
             }
             Kind::Runner => self.open_runner(id),
             Kind::Session => self.open_session(id),
+            Kind::Row => self.open_row(id),
             _ => {}
         }
+    }
+
+    /// A row's page (`#projects/rows/<id>` on the web): the Tasks table searched to exactly that
+    /// id, on the default chip, which lists an open epic it names too (hub-core `Row::PIN`).
+    fn open_row(&mut self, id: &str) {
+        self.go(Tab::Tasks);
+        self.pv.open_rows(&mut self.tv, &format!("id:={id}"));
     }
 
     /// The runs table under one query, from its top, with no run open.
@@ -1066,8 +1075,8 @@ impl App {
                 self.log_go(id);
             }
         }
-        self.log_days = self.tab == Tab::Log && sec == "history";
-        if self.infra_open.is_none() && !self.log_days {
+        self.log.days = self.tab == Tab::Log && sec == "history";
+        if self.infra_open.is_none() && !self.log.days {
             self.seek = Some(sec);
         }
     }

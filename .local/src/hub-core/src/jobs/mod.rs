@@ -21,6 +21,7 @@
 mod local;
 pub mod log;
 mod loki;
+pub mod page;
 mod remote;
 pub(crate) mod systemd;
 

@@ -62,7 +62,7 @@ pub fn lease_elsewhere() -> bool {
     held.is_ok_and(|s| s.code() == Some(HELD_ELSEWHERE))
 }
 
-/// The machine that holds `lease` (fleet or tools), as fleet-hosts.sh's fleet_lease_host reads it: empty
+/// The machine that holds `lease` (fleet or tools): empty
 /// for this one, the other machine's name, none when no holder is known (a holder named for this machine
 /// is its own lapsed record). Both reads are local, no network.
 pub fn lease_holder(lease: &str) -> Option<String> {
@@ -840,13 +840,7 @@ pub fn panel_publish(ttl: &str, rows_text: &str, silent: &[String]) -> Result<()
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    let tmp = with_suffix(&f, &format!(".tmp.{}", std::process::id()));
-    std::fs::write(&tmp, format!("{doc}\n"))
-        .and_then(|()| std::fs::rename(&tmp, &f))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("{}: {e}", f.display())
-        })
+    agent_core::files::replace(&f, format!("{doc}\n")).map_err(|e| format!("{}: {e}", f.display()))
 }
 
 /// Each panel document in `text` still within its ttl at `now`, compact.

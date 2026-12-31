@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tier 3: Prefix+c opens a window beside the current one and Prefix+C opens it at the end.
+# Tier 3: Prefix+c opens a window at the end and Prefix+C opens it beside the current one.
 # The commands come from .tmux.conf's own binds and run against a REAL tmux server under the
 # sandbox's $TMUX_TMPDIR, inside the container and nowhere else (agent_glyph_tmux.bats pattern).
 
@@ -53,48 +53,50 @@ order() {
   t list-windows -t '=one:' -F '#{window_name}' | sed '/^w[1-4]$/!s/.*/NEW/' | paste -sd' ' -
 }
 
-@test "control: stock new-window lands at the end, so c needs its bind" {
-  t new-window
-  assert_equal "$(order)" "w1 w2 w3 w4 NEW"
-}
-
-@test "Prefix+c opens a window right after the current one" {
-  press c
+@test "Prefix+C opens a window right after the current one" {
+  press C
   assert_equal "$(order)" "w1 w2 NEW w3 w4"
   assert_equal "$(t display-message -p -t '=one:' '#{window_index}')" 3
 }
 
-@test "Prefix+C opens a window at the end" {
-  press C
+@test "Prefix+c opens a window at the end" {
+  press c
   assert_equal "$(order)" "w1 w2 w3 w4 NEW"
   assert_equal "$(t display-message -p -t '=one:' '#{window_index}')" 5
 }
 
-@test "Prefix+c from a window named by hand numbers the next ones from its name" {
+@test "Prefix+c opens at the end when the window numbers have a hole" {
+  t set-option -g renumber-windows off
+  t kill-window -t '=one:3'
+  press c
+  assert_equal "$(order)" "w1 w2 w4 NEW"
+}
+
+@test "Prefix+C from a window named by hand numbers the next ones from its name" {
   t rename-window -t '=one:2' 'BAD #CI'
-  press c
-  press c
+  press C
+  press C
   assert_equal "$(names)" "w1 BAD #CI BAD #CI-2 BAD #CI-3 w3 w4"
 }
 
 @test "a hand-given name that ends in a number gets its own suffix" {
   t rename-window -t '=one:2' ar-12
-  press c
+  press C
   assert_equal "$(names)" "w1 ar-12 ar-12-2 w3 w4"
 }
 
 @test "a window made with a name by a script is not numbered from, in any session window" {
-  press c
+  press C
   t select-window -t '=one:1'
-  press c
+  press C
   refute_regex "$(names)" 'w[12]-2'
 }
 
 @test "a numbered window renamed by hand starts its own numbers" {
   t rename-window -t '=one:2' x
-  press c
+  press C
   t rename-window -t '=one:3' x-logs
-  press c
+  press C
   assert_equal "$(names)" "w1 x x-logs x-logs-2 w3 w4"
 }
 
@@ -105,13 +107,13 @@ order() {
   # The current window decides where the bind acts, so make two the only session.
   t kill-session -t '=one'
   t rename-session -t '=two' one
-  press c
+  press C
   assert_equal "$(t display-message -p -t '=one:' '#{pane_start_path}')" "$SANDBOX/C#Proj"
 }
 
 @test "the prompt hook keeps a numbered name and still renames an automatic one" {
   t rename-window -t '=one:2' x
-  press c
+  press C
   source "$REPO_ROOT/.local/src/tmux/window-name.sh"
   mkdir -p "$SANDBOX/proj"; cd "$SANDBOX/proj"
   local TMUX="$TMUX_TMPDIR/tmux-$(id -u)/default,0,0" TMUX_PANE

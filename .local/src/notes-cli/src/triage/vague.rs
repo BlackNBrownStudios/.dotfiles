@@ -32,15 +32,6 @@ pub(super) struct Asked {
     pub at: i64,
 }
 
-/// `agent-ask show <id>`'s first `<key>: ` line, or "".
-pub(super) fn ask_field(show: &str, key: &str) -> String {
-    let pre = format!("{key}: ");
-    show.lines()
-        .find_map(|l| l.strip_prefix(&pre))
-        .unwrap_or("")
-        .to_string()
-}
-
 /// The first word of an answer as a slug: `Drop.` and `drop, all` both read drop.
 pub(super) fn first_word(ans: &str) -> String {
     let w = ans.split_whitespace().next().unwrap_or("").to_lowercase();
@@ -374,7 +365,7 @@ impl Pass {
             self.say(&format!("ask {id}: cannot read it"));
             return 1;
         }
-        let ans = ask_field(&o.out, "answer");
+        let ans = agent_core::line_value(&o.out, "answer").to_string();
         if ans.is_empty() {
             self.say(&format!("ask {id}: no answer yet"));
             return 1;
@@ -442,9 +433,11 @@ impl Pass {
                 continue;
             }
             let show = run_cmd(Command::new("agent-ask").args(["show", &r.id]), None).out;
-            let mut status = ask_field(&show, "status");
+            let mut status = agent_core::line_value(&show, "status").to_string();
             if status == "cancelled"
-                && ask_field(&show, "closed_reason").starts_with("vague: unanswered")
+                && agent_core::line_value(&show, "closed_reason")
+                    .to_string()
+                    .starts_with("vague: unanswered")
             {
                 status = "expired".into();
             }

@@ -369,7 +369,7 @@ pub struct Activity<'a> {
     /// The head to read CI at, or `-` for the checkout's HEAD.
     pub head: &'a str,
     pub now: i64,
-    /// The edit tools' ERE (edit-tools.sh edit_tools_re).
+    /// The edit tools' ERE (agent-core transcript::edit_tools_re).
     pub edit_re: &'a str,
 }
 

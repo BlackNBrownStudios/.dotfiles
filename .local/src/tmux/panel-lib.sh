@@ -112,7 +112,7 @@ panel_have() { command -v "$1" >/dev/null 2>&1; }
 
 # panel_need <cmd>... -- hard-die naming the FIRST missing one. For a dependency the surface
 # cannot render without at all. When a section can degrade instead, use panel_have + a
-# panel_hint row (fleet.sh:199 is the model, and is better behaviour than dying).
+# panel_hint row (fleet-view's asks section is the model, and is better behaviour than dying).
 panel_need() {
   local c
   for c in "$@"; do
@@ -132,7 +132,7 @@ panel_head() { printf '%s── %s ──%s\n' "$C_HEAD" "$1" "$C_OFF"; }
 panel_hint() { printf '%s  %s%s\n' "$C_DIM" "$1" "$C_OFF"; }
 
 # panel_glyph_color <glyph> -- the colour that glyph always carries, so the mapping lives
-# once instead of in fleet.sh three times and pr-viewer.sh's colorize_status.
+# once instead of in each panel and pr-viewer.sh's colorize_status.
 panel_glyph_color() {
   case "$1" in
   "$G_ATTN") printf '%s' "$C_ERR" ;;

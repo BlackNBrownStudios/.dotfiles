@@ -55,7 +55,7 @@ for a in "$@"; do
   # The -F format, extracted EXACTLY rather than grepped for. A substring test on the
   # flattened arg list cannot tell '#{window_id}' from
   # '#{window_id} #{session_name}:#{window_index}' -- the first is a prefix of the
-  # second -- and those two answers are not interchangeable to wind-down.sh.
+  # second -- and those two answers are not interchangeable to wind-down.
   [ "$prev" = "-F" ] && fmt="$a"
   prev="$a"
 done
@@ -109,7 +109,7 @@ case "$verb" in
       grep -qxF -- "${target#=}" "$FIX/tmux.sessions.$server"
       exit
     fi
-    # wind-down.sh `fire` gates every teardown on this: a session that is already gone
+    # wind-down `fire` gates every teardown on this: a session that is already gone
     # must abort the fire, not fall through to a kill. Default 0 (exists) so no existing
     # caller changes behaviour; drop tmux.no-session to make it report gone.
     [ -f "$FIX/tmux.no-session" ] && exit 1
@@ -141,7 +141,7 @@ case "$verb" in
     exit 0
     ;;
   list-windows)
-    # wind-down.sh asks for two DIFFERENT formats and the answers are not
+    # wind-down asks for two DIFFERENT formats and the answers are not
     # interchangeable, so they get their own fixtures:
     #   -F '#{window_id}'                              -> tmux.window_ids
     #   -F '#{window_id} #{session_name}:#{window_index}' -> tmux.window_labels
@@ -175,7 +175,7 @@ case "$verb" in
   display-message)
     # `-p -t <target> "#{window_activity}"` and `-p '#{session_name}'`
     #
-    # ORDER IS LOAD-BEARING. wind-down.sh asks for the composite
+    # ORDER IS LOAD-BEARING. wind-down asks for the composite
     # '#{session_name}:#{window_index}' as its human label, and that string CONTAINS
     # session_name -- so the composite must be matched before the bare one or the label
     # comes back as just the session and the sentinel records the wrong thing.
@@ -210,7 +210,7 @@ case "$verb" in
     elif grep -q 'pane_title' <<<"$*"; then
       echo "${STUB_PANE_TITLE:-}"
     elif grep -q 'pane_current_path' <<<"$*"; then
-      # wind-down.sh `arm` asks for this to decide whether the session sits in a `wt`
+      # wind-down `arm` asks for this to decide whether the session sits in a `wt`
       # worktree. Empty by default, which is the ordinary-checkout case.
       echo "${STUB_PANE_PATH:-}"
     elif grep -q 'session_windows' <<<"$*"; then

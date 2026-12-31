@@ -11,8 +11,12 @@
 ^/\.local/src/installation_scripts$
 # The work-machine kit: work-deploy reads it from the checkout (docs/operations/work-machine.md).
 ^/work-machine$
-# The work machine's Claude config: work-deploy links it to ~/.claude, stow never does.
-^/\.claude/core$
+# This repo's Claude project file, the work-safe core that work-deploy links to ~/.claude on a work
+# machine. A personal machine's ~/.claude/settings.json is the fleet file, linked by .stow-local-links.
+^/\.claude/settings\.json$
+^/\.claude/fleet$
+# dotfiles-deploy reads it from the checkout.
+^/\.stow-local-links$
 
 # Nothing untracked belongs in $HOME. stow cannot read .gitignore, so every ignored
 # thing that physically lands in this working tree has to be named here or the

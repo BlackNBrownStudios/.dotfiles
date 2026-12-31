@@ -561,9 +561,10 @@ STUB
   # sheet: the row becomes the human's (ptask owner) with the capability its line names, its gate off
   grep -qxF 'notes --profile bnb ptask game owner gm-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^- \[ \] fix(game): row 2 #tier/1 <!-- id:gm-2 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
-  # sheet that notes refuses (no capability key): the row goes on the next sheet with why, never left on an answered one
+  # sheet that notes refuses (no capability key): the row goes on the next sheet as a key line asking for the key,
+  # never left on an answered one. NEGATIVE CONTROL: before ar-12358 it came back (sheet), which recs could never settle
   grep -q '#ask/sheet1/line <!-- id:gm-10 -->' <<<"$rows" || fail "$rows"
-  grep -q ' - gm-10 (sheet): .*notes would not move it to your sheet' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
+  grep -q ' - gm-10 (key): .*notes would not move it to your sheet without a capability key; answer "gm-10 sheet <key>"' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
   # leave is no answer (ar-12140): a line that recommended it (gm-3) and a row named with it (gm-4, never swept up by
   # "rest recs") go on the next sheet, so no row keeps a gate nothing clears
   grep -q '^- \[ \] fix(game): row 3 .*#ask/sheet1/line <!-- id:gm-3 -->' <<<"$rows" || fail "$rows"
@@ -611,6 +612,70 @@ STUB
   run sheet_pick gm-1 'recs but gm-2 sheet-all' "$ctx"; assert_output ''       # two bulk options: no pick
   run sheet_pick gm-1 'drop them all' "$ctx";          assert_output ''        # drop is no bulk option
   run sheet_pick gm-9 'recs' "$ctx";                   assert_output ''        # recs with no line
+  # a key line (ar-12358): only its own word decides it, so no bulk option starts a row the human kept
+  ctx='Lines: - gm-3 (key): no key - gm-4 (start): a'
+  run sheet_pick gm-3 'recs' "$ctx";                   assert_output ''
+  run sheet_pick gm-3 'start-all' "$ctx";              assert_output ''
+  run sheet_pick gm-3 'sheet-all' "$ctx";              assert_output ''
+  run sheet_pick gm-3 'gm-3 start, rest recs' "$ctx";  assert_output start
+  run sheet_pick gm-3 'gm-3 sheet physical' "$ctx";    assert_output sheet
+  run sheet_pick gm-4 'rest recs' "$ctx";              assert_output start   # its neighbour reads its own line
+}
+
+@test "reap on a key line: recs and start-all start nothing, the row's own start does, its named key moves it (ar-12358)" {
+  settle_fixture
+  local d="$HOME/.agent/asks/game" k
+  printf '%s\n' 'id: sheet9' 'status: answered' 'kind: approval' 'answered_by: human' \
+    'question: Decision sheet: start each game agent row below, or move it to your sheet?' \
+    'context: Decision sheet terms: pick one. Lines: - gm-1 (key): no key - gm-2 (key): no key - gm-3 (key): no key - gm-4 (key): no key - gm-5 (sheet): locked' \
+    'options: recs|start-all|sheet-all' 'answer: gm-2 start, gm-3 sheet physical, gm-4 sheet, gm-5 sheet, rest recs' > "$d/sheet9.md"
+  printf '%s\n' 'id: sheet6' 'status: answered' 'kind: approval' 'answered_by: human' \
+    'question: Decision sheet: start each game agent row below, or move it to your sheet?' \
+    'context: Decision sheet terms: pick one. Lines: - gm-6 (key): no key' 'options: recs|start-all|sheet-all' 'answer: start-all' > "$d/sheet6.md"
+  for k in 1 2 3 4 5; do touch "$NOTES_FIXTURE/owner.fail.gm-$k"; row game agent "gm-$k" "- [ ] fix(game): row $k $T #ask/sheet9/line <!-- id:gm-$k -->"; done
+  rm "$NOTES_FIXTURE/owner.fail.gm-5"; touch "$NOTES_FIXTURE/owner.broken.gm-5"
+  touch "$NOTES_FIXTURE/owner.fail.gm-6"; row game agent gm-6 "- [ ] fix(game): row 6 $T #ask/sheet6/line <!-- id:gm-6 -->"
+  run settle_answered_gates
+  assert_success
+  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  # recs (gm-1) and start-all (gm-6) leave a key line on the next sheet, still asking: neither starts it
+  grep -q '^- \[ \] fix(game): row 1 .*#ask/sheet1/line <!-- id:gm-1 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] fix(game): row 6 .*#ask/sheet1/line <!-- id:gm-6 -->' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-1 (key): .*which did not name it; answer "gm-1 sheet <key>"' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
+  grep -q ' - gm-6 (key): ' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
+  run grep -E '#ask/sheet[69] <' <<<"$(grep -E 'id:gm-[16] ' <<<"$rows")"
+  assert_failure
+  # the row's own start is the approval: gated on the sheet the answer clears, so picks start it
+  grep -q '^- \[ \] fix(game): row 2 .*#ask/sheet9 <!-- id:gm-2 -->' <<<"$rows" || fail "$rows"
+  # a key named in the answer goes with the move, and notes takes it
+  grep -qxF 'notes --profile bnb ptask game owner gm-3 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -q 'id:gm-3 ' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
+  # sheet with no key again: a key line again, never a start
+  grep -q ' - gm-4 (key): .*without a capability key' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
+  # any other notes failure keeps the line's recommendation (sheet), which no recs turns into a start
+  grep -q ' - gm-5 (sheet): .*notes would not move it to your sheet' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
+  grep -q '#ask/sheet1/line <!-- id:gm-5 -->' <<<"$rows" || fail "$rows"
+  # NEGATIVE CONTROL: no row but gm-2 was started
+  run grep -c '#ask/sheet[69] <' <<<"$rows"
+  assert_output 1
+}
+
+@test "reap settles the sheet line of a row in ## Waiting, so an answered start is not asked again" {
+  settle_fixture
+  printf '%s\n' 'id: sheet9' 'status: answered' 'kind: approval' 'answered_by: human' \
+    'question: Decision sheet: start each game agent row below, or move it to your sheet?' \
+    'context: Decision sheet terms: pick one. Lines: - gm-1 (sheet): its gate can never clear - gm-2 (sheet): its gate can never clear' \
+    'options: recs|start-all|sheet-all' 'answer: gm-1 start, rest recs' > "$HOME/.agent/asks/game/sheet9.md"
+  row game agent gm-1 "- [ ] fix(game): row 1 $T #ask/sheet9/line <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): row 2 $T #ask/sheet9/line <!-- id:gm-2 -->"
+  printf '%s\n' gm-1 gm-2 > "$NOTES_FIXTURE/waiting"
+  run settle_answered_gates
+  assert_success
+  local agent human; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  # NEGATIVE CONTROL: with `.rows` alone gm-1 kept #ask/sheet9/line, dead, and route put it on a new sheet each pass
+  grep -q '^- \[ \] fix(game): row 1 .*#ask/sheet9 <!-- id:gm-1 -->' <<<"$agent" || fail "$agent"
+  human=$(cut -f2 "$NOTES_FIXTURE/rows.game.human")
+  grep -q 'fix(game): row 2 ' <<<"$human" || fail "$agent"
 }
 
 @test "reap moves an #after/ gate on a row sent to the human sheet to the sheet row, in either lane and across projects and profiles, and leaves every other gate (ar-3172, ar-4768)" {

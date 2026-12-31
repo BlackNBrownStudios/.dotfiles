@@ -25,7 +25,9 @@ pub const TREE: &str = "tree";
 pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::{unstarted, BLOCKED, GROUPS, READY, SCHEDULED, STARTED};
+use agent_core::board_count::{
+    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -122,6 +124,17 @@ pub struct Row {
     pub closed: Option<String>,
     /// The PRs its marker names.
     pub prs: Vec<String>,
+    /// The id of the row a dup close folded it into, which owns the work now (`notes board
+    /// --json --id` and the feed send it on a closed row).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dup: Option<String>,
+    /// Its detail lines as written (`was: <words>`), which only a row's page reads.
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::display::read::notes_kept"
+    )]
+    pub details: Vec<Shown>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
     /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
@@ -394,7 +407,7 @@ impl Row {
     }
 
     /// Why an agent row has not started, None on one that is worked or waits on nothing.
-    fn waits_on(&self) -> Option<String> {
+    pub fn waits_on(&self) -> Option<String> {
         self.in_group()?;
         self.group
             .as_ref()
@@ -447,6 +460,12 @@ impl Row {
             .flatten()
     }
 
+    /// When a PR no task claims was opened, what Work's `when` shows for it while it is open.
+    fn pr_opened(&self) -> Option<&str> {
+        let open = self.status.as_deref() == Some("open");
+        self.since.as_deref().filter(|_| open)
+    }
+
     /// Started (`[/]`).
     pub fn doing(&self) -> bool {
         self.state == "doing"
@@ -483,23 +502,29 @@ impl crate::table::Row for Row {
     // The human's open tasks (the view Board opens on); every open agent task, then the groups
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine", OPEN_ROWS, READY, BLOCKED, SCHEDULED, STARTED, "epics", TREE, "done",
+        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED, "epics", TREE,
+        "done",
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
         (
             OPEN_ROWS,
-            "every agent task nobody has started: the next three add up to it",
+            "every agent task nobody has started: the next five add up to it",
         ),
         (
-            READY,
+            NEXT,
             "nothing is in its way: it starts when a machine has room",
         ),
         (
-            BLOCKED,
-            "it waits on your answer, another task, a PR, a file or a hold",
+            PLANNED,
+            "it is behind other agent work and starts when that clears",
         ),
         (SCHEDULED, "it starts by itself on that day"),
+        (
+            ON_HUMAN,
+            "only you move it: your answer, a secret, or a project you switched off",
+        ),
+        (STUCK, "nothing will move it until an agent repairs it"),
         (STARTED, "a session is on it, or its PR is open"),
         ("epics", "the open epics, each with its open and done tasks"),
         (
@@ -508,8 +533,10 @@ impl crate::table::Row for Row {
         ),
         ("done", "closed tasks, newest first"),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[(BLOCKED, crate::vocab::Level::Warn)];
+    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
+        (ON_HUMAN, crate::vocab::Level::Warn),
+        (STUCK, crate::vocab::Level::Warn),
+    ];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
         "source",
@@ -566,7 +593,7 @@ impl crate::table::Row for Row {
             "answer" => some(self.answer.as_ref().map(Shown::full)),
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
-            "finished" => some(self.finished.as_deref()),
+            "finished" => some(self.done_at().or_else(|| self.pr_opened())),
             "lands" => some(self.lands.as_deref()),
             _ => Val::None,
         }
@@ -1405,6 +1432,8 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
 }
 
 mod action;
+mod by_id;
+pub use by_id::{row_by_id, rows_by_id};
 pub mod count;
 mod groups;
 pub use groups::entries;

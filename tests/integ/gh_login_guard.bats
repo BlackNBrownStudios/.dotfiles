@@ -76,7 +76,7 @@ allowed() { assert_success; assert_output ''; }
 }
 
 @test "settings.json denies Edit and Write into the gh dir" {
-  run jq -r '.permissions.deny[] | select(. == "Edit(~/.config/gh/**)")' "$BATS_TEST_DIRNAME/../../.claude/settings.json"
+  run jq -r '.permissions.deny[] | select(. == "Edit(~/.config/gh/**)")' "$BATS_TEST_DIRNAME/../../.claude/fleet/settings.json"
   assert_output 'Edit(~/.config/gh/**)'
 }
 

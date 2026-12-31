@@ -2,7 +2,7 @@
 //! from an empty directory (so no repo's Stop hook answers in place of the model), and read the
 //! answer block back.
 
-use super::{Pass, CALLS_RC_CAPPED, NAME};
+use super::{capped, Pass, NAME};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -144,12 +144,12 @@ impl Pass {
         match rc {
             0 if sized => fleet::budget::batch_note(&self.env, NAME, false, n),
             0 => {}
-            CALLS_RC_CAPPED if sized => {
+            _ if rc == capped() && sized => {
                 fleet::budget::batch_note(&self.env, NAME, true, n);
                 let next = fleet::budget::batch(&self.env, NAME, self.max);
                 return Err(self.cap(rc, &format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}")));
             }
-            CALLS_RC_CAPPED => {
+            _ if rc == capped() => {
                 return Err(self.cap(
                     rc,
                     &format!("{label}: the call stopped at its per-call cap"),

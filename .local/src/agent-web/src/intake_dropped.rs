@@ -2,9 +2,9 @@
 
 use axum::extract::{Query, State};
 use axum::Json;
-use hub_core::intake_dropped::{self, Gathered, Line};
+use hub_core::intake_dropped::{self, Gathered};
 use hub_core::session_actions::System;
-use hub_core::table::{self, Keys};
+use hub_core::table::Keys;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -46,14 +46,8 @@ pub async fn get(
         .gathered()
         .await
         .map_err(|e| crate::bad(axum::http::StatusCode::BAD_GATEWAY, e))?;
-    let keys = Keys::of(&q, "d");
-    let (mut rows, mut table) = keys.view::<Line>().summary(&g.rows);
-    table::page(
-        &mut rows,
-        &mut table,
-        keys.page(),
-        hub_core::layout::page_rows("flow/inbox"),
-    );
+    let (rows, table) =
+        Keys::of(&q, "d").shown_page(&g.rows, hub_core::layout::page_rows("flow/inbox"));
     Ok(Json(
         json!({"rows": rows, "errors": g.errors, "table": table}),
     ))

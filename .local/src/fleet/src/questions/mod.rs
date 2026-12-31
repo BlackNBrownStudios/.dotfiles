@@ -110,12 +110,6 @@ fn state_file() -> PathBuf {
     PathBuf::from(base).join("fleet/state.json")
 }
 
-/// This binary, as a shell word for an fzf action.
-fn me() -> String {
-    let p = crate::front::own_exe().map_or_else(|_| PANEL.to_string(), |p| p.display().to_string());
-    shell_word(&p)
-}
-
 /// Home's Needs you count, from hub-figure's cache so a bar that ticks every 3 s starts no hub per tick.
 fn needs() -> String {
     let mut cmd = Command::new(crate::var_or("QUESTIONS_NEEDS", "hub-figure"));
@@ -259,7 +253,7 @@ impl State {
             parked: crate::env_set("QUESTIONS_PARKED").map(PathBuf::from),
             bg: crate::env_set("QUESTIONS_BG").is_some(),
             answered: crate::var("QUESTIONS_ANSWERED"),
-            me: me(),
+            me: panel::me(PANEL),
             c: panel::palette(),
         }
     }
@@ -309,12 +303,7 @@ impl State {
     /// The rows built now into the state's `.rows`, whole or not at all.
     fn rows_build(&self) {
         let Some(dst) = self.side("rows") else { return };
-        let tmp = self
-            .side(&format!("rows.{}", std::process::id()))
-            .unwrap_or_else(|| dst.clone());
-        if std::fs::write(&tmp, rows::build(&self.answered, &self.c)).is_ok() {
-            let _ = std::fs::rename(&tmp, &dst);
-        }
+        let _ = agent_core::files::replace(&dst, rows::build(&self.answered, &self.c));
     }
 
     /// The rows as last built, built first when there are none; outside the panel built each time.
@@ -972,7 +961,7 @@ fn pick() -> i32 {
     if crate::which("fzf").is_none() {
         return fail("fzf is not on PATH".into());
     }
-    let cycle = format!("{} layout", me());
+    let cycle = format!("{} layout", panel::me(PANEL));
     let layout = match panel::layout_args(PANEL, "side", &cycle) {
         Ok(l) => l,
         Err(e) => return fail(e),

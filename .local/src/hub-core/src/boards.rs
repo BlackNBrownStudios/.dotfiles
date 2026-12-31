@@ -723,6 +723,12 @@ fn ci_day(rec: &Value) -> Option<CiDay> {
     })
 }
 
+/// The day's sessions: its `usage` `TOTAL` row's, None when the record has none.
+pub fn total_sessions(rec: &Value) -> Option<u64> {
+    let u = rec["usage"].as_array()?;
+    u.iter().find(|r| r["project"] == "TOTAL")?["sessions"].as_u64()
+}
+
 pub fn day_row(date: &str, rec: &Value) -> DayRow {
     let merged = rec["merged"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut areas = std::collections::BTreeMap::new();
@@ -735,16 +741,13 @@ pub fn day_row(date: &str, rec: &Value) -> DayRow {
             repos.insert(r);
         }
     }
-    let total = rec["usage"]
-        .as_array()
-        .and_then(|u| u.iter().find(|r| r["project"] == "TOTAL"));
     DayRow {
         date: date.into(),
         live: rec["live"].as_bool().unwrap_or(false),
         merged: merged.len(),
         areas,
         repos: repos.len(),
-        sessions: total.and_then(|t| t["sessions"].as_u64()),
+        sessions: total_sessions(rec),
         ci: ci_day(rec),
     }
 }
@@ -762,7 +765,7 @@ pub fn pr_project(pr: &Value) -> String {
 }
 
 /// A day's merges per project per local hour, the one grid the Log tabs of both surfaces draw.
-#[derive(Serialize, Debug, PartialEq, Default)]
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
 pub struct HourGrid {
     /// Local hours of the day, first to last hour with a merge; empty when nothing merged.
     pub hours: Vec<u32>,
@@ -772,7 +775,7 @@ pub struct HourGrid {
     pub total: Vec<usize>,
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct HourRow {
     pub project: String,
     /// Merges per hour, in `hours` order.
@@ -851,25 +854,8 @@ pub fn project_hours(grid: &HourGrid, project: &str) -> ProjectHours {
         .unwrap_or_default()
 }
 
-/// The order the Log tabs list projects in: the hour grid's (most merges first), then the
-/// projects with only open PRs, most open first, then by name.
-pub fn project_order(rec: &Value, grid: &HourGrid) -> Vec<String> {
-    let mut order: Vec<String> = grid.rows.iter().map(|r| r.project.clone()).collect();
-    let mut rest: std::collections::BTreeMap<String, usize> = Default::default();
-    for pr in rec["open"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-        let p = pr_project(pr);
-        if !order.contains(&p) {
-            *rest.entry(p).or_insert(0) += 1;
-        }
-    }
-    let mut rest: Vec<(String, usize)> = rest.into_iter().collect();
-    rest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    order.extend(rest.into_iter().map(|(p, _)| p));
-    order
-}
-
 /// How many lines a day record's `waiting` holds (nightly reds, needs, asks): the one count the
-/// web's WAITING tile and the TUI's day line both show, as a link to Home.
+/// Day page's waiting tile shows in both hubs; Home is where they are answered.
 pub fn waiting_total(rec: &Value) -> usize {
     ["main", "needs", "asks"]
         .iter()
@@ -879,7 +865,7 @@ pub fn waiting_total(rec: &Value) -> usize {
 
 /// The counts a day record's tiles and head line show, so no surface counts the arrays itself:
 /// merged PRs, the repos they landed in, open PRs, and the `waiting` split (nightly reds, asks).
-#[derive(Debug, Default, PartialEq, serde::Serialize)]
+#[derive(Debug, Default, PartialEq)]
 pub struct DayCounts {
     pub merged: usize,
     pub repos: usize,
@@ -903,45 +889,6 @@ pub fn day_counts(rec: &Value) -> DayCounts {
         nightly: len(&rec["waiting"]["main"]),
         asks: len(&rec["waiting"]["asks"]),
     }
-}
-
-/// A day's record as the web Log reads it: every merged and open PR carries its `project`
-/// (`pr_project`, so an older record reads the same), plus `hours` (merges_by_hour) and
-/// `projects` (project_order), so the browser draws the grid and computes neither, and its
-/// `waiting_total` (the count of `waiting`). The bench's sessions are left out: they are
-/// `log_bench`'s table.
-pub fn log_view<Tz: chrono::TimeZone>(mut rec: Value, tz: &Tz) -> Value {
-    // The sessions are the bench table's own read (`log_bench::sessions`), not part of the day.
-    if let Some(o) = rec.get_mut("bench").and_then(Value::as_object_mut) {
-        o.remove("sessions");
-    }
-    for k in ["merged", "open"] {
-        if let Some(a) = rec[k].as_array_mut() {
-            for pr in a {
-                let p = pr_project(pr);
-                if let Some(o) = pr.as_object_mut() {
-                    o.insert("project".into(), p.into());
-                }
-            }
-        }
-    }
-    let grid = merges_by_hour(&rec, tz);
-    let order = project_order(&rec, &grid);
-    let waiting = waiting_total(&rec);
-    let counts = day_counts(&rec);
-    if let Some(o) = rec.as_object_mut() {
-        o.insert("waiting_total".into(), waiting.into());
-        o.insert(
-            "counts".into(),
-            serde_json::to_value(counts).unwrap_or_default(),
-        );
-        o.insert(
-            "hours".into(),
-            serde_json::to_value(&grid).unwrap_or_default(),
-        );
-        o.insert("projects".into(), order.into());
-    }
-    rec
 }
 
 /// History charts span at most this many days; a record is about 130 KB.

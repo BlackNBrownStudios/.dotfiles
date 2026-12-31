@@ -11,7 +11,8 @@ use std::process::Command;
 
 /// What `fleet-sessions --help` prints.
 const SYNOPSIS: &str = include_str!("usage.txt");
-const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages";
+const VERBS: &str =
+    "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|empty-wakes";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
 
@@ -20,6 +21,10 @@ pub fn main(args: &[String]) -> i32 {
     let words = args.get(1..).unwrap_or(&[]);
     if verb == "store" {
         return cli::run(words);
+    }
+    // The Stop hook exits 0 whatever fails, a conf that does not load too, so it loads its own.
+    if verb == "empty-wakes" {
+        return super::empty_wakes::main();
     }
     // A verb's --help is the usage, before the verb reads its arguments: `escalate --help` died on an
     // unset word in escalate (ar-9604). stages passes it on to fleet-stages.py, which has its own.

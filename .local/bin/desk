@@ -283,9 +283,7 @@ notify() {
 # hides it. `stream`: `run` again whenever it ends, as long as the bar reads it.
 chip() {
     local id="${1:?usage: desk chip <module-id> [run|stream]}" conf
-    # shellcheck source=../lib/waybar-config.sh
-    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/waybar-config.sh"
-    conf="$(waybar_config_json "$(waybar_dir)" | jq -c --arg m "$id" '.[$m] // empty')"
+    conf="$(control-menu config "$(waybar_dir)" | jq -c --arg m "$id" '.[$m] // empty')"
     [[ -n "$conf" ]] || die "no module '$id' in config.base" 2
     case "${2:-}" in
         "") jq -c '{

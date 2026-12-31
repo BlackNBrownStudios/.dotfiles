@@ -67,7 +67,7 @@ system-reminder (`~/.claude/projects/<encoded-cwd>/memory/`) - use that directly
 Read what is already persisted, so the diff in step 3 is accurate:
 
 - **Anchor** - `ANCHOR` (`~/.agent/anchors/{project}.md`): the project front door.
-- **Active plans** - files in `PLAN_DIR` and `CLAUDE_PLAN_DIR` that `plan_open` (`plan-phases.sh`) calls open: not superseded, and a phase still unchecked, or no checklist and no `## Results` yet. Each plan is one file in `~/.agent/plans/_live/`: `~/.claude/plans/` links to that dir and a project entry links to the file, so count a plan once by name.
+- **Active plans** - files in `PLAN_DIR` and `CLAUDE_PLAN_DIR` that `agent-queue store plan-open` calls open: not superseded, and a phase still unchecked, or no checklist and no `## Results` yet. Each plan is one file in `~/.agent/plans/_live/`: `~/.claude/plans/` links to that dir and a project entry links to the file, so count a plan once by name.
 - **Lessons** - `LESSONS` (`~/.agent/lessons/{project}.md`).
 - **Memory** - the project `memory/MEMORY.md` index + `memory/*.md`.
 - **Git / PR state** - `git status --short`, unpushed commits (`git log @{u}.. --oneline`, guard
@@ -133,7 +133,7 @@ read from it to recover anything the summary dropped, close the gaps, then clear
   a blocked compaction can trap a full window). It does NOT copy the transcript anywhere:
   compaction grows the JSONL in place rather than rotating it, so the pre-compaction turns
   are still in that file.
-- **SessionStart re-inject** - `session-preflight.sh` handles `source == compact`: re-injects the
+- **SessionStart re-inject** - `sessions preflight` handles `source == compact`: re-injects the
   anchor + plans + lessons and, if `MARKER` exists, prepends a "context was just compacted; run
   /compact-prep check" banner pointing at the session transcript, then leaves the marker for the
   reconcile run to clear.

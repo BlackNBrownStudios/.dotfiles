@@ -628,7 +628,7 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
         (rows(&a), a.tv.table.view.q.as_str()),
         ((Tab::Tasks, true, true, None), "id:=ar-1")
     );
-    // A row's link (links::Link::tab_args, `tasks id:=<id>`) is Tasks searched to it, on the
+    // A row's link (links::Kind::Row, `projects rows/<id>`) is Tasks searched to it, on the
     // default chip, which lists an open epic it names (hub-core `Row::PIN`).
     a.tv.table.view.state = "epics".into();
     a.go(Tab::Home);
@@ -646,6 +646,12 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
     assert_eq!(
         (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
         ("tree", "tag:=of/ar-2")
+    );
+    // `hub tab 'projects rows/<id>'`, the row's page address, opens the same search.
+    a.handle(Msg::Tab(Tab::Projects, Some("rows/ar-3".into())));
+    assert_eq!(
+        (rows(&a), a.tv.table.view.q.as_str()),
+        ((Tab::Tasks, true, true, None), "id:=ar-3")
     );
     a.handle(Msg::Tab(Tab::Tasks, Some("open".into())));
     assert_eq!(
@@ -776,8 +782,8 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
         "MACHINES (",
         "JOB KINDS (",
         "CI RUNNERS",
-        "CI MACHINES  all",
-        "RUNNERS  3 jobs running",
+        "CI MACHINES (",
+        "+ 3 jobs running",
         "WAITING FOR A RUNNER (",
         "Local Unity: ",
         "PIPELINES",
@@ -1003,7 +1009,12 @@ fn enter_opens_the_jobs_table_and_esc_comes_back() {
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     assert_eq!(a.infra_open, Some(Opened::Jobs));
     let s = screen(&mut a, 120, 20);
-    assert!(top(&s).starts_with("all 1  running 0"), "{s}");
+    // The Jobs section's head and lines lead; its state chips follow them.
+    assert!(
+        s.lines()
+            .any(|l| l.trim_start().starts_with("all 1  running 0")),
+        "{s}"
+    );
     assert!(s.lines().last().unwrap().contains("Esc back"), "{s}");
     // A filter clears first; the next Esc goes back to the summary.
     a.handle(key('f'));

@@ -15,9 +15,9 @@ use hub_core::app_status::AppStatus;
 use hub_core::queue::Item;
 use hub_core::releases::{self, page, App, Releases};
 use hub_core::session_actions::{Runner, System};
-use hub_core::table::{Row, View};
+use hub_core::table::View;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -61,13 +61,6 @@ fn checks_in(cache: &ChecksCache, groups: &[(String, Vec<String>)]) -> Checks {
         .map(|kept| (*kept).clone())
 }
 
-/// `name`'s rows (one of `hub_core::releases::page::TABLES`) under the view its prefix asks for,
-/// paged at `layout::page_rows("releases/<name>")`, and the controls that drew them.
-pub fn table_of<R: Row + Serialize>(rows: &[R], q: &ViewQuery, name: &str) -> Value {
-    let (rows, t) = page::cut(rows, q, name);
-    json!({ "rows": rows, "table": t })
-}
-
 /// A query key, blank when absent.
 fn key(q: &ViewQuery, k: &str) -> String {
     q.get(k).cloned().unwrap_or_default()
@@ -100,12 +93,10 @@ impl From<ViewQuery> for Query {
 }
 
 /// The Apps page under the view (`hub_core::releases::page`), with what the rest of the tab reads
-/// beside it: the build tags the Queue build dialog offers, the reads' errors, the opened app.
+/// beside it: the reads' errors, the opened app.
 #[derive(Serialize)]
 struct Shown<'a> {
     page: Vec<hub_core::view::Section>,
-    /// The newest build tags of each app (`TAGS_PER_APP`), newest app first, each once.
-    tags: Vec<&'a str>,
     errors: &'a [hub_core::display::Shown],
     /// `Releases::needs_look`: the count on the Apps inner tab.
     look: bool,
@@ -121,9 +112,6 @@ struct Shown<'a> {
     app_links: Option<BTreeMap<std::borrow::Cow<'static, str>, String>>,
 }
 
-/// How many of an app's newest releases the Queue build dialog offers as tags.
-const TAGS_PER_APP: usize = 6; // mechanism: the dialog's list length, carried over from releases.js, not an operator choice
-
 fn render(s: &Releases, q: &Query) -> String {
     let now = hub_core::jobs::now();
     let o = page::Opts {
@@ -131,22 +119,11 @@ fn render(s: &Releases, q: &Query) -> String {
         runs: s.release_runs.as_ref(),
         now,
     };
-    let mut tags: Vec<&str> = vec![];
-    for h in s
-        .apps
-        .iter()
-        .flat_map(|a| a.history.iter().take(TAGS_PER_APP))
-    {
-        if !tags.contains(&h.tag.as_str()) {
-            tags.push(&h.tag);
-        }
-    }
     let app = (!q.app.is_empty())
         .then(|| s.apps.iter().find(|a| a.project == q.app))
         .flatten();
     let out = Shown {
         page: page::page(s, &o),
-        tags,
         errors: &s.errors,
         look: s.needs_look(),
         asked: &q.app,
@@ -316,14 +293,10 @@ pub async fn version(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
-/// An app's status page (`hub_core::app_status`) with its incidents as the `incidents` table under
-/// the view the page's `ri` keys ask for, sent once.
+/// An app's status page (`hub_core::app_status`) as `page::status` describes it, its incidents
+/// under the view the page's `ri` keys ask for.
 pub fn app_page(p: &AppStatus, q: &ViewQuery) -> String {
-    crate::infra::with_tables(
-        p,
-        [("incidents", table_of(&p.incidents, q, "incidents"))],
-        |_| {},
-    )
+    json!({ "page": page::status(p, q, hub_core::jobs::now()) }).to_string()
 }
 
 impl crate::infra::Pages<AppStatus> {
@@ -553,7 +526,7 @@ mod tests {
             })
             .to_vec();
         let q = Query::from(view(&[("app", "game"), ("rcq", "channel:prod"), ("q", "")]));
-        let v: Value = serde_json::from_str(&render(&s, &q)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&render(&s, &q)).unwrap();
         assert_eq!(projects(&v).len(), 2, "the Apps table keeps its own view");
         let ch = &v["app"][1]["parts"][0];
         assert_eq!(ch["rows"].as_array().unwrap().len(), 1);
@@ -562,14 +535,13 @@ mod tests {
     }
 
     #[test]
-    fn an_app_status_page_sends_its_incidents_as_a_table_under_ri() {
+    fn an_app_status_page_is_described_with_its_incidents_under_ri() {
         use hub_core::app_status::Incident;
         let inc = |check: &str, from: i64, to: Option<i64>| Incident {
             check_name: check.into(),
             from,
             to,
             fails: 1,
-            text: hub_core::display::Shown::default(),
         };
         let p = AppStatus {
             app: "home".into(),
@@ -585,14 +557,26 @@ mod tests {
             errors: vec![],
             at: 0,
         };
-        let v: Value = serde_json::from_str(&app_page(&p, &view(&[("ris", "ongoing")]))).unwrap();
-        assert!(
-            v.get("incidents").is_none(),
-            "the incidents ride once, in the table"
+        let v: serde_json::Value =
+            serde_json::from_str(&app_page(&p, &view(&[("ris", "ongoing")]))).unwrap();
+        let ids: Vec<&str> = v["page"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["app-status", "app-checks", "incidents"]);
+        let t = &v["page"][2]["parts"][0];
+        assert_eq!(
+            (t["pre"].as_str(), t["id"].as_str()),
+            (Some("ri"), Some("rel-ri"))
         );
-        let t = &v["tables"]["incidents"];
-        assert_eq!(t["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(t["rows"][0]["check"], "home");
-        assert_eq!(v["app"], "home", "the page's own fields stay");
+        assert_eq!(
+            t["rows"].as_array().unwrap().len(),
+            1,
+            "only the ongoing one"
+        );
+        assert_eq!(t["rows"][0]["cells"][0]["v"], "home");
+        assert_eq!(t["rows"][0]["cells"][2]["v"], "ongoing");
     }
 }

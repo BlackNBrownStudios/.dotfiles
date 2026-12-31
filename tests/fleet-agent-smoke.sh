@@ -43,8 +43,17 @@ trap cleanup EXIT
 
 ssh-keygen -q -t ed25519 -N '' -f "$work/key"
 
+# fleet-agent is a fleet front, and a CI checkout builds none: run the one the image under test built from this
+# tree, which the tool check below holds it to carrying (crate_links lists it).
+launcher=$repo/.local/bin/fleet-agent
+if [ ! -x "$launcher" ]; then
+  seed=$(docker create "$image")
+  docker cp -L "$seed:/opt/fleet/home/.dotfiles/.local/src/target/release/fleet-agent" "$work/fleet-agent"
+  docker rm "$seed" >/dev/null
+  launcher=$work/fleet-agent
+fi
 FLEET_AGENT_NAME=$run FLEET_AGENT_KEYS=$work/key.pub FLEET_AGENT_PORT=$port FLEET_AGENT_IMAGE=$image \
-  "$repo/.local/bin/fleet-agent" up
+  "$launcher" up
 # The entrypoint prints this once its sync is done, just before it execs systemd.
 timeout 300 grep -m1 -q 'fleet-agent: starting systemd' < <(docker logs -f "$run" 2>&1) ||
   { docker logs "$run" | tail -40; echo "smoke: the entrypoint never reached systemd" >&2; exit 1; }

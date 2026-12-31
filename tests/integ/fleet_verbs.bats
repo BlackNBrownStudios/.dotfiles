@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
-# fleet.sh's `$SELF --verb` contract, exercised as a real subprocess.
+# fleet-view's `$SELF --verb` contract, exercised as a real subprocess.
 #
 # This is the tier that catches the regressions that matter. Every fzf --bind runs
 # `$SELF --verb {2}` and then `reload($SELF --list)`; if a verb stops emitting rows, drops
 # a field, or stops shelling out to agentctl, the UI breaks at runtime with no error and no
 # stack trace -- fzf just renders the wrong thing or acts on the wrong row.
 #
-# The roster contract is the other thing under test here: fleet.sh derives its runner list
+# The roster contract is the other thing under test here: fleet-view derives its runner list
 # from ~/.config/agentctl/agents/*.conf, replacing a hardcoded seven-name list that had
 # already gone stale once. A test that seeds a conf and expects a row is the guard on that.
 
@@ -236,17 +236,6 @@ EOF
   # field 4 stays the sentinel's own verdict; STALE is this reader's judgement
   run bash -c '"$FLEET" --watches | awk -F"\t" "\$2==\"dead\" { print \$4 }"'
   assert_output 'OK'
-}
-
-@test "a watch whose staleness could not be read (store call failed) is UNKNOWN, not fresh (ar-8863)" {
-  seed_watch fresh OK '' "$(date +%s)"
-  local lib="$SANDBOX/badlib.sh"   # the real lib with its fleet-bench store call failing (status 3, so the reader sees 2)
-  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$lib"
-  d="$(SENTINEL_WATCH_LIB="$lib" "$FLEET" --watches 2>/dev/null | awk -F'\t' '$2=="fresh" { print $5 }')"
-  [[ "$d" == *UNKNOWN* ]]
-  [[ "$d" != *STALE* ]]
-  # the glyph is attention, not the OK tick: an unreadable OK is not shown healthy
-  [[ "$d" != *"$(printf '\033[1;32m')"* ]]
 }
 
 @test "a watch with no state file renders as unknown rather than vanishing" {

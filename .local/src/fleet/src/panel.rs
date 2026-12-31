@@ -38,6 +38,18 @@ pub fn palette() -> Palette {
     }
 }
 
+/// The glyphs every surface shares (panel-palette.sh G_*): needs you, working, healthy, idle.
+pub const G_ATTN: &str = "!";
+pub const G_BUSY: &str = "~";
+pub const G_OK: &str = "\u{2713}";
+pub const G_IDLE: &str = "\u{b7}";
+
+/// This binary as a shell word, for the actions fzf runs back; `panel` when its path is unknown.
+pub fn me(panel: &str) -> String {
+    let p = crate::front::own_exe().map_or_else(|_| panel.to_string(), |p| p.display().to_string());
+    shell_word(&p)
+}
+
 /// fzf's options every panel opens with (panel_fzf_opts, then panel_fzf_table).
 pub const FZF_BASE: [&str; 8] = [
     "--ansi",
@@ -78,7 +90,7 @@ pub fn warn(panel: &str, msg: &str) {
 }
 
 /// The preview scroll keys every panel gets (panel-lib.sh PANEL_SCROLL_BINDS).
-const SCROLL_BINDS: &str = "ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,page-down:preview-page-down,page-up:preview-page-up";
+pub const SCROLL_BINDS: &str = "ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,page-down:preview-page-down,page-up:preview-page-up";
 
 /// Where a panel keeps the layout ctrl-/ last left it in, one word (panel-lib.sh panel_layout_file).
 fn layout_file(panel: &str) -> std::path::PathBuf {

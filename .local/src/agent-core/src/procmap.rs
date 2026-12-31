@@ -10,9 +10,10 @@ use std::process::Command;
 use anyhow::{Context, Result};
 
 /// The process names of the harnesses a pane may run in place of a Claude: Codex, opencode,
-/// which every opencode source (opencode-go, nim, ocfree) runs inside its `srt` sandbox, and agy
-/// (Google's Antigravity CLI).
-pub const HARNESSES: [&str; 3] = ["codex", "opencode", "agy"];
+/// which every opencode source (opencode-go, nim, ocfree) runs inside its `srt` sandbox, agy
+/// (Google's Antigravity CLI) and Gemini. Gemini is a node script whose comm is `node`, so only
+/// `caller::agent_of`, which also reads a runtime's script, sees it by argv.
+pub const HARNESSES: [&str; 4] = ["codex", "opencode", "agy", "gemini"];
 
 /// Child pid to parent pid for every live process, and each one's command name.
 pub struct ProcMap {
@@ -113,14 +114,29 @@ impl ProcMap {
     }
 }
 
-/// This process's effective uid, read as the owner of `/proc/self`.
+extern "C" {
+    fn geteuid() -> u32;
+}
+
+/// This process's effective uid, as `id -u` prints it: geteuid(2), not /proc, so the mac-mini
+/// (no /proc) gets its own uid too.
 pub fn euid() -> u32 {
-    std::fs::metadata("/proc/self").map_or(u32::MAX, |m| std::os::unix::fs::MetadataExt::uid(&m))
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    unsafe { geteuid() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn euid_is_what_id_prints() {
+        let id = Command::new("id").arg("-u").output().expect("id -u");
+        assert_eq!(
+            String::from_utf8_lossy(&id.stdout).trim(),
+            euid().to_string()
+        );
+    }
 
     fn map_from(edges: &[(u32, u32)]) -> ProcMap {
         ProcMap {

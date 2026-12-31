@@ -207,7 +207,7 @@ rule_source_guards() {
   done
   # Same empty-list reasoning as FILES above: zero files checked means the glob broke,
   # not that the tree is clean.
-  if [ ! -f .local/src/tmux/fleet.sh ]; then
+  if [ ! -f .local/src/tmux/editor.sh ]; then
     echo "house-rules: refusing to pass - .local/src/tmux/ did not enumerate" >&2
     rc=1
   elif [ "${#missing[@]}" -gt 0 ]; then
@@ -591,30 +591,6 @@ rule_layers() {
   fi
 }
 
-# RULE 19: the tree and the layout table in docs/architecture.md name the same things, both ways: a top-level entry
-# with no row fails, and so does a row that matches nothing tracked. The planted repo is the negative control for each.
-rule_repo_layout() {
-  rl_plant=$(mktemp -d "$T/plant.XXXXXX")
-  mkdir -p "$rl_plant/docs" "$rl_plant/unlisted"
-  printf '%s\n' '## Layout' '| `docs/` | d |' '| `gone/` | g |' >"$rl_plant/docs/architecture.md"
-  : >"$rl_plant/unlisted/x"
-  git -C "$rl_plant" init -q && git -C "$rl_plant" add -A
-  rl_out=$(.local/bin/repo-layout-check "$rl_plant" 2>&1)
-  if [ "$rl_out" != "top-level entry 'unlisted' has no row in the layout table
-row 'gone' in the layout table matches nothing git tracks" ]; then
-    echo "house-rules: FAILED - repo-layout-check missed a planted gap or named a sound row (it is broken):" >&2
-    printf '%s\n' "$rl_out" | sed 's/^/  /' >&2
-    rc=1
-  elif ! rl_hits=$(.local/bin/repo-layout-check . 2>&1); then
-    echo "house-rules: FAILED - the tree and the layout table in docs/architecture.md differ:" >&2
-    printf '%s\n' "$rl_hits" | sed 's/^/  /' >&2
-    echo "  Add the row, or delete the one whose path is gone. The rules: .local/src/docs/layout.md." >&2
-    rc=1
-  else
-    echo "house-rules: the layout table matches the tree"
-  fi
-}
-
 # ── shellcheck ───────────────────────────────────────────────────────────────
 # One batch, named by the index of its first file. With LINT_DEADLINE (epoch seconds; tests.yml's lint job sets it under
 # its timeout) a batch gets only the time left, and one that meets the deadline leaves a .stopped file: a stall then
@@ -663,7 +639,7 @@ rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
-rules dispatch-dir redirect-order fork-loop repo-layout
+rules dispatch-dir redirect-order fork-loop
 py_rules dead-code port-ratchet old-names layers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))

@@ -641,19 +641,22 @@ impl<'a> Keys<'a> {
         View::new::<R>(self.q, self.s, self.sort, self.dir)
     }
 
-    /// The page of `rows` these keys ask for, `per` a page, with its summary: the cut a board
-    /// holding a second table makes of a list it already has.
+    /// The page of `rows` these keys ask for, `per` a page, with its summary: the rows a described
+    /// table draws and the view it carries.
+    pub fn shown_page<'r, R: Row>(&self, rows: &'r [R], per: usize) -> (Vec<&'r R>, Summary) {
+        self.view::<R>().shown_page(rows, self.page(), per)
+    }
+
+    /// [`Keys::shown_page`] owned: the cut a board holding a second table makes of a list it already has.
     pub fn cut<R: Row + Clone>(&self, rows: &[R], per: usize) -> (Vec<R>, Summary) {
-        let (mut kept, mut table) = self.view::<R>().summary(rows);
-        page(&mut kept, &mut table, self.page(), per);
+        let (kept, table) = self.shown_page(rows, per);
         (kept.into_iter().cloned().collect(), table)
     }
 
-    /// The page of `rows` these keys ask for, `per` a page, as a surface answers it: the rows it
-    /// keeps and the controls that drew them, `{rows, table}`.
+    /// [`Keys::shown_page`] as a surface answers it: the rows it keeps and the controls that drew
+    /// them, `{rows, table}`.
     pub fn page_json<R: Row + Serialize>(&self, rows: &[R], per: usize) -> serde_json::Value {
-        let (mut kept, mut table) = self.view::<R>().summary(rows);
-        page(&mut kept, &mut table, self.page(), per);
+        let (kept, table) = self.shown_page(rows, per);
         serde_json::json!({ "rows": kept, "table": table })
     }
 }
@@ -890,6 +893,18 @@ impl View {
                 Dir::Asc => Dir::Desc,
             };
         }
+    }
+
+    /// Page `pg` of the rows the view keeps, `per` a page, with the controls that drew them.
+    pub fn shown_page<'a, R: Row>(
+        &self,
+        rows: &'a [R],
+        pg: usize,
+        per: usize,
+    ) -> (Vec<&'a R>, Summary) {
+        let (mut kept, mut table) = self.summary(rows);
+        page(&mut kept, &mut table, pg, per);
+        (kept, table)
     }
 
     /// The rows the view keeps and the controls that drew them.

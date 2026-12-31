@@ -12,10 +12,9 @@ use hub_core::run_detail::RunDetail;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, Table};
 use crate::fmt::Palette;
 use crate::jobs::LogPane;
-use crate::pagedraw::Draw;
+use crate::pagedraw::{Draw, Drawn};
 
 #[derive(Default)]
 pub struct BuildsView {
@@ -25,16 +24,6 @@ pub struct BuildsView {
     pub log: Option<LogPane>,
     /// The opened run's detail, read in a worker beside the log, above it in the pane.
     pub detail: Option<DetailPane>,
-}
-
-use crate::releases::level;
-
-/// The runs page drawn for the terminal: the lines over the list (the head, what it could not read,
-/// the class totals, the view's chips and what the cap left out) and the list (its header, then a
-/// line per row).
-pub struct Drawn {
-    pub top: Vec<Line<'static>>,
-    pub list: Vec<Line<'static>>,
 }
 
 impl BuildsView {
@@ -192,79 +181,28 @@ pub fn tests_note(p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-const QUARANTINE_HEADER: [&str; 6] = ["TEST", "REPO", "ROW", "ENDS", "LEFT", "NIGHTLY"];
-
-/// The Quarantine part of Infra's CI Tests section: each repo's line and its nightly, how the
-/// held tests divide by their end, then the first `rows` of them, soonest end first, as agent-web's
-/// Quarantine table lists them.
+/// The Quarantine part of Infra's CI Tests section: hub-core's section (each repo's line and its
+/// nightly, then its tests soonest end first) drawn by `pagedraw`, its table folded to `rows`.
 pub fn quarantine(b: &Builds, p: Palette, w: usize, rows: usize) -> Vec<Line<'static>> {
+    let entries = quarantine::entries(&b.quarantine);
+    let (kept, t) = hub_core::table::View::default().summary(&entries);
+    let Some(s) = hub_core::infra::page::quarantine::section(
+        &b.quarantine,
+        b.quarantine_error.as_ref(),
+        &kept,
+        t,
+    ) else {
+        return vec![];
+    };
     let mut out = vec![];
-    if let Some(e) = &b.quarantine_error {
-        out.push(crate::fit::clip_line(
-            Line::styled(format!("unread: {e}"), p.warn()),
-            w,
-        ));
+    crate::pagedraw::Draw {
+        fold: rows,
+        ..crate::pagedraw::Draw::plain(p, w)
     }
-    if b.quarantine.is_empty() {
-        return out;
-    }
-    out.insert(0, Line::styled("QUARANTINE", p.head()));
-    for l in &b.quarantine {
-        let mut line = vec![Span::styled(l.says(), level(l.level(), p))];
-        if let Some(u) = l.url() {
-            line.push(Span::styled(format!("  {u}"), p.dim()));
-        }
-        out.push(crate::fit::clip_line(Line::from(line), w));
-    }
-    let all = quarantine::entries(&b.quarantine);
-    if all.is_empty() {
-        return out;
-    }
-    let count = |c: &str| all.iter().filter(|e| e.chip() == c).count();
-    out.push(Line::styled(
-        format!(
-            "{} tests: {} ended, {} ending, {} held",
-            all.len(),
-            count("ended"),
-            count("ending"),
-            count("held")
-        ),
-        p.dim(),
-    ));
-    let cells = all
-        .iter()
-        .take(rows)
-        .map(|e| {
-            let nightly = match e.nightly.as_str() {
-                "now passing" => cell(&e.nightly, p.good()),
-                n => cell(n, p.dim()),
-            };
-            vec![
-                e.test.clone().into(),
-                e.repo.clone().into(),
-                e.row_id.clone().into(),
-                e.ends.clone().into(),
-                cell(e.left.text(), level(e.level, p)),
-                nightly,
-            ]
-        })
-        .collect();
-    out.extend(
-        Table {
-            header: QUARANTINE_HEADER.to_vec(),
-            rows: cells,
-            keep: vec![0, 4, 2, 5, 1, 3],
-            right: vec![4],
-            cap: vec![(0, 60)],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-    if all.len() > rows {
-        out.push(Line::styled(
-            format!("  {} more on agent-web, Infra, Tests", all.len() - rows),
-            p.dim(),
-        ));
+    .section(&s, &mut out);
+    // The Tests section ends where this does: no blank line after it.
+    if out.last().is_some_and(|l| l.width() == 0) {
+        out.pop();
     }
     out
 }
@@ -510,20 +448,19 @@ pub mod tests {
             .iter()
             .map(plain)
             .collect();
-        assert_eq!(all[0], "QUARANTINE", "{all:?}");
+        assert_eq!(all[0], "QUARANTINE (3)", "{all:?}");
         assert!(
             all[1].starts_with("play: 3 quarantined over 2 owner rows")
-                && all[1].ends_with("https://github.com/Org/play/actions/runs/7"),
+                && all[1].ends_with("nightly"),
             "{all:?}"
         );
-        assert_eq!(all[2], "3 tests: 1 ended, 0 ending, 2 held", "{all:?}");
-        assert!(all[3].starts_with("TEST"), "{all:?}");
+        assert!(all[2].starts_with("test"), "{all:?}");
         assert!(
-            all[4].contains("A.gone") && all[4].contains("ended") && all[4].contains("failing"),
+            all[3].contains("A.gone") && all[3].contains("ended") && all[3].contains("failing"),
             "the ended test is first: {all:?}"
         );
-        assert!(all[5].contains("B.t1") && all[5].contains("19d"), "{all:?}");
-        assert_eq!(all[6], "  1 more on agent-web, Infra, Tests", "{all:?}");
+        assert!(all[4].contains("B.t1") && all[4].contains("19d"), "{all:?}");
+        assert_eq!(all[5], "  +1 more", "{all:?}");
         assert!(quarantine(&fixture(), p, 140, 2).is_empty());
         let bad = Builds {
             quarantine_error: Some(hub_core::display::Shown::note(
@@ -532,7 +469,7 @@ pub mod tests {
             ..fixture()
         };
         let out: Vec<String> = quarantine(&bad, p, 140, 2).iter().map(plain).collect();
-        assert_eq!(out, ["unread: quarantine.json: expected value"]);
+        assert_eq!(out[1], "quarantine.json: expected value", "{out:?}");
     }
 
     #[test]

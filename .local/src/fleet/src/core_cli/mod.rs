@@ -16,9 +16,10 @@ mod factory;
 mod hosts;
 mod judge;
 mod machine_mode;
+mod merge_proof;
 mod plans;
 mod pr_ci;
-mod project;
+pub(crate) mod project;
 mod prom;
 mod prompt;
 mod proof;
@@ -28,6 +29,7 @@ mod settings;
 pub mod state;
 pub mod telemetry;
 mod wake;
+mod wt;
 
 use std::io::Write;
 
@@ -35,7 +37,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -71,6 +73,7 @@ pub fn run(args: &[String]) -> i32 {
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
+        "merge-proof" => merge_proof::run(rest),
         "plans" => plans::run(rest),
         "pr-ci" => pr_ci::run(rest),
         "project" => project::run(rest),
@@ -84,6 +87,7 @@ pub fn run(args: &[String]) -> i32 {
         "settings" => settings::run(rest),
         "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
+        "wt" => wt::run(rest),
         g => usage(&format!("unknown group '{g}'")),
     };
     let _ = std::io::stdout().flush();
@@ -107,6 +111,9 @@ mod tests {
         assert_eq!(code(&["pr-ci"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "verdict"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "ci", "extra"]), EX_USAGE);
+        assert_eq!(code(&["merge-proof"]), EX_USAGE);
+        assert_eq!(code(&["merge-proof", "ref"]), EX_USAGE);
+        assert_eq!(code(&["merge-proof", "bogus", "."]), EX_USAGE);
         assert_eq!(code(&["prom"]), EX_USAGE);
         assert_eq!(code(&["prom", "q"]), EX_USAGE);
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
@@ -121,6 +128,8 @@ mod tests {
         assert_eq!(code(&["project"]), EX_USAGE);
         assert_eq!(code(&["project", "slug"]), EX_USAGE);
         assert_eq!(code(&["live"]), EX_USAGE);
+        assert_eq!(code(&["wt"]), EX_USAGE);
+        assert_eq!(code(&["wt", "landed"]), EX_USAGE);
         assert_eq!(code(&["live", "ids", "extra"]), EX_USAGE);
         assert_eq!(code(&["state", "rows", "f"]), EX_USAGE);
         assert_eq!(code(&["state", "rows", "f", "x"]), EX_USAGE);

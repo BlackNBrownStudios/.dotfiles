@@ -497,7 +497,8 @@ function tblStamp(table) {
     });
     if (last) last.dataset.last = "";
     tr.style.setProperty("--facts", Math.max(facts, 1));
-    if (tblExpanded.has(tr.textContent)) tr.classList.add("tx");
+    // A card with its detail open under it is open too: the detail need not repeat the card's fields.
+    if (tblExpanded.has(tr.textContent) || tr.nextElementSibling?.classList.contains("wdet")) tr.classList.add("tx");
   }
 }
 

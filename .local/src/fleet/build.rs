@@ -38,7 +38,7 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 2] = ["fleet-bench", "fleet-dispatch"];
+const TOOLS: [&str; 3] = ["fleet-bench", "fleet-dispatch", "fleet-triage"];
 
 /// Embeds each `(variable, name)` of the bash lib `lib` as FLEET_<name>, as the lib sets it with none of them in the
 /// environment, so that file stays their one home. A lib that leaves one empty fails the build.

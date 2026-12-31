@@ -50,14 +50,6 @@ _fh_core() {
     FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_HOST="$FLEET_HOST" agent-core hosts "$@"
 }
 
-# fleet_inventory_repo -> home-config's checkout, from the project map; rc 1 with no word on a
-# machine whose map names none (it has no fleet).
-fleet_inventory_repo() { _fh_core repo; }
-
-# fleet_roster_ref <checkout> -> its default branch's remote-tracking ref, such as forgejo/master, on
-# the remote it lands on, else origin.
-fleet_roster_ref() { _fh_core ref "$1"; }
-
 # fleet_inventory -> where the roster is read from: FLEET_INVENTORY, else
 # "<checkout> <ref>:ansible/inventory.yml".
 fleet_inventory() { _fh_core inventory; }
@@ -65,10 +57,6 @@ fleet_inventory() { _fh_core inventory; }
 # fleet_roster_fetch: fetch that ref alone; rc 1, said on stderr, when it fails, and the roster stays
 # as last fetched.
 fleet_roster_fetch() { _fh_core fetch; }
-
-# fleet_roster_fresh <checkout>: fetch the roster when it is due, one reader at a time under a lock
-# beside the stamp, the others reading what it fetched.
-fleet_roster_fresh() { _fh_core fresh "$1"; }
 
 # fleet_hosts -> one JSON object a line per host of FLEET_HOSTS_GROUP, in file order: {name, dest,
 # port, place, repos, first, harnesses, agent_cpus, local} (each field: hosts.rs `parse`). Nothing
@@ -88,24 +76,6 @@ fleet_cap_hosts() { _fh_core cap; }
 # fleet worker, one a line: a host that runs CI and no agent work.
 fleet_ci_only_hosts() { _fh_core ci-only; }
 
-
-# fleet_tools_host -> the machine that holds the tools lease: nothing for this machine, else the other
-# machine's name; rc 1 when no holder is known. Only a machine `fleet-node tools` passes (rbw, the admin
-# cluster contexts, the mounts) takes that lease, so it is where the cluster login and the vault are;
-# both reads are local, no network. The fleet lease, which runs dispatch, is no witness: razer-laptop
-# holds it first (lease-homes, 2026-12-02) with no rbw and only the fleet-read kubeconfig (ar-7584, ar-7769).
-# fleet-dispatch places a needs:cluster item there (lease_why), agent-queue reads an rbw gate there (rbw_listing).
-fleet_tools_host() { fleet_lease_host tools; }
-
-# fleet_lease_host <lease> -> the machine that holds <lease> (fleet or tools): nothing for this machine, else the
-# other machine's name; rc 1 when no holder is known. Both reads are local, no network.
-fleet_lease_host() {
-  local h
-  fleet-lease held --lease "$1" >/dev/null 2>&1 && return 0
-  # A holder named for this machine is its own lapsed record (`held` refused it): no holder is known.
-  h=$(fleet-lease holder --lease "$1" 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
-  printf '%s' "$h"
-}
 
 # fleet_lease_here [--lease L] -- rc 0 unless another machine holds the lease (`fleet-lease held` exit 1): this
 # machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. For a
@@ -144,7 +114,7 @@ fleet_host_run() { fleet_hosts >/dev/null; _fh_core run "$@"; }
 # fleet_host_panel <name> -> that worker's `agent-panel list --json` rows, each with the worker in
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
 # nothing aimed at the row lands on a local session that shares its name, and `git`, its checkout's
-# facts read on the worker in the same ssh call (origin-repo.sh, for main_checkout, agent-merge-proof.sh, for merge_proof_ref, claude-end.sh, for claude_end, and fleet-worker-panel.sh, sent as text, with this machine's FLEET_GATE_LOGS). The one reader of a
+# facts read on the worker in the same ssh call (origin-repo.sh, for main_checkout, claude-end.sh, for claude_end, and fleet-worker-panel.sh, sent as text, with this machine's FLEET_GATE_LOGS). The one reader of a
 # worker's sessions: fleet-sessions (its pass's remote walk, src/sessions/collect/remote.rs, which runs it as .local/bin/fleet-host-panel
 # and publishes what it read) and the walk of the peers when no snapshot is fresh (fleet_panel_row) go through it.
 # Rc is the call's: 255 the host did not answer, 3 a read with a gap (its rows still print), any
@@ -153,7 +123,7 @@ fleet_host_run() { fleet_hosts >/dev/null; _fh_core run "$@"; }
 _FH_PANEL_SECS=45
 fleet_host_panel() {
   local out rc=0
-  out=$(fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c "$(<"$_fh_lib/origin-repo.sh")"$'\n'"$(<"$_fh_lib/agent-merge-proof.sh")"$'\n'"$(<"$_fh_lib/claude-end.sh")"$'\n'"$(<"$_fh_lib/fleet-worker-panel.sh")"$'\n'"${FLEET_GATE_LOGS:+$(printf 'FLEET_GATE_LOGS=%q' "$FLEET_GATE_LOGS")}"$'\nwp_main' fleet-worker-panel 2>/dev/null) || rc=$?
+  out=$(fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c "$(<"$_fh_lib/origin-repo.sh")"$'\n'"$(<"$_fh_lib/claude-end.sh")"$'\n'"$(<"$_fh_lib/fleet-worker-panel.sh")"$'\n'"${FLEET_GATE_LOGS:+$(printf 'FLEET_GATE_LOGS=%q' "$FLEET_GATE_LOGS")}"$'\nwp_main' fleet-worker-panel 2>/dev/null) || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
   jq -c --arg h "$1" 'select(type == "object") | . + {host: $h, target: ($h + "@" + (.target // ""))}' <<<"$out" 2>/dev/null
   return "$rc"

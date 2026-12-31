@@ -45,7 +45,8 @@ impl Cache {
             off(move || {
                 let now = chrono::Utc::now().timestamp();
                 let n = hub_core::briefing::since_last_night(now, state, queue, home);
-                serde_json::to_string(&n).map_err(|e| e.to_string())
+                serde_json::to_string(&hub_core::briefing::NightPage::from(n))
+                    .map_err(|e| e.to_string())
             })
             .await
             .and_then(|r| r)

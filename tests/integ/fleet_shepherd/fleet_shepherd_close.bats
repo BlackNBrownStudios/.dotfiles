@@ -143,12 +143,12 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   [ ! -s "$HOME/ssh.calls" ]
 }
 
-@test "a fleet worker's window is closed by its own wind-down.sh over ssh, and an ssh failure retries instead of failing the close (ar-3924)" {
+@test "a fleet worker's window is closed by its own wind-down over ssh, and an ssh failure retries instead of failing the close (ar-3924)" {
   worker_ssh
-  # The worker's stowed wind-down.sh, at its path under the worker's HOME (this HOME here).
-  mkdir -p "$HOME/.local/src/tmux"
-  printf '#!/usr/bin/env bash\necho "worker $*" >> "$HOME/wind-down.calls"\n' > "$HOME/.local/src/tmux/wind-down.sh"
-  chmod +x "$HOME/.local/src/tmux/wind-down.sh"
+  # The worker's stowed wind-down, at its path under the worker's HOME (this HOME here).
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/usr/bin/env bash\necho "worker $*" >> "$HOME/wind-down.calls"\n' > "$HOME/.local/bin/wind-down"
+  chmod +x "$HOME/.local/bin/wind-down"
   nudged_ago 3 7
   doc "[$(crow 7 DONE now '{"target":"razer@lab/7:1","host":"razer","nudged":true,"close_sent":true,"idle_min":2000}')]"
   STUB_SSH_FAIL=wind-down STUB_PANE="$IDLE" "$SH" check >/dev/null || true
@@ -604,11 +604,11 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   assert_output 'close --server lab --pane %2 --sid 2'
 }
 
-@test "takeover reaches a fleet worker's STALLED row over ssh, closing it with the worker's wind-down.sh, and an ssh failure neither closes nor pages (ar-4973)" {
+@test "takeover reaches a fleet worker's STALLED row over ssh, closing it with the worker's wind-down, and an ssh failure neither closes nor pages (ar-4973)" {
   worker_ssh
-  mkdir -p "$HOME/.local/src/tmux"
-  printf '#!/usr/bin/env bash\necho "worker $*" >> "$HOME/wind-down.calls"\n' > "$HOME/.local/src/tmux/wind-down.sh"
-  chmod +x "$HOME/.local/src/tmux/wind-down.sh"
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/usr/bin/env bash\necho "worker $*" >> "$HOME/wind-down.calls"\n' > "$HOME/.local/bin/wind-down"
+  chmod +x "$HOME/.local/bin/wind-down"
   takeover_checkout "$HOME/wt"; nudge_ago 120 7
   doc "[$(trow 7 '{"target":"razer@lab/7:1","host":"razer"}')]"
   # The worker does not answer, at the checkout read and then at the close: nothing closed, nothing paged, no try counted.
@@ -617,7 +617,7 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   [ -z "$(closes)" ]
   run grep -q 'not taken over' "$HOME/pages"; assert_failure
   run grep -c '^close' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
-  # It answers: its checkout is read there and its own wind-down.sh closes the window.
+  # It answers: its checkout is read there and its own wind-down closes the window.
   : > "$HOME/ssh.calls"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   run closes

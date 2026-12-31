@@ -70,7 +70,7 @@ fn missing(c: &Ctx) {
         &deploy.to_string_lossy(),
         &["--apply", "--missing"],
     ));
-    let n = count(&out, &["  linked "]);
+    let n = count(&out, &["  linked ", "  relinked "]);
     let m = count(&out, &["  pruned "]);
     if rc != 0 {
         c.report("dotfiles-deploy --apply --missing", rc, &out);

@@ -52,6 +52,6 @@ ask() {
 }
 
 @test "settings.json runs it on a Bash prompt and on no other, fail-open" {
-  run jq -c '[.hooks.PermissionRequest[] | [.matcher, .hooks[].command]]' "$ROOT/.claude/settings.json"
+  run jq -c '[.hooks.PermissionRequest[] | [.matcher, .hooks[].command]]' "$ROOT/.claude/fleet/settings.json"
   assert_output '[["Bash","python3 ~/.claude/hooks/bash-prompt-guard.py || true"]]'
 }

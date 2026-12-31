@@ -19,7 +19,9 @@ const settingsPage = (error) => ({
   groups: [], projects: { error: null, rows: [] },
 });
 const live = (error) => ({
-  holds: { error, hours: [1, 4], rows: [], held: [], on_flow: [], table },
+  holds: { error, hours: [1, 4], held: [], on_flow: [] },
+  // settings_view::switches: an unread holds store is its section's one line.
+  page: [{ id: "settings-holds", head: { name: { role: "title", text: "Holds" }, tone: "bad" }, parts: [{ kind: "line", runs: [{ text: { role: "note", text: `Holds: ${error}` }, tone: "bad" }] }] }],
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }] },
 });
 

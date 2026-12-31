@@ -20,8 +20,8 @@
 // cdir, cpg), each row with the board verbs the pipeline's backlog names (Start, Sooner, Later,
 // Priority, Drop). Its rows are read only while that panel is picked (dashboards rule 10). The
 // inbox's panel is the waiting lines with their triage (triage.js, /api/tasks/inbox), the intake
-// link's is its gates and hours (flow-intake.js), and the dispatch link's its controls
-// (flow-dispatch.js), each read the same way.
+// link's is its gates and hours (intake.js), and the dispatch link's its controls
+// (dispatch.js), each read the same way.
 
 const Q_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The line's snapshot is written every 10 minutes; a minute is plenty.
