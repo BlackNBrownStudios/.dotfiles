@@ -379,3 +379,18 @@ SH
   assert_equal "$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['partial'])" "$output")" "False"
   [ ! -f "$CACHE/junit-101-1.json" ]
 }
+
+@test "negative control: two red shards of the tier in one attempt cannot say whose failure it is, so neither takes the case; the derived gate never does (ar-13014)" {
+  printf '%s\n' "$BROKEN_CASE" > "$CACHE/junit-101-1.json"
+  jq -c 'if .run_id == 101 then .jobs += [(.jobs[0] | .id = 1013 | .name = "PlayMode 2")] else . end' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
+  assert_equal "$(field "[r['case'] for r in d['records'] if r['run'] == 101]")" "[None, None, None]"
+}
+
+@test "negative control: a hub-cases failed reply that is not JSON is a failed read, not a traceback (ar-13014)" {
+  printf '#!/bin/sh\necho "warning: old build"\n' > "$HUB_CASES"
+  gh_script 'echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  [ ! -f "$CACHE/junit-101-1.json" ]
+  [[ "$stderr" == *"not JSON: warning: old build"* ]]
+}

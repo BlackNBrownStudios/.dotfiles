@@ -16,7 +16,7 @@ those say nothing but an exit code, its `--log-failed` output. Each failed job g
 - a signature: workflow file / job / failed step :: the line that says what broke, with numbers,
   SHAs and workspace paths normalized so the same failure on two branches groups as one. For a test
   or check red whose attempt's junit holds a failed case of the job's tier (the artifact's tier is a
-  word of the job name), the line is that case's name and what its message says failed, and its
+  word of the job name) and which is that tier's one red root job in the attempt, the line is that case's name and what its message says failed, and its
   message and stack are the errors (`case` names it); else the line is the annotations' or the log's. The file,
   not the run's name: a workflow with a `run-name` names each run by its inputs (unity-core-playground's
   "Tests (affected)", "Tests (all)"), so the name would split one failure into one signature per input;
@@ -293,6 +293,11 @@ class Source:
             if got.returncode != 0:
                 print(f"hub-cases failed {rid} {attempt}: {' '.join((got.stderr or '').split())[:200]}", file=sys.stderr)
                 raise Unserved()
+            try:
+                json.loads(got.stdout)  # a reply that is not JSON is a failed read, never a traceback
+            except ValueError:
+                print(f"hub-cases failed {rid} {attempt}: not JSON: {' '.join(got.stdout.split())[:200]}", file=sys.stderr)
+                raise Unserved()
             return got.stdout
         try:
             got = self.cached(f"junit-{rid}-{attempt}.json", fetch) or []
@@ -342,15 +347,29 @@ def read_log(text):
     return (errors[0] if errors else (out[-1] if out else "")), errors[:5], code
 
 
-def job_case(cases, job):
+def job_case(cases, job, jobs):
     """The first failed case of the job's tier: an artifact's tier (`junit-unit-0` is unit) is a
-    word of the name of the job that uploaded it ("fast tier (unit 1/2)", "PlayMode 1"), so a run's
-    shards of other tiers never lend their failure to this job."""
-    words = set(re.findall(r"[a-z0-9]+", job["name"].lower()))
-    return next((c for c in cases if c.get("tier", "").lower() in words), None)
+    word of the name of the job that uploaded it ("fast tier (unit 1/2)", "PlayMode 1"). Only when
+    the job is the one red root job of that tier in the attempt: two red shards of a tier cannot say
+    which uploaded which failure, and a job that started after another red job ended (a gate, read
+    as derived) uploaded none, so both keep their annotations and log."""
+    def words(j):
+        return set(re.findall(r"[a-z0-9]+", j["name"].lower()))
+
+    red = [j for j in jobs if j.get("conclusion") in ("failure", "timed_out")]
+
+    def downstream(j):
+        start = parse_time(j.get("started_at"))
+        return any(o is not j and o.get("completed_at") and start and parse_time(o["completed_at"]) <= start for o in red)
+    roots = [j for j in red if not downstream(j)]
+    if job not in roots:
+        return None
+    mine = words(job)
+    return next((c for c in cases if c.get("tier", "").lower() in mine
+                 and sum(c["tier"].lower() in words(j) for j in roots) == 1), None)
 
 
-def record(src, run, attempt, job):
+def record(src, run, attempt, job, jobs):
     failed = [s["name"] for s in job.get("steps") or [] if s.get("conclusion") in ("failure", "timed_out")]
     notes = [a.get("message", "") for a in src.annotations(job) if a.get("annotation_level") == "failure"]
     said = [n for n in notes if not GENERIC.match(n.strip())]
@@ -372,13 +391,14 @@ def record(src, run, attempt, job):
     specific = bool(said or errors)
     # A test or check red whose junit names a failed case is that case: its name is the line and its
     # message and stack the errors. Infra and timeout keep their line; the bucket is read as before.
-    case = job_case(src.junit(run, attempt), job) if bucket is None else None
+    case = job_case(src.junit(run, attempt), job, jobs) if bucket is None else None
     if case:
         name = case.get("fullname") or f"{case['suite']}: {case['name']}"
         text = [l.strip() for l in case.get("message", "").splitlines() if l.strip()]
         # bats leads with "(in test file x.bats, line N)"; the line after it is what failed
         said_line = next((l for l in text if not l.startswith("(in test file")), "")
         line, errors = (f"{name}: {said_line}" if said_line else name), text[:5]
+        specific = True  # the case says what broke, so it is never read as derived
     step = failed[0] if failed else "(no failed step)"
     return {
         "run": run["databaseId"], "attempt": attempt, "url": job.get("html_url") or run.get("url"),
@@ -434,7 +454,7 @@ def collect(src, runs, pending):
                 if job.get("conclusion") == "success":
                     greens.add(key)
                 elif is_red and job.get("conclusion") in ("failure", "timed_out"):
-                    records.append(record(src, run, attempt, job))
+                    records.append(record(src, run, attempt, job, jobs))
     finish_buckets(records, pending)
     for r in records:
         r["green_sha"] = (r["workflow_key"], r["sha"], r["job"]) in greens
