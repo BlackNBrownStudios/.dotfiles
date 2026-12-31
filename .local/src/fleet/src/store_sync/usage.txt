@@ -10,7 +10,7 @@ store-sync - keep this machine's clone of a store and the shared remote one in s
       the fleet crate's store_sync (.local/src/fleet/src/store_sync)
   store-sync --store notes follow-renumbered <merge>...  point each queue item on a row the merge renumbered at its new id (a sync does it)
 
-Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue, agent-ask and agent-hold run
+Two stores ride this one engine. agent (the default) is the agent store: agent-queue, agent-ask and agent-hold run
 `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
 file the merge also changes, and pushes at once. A plain sync (fleet-dispatch's pushes, fresh) commits
 every path but the bulk ones (agent.attributes, `store-sync=bulk`: the growing logs and per-minute
