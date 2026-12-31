@@ -261,7 +261,6 @@ pub struct IdFeed<R> {
     pub today: String,
     #[serde(default = "Vec::new")]
     pub rows: Vec<R>,
->>>>>>> origin/main
 }
 
 /// Rows of a real `notes board --json` (an open agent row, a closed one, a Focus row; names and paths replaced), every key the
