@@ -425,9 +425,7 @@ fn usage(bad: bool) -> i32 {
         return if bad { 2 } else { 0 };
     };
     let flag = if bad { "" } else { "--help" };
-    let rc = std::process::Command::new(entry)
-        .arg(flag)
-        .status()
+    let rc = crate::status(std::process::Command::new(entry).arg(flag))
         .ok()
         .and_then(|s| s.code());
     if bad {

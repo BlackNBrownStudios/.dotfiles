@@ -37,10 +37,6 @@ const MUTE: Opt = Opt {
     env: &[],
 };
 
-pub(super) fn words(c: &Call) -> Vec<&str> {
-    c.words.iter().map(String::as_str).collect()
-}
-
 // --- the store ops the fill and the promote run, over the frame the bash built -------------------------------------
 
 /// One `fleet-dispatch store <op>` over `stdin`: its answer, its status and, on a refusal, the last line it said.
