@@ -231,8 +231,9 @@ pub fn close_locked(ctx: &Ctx) -> i32 {
 /// `run` or `check`, one at a time. Two runs (the timer and a hand run) would each read the same
 /// .pass and start a pass, and a check beside a run rewrites the samples' ledgers under it and can
 /// park or page twice. The lock file is opened close-on-exec, so nothing the run starts (a tmux
-/// server, a page sent in the background) holds it past the run. A run that loses starts nothing;
-/// a check waits CHECK_WAIT for it, since its caller wants the due lines, then exits 75. A run that
+/// server, a page sent in the background) holds it past the run. A run or a check waits CHECK_WAIT for it (a `close` holds it for the seconds it
+/// types closes, and a run dropped for that would leave 15 minutes with no pass), then a check exits
+/// 75 and a run starts nothing. A run that
 /// hangs holding it shows as `stuck` (no pass started in stats.rs STUCK_MIN).
 pub fn run_locked(ctx: &Ctx, run: bool) -> i32 {
     let table = match routes::require(ctx) {
@@ -251,7 +252,6 @@ pub fn run_locked(ctx: &Ctx, run: bool) -> i32 {
         Err(TryLockError::Error(e)) => {
             return ledger::die(&format!("cannot lock {}: {e}", path.display()))
         }
-        Err(TryLockError::WouldBlock) if run => None,
         Err(TryLockError::WouldBlock) => {
             let wait = ctx.check_wait.max(0) as u64;
             match flock_within(f, Mode::Exclusive, wait) {
