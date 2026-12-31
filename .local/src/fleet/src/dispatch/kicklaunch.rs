@@ -32,6 +32,7 @@ use std::fs::File;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 /// DISPATCH_LAUNCH_TRUST_S: how old the last launch on a host may be and still let a pass's first wave take its
@@ -286,6 +287,8 @@ struct Wave {
     served: Option<String>,
     serve: bool,
     stop: bool,
+    /// The push before the round's launches while it runs (push_wait).
+    push: Option<JoinHandle<()>>,
 }
 
 impl Wave {
@@ -323,7 +326,8 @@ fn live_picks(r: &Round) -> impl Iterator<Item = (usize, &RoundPick)> {
 /// again, and a stop gives the picks not launched back (their units) and drops them. rc 1 when
 /// DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between. The store syncs of its worker
 /// starts are the round's, one push each side of the launches (round_push) and one pull a worker after
-/// (round_pull): a sync a start cost about 7 s each, one after another (ar-8363, ar-9668).
+/// (round_pull): a sync a start cost about 7 s each, one after another (ar-8363, ar-9668). The push before runs
+/// beside the local launches, which go first; a worker pick waits on it (push_wait, ar-12689).
 fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
     let dir = match round_dir(pass, "round") {
         Ok(d) => d,
@@ -345,33 +349,53 @@ fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
         served: None,
         serve: true,
         stop: false,
+        push: None,
     };
     let rc = waves(pass, &mut w);
+    push_wait(&mut w.push);
     let _ = std::fs::remove_dir_all(&w.dir);
     rc
 }
 
-fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
+/// The round's live picks, the local ones first: a worker pick waits on the push (push_wait).
+fn local_first(r: &Round) -> Vec<usize> {
+    let (mut todo, workers): (Vec<usize>, Vec<usize>) = live_picks(r)
+        .map(|(i, _)| i)
+        .partition(|&i| r.picks[i].host.is_empty());
+    todo.extend(workers);
+    todo
+}
+
+/// The store push that carries the round's worker picks, started beside its launches; none for a dry run or a
+/// round with no worker pick.
+fn push_beside(pass: &Pass) -> Option<JoinHandle<()>> {
     let pre: Vec<String> = live_picks(&pass.round)
         .filter(|(_, p)| !p.host.is_empty())
         .map(|(_, p)| p.slug.clone())
         .collect();
-    if !pass.dry && !pre.is_empty() {
+    if pass.dry || pre.is_empty() {
+        return None;
+    }
+    Some(std::thread::spawn(move || {
         round_push(
             "before their panes",
             &pre.join(" "),
             "each session reads its item once a sync carries it",
         );
-    }
+    }))
+}
+
+fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
+    w.push = push_beside(pass);
     w.mark("push_before");
     let fail_run = fail_run();
-    let mut todo: Vec<usize> = live_picks(&pass.round).map(|(i, _)| i).collect();
+    let mut todo = local_first(&pass.round);
     let mut post: Vec<String> = Vec::new();
     while !todo.is_empty() {
         let untrusted = pass.run.started == 0 && !launch_trusted(pass);
         let wave = wave_size(todo.len(), untrusted, pass.round.fails, fail_run);
         let now: Vec<usize> = todo.drain(..wave).collect();
-        let mut running = launch_wave(pass, &w.dir, &now)?;
+        let mut running = launch_wave(pass, &w.dir, &now, &mut w.push)?;
         round_wait(pass, w, &mut running, &todo)?;
         w.done.extend(running.into_iter().map(|l| (l.i, l)));
         w.mark("launches");
@@ -394,6 +418,7 @@ fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
         }
     }
     give_back(pass, &todo);
+    push_wait(&mut w.push);
     if !w.pull.is_empty() {
         round_push(
             "after their starts",
@@ -473,7 +498,12 @@ fn replay(dir: &Path, i: usize) {
 
 /// Start the launches of one wave, the machine table read once for all of them, as each was forked from the
 /// same pass state.
-fn launch_wave(pass: &mut Pass, dir: &Path, wave: &[usize]) -> Result<Vec<Launch>, String> {
+fn launch_wave(
+    pass: &mut Pass,
+    dir: &Path,
+    wave: &[usize],
+    push: &mut Option<JoinHandle<()>>,
+) -> Result<Vec<Launch>, String> {
     fleet_base::signals::stop_if_caught(); // a step edge for a TERM (passentry.rs guarded): no wave launches after one
     let (table, env) = place_input(pass);
     let input = dir.join("place");
@@ -482,7 +512,12 @@ fn launch_wave(pass: &mut Pass, dir: &Path, wave: &[usize]) -> Result<Vec<Launch
     let today = walk_env(pass)?;
     Ok(wave
         .iter()
-        .map(|&i| start_item_launch(pass, i, dir, &input, &env, &today))
+        .map(|&i| {
+            if !pass.round.picks[i].host.is_empty() {
+                push_wait(push); // its worker reads the item from the store the push carries it to
+            }
+            start_item_launch(pass, i, dir, &input, &env, &today)
+        })
         .collect())
 }
 
@@ -951,6 +986,13 @@ fn round_push(when: &str, slugs: &str, then: &str) {
         format!("start: store push for {slugs} {when} did not confirm (exit or timeout) in {s}s, so origin may not hold them yet; {then}")
     };
     say(sys::TOOL, &line);
+}
+
+/// Wait for the round's push before its launches (waves), once.
+fn push_wait(push: &mut Option<JoinHandle<()>>) {
+    if let Some(running) = push.take() {
+        let _ = running.join();
+    }
 }
 
 /// lib/queue.sh:483 `round_pull` -- each worker a round's starts went to pulls its store once for all of them,
