@@ -25,11 +25,13 @@ use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::vocab::{Level, HUMAN, NOT_YET};
 
+pub mod page;
+
 /// Where the doc a surface links in the tab's head lives.
 pub const DOC: &str = "~/.local/src/docs/stages.md";
 
 /// The doc as a page names it: its file name, since a local path means nothing in a browser.
-pub fn doc_name() -> &'static str {
+pub(crate) fn doc_name() -> &'static str {
     DOC.rsplit('/').next().unwrap_or(DOC)
 }
 

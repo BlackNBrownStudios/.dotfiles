@@ -1,11 +1,10 @@
-//! Coverage, under Projects' Ladder, and a project page's department tabs, both drawn from one
-//! `hub_core::departments` read with the same rows and words as agent-web's. Coverage: the head
-//! (`Coverage::head`), why a store was not read, then one row per typed project with each department's
-//! cell toned by its level, and the legend; once the Ladder's `t` gives it the keys, the shared
-//! table keys work, Enter opens the product's page, `t` hands the keys back to Projects by stage,
-//! Esc clears the view and then goes back to the list. A department tab: what
-//! needs the human (worst first), Marketing's outbound items, Legal's checklist, the numbers and
-//! the pipelines feeding it.
+//! Coverage's keys under Projects' Ladder, and a project page's department tabs, both from one
+//! `hub_core::departments` read. Coverage itself is drawn by `laddertab::page` from
+//! `hub_core::departments::page::coverage_page`, the page agent-web draws; here, once the Ladder's
+//! `t` gives it the keys, the shared table keys work, Enter opens the product's page, `t` hands the
+//! keys back to Projects by stage, Esc clears the view and then goes back to the list. A department
+//! tab: what needs the human (worst first), Marketing's outbound items, Legal's checklist, the
+//! numbers and the pipelines feeding it.
 //! This file reads nothing.
 
 use hub_core::departments::{Cell as DCell, Coverage, Dept, Product};
@@ -15,28 +14,12 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::datatable::{DataTable, Took};
-use crate::fit::{cell, clip_line, Cell, Table};
+use crate::datatable::Took;
+use crate::fit::{cell, clip_line, Table};
 use crate::fmt::{dash, Palette};
-use crate::laddertab::{count, head, section, tone};
+use crate::laddertab::tone;
 use crate::projtab::{sec_head, wrapped, ProjView};
 use crate::tasktab::TaskView;
-
-/// `Product::COLUMNS`, upper-cased: the lead, type and stage, then one per stages.md department.
-const HEADER: [&str; 12] = [
-    "PROJECT",
-    "TYPE",
-    "STAGE",
-    "PRODUCT",
-    "ENGINEERING",
-    "OPS",
-    "DESIGN",
-    "ANALYTICS",
-    "MARKETING",
-    "LEGAL",
-    "SUPPORT",
-    "MONEY",
-];
 
 impl ProjView {
     /// Coverage's keys on the Ladder: the shared table keys and moves, Enter opens the product's
@@ -78,82 +61,6 @@ fn cell_style(c: DCell, p: Palette) -> Style {
         DCell::Off => p.dim(),
         c => crate::releases::level(c.level(), p),
     }
-}
-
-fn row(r: &Product, p: Palette) -> Vec<Cell> {
-    let mut out: Vec<Cell> = vec![
-        r.project.clone().into(),
-        dash(&r.kind).into(),
-        dash(&r.stage).into(),
-    ];
-    for id in &Product::COLUMNS[3..] {
-        out.push(match r.dept(id) {
-            Some(d) => cell(d.cell.word(), cell_style(d.cell, p)),
-            None => cell("off", p.dim()),
-        });
-    }
-    out
-}
-
-/// Coverage: its head, what could not be read, the grid, the legend; and the selected line.
-pub fn page(
-    c: Option<&Coverage>,
-    pv: &ProjView,
-    p: Palette,
-    w: usize,
-) -> (Vec<Line<'static>>, Option<usize>) {
-    let Some(c) = c else {
-        return (
-            vec![head("Coverage", "  reading the department stores", p, w)],
-            None,
-        );
-    };
-    let shown = pv.cv.view.apply(&c.products);
-    let mut out = vec![head(
-        "Coverage",
-        &format!(
-            "  {} products  {}  Enter opens its page",
-            count(shown.len(), c.products.len()),
-            c.head()
-        ),
-        p,
-        w,
-    )];
-    if c.red > 0 {
-        out[0].spans[0].style = p.bad();
-    }
-    for s in &c.says {
-        out.extend(wrapped("", s.full(), p.warn(), p, w));
-    }
-    let rows: Vec<Vec<Cell>> = shown.iter().map(|r| row(r, p)).collect();
-    let none = if c.products.is_empty() {
-        "No typed project (a game, app or infra in project-map) is on the lab."
-    } else {
-        "No project matches."
-    };
-    let t = Table {
-        header: HEADER.to_vec(),
-        keep: vec![0, 9, 11, 2, 4, 5, 7, 8, 10, 3, 6, 1],
-        cap: vec![(0, 20)],
-        mark: pv.cv.mark::<Product>(),
-        ..Default::default()
-    };
-    let mut at = None;
-    section(
-        &mut out,
-        &mut at,
-        &pv.cv,
-        pv.cv.status(&c.products, p),
-        rows,
-        t,
-        none,
-        pv.cfocus,
-        p,
-        w,
-    );
-    out.extend(DataTable::legend::<Product>(p, w));
-    out.push(Line::raw(""));
-    (out, at)
 }
 
 /// One department tab of the product `key`: its head and question, NEEDS YOU, Marketing's
@@ -545,66 +452,6 @@ pub(crate) mod tests {
 
     fn text(l: &[Line]) -> Vec<String> {
         l.iter().map(crate::fit::plain).collect()
-    }
-
-    #[test]
-    fn coverage_says_its_head_then_one_row_a_product_and_the_legend_at_80_columns() {
-        let p = Palette::default();
-        let c = coverage();
-        // NEGATIVE CONTROL: without the Ladder's `t` the table marks no line.
-        assert_eq!(page(Some(&c), &ProjView::default(), p, 80).1, None);
-        let keys = ProjView {
-            cfocus: true,
-            ..Default::default()
-        };
-        let (l, at) = page(Some(&c), &keys, p, 80);
-        let t = text(&l);
-        assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");
-        assert!(
-            t[0].starts_with("Coverage  2 products  1 red cell  |  1 amber cell  |  7 off cells"),
-            "{t:#?}"
-        );
-        assert_eq!(l[0].spans[0].style, p.bad(), "a red cell reddens the head");
-        assert_eq!(t[1], "Not read: kb_project_number: no VictoriaMetrics");
-        let header = t.iter().find(|s| s.starts_with("PROJECT")).expect("header");
-        for h in [
-            "STAGE",
-            "ANALYTICS",
-            "MARKETING",
-            "LEGAL",
-            "SUPPORT",
-            "MONEY",
-        ] {
-            assert!(header.contains(h), "{h} fits at 80: {header}");
-        }
-        let at = at.expect("the table has the keys");
-        assert!(t[at].starts_with("garden"), "{}", t[at]);
-        assert!(
-            t[at].contains("red") && t[at].contains("amber"),
-            "{}",
-            t[at]
-        );
-        let red = l
-            .iter()
-            .flat_map(|l| &l.spans)
-            .find(|s| s.content.trim() == "red")
-            .expect("a red cell");
-        assert_eq!(red.style, p.bad());
-        assert!(t.iter().any(|s| s.starts_with("demo")));
-        assert!(
-            t.iter().any(|s| s.starts_with("ok: ")),
-            "the legend: {t:#?}"
-        );
-        // Before its read it says so; NEGATIVE CONTROL: nothing red, a plain head.
-        let (l, at) = page(None, &ProjView::default(), p, 80);
-        assert_eq!(text(&l), ["Coverage  reading the department stores"]);
-        assert_eq!(at, None);
-        let calm = Coverage {
-            red: 0,
-            ..coverage()
-        };
-        let (l, _) = page(Some(&calm), &ProjView::default(), p, 80);
-        assert_eq!(l[0].spans[0].style, p.head());
     }
 
     #[test]

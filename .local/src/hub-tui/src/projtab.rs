@@ -1229,15 +1229,7 @@ pub fn page(
     let (mut body, at) = if pv.sfocus {
         (sprints(pr, feed, p, w), None)
     } else if pv.lfocus {
-        let (mut l, lat) = crate::laddertab::page(ladder, pv, p, w);
-        let (mut c, cat) = crate::coveragetab::page(cov, pv, p, w);
-        let at = if pv.cfocus {
-            cat.map(|a| a + l.len())
-        } else {
-            lat
-        };
-        l.append(&mut c);
-        (l, at)
+        crate::laddertab::page(ladder, cov, pv, p, w)
     } else if pv.dfocus {
         let dl = dl.map(|r| r.as_ref().map_err(String::as_str));
         let hint = "  Enter opens the epic's project, Esc back";

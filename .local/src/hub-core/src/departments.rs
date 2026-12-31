@@ -1261,5 +1261,7 @@ fn yaml_scalar(text: &str, key: &str) -> Option<String> {
     })
 }
 
+pub mod page;
+
 #[cfg(test)]
 mod tests;
