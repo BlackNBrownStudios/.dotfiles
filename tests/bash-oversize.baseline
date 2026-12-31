@@ -70,7 +70,6 @@
 .local/src/fleet-dispatch/lib/restore.sh
 .local/src/fleet-dispatch/lib/row-facts.sh
 .local/src/fleet-dispatch/lib/settle.sh
-.local/src/fleet-triage/lib/spent-asks.sh
 .local/src/fleet-triage/lib/triage.sh
 .local/src/project-map/lib/scaffold.sh
 .local/src/release-state/release-state

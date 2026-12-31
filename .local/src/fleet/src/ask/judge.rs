@@ -174,8 +174,8 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
-        sys::shared(
-            "lib/mem0.sh",
+        sys::mem0(
+            None,
             &["search", "-n", "3", "--", &q],
             &Opt {
                 env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],
@@ -642,9 +642,9 @@ fn guard_hold(
         .or_else(|| stale_wait(ask, given, met, reason).map(|h| ("grounded", h)))
 }
 
-/// The line fleet-triage's spent ask puts before the watch's own output (`triage_watch_now`).
+/// The line fleet-triage's spent ask puts before the watch's own output (asks.rs `watch_now`).
 const WATCH_NOW: &str = "What the watch says now:";
-/// What `triage_watch_now` prints for a red whose watch has no output to quote.
+/// What asks.rs `watch_now` prints for a red whose watch has no output to quote.
 const NO_OUTPUT: &str = "(no watch output)";
 
 /// A `wait` on a triage red rests on the watch's output now, never on the owner's note of a past
