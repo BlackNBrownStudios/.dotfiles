@@ -316,10 +316,10 @@ load 'common'
 @test "a start of a queue item whose start lock another start holds is refused and leaves it queued" {
   two_items
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
-  DISPATCH_START_LOCK_WAIT=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  DISPATCH_START_LOCK_WAIT=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   exec 7>&-
   assert_failure
-  assert_output --partial 'another start of fix-app held its lock for 0s; fix-app stays queued'
+  assert_output --partial 'another start of fix-app held its lock for 1s; fix-app stays queued'
   [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
   assert_not_called 'wt new'
 }

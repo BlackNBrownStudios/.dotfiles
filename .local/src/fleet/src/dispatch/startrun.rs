@@ -909,7 +909,7 @@ mod tests {
         let s = Scratch::new("start-lock-wait");
         let held = lock_in(&s.0, "fix-app", 5).expect("a free lock is taken");
         assert!(
-            lock_in(&s.0, "fix-app", 0).is_none(),
+            lock_in(&s.0, "fix-app", 1).is_none(),
             "the same item is refused once the wait is out"
         );
         assert!(
