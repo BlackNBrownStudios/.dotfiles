@@ -234,7 +234,7 @@ impl Logs {
     }
 }
 
-/// triage-verdict-at (runner_verdict_at): the epoch of the newest reading a runner red rests on, with
+/// promote_run.rs verdict: the epoch of the newest reading a runner red rests on, with
 /// its newline. A `fix(runner): <name> ..` row: when `<sd>/<name>/last-outcome` was written. A
 /// fix(logs) row: when the newest run that logged its signature finished, of log_lines' lines in
 /// `text` (log_last) and that run's `<sd>/runs.jsonl` record. Nothing for any other row, or when
@@ -342,7 +342,7 @@ pub fn unit_rows(failed: &str, gone: &BTreeSet<&str>) -> String {
         .collect()
 }
 
-/// triage_reset_gone's units: `<unit> TAB <Result> TAB <why>` for each failed unit with nothing
+/// triage-reset-gone's units (promote_run.rs): `<unit> TAB <Result> TAB <why>` for each failed unit with nothing
 /// left to fix but its failed state.
 pub fn units_gone(failed: &str) -> String {
     units(failed)
