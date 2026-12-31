@@ -927,7 +927,7 @@ fn holds_a_file(dir: &Path) -> Option<bool> {
 mod tests {
     use super::*;
     use crate::sessions::git::tests::sh;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::time::SystemTime;
 
     /// A repo at `<s>/wt` on branch `feat` one commit ahead of `main` with `a`, while `main` moved on
