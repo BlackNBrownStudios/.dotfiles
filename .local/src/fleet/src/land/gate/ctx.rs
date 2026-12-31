@@ -6,16 +6,13 @@ use std::process::{Command, Stdio};
 use super::Stop;
 use crate::dispatch::adopt::row_key;
 pub(crate) use crate::dispatch::key_text as text;
-use crate::kept::{Call, Ran, Tool};
+use crate::kept::Ran;
 use crate::land::plumb::lastline;
-use crate::land::pr::{Pr, PR_FLAGS};
+use crate::land::pr::Pr;
 pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
 use crate::rc_of;
 use fleet_base::json::{self, Value};
-
-/// This crate's own `agent-land store` ops, run in this process, each with its token, its retries and its words.
-const STORE: Tool = Tool::new("agent-land-store", crate::land::cli::run);
 
 /// The land steps whose failure is no landing that stopped: a wrong checkout, an unfinished body and
 /// a refused --outage gate never began one, nor did a protected file waiting on the human's yes.
@@ -106,6 +103,11 @@ impl Ctx {
             .rsplit_once('#')
             .map(|(r, _)| r)
             .filter(|r| r.contains('/'))
+            .map(|r| {
+                r.split_once('/')
+                    .filter(|(_, bare)| bare.contains('/'))
+                    .map_or(r, |(_, bare)| bare)
+            })
     }
 
     /// A key of the item's record, "" when unset.
@@ -175,78 +177,6 @@ impl Ctx {
         }
     }
 
-    /// The store op OP with the landing's PR: its stdout, or the last line saying why not.
-    pub fn op(&self, op: &str, flags: &[&str], words: &[&str]) -> Result<String, String> {
-        told(self.op_ran(op, flags, words))
-    }
-
-    /// [`Ctx::op`] with its exit, for an op whose exits differ.
-    pub fn op_ran(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] with the op's stderr shown as it goes.
-    pub fn op_shown(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run_shown();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] with the op's stdout shown as it goes: a wait's progress.
-    pub fn op_live(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run_live();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] of an op that reads TEXT after the token's line.
-    pub fn op_fed(&self, op: &str, text: &str) -> Ran {
-        let r = self
-            .op_call(op, &[], &[])
-            .stdin(&format!("{}\n{text}", self.token))
-            .run();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] on another PR, OF its `--pr --repo --fj --pr-ref`, with each of ENV set while it runs: the
-    /// overlay gate asks whether the item's private PR can land now.
-    pub fn op_about(
-        &self,
-        of: [&str; 4],
-        (op, flags, words): (&str, &[&str], &[&str]),
-        env: &[(&'static str, &str)],
-    ) -> Ran {
-        let call = env
-            .iter()
-            .fold(self.call_of(of, op, flags, words), |c, (k, v)| c.env(k, v));
-        let r = call.run();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// OP's call, with those of the landing's own flags it takes: fj-detect runs before the PR's repo is known.
-    fn op_call(&self, op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let own = [&self.pr, &self.repo, &self.fj, &self.pr_ref].map(String::as_str);
-        self.call_of(own, op, flags, words)
-    }
-
-    /// OP's call with those of the PR flags OF it takes.
-    fn call_of(&self, of: [&str; 4], op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let mut args = vec![op];
-        for (flag, value) in PR_FLAGS.iter().zip(of) {
-            if crate::land::cli::takes(op, flag) {
-                args.extend([*flag, value]);
-            }
-        }
-        args.extend(flags);
-        args.push("--");
-        args.extend(words);
-        STORE.call(&args).stdin(&format!("{}\n", self.token))
-    }
-
     /// The PR's changed paths, one a line, a rename's old path too; Err says why they cannot be read.
     /// GitHub's reads a diff too big for GitHub from this checkout (forge-pr gh-files).
     pub fn files(&self) -> Result<String, String> {
@@ -261,7 +191,7 @@ impl Ctx {
     pub fn files_read(&self) -> Result<String, String> {
         let paths = self.files()?;
         if !self.scratch.is_empty() {
-            // A list that is not kept is read again (files_kept).
+            // lossy: a list that is not kept is read again (files_kept).
             let _ = std::fs::write(self.kept(), &paths);
         }
         Ok(paths)

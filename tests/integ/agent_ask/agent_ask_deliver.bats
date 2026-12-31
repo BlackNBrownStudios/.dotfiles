@@ -132,9 +132,8 @@ load 'common'
     >>"$HOME/.claude/projects/p/sid-7.jsonl"
   printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
   printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\nexit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
-  # The repo's wt, never the stowed copy.
-  printf '#!/bin/sh\nexec "%s/.local/src/tmux/worktree.sh" "$@"\n' "$REPO_ROOT" >"$SANDBOX/bin/wt"
-  chmod +x "$SANDBOX/bin/fleet-dispatch" "$SANDBOX/bin/agent-panel" "$SANDBOX/bin/wt"
+  sandbox_split_tool wt shared # the repo's wt, never the stowed copy
+  chmod +x "$SANDBOX/bin/fleet-dispatch" "$SANDBOX/bin/agent-panel"
   id="$(CLAUDE_CODE_SESSION_ID=sid-7 post demo 'ship it?')"
   "$AGENT_ASK" reopen-on-answer "$id" 2>/dev/null
   "$AGENT_ASK" answer "$id" go >/dev/null 2>&1

@@ -74,7 +74,7 @@ fn own_parked_pr_op(c: &Call) -> Result<i32, String> {
 pub(super) struct Read<'a> {
     pub(super) session: &'a str,
     pub(super) fields: &'a str,
-    snap: RefCell<String>,
+    pub(super) snap: RefCell<String>,
     pub(super) validating: &'a str,
     pub(super) held: Held<'a>,
 }
@@ -247,7 +247,7 @@ fn tag_held(it: &Value) -> Option<String> {
     {
         return None;
     }
-    crate::queue::hold::resource_held(&crate::stage_hold::hold_bin(), &tags, &key_text(it, "file"))
+    crate::queue::hold::resource_held(crate::stage_hold::HOLD_BIN, &tags, &key_text(it, "file"))
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'
@@ -505,7 +505,7 @@ pub(super) fn fix_human_escalated(stamp: &str, owner: &str, head: &str) -> (Stri
 }
 
 /// stall_try_back: gives back, once per head (`queue_stall_given: <head>`), the land try that only waited
-/// out the merge queue (`queue_stall: <head>`, agent-land's queue-stall-stamp), now that the PR is out of
+/// out the merge queue (`queue_stall: <head>`, agent-land's queue stall stamp), now that the PR is out of
 /// it: a stall is the queue's red (ar-9179). The stamp clears with or without a try to give, so it never
 /// pays for a later try that failed for a reason of its own.
 fn stall_try_back(it: &Value, head: &str, tries: &mut i64, clear: &mut Vec<String>) {

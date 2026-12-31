@@ -785,7 +785,7 @@ pub(crate) mod tests {
         assert_eq!(tab(&i, "cloud", 160), "");
     }
 
-    /// ar-11803: GitHub's own runners' jobs are in the running figure already (they count in
+    /// GitHub's own runners' jobs are in the running figure already (they count in
     /// their kind), so the head shows each job once and never adds them again.
     #[test]
     fn the_header_counts_every_job_once_github_hosted_ones_too() {
@@ -810,7 +810,7 @@ pub(crate) mod tests {
         assert!(has(&ci, "0 running,") && has(&ci, "-/- runners up"), "{ci}");
     }
 
-    /// ar-6359: the CI tab counts the pool in units: its total, the share taken beside real
+    /// The CI tab counts the pool in units: its total, the share taken beside real
     /// use, TAKEN BY with the other namespaces' pods, and each machine's units, free and memory.
     #[test]
     fn the_ci_tab_counts_the_pool_in_units_taken_by_kind_and_per_machine() {

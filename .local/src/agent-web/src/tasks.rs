@@ -1,5 +1,5 @@
-//! The Tasks tab: every task at every stage as one list (`hub_core::tasks::all`, ar-8178, epic
-//! ar-7961), filtered and sorted here by `hub_core::table` so the page only draws. The three
+//! The Tasks tab: every task at every stage as one list (`hub_core::tasks::all`),
+//! filtered and sorted here by `hub_core::table` so the page only draws. The three
 //! stores keep their writers; this reads each through the cache that already holds it (the board
 //! feed, the queue, the inbox review, fleet-dispatch's candidates), so it adds no read of its own.
 //!
@@ -211,7 +211,9 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
         // A queue stage with no count reads `-`, never another source's; done counts from the
         // queue, the inbox and the backlog from the board feed (`-` when it failed).
         let board = hub_core::flow::Board::of(feed.as_deref().ok().and_then(|f| f.as_ref().ok()));
-        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), board, &stages, now);
+        let merges = hub_core::flow::merge_queue::Queues::read();
+        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), board, &stages, now)
+            .with_merge_queue(merges, now);
         // The picked entry's figures, described once in hub-core (`flow::figures`) and drawn here by page.js.
         let figures: serde_json::Map<String, serde_json::Value> = line
             .walk()
@@ -224,9 +226,15 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
                 (e.key().to_string(), serde_json::json!(parts))
             })
             .collect();
+        // What Work lists under a state's panel, by state (`flow::figures::under`): the merge queue.
+        let under: serde_json::Map<String, serde_json::Value> = (line.nodes.iter())
+            .map(|n| (n.key.clone(), hub_core::flow::figures::under(n)))
+            .filter(|(_, parts)| !parts.is_empty())
+            .map(|(k, parts)| (k, serde_json::json!(parts)))
+            .collect();
         // Stats' verdict lines with their Run now, described once (`flow::stats::verdict`).
         let said = hub_core::flow::stats::verdict(&line);
-        serde_json::json!({ "line": line, "said": said, "figures": figures, "grafana": hub_core::infra::grafana() })
+        serde_json::json!({ "line": line, "said": said, "figures": figures, "under": under, "grafana": hub_core::infra::grafana() })
     })
     .await
     .map(Json)
@@ -479,7 +487,7 @@ fn rows_out(
 
 /// The PR store's answer, kept a minute: a stale one is answered at once and read again behind
 /// the request, a failed one is shown and read again, so a stage never waits on the store's
-/// seconds-long read once it has been read (the `agent-web-seat` trip on #flow, ar-12359).
+/// seconds-long read once it has been read (the `agent-web-seat` trip).
 static PRS: ReadCache<Result<Arc<pr_live::Prs>, String>, 60> = ReadCache::new("pr-store");
 
 /// The review items' PRs as the PR store has them now, off the async workers: None when no review
@@ -948,9 +956,8 @@ mod tests {
     #[test]
     fn the_done_table_lists_every_close_and_its_rail_node_the_shipped_ones() {
         // A landed item, a close with no merge, a retried item with two runs and an old close: the
-        // table lists every close today with its total on the `all` tile (ar-8225: 96 against a
-        // table of 238); the rail's done node is the shipped count the bar reads, whatever the
-        // list's count (ar-8396, hub-core flow `a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure`).
+        // table lists every close today with its total on the `all` tile; the rail's done node is the shipped count the bar reads,
+        // whatever the list's count (hub-core flow `a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure`).
         let queue = concat!(
             r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): landed"}"#,
             "\n",
@@ -971,7 +978,7 @@ mod tests {
 
     #[test]
     fn active_lists_every_in_progress_row_and_its_total_is_the_stages_sum() {
-        // Flow's active chip (ar-8550): one preset over the list, so its total is up next plus held
+        // Flow's active chip: one preset over the list, so its total is up next plus held
         // plus running plus on a PR, and the backlog, inbox and done stay out.
         let all = |v: &Value| v["all"].as_u64().unwrap();
         let active = staged_answer("active", &[]);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# gh-run-wait: the shared CI-run waiter that time-use.conf counts as a gate. gh and sleep are
-# stubs on PATH, so a wait of many reads runs at once and the cadence is read from the sleep log.
+# gh-run-wait: the shared CI-run waiter that time-use.conf counts as a gate. gh is a stub on PATH and sleep a stub
+# named by GH_SLEEP, so a wait of many reads runs at once and the cadence is read from the sleep log.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -25,6 +25,7 @@ jq -r "$2" <<<"$line"
 SH
   printf '#!/bin/sh\necho "$1" >> "$BATS_TEST_TMPDIR/sleep.log"\n' > "$STUB/sleep"
   chmod +x "$STUB/gh" "$STUB/sleep"
+  export GH_SLEEP="$STUB/sleep"
   # Forgejo's API is a curl stub (SO_CURL) answering from the same $replies; no token is read.
   cat > "$STUB/curl" <<'SH'
 #!/usr/bin/env bash

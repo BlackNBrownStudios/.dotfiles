@@ -553,6 +553,51 @@ pub fn deploy_cmds(body: &str) -> Result<usize, String> {
     ))
 }
 
+/// Each `After deploy:` step of BODY that resolves or rechecks WATCH, the aggregate alert watch (TRIAGE_ALERT_WATCH),
+/// whose probe trips while any fleet=fix alert fires: its exit says whether every fleet alert is quiet, never whether
+/// this change is live. A red alert item is proven on its own cause (agent-land's proves_at, then triage). Why: home-config#2837
+/// fixed CoreHostRoom and its step `resolve alertmanager-fleet` failed on two other alerts' reds (ar-12714).
+pub fn alert_watch_steps(body: &str, watch: &str) -> Vec<String> {
+    steps(body)
+        .iter()
+        .filter_map(|s| s.rsplit('\x1f').next())
+        .filter(|step| !watch.is_empty() && calls_watch(step, watch))
+        .map(String::from)
+        .collect()
+}
+
+/// STEP runs `watch-companion-loop resolve|recheck` naming WATCH in any of its commands: quotes are dropped, not their
+/// text, and `;`, `&`, `|` and parens end a command, so `"alertmanager-fleet"`, `alertmanager-fleet;` and a second call
+/// after `&&` all count; the verb is the call's first word that is no option.
+fn calls_watch(step: &str, watch: &str) -> bool {
+    let plain: String = step
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"'))
+        .map(|c| {
+            if matches!(c, ';' | '&' | '|' | '(' | ')') {
+                '\n'
+            } else {
+                c
+            }
+        })
+        .collect();
+    plain.lines().any(|cmd| {
+        let words: Vec<&str> = cmd
+            .split_whitespace()
+            .take_while(|w| !w.starts_with('#'))
+            .collect();
+        words.iter().enumerate().any(|(i, w)| {
+            let rest = &words[i + 1..];
+            w.rsplit('/').next() == Some("watch-companion-loop")
+                && matches!(
+                    rest.iter().find(|r| !r.starts_with('-')),
+                    Some(&"resolve" | &"recheck")
+                )
+                && rest.contains(&watch)
+        })
+    })
+}
+
 /// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both. A FIRST with a `/` is a script
 /// of the repo's own checkout on the tools host, where deploy-step runs it, so only the parse is asked.
 fn runs(step: &str, first: &str) -> bool {
@@ -955,6 +1000,28 @@ mod tests {
         );
         let e = deploy_cmds("After deploy: run `ls`\n").unwrap_err();
         assert!(e.contains("it has a backtick"), "{e}");
+    }
+
+    #[test]
+    fn alert_watch_steps_names_each_resolve_or_recheck_of_the_alert_watch() {
+        let body = "After deploy: watch-companion-loop resolve alertmanager-fleet --pr o/r#2837\n\
+                    After deploy: at:09:30 ~/.local/bin/watch-companion-loop recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve gw-errors --pr o/r#5\n\
+                    After deploy: watch-companion-loop list alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve \"alertmanager-fleet\"; true\n\
+                    After deploy: watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve\n\
+                    ```\nAfter deploy: watch-companion-loop recheck alertmanager-fleet\n```\n";
+        assert_eq!(
+            alert_watch_steps(body, "alertmanager-fleet"),
+            [
+                "watch-companion-loop resolve alertmanager-fleet --pr o/r#2837",
+                "~/.local/bin/watch-companion-loop recheck alertmanager-fleet",
+                "watch-companion-loop resolve \"alertmanager-fleet\"; true",
+                "watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet",
+            ]
+        );
+        assert!(alert_watch_steps(body, "").is_empty());
     }
 
     #[test]

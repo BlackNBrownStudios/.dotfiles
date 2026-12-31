@@ -20,7 +20,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries, .note] | join("|")')" "review|1 $h1|PR o/game#12 is worked by queue item a-land-fix-crash"
   # The session stopped: the step owns nothing, and the second lander starts
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
 }
 
@@ -54,7 +54,8 @@ load 'fleet_dispatch_reap_pr'
   pr_item OPEN
   run cmd_reap
   stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; [ -e "$NOTES_FIXTURE/land-unit.active" ]'
-  stub journalctl 'echo "agent-land: checks failed on o/game#12"'
+  # The newest entry about the unit names its invocation; that invocation's own last line is what agent-land said.
+  stub journalctl 'case " $* " in *" -o json "*) echo "{\"USER_INVOCATION_ID\":\"i1\"}" ;; *" _SYSTEMD_INVOCATION_ID=i1 "*) echo "agent-land: checks failed on o/game#12" ;; esac'
   echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   fix_ended "$h1" PASS
   run cmd_reap
@@ -75,17 +76,18 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   refute_output --partial 'fix-crash'
   agent-queue set fix-crash "headless_land=$h1 $host" >/dev/null
-  # It ended without landing it: one headless try per head, so the lander takes it, and the journal says why.
+  # It ended without landing it, saying why: work to do, so the lander takes it, its land_stop carrying that line for its brief (ar-12394).
   rm "$NOTES_FIXTURE/land-unit.active"
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  run grep -c 'ended without landing it, or runs on that host .*(agent-land: checks failed on o/game#12)' "$FLEET_DISPATCH_JOURNAL"
+  run grep -c 'ended without landing it (agent-land: checks failed on o/game#12); a lander session takes it, briefed with that' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .land_stop)" "ended ${h1:0:12} agent-land: checks failed on o/game#12"
   run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
 
-@test "reap: a green PR whose headless unit does not start goes to its lander; a red PR never lands headless" {
+@test "reap: a green PR whose headless unit does not start is started headless once more, then goes to its lander; a red PR never lands headless" {
   local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222 host
   host=$(hostname -s 2>/dev/null) || host=$(hostname)
   pr_item OPEN
@@ -97,11 +99,17 @@ load 'fleet_dispatch_reap_pr'
   # The fix turns it green; no unit runs (the shared systemctl stub reads it inactive), and setup's stub fails the unit's start (no land-unit.rc).
   fix_ended "$h2" PASS
   run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
-  run grep -c "queue item fix-crash: headless agent-land of PR o/game#12 at ${h2:0:12} did not start" "$FLEET_DISPATCH_JOURNAL"
+  refute_output --partial "land queue item fix-crash"
+  run grep -c "queue item fix-crash: headless agent-land of PR o/game#12 at ${h2:0:12} not started (systemd-run --user --unit fleet-land-fix-crash failed); the next pass starts it headless once more" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
-  # The stamp went first, so a start that failed still spent this head's one headless try.
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" "$h2 $host"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.headless_land, .land_stop] | join("|")')" "$h2 $host|start ${h2:0:12}"
+  # Its one start again fails too: spent, so the lander takes it, and the stamp names no run it could read as ended.
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
+  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .land_stop)" "start ${h2:0:12} again"
+  assert_not_called "journalctl --user -u fleet-land-fix-crash"
 }
 
 # ar-11411: the queue merges a PR its session handed off, and reap closed the item with its After deploy: steps never added.
@@ -197,18 +205,9 @@ load 'fleet_dispatch_reap_pr'
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* over the .* pace" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  # Land units this reap started this second, more than the cores, which systemd does not list yet: the load reads idle,
-  # but they hold a core each (ar-11873).
-  local i; local -A LAND_STARTED=()
-  for ((i = 0; i < $(nproc) * 2; i++)); do LAND_STARTED[fleet-land-x$i.service]=$(date +%s); done
-  run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
-  assert_success
-  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* plus .* it does not show yet of the .* started" "$FLEET_DISPATCH_JOURNAL"
-  assert_output 1
-  assert_not_called '--unit fleet-land-fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .headless_land // "", .land_tries // ""] | join("|")')" "review||"
-  # NEGATIVE CONTROL: with every gate open the same reap starts it; no flag of an earlier start in this reap holds it.
-  unset LAND_STARTED
+  # A land unit this reap started holds a core the load does not show yet: settle_tree.rs land_started and load.rs
+  # (their unit tests), since that count lives inside one native reap (ar-11873).
+  # NEGATIVE CONTROL: with every gate open the same reap starts it.
   run cmd_reap
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
 }
@@ -222,11 +221,12 @@ load 'fleet_dispatch_reap_pr'
   echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   fix_ended "$h1" PASS
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  # One placed worker that takes a session; the reap's HOST_PROBE starts empty, as in a real pass.
-  probe_hosts() { touch "$NOTES_FIXTURE/probed"; HOST_PROBE[w1]="0.5 16 1 50"; HOST_ROOM[w1]='9 0 50 1 room' HOST_KIT[w1]=claude; }
+  # One placed worker that takes a session, which the reap probes over ssh itself: its probe starts empty, as in a real pass.
+  : > "$NOTES_FIXTURE/calls.log"
+  worker '0.5 16 1 50'
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  assert [ -e "$NOTES_FIXTURE/probed" ]
+  grep -q '^ssh .*kb@192.0.2.26 .*FLEET_PROBE_REPOS' "$NOTES_FIXTURE/calls.log" || fail "the reap did not probe the worker: $(cat "$NOTES_FIXTURE/calls.log")"
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} goes to a lander on an open worker, not headless here: load" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   assert_not_called '--unit fleet-land-fix-crash'
@@ -263,7 +263,7 @@ load 'fleet_dispatch_reap_pr'
   sed -i 's/^answered_at: .*/answered_at: 2026-01-01T00:00:00Z/' "$HOME"/.agent/asks/*/"$old".md
   agent-queue set fix-crash "ask=$old" >/dev/null
   agent-ask drop "$id" "the test reads the answered ask alone" >/dev/null
-  run park_on_ask fix-crash "probe" queued
+  run dispatch_store park-on-ask --why probe --states queued -- fix-crash </dev/null
   assert_failure
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags | split(" ") | first)] | join("|")')" "queued|cleanup"
 }
@@ -314,7 +314,7 @@ load 'fleet_dispatch_reap_pr'
   f=$(ls "$HOME"/.agent/asks/*/"$id2".md)
   sed -i -e '/^status: /d' -e '/^answer: /d' -e '/^answered_by: /d' "$f"
   printf 'status: answered\nanswer: approve\nanswered_by: human\n' >> "$f"
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
   run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial "they approved its merge at ${h2:0:12} in ask $id2"
@@ -402,7 +402,7 @@ kept_returned_item() {
   # the row closed, so back-1 can never reopen and land the PR: nobody would, and it would strand unseen
   sed -i 's/^kept-1\t- \[ \]/kept-1\t- [x]/' "$NOTES_FIXTURE/rows.game.agent"
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   run grep -c "keeps PR o/game#12 green for back-1" "$FLEET_DISPATCH_JOURNAL"
   assert_output 0

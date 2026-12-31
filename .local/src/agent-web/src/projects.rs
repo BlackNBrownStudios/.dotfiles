@@ -32,7 +32,7 @@ use crate::{bad, ApiResult};
 pub static GATHERED: ReadCache<Projects, 60> = ReadCache::new("projects");
 
 /// The kept gather, over the board feed Home keeps (`board::kept`), so it adds no `notes board`
-/// read of its own (1.3 s at load 30 on the lease holder, agent-web-bug-bash-1207).
+/// read of its own (1.3 s at load 30 on the lease holder).
 pub async fn kept() -> Result<Arc<Projects>, String> {
     GATHERED
         .get((), async {
@@ -79,7 +79,7 @@ pub async fn get(Query(q): Query<TableQuery>) -> ApiResult<Json<Value>> {
 const PAGE_SECS: u64 = 60; // mechanism: the cards' keep, and a write clears it, so no operator choice
 
 /// How long an open waits on a cold page read before it answers that the page is still reading,
-/// under reqlog's `SLOW`: the page's CLIs and a cold epics read took 4 to 24 s (ar-7993).
+/// under reqlog's `SLOW`: the page's CLIs and a cold epics read took 4 to 24 s.
 const PAGE_WAIT: Duration = Duration::from_millis(1500);
 
 /// The most projects kept at once; past it the kept pages are dropped, so a name typed into the

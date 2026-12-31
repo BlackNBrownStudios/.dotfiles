@@ -43,13 +43,13 @@ fn settings_bin() -> PathBuf {
     // `NOTES_TEST_TRIAGE=1` reads it off, so the writer files its own row (ar-7422).
     let agentctl = dir.join("agentctl");
     let stub = "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit \"${NOTES_TEST_TRIAGE:-0}\"\nexit 2\n";
-    if fs::read_to_string(&agentctl).ok() != Some(crate::exec_stub::script(stub)) {
+    if fs::read_to_string(&agentctl).ok() != Some(agent_core::exec_stub::script(stub)) {
         let tmp = dir.join(format!(
             ".agentctl.{}.{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
-        crate::exec_stub::write_exec(&tmp, stub);
+        agent_core::exec_stub::write_exec(&tmp, stub);
         #[allow(
             clippy::disallowed_methods,
             reason = "a real move: the stub, staged and probed past ETXTBSY, to its name"
@@ -104,12 +104,7 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
         .find(|(k, _)| *k == "PATH")
         .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
         .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
-    for k in [
-        "SETTINGS_OVERRIDES",
-        "SETTINGS_HISTORY",
-        "SETTINGS_NOW",
-        "AGENT_HOLD_DIR",
-    ] {
+    for k in ["SETTINGS_OVERRIDES", "SETTINGS_NOW", "AGENT_HOLD_DIR"] {
         c.env_remove(k);
     }
     // A test may plant its own admission table (a row turned off); every other run reads the fixture.

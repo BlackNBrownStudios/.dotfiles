@@ -108,7 +108,8 @@ fn note_stop_reason(unit: &str, reason: &str) {
         .or_else(|| Some(crate::runtime_dir().join("unit-stop-reason")));
     if let Some(dir) = dir {
         if std::fs::create_dir_all(&dir).is_ok() {
-            let _ = std::fs::write(dir.join(unit), format!("{reason}\n"));
+            let f = dir.join(unit);
+            agent_core::files::report_write(&f, std::fs::write(&f, format!("{reason}\n")));
         }
     }
 }

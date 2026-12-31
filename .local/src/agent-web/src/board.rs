@@ -11,7 +11,7 @@
 //! the summary beside them. The feed is three kept reads, `notes board` (`KEPT`), `notes projects
 //! --stats` (`STATS`, the forecast's input) and the queue (`queue::Cache`), joined once per set of
 //! reads (`JOINED`), so a request runs no CLI: the two `notes` reads took 1.7 s of every board
-//! request on razer (agent-web P7d). A write through this server clears both `notes` reads
+//! request on razer. A write through this server clears both `notes` reads
 //! (`wrote`, `clear`), and a notes write or a queue move anywhere outdates them (the outbox and
 //! queue events, `outdate`).
 
@@ -34,7 +34,7 @@ use crate::{bad, ApiResult, Shared};
 /// The board feed Home and the cards draw, kept this long: `notes board` pushes no event, so this
 /// bounds how stale it reads, and a write through this server clears it (`wrote`). Home read it
 /// again on every sessions, asks and watch event, and on the lease holder it took 1.3 s of
-/// Home's 2.9 s average refresh (2553 slow ones in 7 days, agent-web-bug-bash-1207).
+/// Home's 2.9 s average refresh (2553 slow ones in 7 days).
 // mechanism: the staleness bound Home already had for the board, no operator choice
 const KEPT_SECS: u64 = 30;
 type FeedRead = Result<Feed, String>;
@@ -273,7 +273,7 @@ mod tests {
         }
     }
 
-    /// P7d found `/api/board` ran both `notes` reads on every request, 1.7 s each on razer.
+    /// Uncached, each `/api/board` request runs both `notes` reads, 1.7 s each on razer.
     #[tokio::test]
     async fn a_second_board_request_runs_no_notes_and_a_queue_move_joins_without_it() {
         let (feed, stats) = (ReadCache::new("t-board"), ReadCache::new("t-stats"));

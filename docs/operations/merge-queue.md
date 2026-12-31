@@ -1,5 +1,7 @@
 # A stuck merge queue
 
+To see the queue: Flow > on a PR, on agent-web and the hub, lists each PR in merge order with its state, wait and GitHub's estimate (synced every 10 minutes, its age on the line). GitHub's own page is live.
+
 What to do when PRs stop merging into `main` of a GitHub repo with a merge queue (here, dotfiles). One command does both halves: `kblab land unjam` reads what holds the queue, and with PR numbers it force-merges them, from the human's own terminal only.
 
 ## Steps

@@ -413,7 +413,6 @@ mod tests {
     use super::super::cli::run;
     use fleet_base::test_util::{write, Scratch};
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     const P4_OLD: &str = "P4: wire the inbox (after P3; needs the return path P3 adds)";
@@ -439,8 +438,7 @@ mod tests {
         let plan = s.0.join("mp.md");
         write(&plan, "# mp\n");
         let glue = s.0.join("bin/agent-queue");
-        write(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
-        fs::set_permissions(&glue, fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
         World {
             plan: plan.display().to_string(),
             glue: glue.display().to_string(),
