@@ -1,5 +1,5 @@
 //! The read-only reports of claude-acct (fleet-line, status, textfile, room, room-source,
-//! check-usage, check-pace, check-underuse, cost, model-ids and gateway-snapshot), each as the
+//! check-usage, check-pace, cost, model-ids and gateway-snapshot), each as the
 //! function from usage rows to its output that the bash report verbs' jq programs were. The
 //! rows are the usage model's (usage.rs); a reader of the world (the sources, Prometheus, the
 //! gateway, the files a report writes) stays with the caller, so every function here is pure but
@@ -10,8 +10,8 @@
 
 use super::route::Probe;
 use super::usage;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 fn round_to(x: f64, k: f64) -> f64 {
     (x * k).round() / k
@@ -308,7 +308,7 @@ fn tail(r: &Value, now: i64) -> String {
 }
 
 fn why_of(r: &Value) -> String {
-    crate::json::join_cell(r.at("room").at("why"))
+    fleet_base::json::join_cell(r.at("room").at("why"))
 }
 
 /// The accounts inside their weekly pace that only a session or five-hour limit refuses, one clause each.
@@ -621,71 +621,6 @@ pub fn check_pace(rows: &[Value], now: i64) -> (String, i32) {
         parts.push(format!("over pace: {}", over_pace.join(", ")));
     }
     (parts.join("; "), 1)
-}
-
-/// `check underuse`: the other side of pace. A plan source (Codex) whose week resets within `hours`
-/// with its use `gap` points or more under the week gone loses that use at the reset. `want` names
-/// the sources to judge (default every paced source); an unread one is `check pace`'s, and a name
-/// not in the sources is nothing read, never a quiet green.
-pub fn check_underuse(
-    rows: &[Value],
-    now: i64,
-    hours: f64,
-    gap: f64,
-    want: &[String],
-) -> (String, i32) {
-    let judged: Vec<&Value> = rows
-        .iter()
-        .filter(|r| {
-            !is_claude(r)
-                && r.at("paced").truthy()
-                && (want.is_empty() || want.contains(&r.at("name").text()))
-        })
-        .collect();
-    let missing: Vec<&String> = want
-        .iter()
-        .filter(|n| !judged.iter().any(|r| r.at("name").text() == **n))
-        .collect();
-    let under: Vec<String> = judged
-        .iter()
-        .filter(|r| {
-            let (used, gone, resets) = (r.at("week_used"), r.at("week_gone"), r.at("resets"));
-            !unread(r)
-                && !is_null(resets)
-                && !is_null(used)
-                && !is_null(gone)
-                && resets.f() - now as f64 <= hours * 3600.0
-                && gone.f() - used.f() >= gap
-        })
-        .map(|r| {
-            format!(
-                "{} {}% used, {}% of its week gone, resets in {}h",
-                r.at("name").text(),
-                floor(r.at("week_used")),
-                floor(r.at("week_gone")),
-                num(((r.at("resets").f() - now as f64) / 3600.0).floor())
-            )
-        })
-        .collect();
-    let list = |v: Vec<&String>| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
-    if !missing.is_empty() {
-        (format!("not a paced source: {}", list(missing)), 1)
-    } else if judged.is_empty() {
-        ("no sources read".into(), 1)
-    } else if !under.is_empty() {
-        (
-            format!("under-used near its reset: {}", under.join("; ")),
-            1,
-        )
-    } else {
-        (
-            format!(
-                "no source under-used near its reset ({} sources)",
-                judged.len()
-            ),
-            0,
-        )
-    }
 }
 
 /// `cost`: Prometheus's answer to `sum by (session_id) (increase(...))` as `{"<session id>":
@@ -1223,36 +1158,6 @@ mod tests {
         assert_eq!(
             check_pace(&[ok, over, un, quiet], NOW),
             ("unread: z; over pace: y pace+reserve".into(), 1)
-        );
-    }
-
-    #[test]
-    fn check_underuse_finds_a_plan_that_loses_its_week_at_the_reset() {
-        let mut r = source("codex", "[]", true, "ok");
-        r.put("paced", Value::Bool(true));
-        r.put("week_used", Value::Num(20.5));
-        r.put("week_gone", Value::Num(80.0));
-        r.put("resets", Value::Num(NOW as f64 + 5.0 * 3600.0 + 60.0));
-        let want = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            check_underuse(std::slice::from_ref(&r), NOW, 12.0, 30.0, &[]),
-            (
-                "under-used near its reset: codex 20% used, 80% of its week gone, resets in 5h"
-                    .into(),
-                1
-            )
-        );
-        assert_eq!(
-            check_underuse(std::slice::from_ref(&r), NOW, 4.0, 30.0, &[]),
-            ("no source under-used near its reset (1 sources)".into(), 0)
-        );
-        assert_eq!(
-            check_underuse(std::slice::from_ref(&r), NOW, 12.0, 30.0, &want(&["nope"])),
-            ("not a paced source: nope".into(), 1)
-        );
-        assert_eq!(
-            check_underuse(&[], NOW, 12.0, 30.0, &[]),
-            ("no sources read".into(), 1)
         );
     }
 

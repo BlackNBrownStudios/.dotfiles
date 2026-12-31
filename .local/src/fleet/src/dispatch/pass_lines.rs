@@ -12,13 +12,13 @@ use super::op::{int, Ops};
 use super::rowstate::append;
 use super::{pass_log, sys};
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, say, Call};
 use crate::calls::append_locked;
-use crate::clock;
 use crate::hosts::lease_tool;
-use crate::json::{self, text, Value};
 use crate::stopped_line::held_short;
 use agent_core::files;
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, text, Value};
 use std::path::{Path, PathBuf};
 
 /// The lines `room.jsonl` keeps: 28 days of kick rounds and passes at up to 2000 a day.
@@ -254,7 +254,9 @@ fn pass_steps(c: &Call) -> Result<i32, String> {
     let rc = said(c, file, files::replace(file, &log));
     // the second in a row only, once a streak: the third and later page nothing
     if rc == 0 && stopped && pass_log::steps_cut(&log) == 2 {
-        cut_page(host, &log, &pass_log::slowest(steps, open), secs);
+        let slow = pass_log::slowest(steps, Some(open.max(0) as u64));
+        let slow = slow.map_or(String::new(), |s| format!("{} {}s", s.name, s.secs));
+        cut_page(host, &log, &slow, secs);
     }
     Ok(rc)
 }

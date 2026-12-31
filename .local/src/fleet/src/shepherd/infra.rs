@@ -4,8 +4,8 @@
 use super::rows::{s, tostring};
 use super::{sys, Ctx};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::json::{values, Value};
 use agent_core::prom;
+use fleet_base::json::{values, Value};
 use std::collections::HashSet;
 
 /// A line when the cluster itself is red or cannot be read: `nodes` at 1 or more (its rule reports
@@ -24,7 +24,7 @@ fn infra_now() -> Option<String> {
         Err(prom::Unread::Failed) => return Some("infra: Prometheus not answering".into()),
     };
     let unreadable = Some("infra: Prometheus answer unreadable".into());
-    let Some(doc) = crate::json::parse(&json) else {
+    let Some(doc) = fleet_base::json::parse(&json) else {
         return unreadable;
     };
     let series: Vec<&Value> = match doc.at("data").at("result") {
@@ -105,7 +105,7 @@ pub fn infra_sample(ctx: &Ctx) -> i32 {
 
 /// The watches a live red item or an unexpired quarantine owns.
 fn owned_watches() -> HashSet<String> {
-    let ere = crate::ere::Ere::new(WATCH_KEY_ERE);
+    let ere = fleet_base::ere::Ere::new(WATCH_KEY_ERE);
     let queue = sys::tool(crate::queue::TOOL.call(&["list", "--json"]));
     let mut owned: HashSet<String> = values(&queue.out)
         .iter()

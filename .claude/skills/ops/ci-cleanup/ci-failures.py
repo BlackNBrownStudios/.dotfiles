@@ -65,6 +65,8 @@ INFRA = [
     # The container hook's exec into the job pod, a POST to the node's kubelet (port 10250), got no
     # answer: dotfiles job 153041639363 died on it before its first step ran (ar-10238).
     (r"error sending request: Post \"https?://[^\s\"/]+:10250/exec/", "kubelet exec failed (container hook)"),
+    # The job container was gone from its pod when a step's exec reached the kubelet: dotfiles job 163750429854 (ar-12680).
+    (r"unable to upgrade connection: container not found \(\"job\"\)", "job container gone from its pod (container hook)"),
 ]
 # Steps that are red until something else finishes, by design (unity-core-playground's Checks fails
 # "Merge gate line" until the PR body names a green gate for its tree): the [pending] steps of the run

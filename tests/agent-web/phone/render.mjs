@@ -18,7 +18,7 @@
 // unless the big project page reports it.
 // The nav check (web-kit's <kb-shell>): at phone width the menu button shows, the list is hidden,
 // a tap opens every group and tab, Escape closes it; at a desktop width the sidebar shows.
-// The one-menu check (web-kit README, Site switcher): a host's page (assets::index_for, the ops site of the test
+// The one-menu check (web-kit CONTRACT.md, Site switcher): a host's page (assets::index_for, the ops site of the test
 // list) has one nav and one button on the bar at phone and desk width; the switcher's four sites come first in the
 // open menu and the sidebar, Ops marked, and the bar names the open tab. --control injects a second menu (a
 // `.kb-apps` block, the dropdown this replaced) and fails unless the check reports it.
@@ -45,7 +45,7 @@
 // tab with one reports it.
 // The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
 // one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
-// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night) is cards; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
+// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts, and each list a tab names in `cards` (Home's Since last night, Infra's Space, Machines, Job kinds and CI machines, and CI runners' TAKEN BY, a list with no state, `{ sel, stateless }`) is cards, each with a title and, unless stateless, a state; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
@@ -103,6 +103,8 @@ const TABS = [
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
+  { tab: "infra", inner: "machines", name: "infra-machines", row: `#infra-main [data-tbl="m"] ${DATA_ROW}`, cards: ["#infra-main [data-tbl=\"sp\"] table", "#infra-main [data-tbl=\"m\"] table", "#infra-main [data-tbl=\"p\"] table"] },
+  { tab: "infra", inner: "runners", name: "infra-runners", row: `#infra-cm ${DATA_ROW}`, cards: [{ sel: "#infra-pool", stateless: true }, "#infra-cm"] },
   { tab: "infra", inner: "jobs", row: `#jobs tr[data-key]` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr[data-key]` },
@@ -112,6 +114,9 @@ const TABS = [
   { tab: "schedules", row: `#sched-body ${DATA_ROW}` },
   { tab: "costs", inner: "spend", row: `#costs-body ${DATA_ROW}` },
   { tab: "releases", row: `#releases ${DATA_ROW}` },
+  { tab: "scorecard", row: `#scorecard-bottlenecks ${DATA_ROW}` },
+  { tab: "scorecard", name: "scorecard-queue", row: `#scorecard-queue ${DATA_ROW}` },
+  { tab: "scorecard", name: "scorecard-models", row: `#scorecard-models ${DATA_ROW}` },
   { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
 ];
@@ -133,6 +138,8 @@ const TALL = [
 const args = process.argv.slice(2);
 const control = args.includes("--control");
 const noKit = args.includes("--no-kit");
+// --no-page-roles drops the roles hub-core gives a page table's columns and fails unless roledPage names each table.
+const noPageRoles = args.includes("--no-page-roles");
 const wide = args.includes("--wide");
 const dark = args.includes("--dark");
 const apiAt = args.indexOf("--api");
@@ -191,6 +198,7 @@ function withRoles(body, roles, drift) {
     if (Array.isArray(v)) return v.map(walk);
     if (!v || typeof v !== "object") return v;
     const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (!v.view && Array.isArray(v.cols) && v.cols.length && v.rows?.length) return roledPage(out, roles, drift);
     if (!Array.isArray(v.columns) || !v.columns[0]?.key) return out;
     const keys = v.columns.map((c) => c.key);
     const t = byColumns.get([...keys].sort().join());
@@ -199,6 +207,16 @@ function withRoles(body, roles, drift) {
     return out;
   };
   return walk(body);
+}
+// A page table with no view (its `cols` alone) draws as phone cards only from the roles hub-core gives its columns
+// (PhoneTable::roled), so one with no lead role, or none matching a hub-core table, fails by its id.
+function roledPage(t, roles, drift) {
+  const keys = t.cols.map((c) => c.key);
+  const m = roles.find((r) => [...r.columns].sort().join() === [...keys].sort().join());
+  if (noPageRoles) t.cols = t.cols.map((c) => ({ ...c, role: "", lead: false }));
+  else if (m) t.cols = t.cols.map((c) => ({ ...c, role: c.key === m.lead ? "lead" : c.key === m.status ? "status" : m.glance.includes(c.key) ? "glance" : "" }));
+  if (!t.cols.some((c) => c.role === "lead" || c.lead)) drift.add(`page table ${t.id || "(no id)"} has no lead role (columns [${keys}]): list it in hub-core phone_tables() and give its cols PhoneTable::roled`);
+  return t;
 }
 function driftLine(keys, roles) {
   const near = roles.map((t) => ({ t, shared: t.columns.filter((k) => keys.includes(k)).length })).sort((a, b) => b.shared - a.shared)[0]?.t;
@@ -418,9 +436,15 @@ function rowCards({ row: selector, cards, strip }) {
   }
   const first = [...document.querySelectorAll(selector)].find(shown);
   if (first && !first.matches(".kb-rowcard")) out.push("the first record is not a row card");
-  // A list the tab must draw as cards (`cards`: Home's Since last night) is a stamped table, so a return
-  // to hairline rows is caught and not just left out of the lists above.
-  for (const sel of cards) if (!document.querySelector(`${sel}.tphone tr[data-phone=row]`)) out.push(`${sel} is not drawn as row cards`);
+  // A list the tab must draw as cards (`cards`: Home's Since last night, Infra's Space, Machines, Job kinds, CI
+  // machines and TAKEN BY) is a stamped table whose every card has a title and, unless the list has no state column
+  // (`stateless`), a state, so a return to hairline or flat rows is caught and not just left out of the lists above.
+  for (const want of cards) {
+    const { sel, stateless } = typeof want === "string" ? { sel: want, stateless: false } : want;
+    const recs = [...document.querySelectorAll(`${sel}.tphone > * > tr[data-phone=row]`)];
+    if (!recs.length) out.push(`${sel} is not drawn as row cards`);
+    else if (recs.some((tr) => !tr.querySelector(":scope > [data-role=lead]") || (!stateless && !tr.querySelector(":scope > [data-role=status]")))) out.push(`${sel} has a card with no title or no state pill`);
+  }
   return out;
 }
 

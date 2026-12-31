@@ -1,7 +1,7 @@
 //! Burn's report from a merged transcript shard and priced fleet sessions.
 use super::burn_sources::{self as src, members, text, Counters, Groups, Sources};
 use super::requests::{rounded, Parts};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 const MIX: [&str; 4] = ["investigate", "wait", "write", "reply"];
@@ -518,11 +518,11 @@ impl Report<'_> {
         obj(vec![
             (
                 "start",
-                Value::Str(crate::clock::local_minute(self.start as i64)),
+                Value::Str(fleet_base::clock::local_minute(self.start as i64)),
             ),
             (
                 "end",
-                Value::Str(crate::clock::local_minute(self.end as i64)),
+                Value::Str(fleet_base::clock::local_minute(self.end as i64)),
             ),
             ("transcripts", json::count(paths.len())),
         ])

@@ -39,11 +39,7 @@ type Got = (Vec<Job>, Vec<String>);
 
 /// A ledger's text; a file that does not exist yet is empty, anything else unreadable is an error.
 pub(crate) fn read_or_empty(p: &std::path::Path) -> Result<String, String> {
-    match std::fs::read_to_string(p) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("{}: {e}", p.display())),
-    }
+    agent_core::files::read_or_empty(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// How far back finished runs are listed by default. The exporter and journald both hold
@@ -355,11 +351,6 @@ pub(crate) fn timer_runs(since: i64, at: i64) -> (Vec<Job>, Vec<String>) {
 /// Every CronJob's Jobs since `since`, none folded.
 pub(crate) fn k8s_runs(at: i64, since: i64) -> (Vec<Job>, Vec<String>) {
     remote::k8s(at, since)
-}
-
-/// A GitHub conclusion as passed, failed, or neither.
-pub(crate) fn conclusion_ok(c: &str) -> Option<bool> {
-    remote::conclusion_ok(c)
 }
 
 /// The run ledger's text as runs, and how many lines could not be read.

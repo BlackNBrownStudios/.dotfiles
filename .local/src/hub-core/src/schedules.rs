@@ -234,12 +234,6 @@ impl Row for Schedule {
         (JobState::Off.word(), JobState::Off.means()),
         (JobState::Ok.word(), JobState::Ok.means()),
     ];
-    const TONES: &'static [(&'static str, Level)] = &[
-        (JobState::Failing.word(), JobState::Failing.level()),
-        (JobState::Stale.word(), JobState::Stale.level()),
-        (JobState::Never.word(), JobState::Never.level()),
-        (JobState::Ok.word(), JobState::Ok.level()),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -291,6 +285,11 @@ impl Row for Schedule {
         ]
         .join("\n")
         .to_lowercase()
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        let s = self.state;
+        (s != JobState::Off && s.word() == chip).then_some(s.level())
     }
 }
 
@@ -633,7 +632,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
                     Run {
                         at: end.or(start),
                         took: start.zip(end).map(|(s, e)| e - s).filter(|t| *t >= 0),
-                        ok: jobs::conclusion_ok(&c),
+                        ok: agent_core::ci::verdict(Some(&c)),
                         result: c,
                         failed: r.failed_jobs.unwrap_or_default(),
                         url: r.url,

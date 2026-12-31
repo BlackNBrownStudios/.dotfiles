@@ -15,11 +15,11 @@ use super::locks::{hold_files, FILE_HOLD};
 use super::op::{int, lines, Ops};
 use super::{key_text, sys};
 use crate::ask::sys::Ran;
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue::gatetag::{self, Gate};
 use crate::queue::{hold, humanwork, writers};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
@@ -765,6 +765,18 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_filer_files_a_row_only_behind_an_ask_where_its_item_has_no_other_home() {
+        for from in ["auto:adopt", "auto:validate", "auto:epics"] {
+            assert!(
+                hold::files_row_kind(from, true) && !hold::files_row_kind(from, false),
+                "{from}"
+            );
+        }
+        assert!(!hold::files_row_kind("auto:red", true));
+        assert!(hold::files_row_kind("session", false));
+    }
+
+    #[test]
     fn a_pending_ask_is_held_only_where_the_row_can_carry_it() {
         let ask = "ask:k=a+b (pending)";
         let items = [
@@ -787,10 +799,11 @@ mod tests {
             ),
             it("out", "", r##"{"open_pr":"o/r#4"}"##),
             // no row, but the return behind the ask files one (ar-12008): a session's item, or an
-            // adopt or validate item; another machine filer's is its filer's to file again
+            // adopt, validate or epic check item; another machine filer's is its filer's to file again
             it("session", ask, r#"{"row":"","from":"session"}"#),
             it("adopt", ask, r#"{"row":"","from":"auto:adopt"}"#),
             it("red", ask, r#"{"row":"","from":"auto:red"}"#),
+            it("epic", ask, r#"{"row":"","from":"auto:epics"}"#),
             // a project with no lab sheet: the return files no row, so it stays queued on the ask
             it(
                 "nosheet",
@@ -801,7 +814,10 @@ mod tests {
         // led goes back with next, which has its own row and keeps its PR on its item (ar-12003)
         assert_eq!(
             held(&items),
-            ["next", "both", "asked", "board", "owned", "branched", "led", "session", "adopt"]
+            [
+                "next", "both", "asked", "board", "owned", "branched", "led", "session", "adopt",
+                "epic"
+            ]
         );
         assert_eq!(roots(&items), ["next", "both"]);
     }

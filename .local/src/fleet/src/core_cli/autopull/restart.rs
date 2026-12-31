@@ -211,7 +211,7 @@ fn respawn(
     cwd: &str,
     line: &str,
 ) -> bool {
-    let ok = |args: &[&str]| crate::status(&mut tmux(srv, args)).is_ok_and(|s| s.success());
+    let ok = |args: &[&str]| fleet_base::status(&mut tmux(srv, args)).is_ok_and(|s| s.success());
     ok(&["respawn-pane", "-k", "-t", pane, "-c", cwd])
         && ok(&["send-keys", "-t", pane, line, "Enter"])
 }

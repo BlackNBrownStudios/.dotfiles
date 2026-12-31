@@ -392,7 +392,7 @@ const showApps = (d = data({ apps: { runs: runsTile("3", "bad", vrun("in 30d, 1 
 test("the Apps table ends in the served Release runs count, linking to Infra's Runs with the release facet", () => {
   showApps();
   const b = box.innerHTML;
-  assert.match(b, /<div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/runs\?bq=release:\*" data-tone="bad"><span class="tl">Release runs<\/span><span class="tv">3<\/span><span class="ts1"><span class="muted">in 30d, 1 failed<\/span><\/span><\/a><\/div>/);
+  assert.match(b, /<div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/runs\?bq=release:\*" title="in 30d, 1 failed" data-tone="bad"><span class="tl">Release runs<\/span><span class="tv">3<\/span><span class="ts1"><span class="muted">in 30d, 1 failed<\/span><\/span><\/a><\/div>/);
   assert.ok(b.indexOf("Release runs") > b.indexOf('data-vv="binks"'), "after the apps");
   assert.doesNotMatch(b, /relrun|sec-runs|<tr class="br/, "no run table here: Infra's Runs is its one home");
 });
