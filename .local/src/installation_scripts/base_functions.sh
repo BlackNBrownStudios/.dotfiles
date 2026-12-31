@@ -525,6 +525,7 @@ build_local_rust_tools() {
 
     # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
     # it gets no ln here, only the build it dangles without.
+    # A build is of the binary the link names, not the link: each check (boot-cause ...) is a link to fleet-checks.
     # shellcheck source=../../lib/crate-links.sh
     . "$HOME/.dotfiles/.local/lib/crate-links.sh"
     local name bin how dir names=() bins=() hows=() dirs=()
@@ -536,7 +537,7 @@ build_local_rust_tools() {
             printf '%s\t%s\tln\t%s\n' "$name" "$(bin_path "$HOME/.dotfiles" "$dir" "$name")" "$HOME/.dotfiles/$dir"
         done
         crate_links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
-            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "$name")"
+            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "${bin##*/}")"
         done
     )
     [[ ${#names[@]} -gt 0 ]] || return 0
@@ -558,7 +559,7 @@ build_local_rust_tools() {
     for i in "${!names[@]}"; do
         name=${names[i]} bin=${bins[i]}
         if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            build_tool "$name" "${dirs[i]}" || { [[ $? -ne 76 ]] || return 0; continue; }
+            build_tool "${bin##*/}" "${dirs[i]}" || { [[ $? -ne 76 ]] || return 0; continue; }
         elif [[ ! -x "$bin" ]]; then
             log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
             continue
