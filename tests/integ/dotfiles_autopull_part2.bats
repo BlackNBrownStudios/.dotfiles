@@ -1064,12 +1064,17 @@ preempted_round() {
   run "$PULL" --now "$PUB"
 }
 
+# release_kblab -> the kblab build preempted_round holds goes on. The fifo is opened read-write, so the write never
+# blocks when no build reads it (one the pass stopped).
+release_kblab() { echo 1<>"$SANDBOX/after.go"; }
+
 @test "a pass that moves the head stops a round's build of a crate nothing runs, so the served crate builds next (ar-12390)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   preempted_round served
   assert_success
   assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  release_kblab # a build the pass did not stop ends, so the test fails instead of waiting
   local rc=0
   wait "$round" || rc=$?
   assert_equal "$rc" 77
@@ -1085,7 +1090,7 @@ preempted_round() {
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   preempted_round
   assert_success
-  echo >"$SANDBOX/after.go"
+  release_kblab
   local rc=0
   wait "$round" || rc=$?
   assert_equal "$rc" 0
@@ -1099,7 +1104,7 @@ preempted_round() {
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   preempted_round served 'hub kblab'
   assert_success
-  echo >"$SANDBOX/after.go"
+  release_kblab
   local rc=0
   wait "$round" || rc=$?
   assert_equal "$rc" 0
