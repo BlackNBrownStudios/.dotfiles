@@ -11,7 +11,7 @@ use super::{
 use agent_core::paths::tilde;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `cp -p from to`.
 fn cp_p(from: &str, to: &str) -> bool {
@@ -320,14 +320,16 @@ impl State {
         self.fail()
     }
 
-    /// The repair of every finding, in order. True when one moved a SHARED entry of `~/.claude`
-    /// (a link row relinking settings.json): the account homes link one hop to the file main
-    /// resolved to when they were shared, so the caller re-shares them (ar-12446).
-    pub fn apply_all(&mut self) -> bool {
-        let mut reshare = false;
+    /// The repair of every finding, in order. Some when one moved a SHARED entry of `~/.claude`
+    /// (a link row relinking settings.json), listing each file a moved one resolved to before:
+    /// the account homes link one hop to the file main resolved to when they were shared, so the
+    /// caller re-shares them (ar-12446), then wakes each old file's watchers (ar-12459).
+    pub fn apply_all(&mut self) -> Option<Vec<PathBuf>> {
+        let mut shared: Option<Vec<PathBuf>> = None;
         for f in self.findings.clone() {
             let dir = self.dir_of(&f.owner);
             let src = self.src_of(&dir, &f.path);
+            let was = crate::acct::link::readlink_f(Path::new(&f.phys));
             let moved = match f.status {
                 "FOLDED" => {
                     let repo = self.fold_repo.get(&f.path).cloned().unwrap_or_default();
@@ -347,9 +349,11 @@ impl State {
                 }
                 _ => false,
             };
-            reshare |= moved && crate::acct::link::shares(&f.path);
+            if moved && crate::acct::link::shares(&f.path) {
+                shared.get_or_insert_with(Vec::new).extend(was);
+            }
         }
-        reshare
+        shared
     }
 }
 

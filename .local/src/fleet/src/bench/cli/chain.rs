@@ -282,13 +282,13 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
     let value = |f: &str| text(f).and_then(|t| json::parse(t.trim()));
     let orphans = text("--orphans");
     let landed = text("--landed").unwrap_or_default();
-    let (held_note, loose) = crate::bench::native::plan_notes(c);
+    let (unqueued, loose) = crate::bench::native::plan_notes(c);
     let n = notes::Notes {
         orphans: orphans.as_deref(),
         behind: c.flag("--behind").unwrap_or(""),
         oldest: value("--oldest"),
         links: value("--links"),
-        plans_old: &held_note,
+        plans_unqueued: &unqueued,
         landed: &landed,
         loose,
         prio: value("--prio"),

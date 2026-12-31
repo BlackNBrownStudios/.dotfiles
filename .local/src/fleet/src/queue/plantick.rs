@@ -74,7 +74,7 @@ fn rewrite<T>(
 
 /// plan-tick-taken: each open phase of `plans` whose board rows other work closed, settled so ([`settled`]),
 /// a line said for each. One board read takes every row: None when it failed, and then nothing is written.
-/// Why: plans approved before the cutover sat in plans_unqueued for the human to file or drop, with
+/// Why: plans sat in plans_unqueued for the human to file or drop, with
 /// phases whose rows other work had already landed (ar-11546); a line whose own row another plan's takes
 /// closed, or the human dropped, stayed open and add --plan filed it again (ar-11961).
 pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>> {
@@ -83,7 +83,9 @@ pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>>
         .map(|p| (p, row_ids(&plans::phase_list(p))))
         .filter(|l| !l.1.is_empty())
         .collect();
-    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| f.board(ids))?;
+    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| {
+        f.board(&crate::planlinks::by_id(ids))
+    })?;
     let mut said = Vec::new();
     for (plan, _) in lists {
         match planfile::rewrite_bytes(plan, false, |text| Ok(settled(text, plan, &closed, false))) {
