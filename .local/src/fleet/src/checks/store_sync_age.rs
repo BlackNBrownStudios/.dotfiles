@@ -106,7 +106,7 @@ fn add_notes_line(o: &Opts, home: &str, out: &mut Vec<String>, rc: i32) -> i32 {
         nline = format!("notes store: {nline}");
     }
     out.push(nline);
-    print_lines(out);
+    crate::core_cli::print_lines(std::mem::take(out));
     if rc != 0 {
         rc
     } else {
@@ -137,7 +137,7 @@ pub fn cli(args: &[String]) -> i32 {
         agent_verdict(&o, &home)
     };
     if !(o.notes && !notes_skip) {
-        print_lines(&out);
+        crate::core_cli::print_lines(out);
         return rc;
     }
     add_notes_line(&o, &home, &mut out, rc)
@@ -146,12 +146,6 @@ pub fn cli(args: &[String]) -> i32 {
 fn usage(why: &str) -> i32 {
     eprintln!("{ME}: {why}");
     USAGE
-}
-
-fn print_lines(lines: &[String]) {
-    for l in lines {
-        println!("{l}");
-    }
 }
 
 /// `dirname`, as coreutils reads a path: `.` for a bare name, `/` for the root.
