@@ -2,7 +2,7 @@
 //! the port plan); each phase ports the functions of one call-depth band into this module and the
 //! bash reaches them through `fleet-dispatch store <op>` (cli); a verb whose bash is gone runs
 //! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
-//! (adopt), and validate, a second agent's review of a PR head (validate), with the workflow-scope
+//! (adopt), and validate, a second agent's review of a PR head (land::validate, its one caller's module), with the workflow-scope
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, runend, rollup_pass, direct).
 //! Reap's row closers are closers, its orphan sweep orphans, its asks' holds askhome and the items it cannot settle stuck; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
@@ -73,7 +73,6 @@ mod reapclose;
 pub mod record;
 pub mod records;
 pub mod restore;
-pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod roundnext;
@@ -110,7 +109,6 @@ mod takeover;
 pub mod trainee;
 pub mod trainee_gate;
 pub mod trainee_verbs;
-pub mod validate;
 pub mod verbs;
 pub mod verdicts;
 pub mod walk;
@@ -133,20 +131,4 @@ pub mod routing;
 pub mod snap;
 pub mod source_gate;
 
-use fleet_base::json::Value;
-
-/// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
-/// the trailing newlines command substitution strips.
-pub(crate) fn shell_text(v: &Value) -> String {
-    v.text().trim_end_matches('\n').to_string()
-}
-
-/// `$(jq -r '.key // empty')`: the key's text when jq reads it as true, else nothing.
-pub(crate) fn key_text(it: &Value, key: &str) -> String {
-    let v = it.at(key);
-    if v.truthy() {
-        shell_text(v)
-    } else {
-        String::new()
-    }
-}
+use fleet_base::json::{key_text, shell_text};

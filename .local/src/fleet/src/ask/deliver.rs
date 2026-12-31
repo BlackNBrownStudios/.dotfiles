@@ -215,7 +215,7 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
 /// so the item carries it as a held item does, and a board row would be a second copy no door takes
 /// (ar-12461). Any other answer (hold, or what to change) dispatch never reads, so a row still carries it.
 fn carried_by(env: &Env, id: &str, answer: &str) -> Option<String> {
-    if !crate::dispatch::brief::approve_said(answer) {
+    if !super::answer::approve_said(answer) {
         return None;
     }
     env.queue().carrier(id).map(str::to_string)
@@ -225,7 +225,7 @@ fn carried_by(env: &Env, id: &str, answer: &str) -> Option<String> {
 /// (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 fn start_held() {
-    sys::dispatch_wake("agent-ask answer released held items");
+    crate::queue::itemevent::dispatch_wake("agent-ask answer released held items");
 }
 
 /// An ask from a live attended session is answered in that session too, so a board answer and a typed

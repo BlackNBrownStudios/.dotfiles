@@ -8,10 +8,10 @@ use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
 use super::{fail, Gate, Stop};
 use crate::ancestry::{is_ancestor, merges_clean};
-use crate::dispatch::validate::{validate_slug, verb};
 use crate::judge;
 use crate::kept::Tool;
 use crate::land::protected::Ask;
+use crate::land::validate::{validate_slug, verb};
 use crate::land::verdict::{hold, marked, Hold};
 use fleet_base::json::Value;
 

@@ -702,7 +702,7 @@ impl St {
         let key = if a.item.is_empty() {
             String::new()
         } else {
-            super::adopt::row_key(&self.it)
+            crate::queue::items::row_key(&self.it)
         };
         let mut flags = vec![];
         if !a.item.is_empty() {

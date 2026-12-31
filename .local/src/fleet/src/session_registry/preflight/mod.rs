@@ -210,7 +210,7 @@ pub(super) fn out_of(cmd: &mut Command) -> String {
 pub(super) fn log_lessons(project: &str, file: &Path, text: &str) {
     let mut cmd = Command::new("lessons");
     cmd.arg("log").arg(project).arg(file);
-    crate::land::gate::piped(&mut cmd, &format!("{text}\n"));
+    let _ = fleet_base::output_fed(&mut cmd, &format!("{text}\n"));
 }
 
 /// The SessionStart context; None for a /clear or a fork, which need only the build job count.

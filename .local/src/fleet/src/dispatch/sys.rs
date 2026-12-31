@@ -14,7 +14,7 @@ use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const TOOL: &str = "fleet-dispatch";
+pub use crate::dispatch_constants::TOOL;
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
 /// `argv` set up to outlive this process: a child that can (a tmux server, a pull, a worktree's

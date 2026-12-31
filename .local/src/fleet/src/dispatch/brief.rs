@@ -16,11 +16,12 @@ use super::routing::last_thread;
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
-use super::validate::{fj_pr_read, plan_land_args};
 use super::walkload::Kinds;
 use super::{covered, key_text, reads, shell_text, sys, trainee};
+use crate::ask::answer::approve_said;
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
+use crate::land::validate::{fj_pr_read, plan_land_args};
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
 use fleet_base::call::{need, say};
@@ -121,13 +122,6 @@ pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
     }
     let said = cli::human_answer(&agent_core::asks::root(), id)?;
     approve_said(&said).then(|| id.to_string())
-}
-
-/// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
-/// prefix of an answer typed in a session.
-pub(crate) fn approve_said(said: &str) -> bool {
-    let said = said.strip_prefix("in session: ").unwrap_or(said);
-    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,

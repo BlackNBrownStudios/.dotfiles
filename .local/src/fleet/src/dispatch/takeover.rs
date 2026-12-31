@@ -8,7 +8,6 @@
 //! item-with-branch-pr [--no-branch 1] -- SLUG SESSION   prints the item, its PR recorded first when it had none; no stdin reads it from the queue (settle.sh item_with_branch_pr)
 //! takeover-branch [--end WHY] -- SLUG SESSION STATE   requeue the item from its pushed branch; exit 0 taken, 1 not (settle.sh takeover_branch)
 
-use super::adopt::row_key;
 use super::key_text;
 use super::op::{item, text_out, verdict, Ops};
 use super::parked::fix_tries;
@@ -16,6 +15,7 @@ use super::reapclose::{note_add, reap_move};
 use super::sys::{self, forge_pr, logline};
 use crate::ask::sys::{run, Opt};
 use crate::queue::itemevent::chain_event;
+use crate::queue::items::row_key;
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts};
 use agent_core::merge_proof::{env_branch, merge_proof_ref};
 use fleet_base::json::{self, Value};

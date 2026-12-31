@@ -45,6 +45,19 @@ pub(crate) fn wake(lib: &str, verb: &str, why: &str) {
     let _ = fleet_base::output(&mut cmd);
 }
 
+/// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
+pub fn dispatch_wake(why: &str) {
+    dispatch_lib("wake", why);
+}
+
+/// `dispatch-wake.sh <verb> <arg>` from this checkout's lib; its failures are its own.
+pub fn dispatch_lib(verb: &str, arg: &str) {
+    match fleet_base::checkout::local() {
+        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), verb, arg),
+        Err(e) => eprintln!("dispatch wake: {e}"),
+    }
+}
+
 /// chain_event: `notes ingest record --stage <stage> --action <action> --from <from> <flags> -- <text>`,
 /// stdout dropped; a failure is one stderr line naming notes' own why.
 pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(&str, &str)]) {

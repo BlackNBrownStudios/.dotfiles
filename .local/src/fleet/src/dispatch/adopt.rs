@@ -31,10 +31,11 @@ use super::sys::{
     self, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
     TOOL,
 };
-use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch::key_text;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
+use crate::land::validate::hash6;
+use crate::queue::items::row_key;
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
 
@@ -507,22 +508,6 @@ fn tier(slug: &str) -> String {
     }
 }
 
-/// chain_row_key: the key of the board row the item works, its row: else a from: board:, past
-/// the profile; empty for none.
-pub fn row_key(it: &Value) -> String {
-    let row = key_text(it, "row");
-    let row = if row.is_empty() {
-        key_text(it, "from")
-            .strip_prefix("board:")
-            .unwrap_or("")
-            .to_string()
-    } else {
-        row
-    };
-    row.split_once(':')
-        .map_or(row.clone(), |(_, k)| k.to_string())
-}
-
 /// Recheck each of ADOPT_WATCHES now that owners are queued, so the TRIP of the probe that made it
 /// due drops the PRs they own within the recheck, not at the next probe. Why: adopt-prs owned
 /// platform#1809 and .dotfiles#6074 at 19:52Z, pr-stranded kept the TRIP of its 19:43Z probe, and
@@ -680,18 +665,6 @@ mod tests {
             keeper_slug("Kblack0610/.dotfiles", "7836", "cc74acafcaf6e89f"),
             "pr-kblack0610-dotfiles-7836-keep-cc74aca"
         );
-    }
-
-    #[test]
-    fn the_row_key_is_the_row_else_the_board_source_past_its_profile() {
-        let it = |s: &str| json::parse(s).unwrap();
-        assert_eq!(row_key(&it(r#"{"row":"agent-runtime:ar-1"}"#)), "ar-1");
-        assert_eq!(
-            row_key(&it(r#"{"from":"board:agent-runtime:ar-2"}"#)),
-            "ar-2"
-        );
-        assert_eq!(row_key(&it(r#"{"from":"auto:adopt"}"#)), "");
-        assert_eq!(row_key(&Value::obj(vec![])), "");
     }
 
     #[test]

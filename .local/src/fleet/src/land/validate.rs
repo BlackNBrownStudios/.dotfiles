@@ -12,10 +12,11 @@
 //!
 //! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
-use super::sys::{call_ran, last_line, logline, queue, show, split_ref, TOOL};
-use crate::dispatch::{key_text, shell_text};
+use crate::ask::sys::{run, Opt};
+use crate::dispatch_constants::TOOL;
+use crate::land::gate::ctx::last;
 use fleet_base::call::say;
-use fleet_base::json::Value;
+use fleet_base::json::{self, key_text, shell_text, Value};
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
 const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate gate reads
@@ -84,11 +85,17 @@ fn is_head(h: &str) -> bool {
 
 /// The review's tags: it lands the author's PR, so it needs the workflow scope when the author's item did.
 fn tags(author: &Value) -> &'static str {
-    if super::pace::has_tag(author, "needs:workflow-scope") {
+    if format!(" {} ", key_text(author, "tags")).contains(" needs:workflow-scope ") {
         "validate needs:workflow-scope"
     } else {
         "validate"
     }
+}
+
+/// SLUG's queue record, None when it cannot be read.
+fn show(slug: &str) -> Option<Value> {
+    let r = crate::queue::TOOL.call(&["show", slug, "--json"]).run();
+    (r.rc == 0).then(|| json::parse(r.out.trim())).flatten()
 }
 
 /// File the review item: 0 once filed or live already, 1 with the line saying why not.
@@ -131,17 +138,18 @@ fn file(a: &Ask) -> i32 {
         &title,
     ];
     words.extend((prior.is_some() && asks_again(&was("verdict"))).then_some("--repeat"));
-    let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
-    let r = call_ran(add);
-    if !r.ok() {
-        let why = last_line(&r);
+    let r = crate::queue::TOOL
+        .call(&words)
+        .stdin(&task)
+        .env("AGENT_QUEUE_START", "0")
+        .run();
+    if r.rc != 0 {
+        let why = last(&r);
         say(TOOL, &format!("validate: could not queue {vslug}: {why}"));
         return 1;
     }
-    logline(&format!(
-        "queued {vslug}: {} needs a second agent ({})",
-        a.pr, a.why
-    ));
+    let line = format!("queued {vslug}: {} needs a second agent ({})", a.pr, a.why);
+    run(&["logger", "-t", TOOL, "--", &line], &Opt::silent());
     say(TOOL, &format!("validate: queued {vslug}"));
     0
 }
@@ -207,7 +215,12 @@ pub fn fj_pr_read(fj: &str, n: &str) -> String {
 /// git and its API, since gh reads the GitHub mirror, whose same number is another PR
 /// (validate-ar-6542-8475223e failed .dotfiles-private#5 so).
 fn read_steps(a: &Ask) -> String {
-    let ((repo, n), head, slug) = (split_ref(&a.pr), &a.head, &a.slug);
+    let ((repo, n), head, slug) = (
+        a.pr.rsplit_once('#')
+            .unwrap_or((a.pr.as_str(), a.pr.as_str())),
+        &a.head,
+        &a.slug,
+    );
     if a.fj.is_empty() {
         return format!(
             "1. Work at the PR's head {head}. Your worktree is cut from it; if `git rev-parse HEAD` differs, run `gh pr checkout {n} -R {repo} --detach`.\n\
@@ -226,7 +239,7 @@ fn read_steps(a: &Ask) -> String {
 /// plan_land_args, dropped for a partial landing.
 pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
     let (pr, slug, why) = (&a.pr, &a.slug, &a.why);
-    let (repo, n) = split_ref(pr);
+    let (repo, n) = pr.rsplit_once('#').unwrap_or((pr, pr));
     let (land, part) = if a.partial {
         ("", " --partial")
     } else {

@@ -3,6 +3,8 @@
 //! of these has a second default in bash.
 //! constants [--name NAME]    all constants and settings as NAME TAB VALUE, or one value; unknown names refuse
 
+// mechanism: the program name fleet-dispatch says its lines as and is started by (ask reopen, land validate).
+pub const TOOL: &str = "fleet-dispatch";
 // mechanism: fixed grace before escalating stuck items or expiring budget parks.
 pub const DISPATCH_ORPHAN_HOURS: i64 = 72;
 // mechanism: fixed grace before unstarting a row with no owning item.

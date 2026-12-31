@@ -1,7 +1,7 @@
 //! Getting back to an ask's session: `target` (where the live asking session runs, for a board
 //! that jumps to it), `reopen-on-answer` (a closing session has the answer reopen it), and `reopen`
 //! (that resume: the ended conversation starts again with the answer, on a queue item that records
-//! the work). fleet-dispatch opens the session (dispatch/resume.rs); the session readers are session.rs's,
+//! the work). fleet-dispatch opens the session (`Resume` here builds its `fleet-dispatch start`); the session readers are session.rs's,
 //! and agent-core's `is_linked_checkout` says whether the directory is a linked worktree.
 
 use super::deliver::{answer_row, answer_said, live_row};
@@ -10,7 +10,6 @@ use super::named::board_of_row;
 use super::route::{add_reopen, reopen_sessions};
 use super::sys::{self, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
-use crate::dispatch::resume::Resume;
 use crate::store::set;
 use agent_core::asks::Ask;
 use agent_core::tmux;
@@ -24,6 +23,60 @@ fn last_line(r: &sys::Ran) -> String {
         .find(|l| !l.is_empty())
         .unwrap_or("")
         .to_string()
+}
+
+/// The session to resume and where.
+struct Resume<'a> {
+    project: &'a str,
+    /// The tmux server, session and window it opens in.
+    server: &'a str,
+    session: &'a str,
+    window: &'a str,
+    cwd: &'a str,
+    sid: &'a str,
+    /// What it is told first; empty for nothing.
+    prompt: &'a str,
+    /// The queue item the run is on; empty re-attaches the session's live one.
+    item: &'a str,
+    /// Who asked, as the item records it (`START_ORIGIN`), so a run an agent started never reads as
+    /// the human's own resume. Read only with an item.
+    origin: &'a str,
+}
+
+impl Resume<'_> {
+    fn words(&self) -> Vec<&str> {
+        let mut w = vec![
+            crate::dispatch_constants::TOOL,
+            "start",
+            "--project",
+            self.project,
+        ];
+        w.extend(["--server", self.server, "--session", self.session]);
+        w.extend(["--window", self.window, "--cwd", self.cwd]);
+        w.extend(["--resume", self.sid]);
+        for (flag, v) in [("--prompt", self.prompt), ("--item", self.item)] {
+            if !v.is_empty() {
+                w.extend([flag, v]);
+            }
+        }
+        w
+    }
+
+    /// Open it. Err is the start's last line, the one that says why.
+    fn start(&self) -> Result<(), String> {
+        let origin = [("START_ORIGIN", self.origin)];
+        let o = Opt {
+            capture_err: true,
+            env: if self.item.is_empty() { &[] } else { &origin },
+            ..Opt::default()
+        };
+        let r = sys::run(&self.words(), &o);
+        if r.ok() {
+            Ok(())
+        } else {
+            Err(last_line(&r))
+        }
+    }
 }
 
 /// `target [--reopen] <id>`: the live asking session's `<server>/<session>:<window>`, for a board
@@ -622,5 +675,28 @@ mod tests {
         assert_eq!(last_line(&r("one\ntwo\n", "")), "two");
         assert_eq!(last_line(&r("out\n", "first\nwhy\n\n")), "why");
         assert_eq!(last_line(&r("", "")), "");
+    }
+
+    #[test]
+    fn a_resume_names_a_prompt_and_an_item_only_when_there_is_one() {
+        let bare = Resume {
+            project: "demo",
+            server: "lab",
+            session: "demo",
+            window: "ask-1",
+            cwd: "/w",
+            sid: "sid-8",
+            prompt: "",
+            item: "",
+            origin: "ask",
+        };
+        let words = "fleet-dispatch start --project demo --server lab --session demo --window ask-1 --cwd /w --resume sid-8";
+        assert_eq!(bare.words().join(" "), words);
+        let full = Resume {
+            prompt: "go on",
+            item: "ask-1",
+            ..bare
+        };
+        assert_eq!(full.words()[14..], ["--prompt", "go on", "--item", "ask-1"]);
     }
 }

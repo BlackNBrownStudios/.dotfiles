@@ -10,12 +10,12 @@ use agent_core::merge_proof::evidence_proof;
 
 use super::record::{lane_words, notes, row_closed, Row};
 use super::{dry, Gate, Land};
-use crate::dispatch::adopt::row_key;
-use crate::dispatch::validate::validate_slug;
 use crate::land::gate::ctx::run;
 use crate::land::gate::{fail, item, ledger};
 use crate::land::plumb::lastline;
+use crate::land::validate::validate_slug;
 use crate::queue::itemevent::chain_event;
+use crate::queue::items::row_key;
 
 /// `schedules-sync sync-prs` for a repo the PR store does not list.
 const UNLISTED: i32 = 3; // mechanism: its exit contract

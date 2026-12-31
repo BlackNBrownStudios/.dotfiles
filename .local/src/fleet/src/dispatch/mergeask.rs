@@ -227,7 +227,7 @@ mod tests {
                 let at_head = w.nth(1) == Some(head);
                 at_head
                     && !matches!(answer, "none" | "judge")
-                    && crate::dispatch::brief::approve_said(answer)
+                    && crate::ask::answer::approve_said(answer)
             };
             let got = human_merges_pr(&it, owner, dash(color), approved);
             assert_eq!(got, want == "yes", "{line}: {case}");

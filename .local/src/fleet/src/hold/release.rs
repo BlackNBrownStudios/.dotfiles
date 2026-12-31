@@ -168,10 +168,10 @@ fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
     // A lifted hold is what held starts back: wake dispatch rather than wait for the timer, and,
     // when another machine holds the fleet lease, have it pull the release (a kick skips itself
     // off the holder).
-    crate::ask::sys::dispatch_wake(&format!("agent-hold release {resource}"));
+    crate::queue::itemevent::dispatch_wake(&format!("agent-hold release {resource}"));
     promote_wake();
     if crate::store::shared(&ctx.root) {
-        crate::ask::sys::dispatch_lib("release-holder", "");
+        crate::queue::itemevent::dispatch_lib("release-holder", "");
     }
     notify(&["clear", "-i", &format!("hold:{resource}")]);
     notify(&[

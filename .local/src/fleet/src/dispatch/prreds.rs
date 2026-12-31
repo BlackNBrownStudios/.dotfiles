@@ -15,7 +15,7 @@ use std::path::Path;
 /// A dispatch event about the item's PR on the chain log, naming its board row (`--id`) as every
 /// item event does, and the PR head when there is one.
 pub(super) fn pr_event(action: &str, slug: &str, it: &Value, text: &str, head: &str) {
-    let (key, pr) = (super::adopt::row_key(it), key_text(it, "pr"));
+    let (key, pr) = (crate::queue::items::row_key(it), key_text(it, "pr"));
     let mut flags = vec![("--item", slug), ("--id", &key), ("--pr", &pr)];
     if !head.is_empty() {
         flags.push(("--sha", head));

@@ -58,6 +58,7 @@ pub mod lost_runner;
 pub mod machine;
 pub mod moved;
 pub mod node;
+pub mod opencode_db;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
@@ -140,6 +141,21 @@ pub(crate) fn map_path() -> std::path::PathBuf {
 pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
+
+/// Delete the files directly under `dir` whose name `keep` passes and that are older than `age`.
+pub(crate) fn prune(dir: &std::path::Path, keep: impl Fn(&str) -> bool, age: std::time::Duration) {
+    let Some(cut) = std::time::SystemTime::now().checked_sub(age) else {
+        return;
+    };
+    for f in agent_core::paths::files_named(dir, keep) {
+        if mtime(&f).is_some_and(|t| t < cut) {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+/// A day, the unit every [`prune`] counts in.
+pub(crate) const DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
 
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
 /// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
@@ -557,5 +573,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn prune_deletes_only_the_old_files_it_is_told_to() {
+        use super::{prune, DAY};
+        use std::fs::File;
+        use std::time::SystemTime;
+        let s = Scratch::new("prune");
+        let old = SystemTime::now() - DAY * 2;
+        for n in ["a.request", "b.request", "c.keep"] {
+            write(&s.0.join(n), "x");
+        }
+        for n in ["a.request", "c.keep"] {
+            File::options()
+                .write(true)
+                .open(s.0.join(n))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        prune(&s.0, |n| n.ends_with(".request"), DAY);
+        assert!(!s.0.join("a.request").exists());
+        assert!(s.0.join("b.request").exists(), "a fresh one stays");
+        assert!(s.0.join("c.keep").exists(), "one keep does not pass stays");
     }
 }

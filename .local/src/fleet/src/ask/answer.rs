@@ -13,6 +13,7 @@ use super::{err, Say, EX_BAD_CALL, EX_MISSING, EX_REFUSED};
 use crate::store::set::{pair, Pair};
 use crate::store::text::oneline;
 use agent_core::asks::{named_options, pipe_fields, Ask};
+use fleet_base::ere::Ere;
 use std::path::Path;
 
 /// Who may answer an ask, as `--by` names them.
@@ -489,6 +490,13 @@ pub(crate) fn setting(env: &Env, id: &str, words: &[String], board: bool) -> Res
         return Ok(());
     }
     Err(format!("{refused} (above)"))
+}
+
+/// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
+/// prefix of an answer typed in a session.
+pub(crate) fn approve_said(said: &str) -> bool {
+    let said = said.strip_prefix("in session: ").unwrap_or(said);
+    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
 }
 
 #[cfg(test)]

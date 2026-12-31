@@ -21,4 +21,5 @@ pub mod protected;
 pub mod queue;
 mod run;
 mod unjam;
+pub mod validate;
 mod verdict;

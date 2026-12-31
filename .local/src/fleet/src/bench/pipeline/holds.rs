@@ -5,7 +5,8 @@
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
-use crate::dispatch::{heldrows, key_text, locks::hold_files};
+use crate::dispatch::{heldrows, locks::hold_files};
+use fleet_base::json::key_text;
 use fleet_base::json::Value;
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
