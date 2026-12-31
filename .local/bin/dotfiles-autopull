@@ -554,10 +554,6 @@ build_crate() {
   return "$rc"
 }
 
-# built_key_file <target dir> <build dir> -> the file build_crate keeps the key of its last success in, one per build dir,
-# since the members share a target dir.
-built_key_file() { printf '%s\n' "$1/built-key.${2##*/}"; }
-
 # round_end_why <rc> <bins> [to] -> why an after round ends at this crate: it gave way to <to>, a staged build or the served
 # crates at a newer head (77; the pass that stopped it runs the next round once it lets the pass lock go, after_pass, or the
 # round's own loop does, served_preempt), or it waited past AFTER_SECS for a build job or room (75, 76), which each crate left
