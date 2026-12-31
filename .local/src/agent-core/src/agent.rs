@@ -72,7 +72,7 @@ pub struct Agent {
 impl Agent {
     /// Waiting on the human, the fleet's NEEDS (`~/.local/src/docs/fleet-states.md`): at a
     /// prompt or dialog (`!`, a plan to approve included) or holding a pending ask. Idle in plan
-    /// mode with no dialog open waits on nothing, as fleet-sessions reads it since #1360. A
+    /// mode with no dialog open waits on nothing, as fleet-sessions reads it. A
     /// question asked only in the conversation is not a source here: the Stop check makes the
     /// session file it, and fleet-sessions reads it from the row's `asks_human`.
     pub fn needs_attention(&self) -> bool {
@@ -93,7 +93,7 @@ pub fn collect() -> Vec<Agent> {
 
 /// What one read of the live agents could not see, one line per source that failed: a live
 /// tmux server's panes, `ps`, a live claude's session file. Empty when the read was whole. A
-/// view can show a partial list; a caller that decides a session is gone must not (ar-916).
+/// view can show a partial list; a caller that decides a session is gone must not.
 pub type Gaps = Vec<String>;
 
 /// `collect`, and what that read could not see.

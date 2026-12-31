@@ -44,7 +44,7 @@ use crate::{infra, Shared};
 const REDS_SECS: u64 = 120;
 /// A queue write lands every 17 s or so on the lease holder and `fleet-bench reds` took 16 s on
 /// average there (74 s at worst), so with no floor it ran back to back; at most once a minute, a
-/// fix filed shows inside a minute (agent-web-bug-bash-1207).
+/// fix filed shows inside a minute.
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const REDS_EVERY: Duration = Duration::from_secs(60);
 /// A page spooled or resent is a line in agent-notify's ledger, which the watcher names `actions`.
