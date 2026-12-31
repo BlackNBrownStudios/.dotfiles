@@ -191,8 +191,8 @@ pub struct BarHost {
     pub max_live: Option<i64>,
     pub free: Option<i64>,
     /// Why it takes no session, when it last booted, the alerts firing with its name, its 7-day
-    /// failure rate: in `--json` only, since the Running chip's Machines line is one line per machine
-    /// (`chain::machine_line`). None when the snapshot has nothing to say of it, or is stale or unread.
+    /// failure rate: drawn below its machine line in the Running chip's Machines summary.
+    /// None when the snapshot has nothing to say of it, or is stale or unread.
     pub note: Option<crate::display::Shown>,
 }
 
