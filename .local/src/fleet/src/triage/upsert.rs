@@ -433,12 +433,15 @@ impl State {
 }
 
 /// upsert_report's words: the lines it says, then the verdict and words of the pass's outcome;
-/// `due` is the count of rows due, `more` what else the pass did, `part` a note after it.
+/// `due` is the count of rows due, `more` what else the pass did, `part` a note after it, `ops` the
+/// pass's failed store ops ("triage-filed failed (status 1)", `; ` between), said last and FAILED, so a
+/// pass records one outcome however many steps failed (ar-12814).
 pub fn report(
     s: &State,
     due: usize,
     more: &str,
     part: &str,
+    ops: &str,
 ) -> (Vec<String>, &'static str, String) {
     let mut did = format!("{} added, {} refreshed", s.added, s.edited);
     if s.reopened > 0 {
@@ -460,10 +463,19 @@ pub fn report(
         did += &format!("; {part}");
     }
     let mut said = vec![format!("{due} rows due: {did}")];
+    let mut fails = Vec::new();
     if !s.failed.is_empty() {
-        let f = s.failed.join(";");
-        said.push(format!("board write failed for {f}"));
-        return (said, "FAILED", format!("board write failed for {f}; {did}"));
+        let f = format!("board write failed for {}", s.failed.join(";"));
+        said.push(f.clone());
+        fails.push(f);
+    }
+    if !ops.is_empty() {
+        said.push(format!("triage: {ops}"));
+        fails.push(ops.to_string());
+    }
+    if !fails.is_empty() {
+        fails.push(did);
+        return (said, "FAILED", fails.join("; "));
     }
     if s.added + s.edited + s.reopened + s.dropped == 0 && more.is_empty() {
         let words = if s.capped == 0 && s.owned.is_empty() {

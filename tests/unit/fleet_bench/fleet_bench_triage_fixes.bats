@@ -1107,9 +1107,10 @@ EOS
 @test "triage: a failed triage-filed, triage-human or triage-promote store op fails the pass and its outcome, naming the op" {
   log_triage_setup
   lock_route
-  local op
+  local op log="$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
   : > "$PLOG"
   for op in triage-filed triage-human triage-promote; do
+    : > "$log"
     # bench_store as core.sh defines it, failing the one op under test
     FAIL_OP=$op run bash -c '. "$1"; bench_store() { [ "$1" != "$FAIL_OP" ] || exit 1; "$SPLIT_BIN/fleet-bench" store "$@"; }
       scratch_open fleet-triage || exit 9; triage_main triage' _ "$TRIAGE_SRC"
@@ -1128,8 +1129,11 @@ EOS
     sed -i '/fix(logs): alpha error/d' "$BOARD"
     run outcome
     assert_output FAILED
-    # the reason the outcome records (proof_outcome's why), so it is never a failed_unexplained
-    run tail -n 1 "$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
+    # one outcome a pass, FAILED with the op as its why: a WORKED or NOOP before it would reset the bad streak
+    # that pages (the review of #7950), and the why keeps it from reading as a failed_unexplained
+    run grep -c 'outcome=' "$log"
+    assert_output 1
+    run grep 'outcome=' "$log"
     assert_output --partial "outcome=FAILED why: $op failed (status 1)"
   done
   # negative control: no op fails, the same pass files and queues
