@@ -161,9 +161,9 @@ EOF
   grep -q 'merge: v was added on both hosts; keeping queue/queued/20261230-022320-v.md' "$SANDBOX/a/.sync/sync.log"
 }
 
-# A build that is missing or mid-rebuild fails `rs settle-twins`; main's bash twins had no build to lose, so a clean
-# merge must still land, its twins unread and logged, never reported as commit-tree failing (PR #7544 review).
-@test "a clean merge still lands when settle-twins cannot run, the ERROR logged" {
+# A build that is missing or mid-rebuild fails `rs settle-twins`; merging without it could end a peer's requeue
+# unseen, so the merge waits for a round the verb runs in, its cause logged, never reported as commit-tree failing.
+@test "a merge waits while settle-twins cannot run, then lands when it can" {
   local t="$SANDBOX/tree/.local"
   mkdir -p "$t/bin"
   ln -s "$REPO_ROOT/.local/lib" "$t/lib"; ln -s "$REPO_ROOT/.local/src" "$t/src"
@@ -173,11 +173,12 @@ EOF
   twin b queued 20261230-090000 v; on b --now >/dev/null
   twin a queued 20261230-090100 w
   BIN="$t/bin/store-sync" run on a --now
+  run copies "$ORIGIN" w
+  assert_output ''
+  grep -q 'ERROR: agent-core store-sync settle-twins failed.*not merged' "$SANDBOX/a/.sync/sync.log"
+  ! grep -q 'commit-tree of the merged tree failed' "$SANDBOX/a/.sync/sync.log"
+  run on a --now
   assert_success
-  [ ! -e "$SANDBOX/a/.sync/conflict" ]
-  run copies "$ORIGIN" v
-  assert_output 'queue/queued/20261230-090000-v.md'
   run copies "$ORIGIN" w
   assert_output 'queue/queued/20261230-090100-w.md'
-  grep -q 'ERROR: agent-core store-sync settle-twins failed.*merged without them' "$SANDBOX/a/.sync/sync.log"
 }

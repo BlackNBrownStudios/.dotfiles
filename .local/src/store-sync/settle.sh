@@ -8,10 +8,10 @@
 # a conflict settle_lease and settle_closes settle between them (the lease paths first, the rest by settle_closes),
 # or a clean merge. In the agent store, `rs settle-twins` then keeps a later requeue over the run it ended and drops
 # the merge's queue twins (store_sync::twins says why); MERGED is empty for a conflict nothing settles or a requeue
-# it could not keep; a settle-twins that did not run leaves the engine's merge.
+# it could not keep or a settle-twins that did not run, the latter's cause in SETTLE_ERR.
 merge_settle() {
   local ref="$1" trc="$2" tree="$3" msg="$4" base='' lt out
-  MERGED='' DROPPED=''
+  MERGED='' DROPPED='' SETTLE_ERR=''
   # Every conflict on a lease path: the settled tree merges clean. A conflict left: settle_closes takes it.
   if [ "$trc" = 1 ] && lt=$(settle_lease "$ref" "$tree"); then
     tree=$lt
@@ -28,10 +28,11 @@ merge_settle() {
   fi
   # The queue is the agent store's alone, and the phone's notes engine has no Rust build.
   [ -n "$base" ] && [ "$STORE_NAME" = agent ] || return 0
-  # A settle-twins that did not run (no build, or one mid-rebuild) leaves the engine's merge standing, as a twin it
-  # could not drop always did: an empty first line, its answer for a requeue it could not keep, is the only veto.
+  # A settle-twins that did not run (no build, or one mid-rebuild) vetoes the merge, as a requeue it could not keep
+  # did on main: merging without it would end a peer's requeue unseen. The next round settles again (SETTLE_ERR).
   if ! out=$(rs settle-twins "$ref" "$base" "$MERGED" "$msg"); then
-    log "ERROR: agent-core store-sync settle-twins failed, so the merge's twins and requeues went unread; merged without them"
+    SETTLE_ERR="agent-core store-sync settle-twins failed, so its requeues went unread"
+    MERGED='' ; log "ERROR: $SETTLE_ERR; not merged"
     return 0
   fi
   MERGED=$(head -n 1 <<<"$out")
