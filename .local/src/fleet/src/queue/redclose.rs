@@ -39,6 +39,7 @@ use super::cli::{find_item, EX_TEMPFAIL};
 use super::hold::{body, has_word, head};
 use super::story::{self, last_line, Extra};
 use super::writers;
+use crate::bench::routes::is_error_key;
 use crate::board_keys::{key_watch, owned_route, WATCH_KEY_ERE};
 use fleet_base::call::Call;
 use fleet_base::clock;
@@ -225,7 +226,7 @@ fn watch_gate(
     let mut said = taken_watches(&tags, &own, pr, p, causes);
     if has_word(&tags, "adopt") {
         for w in adopt_watches().into_iter().filter(|w| *w != own) {
-            said.push(match probe(p, "recheck", &w, "") {
+            said.push(match probe(p, "recheck", &w, "", false) {
                 (0, out) => Said::Out(format!("{out} (this adopted PR's watch)")),
                 (_, out) => Said::Err(format!(
                     "agent-land: {out} (this adopted PR's watch, left to triage)"
@@ -239,7 +240,7 @@ fn watch_gate(
     if let Some(route) = route_owned(p, &own) {
         // Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
         if !pr.is_empty() {
-            let (rc, out) = probe(p, "resolve", &own, pr);
+            let (rc, out) = probe(p, "resolve", &own, pr, false);
             if rc != 0 {
                 said.push(Said::Err(format!(
                     "agent-land: the fix watermark for {own}: {out}"
@@ -251,11 +252,13 @@ fn watch_gate(
         )));
         return (None, said);
     }
+    let error_row = is_error_key(&json_red(item).1);
     match probe(
         p,
         if pr.is_empty() { "recheck" } else { "resolve" },
         &own,
         pr,
+        error_row,
     ) {
         (0, out) => {
             said.push(Said::Out(out));
@@ -286,7 +289,7 @@ fn taken_watches(tags: &str, own: &str, pr: &str, p: &dyn Progs, causes: &Causes
         .iter()
         .filter_map(|h| cause_key(&list, h).and_then(|k| key_watch(&ere, k)))
         .filter(|w| !w.is_empty() && w != own)
-        .map(|w| match probe(p, verb, &w, pr) {
+        .map(|w| match probe(p, verb, &w, pr, false) {
             (0, out) => Said::Out(format!("{out} (a red this item took over)")),
             (_, out) => Said::Err(format!(
                 "agent-land: {out} (a red this item took over, left to triage)"
@@ -545,7 +548,7 @@ fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
         ));
         return 0;
     }
-    let (rc, out) = probe(p, "recheck", &w, "");
+    let (rc, out) = probe(p, "recheck", &w, "", is_error_key(&i.title));
     if rc == EX_TEMPFAIL {
         said.push(format!("agent-queue: {out}"));
         return EX_TEMPFAIL;
@@ -746,8 +749,10 @@ fn quarantine(p: &dyn Progs, w: &str) -> Option<(String, String)> {
 
 /// watch_probe: `watch-companion-loop <verb> <w> [--pr <pr>]` read as one line: 0 OK, not known here, no loop on
 /// PATH or quarantined under an owner; 75 the loop's lock was busy; 1 it still trips or the call failed. A `pr`
-/// (agent-land's resolve) goes to the loop, which records its merge as the fix watermark.
-fn probe(p: &dyn Progs, verb: &str, w: &str, pr: &str) -> (i32, String) {
+/// (agent-land's resolve) goes to the loop, which records its merge as the fix watermark. For an `error_row` item
+/// (`check(watch): <w> errored since`) the red is the probe failing to run, so a TRIP reads 0 too: the probe runs
+/// again, and the trip is the trip row's (ar-12848).
+fn probe(p: &dyn Progs, verb: &str, w: &str, pr: &str, error_row: bool) -> (i32, String) {
     if !p.on_path("watch-companion-loop") {
         return (
             0,
@@ -770,6 +775,10 @@ fn probe(p: &dyn Progs, verb: &str, w: &str, pr: &str) -> (i32, String) {
         EX_TEMPFAIL => (
             EX_TEMPFAIL,
             format!("watch-companion-loop {verb} {w} could not take the lock (exit 75); re-run"),
+        ),
+        1 if error_row && out.contains("TRIP") && !out.contains("ERROR") => (
+            0,
+            format!("watch: {w} runs again on {verb} ({last}); its trip is the trip row's"),
         ),
         _ => {
             let trips = rc == 1 && (out.contains("TRIP") || out.contains("ERROR"));
@@ -908,6 +917,34 @@ mod tests {
         assert_eq!(
             (rc, said[0].contains("no watch-companion-loop on PATH")),
             (0, true)
+        );
+    }
+
+    #[test]
+    fn an_error_rows_close_needs_its_probe_to_run_not_to_read_ok() {
+        const ERR: &str = "check(watch): gw-errors errored since 2026-12-31";
+        let trips = fake(
+            &["watch-companion-loop"],
+            &[(
+                "recheck gw-errors",
+                1,
+                "gw-errors                    TRIP pending",
+            )],
+        );
+        let (rc, said) = check(&red("red", ERR), &trips, &no_file());
+        assert_eq!(rc, 0, "{said:?}");
+        assert_eq!(
+            said,
+            ["agent-queue: watch: gw-errors runs again on recheck (gw-errors                    TRIP pending); its trip is the trip row's"]
+        );
+        let errs = fake(
+            &["watch-companion-loop"],
+            &[("recheck gw-errors", 1, "gw-errors                    ERROR")],
+        );
+        assert_eq!(check(&red("red", ERR), &errs, &no_file()).0, EX_WATCH_OPEN);
+        assert_eq!(
+            check(&red("red", WATCH), &trips, &no_file()).0,
+            EX_WATCH_OPEN
         );
     }
 
