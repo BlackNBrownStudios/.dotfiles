@@ -771,10 +771,7 @@ mod phone_routes {
                 ("fail", "echo boom >&2\nexit 1\n"),
             ];
             for (name, body) in scripts {
-                use std::os::unix::fs::PermissionsExt;
-                let p = dir.join(name);
-                std::fs::write(&p, format!("#!/bin/sh\n{body}")).unwrap();
-                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+                agent_core::exec_stub::write_exec(&dir.join(name), &format!("#!/bin/sh\n{body}"));
             }
             std::env::set_var("AGENT_AUDIT_LOG", dir.join("audit.jsonl"));
             dir

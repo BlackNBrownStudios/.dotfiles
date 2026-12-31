@@ -11,7 +11,6 @@ setup() {
   sandbox_split_tool agent-queue
   sandbox_split_tool agent-codex
   SUBJECT="$SANDBOX/bin/agent-codex"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0 AGENT_QUEUE_ITEM=cx
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   export CODEX_BIN="$SANDBOX/bin/codex-stub"

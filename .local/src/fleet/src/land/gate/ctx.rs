@@ -105,6 +105,11 @@ impl Ctx {
             .rsplit_once('#')
             .map(|(r, _)| r)
             .filter(|r| r.contains('/'))
+            .map(|r| {
+                r.split_once('/')
+                    .filter(|(_, bare)| bare.contains('/'))
+                    .map_or(r, |(_, bare)| bare)
+            })
     }
 
     /// A key of the item's record, "" when unset.

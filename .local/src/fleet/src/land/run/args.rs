@@ -201,20 +201,33 @@ impl Land {
         self.c.repo = named.to_string();
         if !named.is_empty() {
             self.repo_from = "--repo".into();
-            return Ok(());
         }
         let tail = format!("#{}", self.c.pr);
         let refs = self.c.of("pr");
         let mut hits: Vec<&str> = refs
             .split(' ')
             .filter_map(|r| r.strip_suffix(&tail))
-            .filter(|r| slug(r))
+            .filter(|r| slug(r) || r.split_once('/').is_some_and(|(_, bare)| slug(bare)))
+            .filter(|r| {
+                named.is_empty()
+                    || r.split_once('/')
+                        .is_some_and(|(_, bare)| bare.eq_ignore_ascii_case(named))
+            })
             .collect();
         hits.sort_by_key(|r| r.to_lowercase());
         hits.dedup_by_key(|r| r.to_lowercase());
         match hits[..] {
             [] => {}
-            [one] => (self.c.repo, self.repo_from) = (one.to_string(), "the item's pr:".into()),
+            [one] => {
+                self.c.repo = one.to_string();
+                if !slug(one) {
+                    let (_, bare) = one.split_once('/').unwrap();
+                    self.c.fj = one.to_string();
+                    self.c.pr_ref = format!("{one}{tail}");
+                    self.c.repo = bare.to_string();
+                }
+                self.repo_from = "the item's pr:".into();
+            }
             // gate: none
             _ => {
                 return die(format!(
@@ -355,6 +368,19 @@ fn not_human(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adopted_pr_names_its_forge_even_with_an_explicit_repo() {
+        for named in ["", "o/r"] {
+            let mut l = super::super::tests::landing();
+            l.c.it = json::parse(r#"{"pr":"forgejo.example/o/r#42"}"#).unwrap();
+            assert_eq!(l.find_repo(named), Ok(()));
+            assert_eq!(l.c.repo, "o/r");
+            assert_eq!(l.c.fj, "forgejo.example/o/r");
+            assert_eq!(l.c.pr_ref, "forgejo.example/o/r#42");
+            assert_eq!(l.c.nwo(), Some("o/r"));
+        }
+    }
 
     fn read(words: &[&str]) -> Gate<Args> {
         Args::read(&mut fleet_base::call::strs(words))

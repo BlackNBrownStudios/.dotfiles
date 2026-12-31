@@ -12,7 +12,7 @@ load 'main'
 }
 
 @test "dispatch reads room --json: no slack override, no prose parse, and starved asks once for both its reads" {
-  run grep -nE 'CLAUDE_ACCT_PACE_SLACK_PCT|claude-acct room($|[^ ]| [^-])|#claude-acct: ' "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
+  run grep -rnE --include='*.rs' 'CLAUDE_ACCT_PACE_SLACK_PCT|claude-acct room($|[^ ]| [^-])|#claude-acct: ' "$REPO_ROOT"/.local/src/fleet/src/dispatch
   assert_failure
   queued_item old high "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace
@@ -235,7 +235,8 @@ load 'main'
   echo 'WAKE_SETTLE_MIN=5.5' >> "$BATS_TEST_TMPDIR/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$status" 78
-  assert_output --partial 'WAKE_SETTLE_MIN is not a whole number'
+  # The settings layer refuses a value that is not a whole number before the entry's own check.
+  assert_output --partial 'pace.WAKE_SETTLE_MIN is not set to a whole number'
   grep -v '^WAKE_SETTLE_MIN=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$status" 78
@@ -334,7 +335,8 @@ load 'main'
 @test "the fixture conf sets exactly DISPATCH_CONF_KEYS and the two optional model pins, and the code holds no default for any of them" {
   [ "$(code_keys | wc -l)" -gt 0 ]
   assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$({ code_keys; printf '%s\n' DISPATCH_OPUS_MODEL DISPATCH_SONNET_MODEL; } | sort)"
-  run grep -nE "^: \"\\\$\\{($(code_keys | paste -sd'|')):?=" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
+  # No default: entry.rs reads each key from the environment, a setting or the conf, and a missing one exits 78 (the test above).
+  run grep -nE "\"($(code_keys | paste -sd'|'))\"\)?\.(unwrap_or|or_else)" "$REPO_ROOT/.local/src/fleet/src/dispatch/entry.rs"
   assert_output ''
 }
 
@@ -474,7 +476,6 @@ load 'main'
 
   run walk_store t3 ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pay null,pg-3 true,schema null'
-  [[ " $DISPATCH_OFF_PROJECTS " == *" finance "* ]]
 }
 
 @test "tier3 gate: a tier-3 row is never a day pick, even with a dispatch verdict: the tier-3 gate queues it" {

@@ -43,7 +43,7 @@ add_rows() {
   awk -v rows="$f.rows" '{ print } /^  its note$/ { while ((getline l < rows) > 0) print l }' "$f" > "$f.n" && mv "$f.n" "$f" && rm -f "$f.rows"
 }
 
-# A stub agent-queue on PATH running <body>, its store ops the real binary's (renumber's plan-row-follow).
+# A stub agent-queue on PATH running <body>, its store ops the real binary's.
 aq_stub() {
   mkdir -p "$SANDBOX/bin"
   printf '#!/usr/bin/env bash\n[ "$1" != store ] || exec "$AQ_REAL" "$@"\n%s\n' "$1" > "$SANDBOX/bin/agent-queue"

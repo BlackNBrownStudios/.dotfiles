@@ -21,6 +21,7 @@ use super::walkload::Kinds;
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
+use crate::dispatch_conf::Conf;
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
 use fleet_base::call::{need, say};
@@ -210,7 +211,10 @@ fn number(pr: &str) -> &str {
 /// `<flag><owner/repo>` for a ref that names its repo, else nothing.
 fn repo_flag(pr: &str, flag: &str) -> String {
     if sys::is_repo_ref(pr) {
-        format!("{flag}{}", sys::split_ref(pr).0)
+        format!(
+            "{flag}{}",
+            agent_core::forge::remote::url_repo(sys::split_ref(pr).0)
+        )
     } else {
         String::new()
     }
@@ -511,6 +515,7 @@ pub(super) fn item_brief(
         map: &map,
         tries,
         threads,
+        cleanup: Conf::load()?.need("DISPATCH_CLEANUP_PROJECTS")?,
     };
     Ok(s.brief()?.join("\n"))
 }
@@ -526,6 +531,8 @@ struct Start<'a> {
     tries: &'a str,
     /// Codex's sessions dir, where a resumable thread keeps its rollout.
     threads: &'a Path,
+    /// The conf's DISPATCH_CLEANUP_PROJECTS, which the item's tier reads.
+    cleanup: String,
 }
 
 impl Start<'_> {
@@ -770,8 +777,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
-        reads::item_tier(self.it, &cleanup) == 3
+        reads::item_tier(self.it, &self.cleanup) == 3
     }
 
     fn shape(&self) -> Result<Shape, String> {
@@ -1013,6 +1019,7 @@ mod tests {
             map: &map,
             tries: "2",
             threads: Path::new("/nonexistent"),
+            cleanup: String::new(),
         };
         f(&s).join("\n")
     }

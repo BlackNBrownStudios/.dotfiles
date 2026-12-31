@@ -349,20 +349,7 @@ impl Runs<'_> {
         if host.is_empty() || host == crate::hosts::this_host() || ids.is_empty() {
             return None;
         }
-        let bin = crate::hosts::host_run();
-        let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live alive \"$@\"";
-        let mut words = vec![
-            bin.as_str(),
-            &host,
-            "timeout",
-            self.host_secs,
-            "bash",
-            "-c",
-            probe,
-            "host-claude-live",
-        ];
-        words.extend(ids);
-        match sys::read(&words, None).code {
+        match super::hostlive::host_claude_live(&host, &ids, self.host_secs) {
             0 => Some(format!(
                 "is still live in a Claude conversation on {host}, where it last ran"
             )),
@@ -403,8 +390,7 @@ const UNGATED: Held<'static> = Held {
     remote: false,
 };
 
-/// reap_stuck's title for a merged PR agent-land never recorded; lib/settle.sh MERGE_UNRECORDED holds the same words,
-/// which its unstuck case matches (a test reads both).
+/// reap_stuck's title for a merged PR agent-land never recorded, which the reap's unstuck case matches (settle_state.rs).
 pub(super) const MERGE_UNRECORDED: &str = "agent-land never recorded its merge";
 
 /// A partial that holds a fix or land try, own_parked_pr's stamp on a PR while it was open.
@@ -544,7 +530,7 @@ fn landed_merged(slug: &str, it: &Value, pr: &str, oid: &str, held: &Held) -> Me
 /// Drop what own_parked_pr stamped on an item whose PR merged, and the `also` fields: the brief reads
 /// pr_owner with its tries first, so the next run would be sent to fix or land a merged PR. A
 /// `pr_owner: human` (a `legal-pr` or `auth-pr` item's) stays. Its exit is agent-queue set's.
-fn pr_owner_drop(slug: &str, it: &Value, also: &[String]) -> i32 {
+pub(super) fn pr_owner_drop(slug: &str, it: &Value, also: &[String]) -> i32 {
     let mut words = vec!["set", slug];
     words.extend(also.iter().map(String::as_str));
     words.extend([
@@ -766,17 +752,6 @@ mod tests {
         assert_eq!(s.count("agent-queue move"), 0, "{:?}", s.log());
         // NEGATIVE CONTROL: no stuck marker or ask for a start that never ran.
         assert_eq!(s.count("agent-ask"), 0, "{:?}", s.log());
-    }
-
-    #[test]
-    fn merge_unrecorded_is_the_title_settle_sh_matches() {
-        // Read at run time, not embedded: an include would put settle.sh in the binary's cache key (ci_bin_keys.bats).
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../fleet-dispatch/lib/settle.sh"
-        );
-        let settle = std::fs::read_to_string(path).unwrap();
-        assert!(settle.contains(&format!("MERGE_UNRECORDED='{MERGE_UNRECORDED}'")));
     }
 
     #[test]

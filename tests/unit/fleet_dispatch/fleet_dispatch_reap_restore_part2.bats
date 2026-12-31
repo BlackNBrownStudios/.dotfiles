@@ -141,7 +141,7 @@ claude_end_item() {
   CLAUDE_PROJECTS="$HOME/.claude*/projects"
   printf '%s\n' "${@:2}" > "$d/$1.jsonl"
   jq -n '{harnesses: {claude: {ready: {signal: "pane-text", text: {bypassPermissions: "bypass permissions on"}}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   project game beta "$SANDBOX/repos/game"
   started_item cl lab:game-agent-1 run
