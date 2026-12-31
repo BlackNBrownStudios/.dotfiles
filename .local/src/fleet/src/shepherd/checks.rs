@@ -3,8 +3,8 @@
 
 use super::rows::{ask_wait, kept, move_cmd, or, or_empty, ptag, s, say_ref, tostring, tsv, Doc};
 use super::{sys, Ctx};
-use crate::clock::epoch_of;
-use crate::json::{cmp, group_by, values, Value};
+use fleet_base::clock::epoch_of;
+use fleet_base::json::{cmp, group_by, values, Value};
 use std::cmp::Ordering;
 
 /// The `<field>: ` lines of the ledger's file for `id`, joined as `sed -n 's/^<field>: //p'` prints them.
@@ -23,11 +23,6 @@ fn alt<'a>(vals: &[&'a Value]) -> &'a Value {
         .copied()
         .find(|v| !matches!(v, Value::Null | Value::Bool(false)))
         .unwrap_or(&Value::Null)
-}
-
-/// `v >= min` in jq's order.
-fn at_least(v: &Value, min: i64) -> bool {
-    cmp(v, &Value::Num(min as f64)) != Ordering::Less
 }
 
 /// `max_by(.k)`: the last of the greatest, as jq picks.
@@ -218,8 +213,8 @@ pub fn landing_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
     };
     let mut out = Vec::new();
     for g in group_by(rows, project) {
-        let Some(l) =
-            max_by(&g, "wait_min").filter(|l| at_least(l.at("wait_min"), ctx.landing_wait_min))
+        let Some(l) = max_by(&g, "wait_min")
+            .filter(|l| fleet_base::json::at_least(l.at("wait_min"), ctx.landing_wait_min))
         else {
             continue;
         };
@@ -264,7 +259,7 @@ const GATEWAY_LIMIT_RE: &str = "Budget has been exceeded";
 /// cover still gets the pane line, since only the pane says it stopped; an escalated row and one
 /// waiting on its own ask are the human's, so they get none.
 pub fn limit_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
-    let room = crate::json::parse(&sys::tool(crate::acct::TOOL.call(&["room", "--json"])).out)
+    let room = fleet_base::json::parse(&sys::tool(crate::acct::TOOL.call(&["room", "--json"])).out)
         .unwrap_or(Value::Null);
     let mut capped: Vec<String> = room
         .at("accounts")
@@ -326,8 +321,8 @@ fn limit_panes(ctx: &Ctx, doc: &Doc, capped: &[String], pick: &str) -> Vec<Strin
         Value::Str(t) => t.trim().parse::<f64>().unwrap_or(0.0),
         v => v.as_f64().unwrap_or(0.0),
     };
-    let plain = crate::ere::Ere::icase(LIMIT_RE);
-    let gate = crate::ere::Ere::icase(&format!("{LIMIT_RE}|{GATEWAY_LIMIT_RE}"));
+    let plain = fleet_base::ere::Ere::icase(LIMIT_RE);
+    let gate = fleet_base::ere::Ere::icase(&format!("{LIMIT_RE}|{GATEWAY_LIMIT_RE}"));
     let mut out = Vec::new();
     for r in doc.sessions() {
         let (target, pane, account) = (

@@ -39,3 +39,43 @@ fn each_state_carries_the_registrys_row_actions() {
         );
     }
 }
+
+// One rule for what an opened item offers, read by both hubs (ar-12637): Reopen only on a failed
+// close, and Wire to task only on an item with no board row, which agent-queue link refuses.
+#[test]
+fn an_item_offers_reopen_only_when_failed_and_wiring_only_without_a_row() {
+    use crate::queue::{Item, State};
+    let by = fresh().actions;
+    let item = |state, status: Option<&str>, row: Option<&str>, from: Option<&str>| Item {
+        slug: "ar-1".into(),
+        state,
+        status: status.map(String::from),
+        row_id: row.map(String::from),
+        from: from.map(String::from),
+        ..Item::default()
+    };
+    let at = |i: &Item| super::items::actions(&by, i);
+    assert_eq!(
+        at(&item(State::Done, Some("ok"), None, None)),
+        ["item-link"]
+    );
+    assert_eq!(
+        at(&item(State::Done, Some("failed"), None, Some("human"))),
+        ["item-reopen", "item-link"]
+    );
+    for (row, from) in [
+        (Some("agent-runtime:ar-9"), None),
+        (None, Some("board:agent-runtime:ar-9")),
+    ] {
+        let wired = at(&item(State::Review, None, row, from));
+        assert!(!wired.iter().any(|a| a == "item-link"), "{wired:?}");
+        assert!(wired.iter().any(|a| a == "item-cancel"), "{wired:?}");
+    }
+    assert_eq!(
+        at(&item(State::Review, None, Some(""), Some("board:")))
+            .last()
+            .map(String::as_str),
+        Some("item-link"),
+        "an empty row names none"
+    );
+}

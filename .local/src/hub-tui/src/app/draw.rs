@@ -259,10 +259,7 @@ impl App {
             _ if self.controls.table.typing.is_some() => {
                 "type a query (word, key:value, -key:value), Enter applies, Esc clears".into()
             }
-            _ if self.controls.starting.is_some() => "y/Enter yes  n/Esc no".into(),
-            _ if self.controls.confirm.is_some() => {
-                "y/Enter yes  n/Esc no  Left/Right account (move)".into()
-            }
+            _ if self.controls.menu.is_some() => crate::actmenu::HINT.into(),
             _ => format!(
                 "<-/-> view  j/k pick  Enter detail  / query  f state  s sort  S asc/desc  Esc clear  i p u m x c a act  T start timer  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
@@ -518,16 +515,12 @@ impl App {
             // Runners: the runners' table, or one runner's page, under the strip.
             "runners" => {
                 let (mut l, at) = match (&self.fleet_page, &self.fleet) {
-                    (Some(name), _) => (
-                        fleettab::runner_page(name, self.fleet_runner.as_ref(), self.p, now, w),
-                        vec![],
-                    ),
+                    (Some(name), _) => match &self.fleet_runner {
+                        None => self.reading(name),
+                        Some(r) => fleettab::runner(r.as_ref(), self.p, now, w),
+                    },
                     (None, None) => self.reading("the runners"),
-                    (None, Some(f)) => {
-                        let (l, sel) = fleettab::page(f, &self.fleet_table, self.p, now, w);
-                        let row = sel.map(|at| (crate::datatable::ROW, at));
-                        (l, [("fleet", 0)].into_iter().chain(row).collect())
-                    }
+                    (None, Some(f)) => fleettab::runners(f, &self.fleet_table, self.p, now, w),
                 };
                 // Every line the page names sits one lower, under the strip.
                 l.insert(0, self.sessions_strip(w));

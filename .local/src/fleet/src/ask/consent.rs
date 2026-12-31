@@ -7,11 +7,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::post::{HOLDS_ONE, QUESTION_MAX};
-use crate::json::Value;
 use crate::land::body::git;
 use crate::land::plumb::lastline;
 use crate::row_tags::human_approves;
 use crate::store::text::oneline;
+use fleet_base::json::Value;
 
 /// How much of a change the ask shows.
 const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
@@ -139,7 +139,7 @@ fn mark(of: &str) -> String {
 /// The token of a change to the PR `of`: each file's path and its content before and after.
 fn token(diff: &str, of: &str) -> String {
     let files: Vec<&str> = diff.lines().filter(|l| l.starts_with(':')).collect();
-    let hex = crate::sha256::hex(files.join("\n").as_bytes());
+    let hex = fleet_base::sha256::hex(files.join("\n").as_bytes());
     format!("(change {}{}", &hex[..12], mark(of))
 }
 
@@ -355,7 +355,7 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
 /// The queue item, Null when it cannot be read.
 fn shown_item(item: &str) -> Value {
     let shown = crate::queue::TOOL.call(&["show", item, "--json"]).run();
-    crate::json::parse(&shown.out).unwrap_or(Value::Null)
+    fleet_base::json::parse(&shown.out).unwrap_or(Value::Null)
 }
 
 /// The PRs an item's `held_prs:` names: those the human said no to.
@@ -380,7 +380,7 @@ fn queue_said(r: crate::kept::Ran, verb: &str) -> Result<String, String> {
 /// The `set` that holds the PR `of` on an item shown as SHOWN: an item that could not be read or
 /// parsed is an error, so a failed read never writes over the holds already on it.
 fn held(shown: Result<String, String>, of: &str) -> Result<String, String> {
-    let it = crate::json::parse(&shown?)
+    let it = fleet_base::json::parse(&shown?)
         .ok_or_else(|| "agent-queue show printed no item".to_string())?;
     let mut prs = held_prs(&it);
     if !prs.contains(&of) {
@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {
-        let d = crate::test_util::Scratch::new("protected");
+        let d = fleet_base::test_util::Scratch::new("protected");
         let list = d.0.join("protected-files.md");
         std::fs::write(&list, "### Protected files\n- `ci/pool/`\n- `list.md`\n").unwrap();
         let at = |paths| protected(list.to_str().unwrap(), paths);
@@ -551,7 +551,7 @@ mod tests {
 
     #[test]
     fn a_yes_lifts_its_own_prs_hold_and_the_stamp_goes_with_the_last_one() {
-        let at = |s: &str| lifted(&crate::json::parse(s).unwrap(), "o/r#4").join(",");
+        let at = |s: &str| lifted(&fleet_base::json::parse(s).unwrap(), "o/r#4").join(",");
         let held = |prs: &str, tags: &str| {
             at(&format!(
                 r#"{{"pr_owner":"human","held_prs":"{prs}","tags":"{tags}"}}"#

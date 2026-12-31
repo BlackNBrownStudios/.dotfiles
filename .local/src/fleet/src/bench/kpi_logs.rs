@@ -4,9 +4,9 @@
 use super::kpi_why::{read, windows_of};
 use super::pipeline::epoch;
 use super::vals::cnt;
-use crate::clock;
-use crate::json::{self, Value};
-use std::collections::{BTreeMap, HashSet};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// One room line kept: its time, the closes it owes a start, the wake its kick served, and whether
 /// it names what held its picks (room.jsonl `held`, ar-10368).
@@ -23,8 +23,8 @@ fn lb(v: &[f64], x: f64) -> usize {
 }
 
 /// The inputs close_start reads: the time it is as of, the window's start (the lease tenure's when
-/// that is later), the tenure's start, the look-ahead after a close, and the room log's lines and
-/// the done and active items as values.
+/// that is later), the tenure's start, the look-ahead after a close, and the room log's lines, the
+/// done and active items and the chain log's events as values.
 pub struct CloseStart<'a> {
     pub t: i64,
     pub since: i64,
@@ -33,7 +33,14 @@ pub struct CloseStart<'a> {
     pub room: &'a [Value],
     pub done: &'a [Value],
     pub act: &'a [Value],
+    pub ev: &'a [Value],
 }
+
+/// How far from an item's own start field a dispatch `started` event of it may land and still be
+/// that start, not another: the event is written about 2 s after the claim stamps the field
+/// (|event - field| p50 2.2 s, p99 7.4 s over 7d of razer's starts, ar-12677).
+// mechanism: the join's tolerance, not an operator choice
+const SAME_START_S: i64 = 60;
 
 /// The room lines inside the window, oldest first. A line's owed closes are `[.runnable // 0,
 /// .room] | min`, where a runnable that is not a number sorts above any room and true below every
@@ -68,23 +75,37 @@ fn not_job(i: &&Value) -> bool {
     i.at("mode").as_str() != Some("job")
 }
 
-/// Every session start up to now, sorted: each item's started and first_started, a start counted
-/// once per item.
+/// Every session start up to now, sorted: each item's started and first_started, and each dispatch
+/// `started` event (an item started three times or more keeps only two fields, ar-12677) that is not
+/// within [`SAME_START_S`] of a field start of the same item.
 fn starts(c: &CloseStart) -> Vec<f64> {
-    let starts: HashSet<(String, i64)> = c
-        .done
-        .iter()
-        .chain(c.act)
-        .filter(not_job)
-        .flat_map(|i| {
-            [i.at("started"), i.at("first_started")]
-                .into_iter()
-                .filter_map(epoch)
-                .filter(|e| *e <= c.t)
-                .map(|e| (i.at("slug").to_json(), e))
-        })
+    let mut by_item: HashMap<String, HashSet<i64>> = HashMap::new();
+    for i in c.done.iter().chain(c.act).filter(not_job) {
+        let fields = [i.at("started"), i.at("first_started")];
+        for e in fields.into_iter().filter_map(epoch).filter(|e| *e <= c.t) {
+            by_item.entry(i.at("slug").text()).or_default().insert(e);
+        }
+    }
+    let events: Vec<i64> =
+        c.ev.iter()
+            .filter(|v| v.at("stage").as_str() == Some("dispatch"))
+            .filter(|v| v.at("action").as_str() == Some("started"))
+            .filter(|v| v.at("item").as_str().is_some())
+            .filter_map(|v| Some((v.at("item").text(), epoch(v.at("ts"))?)))
+            .filter(|(item, e)| {
+                *e <= c.t
+                    && !by_item
+                        .get(item)
+                        .is_some_and(|f| f.iter().any(|s| (s - e).abs() <= SAME_START_S))
+            })
+            .map(|(_, e)| e)
+            .collect();
+    let mut st: Vec<f64> = by_item
+        .into_values()
+        .flatten()
+        .chain(events)
+        .map(|e| e as f64)
         .collect();
-    let mut st: Vec<f64> = starts.into_iter().map(|(_, e)| e as f64).collect();
     st.sort_by(f64::total_cmp);
     st
 }
@@ -238,6 +259,7 @@ mod tests {
                 room,
                 done: &done,
                 act: &[],
+                ev: &[],
             })
             .to_json()
         };
@@ -289,6 +311,7 @@ mod tests {
             room: &room,
             done: &done,
             act: &act,
+            ev: &[],
         };
         // a (10:04): the 10:05 line owes one, opened at 10:06 (its wake), served by e at 10:08: 120
         // b (10:04:30): past that line's one; d (10:19): the 10:20 line, no start before the
@@ -310,6 +333,91 @@ mod tests {
                 .dig(&["close_to_start_p90_s", "why"])
                 .to_json(),
             r#"{"28d":"this host has held the fleet lease only since 2026-12-18"}"#
+        );
+    }
+
+    fn vals(lines: &[&str]) -> Vec<Value> {
+        lines.iter().map(|l| v(l)).collect()
+    }
+
+    /// close_start at 11:00 over these inputs, as JSON.
+    fn close_json(room: &[Value], done: &[Value], act: &[Value], ev: &[Value]) -> String {
+        let t = at("2026-12-19T11:00:00");
+        let c = CloseStart {
+            t,
+            since: t - 28 * 86400,
+            ten: None,
+            look: 600.0,
+            room,
+            done,
+            act,
+            ev,
+        };
+        close_start(&c).to_json()
+    }
+
+    /// x's dispatch started event at `ts`, beside another stage's started and one with no item.
+    fn x_started(ts: &str) -> Vec<Value> {
+        let x = format!(r#"{{"ts":"{ts}","stage":"dispatch","action":"started","item":"x"}}"#);
+        vals(&[
+            x.as_str(),
+            r#"{"ts":"2026-12-19T10:06:00Z","stage":"queue","action":"started","item":"y"}"#,
+            r#"{"ts":"2026-12-19T10:06:00Z","stage":"dispatch","action":"started"}"#,
+        ])
+    }
+
+    const A_CLOSED: &str =
+        r#"{"slug":"a","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:00Z"}"#;
+
+    #[test]
+    fn a_dispatch_started_event_is_a_start_the_item_fields_lost() {
+        let room = vals(&[
+            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:05:00Z","runnable":1,"room":1}"#,
+            r#"{"ts":"2026-12-19T10:20:00Z","runnable":0,"room":2}"#,
+        ]);
+        // a closed at 10:04; x was started three times and its fields keep the first and the last:
+        // the 10:07 start is only in the chain log, and serves a: 180
+        let act = vals(&[
+            r#"{"slug":"x","first_started":"2026-12-19T09:00:00Z","started":"2026-12-19T10:30:00Z"}"#,
+        ]);
+        let done = vals(&[A_CLOSED]);
+        assert_eq!(
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:07:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":180,"28d":180,"n":1,"held":0,"unserved":0}}"#
+        );
+        // NEGATIVE CONTROL: no event (and the other stage's, or one with no item, is none), so the
+        // 10:20 line ends a unserved at 960
+        assert_eq!(
+            close_json(&room, &done, &act, &x_started("2026-12-18T10:07:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":960,"28d":960,"n":1,"held":0,"unserved":1}}"#
+        );
+    }
+
+    #[test]
+    fn a_dispatch_started_event_beside_its_items_start_field_is_that_start() {
+        let room = vals(&[
+            r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:05:00Z","runnable":2,"room":2}"#,
+            r#"{"ts":"2026-12-19T10:20:00Z","runnable":0,"room":2}"#,
+        ]);
+        let act = vals(&[
+            r#"{"slug":"x","first_started":"2026-12-19T10:07:00Z","started":"2026-12-19T10:30:00Z"}"#,
+        ]);
+        let done = vals(&[
+            A_CLOSED,
+            r#"{"slug":"b","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:30Z"}"#,
+        ]);
+        // the 10:07:02 event is x's 10:07 start, so it serves a (180) and b finds no start before
+        // the 10:20 line: unserved at 930
+        assert_eq!(
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:07:02Z")),
+            r#"{"close_to_start_p90_s":{"7d":930,"28d":930,"n":2,"held":0,"unserved":1}}"#
+        );
+        // NEGATIVE CONTROL: an event 2 min after the field is a start of its own, which serves b: 270
+        assert_eq!(
+            close_json(&room, &done, &act, &x_started("2026-12-19T10:09:00Z")),
+            r#"{"close_to_start_p90_s":{"7d":270,"28d":270,"n":2,"held":0,"unserved":0}}"#
         );
     }
 }

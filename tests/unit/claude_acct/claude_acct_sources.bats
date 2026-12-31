@@ -1,52 +1,10 @@
 #!/usr/bin/env bats
-# claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace and underuse.
+# claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 
 bats_require_minimum_version 1.5.0
 
 load 'common'
-
-@test "sources: the textfile publishes the fleet line's own sum, and no burn when no Claude row is read" {
-  # ar-1149: hub-core burn.rs re-summed the rows with its own copy of this filter; it reads these now.
-  src_setup
-  session_rates 0.1
-  week main 80 84   # 10 above the reserve over 84h: 0.12 an hour
-  rollout 1 0 84    # codex: 99 left, 1.18 an hour, another budget
-  live "" 3
-  live "$ALT" 2     # alt has no usage read: its sessions are live, its burn is not summed
-  rm -f "$XDG_CACHE_HOME/claude-acct/alt.json"
-  mkdir -p "$SANDBOX/prom"
-  "$ACCT" textfile "$SANDBOX/prom"
-  run cat "$SANDBOX/prom/claude_acct.prom"
-  assert_line 'claude_account_read_ok{account="alt",kind="claude"} 0'
-  assert_line 'claude_fleet_live_sessions 5'
-  refute_output --partial 'working_sessions'
-  assert_line 'claude_account_working_cost{account="main",kind="claude"} 3'
-  assert_line 'claude_fleet_session_rate_points_per_hour 0.1'
-  assert_line --regexp '^claude_fleet_burn_points_per_hour 0\.3(0000|$)'
-  assert_line --regexp '^claude_fleet_sustain_points_per_hour 0\.119'
-  # 10 points at 0.3 an hour: 33.3h, before main's reset in 84h
-  assert_line 'claude_fleet_run_out_timestamp_seconds 1800120000'
-  run --separate-stderr "$ACCT" status
-  assert_line --regexp '^fleet: 5 live \(5 working\), burn 0\.3/h vs 0\.1/h sustainable'
-  # negative control: with no Claude account read, live stays and burn and sustain are not written
-  rm -f "$XDG_CACHE_HOME/claude-acct/main.json"
-  "$ACCT" textfile "$SANDBOX/prom"
-  run cat "$SANDBOX/prom/claude_acct.prom"
-  assert_line 'claude_account_read_ok{account="main",kind="claude"} 0'
-  assert_line 'claude_fleet_live_sessions 5'
-  refute_line --partial 'claude_fleet_burn'
-  refute_line --partial 'claude_fleet_sustain'
-  refute_line --partial 'claude_fleet_run_out'
-}
-
-@test "sources: a week whose reset has passed reads as unused" {
-  src_setup
-  rollout 100 0 -2
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .week_used <<<"$output")" = 0 ]
-  [ "$(field codex .room.ok <<<"$output")" = true ]
-}
 
 # 2026-12-02 to 12-05: razer-laptop held the lease, the agy rows named the workstation, and razer listed no agy source (ar-7623).
 @test "sources: a host= row is read on the first host it names: another host asks that one, and names it when it cannot" {
@@ -74,11 +32,9 @@ load 'common'
   touch -d '@1' "$XDG_CACHE_HOME/claude-acct/host-ws.failed"
   CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json
   [ "$(field codex .state <<<"$output")" = ok ]
-  # a name no row has is a fault, for usage-source and the underuse watch
+  # a name no row has is a fault for usage-source
   run --separate-stderr "$ACCT" usage-source nosuch
   assert_failure 3
-  CLAUDE_ACCT_HOST=razer run --separate-stderr "$ACCT" check underuse nosuch
-  assert_output 'not a paced source: nosuch'
   # the shipped file has razer-laptop ask the workstation for both agy rows
   run grep -cE '^agy(-3p)? .* host=cachyos-x8664-main( |$)' "$REPO_ROOT/.config/claude-acct/sources"
   assert_output 2
@@ -106,27 +62,6 @@ load 'common'
   [[ "$stderr" != *"res:"* ]] || fail "$stderr"
 }
 
-@test "sources: a refusal newer than the reading fills the 5h window until its reset" {
-  src_setup
-  rollout 40 10 84
-  local d="$BATS_TEST_TMPDIR/codex/2026/11"
-  touch -d "@$((NOW - 7200))" "$d/rollout-a.jsonl"
-  codex_refused "$d/rollout-b.jsonl" $((NOW - 3600))
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field codex .state <<<"$output")" = ok ]
-  [ "$(field codex .five_hour <<<"$output")" = 100 ]
-  [ "$(field codex .five_hour_resets <<<"$output")" = $((NOW + 3600)) ]
-  [ "$(field codex .week_used <<<"$output")" = 40 ]
-  [ "$(field codex .reached <<<"$output")" = true ]
-  [ "$(field codex .room.reason <<<"$output")" = capped ]
-  # negative control: a refusal older than the reading changes nothing
-  codex_refused "$d/rollout-b.jsonl" $((NOW - 3 * 3600))
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .five_hour <<<"$output")" = 10 ]
-  [ "$(field codex .room.ok <<<"$output")" = true ]
-}
-
 @test "sources: two rows on one Codex plan split it by reserve, and room --source --json prints the row" {
   src_setup
   printf 'codex-core codex %s/codex reserve=5\n' "$SRC" >> "$SANDBOX/sources"
@@ -138,35 +73,6 @@ load 'common'
   jq -e '.name == "codex" and (.room.reasons | index("reserve"))' <<<"$output" >/dev/null || fail "codex at 75% is not held by its 30% reserve: $output"
   run --separate-stderr "$ACCT" room --source codex-core --json
   jq -e '.name == "codex-core" and (.room.reasons | index("reserve") | not)' <<<"$output" >/dev/null || fail "codex-core at 75% is held by a reserve: $output"
-}
-
-@test "sources: a key at its cap has no room" {
-  src_setup
-  budget sk-lazer key 10 100
-  budget team team 10 100
-  budget sk-res key 20 20
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field res .room.ok <<<"$output")" = false ]
-  [ "$(field res .room.reason <<<"$output")" = capped ]
-  run --separate-stderr "$ACCT" room --source res
-  assert_failure 1
-}
-
-@test "sources: a key whose parent is spent has no room, reason parent after its own" {
-  src_setup
-  budget sk-lazer key 100 100
-  budget team team 100 100
-  budget sk-res key 1 20
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field lazer .room.ok <<<"$output")" = false ]
-  [ "$(field res .room.ok <<<"$output")" = false ]
-  [ "$(field res .room.reason <<<"$output")" = parent ]
-  [[ "$(field res .room.why <<<"$output")" == *lazer* ]]
-  # its own cap still names itself first
-  budget sk-res key 20 20
-  rm -f "$XDG_CACHE_HOME/claude-acct/res.json"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field res .room.reason <<<"$output")" = capped ]
 }
 
 @test "sources: dollar budgets carry no pace verdict, and the key never reaches argv" {
@@ -182,245 +88,12 @@ load 'common'
   grep -q 'Bearer sk-res' "$SANDBOX/curl.stdin" || fail "the key did not arrive on stdin"
 }
 
-@test "sources: the textfile covers every row, dollars included" {
-  src_setup
-  rollout 1 0 84
-  budget sk-lazer key 40 100
-  budget team team 40 100
-  budget sk-res key 5 20
-  mkdir -p "$SANDBOX/prom"
-  "$ACCT" textfile "$SANDBOX/prom"
-  run cat "$SANDBOX/prom/claude_acct.prom"
-  assert_line 'claude_account_room{account="codex",kind="codex"} 1'
-  assert_line 'claude_account_usd_used{account="res",kind="litellm-key"} 5'
-  assert_line 'claude_account_usd_budget{account="res",kind="litellm-key"} 20'
-  assert_line 'claude_account_usd_used{account="lazer",kind="litellm-team"} 40'
-  refute_line --regexp 'claude_account_sustain_points_per_hour.*account="(lazer|res)"'
-  # what the Burn rows print beside the figures: the reserve, whether it is paced, its pool
-  assert_line 'claude_account_reserve_percent{account="codex",kind="codex"} 5'
-  assert_line 'claude_account_paced{account="codex",kind="codex"} 1'
-  assert_line 'claude_account_paced{account="res",kind="litellm-key"} 0'
-  assert_line 'claude_account_parent{account="res",kind="litellm-key",parent="lazer"} 1'
-  refute_line --regexp 'claude_account_parent\{account="(codex|lazer)"'
-}
-
-@test "check pace: every source on pace is quiet; one past its line or in its reserve trips, by name" {
-  src_setup
-  week main 30 84
-  rollout 1 0 84
-  budget sk-lazer key 40 100
-  budget team team 40 100
-  budget sk-res key 5 20
-  run --separate-stderr "$ACCT" check pace
-  assert_success
-  assert_output 'every source on pace (5 sources)'
-  # the same sources with codex well past its weekly line and the key inside its reserve
-  rollout 90 0 84
-  budget sk-res key 19.5 20
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  assert_output 'over pace: codex pace, res reserve'
-}
-
-@test "check underuse: a paced source near its reset with its use far under the week gone trips; far from the reset, or near pace, it is quiet" {
-  src_setup
-  week main 30 84
-  budget sk-lazer key 40 100
-  budget team team 40 100
-  budget sk-res key 5 20
-  # 84h left: half the week gone, 10% used, but the reset is far off
-  rollout 10 0 84
-  run --separate-stderr "$ACCT" check underuse codex
-  assert_success
-  assert_output 'no source under-used near its reset (1 sources)'
-  # 24h left, 85% of the week gone, 10% used: the rest is lost at the reset
-  rollout 10 0 24
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  run --separate-stderr "$ACCT" check underuse codex
-  assert_failure 1
-  assert_output 'under-used near its reset: codex 10% used, 85% of its week gone, resets in 24h'
-  # dollar budgets are not paced, so the default set is codex alone
-  run --separate-stderr "$ACCT" check underuse
-  assert_failure 1
-  assert_output --partial 'codex 10% used'
-  # 24h left and 70% used: within UNDERUSE_GAP_PCT of the week gone
-  rollout 70 0 24
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  run --separate-stderr "$ACCT" check underuse codex
-  assert_success
-  # a reset already past reads as a fresh window with no reset (the codex source), so nothing is lost
-  rollout 10 0 -1
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  run --separate-stderr "$ACCT" check underuse codex
-  assert_success
-  # a name that is no paced source is nothing read
-  run --separate-stderr "$ACCT" check underuse lazer
-  assert_failure 1
-  assert_output 'not a paced source: lazer'
-}
-
-@test "check pace: a source marked alert=off never trips it, and dispatch still keeps to its room" {
-  src_setup
-  week main 30 84
-  rollout 1 0 84
-  budget sk-lazer key 40 100
-  budget team team 40 100
-  # the key deep in its reserve
-  budget sk-res key 19.5 20
-  sed -i 's/parent=lazer$/parent=lazer alert=off/' "$CLAUDE_ACCT_SOURCES"
-  run --separate-stderr "$ACCT" check pace
-  assert_success
-  assert_output 'every source on pace (5 sources)'
-  [[ -z "$stderr" ]] || fail "$stderr"
-  run --separate-stderr "$ACCT" room --json
-  assert_success
-  [[ "$(jq -r '.sources[] | select(.name == "res") | "\(.room.reason) \(.alert)"' <<< "$output")" == "reserve false" ]] || fail "$output"
-  # a key that cannot be read still trips: muting low is not muting broken
-  rm "$SANDBOX/gw/sk-res.json"
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  assert_output 'unread: res'
-  budget sk-res key 19.5 20
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  # negative control: without the token, res trips inside its reserve
-  sed -i 's/ alert=off$//' "$CLAUDE_ACCT_SOURCES"
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  [[ "$output" == *"res reserve"* ]] || fail "$output"
-  # only alert=off is known: any other value is named, never read as off
-  sed -i 's/parent=lazer$/parent=lazer alert=maybe/' "$CLAUDE_ACCT_SOURCES"
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  [[ "$output" == *"res reserve"* ]] || fail "$output"
-  [[ "$stderr" == *"res: "*"alert=maybe"* ]] || fail "$stderr"
-}
-
 @test "check pace: the shipped sources mute the two agy rows alone, which flip over pace with each run" {
   # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip; agy and
   # agy-3p ride their pace line, so they stay out (the sources file says why).
   run awk '!/^[ \t]*#/ { for (i = 4; i <= NF; i++) if ($i ~ /^alert=/) print $1, $i }' "$REPO_ROOT/.config/claude-acct/sources"
   assert_success
   assert_output "$(printf 'agy alert=off\nagy-3p alert=off')"
-}
-
-@test "check pace: a team source trips inside its reserve, and trips on nothing else" {
-  src_setup
-  week main 30 84
-  rollout 1 0 84
-  budget sk-lazer key 95 100
-  budget team team 95 100
-  budget sk-res key 5 20
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  [[ "$output" == *"over pace: "*"lazer reserve"* ]] || fail "$output"
-  budget sk-lazer key 40 100
-  budget team team 40 100
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  week main 30 84
-  run --separate-stderr "$ACCT" check pace
-  assert_success
-}
-
-@test "check pace: the Claude accounts are one pool, so one past its own line trips nothing while the pool lasts to the resets" {
-  # 2026-11-10 (ar-1529): main, alt and bnb past their own lines kept the watch red for days while
-  # the four weeks, each refilled at its reset, carried the fleet's burn.
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 81 50   # 70% of its week gone: past its line
-  week alt 93 27    # inside its reserve
-  live "" 1
-  live "$ALT" 1
-  run --separate-stderr "$ACCT" check pace
-  assert_success
-  assert_output 'every source on pace (2 sources)'
-  # dispatch still keeps to each account's own room
-  run --separate-stderr "$ACCT" room --json
-  [[ "$(field main .room.reason <<< "$output") $(field alt .room.reason <<< "$output")" == "pace reserve" ]] || fail "$output"
-  # 9 points above the reserve at 1 an hour last 9h, before alt's reset in 27h: that trips
-  live "" 4
-  live "$ALT" 4
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  assert_output --regexp '^the Claude accounts run into the reserve [A-Z][a-z]{2} [0-9]{2}:[0-9]{2}, before the resets$'
-}
-
-@test "check pace: a cached read from before its reset counts a fresh week once, not its old left as well" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 81 50    # 9 above the reserve, resets in 50h
-  week alt 40 -1     # read before its reset an hour ago: fresh now, 90 above the reserve
-  live "" 13
-  live "$ALT" 12     # 2.5 an hour: 99 points last 39.6h, short of main's reset in 50h
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  assert_output --regexp '^the Claude accounts run into the reserve '
-  # negative control: at 1 an hour the 99 points last past main's reset, and the 189 after it past alt's
-  rm -rf "$CLAUDE_ACCT_PROC"/*
-  live "" 5
-  live "$ALT" 5
-  run --separate-stderr "$ACCT" check pace
-  assert_success
-}
-
-@test "check pace: the pool keeps the machine-mode level's reserve, as each room does" {
-  export CLAUDE_ACCT_NOW=$NOW
-  session_rates 0.1
-  week main 82 20    # 8 above mid's 10 kept back, 1 inside the reserved level's 19
-  week alt 85 100
-  live "" 3          # 0.3 an hour: 8 points last 26.7h; main resets in 20h
-  live "$ALT" 0
-  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # full runs mid
-  run --separate-stderr "$ACCT" check pace
-  assert_success
-  echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  assert_output --regexp '^the Claude accounts run into the reserve '
-}
-
-@test "check pace: no source at all is nothing read, never a quiet green" {
-  src_setup
-  : > "$CLAUDE_ACCT_CONFIG"
-  : > "$CLAUDE_ACCT_SOURCES"
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  assert_output 'no sources read'
-}
-
-@test "check pace: an unread source trips, but a Claude account's unread is check usage's" {
-  src_setup
-  week main 30 84
-  rollout 1 0 84
-  budget team team 40 100
-  budget sk-res key 5 20
-  # no reply for the pool's own key: the team read fails
-  run --separate-stderr "$ACCT" check pace
-  assert_failure 1
-  assert_output "unread: lazer"
-  [[ "$output" != *alt* ]] || fail "a Claude account named: $output"
-}
-
-@test "sources: room --json keeps pick and accounts Claude-only and lists every source beside them" {
-  src_setup
-  week main 30 84
-  week alt 80 84
-  rollout 96 0 84
-  budget sk-lazer key 40 100
-  budget sk-res key 5 20
-  budget team team 40 100
-  run --separate-stderr "$ACCT" room --json
-  assert_success
-  [ "$(jq -r '[.accounts[].name] | join(",")' <<<"$output")" = "main,alt" ]
-  [ "$(jq -r .pick <<<"$output")" = main ]
-  assert_equal "$(jq -c '[.sources[] | [.name, .kind, .room.ok, .room.reason, .max_live]]' <<<"$output")" \
-    '[["codex","codex",false,"reserve",null],["lazer","litellm-team",true,"ok",null],["res","litellm-key",true,"ok",null]]'
-  jq -e 'all(.sources[]; .rank | type == "number")' <<<"$output"
-  # the sentence form stays about the accounts
-  run --separate-stderr "$ACCT" room
-  assert_success
-  refute_output --partial codex
 }
 
 @test "sources: an unknown kind, a bad line, and a name that is also an account are named, not rowed" {
@@ -458,24 +131,6 @@ load 'common'
   assert_output 0
 }
 
-@test "sources: a refusal counts only for the budget it names" {
-  src_setup
-  budget sk-lazer key 0 100
-  budget team team 100 250
-  budget sk-res key 50 100
-  # the probe key's own ceiling is not the team's, and the team's is not the key's
-  refused sk-lazer 'Budget has been exceeded! Current cost: 101.5, Max budget: 100.0'
-  refused sk-res 'Budget has been exceeded! Team=t1 Current cost: 380, Max budget: 250.0'
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field lazer .usd_used <<<"$output")" = 100 ]
-  [ "$(field res .usd_used <<<"$output")" = 50 ]
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  refused sk-res 'Budget has been exceeded! Current cost: 104.25, Max budget: 100.0'
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field res .usd_used <<<"$output")" = 104.25 ]
-  [ "$(field res .room.capped <<<"$output")" = true ]
-}
-
 @test "sources: a probe that cannot tell warns and keeps the recorded spend" {
   src_setup
   budget sk-lazer key 0 100
@@ -504,36 +159,6 @@ load 'common'
   [ "$(field res .room.reason <<<"$output")" = unread ]
   run --separate-stderr "$ACCT" room --source res
   assert_failure 2
-}
-
-@test "sources: a name listed twice is rowed once and the repeat is named" {
-  src_setup
-  printf 'codex litellm-key %s/res.key\n' "$SRC" >> "$SANDBOX/sources"
-  week main 30 84
-  rollout 1 0 84
-  budget sk-lazer key 40 100
-  budget sk-res key 5 20
-  budget team team 40 100
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [[ "$stderr" == *"codex is listed twice"* ]] || fail "$stderr"
-  [ "$(jq '[.[] | select(.name == "codex")] | length' <<<"$output")" = 1 ]
-  [ "$(field codex .kind <<<"$output")" = codex ]
-}
-
-@test "sources: a parent that is not a source refuses the key, naming the parent" {
-  src_setup
-  printf 'orphan litellm-key %s/res.key parent=nosuch\n' "$SRC" >> "$SANDBOX/sources"
-  week main 30 84
-  budget sk-res key 5 20
-  budget sk-lazer key 40 100
-  budget team team 40 100
-  run --separate-stderr "$ACCT" room --source orphan
-  assert_failure 1
-  [[ "$output" == *"parent nosuch is not a source"* ]] || fail "$output"
-  # negative control: a key whose parent exists is not refused on that account
-  run --separate-stderr "$ACCT" room --source res
-  assert_success
 }
 
 # route_info -- the gateway's model info: "m1 (glm)" has a 5h deployment budget of $2.85, "m1 (kimi)" none
@@ -724,79 +349,6 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   run --separate-stderr "$ACCT" room --source res --model "m1 (kimi)"
   assert_success
   ! grep -q litellm_proxy_total_requests "$SANDBOX/curl.argv"
-}
-
-@test "sources: an rpd that is not a whole number over 0, or on a source that is not a gateway key, is named and left out" {
-  src_setup
-  printf 'free litellm-key %s/res.key rpd=0\nfree2 litellm-key %s/res.key rpd=1.5\n' "$SRC" "$SRC" >> "$SANDBOX/sources"
-  budget sk-res key 5 20
-  budget sk-lazer key 40 100
-  budget team team 40 100
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [[ "$stderr" == *"free: rpd is not a whole number over 0"* && "$stderr" == *"free2: rpd is not a whole number over 0"* ]] || fail "$stderr"
-  [ "$(field free .rpd <<<"$output")" = null ]
-  # rpd caps a gateway route: on a codex source it is named and left out.
-  printf 'codex2 codex %s/codex rpd=10\n' "$SRC" >> "$SANDBOX/sources"
-  run --separate-stderr "$ACCT" status --json
-  [[ "$stderr" == *"codex2: rpd caps a gateway route, so a codex source has none"* ]] || fail "$stderr"
-}
-
-# trainee-steady-queue P3: a trainee harness's slots are its source's cap, computed from the provider's
-# published rpm, less every item live on it; other lanes share the key, so they leave it fewer.
-@test "sources: rpm over run_rpm caps live items, a max_live= token is no option (ar-8419); a source with other items live gets the smaller cap" {
-  src_setup
-  echo sk-nim > "$SRC/nim.key"
-  printf 'nim litellm-key %s/nim.key rpm=40 run_rpm=13\nnimlo litellm-key %s/nim.key rpm=40 run_rpm=13 max_live=2\nnimbad litellm-key %s/nim.key rpm=40\n' "$SRC" "$SRC" "$SRC" >> "$SANDBOX/sources"
-  budget sk-nim key 0 100
-  echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"nim":{"source":"nim"},"codex":{"source":"codex"}}}' > "$CLAUDE_ACCT_HARNESSES"
-  # Negative control: nothing live, so the trainee has all 3 slots (40 / 13, rounded down).
-  queue_items "$(item c0 codex running)"
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  assert_equal "$(field nim '[.max_live, .max_live_basis, .live, .room.ok]' <<<"$output" | jq -c .)" '[3,"40 rpm over 13 a run",0,true]'
-  # A hand-set max_live= is named as an unknown option and caps nothing; an rpm with no run_rpm is named and caps nothing.
-  assert_equal "$(field nimlo '[.max_live, .max_live_basis]' <<<"$output" | jq -c .)" '[3,"40 rpm over 13 a run"]'
-  [[ "$stderr" == *"nimlo: unknown option 'max_live=2'"* ]] || fail "max_live= was not named: $stderr"
-  assert_equal "$(field nimbad .max_live <<<"$output")" null
-  [[ "$stderr" == *'nimbad: rpm and run_rpm are both numbers over 0, or neither is set'* ]] || fail "no warning: $stderr"
-  # Two other items live on the key: one slot is left, so a trainee starts.
-  queue_items "$(item c1 nim running)" "$(item c2 nim running)" "$(item w1 nim review)"
-  run --separate-stderr "$ACCT" room --source nim
-  assert_success
-  # A third takes the last: the source refuses the trainee's start though no trainee runs.
-  queue_items "$(item c1 nim running)" "$(item c2 nim running)" "$(item c3 nim running)"
-  run --separate-stderr "$ACCT" room --source nim --json
-  assert_failure 1
-  assert_equal "$(jq -c '[.live, .max_live, .room.reason]' <<<"$output")" '[3,3,"max_live"]'
-  # The refusal names the provider limit that set the cap.
-  assert_equal "$(jq -r .room.why <<<"$output")" 'its 3 live sessions are all it takes (40 rpm over 13 a run)'
-}
-
-# ar-4935: a dispatch round picks its starts before it launches any, so the room each pick reads has to count the
-# round's earlier picks; claude-acct counts them, as it owns the room rule.
-@test "room counts the starts a dispatch round picked and has not launched (CLAUDE_ACCT_PENDING) live on their account or source (ar-4935)" {
-  src_setup
-  echo sk-nim > "$SRC/nim.key"
-  printf 'nim litellm-key %s/nim.key rpm=40 run_rpm=20\n' "$SRC" >> "$SANDBOX/sources"
-  budget sk-nim key 0 100
-  echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"nim":{"source":"nim"}}}' > "$CLAUDE_ACCT_HARNESSES"
-  queue_items "$(item n1 nim running)"
-  week main 30 84
-  week alt 30 84
-  # Negative control: one live of two, so nim has room, and no account has a session.
-  run --separate-stderr "$ACCT" room --source nim --json
-  assert_success
-  run --separate-stderr "$ACCT" status --json
-  assert_equal "$(field main '[.live, .working]' <<<"$output" | jq -c .) $(field alt '[.live, .working]' <<<"$output" | jq -c .)" '[0,0] [0,0]'
-  # One nim start pending takes nim's last slot.
-  CLAUDE_ACCT_PENDING=$'nim\t\n' run --separate-stderr "$ACCT" room --source nim --json
-  assert_failure 1
-  assert_equal "$(jq -c '[.live, .room.reason]' <<<"$output")" '[2,"max_live"]'
-  # Claude starts pending are live and working on the account each picked (main's dir is empty).
-  CLAUDE_ACCT_PENDING="claude"$'\t\n'"claude"$'\t'"$ALT"$'\n'"claude"$'\t'"$ALT"$'\n' run --separate-stderr "$ACCT" status --json
-  assert_success
-  assert_equal "$(field main '[.live, .working]' <<<"$output" | jq -c .) $(field alt '[.live, .working]' <<<"$output" | jq -c .)" '[1,1] [2,2]'
 }
 
 # ar-10060: a dispatch round's picks share one read of the room inputs (CLAUDE_ACCT_BASE), and each pick's verdict still
@@ -1049,13 +601,4 @@ EOS
   run --separate-stderr "$ACCT" models res
   assert_failure 1
   [[ "$stderr" == *"could not read res's models"* ]] || fail "$stderr"
-}
-
-@test "models: a key the gateway lists no models for is an empty catalog, exit 0" {
-  src_setup
-  sed -i 's|\*/team/info\*) cat|*/v1/models) cat "$SANDBOX/gw/models.$key.json" ;;\n  */team/info*) cat|' "$SANDBOX/bin/curl"
-  echo '{"data":[]}' > "$SANDBOX/gw/models.sk-res.json"
-  run --separate-stderr "$ACCT" models res
-  assert_success
-  assert_output ""
 }

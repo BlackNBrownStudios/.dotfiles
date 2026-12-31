@@ -20,7 +20,7 @@
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
 //! in no environment), else forgejo-token beside this checkout.
 
-use crate::EX_USAGE;
+use fleet_base::EX_USAGE;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,7 @@ fn usage(msg: &str) -> i32 {
 /// `<checkout>/.local/src/target/release/fleet-forge`, resolved from the binary itself so a
 /// CI artifact built in one checkout reads the token tool of the one it runs in.
 fn token_bin() -> PathBuf {
-    crate::front::own_path()
+    fleet_base::checkout::own_path()
         .ok()
         .and_then(|exe| exe.ancestors().nth(4).map(|d| d.join("bin/forgejo-token")))
         .unwrap_or_else(|| PathBuf::from("forgejo-token"))

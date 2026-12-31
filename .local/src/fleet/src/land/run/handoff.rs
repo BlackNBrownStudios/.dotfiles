@@ -28,7 +28,7 @@ fn cwd() -> String {
 /// The handoffs store's directory, made on use; its own refusal goes to stderr.
 fn store() -> Option<std::path::PathBuf> {
     #[cfg(test)]
-    if let Some(root) = crate::test_util::calls::var("AGENT_STORE_DIR") {
+    if let Some(root) = fleet_base::test_util::calls::var("AGENT_STORE_DIR") {
         return Some(std::path::Path::new(&root).join("handoffs"));
     }
     agent_core::store_write_dir!("handoffs")
@@ -77,11 +77,7 @@ impl Land {
         }
         // --dir is only handoff's clean-and-pushed check, which refuses a detached head: a tree this landing cut has
         // one, so the clone it was cut from answers, the PR head being pushed already (own_head).
-        let from = if self.cut_from.is_empty() {
-            cwd()
-        } else {
-            self.cut_from.clone()
-        };
+        let from = self.cut_from().map_or_else(cwd, str::to_string);
         let args = [
             "handoff",
             item,
@@ -120,11 +116,10 @@ impl Land {
             &self.c.pr_ref,
             self.k.handoff_after,
         );
-        let from = if self.cut_from.is_empty() {
-            format!("{}, when it still exists", cwd())
-        } else {
-            format!("none was on this host, so add one from {}", self.cut_from)
-        };
+        let from = self.cut_from().map_or_else(
+            || format!("{}, when it still exists", cwd()),
+            |c| format!("none was on this host, so add one from {c}"),
+        );
         format!(
             "# {item}: landing #{pr} ({pr_ref}) handed off while waiting on its {what}\n\n\
              The session that opened {pr_ref} waited {after}s on its {what}, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.\n\

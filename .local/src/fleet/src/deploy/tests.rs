@@ -6,7 +6,7 @@
 
 use super::ignore::Ignore;
 use super::skills::relative_to;
-use super::stow::{crate_target, link_text_for};
+use super::stow::{bin_crate, crate_target, link_text_for};
 use std::path::Path;
 
 fn ign(pats: &[&str]) -> Ignore {
@@ -208,4 +208,249 @@ fn the_live_public_list_leaves_the_desktop_configs_to_deploy() {
             );
         }
     }
+}
+
+#[test]
+fn the_link_verb_writes_stows_relative_link_over_a_stale_file_and_refuses_a_dir() {
+    let d = std::env::temp_dir().join(format!("deploy-link-verb-{}", std::process::id()));
+    let (home, repo) = (
+        d.join("h/.config/kitty"),
+        d.join("h/.dotfiles/.config/kitty"),
+    );
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("theme.conf"), "x").unwrap();
+    std::fs::write(home.join("theme.conf"), "stale render").unwrap();
+    std::fs::create_dir_all(home.join("dir")).unwrap();
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let cli = |a: &[String]| super::report::cli(a);
+    assert_eq!(
+        cli(&["link".into(), s(&home)]),
+        2,
+        "one path is a usage error"
+    );
+    let (link, src) = (s(&home.join("theme.conf")), s(&repo.join("theme.conf")));
+    assert_eq!(cli(&["link".into(), link.clone(), src]), 0);
+    assert_eq!(
+        std::fs::read_link(&link).unwrap(),
+        Path::new("../../.dotfiles/.config/kitty/theme.conf")
+    );
+    let dir = s(&home.join("dir"));
+    assert_eq!(cli(&["link".into(), dir.clone(), s(&repo)]), 1);
+    assert!(Path::new(&dir).is_dir() && !Path::new(&dir).is_symlink());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Runs `<fn> <args>` in bash with `.local/lib/<lib>` sourced: (succeeded, stdout).
+fn bash_rule(lib: &str, f: &str, args: &[&str]) -> (bool, String) {
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../lib")
+        .join(lib);
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg("-c")
+        .arg(r#". "$0" && "$@""#)
+        .arg(&lib)
+        .arg(f)
+        .args(args);
+    let out = fleet_base::output(&mut cmd).unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    (
+        out.status.success(),
+        text.trim_end_matches('\n').to_string(),
+    )
+}
+
+/// The crate links of the parity fixture: each shape crate_target, is_crate_link and crate_link_builds tell apart.
+const PARITY_LINKS: [(&str, &str); 6] = [
+    ("agent-queue", "../src/target/release/agent-queue"),
+    ("hub", "../src/target/release/hub"),
+    ("old", "../rust/target/release/old"),
+    ("gone", "../nowhere/target/release/gone"),
+    ("script", "../src/tmux/tags.sh"),
+    ("out", "../../elsewhere/target/release/q"),
+];
+
+/// The parity fixture under `d`: a checkout `co` whose workspace has a member with a [[bin]] and one
+/// without, a crate outside it, and the links of PARITY_LINKS (plus one nested) in .local/bin.
+fn parity_checkout(d: &Path) -> String {
+    let co = d.join("co");
+    let w = |p: &str, text: &str| {
+        let p = co.join(p);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    w(
+        ".local/src/Cargo.toml",
+        "[workspace]\nmembers = [\n    \"fleet\",\n    \"hub-tui\",\n]\n",
+    );
+    w(
+        ".local/src/fleet/Cargo.toml",
+        "[package]\nname = \"fleet\"\n\n[[bin]]\nname = \"agent-queue\"\n",
+    );
+    w(
+        ".local/src/hub-tui/Cargo.toml",
+        "[package]\nname = \"hub\"\n",
+    );
+    w(".local/rust/Cargo.toml", "[package]\nname = \"old\"\n");
+    let bin = co.join(".local/bin");
+    std::fs::create_dir_all(bin.join("sub")).unwrap();
+    for (name, t) in PARITY_LINKS {
+        std::os::unix::fs::symlink(t, bin.join(name)).unwrap();
+    }
+    std::os::unix::fs::symlink("../../src/target/release/x", bin.join("sub/x")).unwrap();
+    co.to_string_lossy().into_owned()
+}
+
+/// Parity: crate-links.sh is the bootstrap copy of stow.rs's crate rules (it runs before this front is
+/// built, ar-11863), so each rule must answer as the Rust does over one fixture.
+#[test]
+fn the_bootstrap_crate_links_answer_as_stow_rs_does() {
+    use super::stow::{crate_link_builds, is_crate_link};
+    let d = std::env::temp_dir().join(format!("deploy-parity-crate-{}", std::process::id()));
+    let c = parity_checkout(&d);
+    let lib = "crate-links.sh";
+    let texts = PARITY_LINKS.iter().map(|l| l.1);
+    for t in texts.chain(["../src/target/debug/q", "/x/src/target/release/q"]) {
+        assert_eq!(
+            bash_rule(lib, "crate_target", &[t]).0,
+            crate_target(t),
+            "crate_target {t}"
+        );
+    }
+    let paths = PARITY_LINKS.iter().map(|l| format!(".local/bin/{}", l.0));
+    for p in paths.chain([
+        ".local/bin/sub/x".into(),
+        ".local/bin/none".into(),
+        "README.md".into(),
+    ]) {
+        let is = is_crate_link(&c, &p);
+        assert_eq!(
+            bash_rule(lib, "is_crate_link", &[&c, &p]).0,
+            is,
+            "is_crate_link {p}"
+        );
+        if is {
+            let builds = crate_link_builds(&c, &p);
+            assert_eq!(
+                bash_rule(lib, "crate_link_builds", &[&c, &p]).0,
+                builds,
+                "crate_link_builds {p}"
+            );
+        }
+    }
+    for b in ["agent-queue", "hub", "fleet", "none"] {
+        let (ok, out) = bash_rule(lib, "bin_crate", &[&c, b]);
+        assert_eq!(ok.then_some(out), bin_crate(&c, b), "bin_crate {b}");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Parity: crate-links.sh's crate_links and crate_links_at list what stow.rs's do, the links on disk
+/// and the links a rev tracks once the checkout's own are gone.
+#[test]
+fn the_bootstrap_crate_link_lists_answer_as_stow_rs_does() {
+    use super::stow::{crate_links, crate_links_at};
+    let d = std::env::temp_dir().join(format!("deploy-parity-lists-{}", std::process::id()));
+    let c = parity_checkout(&d);
+    let lib = "crate-links.sh";
+    let lines = |v: Vec<(String, std::path::PathBuf)>| {
+        v.iter()
+            .map(|(n, p)| format!("{n}\t{}", p.display()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let on_disk = lines(crate_links(Path::new(&c)));
+    assert_eq!(
+        bash_rule(lib, "crate_links", &[&c]).1,
+        on_disk,
+        "crate_links"
+    );
+    assert!(on_disk.contains("agent-queue\t") && !on_disk.contains("script"));
+    // At a rev: the same links committed, then the checkout's own removed, so only git can answer.
+    let g = |args: &[&str]| {
+        let mut cmd = std::process::Command::new("git");
+        // no host hook or signing key reaches the fixture's commit
+        cmd.arg("-C").arg(&c).args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+        ]);
+        cmd.args(args);
+        assert!(
+            fleet_base::output(&mut cmd).unwrap().status.success(),
+            "git {args:?}"
+        );
+    };
+    g(&["init", "-q"]);
+    g(&["add", ".local"]);
+    g(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "x",
+    ]);
+    std::fs::remove_dir_all(Path::new(&c).join(".local/bin")).unwrap();
+    assert!(crate_links(Path::new(&c)).is_empty());
+    let at = lines(crate_links_at(Path::new(&c), "HEAD"));
+    assert_eq!(at, on_disk, "crate_links_at HEAD");
+    assert_eq!(
+        bash_rule(lib, "crate_links_at", &[&c, "HEAD"]).1,
+        at,
+        "crate_links_at"
+    );
+    assert!(crate_links_at(Path::new(&c), "no-such-rev").is_empty());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// The members a workspace lists and the bins a manifest declares, as crate-links.sh reads them.
+#[test]
+fn members_and_bins_read_as_the_bash_reads_them() {
+    use super::stow::{members, ws_member};
+    let d = std::env::temp_dir().join(format!("deploy-members-{}", std::process::id()));
+    let c = parity_checkout(&d);
+    assert_eq!(members(&c), ["fleet", "hub-tui"]);
+    assert!(ws_member(&c, "hub-tui") && !ws_member(&c, "rust"));
+    // hub-tui's package is named hub but declares no [[bin]]: the package name is no bin
+    assert_eq!(bin_crate(&c, "hub"), None);
+    assert_eq!(
+        bin_crate(&c, "agent-queue"),
+        Some(".local/src/fleet".into())
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Parity: stow-link.sh's stow_link_text (first-link.sh's, before this front is built) is link_text_for:
+/// a link beside its source, one under a folded (linked) parent, one into a sibling tree, one unresolvable.
+#[test]
+fn the_bootstrap_stow_link_answers_as_stow_rs_does() {
+    let d = std::env::temp_dir().join(format!("deploy-parity-stow-{}", std::process::id()));
+    let home = d.join("h");
+    for dir in [
+        ".local/bin",
+        ".dotfiles/.config/x",
+        ".dotfiles-private/.config/x",
+    ] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    std::os::unix::fs::symlink(".dotfiles/.config/x", home.join(".xfold")).unwrap();
+    for (link, src) in [
+        (".local/bin/t", ".dotfiles/.local/bin/t"),
+        (".xfold/t", ".dotfiles-private/.config/x/t"),
+        ("AGENTS.md", ".dotfiles-private/AGENTS.md"),
+        (".local/bin/t", "no-such-dir/t"),
+    ] {
+        let (link, src) = (home.join(link), home.join(src));
+        let (link, src) = (link.to_string_lossy(), src.to_string_lossy());
+        let (ok, out) = bash_rule("stow-link.sh", "stow_link_text", &[&link, &src]);
+        assert_eq!(
+            ok.then_some(out),
+            link_text_for(&link, &src),
+            "stow_link_text {link} {src}"
+        );
+    }
+    std::fs::remove_dir_all(&d).unwrap();
 }

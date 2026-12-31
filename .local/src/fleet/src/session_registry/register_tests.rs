@@ -2,7 +2,7 @@
 //! survives verbatim, only this session's old line and this host's dead-transcript lines go.
 
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 
 /// A sandbox: the store root, the project dir `alpha`, a transcript with one Edit call.
 struct Sb {

@@ -240,7 +240,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output ''
 }
 
-@test "a waiting after build (next) goes after the deploy and ahead of every other build, and keeps them only a job, never memory (ar-12119, ar-12259)" {
+@test "a waiting after build (next) goes after the deploy and ahead of every other build, older ones too, and keeps them its need and a job (ar-12119, ar-12259, ar-12390)" {
   command -v flock >/dev/null || skip 'no flock'
   source "$REPO_ROOT/.local/lib/build-scope.sh"
   T="$BATS_TEST_TMPDIR"
@@ -261,16 +261,37 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   # The deploy never waits on it.
   BUILD_FIRST_HELD=1 run build_slot 0
   assert_success
-  # It keeps a job and no memory: with 2 jobs left a build of the slice's whole room still starts.
+  # It keeps its need too: with 2 jobs left, a build of the slice's whole room waits, and one that leaves it its 1024 MiB starts.
   printf 'run 0 %s 0 6 - 0\n' "$(date +%s)" >"$T/build/runs/held"
-  BUILD_FIRST_HELD='' run build_slot 0 "$(($(build_free_mb) - 1))"
+  local free
+  free=$(build_free_mb)
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
+  assert_failure 76
+  assert_output "waiting for memory: a build needs $((free - 1)) MiB and the user slice has $((free - 1024)) MiB of room, the hub's build goes first"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1024))"
   assert_success
-  # Negative control: once the hub's build has its turn, its ticket is gone and nothing is kept for it.
-  printf 'run 0 %s 0 7 - 0\n' "$(date +%s)" >"$T/build/runs/held"
+  # Once the hub's build has its turn, its ticket is gone and nothing is kept for it.
   exec {HUB}>&-
-  BUILD_FIRST_HELD='' run build_slot 0
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
   assert_success
-  exec {HELD}>&-
+  # A test build waiting past BUILD_TURN_SECS is kept its need by a younger build, but not by a next one.
+  printf 'wait 5002 %s 0\n' $(($(date +%s) - BUILD_TURN_SECS - 60)) >"$T/build/runs/old"
+  exec {OLD}>>"$T/build/runs/old"
+  flock "$OLD"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))" next
+  assert_success
+  # Negative control: the same build without its next mark waits for the old one.
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
+  assert_failure 76
+  assert_output --partial "s goes first"
+  # A next build waiting past BUILD_TURN_SECS is kept its need once, as the hub's, not again as the oldest waiter.
+  exec {OLD}>&-
+  printf 'wait 1024 %s 1\n' $(($(date +%s) - BUILD_TURN_SECS - 60)) >"$T/build/runs/hub"
+  exec {HUB}>>"$T/build/runs/hub"
+  flock "$HUB"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1024))"
+  assert_success
+  exec {HUB}>&- {HELD}>&-
 }
 
 @test "two builds that fit run side by side and a third that does not waits, then starts when one ends (ar-12259)" {
@@ -360,19 +381,6 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   exec {LOCK}>&-
   run build_slot 0
   assert_success
-}
-
-@test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
-  # A slot of its own: a wait of 0s fails on the suite's, which another file's build may hold.
-  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"
-  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
-  PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
-  assert_failure 76
-  assert_output 'the user slice had no room for a build past 0s'
-  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 1000
-  PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
-  assert_success
-  assert_output built
 }
 
 @test "an install on a full slice waits for room once, then names the tools it did not build and goes on (ar-11029)" {

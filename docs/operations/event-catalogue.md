@@ -12,7 +12,7 @@ The Analytics tab of a product page (plan `can-we-add-aspsecae-hashed-cloud`, P5
 
 ## Sources
 
-A source is an `analytics` row of kind `file` in `departments.tsv` (the department catalog in `~/.config/agentctl/`), written `<repo-key>:<path>`. The file is read as merged on that repo's default branch (`merge_proof_ref` in `.local/lib/agent-merge-proof.sh`, fetched once per build), never from the checkout's working tree, which can sit on any branch or an old commit (ar-2940: the platform checkout sat 83 commits behind develop, so a source merged since read as missing). A product with several rows gets one file with all their events. The file name picks the reader.
+A source is an `analytics` row of kind `file` in `departments.tsv` (the department catalog in `~/.config/agentctl/`), written `<repo-key>:<path>`. The file is read as merged on that repo's default branch (`agent-core merge-proof ref`, fetched once per build), never from the checkout's working tree, which can sit on any branch or an old commit (ar-2940: the platform checkout sat 83 commits behind develop, so a source merged since read as missing). A product with several rows gets one file with all their events. The file name picks the reader.
 
 | Source | Reader | Events | Props |
 |---|---|---|---|

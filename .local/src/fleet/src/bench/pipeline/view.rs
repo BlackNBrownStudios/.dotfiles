@@ -3,7 +3,7 @@
 //! interpolation shows it, and a padded column never cuts its value.
 
 use crate::bench::kpi::dash;
-use crate::json::{cmp, head, join_cell, num, Value};
+use fleet_base::json::{cmp, head, join_cell, num, Value};
 use std::cmp::Ordering;
 
 /// cmd_pipeline's `m`: minutes as days, hours or minutes, "-" for none.
@@ -352,7 +352,7 @@ pub fn check_lag(stats: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

@@ -6,8 +6,8 @@
 //! transcript, so no cache); api-request lines repeat the conversation and are skipped. 2026-11-19:
 //! d4b20268 waited on its 04:33 sprint-cut cron and was closed at 01:03 as quiet (ar-3598).
 
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 
 /// The words a transcript line must hold to name a wake or its end.

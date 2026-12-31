@@ -10,7 +10,7 @@
 
 CI_BINS_WHY=''  # why the last ci_build failed
 CI_BINS_DIR=''  # where the last ci_build left it
-CI_BINS_MISS='' # the key this pass found no build of, so its other crates do not ask again
+CI_BINS_MISS='' # the key this pass found no build of, so its other staged crates do not ask again
 
 # ci_build <rev> -> 0 with CI_BINS_DIR the kept copy of CI's deploy build of <rev>, fetched when there is none; else 1, and
 # CI_BINS_WHY. Kept in $BUILD_DIR/ci/<key>, for the after round and each later <rev> with the same Rust; the touch marks it
@@ -80,54 +80,138 @@ ci_download() {
   ls -1dt "$BUILD_DIR/ci"/* | tail -n +3 | while IFS= read -r old; do rm -rf "$old"; done
 }
 
-# ci_bins <rev> <dir> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>; else 1, and CI_BINS_WHY.
+# built_key <dir> <target dir> -> the file build_crate (dotfiles-autopull) stamps the last build of <dir> in: one per member or crate, since
+# members share a target dir, so dropping one (ci_bins) leaves the others' builds current.
+built_key() { printf '%s/built-key.%s\n' "$2" "${1##*/}"; }
+
+# ci_bins <rev> <dir> <stamp> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>, and <stamp> (built_key
+# of the crate they are) gone; else 1, and CI_BINS_WHY.
 ci_bins() {
-  local into=$2 b
+  local into=$2 stamp=$3 b
   ci_build "$1" || return 1
-  shift 2
+  shift 3
   ci_has "$@" || return 1
   # cargo's stamp says these files are its own build of another key (build_crate): with CI's in their place it is not.
-  mkdir -p "$into" && rm -f "$into"/../built-key.* || { CI_BINS_WHY="$into cannot be written"; return 1; }
+  # Only this crate's: another member's in the shared target dir still names what cargo built there.
+  mkdir -p "$into" && rm -f "$stamp" || { CI_BINS_WHY="$into cannot be written"; return 1; }
   for b in "$@"; do
     install -m 755 "$CI_BINS_DIR/$b" "$into/$b" || { CI_BINS_WHY="$b could not be copied"; return 1; }
   done
 }
 
-# ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate and bins): CI's build of
-# it is in place, or this machine compiles nothing and keeps the binary on disk. False: cargo builds it.
+# ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate, member and bins): CI's build of
+# it is in place, or the binary on disk stays, since this machine compiles nothing or CI is still building <rev>
+# (ci_running) and the crate is a workspace member (CI never builds a hand-made one). False: cargo builds it.
 # shellcheck disable=SC2154 # build_at's locals
 ci_or_kept() {
   local b new=''
+  # An after crate builds minutes after the one before it, so a miss that one found is stale: razer-laptop's round of
+  # 4c746910 missed at 15:29, CI's build landed at 15:34, and the round still compiled hub at 15:35 (2026-12-30, ar-12463).
+  [ "$1" != after ] || CI_BINS_MISS=''
   # shellcheck disable=SC2086 # bins is a list of names
-  if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" $bins; then
+  if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" "$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")" $bins; then
+    # The stamp a cargo success leaves (build_crate): these files are the build at this key, so a served crate CI put in
+    # place reads current (served_preempt) and cargo does not build it again.
+    printf '%s\n' "$key $bins" >"$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")"
     for b in $bins; do new+="$crate/target/release/$b"$'\n' CI_TOOK+=" $b "; done
     [ "$1" != after ] || after_installed "$new"
     BUILT+=$new
-  elif compiles_here; then
+  elif ! compiles_here; then
+    announce "~: $bins not updated to ${rev:0:8}, the binary on disk stays: $CI_BINS_WHY, and this machine compiles nothing"
+  elif [ -n "$member" ] && ci_running "$rev"; then
+    ci_wake "$rev" || :
+    announce "~: $bins not updated to ${rev:0:8} yet, the binary on disk stays: $CI_BINS_WHY, so the pass ci_wake requests when it ends installs it"
+  else
     log "~: cargo builds $bins at ${rev:0:8}: $CI_BINS_WHY"
     return 1
-  else
-    announce "~: $bins not updated to ${rev:0:8}, the binary on disk stays: $CI_BINS_WHY, and this machine compiles nothing"
   fi
 }
 
-# ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing and
-# CI's build of <up> is not here or lacks a staged tool, so the checkout stays on its old head: moved without it, that
-# front refuses the new bash (exit 3). Only a workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing when local files are in the way. No count of
-# passes gets past it; the next landing's or shell's pass asks again.
+# ci_running <rev> -> 0, CI_BINS_WHY naming the run, when ci_build found no build of <rev> and CI is making it: an open
+# main-bins.yml run of main or its merge queue of <rev> itself (every push to main starts one). Only where CI builds for
+# this machine (ci_serves). Why: a host that compiles ran cargo, 8 CPUs for minutes, on a merge whose build CI was about
+# to publish (ar-12559). Asked of gh once a <rev> a pass, so the build and the hold (ci_waits) agree.
+CI_RUN_REV='' # the <rev> ci_running last asked about
+CI_RUN=''     # its open run, or empty
+ci_running() {
+  local slug runs id sha
+  [ ! -d "$CI_BINS_DIR" ] || return 1
+  if [ "$1" != "$CI_RUN_REV" ]; then
+    CI_RUN_REV=$1 CI_RUN=''
+    ci_serves && slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] &&
+      runs=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?per_page=30" --jq '.workflow_runs[]
+        | select(.status != "completed") | select(.head_repository.id == .repository.id)
+        | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' 2>/dev/null) || return 1
+    while read -r id sha; do
+      [[ "$id" =~ ^[0-9]+$ ]] && [ "$sha" = "$1" ] && CI_RUN=$id
+    done <<<"$runs"
+  fi
+  [ -n "$CI_RUN" ] || return 1
+  CI_BINS_WHY="CI's run $CI_RUN is still building it"
+}
+
+# ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing, or
+# CI is still building <up> (ci_running, so the pre-merge build ran no cargo), and CI's build of <up> is not here or lacks
+# a staged tool, so the checkout stays on its old head: moved without it, that front refuses the new bash (exit 3). Only a
+# workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing
+# when local files are in the way. No count of passes gets past it; the pass ci_wake requests when CI's run ends asks
+# again, as does the next landing's or shell's. A machine that compiles records the hold in $CI_WAITED (this pass's pid),
+# so attach_rust runs no cargo on the old head while CI builds the new one.
+CI_WAITED="$CACHE_DIR/ci-waited"
 ci_waits() {
-  local bins
-  ! compiles_here || return 1
+  local bins wake=''
+  ! compiles_here || ci_serves || return 1
   bins=$(rust_crates "$4" staged | awk -F'\t' '$3 != "" { print $2 }')
   # shellcheck disable=SC2086 # bins is a list of names
   ! { ci_build "$4" && ci_has $bins; } || return 1
-  announce "$1: $2 stays at ${3:0:8} until CI's build of ${4:0:8} can be installed ($CI_BINS_WHY)"
+  if compiles_here; then
+    ci_running "$4" || return 1
+    echo "$$" >"$CI_WAITED" 2>/dev/null
+  fi
+  ! ci_wake "$4" || wake="; a pass runs when CI's run $CI_WAKE_RUN ends"
+  announce "$1: $2 stays at ${3:0:8} until CI's build of ${4:0:8} can be installed ($CI_BINS_WHY)$wake"
 }
 
-# compiles_here -> false on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries
-# or keeps the ones on disk, and never runs cargo. --build, the installer's own request, still compiles, and so does any
-# machine but an x86_64 Linux one, whatever its machine.env says: CI builds for no other, so it would wait for good.
-compiles_here() {
-  [ -n "$BUILD_NAMES" ] || [ "$(uname -sm)" != 'Linux x86_64' ] || [ ! -r "$MACHINE_ENV" ] || [ "$(. "$MACHINE_ENV" >/dev/null 2>&1; printf '%s' "${DOTFILES_COMPILE:-}")" != no ]
+# ci_wake <rev> -> 0 with CI_WAKE_RUN the run, when CI is still building <rev>: the open main-bins.yml run of main or
+# its merge queue of <rev> itself, else the oldest of a commit behind it, has a detached waiter (dotfiles-autopull --ci-wake) that requests a
+# pass once the run ends. Why: a held checkout moved only on the next landing's or shell's pass, so the day's last merge
+# stayed undeployed (ar-12566). One waiter a run (it holds ci-wake-<run>.lock); a pass it requests that still holds
+# starts the next open run's. The waiter holds bg.lock shared, as a --bg request does, so a caller can await it.
+CI_WAKE_RUN=''
+ci_wake() {
+  local slug runs id sha run='' own=''
+  can_detach && command -v flock >/dev/null 2>&1 || return 1
+  slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || return 1
+  # newest first, so the last match is the oldest; <rev>'s own run wins, so an older stuck run does not hold it
+  runs=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?per_page=30" --jq '.workflow_runs[]
+    | select(.status != "completed") | select(.head_repository.id == .repository.id)
+    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' 2>/dev/null) || return 1
+  while read -r id sha; do
+    [[ "$id" =~ ^[0-9]+$ ]] && git -C "${REPOS[0]}" merge-base --is-ancestor "$sha" "$1" 2>/dev/null && run=$id
+    [ "$sha" != "$1" ] || [ -n "$own" ] || own=$id
+  done <<<"$runs"
+  run=${own:-$run}
+  [ -n "$run" ] && mkdir -p "$CACHE_DIR" || return 1
+  # The waiter keeps only these two locks: fd 4, its run's, and fd 9, bg.lock. An open stdout would be the pass's
+  # $(pull) pipe, which would then wait for the run.
+  ( exec 4>>"$CACHE_DIR/ci-wake-$run.lock" 9>>"$CACHE_DIR/bg.lock" || exit 1
+    flock -n 4 || exit 0 # a waiter is on this run already
+    flock -s 9 || :
+    for fd in /dev/fd/*; do fd=${fd##*/}; [ "$fd" -gt 2 ] && [ "$fd" != 4 ] && [ "$fd" != 9 ] && eval "exec $fd>&-"; done
+    exec setsid -f bash "$AUTOPULL_SELF" --ci-wake "$run" "$slug" </dev/null >/dev/null 2>&1 ) 2>/dev/null || return 1
+  CI_WAKE_RUN=$run
 }
+
+# ci_waited -> succeeds when this pass held the checkout for CI's open run (ci_waits on a machine that compiles).
+ci_waited() { [ "$(cat "$CI_WAITED" 2>/dev/null)" = "$$" ]; }
+
+# compiles_here -> false on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries
+# or keeps the ones on disk, and never runs cargo. A machine CI does not serve compiles whatever its machine.env says.
+compiles_here() {
+  ! ci_serves || [ ! -r "$MACHINE_ENV" ] || [ "$(. "$MACHINE_ENV" >/dev/null 2>&1; printf '%s' "${DOTFILES_COMPILE:-}")" != no ]
+}
+
+# ci_serves -> true when a pass here waits for CI's build: CI builds for an x86_64 Linux machine only, so any other would
+# wait for good, and --build is the installer's own request to compile.
+ci_serves() { [ -z "$BUILD_NAMES" ] && [ "$(uname -sm)" = 'Linux x86_64' ]; }
 # Rust or bash: Bash: bootstrap, it installs the Rust tools themselves, on a host with none yet or with a broken one, so it cannot need one | carried by: stays | system: dispatch
