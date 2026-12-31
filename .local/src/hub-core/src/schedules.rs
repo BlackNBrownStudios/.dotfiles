@@ -608,7 +608,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
                     Run {
                         at: end.or(start),
                         took: start.zip(end).map(|(s, e)| e - s).filter(|t| *t >= 0),
-                        ok: jobs::conclusion_ok(&c),
+                        ok: agent_core::ci::verdict(Some(&c)),
                         result: c,
                         failed: r.failed_jobs.unwrap_or_default(),
                         url: r.url,

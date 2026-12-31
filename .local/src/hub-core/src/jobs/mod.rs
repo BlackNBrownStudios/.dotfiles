@@ -357,11 +357,6 @@ pub(crate) fn k8s_runs(at: i64, since: i64) -> (Vec<Job>, Vec<String>) {
     remote::k8s(at, since)
 }
 
-/// A GitHub conclusion as passed, failed, or neither.
-pub(crate) fn conclusion_ok(c: &str) -> Option<bool> {
-    remote::conclusion_ok(c)
-}
-
 /// The run ledger's text as runs, and how many lines could not be read.
 pub fn parse_agentctl_ledger(text: &str, since: i64) -> (Vec<Job>, usize) {
     systemd::parse_ledger(text, since)

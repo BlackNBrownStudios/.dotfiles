@@ -39,9 +39,7 @@ pub const DOMAINS: [&str; 12] = [
 /// the home of the row kinds (notes-cli README, "The task row"). A human-sheet row of another type
 /// is work an agent can take, so it never needs the human.
 pub fn human_only(kind: &str) -> bool {
-    crate::text::kinds()
-        .get(kind)
-        .is_some_and(|v| v["human_only"] == Value::Bool(true))
+    crate::text::human_only_kinds().iter().any(|k| k == kind)
 }
 
 /// The priorities a human-sheet row needs before it joins NEEDS YOU; a `#normal`, untagged

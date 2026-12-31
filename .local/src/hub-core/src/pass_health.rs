@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use agent_core::fmt::dur_secs;
+use fleet_tools::dispatch::pass_log;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -59,7 +60,8 @@ pub struct Pass {
     pub started: u64,
     /// Its slowest step; for a stopped pass the step it was in counts, named after the one before.
     pub slowest: Option<Step>,
-    /// How many of this host's passes in a row, newest back, stopped: 0 when the last one ended.
+    /// How many of this host's passes in a row, newest back, stopped having started nothing
+    /// (`pass_log::steps_cut`, the count fleet-dispatch pages on): 0 when the last one ended.
     pub stops_in_row: usize,
     /// STOPS_RED or more stops in a row, not stale: the holder cannot finish a pass (red on every
     /// surface).
@@ -87,45 +89,14 @@ pub fn path() -> PathBuf {
     agent_core::store::dispatch_dir().join("pass-steps.jsonl")
 }
 
-/// The steps of a steps line, `reap wait 50s, ..., headroom, candidates and hosts 19s`: a step ends
-/// at its `<N>s`, so a comma inside a step's name stays in the name.
-pub fn steps(line: &str) -> Vec<Step> {
-    let (mut out, mut name) = (vec![], String::new());
-    for part in line.split(", ") {
-        if !name.is_empty() {
-            name.push_str(", ");
-        }
-        name.push_str(part);
-        let timed = name.rsplit_once(' ').and_then(|(n, t)| {
-            let secs = t.strip_suffix('s')?.parse::<u64>().ok()?;
-            Some((n.to_string(), secs))
-        });
-        if let Some((n, secs)) = timed {
-            out.push(Step {
-                name: Shown::name(&n),
-                secs,
-            });
-            name.clear();
-        }
-    }
-    out
-}
-
-/// The slowest step of a line; a stopped pass's open step counts, named after the step before it.
+/// The slowest step of a line (`pass_log::slowest`); a stopped pass's open step counts.
 fn slowest(v: &Value) -> Option<Step> {
-    let mut all = steps(v["steps"].as_str().unwrap_or_default());
-    if v["stopped"] == true {
-        let open = v["open"].as_u64().unwrap_or(0);
-        let name = all.last().map_or("the first step".into(), |s| {
-            format!("the step after {}", s.name.full())
-        });
-        all.push(Step {
-            name: Shown::name(&name),
-            secs: open,
-        });
-    }
-    // The first of the slowest: max_by_key keeps the last of equals, so reverse first.
-    all.into_iter().rev().max_by_key(|s| s.secs)
+    let open = (v["stopped"] == true).then(|| v["open"].as_u64().unwrap_or(0));
+    let s = pass_log::slowest(v["steps"].as_str().unwrap_or_default(), open)?;
+    Some(Step {
+        name: Shown::name(&s.name),
+        secs: s.secs,
+    })
 }
 
 /// The held counts of a steps line, None when it carries none (a stopped pass, an older line).
@@ -147,8 +118,8 @@ fn held(v: &Value) -> Option<Vec<Held>> {
     )
 }
 
-/// The holder's last pass from the file's text: the newest line, and that host's lines before it
-/// for the stops in a row. None when no line parses.
+/// The holder's last pass from the file's text: the newest line, and the stops in a row of its
+/// host. None when no line parses.
 pub fn last(text: &str) -> Option<Pass> {
     let mut lines = text
         .lines()
@@ -158,16 +129,7 @@ pub fn last(text: &str) -> Option<Pass> {
     let host = v["host"].as_str().unwrap_or_default().to_string();
     let stopped = v["stopped"] == true;
     let older: Vec<Value> = lines.collect();
-    let stops_in_row = if stopped {
-        let before = older
-            .iter()
-            .filter(|l| l["host"].as_str() == Some(host.as_str()))
-            .take_while(|l| l["stopped"] == true)
-            .count();
-        before + 1
-    } else {
-        0
-    };
+    let stops_in_row = pass_log::steps_cut(text);
     // The newest pass that ended says what is held now; a stopped one counted nothing, so it is
     // passed over. An ended line with no count (headroom unread, an older line) holds none: an
     // older pass's count is not today's.
@@ -307,21 +269,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_step_ends_at_its_seconds_so_a_comma_in_its_name_stays() {
-        let s = steps("reap wait 50s, queue (5 started) 140s, headroom, candidates and hosts 19s");
-        let names: Vec<_> = s.iter().map(|s| (s.name.full(), s.secs)).collect();
-        assert_eq!(
-            names,
-            [
-                ("reap wait", 50),
-                ("queue (5 started)", 140),
-                ("headroom, candidates and hosts", 19)
-            ]
-        );
-        assert_eq!(steps(""), []);
-    }
-
-    #[test]
     fn the_newest_line_is_the_holder_and_its_stops_in_a_row_count_back_to_a_finished_one() {
         let p = last(STOPPED_ON_HEL1).unwrap();
         assert_eq!(
@@ -341,6 +288,17 @@ pub(crate) mod tests {
             mixed[3]
         );
         assert_eq!(last(&finished_between).unwrap().stops_in_row, 2);
+    }
+
+    #[test]
+    fn a_stop_that_started_work_is_no_stop_in_a_row_so_the_hub_agrees_with_the_page() {
+        let started = STOPPED_ON_HEL1.replace(r#""open":15}"#, r#""open":15,"started":2}"#);
+        let p = last(&started).unwrap();
+        assert_eq!((p.stopped, p.stops_in_row, p.red), (true, 0, false));
+        // NEGATIVE CONTROL: the same pass starting nothing is the fourth stop in a row
+        let none = STOPPED_ON_HEL1.replace(r#""open":15}"#, r#""open":15,"started":0}"#);
+        let p = last(&none).unwrap();
+        assert_eq!((p.stops_in_row, p.red), (4, true));
     }
 
     #[test]
