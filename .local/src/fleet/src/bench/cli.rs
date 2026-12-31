@@ -187,18 +187,8 @@ pub(super) fn routes_ctx<'a>(
     Ok((ctx, &c.words))
 }
 
-thread_local! {
-    /// The stdin and stdout of the op [`answer`] is running on this thread; None for a process run.
-    static SCOPE: std::cell::RefCell<Option<(Vec<u8>, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
-}
-
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
-    let held = SCOPE.with(|s| {
-        s.borrow_mut()
-            .as_mut()
-            .map(|(_, out)| out.extend_from_slice(text.as_ref()))
-    });
-    if held.is_some() {
+    if crate::put(text.as_ref()) {
         return Ok(());
     }
     let mut out = std::io::stdout().lock();
@@ -209,7 +199,7 @@ pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
 
 /// stdin's bytes, as awk and sed read a log that need not be UTF-8.
 pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
-    if let Some(input) = SCOPE.with(|s| s.borrow().as_ref().map(|(i, _)| i.clone())) {
+    if let Some(input) = crate::held_input() {
         return Ok(input);
     }
     let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
@@ -561,12 +551,9 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// The op `args` names answered in this process, `input` as its stdin: its status and what it
-/// printed. A refusal is said on stderr unless `quiet`. Its stdin and stdout are held per thread, so
-/// calls on different threads do not mix; an op that spawned a thread to print would lose it.
+/// printed, through `cli::print` or `crate::out` alike. A refusal is said on stderr unless `quiet`.
 pub fn answer(args: &[String], input: &[u8], quiet: bool) -> (i32, String) {
-    let held = SCOPE.with(|s| s.replace(Some((input.to_vec(), Vec::new()))));
-    let (code, said) = exec(args);
-    let (_, out) = SCOPE.with(|s| s.replace(held)).unwrap_or_default();
+    let ((code, said), out) = crate::captured(input, || exec(args));
     if let Some(e) = said.filter(|_| !quiet) {
         eprintln!("fleet-bench: store: {e}");
     }
@@ -597,6 +584,13 @@ mod tests {
         );
         let (rc, _) = answer(&args, stats, true);
         assert_eq!(rc, 0, "a refusal leaves no input or output held");
+        assert_eq!(crate::held_input(), None, "nothing is held outside a call");
+    }
+
+    #[test]
+    fn what_a_native_op_prints_through_out_is_held_too() {
+        let ((), held) = crate::captured(b"", || crate::out("native\n"));
+        assert_eq!(held, b"native\n");
     }
 
     #[test]
