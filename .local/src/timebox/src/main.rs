@@ -182,6 +182,9 @@ fn main() -> Result<()> {
         None => Local::now(),
     };
 
+    // Held to the exit, past the save: another run at once waits rather than load a stale copy.
+    let _held = store::lock(&cfg.state_path)
+        .with_context(|| format!("locking snapshot {}", cfg.state_path.display()))?;
     let mut snap = store::load_snapshot(&cfg.state_path);
 
     // Global lap catch-up: flush every boundary that came due up to `now`, BEFORE the

@@ -36,7 +36,7 @@ pub const DOMAINS: [&str; 12] = [
     "home", "other",
 ];
 /// Is `kind` a row type only the human can do: its `human_only` in fleet-dispatch's kinds.json,
-/// the home of the row kinds (notes-cli README, "The task row"). A human-sheet row of another type
+/// the home of the row kinds (notes-cli docs/board.md, "The task row"). A human-sheet row of another type
 /// is work an agent can take, so it never needs the human.
 pub fn human_only(kind: &str) -> bool {
     crate::text::human_only_kinds().iter().any(|k| k == kind)
