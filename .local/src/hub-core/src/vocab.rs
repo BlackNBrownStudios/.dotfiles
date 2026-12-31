@@ -100,6 +100,8 @@ pub const TILES: &[(&str, &str)] = &[
     ("gate", "GATE"),
     ("filer", "FILER"),
     ("kinds", "KINDS"),
+    // Runners' sentinel watches that tripped.
+    ("tripped", "TRIPPED"),
 ];
 
 /// The label of the [`TILES`] entry `key`. A key that is not there is a typo in the caller, so
