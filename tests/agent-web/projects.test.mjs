@@ -1458,7 +1458,8 @@ test("a row's address shows its task page in place of the list, and leaving it s
   assert.equal(box("p-task").hidden, false);
   assert.equal(box("p-cards").hidden, true);
   assert.ok(!ctx.sent.some((r) => r.u.startsWith("/api/projects")), "the list is not read under a task's page");
-  assert.match(h, /<b>ar-1<\/b> fix the &lt;menu&gt;/, "line one: id and title, escaped");
+  assert.match(h, /<h2 class="sec">fix the &lt;menu&gt;<\/h2>/, "the shared header escapes the title");
+  assert.match(h, /<b>ar-1<\/b>/, "line one names the row");
   assert.match(h, /on a PR/);
   assert.match(h, /lands<\/span> ~1h/);
   assert.match(h, /href="https:\/\/github.com\/o\/r\/pull\/7"/, "line one links the PR");
@@ -1559,4 +1560,77 @@ test("a task transcript's step opens with its result after a session page cleare
   box("p-task").on.click[0]({ target: btn });
   assert.match(added, /file-a/);
   vm.runInContext(`st.page = ""`, ctx);
+});
+
+const actionRow = () => ({ profile: "bnb", project: "demo", owner: "agent", id: "ar-1", sheet: "agent/sheet.md", raw: "- [ ] fix(ui): the menu #owner/agent", text: "the menu", priority: "high" });
+async function taskWithActions(actions, row = actionRow()) {
+  ctx.answers = { "/api/task/page?k=ar-1": { ...taskPage(), row, actions }, "/api/action/board-write": { output: "written" } };
+  ctx.sent = [];
+  vm.runInContext(`QUERY.delete("/api/task/page"); st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskLeave(); taskRender(); taskQ.read()`, ctx);
+  await vm.runInContext(`taskQ.settle()`, ctx);
+  vm.runInContext(`taskRender()`, ctx);
+}
+function taskClick(verb) {
+  const button = { dataset: { taskAction: verb, pending: "task-test:" + verb } };
+  box("p-task").on.click[0]({ target: { closest: (sel) => sel === "[data-task-action]" ? button : null } });
+}
+
+test("task header actions follow the row policy, including held, closed and missing rows", async () => {
+  for (const actions of [["start", "done", "drop", "prio", "edit"], ["done", "drop", "prio"], ["reopen"], []]) {
+    await taskWithActions(actions);
+    const html = box("p-task").innerHTML;
+    for (const verb of ["start", "done", "drop", "reopen", "prio"]) {
+      assert.equal(html.includes(`data-task-action="${verb}"`), actions.includes(verb), verb);
+    }
+    assert.doesNotMatch(html, /data-task-action="edit"/);
+  }
+  await taskWithActions(["start"], null);
+  assert.doesNotMatch(box("p-task").innerHTML, /data-task-action/);
+  taskClick("start");
+  assert.equal(ctx.sent.filter((s) => s.body).length, 0);
+});
+
+test("task Start writes the exact page row and refreshes it without a Board feed", async () => {
+  await taskWithActions(["start", "done", "drop", "prio"]);
+  vm.runInContext(`bst.feed = null`, ctx);
+  ctx.answers["/api/task/page?k=ar-1"] = { ...ctx.answers["/api/task/page?k=ar-1"], actions: ["done", "drop", "prio"] };
+  taskClick("start");
+  await settle();
+  await vm.runInContext(`taskQ.settle()`, ctx);
+  assert.deepEqual(lastWrite(), { verb: "start", profile: "bnb", project: "demo", owner: "agent", raw: actionRow().raw });
+  assert.match(box("p-task").innerHTML, /Queued: it starts when you are away/);
+  assert.doesNotMatch(box("p-task").innerHTML, /data-task-action="start"/);
+  assert.ok(ctx.sent.filter((s) => s.u === "/api/task/page?k=ar-1").length >= 2);
+});
+
+test("task dialogs reuse Board validation, exact targeting and outcome messages", async () => {
+  for (const [verb, kind, fields, extra] of [
+    ["done", "done", { how: "proof", in: "pr:7" }, { proof: "pr:7" }],
+    ["drop", "drop", { how: "why", in: "superseded" }, { why: "superseded" }],
+    ["reopen", "reopen", { in: "PR reverted" }, { id: "ar-1", why: "PR reverted" }],
+    ["prio", "priority", { prio: "low" }, { priority: "low" }],
+  ]) {
+    await taskWithActions([verb]);
+    taskClick(verb);
+    assert.equal(vm.runInContext(`bst.form.kind`, ctx), kind);
+    assert.match(box(`b-${kind}-body`).innerHTML, /the menu/);
+    submit(`b-${kind}`, fields);
+    await settle();
+    await vm.runInContext(`taskQ.settle()`, ctx);
+    assert.deepEqual(lastWrite(), { verb: kind, ...extra, profile: "bnb", project: "demo", owner: "agent", raw: actionRow().raw });
+    assert.equal(vm.runInContext(`tkst.bad`, ctx), false);
+  }
+});
+
+test("a refused task dialog keeps its input and refreshes the stale page", async () => {
+  await taskWithActions(["done"]);
+  ctx.answers["/api/action/board-write"] = "no exact row matches";
+  taskClick("done");
+  submit("b-done", { how: "proof", in: "pr:7" });
+  await settle();
+  await vm.runInContext(`taskQ.settle()`, ctx);
+  assert.match(box("b-done-msg").textContent, /no exact row matches/);
+  assert.equal(box("b-done-in").value, "pr:7");
+  assert.equal(vm.runInContext(`bst.form.kind`, ctx), "done");
+  assert.ok(ctx.sent.filter((s) => s.u === "/api/task/page?k=ar-1").length >= 2);
 });
